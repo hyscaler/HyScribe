@@ -227,7 +227,14 @@ $sets    = array(
 	'url-query'          => array( 'url_query', $urls, $url_atoms ),
 	'wp-parse-url'       => array( 'url_parts', $urls, $url_atoms ),
 	'parse-url'          => array( 'php_parse_url', $urls, $url_atoms ),
+	'esc-url-raw'        => array( 'esc_url_raw', $urls, $url_atoms ),
+	'esc-url-raw-ftp'    => array( 'raw_url_ftp', $urls, $url_atoms ),
 );
+
+// esc_url_raw() with a protocol list of its own.
+function raw_url_ftp( $url ) {
+	return esc_url_raw( $url, array( 'ftp', 'https' ) );
+}
 
 function bad_protocol( $text ) {
 	return wp_kses_bad_protocol( $text, wp_allowed_protocols() );

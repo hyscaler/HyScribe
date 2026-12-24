@@ -1559,6 +1559,8 @@ $hyscribe_test_context = function () {
 		'esc_url_script' => esc_url( 'javascript:alert(1)' ),
 		'esc_url_ftp'    => esc_url( 'ftp://example.com/x', array( 'http', 'https' ) ),
 		'esc_url_own'    => esc_url( 'ftp://example.com/x', array( 'ftp' ) ),
+		'esc_url_raw'    => esc_url_raw( "example.com/a b?x=1&y='2'" ),
+		'esc_url_raw_own' => esc_url_raw( 'ftp://example.com/x?a=1&b=2', array( 'ftp' ) ),
 		'strip'          => wp_strip_all_tags( "<p>a</p>\n<script>x</script><b>b</b>  c", true ),
 		'strip_kept'     => wp_strip_all_tags( "<p>a</p>\n<b>b</b>", false ),
 		'shortcodes'     => strip_shortcodes( 'a[gallery ids="1"]b[[caption]x[/caption]]c[unknown]d' ),
@@ -4001,6 +4003,15 @@ function hyscribe_test_term_args( $more ) {
 	);
 }
 
+/**
+ * The IDs of the posts of a query as full posts: a single post's status is
+ * checked after the posts are read, which `fields` of `ids` skips.
+ */
+function hyscribe_test_found( $args ) {
+	$query = new WP_Query( $args );
+	return wp_list_pluck( $query->posts, 'ID' );
+}
+
 function hyscribe_test_reads( $group ) {
 	$term_link = function ( $id, $taxonomy ) {
 		$link = get_term_link( $id, $taxonomy );
@@ -4052,6 +4063,10 @@ function hyscribe_test_reads( $group ) {
 			'excerpt'         => get_post_field( 'post_excerpt', $id ),
 			'name'            => get_post_field( 'post_name', $id ),
 			'mime_type'       => get_post_field( 'post_mime_type', $id ),
+			'date'            => get_post_field( 'post_date', $id ),
+			'date_gmt'        => get_post_field( 'post_date_gmt', $id ),
+			'modified'        => get_post_field( 'post_modified', $id ),
+			'modified_gmt'    => get_post_field( 'post_modified_gmt', $id ),
 		);
 	}
 	if ( 'balance' === $group ) {
@@ -4123,6 +4138,17 @@ function hyscribe_test_reads( $group ) {
 			'_builtin'           => $taxonomy->_builtin,
 		) : false;
 	};
+	$object = function ( $type ) {
+		return $type instanceof WP_Post_Type ? array(
+			'name'                => $type->name,
+			'label'               => $type->label,
+			'public'              => $type->public,
+			'publicly_queryable'  => $type->publicly_queryable,
+			'hierarchical'        => $type->hierarchical,
+			'exclude_from_search' => $type->exclude_from_search,
+			'_builtin'            => $type->_builtin,
+		) : false;
+	};
 	$by = function ( $field, $value, $taxonomy ) {
 		$term = get_term_by( $field, $value, $taxonomy );
 		return $term instanceof WP_Term ? hyscribe_test_terms( array( $term ) )[0] : false;
@@ -4192,6 +4218,43 @@ function hyscribe_test_reads( $group ) {
 				'none_exists'   => taxonomy_exists( 'nope' ),
 				'none_object'   => $taxonomy( get_taxonomy( 'nope' ) ),
 				'none_by_slug'  => $by( 'slug', 'child', 'nope' ),
+			);
+		// The post types the manifest reads, as the host lists them.
+		case 'types':
+			// The two types the extension registers in `init` outside the catalog state.
+			if ( ! get_option( 'ext_catalog' ) ) {
+				register_post_type( 'ext_item', array( 'public' => true ) );
+				register_post_type( 'ext_note', array( 'supports' => array( 'title', 'editor', 'revisions' ) ) );
+			}
+			$types  = function ( $types ) {
+				$own = array( 'ext_item', 'ext_note', 'ext_item_named_too_long', 'ext_stored', 'ext_limited', 'ext_product', 'ext_gadget', 'ext_doc', 'ext_coupon' );
+				return array_intersect_key( $types, array_flip( array_merge( array( 'post', 'page', 'attachment' ), $own ) ) );
+			};
+			return array(
+				'all'          => $types( get_post_types() ),
+				'public'       => $types( get_post_types( array( 'public' => true ) ) ),
+				'hierarchical' => $types( get_post_types( array( 'hierarchical' => true ) ) ),
+				'builtin'      => $types( get_post_types( array( '_builtin' => true, 'public' => true ) ) ),
+				'own'          => $types( get_post_types( array( '_builtin' => false ) ) ),
+				'searchable'   => $types( get_post_types( array( 'exclude_from_search' => false ) ) ),
+				'queryable'    => $types( get_post_types( array( 'publicly_queryable' => true, '_builtin' => false ) ) ),
+				'objects'      => array_map( $object, $types( get_post_types( array( '_builtin' => true ), 'objects' ) ) ),
+				'own_objects'  => array_map( $object, $types( get_post_types( array( '_builtin' => false ), 'objects' ) ) ),
+				'post'         => $object( get_post_type_object( 'post' ) ),
+				'page'         => $object( get_post_type_object( 'page' ) ),
+				'attachment'   => $object( get_post_type_object( 'attachment' ) ),
+				'product'      => $object( get_post_type_object( 'ext_product' ) ),
+				'gadget'       => $object( get_post_type_object( 'ext_gadget' ) ),
+				'doc'          => $object( get_post_type_object( 'ext_doc' ) ),
+				'item'         => $object( get_post_type_object( 'ext_item' ) ),
+				'note'         => $object( get_post_type_object( 'ext_note' ) ),
+				'none_match'   => $types( get_post_types( array( 'public' => false, 'hierarchical' => true ) ) ),
+			);
+		// What the manifest does not let it read, told as nothing.
+		case 'types-private':
+			return array(
+				'nav'  => $object( get_post_type_object( 'nav_menu_item' ) ),
+				'none' => $object( get_post_type_object( 'nope' ) ),
 			);
 		case 'capabilities':
 			return array(
@@ -4280,6 +4343,291 @@ function hyscribe_test_reads( $group ) {
 						'post_type'    => 'page',
 					)
 				),
+				'in'           => hyscribe_test_ids( array( 'post__in' => array( 831, 1, 832, 999 ) ) ),
+				'in_ordered'   => hyscribe_test_ids(
+					array(
+						'post__in' => array( 832, 1, 831 ),
+						'orderby'  => 'post__in',
+					)
+				),
+				'not_in'       => hyscribe_test_ids( array( 'post__not_in' => array( 831, 1 ) ) ),
+				'parent'       => hyscribe_test_ids(
+					array(
+						'post_type'   => 'page',
+						'post_parent' => 834,
+					)
+				),
+				'top'          => hyscribe_test_ids(
+					array(
+						'post_type'   => 'page',
+						'post_parent' => '0',
+					)
+				),
+				'parent_in'    => hyscribe_test_ids(
+					array(
+						'post_type'       => 'page',
+						'post_parent__in' => array( 834, 0 ),
+					)
+				),
+				'parent_out'   => hyscribe_test_ids(
+					array(
+						'post_type'           => 'page',
+						'post_parent__not_in' => array( 834 ),
+					)
+				),
+				'author_in'    => hyscribe_test_ids( array( 'author__in' => array( 801, 1 ) ) ),
+				'author_out'   => hyscribe_test_ids( array( 'author__not_in' => array( 801 ) ) ),
+				'names'        => hyscribe_test_ids( array( 'post_name__in' => array( 'written', 'protected', 'nothing' ) ) ),
+				'cat_in'       => hyscribe_test_ids( array( 'category__in' => array( 811, 812 ) ) ),
+				'cat_out'      => hyscribe_test_ids( array( 'category__not_in' => array( 811 ) ) ),
+				'tag_in'       => hyscribe_test_ids( array( 'tag__in' => array( 821, 822 ) ) ),
+				'tag_out'      => hyscribe_test_ids( array( 'tag__not_in' => array( 821 ) ) ),
+				'tax_children' => hyscribe_test_ids(
+					array(
+						'tax_query' => array(
+							array(
+								'taxonomy' => 'category',
+								'terms'    => array( 811 ),
+							),
+						),
+					)
+				),
+				'tax_flat'     => hyscribe_test_ids(
+					array(
+						'tax_query' => array(
+							array(
+								'taxonomy'         => 'category',
+								'terms'            => array( 811 ),
+								'include_children' => false,
+							),
+						),
+					)
+				),
+				'tax_both'     => hyscribe_test_ids(
+					array(
+						'tax_query' => array(
+							'relation' => 'AND',
+							'a'        => array(
+								'taxonomy' => 'category',
+								'terms'    => array( 812 ),
+							),
+							'b'        => array(
+								'taxonomy' => 'post_tag',
+								'terms'    => array( 821 ),
+								'operator' => 'NOT IN',
+							),
+						),
+					)
+				),
+				'single'         => hyscribe_test_found( array( 'p' => 831 ) ),
+				'single_text'    => hyscribe_test_found( array( 'p' => '831' ) ),
+				'single_page'    => hyscribe_test_found( array( 'p' => 834 ) ),
+				'single_typed'   => hyscribe_test_found(
+					array(
+						'p'         => 834,
+						'post_type' => 'page',
+					)
+				),
+				'single_locked'  => hyscribe_test_found( array( 'p' => 832 ) ),
+				'single_private' => hyscribe_test_found( array( 'p' => 833 ) ),
+				'single_asked'   => hyscribe_test_found(
+					array(
+						'p'           => 833,
+						'post_status' => 'private',
+					)
+				),
+				'single_paged'   => hyscribe_test_found(
+					array(
+						'p'              => 831,
+						'posts_per_page' => 1,
+						'nopaging'       => false,
+					)
+				),
+				'single_none'    => hyscribe_test_found( array( 'p' => 999 ) ),
+				'single_zero'    => hyscribe_test_found( array( 'p' => 0 ) ),
+				'single_minus'   => hyscribe_test_found( array( 'p' => -4 ) ),
+				'single_float'   => hyscribe_test_found( array( 'p' => 831.9 ) ),
+				'single_list'    => hyscribe_test_found( array( 'p' => array( 831 ) ) ),
+				'search_words'   => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => 'words',
+					)
+				),
+				'search_locked'  => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => 'protected',
+					)
+				),
+				'search_pages'   => hyscribe_test_ids(
+					array(
+						'post_type' => 'page',
+						's'         => 'below',
+					)
+				),
+				'search_one'     => hyscribe_test_ids(
+					array(
+						'post_type' => array( 'post', 'page' ),
+						's'         => 'o',
+					)
+				),
+				'search_one_asc' => hyscribe_test_ids(
+					array(
+						'post_type' => array( 'post', 'page' ),
+						's'         => 'o',
+						'order'     => 'ASC',
+					)
+				),
+				'search_title'   => hyscribe_test_ids(
+					array(
+						'post_type' => array( 'post', 'page' ),
+						's'         => 'o',
+						'orderby'   => 'title',
+					)
+				),
+				'search_by_rank' => hyscribe_test_ids(
+					array(
+						'post_type' => array( 'post', 'page' ),
+						's'         => 'o',
+						'orderby'   => 'relevance',
+						'order'     => 'ASC',
+					)
+				),
+				'search_two'     => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => 'hello world',
+					)
+				),
+				'search_left'    => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => 'welcome -words',
+					)
+				),
+				'search_quoted'  => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => '"hello world"',
+					)
+				),
+				'search_many'    => hyscribe_test_ids(
+					array(
+						'post_type' => array( 'post', 'page' ),
+						's'         => 'hello world welcome above below',
+					)
+				),
+				'search_empty'   => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => '',
+					)
+				),
+				'search_zero'    => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => '0',
+					)
+				),
+				'search_list'    => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => array( 'words' ),
+					)
+				),
+				'search_paged'   => hyscribe_test_ids(
+					array(
+						'post_type'      => array( 'post', 'page' ),
+						's'              => 'o',
+						'posts_per_page' => 2,
+						'paged'          => 2,
+					)
+				),
+				'date_month'     => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array(
+							'year'  => 2026,
+							'month' => 11,
+						),
+					)
+				),
+				'date_day'       => hyscribe_test_ids(
+					array(
+						'date_query' => array(
+							'year'  => '2026',
+							'month' => 11,
+							'day'   => 3,
+						),
+					)
+				),
+				'date_hour'      => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array( 'hour' => 11 ),
+					)
+				),
+				'date_clock'     => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array(
+							'hour'   => 10,
+							'minute' => 0,
+						),
+					)
+				),
+				'date_second'    => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array(
+							'minute' => 0,
+							'second' => 0,
+						),
+					)
+				),
+				'date_list'      => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array(
+							array( 'month' => 11 ),
+							array( 'day' => 2 ),
+						),
+					)
+				),
+				'date_apart'     => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array(
+							array( 'day' => 2 ),
+							array( 'day' => 3 ),
+						),
+					)
+				),
+				'date_week'      => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array( 'week' => 45 ),
+					)
+				),
+				'date_zero'      => hyscribe_test_ids(
+					array(
+						'date_query' => array( 'year' => 0 ),
+					)
+				),
+				'date_leap'      => hyscribe_test_ids(
+					array(
+						'date_query' => array(
+							'month' => 2,
+							'day'   => 29,
+						),
+					)
+				),
+				'date_none'      => hyscribe_test_ids(
+					array(
+						'date_query' => array( 'year' => 2025 ),
+					)
+				),
 			);
 		case 'users':
 			return array(
@@ -4290,6 +4638,11 @@ function hyscribe_test_reads( $group ) {
 				'writer_url'  => get_the_author_meta( 'user_url', 801 ),
 				'login'       => get_the_author_meta( 'user_login', 801 ),
 				'reader_name' => get_the_author_meta( 'display_name', 802 ),
+				'joined'      => get_the_author_meta( 'user_registered', 1 ),
+				'writer_since' => get_the_author_meta( 'user_registered', 801 ),
+				'short_since' => get_the_author_meta( 'registered', 801 ),
+				'reader_since' => get_the_author_meta( 'user_registered', 802 ),
+				'no_since'    => get_the_author_meta( 'user_registered', 999 ),
 				'no_user'     => get_the_author_meta( 'display_name', 999 ),
 				'posts'       => count_user_posts( 1, array( 'post' ), true ),
 				'both'        => count_user_posts( 801, array( 'post', 'page' ), true ),
@@ -5776,6 +6129,8 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 			'undecl'   => $context['hyscribe-test/undeclared'] ?? null,
 			'keys'     => count( $context ),
 			'inner'    => $count( $block->parsed_block['innerBlocks'] ),
+			'loop'     => var_export( in_the_loop(), true ),
+			'id'       => var_export( get_the_ID(), true ),
 		);
 		// Plain `key=value;...` text: nothing for wptexturize to change.
 		$fields = array();

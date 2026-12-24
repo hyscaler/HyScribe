@@ -219,6 +219,27 @@ pub fn get_object_taxonomies(object_type: &str, output: &str) -> Result<Value, S
     )
 }
 
+/// `get_post_type_object( $post_type )` of a type the manifest reads
+/// (`[posts] post_types` and the core ones it names, or `post`, `page` and
+/// `attachment`): its `name`, `label`, `public`, `publicly_queryable`,
+/// `hierarchical`, `exclude_from_search` and `_builtin`, or `Value::Bool(
+/// false )` for a type of the manifest that is not registered. A type the
+/// manifest does not name is refused.
+pub fn get_post_type_object(post_type: &str) -> Result<Value, SdkError> {
+    context::get("get_post_type_object", &[post_type.into()])
+}
+
+/// `get_post_types( $args, $output )`, `$args` as JSON, of the post types
+/// the manifest reads: filtered by the booleans `public`,
+/// `publicly_queryable`, `hierarchical`, `exclude_from_search` and
+/// `_builtin`; `output` is `names` (an object of each name by itself, as
+/// PHP's array is keyed) or `objects`, which [`get_post_type_object`]
+/// describes, by name.
+pub fn get_post_types(args: &str, output: &str) -> Result<Value, SdkError> {
+    let args = [Value::Json(args.into()), output.into()];
+    context::get("get_post_types", &args)
+}
+
 /// `get_term_by( $field, $value, $taxonomy )` of `slug` (a string) or `id`
 /// (a term ID): the term as [`get_term`] gives it, `Value::Bool( false )`
 /// for none.

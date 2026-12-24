@@ -11,7 +11,7 @@ use hyscribe_phpser::{json_decode, json_encode};
 use super::*;
 use crate::extensions::Theme;
 use crate::tests::classic::site_on;
-use hyscribe_render::types::Taxonomy;
+use hyscribe_render::types::{PostType, Taxonomy};
 
 /// Every post type but `secret`.
 fn open(post_type: &str) -> bool {
@@ -295,6 +295,21 @@ async fn users_are_read_when_public_on_the_site() {
     assert_eq!(note(&private, 999), "\"\"");
     let login = told(&private, "get_the_author_meta", "[\"user_login\", 802]");
     assert_eq!(login, Ok("\"\"".into()));
+    // When a user registered is told of a public user only.
+    let since = |theme: &Theme, field: &str, user: u64| {
+        let args = format!("[\"{field}\", {user}]");
+        told(theme, "get_the_author_meta", &args).unwrap()
+    };
+    assert_eq!(
+        since(&private, "user_registered", 801),
+        "\"2026-11-01 00:00:00\""
+    );
+    assert_eq!(
+        since(&private, "registered", 801),
+        "\"2026-11-01 00:00:00\""
+    );
+    assert_eq!(since(&private, "user_registered", 802), "\"\"");
+    assert_eq!(since(&private, "user_registered", 999), "\"\"");
     let home = "http:\\/\\/127.0.0.1:8081\\/";
     assert_eq!(url(&private, 801), format!("\"{home}?author=801\""));
     assert_eq!(url(&private, 802), format!("\"{home}?author=0\""));
@@ -803,4 +818,76 @@ async fn any_user_s_capabilities_are_read() {
     assert_eq!(hidden, no);
     let hidden = told(&secret, "user_can", "[1, \"delete_post\", 831]");
     assert_eq!(hidden, no);
+}
+
+/// `get_post_types()` and `get_post_type_object()` list the types core
+/// registers and those the extension registered that it may read, in the
+/// order they are registered, filtered by their booleans, as `WP_Post_Type`
+/// holds them; a type it may not read is refused, as one that is none.
+#[tokio::test(flavor = "multi_thread")]
+async fn post_types_are_discovered() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = crate::extensions::tests::reads_content().await;
+    let mut site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
+    let public = json_decode(br#"{"public":true,"hierarchical":true}"#).unwrap();
+    let hidden = json_decode(br#"{"public":false}"#).unwrap();
+    let types = vec![
+        PostType::registered("ext_pub", &public),
+        PostType::registered("ext_hid", &hidden),
+    ];
+    site.rewriter = Arc::new(crate::rewrite::Rewriter::of_types(types, Vec::new()));
+    let site = Arc::new(site);
+    let theme = Theme::default();
+    theme.read_from(&site);
+    let said = |name: &str, args: &str| told(&theme, name, args).unwrap();
+    let all = r#"{"post":"post","page":"page","attachment":"attachment","ext_pub":"ext_pub","ext_hid":"ext_hid"}"#;
+    assert_eq!(said("get_post_types", "[]"), all);
+    assert_eq!(said("get_post_types", "[[], \"names\"]"), all);
+    assert_eq!(
+        said("get_post_types", "[{\"public\":true,\"_builtin\":false}]"),
+        r#"{"ext_pub":"ext_pub"}"#
+    );
+    assert_eq!(
+        said("get_post_types", "[{\"hierarchical\":true}]"),
+        r#"{"page":"page","ext_pub":"ext_pub"}"#
+    );
+    assert_eq!(
+        said("get_post_types", "[{\"publicly_queryable\":false}]"),
+        r#"{"page":"page","ext_hid":"ext_hid"}"#
+    );
+    assert_eq!(
+        said("get_post_types", "[{\"exclude_from_search\":true}]"),
+        r#"{"ext_hid":"ext_hid"}"#
+    );
+    let objects = said("get_post_types", "[{\"_builtin\":true},\"objects\"]");
+    assert!(
+        objects.starts_with(r#"{"post":{"name":"post","label":"Posts","public":true,"#),
+        "{objects}"
+    );
+    assert!(objects.contains(r#""attachment":{"name":"attachment","label":"Media""#));
+    assert_eq!(
+        said("get_post_type_object", "[\"page\"]"),
+        r#"{"name":"page","label":"Pages","public":true,"publicly_queryable":false,"hierarchical":true,"exclude_from_search":false,"_builtin":true}"#
+    );
+    let own = said("get_post_type_object", "[\"ext_hid\"]");
+    assert!(own.contains(r#""public":false"#), "{own}");
+    assert!(own.contains(r#""exclude_from_search":true"#), "{own}");
+    assert!(own.ends_with(r#""_builtin":false}"#), "{own}");
+    // A type the manifest names that nothing registered.
+    assert_eq!(said("get_post_type_object", "[\"ext_gone\"]"), "false");
+    // The ones it may not read: the answer is the same for a type there is.
+    let refused = told(&theme, "get_post_type_object", "[\"secret\"]");
+    assert_eq!(refused, Err(UNREADABLE.into()));
+    let listed = told(&theme, "get_post_types", "[]").unwrap();
+    assert!(!listed.contains("secret"), "{listed}");
+    for (name, args) in [
+        ("get_post_types", "[1]"),
+        ("get_post_types", "[[], \"other\"]"),
+        ("get_post_types", "[{\"label\":true}]"),
+        ("get_post_types", "[{\"public\":1}]"),
+        ("get_post_types", "[[true]]"),
+        ("get_post_type_object", "[1]"),
+    ] {
+        assert_eq!(told(&theme, name, args), unserved(), "{name} {args}");
+    }
 }

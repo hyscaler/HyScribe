@@ -628,6 +628,16 @@ pub(crate) fn globals(
     let query = uri.split_once('?').map_or("", |(_, query)| query);
     // The home URL's, never the `Host` header's, which the client sets.
     let host = hyscribe_render::link::host(site.home.as_bytes());
+    // A header sent more than once, joined by commas as PHP's server
+    // interface gives it.
+    let joined = |name: header::HeaderName| {
+        let values: Vec<&[u8]> = headers
+            .get_all(name)
+            .iter()
+            .map(HeaderValue::as_bytes)
+            .collect();
+        (!values.is_empty()).then(|| values.join(&b", "[..]))
+    };
     let sent = [
         ("REQUEST_URI", Some(uri.as_bytes().to_vec())),
         (
@@ -644,6 +654,8 @@ pub(crate) fn globals(
             "HTTP_REFERER",
             headers.get(header::REFERER).map(|v| v.as_bytes().to_vec()),
         ),
+        ("HTTP_ACCEPT", joined(header::ACCEPT)),
+        ("HTTP_ACCEPT_LANGUAGE", joined(header::ACCEPT_LANGUAGE)),
         ("SERVER_NAME", Some(server_name(&host).to_vec())),
         ("HTTP_HOST", Some(host.clone())),
         ("HTTPS", crate::login::is_ssl(site).then(|| b"on".to_vec())),
@@ -1657,8 +1669,9 @@ impl hyscribe_ext::Site for Live {
                 let per_page = read.get_option("posts_per_page").await?;
                 let sticky = read.get_option("sticky_posts").await?;
                 let tree = read.get_option("category_children").await?;
+                let week = read.get_option("start_of_week").await?.to_int();
                 let per_page = per_page.to_php_string();
-                match query::wp_query(&args, &asker, (&per_page, &sticky, &tree)) {
+                match query::wp_query(&args, &asker, (&per_page, &sticky, &tree, week)) {
                     Some(asked) => found_posts(&mut read, asked).await.map(Some),
                     None => Ok(None),
                 }

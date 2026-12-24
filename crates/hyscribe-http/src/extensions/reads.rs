@@ -57,6 +57,8 @@ pub(super) const NAMES: &[&str] = &[
     "is_taxonomy_hierarchical",
     "get_taxonomies",
     "get_object_taxonomies",
+    "get_post_types",
+    "get_post_type_object",
     "get_term_by",
     "get_term_children",
     "user_can",
@@ -80,6 +82,15 @@ const CORE: [(&str, &str, &str, bool); 3] = [
     ("category", "Categories", "Category", true),
     ("post_tag", "Tags", "Tag", false),
     ("post_format", "Formats", "Format", false),
+];
+
+/// The post types core registers that an extension may read, in the order
+/// core registers them: name, label, whether `publicly_queryable` and
+/// whether hierarchical. All are public and in searches.
+const CORE_TYPES: [(&str, &str, bool, bool); 3] = [
+    ("post", "Posts", true, false),
+    ("page", "Pages", false, true),
+    ("attachment", "Media", true, false),
 ];
 
 /// Which post types an extension may read.
@@ -119,6 +130,10 @@ pub(super) fn answer(
                         b"post_content" => Ok(post.content),
                         b"post_name" => Ok(post.name),
                         b"post_mime_type" => Ok(post.mime_type.into_bytes()),
+                        b"post_date" => Ok(post.date.into_bytes()),
+                        b"post_date_gmt" => Ok(post.date_gmt.into_bytes()),
+                        b"post_modified" => Ok(post.modified.into_bytes()),
+                        b"post_modified_gmt" => Ok(post.modified_gmt.into_bytes()),
                         _ => Err(UNSERVED),
                     })
                     .transpose()?,
@@ -162,6 +177,11 @@ pub(super) fn answer(
                 b"user_nicename" => column(|user| user.nicename),
                 b"user_url" => column(|user| user.url),
                 b"user_login" => column(|user| user.login),
+                b"user_registered" | b"registered" => {
+                    Value::String(user.map_or_else(Vec::new, |user| {
+                        reads.wait(site.db.user_registered(user.id)).into_bytes()
+                    }))
+                }
                 field if NOT_META.contains(&field) => return Err(UNSERVED),
                 key => user_meta((site, reads), user.as_ref(), key),
             }
@@ -283,6 +303,35 @@ pub(super) fn answer(
                 .filter(|known| known.object_types.iter().any(|kind| *kind == object));
             output(of.collect(), args.get(1), false)?
         }
+        ("get_post_types", [] | [_] | [_, _]) => {
+            let filters = match args.first() {
+                None => &[][..],
+                Some(Value::Array(filters)) => filters,
+                Some(_) => return Err(UNSERVED),
+            };
+            let mut kept = Vec::new();
+            for each in registered_types(reads)
+                .into_iter()
+                .filter(|t| readable(&t.name))
+            {
+                if type_matches(&each, filters)? {
+                    kept.push(each);
+                }
+            }
+            type_output(kept, args.get(1))?
+        }
+        // A type the extension may not read is refused, one that is none
+        // alike, so that no answer shows which types a site has.
+        ("get_post_type_object", [Value::String(name)]) => {
+            let name = String::from_utf8_lossy(name);
+            if !readable(&name) {
+                return Err(UNREADABLE);
+            }
+            registered_types(reads)
+                .into_iter()
+                .find(|known| known.name == name)
+                .map_or(Value::Bool(false), type_value)
+        }
         // The `slug`, the `name` and the ID of a term, which `get_terms()` and
         // `get_term()` read the same way. Any other field finds none, as in
         // PHP, which also takes `Slug` for another field than `slug`.
@@ -351,7 +400,7 @@ pub(super) fn answer(
 
 /// Fields `get_the_author_meta()` reads other than as the meta key of their
 /// name: `wp_users` columns, their short names and `WP_User`'s renamed keys.
-const NOT_META: [&[u8]; 18] = [
+const NOT_META: [&[u8]; 16] = [
     b"ID",
     b"id",
     b"user_firstname",
@@ -359,7 +408,6 @@ const NOT_META: [&[u8]; 18] = [
     b"user_description",
     b"user_pass",
     b"user_email",
-    b"user_registered",
     b"user_activation_key",
     b"user_status",
     b"login",
@@ -367,7 +415,6 @@ const NOT_META: [&[u8]; 18] = [
     b"nicename",
     b"email",
     b"url",
-    b"registered",
     b"activation_key",
     b"status",
 ];
@@ -593,6 +640,97 @@ fn output(list_of: Vec<Known>, output: Option<&Value>, keyed: bool) -> Result<Va
             list_of
                 .into_iter()
                 .map(|known| (key(&known), taxonomy_value(known)))
+                .collect(),
+        )),
+        Some(_) => Err(UNSERVED),
+    }
+}
+
+/// A post type as `get_post_type_object()` answers it.
+struct KnownType {
+    name: String,
+    label: Vec<u8>,
+    public: bool,
+    queryable: bool,
+    hierarchical: bool,
+    searchable: bool,
+    builtin: bool,
+}
+
+/// The post types `get_post_types()` lists, in the order they are
+/// registered: those of [`CORE_TYPES`], then the extensions'.
+fn registered_types(reads: &Reads<'_>) -> Vec<KnownType> {
+    let core = CORE_TYPES.map(|(name, label, queryable, hierarchical)| KnownType {
+        name: name.into(),
+        label: label.into(),
+        public: true,
+        queryable,
+        hierarchical,
+        searchable: true,
+        builtin: true,
+    });
+    let own = reads.post_types().iter().map(|kind| KnownType {
+        name: kind.name.clone(),
+        label: kind.label.clone(),
+        public: kind.public,
+        queryable: kind.queryable,
+        hierarchical: kind.hierarchical,
+        searchable: !kind.exclude_from_search,
+        builtin: false,
+    });
+    core.into_iter().chain(own).collect()
+}
+
+/// The post type as the fields of `WP_Post_Type` the host reads.
+fn type_value(kind: KnownType) -> Value {
+    object(vec![
+        ("name", Value::String(kind.name.into_bytes())),
+        ("label", Value::String(kind.label)),
+        ("public", Value::Bool(kind.public)),
+        ("publicly_queryable", Value::Bool(kind.queryable)),
+        ("hierarchical", Value::Bool(kind.hierarchical)),
+        ("exclude_from_search", Value::Bool(!kind.searchable)),
+        ("_builtin", Value::Bool(kind.builtin)),
+    ])
+}
+
+/// `wp_filter_object_list( $wp_post_types, $args, 'and' )` for the boolean
+/// fields of [`type_value`].
+fn type_matches(kind: &KnownType, filters: &[(Key, Value)]) -> Result<bool, &'static str> {
+    for (key, wanted) in filters {
+        let (Key::String(key), Value::Bool(wanted)) = (key, wanted) else {
+            return Err(UNSERVED);
+        };
+        let held = match &key[..] {
+            b"public" => kind.public,
+            b"publicly_queryable" => kind.queryable,
+            b"hierarchical" => kind.hierarchical,
+            b"exclude_from_search" => !kind.searchable,
+            b"_builtin" => kind.builtin,
+            _ => return Err(UNSERVED),
+        };
+        if held != *wanted {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A list of post types as `$output` asks for it, `names` or `objects`,
+/// both keyed by name as PHP keys them.
+fn type_output(kinds: Vec<KnownType>, output: Option<&Value>) -> Result<Value, &'static str> {
+    let key = |kind: &KnownType| Key::String(kind.name.clone().into_bytes());
+    match output.map(Value::to_php_string).as_deref() {
+        None | Some(b"names") => Ok(Value::Array(
+            kinds
+                .iter()
+                .map(|kind| (key(kind), Value::String(kind.name.clone().into_bytes())))
+                .collect(),
+        )),
+        Some(b"objects") => Ok(Value::Array(
+            kinds
+                .into_iter()
+                .map(|kind| (key(&kind), type_value(kind)))
                 .collect(),
         )),
         Some(_) => Err(UNSERVED),

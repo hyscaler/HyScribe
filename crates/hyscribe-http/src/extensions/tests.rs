@@ -1359,7 +1359,7 @@ fn what_is_not_served_yet() {
     };
     assert_eq!(live.register_asset("ext", &asset), Ok(()));
     let no_page = Err("no page is being rendered".to_string());
-    assert_eq!(live.enqueue(AssetKind::Style, "h"), no_page);
+    assert_eq!(live.enqueue(AssetKind::Style, "h"), Ok(()));
     let module = hyscribe_ext::ScriptModule {
         id: "ext/h".into(),
         src: String::new(),

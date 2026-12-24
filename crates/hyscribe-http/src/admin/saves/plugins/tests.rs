@@ -3509,7 +3509,7 @@ async fn the_extension_s_links_and_reads_are_php_s() {
         replayed_reads(&config, (golden, &states), false, &[])
             .await
             .0,
-        14
+        16
     );
 }
 
@@ -3527,10 +3527,10 @@ async fn the_extension_s_catalog_taxonomies_are_php_s() {
         &config,
         (golden, &["catalog"]),
         false,
-        &["taxonomies-private", "capabilities-hidden"],
+        &["taxonomies-private", "capabilities-hidden", "types-private"],
     )
     .await;
-    assert_eq!(seen, 1);
+    assert_eq!(seen, 2);
     // `nav_menu` is no taxonomy the manifest names, and `nope` is none: PHP
     // says the one exists and the other does not, and the host refuses each
     // read of either alike, so no answer shows which taxonomies a site has.
@@ -3553,6 +3553,10 @@ async fn the_extension_s_catalog_taxonomies_are_php_s() {
     // Posts a visitor does not see: PHP lets the administrator edit a draft
     // and read a private post, an extension is told no such post is there.
     assert_eq!(refused[1], "draft=false\nprivate=false\nown_secret=false\n");
+    // Nor does a type's answer: `nav_menu_item` is no type the manifest
+    // names and `nope` is none, which the host refuses alike.
+    let not_named = r#"Err(SdkError::Failed("the post's type is not in the manifest"))"#;
+    assert_eq!(refused[2], format!("nav={not_named}\nnone={not_named}\n"));
 }
 
 /// The post IDs a page lists, by its post template's classes, or a feed's,
@@ -4288,7 +4292,17 @@ async fn the_extension_s_content_reads_are_php_s() {
     assert_eq!(refused[3], format!("content={}\n", denied(866)));
     assert_eq!(refused[4], "file=0\n");
     let unseen = r#"Err(SdkError::Failed("a visitor does not see the post"))"#;
-    let fields = ["title_attribute", "title", "excerpt", "name", "mime_type"];
+    let fields = [
+        "title_attribute",
+        "title",
+        "excerpt",
+        "name",
+        "mime_type",
+        "date",
+        "date_gmt",
+        "modified",
+        "modified_gmt",
+    ];
     let fields: String = fields
         .iter()
         .map(|field| format!("{field}={unseen}\n"))

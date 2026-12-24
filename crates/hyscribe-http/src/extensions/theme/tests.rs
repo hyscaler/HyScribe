@@ -3762,8 +3762,7 @@ async fn heads_over(
 
 /// A stylesheet for every medium is registered, and one with no
 /// dependencies served, from the folder of the extension that registered
-/// it; a handle no one registered prints nothing, as in PHP; only a page
-/// enqueues.
+/// it; a handle no one registered prints nothing, as in PHP.
 #[tokio::test(flavor = "multi_thread")]
 async fn styles_are_served_as_far_as_ported() {
     let (site, request) = hello_page("/").await;
@@ -3778,7 +3777,6 @@ async fn styles_are_served_as_far_as_ported() {
             placement: String::new(),
         };
         let head = ThemeCall::Print("wp_head".into(), Vec::new());
-        assert_eq!(theme.enqueue(AssetKind::Style, "a"), Err(NO_PAGE.into()));
         assert_eq!(theme.answer(&head), Err(NO_PAGE.into()));
         let script = Asset {
             kind: AssetKind::Script,
@@ -4127,7 +4125,7 @@ async fn scripts_are_taken_as_wp_scripts_takes_them() {
         let cycle = script("c2", "c.js", &["c1"], "");
         let refused = theme.register_asset("a-plugin", &cycle);
         assert_eq!(refused, Err("c2 would need itself".into()));
-        assert_eq!(theme.enqueue(AssetKind::Script, "lib"), Err(NO_PAGE.into()));
+        assert_eq!(theme.enqueue(AssetKind::Script, "lib"), Ok(()));
         let data = |handle: &str, key: &str, value: &str| {
             theme.add_data(AssetKind::Script, handle, (key, value))
         };
@@ -5258,7 +5256,7 @@ async fn the_request_s_page_answers_before_a_page_renders() {
         "true".into(),
         "request: false 1".into(),
         "request, published: true 7".into(),
-        format!("{:?}", Err::<(), String>(NO_PAGE.into())),
+        "Ok(())".into(),
         no_page.clone(),
         no_page.clone(),
         format!("ended: {no_page} {no_page}"),
@@ -5964,4 +5962,112 @@ async fn title_tags_print_or_answer_by_display() {
         assert_eq!(answers[4], unserved, "{name}");
         assert_eq!(answers[5], title.as_bytes(), "{name}");
     }
+}
+
+/// `is_admin_bar_showing()` answers for the page's viewer: shown to a user
+/// who has the toolbar on, never to a visitor, in an embed or an Ajax
+/// request, and always on an hs-admin screen.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_toolbar_shows_to_a_viewer_who_has_it() {
+    let (site, request) = hello_page("/").await;
+    let viewer = crate::viewer::of_user(&site, 1).await.unwrap();
+    assert!(viewer.toolbar);
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let bar = ContextCall::Conditional("is_admin_bar_showing".into(), Vec::new());
+        let shown = |theme: &Theme| theme.context(&bar, &|_| false) == Ok(Value::Bool(true));
+        assert!(!shown(&theme));
+        theme.begin_request((&site, &request), Some(viewer.clone()));
+        assert!(shown(&theme));
+        theme.end_request();
+        theme.begin_request((&site, &request), None);
+        assert!(!shown(&theme));
+        theme.end_request();
+        let embed = Request {
+            embed: true,
+            ..request.clone()
+        };
+        theme.begin_request((&site, &embed), Some(viewer.clone()));
+        assert!(!shown(&theme));
+        theme.end_request();
+        theme.begin_request((&site, &request), Some(viewer));
+        theme.doing_ajax();
+        assert!(!shown(&theme));
+        let admin = Theme::default();
+        lock(&admin.0).admin = true;
+        assert!(shown(&admin));
+    })
+    .await
+    .unwrap();
+}
+
+/// `get_registered_nav_menus()` lists the locations the theme registered,
+/// with their descriptions, none before.
+#[test]
+fn the_registered_nav_menus_are_the_themes() {
+    let theme = Theme::default();
+    let menus = ContextCall::Get("get_registered_nav_menus".into(), Vec::new());
+    assert_eq!(
+        theme.context(&menus, &|_| false),
+        Ok(Value::Array(Vec::new()))
+    );
+    let locations = vec![("primary".to_string(), "Primary menu".to_string())];
+    theme.answer(&ThemeCall::NavMenus(locations)).unwrap();
+    let key = Key::String(b"primary".to_vec());
+    let listed = Value::Array(vec![(key, Value::String(b"Primary menu".to_vec()))]);
+    assert_eq!(theme.context(&menus, &|_| false), Ok(listed));
+}
+
+/// `$content_width` is what the theme's setup set, none before.
+#[test]
+fn the_content_width_is_the_one_the_theme_set() {
+    let theme = Theme::default();
+    let width = ContextCall::Get("content_width".into(), Vec::new());
+    assert_eq!(theme.context(&width, &|_| false), Ok(Value::Null));
+    assert_eq!(theme.answer(&ThemeCall::ContentWidth(800)), Ok(Value::Null));
+    assert_eq!(theme.context(&width, &|_| false), Ok(Value::Int(800)));
+}
+
+/// A style enqueued before the page begins, as a plugin does on
+/// `template_redirect`, is queued when the page does, once and in order; a
+/// style that needs itself is refused at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_style_enqueued_before_the_page_prints_with_it() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let style = |handle: &str, deps: &[&str]| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: "a.css".into(),
+            deps: deps.iter().map(|dep| (*dep).into()).collect(),
+            version: None,
+            placement: String::new(),
+        };
+        theme.register_asset("plug", &style("base", &[])).unwrap();
+        theme
+            .register_asset("plug", &style("top", &["base"]))
+            .unwrap();
+        theme
+            .register_asset("plug", &style("loop", &["loop"]))
+            .unwrap();
+        theme.begin_request((&site, &request), None);
+        assert_eq!(theme.enqueue(AssetKind::Style, "top"), Ok(()));
+        assert!(theme.enqueue(AssetKind::Style, "loop").is_err());
+        assert!(theme.styles().is_empty());
+        theme.end_request();
+        assert!(theme.styles().is_empty());
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        let handles = |theme: &Theme| -> Vec<String> {
+            theme.styles().into_iter().map(|link| link.handle).collect()
+        };
+        assert_eq!(handles(&theme), ["base", "top"]);
+        assert_eq!(theme.enqueue(AssetKind::Style, "top"), Ok(()));
+        assert_eq!(handles(&theme), ["base", "top"]);
+        theme.end(Ok(Vec::new())).unwrap();
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        assert!(handles(&theme).is_empty());
+    })
+    .await
+    .unwrap();
 }

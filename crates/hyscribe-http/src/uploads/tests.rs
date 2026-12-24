@@ -962,6 +962,21 @@ async fn superglobals_hold_a_post_s_form_only() {
     assert_eq!(posted.server, own);
     assert_eq!(posted.get.get_str("b"), Some(&Value::String(b"2".to_vec())));
     headers.insert(header::HOST, HeaderValue::from_static("evil.test"));
+    // What the client accepts, a header sent twice joined by a comma.
+    headers.append(header::ACCEPT, HeaderValue::from_static("text/html"));
+    headers.append(header::ACCEPT, HeaderValue::from_static("*/*;q=0.8"));
+    headers.insert(
+        header::ACCEPT_LANGUAGE,
+        HeaderValue::from_static("fr-FR,fr;q=0.9"),
+    );
+    let accepted = crate::extensions::superglobals(&site, (&headers, &body, None), ("/", true)).0;
+    let accept = [
+        named("HTTP_ACCEPT", "text/html, */*;q=0.8"),
+        named("HTTP_ACCEPT_LANGUAGE", "fr-FR,fr;q=0.9"),
+    ];
+    assert_eq!(accepted.server.get(1..3), Some(&accept[..]));
+    headers.remove(header::ACCEPT);
+    headers.remove(header::ACCEPT_LANGUAGE);
     let mut secure = site_with(&[("siteurl", b"HTTPS://example.com/wp")]).await;
     secure.home = "https://example.com/blog".into();
     let server = crate::extensions::superglobals(&secure, (&headers, &body, None), ("/", true)).0;

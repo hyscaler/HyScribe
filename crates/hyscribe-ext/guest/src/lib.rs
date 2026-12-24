@@ -2856,6 +2856,8 @@ fn card(args: Vec<Value>) -> Answer {
         ("undecl", raw(context, "hyscribe-test/undeclared")),
         ("keys", members(context).to_string()),
         ("inner", inner.to_string()),
+        ("loop", loop_flag()),
+        ("id", loop_id()),
     ];
     let fields: Vec<String> = fields
         .iter()
@@ -2866,6 +2868,22 @@ fn card(args: Vec<Value>) -> Answer {
         "<i class=\"ext-bc\">{}</i>{content}",
         fields.join(";")
     ))
+}
+
+/// `in_the_loop()` as `var_export()` writes it, or what the host said.
+fn loop_flag() -> String {
+    match context::in_the_loop() {
+        Ok(flag) => flag.to_string(),
+        Err(err) => format!("{err:?}"),
+    }
+}
+
+/// `get_the_ID()` as `var_export()` writes it, or what the host said.
+fn loop_id() -> String {
+    match context::get_the_id() {
+        Ok(id) => id.map_or("false".into(), |id| id.to_string()),
+        Err(err) => format!("{err:?}"),
+    }
 }
 
 /// The number of members of the JSON object `json`.
@@ -3513,6 +3531,14 @@ fn context_classes() -> Vec<String> {
         (
             "esc_url_own",
             format::esc_url("ftp://example.com/x", Some(&["ftp"])),
+        ),
+        (
+            "esc_url_raw",
+            format::esc_url_raw("example.com/a b?x=1&y='2'", None),
+        ),
+        (
+            "esc_url_raw_own",
+            format::esc_url_raw("ftp://example.com/x?a=1&b=2", Some(&["ftp"])),
         ),
         (
             "strip",
@@ -4253,6 +4279,7 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
         &superglobals::server("REMOTE_ADDR"),
         &superglobals::server("HTTP_USER_AGENT"),
         &superglobals::server("HTTP_REFERER"),
+        &superglobals::server("HTTP_ACCEPT_LANGUAGE"),
         &superglobals::server("SERVER_PROTOCOL"),
         &superglobals::post(),
         &superglobals::files(),
@@ -5240,6 +5267,93 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                     "pages_locked",
                     found_ids(r#"{"has_password":1,"post_type":"page"}"#),
                 ),
+                ("in", found_ids(r#"{"post__in":[831,1,832,999]}"#)),
+                (
+                    "in_ordered",
+                    found_ids(r#"{"post__in":[832,1,831],"orderby":"post__in"}"#),
+                ),
+                ("not_in", found_ids(r#"{"post__not_in":[831,1]}"#)),
+                (
+                    "parent",
+                    found_ids(r#"{"post_type":"page","post_parent":834}"#),
+                ),
+                (
+                    "top",
+                    found_ids(r#"{"post_type":"page","post_parent":"0"}"#),
+                ),
+                (
+                    "parent_in",
+                    found_ids(r#"{"post_type":"page","post_parent__in":[834,0]}"#),
+                ),
+                (
+                    "parent_out",
+                    found_ids(r#"{"post_type":"page","post_parent__not_in":[834]}"#),
+                ),
+                ("author_in", found_ids(r#"{"author__in":[801,1]}"#)),
+                ("author_out", found_ids(r#"{"author__not_in":[801]}"#)),
+                (
+                    "names",
+                    found_ids(r#"{"post_name__in":["written","protected","nothing"]}"#),
+                ),
+                ("cat_in", found_ids(r#"{"category__in":[811,812]}"#)),
+                ("cat_out", found_ids(r#"{"category__not_in":[811]}"#)),
+                ("tag_in", found_ids(r#"{"tag__in":[821,822]}"#)),
+                ("tag_out", found_ids(r#"{"tag__not_in":[821]}"#)),
+                (
+                    "tax_children",
+                    found_ids(r#"{"tax_query":[{"taxonomy":"category","terms":[811]}]}"#),
+                ),
+                (
+                    "tax_flat",
+                    found_ids(
+                        r#"{"tax_query":[{"taxonomy":"category","terms":[811],"include_children":false}]}"#,
+                    ),
+                ),
+                (
+                    "tax_both",
+                    found_ids(
+                        r#"{"tax_query":{"relation":"AND","a":{"taxonomy":"category","terms":[812]},"b":{"taxonomy":"post_tag","terms":[821],"operator":"NOT IN"}}}"#,
+                    ),
+                ),
+                ("single", found_ids(r#"{"p":831}"#)),
+                ("single_text", found_ids(r#"{"p":"831"}"#)),
+                ("single_page", found_ids(r#"{"p":834}"#)),
+                ("single_typed", found_ids(r#"{"p":834,"post_type":"page"}"#)),
+                ("single_locked", found_ids(r#"{"p":832}"#)),
+                ("single_private", found_ids(r#"{"p":833}"#)),
+                ("single_asked", found_ids(r#"{"p":833,"post_status":"private"}"#)),
+                ("single_paged", found_ids(r#"{"p":831,"posts_per_page":1,"nopaging":false}"#)),
+                ("single_none", found_ids(r#"{"p":999}"#)),
+                ("single_zero", found_ids(r#"{"p":0}"#)),
+                ("single_minus", found_ids(r#"{"p":-4}"#)),
+                ("single_float", found_ids(r#"{"p":831.9}"#)),
+                ("single_list", found_ids(r#"{"p":[831]}"#)),
+                ("search_words", found_ids(r#"{"post_type":"post","s":"words"}"#)),
+                ("search_locked", found_ids(r#"{"post_type":"post","s":"protected"}"#)),
+                ("search_pages", found_ids(r#"{"post_type":"page","s":"below"}"#)),
+                ("search_one", found_ids(r#"{"post_type":["post","page"],"s":"o"}"#)),
+                ("search_one_asc", found_ids(r#"{"post_type":["post","page"],"s":"o","order":"ASC"}"#)),
+                ("search_title", found_ids(r#"{"post_type":["post","page"],"s":"o","orderby":"title"}"#)),
+                ("search_by_rank", found_ids(r#"{"post_type":["post","page"],"s":"o","orderby":"relevance","order":"ASC"}"#)),
+                ("search_two", found_ids(r#"{"post_type":"post","s":"hello world"}"#)),
+                ("search_left", found_ids(r#"{"post_type":"post","s":"welcome -words"}"#)),
+                ("search_quoted", found_ids(r#"{"post_type":"post","s":"\"hello world\""}"#)),
+                ("search_many", found_ids(r#"{"post_type":["post","page"],"s":"hello world welcome above below"}"#)),
+                ("search_empty", found_ids(r#"{"post_type":"post","s":""}"#)),
+                ("search_zero", found_ids(r#"{"post_type":"post","s":"0"}"#)),
+                ("search_list", found_ids(r#"{"post_type":"post","s":["words"]}"#)),
+                ("search_paged", found_ids(r#"{"post_type":["post","page"],"s":"o","posts_per_page":2,"paged":2}"#)),
+                ("date_month", found_ids(r#"{"post_type":["post","page"],"date_query":{"year":2026,"month":11}}"#)),
+                ("date_day", found_ids(r#"{"date_query":{"year":"2026","month":11,"day":3}}"#)),
+                ("date_hour", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":11}}"#)),
+                ("date_clock", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":10,"minute":0}}"#)),
+                ("date_second", found_ids(r#"{"post_type":["post","page"],"date_query":{"minute":0,"second":0}}"#)),
+                ("date_list", found_ids(r#"{"post_type":["post","page"],"date_query":[{"month":11},{"day":2}]}"#)),
+                ("date_apart", found_ids(r#"{"post_type":["post","page"],"date_query":[{"day":2},{"day":3}]}"#)),
+                ("date_week", found_ids(r#"{"post_type":["post","page"],"date_query":{"week":45}}"#)),
+                ("date_zero", found_ids(r#"{"date_query":{"year":0}}"#)),
+                ("date_leap", found_ids(r#"{"date_query":{"month":2,"day":29}}"#)),
+                ("date_none", found_ids(r#"{"date_query":{"year":2025}}"#)),
             ]
         }
         "users" => {
@@ -5252,6 +5366,11 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("writer_url", meta("user_url", 801)),
                 ("login", meta("user_login", 801)),
                 ("reader_name", meta("display_name", 802)),
+                ("joined", meta("user_registered", 1)),
+                ("writer_since", meta("user_registered", 801)),
+                ("short_since", meta("registered", 801)),
+                ("reader_since", meta("user_registered", 802)),
+                ("no_since", meta("user_registered", 999)),
                 ("no_user", meta("display_name", 999)),
                 ("posts", counted(reads::count_user_posts(1, &["post"]))),
                 (
@@ -5458,6 +5577,36 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             ));
             lines
         }
+        // The post types the manifest reads, as the plugin prints them.
+        "types" => {
+            let names = |args: &str| reads::get_post_types(args, "names");
+            let objects = |args: &str| reads::get_post_types(args, "objects");
+            vec![
+                ("all", names("{}")),
+                ("public", names(r#"{"public":true}"#)),
+                ("hierarchical", names(r#"{"hierarchical":true}"#)),
+                ("builtin", names(r#"{"_builtin":true,"public":true}"#)),
+                ("own", names(r#"{"_builtin":false}"#)),
+                ("searchable", names(r#"{"exclude_from_search":false}"#)),
+                ("queryable", names(r#"{"publicly_queryable":true,"_builtin":false}"#)),
+                ("objects", objects(r#"{"_builtin":true}"#)),
+                ("own_objects", objects(r#"{"_builtin":false}"#)),
+                ("post", reads::get_post_type_object("post")),
+                ("page", reads::get_post_type_object("page")),
+                ("attachment", reads::get_post_type_object("attachment")),
+                ("product", reads::get_post_type_object("ext_product")),
+                ("gadget", reads::get_post_type_object("ext_gadget")),
+                ("doc", reads::get_post_type_object("ext_doc")),
+                ("item", reads::get_post_type_object("ext_item")),
+                ("note", reads::get_post_type_object("ext_note")),
+                ("none_match", names(r#"{"public":false,"hierarchical":true}"#)),
+            ]
+        }
+        // What the manifest does not let it read, as nothing: no type shows.
+        "types-private" => vec![
+            ("nav", reads::get_post_type_object("nav_menu_item")),
+            ("none", reads::get_post_type_object("nope")),
+        ],
         // What the manifest does not let it read: PHP answers all of these.
         "taxonomies-private" => vec![
             ("exists", reads::taxonomy_exists("nav_menu").map(boolean)),
@@ -5571,6 +5720,10 @@ fn lookups_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("excerpt", field("post_excerpt")),
                 ("name", field("post_name")),
                 ("mime_type", field("post_mime_type")),
+                ("date", field("post_date")),
+                ("date_gmt", field("post_date_gmt")),
+                ("modified", field("post_modified")),
+                ("modified_gmt", field("post_modified_gmt")),
             ]
         }
         "balance" => BALANCED
@@ -5811,6 +5964,8 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_the_author_meta("display_name", 1),
         &reads::get_the_author_meta("user_nicename", 1),
         &reads::get_the_author_meta("user_url", 1),
+        &reads::get_the_author_meta("user_registered", 1),
+        &reads::get_the_author_meta("registered", 1),
         &reads::get_the_author_meta("user_login", 1),
         &reads::get_the_author_meta("user_pass", 1),
         &context::get("get_the_author_meta", &[]),
@@ -7529,6 +7684,24 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(r#"{"post_status":["publish","ext_closed"]}"#)),
         &ids(raw_query::posts(r#"{"post_status":"publish,ext_hold"}"#)),
         &ids(raw_query::posts(r#"{"post_status":"publish"}"#)),
+        &ids(raw_query::posts(
+            r#"{"post__in":[1,2],"author__in":[1],"tax_query":[{"taxonomy":"category","terms":[1]}]}"#,
+        )),
+        &ids(raw_query::posts(&format!(
+            r#"{{"post__in":[{}1]}}"#,
+            "1,".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{{"taxonomy":"category","terms":[{}1]}}]}}"#,
+            "1,".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{}[]]}}"#,
+            "[],".repeat(256)
+        ))),
+        &ids(raw_query::posts(
+            r#"{"tax_query":[{"taxonomy":"secret_tax","terms":[1]},"x"]}"#,
+        )),
         &post(1),
         &post(3),
         &post(9),

@@ -142,26 +142,90 @@ impl Thread {
         list.walk(&top)
     }
 
-    /// `get_previous_comments_link( $label )`.
-    pub(crate) fn older(&self, context: &Context<'_>, label: &str) -> Option<String> {
-        let page = self.page.page;
-        (context.request.singular && page > 1).then(|| comments_link(context, page - 1, 0, label))
+    /// The comments of a post whose password was not given: none.
+    pub(crate) fn empty() -> Thread {
+        Thread {
+            all: Vec::new(),
+            held: HashSet::new(),
+            top: Vec::new(),
+            page: Cpage {
+                page: 0,
+                truthy: false,
+                set: false,
+            },
+            max_pages: 0,
+            link_page: 0,
+        }
     }
 
-    /// `get_next_comments_link( $label )`: a page count the comment query
-    /// did not make is 1, of a post with comments.
-    pub(crate) fn newer(&self, context: &Context<'_>, label: &str) -> Option<String> {
+    /// The `cpage` query var as the comment tags read it: the page, 1 for
+    /// none.
+    pub(crate) fn cpage_or_first(&self) -> i64 {
+        if self.page.truthy { self.page.page } else { 1 }
+    }
+
+    /// `get_comment_pages_count()`: none where the page shows no comments.
+    pub(crate) fn comment_pages(&self) -> i64 {
+        if self.top.is_empty() { 0 } else { self.pages() }
+    }
+
+    /// `get_previous_comments_link( $label )`.
+    pub(crate) fn older(&self, context: &Context<'_>, label: &str) -> Option<String> {
+        previous_link(context, self.page.page, label)
+    }
+
+    /// `get_next_comments_link( $label, $max_page )`: a page count the
+    /// comment query did not make is 1, of a post with comments.
+    pub(crate) fn newer(
+        &self,
+        context: &Context<'_>,
+        label: &str,
+        max_page: i64,
+    ) -> Option<String> {
         let next = if self.page.truthy { self.page.page } else { 1 } + 1;
-        let max = self.pages();
-        (context.request.singular && next <= max).then(|| comments_link(context, next, max, label))
+        let max = if max_page != 0 {
+            max_page
+        } else {
+            self.pages()
+        };
+        (context.request.singular && next <= max)
+            .then(|| comments_link(context, (next, max), label, "next_comments_link_attributes"))
     }
 }
 
-/// A comments page link, `max_page` 0 for the previous one.
-fn comments_link(context: &Context<'_>, page: i64, max_page: i64, label: &str) -> String {
+/// `get_previous_comments_link( $label )` from the page the request names:
+/// where no comments were set up that is `cpage` as it is.
+pub(crate) fn previous_link(context: &Context<'_>, page: i64, label: &str) -> Option<String> {
+    (context.request.singular && page > 1).then(|| {
+        comments_link(
+            context,
+            (page - 1, 0),
+            label,
+            "previous_comments_link_attributes",
+        )
+    })
+}
+
+/// The `cpage` query var as `get_previous_comments_link()` reads it with no
+/// comments set up.
+pub(crate) fn request_cpage(context: &Context<'_>) -> i64 {
+    cpage_var(context, 0).page
+}
+
+/// A comments page link of `(page, max_page)`, `max_page` 0 for the
+/// previous one.
+fn comments_link(
+    context: &Context<'_>,
+    (page, max_page): (i64, i64),
+    label: &str,
+    hook: &str,
+) -> String {
+    let attributes = hyscribe_model::hooks::apply_filters(hook, String::new(), &[]);
+    let label = crate::formatting::encode_ampersands(label.as_bytes(), false);
     format!(
-        "<a href=\"{}\" >{label}</a>",
-        String::from_utf8_lossy(&esc_url(&comments_pagenum_link(context, page, max_page)))
+        "<a href=\"{}\" {attributes}>{}</a>",
+        String::from_utf8_lossy(&esc_url(&comments_pagenum_link(context, page, max_page))),
+        String::from_utf8_lossy(&label)
     )
 }
 
@@ -182,7 +246,7 @@ fn comments_template(context: &Context<'_>, post: &Post) -> Vec<u8> {
         });
     } else {
         let previous = thread.older(context, "&laquo; Older Comments");
-        let next = thread.newer(context, "Newer Comments &raquo;");
+        let next = thread.newer(context, "Newer Comments &raquo;", 0);
         let nav = format!(
             "\t<div class=\"navigation\">\n\t\t<div class=\"alignleft\">{}</div>\n\t\t<div class=\"alignright\">{}</div>\n\t</div>",
             previous.unwrap_or_default(),
@@ -440,11 +504,26 @@ impl List<'_, '_> {
             avatar = String::from_utf8_lossy(&avatar),
             author = String::from_utf8_lossy(&author),
             href = String::from_utf8_lossy(&esc_url(&link)),
-            c = when("c"),
-            date = when_in("date_format"),
-            time = when_in("time_format"),
+            c = String::from_utf8_lossy(&super::get_comment_time(
+                comment,
+                b"c",
+                when("c").into_bytes()
+            )),
+            date = String::from_utf8_lossy(&super::get_comment_date(
+                comment,
+                b"",
+                when_in("date_format").into_bytes()
+            )),
+            time = String::from_utf8_lossy(&super::get_comment_time(
+                comment,
+                b"",
+                when_in("time_format").into_bytes()
+            )),
             text = String::from_utf8_lossy(&text),
             edit = String::from_utf8_lossy(&edit),
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

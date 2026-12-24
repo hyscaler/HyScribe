@@ -12,6 +12,7 @@ pub mod page;
 pub mod settings;
 
 use hyscribe_auth::caps::post_type_exists;
+use hyscribe_model::hooks;
 use hyscribe_phpser::Value;
 
 use crate::admin_bar::BarSite;
@@ -44,8 +45,7 @@ pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Ta
             }
             kind = value;
         }
-        return ["post", "page"]
-            .contains(&kind.as_str())
+        return (["post", "page"].contains(&kind.as_str()) && block_editor(&kind, 0))
             .then_some(Target::New(kind));
     }
     let args = AttachmentArgs::parse(query, None).filter(|args| args.message.is_none())?;
@@ -55,8 +55,44 @@ pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Ta
     let editable = ["post", "page"].contains(&post.post_type.as_str())
         && site.can_post("edit_post", &post)
         && post.status != "trash"
-        && lock_holder(site, &post).is_none();
+        && lock_holder(site, &post).is_none()
+        && block_editor(&post.post_type, post.id);
     editable.then(|| Target::Edit(Box::new(post)))
+}
+
+/// Whether `post.php` and `post-new.php` show the block editor for the post
+/// `id` (none yet for a new one) of `kind`, as an extension's filters leave
+/// it: `replace_editor` true leaves the screen to the extension, and a
+/// `use_block_editor_for_post_type` or `use_block_editor_for_post` answer
+/// that is empty sends it to the classic editor. HyScribe has no screen for
+/// either, so those answer as not ported.
+fn block_editor(kind: &str, id: u64) -> bool {
+    let post = Value::Int(i64::try_from(id).unwrap_or_default());
+    let taken = hooks::apply_filters_taking_any("replace_editor", Value::Bool(false), || {
+        vec![post.clone()]
+    });
+    if taken == Value::Bool(true) {
+        return false;
+    }
+    let by_type = by_post_type(kind);
+    let by_post =
+        hooks::apply_filters_taking_any("use_block_editor_for_post", by_type, || vec![post]);
+    !by_post.is_empty()
+}
+
+/// `use_block_editor_for_post_type()` of a post or a page: the filter's
+/// answer, true when no extension changes it.
+fn by_post_type(kind: &str) -> Value {
+    let kind = Value::String(kind.as_bytes().to_vec());
+    hooks::apply_filters_taking_any("use_block_editor_for_post_type", Value::Bool(true), || {
+        vec![kind]
+    })
+}
+
+/// Whether the block editor is a post type's editor, as the Quick Draft
+/// form asks before it wraps its content in a paragraph block.
+pub fn use_block_editor_for_post_type(kind: &str) -> bool {
+    !by_post_type(kind).is_empty()
 }
 
 /// `post-new.php` with the query `query`: the redirect of attachments to Add

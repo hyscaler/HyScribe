@@ -20,6 +20,8 @@ struct Fixture {
     edit: Option<&'static [u8]>,
     /// What `get_page_by_path()` finds: path, post type and ID.
     paths: &'static [(&'static str, &'static str, u64)],
+    /// The logged in viewer.
+    user: Option<crate::site::LoggedIn>,
 }
 
 impl Site for Fixture {
@@ -56,6 +58,10 @@ impl Site for Fixture {
 
     fn edit_post_link(&self, _: u64) -> Option<Vec<u8>> {
         self.edit.map(<[u8]>::to_vec)
+    }
+
+    fn logged_in(&self, _: u64) -> Option<crate::site::LoggedIn> {
+        self.user.clone()
     }
 
     fn toolbar(&self, _: &Request, theme: &ClassicBar) -> String {
@@ -230,6 +236,8 @@ fn conditional(
         theme_json: true,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
     };
     classic().is(&scope, name, args)
 }
@@ -257,6 +265,8 @@ fn language_attributes_follow_the_document_type() {
             theme_json: true,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
         };
         let printed = classic().print(&scope, ("language_attributes", &args));
         String::from_utf8(printed.unwrap()).unwrap()
@@ -294,6 +304,8 @@ fn unported_arguments_are_unserved() {
         theme_json: true,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
     };
     let mut page = classic();
     let print = |page: &mut Classic, name: &str, args: &[Value]| page.print(&scope, (name, args));
@@ -302,8 +314,11 @@ fn unported_arguments_are_unserved() {
     let classes = print(&mut page, "body_class", &[text("")]).unwrap();
     assert_eq!(classes, b"class=\"wp-embed-responsive wp-theme-t\"");
     assert_eq!(page.get(&scope, "the_title", &[]), Err(Unserved));
-    // No menu falls back to `wp_page_menu()`, which is not ported.
-    assert_eq!(page.get(&scope, "wp_nav_menu", &[]), Err(Unserved));
+    // No menu falls back to `wp_page_menu()`, here of no pages.
+    assert_eq!(
+        page.get(&scope, "wp_nav_menu", &[]),
+        Ok(text("<div class=\"menu\"></div>\n"))
+    );
 }
 
 /// `body_class()` adds `custom-background` after the toolbar's classes
@@ -326,6 +341,8 @@ fn a_changed_background_is_a_body_class() {
             theme_json: true,
             has_template: &|_| true,
             custom_background: background,
+            header: &|| None,
+            mods: &|_, default| Ok(default),
         };
         let mut page = classic();
         let printed = page.print(&scope, ("body_class", &[]));
@@ -362,6 +379,8 @@ fn the_page_context_answers_its_values() {
             theme_json: true,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
         };
         classic().get(&scope, name, args)
     };
@@ -502,6 +521,8 @@ fn a_post_without_categories_is_uncategorized() {
         theme_json: true,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
     };
     let mut page = classic();
     page.the_post();
@@ -533,6 +554,8 @@ fn on_page<R>(
         theme_json: false,
         has_template: &|_| files,
         custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
     };
     let mut page = classic();
     page.the_post();
@@ -666,7 +689,7 @@ fn comments_template_needs_the_theme_s_file() {
         password: "x".into(),
         ..post(1, "post")
     };
-    assert_eq!(comments(vec![locked], true), Err(Unserved));
+    assert_eq!(comments(vec![locked], true), Ok(text("comments.php")));
 }
 
 /// `wp_body_open()` prints nothing of its own for a site with no toolbar,
@@ -796,7 +819,7 @@ fn comment_form_takes_the_reply_title_arguments() {
     let html = String::from_utf8(named.unwrap()).unwrap();
     assert!(html.contains("<h5 id=\"b\">"), "{html}");
     assert!(html.contains("</h5>"), "{html}");
-    assert_eq!(form(vec![("class_form", "x")]), Err(Unserved));
+    assert!(form(vec![("class_form", "x")]).is_ok());
 }
 
 /// A site that does not show the toolbar prints none.
@@ -836,7 +859,7 @@ fn the_comment_form_takes_its_titles() {
     .unwrap();
     let html = String::from_utf8(titled).unwrap();
     assert!(html.contains("<h9>Say hi</h9>"), "{html}");
-    assert_eq!(form(vec![(key("class_form"), text("x"))]), Err(Unserved));
+    assert!(form(vec![(key("class_form"), text("x"))]).is_ok());
 }
 
 /// `$wp_registered_sidebars`' entry keeps the defaults in their order, each
@@ -1211,6 +1234,456 @@ fn the_conditional_tags_name_a_post_or_a_term() {
     );
 }
 
+/// The text helpers answer as PHP does (`reference/theme-tags/tags.php`
+/// records them over the pages), and refuse what they do not port.
+#[test]
+fn text_helpers_answer_and_refuse() {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let call = |name: &str, args: &[Value]| text_tag(name, args);
+    assert_eq!(call("nope", &[]), None);
+    assert_eq!(
+        call(
+            "wp_trim_words",
+            &[text("a b c"), Value::Int(2), Value::Null]
+        ),
+        Some(Ok(text("a b&hellip;")))
+    );
+    assert_eq!(
+        call("wp_trim_words", &[text("a b c"), Value::Int(2), text("!")]),
+        Some(Ok(text("a b!")))
+    );
+    assert_eq!(call("wp_trim_words", &[Value::Int(1)]), Some(Err(Unserved)));
+    assert_eq!(
+        call("wpautop", &[text("a\nb"), Value::Bool(false)]),
+        Some(Ok(text("<p>a\nb</p>\n")))
+    );
+    assert_eq!(
+        call("is_email", &[text("a@b.co")]),
+        Some(Ok(text("a@b.co")))
+    );
+    assert_eq!(call("is_email", &[text("a")]), Some(Ok(Value::Bool(false))));
+    let number =
+        |value: Value, decimals: i64| call("number_format_i18n", &[value, Value::Int(decimals)]);
+    assert_eq!(
+        number(Value::Int(1234567), 2),
+        Some(Ok(text("1,234,567.00")))
+    );
+    assert_eq!(number(text("-12"), 0), Some(Ok(text("-12"))));
+    assert_eq!(number(Value::Bool(true), 0), Some(Ok(text("1"))));
+    assert_eq!(number(Value::Null, 0), Some(Ok(text("0"))));
+    assert_eq!(number(text("1.5"), 0), Some(Err(Unserved)));
+    assert_eq!(number(text(""), 0), Some(Err(Unserved)));
+    assert_eq!(number(text("99999999999999999999"), 0), Some(Err(Unserved)));
+    assert_eq!(number(Value::Array(Vec::new()), 0), Some(Err(Unserved)));
+}
+
+/// The login and logout tags: a visitor's links, a logged in viewer's logout
+/// link with their own nonce and the admin link, and the filters.
+#[test]
+fn login_and_logout_tags_follow_the_viewer() {
+    let visitor = Fixture {
+        options: HashMap::from([
+            ("siteurl", &b"http://s.test"[..]),
+            ("users_can_register", b"1"),
+        ]),
+        ..Fixture::default()
+    };
+    let member = Fixture {
+        user: Some(crate::site::LoggedIn {
+            login: b"http://s.test/hs-login".to_vec(),
+            logout_nonce: "abc123".into(),
+            admin: b"http://s.test/hs-admin/".to_vec(),
+            read: true,
+            ..crate::site::LoggedIn::default()
+        }),
+        ..Fixture::default()
+    };
+    let closed = Fixture {
+        user: Some(crate::site::LoggedIn {
+            read: false,
+            ..member.user.clone().unwrap()
+        }),
+        ..Fixture::default()
+    };
+    let request = Request::default();
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let run = |site: &Fixture, name: &str, args: &[Value]| {
+        let scope = Scope {
+            theme: &theme,
+            site,
+            request: &request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
+        };
+        classic().get(&scope, name, args)
+    };
+    let said = |value: Result<Value, Unserved>| match value {
+        Ok(Value::String(text)) => String::from_utf8(text).unwrap(),
+        other => format!("{other:?}"),
+    };
+    let quiet = Value::Bool(false);
+    assert_eq!(
+        said(run(&visitor, "wp_login_url", &[])),
+        "http://s.test/wp-login.php"
+    );
+    assert_eq!(
+        said(run(
+            &visitor,
+            "wp_login_url",
+            &[text("/a b/?x=1&y"), Value::Int(1)]
+        )),
+        "http://s.test/wp-login.php?redirect_to=%2Fa+b%2F%3Fx%3D1%26y&reauth=1"
+    );
+    assert_eq!(
+        said(run(&visitor, "wp_login_url", &[text("0")])),
+        "http://s.test/wp-login.php"
+    );
+    assert_eq!(
+        said(run(&visitor, "wp_registration_url", &[])),
+        "http://s.test/wp-login.php?action=register"
+    );
+    assert_eq!(said(run(&visitor, "wp_logout_url", &[])), "Err(Unserved)");
+    assert_eq!(
+        said(run(
+            &visitor,
+            "wp_loginout",
+            &[text("/back/"), quiet.clone()]
+        )),
+        "<a href=\"http://s.test/wp-login.php?redirect_to=%2Fback%2F\">Log in</a>"
+    );
+    assert_eq!(run(&visitor, "wp_loginout", &[]), Ok(Value::Null));
+    assert_eq!(
+        said(run(
+            &visitor,
+            "wp_register",
+            &[text("<p>"), text("</p>"), quiet.clone()]
+        )),
+        "<p><a href=\"http://s.test/wp-login.php?action=register\">Register</a></p>"
+    );
+    assert_eq!(
+        said(run(
+            &Fixture::default(),
+            "wp_register",
+            &[text(""), text(""), quiet.clone()]
+        )),
+        ""
+    );
+    assert_eq!(
+        said(run(&member, "wp_logout_url", &[text("/back/")])),
+        "http://s.test/hs-login?action=logout&amp;redirect_to=%2Fback%2F&amp;_wpnonce=abc123"
+    );
+    assert_eq!(
+        said(run(&member, "wp_logout_url", &[])),
+        "http://s.test/hs-login?action=logout&amp;_wpnonce=abc123"
+    );
+    assert_eq!(
+        said(run(&member, "wp_loginout", &[text(""), quiet.clone()])),
+        "<a href=\"http://s.test/hs-login?action=logout&#038;_wpnonce=abc123\">Log out</a>"
+    );
+    assert_eq!(
+        said(run(
+            &member,
+            "wp_register",
+            &[Value::Null, Value::Null, quiet.clone()]
+        )),
+        "<a href=\"http://s.test/hs-admin/\">Site Admin</a>"
+    );
+    assert_eq!(
+        said(run(
+            &closed,
+            "wp_register",
+            &[text(""), text(""), quiet.clone()]
+        )),
+        ""
+    );
+    let (found, fired) = hyscribe_testkit::hooks::recorded(
+        &[
+            ("loginout", text("L")),
+            ("register", text("R")),
+            ("login_url", text("U")),
+        ],
+        || {
+            [
+                run(&visitor, "wp_loginout", &[text(""), quiet.clone()]),
+                run(
+                    &visitor,
+                    "wp_register",
+                    &[text(""), text(""), quiet.clone()],
+                ),
+                run(&visitor, "wp_login_url", &[]),
+            ]
+        },
+    );
+    assert_eq!(found, [Ok(text("L")), Ok(text("R")), Ok(text("U"))]);
+    assert_eq!(fired[0].0, "login_url");
+    let scope_is = |site: &Fixture| {
+        let scope = Scope {
+            theme: &theme,
+            site,
+            request: &request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
+        };
+        classic().is(&scope, "is_user_logged_in", &[])
+    };
+    assert_eq!(scope_is(&visitor), Ok(false));
+    assert_eq!(scope_is(&member), Ok(true));
+}
+
+/// A custom header's tags over the support and mods given: what is not
+/// served says so, and the video and its callback follow the support.
+#[test]
+fn header_tags_follow_the_support_and_mods() {
+    let site = Fixture {
+        options: HashMap::from([("siteurl", &b"https://s.test"[..])]),
+        ..Fixture::default()
+    };
+    let request = Request::default();
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let support = |pairs: &[(&str, Value)]| -> Vec<(Key, Value)> {
+        let mut args: Vec<(Key, Value)> = pairs
+            .iter()
+            .map(|(name, value)| (key(name), value.clone()))
+            .collect();
+        for (name, value) in [
+            ("default-image", text("")),
+            ("width", Value::Int(10)),
+            ("height", Value::Int(20)),
+            ("default-text-color", text("abc")),
+            ("header-text", Value::Bool(true)),
+            ("video", Value::Bool(false)),
+            ("video-active-callback", text("is_front_page")),
+        ] {
+            if !args.iter().any(|(known, _)| *known == key(name)) {
+                args.push((key(name), value));
+            }
+        }
+        args
+    };
+    let run = |args: Option<Vec<(Key, Value)>>, mods: &[(&str, Value)], name: &str| {
+        let mods: Vec<(String, Value)> = mods
+            .iter()
+            .map(|(n, v)| (n.to_string(), v.clone()))
+            .collect();
+        let header = move || args.clone();
+        let read = |name: &str, default: Value| {
+            Ok(mods
+                .iter()
+                .find(|(n, _)| n == name)
+                .map_or(default, |(_, v)| v.clone()))
+        };
+        let scope = Scope {
+            theme: &theme,
+            site: &site,
+            request: &request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+            header: &header,
+            mods: &read,
+        };
+        let mut page = classic();
+        let print = page.print(&scope, (name, &[]));
+        let got = page.get(&scope, name, &[]);
+        (print, got)
+    };
+    let said = |answer: Result<Value, Unserved>| match answer {
+        Ok(Value::String(text)) => String::from_utf8(text).unwrap(),
+        other => format!("{other:?}"),
+    };
+    let is_text = |answer: Result<Vec<u8>, Unserved>| match answer {
+        Ok(text) => String::from_utf8(text).unwrap(),
+        other => format!("{other:?}"),
+    };
+    // No support: nothing is set, and a header text is not shown.
+    assert_eq!(
+        said(run(None, &[], "get_header_image").1),
+        "Ok(Bool(false))"
+    );
+    assert_eq!(
+        run(None, &[], "display_header_text").1,
+        Ok(Value::Bool(false))
+    );
+    assert_eq!(run(None, &[], "has_header_image").1, Ok(Value::Bool(false)));
+    assert_eq!(
+        run(None, &[], "is_header_video_active").1,
+        Ok(Value::Bool(false))
+    );
+    let plain = Some(support(&[("default-image", text("http://x.test/h.jpg"))]));
+    assert_eq!(
+        said(run(plain.clone(), &[], "get_header_image").1),
+        "https://x.test/h.jpg".replace("https", "http")
+    );
+    assert_eq!(
+        is_text(run(plain.clone(), &[], "header_image").0),
+        "http://x.test/h.jpg"
+    );
+    assert_eq!(
+        is_text(run(plain.clone(), &[], "header_textcolor").0),
+        "abc"
+    );
+    assert_eq!(
+        is_text(
+            run(
+                plain.clone(),
+                &[("header_textcolor", text("blank"))],
+                "header_textcolor"
+            )
+            .0
+        ),
+        "blank"
+    );
+    assert_eq!(
+        run(
+            plain.clone(),
+            &[("header_textcolor", text("blank"))],
+            "display_header_text"
+        )
+        .1,
+        Ok(Value::Bool(false))
+    );
+    let off = Some(support(&[("header-text", Value::Bool(false))]));
+    assert_eq!(
+        run(off, &[], "display_header_text").1,
+        Ok(Value::Bool(false))
+    );
+    // Uploaded random headers, a default image of the theme's directories
+    // and a media library image are not served.
+    let upload = [("header_image", text("random-uploaded-image"))];
+    assert_eq!(
+        run(plain.clone(), &upload, "get_header_image").1,
+        Err(Unserved)
+    );
+    assert_eq!(
+        run(plain.clone(), &upload, "get_custom_header").1,
+        Err(Unserved)
+    );
+    let themed = Some(support(&[("default-image", text("%s/h.jpg"))]));
+    assert_eq!(run(themed, &[], "get_custom_header").1, Err(Unserved));
+    let library = [(
+        "header_image_data",
+        Value::Array(vec![(key("attachment_id"), Value::Int(5))]),
+    )];
+    let with_image = [
+        ("header_image", text("http://x.test/a.jpg")),
+        library[0].clone(),
+    ];
+    assert_eq!(
+        run(plain.clone(), &with_image, "get_header_image_tag").1,
+        Err(Unserved)
+    );
+    assert_eq!(
+        run(plain.clone(), &with_image, "the_header_image_tag").0,
+        Err(Unserved)
+    );
+    // An image with no URL has no tag and no markup.
+    assert_eq!(is_text(run(None, &[], "the_header_image_tag").0), "");
+    assert_eq!(is_text(run(None, &[], "the_custom_header_markup").0), "");
+    assert_eq!(is_text(run(None, &[], "header_image").0), "");
+    assert_eq!(is_text(run(None, &[], "the_header_video_url").0), "");
+    // The header video: shown on the front page only, by default.
+    let video = Some(support(&[("video", Value::Bool(true))]));
+    let url = [("external_header_video", text("https://x.test/v.mp4"))];
+    assert_eq!(
+        is_text(run(video.clone(), &url, "the_header_video_url").0),
+        "http://x.test/v.mp4"
+    );
+    assert_eq!(
+        run(video.clone(), &url, "has_header_video").1,
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(
+        run(video.clone(), &[], "has_header_video").1,
+        Ok(Value::Bool(false))
+    );
+    assert_eq!(
+        run(video.clone(), &url, "has_custom_header").1,
+        Ok(Value::Bool(false))
+    );
+    assert_eq!(
+        run(plain.clone(), &url, "has_custom_header").1,
+        Ok(Value::Bool(true))
+    );
+    let front = Some(support(&[
+        ("video", Value::Bool(true)),
+        ("video-active-callback", text("")),
+    ]));
+    assert_eq!(
+        run(front.clone(), &url, "has_custom_header").1,
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(
+        run(front.clone(), &url, "is_header_video_active").1,
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(
+        run(front, &url, "the_custom_header_markup").0,
+        Err(Unserved)
+    );
+    // A callback of the theme's own is PHP that is not run.
+    let own = Some(support(&[
+        ("video", Value::Bool(true)),
+        ("video-active-callback", text("my_theme_video_on")),
+    ]));
+    assert_eq!(run(own, &url, "is_header_video_active").1, Err(Unserved));
+    let named = Some(support(&[
+        ("video", Value::Bool(true)),
+        ("video-active-callback", text("is_home")),
+    ]));
+    assert_eq!(
+        run(named, &url, "is_header_video_active").1,
+        Ok(Value::Bool(false))
+    );
+    // The tags it has no such arguments for, and the filters.
+    let mut page = classic();
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    assert_eq!(
+        page.get(&scope, "get_header_image", &[Value::Int(1)]),
+        Err(Unserved)
+    );
+    let answers = [
+        ("get_header_image", Value::Int(3)),
+        ("is_header_video_active", Value::Bool(true)),
+    ];
+    let (got, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+        (
+            page.get(&scope, "get_header_image", &[]),
+            page.is(&scope, "is_header_video_active", &[]),
+        )
+    });
+    assert_eq!(got.0, Ok(Value::Bool(false)));
+    assert_eq!(got.1, Ok(false));
+    assert_eq!(fired[0].0, "get_header_image");
+}
+
 /// Posts that tags name by ID, which a viewer sees by their status, type and
 /// what they may read.
 struct Shelf {
@@ -1451,6 +1924,8 @@ fn on_site<R>(
         theme_json: false,
         has_template: &|_| false,
         custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
     };
     let mut page = classic();
     page.the_post();
@@ -1903,6 +2378,20 @@ fn the_terms_of_a_post_are_read_as_a_visitor_sees_it() {
     let get = |name: &str, args: &[Value]| on_shelf(|page, scope| page.get(scope, name, args));
     let id = Value::Int;
     let cat = crate::term_template::wp_term("category", &term(5, "Cat"));
+    let Value::Array(mut fields) = cat else {
+        panic!()
+    };
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let old = [
+        ("cat_ID", Value::Int(5)),
+        ("category_count", Value::Int(2)),
+        ("category_description", text("")),
+        ("cat_name", text("Cat")),
+        ("category_nicename", text("cat")),
+        ("category_parent", Value::Int(0)),
+    ];
+    fields.extend(old.into_iter().map(|(name, value)| (key(name), value)));
+    let cat = Value::Array(fields);
     assert_eq!(get("get_the_category", &[id(1)]), Ok(array_of(vec![cat])));
     let none = Ok(array_of(vec![]));
     assert_eq!(get("get_the_category", &[]), none);

@@ -88,6 +88,30 @@ pub enum NewPost {
     Own(OwnType, Vec<(OwnTaxonomy, Value)>),
     /// A page, under `[capabilities] core_posts`.
     Page,
+    /// A post of a type the extension did not register, under
+    /// `[capabilities] other_posts`, for the person acting.
+    Other(OtherPost),
+}
+
+/// A post of a type the extension did not register, as the person acting
+/// may write it: the host has checked what that person may do, and the
+/// save sanitizes as their own would.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OtherPost {
+    /// `post`, `page` or the type of another extension.
+    pub post_type: String,
+    /// The type's shape where another extension registered it; none for
+    /// `post` and `page`.
+    pub registered: Option<OwnType>,
+    /// Whether the person may publish posts of the type, as the save keeps
+    /// the slug of a pending post only for them.
+    pub publish: bool,
+    /// `post_category`: the term IDs of `tax_input`'s `category`, which the
+    /// person may assign; none for no list.
+    pub category: Option<Vec<u64>>,
+    /// The terms of `tax_input`'s `post_tag` as a comma separated text,
+    /// slashed; none for no list.
+    pub tags: Option<Vec<u8>>,
 }
 
 /// A `terms` call, its taxonomy the extension's and its arguments checked:
@@ -452,6 +476,11 @@ impl PartialEq for Opened {
 
 impl Eq for Opened {}
 
+/// The most entries a list of a query variable holds (`post__in`,
+/// `author__in`, the terms of a `tax_query` clause and the rest), and the
+/// most clauses of a `tax_query`.
+pub const MAX_QUERY_LIST: usize = 256;
+
 /// The site a request runs on. Each call's grant is checked before it is
 /// made; errors answer `sdk-error.failed`.
 pub trait Site: Send + Sync {
@@ -584,6 +613,9 @@ pub trait Site: Send + Sync {
     fn mail(&self, message: &Message) -> Result<bool, String>;
     /// `get_current_user_id()`.
     fn current_user(&self) -> u64;
+    /// Whether the user `user` holds the capability `capability`, as
+    /// `user_can( $user, $capability )` answers: false for no such user.
+    fn user_holds(&self, user: u64, capability: &str) -> bool;
     /// `current_user_can( $capability, ...$args )`: the user's own
     /// capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool;
@@ -763,6 +795,12 @@ pub trait Site: Send + Sync {
     /// checked, texts slashed as PHP takes them, in an action: the new
     /// comment's ID, or the code of PHP's `WP_Error`.
     fn insert_comment(&self, data: &Value, new: bool) -> Result<Result<u64, String>, String>;
+    /// `wp_set_comment_status( $id, $status )` of a comment that is there
+    /// and the signed in user may moderate (`edit_comment`), `status` one of
+    /// `hold`, `approve`, `spam` and `trash`: whether the status changed.
+    /// `denied` for no signed in user, a comment of a type core keeps apart
+    /// and one the user may not moderate.
+    fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept>;
     /// A term write of the extension's own taxonomy, in an action.
     fn write_terms(&self, call: &TermCall) -> Result<Termed, String>;
     /// The extension `slug`'s statement, checked against its grants, within
@@ -833,6 +871,30 @@ pub trait Site: Send + Sync {
         &self,
         ask: &UploadAsk,
         folder: &str,
+    ) -> Result<Result<Stored, String>, Unkept>;
+    /// `bytes` written as the file `name` of `folder`, one of `folders`
+    /// (the extension's own, a type of [`crate::PUBLIC_TYPES`]), replacing
+    /// the file there and leaving one with the same bytes alone: whether it
+    /// was written. `denied` past the files and bytes the extension may
+    /// keep in all its folders, `failed` where the site cannot.
+    fn put_public(
+        &self,
+        at: (&str, &str),
+        bytes: &[u8],
+        folders: &[String],
+    ) -> Result<bool, Unkept>;
+    /// The file `name` of `folder` deleted if a plain file is there: whether
+    /// one was.
+    fn delete_public(&self, folder: &str, name: &str) -> Result<bool, Unkept>;
+    /// `wp_handle_sideload()` of `bytes` as the file `name`, kept in `folder`
+    /// of the uploads folder (one the manifest grants) as an upload is: the
+    /// request's own bounds and the user's `unfiltered_html` and
+    /// `unfiltered_upload` checked, PHP's `error` as the inner error.
+    fn sideload(
+        &self,
+        folder: &str,
+        name: &str,
+        bytes: Vec<u8>,
     ) -> Result<Result<Stored, String>, Unkept>;
     /// `media_handle_upload()` of that file attached to post `post`, 0 for
     /// none: the attachment's ID, or the `WP_Error`'s message.

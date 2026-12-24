@@ -596,8 +596,12 @@ fn comment_inserts_are_kept() {
     let host = host();
     assert_eq!(comments::insert("{}"), Ok(1));
     assert_eq!(comments::new(r#"{"a":1}"#), Ok(Ok(2)));
+    assert_eq!(comments::set_status(5, "spam"), Ok(true));
     host.state(|state| {
-        assert_eq!(state.comments, ["insert {}", r#"new {"a":1}"#]);
+        assert_eq!(
+            state.comments,
+            ["insert {}", r#"new {"a":1}"#, "status 5 spam"]
+        );
         state.fails.insert("comments");
     });
     assert_eq!(comments::insert("{}"), Err(failed("comments")));
@@ -1920,6 +1924,7 @@ fn a_plugin_reads_the_page_and_escapes() {
         ),
         ("get_locale", text("en_US")),
         ("esc_url[Text(\"a b\")]", text("http://a%20b")),
+        ("esc_url_raw[Text(\"a b&c\")]", text("http://a%20b&c")),
         (
             "esc_url[Text(\"x:y\"), Json(\"[\\\"x\\\",\\\"y\\\"]\")]",
             text("x:y"),
@@ -1962,6 +1967,10 @@ fn a_plugin_reads_the_page_and_escapes() {
     assert_eq!(format::esc_url("a b", None), Ok("http://a%20b".into()));
     let url = format::esc_url("x:y", Some(&["x", "y"]));
     assert_eq!(url, Ok("x:y".into()));
+    assert_eq!(
+        format::esc_url_raw("a b&c", None),
+        Ok("http://a%20b&c".into())
+    );
     let stripped = format::wp_strip_all_tags("<b>a</b>", true);
     assert_eq!(stripped, Ok("a".into()));
     assert_eq!(format::strip_shortcodes("[gallery]a"), Ok("a".into()));
@@ -2112,6 +2121,28 @@ fn basics_are_the_host_s() {
         true, false, true, false, true,
     ];
     assert_eq!(answers, expected);
+    assert_eq!(context::is_admin_bar_showing(), Ok(false));
+    host.state(|state| {
+        state
+            .conditionals
+            .extend(["is_admin_bar_showing".to_string()])
+    });
+    assert_eq!(context::is_admin_bar_showing(), Ok(true));
+    host.state(|state| {
+        state.values.insert("content_width".into(), Value::Null);
+    });
+    assert_eq!(context::content_width(), Ok(None));
+    host.state(|state| {
+        state.values.insert("content_width".into(), Value::Int(800));
+    });
+    assert_eq!(context::content_width(), Ok(Some(800)));
+    let menus = Value::Json("{\"primary\":\"Primary\"}".into());
+    host.state(|state| {
+        state
+            .values
+            .insert("get_registered_nav_menus".into(), menus.clone());
+    });
+    assert_eq!(context::get_registered_nav_menus(), Ok(menus));
     host.state(|state| {
         state.get = "{\"a\":\"1\"}".into();
         state.request = "{\"a\":\"2\"}".into();
@@ -2542,12 +2573,20 @@ fn files_of_the_request_are_kept_by_the_host() {
         uploads::media_handle_upload("/etc/passwd", 0),
         Ok(Err(gone))
     );
+    let sideloaded = uploads::sideload("logs", "a.css", b"a{}").unwrap();
+    assert_eq!(uploads::put_file("logs/a.css", b"a{}"), Ok(true));
+    assert_eq!(uploads::delete_file("logs/a.css"), Ok(true));
+    let json = r#"{"file":"logs/a.css","url":"/logs/a.css","type":"text\/plain"}"#;
+    assert_eq!(sideloaded, Ok(json.to_string()));
     let calls = host.state(|state| state.placed.clone());
     let expected = [
         "handle hyscribe-upload-1 logs",
         "media hyscribe-upload-1 4",
         "handle /etc/passwd ",
         "media /etc/passwd 0",
+        "sideload logs a.css 3",
+        "put logs/a.css 3",
+        "delete logs/a.css",
     ];
     assert_eq!(calls, expected);
     host.state(|state| state.fails.insert("uploads.handle-upload"));
@@ -2556,6 +2595,19 @@ fn files_of_the_request_are_kept_by_the_host() {
     host.state(|state| state.fails.insert("uploads.media-handle-upload"));
     let refused = uploads::media_handle_upload("hyscribe-upload-1", 0);
     assert_eq!(refused, Err(failed("uploads.media-handle-upload")));
+    host.state(|state| state.fails.insert("uploads.put-file"));
+    assert_eq!(
+        uploads::put_file("logs/a.css", b"a"),
+        Err(failed("uploads.put-file"))
+    );
+    host.state(|state| state.fails.insert("uploads.delete-file"));
+    assert_eq!(
+        uploads::delete_file("logs/a.css"),
+        Err(failed("uploads.delete-file"))
+    );
+    host.state(|state| state.fails.insert("uploads.sideload"));
+    let refused = uploads::sideload("logs", "a.css", b"a");
+    assert_eq!(refused, Err(failed("uploads.sideload")));
 }
 
 /// `db::transaction()` of `work`.
@@ -2938,6 +2990,10 @@ fn taxonomies_cross_by_name() {
             "get_term_by[Text(\"id\"), Int(9), Text(\"category\")]",
             Value::Bool(false),
         ),
+        (
+            "get_term_children[Int(3), Text(\"category\")]",
+            json("[4,5]"),
+        ),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -2963,6 +3019,8 @@ fn taxonomies_cross_by_name() {
     assert_eq!(by_slug, Ok(json("{\"term_id\":1}")));
     let none = reads::get_term_by("id", &Value::Int(9), "category");
     assert_eq!(none, Ok(Value::Bool(false)));
+    let below = reads::get_term_children(3, "category");
+    assert_eq!(below, Ok(json("[4,5]")));
 }
 
 /// Any user's capabilities cross as a bool, the user as a PHP integer.

@@ -139,7 +139,19 @@ pub(super) fn activate<'a>(
 /// theme left are carried over and the rewrite rules flushed. A site
 /// without a writer, or on an installed theme, which [`set_up`] follows
 /// up once its setup registered its menus and sidebars, is as it was.
+///
+/// A site with extensions leaves it to [`set_up`], which runs inside the
+/// request's hooks, so the extensions hear `after_switch_theme`.
 pub(crate) async fn checked(site: Site) -> Site {
+    if site.extensions.is_some() {
+        return site;
+    }
+    followed_up(site).await
+}
+
+/// [`checked`] of a site whose extensions are not running a request: the
+/// follow up of a switch to an embedded theme, made without them.
+pub(crate) async fn followed_up(site: Site) -> Site {
     let themes = site
         .extensions
         .as_deref()
@@ -157,15 +169,21 @@ pub(crate) async fn checked(site: Site) -> Site {
     }
 }
 
-/// `check_theme_switched()` for an installed theme, once its setup
-/// registered `registered`: the site reloaded when it wrote.
+/// `check_theme_switched()` of a site with extensions, once the theme's
+/// setup registered `registered`: the site reloaded when it wrote.
 pub(crate) async fn set_up(site: &Site, registered: Registered<'_>) -> Option<Site> {
     let themes = site
         .extensions
         .as_deref()
         .map(hyscribe_ext::Runtime::themes);
     let stylesheet = site.options.get("stylesheet").cloned().unwrap_or_default();
-    let theme = known(themes, &stylesheet).filter(|theme| theme.installed.is_some())?;
+    let theme = known(themes, &stylesheet)?;
+    // An embedded theme registers no menus or sidebars of its own.
+    let registered = if theme.installed.is_some() {
+        registered
+    } else {
+        Registered::default()
+    };
     if !run(site, &theme, registered).await {
         return None;
     }
@@ -187,7 +205,15 @@ async fn run(site: &Site, theme: &Known, registered: Registered<'_>) -> bool {
         return false;
     };
     let names = (theme.slug.as_str(), theme.name.as_str());
-    follow_up(&mut write, names, registered).await.is_ok() && write.commit().await.is_ok()
+    // The theme left, when the site still has it.
+    let themes = site
+        .extensions
+        .as_deref()
+        .map(hyscribe_ext::Runtime::themes);
+    let old = known(themes, switched.map_or(&[][..], |value| value.as_slice()));
+    let old = old.map(|old| old.name);
+    let followed = follow_up(&mut write, names, registered, old.as_deref()).await;
+    followed.is_ok() && write.commit().await.is_ok()
 }
 
 /// `check_theme_switched()` in one action: the menus and widgets carried
@@ -196,8 +222,9 @@ async fn follow_up(
     write: &mut Write<'_>,
     (slug, name): (&str, &str),
     registered: Registered<'_>,
+    old_name: Option<&str>,
 ) -> Result<(), Error> {
-    if after_switch_theme(write, slug, name, registered).await? {
+    if after_switch_theme(write, slug, name, registered, old_name).await? {
         flush_rewrite_rules(write).await?;
         theme_switch_done(write).await?;
     }

@@ -642,6 +642,47 @@ fn extension_pages_take_php_s_places() {
     );
 }
 
+/// A page whose slug is a file name (`add_menu_page( ..., 'list.php' )`) is
+/// no core file: it and the pages under it link through `admin.php`, its hook
+/// leaves `.php` out, and the command palette gives the slug, as PHP does.
+#[test]
+fn a_page_named_like_a_file_is_an_extension_s() {
+    let user = Paged(
+        &["read", "manage_options"],
+        vec![
+            plugin(None, "read", "ext-file.php", None),
+            plugin(Some("ext-file.php"), "read", "ext-sub.php", None),
+        ],
+    );
+    let menu = admin_menu(&user, &dashboard(), Look::Block).unwrap();
+    assert!(menu.contains("toplevel_page_ext-file"));
+    assert!(menu.contains("<a href='admin?page=ext-file.php' class="));
+    assert!(menu.contains("<a href='admin?page=ext-sub.php'>ext-sub.php</a>"));
+    assert!(!menu.contains("ext-file?page"));
+    let screen = asked("admin.php", "ext-sub.php");
+    let current = admin_menu(&user, &screen, Look::Block).unwrap();
+    assert_eq!(current.matches("aria-current=\"page\"").count(), 1);
+    assert!(
+        current
+            .contains("<a href='admin?page=ext-sub.php' class=\"current\" aria-current=\"page\">")
+    );
+    assert_eq!(
+        plugin_page_hook(&user, "admin.php", "ext-file.php").as_deref(),
+        Some("toplevel_page_ext-file")
+    );
+    assert_eq!(
+        plugin_page_hook(&user, "admin.php", "ext-sub.php").as_deref(),
+        Some("ext-file-php_page_ext-sub")
+    );
+    let commands = commands(&user, Look::Block, &|path| format!("/x/{path}"));
+    let url = |name: &str| {
+        let found = commands.iter().find(|(_, _, named)| named == name);
+        found.map(|(_, url, _)| url.as_str())
+    };
+    assert_eq!(url("ext-file.php"), Some("ext-file"));
+    assert_eq!(url("ext-file.php-ext-sub.php"), Some("ext-sub"));
+}
+
 #[test]
 fn the_menu_image_follows_the_icon() {
     let image = |icon| menu_image(icon);

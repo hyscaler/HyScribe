@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The SDK's host functions (`hyscribe:sdk@0.9.0`, ADR 0022, 0023 and 0025). Each checks
+//! The SDK's host functions (`hyscribe:sdk@0.10.0`, ADR 0022, 0023 and 0025). Each checks
 //! its grant in the store's state before it touches anything, and answers
 //! `sdk-error.denied` otherwise; registrations are taken in `init` only,
 //! and everything else in a request only.
@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
+use hyscribe_kses::{
+    esc_attr, esc_url, esc_url_protocols, esc_url_raw, esc_url_raw_protocols, wp_strip_all_tags,
+};
 use hyscribe_model::block_templates::{self, RegisteredPart, RegisteredTemplate};
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
@@ -1017,6 +1019,12 @@ fn get_meta(
     state: &State,
     (kind, id, key): (ObjectKind, u64, String),
 ) -> Result<Vec<Lifted>, SdkError> {
+    // A custom field of a post the person acting may edit, which their
+    // own screen shows, needs no key in the manifest.
+    if others::screen_meta(state, kind, id, &key) {
+        let values = state.site()?.get_meta(kind, id, &key).map_err(failed)?;
+        return values.iter().map(crossed).collect();
+    }
     meta_grant(state, kind, &key, false)?;
     let site = state.site()?;
     if kind == ObjectKind::User && !site.shows_user_meta(id).map_err(failed)? {
@@ -1472,11 +1480,69 @@ fn query(state: &State, args: &str) -> Result<Found, SdkError> {
         state.readable(site, &post_type)?;
     }
     meta_keys(state, args.as_array().unwrap_or_default())?;
+    let entries = args.as_array().unwrap_or_default();
+    query_lists(entries)?;
+    query_taxonomies(state, entries)?;
     let mut found = site.query(&args).map_err(failed)?;
     found
         .posts
         .retain(|post| state.readable(site, &post.post_type).is_ok());
     Ok(found)
+}
+
+/// The query variables that take a list of IDs, slugs or terms.
+const QUERY_LISTS: [&str; 11] = [
+    "post__in",
+    "post__not_in",
+    "post_parent__in",
+    "post_parent__not_in",
+    "author__in",
+    "author__not_in",
+    "post_name__in",
+    "category__in",
+    "category__not_in",
+    "tag__in",
+    "tag__not_in",
+];
+
+/// A list of a query variable is at most [`crate::MAX_QUERY_LIST`] entries,
+/// as is a `tax_query` of clauses and the terms of each: the host binds each
+/// entry as a value of the query, so they are bounded.
+fn query_lists(args: &[(Key, Value)]) -> Result<(), SdkError> {
+    let long = |name: &str, value: &Value| match value {
+        Value::Array(list) if list.len() > crate::MAX_QUERY_LIST => Err(SdkError::Invalid(
+            format!("{name} is at most {} entries", crate::MAX_QUERY_LIST),
+        )),
+        _ => Ok(()),
+    };
+    for name in QUERY_LISTS {
+        lookup(args, name).map_or(Ok(()), |list| long(name, list))?;
+    }
+    let Some(clauses) = lookup(args, "tax_query") else {
+        return Ok(());
+    };
+    long("tax_query", clauses)?;
+    for (_, clause) in clauses.as_array().unwrap_or_default() {
+        let terms = lookup(clause.as_array().unwrap_or_default(), "terms");
+        terms.map_or(Ok(()), |terms| {
+            long("the terms of a tax_query clause", terms)
+        })?;
+    }
+    Ok(())
+}
+
+/// The taxonomies a `tax_query` names, which the manifest lets the
+/// extension read.
+fn query_taxonomies(state: &State, args: &[(Key, Value)]) -> Result<(), SdkError> {
+    let clauses = lookup(args, "tax_query").and_then(Value::as_array);
+    for (_, clause) in clauses.unwrap_or_default() {
+        let taxonomy = lookup(clause.as_array().unwrap_or_default(), "taxonomy");
+        if let Some(Value::String(taxonomy)) = taxonomy {
+            let taxonomy = String::from_utf8_lossy(taxonomy);
+            state.grants.read_taxonomy(&taxonomy).map_err(denied)?;
+        }
+    }
+    Ok(())
 }
 
 fn get_post(state: &State, id: u64) -> Result<Option<Post>, SdkError> {
@@ -2030,6 +2096,10 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         Some(Value::String(name)) => String::from_utf8_lossy(name).into_owned(),
         Some(_) => return Err(SdkError::Invalid("post_type is a string".into())),
     };
+    let in_a_request = state.site().is_ok_and(|site| site.serving().is_some());
+    if in_a_request && state.grants.other_post(&post_type).is_ok() {
+        return others::insert(state, postarr, &post_type);
+    }
     if post_type != "page" {
         let (site, shared, me) = state.live()?;
         let postarr = self::postarr(postarr, &["tax_input"])?;
@@ -2160,6 +2230,20 @@ fn new_comment(state: &State, data: &str) -> Result<Result<u64, String>, SdkErro
     let (site, data) = comment_data(state, data, true)?;
     wrote(state);
     site.insert_comment(&data, true).map_err(failed)
+}
+
+/// `wp_set_comment_status( $id, $status )` of a comment the signed in user
+/// may moderate: whether the status changed. `hold`, `approve`, `spam` or
+/// `trash`; served where `posts.insert` is, never as a visitor.
+fn set_comment_status(state: &State, (id, status): (u64, String)) -> Result<bool, SdkError> {
+    state.grants.comment_status().map_err(denied)?;
+    if !["hold", "approve", "spam", "trash"].contains(&status.as_str()) {
+        let why = "the status is hold, approve, spam or trash";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let (site, _, _) = state.live()?;
+    wrote(state);
+    site.set_comment_status(id, &status).map_err(unkept)
 }
 
 /// A JSON object of the term arguments `keys` names: texts, and `parent`
@@ -2666,6 +2750,62 @@ fn handle_upload(
         Ok(kept) => kept_json(kept).map(Ok),
         Err(error) => Ok(Err(error)),
     }
+}
+
+/// The longest name a sideloaded file is given.
+const MAX_SIDELOAD_NAME: usize = 255;
+
+/// `wp_handle_sideload()` of `bytes` as the file `name` in `folder`, one of
+/// the manifest's: `file` within the uploads folder, `url` and `type` as
+/// JSON, or the `error` PHP gives. Counted with the request's kept bytes.
+fn sideload(
+    state: &State,
+    (folder, name, bytes): (String, String, Vec<u8>),
+) -> Result<Upload<String>, SdkError> {
+    state.grants.upload_sideload(&folder).map_err(denied)?;
+    if name.is_empty() || name.len() > MAX_SIDELOAD_NAME {
+        return Err(SdkError::Invalid(format!(
+            "a file name is 1 to {MAX_SIDELOAD_NAME} bytes"
+        )));
+    }
+    let (site, shared, _) = state.live()?;
+    if !shared.charge(bytes.len() as u64) {
+        return Err(SdkError::Invalid(
+            "a request writes at most 16 MiB to kept files".into(),
+        ));
+    }
+    match site.sideload(&folder, &name, bytes).map_err(unkept)? {
+        Ok(kept) => kept_json(kept).map(Ok),
+        Err(error) => Ok(Err(error)),
+    }
+}
+
+/// `files.put-file`: `bytes` written as `path`, a file of a type
+/// `[uploads] write` names right inside one of its folders, for the web to
+/// read, replacing the file there: whether it was written (a file already
+/// holding the bytes is left alone). A file is at most 4 MiB, an extension
+/// keeps at most 256 files and 32 MiB, and a request writes 16 MiB of them.
+fn put_file(state: &State, (path, bytes): (String, Vec<u8>)) -> Result<bool, SdkError> {
+    let (folder, name) = state.grants.upload_public(&path).map_err(denied)?;
+    if bytes.len() > crate::MAX_PUBLIC_FILE {
+        return Err(SdkError::Invalid("a file is at most 4 MiB".into()));
+    }
+    let (site, shared, _) = state.live()?;
+    if !shared.charge(bytes.len() as u64) {
+        return Err(SdkError::Invalid(
+            "a request writes at most 16 MiB to kept files".into(),
+        ));
+    }
+    let folders = state.grants.upload_folder_names();
+    site.put_public((&folder, &name), &bytes, &folders)
+        .map_err(unkept)
+}
+
+/// `files.delete-file`: the file `path`, of a type `[uploads] write` names,
+/// deleted: whether a plain file was there.
+fn delete_file(state: &State, path: &str) -> Result<bool, SdkError> {
+    let (folder, name) = state.grants.upload_public(path).map_err(denied)?;
+    state.site()?.delete_public(&folder, &name).map_err(unkept)
 }
 
 /// `wp_handle_upload()`'s `file`, `url` and `type` as JSON.
@@ -3740,7 +3880,7 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
     if headers.len() > MAX_HEADERS || headers.iter().any(long) || body.len() > MAX_BODY {
         return invalid("at most 64 headers of 1024 bytes and 8 MiB of body");
     }
-    let (_, shared, _) = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], AJAX])?;
+    let (_, shared, _) = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], AJAX, LOAD])?;
     answer_request(&shared, Reply::Sent(status, headers, body))
 }
 
@@ -3895,7 +4035,8 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         LOAD,
     ];
     let (_, shared, _) = answering(state, &hooks)?;
-    answer_request(&shared, Reply::Redirect(location, status, by))
+    let approved = state.grants.redirects_to(&location);
+    answer_request(&shared, Reply::Redirect(location, status, by, approved))
 }
 
 /// `wp_die( $message, $title, array( 'response' => $status ) )` in an
@@ -4562,17 +4703,28 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
         value => Ok(value.to_php_string()),
     };
     match (name.as_str(), args.as_slice()) {
-        // `esc_url( $url, $protocols )`: anything but an array is the defaults.
-        ("esc_url", [url]) => Ok(Value::String(esc_url(&text(url)?))),
-        ("esc_url", [url, Value::Array(protocols)]) => {
-            let protocols: Vec<String> = protocols
-                .iter()
-                .map(|(_, protocol)| String::from_utf8_lossy(&protocol.to_php_string()).into())
-                .collect();
-            let protocols: Vec<&str> = protocols.iter().map(String::as_str).collect();
-            Ok(Value::String(esc_url_protocols(&text(url)?, &protocols)))
+        // `esc_url( $url, $protocols )` and `esc_url_raw()`, which leaves `&`
+        // and `'` as they are: anything but an array is the defaults.
+        ("esc_url" | "esc_url_raw", [url, rest @ ..]) if rest.len() <= 1 => {
+            let protocols: Option<Vec<String>> = match rest {
+                [Value::Array(protocols)] => Some(
+                    protocols
+                        .iter()
+                        .map(|(_, p)| String::from_utf8_lossy(&p.to_php_string()).into())
+                        .collect(),
+                ),
+                _ => None,
+            };
+            let protocols: Option<Vec<&str>> = protocols
+                .as_ref()
+                .map(|listed| listed.iter().map(String::as_str).collect());
+            let raw = name == "esc_url_raw";
+            Ok(Value::String(escaped_url(
+                raw,
+                &text(url)?,
+                protocols.as_deref(),
+            )))
         }
-        ("esc_url", [url, _]) => Ok(Value::String(esc_url(&text(url)?))),
         ("wp_strip_all_tags", [value]) => {
             Ok(Value::String(wp_strip_all_tags(&text(value)?, false)))
         }
@@ -4689,7 +4841,11 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
         _ => {
             let site = state.site()?;
             read_grants(state, &name, &args)?;
-            let readable = |post_type: &str| state.readable(site, post_type).is_ok();
+            let copying = matches!(name.as_str(), "get_post" | "get_post_custom_keys");
+            let readable = |post_type: &str| match copying {
+                true => others::readable(state, post_type),
+                false => state.readable(site, post_type).is_ok(),
+            };
             let listing = matches!(name.as_str(), "get_taxonomies" | "get_object_taxonomies");
             let call = ContextCall::Get(name, args);
             let answer = site.context(&call, &readable).map_err(failed)?;
@@ -4757,17 +4913,23 @@ fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, Sdk
     state.site()?.context(&call, &no_posts).map_err(failed)
 }
 
-/// What an author archive shows of a user, which `[users] profiles` grants.
-const PROFILE: [&[u8]; 3] = [b"display_name", b"user_nicename", b"user_url"];
+/// What an author archive shows of a user, which `[users] profiles` grants,
+/// and when the user registered, which a list of users tells as well.
+const PROFILE: [&[u8]; 5] = [
+    b"display_name",
+    b"user_nicename",
+    b"user_url",
+    b"user_registered",
+    b"registered",
+];
 
 /// The other columns of `wp_users` and their short names, which need
 /// `[users] logins`; the site serves only the sign in name of them.
-const COLUMNS: [&[u8]; 15] = [
+const COLUMNS: [&[u8]; 13] = [
     b"ID",
     b"user_login",
     b"user_pass",
     b"user_email",
-    b"user_registered",
     b"user_activation_key",
     b"user_status",
     b"login",
@@ -4775,7 +4937,6 @@ const COLUMNS: [&[u8]; 15] = [
     b"nicename",
     b"email",
     b"url",
-    b"registered",
     b"activation_key",
     b"status",
 ];
@@ -4804,11 +4965,18 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
     match name {
         "get_term_link" | "get_the_terms" | "get_term" => taxonomy(args.get(1)),
         "get_terms" => taxonomy(args.first().and_then(|args| args.get_str("taxonomy"))),
-        "taxonomy_exists" | "get_taxonomy" => taxonomy(args.first()),
+        "taxonomy_exists" | "get_taxonomy" | "is_taxonomy_hierarchical" => taxonomy(args.first()),
         "get_term_by" => taxonomy(args.get(2)),
+        "get_term_children" => taxonomy(args.get(1)),
         // Each answer lists only the taxonomies it may read.
         "get_taxonomies" | "get_object_taxonomies" => Ok(()),
         "user_can" => state.grants.user_capabilities().map_err(denied),
+        // The post types are checked where the post is read, with the
+        // person's own `edit_post`.
+        "get_post" | "get_post_custom_keys" if state.grants.reads_others() => Ok(()),
+        "get_post" | "get_post_custom_keys" => Err(denied(
+            "[capabilities] other_posts is not in the manifest".into(),
+        )),
         "get_user_by" => match args.first().map(Value::to_php_string).as_deref() {
             Some(b"login") => state.grants.users(true).map_err(denied),
             Some(b"email") if !state.grants.database.personal => {
@@ -4853,6 +5021,17 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
     }
 }
 
+/// `esc_url()` or, `raw`, `esc_url_raw()` of `url`, over `protocols` or the
+/// allowed ones.
+fn escaped_url(raw: bool, url: &[u8], protocols: Option<&[&str]>) -> Vec<u8> {
+    match (raw, protocols) {
+        (false, None) => esc_url(url),
+        (false, Some(protocols)) => esc_url_protocols(url, protocols),
+        (true, None) => esc_url_raw(url),
+        (true, Some(protocols)) => esc_url_raw_protocols(url, protocols),
+    }
+}
+
 /// The most bytes `hmac_sha256_salt` signs: a token's header and payload
 /// are a few hundred.
 const SIGNED: usize = 8 << 10;
@@ -4861,9 +5040,13 @@ const SIGNED: usize = 8 << 10;
 /// its escaping and text helpers, the page being rendered and the posts of
 /// types read by `readable`. Any other name is refused (deny by default).
 const UNGRANTED: &[&str] = &[
+    "content_width",
+    "get_registered_nav_menus",
     "not_handled_page",
     "get_permalink",
     "get_post_type_archive_link",
+    "get_post_types",
+    "get_post_type_object",
     "the_title_attribute",
     "force_balance_tags",
     "get_post_field",
@@ -4888,6 +5071,10 @@ const UNGRANTED: &[&str] = &[
     "esc_js",
     "wp_kses_post",
     "wp_kses",
+    "wp_trim_words",
+    "wpautop",
+    "is_email",
+    "number_format_i18n",
     "site_url",
     "network_site_url",
     "home_url",
@@ -4972,13 +5159,20 @@ fn admin_page(params: &[Val]) -> AdminPage {
 fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
     let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
     let slug = |slug: &str| !slug.is_empty() && slug.bytes().all(allowed);
-    if !slug(&page.slug) {
+    // A page's slug may be a file name (`cfdb7-list.php`), as `add_menu_page()`
+    // takes it; `/` and `..` stay out of it.
+    let page_slug = |slug: &str| {
+        let dotted = |b: u8| allowed(b) || b == b'.';
+        !slug.is_empty() && slug.bytes().all(dotted) && !slug.contains("..")
+    };
+    if !page_slug(&page.slug) || PARENTS.contains(&page.slug.as_str()) {
         return Err(SdkError::Invalid(format!(
             "{} is not a page slug",
             page.slug
         )));
     }
-    if page.capability.is_empty() {
+    // Capabilities joined by `|` show the page to a user with any one of them.
+    if page.capability.split('|').any(str::is_empty) {
         return Err(SdkError::Invalid("a page has a capability".into()));
     }
     // The menu prints the icon as a class, as `sanitize_html_class()` leaves it.
@@ -5413,18 +5607,27 @@ fn localize(state: &State, handle: String, name: String, l10n: &str) -> Result<V
 }
 
 /// The names of `$_SERVER` the host serves.
-const SERVER: [&str; 7] = [
+const SERVER: [&str; 9] = [
     "REQUEST_URI",
     "REMOTE_ADDR",
     "HTTP_USER_AGENT",
     "HTTP_REFERER",
+    "HTTP_ACCEPT",
+    "HTTP_ACCEPT_LANGUAGE",
     "SERVER_NAME",
     "HTTP_HOST",
     "HTTPS",
 ];
 
-/// Those of them that are the client's, not the site's.
-const CLIENT: [&str; 3] = ["REMOTE_ADDR", "HTTP_USER_AGENT", "HTTP_REFERER"];
+/// Those of them that are the client's, not the site's: what the answer
+/// then depends on is the visitor's, so no page cache shares it.
+const CLIENT: [&str; 5] = [
+    "REMOTE_ADDR",
+    "HTTP_USER_AGENT",
+    "HTTP_REFERER",
+    "HTTP_ACCEPT",
+    "HTTP_ACCEPT_LANGUAGE",
+];
 
 /// `$_SERVER[ $name ]`: none when it is not set. The client's address, user
 /// agent and referer are personal data: `[request] client` grants them, and
@@ -5557,8 +5760,8 @@ macro_rules! timed {
 
 /// The SDK versions linked: each minor version only adds interfaces, so
 /// an interface of 0.1 is linked under both names (ADR 0022).
-const VERSIONS: [&str; 9] = [
-    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0",
+const VERSIONS: [&str; 10] = [
+    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0",
 ];
 
 /// Defines one interface's functions under each version from `since` on,
@@ -6011,6 +6214,14 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "insert" => |cx: Cx<'_>, (data,): (String,)| answer(insert_comment(cx.data(), &data)),
             func_wrap "new" => |cx: Cx<'_>, (data,): (String,)| answer(new_comment(cx.data(), &data)),
         }),
+        interface!(linker, "uploads", 9, {
+            func_wrap "sideload" => |cx: Cx<'_>, args| answer(sideload(cx.data(), args)),
+            func_wrap "put-file" => |cx: Cx<'_>, args| answer(put_file(cx.data(), args)),
+            func_wrap "delete-file" => |cx: Cx<'_>, (path,): (String,)| answer(delete_file(cx.data(), &path)),
+        }),
+        interface!(linker, "comments", 9, {
+            func_wrap "set-status" => |cx: Cx<'_>, args| answer(set_comment_status(cx.data(), args)),
+        }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),
             func_wrap "update" => |cx: Cx<'_>, args| answer(update_term(cx.data(), args)),
@@ -6068,6 +6279,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
 }
 
 mod main_query;
+mod others;
 
 #[cfg(test)]
 mod tests;

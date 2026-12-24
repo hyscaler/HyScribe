@@ -7,7 +7,7 @@
 //! bytes and the path within the uploads folder, for the caller to write.
 
 use crate::codec::{self, Error, Kept, Limits};
-use crate::header::image_type;
+use crate::header::{ImageType, image_type};
 use crate::hooks::Hooks;
 use crate::pixels::Pixels;
 use crate::subsizes::{Crop, SubSize, image_resize_dimensions};
@@ -50,8 +50,24 @@ fn parts(path: &str) -> (&str, &str, &str) {
 
 impl<'a> Editor<'a> {
     /// `wp_get_image_editor( $file )`: the first frame of `bytes`, the
-    /// file at `file` within the uploads folder, held to `limits`.
+    /// file at `file` within the uploads folder, held to `limits`. A BMP is
+    /// not edited yet, only given sizes ([`Editor::load_for_sizes`]).
     pub fn load(
+        bytes: &[u8],
+        file: &str,
+        limits: &Limits,
+        hooks: &'a dyn Hooks,
+    ) -> Result<Editor<'a>, Error> {
+        match image_type(bytes) {
+            Some(ImageType::Bmp) => Err(Error::Undecodable),
+            _ => Editor::load_for_sizes(bytes, file, limits, hooks),
+        }
+    }
+
+    /// [`Editor::load`] for the sizes of an upload, which a BMP gets too:
+    /// as BMP when its header is longer than a version 3 one, else as JPEG,
+    /// as `WP_Image_Editor_Imagick` saves them.
+    pub fn load_for_sizes(
         bytes: &[u8],
         file: &str,
         limits: &Limits,
@@ -59,11 +75,15 @@ impl<'a> Editor<'a> {
     ) -> Result<Editor<'a>, Error> {
         let kind = image_type(bytes).ok_or(Error::Undecodable)?;
         let decoded = codec::decode(bytes, kind, limits)?;
+        let mime = match kind {
+            ImageType::Bmp => crate::bmp::output_mime(bytes),
+            _ => kind.mime(),
+        };
         let mut editor = Editor {
             image: decoded.pixels,
             kept: decoded.kept,
             file: file.into(),
-            mime: kind.mime(),
+            mime,
             quality: 82,
             hooks,
         };
@@ -176,6 +196,26 @@ impl<'a> Editor<'a> {
         self.kept.indexed = false;
     }
 
+    /// What Imagick makes of a crop whose selection is beside the image,
+    /// then sized to `size`: a canvas of zeros, black for a JPEG and
+    /// transparent black for a PNG. `false` for any other kind of image,
+    /// and for a palette PNG, whose colour is the palette's.
+    pub fn beside(&mut self, (width, height): (u32, u32)) -> bool {
+        let channels = match (self.mime, self.kept.indexed) {
+            ("image/jpeg", _) => 3,
+            ("image/png", false) => 4,
+            _ => return false,
+        };
+        let len = width as usize * height as usize * channels;
+        self.image = Pixels {
+            width,
+            height,
+            channels,
+            data: vec![0; len],
+        };
+        true
+    }
+
     /// `flip( $horz, $vert )`: `$horz` upside down, `$vert` left to right.
     pub fn flip(&mut self, horz: bool, vert: bool) {
         if horz {
@@ -222,12 +262,26 @@ impl<'a> Editor<'a> {
         } else {
             format!("{dir}/")
         };
-        format!("{dir}{stem}{suffix}.{}", ext.to_lowercase())
+        self.in_output_format(format!("{dir}{stem}{suffix}.{}", ext.to_lowercase()))
     }
 
     /// The image as its type's file, at the editor's quality.
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         codec::encode(&self.image, self.mime, self.quality, &self.kept)
+    }
+
+    /// `get_output_format()`'s file name: a JPEG made of another type's file
+    /// (a BMP's) is saved with the extension `.jpg`. A name with none is left.
+    fn in_output_format(&self, path: String) -> String {
+        let (dir, stem, ext) = parts(&path);
+        let jpeg = matches!(ext.to_lowercase().as_str(), "jpg" | "jpeg" | "jpe");
+        if self.mime != "image/jpeg" || jpeg || ext.is_empty() {
+            return path;
+        }
+        match dir.is_empty() {
+            true => format!("{stem}.jpg"),
+            false => format!("{dir}/{stem}.jpg"),
+        }
     }
 
     /// The image's MIME type.
@@ -238,6 +292,7 @@ impl<'a> Editor<'a> {
     /// `save( $filename )`, or `_save()` at the generated name.
     pub fn save(&self, path: Option<String>) -> Result<Saved, Error> {
         let path = path.unwrap_or_else(|| self.generate_filename(None));
+        let path = self.in_output_format(path);
         let bytes = self.encode()?;
         let file = self.hooks.image_make_intermediate_size(path.clone());
         let file = file.rsplit('/').next().unwrap_or_default().to_string();

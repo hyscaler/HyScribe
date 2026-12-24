@@ -6,7 +6,7 @@
 kind = "plugin"
 id = "hyscribe-test"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 replaces = "hyscribe-test/hyscribe-test.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -25,7 +25,8 @@ block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_pr
 block_template_parts = ["checkout-header", "mini-cart", "footer-note", "nested-part", "loop-part", "site-part"]
 post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc", "ext_coupon"]
 core_posts = ["page"]
-post_writes = ["rest", "page"]
+other_posts = ["post", "page"]
+post_writes = ["rest", "page", "admin"]
 mail = true
 images = true
 filesystem = ["uploads/ext"]
@@ -40,24 +41,26 @@ actions = [
   "wp_enqueue_scripts", "admin_enqueue_scripts", "enqueue_block_editor_assets", "admin_head", "admin_notices", "all_admin_notices",
   "admin_footer", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
   "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_ext_files", "wp_ajax_heartbeat",
-  "load-toplevel_page_hyscribe-test-top", "load-options-permalink.php",
+  "load-toplevel_page_hyscribe-test-top", "load-options-permalink.php", "load-toplevel_page_hyscribe-test-file",
   "admin_print_styles-toplevel_page_hyscribe-test-top", "admin_print_scripts-toplevel_page_hyscribe-test-top",
   "admin_head-toplevel_page_hyscribe-test-top", "admin_print_footer_scripts-toplevel_page_hyscribe-test-top",
   "admin_footer-toplevel_page_hyscribe-test-top", "admin_head-plugins.php", "admin_footer-plugins.php",
   "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
-  "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account",
+  "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account", "wp_ajax_ext_duplicate", "wp_ajax_nopriv_ext_duplicate",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
   "comment_form_logged_in_after", "comment_post", "ext_tally_count", "ext_tally_set", "publish_post", "publish_page",
   "manage_ext_product_posts_custom_column", "manage_ext_coupon_posts_custom_column",
   "restrict_manage_posts", "quick_edit_custom_box", "bulk_edit_custom_box",
-  "restrict_manage_users", "pre_get_posts",
+  "restrict_manage_users", "pre_get_posts", "init", "wp_body_open", "wp_footer", "wp_print_footer_scripts",
+  "wp_ajax_ext_hooks", "wp_ajax_nopriv_ext_hooks",
 ]
 filters = [
   "the_content", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
   "ext_options", "ext_cron", "ext_echo", "ext_meta", "ext_query", "ext_mail",
   "ext_auth", "ext_assets", "ext_interactivity", "script_module_data_ext/live", "ext_fire", "ext_chain", "ext_remove", "ext_current",
-  "ext_bad_json", "ext_error", "ext_stack", "ext_count", "ext_gone", "ext_nest",
+  "ext_bad_json", "ext_error", "ext_stack", "ext_count", "ext_gone", "ext_nest", "ext_form", "ext_widget",
+  "get_archives_link", "get_comment_date", "get_comment_time", "attachment_link", "emoji_svg_url",
   "body_class", "admin_footer_text", "ext_transients", "ext_roles", "ext_http",
   "ext_slow", "ext_core", "ext_context", "wp_sitemaps_enabled", "ext_rewrite", "ext_kept",
   "pre_get_document_title", "document_title_separator", "document_title_parts",
@@ -79,11 +82,13 @@ filters = [
   "manage_ext_product_posts_columns", "manage_ext_coupon_posts_columns",
   "manage_edit-ext_product_sortable_columns", "list_table_primary_column", "post_row_actions",
   "bulk_actions-edit-ext_product", "views_edit-ext_product", "disable_months_dropdown",
+  "excerpt_length", "excerpt_more", "the_content_more_link", "get_calendar",
+  "get_the_archive_title", "get_the_archive_title_prefix",
 ]
 shortcodes = ["ext", "ext_gone"]
 schedules = ["ext_week=604800", "ext_minute=60"]
 background = true
-sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment", "wp_mail", "pre_wp_mail", "wp_mail_from", "wp_mail_from_name", "wp_mail_content_type", "wp_mail_charset", "wp_mail_succeeded", "wp_mail_failed"]
+sensitive = ["login_head", "login_footer", "map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment", "wp_mail", "pre_wp_mail", "wp_mail_from", "wp_mail_from_name", "wp_mail_content_type", "wp_mail_charset", "wp_mail_succeeded", "wp_mail_failed", "script_loader_tag"]
 
 [widgets]
 registers = ["ext_widget", "ext_w1", "ext_w2", "ext_w3", "ext_w4", "ext_w5", "ext_w6", "ext_w7", "ext_w8", "ext_w9", "ext_w10", "ext_w11", "ext_w12", "ext_w13", "ext_w14", "ext_w15", "ext_w16"]
@@ -109,6 +114,8 @@ read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
 files = ["ext-placeholder.png"]
 folders = ["ext_uploads", "ext-logs"]
 handle = ["users", "visitors"]
+sideload = true
+write = ["css", "js", "json", "txt", "csv", "map"]
 
 [meta]
 keys = ["_ext", "_ext_*"]
@@ -145,6 +152,7 @@ editable = true
 
 [http]
 hosts = ["api.test", "redirect.test"]
+redirect_hosts = ["pay.example.com", "*.auth.example.org"]
 dynamic = true
 
 [request]
@@ -163,6 +171,7 @@ send = [
 [comments]
 private_types = ["ext_private"]
 types = ["review", "ext_review"]
+status = true
 
 [admin]
 dashboard_widgets = ["ext_widget", "ext_widget_side", "ext_widget_late"]

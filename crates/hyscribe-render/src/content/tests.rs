@@ -270,6 +270,48 @@ fn attachment_content_has_its_link_first() {
     assert!(renderer.attachment.is_none());
 }
 
+/// What a callback of `the_content` sees of `doing_filter( 'the_content' )`:
+/// it is running there, and not after.
+struct SeesTheContent(std::sync::Mutex<Vec<bool>>);
+
+impl hyscribe_model::hooks::Dispatch for SeesTheContent {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "the_content"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let inside = crate::global::global().is_some_and(|global| global.in_the_content);
+        self.0.lock().unwrap().push(inside);
+        value
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+/// A filter of `the_content` runs with `in_the_content` published, and the
+/// flag is gone once the filter has run.
+#[test]
+fn a_the_content_filter_runs_inside_the_content() {
+    let theme = twentytwentyfive();
+    let (site, request) = case(
+        br#"{"singular":true,"home":"","siteurl":""}"#,
+        br#"{"ID":5,"post_title":"T","post_content":"Words","post_password":""}"#,
+    );
+    let seen = std::sync::Arc::new(SeesTheContent(std::sync::Mutex::new(Vec::new())));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        renderer.the_content(&site.post);
+    });
+    assert_eq!(*seen.0.lock().unwrap(), [true]);
+    assert!(crate::global::global().is_none_or(|global| !global.in_the_content));
+}
+
 #[test]
 fn empty_paragraphs_stay_empty() {
     let theme = twentytwentyfive();
@@ -392,4 +434,31 @@ fn a_filter_words_the_wrong_password_error() {
         html.contains("<p id=\"error-pwbox-5\">Try again.</p>"),
         "{html}"
     );
+}
+
+/// `the_content_more_link` of an extension is handed the link and its text
+/// and answers the markup in the link's place; a singular request has none.
+#[test]
+fn an_extension_filters_the_more_link() {
+    let theme = twentytwentyfive();
+    let state = br#"{"singular":false,"home":"","siteurl":""}"#;
+    let row =
+        br#"{"ID":5,"post_title":"T","post_content":"Before<!--more-->After","post_password":""}"#;
+    let (site, request) = case(state, row);
+    let html = || {
+        let markup = b"<!-- wp:post-content /-->";
+        String::from_utf8(render_content(&theme, &site, &request, markup)).unwrap()
+    };
+    let (shown, fired) = hyscribe_testkit::hooks::recorded(&[], html);
+    assert!(shown.contains("class=\"more-link\""), "{shown}");
+    let more = fired
+        .iter()
+        .find(|(hook, ..)| hook == "the_content_more_link")
+        .unwrap();
+    let text = b"<span aria-label=\"Continue reading T\">(more&hellip;)</span>".to_vec();
+    assert_eq!(more.2, [Value::String(text)]);
+    let answer = Value::String(b"<b>mine</b>".to_vec());
+    let (shown, _) = hyscribe_testkit::hooks::recorded(&[("the_content_more_link", answer)], html);
+    assert!(shown.contains("Before<b>mine</b>"), "{shown}");
+    assert!(!shown.contains("more-link"), "{shown}");
 }

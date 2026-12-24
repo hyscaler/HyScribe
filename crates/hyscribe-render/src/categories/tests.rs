@@ -521,3 +521,45 @@ fn other_taxonomies_archives() {
     // Without term data, nothing to show even with the empty ones.
     assert!(render(&NoData, r#"{"showEmpty":true}"#).contains("No categories"));
 }
+
+/// `wp_list_categories` is handed the list and the arguments the block
+/// passes, in PHP's order, for a list with items and one with none.
+#[test]
+fn the_list_categories_filter_is_handed_the_blocks_arguments() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+
+    let (extension, calls) = Recorder::answering(&["wp_list_categories"], "<!--x-->");
+    let site = TermsOnly(vec![chain_term(3, 0, 2)]);
+    let plain = render(&site, r#"{"showPostCounts":true}"#);
+    let marked = scoped(&extension, || {
+        render(&site, r#"{"showPostCounts":true,"showOnlyTopLevel":true}"#)
+    });
+    let empty = scoped(&extension, || render(&NoData, r#"{"taxonomy":"post_tag"}"#));
+    assert!(!plain.contains("<!--x-->"));
+    assert!(marked.ends_with("<!--x--></ul>"), "{marked}");
+    assert!(
+        empty.ends_with("<li class=\"cat-item-none\">No tags</li><!--x--></ul>"),
+        "{empty}"
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let expected = Value::Array(vec![
+        (key("echo"), Value::Bool(false)),
+        (key("hierarchical"), Value::Bool(false)),
+        (key("orderby"), text("name")),
+        (key("show_count"), Value::Bool(true)),
+        (key("taxonomy"), text("category")),
+        (key("title_li"), text("")),
+        (key("hide_empty"), Value::Bool(true)),
+        (key("parent"), Value::Int(0)),
+        (key("show_option_none"), text("No categories")),
+    ]);
+    assert_eq!(calls[0].1[1], expected);
+    assert_eq!(
+        calls[1].1[1].get_str("taxonomy").map(Value::to_php_string),
+        Some(b"post_tag".to_vec())
+    );
+}

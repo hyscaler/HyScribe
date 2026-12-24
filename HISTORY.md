@@ -11,12 +11,112 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A classic theme's tags that take a `$post` answered for the global post only or not at all. They now answer for a post named by ID too, as a visitor sees it: a post of a public type that is published (an attachment by its parent's status) or one the viewer may read; any other answers as no post, so the draft, private, protected or foreign-type post a plugin or theme names is never shown more than PHP's own page would show that viewer. One resolution serves every tag, and the date tags share one function for the stamps and default formats.
 - Served: `get_the_title`, `get_permalink`, `get_the_permalink`, `get_the_date`, `get_the_time`, `get_the_modified_date`, `get_the_modified_time`, `the_time`, `the_modified_date`, `the_modified_time`, `the_ID`, `has_post_thumbnail`, `get_post_thumbnail_id`, `get_the_post_thumbnail`, `get_the_post_thumbnail_url`, `get_the_post_thumbnail_caption`, `get_post_class`, `pings_open`, `has_excerpt`, `is_sticky`, `get_post_mime_type`, `get_post_format`, `get_page_template_slug`, `previous_post_link`, `next_post_link`, `get_previous_post_link` and `get_next_post_link`, recorded against PHP in `reference/theme-tags/golden.sh` for both themes over post 1, an attachment and a post that is not there.
+## 2026-12-24: Extensions that extend extensions
+
+- Checked against what the host does: hooks already cross between extensions as text, numbers and JSON, each callee under its own grants, time and memory, never entered twice (so a loop ends at its first repeat), with its faults reported under its own slug. A parent's port applies a filter named after each component (a form tag, a widget's controls and render) and an add-on's port answers it, which covers the shapes of Contact Form 7, Elementor and Divi add-ons without a new call
+- [ADR 0035](docs/adr/0035-extensions-extending-extensions.md) (Proposed) records this and the limits (no callables, discovery at request time, two add-ons answering one name). The test extension and a second small extension (`guest/addon`) show a tag and a widget in `an_add_on_extends_its_parent_through_hooks`. The SDK and its WIT are unchanged
+
 ## 2026-12-24: Eight page differences of classic themes and extensions
 
 - Checked against PHP 7.2, each of the issue's eight differed and each is built. `wp_list_comments()` with `short_ping` prints a pingback or trackback as PHP's short entry (`Pingback:` and the author's link); a classic theme's `$content_width` narrows the `medium_large` and `large` sizes; a classic theme's custom background prints its `<style id="custom-background-css">` element in the head from the theme's mods and defaults (a theme's own `wp-head-callback` is not run); the password form of a protected post has the block theme's button classes only where `wp_is_block_theme()` is true; an extension's style registered with no source prints only its inline style, with no link; an image an extension makes with `attachments::image` inside a `the_content` callback gets its loading attributes from the filter's own pass, so the first images of a page are not lazy; and a REST route that answers `null` (or a 204) sends an empty body, with no JSONP wrapper.
 - An embed URL in a generated excerpt is recorded against PHP in `reference/feed/excerpt-golden.php` (a URL on a line of its own, and an embed block) and answers as PHP does.
 - A comment form printed by a classic theme's loop reads the loop's post as the global post (its cancel link hides unless the reply is to a comment of that post), a custom background's image takes the request's scheme as `set_url_scheme()` gives it (any scheme replaced, `//` URLs gain one), a size a theme or an extension added is narrowed to the content width for the media library's `wp_prepare_attachment_for_js()` sizes, and a REST answer of 204 sends no body and no content type even where the route gave data.
 - Recorded in `reference/theme-tags` (a pingback, a trackback, a protected post and a photo of 1500 by 1000 pixels), `reference/classic-head` (the custom background in four states), `reference/plugins` (the style with no source and an image in a shortcode) and `reference/rest/extension.list`.
+
+## 2026-12-25: Template tag filters, `init` and term queries for extensions
+
+- Checked against PHP 7.2 through the test extension: `robots_txt`, `login_head`, `login_footer`, `wp_body_open` and `wp_footer` were already served and only lacked comparisons; `wp_nav_menu_objects` and the roles an extension may assign (`roles::editable()`) needed no change. `excerpt_length`, `excerpt_more`, `the_content_more_link`, `get_calendar` and the archive title's prefix and title filters were never applied, `init` never fired, and `get_terms()` refused `search`, `slug`, `name` and `child_of`.
+- The filters are applied where PHP applies them, with the callbacks WordPress adds as it renders (the post excerpt block's, the latest posts block's, the REST API's `excerpt_length`, the embed's `excerpt_more`, the query title block's empty prefix) run after an extension's of the same priority. `init` fires once at the end of `after_setup_theme` on every kind of request and before each cron event, and costs nothing where no extension hooks it; it is not the `init` export that registers an extension's types. `search` is a string of at most 200 bytes ("0" and "" are none), `slug` and `name` a string or at most 100, `child_of` an ID, all bound as values; `get_term_children()` is a new read in PHP's order that cuts a loop of parents. `rss_widget_feed_link` waits for the RSS widget.
+- `reference/plugins/values-golden.sh` records a `template` state (a post with a more mark, the archives' titles, a calendar page, the REST excerpts) and the login screens; the lifecycle, reads and `extension.list` goldens gained `init`, the new term arguments and `basics/hooks`.
+
+## 2026-12-24: More core hooks for extensions
+
+- `wp_list_categories` (the categories block and the Categories widget), `widget_tag_cloud_args`, `widget_custom_html_content`, `embed_defaults`, `wp_get_attachment_metadata`, `get_the_author_{$field}` (the author blocks), `wp_resource_hints`, `wp_get_custom_css`, `wp_theme_json_data_theme` and `wp_theme_json_data_user`, `current_theme_supports-{$feature}`, `switch_theme`, `after_switch_theme` and `frontpage_template` now reach the extensions that attach to them, with PHP's names and argument order. A widget crosses as its `id_base` and number, a theme as its stylesheet and name, and theme JSON as its decoded array.
+- The site's Additional CSS (the `custom_css` post of the active theme) is printed in `wp_head` as `wp_custom_css_cb()` prints it; it was left out, and a write that needs the post's ID refused. The ID is now kept in the theme's mods as PHP keeps it.
+- `login_enqueue_scripts` and `register_form` (the login and registration screens) and `script_loader_tag` (which sees core's scripts on hs-admin's screens) are sensitive hooks: a grant of their own, approved apart.
+- `widget_nav_menu_args` waits for the Navigation Menu widget, which is not ported.
+
+## 2026-12-24: Output filters and footer script hooks for extensions
+
+- `get_archives_link`, `get_comment_date`, `get_comment_time` and `attachment_link` now reach the extensions that attach to them, where PHP applies them and with its arguments: the archives block's list and dropdown, the comment date block (`human-diff`'s Unix time and the `datetime` attribute too), the legacy comments template, and every link `get_attachment_link()` builds. A comment crosses as its ID. They are ordinary hooks: they change what a page prints, never a check.
+- `wp_print_footer_scripts` fires where `wp_footer()` runs it, core's scripts at priority 10 among the extensions' callbacks, in block themes and classic ones. `emoji_svg_url` and `script_loader_tag` (the extensions' own scripts on the front end and every script of hs-admin's screens, never the login screens') are applied as `print_emoji_detection_script()` and `WP_Scripts::do_item()` apply them.
+- The archives block's list of posts marks the post of the loop it is in, as `get_the_ID()` does, where it marked the page's queried post.
+- Checked against PHP 7.2 with the plugin the test extension stands in for in its `traced` states (`reference/plugins/trace-golden.sh`).
+
+## 2026-12-24: Posts of other types for extensions
+
+- Issue 95: duplication plugins insert a copy of a post, a page or another extension's type. [ADR 0036](docs/adr/0036-posts-of-other-types.md) (proposed) names each type in `[capabilities] other_posts`, approved per type, and runs the write only for a signed in person in a request, with the checks their own screens make; reading the source follows `edit_post`. Checked against PHP's duplicate action for each role.
+
+## 2026-12-24: Extension admin pages named like files, per user capabilities and the editor filters
+
+- A page slug may hold `.` (not `..` or `/`, nor a core menu's file): the hook leaves `.php` out as `get_plugin_page_hookname()` does and the menu links the page and its subpages through `admin.php?page=`, where the old test for a core file mistook it for one.
+- A page's capability may name several, joined by `|`, so a menu that depends on the user is one registration; `respond` is allowed on a page's `load-` action, with `nosniff` on the answer.
+- `use_block_editor_for_post_type`, `use_block_editor_for_post` and `replace_editor` are applied before the block editor is chosen; HyScribe has no classic editor, so those answers leave the screen 501, and Quick Draft wraps its text in a paragraph block only when the first filter allows it.
+
+## 2026-12-25: Updating plugins and deleting themes from the browser
+
+- A new capability of HyScribe's own, `update_extensions`, maps to the administrator role while `EXTENSION_BROWSER_INSTALL=on` (`update_plugins` stays unmapped, so core's update screens do not appear). An offered update shows "update now" in the Plugins row, on a page that asks for the password and then runs the command's own `update` for that id: signature and key list as at an install, no downgrade, an update that would stop a running plugin for a new required permission refused, other new permissions pending (ADR 0032). The service settles the extension's database account after the update with the command's own functions, now shared in `hyscribe_ext::installed`.
+- `delete_themes` maps the same way. Themes shows Delete for an installed theme, `themes.php?action=delete` asks for the password, and the active theme and its parent are never deleted (the options are read again before the removal, as `active_plugins` now is before a plugin deletion). Updating a theme and updating from a signed upload stay proposed in ADR 0024's amendment.
+
+## 2026-12-24: Deleting plugins from the browser
+
+- `delete_plugins` maps to the administrator role only while `EXTENSION_BROWSER_INSTALL=on`, as `install_plugins` does. The Plugins screen then prints Delete (row and bulk action), PHP's own `bulk-plugins` nonce guards it, and the confirmation page also asks for the password, checked within the login limits and only from a POST.
+- Only installed, inactive extensions are deleted, through the command's own removal after the extension's `uninstall`. Updating a plugin and deleting a theme are written up as proposed in an amendment to ADR 0024 and not built.
+
+## 2026-12-24: `hyscribe search-replace`
+
+- The command is the operator's way to move a site to a new address, which no extension may do (ADR 0025): it walks fixed statements, one pair per searched column of the core tables, with bound values, so no table or column name is ever built from input. Tables of plugins are refused for that reason. `posts.guid` is searched only with `--include-guid`.
+- Without `--apply` it runs the same code inside a transaction it rolls back, so the counts of a dry run are what an apply would change. With it, each batch of 500 rows is its own transaction. It refuses shadow mode and flushes the object cache and the page cache's stamp afterwards.
+- `hyscribe_phpser::Replacer` is the rewriter: strings of arrays and objects (never keys) are replaced, serialized strings nested up to eight deep are unpacked and packed again, a `Serializable` payload or a value that does not decode is skipped. The JSON escaped address is replaced beside the plain one. WP-CLI itself is not in the oracle's image, so `reference/search-replace/golden.php` runs WP-CLI's algorithm (`str_replace()` over an unserialized value, serialized again) with PHP's own functions, 72 cases; WP-CLI would also replace in a value that does not decode, which this command leaves alone.
+
+## 2026-12-25: Custom header tags for classic themes
+
+- `get_header_image()`, `has_header_image()`, `header_image()`, `get_header_image_tag()`, `the_header_image_tag()`, `get_custom_header()`, `has_custom_header()`, `get_header_textcolor()`, `header_textcolor()`, `display_header_text()`, the header video URL tags, `is_header_video_active()` and `the_custom_header_markup()` answer a classic theme's template as PHP does, from its own mods and declared `custom-header` support merged with the defaults core adds (the first value of an argument wins). A theme cannot register default headers here, so a random header of them is empty; the Customizer is not served. A random header of the uploaded images, a media library image, a default image with a directory pattern and a video shown with its script answer `invalid`.
+
+## 2026-12-25: Login, logout and registration tags for classic themes
+
+- `wp_login_url()`, `wp_registration_url()`, `wp_logout_url()`, `wp_loginout()`, `wp_register()` and `is_user_logged_in()` answer a classic theme's template, with the filters `login_url`, `register_url`, `logout_url`, `loginout` and `register`. The logout link carries the logged in viewer's own `log-out` nonce, from the code the comment form's "Log out?" link uses; a visitor is given none, so `wp_logout_url()` is refused for one. A page that shows it is a logged in viewer's, which is never kept in the page cache.
+
+## 2026-12-25: get_avatar as a template tag for classic themes
+
+- `get_avatar()` of a user ID answers a classic theme's template as PHP does, through the code the Avatar block uses and the avatar filters of the extensions: `size`, `alt`, and the `class` and `extra_attr` arguments. An address, a comment, a default, a list of classes and the arguments that set `loading`, `fetchpriority` or `decoding` are refused.
+
+## 2026-12-25: Archive lists and category lists for classic themes
+
+- `wp_get_archives()` takes every argument of PHP's (`type`, `limit`, `format`, `before`, `after`, `show_post_count`, `order`, `echo`, the date vars, `post_type=post`) from the same archive code the Archives block uses, with the `wp_get_archives_args` and `get_archives_link` filters; `get_categories()` answers as PHP does with its `WP_Term` objects and the `cat_ID` aliases, for `fields` of all, `ids` and `names`, `exclude`, `search`, `child_of` and `parent`, with the `get_categories_taxonomy` filter. Another post type, `type=link` and the filters that add SQL are refused.
+
+## 2026-12-25: Page list tags and the page menu fallback for classic themes
+
+- `wp_list_pages()` and `wp_page_menu()` answer as PHP does for a classic theme, from one `Walker_Page` that the pages widget shares: depth, dates, link text, `item_spacing`, the exclusions and the filters `wp_list_pages_excludes`, `wp_list_pages`, `page_css_class`, `page_menu_link_attributes`, `wp_page_menu_args` and `wp_page_menu`.
+- `wp_nav_menu()` with no menu prints `wp_page_menu()` from its own arguments, as `fallback_cb` does by default. Another callback name, `child_of`, `authors`, a walker and the arguments that pick other pages are refused.
+
+## 2026-12-25: Comment pagination tags and comment form arguments for classic themes
+
+- `get_comment_pages_count()`, the previous and next comments links with their attribute filters, `paginate_comments_links()`, the comments navigation and pagination, `comments_popup_link()` and `comments_number()` answer as PHP does, over the comments `comments_template()` set up; `paginate_links()` takes its own base, format, total and current page.
+- `comment_form()` takes every argument PHP does (the fields, notes, buttons, ids and the rest), not only the title ones; given fields keep the cookies consent as in PHP.
+- `comments_template()` on a post whose password was not given sets up no comments, so none are handed to a theme that does not check, where PHP hands them out. This is deliberate.
+
+## 2026-12-24: Archive, term, author, link and text tags for classic themes and plugins
+
+- The tags of the issue's lists that have a core function in HyScribe already use it: the date archive links, the pagination links, the term description filters of the term description block, the authors' links and the privacy policy page. `paginate_links()` serves its `type` and the arguments the pagination tag has; a `base`, `format`, `total`, `current` or `add_args` of its own still answers not served.
+- A draft page a visitor asks for is the queried object PHP counts and titles (`found_posts`, `single_post_title()`) though it shows a 404; the host does not hand a template its title.
+- The text helpers read no page, so an extension's `context.get` takes them too, with no grant.
+
+## 2026-12-24: Searches in the page cache, and BMP sizes
+
+- A visitor's search (`?s=` alone, up to 200 bytes, or `/search/<term>/`) is kept in a share of the page cache of its own, 5 percent of its size and entries, for the first page of results only and only once it was asked twice within a minute; the table of first asks is bounded at 4096 keys, and a shared CDN is never told to keep a search. Every private-page and purge rule applies as to other pages. Measured over the default install's oracle site in a release build: a search costs 3912 us rendered and 40 us from the cache (a cached page 29 us), and 3000 different searches asked twice leave 150 entries (13.5 MB of a 256 MB cache) and an empty first-ask table. ADR 0027 carries the amendment, marked Proposed
+- BMP uploads get their sizes: a decoder and an encoder of our own in `hyscribe-image` (no new dependency, a fuzz target `image_bmp`), checked against ImageMagick's pixels and PHP's files over 20 BMPs of every form it reads (1, 4, 8, 16, 24 and 32 bit, masks, RLE4 and RLE8, top-down, OS/2). As PHP does, a version 4 or 5 file gets BMP sizes and any other JPEG sizes. AVIF and HEIC are still kept without sizes; edits of a BMP still answer 501
+
+## 2026-12-25: Extension reads, query variables and styles
+
+- The extension query served 14 more variables (the post, parent, author, name, mime type, category and tag lists, and a `tax_query` of term IDs), each list bounded at 256 and every value bound; one that would change the answer in a way not ported is refused as before. Clauses that only leave terms out keep the query `is_home`, as in WordPress, so sticky posts still lead.
+- `HTTP_ACCEPT` and `HTTP_ACCEPT_LANGUAGE` are request client values: granted with `[request] client`, and an answer that read one is not shared between visitors by the page cache. `esc_url_raw()`, `is_admin_bar_showing()`, `content_width`, `get_registered_nav_menus()` and `get_post_field()` of the four post dates were added, recorded against PHP; styles enqueued before the page begins are queued as it does. The Content Security Policy HyScribe sends (`frame-ancestors 'self'`) is unchanged.
+- The extension query also serves `p`, `s` (with a `post_type` named) and `date_query` (clauses of single numbers by `=`), as PHP answers them, and counts at most eight term clauses. `get_post_types()`, `get_post_type_object()` and a public user's `user_registered` are served, and an extension's own block reads the global post and loop inside a query loop. `add_post_type_support()` and `remove_post_type_support()` stay unserved: an extension registers its type again with the `supports` it wants.
+
+## 2026-12-24: Host patterns, redirect hosts and comment filters for extensions
+
+- `[http] hosts` accepts `*.` and a domain of two labels or more (one label deep, never a public suffix or a known shared hosting domain), `[http] redirect_hosts` names the hosts an extension may send a visitor to (https only, no user information, port, address or control character, each its own item the administrator approves), and `pre_comment_approved` reaches extensions as a sensitive hook, with the commenter's IP address given to it and `preprocess_comment` only under `[comments] client`. Each is an item of ADR 0032, described in ADR 0034 (Proposed). `reference/rest` and the other goldens are unchanged; the comment filter follows `wp_allow_comment()`'s end as PHP orders it.
+- SDK 0.10 is the world these keys need; earlier packages keep loading and the refusal names the versions. It adds `comments::set_status` (a signed in user who may edit that comment, with `transition_comment_status`), `uploads::sideload` (the upload path of an extension's bytes, with the sideload prefilter), `uploads::put_file` and `uploads::delete_file` (`[uploads] write`, types css, js, json, txt, csv and map, each an item, js unchecked while pending; 4 MiB a file, 256 files and 32 MiB in all; served with their own type and nosniff) and `upload_mimes` and `wp_check_filetype_and_ext` as filters that narrow an upload (one type may be added, `epub`; SVG is not). The recordings against PHP (`reference/upload-mimes`, `reference/pre-comment-approved`, the redirect maps of `reference/front-routes`) note where the host stores or lets through less than PHP does.
 
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
@@ -37,7 +137,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `crop-image` crops to `cropped-<name>` beside the original, attaches it (the parent's title or the file name, the context, the parent) and makes its sizes; the site icon's context adds the `site_icon-<size>` sizes, answers the attachment with them and keeps no second copy where the attachment is a site icon already
 - Checked against PHP: 18 write cases (`reference/writes/actions-image-editor.php`) whose rows, JSON answers and files left in the uploads folder are recorded; the new files' names and the backups' suffixes are masked as `-e%suffix%` and `%suffix%`. Pixels are compared by size and type, as the other image goldens do
 - The `history` parameter is read as `json_decode()` reads it (an object or text that is no JSON is no history) and bounded: 64 KiB and 32 passes over the image once neighbouring turns and flips are combined; a longer history answers 501. `fuzz/fuzz_targets/image_history.rs` covers the parser
-- The size a crop is scaled to comes from the request, so it is held to the image limits (`IMAGE_MAX_*`) before anything is allocated; one over them, or a selection beside the image, answers that the image could not be processed
+- The size a crop is scaled to comes from the request, so it is held to the image limits (`IMAGE_MAX_*`) before anything is allocated; one over them answers that the image could not be processed, and a selection beside the image, with a size asked for, makes the blank canvas Imagick makes (black for a JPEG, transparent for a PNG; a palette PNG, another kind of image and a selection with no size asked for answer 501). A save that stops partway takes back the sizes it wrote. A file kept in the uploads folder itself, on a site with no month folders, is cropped beside it
 - Files stay inside the uploads folder on a folder and a bucket, a deleted attachment's edit files go with it through its backup sizes, and `IMAGE_EDIT_OVERWRITE` (which PHP reads as a constant) is not built: the default, a new file for each save, is the only behaviour
 
 ## 2026-12-24: Logging in again from the session expired dialog
@@ -231,6 +331,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The last widget registered for an `id_base` supplies its display callback, between extensions and against core's earlier registration, as PHP's factory and global widget registry do. The earlier first-registration decision and its documentation are superseded
 - Kept the REST template response's `plugin` lookup by slug: PHP 7.2's controller uses `WP_Block_Templates_Registry::get_by_slug()` for registered objects too, so two registrations of a slug name the first in that field
 - A request builds its registered block template list once and shares it through `Arc`, rather than cloning every template's content for each theme file, saved post and response field. Answers are unchanged
+
 ## 2026-12-22: The term screens of a plugin's taxonomies
 
 - hs-admin now serves `edit-tags.php?taxonomy=<name>` and `term.php` for a taxonomy a plugin registers with a screen of its own (`show_ui`), under the menu of each post type it is registered for (`show_in_menu` and the menu's label), with its labels, capabilities (`manage_terms`, `edit_terms`, `delete_terms`, `assign_terms`), hierarchy, `query_var` and `publicly_queryable` as `register_taxonomy()` gave them: the list, its search and ordering, the add form and its Ajax twin, edit, delete, bulk delete and Quick Edit, with the notices PHP prints for a plugin's taxonomy
@@ -328,6 +429,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A heartbeat that is refreshing nonces keeps them out of what `heartbeat_received` callbacks are given and puts them back in the answer, whatever a callback sends: it cannot replace, add or drop them
 - The data given to the callbacks and the answer taken back are bounded to 64 KiB of JSON, 64 keys and 3 levels of arrays; past them the callbacks are not run, or their answer is not taken
+
 ## 2026-12-22: The password form of a protected post works
 
 - Submitting the password form (`wp-login.php?action=postpass`, answered under `/hs-login`) sets the `wp-postpass_` cookie with the phpass hash of the typed password, with PHP's expiry, path and `secure` mark when the redirect target is https, and redirects as `wp_safe_redirect()` does with PHP's fallbacks to the admin address, the posted target or the referer; it never checks the password, as PHP does not, and hashes under the login's turn and permit limits with a 4096 byte limit on the password
@@ -335,6 +437,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A page, feed or fragment shown to a visitor with the cookie is never kept in the page cache, served from it or sent with public cache headers, and extensions never receive the cookie
 - Tests: the submit's answers over 39 cases and the pages, feeds, embeds and REST answers of a protected post and page with no, a wrong, a plain and the right cookie, against PHP's (`reference/postpass/golden.sh`), and the caches
 - The cookie is also `HttpOnly` and `SameSite=Lax`, which PHP's is not
+
 ## 2026-12-22: Extensions keep the files of a request
 
 - An extension keeps a file sent with the request it serves in the uploads folder (`uploads::handle_upload`, as `wp_handle_upload()` does) and can make an attachment of it (`media_handle_upload`, with its sizes and metadata, as `media_handle_upload()` does), by the file's `tmp_name` alone
@@ -440,6 +543,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension's admin page may answer with a download (`files::serve` from its `load-` action, SDK 0.9), as a shop's product export or log download does: only after the extension's nonce check passed in the same request and the screen's capability check, always as an attachment with `nosniff`, `no-store` and `noindex`, never inline
 - New `files::list`, `read`, `append`, `keep_upload` and `remove` keep an extension's own files between requests for a CSV built over several requests, an uploaded import read in pieces and log files: names of 1 to 128 letters, digits, `.`, `_` and `-`, 512 files a folder, 256 MiB a file, reads of 1 MiB, appends of 4 MiB, 16 MiB written a request, each folder kept from the web by a denying `.htaccess` and opened without following a link. Decided: the files stay on this machine, in the exports folder when the uploads are in a bucket, and the extension escapes spreadsheet formulas in its CSV as WooCommerce does
 - Tests: the unit tests of the host calls, the SDK test host and the folder code on disk and over a bucket, a fuzz target of the names, and the answers of the test extension's admin screen checked against the plugin it stands in for in PHP (`reference/admin-files/golden.sh`)
+
 ## 2026-12-22: Plugins create a customer's account and sign them in
 
 - Built: SDK 0.9's `users` interface creates an account (`wp_insert_user()`), signs a user in with their password (`wp_signon()`), starts a session for the account just created (`wp_set_current_user()` and `wp_set_auth_cookie()`), lets the current user change their own names, address and password (`wp_update_user()`) and logs them out (`wp_logout()`), as a shop's checkout and account pages do. Each is a permission of its own, `[users] create`, `sign_in`, `sessions`, `own` and `log_out`, unchecked until approved
@@ -448,6 +552,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Deliberate differences: a new address of an account that may do more than a customer's needs the current password, which PHP leaves to the plugin, and an account with no role named is refused, where PHP takes the site's default one
 - `user_register` now fires for a new user, `wp_login` for a login and `wp_logout` for a logout, at the login screen too, without the password, the address and the role, the rest told as each plugin's grants read it; `illegal_user_logins` is asked for a new user's login and an updated one's
 - Tests: PHP's answers, login cookies and rows for 31 requests of a shop's account pages (`reference/accounts/golden.sh`), and each refusal
+
 ## 2026-12-18: REST API for API clients: WooCommerce's keys, route schemas, override and links
 
 - Decided: the host checks WooCommerce's REST API keys itself for an extension granted `[rest] api_keys` with the keys table `woocommerce_api_keys` among its own; no extension says who the user is. For a request with no logged in user to the `wc/` and `wc-` namespaces (never the Store API), HTTP Basic and query string keys over HTTPS, then OAuth 1.0a signatures (HMAC-SHA1 and HMAC-SHA256), are checked as `WC_REST_Authentication` checks them, the key's user acts with the cookie check skipped, its permissions allow its methods, and the key's nonces and last access are written as WooCommerce writes them. The grant is an ADR 0032 item, shown unchecked until approved
@@ -513,6 +618,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a plugin copying a role it does not list under `[roles] copy_from`, or bringing its role in line with one, was checked against the names of `[roles] capabilities` alone, so a prefix such as `manage_*` passed WordPress's own `manage_options`. Each capability copied, or changed by a sync, is now checked as `roles::add` checks it: the plugin's own capabilities, `read` and `view_site_health_checks`, and those `[roles] core_capabilities` names; one withheld changes nothing. The site copies only the capabilities checked, in the same write, so one the source gains meanwhile stops the copy
 - Fixed: an upload installed from hs-admin was checked against the registry's key list kept in `registry/` however old it was, so a package signed by a key revoked since then still installed. The upload and its confirmation now fetch the key list and index first when the site reaches the registry; when that fails, or the site does not fetch, the kept list serves only if it was fetched in the last 24 hours. Each fetch records its time in `registry/checked`; a list copied in by hand has none, so it vouches for no browser upload. A package signed by a key in `EXTENSION_TRUSTED_KEYS` needs no key list, and `hyscribe plugin install <file>` is unchanged
 - Tests: a prefix that names a core capability, a withheld capability for the copy and the sync, a copy limited to some capabilities in the write layer; an upload and a confirmation refused once a newer key list revokes the key, and a kept list a day old, ahead of the clock or never fetched refused when no fetch succeeds
+
 ## 2026-12-22: Hosts the owner names, cron recurrences and background time for extensions (SDK 0.9)
 
 - A plugin that sets `[http] dynamic` may send requests to hosts the site's owner names after install, such as the address a shop's user gives a webhook. The Permissions screen takes them in a field and each is approved with the administrator's password like any permission, or refused by unchecking it; `hyscribe plugin grants` records them too. They are kept in the plugin's `grants.txt`, never written by an extension. Every request to one still runs the outbound client's address rules, so private, loopback and reserved addresses stay refused, within 30 seconds and 4 MiB. `http::host_approved` and `http::host_pending` tell an extension whether a host is granted or awaits approval

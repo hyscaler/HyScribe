@@ -89,7 +89,7 @@ impl Test {
 
 fn claim(bytes: &[u8], version: &str) -> String {
     format!(
-        "hyscribe-package id=hyscribe-test version={version} sdk=0.9 sha256={} signed={NOW}",
+        "hyscribe-package id=hyscribe-test version={version} sdk=0.10 sha256={} signed={NOW}",
         signature::sha256(bytes)
     )
 }
@@ -181,7 +181,7 @@ async fn an_upload_needs_a_signature_the_site_trusts() {
     let moved = test.upload_signed(1, &bytes, file.as_bytes()).await;
     assert_eq!(
         moved.unwrap_err(),
-        "its signature is for hyscribe-test 0.2.0 of SDK 0.9"
+        "its signature is for hyscribe-test 0.2.0 of SDK 0.10"
     );
     let broken = package("0.1.0", "broken");
     assert!(test.upload(1, &broken, 7).await.is_err());

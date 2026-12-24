@@ -411,6 +411,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             online.remove_post(id, &own, Removal::Untrash),
             online.remove_post(id, &own, Removal::Delete(true)),
             online.remove_post(id, &own, Removal::Trash),
+            online.untrash_page(999_999),
         ];
         let options = [
             online
@@ -489,7 +490,15 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let refused = Err("Refused(\"invalid_post\")".to_string());
     assert_eq!(
         edits,
-        [Ok(true), refused, Ok(true), Ok(true), Ok(true), Ok(false)]
+        [
+            Ok(true),
+            refused,
+            Ok(true),
+            Ok(true),
+            Ok(true),
+            Ok(false),
+            Ok(false)
+        ]
     );
     assert_eq!(
         options,
@@ -966,7 +975,18 @@ async fn extension_reads_without_a_writer() {
     missing.log_in(999999, false);
     let unknown = reading(missing, None, None).await;
     unknown.2.read_from(&site);
+    let visitor = reading(Viewer::default(), None, None).await;
+    visitor.2.read_from(&site);
     asked(&primary, move |live| {
+        // A post to copy is read for a signed in person alone, by its ID.
+        for (live, id) in [(&visitor, 1), (&shadow, 0), (&shadow, -4), (&shadow, 1)] {
+            let got = context_get(live, "get_post", &[Value::Int(id)]);
+            assert_eq!(got, Ok(Value::Null), "{id}");
+            let keys = context_get(live, "get_post_custom_keys", &[Value::Int(id)]);
+            assert_eq!(keys, Ok(Value::Null), "{id}");
+        }
+        let text_id = context_get(&shadow, "get_post", &[text("1")]);
+        assert_eq!(text_id, Err(UNSERVED.into()));
         let value = listed(&[text("a"), Value::Int(2)]);
         let set = |name: &str, value| live.update_option(name, value, Some(false)).unwrap();
         assert!(set("ext_option", value.clone()));
@@ -1348,7 +1368,7 @@ fn what_is_not_served_yet() {
     };
     assert_eq!(live.register_asset("ext", &asset), Ok(()));
     let no_page = Err("no page is being rendered".to_string());
-    assert_eq!(live.enqueue(AssetKind::Style, "h"), no_page);
+    assert_eq!(live.enqueue(AssetKind::Style, "h"), Ok(()));
     let module = hyscribe_ext::ScriptModule {
         id: "ext/h".into(),
         src: String::new(),
@@ -1609,14 +1629,14 @@ fn admin_requests_are_hs_admin_s_and_wp_admin_s_php_files() {
     }
 }
 
-/// A request fires `after_setup_theme`, then `widgets_init`, once its
-/// extensions are loaded.
+/// A request fires `after_setup_theme`, then `widgets_init` and `init`, once
+/// its extensions are loaded.
 #[tokio::test(flavor = "multi_thread")]
 async fn after_setup_theme_fires_for_the_extensions() {
     let theme = theme::Theme::default();
     let ((), fired) = hyscribe_testkit::hooks::recorded(&[], || after_setup_theme(&theme));
     let hooks: Vec<&str> = fired.iter().map(|(hook, _, _)| hook.as_str()).collect();
-    assert_eq!(hooks, ["after_setup_theme", "widgets_init"]);
+    assert_eq!(hooks, ["after_setup_theme", "widgets_init", "init"]);
 }
 
 /// `wp_mail()`'s lists joined as it splits its text arguments; a
@@ -1973,6 +1993,62 @@ async fn a_user_is_edited_by_themselves_or_who_edits_users() {
         Arc::get_mut(&mut live).unwrap().6 = Some(acting);
         assert_eq!(edits(&live).await, expected, "{user}");
     }
+}
+
+/// A comment's status is changed by a signed in user who may edit that
+/// comment, as PHP's `wp_set_comment_status()` changes it with
+/// `transition_comment_status` fired; a missing comment, a note, a visitor,
+/// the cron and a user who may not edit the post are refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_s_status_is_changed_by_who_may_edit_it() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_writer, mut live) = scratch(Theme::new(false), Some(posting())).await;
+    let users = include_str!("../../../../reference/rest/users.sql");
+    hyscribe_testkit::writes::run_sql(&saves(), users.to_string())
+        .await
+        .unwrap();
+    let note = "INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, \
+                comment_author_email, comment_author_url, comment_author_IP, comment_date, \
+                comment_date_gmt, comment_content, comment_karma, comment_approved, \
+                comment_agent, comment_type, comment_parent, user_id) VALUES (9001, 1, 'N', 'n@example.test', '', '', \
+                '2026-10-28 08:08:15', '2026-10-28 08:08:15', 'x', 0, '1', '', 'note', 0, 0)";
+    hyscribe_testkit::writes::run_sql(&saves(), note.to_string())
+        .await
+        .unwrap();
+    let status = async |live: &Arc<Live>, id: u64, status: &'static str| {
+        asked(live, move |live| live.set_comment_status(id, status)).await
+    };
+    let denied = |why: &str| Err(Unkept::Denied(why.into()));
+    assert_eq!(status(&live, 1, "spam").await, Ok(true));
+    assert_eq!(status(&live, 1, "spam").await, Ok(false));
+    assert_eq!(status(&live, 1, "hold").await, Ok(true));
+    assert_eq!(status(&live, 1, "later").await, Ok(false));
+    assert_eq!(
+        status(&live, 999_999, "spam").await,
+        denied("there is no such comment")
+    );
+    assert_eq!(
+        status(&live, 9001, "spam").await,
+        denied("a note or a reaction is not served")
+    );
+    let subscriber = Posting {
+        user: 704,
+        ..posting()
+    };
+    Arc::get_mut(&mut live).unwrap().6 = Some(subscriber);
+    assert_eq!(
+        status(&live, 1, "spam").await,
+        denied("the user may not moderate that comment")
+    );
+    let cron = Posting {
+        user: 0,
+        ..posting()
+    };
+    Arc::get_mut(&mut live).unwrap().6 = Some(cron);
+    assert_eq!(
+        status(&live, 1, "spam").await,
+        denied("changing a comment's status needs a signed in user")
+    );
 }
 
 /// A request makes 20 user writes at most, each kind counted, and is not a
@@ -2885,6 +2961,42 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
         .unwrap();
 }
 
+/// `wp-cron.php` loads WordPress before it runs an event: an extension's
+/// callback on `init` has run once when its event's callback does, and a
+/// request an event makes has no `init` for an extension that hooks none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cron_event_runs_after_init() {
+    use hyscribe_write::cron::Extensions;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let writer = Writer::open(&config, Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let mut write = writer.begin().await.unwrap();
+    let active = listed(&[text(FILE)]);
+    update_option(&mut write, "active_plugins", &active, None)
+        .await
+        .unwrap();
+    update_option(&mut write, "ext_hooks", &text("init"), None)
+        .await
+        .unwrap();
+    let given = (hyscribe_config::Constants::default(), None, None);
+    let cron = cron_extensions(&mut write, runtime, given).await.unwrap();
+    cron.fire(&mut write, "ext_event", Vec::new())
+        .await
+        .unwrap();
+    let ran = write.option_value("ext_ran").await.unwrap();
+    assert_eq!(ran.as_deref(), Some(&b"init 1"[..]));
+}
+
 /// In an action without a site, `wp_upload_dir()` is the uploads folder
 /// under `siteurl` as the admin URL has it, and only an attachment's own
 /// file gets its metadata.
@@ -3224,6 +3336,169 @@ async fn a_read_only_site_keeps_no_file() {
     });
     let read_only = Err(Unkept::Failed(READ_ONLY.into()));
     assert_eq!(kept.await, (read_only.clone(), read_only));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// Bytes an extension holds are kept as an upload is: a sanitized name
+/// numbered past a taken one, the real type against the name, no type that
+/// runs, the size against the upload limit and the request's bounds; a
+/// sideload of a site that cannot write or has no uploads folder is a
+/// failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn bytes_are_sideloaded_as_an_upload_is_kept() {
+    use crate::uploads::{EMPTY, NO_FILE, NOT_ALLOWED, TOO_LARGE};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let site = site
+        .with_uploads(crate::Uploads::new(dir.path().into(), 1 << 20, limits))
+        .with_writer(writer);
+    let site = Arc::new(site);
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let (_, live) = scratch(theme, None).await;
+    let sideload = async |folder: &'static str, name: &'static str, bytes: Vec<u8>| {
+        asked(&live, move |live| live.sideload(folder, name, bytes)).await
+    };
+    let kept = sideload("ext_uploads", "Notes 1.txt", b"hello".to_vec()).await;
+    let stored = kept.unwrap().unwrap();
+    assert_eq!(stored.file, "ext_uploads/Notes-1.txt");
+    assert_eq!(stored.mime, "text/plain");
+    assert!(
+        stored.url.ends_with("/ext_uploads/Notes-1.txt"),
+        "{stored:?}"
+    );
+    let on_disk = dir.path().join("ext_uploads/Notes-1.txt");
+    assert_eq!(std::fs::read(&on_disk).unwrap(), b"hello");
+    // The same name again is numbered, as an upload's is.
+    let again = sideload("ext_uploads", "Notes 1.txt", b"again".to_vec()).await;
+    assert_eq!(again.unwrap().unwrap().file, "ext_uploads/Notes-1-1.txt");
+    // What the media library refuses is refused in PHP's words, and nothing
+    // is written.
+    let refused = |message: &str| Ok(Err(message.to_string()));
+    let shell = sideload("ext_uploads", "shell.php", b"<?php echo 1;".to_vec()).await;
+    assert_eq!(shell, refused(NOT_ALLOWED));
+    let empty = sideload("ext_uploads", "empty.txt", Vec::new()).await;
+    assert_eq!(empty, refused(EMPTY));
+    let big = sideload("ext_uploads", "big.txt", vec![b'a'; (1 << 20) + 1]).await;
+    assert_eq!(big, refused(TOO_LARGE));
+    let nameless = sideload("ext_uploads", "", b"x".to_vec()).await;
+    assert_eq!(nameless, refused(NO_FILE));
+    let mut names: Vec<_> = std::fs::read_dir(dir.path().join("ext_uploads"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["Notes-1-1.txt", "Notes-1.txt"]);
+    // A request keeps at most ten files.
+    let mut denied = None;
+    for n in 0..10 {
+        let name: &'static str = Box::leak(format!("f{n}.txt").into_boxed_str());
+        denied = sideload("ext_uploads", name, b"x".to_vec()).await.err();
+    }
+    let why = "a request keeps at most 10 files and 16 MiB of them";
+    assert_eq!(denied, Some(Unkept::Denied(why.into())));
+}
+
+/// A public file of an extension's own folder is written below the uploads
+/// folder and left alone when it holds the same bytes, bounded in its files,
+/// deleted where a plain file is, and the request that wrote it is not a
+/// page to keep; no uploads folder or a bucket is a failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn public_files_are_written_below_the_uploads_folder() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = Arc::new(crate::Uploads::new(dir.path().into(), 1 << 20, limits));
+    let acting = Posting {
+        uploads: Some(uploads),
+        ..posting()
+    };
+    let (_, live) = scratch(Theme::new(false), Some(acting)).await;
+    let folders = vec!["assets".to_string()];
+    let put = |name: &'static str, bytes: &'static [u8]| {
+        let folders = folders.clone();
+        asked(&live, move |live| {
+            live.put_public(("assets", name), bytes, &folders)
+        })
+    };
+    let kept = |live: &Live| live.7.1.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(!kept(&live));
+    assert_eq!(put("a.css", b"a{}").await, Ok(true));
+    assert!(kept(&live));
+    assert_eq!(put("a.css", b"a{}").await, Ok(false));
+    assert_eq!(
+        std::fs::read(dir.path().join("assets/a.css")).unwrap(),
+        b"a{}"
+    );
+    for n in 0..hyscribe_ext::MAX_PUBLIC_FILES - 1 {
+        std::fs::write(dir.path().join(format!("assets/f{n}.js")), b"x").unwrap();
+    }
+    let why = "the extension keeps as many public files as it may";
+    assert_eq!(put("b.css", b"b{}").await, Err(Unkept::Denied(why.into())));
+    let removed = asked(&live, |live| live.delete_public("assets", "a.css")).await;
+    assert_eq!(removed, Ok(true));
+    let again = asked(&live, |live| live.delete_public("assets", "a.css")).await;
+    assert_eq!(again, Ok(false));
+    // A path the folder cannot hold is a failure of the write.
+    std::fs::write(dir.path().join("blocked"), b"file").unwrap();
+    let blocked = asked(&live, |live| {
+        live.put_public(("blocked", "a.css"), b"a", &[])
+    })
+    .await;
+    assert!(matches!(blocked, Err(Unkept::Failed(_))), "{blocked:?}");
+    // No uploads folder, and a bucket's.
+    let (_, none) = scratch(Theme::new(false), Some(posting())).await;
+    let nothing = "the site has no uploads folder";
+    let made = asked(&none, |live| {
+        live.put_public(("assets", "a.css"), b"a", &[])
+    })
+    .await;
+    assert_eq!(made, Err(Unkept::Failed(nothing.into())));
+    let removed = asked(&none, |live| live.delete_public("assets", "a.css")).await;
+    assert_eq!(removed, Err(Unkept::Failed(nothing.into())));
+    let bucket = Arc::new(crate::uploads::own::tests::bucketed());
+    let in_bucket = Posting {
+        uploads: Some(bucket),
+        ..posting()
+    };
+    let (_, live) = scratch(Theme::new(false), Some(in_bucket)).await;
+    let made = asked(&live, |live| {
+        live.put_public(("assets", "a.css"), b"a", &[])
+    })
+    .await;
+    assert!(matches!(made, Err(Unkept::Failed(_))), "{made:?}");
+}
+
+/// A site that cannot write or has no uploads folder sideloads nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sideload_needs_a_site_that_writes_to_an_uploads_folder() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let site = crate::tests::oracle_site().await;
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let (_, live) = scratch(theme, None).await;
+    let none = "the site has no uploads folder";
+    let made = asked(&live, |live| live.sideload("logs", "a.txt", b"a".to_vec())).await;
+    assert_eq!(made, Err(Unkept::Failed(none.into())));
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let site = Arc::new(site.with_uploads(crate::Uploads::new(dir.path().into(), 1 << 20, limits)));
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let (_, live) = scratch(theme, None).await;
+    let made = asked(&live, |live| live.sideload("logs", "a.txt", b"a".to_vec())).await;
+    assert_eq!(made, Err(Unkept::Failed(READ_ONLY.into())));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 

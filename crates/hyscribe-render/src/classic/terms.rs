@@ -3,7 +3,8 @@
 //! The tags that list the terms of a post: `get_the_category()`,
 //! `wp_get_object_terms()`, `wp_get_post_terms()` and
 //! `wp_get_post_categories()`. A term is handed as an extension's reads hand
-//! it ([`wp_term`]). The taxonomies are those of an extension's reads:
+//! it ([`wp_term`]); `get_the_category()` adds the old names of a
+//! category's fields (`cat_ID`, `cat_name` and the others) as PHP does. The taxonomies are those of an extension's reads:
 //! `category`, `post_tag`, `post_format` and the ones an extension
 //! registered; a post is one a viewer sees, as [`Classic::named_post`]
 //! says, and any other has no terms. A filter on the arguments or the
@@ -101,6 +102,33 @@ fn listed(scope: &Scope<'_>, taxonomy: &str) -> bool {
     LISTED.contains(&taxonomy) || scope.site.registered_taxonomy(taxonomy).is_some()
 }
 
+/// `_make_cat_compat()`: the old names of a category's fields, as copies.
+fn compat(term: Value) -> Value {
+    let Value::Array(mut fields) = term else {
+        return term;
+    };
+    let field = |name: &str| {
+        let found = fields
+            .iter()
+            .find(|(key, _)| *key == Key::String(name.into()));
+        found.map(|(_, value)| value.clone()).unwrap_or(Value::Null)
+    };
+    let aliases = [
+        ("cat_ID", "term_id"),
+        ("category_count", "count"),
+        ("category_description", "description"),
+        ("cat_name", "name"),
+        ("category_nicename", "slug"),
+        ("category_parent", "parent"),
+    ];
+    let added: Vec<(Key, Value)> = aliases
+        .iter()
+        .map(|(alias, from)| (Key::String(alias.as_bytes().to_vec()), field(from)))
+        .collect();
+    fields.extend(added);
+    Value::Array(fields)
+}
+
 /// A list as PHP's array.
 fn list(values: impl IntoIterator<Item = Value>) -> Value {
     let values = values.into_iter().enumerate();
@@ -144,7 +172,7 @@ impl Classic {
     fn category_list(&self, scope: &Scope<'_>, post_id: Option<&Value>) -> Result<Value, Unserved> {
         let post = self.named_post(scope, post_id)?;
         let terms = post.map_or_else(Vec::new, |post| scope.site.post_terms(post.id, "category"));
-        let categories = list(terms.iter().map(|term| wp_term("category", term)));
+        let categories = list(terms.iter().map(|term| compat(wp_term("category", term))));
         let given = post_id.cloned().unwrap_or(Value::Bool(false));
         Ok(apply_filters("get_the_categories", categories, &[&given]))
     }

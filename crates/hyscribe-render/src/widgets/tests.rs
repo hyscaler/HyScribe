@@ -1195,3 +1195,100 @@ fn media_schemas_are_php_s() {
         );
     }
 }
+
+/// The widgets' filters are handed the widget as its `id_base` and number,
+/// and `widget_custom_html_content`'s answer is printed.
+#[test]
+fn the_widget_filters_are_handed_plain_data() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+    use hyscribe_phpser::{Key, Value};
+
+    // A signed instance of the golden: `title` "Some \"HTML\"", `content` "<p>Hi <b>there</p>".
+    let golden = include_str!("../../tests/golden/legacy-widget.tsv");
+    let line = golden
+        .lines()
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .find(|f| {
+            f[0] != "option"
+                && unhex(f[2])
+                    .starts_with(b"<!-- wp:legacy-widget {\"idBase\":\"custom_html\",\"instance\"")
+        })
+        .unwrap();
+    let markup = String::from_utf8(unhex(line[2])).unwrap();
+    let site = Widgets {
+        install: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: vec![("siteurl".to_string(), b"http://127.0.0.1:8081".to_vec())],
+    };
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let render = |markup: &str| {
+        String::from_utf8(Renderer::new(&theme, &site, &request).render(markup.as_bytes())).unwrap()
+    };
+    let html = markup.as_str();
+    let (extension, calls) = Recorder::answering(&["widget_custom_html_content"], "<!--m-->");
+    let marked = scoped(&extension, || render(html));
+    assert!(marked.contains("<!--m--></div>"), "{marked}");
+    assert!(!render(html).contains("<!--m-->"));
+    {
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        let given = String::from_utf8_lossy(&calls[0].1[0].to_php_string()).into_owned();
+        assert!(given.contains("there"), "{given:?} {marked}");
+        assert!(calls[0].1[1].get(&key("content")).is_some());
+        // The instance's own title, merged over the defaults, once each.
+        let merged = calls[0].1[1].as_array().unwrap();
+        assert_eq!(merged.len(), 2);
+        assert_eq!(
+            calls[0].1[1].get(&key("title")),
+            Some(&Value::String(b"Some \"HTML\"".to_vec()))
+        );
+        assert_eq!(
+            calls[0].1[2].get(&key("id_base")),
+            Some(&Value::String(b"custom_html".to_vec()))
+        );
+        assert_eq!(calls[0].1[2].get(&key("number")), Some(&Value::Int(-1)));
+    }
+}
+
+/// `widget_tag_cloud_args` is handed the arguments `wp_tag_cloud()` gets
+/// and the instance; an answer's taxonomy, count and sizes are the cloud's.
+#[test]
+fn the_tag_cloud_widget_filter_is_handed_its_arguments() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+    use hyscribe_phpser::{Key, Value};
+
+    let golden = include_str!("../../tests/golden/tag-cloud-widget.tsv");
+    let line = golden
+        .lines()
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .find(|f| !unhex(f[2]).is_empty())
+        .unwrap();
+    let site = Tagged {
+        site: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        terms: golden_terms(&unhex(line[1])),
+    };
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let markup = unhex(line[0]);
+    let (extension, calls) = Recorder::answering(&["widget_tag_cloud_args"], "");
+    let html = scoped(&extension, || {
+        Renderer::new(&theme, &site, &request).render(&markup)
+    });
+    assert_eq!(html, unhex(line[2]));
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    assert_eq!(calls[0].1[0].get(&key("echo")), Some(&Value::Bool(false)));
+    assert_eq!(
+        calls[0].1[0].get(&key("taxonomy")),
+        Some(&Value::String(b"post_tag".to_vec()))
+    );
+    assert!(calls[0].1[1].as_array().is_some());
+}

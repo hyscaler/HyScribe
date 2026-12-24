@@ -211,20 +211,22 @@ fn the_custom_background_style_is_the_mods_and_their_defaults() {
     assert!(printed.contains("background-position: left bottom; background-size: auto; background-repeat: repeat; background-attachment: scroll;"));
     let closing = b"a:1:{s:16:\"background_color\";s:9:\"</style>x\";}";
     assert_eq!(style(closing, &plain), Err(Unserved));
-    let unread = b"a:0:{}";
-    let pattern = [
-        text("d1e4dd"),
-        text("%3$s"),
-        text(""),
-        text(""),
-        text(""),
-        text(""),
-        text(""),
-    ];
-    assert_eq!(
-        with_mods(unread).background_style(&plain, pattern),
-        Err(Unserved)
-    );
+    // A default that is a `sprintf()` pattern the two theme URIs cannot fill
+    // is not ported, whichever of the seven it is.
+    for at in 0..7 {
+        let mut defaults = [
+            text("d1e4dd"),
+            text("http://x.test/a.png"),
+            text(""),
+            text(""),
+            text(""),
+            text(""),
+            text(""),
+        ];
+        defaults[at] = text("%3$s");
+        let result = with_mods(b"a:0:{}").background_style(&plain, defaults);
+        assert_eq!(result, Err(Unserved), "default {at}");
+    }
 }
 
 /// `set_url_scheme()` and `maybe_hash_hex_color()` of the background's

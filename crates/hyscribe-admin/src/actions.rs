@@ -1101,15 +1101,27 @@ fn themes(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     if !switches {
         return None;
     }
-    if action.as_bytes() != Some(b"activate") {
-        return Some(Ok(()));
-    }
     let stylesheet = asked.get("stylesheet").map(Value::to_php_string);
-    let nonce = format!(
-        "switch-theme_{}",
-        String::from_utf8_lossy(&stylesheet.unwrap_or_default())
-    );
-    Some(referer(site, asked, &nonce))
+    let stylesheet = String::from_utf8_lossy(&stylesheet.unwrap_or_default()).into_owned();
+    match action.as_bytes() {
+        Some(b"activate") => Some(referer(site, asked, &format!("switch-theme_{stylesheet}"))),
+        // `delete_themes` is granted only with `EXTENSION_BROWSER_INSTALL`
+        // (docs/ADMIN.md); the nonce is checked first, as PHP checks it.
+        Some(b"delete") => Some(
+            referer(site, asked, &format!("delete-theme_{stylesheet}")).and_then(|()| {
+                match site.current_user_can("delete_themes", &[]) {
+                    true => Ok(()),
+                    false => Err(higher("Sorry, you are not allowed to delete this item.")),
+                }
+            }),
+        ),
+        _ => Some(Ok(())),
+    }
+}
+
+/// Whether the request is `themes.php`'s deletion of a theme.
+pub fn deletes_theme(asked: &Asked) -> bool {
+    asked.get("action").and_then(Value::as_bytes) == Some(b"delete")
 }
 
 /// `WP_Plugins_List_Table::current_action()`: clearing the recently active
@@ -1121,8 +1133,13 @@ fn plugins_action(asked: &Asked) -> Option<Vec<u8>> {
     Some(asked.current_action(false)?.to_php_string())
 }
 
+/// Whether the request is `plugins.php`'s deletion of the plugins checked.
+pub fn deletes_plugins(asked: &Asked) -> bool {
+    plugins_action(asked).as_deref() == Some(b"delete-selected")
+}
+
 /// `plugins.php`'s actions, once the menu let the user in: activating and
-/// deactivating one plugin by its nonce; deleting is refused; the others
+/// deactivating one plugin by its nonce; deleting by the list's nonce, for who may; the others
 /// are not ported.
 fn plugins(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     let action = plugins_action(asked)?;
@@ -1133,7 +1150,11 @@ fn plugins(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     Some(match &action[..] {
         b"activate" => referer(site, asked, &format!("activate-plugin_{plugin}")),
         b"deactivate" => referer(site, asked, &format!("deactivate-plugin_{plugin}")),
-        // `delete_plugins` is never granted (docs/ADMIN.md).
+        // `delete_plugins` is granted only with `EXTENSION_BROWSER_INSTALL`
+        // (docs/ADMIN.md).
+        b"delete-selected" if site.current_user_can("delete_plugins", &[]) => {
+            referer(site, asked, "bulk-plugins")
+        }
         b"delete-selected" => Err(died(
             500,
             "Sorry, you are not allowed to delete plugins for this site.",

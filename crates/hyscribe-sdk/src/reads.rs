@@ -162,10 +162,20 @@ pub fn get_term(term: u64, taxonomy: &str) -> Result<Value, SdkError> {
 /// `get_terms( $args )`, `$args` as JSON: `taxonomy` (`category`,
 /// `post_tag`, `post_format` or one an extension registered, each under
 /// `[taxonomies] read`), `hide_empty`, `number` from 1 to 1000, `offset`,
-/// `orderby`, `order`, `parent`, `include` (at most 1000 term IDs) and
-/// `fields` (`all` or `ids`).
+/// `orderby`, `order`, `parent`, `child_of`, `include` (at most 1000 term
+/// IDs), `search` (at most 200 bytes), `slug` and `name` (a string or a list
+/// of at most 100, each of at most 200 bytes, a name of letters, digits,
+/// `-_.,` and single spaces) and `fields` (`all` or `ids`).
 pub fn get_terms(args: &str) -> Result<Value, SdkError> {
     context::get("get_terms", &[Value::Json(args.into())])
+}
+
+/// `get_term_children( $term, $taxonomy )` of a taxonomy under `[taxonomies]
+/// read`: the IDs of the terms below `term` at any depth, each parent's
+/// children before those under them, as a JSON list; none for a taxonomy
+/// that is not hierarchical.
+pub fn get_term_children(term: u64, taxonomy: &str) -> Result<Value, SdkError> {
+    context::get("get_term_children", &[id(term), taxonomy.into()])
 }
 
 /// An answer that is a `bool`.
@@ -207,6 +217,27 @@ pub fn get_object_taxonomies(object_type: &str, output: &str) -> Result<Value, S
         "get_object_taxonomies",
         &[object_type.into(), output.into()],
     )
+}
+
+/// `get_post_type_object( $post_type )` of a type the manifest reads
+/// (`[posts] post_types` and the core ones it names, or `post`, `page` and
+/// `attachment`): its `name`, `label`, `public`, `publicly_queryable`,
+/// `hierarchical`, `exclude_from_search` and `_builtin`, or `Value::Bool(
+/// false )` for a type of the manifest that is not registered. A type the
+/// manifest does not name is refused.
+pub fn get_post_type_object(post_type: &str) -> Result<Value, SdkError> {
+    context::get("get_post_type_object", &[post_type.into()])
+}
+
+/// `get_post_types( $args, $output )`, `$args` as JSON, of the post types
+/// the manifest reads: filtered by the booleans `public`,
+/// `publicly_queryable`, `hierarchical`, `exclude_from_search` and
+/// `_builtin`; `output` is `names` (an object of each name by itself, as
+/// PHP's array is keyed) or `objects`, which [`get_post_type_object`]
+/// describes, by name.
+pub fn get_post_types(args: &str, output: &str) -> Result<Value, SdkError> {
+    let args = [Value::Json(args.into()), output.into()];
+    context::get("get_post_types", &args)
 }
 
 /// `get_term_by( $field, $value, $taxonomy )` of `slug` (a string) or `id`

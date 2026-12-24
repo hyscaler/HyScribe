@@ -3389,5 +3389,5 @@ pub use open::Open;
 pub use statement::Column;
 pub use write::{
     ApiKey, CommentFields, DB_VERSION, DB_VERSION_BEFORE, DB_VERSIONS, Meta, OptionPair,
-    PostFields, TermRow, Unapproved, UserFields, Write, Writer,
+    PostFields, SEARCH_COLUMNS, SearchColumn, TermRow, Unapproved, UserFields, Write, Writer,
 };

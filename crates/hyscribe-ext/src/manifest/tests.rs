@@ -5,6 +5,7 @@ use super::*;
 use crate::tests::grants;
 
 const GUEST: &str = include_str!("../../guest/hyscribe.ext.toml");
+const ADDON: &str = include_str!("../../guest/addon/hyscribe.ext.toml");
 const THEME: &str = include_str!("../../guest/theme/hyscribe.ext.toml");
 
 /// The smallest plugin manifest, with `extra` after its `[extension]`.
@@ -25,7 +26,7 @@ fn reads_the_test_extensions_manifest() {
     assert_eq!(manifest.kind, Kind::Plugin);
     assert_eq!(manifest.id, "hyscribe-test");
     assert_eq!(manifest.version, "0.1.0");
-    assert_eq!(manifest.sdk, "0.9");
+    assert_eq!(manifest.sdk, "0.10");
     let store = ["ext/store".to_string()];
     assert_eq!(manifest.grants.own_nonce, store.into());
     assert_eq!(manifest.grants.nonce_action.as_deref(), Some("ext_store"));
@@ -51,6 +52,14 @@ fn reads_the_test_extensions_manifest() {
     assert!(manifest.description.starts_with("Drives every call"));
     assert_eq!(manifest.grants, grants());
     assert_eq!(manifest.limits, Limits::default());
+}
+
+#[test]
+fn reads_the_test_add_ons_manifest() {
+    let manifest = Manifest::parse(ADDON.as_bytes()).unwrap();
+    assert_eq!(manifest.kind, Kind::Plugin);
+    assert_eq!(manifest.id, "hyscribe-test-addon");
+    assert_eq!(manifest.grants, crate::tests::addon_grants());
 }
 
 #[test]
@@ -130,8 +139,8 @@ fn refuses_what_the_format_does_not_allow() {
             "version must be a valid",
         ),
         (
-            "[extension]\nkind = 'plugin'\nid = 'd'\nversion = '1'\nsdk = '0.10'\n",
-            "sdk must be",
+            "[extension]\nkind = 'plugin'\nid = 'd'\nversion = '1'\nsdk = '0.11'\n",
+            "sdk must be one of the versions this HyScribe links: 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.10",
         ),
     ];
     for (text, why) in cases {
@@ -880,4 +889,105 @@ fn hosts_recurrences_and_the_background_need_sdk_0_9() {
         refused(&many),
         "[hooks] schedules names more than 8 recurrences"
     );
+}
+
+/// A host pattern (SDK 0.10): `*.` before a domain of two labels or more
+/// that is no shared suffix, never earlier and never anywhere else.
+#[test]
+fn host_patterns_stand_before_a_domain_only() {
+    let sdk = |extra: &str, version: &str| {
+        plugin(extra).replace("sdk = \"0.1\"", &format!("sdk = \"{version}\""))
+    };
+    let ok = sdk(
+        "[http]\nhosts = ['*.api.mailchimp.com', 'www.example.com']\n",
+        "0.10",
+    );
+    let manifest = Manifest::parse(ok.as_bytes()).unwrap();
+    assert!(manifest.grants.host("us1.api.mailchimp.com"));
+    assert_eq!(
+        refused(&sdk("[http]\nhosts = ['*.api.mailchimp.com']\n", "0.9")),
+        "[http] hosts with * need SDK 0.10 or later"
+    );
+    for entry in [
+        "*.com",
+        "*.co.uk",
+        "*.github.io",
+        "*",
+        "a.*.example.com",
+        "*example.com",
+        "*.*.example.com",
+        "**.example.com",
+        "*.EXAMPLE.com",
+        "*.a_b.example.com",
+    ] {
+        let text = sdk(&format!("[http]\nhosts = ['{entry}']\n"), "0.10");
+        assert!(refused(&text).contains("is not a pattern"), "{entry}");
+    }
+}
+
+/// `[http] redirect_hosts` (SDK 0.10): read as names, a pattern allowed,
+/// and refused for an earlier SDK.
+#[test]
+fn redirect_hosts_need_sdk_0_10() {
+    let text = "[http]\nredirect_hosts = ['pay.example.com', '*.auth.example.org']\n";
+    let on = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    let manifest = Manifest::parse(on.as_bytes()).unwrap();
+    assert!(manifest.grants.redirects_to("https://x.auth.example.org/a"));
+    assert!(!manifest.grants.host("pay.example.com"));
+    let early = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert_eq!(
+        refused(&early),
+        "[http] redirect_hosts needs SDK 0.10 or later"
+    );
+    let bad = plugin("[http]\nredirect_hosts = ['localhost']\n")
+        .replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    assert!(refused(&bad).contains("redirect_hosts localhost"));
+}
+
+/// `[comments] client` (SDK 0.10) asks for the commenter's IP address in the
+/// comment filters; an earlier SDK refuses it, and `pre_comment_approved`
+/// is a sensitive hook, named under `[hooks] sensitive` only.
+#[test]
+fn comments_client_needs_sdk_0_10() {
+    let on = plugin("[comments]\nclient = true\n").replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    let manifest = Manifest::parse(on.as_bytes()).unwrap();
+    assert!(manifest.grants.comment_client);
+    let early = plugin("[comments]\nclient = true\n").replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert_eq!(refused(&early), "[comments] client needs SDK 0.10 or later");
+    let off = plugin("[comments]\nclient = false\n");
+    assert!(
+        !Manifest::parse(off.as_bytes())
+            .unwrap()
+            .grants
+            .comment_client
+    );
+    let plain = plugin("[hooks]\nfilters = ['pre_comment_approved']\n")
+        .replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    assert!(refused(&plain).contains("pre_comment_approved is a sensitive hook"));
+    let named = plugin("[hooks]\nsensitive = ['pre_comment_approved']\n")
+        .replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    assert!(Manifest::parse(named.as_bytes()).is_ok());
+}
+
+/// `[comments] status` and `[uploads] sideload` (SDK 0.10) are flags of
+/// their own, refused for an earlier SDK.
+#[test]
+fn comment_status_and_sideload_need_sdk_0_10() {
+    let flags = [
+        ("[comments]\nstatus = true\n", "[comments] status"),
+        (
+            "[uploads]\nsideload = true\nfolders = ['x']\n",
+            "[uploads] sideload",
+        ),
+    ];
+    for (text, key) in flags {
+        let on = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+        let manifest = Manifest::parse(on.as_bytes()).unwrap();
+        assert!(manifest.grants.comment_status || manifest.grants.upload_sideload);
+        let early = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+        assert_eq!(refused(&early), format!("{key} needs SDK 0.10 or later"));
+        let off = plugin(&text.replace("true", "false")).replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+        let manifest = Manifest::parse(off.as_bytes()).unwrap();
+        assert!(!manifest.grants.comment_status && !manifest.grants.upload_sideload);
+    }
 }

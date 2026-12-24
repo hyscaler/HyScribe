@@ -206,3 +206,57 @@ fn a_child_without_its_parent_is_not_listed() {
     };
     assert!(listed_installed(std::slice::from_ref(&orphan)).is_empty());
 }
+
+/// With the browser switch on, an installed theme's details carry the link
+/// that deletes it, with its own nonce; a theme built into the binary, a
+/// site without the switch and a user who may not delete carry none.
+#[test]
+fn an_installed_theme_carries_its_delete_link_with_the_switch() {
+    let path = "/hs-admin/themes";
+    let canonical = format!("{SITE}{path}");
+    let page = |role: &'static str| {
+        let answer = themes(
+            &Role(role),
+            &request(&canonical, path, &BROWSER),
+            Notice::None,
+        );
+        let Answer::Page(page) = answer else {
+            panic!("no page");
+        };
+        page
+    };
+    let on = page("x30themes:administrator");
+    let link = "\"delete\":\"http://127.0.0.1:8081/hs-admin/themes?action=delete&amp;stylesheet=hyscribe-classic-fixture&amp;_wpnonce=%nonce:delete-theme_hyscribe-classic-fixture%\",";
+    assert!(on.contains(link), "{on}");
+    assert!(on.contains("\"id\":\"twentytwentyfive\""));
+    let built_in = on.split("\"id\":\"twentytwentyfive\"").nth(1).unwrap();
+    let built_in = built_in.split("\"id\":").next().unwrap();
+    assert!(built_in.contains("\"delete\":null,"), "{built_in}");
+    // Not offered without the switch.
+    let off = page("x36child:administrator");
+    assert!(!off.contains("action=delete"));
+}
+
+/// `deleted` and `delete-active-child` have PHP's notices, after the
+/// activation's.
+#[test]
+fn the_delete_notices_are_php_s() {
+    let path = "/hs-admin/themes";
+    let canonical = format!("{SITE}{path}");
+    let notice = |asked| {
+        let site = Role("x36child:administrator");
+        let Answer::Page(page) = themes(&site, &request(&canonical, path, &BROWSER), asked) else {
+            panic!("no page");
+        };
+        page
+    };
+    let deleted = notice(Notice::Deleted);
+    assert!(deleted.contains(
+        "<div class=\"notice is-dismissible updated\" id=\"message3\"><p>Theme deleted.</p></div>"
+    ));
+    let child = notice(Notice::ActiveChild);
+    assert!(child.contains(
+        "<div class=\"notice error\" id=\"message4\"><p>You cannot delete a theme while it has an active child theme.</p></div>"
+    ));
+    assert!(!child.contains("Theme deleted."));
+}

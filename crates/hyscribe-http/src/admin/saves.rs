@@ -433,15 +433,16 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
             let items = hyscribe_admin::nav_menus::added_items(&fresh, &ids);
             (HTML, hyscribe_admin::menu::clean_links(&items))
         }
-        Ajax::Attachment(id) => match attachment_json(admin, id, &["thumbnail", "medium", "large"])
-        {
-            Some(json) => (JSON, json),
-            None => return super::not_ported(),
-        },
-        Ajax::SiteIcon(id) => match attachment_json(admin, id, &SITE_ICON_NAMES) {
-            Some(json) => (JSON, json),
-            None => return super::not_ported(),
-        },
+        Ajax::Attachment(id) | Ajax::SiteIcon(id) => {
+            let names: &[&str] = match answer {
+                Ajax::SiteIcon(_) => &SITE_ICON_NAMES,
+                _ => &["thumbnail", "medium", "large"],
+            };
+            match attachment_json(admin, id, names) {
+                Some(json) => (JSON, json),
+                None => return super::not_ported(),
+            }
+        }
     };
     ajax_text(StatusCode::OK, kind, body.into_bytes())
 }
@@ -459,9 +460,8 @@ fn image_editor_served(admin: &Admin, id: u64, message: image_editor::Message) -
         image_editor::Message::Error(said) => (Note::Error(said), "error", said, false),
     };
     let html = match super::media::printed_editor(&fresh, id, Some(note)) {
-        None => return super::not_ported(),
-        Some(Err(died)) => return ajax_text(StatusCode::OK, HTML, died.into()),
-        Some(Ok(html)) => html,
+        Err(died) => return ajax_text(StatusCode::OK, HTML, died.into()),
+        Ok(html) => html,
     };
     let data = super::object(vec![
         ("message", super::object(vec![(name, super::text(said))])),
@@ -514,11 +514,9 @@ fn image_saved_served(admin: &Admin, saved: image_editor::Saved) -> Response {
     fields.push(("msg", super::text("Image saved")));
     let message = super::object(fields);
     let data = if saved.scale {
-        let html = match super::media::printed_editor(&fresh, id, Some(Note::Msg("Image saved"))) {
-            None => return super::not_ported(),
-            Some(Err(died)) => return ajax_text(StatusCode::OK, HTML, died.into()),
-            Some(Ok(html)) => html,
-        };
+        // A save has just written the sizes the panel reads.
+        let html = super::media::printed_editor(&fresh, id, Some(Note::Msg("Image saved")))
+            .unwrap_or_else(str::to_string);
         super::object(vec![("message", message), ("html", super::text(html))])
     } else {
         message

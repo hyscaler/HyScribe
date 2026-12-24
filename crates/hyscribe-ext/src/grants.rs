@@ -76,6 +76,10 @@ pub struct Grants {
     /// `[capabilities] core_posts`: the WordPress post types it inserts in
     /// `activate` and `upgrade`, `page` alone.
     pub core_posts: BTreeSet<String>,
+    /// `[capabilities] other_posts`: the post types it did not register,
+    /// each named, whose posts it inserts for the person acting, `post`,
+    /// `page` or the type of another extension (SDK 0.9, ADR 0036).
+    pub other_posts: BTreeSet<String>,
     /// `[capabilities] post_writes`: where it writes posts of its own types
     /// outside the Plugins screen's actions and the cron: `rest` (its REST
     /// routes), `page` (page views, Ajax and form posts) and `admin` (its
@@ -87,6 +91,10 @@ pub struct Grants {
     /// manifest does, on the plugin's permissions screen or the command
     /// line, for an address the site's own users type (SDK 0.9).
     pub dynamic_hosts: bool,
+    /// `[http] redirect_hosts`: the hosts it may send a visitor to, exact
+    /// names or `*.` patterns of [`host_pattern`], over HTTPS only (SDK
+    /// 0.9, ADR 0034).
+    pub redirect_hosts: BTreeSet<String>,
     /// `[hooks] schedules`: the cron recurrences it adds to
     /// `wp_get_schedules()`, each `<name>=<seconds>` (SDK 0.9).
     pub schedules: BTreeSet<String>,
@@ -184,6 +192,14 @@ pub struct Grants {
     /// `[comments] types`: the comment types it inserts comments of, never
     /// the types core keeps apart (`note`, `reaction`).
     pub comment_types: BTreeSet<String>,
+    /// `[comments] client`: the commenter's IP address, which the comment
+    /// filters `preprocess_comment` and `pre_comment_approved` are given
+    /// only under this grant, as the request's own client grant is (SDK
+    /// 0.9, ADR 0034).
+    pub comment_client: bool,
+    /// `[comments] status`: the status of a comment the acting user may
+    /// moderate, `comments.set-status` (SDK 0.10, ADR 0034).
+    pub comment_status: bool,
     /// `[uploads] files`: files it places in the uploads folder, as paths
     /// within it.
     pub upload_files: BTreeSet<String>,
@@ -199,6 +215,13 @@ pub struct Grants {
     /// do (SDK 0.9): `users` for those of signed in users who may upload
     /// files, `visitors` for anyone's.
     pub upload_handle: BTreeSet<String>,
+    /// `[uploads] sideload`: files made of bytes the extension gives,
+    /// kept in its own folders as an upload is (SDK 0.10).
+    pub upload_sideload: bool,
+    /// `[uploads] write`: the types of files it writes and deletes in its
+    /// own upload folders, for the web to read (SDK 0.10): a name of
+    /// [`PUBLIC_TYPES`].
+    pub upload_write: BTreeSet<String>,
     /// `[request] set_cookies`: the cookies it sets and clears, named the
     /// same way (SDK 0.9).
     pub set_cookies: BTreeSet<String>,
@@ -298,6 +321,41 @@ pub(crate) const CORE_SETTINGS_SCREENS: [&str; 1] = ["permalink"];
 pub(crate) const DYNAMIC_HOSTS: &str =
     "the hosts the site's owner names, such as an address a user types";
 
+/// What the grant of `[comments] client` says in words.
+pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new comment's data for preprocess_comment and pre_comment_approved";
+
+/// The types of file `uploads.put-file` writes, each an item of its own:
+/// the extension of the name, never markup, a vector picture or code the
+/// server runs.
+pub const PUBLIC_TYPES: [&str; 6] = ["css", "js", "json", "txt", "csv", "map"];
+
+/// The most files an extension keeps through `put-file` in all its folders.
+pub const MAX_PUBLIC_FILES: usize = 256;
+/// The most bytes an extension keeps through `put-file` in all its folders.
+pub const MAX_PUBLIC_BYTES: u64 = 32 << 20;
+/// The most bytes of one file `put-file` writes.
+pub const MAX_PUBLIC_FILE: usize = 4 << 20;
+
+/// What the grant of `[uploads] write` says in words, for `kind`.
+pub(crate) fn public_words(kind: &str) -> String {
+    match kind {
+        "css" => "style sheets (.css) it makes, in its own upload folders, which the site's pages may load".into(),
+        "js" => "scripts (.js) it makes, in its own upload folders, which the site's pages may load and run with the authority of the site: approve it only for an extension whose code and sources you trust".into(),
+        "json" => "data files (.json) it makes, in its own upload folders, which anyone may read".into(),
+        "txt" => "text files (.txt) it makes, in its own upload folders, which anyone may read".into(),
+        "csv" => "tables (.csv) it makes, in its own upload folders, which anyone may read".into(),
+        "map" => "source maps (.map) it makes, in its own upload folders, which anyone may read".into(),
+        other => other.into(),
+    }
+}
+
+/// What the grant of `[uploads] sideload` says in words.
+pub(crate) const SIDELOAD: &str = "writes files of bytes it holds (a download, a generated picture) into its own upload folders, kept only as an upload of that kind would be: by what the bytes are, never a page, a script or a type that runs";
+
+/// What the grant of `[comments] status` says in words.
+pub(crate) const COMMENT_STATUS: &str =
+    "approves, holds, spams or trashes comments the signed in user may moderate";
+
 /// What the grant of `[hooks] background` says in words.
 pub(crate) const BACKGROUND_WORDS: &str =
     "up to 30 seconds a cron event, where a page takes at most 2";
@@ -343,6 +401,110 @@ pub fn host_name(host: &str) -> bool {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     };
     host.len() <= 253 && host.split('.').all(label)
+}
+
+/// Domains many strangers hold a name under, which a host pattern never
+/// covers: a `*.` over one would reach every tenant. A short list kept by
+/// hand beside the rule that any second level name under a two letter
+/// country code that is one of [`SECOND_LEVEL`] is a suffix (ADR 0034).
+const SHARED_DOMAINS: &[&str] = &[
+    "github.io",
+    "gitlab.io",
+    "herokuapp.com",
+    "appspot.com",
+    "cloudfront.net",
+    "amazonaws.com",
+    "azurewebsites.net",
+    "blogspot.com",
+    "wordpress.com",
+    "wixsite.com",
+    "netlify.app",
+    "vercel.app",
+    "pages.dev",
+    "workers.dev",
+    "web.app",
+    "firebaseapp.com",
+    "ngrok.io",
+    "onrender.com",
+    "fly.dev",
+    "glitch.me",
+    "repl.co",
+    "myshopify.com",
+    "weebly.com",
+    "squarespace.com",
+    "azureedge.net",
+    "windows.net",
+    "googleusercontent.com",
+    "run.app",
+    "digitaloceanspaces.com",
+    "r2.dev",
+    "trycloudflare.com",
+    "ngrok-free.app",
+    "surge.sh",
+    "tumblr.com",
+];
+
+/// The second level names a country code's registry hands out to anyone.
+const SECOND_LEVEL: [&str; 21] = [
+    "co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "me", "ltd", "plc", "sch",
+    "mil", "gob", "gouv", "gen", "firm", "ind", "nic",
+];
+
+/// The domain `entry` of `[http] hosts` covers when it is a pattern: `*.`
+/// and a domain of at least two labels that is no public suffix, the star
+/// standing for exactly one label. None for an exact name or any other use
+/// of `*`.
+pub fn host_pattern(entry: &str) -> Option<&str> {
+    let domain = entry.strip_prefix("*.")?;
+    let labels: Vec<&str> = domain.split('.').collect();
+    let country = |label: &str| label.len() == 2;
+    let suffix =
+        matches!(&labels[..], [kind, code] if country(code) && SECOND_LEVEL.contains(kind));
+    let shared = SHARED_DOMAINS.iter().any(|shared| {
+        domain == *shared
+            || domain
+                .strip_suffix(shared)
+                .is_some_and(|rest| rest.ends_with('.'))
+    });
+    (labels.len() >= 2 && host_name(domain) && !suffix && !shared).then_some(domain)
+}
+
+/// Whether the name `entry` of `[http] redirect_hosts` is one a site's
+/// owner may approve: a pattern, or a name of two labels or more that is no
+/// address (a name of digits and dots is one the browser reads as an
+/// address, whatever the checks of the outbound client say).
+fn redirect_entry(entry: &str) -> bool {
+    host_pattern(entry).is_some() || redirect_name(entry)
+}
+
+/// Whether `host` is a name of two labels or more that a browser does not
+/// read as an address: a name whose last label is all digits, or `0x` and
+/// hex digits, is one (`1.2.3.4`, `1.2.3.0x4`, `a.123`).
+fn redirect_name(host: &str) -> bool {
+    let last = host.rsplit('.').next().unwrap_or_default();
+    let number = !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit());
+    let hex = last
+        .strip_prefix("0x")
+        .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
+    host_name(host) && host.contains('.') && !number && !hex
+}
+
+/// Whether `host` is `entry`, or one label under the pattern `entry`.
+fn host_matches(entry: &str, host: &str) -> bool {
+    entry.eq_ignore_ascii_case(host) || under(entry, host)
+}
+
+/// Whether `host` is one label under the domain of the pattern `entry`:
+/// `a.api.example` is under `*.api.example`, `a.b.api.example` and
+/// `api.example` are not.
+fn under(entry: &str, host: &str) -> bool {
+    let Some(domain) = host_pattern(entry) else {
+        return false;
+    };
+    let one = host
+        .strip_suffix(domain)
+        .and_then(|head| head.strip_suffix('.'));
+    one.is_some_and(|label| !label.is_empty() && !label.contains('.'))
 }
 
 /// The options an extension reads without a grant: what a visitor can read
@@ -731,6 +893,38 @@ pub(crate) const LOG_OUT: &str = "ends the current user's session";
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
 
+/// Post types no extension inserts for a person, whatever the manifest
+/// names: those that hold files, menus, templates, the site's own settings
+/// or other people's requests.
+pub(crate) const OTHER_POSTS_REFUSED: [&str; 14] = [
+    "attachment",
+    "revision",
+    "nav_menu_item",
+    "wp_template",
+    "wp_template_part",
+    "wp_global_styles",
+    "wp_navigation",
+    "wp_block",
+    "wp_font_family",
+    "wp_font_face",
+    "customize_changeset",
+    "oembed_cache",
+    "user_request",
+    "auto-draft",
+];
+
+/// What an approved `[capabilities] other_posts` type lets the extension
+/// do, in words for the Permissions screen: it reads the posts the person
+/// using it may edit, and writes new ones only as that person could.
+pub(crate) fn other_posts_words(post_type: &str) -> String {
+    format!(
+        "{post_type}: reads the {post_type} posts the person using it may edit, with their custom fields, and creates new {post_type} posts as that person could (their permission to create, publish and assign authors and terms, their HTML filtering), in a request they make; never for a visitor or in the background"
+    )
+}
+
+/// The most post types `[capabilities] other_posts` names.
+const MOST_OTHER_POSTS: usize = 16;
+
 /// What `[uploads] handle` may name: whose files of a request it keeps.
 const UPLOAD_HANDLERS: [&str; 2] = ["users", "visitors"];
 
@@ -760,6 +954,7 @@ const SENSITIVE: &[&str] = &[
     "determine_current_user",
     "heartbeat_received",
     "login_head",
+    "login_enqueue_scripts",
     "login_footer",
     "lostpassword_errors",
     "lostpassword_user_data",
@@ -768,7 +963,10 @@ const SENSITIVE: &[&str] = &[
     "password_reset_expiration",
     "post_password_required",
     "pre_wp_mail",
+    "pre_comment_approved",
     "preprocess_comment",
+    "register_form",
+    "script_loader_tag",
     "registration_errors",
     "rest_allow_anonymous_comments",
     "rest_authentication_errors",
@@ -786,6 +984,7 @@ const SENSITIVE: &[&str] = &[
     "upload_mimes",
     "user_has_cap",
     "user_request_key_expiration",
+    "wp_check_filetype_and_ext",
     "wp_handle_upload",
     "wp_insert_post_data",
     "wp_kses_allowed_html",
@@ -1075,10 +1274,33 @@ impl Grants {
                 self.core_posts.iter().cloned().collect(),
             ),
             (
+                "Posts of other types it creates for the person using it",
+                self.other_posts.iter().cloned().collect(),
+            ),
+            (
                 "Requests it writes its posts in",
                 self.post_writes.iter().cloned().collect(),
             ),
-            ("Sends requests to", self.hosts.iter().cloned().collect()),
+            (
+                "Sends requests to",
+                self.hosts
+                    .iter()
+                    .map(|host| match host_pattern(host) {
+                        Some(domain) => format!("{host} (any one label under {domain})"),
+                        None => host.clone(),
+                    })
+                    .collect(),
+            ),
+            (
+                "Sends visitors to",
+                self.redirect_hosts
+                    .iter()
+                    .map(|host| match host_pattern(host) {
+                        Some(domain) => format!("{host} (any one label under {domain})"),
+                        None => host.clone(),
+                    })
+                    .collect(),
+            ),
             (
                 "Sends requests to hosts the site names",
                 self.dynamic_hosts
@@ -1111,6 +1333,20 @@ impl Grants {
                 self.comment_types.iter().cloned().collect(),
             ),
             (
+                "Comment statuses it changes",
+                self.comment_status
+                    .then(|| COMMENT_STATUS.to_string())
+                    .into_iter()
+                    .collect(),
+            ),
+            (
+                "Reads of comments",
+                self.comment_client
+                    .then(|| COMMENT_CLIENT.to_string())
+                    .into_iter()
+                    .collect(),
+            ),
+            (
                 "Files it places in the uploads folder",
                 self.upload_files.iter().cloned().collect(),
             ),
@@ -1125,6 +1361,17 @@ impl Grants {
             (
                 "Files it keeps from requests of",
                 self.upload_handle.iter().cloned().collect(),
+            ),
+            (
+                "Files it writes from bytes",
+                self.upload_sideload
+                    .then(|| SIDELOAD.to_string())
+                    .into_iter()
+                    .collect(),
+            ),
+            (
+                "Public files it writes",
+                self.upload_write.iter().cloned().collect(),
             ),
             (
                 "Cookies it sets",
@@ -1282,6 +1529,24 @@ impl Grants {
                 "[rest] api_keys needs [database] own to name {API_KEYS}"
             ));
         }
+        if let Some(entry) = self
+            .hosts
+            .iter()
+            .find(|entry| entry.contains('*') && host_pattern(entry).is_none())
+        {
+            return Err(format!(
+                "[http] hosts {entry} is not a pattern: * stands in front of a domain of two labels or more that is no public suffix, as *.api.example.com"
+            ));
+        }
+        if let Some(entry) = self
+            .redirect_hosts
+            .iter()
+            .find(|entry| !redirect_entry(entry))
+        {
+            return Err(format!(
+                "[http] redirect_hosts {entry} is not a host name of two labels or more or a * pattern of a domain"
+            ));
+        }
         let named = self.actions.iter().chain(&self.filters);
         if let Some(hook) = named.clone().find(|hook| self.is_sensitive(hook)) {
             return Err(format!(
@@ -1412,6 +1677,16 @@ impl Grants {
                 "[templates] pages {option} is not an option of its own: name it in [capabilities] options"
             ));
         }
+        if let Some(kind) = self
+            .upload_write
+            .iter()
+            .find(|kind| !PUBLIC_TYPES.contains(&kind.as_str()))
+        {
+            return Err(format!(
+                "[uploads] write {kind} is not one of {}",
+                PUBLIC_TYPES.join(", ")
+            ));
+        }
         if let Some(who) = self
             .upload_handle
             .iter()
@@ -1467,6 +1742,7 @@ impl Grants {
                 "{post_type} is not a post type [capabilities] core_posts names: page"
             ));
         }
+        self.check_other_posts()?;
         if let Some(name) = self
             .post_writes
             .iter()
@@ -1567,6 +1843,47 @@ impl Grants {
             ));
         }
         Ok(())
+    }
+
+    /// `[capabilities] other_posts`: each type named one by one (never a
+    /// wildcard), of the characters of `register_post_type()`'s names, not
+    /// one of its own and not one of [`OTHER_POSTS_REFUSED`].
+    fn check_other_posts(&self) -> Result<(), String> {
+        if self.other_posts.len() > MOST_OTHER_POSTS {
+            return Err(format!(
+                "[capabilities] other_posts names at most {MOST_OTHER_POSTS} post types"
+            ));
+        }
+        let named = |name: &&String| {
+            (1..=20).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        };
+        if let Some(name) = self.other_posts.iter().find(|name| !named(name)) {
+            return Err(format!(
+                "[capabilities] other_posts {name:?} is not a post type's name: one by one, lowercase letters, digits, _ and -, at most 20"
+            ));
+        }
+        if let Some(name) = self
+            .other_posts
+            .iter()
+            .find(|name| OTHER_POSTS_REFUSED.contains(&name.as_str()))
+        {
+            return Err(format!(
+                "[capabilities] other_posts {name} is a post type no extension inserts for a person: it holds files, menus, templates, settings or requests"
+            ));
+        }
+        match self
+            .other_posts
+            .iter()
+            .find(|name| self.post_types.contains(*name))
+        {
+            Some(name) => Err(format!(
+                "[capabilities] other_posts {name} is a post type of its own: it is named in [capabilities] post_types"
+            )),
+            None => Ok(()),
+        }
     }
 
     /// The roles it creates accounts with, its own or a subscriber's, and
@@ -1801,6 +2118,19 @@ impl Grants {
         })
     }
 
+    /// A post of the type `name`, which it did not register, inserted for
+    /// the person acting.
+    pub(crate) fn other_post(&self, name: &str) -> Result<(), String> {
+        allow(self.other_posts.contains(name), || {
+            format!("post type {name} is not in the manifest's [capabilities] other_posts")
+        })
+    }
+
+    /// Whether it reads the posts of other types for the person acting.
+    pub(crate) fn reads_others(&self) -> bool {
+        !self.other_posts.is_empty() || !self.post_types.is_empty()
+    }
+
     /// Posts of its own types written in a request of the kind `name`.
     pub(crate) fn post_write(&self, name: &str) -> Result<(), String> {
         allow(self.post_writes.contains(name), || {
@@ -1812,9 +2142,33 @@ impl Grants {
 
     /// A request to, or a redirect through, `host`, its case ignored.
     pub(crate) fn host(&self, host: &str) -> bool {
+        let host = host.to_ascii_lowercase();
         self.hosts
             .iter()
-            .any(|granted| granted.eq_ignore_ascii_case(host))
+            .any(|granted| host_matches(granted, &host))
+    }
+
+    /// Whether `location` is a place the extension may send a visitor to:
+    /// `https://` and a host of `[http] redirect_hosts`, read as a browser
+    /// reads it. The host runs to the first `/`, `?` or `#`, and a location
+    /// holding a space, a control character, a backslash (which a browser
+    /// reads as `/`), a byte past ASCII, user information (`@`), a port or
+    /// an address in place of a name is refused whole.
+    pub fn redirects_to(&self, location: &str) -> bool {
+        let Some(rest) = location.strip_prefix("https://") else {
+            return false;
+        };
+        let plain = location
+            .bytes()
+            .all(|b| (0x21..0x7f).contains(&b) && b != b'\\');
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = authority.to_ascii_lowercase();
+        plain
+            && redirect_name(&host)
+            && self
+                .redirect_hosts
+                .iter()
+                .any(|granted| host_matches(granted, &host))
     }
 
     /// The post type `name`, to register or read.
@@ -2072,6 +2426,13 @@ impl Grants {
         })
     }
 
+    /// `wp_set_comment_status()`: `[comments] status`.
+    pub(crate) fn comment_status(&self) -> Result<(), String> {
+        allow(self.comment_status, || {
+            "changing a comment's status is not in the manifest's [comments] status".into()
+        })
+    }
+
     /// A file `path` within the uploads folder it places: one `[uploads]
     /// files` names, or a file right inside one of its `folders`.
     pub(crate) fn upload(&self, path: &str) -> Result<(), String> {
@@ -2201,6 +2562,42 @@ impl Grants {
             "files of a request are not kept: not in the manifest's [uploads] handle".into()
         })?;
         Ok(who)
+    }
+
+    /// `put-file` and `delete-file` of `path`: a file right inside one of
+    /// `[uploads] folders` of a type `[uploads] write` names, by the end of
+    /// its name: the folder and the name.
+    pub(crate) fn upload_public(&self, path: &str) -> Result<(String, String), String> {
+        let (folder, name) = self.kept(path)?;
+        let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
+        allow(PUBLIC_TYPES.contains(&kind), || {
+            format!(
+                "{name} is not a file of a type that is written: {}",
+                PUBLIC_TYPES.join(", ")
+            )
+        })?;
+        allow(self.upload_write.contains(kind), || {
+            format!("{kind} files are not in the manifest's [uploads] write")
+        })?;
+        Ok((folder, name))
+    }
+
+    /// The folders `[uploads] folders` names.
+    pub(crate) fn upload_folder_names(&self) -> Vec<String> {
+        self.upload_folders.iter().cloned().collect()
+    }
+
+    /// `wp_handle_sideload()` of bytes into `folder`, one of `[uploads]
+    /// folders` or below it: `[uploads] sideload` and a folder of its own,
+    /// never the media library's.
+    pub(crate) fn upload_sideload(&self, folder: &str) -> Result<(), String> {
+        allow(self.upload_sideload, || {
+            "writing files from bytes is not in the manifest's [uploads] sideload".into()
+        })?;
+        allow(!folder.is_empty(), || {
+            "a sideload names one of the manifest's [uploads] folders".into()
+        })?;
+        self.upload_target(folder)
     }
 
     /// The folder `folder` a request's file is kept in: none for the media

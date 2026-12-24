@@ -1266,3 +1266,19 @@ fn a_stamp_that_cannot_be_replaced_is_not_marked() {
     site.answered(&changes, &path);
     assert_eq!(site.generation(posts), before + 1);
 }
+
+/// A clear over a stamp that cannot be told replaces it with an empty one,
+/// holding no table.
+#[test]
+fn a_clear_over_a_damaged_stamp_leaves_it_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stamp");
+    std::fs::write(&path, "short").unwrap();
+    let site = Site::new(Settings {
+        stamp: Some(path.clone()),
+        ..settings(true)
+    });
+    site.flushed();
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+    assert!(!site.waiting(Tables::ALL));
+}

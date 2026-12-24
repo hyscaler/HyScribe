@@ -2330,7 +2330,10 @@ impl crate::posts::PostsSite for Role {
         if self.listing() {
             return crate::posts::content::post_terms(post, taxonomy);
         }
-        if taxonomy != "category" || post.id > 99 || post.post_type != "post" {
+        if taxonomy != "category"
+            || post.id > 99
+            || !["post", "ext_item"].contains(&post.post_type.as_str())
+        {
             return Vec::new();
         }
         vec![hyscribe_model::Term {

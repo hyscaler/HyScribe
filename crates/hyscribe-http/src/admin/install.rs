@@ -13,7 +13,7 @@ use hyscribe_admin::login::Site as LoginSite;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::Request;
 use hyscribe_admin::plugin_install::{
-    Args, Came, Card, NO_KEYS, Said, Waiting, plugin_install, search_install_plugins,
+    Args, Asking, Came, Card, NO_KEYS, Said, Waiting, plugin_install, search_install_plugins,
     update as page,
 };
 use hyscribe_admin::plugins::option_array;
@@ -37,6 +37,9 @@ const UNREACHED: &str = "Installing from the plugin registry needs HTTP_OUTBOUND
 
 /// `wp_die()`'s message to a user who may not install plugins.
 const NOT_ALLOWED: &str = "Sorry, you are not allowed to install plugins on this site.";
+
+/// `wp_die()`'s message to a user who may not update plugins.
+const NOT_ALLOWED_TO_UPDATE: &str = "Sorry, you are not allowed to update plugins for this site.";
 
 /// Whether `uri` uploads a package, which the site then reads as a form
 /// with files.
@@ -191,10 +194,19 @@ pub(super) fn update(
         }
         (b"install-confirm", true) => ("install_plugins", "install-confirm".into()),
         (b"install-cancel", false) => ("install_plugins", "install-cancel".into()),
+        (b"upgrade-plugin", _) => {
+            let plugin = asked.request("plugin").map(Value::to_php_string);
+            let plugin = String::from_utf8_lossy(&plugin.unwrap_or_default()).into_owned();
+            ("update_extensions", format!("upgrade-plugin_{plugin}"))
+        }
         _ => return not_ported(),
     };
     if !admin.can(cap) {
-        return died(admin, StatusCode::INTERNAL_SERVER_ERROR, NOT_ALLOWED);
+        let said = match cap {
+            "update_extensions" => NOT_ALLOWED_TO_UPDATE,
+            _ => NOT_ALLOWED,
+        };
+        return died(admin, StatusCode::INTERNAL_SERVER_ERROR, said);
     }
     if let Err(refusal) = actions::referer(admin, asked, &nonce) {
         return refused(admin.reads.public(), refusal);
@@ -312,12 +324,103 @@ pub(super) fn update(
                 Err(why) => page(admin, request, (Came::Registry, ""), &Said::Stopped(&why)),
             }
         }
+        b"upgrade-plugin" => upgrade(
+            admin,
+            (&home, reached.as_ref()),
+            (asked, post),
+            request,
+            client,
+        ),
         _ => {
             browser::discard(&install.home, user);
             Answer::Redirect(admin.admin_url("plugin-install.php"))
         }
     };
     served(admin, answer)
+}
+
+/// `update.php?action=upgrade-plugin`: the registry's newer version of an
+/// extension, asked for with the password on a GET and made, by the same
+/// code as `hyscribe plugin update <id>`, on the POST that gives it. That
+/// code refuses an older version, a plugin installed from a local file and
+/// an update whose new required permissions would stop a running plugin,
+/// and leaves other new permissions pending (ADR 0032).
+fn upgrade(
+    admin: &Admin,
+    (home, reached): (&Home, Option<&Remote>),
+    (asked, post): (&Asked, bool),
+    request: &Request,
+    client: Option<IpAddr>,
+) -> Answer {
+    let stop = |why: &str, heading: &str| {
+        page(admin, request, (Came::Update, heading), &Said::Stopped(why))
+    };
+    let file = asked.request("plugin").map(Value::to_php_string);
+    let file = String::from_utf8_lossy(&file.unwrap_or_default()).into_owned();
+    let runtime = admin.site.extensions.as_deref();
+    let found = runtime.and_then(|runtime| hyscribe_ext::installed::find(runtime.plugins(), &file));
+    let Some(found) = found else {
+        return stop("it is not an installed extension", "");
+    };
+    let manifest = &found.manifest;
+    let heading = format!("{} {}", manifest.name, manifest.version);
+    let Some((folder, roots)) = admin
+        .site
+        .registry
+        .as_deref()
+        .filter(|(_, r)| !r.is_empty())
+    else {
+        return stop(NO_KEYS, &heading);
+    };
+    let kept = kept::shown(folder, roots, home.now);
+    let Ok(Some(index)) = kept else {
+        return stop(
+            "the plugin registry's kept index cannot be used, so no update is offered",
+            &heading,
+        );
+    };
+    let Some((_, offered)) = hyscribe_registry::install::offer(&found, &index) else {
+        return stop(
+            "the registry offers no other version of it: a plugin installed from a local file is replaced on the server",
+            &heading,
+        );
+    };
+    if !post {
+        let asking = Asking {
+            name: manifest.name.clone(),
+            versions: (manifest.version.clone(), offered.clone()),
+            file,
+        };
+        return page(
+            admin,
+            request,
+            (Came::Update, &heading),
+            &Said::Asking(&asking),
+        );
+    }
+    let password = asked.post("pwd").map(Value::to_php_string);
+    if !password_matches(admin, &password.unwrap_or_default(), client) {
+        return stop("the password is not yours: nothing was updated", &heading);
+    }
+    let Some(remote) = reached else {
+        return stop(UNREACHED, &heading);
+    };
+    let ids = [manifest.id.clone()];
+    let which = hyscribe_registry::install::Update::Ids(&ids);
+    let allow = hyscribe_registry::install::Allow::default();
+    let done = Handle::current().block_on(hyscribe_registry::install::update(
+        remote, home, which, allow,
+    ));
+    match done {
+        Ok((text, false)) => page(
+            admin,
+            request,
+            (Came::Update, &heading),
+            &Said::Updated(&text),
+        ),
+        Ok((text, true)) => stop(&text, &heading),
+        Err(why) => stop(&why, &heading),
+    }
 }
 
 /// The page of a package staged, or of why it was not.

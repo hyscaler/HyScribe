@@ -23,11 +23,13 @@ mod api_keys;
 mod cron;
 mod meta;
 mod posts;
+mod search_replace;
 mod terms;
 mod upgrade;
 
 pub use api_keys::ApiKey;
 pub use meta::Meta;
+pub use search_replace::{SEARCH_COLUMNS, SearchColumn};
 pub use terms::TermRow;
 
 /// The `db_version` of WordPress 7.0 and 7.1, which a site keeps until its

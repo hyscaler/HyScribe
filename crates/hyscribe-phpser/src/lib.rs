@@ -27,6 +27,7 @@ mod natcmp;
 mod nav_menu_data;
 mod preg;
 mod query;
+mod replace;
 mod value;
 mod wp;
 
@@ -51,6 +52,7 @@ pub use query::{
     add_query_arg, add_query_values, build_query, parse_str, rawurldecode, rawurlencode,
     rawurlencode_deep, remove_query_arg, urldecode, urlencode, urlencode_deep,
 };
+pub use replace::{NESTING, Replacer, Rewrite};
 pub use value::{Key, Value, array_merge, lookup, wp_array_set};
 pub use wp::{
     Maybe, addslashes, is_serialized, maybe_unserialize, php_trim, stripslashes, wp_basename,

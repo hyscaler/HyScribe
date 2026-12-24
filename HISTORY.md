@@ -44,6 +44,22 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A page's capability may name several, joined by `|`, so a menu that depends on the user is one registration; `respond` is allowed on a page's `load-` action, with `nosniff` on the answer.
 - `use_block_editor_for_post_type`, `use_block_editor_for_post` and `replace_editor` are applied before the block editor is chosen; HyScribe has no classic editor, so those answers leave the screen 501, and Quick Draft wraps its text in a paragraph block only when the first filter allows it.
 
+## 2026-12-25: Updating plugins and deleting themes from the browser
+
+- A new capability of HyScribe's own, `update_extensions`, maps to the administrator role while `EXTENSION_BROWSER_INSTALL=on` (`update_plugins` stays unmapped, so core's update screens do not appear). An offered update shows "update now" in the Plugins row, on a page that asks for the password and then runs the command's own `update` for that id: signature and key list as at an install, no downgrade, an update that would stop a running plugin for a new required permission refused, other new permissions pending (ADR 0032). The browser path does not settle the plugin's database accounts.
+- `delete_themes` maps the same way. Themes shows Delete for an installed theme, `themes.php?action=delete` asks for the password, and the active theme and its parent are never deleted (the options are read again before the removal, as `active_plugins` now is before a plugin deletion). Updating a theme and updating from a signed upload stay proposed in ADR 0024's amendment.
+
+## 2026-12-24: Deleting plugins from the browser
+
+- `delete_plugins` maps to the administrator role only while `EXTENSION_BROWSER_INSTALL=on`, as `install_plugins` does. The Plugins screen then prints Delete (row and bulk action), PHP's own `bulk-plugins` nonce guards it, and the confirmation page also asks for the password, checked within the login limits and only from a POST.
+- Only installed, inactive extensions are deleted, through the command's own removal after the extension's `uninstall`. Updating a plugin and deleting a theme are written up as proposed in an amendment to ADR 0024 and not built.
+
+## 2026-12-24: `hyscribe search-replace`
+
+- The command is the operator's way to move a site to a new address, which no extension may do (ADR 0025): it walks fixed statements, one pair per searched column of the core tables, with bound values, so no table or column name is ever built from input. Tables of plugins are refused for that reason. `posts.guid` is searched only with `--include-guid`.
+- Without `--apply` it runs the same code inside a transaction it rolls back, so the counts of a dry run are what an apply would change. With it, each batch of 500 rows is its own transaction. It refuses shadow mode and flushes the object cache and the page cache's stamp afterwards.
+- `hyscribe_phpser::Replacer` is the rewriter: strings of arrays and objects (never keys) are replaced, serialized strings nested up to eight deep are unpacked and packed again, a `Serializable` payload or a value that does not decode is skipped. The JSON escaped address is replaced beside the plain one. WP-CLI itself is not in the oracle's image, so `reference/search-replace/golden.php` runs WP-CLI's algorithm (`str_replace()` over an unserialized value, serialized again) with PHP's own functions, 72 cases; WP-CLI would also replace in a value that does not decode, which this command leaves alone.
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

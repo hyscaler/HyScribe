@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `WP_User::has_cap()` over `map_meta_cap()`; changing code or files maps to
-//! `do_not_allow` (docs/ADMIN.md) but for `EXTENSION_BROWSER_INSTALL`.
+//! `do_not_allow` (docs/ADMIN.md) but for `EXTENSION_BROWSER_INSTALL`, which
+//! lets administrators install, update and delete plugins and delete themes.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -12,12 +13,13 @@ use hyscribe_phpser::{Key, Maybe, Value, isset, json_decode, lookup, maybe_unser
 const REGISTRY: &[u8] = include_bytes!("../../../wordpress/wp-includes/capabilities.json");
 
 /// The capabilities that would change code or files on the server.
-const FILE_MODS: [&str; 15] = [
+const FILE_MODS: [&str; 16] = [
     "edit_files",
     "edit_plugins",
     "edit_themes",
     "update_plugins",
     "delete_plugins",
+    "update_extensions",
     "install_plugins",
     "upload_plugins",
     "update_themes",
@@ -488,9 +490,17 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
     let registry = registry();
     let user_id = i64::try_from(user.id).unwrap_or(0);
     // As PHP maps them when file changes are allowed, for administrators only.
-    let installs = matches!(cap, "install_plugins" | "upload_plugins");
-    if installs && data.constant("EXTENSION_BROWSER_INSTALL") {
-        return vec!["install_plugins".to_string(), "administrator".to_string()];
+    let browser = match cap {
+        "install_plugins" | "upload_plugins" => Some("install_plugins"),
+        "delete_plugins" => Some("delete_plugins"),
+        "delete_themes" => Some("delete_themes"),
+        // HyScribe's own: updating an extension from hs-admin, which
+        // `update_plugins` (the Updates screens) never stands for.
+        "update_extensions" => Some("install_plugins"),
+        _ => None,
+    };
+    if let Some(primitive) = browser.filter(|_| data.constant("EXTENSION_BROWSER_INSTALL")) {
+        return vec![primitive.to_string(), "administrator".to_string()];
     }
     if FILE_MODS.contains(&cap) {
         return deny();

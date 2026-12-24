@@ -28,11 +28,19 @@ const BASE: &str = "https://pages.test/";
 /// The administrator's password in the fixture.
 const PASSWORD: &str = "reference-only-password";
 
+/// `reference/plugin-delete/golden.sh`'s answers.
+const DELETE_GOLDEN: &str = include_str!("../../../tests/golden/plugin-delete.tsv");
+
 /// The recorded status and page of `request` as `variant` and `role`, the
 /// page as hs-admin prints it.
 fn golden(variant: &str, request: &str, role: &str) -> (String, String) {
+    recorded(GOLDEN, (variant, request, role))
+}
+
+/// [`golden`] over the rows of `table`.
+fn recorded(table: &str, (variant, request, role): (&str, &str, &str)) -> (String, String) {
     let start = format!("{variant}\t{request}\t{role}\t");
-    let row = GOLDEN.lines().find(|line| line.starts_with(&start));
+    let row = table.lines().find(|line| line.starts_with(&start));
     let fields: Vec<&str> = row.unwrap().split('\t').collect();
     let page = String::from_utf8(hyscribe_testkit::unhex(fields[4])).unwrap();
     (
@@ -1799,4 +1807,94 @@ async fn the_active_theme_is_not_deleted() {
     );
     let (_, screen) = test.get("/hs-admin/themes").await;
     assert!(!screen.contains("action=delete"), "{screen}");
+}
+
+/// The notice with `id` of `page`, as printed.
+fn notice(page: &str, id: &str) -> String {
+    let at = page.find(&format!("id=\"{id}\"")).unwrap();
+    let from = page
+        .get(..at)
+        .unwrap()
+        .rfind("<div class=\"notice")
+        .unwrap();
+    let to = page.get(at..).unwrap().find("</div>").unwrap();
+    page.get(from..at + to + 6).unwrap().to_string()
+}
+
+/// Where deletion is allowed, the Plugins screen, PHP's confirmation of a
+/// deletion and the notices of the arguments a deletion sends back answer as
+/// PHP's (`reference/plugin-delete/golden.sh`); the password field and a
+/// built-in theme's Delete are the differences, as PHP asks for neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_deletion_screens_answer_as_php() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let test = deleting(installed, false, false).await;
+    let php = |request: &str| recorded(DELETE_GOLDEN, ("x30del", request, "administrator"));
+    // The list, as PHP prints it with its Delete links and bulk action.
+    let (_, php_list) = php("plugins.php");
+    let php_list = php_list.replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/");
+    let (_, mut ours) = test.get("/hs-admin/plugins").await;
+    while let Some((before, after)) = ours.split_once("<div class=\"hyscribe-grants ") {
+        ours = before.to_string() + after.split_once("</div>").unwrap().1;
+    }
+    same(&php_list, &ours, "plugins");
+    // The notices of a deletion's redirect.
+    for (request, query) in [
+        ("plugins.php?deleted=1", "deleted=1"),
+        ("plugins.php?error=true&main=true", "error=true&main=true"),
+    ] {
+        let (_, php_page) = php(request);
+        let (_, page) = test.get(&format!("/hs-admin/plugins?{query}")).await;
+        assert_eq!(
+            notice(&php_page, "message"),
+            notice(&page, "message"),
+            "{request}"
+        );
+    }
+    // The confirmation up to the plugin's name and author, whitespace aside;
+    // what follows says its data goes too, which PHP's page has no word for.
+    let (_, php_page) = php(
+        "plugins.php?action=delete-selected&checked[]=hyscribe-test/hyscribe-test.php&_wpnonce=%nonce:bulk-plugins%",
+    );
+    let (_, page) = test
+        .get(
+            &test
+                .delete_link("&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php")
+                .await,
+        )
+        .await;
+    let head = |page: &str| {
+        let from = page.find("<h1>Delete Plugin</h1>").unwrap();
+        let to = page.get(from..).unwrap().find("</em>").unwrap();
+        let text = page.get(from..from + to).unwrap();
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(head(&php_page), head(&page));
+    // Themes: PHP's notices of a deletion.
+    let (_, php_themes) = php("themes.php?deleted=true");
+    let (_, themes) = test.get("/hs-admin/themes?deleted=true").await;
+    assert_eq!(notice(&php_themes, "message3"), notice(&themes, "message3"));
+    let (_, php_themes) = php("themes.php?delete-active-child=true");
+    let (_, themes) = test.get("/hs-admin/themes?delete-active-child=true").await;
+    assert_eq!(notice(&php_themes, "message4"), notice(&themes, "message4"));
+    // The refusals: a bad nonce expires the page, an editor is refused.
+    for (request, role) in [
+        (
+            "plugins.php?action=delete-selected&checked[]=hyscribe-test/hyscribe-test.php&_wpnonce=0123456789",
+            "administrator",
+        ),
+        (
+            "themes.php?action=delete&stylesheet=twentytwentyfive&_wpnonce=0123456789",
+            "administrator",
+        ),
+    ] {
+        let (status, _) = recorded(DELETE_GOLDEN, ("x30del", request, role));
+        assert_eq!(status, "403", "{request}");
+    }
+    let uri = "/hs-admin/themes?action=delete&stylesheet=twentytwentyfive&_wpnonce=0123456789";
+    assert_eq!(test.get(uri).await.0, StatusCode::FORBIDDEN);
 }

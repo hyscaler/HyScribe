@@ -5854,7 +5854,14 @@ fn saves_changed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn pages_keep_to_their_query_budgets() {
     use std::sync::atomic::Ordering::Relaxed;
-    let site = oracle_site().await;
+    // The theme mods keep `custom_css_post_id` -1 once a page looked up the
+    // Additional CSS and found none, as PHP keeps it: the pages cost no
+    // query for it after the first.
+    let unlooked = oracle_site().await;
+    let mut site = unlooked.clone();
+    let mods = b"a:1:{s:18:\"custom_css_post_id\";i:-1;}".to_vec();
+    let options = Arc::make_mut(&mut Arc::make_mut(&mut site).options);
+    options.insert("theme_mods_twentytwentyfive".into(), mods);
     for (uri, budget) in [
         ("/", 15),
         ("/?p=1", 20),
@@ -5868,6 +5875,11 @@ async fn pages_keep_to_their_query_budgets() {
         let waited = site.waits.load(Relaxed);
         assert!(waited <= budget, "{uri}: {waited} queries, budget {budget}");
     }
+    // Until then it costs the one query PHP makes, for the newest post named
+    // for the theme.
+    unlooked.waits.store(0, Relaxed);
+    assert_eq!(request(&unlooked, "GET", "/").await.status, StatusCode::OK);
+    assert_eq!(unlooked.waits.load(Relaxed), 16);
 }
 
 /// Through every layer: a `501` without a body or a type of its own becomes

@@ -352,3 +352,29 @@ fn an_extension_sets_the_length_and_the_ending() {
         "One two&hellip;"
     );
 }
+
+/// The REST API's `excerpt_length`, which WordPress adds to the filter after
+/// the extensions are loaded, cuts the excerpt a post has none of, and the
+/// excerpt is wrapped in a paragraph by `the_excerpt`'s filters.
+#[test]
+fn the_filtered_excerpt_takes_the_requests_length() {
+    let theme = twentytwentyfive();
+    let base = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let post = Post {
+        content: b"One two three four five six".to_vec(),
+        excerpt: Vec::new(),
+        password: Vec::new(),
+        ..base.post(1).unwrap()
+    };
+    let site = WithPost { base, post };
+    let request = Request::default();
+    let excerpt = |length: Option<i64>| {
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        renderer.context.post_id = Some(site.post.id);
+        String::from_utf8(renderer.the_excerpt_filtered(&site.post, length)).unwrap()
+    };
+    assert_eq!(excerpt(None), "<p>One two three four five six</p>\n");
+    assert_eq!(excerpt(Some(2)), "<p>One two [&hellip;]</p>\n");
+}

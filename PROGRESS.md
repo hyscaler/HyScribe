@@ -4,6 +4,8 @@ Last updated: 2026-12-24
 
 ## Current phase
 
+**get_avatar for classic themes (2026-12-25).** `get_avatar()` of a user ID follows PHP (recorded for Hello Elementor and Twenty Twenty-One) through the Avatar block's code and the avatar filters.
+
 **Archive lists and category lists for classic themes (2026-12-25).** `wp_get_archives()` and `get_categories()` follow PHP for a classic theme (recorded for Hello Elementor and Twenty Twenty-One), sharing the Archives block's code; a post type other than `post`, `type=link` and the SQL filters are refused.
 
 **Page list tags and the page menu fallback for classic themes (2026-12-25).** `wp_list_pages()`, `wp_page_menu()` and the default `fallback_cb` of `wp_nav_menu()` follow PHP (recorded for Hello Elementor and Twenty Twenty-One over pages in three levels), with the page walker's filters.

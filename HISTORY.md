@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: get_avatar as a template tag for classic themes
+
+- `get_avatar()` of a user ID answers a classic theme's template as PHP does, through the code the Avatar block uses and the avatar filters of the extensions: `size`, `alt`, and the `class` and `extra_attr` arguments. An address, a comment, a default, a list of classes and the arguments that set `loading`, `fetchpriority` or `decoding` are refused.
+
 ## 2026-12-25: Archive lists and category lists for classic themes
 
 - `wp_get_archives()` takes every argument of PHP's (`type`, `limit`, `format`, `before`, `after`, `show_post_count`, `order`, `echo`, the date vars, `post_type=post`) from the same archive code the Archives block uses, with the `wp_get_archives_args` and `get_archives_link` filters; `get_categories()` answers as PHP does with its `WP_Term` objects and the `cat_ID` aliases, for `fields` of all, `ids` and `names`, `exclude`, `search`, `child_of` and `parent`, with the `get_categories_taxonomy` filter. Another post type, `type=link` and the filters that add SQL are refused.

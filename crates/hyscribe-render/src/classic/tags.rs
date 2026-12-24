@@ -17,7 +17,9 @@ use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
 use crate::content::wp_link_pages;
-use crate::core_blocks::{Look, Style, Thread, comments_open_at, open_comment_form};
+use crate::core_blocks::{
+    Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
+};
 use crate::excerpt::EXCERPT_LENGTH;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, wptexturize};
 use crate::media::Loading;
@@ -73,6 +75,71 @@ impl Classic {
         renderer.unique_id = self.unique_id;
         renderer.without_theme_json = !scope.theme_json;
         renderer
+    }
+
+    /// `get_avatar( $user_id, $size, '', $alt, $args )` of a user by ID,
+    /// with the arguments `class` and `extra_attr`; `false` where PHP gives
+    /// none. An address, a comment, another default and the other arguments
+    /// are not served.
+    fn avatar(&self, scope: &Scope<'_>, args: &[Value]) -> Result<Value, Unserved> {
+        let id = match &args[0] {
+            Value::Int(id) => id.unsigned_abs(),
+            Value::String(id) if !id.is_empty() && id.iter().all(u8::is_ascii_digit) => {
+                std::str::from_utf8(id)
+                    .ok()
+                    .and_then(|id| id.parse().ok())
+                    .ok_or(Unserved)?
+            }
+            _ => return Err(Unserved),
+        };
+        let size = match args.get(1) {
+            None | Some(Value::Null) => 96,
+            Some(size) => size.to_int(),
+        };
+        if !args.get(2).is_none_or(|default| default.is_empty()) {
+            return Err(Unserved);
+        }
+        let alt = args.get(3).map(Value::to_php_string).unwrap_or_default();
+        let (mut class, mut extra) = (String::new(), String::new());
+        match args.get(4) {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(given)) => {
+                for (key, value) in given {
+                    let text = || String::from_utf8_lossy(&value.to_php_string()).into_owned();
+                    match (key_name(key), value) {
+                        (b"class", Value::Array(_)) => return Err(Unserved),
+                        (b"class", _) => class = text(),
+                        (b"extra_attr", _) => extra = text(),
+                        // `size`, `alt` and `default` are the parameters'.
+                        (b"size" | b"alt" | b"default", _) => {}
+                        _ => return Err(Unserved),
+                    }
+                }
+            }
+            Some(_) => return Err(Unserved),
+        }
+        // get_avatar() adds these attributes unless the extra ones have them.
+        let lower = extra.to_ascii_lowercase();
+        if ["loading", "fetchpriority", "decoding"]
+            .iter()
+            .any(|name| lower.contains(name))
+        {
+            return Err(Unserved);
+        }
+        let renderer = match self.post(scope.request) {
+            Some(post) => self.renderer(scope, post),
+            None => {
+                let mut renderer = Renderer::new(scope.theme, scope.site, scope.request);
+                renderer.context.loading = self.loop_loading();
+                renderer
+            }
+        };
+        let avatar = user_tag_avatar(&renderer.context, id, size, (&alt, &class, &extra));
+        Ok(if avatar.is_empty() {
+            Value::Bool(false)
+        } else {
+            Value::String(avatar)
+        })
     }
 
     /// Keeps what `renderer` changed of the page's state.
@@ -389,6 +456,7 @@ impl Classic {
                 .map_or(Value::Bool(false), |post| Value::Int(post.id as i64)),
             ("get_the_title", []) => string(the_title(self.needs_post(request)?)),
             ("comments_template", []) => self.comments_template(scope)?,
+            ("get_avatar", [_, ..]) if args.len() <= 5 => self.avatar(scope, args)?,
             ("get_search_form", [] | [_]) => self.search_form(scope, args.first())?.0,
             ("get_edit_post_link", []) => self.edit_link(scope)?.map_or(Value::Null, string),
             ("get_permalink", []) => string(permalink(site, self.needs_post(request)?)),

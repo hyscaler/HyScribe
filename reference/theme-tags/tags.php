@@ -329,6 +329,24 @@ add_filter(
 			}
 			$put( $at . 'get_categories:string', serialize( $plain( get_categories( 'hide_empty=0&orderby=name&order=DESC' ) ) ) );
 			$put( $at . 'get_categories:none', serialize( $plain( get_categories() ) ) );
+			$uid = get_the_author_meta( 'ID' );
+			$avatars = array(
+				'id'      => array( $uid ),
+				'size'    => array( $uid, 48 ),
+				'zero'    => array( $uid, 0 ),
+				'neg'     => array( $uid, -20 ),
+				'alt'     => array( $uid, 48, '', 'Alt <b>"x"</b>' ),
+				'args'    => array( $uid, 32, '', '', array( 'class' => 'me you', 'extra_attr' => "data-x='1'" ) ),
+				'over'    => array( $uid, 40, '', 'a', array( 'size' => 12, 'alt' => 'b', 'default' => 'identicon' ) ),
+				'int'     => array( (int) $uid ),
+				'missing' => array( 99999 ),
+				'none'    => array( 0 ),
+				'neg-id'  => array( -1 * (int) $uid ),
+			);
+			foreach ( $avatars as $name => $avatar_args ) {
+				$got = get_avatar( ...$avatar_args );
+				$put( $at . "get_avatar:$name", false === $got ? 'false' : $got );
+			}
 			$print( $at . 'comment_form:args', fn() => comment_form( array(
 				'title_reply'          => 'Say <b>more</b>',
 				'label_submit'         => 'Send',

@@ -1190,6 +1190,41 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
             )
         );
         ser!(at("get_categories:none"), call("get_categories", vec![]));
+        let uid = theme
+            .answer(&call("get_the_author_meta", vec![text("ID")]))
+            .unwrap();
+        let int_uid = Value::Int(uid.to_int());
+        let own = array(&[
+            ("class", text("me you")),
+            ("extra_attr", text("data-x='1'")),
+        ]);
+        let over = array(&[
+            ("size", int(12)),
+            ("alt", text("b")),
+            ("default", text("identicon")),
+        ]);
+        let avatars = [
+            ("id", vec![uid.clone()]),
+            ("size", vec![uid.clone(), int(48)]),
+            ("zero", vec![uid.clone(), int(0)]),
+            ("neg", vec![uid.clone(), int(-20)]),
+            (
+                "alt",
+                vec![uid.clone(), int(48), text(""), text("Alt <b>\"x\"</b>")],
+            ),
+            ("args", vec![uid.clone(), int(32), text(""), text(""), own]),
+            (
+                "over",
+                vec![uid.clone(), int(40), text(""), text("a"), over],
+            ),
+            ("int", vec![int_uid.clone()]),
+            ("missing", vec![int(99999)]),
+            ("none", vec![int(0)]),
+            ("neg-id", vec![int(-int_uid.to_int())]),
+        ];
+        for (name, args) in avatars {
+            put!(at(&format!("get_avatar:{name}")), call("get_avatar", args));
+        }
         let fields = array(&[
             ("author", text("<p>Name <input name=\"author\" /></p>")),
             ("email", text("<p>Mail <input name=\"email\" /></p>")),
@@ -2023,6 +2058,40 @@ async fn archive_and_category_tags_refuse_and_filter() {
         assert_eq!(link.2[2], text("html"));
         assert_eq!(link.2[5], Value::Bool(false));
         assert!(names.contains(&"get_categories_taxonomy"));
+        // An avatar by address, a default, another argument, a class list
+        // and attributes the avatar sets itself are not served.
+        let at_user = |args: Vec<Value>| get("get_avatar", args);
+        assert_eq!(at_user(vec![text("a@b.c")]), unserved);
+        assert_eq!(at_user(vec![text("")]), unserved);
+        assert_eq!(at_user(vec![Value::Bool(true)]), unserved);
+        assert_eq!(
+            at_user(vec![Value::Int(1), Value::Null, text("blank")]),
+            unserved
+        );
+        assert_eq!(
+            at_user(vec![
+                Value::Int(1),
+                Value::Int(9),
+                text(""),
+                text(""),
+                Value::Int(1)
+            ]),
+            unserved
+        );
+        for bad in [
+            array(&[("rating", text("g"))]),
+            array(&[("extra_attr", text("LOADING='lazy'"))]),
+            array(&[("class", array(&[("0", text("a"))]))]),
+        ] {
+            let args = vec![Value::Int(1), Value::Null, text(""), text(""), bad];
+            assert_eq!(at_user(args), unserved);
+        }
+        let plain = array(&[("size", Value::Int(1)), ("class", text("a"))]);
+        let args = vec![Value::Int(1), Value::Null, Value::Null, Value::Null, plain];
+        assert!(matches!(
+            at_user(args),
+            Ok(Value::String(_)) | Ok(Value::Bool(false))
+        ));
     })
     .await
     .unwrap();

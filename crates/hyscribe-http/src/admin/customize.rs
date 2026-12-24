@@ -11,7 +11,7 @@ mod own;
 use hyscribe_admin::admin_bar::{BarSite, Browser};
 use hyscribe_admin::customize::{Frame, page};
 use hyscribe_admin::menu::MenuUser;
-use hyscribe_admin::page::{PageSite, REMOVABLE, Request};
+use hyscribe_admin::page::{REMOVABLE, Request};
 use hyscribe_admin::posts::{Answer, PostsSite};
 use hyscribe_phpser::{Value, parse_str, remove_query_arg};
 use hyscribe_render::date::format_unix;
@@ -55,7 +55,7 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
         Some(_) => return None,
     };
     let returned = match get.get_str("return") {
-        Some(Value::String(url)) if !url.is_empty() => {
+        Some(Value::String(url)) => {
             let clean = remove_query_arg(&REMOVABLE, url);
             validated(admin, &sanitized(&clean), "")
         }
@@ -102,7 +102,6 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
         header_templates: pane.header_templates,
         pane: &pane.script,
     };
-    let _ = PageSite::stylesheet(admin);
     Some(Answer::Page(page(admin, browser, &frame)))
 }
 

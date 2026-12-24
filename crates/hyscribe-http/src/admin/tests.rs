@@ -4688,16 +4688,28 @@ async fn the_customizer_s_unported_requests_answer_501() {
     }
     let phone =
         "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
-    let request = axum::http::Request::builder()
-        .uri("/hs-admin/customize")
-        .header(header::HOST, "127.0.0.1:8081")
-        .header(header::COOKIE, &cookies)
-        .header(header::USER_AGENT, phone)
-        .body(Body::empty())
-        .unwrap();
-    let response = router(Arc::clone(&site)).oneshot(request).await.unwrap();
-    let page = page_of(response).await;
-    assert!(page.contains("\"browser\":{\"mobile\":true,\"ios\":true}"));
+    for (agent, browser) in [
+        (phone, "{\"mobile\":true,\"ios\":true}"),
+        (
+            "Mozilla/5.0 (Linux; Android 14) Mobile",
+            "{\"mobile\":true,\"ios\":false}",
+        ),
+        ("iPad", "{\"mobile\":false,\"ios\":false}"),
+    ] {
+        let request = axum::http::Request::builder()
+            .uri("/hs-admin/customize")
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, &cookies)
+            .header(header::USER_AGENT, agent)
+            .body(Body::empty())
+            .unwrap();
+        let response = router(Arc::clone(&site)).oneshot(request).await.unwrap();
+        let page = page_of(response).await;
+        assert!(page.contains(&format!("\"browser\":{browser}")), "{agent}");
+        // The time in milliseconds, thirteen digits.
+        let stamp = page.split("\"initialServerTimestamp\":").nth(1).unwrap();
+        assert_eq!(stamp.chars().take_while(char::is_ascii_digit).count(), 13);
+    }
     let icon = "UPDATE wp_options SET option_value = '5' WHERE option_name = 'site_icon';";
     hyscribe_testkit::writes::run_sql(&db, icon.into())
         .await

@@ -122,12 +122,11 @@ pub(super) fn merged(feature: &str, given: Option<&Value>) -> Value {
     };
     match feature {
         "custom-logo" => {
-            let null = |out: &[(Key, Value)], key: &str| {
-                out.iter()
-                    .find(|(k, _)| *k == Key::String(key.as_bytes().to_vec()))
-                    .is_some_and(|(_, value)| *value == Value::Null)
-            };
-            if null(&out, "width") && null(&out, "height") {
+            let sized = out.iter().any(|(key, value)| {
+                matches!(key, Key::String(name) if name == b"width" || name == b"height")
+                    && *value != Value::Null
+            });
+            if !sized {
                 set(&mut out, "flex-width", Value::Bool(true));
                 set(&mut out, "flex-height", Value::Bool(true));
             }

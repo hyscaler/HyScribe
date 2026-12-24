@@ -7,7 +7,6 @@
 //! [`Frame`].
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
-use hyscribe_phpser::Value;
 
 use crate::admin_bar::Browser;
 use crate::assets::{Assets, Urls, site_icon_tags};
@@ -27,8 +26,6 @@ const HEADER_TEMPLATES: &str = include_str!("customize/header-templates.html");
 pub enum Enqueue {
     /// `wp_enqueue_script( $handle )`.
     Script(&'static str),
-    /// `wp_enqueue_style( $handle )`.
-    Style(&'static str),
     /// `wp_enqueue_media()`.
     Media,
     /// `wp_localize_script( $handle, $name, $data )`, `data` as JSON.
@@ -100,11 +97,10 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     for step in frame.enqueues {
         match step {
             Enqueue::Script(handle) => assets.enqueue_script(handle),
-            Enqueue::Style(handle) => assets.enqueue_style(handle),
             Enqueue::Localize(handle, name, json) => {
                 assets.localize_script(handle, name, json);
             }
-            Enqueue::Media if media.is_empty() => {
+            Enqueue::Media => {
                 let (templates, data) = enqueue_media(site, browser, None);
                 for (handle, script) in &data {
                     assets.set_script_data(handle, "data", text(script));
@@ -117,7 +113,6 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
                 }
                 media = templates;
             }
-            Enqueue::Media => {}
         }
     }
     let mut out = String::new();
@@ -189,9 +184,4 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
 fn esc_js_title(site: &dyn PostsSite) -> String {
     let title = String::from_utf8_lossy(&site.option("blogname").unwrap_or_default()).into_owned();
     crate::page::esc_js(&title)
-}
-
-/// A value as `wp_json_encode()` writes it for the pane's script.
-pub fn json(value: &Value) -> String {
-    crate::page::json(value)
 }

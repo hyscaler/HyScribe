@@ -742,6 +742,9 @@ fn registrations_follow_capabilities_and_types() {
     let has = |part: &str| shown.contains(part);
     // The panels the user may use and the theme supports.
     assert!(!has("\"p1\"") && !has("\"p2\"") && has("\"p3\""));
+    assert!(has(
+        "\"title\":\"P3\",\"content\":\"\",\"active\":true,\"instanceNumber\":4,"
+    ));
     assert!(has("\"autoExpandSoleSection\":true") && has("\"description_hidden\":true"));
     // A section of a panel that is not there, of one the user may not see
     // and one the theme does not support are left out, their controls not.
@@ -899,7 +902,7 @@ async fn the_admin_answers_the_pane_s_reads() {
         assert_eq!(env.support("nothing", "width"), Value::Bool(false));
         let uri = "http://127.0.0.1:8081/wp-content/themes/hyscribe-theme";
         assert_eq!(env.directory_uris(), (uri.to_string(), uri.to_string()));
-        assert!(env.attachment(1).is_none());
+        assert!(env.attachment(1).is_none() && env.syntax_highlighting());
         // What the theme registers once the manager's hook has run.
         assert!(env.registered(CustomizeKind::Section).is_empty());
         site.running
@@ -917,7 +920,7 @@ async fn the_admin_answers_the_pane_s_reads() {
     .await
     .unwrap();
     // Mods that are no array, and none at all, with no page.
-    let broken = "INSERT INTO wp_options (option_name, option_value) VALUES ('theme_mods_hyscribe-theme', 'plain');";
+    let broken = "INSERT INTO wp_options (option_name, option_value) VALUES ('theme_mods_hyscribe-theme', 'plain'); UPDATE wp_usermeta SET meta_value = 'false' WHERE meta_key = 'syntax_highlighting';";
     let gone = "DELETE FROM wp_options WHERE option_name = 'theme_mods_hyscribe-theme';";
     for state in [broken, gone] {
         let drafts =
@@ -932,6 +935,7 @@ async fn the_admin_answers_the_pane_s_reads() {
             let env: &dyn Env = &admin;
             assert_eq!(env.theme_mod("mine"), None);
             assert!(!env.uploaded_headers() && !env.has_pages());
+            assert_eq!(env.syntax_highlighting(), state == gone);
             assert!(env.dropdown_pages("n", "2").is_empty());
         })
         .await
@@ -956,4 +960,50 @@ async fn the_admin_answers_the_pane_s_reads() {
     })
     .await
     .unwrap();
+}
+
+/// The header video's controls are active unless the theme's own callback
+/// is the front page's, which the Customizer's screen never is.
+#[test]
+fn the_header_video_follows_its_theme_s_callback() {
+    for (callback, active) in [("is_front_page", false), ("other", true), ("", true)] {
+        let site = Fake::new("twentytwentyone", "Twenty Twenty-One").with(
+            "custom-header",
+            args(vec![
+                ("video", Value::Bool(true)),
+                ("video-active-callback", text(callback)),
+            ]),
+        );
+        let shown = script(&site).unwrap();
+        let line = shown
+            .lines()
+            .find(|line| line.starts_with("c[\"header_video\"]"))
+            .unwrap();
+        assert_eq!(line.contains("\"active\":true"), active, "{callback}");
+    }
+}
+
+/// `add_theme_support( 'custom-logo' )` makes the logo flexible only where
+/// it names neither a width nor a height.
+#[test]
+fn a_logo_is_flexible_only_without_a_size() {
+    let flexible = |given: Option<Value>| {
+        let merged = super::env::merged("custom-logo", given.as_ref());
+        (
+            merged.get_str("flex-width").cloned(),
+            merged.get_str("flex-height").cloned(),
+        )
+    };
+    let on = Some(Value::Bool(true));
+    assert_eq!(flexible(Some(args(vec![]))), (on.clone(), on));
+    for given in [("width", 50), ("height", 60)] {
+        let map = args(vec![(given.0, Value::Int(given.1))])
+            .get(&Key::Int(0))
+            .cloned();
+        let (width, height) = flexible(map);
+        assert_eq!(
+            (width, height),
+            (Some(Value::Bool(false)), Some(Value::Bool(false)))
+        );
+    }
 }

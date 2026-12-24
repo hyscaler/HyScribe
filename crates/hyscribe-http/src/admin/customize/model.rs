@@ -580,13 +580,9 @@ fn button_labels(kind: Kind, mime: &str) -> Value {
             (_, true) => label.replace("image", "logo"),
             _ => label.to_string(),
         };
-        if key == "change" || key == "select" {
-            entries.push((key, s(&label)));
-            if key == "select" && mime == "image" {
-                entries.push(("site_icon", s("Select Site Icon")));
-            }
-        } else {
-            entries.push((key, s(&label)));
+        entries.push((key, s(&label)));
+        if key == "select" && mime == "image" {
+            entries.push(("site_icon", s("Select Site Icon")));
         }
     }
     object(entries)
@@ -595,11 +591,6 @@ fn button_labels(kind: Kind, mime: &str) -> Value {
 /// What a control adds to the page when it is enqueued.
 fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<Enqueue>> {
     Some(match control.kind {
-        Kind::Color => vec![
-            Enqueue::Script("wp-color-picker"),
-            Enqueue::Style("wp-color-picker"),
-        ],
-        Kind::Media => vec![Enqueue::Media],
         Kind::SiteIcon | Kind::Cropped => vec![Enqueue::Script("customize-views"), Enqueue::Media],
         Kind::Background => {
             let defaults = env.support_args("custom-background");
@@ -825,16 +816,11 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             let ready = control.settings.iter().all(|(_, id)| {
                 settings::core(id, &stylesheet).is_some_and(|core| available(env, core))
             });
-            let in_section = sections
-                .iter()
-                .any(|section| section.id == control.section && section_ready(section));
             let first = control
                 .settings
                 .first()
                 .and_then(|(_, id)| settings::core(id, &stylesheet));
-            first
-                .filter(|_| ready && in_section)
-                .map(|core| (control, core))
+            first.filter(|_| ready).map(|core| (control, core))
         })
         .collect();
     shown.sort_by_key(|(control, _)| (control.priority, control.instance));

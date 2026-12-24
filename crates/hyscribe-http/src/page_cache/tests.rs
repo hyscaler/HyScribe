@@ -769,7 +769,7 @@ fn changes(options: &[&str], meta: &[(Table, &str)]) -> Changes {
 }
 
 /// Transients, the cron schedule, edit locks and a user's own settings
-/// show on no page; anything else might.
+/// show on no page; anything else might, such as the Additional CSS.
 #[test]
 fn quiet_writes_are_the_unseen_ones() {
     assert!(quiet(&Changes::default()));
@@ -791,6 +791,12 @@ fn quiet_writes_are_the_unseen_ones() {
     assert!(quiet(&unseen));
     for seen in [
         changes(&["blogname"], &[]),
+        // The Additional CSS: its theme mod, and its post saved or deleted.
+        changes(&["theme_mods_twentytwentyfive"], &[]),
+        Changes {
+            unnamed: hyscribe_db::cache::Tables::default().with(Table::Posts),
+            ..Changes::default()
+        },
         changes(&["cron_backup"], &[]),
         changes(&["_transient"], &[]),
         changes(&["cron", "sidebars_widgets"], &[]),

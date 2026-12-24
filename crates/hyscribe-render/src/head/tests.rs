@@ -1669,15 +1669,24 @@ fn resource_hints_follow_the_filter() {
     );
 }
 
-/// A site with one Additional CSS post.
-struct Styled(Vec<u8>);
+/// A site with one Additional CSS post, and with its home on HTTPS and a
+/// migration required when the second field is set.
+struct Styled(Vec<u8>, bool);
 
 impl Site for Styled {
-    fn option(&self, _: &str) -> Option<Vec<u8>> {
-        None
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        match name {
+            "siteurl" if self.1 => Some(b"https://a.test".to_vec()),
+            "https_migration_required" if self.1 => Some(b"1".to_vec()),
+            _ => None,
+        }
     }
     fn home_url(&self) -> Vec<u8> {
-        Vec::new()
+        if self.1 {
+            b"https://a.test".to_vec()
+        } else {
+            Vec::new()
+        }
     }
     fn post(&self, _: u64) -> Option<hyscribe_model::Post> {
         None
@@ -1696,26 +1705,63 @@ impl Site for Styled {
     }
 }
 
-/// `wp_custom_css_cb()` prints the post's content in a `style` tag, after the
-/// `wp_get_custom_css` filter; nothing for none (or `0`), and an empty tag
-/// for text the HTML API will not set in a style element.
+/// An extension that took `wp_custom_css_cb` off `wp_head`.
+struct CssOff;
+
+impl hyscribe_model::hooks::Dispatch for CssOff {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
+        (hook, function, priority) == ("wp_head", "wp_custom_css_cb", 101)
+    }
+}
+
+/// `wp_custom_css_cb()` prints the post's content in a `style` tag; nothing
+/// for none or `0`, and `</style` escaped as the HTML API sets a style element's text; the home URL of a site that moved to HTTPS is replaced
+/// as `wp_get_custom_css()`'s default filter does; nothing where an
+/// extension took the callback off.
 #[test]
 fn the_additional_css_is_printed() {
-    let css = |text: &str| wp_custom_css_cb(&Styled(text.as_bytes().to_vec()), "twentytwentyfive");
+    let css = |text: &str| wp_custom_css_cb(&Styled(text.as_bytes().to_vec(), false), "t");
     assert_eq!(
         css("p { color: red }"),
         b"<style id=\"wp-custom-css\">\np { color: red }\n</style>\n"
     );
     assert!(css("").is_empty());
     assert!(css("0").is_empty());
-    assert_eq!(css("a</STYLE>"), b"<style id=\"wp-custom-css\"></style>\n");
+    assert_eq!(
+        css("a</STYLE >b"),
+        b"<style id=\"wp-custom-css\">\na\\3c\\2fSTYLE >b\n</style>\n"
+    );
+    let moved = Styled(b"a{b:url(http://a.test/x.png)}".to_vec(), true);
+    assert_eq!(
+        wp_get_custom_css(&moved, "t"),
+        b"a{b:url(https://a.test/x.png)}"
+    );
+    let off: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(CssOff);
+    let taken = hyscribe_model::hooks::scoped(&off, || css("p { color: red }"));
+    assert!(taken.is_empty());
+    // A site with no Additional CSS post prints none.
+    let plain = Options {
+        base: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: Vec::new(),
+        closed: false,
+    };
+    assert!(wp_custom_css_cb(&plain, "t").is_empty());
     let marked = [("wp_get_custom_css", Value::String(b"b{}".to_vec()))];
     let (printed, fired) = hyscribe_testkit::hooks::recorded(&marked, || css(""));
     assert_eq!(printed, b"<style id=\"wp-custom-css\">\nb{}\n</style>\n");
-    assert_eq!(
-        fired[0].2,
-        vec![Value::String(b"twentytwentyfive".to_vec())]
-    );
+    assert_eq!(fired[0].2, vec![Value::String(b"t".to_vec())]);
 }
 
 /// An extension that has a callback on `wp_resource_hints` and takes core's

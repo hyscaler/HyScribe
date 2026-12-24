@@ -708,6 +708,10 @@ fn every_item_is_described() {
     );
     assert!(words.contains("owners of that domain"), "{words}");
     assert_eq!(said("http.hosts:www.google.com").1, "www.google.com");
+    assert_eq!(
+        said("comments.client"),
+        ("Reads of comments", crate::grants::COMMENT_CLIENT.into())
+    );
     let (heading, words) = said("http.redirect_hosts:*.auth.example.org");
     assert_eq!(heading, "Sends visitors to");
     assert!(

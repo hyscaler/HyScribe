@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `WP_User::has_cap()` over `map_meta_cap()`; changing code or files maps to
-//! `do_not_allow` (docs/ADMIN.md) but for `EXTENSION_BROWSER_INSTALL`.
+//! `do_not_allow` (docs/ADMIN.md) but for `EXTENSION_BROWSER_INSTALL`, which
+//! lets administrators install and delete plugins.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -488,9 +489,13 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
     let registry = registry();
     let user_id = i64::try_from(user.id).unwrap_or(0);
     // As PHP maps them when file changes are allowed, for administrators only.
-    let installs = matches!(cap, "install_plugins" | "upload_plugins");
-    if installs && data.constant("EXTENSION_BROWSER_INSTALL") {
-        return vec!["install_plugins".to_string(), "administrator".to_string()];
+    let browser = match cap {
+        "install_plugins" | "upload_plugins" => Some("install_plugins"),
+        "delete_plugins" => Some("delete_plugins"),
+        _ => None,
+    };
+    if let Some(primitive) = browser.filter(|_| data.constant("EXTENSION_BROWSER_INSTALL")) {
+        return vec![primitive.to_string(), "administrator".to_string()];
     }
     if FILE_MODS.contains(&cap) {
         return deny();

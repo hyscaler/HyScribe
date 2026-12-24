@@ -250,3 +250,33 @@ An upload from hs-admin was verified against the key list kept in `registry/` ho
 - **Fetched first.** When an upload's signature names no key of `EXTENSION_TRUSTED_KEYS`, staging it and confirming it each fetch the key list and index first, as `hyscribe plugin install <name>` does, when the site reaches the registry (`HTTP_OUTBOUND` on and `EXTENSION_REGISTRY` set), and keep them as every fetch does. Their revocations then apply to the check.
 - **A day at most without a fetch.** Every fetch that keeps the files also writes `registry/checked`, the second it was made, last of all. When the fetch fails, or the site does not fetch, the kept list serves only if `checked` reads and lies within the last 24 hours (not ahead of the clock). Files copied into `registry/` by hand have no `checked`, so they vouch for no browser upload; an operator without outbound requests installs with `hyscribe plugin install <file>` or adds their key to `EXTENSION_TRUSTED_KEYS`.
 - **Unchanged.** `hyscribe plugin install <file>` on the server, the install by name (which already fetches first) and a trusted key's upload.
+
+## Amendment: deleting and updating from hs-admin (2026-12-24)
+
+Status: Proposed. The deletion of plugins below is built; updating plugins and deleting themes from the browser are proposed here and not built.
+
+The Plugins screen printed no Delete link and no update link, as under WordPress's `DISALLOW_FILE_MODS`, so an administrator who may install from the browser still needed the command line to remove or update an extension (GitHub issue 97). The same switch now covers them, with gates that grow no wider than the install's.
+
+### Gates, for both
+
+- **The switch.** `EXTENSION_BROWSER_INSTALL` (off by default, read at start, never settable from the browser) is the only way in. Off, `delete_plugins` stays unmapped (`do_not_allow`), the screen prints no Delete, and `plugins.php?action=delete-selected` answers PHP's refusal for a user who may not delete plugins.
+- **The role.** On, `delete_plugins` maps to the capability itself plus `administrator`, as `install_plugins` does, so an editor, or a user given the capability by hand, is refused as PHP refuses a user without it. `update_plugins`, `update_themes`, `delete_themes` and `update_core` stay unmapped, so nothing else WordPress shows to users with them (the Updates screen and its counts, auto-updates) appears.
+- **The nonce.** The row link and the bulk action carry PHP's own `bulk-plugins` nonce, checked by `check_admin_referer()` before anything is read.
+- **The password.** A link alone only asks. The confirmation form takes the user's password, checked as a login checks it: the client's turn, the site wide cap on checks and the lockouts, a wrong one counted as a failed login. Only a POST is honoured, so `verify-delete=1` in a link does nothing.
+- **What can be named.** Only a plugin file an installed extension stands in for, that `active_plugins` does not name and that does not climb out of its folder. Anything else, a PHP plugin's file included, is left out or sends the user back to the list, so the request cannot reach a path.
+- **The removal.** The same code as the command: the extension's `uninstall` runs first in an action as the main user (its tables go, as the page says before it asks), then the folder is renamed aside and removed with the kept packages, under the install's lock, with nothing followed out of the folders. A failure is shown on the confirmation page and nothing after it runs.
+
+### What a stolen administrator session could do
+
+Without the password, a session can open the confirmation page and cancel it, and deactivate plugins as it could before. It cannot delete, and cannot install, as the install also asks for the password. A session stolen with the password could delete any inactive extension and its data. That is the power the administrator has in PHP WordPress with the cookie alone, and here it needs the password too, a wrong guess counts against the login limits, and the destruction is limited to extensions the operator installed: no PHP file is touched, no code arrives, and no deletion can be started by a request that carries only the cookie, a forged link or a forged form (nonce).
+
+### Proposed, not built: updating a plugin
+
+- **Where it would be.** An update row would gain "update now" in place of HyScribe's sentence about the command, at `update.php?action=upgrade-plugin&plugin=<file>` with PHP's `upgrade-plugin_<file>` nonce, behind the same switch and role, but through a capability of its own that is checked in the handler, not by mapping `update_plugins`, so core's update screens stay as they are.
+- **What it would check.** The same as the install by name: the key list and the index fetched fresh, the package verified against the registry's keys (an extension installed unsigned or trusted is never updated from the registry, and an update from a signed upload is not offered), a staged package that waits for the confirmation with the password and its SHA-256, and the install through the same code, which keeps the old files until the new ones are in place.
+- **Permissions.** An update that asks for more than the approved one is refused in the browser and left to `hyscribe plugin update --allow-new-grants`, as the command refuses it without the flag; one that asks for no more keeps the decisions made (ADR 0032), and the extension stops running until activated again only if what it asks for changed, as the command does.
+- **Why the gates hold.** A stolen session without the password can start an update only as far as staging a signed registry package, which installs nothing; with the password it can install the newest signed version the registry offers of an extension already there, which the operator's own `hyscribe plugin update` would install too, and it cannot widen what the extension is allowed to do.
+
+### Proposed, not built: deleting a theme
+
+The Themes screen's overlay gets a Delete button for an inactive installed theme (never a built-in one, the active theme or its parent), through PHP's `delete-theme` Ajax action and `delete-theme_<stylesheet>` nonce, with the same switch, role and password step, and `hyscribe_ext::installed::delete_theme` as the removal. No theme has an `uninstall`, so nothing of the database is written.

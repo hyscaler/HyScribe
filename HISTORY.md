@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Deleting plugins from the browser
+
+- `delete_plugins` maps to the administrator role only while `EXTENSION_BROWSER_INSTALL=on`, as `install_plugins` does. The Plugins screen then prints Delete (row and bulk action), PHP's own `bulk-plugins` nonce guards it, and the confirmation page also asks for the password, checked within the login limits and only from a POST.
+- Only installed, inactive extensions are deleted, through the command's own removal after the extension's `uninstall`. Updating a plugin and deleting a theme are written up as proposed in an amendment to ADR 0024 and not built.
+
 ## 2026-12-24: `hyscribe search-replace`
 
 - The command is the operator's way to move a site to a new address, which no extension may do (ADR 0025): it walks fixed statements, one pair per searched column of the core tables, with bound values, so no table or column name is ever built from input. Tables of plugins are refused for that reason. `posts.guid` is searched only with `--include-guid`.

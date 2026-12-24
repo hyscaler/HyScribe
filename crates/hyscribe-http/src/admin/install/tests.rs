@@ -448,6 +448,14 @@ async fn the_screens_answer_as_php() {
     while let Some((before, after)) = plugins.split_once("<div class=\"hyscribe-grants ") {
         plugins = before.to_string() + after.split_once("</div>").unwrap().1;
     }
+    // The oracle's administrator may not delete: Delete is the difference.
+    let bulk = "\t<option value=\"delete-selected\">Delete</option>\n";
+    assert!(plugins.contains(bulk));
+    let plugins = plugins.replace(bulk, "");
+    let marker = "</a> | </span><span class='delete'>";
+    let (head, rest) = plugins.split_once(marker).unwrap();
+    let tail = rest.split_once("</span>").unwrap().1;
+    let plugins = format!("{head}</a></span>{tail}");
     same(&php, &plugins, "plugins");
     let (_, dashboard) = test.get("/hs-admin/").await;
     let (_, php) = golden("x30on", "index.php", "administrator");
@@ -1112,4 +1120,273 @@ async fn an_upload_fetches_the_key_list_first() {
         let installed = test.home().join("plugins/hyscribe-test").exists();
         assert_eq!(installed, outbound);
     }
+}
+
+/// The test extension's plugin file and its folder's name.
+const FILE: &str = "hyscribe-test/hyscribe-test.php";
+
+/// A site over `wordpress_saves` as the default install has it, with the
+/// test extension installed and approved, inactive, and a writer so that
+/// its `uninstall` can run.
+async fn deleting(setup: Setup, writer: bool, active: bool) -> Test {
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    if active {
+        let option = format!(
+            "UPDATE wp_options SET option_value = 'a:1:{{i:0;s:{}:\"{FILE}\";}}' WHERE option_name = 'active_plugins'",
+            FILE.len()
+        );
+        hyscribe_testkit::writes::run_sql(&db, option)
+            .await
+            .unwrap();
+    }
+    let test = Test::over(&db.name, setup).await;
+    if !writer {
+        return test;
+    }
+    let primary = hyscribe_config::Mode::Primary;
+    let writer = hyscribe_db::Writer::open(&db, primary).await;
+    let site = Arc::try_unwrap(test.site).ok().unwrap();
+    let site = site.with_writer(writer.unwrap());
+    Test {
+        site: Arc::new(site),
+        ..test
+    }
+}
+
+impl Test {
+    /// The answer to a POST of `body`, with its headers.
+    async fn post_raw(&self, uri: &str, body: String) -> axum::response::Response {
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, &self.cookies)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        let request = request.body(Body::from(body)).unwrap();
+        crate::router(Arc::clone(&self.site))
+            .oneshot(request)
+            .await
+            .unwrap()
+    }
+
+    /// The deletion's link for `files`, as the screen's row prints it.
+    async fn delete_link(&self, files: &str) -> String {
+        let nonce = self.nonce("bulk-plugins").await;
+        format!(
+            "/hs-admin/plugins?action=delete-selected{files}&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+        )
+    }
+
+    /// The confirmed form for `files` with `password`.
+    async fn delete_form(&self, files: &str, password: &str) -> axum::response::Response {
+        let nonce = self.nonce("bulk-plugins").await;
+        let body = format!(
+            "_wpnonce={nonce}&verify-delete=1&action=delete-selected{files}&pwd={password}&plugin_status=all&paged=1&s="
+        );
+        self.post_raw("/hs-admin/plugins", body).await
+    }
+}
+
+/// The location a redirect goes to.
+async fn location(response: axum::response::Response) -> String {
+    if response.status() != StatusCode::FOUND {
+        let status = response.status();
+        panic!("{status}: {}", page_of(response).await);
+    }
+    let to = response.headers()[header::LOCATION].to_str();
+    to.unwrap().to_string()
+}
+
+/// Deleting from the Plugins screen: the row's link and the bulk action
+/// exist only with the switch, the confirmation says what goes, a wrong
+/// password or a link alone deletes nothing, and the right password
+/// uninstalls the extension and removes it, as the command does.
+#[tokio::test(flavor = "multi_thread")]
+async fn plugins_are_deleted_once_confirmed() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let test = deleting(installed, true, false).await;
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let (_, screen) = test.get("/hs-admin/plugins").await;
+    let link = "plugins?action=delete-selected&amp;checked%5B0%5D=hyscribe-test%2Fhyscribe-test.php&amp;plugin_status=all&amp;paged=1&amp;s&amp;_wpnonce=";
+    assert!(screen.contains(link), "{screen}");
+    assert!(
+        screen.contains("class=\"delete\" aria-label=\"Delete HyScribe Test\">Delete</a>"),
+        "{screen}"
+    );
+    assert!(screen.contains("<option value=\"delete-selected\">Delete</option>"));
+
+    // The link alone asks, and says that the data goes too.
+    let (status, page) = test.get(&test.delete_link(one).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let asks = [
+        "<h1>Delete Plugin</h1>",
+        "<p>You are about to remove the following plugin:</p>",
+        "<li><strong>HyScribe Test</strong> by <em>HyScribe</em> (will also <strong>delete its data</strong>)</li>",
+        "<p>Are you sure you want to delete these files and data?</p>",
+        "<input type=\"hidden\" name=\"verify-delete\" value=\"1\" />",
+        "<input type=\"hidden\" name=\"checked[]\" value=\"hyscribe-test/hyscribe-test.php\" />",
+        "name=\"pwd\" id=\"pass\"",
+        "value=\"Yes, delete these files and data\"",
+        "value=\"No, return me to the plugin list\"",
+    ];
+    for part in asks {
+        assert!(page.contains(part), "{part}\n{page}");
+    }
+    assert!(test.home().join("plugins/hyscribe-test").exists());
+
+    // No nonce, or one of another action: PHP's refusal.
+    let bare = format!("/hs-admin/plugins?action=delete-selected{one}");
+    assert_eq!(test.get(&bare).await.0, StatusCode::FORBIDDEN);
+    let other = test.nonce("activate-plugin_x").await;
+    let (status, _) = test.get(&format!("{bare}&_wpnonce={other}")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A GET with the confirmation's arguments has no password: asked again.
+    let get = format!("{}&verify-delete=1", test.delete_link(one).await);
+    let (_, page) = test.get(&get).await;
+    assert!(
+        page.contains("The password is not yours. Nothing was deleted."),
+        "{page}"
+    );
+    // A wrong password, or none, deletes nothing.
+    for password in ["wrong", ""] {
+        let answer = test.delete_form(one, password).await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let page = page_of(answer).await;
+        assert!(
+            page.contains("The password is not yours. Nothing was deleted."),
+            "{page}"
+        );
+    }
+    assert!(test.home().join("plugins/hyscribe-test").exists());
+
+    // The back button goes to a page of the site only.
+    let nonce = test.nonce("bulk-plugins").await;
+    for (referer, action) in [
+        ("%2Fhs-admin%2Fplugins", "action=\"/hs-admin/plugins\""),
+        (
+            "http%3A%2F%2F127.0.0.1%3A8081%2Fhs-admin%2Fplugins",
+            "action=\"http://127.0.0.1:8081/hs-admin/plugins\"",
+        ),
+        ("https%3A%2F%2Fevil.test%2F", "action=\"\""),
+        ("%2F%2Fevil.test%2F", "action=\"\""),
+    ] {
+        let body =
+            format!("_wpnonce={nonce}&action=delete-selected{one}&_wp_http_referer={referer}");
+        let page = page_of(test.post_raw("/hs-admin/plugins", body).await).await;
+        let back = format!(
+            "{action} style=\"display:inline;\">\n<input type=\"submit\" name=\"submit\" id=\"submit\" class=\"button\" value=\"No, return"
+        );
+        assert!(page.contains(&back), "{referer}\n{page}");
+    }
+
+    // The right password deletes it, uninstall included.
+    let answer = test.delete_form(one, PASSWORD).await;
+    let to = location(answer).await;
+    assert_eq!(
+        to,
+        "http://127.0.0.1:8081/hs-admin/plugins?deleted=1&plugin_status=all&paged=1&s="
+    );
+    assert!(!test.home().join("plugins/hyscribe-test").exists());
+    let (_, page) = test
+        .get("/hs-admin/plugins?deleted=1&plugin_status=all&paged=1&s=")
+        .await;
+    assert!(
+        page.contains("The selected plugin has been deleted."),
+        "{page}"
+    );
+    let (_, page) = test.get("/hs-admin/plugins?deleted=2").await;
+    assert!(
+        page.contains("The selected plugins have been deleted."),
+        "{page}"
+    );
+    // It is gone: asking again goes back to the list.
+    let answer = test.delete_form(one, PASSWORD).await;
+    assert!(
+        location(answer)
+            .await
+            .ends_with("plugins?plugin_status=all&paged=1&s=")
+    );
+}
+
+/// The location the deletion of `files` redirects to.
+async fn go(test: &Test, files: &str) -> String {
+    let nonce = test.nonce("bulk-plugins").await;
+    let body =
+        format!("_wpnonce={nonce}&action=delete-selected{files}&plugin_status=all&paged=1&s=");
+    location(test.post_raw("/hs-admin/plugins", body).await).await
+}
+
+/// An active plugin is not deleted, an empty or crafted choice goes back to
+/// the list, and an uninstall that cannot run stops the deletion.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_leaves_active_and_unknown_plugins_alone() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let test = deleting(installed, false, false).await;
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let back = |to: &str| {
+        format!("http://127.0.0.1:8081/hs-admin/plugins?{to}plugin_status=all&paged=1&s=")
+    };
+    let redirect = |files: &'static str| go(&test, files);
+    assert_eq!(redirect("").await, back(""));
+    for crafted in [
+        "&checked%5B%5D=..%2Fx.php",
+        "&checked%5B%5D=nothing%2Felse.php",
+    ] {
+        assert_eq!(redirect(crafted).await, back(""), "{crafted}");
+    }
+    // Without a writer the extension's uninstall cannot run, and it stays.
+    let answer = test.delete_form(one, PASSWORD).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    let page = page_of(answer).await;
+    let stopped = "Plugin could not be deleted due to an error: shadow mode writes nothing, so its uninstall cannot run";
+    assert!(page.contains(stopped), "{page}");
+    assert!(test.home().join("plugins/hyscribe-test").exists());
+    // Active, it is not offered for deletion.
+    let test = deleting(installed, false, true).await;
+    assert_eq!(go(&test, one).await, back("error=true&main=true&"));
+    let (_, page) = test
+        .get("/hs-admin/plugins?error=true&main=true&plugin_status=all")
+        .await;
+    let notice = "You cannot delete a plugin while it is active on the main site.";
+    assert!(page.contains(notice), "{page}");
+    assert!(test.home().join("plugins/hyscribe-test").exists());
+}
+
+/// Without the switch nothing is offered or done: the screen has no Delete,
+/// and the action is PHP's refusal for a user who may not delete plugins.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_without_the_switch_deletes_nothing() {
+    let _saves = SAVES.lock().await;
+    let off = Setup {
+        on: false,
+        data: false,
+        installed: true,
+        ..ON
+    };
+    let test = deleting(off, false, false).await;
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let (_, screen) = test.get("/hs-admin/plugins").await;
+    assert!(!screen.contains("delete-selected") && !screen.contains(">Delete</a>"));
+    let (status, page) = test.get(&test.delete_link(one).await).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let message = "Sorry, you are not allowed to delete plugins for this site.";
+    assert!(page.contains(message), "{page}");
+    let answer = test.delete_form(one, PASSWORD).await;
+    assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(test.home().join("plugins/hyscribe-test").exists());
 }

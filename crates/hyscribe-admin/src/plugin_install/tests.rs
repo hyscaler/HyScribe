@@ -297,6 +297,15 @@ fn the_plugins_screen_offers_add_plugin() {
     let ours = screen("x30on:administrator");
     let (before, after) = ours.split_once("<div class=\"hyscribe-grants ").unwrap();
     let ours = before.to_string() + after.split_once("</div>").unwrap().1;
+    // The oracle's administrator may not delete: the bulk action Delete is
+    // the one difference, and a Delete link too for an inactive plugin.
+    let bulk = "\t<option value=\"delete-selected\">Delete</option>\n";
+    assert!(ours.contains(bulk));
+    let ours = ours.replace(bulk, "");
+    let marker = "</a> | </span><span class='delete'>";
+    let (head, rest) = ours.split_once(marker).unwrap();
+    let tail = rest.split_once("</span>").unwrap().1;
+    let ours = format!("{head}</a></span>{tail}");
     let php = golden("x30on", "plugins.php", "administrator")
         .replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/");
     same(&php, &ours, "plugins");

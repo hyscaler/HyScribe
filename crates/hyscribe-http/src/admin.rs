@@ -68,6 +68,7 @@ use crate::login::{
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
+mod delete;
 pub(crate) mod export;
 mod install;
 mod media;
@@ -3065,6 +3066,9 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 let logged_in = cookie(&cookies, &names.logged_in());
                 let installs = name == "update" && site.browser_install.is_some();
+                let deletes = name == "plugins"
+                    && site.browser_install.is_some()
+                    && delete::is_deletion(&asked);
                 let decides = name == "plugin-permissions";
                 let menus = name == "nav-menus";
                 if post && uploads::SCREENS.contains(&name) {
@@ -3074,6 +3078,8 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 }
                 match hyscribe_admin::actions::admin(&admin, name, &asked, post) {
                     Some(Err(refusal)) => return refused(reads.public(), refusal),
+                    // A plugin deletion the site answers itself, below.
+                    Some(Ok(())) if deletes => {}
                     // The deletion's confirmation page, a screen.
                     Some(Ok(()))
                         if !post
@@ -3117,6 +3123,22 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                         .and_then(|ip| ip.parse().ok());
                     let asked = (&asked, post, asking.files);
                     let answer = install::update(&admin, install, asked, &request, client);
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
+                if let Some(install) = site.browser_install.as_deref().filter(|_| deletes) {
+                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
+                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
+                    let request = Request {
+                        canonical: &canonical,
+                        origin: &origin,
+                        uri: &requested,
+                        browser: &browser,
+                    };
+                    let client = std::str::from_utf8(&asking.ip)
+                        .ok()
+                        .and_then(|ip| ip.parse().ok());
+                    let answer = delete::plugins(&admin, install, (&asked, post), &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }

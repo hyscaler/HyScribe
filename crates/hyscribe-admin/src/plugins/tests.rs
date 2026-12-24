@@ -231,7 +231,6 @@ fn args_are_those_the_port_takes() {
         "orderby=name",
         "error=resuming",
         "charsout=3",
-        "deleted=1",
         "a[]=1",
     ] {
         assert_eq!(parsed(query), None, "{query}");

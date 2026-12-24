@@ -77,11 +77,11 @@ impl Limits {
 }
 
 impl Limits {
-    /// Whether a canvas `size` a free turn makes of an image `from` may be
-    /// allocated: the sides and area within the limits, and the new image
+    /// Whether a canvas `size` that a free turn or a crop's destination
+    /// makes of an image `from` may be allocated: the sides and area within the limits, and the new image
     /// at [`WORKING`] bytes a pixel with the old one's four bytes a pixel
     /// still held, within the memory limit.
-    pub(crate) fn allows_turned(&self, size: (u32, u32), from: (u32, u32)) -> bool {
+    pub fn allows_turned(&self, size: (u32, u32), from: (u32, u32)) -> bool {
         let area = u64::from(size.0) * u64::from(size.1);
         let held = u64::from(from.0) * u64::from(from.1) * 4;
         size.0 <= self.width

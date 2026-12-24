@@ -98,7 +98,8 @@ impl Uploads {
     /// `wp_crop_image()`'s file: the attachment's file at `file` cropped
     /// and written beside it as `cropped-<name>`, numbered past the files
     /// there. `None` where PHP gives an error (an image no editor loads,
-    /// a file that cannot be written); `Err(Stopped)` for what is not
+    /// a file that cannot be written), for a selection beside the image and
+    /// for a size over the image limits; `Err(Stopped)` for what is not
     /// ported.
     pub(crate) fn cropped(
         &self,
@@ -116,9 +117,22 @@ impl Uploads {
         let owned = file.to_string();
         let made = self.worked(move |limits, hooks| {
             let mut editor = Editor::load(&original, &owned, limits, hooks).ok()?;
-            match (dst_w, dst_h) {
-                (0, 0) => editor.trim(x, y, width, height),
-                _ => editor.crop((x, y, width, height), (dst_w, dst_h)),
+            let from = editor.size();
+            // A selection beside the image holds none of it.
+            if x >= from.0 || y >= from.1 {
+                return None;
+            }
+            if (dst_w, dst_h) == (0, 0) {
+                editor.trim(x, y, width, height);
+            } else {
+                // The request names the size made: it is held to the image
+                // limits before anything of it is allocated.
+                let side = |to: u32, own: u32| if to == 0 { own } else { to };
+                let to = (side(dst_w, width), side(dst_h, height));
+                if !limits.allows_turned(to, from) {
+                    return None;
+                }
+                editor.crop((x, y, width, height), to);
             }
             let bytes = editor.encode().ok()?;
             Some((bytes, editor.mime()))

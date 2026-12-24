@@ -161,6 +161,44 @@ fn a_crop_is_written_beside_the_original_or_refused() {
     assert!(none.unwrap().is_none());
 }
 
+/// The size a crop is scaled to is the request's own, so one over the image
+/// limits is refused before it is made, as is a selection beside the image.
+#[test]
+fn a_crop_s_size_is_held_to_the_image_limits() {
+    let (dir, mut uploads) = folder();
+    let file = "2026/12/photo.jpg";
+    let bytes = corpus("photo.jpg");
+    let size = hyscribe_image::header::getimagesize(&bytes).unwrap();
+    let (width, height) = (size.width, size.height);
+    for rect in [
+        [0, 0, 10, 10, 60_000, 60_000],
+        [0, 0, 10, 10, u32::MAX, 1],
+        [0, 0, 10, u32::MAX, 1, 0],
+        [0, 0, u32::MAX, 10, 0, 1],
+        [width, 0, 5, 5, 0, 0],
+        [0, height, 5, 5, 0, 0],
+        [width, 0, 5, 5, 5, 5],
+    ] {
+        let refused = uploads.cropped(&option, file, rect).unwrap();
+        assert!(refused.is_none(), "{rect:?}");
+    }
+    assert_eq!(names(dir.path()), ["photo.jpg"]);
+    // The last pixel is of the image, and a size within the limits is made.
+    for (rect, made) in [
+        ([width - 1, height - 1, 5, 5, 0, 0], (1, 1)),
+        ([0, 0, 10, 10, 20, 30], (20, 30)),
+        ([0, 0, 10, 12, 20, 0], (20, 12)),
+        ([0, 0, 10, 12, 0, 30], (10, 30)),
+    ] {
+        let cropped = uploads.cropped(&option, file, rect).unwrap().unwrap();
+        let size = hyscribe_image::header::getimagesize(&cropped.bytes).unwrap();
+        assert_eq!((size.width, size.height), made, "{rect:?}");
+    }
+    uploads.limits.width = 19;
+    let over = uploads.cropped(&option, file, [0, 0, 10, 10, 20, 10]);
+    assert!(over.unwrap().is_none());
+}
+
 /// A site icon gets the sizes `WP_Site_Icon` adds, after the registered ones.
 #[test]
 fn the_site_icon_adds_its_sizes() {

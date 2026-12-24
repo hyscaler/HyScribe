@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Searches in the page cache, and BMP sizes
+
+- A visitor's search (`?s=` alone, up to 200 bytes, or `/search/<term>/`) is kept in a share of the page cache of its own, 5 percent of its size and entries, for the first page of results only and only once it was asked twice within a minute; the table of first asks is bounded at 4096 keys, and a shared CDN is never told to keep a search. Every private-page and purge rule applies as to other pages. Measured over the default install's oracle site in a release build: a search costs 3912 us rendered and 40 us from the cache (a cached page 29 us), and 3000 different searches asked twice leave 150 entries (13.5 MB of a 256 MB cache) and an empty first-ask table. ADR 0027 carries the amendment, marked Proposed
+- BMP uploads get their sizes: a decoder and an encoder of our own in `hyscribe-image` (no new dependency, a fuzz target `image_bmp`), checked against ImageMagick's pixels and PHP's files over 20 BMPs of every form it reads (1, 4, 8, 16, 24 and 32 bit, masks, RLE4 and RLE8, top-down, OS/2). As PHP does, a version 4 or 5 file gets BMP sizes and any other JPEG sizes. AVIF and HEIC are still kept without sizes; edits of a BMP still answer 501
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

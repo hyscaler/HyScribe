@@ -90,7 +90,7 @@ fn a_grey_image_turned_stays_grey_in_a_jpeg() {
 fn stops_where_php_is_not_matched_or_fails() {
     let jpeg = corpus("small.jpg");
     let past = crop(100.0, 0.0, 50.0, 50.0);
-    // No codec here for a BMP, and none for what is no image.
+    // A BMP is not edited, and what is no image has no editor.
     let turn = [Modifier::Rotate { angle: 90.0 }];
     assert_eq!(run(&corpus("photo.bmp"), &turn), Err(Stopped::Unported));
     assert_eq!(run(b"no image", &turn), Err(Stopped::Unported));

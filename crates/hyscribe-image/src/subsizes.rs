@@ -4,7 +4,7 @@
 //! `-rotated` copy, the registered sizes (`wp_create_image_subsizes()`,
 //! `_wp_make_subsizes()`) and the metadata WordPress stores, with
 //! `image_resize_dimensions()` and `wp_constrain_dimensions()` behind
-//! them. An image no editor here opens (AVIF, BMP, HEIC, or over a limit)
+//! them. An image no editor here opens (AVIF, HEIC, or over a limit)
 //! keeps its width and height and gets no sizes, as PHP keeps an image its
 //! editor fails on.
 
@@ -416,7 +416,7 @@ struct Making<'a> {
 
 impl<'a> Making<'a> {
     fn editor(&mut self) -> Option<Editor<'a>> {
-        Editor::load(self.upload.bytes, self.upload.file, self.limits, self.hooks)
+        Editor::load_for_sizes(self.upload.bytes, self.upload.file, self.limits, self.hooks)
             .map_err(|err| self.unedited = Some(err))
             .ok()
     }

@@ -624,7 +624,7 @@ The WordPress functions plugins call most, chosen from the most installed plugin
 - Bounds: 32 steps a call; 16 calls, 64 steps and 20 seconds of them for an extension in a request, no step beginning past them; the site's `IMAGE_MAX_*` limits for each image and each canvas a step makes, and for a call 16 times the pixels one image may have. The work runs on the bounded image pool the uploads share, so no worker serving requests decodes an image
 - As Imagick saves it, a JPEG keeps its EXIF, IPTC and XMP blocks, the orientation reset once a step turned or flipped the image
 - Checked against PHP's `WP_Image_Editor_Imagick` through the plugin the test extension stands in for: 81 cases over the image corpus with their sizes, errors and metadata, 14 of them with their pixels (`reference/image-editor/golden.sh`), and an activation's edits with the rows of the two it saves as attachments (`reference/writes/golden.sh admin-plugins-activate-images`)
-- Not yet: saving as another type, AVIF, HEIC, BMP, TIFF and PDF images, `multi_resize()` and `stream()`, events the cron fires, the `image_make_intermediate_size` filter and `add_attachment` for these files, and an attachment's parent
+- Not yet: saving as another type, AVIF, HEIC, TIFF and PDF images and any edit of a BMP, `multi_resize()` and `stream()`, events the cron fires, the `image_make_intermediate_size` filter and `add_attachment` for these files, and an attachment's parent
 
 ## WordPress hook points in every subsystem
 

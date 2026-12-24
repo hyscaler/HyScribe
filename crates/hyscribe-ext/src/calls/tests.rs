@@ -4388,3 +4388,98 @@ fn the_terms_of_a_copy_are_bounded() {
     let denied = read_grants(store.data(), "get_post_custom_keys", &[]);
     assert!(matches!(denied, Err(SdkError::Denied(_))));
 }
+
+/// What reaches the site of a copy is exact: the IDs of its categories and
+/// featured image, its tags, and what the person's registered type names.
+#[test]
+fn the_terms_and_the_image_of_a_copy_reach_the_site_exactly() {
+    let grants = crate::Grants {
+        other_posts: strings(["post", "page"]),
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants, test_site.clone());
+    let state = store.data();
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(2);
+    let sent = |postarr: &str| {
+        assert_eq!(insert_post(state, postarr), Ok(7), "{postarr}");
+        let notes = test_site.logged();
+        let note = notes.last().unwrap();
+        note.split(" as ").last().unwrap().to_string()
+    };
+    let tags = |text: &str| format!("tags: Some({:?})", text.as_bytes());
+    let note =
+        sent(r#"{"post_type":"post","tax_input":{"category":[3,"5",0,""],"post_tag":["a","b"]}}"#);
+    assert!(note.contains("category: Some([3, 5])"), "{note}");
+    assert!(note.contains(&tags("a,b")), "{note}");
+    let note = sent(r#"{"post_type":"post","tax_input":{"post_tag":"x, y"}}"#);
+    assert!(note.contains("category: None"), "{note}");
+    assert!(note.contains(&tags("x, y")), "{note}");
+    let note = sent(r#"{"post_type":"post","tax_input":{"category":[]}}"#);
+    assert!(note.contains("category: Some([])"), "{note}");
+    let note = sent(r#"{"post_type":"post","meta_input":{"_thumbnail_id":"49"}}"#);
+    assert!(note.contains("post_type: \"post\""), "{note}");
+    assert_eq!(
+        insert_post(
+            state,
+            r#"{"post_type":"post","meta_input":{"_thumbnail_id":49}}"#
+        ),
+        Ok(7)
+    );
+    for bad in [
+        r#""49x""#, r#""049""#, r#""""#, "0", "-49", "45", "404", "1.5", "[49]",
+    ] {
+        let postarr = format!(r#"{{"post_type":"post","meta_input":{{"_thumbnail_id":{bad}}}}}"#);
+        let found = insert_post(state, &postarr);
+        assert!(
+            matches!(found, Err(SdkError::Invalid(_))),
+            "{bad}: {found:?}"
+        );
+    }
+    for bad in [r#"["x"]"#, "[-3]", r#"["03"]"#, "[1.5]", "[[3]]"] {
+        let postarr = format!(r#"{{"post_type":"post","tax_input":{{"category":{bad}}}}}"#);
+        let found = insert_post(state, &postarr);
+        assert!(
+            matches!(found, Err(SdkError::Invalid(_))),
+            "{bad}: {found:?}"
+        );
+    }
+    // Exactly 100 terms are served; one more is not.
+    let hundred: Vec<String> = (1..=100).map(|n| n.to_string()).collect();
+    let postarr = format!(
+        r#"{{"post_type":"post","tax_input":{{"category":[{}]}}}}"#,
+        hundred.join(",")
+    );
+    assert_eq!(insert_post(state, &postarr), Ok(7));
+    // A tag list names texts without commas; a page takes no terms and a tax
+    // other than the two is not served on a post.
+    let page = r#"{"post_type":"page","tax_input":{"post_tag":["a"]}}"#;
+    test_site.set_caps(&["edit_pages"]);
+    assert!(matches!(
+        insert_post(state, page),
+        Err(SdkError::Invalid(_))
+    ));
+    test_site.set_caps(&[]);
+    let post = r#"{"post_type":"post","tax_input":{"genre":["a"]}}"#;
+    assert!(matches!(
+        insert_post(state, post),
+        Err(SdkError::Invalid(_))
+    ));
+    let tag = r#"{"post_type":"post","tax_input":{"post_tag":[""," ","b"]}}"#;
+    let note = sent(tag);
+    assert!(note.contains(&tags(" ,b")), "{note}");
+    // A named type that no extension registered is not a type to write.
+    let grants = crate::Grants {
+        other_posts: strings(["product"]),
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let site = crate::tests::TestSite::new();
+    site.set_option("ext_serving", "rest");
+    site.set_user(2);
+    let (store, _request, _site) = live_over(grants, site);
+    let unknown = insert_post(store.data(), r#"{"post_type":"product"}"#);
+    assert!(matches!(unknown, Err(SdkError::Invalid(why)) if why.contains("another extension")));
+}

@@ -423,6 +423,7 @@ impl Site for TestSite {
             3 => Ok(Some(post(3, "secret"))),
             7 | 70 | 71 => Ok(Some(post(id, "ext_item"))),
             45 => Ok(Some(post(45, "page"))),
+            49 => Ok(Some(post(49, "attachment"))),
             72 => Ok(Some(post(72, "ext_item_named_too_long"))),
             41..=44 => Ok(Some(post(id, "post"))),
             _ => Ok(None),

@@ -660,7 +660,12 @@ fn a_page_named_like_a_file_is_an_extension_s() {
     assert!(menu.contains("<a href='admin?page=ext-sub.php'>ext-sub.php</a>"));
     assert!(!menu.contains("ext-file?page"));
     let screen = asked("admin.php", "ext-sub.php");
-    assert!(admin_menu(&user, &screen, Look::Block).is_some());
+    let current = admin_menu(&user, &screen, Look::Block).unwrap();
+    assert_eq!(current.matches("aria-current=\"page\"").count(), 1);
+    assert!(
+        current
+            .contains("<a href='admin?page=ext-sub.php' class=\"current\" aria-current=\"page\">")
+    );
     assert_eq!(
         plugin_page_hook(&user, "admin.php", "ext-file.php").as_deref(),
         Some("toplevel_page_ext-file")

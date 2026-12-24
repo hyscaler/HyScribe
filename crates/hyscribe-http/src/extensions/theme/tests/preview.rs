@@ -10,6 +10,7 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::admin::tests::{nonce_of, oracle_install, page_of, salted};
+use crate::tests::classic::site_on;
 
 const UUID: &str = "11111111-2222-4333-8444-555555555555";
 const ACTIVE: &str = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
@@ -39,6 +40,24 @@ async fn world_over(sql: &str, unfiltered: bool) -> World {
     let site = Arc::try_unwrap(site).ok().unwrap();
     let mut site = salted(site).with_install(oracle_install());
     site.constants.disallow_unfiltered_html = !unfiltered;
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = Arc::new(site.with_sessions(sessions));
+    World {
+        db,
+        site,
+        _dir: dir,
+    }
+}
+
+/// The default install as it is, Twenty Twenty-Five active; the administrator
+/// may edit CSS as in PHP's run.
+async fn block_world() -> World {
+    let users = include_str!("../../../../../../reference/rest/users.sql");
+    let db = content_db(users).await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
+    let mut site = salted(site).with_install(oracle_install());
+    site.constants.disallow_unfiltered_html = false;
     let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
     let site = Arc::new(site.with_sessions(sessions));
     World {
@@ -653,6 +672,82 @@ async fn a_change_is_seen_in_the_preview_and_by_visitors_once_saved() {
     assert!(saved.contains("\"success\":true"), "{saved}");
     assert!(seen(page_of(world.get("/?page_id=2", "").await).await));
     assert_eq!(world.stored("blogname").await, ["Mine"]);
+}
+
+/// What the page shows of the settings, as `core-golden.sh` reads it: the
+/// site title of its feed link, the values the preview prints for the
+/// frame and the body classes that tell what the query chose.
+fn probe_of(page: &str) -> String {
+    let between = |from: &str, to: &str| {
+        let (_, rest) = page.split_once(from).unwrap_or_default();
+        rest.split(to).next().unwrap_or_default().to_string()
+    };
+    let feed = "<link rel=\"alternate\" type=\"application/rss+xml\" title=\"";
+    let mut probe = format!("title={}", between(feed, " &raquo; Feed\""));
+    for key in [
+        "blogname",
+        "blogdescription",
+        "show_on_front",
+        "page_on_front",
+        "page_for_posts",
+    ] {
+        let value = between(&format!("v[\"{key}\"] = "), ";");
+        probe.push_str(&format!("|{key}={value}"));
+    }
+    let classes = between("<body class=\"", "\"");
+    let kept: Vec<&str> = classes
+        .split(' ')
+        .filter(|class| {
+            matches!(*class, "home" | "blog" | "error404") || class.starts_with("page-id-")
+        })
+        .collect();
+    probe.push_str(&format!("|class={}", kept.join(" ")));
+    probe
+}
+
+/// What PHP's preview of core's settings shows for each request of
+/// `reference/customize-preview/core.list` over a block theme, the site's
+/// title and tagline, the homepage settings and the query they choose, and the
+/// Additional CSS between its milestone comments,
+/// `reference/customize-preview/core-golden.sh`.
+#[tokio::test(flavor = "multi_thread")]
+async fn core_previews_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = block_world().await;
+    let admin = world.login("admin").await;
+    let nonce = nonce_of(&world.site, &admin, 1, "preview-customize_twentytwentyfive").await;
+    let cases = include_str!("../../../../../../reference/customize-preview/core.list");
+    let golden = include_str!("../../../../tests/golden/customize-preview-core.tsv");
+    let mut compared = 0;
+    for line in golden.lines() {
+        let seen: Vec<&str> = line.split('\t').collect();
+        let case = cases
+            .lines()
+            .find(|case| case.starts_with(&format!("{}\t", seen[0])))
+            .unwrap();
+        let case: Vec<&str> = case.split('\t').collect();
+        let response = world.preview_at(case[1], &admin, case[2], &nonce).await;
+        let status = response.status().as_u16().to_string();
+        let page = page_of(response).await;
+        let probe = probe_of(&page);
+        let flat = page.replace('\n', "~");
+        let css = flat
+            .find("/*BEGIN_CUSTOMIZER_CUSTOM_CSS*/")
+            .map_or("-", |at| {
+                let end = "/*END_CUSTOMIZER_CUSTOM_CSS*/";
+                let tail = &flat[at..];
+                &tail[..tail.find(end).unwrap() + end.len()]
+            });
+        assert_eq!([seen[0], &status, &probe, css], seen[..4], "{}", seen[0]);
+        compared += 1;
+    }
+    assert_eq!(
+        compared,
+        cases
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .count()
+    );
 }
 
 /// What PHP answers each request of `reference/customize-preview/cases.list`

@@ -21,11 +21,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use hyscribe_ext::CustomizeKind;
-use hyscribe_kses::sanitize_key;
+use hyscribe_kses::{esc_html, sanitize_key};
 use hyscribe_phpser::{
     Key, Maybe, Value, absint, encode, is_serialized, json_decode, json_encode_localized,
     maybe_unserialize, wp_array_set,
 };
+use hyscribe_render::formatting::html_entity_decode_quotes;
 use tokio::runtime::Handle;
 
 use crate::customize::chain;
@@ -566,6 +567,24 @@ fn previewable(core: &settings::Core) -> bool {
     core.id == "header_image" || matches!(core.update, Update::Store | Update::RemoveMod)
 }
 
+/// What `sanitize_option()` makes of a previewed option, as PHP's preview
+/// shows it: the options of the Customizer's own settings only.
+fn as_option(core: &settings::Core, value: Value) -> Value {
+    if core.kind_name() != "option" {
+        return value;
+    }
+    match core.id {
+        "blogname" | "blogdescription" => {
+            Value::String(esc_html(&value.to_php_string()).into_bytes())
+        }
+        "page_on_front" | "page_for_posts" | "site_icon" => {
+            Value::Int(i64::try_from(absint(&value)).unwrap_or(i64::MAX))
+        }
+        "show_on_front" if value.as_bytes() != Some(b"page") => Value::String(b"posts".to_vec()),
+        _ => value,
+    }
+}
+
 /// Each registered setting held to its capability and theme support, its
 /// value validated and sanitized by its callbacks: a theme's, then core's.
 fn settings(
@@ -602,7 +621,7 @@ fn settings(
         let problems = given.map_or_else(Vec::new, |value| setting.problems(&chain, id, value));
         let clean = given.filter(|_| problems.is_empty());
         let value = clean.and_then(|value| match setting.sanitize(&chain, id, value) {
-            settings::Sanitized::Value(value) => Some(value),
+            settings::Sanitized::Value(value) => Some(as_option(core, value)),
             _ => None,
         });
         prepared.push(Prepared {
@@ -794,7 +813,7 @@ fn lay(site: &Arc<Site>, stylesheet: &str, prepared: &[Prepared], chrome: &mut C
             let current = setting
                 .core
                 .map_or(current.clone(), |core| core.for_js(current));
-            shown.push((setting.id.clone(), current));
+            shown.push((setting.id.clone(), js_value(current)));
         }
     }
     let mut laid = HashMap::new();
@@ -810,6 +829,14 @@ fn lay(site: &Arc<Site>, stylesheet: &str, prepared: &[Prepared], chrome: &mut C
         shown,
         patch,
         css,
+    }
+}
+
+/// `WP_Customize_Setting::js_value()`: a text with its entities decoded.
+fn js_value(value: Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(html_entity_decode_quotes(&text)),
+        other => other,
     }
 }
 

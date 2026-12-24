@@ -87,12 +87,12 @@ fn one(query: &mut PostQuery, clause: &[(Key, Value)], start_of_week: i64) -> Op
             b"relation" => {}
             b"compare" if value.as_bytes() == Some(b"=") => {}
             name => {
-                let at = UNITS
-                    .iter()
-                    .position(|(unit, ..)| unit.as_bytes() == name)?;
-                let (_, least, most) = UNITS[at];
+                let (held, &(_, least, most)) = given
+                    .iter_mut()
+                    .zip(UNITS.iter())
+                    .find(|(_, (unit, ..))| unit.as_bytes() == name)?;
                 let value = number(value).filter(|value| (least..=most).contains(value))?;
-                given[at] = Some(value);
+                *held = Some(value);
             }
         }
     }

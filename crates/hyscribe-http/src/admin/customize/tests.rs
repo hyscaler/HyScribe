@@ -39,6 +39,11 @@ struct Fake {
     install: bool,
     uploads: bool,
     registry: Registry,
+    mods: HashMap<&'static str, Value>,
+    /// What a callback answers, none where it fails.
+    fault: bool,
+    /// Whether the user may publish pages.
+    publisher: bool,
 }
 
 impl Fake {
@@ -52,6 +57,9 @@ impl Fake {
             install: false,
             uploads: false,
             registry: Registry::default(),
+            mods: HashMap::new(),
+            fault: false,
+            publisher: true,
         }
     }
 
@@ -127,6 +135,7 @@ impl Env for Fake {
                 "manage_network",
             ]
             .contains(&capability)
+                && (self.publisher || capability != "publish_pages")
     }
 
     fn stylesheet(&self) -> String {
@@ -141,8 +150,8 @@ impl Env for Fake {
         "%nonce%".into()
     }
 
-    fn theme_mod(&self, _name: &str) -> Option<Value> {
-        None
+    fn theme_mod(&self, name: &str) -> Option<Value> {
+        self.mods.get(name).cloned()
     }
 
     fn dropdown_pages(&self, name: &str, selected: &str) -> String {
@@ -193,6 +202,9 @@ impl Env for Fake {
 
     fn call(&self, entry: &Entry, role: &str, args: &[Value]) -> Option<Value> {
         entry.callback(role)?;
+        if self.fault {
+            return None;
+        }
         match role {
             "active_callback" => Some(Value::Bool(false)),
             _ => {
@@ -492,4 +504,233 @@ fn the_panes_of_the_variants_are_php_s() {
         assert_eq!(sha256(&localized(&shown.enqueues)), f[2], "{}", f[0]);
     }
     assert_eq!(golden.lines().count(), 8);
+}
+
+fn registry(entries: &[(CustomizeKind, &str, &str, &[(&str, u32)])]) -> Registry {
+    let mut registry = Registry::default();
+    for (kind, id, json, callbacks) in entries {
+        let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        let callbacks: Vec<(String, u32)> = callbacks
+            .iter()
+            .map(|(role, number)| (role.to_string(), *number))
+            .collect();
+        registry
+            .add("theme", (*kind, id, &args, &callbacks))
+            .unwrap();
+    }
+    registry
+}
+
+fn script(site: &Fake) -> Option<String> {
+    pane(site, &inputs()).map(|pane| pane.script)
+}
+
+fn with(registry: Registry) -> Fake {
+    let mut site = Fake::new("twentytwentyfive", "Twenty Twenty-Five");
+    site.registry = registry;
+    site
+}
+
+use CustomizeKind::{Control, Panel, Section, Setting};
+
+type Row = (
+    CustomizeKind,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, u32)],
+);
+
+const SECTION: Row = (Section, "s1", r#"{"title":"S"}"#, &[]);
+const SETTING: Row = (Setting, "c1", "{}", &[]);
+const CONTROL: Row = (Control, "c1", r#"{"section":"s1"}"#, &[]);
+
+/// What the pane does not print as PHP prints it is not served.
+#[test]
+fn registrations_that_are_not_ported_are_not_served() {
+    let served = |extra: &[Row]| {
+        let mut all = vec![SECTION, SETTING, CONTROL];
+        all.extend_from_slice(extra);
+        script(&with(registry(&all)))
+    };
+    assert!(served(&[]).is_some());
+    let none: &[(&str, u32)] = &[];
+    for (name, extra) in [
+        ("a setting with keys", (Setting, "k[a]", "{}", none)),
+        (
+            "a setting of another type",
+            (Setting, "t", r#"{"type":"x"}"#, none),
+        ),
+        (
+            "a setting with a script callback",
+            (Setting, "j", "{}", &[("sanitize_js_callback", 1)][..]),
+        ),
+        ("a setting of core's", (Setting, "blogname", "{}", none)),
+        ("the themes panel", (Panel, "themes", "{}", none)),
+        ("a section of core's", (Section, "colors", "{}", none)),
+        (
+            "a section in core's panel",
+            (Section, "w", r#"{"panel":"widgets"}"#, none),
+        ),
+        ("a control of core's", (Control, "blogname", "{}", none)),
+        (
+            "a control with input attributes",
+            (
+                Control,
+                "c1",
+                r#"{"section":"s1","input_attrs":{"a":"b"}}"#,
+                none,
+            ),
+        ),
+        (
+            "a control of a setting not registered",
+            (Control, "c2", r#"{"section":"s1"}"#, none),
+        ),
+        (
+            "a control whose settings lack the default",
+            (
+                Control,
+                "c2",
+                r#"{"section":"s1","settings":{"x":"c1"}}"#,
+                none,
+            ),
+        ),
+        (
+            "a control without settings",
+            (Control, "c2", r#"{"section":"s1","settings":[]}"#, none),
+        ),
+    ] {
+        assert!(served(&[extra]).is_none(), "{name}");
+    }
+    let render: &[(&str, u32)] = &[("render_callback", 1)];
+    let mut broken = with(registry(&[
+        SECTION,
+        SETTING,
+        (Control, "c1", r#"{"section":"s1"}"#, render),
+    ]));
+    assert!(script(&broken).is_some());
+    broken.fault = true;
+    assert!(script(&broken).is_none());
+}
+
+/// What the user or the theme does not allow is left out, as
+/// `prepare_controls()` leaves it, and the other types print as the
+/// templates do.
+#[test]
+fn registrations_follow_capabilities_and_types() {
+    let none: &[(&str, u32)] = &[];
+    let mut site = with(registry(&[
+        (
+            Panel,
+            "p1",
+            r#"{"title":"P","capability":"manage_network"}"#,
+            none,
+        ),
+        (
+            Panel,
+            "p2",
+            r#"{"title":"P2","theme_supports":["custom-logo"]}"#,
+            none,
+        ),
+        (
+            Panel,
+            "p3",
+            r#"{"title":"P3","auto_expand_sole_section":true,"type":"x"}"#,
+            none,
+        ),
+        (Section, "s1", r#"{"title":"S","panel":"p1"}"#, none),
+        (Section, "s2", r#"{"title":"S2","panel":"p9"}"#, none),
+        (
+            Section,
+            "s3",
+            r#"{"title":"S3","panel":"p3","description_hidden":1}"#,
+            none,
+        ),
+        (
+            Section,
+            "s4",
+            r#"{"title":"S4","theme_supports":"custom-header"}"#,
+            none,
+        ),
+        (Section, "s5", r#"{"title":"S5","capability":""}"#, none),
+        (Setting, "a", r#"{"default":"x"}"#, none),
+        (Setting, "b", r#"{"type":"option","default":"y"}"#, none),
+        (Setting, "c", r#"{"capability":"manage_network"}"#, none),
+        (Setting, "d", r#"{"theme_supports":"custom-header"}"#, none),
+        (
+            Control,
+            "ca",
+            r#"{"section":"s2","type":"select","settings":"a"}"#,
+            none,
+        ),
+        (
+            Control,
+            "cb",
+            r#"{"section":"s3","type":"radio","settings":"a","choices":[["x"],"two"]}"#,
+            none,
+        ),
+        (
+            Control,
+            "cc",
+            r#"{"section":"s3","type":"dropdown-pages","settings":"a","allow_addition":true}"#,
+            none,
+        ),
+        (
+            Control,
+            "cd",
+            r#"{"section":"s3","settings":"a","capability":"manage_network"}"#,
+            none,
+        ),
+        (Control, "ce", r#"{"section":"s3","settings":"c"}"#, none),
+        (Control, "cf", r#"{"section":"s3","settings":"d"}"#, none),
+        (Control, "cg", r#"{"section":"s9","settings":"a"}"#, none),
+        (
+            Control,
+            "ch",
+            r#"{"section":"s5","settings":"a","capability":"read"}"#,
+            none,
+        ),
+        (
+            Control,
+            "b",
+            r#"{"section":"s5","settings":{"default":"b","x":"a"}}"#,
+            none,
+        ),
+    ]));
+    site.mods.insert("a", text("stored"));
+    let shown = script(&site).unwrap();
+    let has = |part: &str| shown.contains(part);
+    // The panels the user may use and the theme supports.
+    assert!(!has("\"p1\"") && !has("\"p2\"") && has("\"p3\""));
+    assert!(has("\"autoExpandSoleSection\":true") && has("\"description_hidden\":true"));
+    // A section of a panel that is not there, of one the user may not see
+    // and one the theme does not support are left out, their controls not.
+    assert!(!has("\"s1\":") && !has("\"s2\":") && !has("\"s4\":") && has("\"s3\":"));
+    assert!(has("c[\"ca\"]") && has("c[\"cb\"]") && has("c[\"ch\"]") && has("c[\"b\"]"));
+    assert!(!has("c[\"cd\"]") && !has("c[\"ce\"]") && !has("c[\"cf\"]") && !has("c[\"cg\"]"));
+    // A select without choices prints its item only, a dropdown its button.
+    assert!(has("customize-control-select\\\"\\u003E\\u003C/li\\u003E"));
+    assert!(has("add-new-toggle"));
+    // A stored value over the default, an option's default, a map of settings.
+    assert!(has("s[\"a\"] = {\"value\":\"stored\"") && has("s[\"b\"] = {\"value\":\"y\""));
+    assert!(has("\"settings\":{\"default\":\"b\",\"x\":\"a\"}"));
+    assert!(!has("s[\"c\"]") && !has("s[\"d\"]"));
+    // Without the right to publish pages the button is not printed.
+    let mut limited = with(registry(&[
+        SECTION,
+        SETTING,
+        (
+            Control,
+            "c1",
+            r#"{"section":"s1","type":"dropdown-pages","allow_addition":true}"#,
+            none,
+        ),
+    ]));
+    let button = |site: &Fake| {
+        let shown = script(site).unwrap();
+        let line = shown.lines().find(|line| line.starts_with("c[\"c1\"]"));
+        line.unwrap().contains("add-new-toggle")
+    };
+    assert!(button(&limited));
+    limited.publisher = false;
+    assert!(!button(&limited));
 }

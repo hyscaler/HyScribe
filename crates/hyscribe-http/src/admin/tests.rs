@@ -4660,3 +4660,105 @@ async fn the_admin_takes_the_modules_of_the_running_extension() {
         .await
         .unwrap();
 }
+
+/// What the screen does not serve answers 501: another theme to preview and
+/// a `url` that is not text.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_s_unported_requests_answer_501() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    for query in ["?theme=twentytwentyone", "?url%5B%5D=x"] {
+        let response = get(
+            &site,
+            &format!("/hs-admin/customize{query}"),
+            "127.0.0.1:8081",
+            &cookies,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{query}");
+    }
+}
+
+/// A theme's own registrations reach the pane with the callbacks of the
+/// extension: the test theme's panel, section (whose callback answers an
+/// empty list, so it is inactive), settings and control, over the database
+/// that has it active.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_s_registrations_reach_the_customizer() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    hyscribe_testkit::writes::run_sql(&db, active.into())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, themes) = (dir.path().join("plugins"), dir.path().join("themes"));
+    let folder = themes.join("hyscribe-theme");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&plugins).unwrap();
+    let manifest = include_str!("../../../hyscribe-ext/guest/theme/hyscribe.ext.toml");
+    std::fs::write(folder.join(hyscribe_ext::manifest::FILE), manifest).unwrap();
+    let component = crate::extensions::tests::guest::theme();
+    std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), component).unwrap();
+    let found = hyscribe_ext::installed::theme(&themes, "hyscribe-theme", "hyscribe-theme");
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let url = "http://127.0.0.1:8081".to_string();
+    let site = Site::load(
+        hyscribe_db::Db::connect(&db).await.unwrap(),
+        Some(url.clone()),
+        Some(url),
+    )
+    .await
+    .unwrap();
+    let site = salted(site.with_install(oracle_install()))
+        .with_sessions(hyscribe_auth::sessions::Sessions::new(dir.path()))
+        .with_extensions(&plugins, &themes);
+    let running = crate::extensions::request(&site, true).unwrap();
+    let mut site = Site {
+        running: Some(running),
+        ..site
+    };
+    site.build_rewriter();
+    let site = Arc::new(site);
+    let login = axum::http::Request::builder()
+        .method("POST")
+        .uri("/hs-login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("log=admin&pwd=reference-only-password"))
+        .unwrap();
+    let response = router(Arc::clone(&site)).oneshot(login).await.unwrap();
+    let cookies: Vec<String> = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_string())
+        .collect();
+    let response = get(
+        &site,
+        "/hs-admin/customize",
+        "127.0.0.1:8081",
+        &cookies.join("; "),
+    )
+    .await;
+    let page = page_of(response).await;
+    let has = |part: &str| page.contains(part);
+    assert!(
+        has("\"hyscribe_panel\":{\"id\":\"hyscribe_panel\""),
+        "{page}"
+    );
+    assert!(has("\"hyscribe_links\":{\"id\":\"hyscribe_links\""));
+    assert!(has("\"panel\":\"hyscribe_panel\""));
+    assert!(has(
+        "s[\"hyscribe_text\"] = {\"value\":\"hello\",\"transport\":\"postMessage\""
+    ));
+    assert!(has(
+        "c[\"hyscribe_text\"] = {\"settings\":{\"default\":\"hyscribe_text\"},\"type\":\"text\""
+    ));
+}

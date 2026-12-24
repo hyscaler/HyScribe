@@ -4389,8 +4389,14 @@ fn with_args(
     args: Vec<Lifted>,
     call: impl FnOnce(Vec<Value>) -> ThemeCall,
 ) -> Result<Value, SdkError> {
+    call_args(args).and_then(|args| theme_call(state, call(args)))
+}
+
+/// The arguments of a theme call, bounded and as PHP values. Not generic,
+/// so every call shares its checks.
+fn call_args(args: Vec<Lifted>) -> Result<Vec<Value>, SdkError> {
     crossed_within(&args.iter().collect::<Vec<_>>(), "a theme call's arguments")?;
-    theme_call(state, call(lifted_all(args)?))
+    lifted_all(args)
 }
 
 /// `get_header()` and the others: the file to render, when it is text.

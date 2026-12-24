@@ -1776,21 +1776,32 @@ async fn the_active_theme_is_not_deleted() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    let set = "UPDATE wp_options SET option_value = 'hyscribe-theme' WHERE option_name IN ('stylesheet', 'template')";
-    hyscribe_testkit::writes::run_sql(&db, set.into())
-        .await
-        .unwrap();
     let themes = Setup { theme: true, ..ON };
+    // The theme as the active one, as its child's parent, and as a child.
+    for (stylesheet, template) in [
+        ("hyscribe-theme", "hyscribe-theme"),
+        ("twentytwentyfive", "hyscribe-theme"),
+        ("hyscribe-theme", "twentytwentyfive"),
+    ] {
+        let set = format!(
+            "UPDATE wp_options SET option_value = '{stylesheet}' WHERE option_name = 'stylesheet'; \
+             UPDATE wp_options SET option_value = '{template}' WHERE option_name = 'template'"
+        );
+        hyscribe_testkit::writes::run_sql(&db, set).await.unwrap();
+        let test = Test::over(&db.name, themes).await;
+        let nonce = test.nonce("delete-theme_hyscribe-theme").await;
+        let uri =
+            format!("/hs-admin/themes?action=delete&stylesheet=hyscribe-theme&_wpnonce={nonce}");
+        let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");
+        let answer = test.post_raw(&uri, body).await;
+        assert_eq!(
+            location(answer).await,
+            "http://127.0.0.1:8081/hs-admin/themes?delete-active-child=true",
+            "{stylesheet} {template}"
+        );
+        assert!(test.home().join("themes/hyscribe-theme").exists());
+    }
     let test = Test::over(&db.name, themes).await;
-    let nonce = test.nonce("delete-theme_hyscribe-theme").await;
-    let uri = format!("/hs-admin/themes?action=delete&stylesheet=hyscribe-theme&_wpnonce={nonce}");
-    let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");
-    let answer = test.post_raw(&uri, body).await;
-    assert_eq!(
-        location(answer).await,
-        "http://127.0.0.1:8081/hs-admin/themes?delete-active-child=true"
-    );
-    assert!(test.home().join("themes/hyscribe-theme").exists());
     let (_, page) = test.get("/hs-admin/themes?delete-active-child=true").await;
     assert!(
         page.contains("You cannot delete a theme while it has an active child theme."),

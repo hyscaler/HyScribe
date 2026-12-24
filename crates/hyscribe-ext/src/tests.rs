@@ -1608,6 +1608,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "block_type_metadata_settings",
             "ext_gone",
             "load-options-permalink.php",
+            "load-toplevel_page_hyscribe-test-file",
             "pre_wp_mail",
             "publish_page",
             "publish_post",
@@ -2556,7 +2557,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         init,
         init,
         init,
-        &denied("parse_request or template_redirect or wp_ajax_*"),
+        &denied("parse_request or template_redirect or wp_ajax_* or load-*"),
         &denied("wp_loaded or parse_request or wp or template_redirect or load-*"),
         &denied("template_redirect"),
         &denied("load-*"),
@@ -2759,7 +2760,7 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     assert_eq!(log, Some(text("shutdown 2,0,0,3,0,2\n")));
     // A body answers on neither, and a redirect on the first two only.
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
-    let body = denied("parse_request or template_redirect or wp_ajax_*");
+    let body = denied("parse_request or template_redirect or wp_ajax_* or load-*");
     let moved = denied("wp_loaded or parse_request or wp or template_redirect or load-*");
     let expected = [
         ("wp_loaded", body.as_str(), "Ok(())"),

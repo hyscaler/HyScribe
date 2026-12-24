@@ -22,6 +22,9 @@
 # - the media modal its `admin_enqueue_scripts` enqueues (SDK 0.9) in x31media
 #   and x31mediapost, and its page asked with arguments of its own in x31path,
 #   into the same extension-admin.tsv
+# - a page named like a file, a capability for either of two, and a load
+#   action that answers a download (x84file and x84export, ext_hooks file),
+#   into the same extension-admin.tsv
 # - its top level page's load action (SDK 0.8) in x29die, x29die-plain,
 #   x29redirect and x29away (ext_hooks die and so on): wp_die() and
 #   wp_safe_redirect(), the page column led by the Location header sent
@@ -122,6 +125,7 @@ state() {
     x26vars) active="a:1:{i:0;s:31:\"$file\";}" hooks=vars ;;
     x28admin) active="a:1:{i:0;s:31:\"$file\";}" hooks=admin ;;
     x29die | x29die-plain | x29redirect | x29away) active="a:1:{i:0;s:31:\"$file\";}" hooks=${1#x29} ;;
+    x84file | x84export) active="a:1:{i:0;s:31:\"$file\";}" hooks=file ;;
     x31forms) active="a:1:{i:0;s:31:\"$file\";}" hooks=forms ;;
     x31media) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media ;;
     x31mediapost) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media-post ;;
@@ -239,6 +243,27 @@ state x14page
 : > "$TMP"
 status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x14page" "$BASE/wp-admin/admin.php?page=hyscribe-test-top&path=%2Fhome&tab=a")
 printf '%s\t%s\t%s\t%s\t%s\n' x31path 'admin.php?page=hyscribe-test-top&path=%2Fhome&tab=a' administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+
+# A page named like a file, and a capability that depends on the user (x84file,
+# ext_hooks file): its page and its submenu page, whose menu lists them, as the
+# administrator, and the page as an editor, who has neither capability; then its load action's CSV download (x84export): the type and
+# disposition headers, then the body.
+for asked in administrator:admin.php?page=hyscribe-test-file.php administrator:admin.php?page=hyscribe-test-file-sub.php \
+  editor:admin.php?page=hyscribe-test-file.php; do
+  role=${asked%%:*} path=${asked#*:}
+  state x84file
+  : > "$TMP"
+  status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=$role; hyscribe_variant=x84file" "$BASE/wp-admin/$path")
+  printf '%s\t%s\t%s\t%s\t%s\n' x84file "$path" "$role" "$status" "$(mask "$TMP")" >> "$ADMIN"
+  sql < "$OPTIONS"
+done
+export84='admin.php?page=hyscribe-test-file.php&ext_export=1'
+state x84export
+: > "$TMP"
+status=$(curl -s -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x84export" "$BASE/wp-admin/$export84")
+{ grep -iE '^content-(type|disposition):' "$TMP.h" | tr -d '\r' | sort || true; cat "$TMP"; } > "$TMP.p"
+printf '%s\t%s\t%s\t%s\t%s\n' x84export "$export84" administrator "$status" "$(mask "$TMP.p")" >> "$ADMIN"
+sql < "$OPTIONS"
 
 # The block editor's assets of its own (SDK 0.9, x28editor): the lines of the
 # post editor as the administrator that hold the plugin's enqueued assets.

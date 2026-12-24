@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Extension admin pages named like files, per user capabilities and the editor filters
+
+- A page slug may hold `.` (not `..` or `/`, nor a core menu's file): the hook leaves `.php` out as `get_plugin_page_hookname()` does and the menu links the page and its subpages through `admin.php?page=`, where the old test for a core file mistook it for one.
+- A page's capability may name several, joined by `|`, so a menu that depends on the user is one registration; `respond` is allowed on a page's `load-` action, with `nosniff` on the answer.
+- `use_block_editor_for_post_type`, `use_block_editor_for_post` and `replace_editor` are applied before the block editor is chosen; HyScribe has no classic editor, so those answers leave the screen 501, and Quick Draft wraps its text in a paragraph block only when the first filter allows it.
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

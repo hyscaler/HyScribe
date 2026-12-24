@@ -3740,7 +3740,7 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
     if headers.len() > MAX_HEADERS || headers.iter().any(long) || body.len() > MAX_BODY {
         return invalid("at most 64 headers of 1024 bytes and 8 MiB of body");
     }
-    let (_, shared, _) = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], AJAX])?;
+    let (_, shared, _) = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], AJAX, LOAD])?;
     answer_request(&shared, Reply::Sent(status, headers, body))
 }
 
@@ -4972,13 +4972,20 @@ fn admin_page(params: &[Val]) -> AdminPage {
 fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
     let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
     let slug = |slug: &str| !slug.is_empty() && slug.bytes().all(allowed);
-    if !slug(&page.slug) {
+    // A page's slug may be a file name (`cfdb7-list.php`), as `add_menu_page()`
+    // takes it; `/` and `..` stay out of it.
+    let page_slug = |slug: &str| {
+        let dotted = |b: u8| allowed(b) || b == b'.';
+        !slug.is_empty() && slug.bytes().all(dotted) && !slug.contains("..")
+    };
+    if !page_slug(&page.slug) || PARENTS.contains(&page.slug.as_str()) {
         return Err(SdkError::Invalid(format!(
             "{} is not a page slug",
             page.slug
         )));
     }
-    if page.capability.is_empty() {
+    // Capabilities joined by `|` show the page to a user with any one of them.
+    if page.capability.split('|').any(str::is_empty) {
         return Err(SdkError::Invalid("a page has a capability".into()));
     }
     // The menu prints the icon as a class, as `sanitize_html_class()` leaves it.

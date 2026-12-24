@@ -48,6 +48,7 @@ Posting a comment works in primary mode, with comment paging on or off, from a U
 - Dashboard
 - Posts and Pages lists, revisions
 - The block editor, for writing and editing posts and pages (`post-new`, `post?action=edit`); its saves go through the REST API
+- The classic (TinyMCE) editor is not served. A plugin that sends a post type to it (`use_block_editor_for_post_type`, `use_block_editor_for_post` or `replace_editor`) makes `post-new` and `post?action=edit` of that type answer 501, and the TinyMCE filters (`mce_buttons`, `tiny_mce_before_init` and the rest) are not applied, as no screen builds that editor. Meta boxes of extensions are not shown in the block editor's meta box area, and an extension's own post type has the list screen but no edit screen
 - The Site Editor's page, for administrators; its saves of templates, template parts, patterns and global styles go through the REST API (see below)
 - Media Library and Add New Media File, with uploads, attachment edit
 - Comments list, comment edit

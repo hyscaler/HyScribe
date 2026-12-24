@@ -360,7 +360,7 @@ impl RenderSite for Reads<'_> {
     /// mod `custom_css_post_id` names while it is there, else the newest
     /// `custom_css` post of any status named for the theme, unless the mod
     /// says there is none.
-    fn custom_css_post(&self, stylesheet: &str) -> Option<Vec<u8>> {
+    fn custom_css_post(&self, stylesheet: &str) -> Vec<u8> {
         let mods = self.option(&format!("theme_mods_{stylesheet}"));
         let mods = mods.and_then(|mods| hyscribe_phpser::unserialize(&mods));
         let id = mods
@@ -372,10 +372,10 @@ impl RenderSite for Reads<'_> {
             .and_then(|id| self.post(id))
             .filter(|_| id > 0)
         {
-            return Some(post.content);
+            return post.content;
         }
         if id == -1 {
-            return None;
+            return Vec::new();
         }
         // `get_post_stati()`.
         let statuses = [
@@ -405,10 +405,8 @@ impl RenderSite for Reads<'_> {
             limit: 1,
             ..Default::default()
         };
-        self.query(&query)
-            .into_iter()
-            .next()
-            .map(|post| post.content)
+        let found = self.query(&query).into_iter().next();
+        found.map(|post| post.content).unwrap_or_default()
     }
 
     fn wp_hash(&self, data: &[u8]) -> Option<String> {

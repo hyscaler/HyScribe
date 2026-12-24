@@ -1691,8 +1691,8 @@ impl Site for Styled {
     fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
         Vec::new()
     }
-    fn custom_css_post(&self, _: &str) -> Option<Vec<u8>> {
-        Some(self.0.clone())
+    fn custom_css_post(&self, _: &str) -> Vec<u8> {
+        self.0.clone()
     }
 }
 
@@ -1716,4 +1716,34 @@ fn the_additional_css_is_printed() {
         fired[0].2,
         vec![Value::String(b"twentytwentyfive".to_vec())]
     );
+}
+
+/// An extension that has a callback on `wp_resource_hints` and takes core's
+/// `wp_head` callback off.
+struct HintsOff;
+
+impl hyscribe_model::hooks::Dispatch for HintsOff {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_resource_hints"
+    }
+
+    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+        Value::Array(vec![(
+            hyscribe_phpser::Key::Int(0),
+            Value::String(b"https://cdn.test/".to_vec()),
+        )])
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
+        (hook, function, priority) == ("wp_head", "wp_resource_hints", 2)
+    }
+}
+
+/// The hints core prints go with the callback an extension took off.
+#[test]
+fn resource_hints_follow_core_s_callback() {
+    let off: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(HintsOff);
+    assert!(hyscribe_model::hooks::scoped(&off, hints::resource_hints).is_empty());
 }

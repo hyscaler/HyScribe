@@ -334,10 +334,10 @@ pub trait Site {
     fn custom_css_post_lookup(&self, _stylesheet: &str) {}
 
     /// The content of the `custom_css` post `wp_get_custom_css_post()` finds
-    /// for the active theme `stylesheet`, its Additional CSS; none by
-    /// default.
-    fn custom_css_post(&self, _stylesheet: &str) -> Option<Vec<u8>> {
-        None
+    /// for the active theme `stylesheet`, its Additional CSS; empty for none,
+    /// as by default.
+    fn custom_css_post(&self, _stylesheet: &str) -> Vec<u8> {
+        Vec::new()
     }
 
     /// The block templates the extensions registered with

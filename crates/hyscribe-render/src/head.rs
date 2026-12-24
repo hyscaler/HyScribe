@@ -266,7 +266,7 @@ fn title_tag(title: &DocumentTitle, function: &str) -> Vec<u8> {
 /// The tag keeps no text that would close it, as the HTML API refuses it.
 pub(crate) fn wp_custom_css_cb(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
     site.custom_css_post_lookup(stylesheet);
-    let mut css = site.custom_css_post(stylesheet).unwrap_or_default();
+    let mut css = site.custom_css_post(stylesheet);
     if hyscribe_model::hooks::has_filter("wp_get_custom_css") {
         let name = Value::String(stylesheet.as_bytes().to_vec());
         css = hyscribe_model::hooks::apply_filters("wp_get_custom_css", css, &[&name]);

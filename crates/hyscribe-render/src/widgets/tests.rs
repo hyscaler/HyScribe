@@ -1239,6 +1239,13 @@ fn the_widget_filters_are_handed_plain_data() {
         let given = String::from_utf8_lossy(&calls[0].1[0].to_php_string()).into_owned();
         assert!(given.contains("there"), "{given:?} {marked}");
         assert!(calls[0].1[1].get(&key("content")).is_some());
+        // The instance's own title, merged over the defaults, once each.
+        let merged = calls[0].1[1].as_array().unwrap();
+        assert_eq!(merged.len(), 2);
+        assert_eq!(
+            calls[0].1[1].get(&key("title")),
+            Some(&Value::String(b"Some \"HTML\"".to_vec()))
+        );
         assert_eq!(
             calls[0].1[2].get(&key("id_base")),
             Some(&Value::String(b"custom_html".to_vec()))

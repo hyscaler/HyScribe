@@ -13,7 +13,7 @@ use hyscribe_write::menus::{
 };
 use hyscribe_write::options::{Meta, update_metadata, update_option};
 use hyscribe_write::posts::{PostArgs, wp_delete_post, wp_insert_post, wp_publish_post};
-use hyscribe_write::terms::{TermArgs, wp_delete_term, wp_insert_term, wp_update_term};
+use hyscribe_write::terms::{Taxonomy, TermArgs, wp_delete_term, wp_insert_term, wp_update_term};
 
 use super::super::Ajax;
 use super::super::tests::unread::Unread;

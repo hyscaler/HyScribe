@@ -286,7 +286,7 @@ fn vars(site: &Site, asked: &HashMap<String, String>) -> BTreeMap<String, Value>
     let added = crate::front::query_vars(site);
     let mut vars: BTreeMap<String, Value> = asked
         .iter()
-        .filter(|(name, _)| crate::rewrite::is_query_var(name) || added.contains(name))
+        .filter(|(name, _)| crate::rewrite::is_query_var(name) || added.contains(name.as_str()))
         // `WP::parse_request()` drops a `post_type` that is not publicly
         // queryable, as `page` is not.
         .filter(|(name, value)| {

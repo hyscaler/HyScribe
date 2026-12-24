@@ -685,6 +685,22 @@ async fn what_is_not_ported_is_refused_and_writes_nothing() {
     apart.separately = true;
     let mut serialised = Scene::of(Seed::Plain);
     serialised.sql = "UPDATE wp_postmeta SET meta_value = 'a:0:{}' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'";
+    let outside = |file: &'static str| {
+        let mut scene = Scene::of(Seed::Plain);
+        scene.sql = match file {
+            "" => {
+                "UPDATE wp_postmeta SET meta_value = '' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'"
+            }
+            "/" => {
+                "UPDATE wp_postmeta SET meta_value = '/srv/photo.jpg' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'"
+            }
+            _ => {
+                "UPDATE wp_postmeta SET meta_value = 'C:\\\\photo.jpg' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'"
+            }
+        };
+        scene
+    };
+    let (empty, absolute, drive) = (outside(""), outside("/"), outside("C:"));
     let beside = cropping(
         "cropDetails[x1]=9999&cropDetails[y1]=0&cropDetails[width]=200&cropDetails[height]=200&cropDetails[dst_width]=0&cropDetails[dst_height]=0",
     );
@@ -695,6 +711,9 @@ async fn what_is_not_ported_is_refused_and_writes_nothing() {
         (&apart, &scale, "a scale of the thumbnail alone"),
         (&Scene::of(Seed::BadSizes), &save, "sizes that are no list"),
         (&serialised, &save, "a file that is no text"),
+        (&empty, &save, "a file that is empty"),
+        (&absolute, &save, "a file by an absolute path"),
+        (&drive, &save, "a file on a drive"),
         (
             &Scene::of(Seed::Plain),
             &cropping("cropDetails=x"),

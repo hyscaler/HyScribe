@@ -38,6 +38,19 @@ use crate::page::{Extras, HelpTab, Page, PageMenu, page_menu, page_with_menu, wp
 use crate::page::{PageSite, user_setting};
 use crate::text;
 
+/// A meta box an extension adds to the editor, as `add_meta_box()` takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtBox {
+    /// The box's id.
+    pub id: String,
+    /// Its title, markup.
+    pub title: String,
+    /// `normal`, `side` or `advanced`.
+    pub context: String,
+    /// `high`, `core`, `default`, `low` or `sorted`.
+    pub priority: String,
+}
+
 /// What the posts list asks of the site about its posts.
 pub trait PostsSite: PageSite {
     /// `current_user_can( $cap, $post->ID )`.
@@ -64,6 +77,14 @@ pub trait PostsSite: PageSite {
     fn userdata(&self, id: u64) -> Option<User>;
     /// `get_pending_comments_num( $post->ID )`.
     fn pending_comments(&self, post: &Post) -> u64;
+    /// The meta boxes the extensions add to the editor of `post` (SDK 0.10),
+    /// as `$wp_meta_boxes` holds them after `add_meta_boxes` and
+    /// `add_meta_boxes_{$post_type}`: in the order added, `priority` as
+    /// added.
+    fn extension_boxes(&self, post: &Post) -> Vec<ExtBox>;
+    /// What the callback of the extension's meta box `id` prints for `post`;
+    /// none for a box whose callback failed, which is left out.
+    fn extension_box(&self, post: &Post, id: &str) -> Option<String>;
     /// `get_the_excerpt( $post )`.
     fn excerpt(&self, post: &Post) -> Vec<u8>;
     /// Every term of `taxonomy`, by name.

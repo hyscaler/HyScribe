@@ -41,7 +41,9 @@
 /// - `images`, the image editor
 ///
 /// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status`, and
-/// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`. Its
+/// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`, and
+/// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
+/// `set-help-sidebar`. Its
 /// manifest also names host patterns in `[http] hosts`, `[http]
 /// redirect_hosts` and `[comments] client`. An addition to this version is a
 /// function in an interface below and a line of the host's linker.
@@ -532,6 +534,35 @@ interface admin {
     /// prints what it answers, as an admin page's does, at most 256 KiB. At
     /// most 16 widgets an extension; the widget's control callback is not served.
     add-dashboard-widget: func(id: string, name: string, callback: u32, capability: string, context: string, priority: string) -> result<_, sdk-error>;
+
+    /// `add_meta_box( $id, $title, $callback, $screen, $context, $priority )`
+    /// (0.10), in `init` or in an `add_meta_boxes` or `add_meta_boxes_{$post_type}`
+    /// callback, which the host fires where `register_and_do_post_meta_boxes()`
+    /// does as the post editor's page is made. `screens` are post types of the
+    /// manifest's `[admin] meta_boxes`, the ones the editor serves; `context`
+    /// is `normal`, `side` or `advanced` and `priority` `high`, `core`,
+    /// `default` or `low`, each empty for core's default. `id` is letters,
+    /// digits, `_` and `-`, one of its own and no box of core's. The callback
+    /// gets the post's ID and the box's ID and answers the markup the box
+    /// prints, at most 256 KiB. A box whose callback faults is left out. At
+    /// most 16 boxes an extension.
+    add-meta-box: func(id: string, title: string, callback: u32, screens: list<string>, context: string, priority: string) -> result<_, sdk-error>;
+
+    /// `remove_meta_box( $id, $screen, $context )` (0.10) of a box the
+    /// extension added itself.
+    remove-meta-box: func(id: string, screens: list<string>, context: string) -> result<_, sdk-error>;
+
+    /// `$screen->add_help_tab( array( 'id' => $id, 'title' => $title,
+    /// 'content' => $content, 'priority' => $priority ) )` (0.10) in the
+    /// `load-{$page_hook}` action of one of the extension's own pages: a tab
+    /// of the page's Help panel, `id` run through `sanitize_html_class()`,
+    /// `title` text, `content` markup. A tab with an `id` the page has
+    /// replaces it. At most 16 tabs of 64 KiB.
+    add-help-tab: func(id: string, title: string, content: string, priority: s32) -> result<_, sdk-error>;
+
+    /// `$screen->set_help_sidebar( $content )` (0.10), in the same action:
+    /// markup, at most 64 KiB.
+    set-help-sidebar: func(content: string) -> result<_, sdk-error>;
 
     /// `$wp_admin_bar->add_node( array( 'id', 'parent', 'title', 'href' ) )` in
     /// an `admin_bar_menu` callback of `priority` (0.9), for the users who

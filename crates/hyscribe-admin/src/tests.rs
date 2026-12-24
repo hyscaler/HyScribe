@@ -1167,6 +1167,8 @@ impl MenuUser for Role {
             "x13missing",
             "x24active",
             "x14page",
+            "x49help",
+            "e5boxes",
         ];
         if !active
             .iter()
@@ -1296,6 +1298,12 @@ impl PageSite for Role {
                 b"a:2:{s:4:\"side\";s:19:\"authordiv,submitdiv\";s:6:\"normal\";s:7:\"slugdiv\";}"
             }
             ("a8locknorich", "rich_editing") => b"false",
+            ("e5boxesorder", "meta-box-order_post" | "meta-box-order_page") => {
+                &*Box::leak(box_order().into_bytes().into_boxed_slice())
+            }
+            ("e5boxesorder", "closedpostboxes_post" | "closedpostboxes_page") => {
+                b"a:2:{i:0;s:14:\"ext_box_normal\";i:1;s:11:\"ext_box_adv\";}"
+            }
             (variant, "rich_editing")
                 if variant.starts_with("a8")
                     || variant.starts_with("e5")
@@ -2209,7 +2217,67 @@ impl crate::dashboard::DashboardSite for Role {
     }
 }
 
+/// What `reference/plugins/hyscribe-test` gives the user in the `order`
+/// state of `ext_boxes`: the `meta-box-order_{$type}` option, as stored.
+fn box_order() -> String {
+    let order = [
+        ("side", "ext_box_late,ext_box_side"),
+        ("normal", "ext_box_adv"),
+        ("advanced", "ext_box_normal,submitdiv,ext_box_normal"),
+    ];
+    let entries: String = order
+        .iter()
+        .map(|(context, ids)| {
+            format!(
+                "s:{}:\"{context}\";s:{}:\"{ids}\";",
+                context.len(),
+                ids.len()
+            )
+        })
+        .collect();
+    format!("a:{}:{{{entries}}}", order.len())
+}
+
 impl crate::posts::PostsSite for Role {
+    /// The boxes of `reference/plugins/hyscribe-test`'s `ext_boxes` state, in
+    /// the order its `add_meta_boxes` callbacks add them.
+    fn extension_boxes(&self, post: &hyscribe_model::Post) -> Vec<crate::posts::ExtBox> {
+        if !self.variant().starts_with("e5boxes") {
+            return Vec::new();
+        }
+        let add = |id: &str, title: &str, context: &str, priority: &str| crate::posts::ExtBox {
+            id: id.into(),
+            title: title.into(),
+            context: context.into(),
+            priority: priority.into(),
+        };
+        let page = post.post_type == "page";
+        let mut boxes = Vec::new();
+        if !page {
+            boxes.push(add("ext_box_side", "Ext <em>Side</em> Box", "side", "high"));
+        }
+        boxes.push(add("ext_box_normal", "Ext Normal Box", "normal", "default"));
+        boxes.push(add("ext_box_late", "Ext Late Box", "advanced", "low"));
+        boxes.push(add(
+            "ext_box_adv",
+            "Ext Advanced Box",
+            "advanced",
+            "default",
+        ));
+        boxes.push(add("ext_box_normal_core", "Ext Core Box", "normal", "core"));
+        if page {
+            boxes.push(add("ext_box_page_side", "Ext Page Box", "side", "low"));
+        }
+        boxes
+    }
+    fn extension_box(&self, post: &hyscribe_model::Post, id: &str) -> Option<String> {
+        let nonce = crate::page::PageSite::nonce(self, &format!("ext_box_{id}"));
+        let printed = format!(
+            "<p>Box {id} of post {}</p><input type=\"hidden\" name=\"{id}_nonce\" value=\"{nonce}\" /><input type=\"text\" name=\"{id}\" value=\"\" />",
+            post.id
+        );
+        (id != "ext_box_gone").then_some(printed)
+    }
     fn can_for(&self, cap: &str, id: u64) -> bool {
         let id = hyscribe_phpser::Value::Int(i64::try_from(id).unwrap());
         Capabilities::load(self, "wp_", 1).has_cap(self, cap, &[id])

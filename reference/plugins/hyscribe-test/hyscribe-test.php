@@ -24,6 +24,14 @@
  *   items `ext-bar` and its child, `ext-bar-late` under the site name on
  *   the front end and `ext-bar-admin` in the admin, and a section with
  *   two fields on the Permalinks screen whose save keeps `ext_permalinks`
+ * - while the option `ext_boxes` is set, meta boxes in the post and page
+ *   editors (`ext_box_side` and `ext_box_normal` the extension's `init`
+ *   adds, `ext_box_late`, `ext_box_adv`, `ext_box_normal_core` and, for
+ *   pages, `ext_box_page_side` its `add_meta_boxes` callbacks add, and
+ *   `ext_box_gone`, which it removes again), whose fields `save_post` keeps
+ *   in the post's meta; in the `order` state the user's box order and closed
+ *   boxes are set; while `ext_hooks` is `help`, its top page has help tabs
+ *   and a help sidebar
  * - while `ext_hooks` is `posts`, activation inserts two `ext_item` posts,
  *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark;
  *   while it is `edits`, activation writes `ext_note` posts and updates,
@@ -391,6 +399,85 @@ if ( get_option( 'ext_admin' ) ) {
 			}
 		}
 	);
+}
+
+// While the option `ext_boxes` is set (SDK 0.10): the meta boxes of the
+// extension's `meta_boxes_init` and `add_meta_boxes` callbacks, in the post
+// and page editors, and the `save_post` that keeps each box's field in the
+// post's meta when its nonce and the user's capability check out. In the
+// `order` state the user's order and closed boxes are set by filter.
+if ( get_option( 'ext_boxes' ) ) {
+	function hyscribe_test_box( $post, $box ) {
+		$id    = $box['id'];
+		$kept  = get_post_meta( $post->ID, '_' . $id, true );
+		$nonce = wp_create_nonce( 'ext_box_' . $id );
+		echo '<p>Box ' . $id . ' of post ' . $post->ID . '</p><input type="hidden" name="' . $id . '_nonce" value="' . $nonce . '" /><input type="text" name="' . $id . '" value="' . esc_attr( $kept ) . '" />';
+	}
+	// What its `init` adds, as the hook of its type is the first to run.
+	add_action(
+		'add_meta_boxes',
+		function ( $type ) {
+			if ( 'post' === $type ) {
+				add_meta_box( 'ext_box_side', 'Ext <em>Side</em> Box', 'hyscribe_test_box', 'post', 'side', 'high' );
+			}
+			if ( in_array( $type, array( 'post', 'page' ), true ) ) {
+				add_meta_box( 'ext_box_normal', 'Ext Normal Box', 'hyscribe_test_box', $type, 'normal', '' );
+			}
+		},
+		5
+	);
+	add_action(
+		'add_meta_boxes',
+		function ( $type ) {
+			add_meta_box( 'ext_box_late', 'Ext Late Box', 'hyscribe_test_box', array( 'post', 'page' ), 'advanced', 'low' );
+			add_meta_box( 'ext_box_adv', 'Ext Advanced Box', 'hyscribe_test_box', array( 'post', 'page' ), 'advanced', 'default' );
+			add_meta_box( 'ext_box_gone', 'Gone', 'hyscribe_test_box', array( 'post', 'page' ), 'normal', '' );
+			remove_meta_box( 'ext_box_gone', array( 'post', 'page' ), 'normal' );
+			add_meta_box( 'ext_box_normal_core', 'Ext Core Box', 'hyscribe_test_box', $type, 'normal', 'core' );
+		}
+	);
+	add_action(
+		'add_meta_boxes_page',
+		function () {
+			add_meta_box( 'ext_box_page_side', 'Ext Page Box', 'hyscribe_test_box', 'page', 'side', 'low' );
+		}
+	);
+	add_action(
+		'save_post',
+		function ( $id, $post ) {
+			if ( 'revision' === $post->post_type || ! current_user_can( 'edit_post', $id ) ) {
+				return;
+			}
+			foreach ( array( 'ext_box_side', 'ext_box_normal', 'ext_box_late', 'ext_box_adv', 'ext_box_normal_core', 'ext_box_page_side' ) as $name ) {
+				if ( isset( $_POST[ $name . '_nonce' ], $_POST[ $name ] ) && wp_verify_nonce( wp_unslash( $_POST[ $name . '_nonce' ] ), 'ext_box_' . $name ) ) {
+					// Post meta takes slashed data, as $_POST is.
+					update_post_meta( $id, '_' . $name, $_POST[ $name ] );
+				}
+			}
+		},
+		10,
+		2
+	);
+	if ( 'order' === get_option( 'ext_boxes' ) ) {
+		foreach ( array( 'post', 'page' ) as $type ) {
+			add_filter(
+				'get_user_option_meta-box-order_' . $type,
+				function () {
+					return array(
+						'side'     => 'ext_box_late,ext_box_side',
+						'normal'   => 'ext_box_adv',
+						'advanced' => 'ext_box_normal,submitdiv,ext_box_normal',
+					);
+				}
+			);
+			add_filter(
+				'get_user_option_closedpostboxes_' . $type,
+				function () {
+					return array( 'ext_box_normal', 'ext_box_adv' );
+				}
+			);
+		}
+	}
 }
 
 // A shop's types: taxonomies first, as WooCommerce registers them.
@@ -2491,9 +2578,37 @@ add_action(
 			case 'files':
 				hyscribe_test_files_load();
 				break;
+			case 'help':
+				hyscribe_test_help_load();
+				break;
 		}
 	}
 );
+
+// Its help tabs and sidebar in the `help` state of `ext_hooks` (SDK 0.10),
+// as the extension's `help_round` adds them.
+function hyscribe_test_help_load() {
+	$screen = get_current_screen();
+	$tab    = function ( $id, $title, $text, $priority ) use ( $screen ) {
+		$screen->add_help_tab(
+			array(
+				'id'       => $id,
+				'title'    => $title,
+				'content'  => "<p>$text</p>",
+				'priority' => $priority,
+			)
+		);
+	};
+	$tab( 'ext-late', 'Late <b>Tab</b>', 'Late', 20 );
+	$tab( 'ext-overview', 'Overview', 'First overview', 10 );
+	$tab( 'ext-early', 'Early', 'Early', 5 );
+	$tab( 'ext overview!', 'Stripped id', 'Stripped', 1 );
+	$tab( 'ext-overview', 'Overview', 'Second overview', 10 );
+	$tab( 'ext-untitled', '', 'Untitled', 1 );
+	$tab( 'ext-same', 'Same priority', 'Same', 20 );
+	$screen->set_help_sidebar( '<p>Replaced</p>' );
+	$screen->set_help_sidebar( '<p><strong>For more information:</strong></p><p>Ext sidebar</p>' );
+}
 
 add_action(
 	'admin_init',

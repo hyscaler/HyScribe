@@ -2832,6 +2832,73 @@ fn dashboard_widgets_and_bar_nodes() {
     });
 }
 
+/// Meta boxes (SDK 0.10) are kept as given in `init` and in a request alike.
+#[test]
+fn meta_boxes_are_kept_in_init_and_in_requests() {
+    let host = host();
+    let posts = ["post".to_string()];
+    for registering in [true, false] {
+        host.state(|state| state.registering = registering);
+        assert_eq!(
+            admin::add_meta_box("b", "B", Cb::Append, &posts, ("side", "high")),
+            Ok(())
+        );
+        assert_eq!(admin::remove_meta_box("b", &posts, "side"), Ok(()));
+    }
+    host.state(|state| {
+        let added = crate::test::MetaBox {
+            id: "b".into(),
+            title: "B".into(),
+            callback: Cb::Append as u32,
+            screens: vec!["post".into()],
+            context: "side".into(),
+            priority: "high".into(),
+        };
+        assert_eq!(state.meta_boxes, [added.clone(), added]);
+        let gone = (
+            "b".to_string(),
+            vec!["post".to_string()],
+            "side".to_string(),
+        );
+        assert_eq!(state.removed_meta_boxes, [gone.clone(), gone]);
+        state.fails.insert("admin.add-meta-box");
+        state.fails.insert("admin.remove-meta-box");
+    });
+    let failed = |call: &str| Err(SdkError::Failed(format!("{call} failed in the test host")));
+    assert_eq!(
+        admin::add_meta_box("c", "C", Cb::Append, &posts, ("", "")),
+        failed("admin.add-meta-box")
+    );
+    assert_eq!(
+        admin::remove_meta_box("c", &posts, "side"),
+        failed("admin.remove-meta-box")
+    );
+    host.state(|state| assert_eq!(state.meta_boxes.len(), 2));
+}
+
+/// Help tabs and the sidebar (SDK 0.10) are kept as given, in a request only.
+#[test]
+fn help_is_kept_in_requests_only() {
+    let host = host();
+    host.state(|state| state.registering = true);
+    let refused = Err(SdkError::Failed("runs in a request, not in init".into()));
+    assert_eq!(admin::add_help_tab("t", "T", "<p>C</p>", 5), refused);
+    assert_eq!(admin::set_help_sidebar("<p>S</p>"), refused);
+    host.state(|state| state.registering = false);
+    assert_eq!(admin::add_help_tab("t", "T", "<p>C</p>", 5), Ok(()));
+    assert_eq!(admin::set_help_sidebar("<p>S</p>"), Ok(()));
+    host.state(|state| {
+        let tab = crate::test::HelpTab {
+            id: "t".into(),
+            title: "T".into(),
+            content: "<p>C</p>".into(),
+            priority: 5,
+        };
+        assert_eq!(state.help_tabs, [tab]);
+        assert_eq!(state.help_sidebar.as_deref(), Some("<p>S</p>"));
+    });
+}
+
 /// The Interactivity API's state and configuration are kept by the test
 /// host as sent, and a read answers an empty list.
 #[test]

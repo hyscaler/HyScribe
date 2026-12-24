@@ -344,6 +344,14 @@ pub struct State {
     pub dashboard_widgets: Vec<Widget>,
     /// `add_node()`s of the admin bar (SDK 0.9).
     pub bar_nodes: Vec<BarNode>,
+    /// `add_meta_box()`s, in `init` or in a request (SDK 0.10).
+    pub meta_boxes: Vec<MetaBox>,
+    /// `remove_meta_box()`s: the ID, the post types and the context.
+    pub removed_meta_boxes: Vec<(String, Vec<String>, String)>,
+    /// `add_help_tab()`s of the page being loaded (SDK 0.10).
+    pub help_tabs: Vec<HelpTab>,
+    /// `set_help_sidebar()`'s markup, if called.
+    pub help_sidebar: Option<String>,
     /// What `do_settings_sections( $page )` prints, by page, in the host's
     /// pieces; `settings_fields( $group )` answers `printed`'s
     /// `settings_fields[<group>]`.
@@ -522,6 +530,36 @@ pub struct Widget {
     pub context: String,
     /// `$priority`.
     pub priority: String,
+}
+
+/// `add_meta_box()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetaBox {
+    /// `$id`.
+    pub id: String,
+    /// `$title`.
+    pub title: String,
+    /// `$callback`.
+    pub callback: u32,
+    /// The post types, `$screen`.
+    pub screens: Vec<String>,
+    /// `$context`.
+    pub context: String,
+    /// `$priority`.
+    pub priority: String,
+}
+
+/// `WP_Screen::add_help_tab()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HelpTab {
+    /// `id`.
+    pub id: String,
+    /// `title`.
+    pub title: String,
+    /// `content`.
+    pub content: String,
+    /// `priority`.
+    pub priority: i32,
 }
 
 /// `WP_Admin_Bar::add_node()`.

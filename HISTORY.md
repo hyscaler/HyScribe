@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Meta boxes and help tabs for extensions
+
+- SDK 0.10 gains `add-meta-box`, `remove-meta-box`, `add-help-tab` and `set-help-sidebar`, with `[admin] meta_boxes` naming the post types (ADR 0041). The editor prints the boxes as `do_meta_boxes()` orders them and saves them through `meta-box-loader`; the classic editor is not served and the block editor applies no hidden boxes, as in PHP.
+
 ## 2026-12-24: Extension admin pages named like files, per user capabilities and the editor filters
 
 - A page slug may hold `.` (not `..` or `/`, nor a core menu's file): the hook leaves `.php` out as `get_plugin_page_hookname()` does and the menu links the page and its subpages through `admin.php?page=`, where the old test for a core file mistook it for one.

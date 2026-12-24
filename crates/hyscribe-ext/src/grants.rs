@@ -247,6 +247,9 @@ pub struct Grants {
     /// `[admin] dashboard_widgets`: the ids of the dashboard widgets it adds
     /// (SDK 0.9), never one of core's.
     pub dashboard_widgets: BTreeSet<String>,
+    /// `[admin] meta_boxes`: the post types whose editor shows its meta
+    /// boxes, one item each (SDK 0.10, ADR 0041).
+    pub meta_boxes: BTreeSet<String>,
     /// `[admin] bar_nodes`: the ids of the admin bar items it adds (SDK 0.9),
     /// never one of core's.
     pub bar_nodes: BTreeSet<String>,
@@ -325,10 +328,11 @@ pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new co
 /// server runs.
 pub const PUBLIC_TYPES: [&str; 6] = ["css", "js", "json", "txt", "csv", "map"];
 
-/// The most files, and bytes, an extension keeps through `put-file` in all
-/// its folders, and the most bytes of one file.
+/// The most files an extension keeps through `put-file` in all its folders.
 pub const MAX_PUBLIC_FILES: usize = 256;
+/// The most bytes all the files an extension keeps hold.
 pub const MAX_PUBLIC_BYTES: u64 = 32 << 20;
+/// The most bytes of one of them.
 pub const MAX_PUBLIC_FILE: usize = 4 << 20;
 
 /// What the grant of `[uploads] write` says in words, for `kind`.
@@ -1417,6 +1421,10 @@ impl Grants {
                 self.dashboard_widgets.iter().cloned().collect(),
             ),
             (
+                "Meta boxes it adds to the editors of",
+                self.meta_boxes.iter().cloned().collect(),
+            ),
+            (
                 "Admin bar items it adds",
                 self.bar_nodes.iter().cloned().collect(),
             ),
@@ -2278,6 +2286,12 @@ impl Grants {
                 ));
             }
         }
+        // A post type's key: lower case letters, digits, `_` and `-`, 20 at most.
+        let type_key =
+            |kind: &&String| !((1..=20).contains(&kind.len()) && kind.bytes().all(known));
+        if let Some(kind) = self.meta_boxes.iter().find(type_key) {
+            return Err(format!("[admin] meta_boxes {kind} is not a post type"));
+        }
         let screen = |name: &&String| !CORE_SETTINGS_SCREENS.contains(&name.as_str());
         match self.core_settings.iter().find(screen) {
             Some(name) => Err(format!(
@@ -2291,6 +2305,13 @@ impl Grants {
     pub(crate) fn dashboard_widget(&self, id: &str) -> Result<(), String> {
         allow(self.dashboard_widgets.contains(id), || {
             format!("dashboard widget {id} is not in the manifest's [admin] dashboard_widgets")
+        })
+    }
+
+    /// The editor of the post type `kind` the manifest adds meta boxes to.
+    pub(crate) fn meta_box(&self, kind: &str) -> Result<(), String> {
+        allow(self.meta_boxes.contains(kind), || {
+            format!("post type {kind} is not in the manifest's [admin] meta_boxes")
         })
     }
 

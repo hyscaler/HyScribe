@@ -866,7 +866,7 @@ pub(crate) fn sorted(site: &dyn PostsSite, name: &str, mut widgets: Vec<Widget>)
 }
 
 /// A user option holding a serialized array, as an array.
-fn user_array(site: &dyn PostsSite, name: &str) -> Vec<(Value, Value)> {
+pub(crate) fn user_array(site: &dyn PostsSite, name: &str) -> Vec<(Value, Value)> {
     let stored = site.user_option(name).unwrap_or_default();
     let Maybe::Value(Value::Array(entries)) = maybe_unserialize(&stored) else {
         return Vec::new();

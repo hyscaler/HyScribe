@@ -91,6 +91,7 @@ const LISTS: &[(&str, List)] = &[
     ("database.write", |g| &mut g.database.write),
     ("database.indexes", |g| &mut g.database.indexes),
     ("admin.dashboard_widgets", |g| &mut g.dashboard_widgets),
+    ("admin.meta_boxes", |g| &mut g.meta_boxes),
     ("admin.bar_nodes", |g| &mut g.bar_nodes),
     ("admin.core_settings", |g| &mut g.core_settings),
 ];
@@ -255,6 +256,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("database.personal", "Personal data in the database"),
     ("database.indexes", "Indexes it adds to WordPress's tables"),
     ("admin.dashboard_widgets", "Dashboard widgets it adds"),
+    ("admin.meta_boxes", "Meta boxes it adds to the editors of"),
     ("admin.bar_nodes", "Admin bar items it adds"),
     ("admin.core_settings", "Core settings screens it adds to"),
     (LIMITS, "Limits"),
@@ -332,6 +334,9 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             None => name.into(),
         },
         "uploads.write" => crate::grants::public_words(name),
+        "admin.meta_boxes" => {
+            format!("boxes in the editor of {name}, and the fields they post back to its save")
+        }
         "uploads.handle" => match name {
             "users" => "files sent by signed in users who may upload files".into(),
             "visitors" => "files sent by anyone, visitors included, kept in the uploads folder and, through the media library call, added to the media library".into(),
@@ -634,6 +639,7 @@ fn every_field(grants: Grants, tables: Tables) {
         guest_nonces: _,
         salt_hmac: _,
         dashboard_widgets: _,
+        meta_boxes: _,
         bar_nodes: _,
         core_settings: _,
         plugin_file: _,

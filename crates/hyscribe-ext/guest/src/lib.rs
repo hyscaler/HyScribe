@@ -241,6 +241,10 @@ hyscribe_sdk::callbacks! {
         Accounts => accounts_round,
         AjaxAccount => ajax_account,
         Keep => keep_round,
+        BoxPrint => box_print,
+        BoxesAdd => boxes_add,
+        BoxesAddPage => boxes_add_page,
+        BoxesSave => boxes_save,
     }
 }
 
@@ -1829,6 +1833,7 @@ fn admin_print(markup: String) -> Answer {
 /// `wp_safe_redirect()` while `ext_hooks` asks for one.
 fn load_page(_: Vec<Value>) -> Answer {
     let answered = match switched().as_deref() {
+        Some("help") => return help_round(),
         Some("forms") => return forms_load(),
         Some("files") => return files_load(),
         Some("settings-errors") => return settings_errors_round(),
@@ -7765,6 +7770,114 @@ fn admin_surfaces() -> Result<(), SdkError> {
     hooks::on_action("load-options-permalink.php", Cb::PermalinkSave, 10, 0)
 }
 
+/// The help tabs and sidebar of its page in the `help` state of `ext_hooks`
+/// (SDK 0.10), then what each call answers in `ext_ran`: the tabs out of
+/// order, one replacing another, one with an id to sanitise, one with no
+/// title, and one past the size a tab holds.
+fn help_round() -> Answer {
+    let tab = |id: &str, title: &str, text: &str, priority: i32| {
+        admin::add_help_tab(id, title, &format!("<p>{text}</p>"), priority)
+    };
+    let sidebar = "<p><strong>For more information:</strong></p><p>Ext sidebar</p>";
+    ran(&[
+        &tab("ext-late", "Late <b>Tab</b>", "Late", 20),
+        &tab("ext-overview", "Overview", "First overview", 10),
+        &tab("ext-early", "Early", "Early", 5),
+        &tab("ext overview!", "Stripped id", "Stripped", 1),
+        &tab("ext-overview", "Overview", "Second overview", 10),
+        &tab("ext-untitled", "", "Untitled", 1),
+        &tab("ext-same", "Same priority", "Same", 20),
+        &admin::set_help_sidebar("<p>Replaced</p>"),
+        &admin::set_help_sidebar(sidebar),
+        &admin::add_help_tab("ext-large", "Large", &"x".repeat((64 << 10) + 1), 10),
+    ])
+}
+
+/// The meta boxes in the `on` state of `ext_boxes` (SDK 0.10): two in each
+/// context of the post editor, those of `init` and those its
+/// `add_meta_boxes` callbacks add.
+fn meta_boxes_init() -> Result<(), SdkError> {
+    let posts = ["post".to_string()];
+    let both = ["post".to_string(), "page".to_string()];
+    admin::add_meta_box("ext_box_side", "Ext <em>Side</em> Box", Cb::BoxPrint, &posts, ("side", "high"))?;
+    admin::add_meta_box("ext_box_normal", "Ext Normal Box", Cb::BoxPrint, &both, ("normal", ""))?;
+    // A box whose id core has, and one nobody granted.
+    let _ = admin::add_meta_box("submitdiv", "Core", Cb::BoxPrint, &both, ("side", ""));
+    let _ = admin::add_meta_box("ext_box_secret", "Secret", Cb::BoxPrint, &["secret".to_string()], ("side", ""));
+    hooks::on_action("add_meta_boxes", Cb::BoxesAdd, 10, 2)?;
+    hooks::on_action("add_meta_boxes_page", Cb::BoxesAddPage, 10, 1)?;
+    hooks::on_action("save_post", Cb::BoxesSave, 10, 3)
+}
+
+/// `add_meta_boxes`: a box in the advanced context for both editors, and one
+/// that is taken down again, which only its own can be.
+fn boxes_add(args: Vec<Value>) -> Answer {
+    let both = ["post".to_string(), "page".to_string()];
+    admin::add_meta_box("ext_box_late", "Ext Late Box", Cb::BoxPrint, &both, ("advanced", "low")).map_err(why)?;
+    admin::add_meta_box("ext_box_adv", "Ext Advanced Box", Cb::BoxPrint, &both, ("advanced", "default")).map_err(why)?;
+    admin::add_meta_box("ext_box_gone", "Gone", Cb::BoxPrint, &both, ("normal", "")).map_err(why)?;
+    admin::remove_meta_box("ext_box_gone", &both, "normal").map_err(why)?;
+    // Core's own cannot be taken down, and the hook is not a place to add to a screen it is not.
+    let _ = admin::remove_meta_box("submitdiv", &both, "side");
+    let kind = args.first().and_then(Value::text).unwrap_or_default();
+    admin::add_meta_box("ext_box_normal_core", "Ext Core Box", Cb::BoxPrint, &[kind.to_string()], ("normal", "core")).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `add_meta_boxes_page`: a second box for the side of a page's editor.
+fn boxes_add_page(_: Vec<Value>) -> Answer {
+    let pages = ["page".to_string()];
+    admin::add_meta_box("ext_box_page_side", "Ext Page Box", Cb::BoxPrint, &pages, ("side", "low")).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// What a box prints: a text field, the saved value, and its own nonce.
+fn box_print(args: Vec<Value>) -> Answer {
+    let post = match args.first() {
+        Some(Value::Int(id)) => u64::try_from(*id).unwrap_or_default(),
+        _ => 0,
+    };
+    let id = args.get(1).and_then(Value::text).unwrap_or_default();
+    if id == "ext_box_adv" && matches!(options::get("ext_boxes"), Ok(Some(Value::Text(mode))) if mode == "fault") {
+        return Err("this box fails".into());
+    }
+    let key = format!("_{id}");
+    let kept = match meta::get(ObjectKind::Post, post, &key).map(|values| values.into_iter().next()) {
+        Ok(Some(Value::Text(kept))) => kept,
+        _ => String::new(),
+    };
+    let nonce = auth::create_nonce(&format!("ext_box_{id}"));
+    let value = format::esc_attr(&kept);
+    text(format!(
+        "<p>Box {id} of post {post}</p><input type=\"hidden\" name=\"{id}_nonce\" value=\"{nonce}\" /><input type=\"text\" name=\"{id}\" value=\"{value}\" />"
+    ))
+}
+
+/// `save_post`: each box's field, kept in the post's meta when its nonce
+/// and the user's capability check out, as the PHP plugin keeps them.
+fn boxes_save(args: Vec<Value>) -> Answer {
+    let id = match args.first() {
+        Some(Value::Int(id)) => u64::try_from(*id).unwrap_or_default(),
+        _ => 0,
+    };
+    let revision = matches!(args.get(1), Some(Value::Json(post)) if post.contains(r#""post_type":"revision""#));
+    if revision || !auth::can("edit_post", &[Value::Int(i64::try_from(id).unwrap_or_default())]) {
+        return Ok(Value::Null);
+    }
+    let post = superglobals::post().map_err(why)?;
+    for name in ["ext_box_side", "ext_box_normal", "ext_box_late", "ext_box_adv", "ext_box_normal_core", "ext_box_page_side"] {
+        let (Some(nonce), Some(value)) = (json_field(&post, &format!("{name}_nonce")), json_field(&post, name)) else {
+            continue;
+        };
+        if auth::verify_nonce(&nonce, &format!("ext_box_{name}")) != 0 {
+            // Post meta takes slashed data, as `$_POST` is in PHP.
+            let slashed = value.replace('\\', "\\\\").replace('\'', "\\'").replace('"', "\\\"");
+            meta::update(ObjectKind::Post, id, &format!("_{name}"), &Value::Text(slashed), None).map_err(why)?;
+        }
+    }
+    Ok(Value::Null)
+}
+
 /// The `file` state's pages: one named like a file (SDK 0.9), shown to
 /// those with either capability, whose load action answers an export as a
 /// download.
@@ -8371,6 +8484,9 @@ impl Plugin for Guest {
         }
         if switched().as_deref() == Some("file") {
             file_pages().map_err(why)?;
+        }
+        if matches!(options::get("ext_boxes"), Ok(Some(_))) {
+            meta_boxes_init().map_err(why)?;
         }
         let answered = in_init();
         if answered == IN_INIT {

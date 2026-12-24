@@ -1,0 +1,19 @@
+# The rows PHP WordPress writes for the action admin-meta-boxes-author-other-page (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-24 20:55:19 to 2026-12-24 20:55:19 UTC.
+# %wp_options:1% is 137.
+# %wp_users:1% is 701.
+# %wp_users:2% is 702.
+# %wp_users:3% is 703.
+# %wp_users:4% is 704.
+# %wp_usermeta:1% is 701.
+# %wp_usermeta:2% is 702.
+# %wp_usermeta:3% is 703.
+# %wp_usermeta:4% is 704.
+# %wp_usermeta:5% is 705.
+# %wp_usermeta:6% is 706.
+# %wp_usermeta:7% is 707.
+# %wp_usermeta:8% is 708.
+wp_options	ext_boxes	+	autoload	auto
+wp_options	ext_boxes	+	option_id	%wp_options:1%
+wp_options	ext_boxes	+	option_name	ext_boxes
+wp_options	ext_boxes	+	option_value	on

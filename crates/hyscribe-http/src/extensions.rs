@@ -41,15 +41,15 @@ use hyscribe_write::options::{
     set_site_transient, set_transient, update_metadata, update_option, update_user_option,
 };
 use hyscribe_write::posts::{
-    Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_page_data,
-    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_untrash_page,
-    wp_update_post_data,
+    Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment,
+    wp_insert_core_post_data, wp_insert_page_data, wp_insert_post_data, wp_insert_registered_post,
+    wp_remove_registered_post, wp_untrash_page, wp_update_post_data,
 };
 use hyscribe_write::roles::{
     add_role, add_role_from, editable_roles, remove_role, set_cap, sync_role,
 };
 use hyscribe_write::terms::{
-    Deletion, Registered, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
+    Deletion, Registered, Taxonomy, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
     wp_set_object_terms, wp_update_post_term_count, wp_update_term,
 };
 use hyscribe_write::users::{UserData, update_login, wp_update_user};
@@ -405,11 +405,11 @@ pub(crate) struct Posting {
 impl Posting {
     /// The posts' context, `kses_init()` asking whether the user may post
     /// unfiltered HTML.
-    async fn context(&self, write: &mut Write<'_>) -> Result<Context, DbError> {
+    async fn context(&self, write: &mut Write<'_>, can_publish: bool) -> Result<Context, DbError> {
         let caps = UserCaps::load(write, self.user, None, self.constants).await?;
         Ok(Context {
             user: self.user,
-            can_publish: false,
+            can_publish,
             home: self.home.as_bytes().to_vec(),
             upload_host: hyscribe_render::link::host(self.admin.as_bytes()),
             unfiltered_html: caps.can("unfiltered_html", &[]),
@@ -980,6 +980,21 @@ fn own_type(own: &OwnType) -> Result<PostType, String> {
     Ok(post_type.with_statuses(own.statuses.clone()))
 }
 
+/// The names of a post's meta its custom fields screen shows (the ones not
+/// protected), each once, in the order stored.
+fn shown_meta(meta: &[(Vec<u8>, Option<Vec<u8>>)]) -> Value {
+    let mut seen = std::collections::BTreeSet::new();
+    let names = meta.iter().map(|(name, _)| name);
+    let names = names.filter(|name| !name.starts_with(b"_") && seen.insert(name.to_vec()));
+    let names = names.map(|name| Value::String(name.clone()));
+    Value::Array(
+        (0_i64..)
+            .zip(names)
+            .map(|(at, name)| (Key::Int(at), name))
+            .collect(),
+    )
+}
+
 /// A failure as the text the host's calls answer with: a database error or
 /// the system's wording of a file's.
 fn shown(error: impl std::fmt::Display) -> String {
@@ -1228,6 +1243,48 @@ impl Live {
         let salt = hyscribe_auth::plugin_salt(scheme.as_bytes(), &key).ok_or(UNSERVED)?;
         let hash = hyscribe_phpser::hash_hmac_md5(data, &salt);
         Ok(Value::String(hash.into_bytes()))
+    }
+
+    /// `get_post( $id )` as `WP_Post`'s fields, or with `keys` the names of
+    /// `get_post_custom_keys( $id )`, of a post of a type the extension may
+    /// read that the person acting may `edit_post`, as the extension of a
+    /// copy needs it. Any other post answers as none does, so the answer
+    /// never shows that one is there; so does a visitor, a person without a
+    /// request, and an action.
+    fn post_to_copy(
+        &self,
+        id: &Value,
+        readable: &(dyn Fn(&str) -> bool + Sync),
+        keys: bool,
+    ) -> Result<Value, String> {
+        let (Value::Int(id), Some(site)) = (id, self.2.site()) else {
+            return Err(UNSERVED.into());
+        };
+        let user = self.current();
+        if self.6.is_some() || user == 0 || *id <= 0 {
+            return Ok(Value::Null);
+        }
+        let id = id.cast_unsigned();
+        let found = tokio::task::block_in_place(|| {
+            let handle = Handle::current();
+            let reads = crate::reads::Reads::new(&site, handle.clone());
+            let post = reads.wait(site.db.post(id));
+            let post = post.filter(|post| readable(&post.post_type));
+            let ask = [Value::Int(id.cast_signed())];
+            let now = crate::now();
+            let may = post.is_some() && user_can((&site, handle, now), user, ("edit_post", &ask));
+            let meta = match (may, keys) {
+                (true, true) => reads.wait(site.db.object_meta(Meta::Post, id)),
+                _ => Vec::new(),
+            };
+            reads.finish().map(|()| (post.filter(|_| may), meta))
+        });
+        let (post, meta) = found.map_err(failed)?;
+        Ok(match (post, keys) {
+            (None, _) => Value::Null,
+            (Some(post), false) => reads::wp_post(&post),
+            (Some(_), true) => shown_meta(&meta),
+        })
     }
 
     /// `determine_locale()`, its filters not fired: the acting user's `locale`
@@ -1714,6 +1771,20 @@ impl hyscribe_ext::Site for Live {
         self.current()
     }
 
+    /// Any user's capability, as `user_can( $user, $capability )`: no user,
+    /// no capability, and nothing in an action, which has no request's site.
+    fn user_holds(&self, user: u64, capability: &str) -> bool {
+        let site = self.2.site();
+        let holds = |site: Arc<Site>| {
+            user_can(
+                (&site, Handle::current(), crate::now()),
+                user,
+                (capability, &[]),
+            )
+        };
+        self.6.is_none() && site.is_some_and(holds)
+    }
+
     /// The current user's own capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool {
         if self.4.rest_reader().is_some() {
@@ -1895,6 +1966,8 @@ impl hyscribe_ext::Site for Live {
                 hyscribe_ext::wp_rand_text(min, max).map(Value::Int)
             }
             Get(name, args) => match (name.as_str(), args.as_slice()) {
+                ("get_post", [id]) => self.post_to_copy(id, readable, false),
+                ("get_post_custom_keys", [id]) => self.post_to_copy(id, readable, true),
                 ("determine_locale", []) => self.determine_locale().map(Value::String),
                 ("switch_to_locale", [Value::String(locale)]) => self.switch_to_locale(locale),
                 // No switch is served, so there is none to go back from.
@@ -1942,6 +2015,7 @@ impl hyscribe_ext::Site for Live {
         let mut args = PostArgs::default();
         given(postarr, &mut args);
         let meta = meta_input(postarr);
+        let mut publish = false;
         let post_type = match new {
             NewPost::Own(own, terms) => {
                 let terms = terms
@@ -1951,12 +2025,29 @@ impl hyscribe_ext::Site for Live {
                 Some(own_type(own)?)
             }
             NewPost::Page => None,
+            NewPost::Other(other) => {
+                publish = other.publish;
+                args.post_type.clone_from(&other.post_type);
+                // `tax_input` replaces the default category the save gives, an
+                // empty list too, as PHP's `wp_set_post_terms()` does.
+                if let Some(ids) = &other.category {
+                    let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
+                    let ids = ids.join(",").into_bytes();
+                    args.tax_input.push((Taxonomy::Category, ids));
+                }
+                if let Some(tags) = &other.tags {
+                    args.tax_input.push((Taxonomy::PostTag, tags.clone()));
+                }
+                other.registered.as_ref().map(own_type).transpose()?
+            }
         };
+        let core = matches!(new, NewPost::Other(_)) && post_type.is_none();
         let (ctx, mut prepared) = self.ask(Box::new(move |write| {
             Box::pin(async move {
-                let ctx = posting.context(write).await?;
+                let ctx = posting.context(write, publish).await?;
                 let prepared = match &post_type {
                     Some(post_type) => wp_insert_post_data(write, &ctx, args, post_type).await?,
+                    None if core => wp_insert_core_post_data(write, &ctx, args).await?,
                     None => wp_insert_page_data(write, &ctx, args).await?,
                 };
                 Ok::<_, hyscribe_write::Error>((ctx, prepared))
@@ -1981,7 +2072,7 @@ impl hyscribe_ext::Site for Live {
         let (meta, changes) = (meta_input(postarr), postarr.clone());
         let (ctx, mut prepared) = self.ask(Box::new(move |write| {
             Box::pin(async move {
-                let ctx = posting.context(write).await?;
+                let ctx = posting.context(write, false).await?;
                 let change = |args: &mut PostArgs| given(&changes, args);
                 let id = id.cast_unsigned();
                 let prepared = wp_update_post_data(write, &ctx, id, &change, &post_type).await?;
@@ -2009,7 +2100,7 @@ impl hyscribe_ext::Site for Live {
         };
         self.ask(Box::new(move |write| {
             Box::pin(async move {
-                let ctx = posting.context(write).await?;
+                let ctx = posting.context(write, false).await?;
                 wp_remove_registered_post(write, &ctx, id, removal, &post_type).await
             })
         }))
@@ -2019,7 +2110,7 @@ impl hyscribe_ext::Site for Live {
         let posting = self.posting()?;
         self.ask(Box::new(move |write| {
             Box::pin(async move {
-                let ctx = posting.context(write).await?;
+                let ctx = posting.context(write, false).await?;
                 wp_untrash_page(write, &ctx, id).await
             })
         }))
@@ -2745,7 +2836,7 @@ impl Live {
         let file = file.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move {
-                let ctx = posting.context(write).await?;
+                let ctx = posting.context(write, false).await?;
                 wp_insert_attachment(write, &ctx, args, &file).await
             })
         }))

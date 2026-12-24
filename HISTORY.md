@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Posts of other types for extensions
+
+- Issue 95: duplication plugins insert a copy of a post, a page or another extension's type. [ADR 0036](docs/adr/0036-posts-of-other-types.md) (proposed) names each type in `[capabilities] other_posts`, approved per type, and runs the write only for a signed in person in a request, with the checks their own screens make; reading the source follows `edit_post`. Checked against PHP's duplicate action for each role.
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

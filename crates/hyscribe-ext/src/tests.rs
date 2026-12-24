@@ -471,6 +471,11 @@ impl Site for TestSite {
         self.user.load(Ordering::Relaxed)
     }
 
+    /// Another user holds what `set_caps` gave the current one, as user 3 does.
+    fn user_holds(&self, user: u64, capability: &str) -> bool {
+        user == 3 && self.user_can(capability, &[])
+    }
+
     /// `edit_posts` and any capabilities set by [`TestSite::set_caps`],
     /// and nothing while the option `ext_hooks` is `visitor`.
     fn user_can(&self, capability: &str, _: &[Value]) -> bool {
@@ -789,6 +794,7 @@ impl Site for TestSite {
                 ));
             }
             NewPost::Page => self.note(format!("insert page {postarr}")),
+            NewPost::Other(other) => self.note(format!("insert {postarr} as {other:?}")),
         }
         Ok(7)
     }
@@ -3963,7 +3969,7 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
         invalid("post_title is a string or a number"),
         invalid("meta_input is an object"),
         invalid("post_type is a string"),
-        denied("post type post is not in the manifest"),
+        denied("post type nav_menu_item is not in the manifest"),
         invalid("$postarr is an object"),
         invalid("not JSON"),
         r#"Err(SdkError::Failed("the database went away"))"#.into(),
@@ -4031,13 +4037,22 @@ fn posts_are_written_in_the_requests_the_grant_names() -> Result<(), Fault> {
         (round(&request, "ext_posts"), shop)
     };
     let action = rounds(None);
-    for kind in ["rest", "page"] {
-        assert_eq!(rounds(Some(kind)), action, "{kind}");
+    // A page insert in a request is the person's own (ADR 0036): with nobody
+    // signed in it is refused as that, not as an activation's alone.
+    let page = (
+        r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#,
+        r#"Err(SdkError::Denied("the person acting may not create page posts"))"#,
+    );
+    for kind in ["rest", "page", "admin"] {
+        let (round, shop) = rounds(Some(kind));
+        assert_eq!(round.replace(page.1, page.0), action.0, "{kind}");
+        assert_eq!(shop.replace(page.1, page.0), action.1, "{kind}");
     }
-    let refused = rounds(Some("admin"));
-    let denied = "posts are not written in a admin request: not in the manifest's [capabilities] post_writes";
+    let refused = rounds(Some("feed"));
+    let denied =
+        "posts are not written in a feed request: not in the manifest's [capabilities] post_writes";
     // Each write that reaches the grant is refused: posts, then terms.
-    assert_eq!(refused.0.matches(denied).count(), 11, "{}", refused.0);
+    assert_eq!(refused.0.matches(denied).count(), 12, "{}", refused.0);
     assert!(refused.1.matches(denied).count() >= 16, "{}", refused.1);
     Ok(())
 }

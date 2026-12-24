@@ -66,6 +66,7 @@ const LISTS: &[(&str, List)] = &[
     ("roles.core_capabilities", |g| &mut g.core_capabilities),
     ("roles.copy_from", |g| &mut g.copy_from),
     ("capabilities.core_posts", |g| &mut g.core_posts),
+    ("capabilities.other_posts", |g| &mut g.other_posts),
     ("capabilities.post_writes", |g| &mut g.post_writes),
     ("http.hosts", |g| &mut g.hosts),
     ("hooks.schedules", |g| &mut g.schedules),
@@ -186,6 +187,10 @@ pub const HEADINGS: &[(&str, &str)] = &[
         "WordPress posts it creates, or restores from the trash, on activation and upgrade",
     ),
     (
+        "capabilities.other_posts",
+        "Posts of other types it creates for the person using it",
+    ),
+    (
         "capabilities.post_writes",
         "Requests it writes its posts in",
     ),
@@ -290,6 +295,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.sessions" => crate::grants::SESSIONS.into(),
         "users.log_out" => crate::grants::LOG_OUT.into(),
         "users.capabilities" => "what any user may do".into(),
+        "capabilities.other_posts" => crate::grants::other_posts_words(name),
         "capabilities.salt_hmac" => crate::grants::SALT_HMAC.into(),
         "rest.own_nonce" => {
             let action = manifest.grants.nonce_action.as_deref().unwrap_or_default();
@@ -347,7 +353,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
-        "rest.api_keys" => true,
+        "rest.api_keys" | "capabilities.other_posts" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -548,6 +554,7 @@ fn every_field(grants: Grants, tables: Tables) {
         copy_from: _,
         editable_roles: _,
         core_posts: _,
+        other_posts: _,
         post_writes: _,
         hosts: _,
         dynamic_hosts: _,

@@ -240,6 +240,7 @@ impl Manifest {
                 copy_from: roles.names("copy_from"),
                 editable_roles: roles.flag("editable"),
                 core_posts: capabilities.names("core_posts"),
+                other_posts: capabilities.names("other_posts"),
                 post_writes: capabilities.names("post_writes"),
                 hosts: http.names("hosts"),
                 dynamic_hosts: http.flag("dynamic"),
@@ -411,6 +412,11 @@ impl Manifest {
             (
                 "[capabilities] post_writes",
                 &self.grants.post_writes,
+                POST_WRITES,
+            ),
+            (
+                "[capabilities] other_posts",
+                &self.grants.other_posts,
                 POST_WRITES,
             ),
             ("[comments] types", &self.grants.comment_types, COMMENTS),

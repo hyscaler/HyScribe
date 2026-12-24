@@ -5451,6 +5451,7 @@ mod clients;
 /// The cookies and headers extensions send and read, against PHP's, and
 /// what the page cache keeps of them.
 mod downloads;
+mod duplicates;
 mod headers;
 mod lists;
 mod terms;

@@ -801,3 +801,30 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
 
 #[cfg(test)]
 mod tests;
+
+/// A post as `WP_Post` holds its fields, for the extension of a copy.
+pub(super) fn wp_post(post: &Post) -> Value {
+    let text = |bytes: &[u8]| Value::String(bytes.to_vec());
+    let fields = [
+        ("ID", int(post.id)),
+        ("post_author", int(post.author)),
+        ("post_date", text(post.date.as_bytes())),
+        ("post_date_gmt", text(post.date_gmt.as_bytes())),
+        ("post_content", text(&post.content)),
+        ("post_title", text(&post.title)),
+        ("post_excerpt", text(&post.excerpt)),
+        ("post_status", text(post.status.as_bytes())),
+        ("comment_status", text(post.comment_status.as_bytes())),
+        ("ping_status", text(post.ping_status.as_bytes())),
+        ("post_password", text(&post.password)),
+        ("post_name", text(&post.name)),
+        ("post_modified", text(post.modified.as_bytes())),
+        ("post_modified_gmt", text(post.modified_gmt.as_bytes())),
+        ("post_parent", int(post.parent)),
+        ("menu_order", Value::Int(post.menu_order)),
+        ("post_type", text(post.post_type.as_bytes())),
+        ("post_mime_type", text(post.mime_type.as_bytes())),
+    ];
+    let keyed = |(key, value): (&str, Value)| (Key::String(key.as_bytes().to_vec()), value);
+    Value::Array(fields.into_iter().map(keyed).collect())
+}

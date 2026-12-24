@@ -3899,3 +3899,295 @@ fn a_page_is_untrashed_only_where_granted() {
 fn strings_of(names: &[&str]) -> std::collections::BTreeSet<String> {
     names.iter().map(|name| name.to_string()).collect()
 }
+
+/// An insert of a post of another type, for the person acting: refused for
+/// a visitor, in an action and without the grant, and held to what the
+/// person may do.
+#[test]
+fn a_post_of_another_type_is_written_for_the_person() {
+    let grants = crate::Grants {
+        other_posts: strings(["post", "page"]),
+        post_writes: strings(["rest"]),
+        meta: strings(["_ext_kept"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants, test_site.clone());
+    let state = store.data();
+    let insert = |postarr: &str| insert_post(state, postarr);
+    let denied = |why: &str| matches!(insert_post(state, r#"{"post_type":"post","post_title":"T"}"#), Err(SdkError::Denied(found)) if found.contains(why));
+    // An action has no person: the post is none of the extension's own.
+    assert!(denied("is not in the manifest"));
+    test_site.set_option("ext_serving", "page");
+    assert!(denied("not written in a page request"));
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(0);
+    assert!(denied("no one is signed in"));
+    test_site.set_user(2);
+    // `edit_posts` is held, `publish_posts` and `edit_others_posts` are not.
+    let post = r#"{"post_type":"post","post_title":"T","post_content":"C"}"#;
+    assert_eq!(insert(post), Ok(7));
+    let refused = |postarr: &str, why: &str| {
+        assert!(
+            matches!(insert(postarr), Err(SdkError::Denied(found)) if found.contains(why)),
+            "{postarr}"
+        );
+    };
+    refused(
+        r#"{"post_type":"post","post_status":"publish"}"#,
+        "may not publish",
+    );
+    refused(
+        r#"{"post_type":"post","post_status":"private"}"#,
+        "may not publish",
+    );
+    refused(
+        r#"{"post_type":"post","post_password":"x"}"#,
+        "may not publish",
+    );
+    refused(
+        r#"{"post_type":"post","post_date":"2026-12-24 00:00:00"}"#,
+        "may not publish",
+    );
+    refused(r#"{"post_type":"post","post_author":5}"#, "author");
+    refused(
+        r#"{"post_type":"post","meta_input":{"_wp_attached_file":"x"}}"#,
+        "own meta",
+    );
+    refused(
+        r#"{"post_type":"post","meta_input":{"_edit_lock":"x"}}"#,
+        "own meta",
+    );
+    refused(
+        r#"{"post_type":"post","meta_input":{"_other":"x"}}"#,
+        "not in the manifest",
+    );
+    // Own author, meta the screen shows and a protected key the manifest names.
+    assert_eq!(
+        insert(
+            r#"{"post_type":"post","post_author":2,"meta_input":{"color":"red","_ext_kept":"1"}}"#
+        ),
+        Ok(7)
+    );
+    let invalid = |postarr: &str| {
+        assert!(
+            matches!(insert(postarr), Err(SdkError::Invalid(_))),
+            "{postarr}"
+        )
+    };
+    invalid(r#"{"post_type":"post","post_status":"trash"}"#);
+    invalid(r#"{"post_type":"post","post_author":"x"}"#);
+    invalid(r#"{"post_type":"post","tax_input":{"genre":[1]}}"#);
+    test_site.set_caps(&["edit_pages"]);
+    invalid(r#"{"post_type":"page","tax_input":{"category":[1]}}"#);
+    test_site.set_caps(&[]);
+    invalid(r#"{"post_type":"post","tax_input":{"category":["x"]}}"#);
+    invalid(r#"{"post_type":"post","tax_input":{"post_tag":["a,b"]}}"#);
+    invalid(r#"{"post_type":"post","tax_input":"x"}"#);
+    invalid(r#"{"post_type":"post","tax_input":{"post_tag":[1]}}"#);
+    invalid(r#"{"post_type":"post","tax_input":{"category":5}}"#);
+    invalid(r#"{"post_type":"post","meta_input":{"_thumbnail_id":"x"}}"#);
+    invalid(r#"{"post_type":"post","meta_input":{"_thumbnail_id":1}}"#);
+    invalid(r#"{"post_type":"post","meta_input":5}"#);
+    invalid(r#"{"post_type":"post","post_parent":"x"}"#);
+    invalid(r#"{"post_type":"post","ID":4}"#);
+    // Terms the person may assign cross.
+    assert_eq!(
+        insert(r#"{"post_type":"post","tax_input":{"category":[3,0],"post_tag":["a","b"]}}"#),
+        Ok(7)
+    );
+    assert_eq!(
+        insert(r#"{"post_type":"post","tax_input":{"post_tag":"a, b"}}"#),
+        Ok(7)
+    );
+    refused(
+        r#"{"post_type":"post","post_parent":45}"#,
+        "read that parent",
+    );
+    // A type that is not named is not written.
+    let page = r#"{"post_type":"product"}"#;
+    assert!(matches!(
+        insert(page),
+        Err(SdkError::Failed(_) | SdkError::Denied(_) | SdkError::Invalid(_))
+    ));
+    // Someone who may publish and edit others' posts does.
+    test_site.set_caps(&["publish_posts", "edit_others_posts"]);
+    assert_eq!(
+        insert(r#"{"post_type":"post","post_status":"publish","post_author":3}"#),
+        Ok(7)
+    );
+    refused(r#"{"post_type":"post","post_author":4}"#, "author");
+    let notes = test_site.logged();
+    assert!(notes.iter().any(|note| note.contains("OtherPost {")));
+    assert!(notes.iter().any(|note| note.contains("publish: true")));
+}
+
+/// A custom field of a post the person may edit is read without a key in
+/// the manifest; protected keys, other kinds, visitors and posts of a type
+/// the extension may not read still need it.
+#[test]
+fn the_custom_fields_of_an_editable_post_are_read() {
+    let grants = crate::Grants {
+        other_posts: strings(["post"]),
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants, test_site.clone());
+    let state = store.data();
+    let shown = |kind, id, key: &str| others::screen_meta(state, kind, id, key);
+    assert!(!shown(ObjectKind::Post, 1, "color"));
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(2);
+    assert!(!shown(ObjectKind::Post, 1, "color"));
+    test_site.set_caps(&["edit_post"]);
+    assert!(shown(ObjectKind::Post, 1, "color"));
+    assert!(!shown(ObjectKind::Post, 1, "_color"));
+    assert!(!shown(ObjectKind::Post, 1, "session_tokens"));
+    assert!(!shown(ObjectKind::User, 1, "color"));
+    assert!(!shown(ObjectKind::Post, 3, "color"));
+    assert!(!shown(ObjectKind::Post, 404, "color"));
+    // The read goes through for the person, and is denied once nobody acts.
+    let read = || get_meta(state, (ObjectKind::Post, 1, "color".into()));
+    assert_eq!(read(), Ok(Vec::new()));
+    test_site.set_user(0);
+    assert!(!shown(ObjectKind::Post, 1, "color"));
+    assert!(matches!(read(), Err(SdkError::Denied(_))));
+}
+
+/// A type another extension registered is found with its taxonomies and
+/// statuses; WordPress's own and unknown ones are not.
+#[test]
+fn a_type_of_another_extension_is_found() {
+    use crate::extension::{Registrations, Taxonomy};
+    let mut other = Registrations::default();
+    other
+        .post_types
+        .push(("product".into(), Value::Array(Vec::new())));
+    other.taxonomies.push(Taxonomy {
+        name: "brand".into(),
+        object_types: vec!["product".into()],
+        args: Value::Array(Vec::new()),
+    });
+    other.taxonomies.push(Taxonomy {
+        name: "tag".into(),
+        object_types: vec!["review".into()],
+        args: Value::Array(Vec::new()),
+    });
+    other
+        .post_statuses
+        .push(("on_hold".into(), Value::Array(Vec::new())));
+    let empty = Registrations::default();
+    let both = [&empty, &other];
+    assert_eq!(others::registered_in(both.into_iter(), "post"), Ok(None));
+    assert_eq!(others::registered_in(both.into_iter(), "page"), Ok(None));
+    let found = others::registered_in(both.into_iter(), "product")
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.name, "product");
+    let brands: Vec<&str> = found.taxonomies.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(brands, ["brand"]);
+    assert_eq!(found.statuses, ["on_hold"]);
+    assert!(matches!(
+        others::registered_in(both.into_iter(), "review"),
+        Err(SdkError::Invalid(_))
+    ));
+}
+
+/// A post of another extension's type is written with that type's own
+/// capabilities and the statuses its writes serve.
+#[test]
+fn a_post_of_a_registered_type_is_written_for_the_person() {
+    let grants = crate::Grants {
+        other_posts: strings(["post"]),
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, site) = live_over(grants, test_site.clone());
+    let state = store.data();
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(2);
+    let own = || crate::OwnType {
+        name: "product".into(),
+        args: Value::Array(Vec::new()),
+        taxonomies: Vec::new(),
+        statuses: vec!["on_hold".into()],
+    };
+    let insert = |postarr: &str| {
+        let postarr = json(postarr).unwrap();
+        others::insert_for(state, site.as_ref(), Some(own()), postarr, "product")
+    };
+    test_site.set_caps(&["create_posts", "edit_posts"]);
+    assert_eq!(insert(r#"{"post_type":"product","post_title":"A"}"#), Ok(7));
+    let pending = insert(r#"{"post_type":"product","post_status":"pending"}"#);
+    assert!(matches!(pending, Err(SdkError::Invalid(_))), "{pending:?}");
+    let held = insert(r#"{"post_type":"product","post_status":"on_hold"}"#);
+    assert!(matches!(held, Err(SdkError::Invalid(_))), "{held:?}");
+    let publish = insert(r#"{"post_type":"product","post_status":"publish"}"#);
+    assert!(
+        matches!(publish, Err(SdkError::Denied(why)) if why.contains("may not publish")),
+        "publishing takes the type's own capability"
+    );
+    test_site.set_caps(&[]);
+    // A type's own capabilities decide, not `edit_posts` of posts.
+    let created = insert(r#"{"post_type":"product"}"#);
+    assert!(
+        matches!(created, Err(SdkError::Denied(_)) | Ok(_)),
+        "{created:?}"
+    );
+    // No person in an action.
+    let grants = crate::Grants {
+        other_posts: strings(["post"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    let post = json(r#"{"post_type":"post"}"#).unwrap();
+    let in_action = others::insert(store.data(), post, "post");
+    assert!(
+        matches!(&in_action, Err(SdkError::Denied(why)) if why.contains("not in an action")),
+        "{in_action:?}"
+    );
+}
+
+/// The terms, authors and meta of a copy are bounded, and a source's reads
+/// need the grant.
+#[test]
+fn the_terms_of_a_copy_are_bounded() {
+    let grants = crate::Grants {
+        other_posts: strings(["post"]),
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants, test_site.clone());
+    let state = store.data();
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(2);
+    let many: Vec<String> = (1..=101).map(|n| n.to_string()).collect();
+    let postarr = format!(
+        r#"{{"post_type":"post","tax_input":{{"category":[{}]}}}}"#,
+        many.join(",")
+    );
+    assert!(matches!(
+        insert_post(state, &postarr),
+        Err(SdkError::Invalid(why)) if why.contains("at most 100")
+    ));
+    let author = r#"{"post_type":"post","post_author":[1]}"#;
+    assert!(matches!(
+        insert_post(state, author),
+        Err(SdkError::Invalid(_))
+    ));
+    let thumbnail = r#"{"post_type":"post","meta_input":{"_thumbnail_id":[1]}}"#;
+    assert!(matches!(
+        insert_post(state, thumbnail),
+        Err(SdkError::Invalid(_))
+    ));
+    // Without any grant for another type the source is not read.
+    let none = crate::Grants::default();
+    let (store, _request, _site) = live_over(none, crate::tests::TestSite::new());
+    let denied = read_grants(store.data(), "get_post", &[]);
+    assert!(matches!(denied, Err(SdkError::Denied(why)) if why.contains("other_posts")));
+    let denied = read_grants(store.data(), "get_post_custom_keys", &[]);
+    assert!(matches!(denied, Err(SdkError::Denied(_))));
+}

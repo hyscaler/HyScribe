@@ -238,6 +238,7 @@ hyscribe_sdk::callbacks! {
         AjaxFiles => ajax_files,
         Accounts => accounts_round,
         AjaxAccount => ajax_account,
+        AjaxDuplicate => ajax_duplicate,
         Keep => keep_round,
     }
 }
@@ -6580,7 +6581,7 @@ fn posts_round(_: Vec<Value>) -> Answer {
         &posts::insert(r#"{"post_type":"ext_item","post_title":["A"]}"#),
         &posts::insert(r#"{"post_type":"ext_item","meta_input":"x"}"#),
         &posts::insert(r#"{"post_type":1}"#),
-        &posts::insert("{}"),
+        &posts::insert(r#"{"post_type":"nav_menu_item"}"#),
         &posts::insert("1"),
         &posts::insert("{"),
         &posts::insert(r#"{"post_type":"ext_item","post_title":"fail"}"#),
@@ -6731,6 +6732,229 @@ fn ajax_account(_: Vec<Value>) -> Answer {
             _ => "nobody".into(),
         },
     };
+    let data = json::object(&[("answer", &json::string(&answer))]);
+    hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// A JSON value, as far as the host's answers need it.
+enum Json {
+    Null,
+    Num(i64),
+    Str(String),
+    List(Vec<Json>),
+    Object(Vec<(String, Json)>),
+}
+
+impl Json {
+    fn field(&self, name: &str) -> Option<&Json> {
+        match self {
+            Json::Object(fields) => fields.iter().find(|(key, _)| key == name).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// The text, or a number as text; empty for anything else.
+    fn text(&self) -> String {
+        match self {
+            Json::Str(text) => text.clone(),
+            Json::Num(n) => n.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    fn items(&self) -> &[Json] {
+        match self {
+            Json::List(items) => items,
+            _ => &[],
+        }
+    }
+}
+
+/// The JSON `text` holds, at most eight levels deep.
+fn parse_json(text: &str) -> Option<Json> {
+    fn value(b: &[u8], at: &mut usize, depth: u8) -> Option<Json> {
+        if depth > 8 {
+            return None;
+        }
+        match *b.get(*at)? {
+            b'n' => {
+                *at += 4;
+                Some(Json::Null)
+            }
+            b't' | b'f' => None,
+            b'"' => string(b, at).map(Json::Str),
+            b'[' => {
+                *at += 1;
+                let mut items = Vec::new();
+                while *b.get(*at)? != b']' {
+                    items.push(value(b, at, depth + 1)?);
+                    if *b.get(*at)? == b',' {
+                        *at += 1;
+                    }
+                }
+                *at += 1;
+                Some(Json::List(items))
+            }
+            b'{' => {
+                *at += 1;
+                let mut fields = Vec::new();
+                while *b.get(*at)? != b'}' {
+                    let key = string(b, at)?;
+                    if *b.get(*at)? != b':' {
+                        return None;
+                    }
+                    *at += 1;
+                    fields.push((key, value(b, at, depth + 1)?));
+                    if *b.get(*at)? == b',' {
+                        *at += 1;
+                    }
+                }
+                *at += 1;
+                Some(Json::Object(fields))
+            }
+            _ => {
+                let start = *at;
+                while b.get(*at).is_some_and(|c| c.is_ascii_digit() || *c == b'-') {
+                    *at += 1;
+                }
+                core::str::from_utf8(&b[start..*at]).ok()?.parse().ok().map(Json::Num)
+            }
+        }
+    }
+    fn string(b: &[u8], at: &mut usize) -> Option<String> {
+        *at += 1;
+        let mut units: Vec<u16> = Vec::new();
+        let mut out = String::new();
+        let flush = |units: &mut Vec<u16>, out: &mut String| {
+            out.extend(char::decode_utf16(units.drain(..)).map(|c| c.unwrap_or('\u{fffd}')));
+        };
+        loop {
+            let c = *b.get(*at)?;
+            *at += 1;
+            match c {
+                b'"' => {
+                    flush(&mut units, &mut out);
+                    return Some(out);
+                }
+                b'\\' => {
+                    let e = *b.get(*at)?;
+                    *at += 1;
+                    if e == b'u' {
+                        let hex = core::str::from_utf8(b.get(*at..*at + 4)?).ok()?;
+                        units.push(u16::from_str_radix(hex, 16).ok()?);
+                        *at += 4;
+                        continue;
+                    }
+                    flush(&mut units, &mut out);
+                    out.push(match e {
+                        b'n' => '\n',
+                        b'r' => '\r',
+                        b't' => '\t',
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
+                        other => char::from(other),
+                    });
+                }
+                _ => {
+                    flush(&mut units, &mut out);
+                    let start = *at - 1;
+                    let mut end = *at;
+                    while b.get(end).is_some_and(|c| !matches!(c, b'"' | b'\\')) {
+                        end += 1;
+                    }
+                    out.push_str(core::str::from_utf8(&b[start..end]).ok()?);
+                    *at = end;
+                }
+            }
+        }
+    }
+    let mut at = 0;
+    value(text.as_bytes(), &mut at, 0)
+}
+
+/// `wp_slash()` of a text, as `$postarr` crosses.
+fn slashed(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if matches!(c, '\\' | '\'' | '"') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// What a duplicate action answers for the post `id`: the copy a duplicator
+/// makes of a post the person may edit, as the PHP plugin makes it.
+fn duplicate(id: u64, status: &str, author: Option<u64>) -> Result<String, SdkError> {
+    let source = context::get("get_post", &[Value::Int(id as i64)])?;
+    let Value::Json(source) = source else {
+        return Ok("none".into());
+    };
+    let source = parse_json(&source).ok_or(SdkError::Failed("the post".into()))?;
+    let field = |name: &str| source.field(name).map(Json::text).unwrap_or_default();
+    let post_type = field("post_type");
+    let mut meta_input: Vec<(String, String)> = Vec::new();
+    if let Value::Json(keys) = context::get("get_post_custom_keys", &[Value::Int(id as i64)])? {
+        for key in parse_json(&keys).iter().flat_map(|keys| keys.items()) {
+            let key = key.text();
+            let first = meta::get(ObjectKind::Post, id, &key)?.into_iter().next();
+            let first = match first {
+                Some(Value::Text(text)) => text,
+                Some(Value::Int(n)) => n.to_string(),
+                _ => continue,
+            };
+            meta_input.push((key, first));
+        }
+    }
+    let thumbnail = meta::get(ObjectKind::Post, id, "_thumbnail_id")?;
+    if let Some(Value::Text(thumbnail)) = thumbnail.into_iter().next() {
+        meta_input.push(("_thumbnail_id".into(), thumbnail));
+    }
+    let text = |name: &str, value: &str| format!("\"{name}\":{}", json::string(&slashed(value)));
+    let mut parts = vec![
+        text("post_type", &post_type),
+        text("post_title", &field("post_title")),
+        text("post_content", &field("post_content")),
+        text("post_excerpt", &field("post_excerpt")),
+        text("post_status", status),
+        text("comment_status", &field("comment_status")),
+        text("ping_status", &field("ping_status")),
+        format!("\"post_parent\":{}", int(&field("post_parent"))),
+        format!("\"menu_order\":{}", field("menu_order").parse::<i64>().unwrap_or(0)),
+    ];
+    if let Some(author) = author {
+        parts.push(format!("\"post_author\":{author}"));
+    }
+    let meta: Vec<String> = meta_input.iter().map(|(k, v)| format!("{}:{}", json::string(k), json::string(&slashed(v)))).collect();
+    parts.push(format!("\"meta_input\":{{{}}}", meta.join(",")));
+    if post_type == "post" {
+        let terms = |taxonomy: &str, field: &str| -> Result<Vec<String>, SdkError> {
+            let found = context::get("get_the_terms", &[Value::Int(id as i64), Value::Text(taxonomy.into())])?;
+            let Value::Json(found) = found else { return Ok(Vec::new()) };
+            let found = parse_json(&found);
+            Ok(found.iter().flat_map(|terms| terms.items()).map(|term| term.field(field).map(Json::text).unwrap_or_default()).collect())
+        };
+        let categories = terms("category", "term_id")?.join(",");
+        let tags: Vec<String> = terms("post_tag", "name")?.iter().map(|tag| json::string(&slashed(tag))).collect();
+        parts.push(format!("\"tax_input\":{{\"category\":[{categories}],\"post_tag\":[{}]}}", tags.join(",")));
+    }
+    let postarr = format!("{{{}}}", parts.join(","));
+    match posts::insert(&postarr) {
+        Ok(_) => Ok("done".into()),
+        Err(SdkError::Denied(_)) => Ok("denied".into()),
+        Err(other) => Err(other),
+    }
+}
+
+/// `wp_ajax_ext_duplicate`: a duplicator's copy of a post, `id`, in the
+/// `status` posted and, with `author`, for that user.
+fn ajax_duplicate(_: Vec<Value>) -> Answer {
+    let id = int(&posted("id").unwrap_or_default());
+    let status = posted("status").unwrap_or("draft".into());
+    let author = posted("author").map(|author| int(&author));
+    let answer = duplicate(id, &status, author).map_err(why)?;
     let data = json::object(&[("answer", &json::string(&answer))]);
     hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
     Ok(Value::Null)
@@ -8182,6 +8406,8 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_cookie", Cb::AjaxCookie),
             ("wp_ajax_ext_account", Cb::AjaxAccount),
             ("wp_ajax_nopriv_ext_account", Cb::AjaxAccount),
+            ("wp_ajax_ext_duplicate", Cb::AjaxDuplicate),
+            ("wp_ajax_nopriv_ext_duplicate", Cb::AjaxDuplicate),
             ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
             ("wp_ajax_heartbeat", Cb::AjaxDie),

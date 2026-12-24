@@ -1,8 +1,10 @@
 # Progress
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## Current phase
+
+**Template tag filters, `init` and term queries for extensions (2026-12-25).** `excerpt_length`, `excerpt_more`, `the_content_more_link`, `get_calendar`, `get_the_archive_title_prefix` and `get_the_archive_title` reach the extensions where PHP applies them (the core callbacks WordPress adds as it renders run after an extension's of the same priority), and `init` fires on every front end, hs-admin, REST, `admin-ajax.php` and cron request after `after_setup_theme`, only where an extension hooks it. `get_terms()` takes `search`, `slug`, `name` and `child_of` in bounds and `get_term_children()` lists what is below a term, as PHP answers; `login_head`, `login_footer`, `wp_body_open`, `wp_footer` and the roles an extension may assign are compared with PHP through the test extension (`reference/plugins/values-golden.sh`, the lifecycle, reads and `extension.list` goldens). `rss_widget_feed_link` is not applied, as the RSS widget is not ported.
 
 **Media trash, featured images and attachment references over REST (2026-12-24).** With `MEDIA_TRASH` on, `DELETE /wp/v2/media/<id>` without `force` moves the attachment to the trash (a second delete answers 410), and a status update brings it back, each as PHP answers a visitor and every role (`reference/rest/media-trash.list`, 32 requests). `featured_media` on a media update is validated and left alone and a negative `post` is no parent, as PHP does; both were 501. Deleting an attachment removes the custom logo and its header text, the header and background images that are its URL and the Site Logo that is its ID, leaves the site icon, and removes the `_wp_attachment_edit_root_id` of the attachments edited from it, as PHP 7.2 does (`reference/writes/actions-media-rest.php`, 12 actions). Posts' `featured_media`, the categories' and tags' creation from the editor and what a user who may not edit the post or assign terms is answered were already as PHP's, now recorded in `media-writes.list` and `term-writes.list` as well. Media routes allow no batches in PHP either.
 

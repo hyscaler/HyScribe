@@ -3204,7 +3204,12 @@ impl cron::Extensions for Cron {
             );
             if let Ok(mut acted) = made.await {
                 let hook = hook.to_string();
+                // `wp-cron.php` loads WordPress, which fires `init`, before it runs
+                // an event; each event has an instance of its extensions.
                 let run: Run = Box::new(move |request| {
+                    if request.attached("init") {
+                        request.action("init", &[]);
+                    }
                     request.action(&hook, &args);
                     None
                 });
@@ -3246,8 +3251,10 @@ pub(crate) fn admin_request(path: &str) -> bool {
 /// `after_setup_theme`, fired once the extensions are loaded as
 /// `wp-settings.php` fires it once the theme's `functions.php` is: the
 /// features their callbacks add are the request's (ADR 0023), core adding
-/// the block widgets editor at priority 1; then `widgets_init`, which
-/// `init` fires next, where the sidebars are registered.
+/// the block widgets editor at priority 1; then `widgets_init`, where the
+/// sidebars are registered, and `init`, on every request as PHP fires them,
+/// before `wp_loaded`, `parse_request`, `admin_init` and any REST route or
+/// Ajax action.
 pub(crate) fn after_setup_theme(theme: &theme::Theme) {
     tokio::task::block_in_place(|| {
         let setup = hooks::Core::at(1, || {
@@ -3256,6 +3263,7 @@ pub(crate) fn after_setup_theme(theme: &theme::Theme) {
         });
         hooks::do_action_printing("after_setup_theme", &[], vec![setup]);
         hooks::do_action("widgets_init", &[]);
+        hooks::do_action("init", &[]);
     });
 }
 

@@ -62,8 +62,8 @@ impl<'a> Rendering<'a> {
     }
 
     /// The `get_the_excerpt` filters of `$post->post_excerpt`, with
-    /// `excerpt_length` as `length`, then the `the_excerpt` filters.
-    pub fn the_excerpt(&mut self, post: &Post, length: i64) -> Vec<u8> {
+    /// the request's `excerpt_length` as `length`, then the `the_excerpt` filters.
+    pub fn the_excerpt(&mut self, post: &Post, length: Option<i64>) -> Vec<u8> {
         let renderer = &mut self.renderer;
         renderer.context.post_id = Some(post.id);
         renderer.attachment = attachment(post);

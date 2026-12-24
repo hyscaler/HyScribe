@@ -5366,6 +5366,7 @@ async fn term_template_matches_php() {
                         .iter()
                         .map(|(_, id)| id.to_int().unsigned_abs())
                         .collect(),
+                    ..TermArgs::default()
                 };
                 let ids: Vec<String> = get_terms(&reads, &args)
                     .iter()

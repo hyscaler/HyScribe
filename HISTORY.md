@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Template tag filters, `init` and term queries for extensions
+
+- Checked against PHP 7.2 through the test extension: `robots_txt`, `login_head`, `login_footer`, `wp_body_open` and `wp_footer` were already served and only lacked comparisons; `wp_nav_menu_objects` and the roles an extension may assign (`roles::editable()`) needed no change. `excerpt_length`, `excerpt_more`, `the_content_more_link`, `get_calendar` and the archive title's prefix and title filters were never applied, `init` never fired, and `get_terms()` refused `search`, `slug`, `name` and `child_of`.
+- The filters are applied where PHP applies them, with the callbacks WordPress adds as it renders (the post excerpt block's, the latest posts block's, the REST API's `excerpt_length`, the embed's `excerpt_more`, the query title block's empty prefix) run after an extension's of the same priority. `init` fires once at the end of `after_setup_theme` on every kind of request and before each cron event, and costs nothing where no extension hooks it; it is not the `init` export that registers an extension's types. `search` is a string of at most 200 bytes ("0" and "" are none), `slug` and `name` a string or at most 100, `child_of` an ID, all bound as values; `get_term_children()` is a new read in PHP's order that cuts a loop of parents. `rss_widget_feed_link` waits for the RSS widget.
+- `reference/plugins/values-golden.sh` records a `template` state (a post with a more mark, the archives' titles, a calendar page, the REST excerpts) and the login screens; the lifecycle, reads and `extension.list` goldens gained `init`, the new term arguments and `basics/hooks`.
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

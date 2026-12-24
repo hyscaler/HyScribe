@@ -11,7 +11,7 @@ use hyscribe_phpser::{Key, Value, absint, is_empty_string, isset};
 use crate::blocks::Block;
 use crate::core_blocks::prepared;
 use crate::date;
-use crate::excerpt::EXCERPT_MORE;
+use crate::excerpt::{Added, EXCERPT_MORE, excerpt_length};
 use crate::formatting::{CORE_SHORTCODE_TAGS, sanitize_title, wptexturize};
 use crate::permalinks::permalink;
 use crate::post::listed_title;
@@ -73,9 +73,17 @@ impl Renderer<'_> {
             if excerpt {
                 // the_post(): the excerpt's embeds are the listed post's.
                 let outer = self.context.post_id.replace(post.id);
-                let mut text = self.excerpt(&post, length, EXCERPT_MORE);
+                // The block's `excerpt_length` callback, added at priority 20
+                // as it renders, and asked for again beside the ending.
+                let own = Some((21, length));
+                let added = Added {
+                    length: own,
+                    more: None,
+                };
+                let mut text = self.excerpt(&post, &added);
                 self.context.post_id = outer;
-                if let Some(kept) = text.strip_suffix(EXCERPT_MORE) {
+                let kept = text.strip_suffix(EXCERPT_MORE);
+                if let Some(kept) = kept.filter(|_| excerpt_length(length, own) <= length) {
                     text = [
                         kept,
                         "… <a class=\"wp-block-latest-posts__read-more\" href=\"".as_bytes(),

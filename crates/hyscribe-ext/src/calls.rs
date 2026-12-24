@@ -4806,6 +4806,7 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
         "get_terms" => taxonomy(args.first().and_then(|args| args.get_str("taxonomy"))),
         "taxonomy_exists" | "get_taxonomy" => taxonomy(args.first()),
         "get_term_by" => taxonomy(args.get(2)),
+        "get_term_children" => taxonomy(args.get(1)),
         // Each answer lists only the taxonomies it may read.
         "get_taxonomies" | "get_object_taxonomies" => Ok(()),
         "user_can" => state.grants.user_capabilities().map_err(denied),

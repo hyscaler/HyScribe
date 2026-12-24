@@ -252,9 +252,9 @@ fn actions_run_core_before_callbacks_of_each_priority() -> Result<(), Fault> {
     assert_eq!(request.0.did_action(0, "ext_chain"), 1);
     let mut asked = Vec::new();
     let mut core = |upto: Option<i32>| asked.push(upto);
-    request.acting("wp_body_open", &[], &mut core);
+    request.acting("wp_print_footer_scripts", &[], &mut core);
     assert_eq!(asked, [None]);
-    assert_eq!(request.0.did_action(0, "wp_body_open"), 1);
+    assert_eq!(request.0.did_action(0, "wp_print_footer_scripts"), 1);
     Ok(())
 }
 

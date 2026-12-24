@@ -86,6 +86,7 @@ POST	/?rest_route=/ext/v1/form	agent
 GET	/?rest_route=/ext/v1/context
 GET	/?rest_route=/ext/v1/basics/urls
 GET	/?rest_route=/ext/v1/basics/nope
+GET	/?rest_route=/ext/v1/basics/hooks
 GET	/?rest_route=/ext/v1/basics/context
 GET	/?rest_route=/ext/v1/basics/site
 GET	/?rest_route=/ext/v1/basics/users
@@ -93,6 +94,7 @@ GET	/?rest_route=/ext/v1/basics/caps
 POST	/?rest_route=/ext/v1/basics/write
 GET	/?rest_route=/ext/v1/basics/uploads	skip=administrator+editor+author+contributor+subscriber
 POST	/wp-admin/admin-ajax.php	form	action=ext_ping&n=2
+POST	/wp-admin/admin-ajax.php	form	action=ext_hooks
 POST	/wp-admin/admin-ajax.php	form	action=ext_echo
 POST	/wp-admin/admin-ajax.php?_ajax_nonce=%nonce%	form,skip=visitor	action=ext_nonce
 POST	/wp-admin/admin-ajax.php?_ajax_nonce=0	form,skip=visitor	action=ext_nonce

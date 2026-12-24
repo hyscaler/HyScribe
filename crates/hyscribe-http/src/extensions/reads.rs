@@ -6,6 +6,8 @@
 //! taxonomy and user grants; here a post is read of a readable type, a user
 //! when public on the site, and a list up to its `number`.
 
+use std::collections::{HashMap, HashSet};
+
 use hyscribe_ext::lists::{MOST, UserList, ascending, only, page};
 use hyscribe_kses::{esc_attr, strip_tags};
 use hyscribe_model::{
@@ -55,6 +57,7 @@ pub(super) const NAMES: &[&str] = &[
     "get_taxonomies",
     "get_object_taxonomies",
     "get_term_by",
+    "get_term_children",
     "user_can",
 ];
 
@@ -244,6 +247,10 @@ pub(super) fn answer(
                     Value::Array(terms.iter().map(keyed).collect())
                 }
             }
+        }
+        ("get_term_children", [Value::Int(id), Value::String(name)]) => {
+            let taxonomy = known(reads, &String::from_utf8_lossy(name)).ok_or(UNSERVED)?;
+            term_children(reads, *id, &taxonomy)
         }
         ("taxonomy_exists", [Value::String(name)]) => {
             Value::Bool(known(reads, &String::from_utf8_lossy(name)).is_some())
@@ -732,6 +739,78 @@ pub(super) fn role_names(caps: Option<Vec<u8>>, defined: &[(Key, Value)]) -> Val
     list(roles.map(|role| Value::String(role.to_php_string())))
 }
 
+/// The most bytes of a search, a name or a slug: no column holds more.
+const MOST_TEXT: usize = 200;
+
+/// The most names or slugs one `get_terms()` call lists.
+const MOST_NAMES: usize = 100;
+
+/// A search, a name or a slug a term is compared with: UTF-8 within a
+/// column's width.
+fn term_text(text: &[u8]) -> Result<&str, &'static str> {
+    let text = std::str::from_utf8(text).map_err(|_| UNSERVED)?;
+    (text.len() <= MOST_TEXT).then_some(text).ok_or(UNSERVED)
+}
+
+/// The strings of a `name` or a `slug`, `(array) $value` of one, or a list of
+/// at most [`MOST_NAMES`]; none for what `empty()` takes for no argument.
+fn texts(value: Option<&Value>) -> Result<Vec<&[u8]>, &'static str> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::String(text)) if is_empty_string(text) => Ok(Vec::new()),
+        Some(Value::String(text)) => Ok(vec![text]),
+        Some(Value::Array(items)) if items.len() <= MOST_NAMES => items
+            .iter()
+            .map(|(_, item)| match item {
+                Value::String(text) => Ok(&text[..]),
+                _ => Err(UNSERVED),
+            })
+            .collect(),
+        Some(_) => Err(UNSERVED),
+    }
+}
+
+/// `get_term_children( $id, $taxonomy )` of a taxonomy, the IDs below `id`.
+fn term_children(reads: &Reads<'_>, id: i64, taxonomy: &Known) -> Value {
+    let terms = match taxonomy.hierarchical {
+        true => reads.taxonomy_terms(&taxonomy.name),
+        false => Vec::new(),
+    };
+    let tree: Vec<(u64, u64)> = terms.iter().map(|term| (term.id, term.parent)).collect();
+    // No term has the parent 0 or less, where PHP's hierarchy keeps none.
+    let found = descendants(u64::try_from(id).unwrap_or(0), tree);
+    list(found.into_iter().map(int))
+}
+
+/// The terms below `id` of a tree of `(id, parent)` pairs: each parent's
+/// children, in the order of their IDs, before those under them. A loop of
+/// parents is cut where it returns to a term seen.
+fn descendants(id: u64, mut tree: Vec<(u64, u64)>) -> Vec<u64> {
+    tree.sort_unstable();
+    let mut kids: HashMap<u64, Vec<u64>> = HashMap::new();
+    for (term, parent) in tree.into_iter().filter(|&(_, parent)| parent > 0) {
+        kids.entry(parent).or_default().push(term);
+    }
+    let mut found: Vec<u64> = Vec::new();
+    let mut seen = HashSet::from([id]);
+    let mut open: Vec<std::slice::Iter<'_, u64>> = Vec::new();
+    if let Some(direct) = kids.get(&id) {
+        found.extend(direct);
+        open.push(direct.iter());
+    }
+    while let Some(level) = open.last_mut() {
+        let Some(&child) = level.next() else {
+            open.pop();
+            continue;
+        };
+        if let Some(direct) = kids.get(&child).filter(|_| seen.insert(child)) {
+            found.extend(direct);
+            open.push(direct.iter());
+        }
+    }
+    found
+}
+
 /// `get_terms( $args )` of one taxonomy of [`LISTED`] or one an extension
 /// registered, and whether its `fields` asks for IDs.
 fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, bool), &'static str> {
@@ -744,7 +823,11 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
         "order",
         "fields",
         "parent",
+        "child_of",
         "include",
+        "search",
+        "slug",
+        "name",
     ];
     only(asked, &served)?;
     let get = |name| lookup(asked, name);
@@ -783,10 +866,35 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
         Some(_) => return Err(UNSERVED),
     };
     let (number, offset) = page(asked)?;
+    // `! empty( $args['search'] )`, of at most a column's width.
+    let search = match get("search") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) if is_empty_string(text) => None,
+        Some(Value::String(text)) => Some(term_text(text)?.to_string()),
+        Some(_) => return Err(UNSERVED),
+    };
+    let child_of = match get("child_of") {
+        None | Some(Value::Null) => 0,
+        Some(Value::Int(id)) => *id,
+        Some(_) => return Err(UNSERVED),
+    };
+    let slugs = texts(get("slug"))?;
+    let slugs = slugs
+        .into_iter()
+        .map(|slug| Ok(sanitize_title(term_text(slug)?.as_bytes())));
+    let names = texts(get("name"))?;
+    let names = names.into_iter().map(|name| {
+        plain_name(term_text(name)?.as_bytes())?;
+        Ok(name.to_vec())
+    });
     let args = TermArgs {
         include,
         taxonomy,
         parent,
+        child_of,
+        search,
+        slugs: slugs.collect::<Result<_, &'static str>>()?,
+        names: names.collect::<Result<_, &'static str>>()?,
         number,
         offset,
         order: get("order")
@@ -794,7 +902,6 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
             .unwrap_or(Value::String(b"ASC".to_vec())),
         orderby: get("orderby").map_or(b"name".to_vec(), Value::to_php_string),
         hide_empty: get("hide_empty").is_none_or(|hide| !hide.is_empty()),
-        ..TermArgs::default()
     };
     Ok((args, ids))
 }

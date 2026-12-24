@@ -118,7 +118,7 @@ async fn arguments_not_ported_are_not_served() {
         ),
         (
             "get_terms",
-            "[{\"taxonomy\":\"category\",\"number\":1,\"child_of\":1}]",
+            "[{\"taxonomy\":\"category\",\"number\":1,\"child_of\":\"1\"}]",
         ),
         (
             "get_terms",
@@ -614,6 +614,101 @@ async fn terms_are_listed_by_include_and_of_own_taxonomies() {
     }
     // Core's others are not listed.
     assert_eq!(ids(",\"taxonomy\":\"nav_menu\""), unserved());
+}
+
+/// `get_terms()` finds terms by `search`, `slug`, `name` and `child_of`, as
+/// the term query does, in bounds; `get_term_children()` lists what is below
+/// a term.
+#[tokio::test(flavor = "multi_thread")]
+async fn terms_are_found_by_text_and_by_place_in_the_tree() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading_taxonomies().await;
+    let ids = |more: &str| {
+        let args = format!(
+            "[{{\"taxonomy\":\"category\",\"number\":10,\"hide_empty\":false,\"fields\":\"ids\"{more}}}]"
+        );
+        told(&theme, "get_terms", &args)
+    };
+    let all = Ok("[812,813,811,1]".to_string());
+    let found = |ids: &str| Ok(ids.to_string());
+    assert_eq!(ids(",\"search\":\"ar\""), found("[811]"));
+    assert_eq!(ids(",\"search\":\"hil\""), found("[812]"));
+    // A `%` is no wildcard; "0" and "" are no search.
+    assert_eq!(ids(",\"search\":\"%\""), found("[]"));
+    assert_eq!(ids(",\"search\":\"zzz\""), found("[]"));
+    assert_eq!(ids(",\"search\":\"0\""), all);
+    assert_eq!(ids(",\"search\":\"\""), all);
+    assert_eq!(ids(",\"search\":null"), all);
+    // Slugs are sanitized, names compared as they are.
+    assert_eq!(ids(",\"slug\":\"Child \""), found("[812]"));
+    assert_eq!(
+        ids(",\"slug\":[\"Parent\",\"child\",\"nope\"]"),
+        found("[812,811]")
+    );
+    assert_eq!(ids(",\"slug\":\"!!!\""), found("[]"));
+    assert_eq!(ids(",\"slug\":[]"), all);
+    assert_eq!(ids(",\"name\":\"PARENT\""), found("[811]"));
+    assert_eq!(ids(",\"name\":[\"parent\",\"EMPTY\"]"), found("[813,811]"));
+    assert_eq!(ids(",\"name\":\"Child\",\"slug\":\"parent\""), found("[]"));
+    // Below a term, in the taxonomy it is of.
+    assert_eq!(ids(",\"child_of\":811"), found("[812]"));
+    assert_eq!(ids(",\"child_of\":812"), found("[]"));
+    assert_eq!(ids(",\"child_of\":-811"), found("[]"));
+    assert_eq!(ids(",\"child_of\":null"), all);
+    assert_eq!(ids(",\"child_of\":811,\"search\":\"chi\""), found("[812]"));
+    // Not served: the types and the sizes PHP would take another way.
+    let long = "a".repeat(201);
+    let many = vec!["\"a\""; 101].join(",");
+    for bad in [
+        ",\"search\":1".to_string(),
+        format!(",\"search\":\"{long}\""),
+        ",\"slug\":1".to_string(),
+        ",\"slug\":[1]".to_string(),
+        format!(",\"slug\":\"{long}\""),
+        format!(",\"slug\":[{many}]"),
+        format!(",\"name\":\"{long}\""),
+        format!(",\"name\":[{many}]"),
+        ",\"name\":[[]]".to_string(),
+        ",\"name\":\"<b>\"".to_string(),
+        ",\"child_of\":true".to_string(),
+        ",\"child_of\":1.5".to_string(),
+    ] {
+        assert_eq!(ids(&bad), unserved(), "{bad}");
+    }
+    let children = |id: &str, taxonomy: &str| {
+        told(
+            &theme,
+            "get_term_children",
+            &format!("[{id}, \"{taxonomy}\"]"),
+        )
+    };
+    assert_eq!(children("811", "category"), found("[812]"));
+    assert_eq!(children("812", "category"), found("[]"));
+    assert_eq!(children("999", "category"), found("[]"));
+    assert_eq!(children("0", "category"), found("[]"));
+    assert_eq!(children("-3", "category"), found("[]"));
+    assert_eq!(children("811", "post_tag"), found("[]"));
+    assert_eq!(children("811", "ext_kind"), found("[]"));
+    assert_eq!(children("811", "nope"), unserved());
+    assert_eq!(children("\"811\"", "category"), unserved());
+    assert_eq!(told(&theme, "get_term_children", "[811]"), unserved());
+}
+
+/// What is below a term: its children by ID, then what is below each in
+/// turn; a loop of parents is left where it returns, as is a term its own
+/// parent.
+#[test]
+fn descendants_follow_core_s_order() {
+    let tree = |pairs: &[(u64, u64)]| pairs.to_vec();
+    let below = |id, pairs: &[(u64, u64)]| descendants(id, tree(pairs));
+    let shape = [(7, 1), (2, 1), (5, 2), (3, 2), (9, 5), (4, 0), (8, 7)];
+    assert_eq!(below(1, &shape), [2, 7, 3, 5, 9, 8]);
+    assert_eq!(below(2, &shape), [3, 5, 9]);
+    assert_eq!(below(9, &shape), Vec::<u64>::new());
+    assert_eq!(below(4, &shape), Vec::<u64>::new());
+    assert_eq!(below(1, &[(2, 1), (3, 2), (1, 3)]), [2, 3, 1]);
+    assert_eq!(below(1, &[(2, 1), (2, 2)]), [2, 2]);
+    assert_eq!(below(2, &[(2, 2)]), [2]);
 }
 
 /// `user_can()` answers for any user as PHP's does, for a post of a type

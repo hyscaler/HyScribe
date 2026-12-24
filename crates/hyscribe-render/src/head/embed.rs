@@ -16,6 +16,7 @@ use super::footer::emoji_detection_script;
 use super::{EMOJI_CSS, Head, Style, block_style, inline_script, script_source, tag};
 use crate::autop::wpautop;
 use crate::core_blocks::{comments_open, number_format};
+use crate::excerpt::Added;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, untrailingslashit, wptexturize};
 use crate::permalinks::{self, Permalinks};
 use crate::post::{body_class, post_class, the_title};
@@ -146,7 +147,12 @@ fn content(renderer: &mut Renderer, blog: &Blog, post: &Post) -> Vec<u8> {
         b"</span></a>",
     ]
     .concat();
-    let excerpt = renderer.excerpt(post, 55, &more);
+    // `wp_embed_excerpt_more()`, which core adds at priority 20.
+    let added = Added {
+        length: None,
+        more: Some((20, &more[..])),
+    };
+    let excerpt = renderer.excerpt(post, &added);
     let excerpt = wpautop(
         &convert_chars(&wptexturize(&excerpt, &CORE_SHORTCODE_TAGS)),
         true,

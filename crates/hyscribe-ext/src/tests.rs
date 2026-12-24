@@ -2756,7 +2756,7 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     request.action("shutdown", &[]);
     assert_eq!(request.answer(), None);
     let log = site.option("ext_life");
-    assert_eq!(log, Some(text("shutdown 2,0,0,3,0,2\n")));
+    assert_eq!(log, Some(text("shutdown 0,2,0,0,3,0,2\n")));
     // A body answers on neither, and a redirect on the first two only.
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let body = denied("parse_request or template_redirect or wp_ajax_*");

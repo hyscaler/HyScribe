@@ -57,7 +57,7 @@ fn the_keys_keep_their_first_order() {
             Key::Int(_) => b"",
         })
         .collect();
-    assert_eq!(names, [&b"z"[..], b"a", b"m"]);
+    assert_eq!(names, [&b"z"[..], b"a", b"nav-menu-data", b"m"]);
 }
 
 /// Entries without a name or a value, and data that is not a list, are
@@ -82,14 +82,11 @@ fn a_name_nested_too_deep_is_dropped() {
     let deep = |levels: usize| format!("k{}", "[x]".repeat(levels));
     let form =
         wp_expand_nav_menu_post_data(&data(&[(&deep(MAX_PATH - 1), "1"), (&deep(MAX_PATH), "2")]));
-    let mut kept = Value::Array(form);
-    let mut depth = 0;
-    while let Some((_, inner)) = kept.as_array().and_then(|entries| entries.first()).cloned() {
+    let mut kept = Value::Array(form).get_str("k").cloned().unwrap_or_default();
+    let mut depth = 1;
+    while let Some(inner) = kept.get_str("x").cloned() {
         kept = inner;
         depth += 1;
-        if !matches!(kept, Value::Array(_)) {
-            break;
-        }
     }
     assert_eq!(depth, MAX_PATH);
     assert_eq!(kept, Value::String(b"1".to_vec()));

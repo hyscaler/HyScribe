@@ -552,7 +552,6 @@ fn sticky_posts_have_no_password() {
     assert!(text_of(&served).contains("A password protected post can not be set to sticky."));
     let with_cookie = Asked {
         postpass: Some(b"$P$BFzroBKJgtcSLIksDUxRimUUJiGnld0"),
-        form: None,
         ..Asked::new(
             "administrator",
             "POST",
@@ -564,7 +563,6 @@ fn sticky_posts_have_no_password() {
     assert_eq!(on(&site, &with_cookie, Outcome::Written(1)).1.status, 200);
     let wrong = Asked {
         postpass: Some(b"$P$BFzroBKJgtcSLIksDUxRimUUJiGnld1"),
-        form: None,
         ..Asked::new(
             "administrator",
             "POST",

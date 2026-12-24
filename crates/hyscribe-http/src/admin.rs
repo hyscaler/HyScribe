@@ -2641,6 +2641,7 @@ fn served(admin: &Admin, answer: Answer) -> Response {
         Answer::Page(html) => response(StatusCode::OK, screen_headers(), html.into_bytes()),
         Answer::Redirect(to) => redirect(screen_headers(), to.as_bytes()),
         Answer::Denied(message) => denied(admin, message),
+        Answer::Forbidden(message) => denied(admin, &message),
         Answer::Died(message) => died(admin, StatusCode::INTERNAL_SERVER_ERROR, message),
         Answer::Missing(message) => died(admin, StatusCode::NOT_FOUND, message),
         Answer::Conflict(message) => died(admin, StatusCode::CONFLICT, message),

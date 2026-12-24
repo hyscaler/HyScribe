@@ -10,7 +10,7 @@ use std::sync::Arc;
 use hyscribe_admin::customize::Enqueue;
 use hyscribe_phpser::{Key, Value};
 
-use super::env::{Env, Fetched, merged};
+use super::env::{Changeset, Env, Fetched, Posted, merged, post_value};
 use super::model::{Inputs, pane};
 use crate::customize::settings::{Attachment, Reads};
 use crate::extensions::customize::{Entry, Registry};
@@ -260,6 +260,22 @@ impl Env for Fake {
         "http://127.0.0.1:8081".into()
     }
 
+    fn changeset(&self, _uuid: &str) -> Option<Changeset> {
+        None
+    }
+
+    fn adoptable_changeset(&self) -> Option<String> {
+        None
+    }
+
+    fn restorable_changeset(&self) -> Option<String> {
+        None
+    }
+
+    fn posted(&self, id: &str, value: &Value) -> Posted {
+        post_value(self, None, self.theme, (id, value))
+    }
+
     fn custom_css(&self, _stylesheet: &str) -> Option<Vec<u8>> {
         self.css.map(|css| css.as_bytes().to_vec())
     }
@@ -308,6 +324,8 @@ fn inputs() -> Inputs {
         millis: 0,
         mobile: false,
         ios: false,
+        changeset: None,
+        restorable: None,
     }
 }
 
@@ -1170,4 +1188,68 @@ fn a_logo_is_flexible_only_without_a_size() {
             (Some(Value::Bool(false)), Some(Value::Bool(false)))
         );
     }
+}
+
+fn changes(values: &[(&str, Value)]) -> Changeset {
+    Changeset {
+        id: 7,
+        status: "draft".into(),
+        date: "2099-01-01 00:00:00".into(),
+        time: 4_070_908_800,
+        values: values
+            .iter()
+            .map(|(id, value)| (id.to_string(), value.clone()))
+            .collect(),
+        editable: true,
+        lock_user: None,
+        autosaved: true,
+    }
+}
+
+fn opened(site: &Fake, changeset: Changeset) -> Option<super::model::Pane> {
+    let inputs = Inputs {
+        changeset: Some(changeset),
+        ..inputs()
+    };
+    pane(site, &inputs)
+}
+
+/// A changeset's values are what the pane shows, as dirty settings; the
+/// ones that are invalid, none or unknown change nothing.
+#[test]
+fn a_changeset_s_values_are_previewed() {
+    let site = variant("c48css");
+    let plain = pane(&site, &inputs()).unwrap();
+    assert!(plain.script.contains("\"dirty\":false"));
+    assert!(!plain.script.contains("\"dirty\":true"));
+    assert_eq!(plain.title, "HyScribe Default Install");
+    let held = changes(&[
+        ("blogname", text("Changed")),
+        ("blogdescription", Value::Null),
+        ("no_such_setting", text("x")),
+        ("custom_css[twentytwentyfive]", text("a { color: red; }")),
+    ]);
+    let shown = opened(&site, held).unwrap();
+    assert_eq!(shown.title, "Changed");
+    assert!(!shown.icon_previewed);
+    assert!(shown.script.contains("a { color: red; }"));
+    assert!(shown.script.contains("\"dirty\":true"));
+    assert!(shown.script.contains("\"status\":\"draft\""));
+    assert!(shown.script.contains("\"hasAutosaveRevision\":true"));
+    assert!(
+        shown
+            .script
+            .contains("\"publishDate\":\"2099-01-01 00:00:00\"")
+    );
+    // A site icon the changeset holds is not printed by the head's icons.
+    let shown = opened(&site, changes(&[("site_icon", text("12"))])).unwrap();
+    assert!(shown.icon_previewed);
+}
+
+/// A setting that is not ported leaves the screen unserved.
+#[test]
+fn a_changeset_of_settings_that_are_not_ported_is_not_served() {
+    let site = variant("c48css");
+    let held = changes(&[("nav_menu[-1]", text("x"))]);
+    assert!(opened(&site, held).is_none());
 }

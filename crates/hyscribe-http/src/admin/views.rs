@@ -56,6 +56,9 @@ pub(super) struct View {
     site_editor: bool,
     /// The attachment whose edit screen takes the user's edit lock.
     lock: Option<u64>,
+    /// The changeset the Customizer opens, which takes the lock before the
+    /// screen answers, whatever it answers.
+    changeset: Option<u64>,
     /// Whether the view is the Widgets screen's, whose sidebars
     /// `retrieve_widgets()` stores.
     widgets: bool,
@@ -139,6 +142,9 @@ pub(super) fn plan(
         site_editor: path == "/hs-admin/site-editor" && site_editor_before(admin, query, &preloads),
         lock: (path == "/hs-admin/post")
             .then(|| free_attachment(admin, query))
+            .flatten(),
+        changeset: (path == "/hs-admin/customize")
+            .then(|| super::customize::lock_target(admin, get))
             .flatten(),
         widgets: path == "/hs-admin/widgets" && to_retrieve(&*admin, query),
     }
@@ -226,6 +232,7 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         editor: None,
         site_editor: false,
         lock: None,
+        changeset: None,
         widgets: false,
     }
 }
@@ -252,6 +259,10 @@ pub(super) async fn written<'w>(
     if let Some(id) = view.lock.filter(|_| page) {
         let lock = Value::String(format!("{}:{}", ctx.now, ctx.user).into_bytes());
         update_post_meta(&mut write, id, "_edit_lock", lock).await?;
+    }
+    // `customize.php` sets the lock as its manager establishes the changeset.
+    if let Some(id) = view.changeset {
+        hyscribe_write::posts::changeset::set_lock(&mut write, ctx, id).await?;
     }
     save_settings(&mut write, ctx.user, &view.synced, (ctx.now, page)).await?;
     // `plugins.php` validates once its header is printed.
@@ -403,7 +414,10 @@ pub(super) fn viewed(
     admin.draft = drafted.as_ref().and_then(|(_, id)| *id);
     let response = render(admin);
     let page = response.status() == StatusCode::OK;
-    let kept = page || response.status() == StatusCode::FOUND && view.synced.mode.is_some();
+    // The Customizer's lock is kept with the refusal PHP answers after it.
+    let kept = page
+        || response.status() == StatusCode::FOUND && view.synced.mode.is_some()
+        || view.changeset.is_some() && response.status() == StatusCode::FORBIDDEN;
     // Only a page, or `?mode=`'s redirect, is kept.
     let after = view.synced.mode.is_some()
         || view.synced.newer.is_some()
@@ -411,7 +425,8 @@ pub(super) fn viewed(
         || view.settings
         || view.rules
         || view.plugins.is_some()
-        || view.lock.is_some();
+        || view.lock.is_some()
+        || view.changeset.is_some();
     let saved = match drafted {
         // The Quick Draft form is shown to all who may write posts.
         Some((write, _)) => handle.block_on(write.commit()).map_err(Error::from),

@@ -16,14 +16,21 @@ foreach ( file( $argv[2], FILE_IGNORE_NEW_LINES ) as $line ) {
 }
 $page = preg_replace( '/"time":"[0-9]+"/', '"time":"%time%"', $page );
 if ( '200' !== $argv[4] ) {
+	// A refusal's links name hs-admin's screens.
+	$page = str_replace( '/wp-admin/customize.php', '/hs-admin/customize', $page );
 	file_put_contents( $argv[5], $page );
 	echo bin2hex( $page );
 	exit;
 }
+// A UUID the test names (a changeset's or a new one's) stays; one PHP made is masked.
 if ( false === strpos( $argv[3], 'changeset_uuid=0' ) ) {
-	$page = preg_replace( '/"uuid":"[0-9a-f-]{36}"/', '"uuid":"%uuid%"', $page );
+	$page = preg_replace( '/"uuid":"(?!aaaaaaaa-)[0-9a-f-]{36}"/', '"uuid":"%uuid%"', $page );
 }
-$page = preg_replace( '/"(initialServerDate|publishDate)":"[0-9: -]{19}"/', '"$1":"%date%"', $page );
+// The schedule starts now unless the changeset's date is yet to come.
+if ( preg_match( '/"initialServerDate":"([0-9: -]{19})"/', $page, $now ) ) {
+	$page = str_replace( '"publishDate":"' . $now[1] . '"', '"publishDate":"%date%"', $page );
+}
+$page = preg_replace( '/"initialServerDate":"[0-9: -]{19}"/', '"initialServerDate":"%date%"', $page );
 $page = preg_replace( '/"initialServerTimestamp":[0-9]+/', '"initialServerTimestamp":0', $page );
 
 /** Each path after $from under $to, without `.php`. */

@@ -10,7 +10,7 @@ use hyscribe_kses::{esc_attr, esc_html, esc_url};
 
 use crate::admin_bar::Browser;
 use crate::assets::{Assets, Urls, site_icon_tags};
-use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media};
+use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media_titled};
 use crate::page::{scheme, text};
 use crate::posts::PostsSite;
 
@@ -49,6 +49,8 @@ pub struct Frame<'a> {
     pub return_url: &'a str,
     /// `get_bloginfo( 'name', 'display' )`, as markup.
     pub blogname: &'a str,
+    /// `get_option( 'blogname' )`, which the site icon's preview prints.
+    pub site_title: &'a str,
     /// `wp_is_block_theme()`.
     pub block_theme: bool,
     /// `wp_use_widgets_block_editor()`.
@@ -119,7 +121,7 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
                 assets.add_inline_script("code-editor", "after", &after);
             }
             Enqueue::Media => {
-                let (templates, data) = enqueue_media(site, browser, None);
+                let (templates, data) = enqueue_media_titled(site, browser, None, frame.site_title);
                 for (handle, script) in &data {
                     assets.set_script_data(handle, "data", text(script));
                 }
@@ -184,7 +186,7 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     bytes.extend(out.into_bytes());
     bytes.extend(
         TEMPLATES
-            .replace("%title%", &esc_js_title(site))
+            .replace("%title%", &crate::page::esc_js(frame.site_title))
             .into_bytes(),
     );
     bytes.extend(b"\t");
@@ -196,10 +198,4 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     bytes.extend(frame.pane.as_bytes());
     bytes.extend(b"</div>\n</body>\n</html>\n");
     String::from_utf8_lossy(&bytes).into_owned()
-}
-
-/// The site title as `esc_js()` quotes it for a template's `print()`.
-fn esc_js_title(site: &dyn PostsSite) -> String {
-    let title = String::from_utf8_lossy(&site.option("blogname").unwrap_or_default()).into_owned();
-    crate::page::esc_js(&title)
 }

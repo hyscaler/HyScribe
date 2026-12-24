@@ -15,7 +15,8 @@ use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::site::Site as _;
 
 use super::super::Admin;
-use crate::customize::settings::{Attachment, Reads};
+use crate::customize::chain::{Lookup, Setting, Site};
+use crate::customize::settings::{Attachment, Kind as Storage, Reads, Sanitized};
 use crate::extensions::customize::Entry;
 
 /// The site as the screen sees it: the reads of core's settings and what
@@ -58,6 +59,21 @@ pub(crate) trait Env: Reads {
     fn support_args(&self, feature: &str) -> Value;
     /// `site_url()`.
     fn site_url(&self) -> String;
+    /// The `customize_changeset` post of `uuid` in any status, as the
+    /// manager loads it.
+    fn changeset(&self, uuid: &str) -> Option<Changeset>;
+    /// The UUID of the latest unpublished changeset of any author, which
+    /// `establish_loaded_changeset()` adopts where no UUID is given.
+    fn adoptable_changeset(&self) -> Option<String>;
+    /// The UUID of the user's latest auto-draft changeset not dismissed.
+    fn restorable_changeset(&self) -> Option<String>;
+    /// What the setting `id` makes of a value a changeset holds for it.
+    fn posted(&self, id: &str, value: &Value) -> Posted;
+    /// Whether the changeset holds a value for the setting `id`, which the
+    /// pane shows as dirty.
+    fn dirty(&self, _id: &str) -> bool {
+        false
+    }
     /// `wp_get_custom_css_post( $stylesheet )`'s `post_content`, empty for
     /// none; none where the post is not ported.
     fn custom_css(&self, stylesheet: &str) -> Option<Vec<u8>>;
@@ -65,6 +81,95 @@ pub(crate) trait Env: Reads {
     fn attachment_js(&self, value: &Value) -> Fetched;
     /// `attachment_url_to_postid( $url )`: 0 for none.
     fn attachment_id(&self, url: &str) -> u64;
+}
+
+/// A changeset the Customizer loads, as it holds and shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Changeset {
+    pub(crate) id: u64,
+    /// `post_status`.
+    pub(crate) status: String,
+    /// `get_the_time( 'Y-m-d H:i:s' )`.
+    pub(crate) date: String,
+    /// `get_post_time( 'G', true )`.
+    pub(crate) time: i64,
+    /// `unsanitized_post_values()` of its data: the setting ids as the
+    /// pane keys them, each with the value saved.
+    pub(crate) values: Vec<(String, Value)>,
+    /// `current_user_can( 'edit_post', $id )`.
+    pub(crate) editable: bool,
+    /// `get_lock_user_data( wp_check_post_lock() )`.
+    pub(crate) lock_user: Option<Value>,
+    /// Whether the user has an autosave of it.
+    pub(crate) autosaved: bool,
+}
+
+/// Where a setting keeps its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Store {
+    Option,
+    Mod,
+    CustomCss,
+}
+
+/// What `$wp_customize->post_value()` makes of a changeset's value.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Posted {
+    /// No setting has the id.
+    Missing,
+    /// A setting that is not ported.
+    Unported,
+    /// A setting, with its sanitized post value where it has one.
+    Known {
+        store: Store,
+        name: String,
+        value: Option<Value>,
+    },
+}
+
+/// `post_value()` of the setting `id` for `value`: none where it is invalid
+/// or sanitizes to null.
+pub(crate) fn post_value(
+    reads: &dyn Reads,
+    running: Option<&crate::extensions::Running>,
+    stylesheet: &str,
+    (id, value): (&str, &Value),
+) -> Posted {
+    let site = Site {
+        reads,
+        running,
+        stylesheet,
+    };
+    let (found, store) = match site.find(id) {
+        Lookup::Missing => return Posted::Missing,
+        Lookup::Unported(_) => return Posted::Unported,
+        Lookup::Known(found) => {
+            let store = match &found {
+                Setting::Core(core) => match core.kind {
+                    Storage::ThemeMod => Store::Mod,
+                    Storage::Option => Store::Option,
+                    Storage::CustomCss => Store::CustomCss,
+                },
+                Setting::Theme(..) if found.kind() == "theme_mod" => Store::Mod,
+                Setting::Theme(..) => Store::Option,
+            };
+            (found, store)
+        }
+    };
+    let valid = found.validate(&site, id, value).is_empty();
+    let sanitized = match found.sanitize(&site, id, value) {
+        Sanitized::Value(value) => Some(value).filter(|_| valid),
+        _ => None,
+    };
+    let name = match &found {
+        Setting::Core(core) if store != Store::CustomCss => core.id.to_string(),
+        _ => id.to_string(),
+    };
+    Posted::Known {
+        store,
+        name,
+        value: sanitized,
+    }
 }
 
 /// What `wp_prepare_attachment_for_js()` gives for a stored value.
@@ -76,6 +181,55 @@ pub(crate) enum Fetched {
     Missing,
     /// An attachment whose model is not ported.
     Unported,
+}
+
+/// `strtotime( $gmt . ' UTC' )` of a `Y-m-d H:i:s` text, 0 for what is not one.
+fn gmt_unix(text: &str) -> i64 {
+    let number = |range: std::ops::Range<usize>| -> Option<i64> { text.get(range)?.parse().ok() };
+    let read = || {
+        let days =
+            hyscribe_render::date::days_from_civil(number(0..4)?, number(5..7)?, number(8..10)?);
+        Some(days * 86_400 + number(11..13)? * 3_600 + number(14..16)? * 60 + number(17..19)?)
+    };
+    read().unwrap_or(0)
+}
+
+/// `unsanitized_post_values()` of a changeset's data: each setting that has
+/// a `value`, a theme mod's only under the active theme's name, the latest
+/// of an id kept where it first stood.
+fn saved_values(content: &[u8], stylesheet: &str) -> Vec<(String, Value)> {
+    let Some(Value::Array(data)) = hyscribe_phpser::json_decode(content) else {
+        return Vec::new();
+    };
+    let mut values: Vec<(String, Value)> = Vec::new();
+    for (id, params) in &data {
+        let Some(value) = params.get_str("value") else {
+            continue;
+        };
+        let id = String::from_utf8_lossy(&id.to_php_string()).into_owned();
+        let kind = params.get_str("type").map(Value::to_php_string);
+        let id = if kind.as_deref() == Some(b"theme_mod") {
+            // `/^(?P<stylesheet>.+?)::(?P<setting_id>.+)$/`.
+            let Some((name, rest)) = id.char_indices().skip(1).find_map(|(at, _)| {
+                id.get(at..)
+                    .and_then(|tail| tail.strip_prefix("::"))
+                    .map(|rest| (&id[..at], rest))
+            }) else {
+                continue;
+            };
+            if name != stylesheet || rest.is_empty() {
+                continue;
+            }
+            rest.to_string()
+        } else {
+            id
+        };
+        match values.iter_mut().find(|(known, _)| *known == id) {
+            Some((_, kept)) => *kept = value.clone(),
+            None => values.push((id, value.clone())),
+        }
+    }
+    values
 }
 
 /// `add_theme_support()`'s defaults of the custom features, in its order.
@@ -265,6 +419,68 @@ impl Env for Admin<'_> {
         }
         reads.custom_css_post_lookup(stylesheet);
         Some(post.map_or_else(Vec::new, |post| post.content))
+    }
+
+    fn changeset(&self, uuid: &str) -> Option<Changeset> {
+        let reads = &self.reads.reads;
+        let post = reads.wait(self.site.db.newest_by_name(uuid, "customize_changeset"))?;
+        let stylesheet = PageSite::stylesheet(self);
+        let autosave = format!("{}-autosave-v1", post.id);
+        let saved = reads.wait(self.site.db.newest_by_name(&autosave, "revision"));
+        let lock = hyscribe_admin::posts::lock_holder(self, &post).map(|holder| {
+            let mut details = vec![
+                (
+                    Key::String(b"id".to_vec()),
+                    Value::Int(holder.id.cast_signed()),
+                ),
+                (
+                    Key::String(b"name".to_vec()),
+                    Value::String(holder.display_name.clone()),
+                ),
+            ];
+            if PostsSite::option(self, "show_avatars")
+                .is_some_and(|shown| !Value::String(shown).is_empty())
+            {
+                let option = |name: &str| PostsSite::option(self, name);
+                let url = hyscribe_render::user_avatar_url(&option, &holder, 128);
+                details.push((Key::String(b"avatar".to_vec()), Value::String(url)));
+            }
+            Value::Array(details)
+        });
+        Some(Changeset {
+            id: post.id,
+            status: post.status.clone(),
+            date: post.date.clone(),
+            time: gmt_unix(&post.date_gmt),
+            values: saved_values(&post.content, &stylesheet),
+            // `_wp_customize_changeset_post_meta_cap` maps `edit_post` to `customize`.
+            editable: MenuUser::can(self, "customize"),
+            lock_user: lock,
+            autosaved: saved
+                .is_some_and(|saved| saved.parent == post.id && saved.author == self.user.id),
+        })
+    }
+
+    fn adoptable_changeset(&self) -> Option<String> {
+        let found = self
+            .reads
+            .reads
+            .wait(self.site.db.unpublished_changeset())?;
+        let name = String::from_utf8_lossy(&found.name).into_owned();
+        super::is_uuid(&name).then_some(name)
+    }
+
+    fn restorable_changeset(&self) -> Option<String> {
+        let found = self
+            .reads
+            .reads
+            .wait(self.site.db.auto_draft_changeset(self.user.id))?;
+        Some(String::from_utf8_lossy(&found.name).into_owned())
+    }
+
+    fn posted(&self, id: &str, value: &Value) -> Posted {
+        let running = self.site.running.as_ref();
+        post_value(self, running, &PageSite::stylesheet(self), (id, value))
     }
 
     fn can(&self, capability: &str) -> bool {

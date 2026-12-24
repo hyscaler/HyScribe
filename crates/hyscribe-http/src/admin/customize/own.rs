@@ -153,7 +153,7 @@ fn settings(env: &dyn Env, own: &mut Own) -> Option<(Vec<Setting>, Vec<String>)>
             object(vec![
                 ("value", shown),
                 ("transport", s(&string(&entry, "transport", "refresh"))),
-                ("dirty", Value::Bool(false)),
+                ("dirty", Value::Bool(env.dirty(&id))),
                 ("type", s(&kind)),
             ]),
         ));

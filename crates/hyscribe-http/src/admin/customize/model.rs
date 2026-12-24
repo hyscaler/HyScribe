@@ -13,7 +13,8 @@ use hyscribe_render::head::json_hex_tag;
 use super::controls::{self, Field};
 use super::env::{Env, Fetched};
 use super::own;
-use crate::customize::settings::{self, Core, Kind as Storage};
+use super::preview::{Preview, Previewed};
+use crate::customize::settings::{self, Core, Kind as Storage, Reads as _};
 
 /// What a request gives the pane.
 pub(super) struct Inputs {
@@ -29,6 +30,9 @@ pub(super) struct Inputs {
     /// `wp_is_mobile()` and `$wp_customize->is_ios()`.
     pub(super) mobile: bool,
     pub(super) ios: bool,
+    /// The changeset the screen opens, and else the auto-draft it offers to restore.
+    pub(super) changeset: Option<super::env::Changeset>,
+    pub(super) restorable: Option<String>,
 }
 
 /// The page's pane.
@@ -39,6 +43,11 @@ pub(super) struct Pane {
     pub(super) enqueues: Vec<Enqueue>,
     /// Whether the header image templates are printed.
     pub(super) header_templates: bool,
+    /// `get_option( 'blogname' )`, as the changeset previews it.
+    pub(super) title: String,
+    /// Whether the changeset previews the site icon, which the page's head
+    /// would print.
+    pub(super) icon_previewed: bool,
 }
 
 /// How a control draws.
@@ -894,6 +903,22 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
 /// `customize_pane_settings()`'s script for the site, or none where it
 /// shows something that is not ported.
 pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
+    let preview = match &inputs.changeset {
+        Some(changeset) => Preview::of(env, changeset)?,
+        None => Preview::default(),
+    };
+    let icon_previewed = preview.options.contains_key("site_icon");
+    let previewed = Previewed {
+        inner: env,
+        preview,
+    };
+    let mut pane = shown(&previewed, inputs)?;
+    pane.title = text(&previewed.option("blogname"));
+    pane.icon_previewed = icon_previewed;
+    Some(pane)
+}
+
+fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
     let stylesheet = env.stylesheet();
     let video = env.supports(&["custom-header", "video"]);
     // Installing themes is the WordPress.org section, which is not ported.
@@ -936,18 +961,18 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             object(vec![
                 ("value", js_value(core, current)),
                 ("transport", s(core.transport(env))),
-                ("dirty", Value::Bool(false)),
+                ("dirty", Value::Bool(env.dirty(core.id))),
                 ("type", s(core.kind_name())),
             ]),
         ));
     }
     if let Some((core, post)) = css {
         settings_json.push((
-            custom_css,
+            custom_css.clone(),
             object(vec![
                 ("value", js_value(core, Value::String(post))),
                 ("transport", s(core.transport(env))),
-                ("dirty", Value::Bool(false)),
+                ("dirty", Value::Bool(env.dirty(&custom_css))),
                 ("type", s(core.kind_name())),
             ]),
         ));
@@ -1103,7 +1128,18 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
         script,
         enqueues,
         header_templates,
+        title: String::new(),
+        icon_previewed: false,
     })
+}
+
+/// The date the schedule starts at: the changeset's, where it is yet to come,
+/// else now.
+fn publish_date(inputs: &Inputs) -> &str {
+    match &inputs.changeset {
+        Some(changeset) if changeset.date >= inputs.date => &changeset.date,
+        _ => &inputs.date,
+    }
 }
 
 /// The pane's own settings, `$settings` of `customize_pane_settings()`
@@ -1139,11 +1175,20 @@ fn main_settings(
                 ("uuid", s(&inputs.uuid)),
                 ("branching", Value::Bool(false)),
                 ("autosaved", Value::Bool(false)),
-                ("hasAutosaveRevision", Value::Bool(false)),
-                ("latestAutoDraftUuid", Value::Null),
-                ("status", s("")),
+                (
+                    "hasAutosaveRevision",
+                    Value::Bool(inputs.changeset.as_ref().is_some_and(|c| c.autosaved)),
+                ),
+                (
+                    "latestAutoDraftUuid",
+                    inputs.restorable.as_deref().map_or(Value::Null, s),
+                ),
+                (
+                    "status",
+                    s(inputs.changeset.as_ref().map_or("", |c| &c.status)),
+                ),
                 ("currentUserCanPublish", Value::Bool(env.can("customize"))),
-                ("publishDate", s(&inputs.date)),
+                ("publishDate", s(publish_date(inputs))),
                 (
                     "statusChoices",
                     list(vec![
@@ -1152,7 +1197,14 @@ fn main_settings(
                         choice("future", "Schedule"),
                     ]),
                 ),
-                ("lockUser", Value::Null),
+                (
+                    "lockUser",
+                    inputs
+                        .changeset
+                        .as_ref()
+                        .and_then(|c| c.lock_user.clone())
+                        .unwrap_or(Value::Null),
+                ),
             ]),
         ),
         ("initialServerDate", s(&inputs.date)),

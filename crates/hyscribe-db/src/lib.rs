@@ -586,6 +586,33 @@ impl Db {
         row.as_ref().map(post).transpose()
     }
 
+    /// `establish_loaded_changeset()`'s pick: the latest changeset of any
+    /// author in a status `get_post_stati()` has other than the auto-draft,
+    /// published, trashed, inherited and private ones.
+    pub async fn unpublished_changeset(&self) -> Result<Option<Post>, DbError> {
+        let sql = select_posts(
+            " FROM {prefix}posts WHERE post_type = 'customize_changeset' \
+             AND post_status IN ('draft', 'pending', 'future', 'request-pending', \
+             'request-confirmed', 'request-failed', 'request-completed') \
+             ORDER BY post_date DESC LIMIT 1",
+        );
+        self.select(sql).await.map(|posts| posts.into_iter().next())
+    }
+
+    /// The latest auto-draft changeset of `user` that the Customizer did not
+    /// dismiss (`_customize_restore_dismissed`).
+    pub async fn auto_draft_changeset(&self, user: u64) -> Result<Option<Post>, DbError> {
+        let mut sql = select_posts(
+            " FROM {prefix}posts WHERE post_type = 'customize_changeset' \
+             AND post_status = 'auto-draft' AND post_author = ? AND NOT EXISTS \
+             (SELECT 1 FROM {prefix}postmeta WHERE post_id = {prefix}posts.ID \
+             AND meta_key = '_customize_restore_dismissed') \
+             ORDER BY post_date DESC LIMIT 1",
+        );
+        sql.bind(Bind::Int(user));
+        self.select(sql).await.map(|posts| posts.into_iter().next())
+    }
+
     /// The published post (of type `post`) named `name`.
     pub async fn post_by_name(&self, name: &str) -> Result<Option<Post>, DbError> {
         let mut sql = select_posts(" FROM {prefix}posts WHERE ");

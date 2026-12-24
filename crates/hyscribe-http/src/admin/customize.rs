@@ -7,8 +7,9 @@ mod controls;
 mod env;
 mod model;
 mod own;
+mod preview;
 
-use hyscribe_admin::admin_bar::{BarSite, Browser};
+use hyscribe_admin::admin_bar::Browser;
 use hyscribe_admin::customize::{Frame, page};
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::{REMOVABLE, Request};
@@ -16,9 +17,12 @@ use hyscribe_admin::posts::{Answer, PostsSite};
 use hyscribe_phpser::{Value, parse_str, remove_query_arg};
 use hyscribe_render::date::format_unix;
 
-use self::env::Env;
+use self::env::{Changeset, Env};
 use self::model::Inputs;
 use super::Admin;
+
+/// `wp_die()`'s message for a user who may not edit the changeset opened.
+const NOT_EDITABLE: &str = "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to edit this changeset.</p>";
 
 /// `wp_die()`'s message for a user without `customize`.
 const REFUSED: &str = "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to customize this site.</p>";
@@ -31,18 +35,39 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
         return Some(Answer::Denied(REFUSED));
     }
     let get = parse_str(query.as_bytes());
-    let uuid = match get.get_str("changeset_uuid") {
-        None => None,
-        Some(Value::String(bytes)) => Some(hyscribe_kses::sanitize_key(bytes)),
-        Some(_) => Some(String::new()),
+    let given = match requested(&get) {
+        Ok(given) => given,
+        Err(()) => return Some(Answer::Died("Invalid changeset UUID")),
     };
-    if uuid.as_deref().is_some_and(|uuid| !is_uuid(uuid)) {
-        return Some(Answer::Died("Invalid changeset UUID"));
-    }
-    // A theme to preview and an existing changeset are not ported.
-    if get.get_str("theme").is_some() {
+    // A theme to preview, an autosave to restore and the preview's own
+    // names for them are not ported.
+    let named = |key: &str| get.get_str(key).is_some();
+    if named("theme") || named("customize_theme") || get_truthy(&get, "customize_autosaved") {
         return None;
     }
+    let env: &dyn Env = admin;
+    let (uuid, changeset) = loaded(env, given);
+    if let Some(changeset) = &changeset {
+        if !changeset.editable {
+            return Some(Answer::Denied(NOT_EDITABLE));
+        }
+        let now = i64::try_from(admin.reads.now).unwrap_or_default();
+        if changeset.status == "future" && changeset.time < now {
+            // The page publishes it with a script of its own.
+            return None;
+        }
+        if matches!(changeset.status.as_str(), "publish" | "trash") {
+            let url = remove_query_arg(&[b"changeset_uuid".as_slice()], &request_uri(query));
+            let link = String::from_utf8_lossy(&hyscribe_kses::esc_url(&url)).into_owned();
+            return Some(Answer::Forbidden(format!(
+                "<h1>An error occurred while saving your changeset.</h1><p>Please try again or start a new changeset. This changeset cannot be further modified.</p><p><a href=\"{link}\">Customize New Changes</a></p>"
+            )));
+        }
+    }
+    let restorable = changeset
+        .is_none()
+        .then(|| env.restorable_changeset())
+        .flatten();
     // Where PHP's manager fires it, on the screen's own request.
     if let Some(running) = &admin.site.running {
         tokio::task::block_in_place(|| running.request.action("customize_register", &[]));
@@ -80,7 +105,9 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
             .any(|device| agent.contains(device))
     };
     let inputs = Inputs {
-        uuid: uuid.unwrap_or_else(|| hyscribe_auth::wp_generate_uuid4().unwrap_or_default()),
+        uuid,
+        changeset,
+        restorable,
         preview_url: preview,
         return_url,
         autofocus: autofocus(&get),
@@ -90,9 +117,15 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
         ios,
     };
     let pane = model::pane(env, &inputs)?;
+    // The head's icons are made of the stored one.
+    if pane.icon_previewed {
+        return None;
+    }
+    let blogname = bloginfo_display(&pane.title);
     let frame = Frame {
         return_url: &inputs.return_url,
-        blogname: &BarSite::blogname(admin),
+        blogname: &blogname,
+        site_title: &pane.title,
         block_theme: hyscribe_admin::page::has_block_theme(admin),
         embed_responsive: true,
         ios,
@@ -103,6 +136,80 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
         pane: &pane.script,
     };
     Some(Answer::Page(page(admin, browser, &frame)))
+}
+
+/// The changeset the request names, empty where none: its UUID and where
+/// the changeset is, or a fresh UUID. The latest unpublished changeset is
+/// adopted where no UUID is given.
+fn loaded(env: &dyn Env, given: Option<String>) -> (String, Option<Changeset>) {
+    let adopted = || {
+        let uuid = env.adoptable_changeset()?;
+        Some((uuid.clone(), env.changeset(&uuid)?))
+    };
+    match given {
+        Some(uuid) => {
+            let found = env.changeset(&uuid);
+            (uuid, found)
+        }
+        None => match adopted() {
+            Some((uuid, found)) => (uuid, Some(found)),
+            None => (hyscribe_auth::wp_generate_uuid4().unwrap_or_default(), None),
+        },
+    }
+}
+
+/// `$_GET['changeset_uuid']` sanitized, where it is given; `Err` for one
+/// that is no UUID. The preview's `customize_changeset_uuid` stands in for
+/// it where it is not given.
+fn requested(get: &Value) -> Result<Option<String>, ()> {
+    let key = |name: &str| match get.get_str(name) {
+        None => None,
+        Some(Value::String(bytes)) => Some(hyscribe_kses::sanitize_key(bytes)),
+        Some(_) => Some(String::new()),
+    };
+    let uuid = key("changeset_uuid")
+        .or_else(|| key("customize_changeset_uuid").filter(|uuid| !uuid.is_empty()));
+    match uuid {
+        Some(uuid) if !is_uuid(&uuid) => Err(()),
+        other => Ok(other),
+    }
+}
+
+/// Whether `get` holds a value for `name` that PHP's `empty()` does not take
+/// for none.
+fn get_truthy(get: &Value, name: &str) -> bool {
+    get.get_str(name).is_some_and(|value| !value.is_empty())
+}
+
+/// The changeset whose edit lock the view takes: the one the request names
+/// or adopts, for a user who may customize.
+pub(super) fn lock_target(admin: &Admin, get: &Value) -> Option<u64> {
+    if !MenuUser::can(admin, "customize") {
+        return None;
+    }
+    let given = requested(get).ok()?;
+    let env: &dyn Env = admin;
+    loaded(env, given).1.map(|changeset| changeset.id)
+}
+
+/// `get_bloginfo( 'name', 'display' )` of an option's text.
+fn bloginfo_display(name: &str) -> String {
+    let text = hyscribe_render::formatting::wptexturize(
+        name.as_bytes(),
+        &hyscribe_render::formatting::CORE_SHORTCODE_TAGS,
+    );
+    let shown = hyscribe_kses::esc_html(&hyscribe_render::formatting::convert_chars(&text));
+    shown
+}
+
+/// `$_SERVER['REQUEST_URI']` of the screen.
+fn request_uri(query: &str) -> Vec<u8> {
+    let mut uri = b"/hs-admin/customize".to_vec();
+    if !query.is_empty() {
+        uri.push(b'?');
+        uri.extend(query.as_bytes());
+    }
+    uri
 }
 
 /// `wp_validate_redirect( sanitize_url( $url ), $fallback )`.

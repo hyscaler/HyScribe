@@ -1016,7 +1016,10 @@ async fn the_customizer_s_refusals() {
     let (site, cookies) = logged_in("wordpress", dir.path()).await;
     let golden = include_str!("../../tests/golden/customize.tsv");
     let handle = Handle::current();
-    let refused: Vec<&str> = golden.lines().filter(|l| !l.contains("\t200\t")).collect();
+    let refused: Vec<&str> = golden
+        .lines()
+        .filter(|l| !l.contains("\t200\t") && !l.starts_with("c48cs"))
+        .collect();
     for line in &refused {
         let f: Vec<&str> = line.split('\t').collect();
         let query = String::from_utf8(hyscribe_testkit::unhex(f[2])).unwrap();
@@ -1067,6 +1070,10 @@ async fn the_customizer_s_refusals() {
 /// and its clock.
 fn customize_masked(page: &str, query: &str) -> String {
     let mut page = masked_nonces(page);
+    let key = "\"initialServerDate\":\"";
+    let now = page
+        .split_once(key)
+        .map(|(_, tail)| tail.get(..19).unwrap().to_string());
     let mut mask = |key: &str, value: &dyn Fn(&str) -> bool, put: &str| {
         let mut out = String::new();
         let mut rest = page.as_str();
@@ -1083,10 +1090,19 @@ fn customize_masked(page: &str, query: &str) -> String {
         page = out;
     };
     if !query.contains("changeset_uuid=0") {
-        mask("\"uuid\":\"", &|v| v.len() == 36, "%uuid%");
+        mask(
+            "\"uuid\":\"",
+            &|v| v.len() == 36 && !v.starts_with("aaaaaaaa-"),
+            "%uuid%",
+        );
     }
-    mask("\"initialServerDate\":\"", &|_| true, "%date%");
-    mask("\"publishDate\":\"", &|_| true, "%date%");
+    // The schedule starts now unless the changeset's date is yet to come.
+    mask(
+        "\"publishDate\":\"",
+        &|v| Some(v) == now.as_deref(),
+        "%date%",
+    );
+    mask(key, &|_| true, "%date%");
     mask("\"initialServerTimestamp\":", &|_| true, "0");
     page
 }
@@ -4842,6 +4858,126 @@ async fn the_customizer_shows_additional_css() {
         let f: Vec<&str> = line.split('\t').collect();
         customizer_row(&site, &cookies, n, &f).await;
     }
+}
+
+/// The Customizer opens the changesets of `changesets.sql` as PHP does:
+/// previewing what they hold, refusing the published and trashed ones, and
+/// adopting the latest unpublished one where none is named.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_opens_changesets() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let changesets = include_str!("../../../../reference/customize/changesets.sql");
+    let (add, _) = changesets.split_once("-- cleanup").unwrap();
+    hyscribe_testkit::writes::run_sql(&db, add.into())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let golden = include_str!("../../tests/golden/customize.tsv");
+    let mut opened = 0;
+    for (n, line) in golden.lines().enumerate() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f[0] != "c48cs" {
+            continue;
+        }
+        let query = String::from_utf8(hyscribe_testkit::unhex(f[2])).unwrap();
+        match f[4] {
+            "200" if query.ends_with("0005") => {
+                // A schedule that is past publishes with a script of its own.
+                let page = get(
+                    &site,
+                    &format!("/hs-admin/customize{query}"),
+                    "127.0.0.1:8081",
+                    &cookies,
+                )
+                .await;
+                assert_eq!(page.status(), StatusCode::NOT_IMPLEMENTED);
+            }
+            "200" => {
+                customizer_row(&site, &cookies, n, &f).await;
+                opened += 1;
+            }
+            _ => {
+                let page = get(
+                    &site,
+                    &format!("/hs-admin/customize{query}"),
+                    "127.0.0.1:8081",
+                    &cookies,
+                )
+                .await;
+                assert_eq!(page.status().as_u16(), 403, "{query}");
+                let php = String::from_utf8(hyscribe_testkit::unhex(f[5])).unwrap();
+                assert_eq!(page_of(page).await, php, "{query}");
+            }
+        }
+    }
+    assert_eq!(opened, 8);
+}
+
+/// Opening a changeset takes its edit lock as `customize.php` does, for
+/// the answers that refuse it too, and leaves another user's fresh lock.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_locks_the_changeset_it_opens() {
+    use hyscribe_db::Meta;
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let changesets = include_str!("../../../../reference/customize/changesets.sql");
+    let (add, _) = changesets.split_once("-- cleanup").unwrap();
+    hyscribe_testkit::writes::run_sql(&db, add.into())
+        .await
+        .unwrap();
+    let open = async || {
+        let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+        writer.unwrap()
+    };
+    let writer = open().await.unwrap();
+    let lock = async |id: u64| {
+        let mut write = writer.begin().await.unwrap();
+        let lock = write
+            .meta_value(Meta::Post, id, "_edit_lock")
+            .await
+            .unwrap();
+        lock.map(|lock| String::from_utf8(lock).unwrap())
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (shadow, cookies) = logged_in(&db.name, dir.path()).await;
+    let host = "127.0.0.1:8081";
+    let view = |n: u32| {
+        format!("/hs-admin/customize?changeset_uuid=aaaaaaaa-0000-4000-8000-0000000000{n:02}")
+    };
+    let page = get(&shadow, &view(1), host, &cookies).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(lock(921).await, None);
+    let site = Arc::try_unwrap(shadow).ok().unwrap();
+    let site = Arc::new(site.with_writer(open().await));
+    for (n, id, status) in [(1, 921, 200), (6, 926, 403), (7, 927, 403)] {
+        let page = get(&site, &view(n), host, &cookies).await;
+        assert_eq!(page.status().as_u16(), status);
+        assert!(lock(id).await.unwrap().ends_with(":1"), "{id}");
+    }
+    // A fresh lock of another user stays.
+    let held = lock(929).await;
+    let page = get(&site, &view(9), host, &cookies).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(lock(929).await, held);
+    assert_eq!(held.as_deref(), Some("4102444800:2"));
+    // The changeset the page adopts is locked as well.
+    let page = get(&site, "/hs-admin/customize", host, &cookies).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert!(lock(924).await.unwrap().ends_with(":1"));
 }
 
 /// The default install in `wordpress_saves` with the test theme active, a

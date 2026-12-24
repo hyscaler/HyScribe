@@ -928,7 +928,7 @@ impl Site for TestSite {
     /// The request kind the option `ext_serving` names.
     fn serving(&self) -> Option<&'static str> {
         let kind = self.option("ext_serving").map(|kind| kind.to_php_string());
-        ["rest", "page", "admin"]
+        ["rest", "page", "admin", "feed"]
             .into_iter()
             .find(|name| kind.as_deref() == Some(name.as_bytes()))
     }
@@ -1625,7 +1625,6 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "publish_post",
             "sanitize_option_ext_title",
             "script_loader_tag",
-            "wp_footer",
             "wp_mail",
             "wp_mail_charset",
             "wp_mail_content_type",

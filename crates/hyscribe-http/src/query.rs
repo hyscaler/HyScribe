@@ -564,6 +564,37 @@ pub fn clean_query(query: &str) -> String {
     out.trim_matches('&').to_string()
 }
 
+/// `WP_Date_Query::build_time_query()`'s condition for a clause's hour,
+/// minute and second: one unit alone, or a minute with the others; an hour
+/// and a second without a minute add no condition.
+pub(crate) fn clock_condition(
+    hour: Option<u64>,
+    minute: Option<u64>,
+    second: Option<u64>,
+) -> Option<TimeCondition> {
+    match (hour, minute, second) {
+        (Some(h), None, None) => Some(TimeCondition::Hour(h)),
+        (None, Some(m), None) => Some(TimeCondition::Minute(m)),
+        (None, None, Some(s)) => Some(TimeCondition::Second(s)),
+        (_, None, _) => None,
+        (h, Some(m), s) => Some(TimeCondition::Formatted {
+            format: [h.map_or("0.", |_| "%H."), "%i", s.map_or("", |_| "%s")].concat(),
+            // `%f`: rounded to six places.
+            time: format!(
+                "{:.6}",
+                [
+                    h.map_or_else(|| "0.".to_string(), |h| format!("{h:02}.")),
+                    format!("{m:02}"),
+                    s.map_or_else(String::new, |s| format!("{s:02}")),
+                ]
+                .concat()
+                .parse::<f64>()
+                .unwrap_or_default()
+            ),
+        }),
+    }
+}
+
 /// The date part of a list's query, as `WP_Query` reads `m`, `year`,
 /// `monthnum`, `day`, `hour`, `minute`, `second` and `w`.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -668,29 +699,7 @@ pub fn date_query(query: &HashMap<String, String>) -> DateQuery {
     .into_iter()
     .flatten()
     .collect();
-    // WP_Date_Query::build_time_query(): one unit alone, or a minute with
-    // the others; an hour and a second without a minute add no condition.
-    time.extend(match (hour, minute, second) {
-        (Some(h), None, None) => Some(TimeCondition::Hour(h)),
-        (None, Some(m), None) => Some(TimeCondition::Minute(m)),
-        (None, None, Some(s)) => Some(TimeCondition::Second(s)),
-        (_, None, _) => None,
-        (h, Some(m), s) => Some(TimeCondition::Formatted {
-            format: [h.map_or("0.", |_| "%H."), "%i", s.map_or("", |_| "%s")].concat(),
-            // `%f`: rounded to six places.
-            time: format!(
-                "{:.6}",
-                [
-                    h.map_or_else(|| "0.".to_string(), |h| format!("{h:02}.")),
-                    format!("{m:02}"),
-                    s.map_or_else(String::new, |s| format!("{s:02}")),
-                ]
-                .concat()
-                .parse::<f64>()
-                .unwrap_or_default()
-            ),
-        }),
-    });
+    time.extend(clock_condition(hour, minute, second));
     DateQuery {
         year,
         month,

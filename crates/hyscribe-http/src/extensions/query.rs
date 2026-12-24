@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `new WP_Query( $args )` for an extension (ADR 0022): the query
-//! variables served, read as `WP_Query::get_posts()` reads them for a query
-//! that is not singular or a search, and of the archives those of a
-//! category or a tag by ID, the lists of IDs, slugs and terms (`post__in`
-//! and the rest) and a `tax_query` of term IDs. Every value is bound, and
-//! each list is bounded. A query naming any other variable, or one these
-//! cannot answer as PHP does, is not served.
+//! `new WP_Query( $args )` for an extension (ADR 0022): the query variables
+//! served, read as `WP_Query::get_posts()` reads them for a list, a search
+//! of the post types named or a single post by `p`, and of the archives
+//! those of a category or a tag by ID, the lists of IDs, slugs and terms
+//! (`post__in` and the rest), a `tax_query` of term IDs and a `date_query`
+//! of time conditions. Every value is bound, and each list is bounded. A
+//! query naming any other variable, or one these cannot answer as PHP does,
+//! is not served.
 
-use hyscribe_model::{MetaClause, MetaCompare, MetaQuery, PostQuery, StatusFilter, TermFilter};
-use hyscribe_phpser::{Key, Value, absint, lookup, php_trim, stripslashes};
-use hyscribe_render::order_by;
+use hyscribe_model::{
+    MetaClause, MetaCompare, MetaQuery, OrderBy, PostQuery, StatusFilter, TermFilter,
+};
+use hyscribe_phpser::{
+    Key, Value, absint, is_empty_string, lookup, php_trim, stripslashes, urldecode,
+};
+use hyscribe_render::{order_by, search_count, search_terms};
+
+mod dates;
 
 /// The query variables served.
-const SERVED: [&str; 29] = [
+const SERVED: [&str; 32] = [
     "post_type",
     "post_status",
     "posts_per_page",
@@ -43,6 +50,9 @@ const SERVED: [&str; 29] = [
     "tag__in",
     "tag__not_in",
     "tax_query",
+    "p",
+    "s",
+    "date_query",
 ];
 
 /// The most term clauses a query holds, `cat`, `tag_id`, the category and tag
@@ -113,11 +123,12 @@ pub(super) struct Asked {
 }
 
 /// The query `args` asks for, the site's `posts_per_page`, `sticky_posts`
-/// and `category_children` options as stored; `None` when it is not served.
+/// and `category_children` options as stored and its `start_of_week`;
+/// `None` when it is not served.
 pub(super) fn wp_query(
     args: &Value,
     asker: &Asker,
-    (per_page, sticky, hierarchy): (&[u8], &Value, &Value),
+    (per_page, sticky, hierarchy, start_of_week): (&[u8], &Value, &Value, i64),
 ) -> Option<Asked> {
     let entries = args.as_array().unwrap_or_default();
     let served = |(key, _): &(Key, Value)| matches!(key, Key::String(key) if SERVED.iter().any(|s| s.as_bytes() == key));
@@ -126,20 +137,41 @@ pub(super) fn wp_query(
     }
     let get = |name| lookup(entries, name);
     let truthy = |name| get(name).is_some_and(|value| !value.is_empty());
+    let single = single_post(entries)?;
     let post_types = post_types(get("post_type"));
+    // `any` is for the extension to name, and an attachment's status is its
+    // parent's, which a single post is read by.
+    if post_types.iter().any(|name| name == "any")
+        || single.is_some() && post_types.iter().any(|name| name == "attachment")
+    {
+        return None;
+    }
     let mut query = PostQuery {
         post_types: post_types.clone(),
         ..PostQuery::default()
     };
     match get("post_status").filter(|status| !status.is_empty()) {
-        Some(status) => explicit_statuses(&mut query, &asked_statuses(status)?),
+        Some(status) => {
+            let asked = asked_statuses(status)?;
+            // A single post of `any` status that a visitor may not read is
+            // dropped after it is counted.
+            if single.is_some() && asked.iter().any(|status| status == "any") {
+                return None;
+            }
+            explicit_statuses(&mut query, &asked);
+        }
+        // A single post is read by the user's capability for it, a draft
+        // by whoever may edit it, which a list does not do.
+        None if single.is_some() && asker.user != 0 => return None,
         None => query.statuses = default_statuses(&post_types, asker)?,
     }
     let per_page = hyscribe_admin::media::posts_per_page(get("posts_per_page"), per_page)?;
-    let nopaging = match get("nopaging") {
-        Some(Value::Null) | None => per_page == -1,
-        Some(nopaging) => !nopaging.is_empty(),
-    };
+    // A single post is not paged.
+    let nopaging = single.is_some()
+        || match get("nopaging") {
+            Some(Value::Null) | None => per_page == -1,
+            Some(nopaging) => !nopaging.is_empty(),
+        };
     let mut page = 1;
     let per_page = if nopaging {
         query.limit = u32::MAX;
@@ -166,6 +198,14 @@ pub(super) fn wp_query(
     query.meta = get("meta_query").map_or(Some(None), meta_query)?;
     lists(&mut query, entries)?;
     query.order = order(get("orderby"), get("order"), &query)?;
+    let searching = search(&mut query, entries, asker.user != 0)?;
+    if searching {
+        relevance(&mut query, get("orderby"))?;
+    }
+    dates::date_query(&mut query, get("date_query"), start_of_week)?;
+    if let Some(id) = single {
+        query.include = Some(vec![id]);
+    }
     query.terms = archive(get("cat"), get("tag_id"), hierarchy)?;
     query.terms.extend(term_lists(entries)?);
     query.terms.extend(tax_query(get("tax_query"), hierarchy)?);
@@ -176,6 +216,8 @@ pub(super) fn wp_query(
     // archive, never `is_home`; one that leaves terms out (`NOT IN`) does
     // not.
     let stuck = !asker.admin
+        && single.is_none()
+        && !searching
         && page <= 1
         && !truthy("ignore_sticky_posts")
         && query.terms.iter().all(|filter| filter.exclude);
@@ -197,6 +239,89 @@ pub(super) fn wp_query(
         per_page,
         counted: !truthy("no_found_rows"),
     })
+}
+
+/// `p`, the post a query is for, none for no post: a number above 0 makes the
+/// query a single post's, which pages, sticks and takes terms no longer. Of
+/// the variables that act differently for it, only those that nothing else
+/// asks for are served with it.
+fn single_post(entries: &[(Key, Value)]) -> Option<Option<u64>> {
+    let get = |name| lookup(entries, name).filter(|value| **value != Value::Null);
+    // `is_scalar()`, and not below 0.
+    let id = get("p").filter(|p| !matches!(p, Value::Array(_)));
+    let id = id.map_or(0, Value::to_int);
+    let Some(id) = u64::try_from(id).ok().filter(|&id| id != 0) else {
+        return Some(None);
+    };
+    const ALONE: [&str; 13] = [
+        "s",
+        "date_query",
+        "cat",
+        "tag_id",
+        "category__in",
+        "category__not_in",
+        "tag__in",
+        "tag__not_in",
+        "tax_query",
+        "post__in",
+        "post__not_in",
+        "offset",
+        "paged",
+    ];
+    ALONE
+        .iter()
+        .all(|name| get(name).is_none())
+        .then_some(Some(id))
+}
+
+/// `s` as `parse_search()` reads it, which `search()` is for: the search
+/// terms, the whole search for the relevance order and the word count;
+/// whether the query is a search. A search with no `post_type` reads any
+/// post type, which an extension names, so it is not served; a value that is
+/// no scalar or is over 1600 bytes is an empty search, as `parse_query()`
+/// makes it.
+fn search(query: &mut PostQuery, entries: &[(Key, Value)], logged_in: bool) -> Option<bool> {
+    let Some(asked) = lookup(entries, "s").filter(|asked| **asked != Value::Null) else {
+        return Some(false);
+    };
+    if lookup(entries, "post_type").is_none_or(|kind| *kind == Value::Null) {
+        return None;
+    }
+    let text = match asked {
+        Value::Array(_) => Vec::new(),
+        asked => asked.to_php_string(),
+    };
+    if text.is_empty() || text.len() > SEARCH_BYTES {
+        return Some(true);
+    }
+    let text = String::from_utf8(stripslashes(&text)).ok()?;
+    query.search = search_terms(&text);
+    query.sentence = text.replace(['\r', '\n'], "");
+    query.search_count = search_count(&text);
+    query.logged_in = logged_in;
+    Some(true)
+}
+
+/// The longest search `parse_query()` keeps.
+const SEARCH_BYTES: usize = 1600;
+
+/// The relevance order of a search: first, when `orderby` is empty and a
+/// term is not left out, or is `relevance`, which with every term left out
+/// makes `WP_Query` write an order that is not SQL. A search that is empty
+/// or `0` is not ranked.
+fn relevance(query: &mut PostQuery, by: Option<&Value>) -> Option<()> {
+    if is_empty_string(query.sentence.as_bytes()) {
+        return Some(());
+    }
+    let titled = query.search.iter().any(|term| !term.starts_with('-'));
+    let named = matches!(by, Some(Value::String(by)) if urldecode(by) == b"relevance");
+    if named && !titled {
+        return None;
+    }
+    if named || titled && by.is_none_or(Value::is_empty) {
+        query.order.insert(0, (OrderBy::Relevance, false));
+    }
+    Some(())
 }
 
 /// A list a query variable takes: none for no value or an empty one, the IDs

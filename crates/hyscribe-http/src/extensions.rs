@@ -1612,8 +1612,9 @@ impl hyscribe_ext::Site for Live {
                 let per_page = read.get_option("posts_per_page").await?;
                 let sticky = read.get_option("sticky_posts").await?;
                 let tree = read.get_option("category_children").await?;
+                let week = read.get_option("start_of_week").await?.to_int();
                 let per_page = per_page.to_php_string();
-                match query::wp_query(&args, &asker, (&per_page, &sticky, &tree)) {
+                match query::wp_query(&args, &asker, (&per_page, &sticky, &tree, week)) {
                     Some(asked) => found_posts(&mut read, asked).await.map(Some),
                     None => Ok(None),
                 }

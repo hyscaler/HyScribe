@@ -3748,6 +3748,15 @@ function hyscribe_test_ids( $args ) {
 	return $query->posts;
 }
 
+/**
+ * The IDs of the posts of a query as full posts: a single post's status is
+ * checked after the posts are read, which `fields` of `ids` skips.
+ */
+function hyscribe_test_found( $args ) {
+	$query = new WP_Query( $args );
+	return wp_list_pluck( $query->posts, 'ID' );
+}
+
 function hyscribe_test_reads( $group ) {
 	$term_link = function ( $id, $taxonomy ) {
 		$link = get_term_link( $id, $taxonomy );
@@ -4105,6 +4114,215 @@ function hyscribe_test_reads( $group ) {
 								'operator' => 'NOT IN',
 							),
 						),
+					)
+				),
+				'single'         => hyscribe_test_found( array( 'p' => 831 ) ),
+				'single_text'    => hyscribe_test_found( array( 'p' => '831' ) ),
+				'single_page'    => hyscribe_test_found( array( 'p' => 834 ) ),
+				'single_typed'   => hyscribe_test_found(
+					array(
+						'p'         => 834,
+						'post_type' => 'page',
+					)
+				),
+				'single_locked'  => hyscribe_test_found( array( 'p' => 832 ) ),
+				'single_private' => hyscribe_test_found( array( 'p' => 833 ) ),
+				'single_asked'   => hyscribe_test_found(
+					array(
+						'p'           => 833,
+						'post_status' => 'private',
+					)
+				),
+				'single_paged'   => hyscribe_test_found(
+					array(
+						'p'              => 831,
+						'posts_per_page' => 1,
+						'nopaging'       => false,
+					)
+				),
+				'single_none'    => hyscribe_test_found( array( 'p' => 999 ) ),
+				'single_zero'    => hyscribe_test_found( array( 'p' => 0 ) ),
+				'single_minus'   => hyscribe_test_found( array( 'p' => -4 ) ),
+				'single_float'   => hyscribe_test_found( array( 'p' => 831.9 ) ),
+				'single_list'    => hyscribe_test_found( array( 'p' => array( 831 ) ) ),
+				'search_words'   => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => 'words',
+					)
+				),
+				'search_locked'  => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => 'protected',
+					)
+				),
+				'search_pages'   => hyscribe_test_ids(
+					array(
+						'post_type' => 'page',
+						's'         => 'below',
+					)
+				),
+				'search_one'     => hyscribe_test_ids(
+					array(
+						'post_type' => array( 'post', 'page' ),
+						's'         => 'o',
+					)
+				),
+				'search_one_asc' => hyscribe_test_ids(
+					array(
+						'post_type' => array( 'post', 'page' ),
+						's'         => 'o',
+						'order'     => 'ASC',
+					)
+				),
+				'search_title'   => hyscribe_test_ids(
+					array(
+						'post_type' => array( 'post', 'page' ),
+						's'         => 'o',
+						'orderby'   => 'title',
+					)
+				),
+				'search_by_rank' => hyscribe_test_ids(
+					array(
+						'post_type' => array( 'post', 'page' ),
+						's'         => 'o',
+						'orderby'   => 'relevance',
+						'order'     => 'ASC',
+					)
+				),
+				'search_two'     => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => 'hello world',
+					)
+				),
+				'search_left'    => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => 'welcome -words',
+					)
+				),
+				'search_quoted'  => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => '"hello world"',
+					)
+				),
+				'search_many'    => hyscribe_test_ids(
+					array(
+						'post_type' => array( 'post', 'page' ),
+						's'         => 'hello world welcome above below',
+					)
+				),
+				'search_empty'   => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => '',
+					)
+				),
+				'search_zero'    => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => '0',
+					)
+				),
+				'search_list'    => hyscribe_test_ids(
+					array(
+						'post_type' => 'post',
+						's'         => array( 'words' ),
+					)
+				),
+				'search_paged'   => hyscribe_test_ids(
+					array(
+						'post_type'      => array( 'post', 'page' ),
+						's'              => 'o',
+						'posts_per_page' => 2,
+						'paged'          => 2,
+					)
+				),
+				'date_month'     => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array(
+							'year'  => 2026,
+							'month' => 11,
+						),
+					)
+				),
+				'date_day'       => hyscribe_test_ids(
+					array(
+						'date_query' => array(
+							'year'  => '2026',
+							'month' => 11,
+							'day'   => 3,
+						),
+					)
+				),
+				'date_hour'      => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array( 'hour' => 11 ),
+					)
+				),
+				'date_clock'     => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array(
+							'hour'   => 10,
+							'minute' => 0,
+						),
+					)
+				),
+				'date_second'    => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array(
+							'minute' => 0,
+							'second' => 0,
+						),
+					)
+				),
+				'date_list'      => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array(
+							array( 'month' => 11 ),
+							array( 'day' => 2 ),
+						),
+					)
+				),
+				'date_apart'     => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array(
+							array( 'day' => 2 ),
+							array( 'day' => 3 ),
+						),
+					)
+				),
+				'date_week'      => hyscribe_test_ids(
+					array(
+						'post_type'  => array( 'post', 'page' ),
+						'date_query' => array( 'week' => 45 ),
+					)
+				),
+				'date_zero'      => hyscribe_test_ids(
+					array(
+						'date_query' => array( 'year' => 0 ),
+					)
+				),
+				'date_leap'      => hyscribe_test_ids(
+					array(
+						'date_query' => array(
+							'month' => 2,
+							'day'   => 29,
+						),
+					)
+				),
+				'date_none'      => hyscribe_test_ids(
+					array(
+						'date_query' => array( 'year' => 2025 ),
 					)
 				),
 			);

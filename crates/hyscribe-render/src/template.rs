@@ -379,6 +379,7 @@ impl<'a> Renderer<'a> {
         crate::global::Global {
             post: self.context.post_id,
             in_the_loop: self.context.loading.in_the_loop,
+            in_the_content: self.context.loading.in_the_content,
         }
     }
 

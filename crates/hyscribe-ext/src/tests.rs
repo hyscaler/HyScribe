@@ -1726,6 +1726,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/context",
             "/ext/v1/basics/(?P<part>[a-z]+)",
             "/ext/v1/user-meta/(?P<id>\\d+)",
+            "/ext/v1/nothing",
             "/ext/store/whoami",
             "/ext/store/tokens",
             "/ext/store/nonce",
@@ -2375,7 +2376,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 24);
+    assert_eq!(routes.len(), 25);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);

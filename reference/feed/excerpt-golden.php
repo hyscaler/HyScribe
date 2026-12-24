@@ -42,6 +42,9 @@ $cases = array(
 	array( $p( 'Secret' ), 'Secret excerpt', 'pw' ),
 	array( '', '' ),
 	array( $p( '' ), '' ),
+	// A URL on a line of its own, which `autoembed` finds, for a host that does not answer.
+	array( "Intro text.\n\nhttps://example.invalid/page\n\nMore text.", '' ),
+	array( $p( 'Before' ) . "\n\n<!-- wp:embed {\"url\":\"https://example.invalid/video\"} -->\n<figure class=\"wp-block-embed\"><div class=\"wp-block-embed__wrapper\">\nhttps://example.invalid/video\n</div></figure>\n<!-- /wp:embed -->\n\n" . $p( 'After' ), '' ),
 	// WordPress 7.2 reads footnote markers token by token and allows list items.
 	array( $p( 'a<SUP DATA-FN=x CLASS=y><A HREF=#z ID=z>7</A></SUP>b<sup data-fn class><a href id>8</a></sup>c<sup data-fn="1" class="c">&#32;<a href="#1" id="i">&#49;&#50;</a>&Tab;</sup>d' ), '' ),
 	array( $p( 'a<sup data-fn="1" class="c"> <a href="#1" id="i">1</a> x</sup>b<sup data-fn="2" class="c">x <a href="#2" id="i2">2</a></sup>c<sup data-fn="3" class="c"><a href="#3" id="i3">1<b>2</b></a></sup>d<sup data-fn="4" class="c"><a href="#4" id="i4">1 2</a></sup>e' ), '' ),

@@ -244,6 +244,14 @@ impl RenderSite for Reads<'_> {
         running.is_some_and(|running| running.theme.theme_support(feature) != Value::Bool(false))
     }
 
+    fn content_width(&self) -> i64 {
+        self.extension_theme().map_or(0, Theme::content_width)
+    }
+
+    fn block_theme(&self) -> bool {
+        !self.extension_theme().is_some_and(Theme::is_classic)
+    }
+
     fn oembed_cache(&self) -> Option<&hyscribe_render::site::OembedCache> {
         Some(&self.site.oembeds)
     }

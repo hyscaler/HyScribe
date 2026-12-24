@@ -8,9 +8,9 @@
 #   page<TAB>options<TAB>hex(path)<TAB>status
 #   tag<TAB>name<TAB>hex(value)            the lines of reference/theme-tags/tags.php
 # once over the default install, then with reference/theme-tags/content.sql
-# (a custom logo, two menus, a featured image, a tag and two more comments
-# on the first post, and an untitled post in pages), which it adds and
-# deletes after; those
+# (a custom logo, two menus, a featured image of 1500 by 1000 pixels, a tag, two more comments, a
+# pingback and a trackback on the first post, an untitled post in pages and
+# a password protected one), which it adds and deletes after; those
 # requests carry the option _tags=content, which is no option; then the
 # author archives of reference/theme-tags/authors.list over the users and
 # posts of reference/pages/authors.sql, added and deleted after, whose
@@ -38,9 +38,9 @@ HEADERS=$(mktemp)
 BODY=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
 remove() {
-  echo "DELETE FROM wp_posts WHERE ID BETWEEN 961 AND 964; DELETE FROM wp_comments WHERE comment_ID IN (961, 962); DELETE FROM wp_postmeta WHERE meta_id BETWEEN 961 AND 979;
+  echo "DELETE FROM wp_posts WHERE ID BETWEEN 961 AND 966; DELETE FROM wp_comments WHERE comment_ID BETWEEN 961 AND 964; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 961 AND 981;
     DELETE FROM wp_terms WHERE term_id IN (961, 962, 963); DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id IN (961, 962, 963);
-    DELETE FROM wp_term_relationships WHERE term_taxonomy_id IN (961, 962, 963) OR object_id = 964; DELETE FROM wp_options WHERE option_id IN (961, 962);
+    DELETE FROM wp_term_relationships WHERE term_taxonomy_id IN (961, 962, 963) OR object_id IN (964, 965); DELETE FROM wp_options WHERE option_id IN (961, 962);
     DELETE FROM wp_users WHERE ID BETWEEN 750 AND 752; DELETE FROM wp_usermeta WHERE umeta_id BETWEEN 750 AND 761;
     DELETE FROM wp_posts WHERE ID BETWEEN 750 AND 757;" | sql
 }

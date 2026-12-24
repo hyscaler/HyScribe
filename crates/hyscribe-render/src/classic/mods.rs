@@ -126,6 +126,113 @@ impl Mods {
         let image = self.get(site, "background_image", image_default)?;
         Ok(color != color_default || !image.is_empty())
     }
+
+    /// `_custom_background_cb()`: the `style` element of the custom
+    /// background, empty when the color is the theme's default and there is
+    /// no image. `defaults` are the theme support's `default-color`,
+    /// `default-image`, `default-position-x`, `default-position-y`,
+    /// `default-size`, `default-repeat` and `default-attachment`. A value
+    /// that would end the element is not ported.
+    pub fn background_style(
+        &self,
+        site: &dyn Site,
+        defaults: [Value; 7],
+    ) -> Result<Vec<u8>, Unserved> {
+        let [color_default, image_default, x, y, size, repeat, attachment] = defaults;
+        let image = self.get(site, "background_image", image_default)?;
+        let image = scheme_of(site, image.to_php_string());
+        let color = self.get(site, "background_color", color_default.clone())?;
+        let color = match color == color_default || color.is_empty() {
+            true => Vec::new(),
+            false => hashed(&color.to_php_string()),
+        };
+        let image = match hyscribe_phpser::is_empty_string(&image) {
+            true => Vec::new(),
+            false => image,
+        };
+        if image.is_empty() && color.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut style = Vec::new();
+        if !color.is_empty() {
+            style.extend_from_slice(b"background-color: ");
+            style.extend_from_slice(&color);
+            style.push(b';');
+        }
+        if !image.is_empty() {
+            let choice = |name: &str, default: Value, allowed: &[&str], fallback: &str| {
+                let chosen = self.get(site, name, default)?.to_php_string();
+                let chosen = String::from_utf8_lossy(&chosen).into_owned();
+                Ok::<_, Unserved>(match allowed.contains(&chosen.as_str()) {
+                    true => chosen,
+                    false => fallback.to_string(),
+                })
+            };
+            let x = choice(
+                "background_position_x",
+                x,
+                &["left", "center", "right"],
+                "left",
+            )?;
+            let y = choice(
+                "background_position_y",
+                y,
+                &["top", "center", "bottom"],
+                "top",
+            )?;
+            let size = choice(
+                "background_size",
+                size,
+                &["auto", "contain", "cover"],
+                "auto",
+            )?;
+            let repeat = choice(
+                "background_repeat",
+                repeat,
+                &["repeat-x", "repeat-y", "repeat", "no-repeat"],
+                "repeat",
+            )?;
+            let fixed = choice("background_attachment", attachment, &["fixed"], "scroll")?;
+            let url = hyscribe_kses::esc_url_raw(&image);
+            style.extend_from_slice(b" background-image: url(\"");
+            style.extend_from_slice(&url);
+            style.extend_from_slice(
+                format!(
+                    "\"); background-position: {x} {y}; background-size: {size}; background-repeat: {repeat}; background-attachment: {fixed};"
+                )
+                .as_bytes(),
+            );
+        }
+        if style.contains(&b'<') {
+            return Err(Unserved);
+        }
+        let mut printed =
+            b"<style id=\"custom-background-css\">\nbody.custom-background { ".to_vec();
+        printed.extend_from_slice(style.trim_ascii());
+        printed.extend_from_slice(b" }\n</style>\n");
+        Ok(printed)
+    }
+}
+
+/// `set_url_scheme( $url )`: an absolute `http` URL on a site served over
+/// HTTPS, as its home URL says, is `https`.
+fn scheme_of(site: &dyn Site, url: Vec<u8>) -> Vec<u8> {
+    let secure = site.home_url().starts_with(b"https://");
+    match url.strip_prefix(b"http://") {
+        Some(rest) if secure => [&b"https://"[..], rest].concat(),
+        _ => url,
+    }
+}
+
+/// `maybe_hash_hex_color()`: a color of three or six hexadecimal digits,
+/// with or without its `#`, has one.
+fn hashed(color: &[u8]) -> Vec<u8> {
+    let bare = color.strip_prefix(b"#").unwrap_or(color);
+    let hex = matches!(bare.len(), 3 | 6) && bare.iter().all(u8::is_ascii_hexdigit);
+    match hex {
+        true => [&b"#"[..], bare].concat(),
+        false => color.to_vec(),
+    }
 }
 
 /// An option's stored value as `get_option()` answers it.

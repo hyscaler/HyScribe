@@ -243,6 +243,7 @@ impl Classic {
                 let mut style = Style {
                     avatar: 32,
                     ol: false,
+                    short_ping: false,
                 };
                 for (key, value) in args.first().and_then(Value::as_array).unwrap_or_default() {
                     match (key_name(key), value) {
@@ -250,7 +251,7 @@ impl Classic {
                             style.ol = kind == b"ol";
                         }
                         (b"avatar_size", size) => style.avatar = size.to_int(),
-                        (b"short_ping", _) => {}
+                        (b"short_ping", flag) => style.short_ping = !flag.is_empty(),
                         _ => return Err(Unserved),
                     }
                 }

@@ -88,15 +88,19 @@ pub(crate) fn wp_get_attachment_image(
 }
 
 /// `wp_get_attachment_image( $id, $size, false, $attr )` outside a page's
-/// loop and content, as an extension asks for it.
+/// loop, as an extension asks for it; inside the `the_content` filter
+/// (`in_the_content`) it gets no loading attributes, which the filter's own
+/// pass over the content adds with the images' counts.
 pub fn attachment_image_tag(
     site: &dyn Site,
     id: u64,
     size: Size<'_>,
     attr: &[(&str, Vec<u8>)],
+    in_the_content: bool,
 ) -> Vec<u8> {
     let options = ImageOptions::default();
-    attachment_image(site, &Loading::default(), id, size, attr, &options)
+    let loading = Loading::in_the_content(in_the_content);
+    attachment_image(site, &loading, id, size, attr, &options)
 }
 
 /// `wp_get_attachment_image()` for any `size`.
@@ -567,8 +571,8 @@ fn dimensions(image: &Value) -> (i64, i64) {
     (get("width"), get("height"))
 }
 
-/// `image_constrain_size_for_editor()` of a named size: with no
-/// `$content_width`, the same in the `edit` context as in `display`.
+/// `image_constrain_size_for_editor()` of a named size, the same in the
+/// `edit` context as in `display`.
 pub fn image_constrain_size_for_editor(
     site: &dyn Site,
     (width, height): (i64, i64),
@@ -577,8 +581,7 @@ pub fn image_constrain_size_for_editor(
     constrain_for_editor(site, width, height, Size::Named(size))
 }
 
-/// `image_constrain_size_for_editor()` in the `display` context, with no
-/// `$content_width`.
+/// `image_constrain_size_for_editor()` in the `display` context.
 fn constrain_for_editor(site: &dyn Site, width: i64, height: i64, size: Size<'_>) -> (i64, i64) {
     let size = match size {
         Size::Named(size) => size,
@@ -596,10 +599,15 @@ fn constrain_for_editor(site: &dyn Site, width: i64, height: i64, size: Size<'_>
             (0, 0) => (128, 96),
             max => max,
         },
-        "medium" | "medium_large" | "large" => (
-            option(&format!("{size}_size_w")),
-            option(&format!("{size}_size_h")),
-        ),
+        "medium" | "medium_large" | "large" => {
+            let width = option(&format!("{size}_size_w"));
+            let height = option(&format!("{size}_size_h"));
+            // A theme's `$content_width` narrows the two larger.
+            match site.content_width() {
+                content if content > 0 && size != "medium" => (width.min(content), height),
+                _ => (width, height),
+            }
+        }
         // The sizes a theme or an extension added, and then the two core adds
         // with `add_image_size()` when none registered the name again.
         _ => match hyscribe_model::image_sizes::find(&site.added_image_sizes(), size) {

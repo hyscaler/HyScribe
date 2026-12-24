@@ -160,6 +160,7 @@ fn the_toolbar_has_its_styles_in_the_head_and_its_place_in_the_footer() {
             hole: "<!-- hole -->",
             body_opened,
             content_styles: &[],
+            background: &[],
         };
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         (text(page.wp_head()), text(page.wp_footer()))
@@ -312,6 +313,7 @@ fn the_footer_hoists_the_content_s_block_styles_after_the_library() {
         hole: "<!-- hole -->",
         body_opened: false,
         content_styles: &styles,
+        background: &[],
     };
     let head = page.wp_head();
     let footer = page.wp_footer();
@@ -363,6 +365,7 @@ fn a_classic_footer_prints_the_a11y_regions_when_loaded() {
             hole: "<!-- hole -->",
             body_opened: false,
             content_styles: &[],
+            background: &[],
         };
         String::from_utf8(page.wp_footer()).unwrap()
     };

@@ -32,7 +32,7 @@ OPTIONS=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
 "$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only wordpress wp_options > "$OPTIONS"
 cleanup() {
-  echo "DELETE FROM wp_posts WHERE ID BETWEEN 7401 AND 7405; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7401 AND 7402;" | sql
+  echo "DELETE FROM wp_posts WHERE ID BETWEEN 7401 AND 7408; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7401 AND 7406;" | sql
   sql < "$OPTIONS"
   rm -f "$TMP" "$OPTIONS"
   "$DOCKER" exec "$NAME" rm -rf "$PLUGIN"
@@ -48,7 +48,7 @@ get() {
   [ "$status" = 200 ] || { echo "PHP answered $status for $1" >&2; exit 1; }
 }
 : > "$OUT"
-for path in '/?p=7401' '/?p=7402'; do
+for path in '/?p=7401' '/?p=7402' '/?p=7406'; do
   get "$path"
   cut=$(php -r 'preg_match( "#<div class=\"entry-content[^>]*>(.*?<!-- ext -->)#s", file_get_contents( $argv[1] ), $m );
     echo $m[1];' "$TMP" | xxd -p | tr -d '\n')

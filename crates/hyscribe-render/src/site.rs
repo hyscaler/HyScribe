@@ -274,6 +274,17 @@ pub trait Site {
         false
     }
 
+    /// The active theme's `$content_width`, 0 for none.
+    fn content_width(&self) -> i64 {
+        0
+    }
+
+    /// `wp_is_block_theme()`: whether the active theme has block templates.
+    /// A classic theme, one of an extension, has none.
+    fn block_theme(&self) -> bool {
+        true
+    }
+
     /// Whether the RSS block may fetch from `host`, in lower case: whether
     /// `RSS_ALLOWED_HOSTS` names it. None may by default.
     fn feed_allowed(&self, _host: &[u8]) -> bool {

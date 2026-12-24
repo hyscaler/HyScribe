@@ -6,13 +6,16 @@
 
 use std::cell::Cell;
 
-/// `get_the_ID()`'s post, none for `false`, and `in_the_loop()`.
+/// `get_the_ID()`'s post, none for `false`, `in_the_loop()` and whether
+/// the `the_content` filter is running.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Global {
     /// The global post.
     pub post: Option<u64>,
     /// `in_the_loop()`.
     pub in_the_loop: bool,
+    /// `doing_filter( 'the_content' )`.
+    pub in_the_content: bool,
 }
 
 thread_local! {

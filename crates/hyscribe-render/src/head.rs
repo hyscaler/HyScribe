@@ -1050,9 +1050,12 @@ impl Style {
         }
     }
 
-    /// An extension's stylesheet, with the code added after it.
+    /// An extension's stylesheet, with the code added after it; one with no
+    /// address is only that code.
     fn extension(link: &Link) -> Style {
+        let src = (!link.href.is_empty()).then(|| link.href.clone());
         Style {
+            src,
             after: link.after.clone(),
             media: link.media.clone(),
             ..Style::link(&link.handle, &link.href, link.version.as_deref())

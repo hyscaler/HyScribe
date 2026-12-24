@@ -1071,6 +1071,10 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
     let Ok(data) = embed::to_data(&context, response, embed.as_ref()) else {
         return Answer::Served(Served::not_ported());
     };
+    // A 204, or data that is `null`, has no body, not even a JSONP callback.
+    if served.status == 204 || data == Value::Null {
+        return Answer::Served(served);
+    }
     let json = encode(
         &data,
         request

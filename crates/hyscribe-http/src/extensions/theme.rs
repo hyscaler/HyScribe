@@ -892,6 +892,7 @@ impl Theme {
     }
 
     /// `$wp_customize->get_setting( $id )`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn setting(&self, id: &str) -> Option<Setting> {
         lock(&self.0).customizer.setting(id)
     }

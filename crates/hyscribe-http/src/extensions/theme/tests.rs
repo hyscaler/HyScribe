@@ -4772,3 +4772,67 @@ fn enqueue_media_keeps_the_first_post_and_enqueues_only_once() {
         assert_eq!(lock(&theme.0).admin_assets.len(), count);
     }
 }
+
+/// `customize_register`, fired as PHP's manager fires it, reaches the
+/// theme's callback, whose entries are kept as PHP keeps them: in the order
+/// added, a replaced setting where it stood and a removed section gone. Its
+/// settings answer their defaults and their `sanitize()` and `validate()`
+/// run the setting's callback among the extensions' filters of the hook,
+/// each at its priority; a callback that fails never lets a value through.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_s_customizer_registrations_are_collected() {
+    use hyscribe_ext::CustomizeKind::{Control, Panel, Partial, Section, Setting};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet')";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let running = crate::extensions::request(&site, true).unwrap();
+    let calls = crate::extensions::dispatch(&running);
+    let fired = hyscribe_model::hooks::within(Some(calls), async {
+        crate::extensions::customize_register();
+    });
+    fired.await;
+    let ids = |kind| lock(&running.theme.0).customizer.ids(kind);
+    assert_eq!(ids(Panel), ["hyscribe_panel"]);
+    assert_eq!(ids(Section), ["hyscribe_links"]);
+    assert_eq!(ids(Control), ["hyscribe_text"]);
+    assert_eq!(ids(Partial), ["hyscribe_text"]);
+    assert_eq!(
+        ids(Setting),
+        ["hyscribe_text", "hyscribe_broken", "hyscribe_plain"]
+    );
+    let text = running.theme.setting("hyscribe_text").unwrap();
+    assert_eq!(text.kind(), "theme_mod");
+    assert_eq!(text.transport(), "postMessage");
+    assert_eq!(text.default_value(), Value::String(b"hello".to_vec()));
+    // The second `add_setting()` of `hyscribe_plain` replaced the first.
+    let plain = running.theme.setting("hyscribe_plain").unwrap();
+    assert_eq!(plain.kind(), "option");
+    assert_eq!(plain.capability(), "manage_options");
+    assert_eq!(plain.default_value(), Value::String(Vec::new()));
+    let request = &running.request;
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    // The filter at 5, the callback at 10, the filter at 20.
+    assert_eq!(text.sanitize(request, string("x")), string("x51020"));
+    assert_eq!(plain.sanitize(request, string("x")), string("x"));
+    let broken = running.theme.setting("hyscribe_broken]").unwrap();
+    assert_eq!(broken.sanitize(request, string("x")), Value::Null);
+    assert_eq!(
+        text.validate(request, &string("fine")),
+        Vec::<String>::new()
+    );
+    assert_eq!(text.validate(request, &string("bad")), ["Too bad."]);
+    assert_eq!(text.validate(request, &string("worse")), ["Worse."]);
+    assert_eq!(text.validate(request, &Value::Null), ["Invalid value."]);
+    assert_eq!(
+        plain.validate(request, &string("bad")),
+        Vec::<String>::new()
+    );
+    assert_eq!(broken.validate(request, &string("x")), ["Invalid value."]);
+    // An extension the request does not hold has no callback to run.
+    assert_eq!(request.callback("none", 0, "hook", &[]), None);
+    // `remove_*()` answered for an entry that was not there.
+    assert!(!running.theme.customize_remove(Section, "hyscribe_gone"));
+}

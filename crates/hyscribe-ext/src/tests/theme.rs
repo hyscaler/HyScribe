@@ -10,13 +10,21 @@ use crate::manifest::Kind as Of;
 /// What the test theme asks for.
 fn theme_grants() -> Grants {
     Grants {
-        filters: ["ext_theme", "ext_theme_head"].map(String::from).into(),
+        filters: [
+            "ext_theme",
+            "ext_theme_head",
+            "customize_sanitize_hyscribe_text",
+            "customize_validate_hyscribe_text",
+        ]
+        .map(String::from)
+        .into(),
         actions: [
             "wp_enqueue_scripts",
             "wp_head",
             "wp_footer",
             "after_setup_theme",
             "widgets_init",
+            "customize_register",
         ]
         .map(String::from)
         .into(),

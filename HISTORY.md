@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: A theme's Customizer registrations
+
+- ADR 0037 sets out the Customizer's port in stages (registration, the screen for core's sections, the Menus and Widgets panels with a theme's own controls) and the rules for its preview: values previewed for one user's request never reach another visitor or a cache. PHP's `get_theme_mod()` never reads a setting's registered default (only its own argument), so the registry serves the Customizer's screen, preview and saves, not the front end
+- The registry is built: `customize_register` can be fired, a theme's `customize::add` and `remove` calls are kept as PHP's manager keeps them, and a setting answers its type, capability, transport and default, its `sanitize()` and its `validate()` with its callback among the extensions' filters at priority 10. The test theme registers every kind and the tests check the order, replacement, removal, priorities and a callback that fails
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

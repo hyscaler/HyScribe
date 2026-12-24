@@ -1,4 +1,4 @@
-# 0034: The Customizer
+# 0037: The Customizer
 
 - Status: Proposed
 - Date: 2026-12-24
@@ -27,7 +27,8 @@ The decision, the stages and the preview's security rules below.
 
 - The host fires `customize_register` where PHP's manager does, on the Customizer's own requests only (the screen, a preview, `customize_save`), never on an ordinary page, so a site that does not use the Customizer pays nothing
 - The theme extension's `customize` calls (`add` and `remove` of a panel, section, setting, control or partial) are collected in the request's registry in the order PHP keeps them: a later `add` of an id replaces the earlier in its place, a `remove` takes it out. Arguments are checked as the other theme calls' are (a JSON object, bounded in size and number); callbacks are kept by number with the extension that registered them
-- A setting answers its type, default, capability, transport and `theme_supports`, as `WP_Customize_Setting`'s properties, and its `sanitize()`, `validate()` and `value()`: `sanitize()` runs the `sanitize_callback` at priority 10 of `customize_sanitize_{id}` among the extensions' own filters of that hook, `validate()` the same for `customize_validate_{id}` with a `WP_Error`'s messages, `value()` the stored mod or option with the registered default
+- A setting answers its type, default, capability and transport as `WP_Customize_Setting`'s properties do (an argument given as null is not given, as PHP's `isset()` takes it), and its `sanitize()` and `validate()`. `sanitize()` is `apply_filters( "customize_sanitize_{id}", $value )` with the setting's `sanitize_callback` among the extensions' filters at priority 10, where the constructor adds it, called with the value and the setting's id; a callback that does not answer gives null, which is invalid and never applied. `validate()` is the same over `customize_validate_{id}` with the `validate_callback` and an empty list of messages for a `WP_Error`: a callback or filter answers the messages so far as a list of texts or one text, and a value is valid when none remain; a null value, or a callback that does not answer, is invalid with `Invalid value.`. A setting's id is kept as `WP_Customize_Setting` rebuilds it from its base and the keys between brackets
+- `value()` reads the stored mod or option and belongs with the screen of stage 3, as does the option type's `sanitize_option()` step and `sanitize_js_callback`
 - This stage ships with no screen: it is the part of the Customizer that issue 79 asks for, a place where a theme's settings, their defaults and their sanitizing are taken, and stage 3's saves and preview are its first readers. It changes no page and writes nothing. `get_theme_mod()` is unchanged, as PHP's is
 
 ### Stage 3: the screen for the active theme's core sections
@@ -58,7 +59,7 @@ Drafts and scheduled changesets, the changeset lock and its takeover, autosaves,
 ### Size of each stage
 
 - Stage 1: one document
-- Stage 2: small. A registry and its readers in `hyscribe-http`'s theme state, one request method in `hyscribe-ext` to call an extension's callback by number, the test theme's registration callbacks, and tests with no new golden
+- Stage 2: small. A registry in `hyscribe-http`'s theme state, one request method in `hyscribe-ext` to call an extension's callback by number, the test theme's registration callbacks, and tests with no new golden
 - Stage 3: large. A new admin screen and its Ajax actions in `hyscribe-http` and `hyscribe-admin`, the changeset and settings writers in `hyscribe-write` with a write oracle action for each save kind, the preview overlay in the front end, embedding WordPress's controls scripts and styles in `hyscribe-assets`, and goldens of the screen, the preview and the saves from PHP
 - Stage 4: large. The menus and widgets panels and a theme's controls and partials, each with its saves and goldens
 

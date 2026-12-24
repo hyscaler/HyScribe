@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, Weak};
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
 use hyscribe_ext::{
-    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, Part, ScriptModule, Store,
-    TemplateFile, ThemeCall, Unread, locate,
+    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, CustomizeKind, Part, ScriptModule,
+    Store, TemplateFile, ThemeCall, Unread, locate,
 };
 use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
@@ -34,6 +34,7 @@ use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
 use tokio::runtime::Handle;
 
+use super::customize::{Registry, Setting};
 use super::url_posts::{self, Named};
 use super::{UNSERVED, attachments, helpers, lock, reads, site_info, urls};
 use crate::Site;
@@ -339,6 +340,8 @@ struct State {
     admin_assets: Vec<AdminAsset>,
     /// `wp_enqueue_media()`'s post, once an extension called it on a screen.
     media: Option<Option<u64>>,
+    /// What the theme's `customize_register` callbacks added (ADR 0037).
+    customizer: Registry,
 }
 
 /// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
@@ -870,6 +873,27 @@ impl Theme {
             reads.finish().map_err(super::failed)?;
             answered.map_err(|Unserved| UNSERVED.to_string())
         })
+    }
+
+    /// `$wp_customize->add_*()` of the theme `slug`.
+    pub(crate) fn customize_add(
+        &self,
+        slug: &str,
+        (kind, id, args, callbacks): (CustomizeKind, &str, &Value, &[(String, u32)]),
+    ) -> Result<Value, String> {
+        let mut state = lock(&self.0);
+        let added = state.customizer.add(slug, (kind, id, args, callbacks));
+        added.map(|()| Value::Null)
+    }
+
+    /// `$wp_customize->remove_*()`: whether an entry was kept.
+    pub(crate) fn customize_remove(&self, kind: CustomizeKind, id: &str) -> bool {
+        lock(&self.0).customizer.remove(kind, id)
+    }
+
+    /// `$wp_customize->get_setting( $id )`.
+    pub(crate) fn setting(&self, id: &str) -> Option<Setting> {
+        lock(&self.0).customizer.setting(id)
     }
 
     /// `set_theme_mod()` or `remove_theme_mod()` of `call`, `write` writing

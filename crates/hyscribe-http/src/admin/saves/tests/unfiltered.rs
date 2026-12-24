@@ -153,3 +153,13 @@ impl Acting for Unfiltered {
         crate::mail::tests::outbox()
     }
 }
+
+/// A site that keeps no files lets the files an action names go.
+#[test]
+fn a_site_without_uploads_notes_no_written_files() {
+    let site = Unfiltered {
+        authors: false,
+        denied: &[],
+    };
+    site.written(vec!["2026/12/cropped-photo.jpg".into()]);
+}

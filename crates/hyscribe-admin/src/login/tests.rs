@@ -591,3 +591,30 @@ fn a_port_is_the_scheme_s_own_when_a_url_names_none() {
     assert_eq!(port("ftp://a.test/"), None);
     assert_eq!(port("//a.test/"), None);
 }
+
+/// `login_enqueue_scripts` fires once on a login screen and `register_form`
+/// once in the registration form, which a callback's markup joins.
+#[test]
+fn the_login_screens_fire_their_hooks() {
+    let oracle = Oracle::default();
+    let (query, form) = (parse_str(b""), parse_str(b""));
+    let screen = request(&query, Some(&form), Session::None);
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || login(&oracle, &screen));
+    let names: Vec<&str> = fired.iter().map(|(name, ..)| name.as_str()).collect();
+    let enqueue = names
+        .iter()
+        .filter(|n| **n == "login_enqueue_scripts")
+        .count();
+    assert_eq!(enqueue, 1, "{names:?}");
+    let before = names.iter().position(|n| *n == "login_enqueue_scripts");
+    assert!(before < names.iter().position(|n| *n == "login_head"));
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+        actions::registration(&oracle, &screen, &[], (b"", b""))
+    });
+    let names: Vec<&str> = fired.iter().map(|(name, ..)| name.as_str()).collect();
+    assert_eq!(
+        names.iter().filter(|n| **n == "register_form").count(),
+        1,
+        "{names:?}"
+    );
+}

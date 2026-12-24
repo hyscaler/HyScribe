@@ -222,3 +222,12 @@ fn core_taxonomies_a_type_names_come_first() {
     let plain = OwnType::registered("ext_item", &args("{}"), Vec::new());
     assert!(plain.taxonomies.is_empty());
 }
+
+#[test]
+fn the_block_editor_needs_rest_items_and_editor_support() {
+    let register = |json| OwnType::registered("ext_index", &args(json), Vec::new());
+    let editor = register(r#"{"show_in_rest":true,"supports":["title","editor"]}"#);
+    assert!(editor.block_editor());
+    assert!(!register(r#"{"show_in_rest":true,"supports":["title"]}"#).block_editor());
+    assert!(!register(r#"{"supports":["title","editor"]}"#).block_editor());
+}

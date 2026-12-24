@@ -875,6 +875,22 @@ fn a_page_under_a_post_type_s_menu_is_reached_with_the_type() {
         typenow,
         ..asked("edit.php", page)
     };
+    // The same slug under another type's menu is not the current page.
+    let twin = Under(
+        Shop(user.0.own_types()),
+        vec![
+            plugin(Some(under), "read", "ext-reports", None),
+            plugin(
+                Some("edit.php?post_type=ext_lease"),
+                "read",
+                "ext-reports",
+                None,
+            ),
+        ],
+    );
+    let both = admin_menu(&twin, &screen("ext_ticket", "ext-reports"), Look::Block).unwrap();
+    assert_eq!(both.matches("aria-current=\"page\"").count(), 1);
+    assert!(both.contains("edit?post_type=ext_lease&#038;page=ext-reports'>"));
     let menu = admin_menu(&user, &screen("ext_ticket", "ext-reports"), Look::Block).unwrap();
     assert!(!menu.contains("ext-denied"));
     assert!(menu.contains(
@@ -899,6 +915,17 @@ fn a_page_under_a_post_type_s_menu_is_reached_with_the_type() {
         &screen("ext_lease", "ext-reports")
     ));
     assert!(!admin_page_exists(&user, &screen("", "ext-reports")));
+    // A top-level page the user lacks the capability for is no missing page.
+    let top = Under(
+        Shop(Vec::new()),
+        vec![plugin(None, "ext_denied", "ext-top", Some(80))],
+    );
+    let on_top = |page| Screen {
+        pagenow: "admin.php",
+        ..asked("admin.php", page)
+    };
+    assert!(admin_page_exists(&top, &on_top("ext-top")));
+    assert!(!admin_page_exists(&top, &on_top("ext-none")));
     assert!(!admin_page_exists(
         &user,
         &screen("ext_ticket", "ext-missing")

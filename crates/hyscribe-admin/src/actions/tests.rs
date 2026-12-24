@@ -506,6 +506,12 @@ fn what_is_not_ported_goes_on() {
             None,
             Some(501),
         ),
+        // A core type with a screen of its own goes on to the bulk checks.
+        (
+            format!("edit.php?action=trash&post_type=wp_block&post[]=1&{bulk}"),
+            None,
+            Some(501),
+        ),
         ("edit.php?action=trash&p=1".into(), None, Some(501)),
         (
             format!("edit.php?delete_all=1&post_status=trash&{bulk}"),

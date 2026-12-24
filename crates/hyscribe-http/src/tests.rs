@@ -5858,9 +5858,9 @@ async fn pages_keep_to_their_query_budgets() {
     // Additional CSS and found none, as PHP keeps it: the pages cost no
     // query for it after the first.
     let unlooked = oracle_site().await;
-    let mut site = unlooked.clone();
+    let mut site = oracle_site().await;
     let mods = b"a:1:{s:18:\"custom_css_post_id\";i:-1;}".to_vec();
-    let options = Arc::make_mut(&mut Arc::make_mut(&mut site).options);
+    let options = Arc::make_mut(&mut Arc::get_mut(&mut site).unwrap().options);
     options.insert("theme_mods_twentytwentyfive".into(), mods);
     for (uri, budget) in [
         ("/", 15),

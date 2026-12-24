@@ -76,7 +76,7 @@ record() {
 }
 THEME="${2:+_core=1&}template=$SLUG&stylesheet=$SLUG"
 if [ "$MODULES" = background ]; then
-  for state in 1 2 3 4; do
+  for state in 1 2 3 4 5 6; do
     sql < "$ROOT/reference/classic-head/background/$state.sql"
     for path in / '/?p=1'; do
       record "_head=background$state&$THEME" "$path"

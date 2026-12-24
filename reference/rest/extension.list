@@ -108,3 +108,6 @@ GET	/?rest_route=/ext/v1/nothing
 GET	/?rest_route=/ext/v1/nothing&_jsonp=cb
 GET	/?rest_route=/ext/v1/nothing&_envelope
 HEAD	/?rest_route=/ext/v1/nothing
+GET	/?rest_route=/ext/v1/gone
+GET	/?rest_route=/ext/v1/gone&_jsonp=cb
+GET	/?rest_route=/ext/v1/gone&_envelope

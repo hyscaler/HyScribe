@@ -266,6 +266,48 @@ fn attachment_content_has_its_link_first() {
     assert!(renderer.attachment.is_none());
 }
 
+/// What a callback of `the_content` sees of `doing_filter( 'the_content' )`:
+/// it is running there, and not after.
+struct SeesTheContent(std::sync::Mutex<Vec<bool>>);
+
+impl hyscribe_model::hooks::Dispatch for SeesTheContent {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "the_content"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let inside = crate::global::global().is_some_and(|global| global.in_the_content);
+        self.0.lock().unwrap().push(inside);
+        value
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+/// A filter of `the_content` runs with `in_the_content` published, and the
+/// flag is gone once the filter has run.
+#[test]
+fn a_the_content_filter_runs_inside_the_content() {
+    let theme = twentytwentyfive();
+    let (site, request) = case(
+        br#"{"singular":true,"home":"","siteurl":""}"#,
+        br#"{"ID":5,"post_title":"T","post_content":"Words","post_password":""}"#,
+    );
+    let seen = std::sync::Arc::new(SeesTheContent(std::sync::Mutex::new(Vec::new())));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        renderer.the_content(&site.post);
+    });
+    assert_eq!(*seen.0.lock().unwrap(), [true]);
+    assert!(crate::global::global().is_none_or(|global| !global.in_the_content));
+}
+
 #[test]
 fn empty_paragraphs_stay_empty() {
     let theme = twentytwentyfive();

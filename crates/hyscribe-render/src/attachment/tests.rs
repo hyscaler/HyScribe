@@ -198,12 +198,12 @@ fn downsizes_files_that_are_not_images() {
 #[test]
 fn constrains_dimensions() {
     assert_eq!(
-        constrain_for_editor(&site(vec![]), 1000, 1000, Size::Named("thumbnail")),
+        constrain_for_editor(&site(vec![]), (1000, 1000), Size::Named("thumbnail"), false),
         (96, 96)
     );
     let unlimited = site(vec![("medium_size_w", "0"), ("medium_size_h", "0")]);
     assert_eq!(
-        constrain_for_editor(&unlimited, 500, 400, Size::Named("medium")),
+        constrain_for_editor(&unlimited, (500, 400), Size::Named("medium"), false),
         (500, 400)
     );
     // One pixel short of the limit rounds up to it.
@@ -528,6 +528,33 @@ fn the_content_width_narrows_the_larger_sizes() {
     assert_eq!(constrained(&site, "large"), (1024, 683));
     site.content_width = 1025;
     assert_eq!(constrained(&site, "large"), (1024, 683));
+}
+
+/// A size a theme or an extension added is narrowed to the content width in
+/// the `edit` context only, and by no more than its own width.
+#[test]
+fn the_content_width_narrows_an_added_size_for_the_editor_only() {
+    use hyscribe_model::image_sizes::AddedSize;
+    let mut site = site(vec![]);
+    site.sizes = vec![AddedSize {
+        name: "wide".into(),
+        width: 1200,
+        height: 0,
+        crop: Value::Bool(false),
+    }];
+    let both = |site: &Fake| {
+        (
+            image_constrain_size_for_editor(site, (3000, 2000), "wide"),
+            image_constrain_size_for_edit(site, (3000, 2000), "wide"),
+        )
+    };
+    assert_eq!(both(&site), ((1200, 800), (1200, 800)));
+    site.content_width = 600;
+    assert_eq!(both(&site), ((1200, 800), (600, 400)));
+    site.content_width = 1200;
+    assert_eq!(both(&site), ((1200, 800), (1200, 800)));
+    site.content_width = 2000;
+    assert_eq!(both(&site), ((1200, 800), (1200, 800)));
 }
 
 /// A size a theme or an extension added constrains an image by its own

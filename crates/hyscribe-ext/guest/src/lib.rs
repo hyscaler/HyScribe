@@ -242,6 +242,7 @@ hyscribe_sdk::callbacks! {
         AjaxAccount => ajax_account,
         Keep => keep_round,
         Nothing => nothing,
+        Gone => gone,
     }
 }
 
@@ -4375,6 +4376,12 @@ fn nothing(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// `/ext/v1/gone`: answers 204 with data, which WordPress sends with no body.
+fn gone(_: Vec<Value>) -> Answer {
+    let data = json::object(&[("kept", &json::string("data"))]);
+    Ok(rest::response(204, &[], &data))
+}
+
 /// A `sanitize_callback`: `strtoupper()`.
 fn upper(args: Vec<Value>) -> Answer {
     text(first(&args).to_ascii_uppercase())
@@ -7624,6 +7631,7 @@ fn routes() -> Result<(), SdkError> {
             "{}",
         ),
         ("/nothing", &["GET"], open, Cb::Nothing, "{}"),
+        ("/gone", &["GET"], open, Cb::Gone, "{}"),
     ];
     for &(path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;

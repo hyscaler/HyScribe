@@ -211,20 +211,22 @@ fn the_custom_background_style_is_the_mods_and_their_defaults() {
     assert!(printed.contains("background-position: left bottom; background-size: auto; background-repeat: repeat; background-attachment: scroll;"));
     let closing = b"a:1:{s:16:\"background_color\";s:9:\"</style>x\";}";
     assert_eq!(style(closing, &plain), Err(Unserved));
-    let unread = b"a:0:{}";
-    let pattern = [
-        text("d1e4dd"),
-        text("%3$s"),
-        text(""),
-        text(""),
-        text(""),
-        text(""),
-        text(""),
-    ];
-    assert_eq!(
-        with_mods(unread).background_style(&plain, pattern),
-        Err(Unserved)
-    );
+    // A default that is a `sprintf()` pattern the two theme URIs cannot fill
+    // is not ported, whichever of the seven it is.
+    for at in 0..7 {
+        let mut defaults = [
+            text("d1e4dd"),
+            text("http://x.test/a.png"),
+            text(""),
+            text(""),
+            text(""),
+            text(""),
+            text(""),
+        ];
+        defaults[at] = text("%3$s");
+        let result = with_mods(b"a:0:{}").background_style(&plain, defaults);
+        assert_eq!(result, Err(Unserved), "default {at}");
+    }
 }
 
 /// `set_url_scheme()` and `maybe_hash_hex_color()` of the background's
@@ -250,6 +252,34 @@ fn the_background_follows_the_site_s_scheme_and_hashes_hex() {
         "{printed}"
     );
     assert!(printed.contains("background-color: #abcdef;"), "{printed}");
+}
+
+/// `set_url_scheme( $url )`: the request's scheme replaces any scheme, also
+/// `https` on an `http` request, and a `//` URL gains it.
+#[test]
+fn the_background_url_takes_the_request_s_scheme() {
+    let plain = site(&[]);
+    let secure = site(&[("home", b"https://example.test")]);
+    let scheme =
+        |site: &Options, url: &[u8]| String::from_utf8(scheme_of(site, url.to_vec())).unwrap();
+    assert_eq!(
+        scheme(&plain, b"https://x.test/a.png"),
+        "http://x.test/a.png"
+    );
+    assert_eq!(scheme(&plain, b" //x.test/a.png "), "http://x.test/a.png");
+    assert_eq!(
+        scheme(&secure, b"http://x.test/a.png"),
+        "https://x.test/a.png"
+    );
+    assert_eq!(scheme(&secure, b"//x.test/a.png"), "https://x.test/a.png");
+    assert_eq!(
+        scheme(&secure, b"ftp_1://x.test/a.png"),
+        "https://x.test/a.png"
+    );
+    assert_eq!(scheme(&secure, b"/a.png"), "/a.png");
+    assert_eq!(scheme(&secure, b"://a.png"), "://a.png");
+    assert_eq!(scheme(&secure, b"a.png"), "a.png");
+    assert_eq!(scheme(&secure, b""), "");
 }
 
 /// `body_class()`'s custom background: a color other than the default, or

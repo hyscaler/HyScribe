@@ -22,7 +22,7 @@ use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Maybe, Value, absint, json_encode, maybe_unserialize, wp_basename};
 use hyscribe_render::attachment::{
     attachment_link, attachment_url, constrain_dimensions, icon_name,
-    image_constrain_size_for_editor, image_downsize, metadata,
+    image_constrain_size_for_edit, image_downsize, metadata,
 };
 use hyscribe_render::date::{Zone, format, stored_unix};
 use hyscribe_render::formatting::html_entity_decode;
@@ -550,7 +550,7 @@ fn image_fields(
         };
         let side = |key| size.get_str(key).map_or(0, Value::to_int);
         let (width, height) =
-            image_constrain_size_for_editor(reads, (side("width"), side("height")), name);
+            image_constrain_size_for_edit(reads, (side("width"), side("height")), name);
         let (width, height) = (Value::Int(width), Value::Int(height));
         let entry = object(vec![
             ("height", height.clone()),

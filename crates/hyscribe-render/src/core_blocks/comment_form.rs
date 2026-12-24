@@ -367,8 +367,12 @@ fn cancel_link(context: &Context<'_>, label: &str) -> String {
         &[b"replytocom", b"unapproved", b"moderation-hash"],
         &context.request.uri,
     );
-    // It reads the global post, not the form's.
-    let global = context.global_post();
+    // It reads the global post, not the form's: the loop's current post
+    // while a classic theme's loop runs, else the main query's.
+    let looped = crate::global::global().and_then(|global| global.post);
+    let global = looped
+        .and_then(|id| context.site.post(id))
+        .or_else(|| context.global_post());
     let style = if global.is_some_and(|post| reply_to(context, &post).is_some()) {
         ""
     } else {

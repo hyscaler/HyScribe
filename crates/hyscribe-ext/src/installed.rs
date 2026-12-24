@@ -67,6 +67,36 @@ pub fn list(plugins: &Path) -> Vec<Installed> {
     listed(plugins, Kind::Plugin)
 }
 
+/// The tables each installed plugin with a `[database]` grant may use, by
+/// id: `None` while it does not run (its grants are not settled), the
+/// approved tables otherwise.
+pub fn granted_tables(plugins: &Path) -> BTreeMap<String, Option<crate::Tables>> {
+    let asking = list(plugins)
+        .into_iter()
+        .filter(|found| !found.manifest.grants.database.is_empty());
+    asking
+        .map(|found| {
+            let granted = decisions::effective(&found).ok().flatten();
+            (
+                found.manifest.id,
+                granted.map(|(grants, _)| grants.database),
+            )
+        })
+        .collect()
+}
+
+/// The ids whose database account an update or a decision leaves stale
+/// (ADR 0025): those that do not run, or whose tables differ from `before`.
+pub fn stale_accounts(
+    before: &BTreeMap<String, Option<crate::Tables>>,
+    after: BTreeMap<String, Option<crate::Tables>>,
+) -> Vec<String> {
+    let changed = after
+        .into_iter()
+        .filter(|(id, tables)| tables.is_none() || before.get(id) != Some(tables));
+    changed.map(|(id, _)| id).collect()
+}
+
 /// The themes installed in `themes`, by folder name.
 pub fn themes(themes: &Path) -> Vec<Installed> {
     listed(themes, Kind::Theme)

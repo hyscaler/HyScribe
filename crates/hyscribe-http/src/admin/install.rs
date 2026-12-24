@@ -3,6 +3,7 @@
 //! Installing plugins from hs-admin with `EXTENSION_BROWSER_INSTALL` (ADR
 //! 0024's 2026-12-09 amendment); without the switch none of this answers.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use axum::http::{StatusCode, Uri};
@@ -406,21 +407,71 @@ fn upgrade(
         return stop(UNREACHED, &heading);
     };
     let ids = [manifest.id.clone()];
+    let before = runtime.map(|runtime| hyscribe_ext::installed::granted_tables(runtime.plugins()));
+    let before = before.unwrap_or_default();
     let which = hyscribe_registry::install::Update::Ids(&ids);
     let allow = hyscribe_registry::install::Allow::default();
     let done = Handle::current().block_on(hyscribe_registry::install::update(
         remote, home, which, allow,
     ));
     match done {
-        Ok((text, false)) => page(
-            admin,
-            request,
-            (Came::Update, &heading),
-            &Said::Updated(&text),
-        ),
+        Ok((text, false)) => {
+            let failed = Handle::current().block_on(settle_accounts(admin.site, &before));
+            if failed.is_empty() {
+                let said = Said::Updated(&text);
+                return page(admin, request, (Came::Update, &heading), &said);
+            }
+            let why = format!(
+                "{text}\n{}\nRun hyscribe plugin update {} on the server to settle them.",
+                failed.join("\n"),
+                manifest.id
+            );
+            stop(&why, &heading)
+        }
         Ok((text, true)) => stop(&text, &heading),
         Err(why) => stop(&why, &heading),
     }
+}
+
+/// Settles the extensions' database accounts after an update, as the
+/// command's `settle_accounts` does (ADR 0025): an account whose tables
+/// changed, or whose extension does not run, is made again for what is
+/// approved and active now, or dropped. Answers a line for each that
+/// failed; where the site makes no accounts there is nothing to settle.
+async fn settle_accounts(
+    site: &crate::Site,
+    before: &BTreeMap<String, Option<hyscribe_ext::Tables>>,
+) -> Vec<String> {
+    let (Some(accounts), Some(runtime)) = (site.accounts.as_deref(), site.extensions.as_deref())
+    else {
+        return Vec::new();
+    };
+    let after = hyscribe_ext::installed::granted_tables(runtime.plugins());
+    let stale = hyscribe_ext::installed::stale_accounts(before, after);
+    // Unreadable, no plugin counts as active, so every account is dropped.
+    let active = super::delete::active_now(site).await.unwrap_or_default();
+    let mut failed = Vec::new();
+    for id in stale {
+        let installed = hyscribe_ext::installed::list(runtime.plugins());
+        let found = installed.into_iter().find(|found| found.manifest.id == id);
+        let on = found.as_ref().is_some_and(|found| {
+            let replaces = found.manifest.replaces.as_ref();
+            replaces.is_some_and(|file| active.contains(file))
+        });
+        let granted = found
+            .filter(|_| on)
+            .map(|found| hyscribe_ext::decisions::effective(&found));
+        let granted = granted.and_then(|granted| granted.ok().flatten());
+        let tables = granted
+            .map(|(grants, _)| grants.database)
+            .unwrap_or_default();
+        if let Err(why) = crate::extensions::account(accounts, &id, &tables).await {
+            failed.push(format!(
+                "{id}: its database account could not be settled: {why}"
+            ));
+        }
+    }
+    failed
 }
 
 /// The page of a package staged, or of why it was not.

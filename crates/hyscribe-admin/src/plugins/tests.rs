@@ -225,6 +225,12 @@ fn args_are_those_the_port_takes() {
         Some(FATAL)
     );
     assert_eq!(notice(""), None);
+    // A deletion's redirect: the plugin was active, or how many went.
+    assert_eq!(notice("error=true&main=true"), Some(NOT_WHILE_ACTIVE));
+    assert_eq!(notice("error=true"), Some(FATAL));
+    assert_eq!(notice("deleted=1"), Some(DELETED));
+    assert_eq!(notice("deleted=2"), Some(DELETED_MANY));
+    assert_eq!(notice("deleted=1&activate=1"), Some(DELETED));
     for query in [
         "paged=2",
         "s=x",
@@ -612,6 +618,15 @@ fn an_offered_update_is_made_from_the_row_where_it_may_be() {
         "{tail}"
     );
     assert!(!on.contains("hyscribe plugin update"));
+    // Where it may update it may delete: the row's link carries the bulk nonce.
+    let delete = "<a href=\"plugins?action=delete-selected&amp;checked";
+    let after = on.split_once(delete).expect(&on).1;
+    let end = "plugin_status=all&amp;paged=1&amp;s&amp;_wpnonce=%nonce:bulk-plugins%\"";
+    assert!(after.contains(end), "{after}");
+    assert!(
+        after.contains("hyscribe-test%2Fhyscribe-test.php"),
+        "{after}"
+    );
     let off = row("administrator");
     assert!(!off.contains("update-link"));
     assert!(off.contains(

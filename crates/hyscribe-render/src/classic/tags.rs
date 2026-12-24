@@ -9,7 +9,7 @@
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_model::{Post, Term, User};
-use hyscribe_phpser::{Key, Value, is_empty_string, remove_query_arg};
+use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use super::inline_script::inline_script_tag;
 use super::navigation::navigation_markup;
@@ -22,7 +22,7 @@ use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, w
 use crate::media::Loading;
 use crate::permalinks::{Permalinks, author_posts_url, feed_link, permalink, term_link};
 use crate::post::{post_class, the_title};
-use crate::query_pagination::{home_path, is_single, link, pagenum_link};
+use crate::query_pagination::{is_single, link, pagenum};
 use crate::site::{Archive, Request, Site};
 use crate::template::Renderer;
 use crate::title::archive_title;
@@ -334,7 +334,7 @@ impl Classic {
                     return Ok(Vec::new());
                 }
                 let label = label(args, b"&laquo; Previous Page");
-                let href = pagenum(site, request, paged - 1)?;
+                let href = pagenum(site, request, paged - 1);
                 let attributes = apply_filters("previous_posts_link_attributes", Vec::new(), &[]);
                 link(&href, &attributes, &encode_ampersands(&label, false))
             }
@@ -350,7 +350,7 @@ impl Classic {
                     return Ok(Vec::new());
                 }
                 let label = label(args, b"Next Page &raquo;");
-                let href = pagenum(site, request, next)?;
+                let href = pagenum(site, request, next);
                 let attributes = apply_filters("next_posts_link_attributes", Vec::new(), &[]);
                 link(&href, &attributes, &encode_ampersands(&label, false))
             }
@@ -662,78 +662,6 @@ impl Classic {
         };
         let args: [&dyn std::any::Any; 4] = [&id, &(thumbnail as i64), &size, attr];
         Ok(apply_filters("post_thumbnail_html", html, &args))
-    }
-}
-
-/// `get_pagenum_link( $page )`, escaped: with pretty permalinks the
-/// request's path without its page, then `page/<n>`; pretty permalinks
-/// under `index.php` are not ported.
-pub(super) fn pagenum(site: &dyn Site, request: &Request, page: u64) -> Result<Vec<u8>, Unserved> {
-    let home = site.home_url();
-    let structure = site.option("permalink_structure").unwrap_or_default();
-    if structure.is_empty() {
-        return Ok(esc_url(&pagenum_link(request, &home, page)));
-    }
-    if structure.starts_with(b"/index.php") {
-        return Err(Unserved);
-    }
-    let uri = remove_query_arg(&[b"paged"], &request.uri);
-    let root = home_path(&home);
-    let homed = uri
-        .get(..root.len())
-        .filter(|start| start.eq_ignore_ascii_case(&root));
-    let uri = homed.and_then(|_| uri.get(root.len()..)).unwrap_or(&uri);
-    let at = uri.iter().position(|&b| b == b'?').unwrap_or(uri.len());
-    let (path, query) = uri.split_at(at);
-    let path = without_page(trim(path, b'/', true));
-    let path = match path
-        .get(..9)
-        .filter(|start| start.eq_ignore_ascii_case(b"index.php"))
-    {
-        Some(_) => path.get(9..).unwrap_or_default(),
-        None => path,
-    };
-    let path = trim(trim(path, b'/', true), b'/', false);
-    let page = if page > 1 {
-        format!("page/{page}").into_bytes()
-    } else {
-        Vec::new()
-    };
-    // `array_filter()` of the parts.
-    let parts = [trim(&home, b'/', false), path, &page];
-    let parts: Vec<&[u8]> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-    let mut url = parts.join(&b'/');
-    // user_trailingslashit()
-    if structure.ends_with(b"/") {
-        url.push(b'/');
-    }
-    url.extend_from_slice(query);
-    Ok(esc_url(&url))
-}
-
-/// `path` without `page/<n>` and a slash at its end.
-pub(super) fn without_page(path: &[u8]) -> &[u8] {
-    let trimmed = path.strip_suffix(b"/").unwrap_or(path);
-    let digits = trimmed
-        .iter()
-        .rev()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
-    let before = trimmed.get(..trimmed.len() - digits).unwrap_or_default();
-    match before.strip_suffix(b"page/") {
-        Some(rest) if digits > 0 => rest,
-        _ => path,
-    }
-}
-
-/// `text` without `byte`s at its start, or at its end when `start` is false.
-fn trim(text: &[u8], byte: u8, start: bool) -> &[u8] {
-    if start {
-        let at = text.iter().position(|&b| b != byte).unwrap_or(text.len());
-        text.get(at..).unwrap_or_default()
-    } else {
-        let at = text.iter().rposition(|&b| b != byte).map_or(0, |at| at + 1);
-        text.get(..at).unwrap_or_default()
     }
 }
 

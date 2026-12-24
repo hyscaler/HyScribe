@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Page links under every permalink structure
+
+- The query pagination block's numbers printed the first page's link with a slash a structure without one leaves out (`/search/a/` for `/search/a`), and under `/index.php/` permalinks left `index.php/` out of the links to later pages, where PHP's `paginate_links()` puts it in. Both now follow PHP, in a folder too. The block's previous and next links, the breadcrumbs block's first page link and a classic theme's `previous_posts_link()` and `next_posts_link()` share one `get_pagenum_link()`, so they answer under `/index.php/` permalinks as well (the classic page numbers still answer 501 there).
+- `reference/pagination-links/golden.sh` records the page links PHP prints over the Theme Test Data under four permalink structures, a category and tag base and a site in a folder: home, category, tag, author, date and search pages, the canonical link and a page whose query pages itself by `query-7-page`.
+
 ## 2026-12-24: Attachment addresses under pretty permalinks
 
 - An attachment with no parent, or with a page for a parent, answered 404 at the address its link names (`/photo/`, `/sample-page/photo/`): the page path lookup found it and dropped it. It now answers as PHP does, the page of the attachment or, with attachment pages off, the redirect to its file. Found through the media library's View media file link, in 0.2.8 and on development.

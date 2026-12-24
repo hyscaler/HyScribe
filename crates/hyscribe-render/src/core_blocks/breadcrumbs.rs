@@ -15,7 +15,7 @@ use crate::kses::wp_kses_post;
 use crate::navigation::post_ancestors;
 use crate::permalinks::{date_archive_link, term_link};
 use crate::post::the_title;
-use crate::query_pagination::pagenum_link;
+use crate::query_pagination::pagenum;
 use crate::site::{Archive, Site};
 use crate::supports::get_block_wrapper_attributes;
 
@@ -58,7 +58,7 @@ pub(super) fn breadcrumbs(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let page_on_front = site.option("show_on_front").as_deref() == Some(b"page");
     // `block_core_breadcrumbs_create_item()`: a link to the first page when paged.
     let first_page = |label: Vec<u8>| Item {
-        url: paged.then(|| pagenum_link(request, &site.home_url(), 1)),
+        url: paged.then(|| pagenum(site, request, 1)),
         ..Item::text(label)
     };
     // `block_core_breadcrumbs_create_page_number_item()` for a paged list.

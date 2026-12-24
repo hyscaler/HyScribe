@@ -3807,7 +3807,9 @@ async fn tags_check_who_views_the_page() {
 }
 
 /// `get_pagenum_link()` under pretty permalinks keeps the query and drops
-/// `index.php`; under `index.php` permalinks it is not ported.
+/// `index.php`, and under `index.php` permalinks puts it back in the links
+/// of later pages; the page numbers of `index.php` permalinks are not
+/// ported.
 #[tokio::test(flavor = "multi_thread")]
 async fn page_links_follow_pretty_permalinks() {
     let config = hyscribe_testkit::fixture_database();
@@ -3915,7 +3917,14 @@ async fn page_links_follow_pretty_permalinks() {
     let calls = vec![previous(), next, pages];
     let answers = on_request(&site, request("/"), (true, true), calls).await;
     let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
-    assert_eq!(answers, vec![unserved; 3]);
+    assert_eq!(
+        answers,
+        [
+            b"<a href=\"http://127.0.0.1:8081/index.php/page/2/\" >p</a>".to_vec(),
+            b"<a href=\"http://127.0.0.1:8081/index.php/page/4/\" >n</a>".to_vec(),
+            unserved,
+        ]
+    );
 }
 
 /// `get_bloginfo( $show, $filter )` runs the display filters only for

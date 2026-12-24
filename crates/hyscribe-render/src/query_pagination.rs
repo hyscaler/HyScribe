@@ -14,7 +14,7 @@ use crate::core_blocks::{number_format, prepared, render};
 use crate::formatting::{encode_ampersands, html_entity_decode};
 use crate::permalinks::Permalinks;
 use crate::query_loop::{inherits, own_counts, own_page, own_query};
-use crate::site::Request;
+use crate::site::{Request, Site};
 use crate::supports::get_block_wrapper_attributes;
 use crate::template::Renderer;
 
@@ -148,7 +148,9 @@ impl Renderer<'_> {
             let max = i64::try_from(request.max_pages).unwrap_or(i64::MAX);
             let numbers = Numbers {
                 base: None,
-                pretty: self.pretty().map(|slash| (self.page_link(1), slash)),
+                pretty: self
+                    .pretty()
+                    .map(|(slash, index)| (self.page_link(1), slash, index)),
                 key: b"paged".to_vec(),
                 args: Vec::new(),
                 current: request.paged.max(1),
@@ -215,22 +217,18 @@ impl Renderer<'_> {
         self.context.site.home_url()
     }
 
-    /// Whether permalinks are pretty, and then whether they end in a slash.
-    fn pretty(&self) -> Option<bool> {
+    /// Whether permalinks are pretty, and then whether they end in a slash
+    /// and whether they go through `index.php`.
+    fn pretty(&self) -> Option<(bool, bool)> {
         let structure = self.context.site.option("permalink_structure");
         let structure = structure.unwrap_or_default();
-        (!structure.is_empty()).then(|| structure.ends_with(b"/"))
+        let index = Permalinks::new(&String::from_utf8_lossy(&structure), "", "").index();
+        (!structure.is_empty()).then(|| (structure.ends_with(b"/"), index))
     }
 
     /// `get_pagenum_link( $page )` of the main query, pretty or plain.
     fn page_link(&self, page: u64) -> Vec<u8> {
-        let request = self.context.request;
-        let home = self.home();
-        let structure = self.context.site.option("permalink_structure");
-        let structure = String::from_utf8_lossy(&structure.unwrap_or_default()).into_owned();
-        Permalinks::new(&structure, "", "")
-            .pagenum_link(&String::from_utf8_lossy(&home), &request.uri, page)
-            .map_or_else(|| pagenum_link(request, &home, page), String::into_bytes)
+        pagenum(self.context.site, self.context.request, page)
     }
 
     /// A link's wrapper attributes and label: the `label` attribute, or
@@ -319,6 +317,19 @@ fn string_key(key: &[u8]) -> Key {
     Key::String(key.to_vec())
 }
 
+/// `get_pagenum_link( $page )`, escaped, pretty or plain.
+pub(crate) fn pagenum(site: &dyn Site, request: &Request, page: u64) -> Vec<u8> {
+    let home = site.home_url();
+    let structure = site.option("permalink_structure").unwrap_or_default();
+    let structure = String::from_utf8_lossy(&structure);
+    Permalinks::new(&structure, "", "")
+        .pagenum_link(&String::from_utf8_lossy(&home), &request.uri, page)
+        .map_or_else(
+            || pagenum_link(request, &home, page),
+            |link| esc_url(link.as_bytes()),
+        )
+}
+
 /// `get_pagenum_link( $page )` with plain permalinks: the request without
 /// `paged`, on the home URL, with `paged` set past the first page.
 pub(crate) fn pagenum_link(request: &Request, home: &[u8], page: u64) -> Vec<u8> {
@@ -354,9 +365,11 @@ pub(crate) fn home_path(home: &[u8]) -> Vec<u8> {
 /// the request's query without `key`, on every link.
 struct Numbers {
     base: Option<Vec<u8>>,
-    /// Pretty permalinks' first page link and whether they end in a slash:
-    /// `page/<n>` follows the base, as `paginate_links()`'s format there.
-    pretty: Option<(Vec<u8>, bool)>,
+    /// Pretty permalinks' first page link, whether they end in a slash and
+    /// whether they go through `index.php`: `page/<n>` follows the base, as
+    /// `paginate_links()`'s format there, after `index.php/` where the
+    /// first page's link has none.
+    pretty: Option<(Vec<u8>, bool, bool)>,
     key: Vec<u8>,
     args: Vec<(Key, Value)>,
     current: u64,
@@ -373,9 +386,11 @@ impl Numbers {
             return Vec::new();
         }
         let (mut path, query) = match &self.pretty {
-            Some((first, _)) => split_url(first),
+            Some((first, ..)) => split_url(first),
             None => current_url(request, home),
         };
+        // The first page is `get_pagenum_link()` as it is, its slash or none.
+        let first = path.clone();
         if path.last() != Some(&b'/') {
             path.push(b'/');
         }
@@ -403,8 +418,12 @@ impl Numbers {
         page_numbers(total, self.current, mid, |n| {
             let mut link = base.clone();
             match (&self.pretty, n > 1) {
-                (_, false) => {}
-                (Some((_, slash)), true) => {
+                (Some(_), false) => link.clone_from(&first),
+                (None, false) => {}
+                (Some((url, slash, index)), true) => {
+                    if *index && !crate::formatting::contains(url, b"index.php") {
+                        link.extend_from_slice(b"index.php/");
+                    }
                     link.extend_from_slice(format!("page/{n}").as_bytes());
                     if *slash {
                         link.push(b'/');

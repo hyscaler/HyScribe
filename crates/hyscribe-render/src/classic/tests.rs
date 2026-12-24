@@ -344,18 +344,6 @@ fn a_changed_background_is_a_body_class() {
     assert_eq!(classes(&|| Err(Unserved)).0, Err(Unserved));
 }
 
-/// `get_pagenum_link()` drops `page/<n>/?` at the end of the request, and
-/// only with digits: `page/` with no number after it stays.
-#[test]
-fn page_numbers_are_dropped_only_with_digits() {
-    let without = tags::without_page;
-    assert_eq!(without(b"x/page/3/"), b"x/");
-    assert_eq!(without(b"x/page/12"), b"x/");
-    assert_eq!(without(b"x/page//"), b"x/page//");
-    assert_eq!(without(b"x/page/"), b"x/page/");
-    assert_eq!(without(b"x/3/"), b"x/3/");
-}
-
 /// The values an extension's `context` reads beside the theme's tags
 /// (SDK 0.6): the queried object's fields, the request URI, the REST URL
 /// and the locale; a conditional tag naming a post, term or taxonomy and a

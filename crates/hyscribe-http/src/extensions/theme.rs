@@ -440,6 +440,12 @@ impl Theme {
         state.embedded = embedded.then(|| Embedded::of(&site.theme));
     }
 
+    /// The mods are read again by the next call, as after a request's
+    /// action that wrote them outside the calls.
+    pub(crate) fn forget_mods(&self) {
+        lock(&self.0).mods = None;
+    }
+
     /// The folder the themes' packages are installed in.
     pub(crate) fn in_folder(&self, folder: &std::path::Path) {
         lock(&self.0).folder = Some(folder.to_path_buf());

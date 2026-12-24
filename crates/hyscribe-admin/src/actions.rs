@@ -60,6 +60,9 @@ pub struct Asked<'a> {
     pub ip: &'a [u8],
     /// `$_SERVER['HTTP_USER_AGENT']`, empty when not sent.
     pub agent: &'a [u8],
+    /// `$_POST` when a handler changed it after the request was made, as
+    /// the Menus screen does with `nav-menu-data`; `$_REQUEST` is not.
+    pub form: Option<&'a [(Key, Value)]>,
 }
 
 impl Asked<'_> {
@@ -81,7 +84,12 @@ impl Asked<'_> {
 
     /// `$_POST[ $name ]`.
     pub fn post(&self, name: &str) -> Option<&Value> {
-        lookup(self.post, name)
+        lookup(self.posted(), name)
+    }
+
+    /// `$_POST` as the handlers read it.
+    pub fn posted(&self) -> &[(Key, Value)] {
+        self.form.unwrap_or(self.post)
     }
 
     /// `! empty( $_REQUEST[ $name ] )`.

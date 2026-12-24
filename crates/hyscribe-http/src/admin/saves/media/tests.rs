@@ -29,6 +29,7 @@ async fn answered(
     let uri = format!("/hs-admin/{screen}?{query}");
     let asked = Asked {
         now: crate::now(),
+        form: None,
         ..asked(&uri, &get, &post)
     };
     let constants = Constants {
@@ -563,6 +564,7 @@ async fn tried(
         let asked = Asked {
             user,
             referer: referer.map(str::as_bytes),
+            form: None,
             ..asked(&uri, &get, &post)
         };
         let handler = handler(screen, action).unwrap();

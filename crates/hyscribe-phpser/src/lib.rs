@@ -24,6 +24,7 @@ mod float;
 mod json;
 mod md5;
 mod natcmp;
+mod nav_menu_data;
 mod preg;
 mod query;
 mod value;
@@ -44,6 +45,7 @@ pub use json::{
 };
 pub use md5::{bin2hex, hash_equals, hash_hmac_md5, md5, md5_raw};
 pub use natcmp::strnatcasecmp;
+pub use nav_menu_data::{MAX_FIELDS, MAX_PATH, nav_menu_data_sets, wp_expand_nav_menu_post_data};
 pub use preg::{Captures, Pattern};
 pub use query::{
     add_query_arg, add_query_values, build_query, parse_str, rawurldecode, rawurlencode,

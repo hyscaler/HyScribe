@@ -103,7 +103,7 @@ Where HyScribe matches PHP and keeps it (ADR 0003): the post-nonce redirects to 
 
 | Input | Parsers | Fuzz targets |
 | --- | --- | --- |
-| Request line, query, path | `parse_str()`, query vars, the date and tax queries, the rewrite rules' regex engine | `phpser_parse_str`, `http_query`, `rewrite_pattern` |
+| Request line, query, path | `parse_str()`, query vars, the date and tax queries, the rewrite rules' regex engine | `phpser_parse_str`, `http_query`, `rewrite_pattern`, `nav_menu_data` |
 | Headers | Cookie, If-Modified-Since, `X-Forwarded-For`, the auth cookie, nonces | `login_input`, `http_date`, `forwarded_for`, `auth_cookie`, `page_cache_key` |
 | Bodies | Forms, `json_decode()`, the comment and trackback forms, the setup form, admin actions, REST dispatch with its schemas | `phpser_json_decode`, `comment_post_form`, `setup_form`, `admin_actions`, `rest_serve` |
 | Redirects and URLs | `wp_sanitize_redirect()`, `wp_validate_redirect()`, `parse_url()`, `esc_url()`, `add_query_arg()` | `login_input`, `kses_protocol`, `phpser_add_query_arg` |

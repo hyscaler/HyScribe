@@ -34,6 +34,7 @@ fn form(pairs: &[(&str, &str)]) -> Vec<(Key, Value)> {
 fn asked<'a>(screen: &'a str, get: &'a [(Key, Value)], post: &'a [(Key, Value)]) -> Asked<'a> {
     Asked {
         home: HOME,
+        form: None,
         ..super::super::tests::asked(screen, get, post)
     }
 }

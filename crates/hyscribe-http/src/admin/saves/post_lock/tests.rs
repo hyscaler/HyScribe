@@ -41,6 +41,7 @@ async fn sent(
     let post = fields(&format!("action=wp-remove-post-lock&{body}"));
     let asked = Asked {
         now: NOW,
+        form: None,
         ..asked("/hs-admin/admin-ajax", &[], &post)
     };
     let handler = ajax_handler(b"wp-remove-post-lock").unwrap();

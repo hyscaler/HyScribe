@@ -111,6 +111,7 @@ fuzz_target!(|data: &[u8]| {
         now: 1_700_000_000,
         ip: b"127.0.0.1",
         agent: b"",
+        form: None,
     };
     let screen = SCREENS[usize::from(screen.first().copied().unwrap_or(0)) % SCREENS.len()];
     let _ = admin(&Open, screen, &asked, !body.is_empty());

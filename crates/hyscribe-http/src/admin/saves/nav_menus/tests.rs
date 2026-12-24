@@ -4,7 +4,7 @@
 //! `reference/writes/actions-menus.php`.
 
 use hyscribe_db::{Connection, Write, Writer};
-use hyscribe_phpser::unserialize;
+use hyscribe_phpser::{unserialize, wp_expand_nav_menu_post_data};
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
 use hyscribe_write::menus::{
@@ -175,8 +175,12 @@ async fn screen_action(
     conn: &mut Connection,
     (name, get, post): (&str, &str, &str),
 ) -> Outcome {
-    let (get, post) = (fields(get), expanded(&fields(post)));
-    let asked = asked("/hs-admin/nav-menus", &get, &post);
+    let (get, post) = (fields(get), fields(post));
+    let form = wp_expand_nav_menu_post_data(&post);
+    let asked = Asked {
+        form: Some(&form),
+        ..asked("/hs-admin/nav-menus", &get, &post)
+    };
     let handler = handler(name.as_bytes(), &asked).unwrap();
     let site = Unread::default();
     acted(writer, conn, (handler, &site), &asked).await.unwrap()
@@ -766,19 +770,51 @@ async fn what_an_action_refuses() {
     assert_eq!(locations, expected);
 }
 
-/// `nav-menu-data`'s names lead into arrays, over what the form posted.
-#[test]
-fn the_form_s_data_is_expanded() {
-    let post = fields(
-        "a=1&b[x]=1&nav-menu-data=[{\"name\":\"a\",\"value\":\"2\"},{\"name\":\"b[y][3]\",\"value\":\"4\"},{\"name\":\"c[]\",\"value\":\"5\"},{\"name\":\"d\"},7]",
+/// `$_REQUEST` is what was sent: a `menu` that `nav-menu-data` holds does
+/// not take the place of the one the nonce of the request was made for.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_request_is_not_the_expanded_form() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let write = &mut writer.begin().await.unwrap();
+    let state = site(write).await;
+    let get = fields(&format!("menu={}", state.main));
+    let data = format!(
+        "[{{\"name\":\"menu\",\"value\":\"{}\"}},{{\"name\":\"menu-item\",\"value\":\"{}\"}}]",
+        state.side, state.child
     );
-    let form = Value::Array(expanded(&post));
-    let at = |path: &[&str]| form.get_path(path).map(Value::to_php_string);
-    assert_eq!(at(&["a"]), Some(b"2".to_vec()));
-    assert_eq!(at(&["b", "x"]), Some(b"1".to_vec()));
-    assert_eq!(at(&["b", "y", "3"]), Some(b"4".to_vec()));
-    assert_eq!(at(&["c"]), Some(b"5".to_vec()));
-    assert_eq!(at(&["d"]), None);
-    let plain = fields("a=1&nav-menu-data=x");
-    assert_eq!(expanded(&plain), plain);
+    let post = vec![(
+        Key::String(b"nav-menu-data".to_vec()),
+        Value::String(data.into_bytes()),
+    )];
+    let form = wp_expand_nav_menu_post_data(&post);
+    let asked = Asked {
+        form: Some(&form),
+        ..asked("/hs-admin/nav-menus", &get, &post)
+    };
+    assert_eq!(
+        asked.request("menu").map(Value::to_int),
+        Some(state.main.cast_signed())
+    );
+    assert_eq!(int(&asked, "menu-item"), 0);
+    assert_eq!(
+        asked.post("menu").map(Value::to_int),
+        Some(state.side.cast_signed())
+    );
+    let unread = Unread::default();
+    delete(write, &asked, &unread).await.ok().unwrap();
+    assert!(
+        write
+            .term_in("nav_menu", state.main)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        write
+            .term_in("nav_menu", state.side)
+            .await
+            .unwrap()
+            .is_some()
+    );
 }

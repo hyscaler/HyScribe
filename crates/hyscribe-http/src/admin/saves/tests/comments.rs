@@ -37,6 +37,7 @@ impl Request<'_> {
         let uri = format!("/hs-admin/{}?{}", self.screen, self.get);
         let asked = Asked {
             now: self.now,
+            form: None,
             ..asked(&uri, &get, &post)
         };
         let action = action(self.screen, &asked);
@@ -333,6 +334,7 @@ async fn replies_past_what_the_checks_read() {
         let post = fields(&query);
         let asked = Asked {
             user,
+            form: None,
             ..asked("/hs-admin/admin-ajax", &[], &post)
         };
         let replied = super::super::comments::reply(&mut write, &asked, &admin).await;
@@ -346,6 +348,7 @@ async fn replies_past_what_the_checks_read() {
     let asked = Asked {
         ip: b"192.0.2.1",
         agent: b"An agent",
+        form: None,
         ..asked("/hs-admin/admin-ajax", &[], &post)
     };
     let replied = super::super::comments::reply(&mut write, &asked, &admin).await;

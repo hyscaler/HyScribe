@@ -124,6 +124,7 @@ async fn quick_drafts_keep_pdfs_from_the_site_url() {
     let post = fields(&format!("post_ID={id}&content={}", pdf.replace(' ', "+")));
     let asked = Asked {
         home: "http://home.example.test",
+        form: None,
         ..asked("/hs-admin/post", &[], &post)
     };
     assert!(

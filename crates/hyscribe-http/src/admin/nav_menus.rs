@@ -10,12 +10,12 @@ use hyscribe_admin::admin_bar::{BarSite, Browser};
 use hyscribe_admin::nav_menus::{Done, Shown, metabox, quick_search, refused as refusal, view};
 use hyscribe_admin::page::{self, REMOVABLE};
 use hyscribe_db::{DbError, Write};
-use hyscribe_phpser::{Value, lookup, remove_query_arg};
+use hyscribe_phpser::{Value, nav_menu_data_sets, remove_query_arg, wp_expand_nav_menu_post_data};
 use hyscribe_write::Error;
 use hyscribe_write::menus::delete_orphaned_menu_items;
 use tokio::runtime::Handle;
 
-use super::saves::nav_menus::{Outcome, expanded, handler};
+use super::saves::nav_menus::{Outcome, handler};
 use super::saves::screen::update_user_meta;
 use super::saves::{self, dashboard::context};
 use super::{
@@ -48,20 +48,22 @@ pub(super) fn answer(admin: &Admin, request: &Request) -> Response {
     let asked = request.asked;
     let action = asked.request("action").map(Value::to_php_string);
     let action = action.unwrap_or_default();
-    let form = expanded(asked.post);
-    let posted = Asked {
-        post: &form,
-        ..*asked
-    };
     let registered = saves::Acting::registered_menus(admin);
     if action == b"locations" && registered.is_empty() {
         let to = BarSite::admin_url(admin, "nav-menus.php");
         return super::redirect(screen_headers(), to.as_bytes());
     }
-    let saves = lookup(&form, "menu-locations").is_some();
+    let saves = nav_menu_data_sets(asked.post, "menu-locations");
     if let Err(refusal) = actions::nav_menus(admin, asked, &action, saves) {
         return refused(admin.reads.public(), refusal);
     }
+    // The form is spread into `$_POST` only past the nonce; `$_REQUEST` keeps
+    // what was sent.
+    let form = wp_expand_nav_menu_post_data(asked.post);
+    let posted = Asked {
+        form: Some(&form),
+        ..*asked
+    };
     // An extension's callbacks read its own fields of the items from `$_POST`.
     let running = admin.site.running.iter();
     running.for_each(|running| running.superglobals.set_post(Value::Array(form.clone())));
@@ -83,10 +85,13 @@ pub(super) fn answer(admin: &Admin, request: &Request) -> Response {
         Err(err) => failed(admin, err),
         Ok(Outcome::Redirect(to)) => super::redirect(screen_headers(), to.as_bytes()),
         Ok(Outcome::Screen(done)) => {
-            let site = runtime.block_on(admin.site.reloaded()).map(|site| Site {
-                running: admin.site.running.clone(),
-                ..site
-            });
+            // The callbacks of the response read the mods the save wrote.
+            admin
+                .site
+                .running
+                .iter()
+                .for_each(|running| running.theme.forget_mods());
+            let site = runtime.block_on(admin.site.reloaded());
             shown(admin, site.as_ref().unwrap_or(admin.site), request, done)
         }
     }

@@ -9,7 +9,7 @@ use hyscribe_admin::terms::shown_description;
 use hyscribe_db::Write;
 use hyscribe_kses::esc_html;
 use hyscribe_phpser::{
-    Key, Value, addslashes, array_merge, is_empty_string, json_decode, php_trim, wp_array_set,
+    Key, Value, addslashes, array_merge, is_empty_string, php_trim, wp_array_set,
 };
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
@@ -78,29 +78,6 @@ impl<'a, 'w> Menus<'a, 'w> {
 
 fn names((stylesheet, name): &(String, String)) -> (&str, &str) {
     (stylesheet, name)
-}
-
-/// `$_POST` with the fields `nav-menu-data` holds as JSON, which get past
-/// PHP's `max_input_vars` (`_wp_expand_nav_menu_post_data()`).
-pub(in crate::admin) fn expanded(post: &[(Key, Value)]) -> Vec<(Key, Value)> {
-    let mut form = Value::Array(post.to_vec());
-    let data = form.get_str("nav-menu-data").and_then(Value::as_bytes);
-    let data = data.and_then(json_decode).unwrap_or_default();
-    for field in data.as_array().unwrap_or_default() {
-        let (_, field) = field;
-        let (Some(name), Some(value)) = (field.get_str("name"), field.get_str("value")) else {
-            continue;
-        };
-        let name = text(&name.to_php_string());
-        let (first, rest) = name.split_once('[').unwrap_or((&name, ""));
-        let keys = rest.rsplit_once(']').map_or("", |(keys, _)| keys);
-        let mut path = vec![first];
-        if !keys.is_empty() {
-            path.extend(keys.split("]["));
-        }
-        wp_array_set(&mut form, &path, value.clone());
-    }
-    form.as_array().unwrap_or_default().to_vec()
 }
 
 /// The handler of the screen's `action`, none for one that writes nothing.
@@ -323,7 +300,7 @@ async fn created(
     if first || adds.is_some_and(|adds| !adds.is_empty()) {
         let ctx = &menus.ctx;
         // What its items' errors say is lost in the redirect.
-        menus::update_menu_items(menus.write, ctx, id.cast_signed(), asked.post).await?;
+        menus::update_menu_items(menus.write, ctx, id.cast_signed(), asked.posted()).await?;
     }
     if first || !new.is_empty() {
         let mut locations = menus.locations().await?;
@@ -396,7 +373,7 @@ async fn updated(
         }
     };
     done.title = menus.name(saved).await?;
-    let errors = menus::update_menu_items(menus.write, &menus.ctx, saved, asked.post).await?;
+    let errors = menus::update_menu_items(menus.write, &menus.ctx, saved, asked.posted()).await?;
     // Every one is a `WP_Error`: what stops the write was returned.
     let errors = errors.into_iter().filter_map(|err| message(err).ok());
     done.messages.extend(errors.map(Message::ItemError));

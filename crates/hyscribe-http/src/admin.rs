@@ -2828,6 +2828,7 @@ fn action_request<'a>(
         now,
         ip: &asking.ip,
         agent: (asking.headers.get(header::USER_AGENT)).map_or(b"", HeaderValue::as_bytes),
+        form: None,
     }
 }
 

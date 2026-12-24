@@ -2956,6 +2956,7 @@ async fn term_ajax_answers_are_sent_once_committed() {
         let admin = Admin::new(&reads, &site, user);
         let asked = Asked {
             home: &site.home,
+            form: None,
             ..asked("/hs-admin/admin-ajax", &[], &[])
         };
         let category = Terms::named(b"category").unwrap();

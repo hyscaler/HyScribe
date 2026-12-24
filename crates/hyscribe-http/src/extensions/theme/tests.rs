@@ -1065,6 +1065,28 @@ async fn theme_mods_write_php_s_rows() {
     }
 }
 
+/// The mods a request has read are read again once an action has written
+/// them, as the Menus screen's saves write the menus' locations.
+#[tokio::test(flavor = "multi_thread")]
+async fn mods_are_read_again_after_they_were_forgotten() {
+    let kept = |value: i64| {
+        let list = format!("a%3A1%3A%7Bs%3A1%3A%22a%22%3Bi%3A{value}%3B%7D");
+        format!("current_theme=Hello&theme_mods_t={list}&stylesheet=t")
+    };
+    let before = site_on(&hyscribe_testkit::fixture_database(), &kept(1)).await;
+    let after = site_on(&hyscribe_testkit::fixture_database(), &kept(2)).await;
+    let theme = Theme::default();
+    let mods = ThemeCall::Get("get_theme_mods".into(), Vec::new());
+    tokio::task::block_in_place(|| {
+        theme.read_from(&before);
+        assert_eq!(theme.answer(&mods), Ok(array(&[("a", Value::Int(1))])));
+        theme.read_from(&after);
+        assert_eq!(theme.answer(&mods), Ok(array(&[("a", Value::Int(1))])));
+        theme.forget_mods();
+        assert_eq!(theme.answer(&mods), Ok(array(&[("a", Value::Int(2))])));
+    });
+}
+
 /// The mods are refused outside a request's site, where they cannot be
 /// read and where a write has no row to make; a read's database error is
 /// the call's, and what is written is what the request reads after.

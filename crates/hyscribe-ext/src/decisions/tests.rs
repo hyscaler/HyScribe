@@ -337,6 +337,7 @@ fn a_decision_is_recorded_and_kept() {
         seen: Some(&sha),
         user: 2,
         at: 9,
+        form: None,
         ..asked(&refuse, &none)
     };
     let written = decide(plugins, "hyscribe-test", again).unwrap();
@@ -399,6 +400,7 @@ fn a_decision_is_refused_and_changes_nothing() {
         (
             Asked {
                 seen: Some(SHA),
+                form: None,
                 ..asked(&hooks, &none)
             },
             STALE,

@@ -655,6 +655,7 @@ mod tests {
             now: 0,
             ip: b"",
             agent: b"",
+            form: None,
         }
     }
 

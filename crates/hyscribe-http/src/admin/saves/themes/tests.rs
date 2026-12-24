@@ -567,6 +567,7 @@ async fn installed_themes_that_cannot_run_are_refused() {
                 let get = crate::admin::saves::tests::fields(&get);
                 let asked = hyscribe_admin::actions::Asked {
                     user: 1,
+                    form: None,
                     ..crate::admin::saves::tests::asked("/hs-admin/", &get, &[])
                 };
                 let answer = crate::admin::saves::tests::acted(&writer, conn, (handler, &site), &asked).await;

@@ -292,6 +292,7 @@ async fn views_match_php() {
             target: path,
             referer,
             cookie,
+            form: None,
             ..Asked::default()
         };
         let got = send(router(Arc::clone(&site)), &asked).await;
@@ -379,6 +380,7 @@ async fn a_page_shown_to_the_cookie_is_never_cached_or_shared() {
             let asked = Asked {
                 target,
                 cookie,
+                form: None,
                 ..Asked::default()
             };
             let got = send(app.clone(), &asked).await;
@@ -405,6 +407,7 @@ async fn a_page_shown_to_the_cookie_is_never_cached_or_shared() {
             app.clone(),
             &Asked {
                 target,
+                form: None,
                 ..Asked::default()
             },
         )
@@ -439,6 +442,7 @@ async fn a_render_checks_a_cookie_against_few_passwords() {
             let cookie = cookie_of(&site, &hashed(password.as_bytes()));
             let asked = Asked {
                 cookie: &cookie,
+                form: None,
                 ..Asked::default()
             };
             let got = send(router(site), &asked).await;

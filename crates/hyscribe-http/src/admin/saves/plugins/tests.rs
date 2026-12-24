@@ -139,6 +139,7 @@ async fn in_uploads(
         ));
         let asked = Asked {
             now,
+            form: None,
             ..asked("/hs-admin/plugins", &get, &[])
         };
         let handler = handler("plugins", action).unwrap();

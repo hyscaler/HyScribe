@@ -1042,7 +1042,6 @@ fn custom_fields(site: &dyn MenusSite, item: &Item, depth: usize) -> String {
     let mut post = site.post(item.id).unwrap_or_default();
     post.menu_order = item.order;
     let set_up = NavMenuItem {
-        id: item.id,
         db_id: item.id,
         menu_item_parent: item.parent.clone(),
         kind: item.kind.clone(),

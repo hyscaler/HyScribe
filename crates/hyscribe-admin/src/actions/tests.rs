@@ -170,6 +170,7 @@ fn check(
         now: 0,
         ip: b"",
         agent: b"",
+        form: None,
     };
     let screen = path.strip_suffix(".php").unwrap();
     if screen == "admin-ajax" {
@@ -353,6 +354,7 @@ fn actions_are_named_as_php_names_them() {
             now: 0,
             ip: b"",
             agent: b"",
+            form: None,
         };
         assert_eq!(
             action(screen, &asked),
@@ -755,6 +757,7 @@ fn ajax_shell() {
             now: 0,
             ip: b"",
             agent: b"",
+            form: None,
         };
         admin_ajax(site, &asked).map_or_else(|refusal| refusal.status, |()| 501)
     };
@@ -1021,6 +1024,7 @@ fn quick_drafts_and_screen_options() {
             now: 0,
             ip: b"",
             agent: b"",
+            form: None,
         };
         assert_eq!(
             action(screen, &asked),
@@ -1087,6 +1091,7 @@ fn media_bulk_actions_are_checked_as_php_checks_them() {
         now: 0,
         ip: b"",
         agent: b"",
+        form: None,
     };
     let trash = Value::String(b"trash".to_vec());
     assert_eq!(media_bulk(&site, &asked, &trash), Ok(()));
@@ -1243,6 +1248,7 @@ fn the_media_lists_actions_are_named_as_php_names_them() {
             now: 0,
             ip: b"",
             agent: b"",
+            form: None,
         };
         media_action(&asked).map(|action| action.to_php_string())
     };
@@ -1398,6 +1404,7 @@ fn the_menus_screen_s_nonces() {
                 now: 0,
                 ip: b"",
                 agent: b"",
+                form: None,
             };
             nav_menus(&site, &asked, action.as_bytes(), saves).is_ok()
         };
@@ -1425,6 +1432,7 @@ fn the_menus_ajax_actions_checks() {
             now: 0,
             ip: b"",
             agent: b"",
+            form: None,
         };
         let said = |refusal: Refusal| match refusal.body {
             Body::Text(text) => (refusal.status, text),
@@ -1526,6 +1534,7 @@ fn personal_data_requests_take_their_capabilities_and_nonce() {
             now: 0,
             ip: b"",
             agent: b"",
+            form: None,
         };
         admin_ajax(Some(&role), &asked)
     };

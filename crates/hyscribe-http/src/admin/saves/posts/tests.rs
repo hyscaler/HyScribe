@@ -31,6 +31,7 @@ async fn answered(
     let asked = Asked {
         user,
         now: crate::now(),
+        form: None,
         ..asked(&uri, &get, &post)
     };
     let action = action(screen, &asked);

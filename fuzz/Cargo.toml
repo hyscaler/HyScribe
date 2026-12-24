@@ -72,6 +72,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "nav_menu_data"
+path = "fuzz_targets/nav_menu_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "http_query"
 path = "fuzz_targets/http_query.rs"
 test = false

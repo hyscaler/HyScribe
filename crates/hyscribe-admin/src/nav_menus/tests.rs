@@ -761,6 +761,7 @@ fn ours(role: &Role, [method, target, body]: [&str; 3]) -> Option<(u16, String, 
         now: 1_794_500_000,
         ip: b"127.0.0.1",
         agent: b"",
+        form: None,
     };
     let action = asked.request("action").map(Value::to_php_string);
     let action = action.unwrap_or_default();
@@ -894,6 +895,7 @@ fn viewed<R>(
         now: 1_794_500_000,
         ip: b"127.0.0.1",
         agent: b"",
+        form: None,
     };
     let done = done.unwrap_or_else(|| Done {
         selected: asked.request("menu").map_or(0, Value::to_int),
@@ -1153,6 +1155,7 @@ fn a_search_ranks_the_phrase_first() {
             now: 1_794_500_000,
             ip: b"127.0.0.1",
             agent: b"",
+            form: None,
         };
         let found = quick_search(&user, &asked);
         let ids = found
@@ -1236,6 +1239,7 @@ fn ajax_found(user: &Role, query: &str) -> String {
         now: 1_794_500_000,
         ip: b"127.0.0.1",
         agent: b"",
+        form: None,
     };
     quick_search(user, &asked)
 }
@@ -1453,6 +1457,7 @@ fn a_site_with_no_published_page_adds_its_first_menu_by_redirect() {
         now: 1_794_500_000,
         ip: b"127.0.0.1",
         agent: b"",
+        form: None,
     };
     let done = Done {
         selected: 999,

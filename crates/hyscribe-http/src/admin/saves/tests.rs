@@ -66,6 +66,7 @@ pub(in crate::admin) fn asked<'a>(
         now: 0,
         ip: b"",
         agent: b"",
+        form: None,
     }
 }
 
@@ -141,6 +142,7 @@ impl Scratch {
         let (get, post) = (fields(get), fields(post));
         let asked = Asked {
             now: crate::now(),
+            form: None,
             ..asked("/hs-admin/", &get, &post)
         };
         act(self.writer.begin().await, handler, &asked, site)
@@ -183,6 +185,7 @@ pub(super) async fn answered(
     let (get, post) = (fields(request.get), fields(request.post));
     let asked = Asked {
         user: request.user,
+        form: None,
         ..asked("/hs-admin/", &get, &post)
     };
     let handler = handler(request.screen, request.action).unwrap();

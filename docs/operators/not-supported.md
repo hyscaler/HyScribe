@@ -61,6 +61,7 @@ Posting a comment works in primary mode, with comment paging on or off, from a U
 Everything else answers 501, notably:
 
 - Appearance screens other than the Themes list, Menus, the classic Widgets screen (without its accessibility mode), the Site Editor and the Font Library, the Customizer; hs-admin offers no links to them (Patterns, Add Theme, Customize, a classic theme's Header and Background), so its menus, toolbar, Themes screen and welcome panel leave out what PHP WordPress shows for them
+- The Menus screen's `nav-menu-data` field spreads at most 100000 fields into the form, and a field whose name nests more than 64 levels is dropped, where PHP spreads them all; a menu of some thousands of items posts about a dozen fields each
 - Themes and Import given other arguments (importing), and Export given arguments without `download`; Export's download answers, for all content, posts, pages and media with the screen's filters, but not with the hooks plugins attach to `export_wp()` (the `the_content_export` and skip filters, the file name filter)
 - Any form sent as `multipart/form-data` other than an upload
 

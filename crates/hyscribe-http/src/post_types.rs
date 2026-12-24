@@ -375,8 +375,7 @@ async fn term_archive(
     let object = clauses.iter().flatten().next().and_then(term_of).cloned();
     let tree = if taxonomy.hierarchical {
         let name = format!("{}_children", taxonomy.name);
-        // A read that fails leaves the terms without their tree, as an option that is not there does.
-        let children = site.option_by_name(&name).await.ok().flatten();
+        let children = site.option_by_name(&name).await?;
         children.and_then(|tree| decode(&tree).ok())
     } else {
         None

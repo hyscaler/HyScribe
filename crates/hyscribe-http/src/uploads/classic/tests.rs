@@ -167,7 +167,7 @@ fn a_crop_is_written_beside_the_original_or_refused() {
 }
 
 /// The size a crop is scaled to is the request's own, so one over the image
-/// limits is refused before it is made; a selection beside the image is not ported.
+/// limits is refused before it is made; a selection beside the image is a blank canvas of it.
 #[test]
 fn a_crop_s_size_is_held_to_the_image_limits() {
     let (dir, mut uploads) = folder();
@@ -184,16 +184,37 @@ fn a_crop_s_size_is_held_to_the_image_limits() {
         let refused = uploads.cropped(&option, file, rect).unwrap();
         assert!(refused.is_none(), "{rect:?}");
     }
-    // PHP crops a selection beside the image to a blank one, which is not ported.
+    // A selection beside the image is cropped blank only to a size asked for.
     for rect in [
         [width, 0, 5, 5, 0, 0],
-        [0, height, 5, 5, 0, 0],
-        [width, 0, 5, 5, 5, 5],
+        [0, height, 5, 5, 0, 5],
+        [0, height, 5, 5, 5, 0],
     ] {
         let beside = uploads.cropped(&option, file, rect);
         assert_eq!(beside.unwrap_err(), Stopped::Unported, "{rect:?}");
     }
+    let huge = uploads.cropped(&option, file, [width, 0, 5, 5, 60_000, 60_000]);
+    assert!(huge.unwrap().is_none());
     assert_eq!(names(dir.path()), ["photo.jpg"]);
+    let blank = uploads
+        .cropped(&option, file, [width, 0, 5, 5, 4, 3])
+        .unwrap()
+        .unwrap();
+    let size = hyscribe_image::header::getimagesize(&blank.bytes).unwrap();
+    assert_eq!((size.width, size.height), (4, 3));
+    // Not for an image that is a palette or neither JPEG nor PNG.
+    for name in ["indexed.png", "still.gif"] {
+        std::fs::write(dir.path().join("2026/12").join(name), corpus(name)).unwrap();
+        let file = format!("2026/12/{name}");
+        let refused = uploads.cropped(&option, &file, [9999, 0, 5, 5, 4, 3]);
+        assert_eq!(refused.unwrap_err(), Stopped::Unported, "{name}");
+    }
+    std::fs::write(dir.path().join("2026/12/rgba.png"), corpus("rgba.png")).unwrap();
+    let clear = uploads.cropped(&option, "2026/12/rgba.png", [9999, 0, 5, 5, 4, 3]);
+    let clear = clear.unwrap().unwrap();
+    assert_eq!(clear.mime, "image/png");
+    let size = hyscribe_image::header::getimagesize(&clear.bytes).unwrap();
+    assert_eq!((size.width, size.height), (4, 3));
     // The last pixel is of the image, and a size within the limits is made.
     for (rect, made) in [
         ([width - 1, height - 1, 5, 5, 0, 0], (1, 1)),

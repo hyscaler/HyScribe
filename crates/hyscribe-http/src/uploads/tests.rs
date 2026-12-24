@@ -1677,6 +1677,72 @@ async fn a_scaled_original_that_cannot_be_put_stops_the_upload() {
     assert!(store.objects().contains_key("site/uploads/2026/11/big.jpg"));
 }
 
+/// A folder whose third write fails, as a disk that fills does.
+struct Filling {
+    inner: Arc<Local>,
+    puts: std::sync::atomic::AtomicU32,
+}
+
+impl Store for Filling {
+    fn names(&self, subdir: &str) -> Result<Vec<String>, Fault> {
+        self.inner.names(subdir)
+    }
+
+    fn put(&self, subdir: &str, name: &str, bytes: &[u8], replace: bool) -> Result<(), Fault> {
+        match self.puts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            2 => Err(Fault::File),
+            _ => self.inner.put(subdir, name, bytes, replace),
+        }
+    }
+
+    fn size(&self, file: &[u8]) -> Option<Option<u64>> {
+        self.inner.size(file)
+    }
+
+    fn delete(&self, files: &[(Vec<u8>, Vec<u8>)]) {
+        self.inner.delete(files);
+    }
+
+    fn remove(&self, file: &str) {
+        self.inner.remove(file);
+    }
+
+    fn read(&self, file: &str, limit: u64) -> Option<Vec<u8>> {
+        self.inner.read(file, limit)
+    }
+
+    fn basedir(&self) -> Vec<u8> {
+        self.inner.basedir()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sizes_written_before_one_that_fails_are_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = Arc::new(Local::new(dir.path().into()));
+    let store = Arc::new(Filling {
+        inner: Arc::clone(&local),
+        puts: std::sync::atomic::AtomicU32::new(0),
+    });
+    let uploads = Uploads::kept(
+        Place::Folder(local),
+        Arc::clone(&store) as Arc<dyn Store>,
+        3 << 20,
+        ImageLimits::default(),
+    );
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads
+        .handle(&site, sent("big.jpg", corpus("big.jpg")), time, false)
+        .unwrap();
+    store.puts.store(0, std::sync::atomic::Ordering::SeqCst);
+    let month = dir.path().join("2026/11");
+    let before = std::fs::read_dir(&month).unwrap().count();
+    let failed = uploads.generate(&site, &handled, 5).unwrap_err();
+    assert_eq!(failed, Refused::Failed("a size was not written".into()));
+    assert_eq!(std::fs::read_dir(&month).unwrap().count(), before);
+}
+
 /// A bucket that counts the bytes it hands out.
 struct Counting {
     inner: Arc<hyscribe_storage::memory::Memory>,

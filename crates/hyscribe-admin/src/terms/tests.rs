@@ -63,6 +63,7 @@ fn pages_are_php_s() {
         let (php, ours) = match ours {
             Answer::Page(page) => (hs_admin_page(&recorded), page),
             Answer::Again(_) => unreachable!("no terms screen shows a form again"),
+            Answer::Forbidden(_) => unreachable!("only the Customizer refuses so"),
             Answer::Redirect(to) | Answer::DiedRedirecting(to, _) => {
                 (hs_admin_page(&recorded), format!("302\t{to}"))
             }

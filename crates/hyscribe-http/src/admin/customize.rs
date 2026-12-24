@@ -51,7 +51,7 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
         if !changeset.editable {
             return Some(Answer::Denied(NOT_EDITABLE));
         }
-        let now = i64::try_from(admin.reads.now).unwrap_or_default();
+        let now = admin.reads.now;
         if changeset.status == "future" && changeset.time < now {
             // The page publishes it with a script of its own.
             return None;
@@ -198,8 +198,7 @@ fn bloginfo_display(name: &str) -> String {
         name.as_bytes(),
         &hyscribe_render::formatting::CORE_SHORTCODE_TAGS,
     );
-    let shown = hyscribe_kses::esc_html(&hyscribe_render::formatting::convert_chars(&text));
-    shown
+    hyscribe_kses::esc_html(&hyscribe_render::formatting::convert_chars(&text))
 }
 
 /// `$_SERVER['REQUEST_URI']` of the screen.

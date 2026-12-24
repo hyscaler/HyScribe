@@ -74,6 +74,7 @@ fn listed(f: &[&str]) -> (String, String) {
     match ours {
         Answer::Page(page) => (hs_admin_page(&recorded), page),
         Answer::Again(_) => unreachable!("the users list shows no form again"),
+        Answer::Forbidden(_) => unreachable!("only the Customizer refuses so"),
         Answer::Denied(message)
         | Answer::Died(message)
         | Answer::Missing(message)

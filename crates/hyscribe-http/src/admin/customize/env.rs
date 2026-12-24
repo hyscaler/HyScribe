@@ -162,7 +162,7 @@ pub(crate) fn post_value(
     };
     let valid = found.validate(&site, id, value).is_empty();
     let sanitized = match found.sanitize(&site, id, value) {
-        Sanitized::Value(value) => Some(value).filter(|_| valid),
+        Sanitized::Value(value) => valid.then_some(value),
         _ => None,
     };
     let name = match &found {
@@ -215,9 +215,8 @@ fn saved_values(content: &[u8], stylesheet: &str) -> Vec<(String, Value)> {
         let id = if kind.as_deref() == Some(b"theme_mod") {
             // `/^(?P<stylesheet>.+?)::(?P<setting_id>.+)$/`.
             let Some((name, rest)) = id.char_indices().skip(1).find_map(|(at, _)| {
-                id.get(at..)
-                    .and_then(|tail| tail.strip_prefix("::"))
-                    .map(|rest| (&id[..at], rest))
+                let rest = id.get(at..)?.strip_prefix("::")?;
+                Some((id.get(..at)?, rest))
             }) else {
                 continue;
             };

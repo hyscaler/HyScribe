@@ -1,0 +1,8 @@
+# The rows PHP WordPress writes for the action rest-media-update-parent-negative (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-24 12:16:42 to 2026-12-24 12:16:42 UTC.
+# %wp_posts:1% is 9301.
+# %wp_postmeta:1% is 11.
+# %wp_postmeta:2% is 12.
+# %wp_postmeta:3% is 13.
+# %wp_postmeta:4% is 14.
+wp_posts	%wp_posts:1%	~	post_parent	1	0

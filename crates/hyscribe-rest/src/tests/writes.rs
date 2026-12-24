@@ -1602,17 +1602,19 @@ fn what_a_media_update_does_not_port_is_refused_before_it_writes() {
         let asked = Asked::new(who, "POST", "/wp/v2/media/9131", body);
         on(&media(who), &asked, Outcome::Written(9131))
     };
-    // `featured_media`, and a negative parent (even the negative of an attachment ID).
-    for body in [
-        r#"{"featured_media":1}"#,
-        r#"{"post":-5}"#,
-        r#"{"post":-9132}"#,
+    // `featured_media` is validated and left alone, and a negative parent,
+    // even the negative of an attachment ID, is none.
+    for (body, parent) in [
+        (r#"{"featured_media":1}"#, None),
+        (r#"{"featured_media":1,"title":"T"}"#, None),
+        (r#"{"post":-5}"#, Some(0)),
+        (r#"{"post":-9132}"#, Some(0)),
     ] {
-        let (plan, served) = sent(body);
-        assert!(
-            plan.is_none() && served.status == 501 && served.body.is_empty(),
-            "{body}"
-        );
+        let (plan, _) = sent(body);
+        let Some(Write::Save(save)) = plan.map(|plan| plan.write) else {
+            panic!("{body}");
+        };
+        assert_eq!((save.parent, save.thumbnail), (parent, None), "{body}");
     }
     // A description or caption whose `raw` is no text.
     for body in [r#"{"description":{"raw":5}}"#, r#"{"caption":{"raw":[]}}"#] {
@@ -1630,7 +1632,7 @@ fn what_a_media_update_does_not_port_is_refused_before_it_writes() {
 }
 
 /// A media delete is forced, or refused as `MEDIA_TRASH` is off; with it on,
-/// the trash is not ported.
+/// it moves the attachment to the trash, once.
 #[test]
 fn media_deletes_are_forced() {
     let plan = media_plan(
@@ -1650,8 +1652,8 @@ fn media_deletes_are_forced() {
     let mut site = changed(Vec::new(), Vec::new());
     site.media_trash = true;
     let asked = Asked::new("administrator", "DELETE", "/wp/v2/media/95", "");
-    let (plan, served) = on(&site, &asked, Outcome::Written(95));
-    assert!(plan.is_none() && served.status == 501 && served.body.is_empty());
+    let (plan, _) = on(&site, &asked, Outcome::Written(95));
+    assert_eq!(plan.map(|plan| plan.write), Some(Write::Trash(95)));
     // A deleted attachment's answer is its own, as it was.
     let asked = Asked::new("administrator", "DELETE", "/wp/v2/media/9131&force=1", "");
     let (_, served) = on(&media("administrator"), &asked, Outcome::Written(9131));

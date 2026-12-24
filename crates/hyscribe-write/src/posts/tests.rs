@@ -1054,9 +1054,11 @@ async fn insert_rolled_back(args: PostArgs) -> Result<u64> {
     rolled_back(async |w, ctx| wp_insert_post(w, ctx, args).await).await
 }
 
-/// `wp_delete_attachment()` refuses what is no attachment, and an
-/// attachment the theme's or site's logo uses, or with a header or
-/// background image set, is not ported, nor through `wp_delete_post()`.
+/// `wp_delete_attachment()` refuses what is no attachment; the theme mods
+/// and Site Logo that name the attachment go with it, and what would need
+/// more than the options says (a random header image, a URL `esc_url_raw()`
+/// changes, the last mod being the logo) is not ported, nor through
+/// `wp_delete_post()`.
 #[tokio::test]
 async fn attachment_deletes_stop_as_php() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -1065,12 +1067,41 @@ async fn attachment_deletes_stop_as_php() {
     let missing = rolled_back(async |w, ctx| wp_delete_attachment(w, ctx, MISSING, true).await);
     assert_eq!(missing.await.unwrap(), None);
     let mods = "theme_mods_twentytwentyfive";
-    for (name, raw) in [
-        (mods, "a:1:{s:11:\"custom_logo\";i:%id%;}"),
-        (mods, "a:1:{s:12:\"header_image\";s:1:\"x\";}"),
-        (mods, "a:1:{s:16:\"background_image\";s:1:\"x\";}"),
-        ("site_logo", "%id%"),
-        ("", ""),
+    for (options, ported) in [
+        // The logo with another mod: the Site Logo goes too.
+        (
+            vec![(mods, r#"a:2:{s:11:"custom_logo";i:%id%;s:4:"more";i:1;}"#)],
+            true,
+        ),
+        // The last mod, with no Site Logo to keep.
+        (vec![(mods, r#"a:1:{s:11:"custom_logo";i:%id%;}"#)], true),
+        // The last mod, and a Site Logo whose deletion depends on the theme.
+        (
+            vec![
+                (mods, r#"a:1:{s:11:"custom_logo";i:%id%;}"#),
+                ("site_logo", "7"),
+            ],
+            false,
+        ),
+        (vec![(mods, "a:1:{s:12:\"header_image\";s:1:\"x\";}")], true),
+        (
+            vec![(mods, "a:1:{s:16:\"background_image\";s:1:\"x\";}")],
+            true,
+        ),
+        (vec![("site_logo", "%id%")], true),
+        (
+            vec![(
+                mods,
+                "a:1:{s:12:\"header_image\";s:20:\"random-default-image\";}",
+            )],
+            false,
+        ),
+        (
+            vec![(mods, "a:1:{s:12:\"header_image\";s:8:\"/a b.jpg\";}")],
+            false,
+        ),
+        (vec![(mods, "s:1:\"x\";")], false),
+        (vec![], true),
     ] {
         let deleted = rolled_back(async |w, ctx| {
             let args = PostArgs {
@@ -1079,14 +1110,114 @@ async fn attachment_deletes_stop_as_php() {
                 ..PostArgs::default()
             };
             let id = wp_insert_attachment(w, ctx, args, "2026/05/a.png").await?;
-            if name.is_empty() {
-                return wp_delete_post(w, ctx, id, true).await.map(|_| None);
+            for (name, raw) in &options {
+                set(w, name, raw.replace("%id%", &id.to_string()).as_bytes()).await?;
             }
-            set(w, name, raw.replace("%id%", &id.to_string()).as_bytes()).await?;
             wp_delete_attachment(w, ctx, id, true).await
         })
         .await;
-        assert!(unported(deleted), "{name} {raw}");
+        assert_eq!(!unported(deleted), ported, "{options:?}");
+    }
+    // An attachment whose URL `esc_url_raw()` would change, with a header image set.
+    let spaced = rolled_back(async |w, ctx| {
+        let args = PostArgs {
+            title: b"A file".to_vec(),
+            mime_type: "image/png".into(),
+            ..PostArgs::default()
+        };
+        let id = wp_insert_attachment(w, ctx, args, "2026/05/a b.png").await?;
+        set(w, mods, b"a:1:{s:12:\"header_image\";s:1:\"x\";}").await?;
+        wp_delete_attachment(w, ctx, id, true).await
+    })
+    .await;
+    assert!(unported(spaced));
+    // What goes: the logo and header text, the Site Logo, the header image
+    // and its data, and the background image, with the other mods kept.
+    let kept = rolled_back(async |w, ctx| {
+        let args = PostArgs {
+            title: b"A file".to_vec(),
+            mime_type: "image/png".into(),
+            ..PostArgs::default()
+        };
+        let id = wp_insert_attachment(w, ctx, args, "2026/05/a.png").await?;
+        let siteurl = crate::options::get_option(w, "siteurl").await?.to_php_string();
+        let url = format!(
+            "{}/wp-content/uploads/2026/05/a.png",
+            String::from_utf8_lossy(&siteurl)
+        );
+        let ours = format!(
+            r#"a:6:{{s:11:"custom_logo";i:{id};s:11:"header_text";i:0;s:12:"header_image";s:{n}:"{url}";s:17:"header_image_data";i:1;s:16:"background_image";s:{n}:"{url}";s:4:"more";i:1;}}"#,
+            n = url.len()
+        );
+        set(w, mods, ours.as_bytes()).await?;
+        set(w, "site_logo", b"7").await?;
+        wp_delete_attachment(w, ctx, id, true).await?;
+        let left = crate::options::get_option(w, mods).await?;
+        let site_logo = w.option_value("site_logo").await?;
+        Ok((left, site_logo))
+    })
+    .await
+    .unwrap();
+    let more = Value::Array(vec![(Key::String(b"more".to_vec()), Value::Int(1))]);
+    assert_eq!(kept, (more, None));
+    // Each reference goes alone: a header image takes its data along, a
+    // background image does not, and a Site Logo of another file stays.
+    for (mods_raw, site_logo, left, logo_left) in [
+        (
+            r#"a:2:{s:12:"header_image";s:%n%:"%url%";s:17:"header_image_data";i:1;}"#,
+            None,
+            "b:0;",
+            false,
+        ),
+        (
+            r#"a:2:{s:16:"background_image";s:%n%:"%url%";s:17:"header_image_data";i:1;}"#,
+            None,
+            r#"a:1:{s:17:"header_image_data";i:1;}"#,
+            false,
+        ),
+        (
+            r#"a:1:{s:4:"more";i:1;}"#,
+            Some("%id%"),
+            r#"a:1:{s:4:"more";i:1;}"#,
+            false,
+        ),
+        (
+            r#"a:1:{s:4:"more";i:1;}"#,
+            Some("7"),
+            r#"a:1:{s:4:"more";i:1;}"#,
+            true,
+        ),
+    ] {
+        let (after, logo_after) = rolled_back(async |w, ctx| {
+            let args = PostArgs {
+                title: b"A file".to_vec(),
+                mime_type: "image/png".into(),
+                ..PostArgs::default()
+            };
+            let id = wp_insert_attachment(w, ctx, args, "2026/05/a.png").await?;
+            let siteurl = crate::options::get_option(w, "siteurl")
+                .await?
+                .to_php_string();
+            let url = format!(
+                "{}/wp-content/uploads/2026/05/a.png",
+                String::from_utf8_lossy(&siteurl)
+            );
+            let n = url.len().to_string();
+            let raw = mods_raw.replace("%n%", &n).replace("%url%", &url);
+            set(w, mods, raw.as_bytes()).await?;
+            if let Some(site_logo) = site_logo {
+                let site_logo = site_logo.replace("%id%", &id.to_string());
+                set(w, "site_logo", site_logo.as_bytes()).await?;
+            }
+            wp_delete_attachment(w, ctx, id, true).await?;
+            let after = crate::options::get_option(w, mods).await?;
+            Ok((after, w.option_value("site_logo").await?.is_some()))
+        })
+        .await
+        .unwrap();
+        let left = hyscribe_phpser::unserialize(left.as_bytes());
+        assert_eq!(Some(after), left, "{mods_raw}");
+        assert_eq!(logo_after, logo_left, "{mods_raw}");
     }
     // A file by its absolute path is not ported.
     let absolute = rolled_back(async |w, ctx| {

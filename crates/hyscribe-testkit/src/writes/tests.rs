@@ -671,7 +671,8 @@ fn masks_the_times_events_are_rescheduled_to() {
 }
 
 /// An upload's folder of the month and its sizes in bytes are masked in
-/// posts' GUIDs and meta values, and nowhere else.
+/// posts' GUIDs and meta values and in options' values (a theme mod keeps an
+/// upload's URL), and nowhere else.
 #[test]
 fn masks_upload_folders_and_sizes() {
     let masks = Masks {
@@ -692,10 +693,8 @@ fn masks_upload_folders_and_sizes() {
         b"a:2:{s:4:\"file\";s:13:\"%ym%/a.jpg\";s:8:\"filesize\";i:%filesize%;}s:8:\"filesize\";i:%filesize%"
     );
     assert_eq!(masks.mask(posts, "post_name", b"2026/11/"), b"2026/11/");
-    assert_eq!(
-        masks.mask(options, "option_value", b"2026/11/"),
-        b"2026/11/"
-    );
+    assert_eq!(masks.mask(options, "option_value", b"2026/11/"), b"%ym%/");
+    assert_eq!(masks.mask(options, "option_name", b"2026/11/"), b"2026/11/");
 }
 
 /// A new ID is masked as a whole number only: the same digits in a dotted

@@ -110,6 +110,25 @@ $media_send = function ( $method, $route, $body = array(), $query = array() ) {
 	}
 };
 
+// A second attachment, 9302, for what names another one.
+$media_other = function () use ( $media_attachment ) {
+	$other = $media_attachment( array( 'import_id' => 9302 ) );
+	return $other;
+};
+
+// What the site keeps naming the attachment: `$keep( $id )` sets it up.
+$media_kept = function ( callable $keep ) use ( $media_used ) {
+	return function () use ( $keep, $media_used ) {
+		$id = $media_used();
+		$keep( $id );
+		return $id;
+	};
+};
+
+$media_delete_forced = function ( $id ) use ( $media_send ) {
+	$media_send( 'DELETE', "/wp/v2/media/$id", array(), array( 'force' => 'true' ) );
+};
+
 return array(
 	'rest-media-update'            => array(
 		'setup'  => $media_attachment,
@@ -218,5 +237,119 @@ return array(
 		'action' => function ( $id ) use ( $media_send ) {
 			$media_send( 'DELETE', "/wp/v2/media/$id", array(), array( 'force' => 'true' ) );
 		},
+	),
+	'rest-media-update-featured'          => array(
+		'setup'  => function () use ( $media_attachment, $media_other ) {
+			$id = $media_attachment();
+			$media_other();
+			return $id;
+		},
+		'action' => function ( $id ) use ( $media_send ) {
+			$media_send( 'POST', "/wp/v2/media/$id", array( 'featured_media' => 9302, 'title' => 'Titled' ) );
+		},
+	),
+	'rest-media-update-parent-negative'   => array(
+		'setup'  => $media_attachment,
+		'action' => function ( $id ) use ( $media_send ) {
+			$media_send( 'POST', "/wp/v2/media/$id", array( 'post' => -1 ) );
+		},
+	),
+	'rest-media-delete-media-trash'       => array(
+		'setup'  => $media_attachment,
+		'action' => function ( $id ) use ( $media_send ) {
+			$media_send( 'DELETE', "/wp/v2/media/$id" );
+		},
+	),
+	'rest-media-restore-media-trash'      => array(
+		'setup'  => function () use ( $media_attachment ) {
+			$id = $media_attachment();
+			wp_delete_attachment( $id );
+			return $id;
+		},
+		'action' => function ( $id ) use ( $media_send ) {
+			$media_send( 'POST', "/wp/v2/media/$id", array( 'status' => 'publish' ) );
+		},
+	),
+	'rest-media-delete-logo'              => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				set_theme_mod( 'custom_logo', $id );
+				set_theme_mod( 'header_text', 0 );
+				update_option( 'site_logo', $id );
+			}
+		),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-logo-other'        => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				set_theme_mod( 'custom_logo', $id + 1 );
+				set_theme_mod( 'header_text', 0 );
+				update_option( 'site_logo', $id + 1 );
+			}
+		),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-site-logo'         => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				update_option( 'site_logo', $id );
+			}
+		),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-site-icon'         => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				update_option( 'site_icon', $id );
+			}
+		),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-header'            => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				$url = wp_get_attachment_url( $id );
+				set_theme_mod( 'header_image', $url );
+				set_theme_mod(
+					'header_image_data',
+					(object) array(
+						'attachment_id' => $id,
+						'url'           => $url,
+						'thumbnail_url' => $url,
+						'width'         => 1200,
+						'height'        => 800,
+					)
+				);
+			}
+		),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-header-other'      => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				set_theme_mod( 'header_image', 'http://127.0.0.1:8081/wp-content/uploads/other.jpg' );
+				set_theme_mod( 'background_image', 'http://127.0.0.1:8081/wp-content/uploads/other.jpg' );
+			}
+		),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-background'        => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				set_theme_mod( 'background_image', wp_get_attachment_url( $id ) );
+				set_theme_mod( 'background_color', 'ffffff' );
+			}
+		),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-edit-root'         => array(
+		'setup'  => function () use ( $media_attachment ) {
+			$root = $media_attachment();
+			$edit = $media_attachment( array( 'import_id' => 9302 ) );
+			add_post_meta( $edit, '_wp_attachment_edit_root_id', $root );
+			return $root;
+		},
+		'action' => $media_delete_forced,
 	),
 );

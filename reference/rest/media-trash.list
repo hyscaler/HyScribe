@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The media's trash for reference/rest/golden.sh (method, target, flags,
+# body), recorded as media-trash.tsv over media-writes.sql's attachments with
+# PHP started as HYSCRIBE_PHP_EXTRA="define( 'MEDIA_TRASH', true );"
+# reference/default-install/php.sh up (core defines the constant before the
+# must-use plugins load), as HyScribe's .env key of that name serves it (flag
+# mediatrash): a delete without force moves the attachment to
+# the trash, a status sent to a trashed one brings it back, and a delete with
+# force deletes it for good. Each request is sent as every identity and the
+# database put back after each.
+DELETE	/?rest_route=/wp/v2/media/9301	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/9301&force=false	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/9301&force=0&_fields=id,status	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/9301&_embed=author	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/9301&force=true	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/9302	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/9302&force=true	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/9303	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/9303&force=true	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/9304	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/99999	restore,mediatrash
+DELETE	/?rest_route=/wp/v2/media/1	restore,mediatrash
+POST	/?rest_route=/wp/v2/media/9301&_method=DELETE	restore,mediatrash
+POST	/?rest_route=/wp/v2/media/9303	json,restore,mediatrash	{"status":"inherit"}
+POST	/?rest_route=/wp/v2/media/9303	json,restore,mediatrash	{"status":"publish"}
+POST	/?rest_route=/wp/v2/media/9303	json,restore,mediatrash	{"status":"private"}
+POST	/?rest_route=/wp/v2/media/9303	json,restore,mediatrash	{"status":"draft","title":"Back as a draft"}
+POST	/?rest_route=/wp/v2/media/9303	json,restore,mediatrash	{"status":"trash"}
+POST	/?rest_route=/wp/v2/media/9303	json,restore,mediatrash	{"title":"Renamed in the trash"}
+POST	/?rest_route=/wp/v2/media/9301	json,restore,mediatrash	{"status":"trash"}
+POST	/?rest_route=/wp/v2/media/9301	json,restore,mediatrash	{"status":"inherit"}
+POST	/?rest_route=/wp/v2/media/9304	json,restore,mediatrash	{"status":"inherit"}
+POST	/?rest_route=/wp/v2/media/9303	form,restore,mediatrash	status=inherit
+# The trashed attachment keeps its places: a featured image and a parent.
+POST	/?rest_route=/wp/v2/posts/1	json,restore,mediatrash	{"featured_media":9303}
+POST	/?rest_route=/wp/v2/media/9303	json,restore,mediatrash	{"post":2}
+POST	/?rest_route=/wp/v2/media/9301	json,restore,mediatrash	{"post":2,"featured_media":9302}
+# Batches.
+POST	/?rest_route=/batch/v1	json,restore,mediatrash	{"requests":[{"method":"DELETE","path":"/wp/v2/media/9301"},{"method":"DELETE","path":"/wp/v2/media/9302"}]}
+POST	/?rest_route=/batch/v1	json,restore,mediatrash	{"requests":[{"method":"DELETE","path":"/wp/v2/media/9301"},{"method":"DELETE","path":"/wp/v2/media/9301"}]}
+POST	/?rest_route=/batch/v1	json,restore,mediatrash	{"requests":[{"method":"DELETE","path":"/wp/v2/media/9301"},{"method":"POST","path":"/wp/v2/media/9303","body":{"status":"inherit"}}]}
+POST	/?rest_route=/batch/v1	json,restore,mediatrash	{"requests":[{"method":"DELETE","path":"/wp/v2/media/9301?force=true"},{"method":"DELETE","path":"/wp/v2/media/9303"}]}
+POST	/?rest_route=/batch/v1	json,restore,mediatrash	{"requests":[{"method":"POST","path":"/wp/v2/media/9303","body":{"status":"inherit"}},{"method":"POST","path":"/wp/v2/media/9303","body":{"title":"Twice"}}]}
+POST	/?rest_route=/batch/v1	json,restore,mediatrash	{"requests":[{"method":"DELETE","path":"/wp/v2/media/9301"},{"method":"DELETE","path":"/wp/v2/media/99999"}],"validation":"require-all-validate"}

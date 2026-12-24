@@ -49,3 +49,10 @@ POST	/index.php?rest_route=/wp/v2/tags&_locale=user	json,restore	{"name":"Tagged
 POST	/index.php?rest_route=/wp/v2/tags&_locale=user	json,restore	{"name":"tagged"}
 POST	/index.php?rest_route=/wp/v2/tags&_locale=user	json,restore	{"name":"Two, words"}
 POST	/index.php?rest_route=/wp/v2/tags&_locale=user	json,restore	{"name":"Sub"}
+# The editor creates a term and then assigns it to the post, one after the other or in a batch, and a user who may not edit the post or assign terms.
+POST	/index.php?rest_route=/wp/v2/posts/1&_locale=user	json,restore	{"categories":[1,3]}
+POST	/index.php?rest_route=/wp/v2/posts/1&_locale=user	json,restore	{"tags":[2]}
+POST	/index.php?rest_route=/wp/v2/posts/1&_locale=user	json,restore	{"categories":[999]}
+POST	/index.php?rest_route=/batch/v1&_locale=user	json,restore	{"requests":[{"method":"POST","path":"/wp/v2/categories","body":{"name":"Batch category","parent":1}},{"method":"POST","path":"/wp/v2/tags","body":{"name":"batch tag"}}]}
+POST	/index.php?rest_route=/batch/v1&_locale=user	json,restore	{"requests":[{"method":"POST","path":"/wp/v2/categories","body":{"name":"Same"}},{"method":"POST","path":"/wp/v2/categories","body":{"name":"Same"}},{"method":"POST","path":"/wp/v2/tags","body":{"name":"Tagged"}},{"method":"POST","path":"/wp/v2/tags/2","body":{"name":"Renamed in a batch"}}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"method":"POST","path":"/wp/v2/categories","body":{"name":""}},{"method":"POST","path":"/wp/v2/categories","body":{"name":"After the error"}}],"validation":"require-all-validate"}

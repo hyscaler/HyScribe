@@ -1,0 +1,21 @@
+# The rows PHP WordPress writes for the action rest-media-restore-media-trash (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-24 13:01:00 to 2026-12-24 13:01:00 UTC.
+# %wp_posts:1% is 9301.
+# %wp_postmeta:1% is 10.
+# %wp_postmeta:2% is 11.
+# %wp_postmeta:3% is 12.
+# %wp_postmeta:4% is 13.
+# %wp_postmeta:5% is 14.
+# %wp_postmeta:6% is 15.
+# %wp_postmeta:7% is 16.
+# %wp_postmeta:8% is 17.
+wp_postmeta	%wp_postmeta:7%	-	meta_id	%wp_postmeta:7%
+wp_postmeta	%wp_postmeta:7%	-	meta_key	_wp_desired_post_slug
+wp_postmeta	%wp_postmeta:7%	-	meta_value	a-write-oracle-picture
+wp_postmeta	%wp_postmeta:7%	-	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:8%	+	meta_id	%wp_postmeta:8%
+wp_postmeta	%wp_postmeta:8%	+	meta_key	_wp_old_slug
+wp_postmeta	%wp_postmeta:8%	+	meta_value	a-write-oracle-picture__trashed
+wp_postmeta	%wp_postmeta:8%	+	post_id	%wp_posts:1%
+wp_posts	%wp_posts:1%	~	post_name	a-write-oracle-picture__trashed	a-write-oracle-picture
+wp_posts	%wp_posts:1%	~	post_status	trash	inherit

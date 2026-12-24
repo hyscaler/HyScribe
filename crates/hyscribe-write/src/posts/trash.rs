@@ -8,7 +8,8 @@ use hyscribe_db::Write;
 use hyscribe_phpser::{Key, Value, unserialize};
 
 use crate::options::{
-    Meta, add_metadata, delete_metadata, delete_object_meta, get_metadata, update_option,
+    Meta, add_metadata, delete_metadata, delete_object_meta, delete_option, get_metadata,
+    update_option,
 };
 
 use super::{Context, Error, Kind, PostType, Result, fired, hooks, site, update};
@@ -475,17 +476,109 @@ fn attachment_files(file: &[u8], meta: &Value, backups: &Value) -> Result<Vec<(V
     Ok(files)
 }
 
-/// Whether `_delete_attachment_theme_mod()` finds nothing to remove: the
-/// attachment is not a logo, and no header or background image is set.
-async fn theme_mods_kept(write: &mut Write<'_>, id: u64) -> Result<bool> {
+/// Whether `esc_url_raw()` leaves `url` as it is: every byte is one it
+/// keeps whatever the URL's parts are.
+fn plain_url(url: &[u8]) -> bool {
+    url.iter()
+        .all(|b| b.is_ascii_alphanumeric() || b"-._~:/".contains(b))
+}
+
+/// What `_delete_attachment_theme_mod( $id )` does on `delete_attachment`
+/// for the active theme: the logo, the header image and the background
+/// image that are the attachment's go from the theme's mods, and the Site
+/// Logo option goes with the logo, and with its own ID. The attachment's
+/// URL is `wp_get_attachment_url()`'s, from its `file` and `guid`.
+async fn delete_attachment_theme_mod(
+    write: &mut Write<'_>,
+    id: u64,
+    (file, guid): (&[u8], &[u8]),
+) -> Result<()> {
     let stylesheet = write.option_value("stylesheet").await?.unwrap_or_default();
-    let name = format!("theme_mods_{}", String::from_utf8_lossy(&stylesheet));
-    let mods = write.option_value(&name).await?.unwrap_or_default();
-    let mods = unserialize(&mods).unwrap_or_default();
-    let set = |key| mods.get_str(key).filter(|value| !value.is_empty());
-    let logo = set("custom_logo").is_some_and(|logo| logo.to_int() == id.cast_signed());
-    let images = set("header_image").is_some() || set("background_image").is_some();
-    Ok(!logo && !images && site::option_int(write, "site_logo").await? != id)
+    let stylesheet = crate::themes::text(&stylesheet);
+    // The theme's name only tells a mods option kept under it, which is
+    // not ported, and a site that has none names the stylesheet.
+    let Some(mut mods) = crate::themes::theme_mods_lookup(write, &stylesheet, &stylesheet).await?
+    else {
+        return Err(Error::Unported("theme mods that are not an array"));
+    };
+    let mod_of = |mods: &[(Key, Value)], name: &str| {
+        let wanted = crate::themes::key(name);
+        let found = mods.iter().find(|(known, _)| *known == wanted);
+        found.map(|(_, value)| value.clone())
+    };
+    let logo = mod_of(&mods, "custom_logo").is_some_and(|logo| logo.to_int() == id.cast_signed());
+    let site_logo = site::option_int(write, "site_logo").await? == id;
+    let mut images = Vec::new();
+    for name in ["header_image", "background_image"] {
+        let image = mod_of(&mods, name).filter(|image| !image.is_empty());
+        match image {
+            // `get_header_image()` picks one of the images at random.
+            Some(Value::String(url)) if url.starts_with(b"random-") => {
+                return Err(Error::Unported("a random header image"));
+            }
+            Some(Value::String(url)) if plain_url(&url) => images.push((name, url)),
+            Some(_) => return Err(Error::Unported("a header or background image's URL")),
+            None => {}
+        }
+    }
+    let mut removed: Vec<&str> = Vec::new();
+    if logo {
+        removed.extend(["custom_logo", "header_text"]);
+    }
+    if !images.is_empty() {
+        let base = upload_baseurl(write).await?;
+        // An attachment with no file and no GUID has no URL, which no image is.
+        let url = hyscribe_render::attachment::file_url(file, || guid.to_vec(), &base);
+        let url = url.unwrap_or_default();
+        if !plain_url(&url) {
+            return Err(Error::Unported("an attachment URL esc_url_raw() changes"));
+        }
+        for (name, image) in &images {
+            if *image == url {
+                removed.push(name);
+                if *name == "header_image" {
+                    removed.push("header_image_data");
+                }
+            }
+        }
+    }
+    let custom_logo = crate::themes::key("custom_logo");
+    // Taking the last mod away deletes the option, whose hook deletes the
+    // Site Logo only where the theme supports a custom logo.
+    let only_logo = mods.iter().all(|(known, _)| *known == custom_logo);
+    let site_logo_kept = write.option_value("site_logo").await?.is_some();
+    if logo && only_logo && site_logo_kept {
+        return Err(Error::Unported("the last theme mod, the custom logo"));
+    }
+    let before = mods.len();
+    mods.retain(|(known, _)| {
+        !removed
+            .iter()
+            .any(|name| *known == crate::themes::key(name))
+    });
+    if mods.len() != before {
+        crate::themes::write_theme_mods(write, (&stylesheet, &stylesheet), &mods).await?;
+    }
+    // `_delete_site_logo_on_remove_custom_logo()` deletes the option
+    // whatever it held once the custom logo is gone from the mods.
+    if logo || site_logo {
+        delete_option(write, "site_logo").await?;
+    }
+    Ok(())
+}
+
+/// `wp_get_upload_dir()['baseurl']` from the site's options.
+async fn upload_baseurl(write: &mut Write<'_>) -> Result<Vec<u8>> {
+    let mut values = Vec::new();
+    for name in ["upload_url_path", "siteurl", "upload_path"] {
+        let value = crate::options::get_option(write, name).await?;
+        values.push((name, value.to_php_string()));
+    }
+    let option = |name: &str| {
+        let found = values.iter().find(|(known, _)| *known == name);
+        found.map(|(_, value)| value.clone()).unwrap_or_default()
+    };
+    Ok(hyscribe_render::attachment::upload_baseurl(&option))
 }
 
 /// `wp_delete_attachment( $id, $force )`: what it did, or `None` where PHP
@@ -522,12 +615,13 @@ pub async fn wp_delete_attachment(
     let (meta, backups) = (meta.unwrap_or_default(), backups.unwrap_or_default());
     let files = attachment_files(&file, &meta, &backups)?;
     // delete_attachment: _delete_attachment_theme_mod().
-    if !theme_mods_kept(write, id).await? {
-        return Err(Error::Unported("an attachment the theme or site logo uses"));
-    }
+    delete_attachment_theme_mod(write, id, (&file, &post.guid)).await?;
     site::delete_object_terms(write, id, &["category", "post_tag"]).await?;
     let thumbnail = Value::String(id.to_string().into_bytes());
     delete_metadata(write, Meta::Post, 0, "_thumbnail_id", &thumbnail, true).await?;
+    // `_wp_delete_edit_root_attachment_id()`, on `delete_attachment`.
+    let root = "_wp_attachment_edit_root_id";
+    delete_metadata(write, Meta::Post, 0, root, &thumbnail, true).await?;
     delete_comments(write, ctx, id).await?;
     delete_object_meta(write, Meta::Post, id).await?;
     delete_menu_items(write, ctx, id).await?;

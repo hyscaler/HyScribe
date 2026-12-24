@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Media trash, featured images and attachment references over REST
+
+- Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.
+- With `MEDIA_TRASH` on a delete without `force` trashes the attachment through `wp_trash_post()` and an already trashed one answers 410; restoring is the status update, which already matched. PHP ignores `featured_media` on an attachment (its schema has none) and keeps no negative parent. `_delete_attachment_theme_mod()` is ported for the logo, the header and background images and the Site Logo option (PHP leaves the site icon), with `_wp_delete_edit_root_attachment_id()`; a random header image, a URL `esc_url_raw()` changes and the theme's last mod being the logo while a Site Logo is stored stay 501.
+- `reference/rest/media-trash.list` records PHP started with `MEDIA_TRASH` defined (`HYSCRIBE_PHP_EXTRA`, as core defines the constant before the must-use plugins load), `media-writes.list` and `term-writes.list` gained the featured image, parent and batch requests, and `reference/writes/actions-media-rest.php` the rows each delete and update leaves. The write oracle's masks now cover a theme mod's upload URL and the comment IDs of a trashed post's `_wp_trash_meta_comments_status`.
+
 ## 2026-12-24: Logging in again from the session expired dialog
 
 - The dialog hs-admin opens when a session ends (an iframe of `/hs-login?interim-login=1`) posted its form to a login that answered 501. It now logs in through the ordinary form's path, with its limits, its session, its cookies and the address from `TRUSTED_PROXIES`, and answers with the page PHP gives (body class `interim-login-success`, "You have logged in successfully.", the customizer's message to its parent window with `customize-login`) in place of a redirect. A user already logged in gets the same page, a login that fails or is turned back gets the form again, and `redirect_to` is ignored as PHP ignores it.

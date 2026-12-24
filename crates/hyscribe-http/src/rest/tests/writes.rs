@@ -337,17 +337,26 @@ async fn the_navigation_fallback_read_writes_the_post_as_php() {
 
 /// PHP's answers to the media's updates and deletes
 /// (`reference/rest/media-writes.list`) for a visitor and every role, over
-/// `reference/rest/media-writes.sql`: a body that names `featured_media` or
-/// `meta` is not ported.
+/// `reference/rest/media-writes.sql`, with the featured images and parents
+/// they set and the batches of them.
 #[tokio::test(flavor = "multi_thread")]
 async fn media_writes_match_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/media-writes.tsv");
     let state = include_str!("../../../../../reference/rest/media-writes.sql");
-    let unported = [(r#"{"featured_media":1}"#, &[][..])];
-    assert_eq!(
-        writes_match_php(golden, state, &unported).await,
-        (6 * 38, 6)
-    );
+    assert_eq!(writes_match_php(golden, state, &[]).await, (6 * 84, 0));
+}
+
+/// PHP's answers with `MEDIA_TRASH` on (`reference/rest/media-trash.list`):
+/// a delete moves the attachment to the trash, and a status brings it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn media_trash_matches_php() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/media-trash.tsv");
+    let state = include_str!("../../../../../reference/rest/media-trash.sql");
+    let constants = hyscribe_config::Constants {
+        media_trash: true,
+        ..hyscribe_config::Constants::default()
+    };
+    assert_eq!(writes_with(golden, state, constants).await, (6 * 32, 0));
 }
 
 /// `serialize()` of the metadata the oracle's attachment has, its folder as
@@ -365,6 +374,72 @@ enum Extras {
     UsedTrashed,
     /// Only in the trash.
     Trashed,
+}
+
+/// What a case of the oracle sets up besides its attachment 9301.
+#[derive(Clone, Copy)]
+enum Also {
+    /// Nothing.
+    Nothing,
+    /// A second attachment, 9302.
+    Other,
+    /// A second attachment, 9302, an edit of the first.
+    EditRoot,
+    /// The attachment trashed, as `wp_trash_post()` leaves it.
+    Trashed,
+    /// The attachment is a custom logo and the Site Logo, or a next one is.
+    Logo(u64),
+    /// Options that name it, as strings.
+    Options(&'static [(&'static str, &'static str)]),
+    /// The attachment's URL as the header image, or another's.
+    Header(bool),
+    /// The attachment's URL as the background image, with a color.
+    Background,
+}
+
+impl Also {
+    /// The options this sets for an attachment whose URL is `url`, in the
+    /// order PHP sets them.
+    fn options(self, url: &str) -> Vec<(String, String)> {
+        let mods = "theme_mods_twentytwentyfive".to_string();
+        let len = url.len();
+        match self {
+            Also::Logo(logo) => vec![
+                ("site_logo".into(), logo.to_string()),
+                (
+                    mods,
+                    format!(r#"a:2:{{s:11:"custom_logo";i:{logo};s:11:"header_text";i:0;}}"#),
+                ),
+            ],
+            Also::Options(options) => options
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            Also::Header(true) => vec![(
+                mods,
+                format!(
+                    r#"a:2:{{s:12:"header_image";s:{len}:"{url}";s:17:"header_image_data";O:8:"stdClass":5:{{s:13:"attachment_id";i:9301;s:3:"url";s:{len}:"{url}";s:13:"thumbnail_url";s:{len}:"{url}";s:5:"width";i:1200;s:6:"height";i:800;}}}}"#
+                ),
+            )],
+            Also::Header(false) => {
+                let other = "http://127.0.0.1:8081/wp-content/uploads/other.jpg";
+                let size = other.len();
+                vec![(
+                    mods,
+                    format!(
+                        r#"a:2:{{s:12:"header_image";s:{size}:"{other}";s:16:"background_image";s:{size}:"{other}";}}"#
+                    ),
+                )]
+            }
+            Also::Background => vec![(
+                mods,
+                format!(
+                    r#"a:2:{{s:16:"background_image";s:{len}:"{url}";s:16:"background_color";s:6:"ffffff";}}"#
+                ),
+            )],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// The oracle's `$media_attachment( $args, $parent )` as attachment `id`
@@ -453,7 +528,7 @@ async fn media_writes_are_php_s() {
     let media = |id: u64| format!("/?rest_route=/wp/v2/media/{id}");
     let force = |id: u64, force: &str| format!("/?rest_route=/wp/v2/media/{id}&force={force}");
     let (taken, id) = (9300, 9301);
-    let cases: Vec<(&str, &'static str, String, &str, Extras, bool)> = vec![
+    let cases: Vec<(&str, &'static str, String, &str, Extras, bool, Also)> = vec![
         (
             "rest-media-update",
             "POST",
@@ -461,6 +536,7 @@ async fn media_writes_are_php_s() {
             UPDATE,
             Extras::None,
             false,
+            Also::Nothing,
         ),
         (
             "rest-media-update-private",
@@ -469,6 +545,7 @@ async fn media_writes_are_php_s() {
             r#"{"status":"private","post":0,"date":"2026-01-02T03:04:05"}"#,
             Extras::None,
             false,
+            Also::Nothing,
         ),
         (
             "rest-media-update-alt",
@@ -477,6 +554,7 @@ async fn media_writes_are_php_s() {
             r#"{"alt_text":""}"#,
             Extras::None,
             false,
+            Also::Nothing,
         ),
         (
             "rest-media-update-slug",
@@ -485,6 +563,7 @@ async fn media_writes_are_php_s() {
             r#"{"slug":"taken-slug"}"#,
             Extras::None,
             true,
+            Also::Nothing,
         ),
         (
             "rest-media-update-draft",
@@ -493,6 +572,7 @@ async fn media_writes_are_php_s() {
             r#"{"status":"draft","slug":"a-draft-slug","author":1}"#,
             Extras::None,
             false,
+            Also::Nothing,
         ),
         (
             "rest-media-update-trashed",
@@ -501,6 +581,7 @@ async fn media_writes_are_php_s() {
             r#"{"title":"Renamed in the trash"}"#,
             Extras::Trashed,
             false,
+            Also::Nothing,
         ),
         (
             "rest-media-delete",
@@ -509,6 +590,7 @@ async fn media_writes_are_php_s() {
             "",
             Extras::Used,
             false,
+            Also::Nothing,
         ),
         (
             "rest-media-delete-trashed",
@@ -517,6 +599,7 @@ async fn media_writes_are_php_s() {
             "",
             Extras::UsedTrashed,
             false,
+            Also::Nothing,
         ),
         (
             "rest-media-delete-unattached",
@@ -525,12 +608,126 @@ async fn media_writes_are_php_s() {
             "",
             Extras::None,
             false,
+            Also::Nothing,
+        ),
+        (
+            "rest-media-update-featured",
+            "POST",
+            media(id),
+            r#"{"featured_media":9302,"title":"Titled"}"#,
+            Extras::None,
+            false,
+            Also::Other,
+        ),
+        (
+            "rest-media-update-parent-negative",
+            "POST",
+            media(id),
+            r#"{"post":-1}"#,
+            Extras::None,
+            false,
+            Also::Nothing,
+        ),
+        (
+            "rest-media-delete-media-trash",
+            "DELETE",
+            media(id),
+            "",
+            Extras::None,
+            false,
+            Also::Nothing,
+        ),
+        (
+            "rest-media-restore-media-trash",
+            "POST",
+            media(id),
+            r#"{"status":"publish"}"#,
+            Extras::None,
+            false,
+            Also::Trashed,
+        ),
+        (
+            "rest-media-delete-logo",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Logo(9301),
+        ),
+        (
+            "rest-media-delete-logo-other",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Logo(9302),
+        ),
+        (
+            "rest-media-delete-site-logo",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Options(&[("site_logo", "9301")]),
+        ),
+        (
+            "rest-media-delete-site-icon",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Options(&[("site_icon", "9301")]),
+        ),
+        (
+            "rest-media-delete-header",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Header(true),
+        ),
+        (
+            "rest-media-delete-header-other",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Header(false),
+        ),
+        (
+            "rest-media-delete-background",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Background,
+        ),
+        (
+            "rest-media-delete-edit-root",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::None,
+            false,
+            Also::EditRoot,
         ),
     ];
-    for (golden, method, target, body, extras, taken_name) in cases {
+    for (golden, method, target, body, extras, taken_name, also) in cases {
         fresh_with("").await;
         let dir = tempfile::tempdir().unwrap();
         let site = saves_site(dir.path()).await;
+        let constants = hyscribe_config::Constants {
+            media_trash: golden.ends_with("-media-trash"),
+            ..hyscribe_config::Constants::default()
+        };
+        let site = Arc::new(Arc::into_inner(site).unwrap().with_constants(constants));
         let unattached = golden.ends_with("unattached");
         let parent = u64::from(!unattached);
         let trash = matches!(extras, Extras::Trashed | Extras::UsedTrashed);
@@ -557,7 +754,45 @@ async fn media_writes_are_php_s() {
             let oracle = (id, parent, None);
             let second = oracle_attachment(&mut write, &ctx, oracle, extras);
             second.await.map_err(shown)?;
+            if matches!(also, Also::Other | Also::EditRoot) {
+                let other = oracle_attachment(&mut write, &ctx, (9302, parent, None), Extras::None);
+                other.await.map_err(shown)?;
+            }
+            if matches!(also, Also::EditRoot) {
+                let root = Value::Int(i64::try_from(id).unwrap());
+                let key = "_wp_attachment_edit_root_id";
+                let added = hyscribe_write::options::add_metadata(
+                    &mut write,
+                    hyscribe_write::options::Meta::Post,
+                    9302,
+                    key,
+                    &root,
+                    false,
+                );
+                added.await.map_err(|err| format!("{err:?}"))?;
+            }
+            if matches!(also, Also::Trashed) {
+                let trashed = hyscribe_write::posts::wp_trash_post(&mut write, &ctx, id);
+                trashed.await.map_err(shown)?;
+            }
             write.commit().await.map_err(|err| format!("{err:?}"))?;
+            let month = hyscribe_render::date::format_unix("Y/m", ctx.now, Zone::Utc);
+            let url = format!("http://127.0.0.1:8081/wp-content/uploads/{month}/oracle.jpg");
+            for (name, value) in also.options(&url) {
+                let sql = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES (?, ?, 'auto') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)";
+                let added = sqlx::query(sql)
+                    .bind(name)
+                    .bind(value)
+                    .execute(&mut *conn)
+                    .await;
+                added.map_err(|err| format!("{err:?}"))?;
+            }
+            // PHP's constant gives the site the address its URLs are made from.
+            if matches!(also, Also::Header(_) | Also::Background) {
+                let sql = "UPDATE wp_options SET option_value = 'http://127.0.0.1:8081' WHERE option_name = 'siteurl'";
+                let moved = sqlx::query(sql).execute(&mut *conn).await;
+                moved.map_err(|err| format!("{err:?}"))?;
+            }
             if trash {
                 let sql = "UPDATE wp_posts SET post_status = 'trash' WHERE ID = ?";
                 let trashed = sqlx::query(sql).bind(id).execute(&mut *conn).await;
@@ -675,7 +910,7 @@ async fn posts_with(id: u64) -> i64 {
 /// A media delete's files go once its rows are committed, those of the
 /// attachment and not a link out of its folder or another file; without an
 /// uploads folder it is not ported and writes nothing; and with MEDIA_TRASH
-/// on, only a forced one is.
+/// on, only a forced one deletes.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_media_delete_removes_its_files_once_it_commits() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -708,7 +943,8 @@ async fn a_media_delete_removes_its_files_once_it_commits() {
     assert_eq!((status, text.as_str()), (StatusCode::NOT_IMPLEMENTED, ""));
     assert_eq!(posts_with(9301).await, 1);
     assert!(folder.join("oracle-one.jpg").exists());
-    // MEDIA_TRASH on: a delete that is not forced is not ported.
+    // MEDIA_TRASH on: a delete that is not forced moves it to the trash and
+    // leaves its files.
     let site = uploading(sessions.path(), uploads.path()).await;
     let constants = hyscribe_config::Constants {
         media_trash: true,
@@ -716,9 +952,10 @@ async fn a_media_delete_removes_its_files_once_it_commits() {
     };
     let trashing = Arc::new(Arc::into_inner(site).unwrap().with_constants(constants));
     let unforced = "/?rest_route=/wp/v2/media/9301";
-    let (status, text) = as_administrator(&trashing, "DELETE", unforced).await;
-    assert_eq!((status, text.as_str()), (StatusCode::NOT_IMPLEMENTED, ""));
+    let (status, _) = as_administrator(&trashing, "DELETE", unforced).await;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(posts_with(9301).await, 1);
+    assert!(folder.join("oracle-one.jpg").exists());
     // Forced, it deletes the rows and then the files.
     let site = uploading(sessions.path(), uploads.path()).await;
     // With MEDIA_TRASH off, an unforced delete is PHP's own refusal.
@@ -767,6 +1004,15 @@ async fn writes_match_php(
     answers_match_php(golden, state, unported, None).await
 }
 
+/// [`writes_match_php`] over a site with `constants`.
+async fn writes_with(
+    golden: &str,
+    state: &str,
+    constants: hyscribe_config::Constants,
+) -> (usize, usize) {
+    answers_from(golden, state, &[], (None, constants)).await
+}
+
 /// [`writes_match_php`] over the Theme Test Data when `ttd` is its dump,
 /// whose golden holds the bodies' hashes.
 async fn answers_match_php(
@@ -774,6 +1020,22 @@ async fn answers_match_php(
     state: &str,
     unported: &[(&str, &[&str])],
     ttd: Option<&str>,
+) -> (usize, usize) {
+    answers_from(
+        golden,
+        state,
+        unported,
+        (ttd, hyscribe_config::Constants::default()),
+    )
+    .await
+}
+
+/// [`answers_match_php`] over a site with `constants`.
+async fn answers_from(
+    golden: &str,
+    state: &str,
+    unported: &[(&str, &[&str])],
+    (ttd, constants): (Option<&str>, hyscribe_config::Constants),
 ) -> (usize, usize) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let load = async || match ttd {
@@ -783,7 +1045,11 @@ async fn answers_match_php(
     load().await;
     let dir = tempfile::tempdir().unwrap();
     let uploads = tempfile::tempdir().unwrap();
-    let mut site = uploading(dir.path(), uploads.path()).await;
+    let site_of = async || {
+        let site = uploading(dir.path(), uploads.path()).await;
+        Arc::new(Arc::into_inner(site).unwrap().with_constants(constants))
+    };
+    let mut site = site_of().await;
     let mut logins = Vec::new();
     for (who, login, id) in [
         ("administrator", "admin", 1),
@@ -874,7 +1140,7 @@ async fn answers_match_php(
         let caches = case.flag("caches");
         if (status.is_success() || meta_refused) && !caches {
             load().await;
-            site = uploading(dir.path(), uploads.path()).await;
+            site = site_of().await;
         }
     }
     (cases.len(), refused)
@@ -1421,7 +1687,7 @@ async fn term_writes_match_php() {
     let unported = [(r#"{"name":"Meta","meta":{}}"#, &[][..])];
     assert_eq!(
         writes_match_php(golden, state, &unported).await,
-        (6 * 42, 6)
+        (6 * 48, 6)
     );
 }
 

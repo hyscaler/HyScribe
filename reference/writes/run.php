@@ -125,8 +125,8 @@ require '/var/www/html/wp-load.php';
 			return null;
 		}
 		// An upload's folder of the month, and its sizes in bytes, which
-		// differ by image encoder (ADR 0015).
-		if ( ( 'wp_posts' === $table && 'guid' === $column ) || ( 'wp_postmeta' === $table && 'meta_value' === $column ) ) {
+		// differ by image encoder (ADR 0015); a theme mod keeps the URL of one.
+		if ( ( 'wp_posts' === $table && 'guid' === $column ) || ( 'wp_postmeta' === $table && 'meta_value' === $column ) || ( 'wp_options' === $table && 'option_value' === $column ) ) {
 			$value = str_replace( gmdate( 'Y/m/', $start ), '%ym%/', $value );
 			$value = preg_replace( '/s:8:"filesize";i:\d+;/', 's:8:"filesize";i:%filesize%;', $value );
 			// The suffix an image edit gives the copies it keeps, time() . rand( 100, 999 ).

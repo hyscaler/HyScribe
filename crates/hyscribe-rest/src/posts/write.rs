@@ -327,12 +327,9 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
     let save = Writing {
         // `check_template()` takes a list as an array key, which PHP refuses.
         unported: |params| {
-            let featured =
-                Kind::of(params.route) == Kind::Attachment && params.has("featured_media");
-            featured
-                || params
-                    .get("template")
-                    .is_some_and(|t| t.as_array().is_some_and(|t| !t.is_empty()))
+            params
+                .get("template")
+                .is_some_and(|t| t.as_array().is_some_and(|t| !t.is_empty()))
         },
         args: status_args,
         plan: plan_save,
@@ -764,9 +761,8 @@ pub(crate) fn planned_save(
     protection(context, params, (kind, id), &mut save)?;
     if kind == Kind::Attachment {
         if let Some(post) = params.get("post").map(Value::to_int) {
-            // A negative parent is a database error.
-            let post = u64::try_from(post).map_err(|_| RestError::not_ported())?;
-            save.parent = Some(post);
+            // `wp_insert_post()` keeps no negative parent: it is none.
+            save.parent = Some(u64::try_from(post).unwrap_or_default());
         }
         save.alt_text = params.get("alt_text").map(Value::to_php_string);
     }
@@ -975,9 +971,11 @@ fn after_save(
     // `set_post_thumbnail()` keeps an image `wp_get_attachment_image()`
     // shows and deletes the meta for any other post, as
     // `delete_post_thumbnail()` does for none.
+    // An attachment's schema has no featured image: its is validated and
+    // left alone.
     let media = params
         .get("featured_media")
-        .filter(|_| field(kind, "featured_media"));
+        .filter(|_| field(kind, "featured_media") && kind != Kind::Attachment);
     if let Some(media) = media.map(|media| media.to_int().unsigned_abs()) {
         let shown = image_downsize(context.site.reads(), media, "thumbnail").is_some();
         save.thumbnail = match context.site.post(media) {
@@ -1113,9 +1111,6 @@ fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
     } else if !trashes {
         let message = "The post does not support trashing. Set 'force=true' to delete.";
         return Err(RestError::status("rest_trash_not_supported", message, 501));
-    } else if media {
-        // A trashed attachment's own writes are not ported.
-        return Err(RestError::not_ported());
     } else if post.status == "trash" {
         let message = "The post has already been deleted.";
         return Err(RestError::status("rest_already_trashed", message, 410));

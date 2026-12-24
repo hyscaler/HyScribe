@@ -306,7 +306,7 @@ impl Masks {
     fn mask(&self, table: &Table, column: &str, value: &[u8]) -> Vec<u8> {
         let upload = matches!(
             (table.name, column),
-            ("wp_posts", "guid") | ("wp_postmeta", "meta_value")
+            ("wp_posts", "guid") | ("wp_postmeta", "meta_value") | ("wp_options", "option_value")
         );
         let uploaded = upload.then(|| self.uploaded(value));
         let value = uploaded.as_deref().unwrap_or(value);

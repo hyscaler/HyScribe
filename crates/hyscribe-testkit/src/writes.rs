@@ -6,6 +6,7 @@
 //! applies, and compares them with the golden PHP WordPress recorded.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::UNIX_EPOCH;
 
 use hyscribe_phpser::{Key, Value};
 use sqlx::mysql::{MySqlConnectOptions, MySqlRow};
@@ -154,8 +155,8 @@ type Row = Vec<(String, Vec<u8>)>;
 type NewIds = BTreeMap<(&'static str, Vec<u8>), Vec<u8>>;
 
 /// Every table of [`TABLES`] (each row tagged with its table's name) and the
-/// clock, now and five seconds earlier than now or than when `@asked` says the
-/// check began to wait for its turn, in one round trip.
+/// clock, now and five seconds earlier than now or than the time `@asked`
+/// says, in one round trip.
 const SNAPSHOT: &str = "SELECT 'clock', UNIX_TIMESTAMP() AS unix, UTC_TIMESTAMP() AS utc, \
     CAST(COALESCE(@asked, UNIX_TIMESTAMP()) AS SIGNED) - 5 AS earlier, \
     UTC_TIMESTAMP() - INTERVAL (UNIX_TIMESTAMP() + 5 \
@@ -765,6 +766,10 @@ fn cells(lines: Vec<&[u8]>) -> BTreeMap<Cell, String> {
 /// at once can deadlock.
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// When the first check of the process began: the clocks its tests read
+/// count from there.
+static FIRST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
 /// Runs an action as [`changed_rows`] does, over a new connection to `db`
 /// (normally [`crate::fixture_database`]), and compares its rows with the
 /// golden of the action `golden` that `reference/writes/golden.sh`
@@ -783,8 +788,10 @@ pub async fn check_writes<T>(
     let mut conn = MySqlConnection::connect_with(&options(db))
         .await
         .map_err(|err| format!("{}: {err}", crate::NO_FIXTURE_DATABASE))?;
-    // The test's clock may be read before the wait. Unset, the run's start counts.
-    let asked = sqlx::raw_sql("SET @asked = UNIX_TIMESTAMP()");
+    // A test may read its clock once for several checks, each waiting its turn.
+    // Unset, the run's start counts.
+    let first = FIRST.get_or_init(|| UNIX_EPOCH.elapsed().map_or(0, |since| since.as_secs()));
+    let asked = sqlx::query("SET @asked = ?").bind(*first);
     asked.execute(&mut conn).await.ok();
     let turn = TURN.lock().await;
     let ours = changed_rows(&mut conn, setup, action).await?;

@@ -711,6 +711,60 @@ fn a_comment_status_follows_the_grant_and_the_site() -> Result<(), Fault> {
     Ok(())
 }
 
+/// `uploads.put-file`, `delete-file` and `sideload` reach the site only for
+/// a type and a folder of the manifest, with the extension's folders.
+#[test]
+fn public_files_follow_the_grant_and_the_site() -> Result<(), Fault> {
+    let asked = |grants: Grants| -> Result<(String, Vec<String>), Fault> {
+        let host = Host::new()?;
+        let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+        let extension = host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "ext",
+            wasm: guest::component(),
+            grants,
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?;
+        let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+        let site = TestSite::new();
+        let request = Request::new(&host, &extensions, site.clone());
+        let answered = request.filter("ext_db", text("public_files"), &[]);
+        let answered = String::from_utf8_lossy(&answered.to_php_string()).into_owned();
+        Ok((answered, site.logged()))
+    };
+    let (answered, logged) = asked(grants())?;
+    let html = "a.html is not a file of a type that is written: css, js, json, txt, csv, map";
+    let elsewhere =
+        "elsewhere/a.css is not a file of a folder the manifest's [uploads] folders names";
+    let sideloaded = r#"Ok(Ok("{\"file\":\"ext_uploads\\/b.txt\",\"url\":\"http:\\/\\/x.test\\/ext_uploads\\/b.txt\",\"type\":\"text\\/plain\"}"))"#;
+    let expected = [
+        "Ok(true)".to_string(),
+        format!("Err(SdkError::Denied({html:?}))"),
+        format!("Err(SdkError::Denied({elsewhere:?}))"),
+        "Ok(true)".to_string(),
+        sideloaded.to_string(),
+    ];
+    assert_eq!(answered, expected.join(" "));
+    assert_eq!(
+        logged,
+        [
+            r#"put ext_uploads/a.css 3 ["ext-logs", "ext_uploads"]"#,
+            "delete ext_uploads/a.css",
+            "sideload ext_uploads b.txt 1",
+        ]
+    );
+    let (answered, logged) = asked(Grants {
+        upload_write: Default::default(),
+        upload_sideload: false,
+        ..grants()
+    })?;
+    assert_eq!(answered.matches("Denied").count(), 5, "{answered}");
+    assert!(logged.is_empty());
+    Ok(())
+}
+
 /// A taxonomy's `update_count_callback` runs the extension's action of that
 /// name in an instance of its own, and may count or set the counts of the
 /// term taxonomy IDs it was handed and no others.

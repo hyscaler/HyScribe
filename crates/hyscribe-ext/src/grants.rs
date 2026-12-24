@@ -211,6 +211,13 @@ pub struct Grants {
     /// do (SDK 0.9): `users` for those of signed in users who may upload
     /// files, `visitors` for anyone's.
     pub upload_handle: BTreeSet<String>,
+    /// `[uploads] sideload`: files made of bytes the extension gives,
+    /// kept in its own folders as an upload is (SDK 0.10).
+    pub upload_sideload: bool,
+    /// `[uploads] write`: the types of files it writes and deletes in its
+    /// own upload folders, for the web to read (SDK 0.10): a name of
+    /// [`PUBLIC_TYPES`].
+    pub upload_write: BTreeSet<String>,
     /// `[request] set_cookies`: the cookies it sets and clears, named the
     /// same way (SDK 0.9).
     pub set_cookies: BTreeSet<String>,
@@ -312,6 +319,33 @@ pub(crate) const DYNAMIC_HOSTS: &str =
 
 /// What the grant of `[comments] client` says in words.
 pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new comment's data for preprocess_comment and pre_comment_approved";
+
+/// The types of file `uploads.put-file` writes, each an item of its own:
+/// the extension of the name, never markup, a vector picture or code the
+/// server runs.
+pub const PUBLIC_TYPES: [&str; 6] = ["css", "js", "json", "txt", "csv", "map"];
+
+/// The most files, and bytes, an extension keeps through `put-file` in all
+/// its folders, and the most bytes of one file.
+pub const MAX_PUBLIC_FILES: usize = 256;
+pub const MAX_PUBLIC_BYTES: u64 = 32 << 20;
+pub const MAX_PUBLIC_FILE: usize = 4 << 20;
+
+/// What the grant of `[uploads] write` says in words, for `kind`.
+pub(crate) fn public_words(kind: &str) -> String {
+    match kind {
+        "css" => "style sheets (.css) it makes, in its own upload folders, which the site's pages may load".into(),
+        "js" => "scripts (.js) it makes, in its own upload folders, which the site's pages may load and run with the authority of the site: approve it only for an extension whose code and sources you trust".into(),
+        "json" => "data files (.json) it makes, in its own upload folders, which anyone may read".into(),
+        "txt" => "text files (.txt) it makes, in its own upload folders, which anyone may read".into(),
+        "csv" => "tables (.csv) it makes, in its own upload folders, which anyone may read".into(),
+        "map" => "source maps (.map) it makes, in its own upload folders, which anyone may read".into(),
+        other => other.into(),
+    }
+}
+
+/// What the grant of `[uploads] sideload` says in words.
+pub(crate) const SIDELOAD: &str = "writes files of bytes it holds (a download, a generated picture) into its own upload folders, kept only as an upload of that kind would be: by what the bytes are, never a page, a script or a type that runs";
 
 /// What the grant of `[comments] status` says in words.
 pub(crate) const COMMENT_STATUS: &str =
@@ -1284,6 +1318,17 @@ impl Grants {
                 self.upload_handle.iter().cloned().collect(),
             ),
             (
+                "Files it writes from bytes",
+                self.upload_sideload
+                    .then(|| SIDELOAD.to_string())
+                    .into_iter()
+                    .collect(),
+            ),
+            (
+                "Public files it writes",
+                self.upload_write.iter().cloned().collect(),
+            ),
+            (
                 "Cookies it sets",
                 self.set_cookies.iter().cloned().collect(),
             ),
@@ -1585,6 +1630,16 @@ impl Grants {
         {
             return Err(format!(
                 "[templates] pages {option} is not an option of its own: name it in [capabilities] options"
+            ));
+        }
+        if let Some(kind) = self
+            .upload_write
+            .iter()
+            .find(|kind| !PUBLIC_TYPES.contains(&kind.as_str()))
+        {
+            return Err(format!(
+                "[uploads] write {kind} is not one of {}",
+                PUBLIC_TYPES.join(", ")
             ));
         }
         if let Some(who) = self
@@ -2407,6 +2462,42 @@ impl Grants {
             "files of a request are not kept: not in the manifest's [uploads] handle".into()
         })?;
         Ok(who)
+    }
+
+    /// `put-file` and `delete-file` of `path`: a file right inside one of
+    /// `[uploads] folders` of a type `[uploads] write` names, by the end of
+    /// its name: the folder and the name.
+    pub(crate) fn upload_public(&self, path: &str) -> Result<(String, String), String> {
+        let (folder, name) = self.kept(path)?;
+        let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
+        allow(PUBLIC_TYPES.contains(&kind), || {
+            format!(
+                "{name} is not a file of a type that is written: {}",
+                PUBLIC_TYPES.join(", ")
+            )
+        })?;
+        allow(self.upload_write.contains(kind), || {
+            format!("{kind} files are not in the manifest's [uploads] write")
+        })?;
+        Ok((folder, name))
+    }
+
+    /// The folders `[uploads] folders` names.
+    pub(crate) fn upload_folder_names(&self) -> Vec<String> {
+        self.upload_folders.iter().cloned().collect()
+    }
+
+    /// `wp_handle_sideload()` of bytes into `folder`, one of `[uploads]
+    /// folders` or below it: `[uploads] sideload` and a folder of its own,
+    /// never the media library's.
+    pub(crate) fn upload_sideload(&self, folder: &str) -> Result<(), String> {
+        allow(self.upload_sideload, || {
+            "writing files from bytes is not in the manifest's [uploads] sideload".into()
+        })?;
+        allow(!folder.is_empty(), || {
+            "a sideload names one of the manifest's [uploads] folders".into()
+        })?;
+        self.upload_target(folder)
     }
 
     /// The folder `folder` a request's file is kept in: none for the media

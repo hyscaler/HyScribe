@@ -840,6 +840,30 @@ pub trait Site: Send + Sync {
         ask: &UploadAsk,
         folder: &str,
     ) -> Result<Result<Stored, String>, Unkept>;
+    /// `bytes` written as the file `name` of `folder`, one of `folders`
+    /// (the extension's own, a type of [`crate::PUBLIC_TYPES`]), replacing
+    /// the file there and leaving one with the same bytes alone: whether it
+    /// was written. `denied` past the files and bytes the extension may
+    /// keep in all its folders, `failed` where the site cannot.
+    fn put_public(
+        &self,
+        at: (&str, &str),
+        bytes: &[u8],
+        folders: &[String],
+    ) -> Result<bool, Unkept>;
+    /// The file `name` of `folder` deleted if a plain file is there: whether
+    /// one was.
+    fn delete_public(&self, folder: &str, name: &str) -> Result<bool, Unkept>;
+    /// `wp_handle_sideload()` of `bytes` as the file `name`, kept in `folder`
+    /// of the uploads folder (one the manifest grants) as an upload is: the
+    /// request's own bounds and the user's `unfiltered_html` and
+    /// `unfiltered_upload` checked, PHP's `error` as the inner error.
+    fn sideload(
+        &self,
+        folder: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Result<Stored, String>, Unkept>;
     /// `media_handle_upload()` of that file attached to post `post`, 0 for
     /// none: the attachment's ID, or the `WP_Error`'s message.
     fn media_handle_upload(

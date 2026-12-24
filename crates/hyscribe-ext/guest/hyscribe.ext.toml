@@ -109,6 +109,8 @@ read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
 files = ["ext-placeholder.png"]
 folders = ["ext_uploads", "ext-logs"]
 handle = ["users", "visitors"]
+sideload = true
+write = ["css", "js", "json", "txt", "csv", "map"]
 
 [meta]
 keys = ["_ext", "_ext_*"]

@@ -77,6 +77,8 @@ fn grants() -> Grants {
         comment_types: set(&[]),
         comment_client: true,
         comment_status: true,
+        upload_sideload: true,
+        upload_write: set(&["css"]),
         upload_handle: set(&[]),
         set_cookies: set(&["wpcf7_*"]),
         script_cookies: set(&["wpcf7_seen"]),
@@ -846,6 +848,8 @@ fn lists_what_it_asks_for() {
             "Comment statuses it changes",
             "Reads of comments",
             "Folders whose files it sends",
+            "Files it writes from bytes",
+            "Public files it writes",
             "Cookies it sets",
             "Cookies it lets scripts read",
             "Request headers it reads",
@@ -1695,6 +1699,75 @@ fn a_requests_files_are_kept_as_granted() {
     let listed = both.listed();
     let who = vec!["users".to_string(), "visitors".into()];
     assert!(listed.contains(&("Files it keeps from requests of", who)));
+}
+
+/// A sideload needs `[uploads] sideload` and a folder of the manifest's or
+/// one below it, never the media library's own.
+#[test]
+fn a_sideload_needs_the_flag_and_a_folder() {
+    let off = Grants {
+        upload_folders: set(&["logs"]),
+        ..Grants::default()
+    };
+    let flag = "writing files from bytes is not in the manifest's [uploads] sideload";
+    assert_eq!(off.upload_sideload("logs"), Err(flag.to_string()));
+    let on = Grants {
+        upload_sideload: true,
+        ..off
+    };
+    assert_eq!(on.upload_sideload("logs"), Ok(()));
+    assert_eq!(on.upload_sideload("logs/2026"), Ok(()));
+    let named = "a sideload names one of the manifest's [uploads] folders";
+    assert_eq!(on.upload_sideload(""), Err(named.to_string()));
+    let outside = "other is not a folder the manifest's [uploads] grants";
+    assert_eq!(on.upload_sideload("other"), Err(outside.to_string()));
+    let listed = on.listed();
+    let said = (
+        "Files it writes from bytes",
+        vec![crate::grants::SIDELOAD.to_string()],
+    );
+    assert!(listed.contains(&said));
+}
+
+/// `[uploads] write` names types of a fixed few; a path is a file right
+/// inside a granted folder of a granted type.
+#[test]
+fn public_files_are_of_the_granted_types_in_the_granted_folders() {
+    let on = Grants {
+        upload_write: set(&["css", "json"]),
+        upload_folders: set(&["assets"]),
+        ..Grants::default()
+    };
+    assert_eq!(on.check(), Ok(()));
+    let said = Ok(("assets".to_string(), "a.css".to_string()));
+    assert_eq!(on.upload_public("assets/a.css"), said);
+    assert!(on.upload_public("assets/a.min.css").is_ok());
+    assert_eq!(on.upload_folder_names(), vec!["assets".to_string()]);
+    let js = "js files are not in the manifest's [uploads] write";
+    assert_eq!(on.upload_public("assets/a.js"), Err(js.to_string()));
+    for path in [
+        "assets/a.html",
+        "assets/a.svg",
+        "assets/a.xml",
+        "assets/a.php",
+        "assets/a",
+        "assets/.css",
+    ] {
+        assert!(on.upload_public(path).is_err(), "{path}");
+    }
+    assert!(on.upload_public("other/a.css").is_err());
+    assert!(on.upload_public("assets/sub/a.css").is_err());
+    let bad = Grants {
+        upload_write: set(&["css", "html"]),
+        ..Grants::default()
+    };
+    let why = "[uploads] write html is not one of css, js, json, txt, csv, map";
+    assert_eq!(bad.check(), Err(why.to_string()));
+    let said = (
+        "Public files it writes",
+        vec!["css".to_string(), "json".to_string()],
+    );
+    assert!(on.listed().contains(&said));
 }
 
 /// The cookies it sets are its own, spelled in letters, digits, `_` and

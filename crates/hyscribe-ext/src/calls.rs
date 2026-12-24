@@ -2682,6 +2682,62 @@ fn handle_upload(
     }
 }
 
+/// The longest name a sideloaded file is given.
+const MAX_SIDELOAD_NAME: usize = 255;
+
+/// `wp_handle_sideload()` of `bytes` as the file `name` in `folder`, one of
+/// the manifest's: `file` within the uploads folder, `url` and `type` as
+/// JSON, or the `error` PHP gives. Counted with the request's kept bytes.
+fn sideload(
+    state: &State,
+    (folder, name, bytes): (String, String, Vec<u8>),
+) -> Result<Upload<String>, SdkError> {
+    state.grants.upload_sideload(&folder).map_err(denied)?;
+    if name.is_empty() || name.len() > MAX_SIDELOAD_NAME {
+        return Err(SdkError::Invalid(format!(
+            "a file name is 1 to {MAX_SIDELOAD_NAME} bytes"
+        )));
+    }
+    let (site, shared, _) = state.live()?;
+    if !shared.charge(bytes.len() as u64) {
+        return Err(SdkError::Invalid(
+            "a request writes at most 16 MiB to kept files".into(),
+        ));
+    }
+    match site.sideload(&folder, &name, bytes).map_err(unkept)? {
+        Ok(kept) => kept_json(kept).map(Ok),
+        Err(error) => Ok(Err(error)),
+    }
+}
+
+/// `files.put-file`: `bytes` written as `path`, a file of a type
+/// `[uploads] write` names right inside one of its folders, for the web to
+/// read, replacing the file there: whether it was written (a file already
+/// holding the bytes is left alone). A file is at most 4 MiB, an extension
+/// keeps at most 256 files and 32 MiB, and a request writes 16 MiB of them.
+fn put_file(state: &State, (path, bytes): (String, Vec<u8>)) -> Result<bool, SdkError> {
+    let (folder, name) = state.grants.upload_public(&path).map_err(denied)?;
+    if bytes.len() > crate::MAX_PUBLIC_FILE {
+        return Err(SdkError::Invalid("a file is at most 4 MiB".into()));
+    }
+    let (site, shared, _) = state.live()?;
+    if !shared.charge(bytes.len() as u64) {
+        return Err(SdkError::Invalid(
+            "a request writes at most 16 MiB to kept files".into(),
+        ));
+    }
+    let folders = state.grants.upload_folder_names();
+    site.put_public((&folder, &name), &bytes, &folders)
+        .map_err(unkept)
+}
+
+/// `files.delete-file`: the file `path`, of a type `[uploads] write` names,
+/// deleted: whether a plain file was there.
+fn delete_file(state: &State, path: &str) -> Result<bool, SdkError> {
+    let (folder, name) = state.grants.upload_public(path).map_err(denied)?;
+    state.site()?.delete_public(&folder, &name).map_err(unkept)
+}
+
 /// `wp_handle_upload()`'s `file`, `url` and `type` as JSON.
 fn kept_json(kept: Stored) -> Result<String, SdkError> {
     let field =
@@ -6025,6 +6081,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "comments", 7, {
             func_wrap "insert" => |cx: Cx<'_>, (data,): (String,)| answer(insert_comment(cx.data(), &data)),
             func_wrap "new" => |cx: Cx<'_>, (data,): (String,)| answer(new_comment(cx.data(), &data)),
+        }),
+        interface!(linker, "uploads", 9, {
+            func_wrap "sideload" => |cx: Cx<'_>, args| answer(sideload(cx.data(), args)),
+            func_wrap "put-file" => |cx: Cx<'_>, args| answer(put_file(cx.data(), args)),
+            func_wrap "delete-file" => |cx: Cx<'_>, (path,): (String,)| answer(delete_file(cx.data(), &path)),
         }),
         interface!(linker, "comments", 9, {
             func_wrap "set-status" => |cx: Cx<'_>, args| answer(set_comment_status(cx.data(), args)),

@@ -30,6 +30,8 @@ pub(crate) mod download;
 mod edit;
 pub(crate) mod htaccess;
 mod kept;
+pub(crate) mod own;
+pub(crate) use own::Put;
 pub(crate) mod picture;
 mod prefilter;
 pub(crate) mod range;
@@ -46,19 +48,20 @@ use store::{Fault, Local, Store};
 const TAKEN_TRIES: u32 = 8;
 
 /// `UPLOAD_ERR_INI_SIZE`'s message: the file is over `UPLOAD_MAX_SIZE`.
-const TOO_LARGE: &str = "The uploaded file exceeds the upload_max_filesize directive in php.ini.";
+pub(crate) const TOO_LARGE: &str =
+    "The uploaded file exceeds the upload_max_filesize directive in php.ini.";
 
 /// The header that names a new attachment, so a client can resume its sizes.
 pub(crate) const ATTACHMENT_ID: &str = "x-wp-upload-attachment-id";
 
 /// `UPLOAD_ERR_NO_FILE`'s message: a file field sent without a file.
-const NO_FILE: &str = "No file was uploaded.";
+pub(crate) const NO_FILE: &str = "No file was uploaded.";
 
 /// `_wp_handle_upload()`'s refusal of an empty file.
-const EMPTY: &str = "File is empty. Please upload something more substantial. This error could also be caused by uploads being disabled in your php.ini file or by post_max_size being defined as smaller than upload_max_filesize in php.ini.";
+pub(crate) const EMPTY: &str = "File is empty. Please upload something more substantial. This error could also be caused by uploads being disabled in your php.ini file or by post_max_size being defined as smaller than upload_max_filesize in php.ini.";
 
 /// `_wp_handle_upload()`'s refusal of a type not allowed.
-const NOT_ALLOWED: &str = "Sorry, you are not allowed to upload this file type.";
+pub(crate) const NOT_ALLOWED: &str = "Sorry, you are not allowed to upload this file type.";
 
 /// WordPress's upload hook points under their names (docs/EXTENSIONS.md);
 /// each default changes nothing without an extension, and the prefilters and

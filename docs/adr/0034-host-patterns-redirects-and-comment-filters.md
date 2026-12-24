@@ -36,8 +36,28 @@ Each widens what an extension may do, so each follows ADR 0032: asked for in the
 
 The call is `wp_set_comment_status()` to `hold`, `approve`, `spam` or `trash`. It is an item of its own, never part of `[comments] types`, so an extension that only inserts comments of its own cannot moderate the comments of anyone else. The host checks the acting user for that very comment (`edit_post` of the comment's post, which is how `edit_comment` maps), refuses a visitor and the cron (an action without a signed in user), a note or a reaction, and a comment that is not there. The write is the host's own `set_comment_status`, which fires `transition_comment_status` and recounts the post, as the admin and REST status changes do.
 
+### `uploads.sideload` (SDK 0.10, `[uploads] sideload`)
+
+The call is `wp_handle_sideload()` of bytes the extension holds, into one of its `[uploads] folders`. It is an item of its own ("Files it writes from bytes") and asks for approval unchecked. The host runs the path of an upload of the same user: the size is bounded by `UPLOAD_MAX_SIZE` and by the call's memory (the bytes crossed the guest boundary and count against the request's 16 MiB of written bytes), the name is sanitized and made unique as PHP does, the type is decided from the bytes as for an upload, the user's `unfiltered_upload` decides what may pass, `wp_handle_sideload_prefilter` runs on the file array, and the file is written below the granted folder by the same checked write as an upload (no link is followed). The prefilter receives the name, type and size, never the contents, so a filter cannot be handed megabytes.
+
+### `uploads.put-file` and `uploads.delete-file` (SDK 0.10, `[uploads] write`, issue 83)
+
+An extension that makes its own style sheet, script or data file for the web writes it through `put-file`, never through a path of its own (it has no filesystem). The call is checked in this order and refused whole at the first failure:
+
+- The folder is one of `[uploads] folders` (one step, no year, no reserved folder) and the file name passes `kept_name` (ASCII letters, digits, `.`, `_`, `-`, not starting with a dot, no `..`)
+- The name ends in one of `css`, `js`, `json`, `txt`, `csv`, `map`, and the manifest's `write` lists that type. Each type is an item of its own that the administrator approves or refuses ("Public files it writes"); `js` is shown unchecked and in words that say a script runs with the authority of the site, so a style sheet can be approved without it. HTML, SVG, XML, PHP and every other name are never written: SVG stays out (see issue 89 below) and so do the types a browser runs as markup
+- A file is at most 4 MiB. An extension keeps at most 256 files of these types and 32 MiB in all its folders, counted by looking at the folders (a link, a folder and other types are not counted), and a request writes at most 16 MiB with every other write of its own
+- The file is written under a temporary name and renamed over the old one, so a reader sees the old or the new bytes; a file with the same bytes is left alone and the call says it wrote nothing. No hook runs and no attachment is made: the file is not in the media library
+- With a bucket for the uploads the call fails, as the bucket has no folder for the web server to read
+
+The host serves these files with their own type (`text/css`, `text/javascript`, `application/json`, `text/csv`; `.txt` as `text/plain`) and `X-Content-Type-Options: nosniff`, and never as a download. That is a change for every file of those types in the uploads folder, which until now were sent as downloads; HTML, SVG and the rest still are.
+
+`delete-file` removes a plain file of the same names (never a link or a folder). Nothing is removed when the extension is deleted: the files are the site's, and an extension that wants its files gone deletes them from its `uninstall` (SDK 0.7 or later runs it), as it drops its tables.
+
 ## What it exposes
 
+- A script written through `put-file` runs in every page that loads it with the full authority of the site (a visitor's session, an administrator's nonces). The `js` item says so and is the one to refuse for an extension whose code is not trusted; a style sheet can still exfiltrate what it can select through requests for images, which is why it is not shown as harmless either
+- `sideload` and `put-file` write files to the disk the uploads share, bounded in size, count and request bytes, and never outside a folder the administrator approved
 - A host pattern lets an extension reach every host a stranger may own under the domain; the cure is the Permissions screen and the rule above, not the code. A site owner who approves `*.api.example.com` trusts everyone who can create a name there
 - Redirect hosts let an extension send visitors to a host with a phishing page if the extension is malicious; the item says so, and its host must be approved
 - An anti-spam extension with `[comments] client` and `pre_comment_approved` can read every new comment's IP address and decide its status, including approving spam

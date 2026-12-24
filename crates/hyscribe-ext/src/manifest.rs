@@ -266,6 +266,8 @@ impl Manifest {
                 comment_client: comments.flag("client"),
                 comment_status: comments.flag("status"),
                 upload_handle: uploads.names("handle"),
+                upload_sideload: uploads.flag("sideload"),
+                upload_write: uploads.names("write"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
@@ -469,6 +471,7 @@ impl Manifest {
                 &self.grants.upload_handle,
                 HANDLE_UPLOADS,
             ),
+            ("[uploads] write", &self.grants.upload_write, SDK_10),
         ];
         let early = keys
             .iter()
@@ -503,6 +506,9 @@ impl Manifest {
         }
         if self.grants.comment_client && !since(&self.sdk, SDK_10) {
             return Err(format!("[comments] client needs SDK {SDK_10} or later"));
+        }
+        if self.grants.upload_sideload && !since(&self.sdk, SDK_10) {
+            return Err(format!("[uploads] sideload needs SDK {SDK_10} or later"));
         }
         if self.grants.comment_status && !since(&self.sdk, SDK_10) {
             return Err(format!("[comments] status needs SDK {SDK_10} or later"));

@@ -450,6 +450,25 @@ impl Site for Quiet {
     ) -> Result<Result<hyscribe_ext::Stored, String>, hyscribe_ext::Unkept> {
         Ok(Err("Specified file failed upload test.".into()))
     }
+    fn put_public(
+        &self,
+        _: (&str, &str),
+        _: &[u8],
+        _: &[String],
+    ) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
+    fn delete_public(&self, _: &str, _: &str) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
+    fn sideload(
+        &self,
+        _: &str,
+        _: &str,
+        _: Vec<u8>,
+    ) -> Result<Result<hyscribe_ext::Stored, String>, hyscribe_ext::Unkept> {
+        Ok(Err("Specified file failed upload test.".into()))
+    }
     fn media_handle_upload(
         &self,
         _: &hyscribe_ext::UploadAsk,
@@ -557,6 +576,8 @@ pub fn grants() -> Grants {
         comment_types: names("review ext_review"),
         comment_client: false,
         comment_status: true,
+        upload_sideload: true,
+        upload_write: names("css js json txt csv map"),
         upload_handle: names("users visitors"),
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),

@@ -278,6 +278,8 @@ fn marked() -> Grants {
         comment_types: one(),
         comment_client: true,
         comment_status: true,
+        upload_sideload: true,
+        upload_write: one(),
         upload_handle: one(),
         set_cookies: one(),
         script_cookies: one(),
@@ -720,6 +722,22 @@ fn every_item_is_described() {
             crate::grants::COMMENT_STATUS.into()
         )
     );
+    let words = crate::grants::public_words("js");
+    assert!(words.contains("authority of the site"), "{words}");
+    for (kind, ends) in [
+        ("css", ".css"),
+        ("json", ".json"),
+        ("txt", ".txt"),
+        ("csv", ".csv"),
+        ("map", ".map"),
+    ] {
+        assert!(crate::grants::public_words(kind).contains(ends), "{kind}");
+    }
+    assert_eq!(crate::grants::public_words("other"), "other");
+    assert_eq!(
+        said("uploads.sideload"),
+        ("Files it writes from bytes", crate::grants::SIDELOAD.into())
+    );
     let (heading, words) = said("http.redirect_hosts:*.auth.example.org");
     assert_eq!(heading, "Sends visitors to");
     assert!(
@@ -763,6 +781,7 @@ fn the_cautious_items() {
         "templates.pages:ext_shop_page",
         "database.write:postmeta",
         "uploads.handle:visitors",
+        "uploads.write:js",
         "roles.copy_from:administrator",
         "roles.copy_from:shop_admin",
         "rest.own_nonce:ext/store",
@@ -779,6 +798,8 @@ fn the_cautious_items() {
         "database.write:ext_fields",
         "database.read:posts",
         "uploads.handle:users",
+        "uploads.write:css",
+        "uploads.write:json",
         "roles.copy_from:author",
         "roles.editable",
     ] {

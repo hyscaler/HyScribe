@@ -50,7 +50,10 @@ pub use extension::{
     AdminPage, BarNode, Block, DashboardWidget, Endpoint, Extension, Extensions, Hook, MetaKey,
     Package, PageTemplate, Rewritten, Route, Rule, Setting, Tag, Taxonomy, TemplateFile, Widget,
 };
-pub use grants::{Grants, MAX_PENDING_EVENTS, ROLE_CEILING, host_pattern, kept_name, reserved};
+pub use grants::{
+    Grants, MAX_PENDING_EVENTS, MAX_PUBLIC_BYTES, MAX_PUBLIC_FILE, MAX_PUBLIC_FILES, PUBLIC_TYPES,
+    ROLE_CEILING, host_pattern, kept_name, reserved,
+};
 /// Whether `args` of a post type or taxonomy hold only slugs a registration
 /// takes (the fuzz target's way to the check).
 #[doc(hidden)]

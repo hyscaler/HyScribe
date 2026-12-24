@@ -1256,6 +1256,54 @@ impl Site for TestSite {
         }
     }
 
+    /// The call kept in the log; `denied.css` is refused, `failed.css`
+    /// fails, `same.css` is already as it is.
+    fn put_public(
+        &self,
+        (folder, name): (&str, &str),
+        bytes: &[u8],
+        folders: &[String],
+    ) -> Result<bool, Unkept> {
+        held(&self.log).push(format!("put {folder}/{name} {} {folders:?}", bytes.len()));
+        match name {
+            "denied.css" => Err(Unkept::Denied("no".into())),
+            "failed.css" => Err(Unkept::Failed(FAIL.into())),
+            "same.css" => Ok(false),
+            _ => Ok(true),
+        }
+    }
+
+    fn delete_public(&self, folder: &str, name: &str) -> Result<bool, Unkept> {
+        held(&self.log).push(format!("delete {folder}/{name}"));
+        match name {
+            "denied.css" => Err(Unkept::Denied("no".into())),
+            "failed.css" => Err(Unkept::Failed(FAIL.into())),
+            "gone.css" => Ok(false),
+            _ => Ok(true),
+        }
+    }
+
+    /// The call kept in the log; the name `denied` is refused, `failed`
+    /// fails and `refused` gets PHP's error.
+    fn sideload(
+        &self,
+        folder: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Result<Stored, String>, Unkept> {
+        held(&self.log).push(format!("sideload {folder} {name} {}", bytes.len()));
+        match name {
+            "denied" => Err(Unkept::Denied("no".into())),
+            "failed" => Err(Unkept::Failed(FAIL.into())),
+            "refused" => Ok(Err("File is empty.".into())),
+            _ => Ok(Ok(Stored {
+                file: format!("{folder}/{name}"),
+                url: format!("http://x.test/{folder}/{name}"),
+                mime: "text/plain".into(),
+            })),
+        }
+    }
+
     fn media_handle_upload(
         &self,
         ask: &UploadAsk,

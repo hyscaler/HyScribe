@@ -959,3 +959,26 @@ fn comments_client_needs_sdk_0_10() {
         .replace("sdk = \"0.1\"", "sdk = \"0.10\"");
     assert!(Manifest::parse(named.as_bytes()).is_ok());
 }
+
+/// `[comments] status` and `[uploads] sideload` (SDK 0.10) are flags of
+/// their own, refused for an earlier SDK.
+#[test]
+fn comment_status_and_sideload_need_sdk_0_10() {
+    let flags = [
+        ("[comments]\nstatus = true\n", "[comments] status"),
+        (
+            "[uploads]\nsideload = true\nfolders = ['x']\n",
+            "[uploads] sideload",
+        ),
+    ];
+    for (text, key) in flags {
+        let on = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+        let manifest = Manifest::parse(on.as_bytes()).unwrap();
+        assert!(manifest.grants.comment_status || manifest.grants.upload_sideload);
+        let early = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+        assert_eq!(refused(&early), format!("{key} needs SDK 0.10 or later"));
+        let off = plugin(&text.replace("true", "false")).replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+        let manifest = Manifest::parse(off.as_bytes()).unwrap();
+        assert!(!manifest.grants.comment_status && !manifest.grants.upload_sideload);
+    }
+}

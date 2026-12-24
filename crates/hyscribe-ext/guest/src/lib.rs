@@ -742,6 +742,15 @@ fn db_round(args: Vec<Value>) -> Answer {
                 &comments::set_status(3, "later"),
             ]);
         }
+        Some(Value::Text(name)) if name == "public_files" => {
+            return rounds(&[
+                &uploads::put_file("ext_uploads/a.css", b"a{}"),
+                &uploads::put_file("ext_uploads/a.html", b"<b>"),
+                &uploads::put_file("elsewhere/a.css", b"a{}"),
+                &uploads::delete_file("ext_uploads/a.css"),
+                &uploads::sideload("ext_uploads", "b.txt", b"b"),
+            ]);
+        }
         Some(Value::Text(name)) if name == "unported" => {
             let input = r#"{"post_type":"ext_item","tax_input":{"ext_odd":["a"]}}"#;
             return rounds(&[&posts::insert(input)]);

@@ -2263,6 +2263,37 @@ pub mod uploads {
         wit::handle_upload(tmp_name, folder)
     }
 
+    /// `wp_handle_sideload()` of `bytes` as the file `name` (SDK 0.10, `[uploads]
+    /// sideload`), kept in `folder`, one of `[uploads] folders` or below it,
+    /// never empty: PHP's array as JSON (`file` within the uploads folder,
+    /// `url`, `type`), or its `error` message. The bytes are kept as an
+    /// upload is kept: `wp_handle_sideload_prefilter`, `UPLOAD_MAX_SIZE`, the
+    /// real type against the name, no type that runs, a sanitized name made
+    /// unique. It counts against the 10 files and 16 MiB a request keeps.
+    pub fn sideload(
+        folder: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<Result<String, String>, SdkError> {
+        wit::sideload(folder, name, bytes)
+    }
+
+    /// `bytes` written as `path` (SDK 0.10, `[uploads] write`), a file right
+    /// inside one of `[uploads] folders` of a type the manifest names (`css`,
+    /// `js`, `json`, `txt`, `csv` or `map`), replacing the file there, for
+    /// the web to read: whether it was written (a file with the same bytes
+    /// is left alone). At most 4 MiB a file, 256 files and 32 MiB in all, and
+    /// 16 MiB of a request. The files stay when the extension is deleted
+    /// unless its `uninstall` deletes them with [`delete_file`].
+    pub fn put_file(path: &str, bytes: &[u8]) -> Result<bool, SdkError> {
+        wit::put_file(path, bytes)
+    }
+
+    /// The file `path` deleted (SDK 0.10): whether a plain file was there.
+    pub fn delete_file(path: &str) -> Result<bool, SdkError> {
+        wit::delete_file(path)
+    }
+
     /// `media_handle_upload()` of that file attached to the post `post_id`,
     /// 0 for none (SDK 0.9): the attachment's ID, or the `WP_Error`'s message.
     /// The same applies as for `handle_upload`: verify the form's nonce

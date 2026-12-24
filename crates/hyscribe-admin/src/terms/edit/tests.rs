@@ -104,3 +104,41 @@ fn arguments_are_parsed() {
         assert!(page.contains("name=\"_wp_original_http_referer\" value=\"\""));
     }
 }
+
+/// A taxonomy an extension registered is edited on the screen of its post
+/// type: a hierarchical one has a parent field of its own labels, and the
+/// view link follows `publicly_queryable`.
+#[test]
+fn an_extension_s_term_is_edited_on_its_own_screen() {
+    let screen = |json: &str| {
+        let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        [TaxonomyScreen::registered(
+            "ext_brand",
+            &["ext_a".to_string()],
+            &args,
+        )]
+    };
+    let page = |json: &str, query: &str| {
+        let own = screen(json);
+        let args = TermEditArgs::parse(query, None, &own).unwrap();
+        let path = format!("/hs-admin/term?{query}");
+        let request = crate::tests::request(&path, &path, &BROWSER);
+        term_edit(&Role("terms:administrator"), &args, &request)
+    };
+    let query = "taxonomy=ext_brand&post_type=ext_a&tag_ID=403";
+    let Answer::Page(flat) = page(r#"{"publicly_queryable":false}"#, query) else {
+        panic!("no page");
+    };
+    assert!(!flat.contains("id='parent'"), "{flat}");
+    assert!(!flat.contains("id='wp-admin-bar-view'"), "{flat}");
+    let Answer::Page(tree) = page(r#"{"hierarchical":true}"#, query) else {
+        panic!("no page");
+    };
+    assert!(tree.contains("id='parent'"), "{tree}");
+    assert!(!tree.contains("Categories, unlike tags"), "{tree}");
+    assert!(tree.contains("id='wp-admin-bar-view'"), "{tree}");
+    let Answer::Redirect(to) = page("{}", "taxonomy=ext_brand&post_type=ext_a") else {
+        panic!("no redirect");
+    };
+    assert!(to.contains("post_type=ext_a"), "{to}");
+}

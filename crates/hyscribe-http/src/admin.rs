@@ -1939,10 +1939,10 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                 if value.contains(['+', ',', '/']) {
                     return None;
                 }
-                if !is_empty_string(value.as_bytes()) {
-                    let taxonomy = own
-                        .iter()
-                        .find(|t| t.query_var.as_deref().map(str::as_bytes) == Some(key))?;
+                let taxonomy = own
+                    .iter()
+                    .find(|t| t.query_var.as_deref().map(str::as_bytes) == Some(key));
+                if let Some(taxonomy) = taxonomy.filter(|_| !is_empty_string(value.as_bytes())) {
                     chosen.push((taxonomy.name.clone(), value));
                 }
             }
@@ -2533,7 +2533,7 @@ fn screen(
                 edit_tags(admin, &args, &request)
             } else {
                 let fields = parse_str(query.as_bytes());
-                let name = fields.get_str("taxonomy")?.as_bytes()?;
+                let name = fields.get_str("taxonomy").and_then(Value::as_bytes)?;
                 own.iter()
                     .find(|tax| !tax.show_ui && tax.name.as_bytes() == name)?;
                 Answer::Died("Sorry, you are not allowed to edit terms in this taxonomy.")

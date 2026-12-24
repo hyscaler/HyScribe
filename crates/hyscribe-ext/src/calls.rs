@@ -1465,9 +1465,9 @@ fn extension_statuses(shared: &Shared, args: &Value) -> Result<(), SdkError> {
 }
 
 fn query(state: &State, args: &str) -> Result<Found, SdkError> {
-    let site = state.site()?;
+    let (site, shared, _) = state.live()?;
     let args = json(args)?;
-    extension_statuses(&state.live()?.1, &args)?;
+    extension_statuses(&shared, &args)?;
     for post_type in post_types(&args)? {
         state.readable(site, &post_type)?;
     }
@@ -2298,15 +2298,19 @@ fn set_object_terms(
 
 /// The term taxonomy IDs `update_count_callback` of `taxonomy` was handed,
 /// while it runs: the only terms its counts may be of.
-fn counting(state: &State, taxonomy: &str, tt_ids: &[u64]) -> Result<OwnTaxonomy, SdkError> {
-    let (_, shared, me) = state.live()?;
+fn counting(
+    state: &State,
+    taxonomy: &str,
+    tt_ids: &[u64],
+) -> Result<(OwnTaxonomy, Arc<dyn Site>), SdkError> {
+    let (site, shared, me) = state.live()?;
     let (own, _) = own_taxonomy(state, (&shared, me), taxonomy)?;
     let running = shared.counting();
     let handed = running.is_some_and(|(owner, name, handed)| {
         owner == me && name == taxonomy && tt_ids.iter().all(|id| handed.contains(id))
     });
     match handed {
-        true => Ok(own),
+        true => Ok((own, site.clone())),
         false => Err(SdkError::Denied(
             "counts are written by the taxonomy's own update_count_callback, of the terms it was given"
                 .into(),
@@ -2320,10 +2324,14 @@ fn write_counts(
     (taxonomy, tt_ids): (&str, &[u64]),
     call: impl FnOnce(OwnTaxonomy) -> TermCall,
 ) -> Result<(), SdkError> {
-    let own = counting(state, taxonomy, tt_ids)?;
-    let site = state.site()?;
+    let (own, site) = counting(state, taxonomy, tt_ids)?;
+    counted(state, site.as_ref(), &call(own))
+}
+
+/// A count write `call` of the site, as the guest takes its answer.
+fn counted(state: &State, site: &dyn Site, call: &TermCall) -> Result<(), SdkError> {
     wrote(state);
-    let counted = site.write_terms(&call(own)).map_err(failed)?;
+    let counted = site.write_terms(call).map_err(failed)?;
     termed(counted, |counted| {
         matches!(counted, Termed::Counted).then_some(())
     })?

@@ -1246,3 +1246,23 @@ fn a_stamp_of_another_length_holds_every_table() {
     assert_eq!(until[0], now + 1);
     assert_eq!(until[1], 0);
 }
+
+/// A stamp that cannot be replaced, here a folder in its place, fails the
+/// mark of a commit and makes an answer forget everything.
+#[test]
+fn a_stamp_that_cannot_be_replaced_is_not_marked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stamp");
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(write_stamp(&path, &None, &Pending::default()), None);
+    let site = Site::new(Settings {
+        stamp: Some(path.clone()),
+        ..settings(true)
+    });
+    let changes = posts_changes();
+    assert!(site.sending(&changes).is_err());
+    let posts = Tables::NONE.with(Table::Posts);
+    let before = site.generation(posts);
+    site.answered(&changes, &path);
+    assert_eq!(site.generation(posts), before + 1);
+}

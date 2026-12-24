@@ -32,7 +32,9 @@ async fn world(extra: &str) -> World {
     std::fs::create_dir_all(&public).unwrap();
     std::fs::write(public.join("theme.json"), HELLO_THEME_JSON).unwrap();
     let site = Arc::try_unwrap(site).ok().unwrap();
-    let site = salted(site).with_install(oracle_install());
+    let mut site = salted(site).with_install(oracle_install());
+    // The administrator may edit CSS, as on a PHP install by default.
+    site.constants.disallow_unfiltered_html = false;
     let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
     let site = Arc::new(site.with_sessions(sessions));
     World {
@@ -85,11 +87,23 @@ impl World {
 
     /// A POST of the form the Customizer's frame sends.
     async fn preview(&self, cookies: &str, customized: &str, nonce: &str) -> Response {
+        self.preview_at("page_id=2", cookies, customized, nonce)
+            .await
+    }
+
+    /// The same for the page `query` asks for.
+    async fn preview_at(
+        &self,
+        query: &str,
+        cookies: &str,
+        customized: &str,
+        nonce: &str,
+    ) -> Response {
         let body = format!(
             "customized={}&nonce={nonce}",
             encoded(customized.as_bytes())
         );
-        let uri = format!("/?page_id=2&customize_changeset_uuid={UUID}");
+        let uri = format!("/?{query}&customize_changeset_uuid={UUID}");
         self.ask(Method::POST, &uri, cookies, body).await
     }
 
@@ -555,6 +569,48 @@ async fn an_extension_s_option_is_previewed_for_the_page_only() {
     assert!(world.stored("ext_note").await.is_empty());
     let page = page_of(world.get("/?page_id=2", "").await).await;
     assert!(!page.contains("ext-note"), "{page}");
+}
+
+/// Core's settings are previewed for the page as they are saved: the site's
+/// title, the colors, the Additional CSS with its milestones, the homepage
+/// settings reaching the query, and never a stored row.
+#[tokio::test(flavor = "multi_thread")]
+async fn core_settings_are_previewed_for_the_page_only() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let customized = r#"{"blogname":"Mine","header_textcolor":"abcdef","custom_css[hyscribe-theme]":"p{color:red}","bogus":"x"}"#;
+    let page = page_of(world.preview(&admin, customized, &nonce).await).await;
+    assert!(page.contains("title=\"Mine &raquo; Feed\""), "{page}");
+    assert!(
+        page.contains("<style id=\"wp-custom-css\">\np{color:red}"),
+        "{page}"
+    );
+    // The test theme supports no custom header, so its color is no setting.
+    assert!(!page.contains("v[\"header_textcolor\"]"), "{page}");
+    assert!(!page.contains("v[\"bogus\"]"), "{page}");
+    // The homepage settings choose the query of this request alone.
+    let homepage = r#"{"show_on_front":"page","page_on_front":"2"}"#;
+    let page = page_of(world.preview_at("x=1", &admin, homepage, &nonce).await).await;
+    assert!(page.contains("page-id-2"), "{page}");
+    assert!(world.stored("blogname").await.iter().all(|v| v != "Mine"));
+    assert!(
+        world
+            .stored("show_on_front")
+            .await
+            .iter()
+            .all(|v| v == "posts")
+    );
+    let page = page_of(world.get("/", "").await).await;
+    assert!(!page.contains("Mine &raquo;"), "{page}");
+    assert!(!page.contains("wp-custom-css"), "{page}");
+    assert!(!page.contains("page-id-2"), "{page}");
+    // Without the capability to manage options, the title stays.
+    let editor = world.login("editor").await;
+    let nonce = world.nonce(&editor, 701).await;
+    let page = page_of(world.preview(&editor, customized, &nonce).await).await;
+    assert!(!page.contains("Mine &raquo;"), "{page}");
 }
 
 /// What PHP answers each request of `reference/customize-preview/cases.list`

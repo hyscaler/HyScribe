@@ -62,7 +62,8 @@ impl Overlay {
     fn new(
         values: HashMap<String, Vec<u8>>,
         chrome: Chrome,
-        (patch, css): (Vec<(Vec<String>, Value)>, Option<Vec<u8>>),
+        patch: Vec<(Vec<String>, Value)>,
+        css: Option<Vec<u8>>,
     ) -> Self {
         Self {
             values,
@@ -110,7 +111,7 @@ impl Overlay {
 
     #[cfg(test)]
     pub(crate) fn laid(values: HashMap<String, Vec<u8>>, patch: Vec<(Vec<String>, Value)>) -> Self {
-        Self::new(values, Chrome::default(), (patch, None))
+        Self::new(values, Chrome::default(), patch, None)
     }
 
     /// The render begins: the values apply from here on.
@@ -475,11 +476,11 @@ async fn prepare(
         settings(&held, &viewer, handle, (&own, values))
     }));
     let Ok(prepared) = job.await else {
-        return Ok(Overlay::new(HashMap::new(), chrome, (Vec::new(), None)));
+        return Ok(Overlay::new(HashMap::new(), chrome, Vec::new(), None));
     };
     let laid = lay(site, stylesheet, &prepared, &mut chrome);
     chrome.values = laid.shown;
-    Ok(Overlay::new(laid.options, chrome, (laid.patch, laid.css)))
+    Ok(Overlay::new(laid.options, chrome, laid.patch, laid.css))
 }
 
 fn nonces(site: &Site, viewer: &Viewer, stylesheet: &str) -> Vec<(&'static str, String)> {
@@ -652,8 +653,7 @@ fn settings(
                 kind: "theme_mod".into(),
                 core: None,
                 applies: true,
-                value: Some(Value::Int(i64::try_from(absint(given)).unwrap_or(i64::MAX)))
-                    .filter(|_| allowed),
+                value: allowed.then(|| Value::Int(given.to_int())),
                 invalid: Vec::new(),
                 posted: true,
                 default: Value::Int(0),

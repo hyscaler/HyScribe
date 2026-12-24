@@ -731,14 +731,14 @@ async fn core_previews_are_php_s() {
         let page = page_of(response).await;
         let probe = probe_of(&page);
         let flat = page.replace('\n', "~");
+        let begin = "/*BEGIN_CUSTOMIZER_CUSTOM_CSS*/";
+        let end = "/*END_CUSTOMIZER_CUSTOM_CSS*/";
         let css = flat
-            .find("/*BEGIN_CUSTOMIZER_CUSTOM_CSS*/")
-            .map_or("-", |at| {
-                let end = "/*END_CUSTOMIZER_CUSTOM_CSS*/";
-                let tail = &flat[at..];
-                &tail[..tail.find(end).unwrap() + end.len()]
+            .split_once(begin)
+            .map_or(String::from("-"), |(_, rest)| {
+                format!("{begin}{}{end}", rest.split(end).next().unwrap())
             });
-        assert_eq!([seen[0], &status, &probe, css], seen[..4], "{}", seen[0]);
+        assert_eq!([seen[0], &status, &probe, &css], seen[..4], "{}", seen[0]);
         compared += 1;
     }
     assert_eq!(

@@ -45,6 +45,11 @@ const SERVED: [&str; 29] = [
     "tax_query",
 ];
 
+/// The most term clauses a query holds, `cat`, `tag_id`, the category and tag
+/// lists and the clauses of a `tax_query` together: each is a subquery over
+/// the term tables, so the work of a query grows with their number.
+pub(super) const MAX_TERM_CLAUSES: usize = 8;
+
 /// The statuses core registers, `get_post_stati()`.
 const STATUSES: [&str; 12] = [
     "publish",
@@ -164,6 +169,9 @@ pub(super) fn wp_query(
     query.terms = archive(get("cat"), get("tag_id"), hierarchy)?;
     query.terms.extend(term_lists(entries)?);
     query.terms.extend(tax_query(get("tax_query"), hierarchy)?);
+    if query.terms.len() > MAX_TERM_CLAUSES {
+        return None;
+    }
     // A category, a tag or another term of its own (`IN`) makes the query an
     // archive, never `is_home`; one that leaves terms out (`NOT IN`) does
     // not.
@@ -354,7 +362,7 @@ fn tax_query(asked: Option<&Value>, hierarchy: &Value) -> Option<Vec<TermFilter>
         .collect::<Option<_>>()?;
     let any = lookup(entries, "relation")
         .is_some_and(|relation| relation.to_php_string().eq_ignore_ascii_case(b"or"));
-    if clauses.len() > hyscribe_ext::MAX_QUERY_LIST || (any && clauses.len() > 1) {
+    if clauses.len() > MAX_TERM_CLAUSES || (any && clauses.len() > 1) {
         return None;
     }
     let mut filters = Vec::new();

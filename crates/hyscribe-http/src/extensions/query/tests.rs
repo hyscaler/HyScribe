@@ -639,3 +639,25 @@ fn a_tax_query_as_wp_tax_query_reads_it() {
     let clauses = format!("[{}]", clauses.join(","));
     assert_eq!(asked(&format!(r#"{{"tax_query":{clauses}}}"#)), None);
 }
+
+/// A query holds at most eight term clauses, however they are asked for.
+#[test]
+fn term_clauses_are_bounded() {
+    let tags = |n: usize| {
+        let clause = r#"{"taxonomy":"post_tag","terms":[3]}"#;
+        format!(r#"{{"tax_query":[{}]}}"#, vec![clause; n].join(","))
+    };
+    assert_eq!(query(&tags(MAX_TERM_CLAUSES)).terms.len(), MAX_TERM_CLAUSES);
+    assert_eq!(asked(&tags(MAX_TERM_CLAUSES + 1)), None);
+    // `cat`, `tag_id` and the four lists count with the clauses.
+    let mixed = |last: &str| {
+        format!(
+            r#"{{"cat":"1","tag_id":3,"category__in":[2],"category__not_in":[3],
+            "tag__in":[4],"tag__not_in":[5],"tax_query":[{last}]}}"#
+        )
+    };
+    let two = r#"{"taxonomy":"post_tag","terms":[6]},{"taxonomy":"post_tag","terms":[7]}"#;
+    assert_eq!(query(&mixed(two)).terms.len(), MAX_TERM_CLAUSES);
+    let three = format!(r#"{two},{{"taxonomy":"post_tag","terms":[8]}}"#);
+    assert_eq!(asked(&mixed(&three)), None);
+}

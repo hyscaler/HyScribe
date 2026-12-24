@@ -504,11 +504,12 @@ pub fn grants() -> Grants {
              restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box",
         ),
         sensitive: names(
-            "map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment",
+            "map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment \
+             wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed",
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_mail_log",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),

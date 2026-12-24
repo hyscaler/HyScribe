@@ -1608,9 +1608,17 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "block_type_metadata_settings",
             "ext_gone",
             "load-options-permalink.php",
+            "pre_wp_mail",
             "publish_page",
             "publish_post",
-            "sanitize_option_ext_title"
+            "sanitize_option_ext_title",
+            "wp_mail",
+            "wp_mail_charset",
+            "wp_mail_content_type",
+            "wp_mail_failed",
+            "wp_mail_from",
+            "wp_mail_from_name",
+            "wp_mail_succeeded"
         ]
     );
     let seen: Vec<&Hook> = extension

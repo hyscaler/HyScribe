@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Mail hooks for extensions
+
+- Every mailer was made with no hooks, so an extension granted the mail hooks was never called. `hyscribe_mail::ExtHooks` now runs them over the extension hook registry for the mail core sends (comment notices, the notices of a user's or the site's change, personal data notices) and for an extension's own `mail::send`, from a request, an action or a cron event: `wp_mail`, `pre_wp_mail`, `wp_mail_from`, `wp_mail_from_name`, `wp_mail_content_type`, `wp_mail_charset`, `wp_mail_succeeded` and `wp_mail_failed`, in PHP's order (core's own call of `wp_mail_content_type` first) with its arguments and shapes (`reference/mail/hooks-golden.sh`).
+- Only an extension with the hook's sensitive grant approved is called. A message that carries a key or a link (password reset, set-password link, email and admin email confirmation, personal data export) fires only the four sender filters. An answer of the `wp_mail` filter is read back strictly (a shape or size that does not fit leaves the message as it was) and goes through the mailer's checks again; attachments and embeds a filter adds are dropped. A callback that faults leaves the message as it was and sent. A message mailed from a mail hook's callback fires no hooks, so it cannot loop.
+- `phpmailer_init` is not offered: its argument is PHPMailer's object. `pre_wp_mail` replaces the transport.
+
 ## 2026-12-24: Logging in again from the session expired dialog
 
 - The dialog hs-admin opens when a session ends (an iframe of `/hs-login?interim-login=1`) posted its form to a login that answered 501. It now logs in through the ordinary form's path, with its limits, its session, its cookies and the address from `TRUSTED_PROXIES`, and answers with the page PHP gives (body class `interim-login-success`, "You have logged in successfully.", the customizer's message to its parent window with `customize-login`) in place of a redirect. A user already logged in gets the same page, a login that fails or is turned back gets the form again, and `redirect_to` is ignored as PHP ignores it.

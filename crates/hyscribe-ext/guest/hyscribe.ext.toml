@@ -18,7 +18,7 @@ author_uri = "https://hyscribe.com/"
 plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 
 [capabilities]
-options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars", "ext_admin", "ext_permalinks", "ext_endpoints", "ext_clients", "ext_term_screens"]
+options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars", "ext_admin", "ext_permalinks", "ext_endpoints", "ext_clients", "ext_term_screens", "ext_mail_log"]
 hash_schemes = ["ext_scheme"]
 image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
 block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_product_cat", "page-ext-cart", "404", "ext-landing"]
@@ -83,7 +83,7 @@ filters = [
 shortcodes = ["ext", "ext_gone"]
 schedules = ["ext_week=604800", "ext_minute=60"]
 background = true
-sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment"]
+sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment", "wp_mail", "pre_wp_mail", "wp_mail_from", "wp_mail_from_name", "wp_mail_content_type", "wp_mail_charset", "wp_mail_succeeded", "wp_mail_failed"]
 
 [widgets]
 registers = ["ext_widget", "ext_w1", "ext_w2", "ext_w3", "ext_w4", "ext_w5", "ext_w6", "ext_w7", "ext_w8", "ext_w9", "ext_w10", "ext_w11", "ext_w12", "ext_w13", "ext_w14", "ext_w15", "ext_w16"]

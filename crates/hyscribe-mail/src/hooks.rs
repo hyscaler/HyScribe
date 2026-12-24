@@ -2,17 +2,21 @@
 
 //! `wp_mail()`'s hook points under WordPress's names, with its arguments
 //! and in its order (ADR 0016): each default returns its value unchanged,
-//! as WordPress does with nothing attached, and the sender's filters reach
-//! the extensions (`hyscribe_model::hooks`). What a filter returns goes
-//! through the same checks as the message it replaced.
-
-use hyscribe_model::hooks::apply_filters;
+//! as WordPress does with nothing attached; [`ExtHooks`](crate::ExtHooks)
+//! is the one the extensions answer. What a filter returns goes through the
+//! same checks as the message it replaced.
 
 use crate::Mail;
 use crate::mailer::Outgoing;
 
 /// The filters and actions of `wp_mail()`.
 pub trait Hooks: Send + Sync {
+    /// Whether a message of `kind` fires the hooks that carry its
+    /// recipients, subject and body; the sender's filters fire anyway.
+    fn opens(&self, _kind: &str) -> bool {
+        true
+    }
+
     /// `wp_mail`: the message's arguments, first of all.
     fn wp_mail(&self, atts: Mail) -> Mail {
         atts
@@ -27,22 +31,22 @@ pub trait Hooks: Send + Sync {
     /// `wp_mail_from`: the sender address. The address sent is always
     /// `MAIL_FROM`'s, so the result changes nothing.
     fn wp_mail_from(&self, from_email: Vec<u8>) -> Vec<u8> {
-        apply_filters("wp_mail_from", from_email, &[])
+        from_email
     }
 
     /// `wp_mail_from_name`: the sender's name shown.
     fn wp_mail_from_name(&self, from_name: Vec<u8>) -> Vec<u8> {
-        apply_filters("wp_mail_from_name", from_name, &[])
+        from_name
     }
 
     /// `wp_mail_content_type`: `text/plain` unless the headers say.
     fn wp_mail_content_type(&self, content_type: Vec<u8>) -> Vec<u8> {
-        apply_filters("wp_mail_content_type", content_type, &[])
+        content_type
     }
 
     /// `wp_mail_charset`: `UTF-8`, the site's, unless the headers say.
     fn wp_mail_charset(&self, charset: Vec<u8>) -> Vec<u8> {
-        apply_filters("wp_mail_charset", charset, &[])
+        charset
     }
 
     /// The stand-in for `phpmailer_init`: given the message once checked,

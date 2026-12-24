@@ -97,7 +97,9 @@
  *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`;
  *   while `ext_hooks` is `mail`, it also mails two messages and keeps what
  *   `wp_mail()` answered for each in `ext_ran` (the host's `mail-many`,
- *   `mail-big` and `mail-fault` probe its bounds, which PHP has none of)
+ *   `mail-big` and `mail-fault` probe its bounds, which PHP has none of);
+ *   while it is `mail-hooks` or a variant (`reference/mail/hooks-golden.sh`), the
+ *   event mails one message with every hook of `wp_mail()` logging its arguments
  * - the query var `ext_file` sends a file of the uploads folder `ext_downloads`
  *   as a shop's download handler does (`reference/downloads/golden.sh`)
  * - while `ext_hooks` is `uploads`, activation copies `assets/placeholder.png`
@@ -168,7 +170,9 @@ add_filter(
 add_action(
 	'ext_event',
 	function ( $ran = 'none' ) {
-		if ( 'mail' === get_option( 'ext_hooks' ) ) {
+		if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'mail-hooks' ) ) {
+			$ran = wp_mail( 'a@example.test', 'Hello', 'Hi there', 'Reply-To: r@example.test' ) ? 'Ok(true)' : 'Ok(false)';
+		} elseif ( 'mail' === get_option( 'ext_hooks' ) ) {
 			$sent = array();
 			for ( $n = 0; $n < 2; $n++ ) {
 				$sent[] = wp_mail( "n$n@example.test", "Event $n", "Body $n" ) ? 'Ok(true)' : 'Ok(false)';
@@ -178,6 +182,44 @@ add_action(
 		update_option( 'ext_ran', $ran );
 	}
 );
+
+// While `ext_hooks` is `mail-hooks` or `mail-hooks-fail`, `-edit`, `-pre`, `-pre-false`,
+// every hook of wp_mail() keeps its arguments, a line each, in `ext_mail_log`, as
+// `hook<TAB>JSON of its arguments`, and answers its value but where the state says
+// (`-edit` puts `(edited) ` before the subject and adds a recipient, `-pre` answers `pre_wp_mail`);
+// PHPMailer sends through `/bin/true`, or `/bin/false` in `-fail`.
+if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'mail-hooks' ) ) {
+	foreach ( array( 'wp_mail', 'pre_wp_mail', 'wp_mail_from', 'wp_mail_from_name', 'wp_mail_content_type', 'wp_mail_charset', 'wp_mail_succeeded', 'wp_mail_failed' ) as $hyscribe_test_hook ) {
+		add_filter(
+			$hyscribe_test_hook,
+			function ( ...$args ) use ( $hyscribe_test_hook ) {
+				$state = (string) get_option( 'ext_hooks' );
+				update_option( 'ext_mail_log', get_option( 'ext_mail_log', '' ) . $hyscribe_test_hook . "\t" . wp_json_encode( $args ) . "\n", false );
+				$value = $args[0] ?? null;
+				if ( 'wp_mail' === $hyscribe_test_hook && 'mail-hooks-edit' === $state ) {
+					$value['subject'] = '(edited) ' . $value['subject'];
+					$value['to']      = array_merge( (array) $value['to'], array( 'b@example.test' ) );
+				}
+				if ( 'pre_wp_mail' === $hyscribe_test_hook && 'mail-hooks-pre' === $state ) {
+					return 'yes';
+				}
+				if ( 'pre_wp_mail' === $hyscribe_test_hook && 'mail-hooks-pre-false' === $state ) {
+					return false;
+				}
+				return $value;
+			},
+			10,
+			99
+		);
+	}
+	add_action(
+		'phpmailer_init',
+		function ( $phpmailer ) {
+			$phpmailer->isSendmail();
+			$phpmailer->Sendmail = 'mail-hooks-fail' === get_option( 'ext_hooks' ) ? '/bin/false' : '/bin/true'; // phpcs:ignore WordPress.NamingConventions.ValidVariableName
+		}
+	);
+}
 
 add_action(
 	'init',

@@ -219,6 +219,17 @@ fn work_carried_to_another_thread_keeps_its_dispatcher() {
     assert_eq!(seen(&fixed).len(), 1);
 }
 
+#[test]
+fn work_carried_with_a_value_keeps_its_dispatcher() {
+    let (fixed, dispatch) = fixed(Value::Int(4));
+    let given = |n: i64| apply_filters("hook", n, &[]);
+    let carried = scoped(&dispatch, || carry_with(given));
+    let plain = carry_with(given);
+    let threads = std::thread::spawn(move || (carried(9), plain(8)));
+    assert_eq!(threads.join().ok(), Some((4, 8)));
+    assert_eq!(seen(&fixed).len(), 1);
+}
+
 /// Pending once, then ready with what the filter gave at each poll.
 struct Twice(Vec<i64>);
 

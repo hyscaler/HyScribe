@@ -3033,7 +3033,7 @@ async fn the_files_an_extension_keeps_are_its_site_s() {
 /// A cron event's outbox keeps 50 messages and 2 MiB of them, no more, and
 /// is empty and as roomy again once taken.
 #[test]
-fn an_outbox_holds_fifty_messages_and_two_mebibytes() {
+fn an_event_s_mail_outbox_holds_fifty_messages_and_two_mebibytes() {
     let mail = |size: usize| Mail {
         to: b"a@x.test".to_vec(),
         subject: b"S".to_vec(),
@@ -3057,6 +3057,13 @@ fn an_outbox_holds_fifty_messages_and_two_mebibytes() {
         Err("the event's mail is more than an event may send".into())
     );
     assert_eq!(outbox.keep(mail(room)), Ok(()));
+    // Once the event's mail has left, a message from a mail hook's callback
+    // has no outbox to wait in.
+    outbox.close();
+    assert_eq!(
+        outbox.keep(mail(0)),
+        Err("the event's mail has already been sent".into())
+    );
 }
 
 /// A cron event's messages are submitted one after another, in their queued
@@ -3092,10 +3099,13 @@ async fn an_event_s_mail_is_sent_in_order() {
     let (mailer, _) = Mailer::new(&mail, b"https://example.test", relay.clone());
     let mailer = Arc::new(mailer);
     let mails = (0..8)
-        .map(|n| Mail {
-            to: b"a@example.test".to_vec(),
-            subject: n.to_string().into_bytes(),
-            ..Mail::default()
+        .map(|n| {
+            let mail = Mail {
+                to: b"a@example.test".to_vec(),
+                subject: n.to_string().into_bytes(),
+                ..Mail::default()
+            };
+            (None, mail)
         })
         .collect();
     send_all(&mailer, mails).await;

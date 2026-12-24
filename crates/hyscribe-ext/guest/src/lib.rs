@@ -182,6 +182,7 @@ hyscribe_sdk::callbacks! {
         Lookups => lookups_round,
         MetaCap => meta_cap,
         Event => event,
+        MailHook => mail_hook,
         Catalog => catalog_query,
         CatalogWhere => catalog_where,
         CatalogJoin => catalog_join,
@@ -501,11 +502,118 @@ fn event(args: Vec<Value>) -> Answer {
         Some("unsent") => unsent(),
         Some("editable-roles") => Value::Text(format!("{:?}", roles::editable())),
         Some(mode @ ("mail" | "mail-fault" | "mail-many" | "mail-big")) => event_mail(mode),
+        Some(mode) if mode.starts_with("mail-hooks") => event_mail_hooks(None),
+        Some(mode) if mode.starts_with("mail-subject") => event_mail_hooks(Some(mode)),
         Some("userlist") => Value::Text(who_lists().into()),
         _ => ran,
     };
     options::set("ext_ran", &ran, None).map_err(why)?;
     Ok(Value::Null)
+}
+
+/// The message the `mail-hooks` states send, and its list of hooks' answer.
+fn hooked_message() -> Message {
+    Message {
+        to: vec!["a@example.test".into()],
+        subject: "Hello".into(),
+        body: "Hi there".into(),
+        headers: vec!["Reply-To: r@example.test".into()],
+        attachments: Vec::new(),
+    }
+}
+
+/// What `wp_mail()` answers for the message of [`hooked_message`].
+///
+/// A `mail-subject` state names in the message's subject (`subject-pre`)
+/// what the hooks do, as the hooks of a message sent when the action has
+/// ended can read no option.
+fn event_mail_hooks(subject: Option<&str>) -> Value {
+    let mut message = hooked_message();
+    if let Some(mode) = subject {
+        message.subject = mode.replace("mail-subject", "subject");
+    }
+    Value::Text(format!("{:?}", mail::send(&message)))
+}
+
+/// A value as `wp_json_encode()` writes it, for the texts the states use.
+fn wire(value: &Value) -> String {
+    match value {
+        Value::Null => "null".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Int(n) => n.to_string(),
+        Value::Float(f) => f.to_string(),
+        Value::Text(text) => json::string(text).replace('/', "\\/"),
+        Value::Json(json) => json.clone(),
+    }
+}
+
+/// The states the hooks of `wp_mail()` know, as their subjects name them
+/// (`subject-pre` for `mail-hooks-pre`).
+const MAIL_STATES: [&str; 6] = [
+    "mail-hooks-edit",
+    "mail-hooks-fault",
+    "mail-hooks-loop",
+    "mail-hooks-pre",
+    "mail-hooks-pre-false",
+    "mail-hooks",
+];
+
+/// A hook of `wp_mail()` while `ext_hooks` is a `mail-hooks` state: its
+/// answer the value it was given, but for the states that edit the message
+/// (`-edit`), answer `pre_wp_mail` (`-pre`, `-pre-false`), fault (`-fault`)
+/// or mail from the filter itself (`-loop`); its arguments a line in
+/// `ext_mail_log`, as the PHP plugin logs them, where the hook may write.
+fn mail_hook(args: Vec<Value>) -> Answer {
+    let hook = hooks::current().unwrap_or_default();
+    let shown: Vec<String> = args.iter().map(wire).collect();
+    let line = format!("{hook}\t[{}]\n", shown.join(","));
+    let log = match options::get("ext_mail_log") {
+        Ok(Some(Value::Text(log))) => log,
+        _ => String::new(),
+    };
+    // A mail the host sends once its action ended has no write to log with.
+    let _ = options::set("ext_mail_log", &Value::Text(log + &line), None);
+    let named = args.iter().find_map(subject_state);
+    let first = args.into_iter().next().unwrap_or(Value::Null);
+    // The option, where it can be read, else what the subject names: a mail
+    // sent once its action ended can read no option.
+    let read = switched().filter(|state| state.starts_with("mail-hooks"));
+    let state = read.or_else(|| named.map(Into::into)).unwrap_or_default();
+    Ok(match (hook.as_str(), state.as_str(), first) {
+        ("wp_mail", "mail-hooks-edit", Value::Json(atts)) => Value::Json(edited(&atts)),
+        ("wp_mail", "mail-hooks-fault", _) => core::arch::wasm32::unreachable(),
+        ("wp_mail", "mail-hooks-loop", first) => {
+            let _ = mail::send(&hooked_message());
+            first
+        }
+        ("pre_wp_mail", "mail-hooks-pre", _) => Value::Text("yes".into()),
+        ("pre_wp_mail", "mail-hooks-pre-false", _) => Value::Bool(false),
+        (_, _, first) => first,
+    })
+}
+
+/// The state a message's subject names, `subject-pre` for `mail-hooks-pre`.
+fn subject_state(arg: &Value) -> Option<&'static str> {
+    let Value::Json(json) = arg else {
+        return None;
+    };
+    let (_, rest) = json.split_once("\"subject\":\"subject-")?;
+    let (name, _) = rest.split_once('"')?;
+    MAIL_STATES
+        .iter()
+        .find(|state| state.strip_prefix("mail-hooks-") == Some(name))
+        .copied()
+}
+
+/// The `wp_mail` array with `(edited) ` before its subject and a second
+/// recipient added to its `to`, which the hooks are handed as a string.
+fn edited(atts: &str) -> String {
+    let atts = atts.replace("\"subject\":\"", "\"subject\":\"(edited) ");
+    let Some((head, rest)) = atts.split_once("\"to\":\"") else {
+        return atts;
+    };
+    let (to, tail) = rest.split_once('"').unwrap_or((rest, ""));
+    format!("{head}\"to\":[\"{to}\",\"b@example.test\"]{tail}")
 }
 
 /// What `wp_mail()` answers in a cron event, a line for each message: two
@@ -7961,6 +8069,22 @@ impl Plugin for Guest {
         content::register_post_status("ext_hold", held).map_err(why)?;
         content::register_post_status("ext_closed", r#"{"label":"Closed"}"#).map_err(why)?;
         hooks::on_action("ext_event", Cb::Event, 10, 1).map_err(why)?;
+        if switched().is_some_and(|s| s.starts_with("mail-hooks") || s.starts_with("mail-subject")) {
+            let filters = [
+                "wp_mail",
+                "pre_wp_mail",
+                "wp_mail_from",
+                "wp_mail_from_name",
+                "wp_mail_content_type",
+                "wp_mail_charset",
+            ];
+            for hook in filters {
+                hooks::on_filter(hook, Cb::MailHook, 10, 99).map_err(why)?;
+            }
+            for hook in ["wp_mail_succeeded", "wp_mail_failed"] {
+                hooks::on_action(hook, Cb::MailHook, 10, 99).map_err(why)?;
+            }
+        }
         for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {
             hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;
         }

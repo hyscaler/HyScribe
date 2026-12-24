@@ -345,7 +345,7 @@ impl Format {
         }
     }
 
-    fn name<'a>(self, given: &'a [u8]) -> &'a [u8] {
+    fn name(self, given: &[u8]) -> &[u8] {
         match self {
             Format::Link => b"link",
             Format::Option => b"option",

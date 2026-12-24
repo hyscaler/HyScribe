@@ -42,6 +42,12 @@ async fn the_extension_s_lists_are_php_s() {
     update_option(&mut write, "ext_catalog", &on, None)
         .await
         .unwrap();
+    // What the extension gives holders of `edit_others_posts` in PHP.
+    for cap in crate::admin::saves::tests::types::TICKET_CAPS {
+        hyscribe_write::roles::set_cap(&mut write, "administrator", cap, Some(true))
+            .await
+            .unwrap();
+    }
     write.commit().await.unwrap();
     let golden = include_str!("../../../../../tests/golden/extension-lists.tsv");
     let mut seen = 0;
@@ -50,16 +56,22 @@ async fn the_extension_s_lists_are_php_s() {
             panic!("{line}");
         };
         let mut write = writer.begin().await.unwrap();
-        match state {
-            "plain" => delete_option(&mut write, "ext_hooks").await.map(drop),
-            state => {
-                let state = Value::String(state.as_bytes().to_vec());
-                update_option(&mut write, "ext_hooks", &state, None)
+        // The state of the types of the extension's own screens is an option
+        // of its own, not a state of its hooks.
+        let (hooks, screens) = match state {
+            "plain" => (None, None),
+            "screens" => (None, Some(on.clone())),
+            state => (Some(Value::String(state.as_bytes().to_vec())), None),
+        };
+        for (name, value) in [("ext_hooks", hooks), ("ext_screens", screens)] {
+            match value {
+                Some(value) => update_option(&mut write, name, &value, None)
                     .await
-                    .map(drop)
+                    .map(drop),
+                None => delete_option(&mut write, name).await.map(drop),
             }
+            .unwrap();
         }
-        .unwrap();
         write.commit().await.unwrap();
         let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
         let php = hyscribe_testkit::hs_admin_page(&php);
@@ -69,7 +81,7 @@ async fn the_extension_s_lists_are_php_s() {
         same(&compared(&php), &compared(&page_of(response).await), path);
         seen += 1;
     }
-    assert_eq!(seen, 10);
+    assert_eq!(seen, 15);
 
     // The list still prints PHP's controls for actions hs-admin refuses.
     let nonce = session_nonce(&site, &cookies, "inlineeditnonce").await;
@@ -78,23 +90,12 @@ async fn the_extension_s_lists_are_php_s() {
     );
     let quick = posted(&site, "/hs-admin/admin-ajax", &cookies, body).await;
     assert_eq!(quick.status(), 501);
+    // Bulk Edit is not served yet.
     let nonce = session_nonce(&site, &cookies, "bulk-posts").await;
-    for action in [
-        "action=edit&bulk_edit=Update",
-        "action=trash",
-        "action=untrash",
-        "action=delete",
-        "delete_all=Empty+Trash&post_status=trash",
-    ] {
-        let uri =
-            format!("/hs-admin/edit?post_type=ext_product&{action}&post[]=970&_wpnonce={nonce}");
-        assert_eq!(live(&site, &uri, &cookies).await.status(), 501, "{action}");
-    }
-    for action in ["trash", "untrash", "delete"] {
-        let nonce = session_nonce(&site, &cookies, &format!("{action}-post_970")).await;
-        let uri = format!("/hs-admin/post?post=970&action={action}&_wpnonce={nonce}");
-        assert_eq!(live(&site, &uri, &cookies).await.status(), 400, "{action}");
-    }
+    let uri = format!(
+        "/hs-admin/edit?post_type=ext_product&action=edit&bulk_edit=Update&post[]=970&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 501);
     for (uri, status) in [
         ("/hs-admin/post?post=970&action=edit", 501),
         ("/hs-admin/post-new?post_type=ext_product", 500),
@@ -164,4 +165,39 @@ async fn the_extension_s_lists_are_php_s() {
     let page = page_of(live(&site, uri, &cookies).await).await;
     assert!(page.contains("post?post=970&amp;action=edit"));
     crate::admin::media::tests::as_role(&config, "administrator").await;
+    // The draft goes to the Trash, comes back and is deleted, by the list's
+    // bulk actions and a guide page by `post.php`, as PHP answers.
+    let nonce = session_nonce(&site, &cookies, "bulk-posts").await;
+    for (action, status) in [
+        ("trash", 302),
+        ("untrash", 302),
+        ("untrash", 500),
+        ("trash", 302),
+        ("delete", 302),
+        ("delete", 500),
+    ] {
+        let uri = format!(
+            "/hs-admin/edit?post_type=ext_product&action={action}&post[]=971&_wpnonce={nonce}"
+        );
+        assert_eq!(
+            live(&site, &uri, &cookies).await.status(),
+            status,
+            "{action}"
+        );
+    }
+    for (action, status) in [
+        ("trash", 302),
+        ("untrash", 302),
+        ("trash", 302),
+        ("delete", 302),
+        ("delete", 410),
+    ] {
+        let nonce = session_nonce(&site, &cookies, &format!("{action}-post_981")).await;
+        let uri = format!("/hs-admin/post?post=981&action={action}&_wpnonce={nonce}");
+        assert_eq!(
+            live(&site, &uri, &cookies).await.status(),
+            status,
+            "{action}"
+        );
+    }
 }

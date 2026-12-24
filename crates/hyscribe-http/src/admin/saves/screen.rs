@@ -5,9 +5,9 @@
 //! the Screen Options form's `set_screen_options()` and the admin scripts'
 //! saves through `admin-ajax.php`.
 
-use hyscribe_admin::actions::Asked;
+use hyscribe_admin::actions::{Asked, post_type_known};
 use hyscribe_admin::posts::Answer;
-use hyscribe_auth::caps::{post_type_exists, taxonomy_cap_of};
+use hyscribe_auth::caps::taxonomy_cap_of;
 use hyscribe_db::{DbError, Write};
 use hyscribe_kses::sanitize_key;
 use hyscribe_phpser::{Key, Value, add_query_arg, addslashes, lookup, parse_str, remove_query_arg};
@@ -343,7 +343,7 @@ pub(super) fn options<'a>(
         let kind = name.replace("edit_", "").replace("_per_page", "");
         let (key, mapped) = if taxonomy_cap_of(acting, &kind, "edit_terms").is_some() {
             (name.clone(), "edit_tags_per_page".to_string())
-        } else if post_type_exists(&kind) || acting.own_post_types().contains(&kind) {
+        } else if post_type_known(acting, &kind) {
             (name.clone(), "edit_per_page".to_string())
         } else {
             (name.replace('-', "_"), name.replace('-', "_"))

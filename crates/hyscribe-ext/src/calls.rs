@@ -1926,7 +1926,7 @@ fn ported(
 
 /// A taxonomy the extension registered as its term writes read it, its
 /// `update_count_callback` where it is not core's own.
-fn own_taxonomy_of(taxonomy: &Taxonomy) -> OwnTaxonomy {
+pub(crate) fn own_taxonomy_of(taxonomy: &Taxonomy) -> OwnTaxonomy {
     let args = taxonomy.args.as_array().unwrap_or_default();
     let counter = lookup(args, "update_count_callback").filter(|counter| !counter.is_empty());
     let counter = counter.map(|counter| counter.to_php_string());

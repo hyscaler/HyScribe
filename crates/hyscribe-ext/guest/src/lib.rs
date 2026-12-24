@@ -5685,6 +5685,25 @@ fn endpoints() -> Result<(), SdkError> {
     Ok(())
 }
 
+/// The post types the admin screens of an extension's own types are shown
+/// for: capabilities of its own, a page's, and a type without a screen.
+fn screen_types() -> Result<(), SdkError> {
+    content::register_taxonomy(
+        "ext_ticket_kind",
+        &["ext_ticket".to_string()],
+        r#"{"labels":{"name":"Kinds","singular_name":"Kind"},"show_in_rest":true,"show_in_menu":false,"show_admin_column":true}"#,
+    )?;
+    content::register_post_type(
+        "ext_ticket",
+        r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#,
+    )?;
+    content::register_post_type(
+        "ext_lease",
+        r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":false,"show_ui":true,"capability_type":"page","hierarchical":true,"supports":["title","page-attributes"],"menu_position":58}"#,
+    )?;
+    content::register_post_type("ext_closed", r#"{"public":true,"show_ui":false}"#)
+}
+
 /// The taxonomies the term screens are shown for: labels, capabilities,
 /// hierarchy and the menus they are under.
 fn term_screens() -> Result<(), SdkError> {
@@ -8272,6 +8291,9 @@ impl Plugin for Guest {
         }
         if screens {
             term_screens().map_err(why)?;
+        }
+        if matches!(options::get("ext_screens"), Ok(Some(_))) {
+            screen_types().map_err(why)?;
         }
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;

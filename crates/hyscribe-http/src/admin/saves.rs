@@ -143,8 +143,9 @@ pub(crate) trait Acting: ActionSite {
     fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
         Vec::new()
     }
-    /// The names of the post types the extensions registered.
-    fn own_post_types(&self) -> Vec<String>;
+    /// The post types the extensions registered, with their taxonomies and
+    /// the post statuses registered, as their posts' writes read them.
+    fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType>;
     /// The form of a widget of the class `base` with its number and
     /// instance, or the class's template; none where it is not ported.
     fn widget_form(
@@ -193,9 +194,9 @@ impl Acting for Admin<'_> {
     fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
         hyscribe_admin::menu::MenuUser::own_taxonomies(self)
     }
-    fn own_post_types(&self) -> Vec<String> {
-        let own = hyscribe_admin::menu::MenuUser::own_types(self);
-        own.into_iter().map(|kind| kind.name).collect()
+    fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.request.own_types())
     }
     fn widget_form(
         &self,

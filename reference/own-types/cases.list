@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# name	method	target	body	nonce action	nonce field	flags
+# As reference/action-checks/cases.list: the admin's actions on the types the
+# test extension registers in its ext_screens state.
+list-trash-ticket	GET	edit.php?post_type=ext_ticket&action=trash&post[]=951	-	bulk-posts	_wpnonce
+list-trash-ticket-other	GET	edit.php?post_type=ext_ticket&action=trash&post[]=952	-	bulk-posts	_wpnonce
+list-trash-ticket-trashed	GET	edit.php?post_type=ext_ticket&action=trash&post[]=953	-	bulk-posts	_wpnonce
+list-trash-ticket-draft	GET	edit.php?post_type=ext_ticket&action=trash&post[]=957	-	bulk-posts	_wpnonce
+list-trash-ticket-private	GET	edit.php?post_type=ext_ticket&action=trash&post[]=958	-	bulk-posts	_wpnonce
+list-trash-lease	GET	edit.php?post_type=ext_lease&action=trash&post[]=954	-	bulk-posts	_wpnonce
+list-trash-closed	GET	edit.php?post_type=ext_closed&action=trash&post[]=955	-	bulk-posts	_wpnonce
+list-trash-gone	GET	edit.php?post_type=ext_gone&action=trash&post[]=956	-	bulk-posts	_wpnonce
+list-trash-missing	GET	edit.php?post_type=ext_ticket&action=trash&post[]=999	-	bulk-posts	_wpnonce
+list-untrash-ticket-trashed	GET	edit.php?post_type=ext_ticket&action=untrash&post[]=953	-	bulk-posts	_wpnonce
+list-untrash-ticket-live	GET	edit.php?post_type=ext_ticket&action=untrash&post[]=951	-	bulk-posts	_wpnonce
+list-untrash-lease	GET	edit.php?post_type=ext_lease&action=untrash&post[]=954	-	bulk-posts	_wpnonce
+list-untrash-closed	GET	edit.php?post_type=ext_closed&action=untrash&post[]=955	-	bulk-posts	_wpnonce
+list-delete-ticket-trashed	GET	edit.php?post_type=ext_ticket&action=delete&post[]=953	-	bulk-posts	_wpnonce
+list-delete-ticket-live	GET	edit.php?post_type=ext_ticket&action=delete&post[]=951	-	bulk-posts	_wpnonce
+list-delete-ticket-other	GET	edit.php?post_type=ext_ticket&action=delete&post[]=952	-	bulk-posts	_wpnonce
+list-delete-lease	GET	edit.php?post_type=ext_lease&action=delete&post[]=954	-	bulk-posts	_wpnonce
+list-delete-gone	GET	edit.php?post_type=ext_gone&action=delete&post[]=956	-	bulk-posts	_wpnonce
+list-delete-missing	GET	edit.php?post_type=ext_ticket&action=delete&post[]=999	-	bulk-posts	_wpnonce
+list-empty-trash	GET	edit.php?post_type=ext_ticket&action=-1&delete_all=Empty+Trash&post_status=trash	-	bulk-posts	_wpnonce
+list-empty-trash-lease	GET	edit.php?post_type=ext_lease&action=-1&delete_all=Empty+Trash&post_status=trash	-	bulk-posts	_wpnonce
+list-trash-ids	GET	edit.php?post_type=ext_ticket&action=trash&ids=951,952	-	bulk-posts	_wpnonce
+post-trash	GET	post.php?action=trash&post=951	-	trash-post_951	_wpnonce
+post-trash-other	GET	post.php?action=trash&post=952	-	trash-post_952	_wpnonce
+post-trash-trashed	GET	post.php?action=trash&post=953	-	trash-post_953	_wpnonce
+post-trash-draft	GET	post.php?action=trash&post=957	-	trash-post_957	_wpnonce
+post-trash-private	GET	post.php?action=trash&post=958	-	trash-post_958	_wpnonce
+post-trash-lease	GET	post.php?action=trash&post=954	-	trash-post_954	_wpnonce
+post-trash-closed	GET	post.php?action=trash&post=955	-	trash-post_955	_wpnonce
+post-trash-gone	GET	post.php?action=trash&post=956	-	trash-post_956	_wpnonce
+post-trash-missing	GET	post.php?action=trash&post=999	-	trash-post_999	_wpnonce
+post-untrash	GET	post.php?action=untrash&post=953	-	untrash-post_953	_wpnonce
+post-untrash-live	GET	post.php?action=untrash&post=951	-	untrash-post_951	_wpnonce
+post-untrash-lease	GET	post.php?action=untrash&post=954	-	untrash-post_954	_wpnonce
+post-delete	GET	post.php?action=delete&post=953	-	delete-post_953	_wpnonce
+post-delete-live	GET	post.php?action=delete&post=951	-	delete-post_951	_wpnonce
+post-delete-other	GET	post.php?action=delete&post=952	-	delete-post_952	_wpnonce
+post-delete-lease	GET	post.php?action=delete&post=954	-	delete-post_954	_wpnonce
+post-delete-closed	GET	post.php?action=delete&post=955	-	delete-post_955	_wpnonce
+post-delete-gone	GET	post.php?action=delete&post=956	-	delete-post_956	_wpnonce
+post-deletepost	POST	post.php	post_ID=953&deletepost=1	delete-post_953	_wpnonce
+post-type-mismatch	POST	post.php	action=trash&post_ID=951&post_type=ext_lease	trash-post_951	_wpnonce

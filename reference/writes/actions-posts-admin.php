@@ -57,6 +57,39 @@ $posts_admin_inline = function ( $fields ) use ( $admin_run ) {
 	$admin_run( 'wp_ajax_inline_save', true );
 };
 
+// The post types of the test extension's `ext_screens` state, registered as
+// its `init` does (this runs after `init`), whose option gives the administrator
+// the capabilities of the tickets, and the posts
+// `$posts` of them (type and status), in their order, and a term of
+// `ext_ticket_kind` of the names `$kind` gives some of them.
+$posts_admin_own = function ( $posts, $kind = array() ) {
+	return function () use ( $posts, $kind ) {
+		require_once __DIR__ . '/plugins/hyscribe-test.php';
+		hyscribe_test_screen_types();
+		update_option( 'ext_screens', 1 );
+		foreach ( $posts as $id => $post ) {
+			$status = $post[1];
+			wp_insert_post(
+				array(
+					'import_id'    => $id,
+					'post_title'   => 'A ' . $post[0],
+					'post_content' => 'Its content.',
+					'post_status'  => 'trash' === $status ? 'publish' : $status,
+					'post_type'    => $post[0],
+					'post_author'  => 1,
+				)
+			);
+			if ( isset( $kind[ $id ] ) ) {
+				$term = wp_insert_term( $kind[ $id ], 'ext_ticket_kind' );
+				wp_set_object_terms( $id, array( $term['term_id'] ), 'ext_ticket_kind' );
+			}
+			if ( 'trash' === $status ) {
+				wp_trash_post( $id );
+			}
+		}
+	};
+};
+
 // Another user's fresh edit lock on the post `$id`.
 $posts_admin_lock = function ( $id ) use ( $oracle_user ) {
 	$user = $oracle_user( 'oracle-editing' );
@@ -315,6 +348,144 @@ return array(
 					'menu_order'    => '3',
 					'page_template' => 'default',
 				) + $posts_admin_quick( 2 )
+			);
+		},
+	),
+	// The same on the posts of a type an extension registered, by its own
+	// capabilities: post.php's trash, restore and delete of a ticket, the
+	// list's bulk actions and Empty Trash, and a lease of a page's
+	// capabilities with a child.
+	'admin-own-post-trash'         => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'publish' ) ) ),
+		'action' => function () use ( $posts_admin_post ) {
+			$posts_admin_post( 970, 'trash' );
+		},
+	),
+	'admin-own-post-untrash'       => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'trash' ) ) ),
+		'action' => function () use ( $posts_admin_post ) {
+			$posts_admin_post( 970, 'untrash' );
+		},
+	),
+	'admin-own-post-delete'        => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'trash' ) ) ),
+		'action' => function () use ( $posts_admin_post ) {
+			$posts_admin_post( 970, 'delete' );
+		},
+	),
+	'admin-own-lease-delete'       => array(
+		'setup'  => $posts_admin_own(
+			array(
+				970 => array( 'ext_lease', 'trash' ),
+				971 => array( 'ext_lease', 'publish' ),
+			)
+		),
+		'action' => function () use ( $posts_admin_post ) {
+			$posts_admin_post( 970, 'delete' );
+		},
+	),
+	'admin-own-posts-bulk-trash'   => array(
+		'setup'  => $posts_admin_own(
+			array(
+				970 => array( 'ext_ticket', 'publish' ),
+				971 => array( 'ext_ticket', 'draft' ),
+				972 => array( 'ext_ticket', 'publish' ),
+			)
+		),
+		'action' => function () use ( $posts_admin_edit ) {
+			$posts_admin_edit(
+				array(
+					'post_type' => 'ext_ticket',
+					'action'    => 'trash',
+					'post'      => array( '970', '971', '972' ),
+				)
+			);
+		},
+	),
+	'admin-own-posts-bulk-undo'    => array(
+		'setup'  => $posts_admin_own(
+			array(
+				970 => array( 'ext_ticket', 'trash' ),
+				971 => array( 'ext_ticket', 'trash' ),
+			)
+		),
+		'action' => function () use ( $posts_admin_edit ) {
+			$posts_admin_edit(
+				array(
+					'post_type' => 'ext_ticket',
+					'doaction'  => 'undo',
+					'action'    => 'untrash',
+					'ids'       => '970,971',
+				)
+			);
+		},
+	),
+	'admin-own-posts-bulk-delete'  => array(
+		'setup'  => $posts_admin_own(
+			array(
+				970 => array( 'ext_ticket', 'trash' ),
+				971 => array( 'ext_ticket', 'publish' ),
+				972 => array( 'ext_lease', 'publish' ),
+			)
+		),
+		'action' => function () use ( $posts_admin_edit ) {
+			$posts_admin_edit(
+				array(
+					'post_type' => 'ext_ticket',
+					'action'    => 'delete',
+					'post'      => array( '970', '971' ),
+				)
+			);
+		},
+	),
+	'admin-own-posts-empty-trash'  => array(
+		'setup'  => $posts_admin_own(
+			array(
+				970 => array( 'ext_ticket', 'trash' ),
+				971 => array( 'ext_ticket', 'publish' ),
+				972 => array( 'ext_lease', 'trash' ),
+			)
+		),
+		'action' => function () use ( $posts_admin_edit ) {
+			$posts_admin_edit(
+				array(
+					'post_type'   => 'ext_ticket',
+					'action'      => '-1',
+					'delete_all'  => 'Empty Trash',
+					'post_status' => 'trash',
+				)
+			);
+		},
+	),
+	// A ticket with a term of the type's taxonomy, whose count follows its
+	// status and whose relationship goes with it.
+	'admin-own-post-trash-term'    => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'publish' ) ), array( 970 => 'Bug' ) ),
+		'action' => function () use ( $posts_admin_post ) {
+			$posts_admin_post( 970, 'trash' );
+		},
+	),
+	'admin-own-post-untrash-term'  => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'trash' ) ), array( 970 => 'Bug' ) ),
+		'action' => function () use ( $posts_admin_post ) {
+			$posts_admin_post( 970, 'untrash' );
+		},
+	),
+	'admin-own-post-delete-term'   => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'trash' ) ), array( 970 => 'Bug' ) ),
+		'action' => function () use ( $posts_admin_post ) {
+			$posts_admin_post( 970, 'delete' );
+		},
+	),
+	'admin-own-posts-delete-term'  => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'publish' ) ), array( 970 => 'Bug' ) ),
+		'action' => function () use ( $posts_admin_edit ) {
+			$posts_admin_edit(
+				array(
+					'post_type' => 'ext_ticket',
+					'action'    => 'delete',
+					'post'      => array( '970' ),
+				)
 			);
 		},
 	),

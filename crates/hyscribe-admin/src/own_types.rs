@@ -236,6 +236,8 @@ pub struct OwnType {
     pub menu_icon: Option<String>,
     /// `publicly_queryable`: `is_post_type_viewable()`.
     pub viewable: bool,
+    /// `show_in_rest`: the block editor's items on `wp/v2`.
+    pub show_in_rest: bool,
     /// Its labels.
     pub labels: Labels,
     /// `supports`.
@@ -299,6 +301,7 @@ impl OwnType {
                 _ => None,
             },
             viewable: truthy(args, "publicly_queryable", public),
+            show_in_rest: truthy(args, "show_in_rest", false),
             labels: Labels::of(name, args, hierarchical),
             supports,
             caps,
@@ -314,6 +317,12 @@ impl OwnType {
     /// `post_type_supports( $name, $feature )`.
     pub fn supports(&self, feature: &str) -> bool {
         self.supports.iter().any(|given| given == feature)
+    }
+
+    /// `use_block_editor_for_post_type()` before the extensions' filter:
+    /// the type supports the editor and has REST items.
+    pub fn block_editor(&self) -> bool {
+        self.show_in_rest && self.supports("editor")
     }
 }
 

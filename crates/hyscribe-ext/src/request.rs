@@ -555,6 +555,27 @@ impl Request {
         )
     }
 
+    /// The post types the request's extensions registered, each with the
+    /// taxonomies registered for it and the post statuses any registered,
+    /// as their posts' writes read them; a disabled extension's left out.
+    pub fn own_types(&self) -> Vec<crate::OwnType> {
+        let taxonomies = self.taxonomies();
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        let statuses: Vec<String> = running
+            .flat_map(|e| e.post_statuses().iter().map(|(status, _)| status.clone()))
+            .collect();
+        let own = |(name, args): (String, Value)| {
+            let linked = taxonomies.iter().filter(|t| t.object_types.contains(&name));
+            crate::OwnType {
+                taxonomies: linked.map(calls::own_taxonomy_of).collect(),
+                statuses: statuses.clone(),
+                name,
+                args,
+            }
+        };
+        self.post_types().into_iter().map(own).collect()
+    }
+
     /// Whether a running extension registered the post status `name`.
     pub fn post_status_registered(&self, name: &str) -> bool {
         let running = self.0.extensions.list.iter().filter(|e| !e.disabled());

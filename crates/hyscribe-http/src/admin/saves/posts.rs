@@ -7,6 +7,7 @@
 use hyscribe_admin::actions::{Asked, action};
 use hyscribe_admin::posts::Answer;
 use hyscribe_admin::revisions::RevisionArgs;
+use hyscribe_auth::caps::TypeCaps;
 use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Meta, PostFields, UserFields, Write};
 use hyscribe_phpser::{Key, Value, absint, add_query_arg, addslashes, lookup, remove_query_arg};
@@ -14,8 +15,9 @@ use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_write::caps::Caps;
 use hyscribe_write::options::update_metadata;
 use hyscribe_write::posts::{
-    Context, PostArgs, stick_post, unstick_post, wp_checkdate, wp_delete_post,
-    wp_restore_post_revision, wp_trash_post, wp_unique_post_slug, wp_untrash_post, wp_update_post,
+    Context, PostArgs, PostType, Removal, stick_post, unstick_post, wp_checkdate, wp_delete_post,
+    wp_remove_registered_post, wp_restore_post_revision, wp_trash_post, wp_unique_post_slug,
+    wp_untrash_post, wp_update_post,
 };
 use hyscribe_write::terms::{Taxonomy, TermList, TermRef, wp_set_post_terms};
 use hyscribe_write::{Error, wp_timezone};
@@ -185,6 +187,52 @@ async fn existing(write: &mut Write<'_>, id: u64) -> Result<PostFields, Error> {
     post.ok_or(Error::Unported("a post gone since its checks"))
 }
 
+/// The post type `name` where an extension registered it, as the writes
+/// take it.
+fn registered(site: &dyn Acting, name: &str) -> Result<Option<PostType>, Error> {
+    let own = site.registered_post_types();
+    let own = own.iter().find(|own| own.name == name);
+    own.map(crate::extensions::write_type).transpose()
+}
+
+/// What `current_user_can()` reads in the action, with the post types the
+/// extensions registered and their capabilities, and the post `post` if
+/// there is one.
+pub(super) async fn load_caps(
+    write: &mut Write<'_>,
+    (asked, site): (&Asked<'_>, &dyn Acting),
+    post: Option<u64>,
+) -> Result<Caps, DbError> {
+    let types = site.registered_post_types();
+    let types = types
+        .iter()
+        .map(|own| (own.name.clone(), TypeCaps::registered(&own.args)))
+        .collect();
+    let caps = Caps::load(write, asked.user, post, site.constants()).await?;
+    Ok(caps.with_types(types))
+}
+
+/// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post
+/// `id`, whichever type it is of: false for the post that is not there.
+async fn remove(
+    write: &mut Write<'_>,
+    (ctx, site): (&Context, &dyn Acting),
+    (id, removal): (u64, Removal),
+) -> Result<bool, Error> {
+    let Some(post) = write.post(id).await? else {
+        return Ok(false);
+    };
+    if let Some(kind) = registered(site, &post.post_type)? {
+        return wp_remove_registered_post(write, ctx, id, removal, &kind).await;
+    }
+    match removal {
+        Removal::Trash => wp_trash_post(write, ctx, id).await,
+        Removal::Untrash => wp_untrash_post(write, ctx, id, false).await,
+        Removal::UntrashPrevious => wp_untrash_post(write, ctx, id, true).await,
+        Removal::Delete(force) => wp_delete_post(write, ctx, id, force).await,
+    }
+}
+
 /// `post.php`'s action on the post the request names.
 async fn post_php(
     write: &mut Write<'_>,
@@ -205,18 +253,19 @@ async fn post_php(
             site.admin_url("edit.php").as_bytes(),
         ),
     };
-    let caps = Caps::load(write, asked.user, None, site.constants()).await?;
+    let caps = load_caps(write, (asked, site), None).await?;
     let ctx = context(asked, site, (&caps, &post.post_type));
     let id_text = id.to_string();
     let ids = (b"ids".as_slice(), Some(id_text.as_bytes()));
+    let acting = (&ctx, site);
     let (done, failed, args): (bool, _, &QueryArgs) = match action {
         "trash" => (
-            wp_trash_post(write, &ctx, id).await?,
+            remove(write, acting, (id, Removal::Trash)).await?,
             "Error in moving the item to Trash.",
             &[(b"trashed", Some(b"1")), ids],
         ),
         "untrash" => (
-            wp_untrash_post(write, &ctx, id, false).await?,
+            remove(write, acting, (id, Removal::Untrash)).await?,
             "Error in restoring the item from Trash.",
             &[(b"untrashed", Some(b"1")), ids],
         ),
@@ -228,7 +277,7 @@ async fn post_php(
             &[(b"deleted", Some(b"1"))],
         ),
         _ => (
-            wp_delete_post(write, &ctx, id, true).await?,
+            remove(write, acting, (id, Removal::Delete(true))).await?,
             "Error in deleting the item.",
             &[(b"deleted", Some(b"1"))],
         ),
@@ -350,7 +399,7 @@ fn with_counts(names: &[&[u8]], counts: impl IntoIterator<Item = usize>, url: &[
 /// in turn: `sendback` with what was done.
 async fn bulk_write(
     write: &mut Write<'_>,
-    asked: &Asked<'_>,
+    (asked, site): (&Asked<'_>, &dyn Acting),
     (ctx, doaction): (&Context, &[u8]),
     ids: &[Value],
     sendback: &[u8],
@@ -376,7 +425,7 @@ async fn bulk_write(
     let (mut count, mut skipped) = (0, 0);
     for id in ids {
         let post = id.is_numeric().then(|| u64::try_from(id.to_int()).ok());
-        let caps = Caps::load(write, asked.user, post.flatten(), ctx.constants).await?;
+        let caps = load_caps(write, (asked, site), post.flatten()).await?;
         if !caps.can("delete_post", std::slice::from_ref(id)) {
             return Err(Stop::Died(Answer::Died(denied)));
         }
@@ -387,9 +436,12 @@ async fn bulk_write(
                 skipped += 1;
                 continue;
             }
-            b"trash" => wp_trash_post(write, ctx, id).await?,
-            b"untrash" => wp_untrash_post(write, ctx, id, undo).await?,
-            _ => wp_delete_post(write, ctx, id, false).await?,
+            b"trash" => remove(write, (ctx, site), (id, Removal::Trash)).await?,
+            b"untrash" if undo => {
+                remove(write, (ctx, site), (id, Removal::UntrashPrevious)).await?
+            }
+            b"untrash" => remove(write, (ctx, site), (id, Removal::Untrash)).await?,
+            _ => remove(write, (ctx, site), (id, Removal::Delete(false))).await?,
         };
         if !written {
             return Err(Stop::Died(Answer::Died(failed)));
@@ -417,11 +469,19 @@ pub(super) fn bulk<'a>(
 ) -> Saving<'a> {
     Box::pin(async move {
         let post_type = match asked.request("post_type").map(Value::to_php_string) {
-            None => "post",
-            Some(name) if name == b"post" => "post",
-            Some(name) if name == b"page" => "page",
-            Some(_) => return Err(Error::Unported("a list of another post type").into()),
+            None => "post".to_string(),
+            Some(name) => text(&name),
         };
+        let post_type = post_type.as_str();
+        // A list of posts, pages or a type an extension registered with a screen.
+        let listed = ["post", "page"].contains(&post_type)
+            || site
+                .registered_types()
+                .iter()
+                .any(|own| own.show_ui && own.name == post_type);
+        if !listed {
+            return Err(Error::Unported("a list of another post type").into());
+        }
         // Back-compat for viewing comments of an entry.
         for name in ["p", "attachment_id", "page_id"] {
             if let Some(id) = asked.request(name).filter(|id| !id.is_empty()) {
@@ -447,7 +507,7 @@ pub(super) fn bulk<'a>(
         if ids.is_empty() {
             return Ok(Answer::Redirect(text(&sendback)));
         }
-        let caps = Caps::load(write, asked.user, None, site.constants()).await?;
+        let caps = load_caps(write, (asked, site), None).await?;
         match &doaction[..] {
             b"edit" if asked.request("bulk_edit").is_some() => {
                 let done = bulk_edit_posts(write, (asked, site), (&caps, post_type)).await?;
@@ -457,7 +517,7 @@ pub(super) fn bulk<'a>(
             b"trash" | b"untrash" | b"delete" | b"delete_all" => {
                 let ctx = context(asked, site, (&caps, post_type));
                 let acting = (&ctx, &doaction[..]);
-                sendback = bulk_write(write, asked, acting, &ids, &sendback).await?;
+                sendback = bulk_write(write, (asked, site), acting, &ids, &sendback).await?;
             }
             _ => {}
         }

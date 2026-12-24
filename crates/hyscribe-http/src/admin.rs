@@ -533,6 +533,9 @@ impl ActionSite for Admin<'_> {
     fn classic_widgets_screen(&self) -> bool {
         classic_screen(self)
     }
+    fn registered_types(&self) -> Vec<OwnType> {
+        MenuUser::own_types(self)
+    }
     fn registered_settings(&self) -> Vec<(String, String)> {
         let running = self.site.running.as_ref();
         let settings = running.map(|running| running.request.settings());
@@ -817,6 +820,13 @@ impl Urls for Admin<'_> {
 }
 
 impl PageSite for Admin<'_> {
+    fn own_editor(&self, kind: &str) -> Option<(String, bool)> {
+        let own = MenuUser::own_types(self);
+        let own = own.iter().find(|own| own.name == kind)?;
+        let block =
+            own.block_editor() && hyscribe_admin::editor::use_block_editor_for_post_type(kind);
+        Some((own.cap("edit_posts"), block))
+    }
     fn plugin_files(&self) -> Vec<String> {
         let (installed, _) = self.site.installed_plugins(self.reads.now);
         installed.into_iter().map(|plugin| plugin.file).collect()
@@ -2569,10 +2579,10 @@ fn screen(
             )?;
             term_edit(admin, &args, &request)
         }
-        "/hs-admin/edit" => {
-            let args = list_args(admin, &raw)?;
-            edit(admin, &args, &canonical, origin, request_uri, browser)?
-        }
+        "/hs-admin/edit" => match list_args(admin, &raw) {
+            Some(args) => edit(admin, &args, &canonical, origin, request_uri, browser)?,
+            None => unlisted(admin, query)?,
+        },
         _ => return None,
     };
     let mut response = served(admin, answer);
@@ -2583,6 +2593,26 @@ fn screen(
         );
     }
     Some(response)
+}
+
+/// What `edit.php` answers for a post type that no extension registered or
+/// that has no screen: it dies. `None` for a type that has a list, whose
+/// arguments are not ported.
+fn unlisted(admin: &Admin, query: &str) -> Option<Answer> {
+    let fields = parse_str(query.as_bytes());
+    let name = fields.get_str("post_type").and_then(Value::as_bytes)?;
+    let name = String::from_utf8_lossy(name);
+    if admin
+        .own_types()
+        .iter()
+        .any(|own| own.name == name && !own.show_ui)
+    {
+        return Some(Answer::Died(
+            "Sorry, you are not allowed to edit posts in this post type.",
+        ));
+    }
+    (!hyscribe_admin::actions::post_type_known(admin, &name))
+        .then_some(Answer::Died("Invalid post type."))
 }
 
 /// The screen of the three that WordPress 7.2 may isolate, if `screen` is

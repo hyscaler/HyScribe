@@ -5,6 +5,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Block assets and block hooks for extensions
 
 - A block type from an extension's `block.json` registers its `file:` styles, scripts and modules under the handles PHP generates and enqueues them where the block renders, dropping them when the block prints nothing; small block styles are inlined up to 40000 bytes, smallest first. A script's `.asset.php` is code and is not read, so a file has no dependencies of its own.
+- `wp_print_styles( $handles )` prints an extension's styles where a template calls it, once each, as PHP does (`reference/inline-styles/print-golden.php`).
 - `enqueue_block_assets` runs after the block library's styles on every front end page view and `pre_render_block` runs for each block with its parent, both recorded against PHP over six block theme pages.
 
 ## 2026-12-25: Extension reads, query variables and styles

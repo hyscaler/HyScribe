@@ -67,6 +67,15 @@ const SKIP_LINK_CSS: &str =
     include_str!("../../../wordpress/wp-includes/css/wp-block-template-skip-link.min.css");
 const SCRIPT_MODULES: &[u8] = include_bytes!("../../../wordpress/wp-includes/script-modules.json");
 
+/// `wp_print_styles( $handles )` of extensions' stylesheets: each one's tag
+/// and the code added to it, never inlined.
+pub fn print_extension_styles(links: &[classic::Link]) -> Vec<u8> {
+    links
+        .iter()
+        .flat_map(|link| Style::extension(link).print(""))
+        .collect()
+}
+
 /// `styles_inline_size_limit`, the default: how many bytes of stylesheets are inlined.
 pub const INLINE_LIMIT: usize = 40_000;
 

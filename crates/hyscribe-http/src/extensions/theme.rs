@@ -395,6 +395,9 @@ struct Page {
     /// The styles enqueued on `enqueue_block_assets`, which print after the
     /// block library's.
     block_assets: Mutex<Vec<Link>>,
+    /// The styles `wp_print_styles( $handles )` printed, which the head
+    /// does not print again.
+    printed: Mutex<Vec<String>>,
     /// Where the head leaves the global styles, unique to the page.
     hole: String,
     /// Whether a block theme's template is rendering.
@@ -838,6 +841,7 @@ impl Theme {
             ThemeCall::Print(name, args) if args.is_empty() && name == "wp_footer" => {
                 self.printed(false)
             }
+            ThemeCall::Print(name, args) if name == "wp_print_styles" => self.print_styles(args),
             ThemeCall::Print(name, args) => {
                 self.tag(&|classic, scope| classic.print(scope, (name, args)).map(Value::String))
             }
@@ -1095,9 +1099,10 @@ impl Theme {
             state.early.push(handle.into());
             return Ok(());
         };
-        let links = style_links(&state, &page, handle)?;
+        let mut links = style_links(&state, &page, handle)?;
         let block_assets = state.block_assets;
         drop(state);
+        links.retain(|link| !lock(&page.printed).contains(&link.handle));
         if block_assets {
             let mut held = lock(&page.block_assets);
             for link in links {
@@ -1468,6 +1473,44 @@ impl Theme {
         }
     }
 
+    /// `wp_print_styles( $handles )`: the tags of the extension styles it
+    /// names and what they need, each once, printed where it is called and
+    /// not again by the head. With no handles it is not served, as it
+    /// would print the queue.
+    fn print_styles(&self, args: &[Value]) -> Result<Value, String> {
+        let handles: Vec<String> = match args {
+            [Value::Array(list)] => list
+                .iter()
+                .filter_map(|(_, handle)| handle.as_bytes())
+                .map(|handle| String::from_utf8_lossy(handle).into_owned())
+                .collect(),
+            [handle @ Value::String(_)] => {
+                vec![String::from_utf8_lossy(&handle.to_php_string()).into_owned()]
+            }
+            _ => return Err(UNSERVED.into()),
+        };
+        let state = lock(&self.0);
+        let page = state.page.clone().ok_or(NO_PAGE)?;
+        let mut links = Vec::new();
+        for handle in &handles {
+            for link in style_links(&state, &page, handle).unwrap_or_default() {
+                let new = !lock(&page.printed).contains(&link.handle);
+                if new {
+                    lock(&page.printed).push(link.handle.clone());
+                    links.push(link);
+                }
+            }
+        }
+        drop(state);
+        let mut enqueued = lock(&page.enqueued);
+        links
+            .iter()
+            .for_each(|link| enqueued.dequeue_style(&link.handle));
+        Ok(Value::String(
+            hyscribe_render::head::print_extension_styles(&links),
+        ))
+    }
+
     /// The stylesheets the extensions enqueued on `enqueue_block_assets`.
     pub(crate) fn block_styles(&self) -> Vec<Link> {
         let page = lock(&self.0).page.clone();
@@ -1779,6 +1822,7 @@ impl Theme {
             head,
             enqueued: Mutex::default(),
             block_assets: Mutex::default(),
+            printed: Mutex::default(),
             hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
             blocks: Mutex::new(false),
             viewer,

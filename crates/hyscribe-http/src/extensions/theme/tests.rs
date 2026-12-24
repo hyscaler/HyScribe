@@ -2869,6 +2869,89 @@ async fn inline_styles_print_as_php_prints_them() {
     .unwrap();
 }
 
+/// `wp_print_styles( $handles )` as PHP prints it, calls one after another,
+/// `reference/inline-styles/print-golden.php`.
+const PRINT: &str = include_str!("../../../tests/golden/style-print.tsv");
+
+/// A template's `wp_print_styles( $handles )` prints the styles it names and
+/// what they need once, where it is called, and the head does not print
+/// them again.
+#[tokio::test(flavor = "multi_thread")]
+async fn wp_print_styles_with_handles_prints_as_php_prints_them() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let mut cases = 0;
+        for line in PRINT.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let &[name, registered, calls, php] = fields.as_slice() else {
+                panic!("{line}");
+            };
+            let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+            let theme = Theme::default();
+            for item in registered.split(';') {
+                let (handle, deps) = item.split_once('=').unwrap();
+                let deps = deps.split(',').filter(|dep| !dep.is_empty());
+                let style = Asset {
+                    kind: AssetKind::Style,
+                    handle: handle.into(),
+                    src: format!("{handle}.css"),
+                    deps: deps.map(String::from).collect(),
+                    version: Some("1.0".into()),
+                    placement: "all".into(),
+                };
+                theme.register_asset("hyscribe-test", &style).unwrap();
+            }
+            theme.begin((&site, &request), &[], (&untitled(), None));
+            let mut printed = Vec::new();
+            for call in calls.split(';') {
+                let list: Vec<&str> = call.split(',').collect();
+                let arg = match list.as_slice() {
+                    [one] => Value::String(one.as_bytes().to_vec()),
+                    many => Value::Array(
+                        many.iter()
+                            .zip(0..)
+                            .map(|(handle, i)| {
+                                (Key::Int(i), Value::String(handle.as_bytes().to_vec()))
+                            })
+                            .collect(),
+                    ),
+                };
+                let Ok(Value::String(text)) =
+                    theme.answer(&ThemeCall::Print("wp_print_styles".into(), vec![arg]))
+                else {
+                    panic!("{name}");
+                };
+                printed.push(String::from_utf8(text).unwrap());
+            }
+            assert_eq!(printed.join("\u{1f}"), php, "{name}");
+            cases += 1;
+        }
+        assert_eq!(cases, 5);
+        // The head leaves a printed style out, and nothing is printed for no
+        // handles.
+        let theme = Theme::default();
+        let style = Asset {
+            kind: AssetKind::Style,
+            handle: "a".into(),
+            src: "a.css".into(),
+            deps: Vec::new(),
+            version: None,
+            placement: "all".into(),
+        };
+        theme.register_asset("hyscribe-test", &style).unwrap();
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        theme.enqueue(AssetKind::Style, "a").unwrap();
+        let print = ThemeCall::Print("wp_print_styles".into(), vec![text("a")]);
+        assert!(matches!(theme.answer(&print), Ok(Value::String(t)) if !t.is_empty()));
+        theme.enqueue(AssetKind::Style, "a").unwrap();
+        assert!(theme.styles().is_empty());
+        let none = ThemeCall::Print("wp_print_styles".into(), Vec::new());
+        assert_eq!(theme.answer(&none), Err(UNSERVED.to_string()));
+    })
+    .await
+    .unwrap();
+}
+
 /// PHP's stylesheets for a medium, and with `rtl` and `suffix` data on a
 /// left to right site, `reference/inline-styles/media-golden.php`.
 const MEDIA: &str = include_str!("../../../tests/golden/style-media.tsv");

@@ -987,6 +987,7 @@ impl Uploads {
             folder,
             is_empty_string(&option("uploads_use_yearmonth_folders")),
         ) {
+            (Some(""), _) => String::new(),
             (Some(folder), _) => format!("/{folder}"),
             (None, true) => String::new(),
             (None, false) => {

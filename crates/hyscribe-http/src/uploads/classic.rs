@@ -57,10 +57,9 @@ impl Uploads {
             other => Failure::Stopped(other),
         })?;
         let subdir = file.rsplit_once('/').map_or("", |(subdir, _)| subdir);
-        let names = self
-            .store
-            .names(subdir)
-            .map_err(|_| Failure::Message(classic::UNSAVED))?;
+        // A folder that cannot be listed cannot be written: the file put
+        // below fails on the name too, and the answer is the same.
+        let names = self.store.names(subdir).unwrap_or_default();
         let (taken, owned) = (names.into_iter().collect::<HashSet<_>>(), file.to_string());
         let made = self.worked(move |limits, hooks| {
             let job = Job {
@@ -98,9 +97,8 @@ impl Uploads {
     /// `wp_crop_image()`'s file: the attachment's file at `file` cropped
     /// and written beside it as `cropped-<name>`, numbered past the files
     /// there. `None` where PHP gives an error (an image no editor loads,
-    /// a file that cannot be written), for a selection beside the image and
-    /// for a size over the image limits; `Err(Stopped)` for what is not
-    /// ported.
+    /// a file that cannot be written), for a size over the image limits; `Err(Stopped)` for what is not
+    /// ported, which includes a selection beside the image.
     pub(crate) fn cropped(
         &self,
         option: &dyn Fn(&str) -> Vec<u8>,
@@ -109,7 +107,7 @@ impl Uploads {
     ) -> Result<Option<Handled>, Stopped> {
         let [x, y, width, height, dst_w, dst_h] = rect;
         // A selection with no width or height is not a crop Imagick reads as PHP does.
-        let (dir, name) = file.rsplit_once('/').ok_or(Stopped::Unported)?;
+        let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
         if width == 0 || height == 0 {
             return Err(Stopped::Unported);
         }
@@ -118,9 +116,9 @@ impl Uploads {
         let made = self.worked(move |limits, hooks| {
             let mut editor = Editor::load(&original, &owned, limits, hooks).ok()?;
             let from = editor.size();
-            // A selection beside the image holds none of it.
+            // PHP answers a selection beside the image with a blank crop.
             if x >= from.0 || y >= from.1 {
-                return None;
+                return Some(Err(Stopped::Unported));
             }
             if (dst_w, dst_h) == (0, 0) {
                 editor.trim(x, y, width, height);
@@ -134,12 +132,13 @@ impl Uploads {
                 }
                 editor.crop((x, y, width, height), to);
             }
-            let bytes = editor.encode().ok()?;
-            Some((bytes, editor.mime()))
+            let mime = editor.mime();
+            editor.encode().ok().map(|bytes| Ok((bytes, mime)))
         });
-        let Some(Some((bytes, mime))) = made else {
+        let Some(Some(made)) = made else {
             return Ok(None);
         };
+        let (bytes, mime) = made?;
         let nobody = Who {
             unfiltered_html: false,
             unfiltered_upload: false,

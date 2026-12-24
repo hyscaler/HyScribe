@@ -54,6 +54,7 @@ Posting a comment works in primary mode, with comment paging on or off, from a U
 - Categories, Tags, term edit
 - Users list, Add User, Profile, Edit User
 - Settings: General, Writing, Reading, Discussion, Media, Permalinks, Privacy
+- Appearance: Themes, Menus (for a theme that registers menu locations or sidebars) and, for a classic theme, Widgets (without its accessibility mode)
 - Tools, Import, Export, Site Health (the Status tab with HyScribe's own six checks, and the Info tab; its Ajax checks for reaching wordpress.org, background updates, loopback requests and directory sizes answer an error, as HyScribe has no such test), Export Personal Data, Erase Personal Data, Themes (the list, and activating a built-in or installed theme), Plugins (the list, and activating and deactivating installed extensions)
 - Profile and Edit User also when the site is reached over HTTPS, with the application passwords list
 - Updates, refused as PHP refuses it (no user holds `update_core`)
@@ -78,6 +79,8 @@ Ported, through the same checks as PHP:
 - Dashboard: welcome panel, box order and closed boxes, hidden columns, admin color scheme
 - Media: uploads, the attachment edit screen's save, attach and detach, delete
 - Themes: activating a built-in or installed theme
+- Menus: creating, renaming and deleting a menu, saving its items and locations, and the Ajax actions that add items and search the boxes
+- Widgets (classic themes): saving, adding, moving and deleting a widget, with or without JavaScript, and Clear Inactive Widgets
 - Plugins: activating and deactivating an installed extension
 - Tools: carrying out a confirmed personal data request, the export with its file and mail and the erasure
 
@@ -87,7 +90,7 @@ Every other action answers 501 once its permission and nonce checks pass, for ex
 
 Ported writes: posts and pages (with the block editor's saves and autosaves), templates and template parts, global styles, navigation menus, synced patterns, categories and tags, settings, comments and users. Reads are ported for most core routes. These answer 501:
 
-- **Routes:** fonts, plugins, block and pattern directories, application passwords, site health, abilities, icons, media post processing, template and global styles revisions, widget types' encode and render
+- **Routes:** fonts, plugins, block and pattern directories, application passwords, site health, media post processing, template and global styles revisions, widget types' encode and render
 - **Batch requests:** a batch with any request HyScribe does not port, or one to the sidebars or widgets while they would be stored
 - **oEmbed:** the proxy for any URL but this site's own posts (it would fetch), and an answer PHP cached; the provider for a pretty permalink URL other than `?p=`, `?page_id=` or `?attachment_id=`, for an attachment, or for a post with a featured image
 - **Sidebars and widgets:** while `retrieve_widgets()` would store the sidebars' widgets, as on a fresh install whose widgets came from a classic theme (PHP stores them on the first read; open the Widgets screen in PHP WordPress once), the edit context of any widget but the block widget, and every write
@@ -97,6 +100,7 @@ Ported writes: posts and pages (with the block editor's saves and autosaves), te
 - **Arguments:** `after`, `before`, `modified_after`, `modified_before`, `meta`, `wp_pattern_category`, taxonomy queries with `include_children`, `operator=AND` or `tax_relation=OR`, hierarchical term queries
 - **Bodies:** `multipart/form-data`
 - **The index:** `/wp-json/` and the namespace indexes list only the routes HyScribe serves (and those an extension registers), so the routes of the list above are left out of them, and `authentication` stays empty on HTTPS, as the application passwords' authorization screen is not served
+- **Extensions' own types:** `/wp/v2/types` and `/wp/v2/taxonomies` list the post types and taxonomies active extensions register with `show_in_rest`, but their items and terms (`wp/v2/<rest_base>`) are not served
 - **Other reads:** `author_ip` on comments, block patterns, global styles with background images, dynamic blocks in the block renderer not yet checked against PHP, `url-details` while `HTTP_OUTBOUND` is off, `_fields` on templates, some `_embed` answers
 
 Visitors cannot post comments through the REST API, as in a default WordPress install.

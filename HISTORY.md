@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: v0.2.9
+
+- The plugin API and admin release, with HyScribe SDK 0.9 (the first release to ship it): each permission of a plugin is approved or refused apart on its Permissions screen or with `hyscribe plugin grants` (ADR 0032), and a plugin runs with the approved items only. A plugin approved by an earlier release is read once as every item approved; an update keeps the decisions and turns the items it adds pending
+- Extensions register and serve post types, taxonomies, roles, pages and terms, write users, comments and posts under grants, add block templates, template parts, page templates, widgets, rewrite endpoints and tags, list and term screens, dashboard widgets and admin bar items, change the main query through typed clauses (ADR 0033), set cookies and send headers, hold database transactions, declare indexes on core tables (ADR 0003 amended), keep, send and serve files, send mail from cron, edit images, and use their own nonces, signed tokens and WooCommerce's REST API keys
+- Site owners get Appearance > Menus and the classic Widgets screen with their saves, Export's download, personal data requests carried out, image editing in the block editor and the classic editor's panel, the password form of a protected post, the users sitemap where author archives are on, HTML and script uploads where unfiltered HTML is allowed, theme packages installed from the command line, and the weekly Site Health check as a scheduled job
+- Security fixes: an extension granted post meta could write any user's meta, a role copy could take every capability of the source role, an options grant could reach a user's own meta keys, an unlisted context read needed no grant, a role copy skipped the per capability check, and the anonymous widget routes told a visitor how the site stores its widgets; browser installs check a key list fetched in the last day, and an attachment's files cannot be steered out of the uploads
+- Includes v0.2.8's fix and Wasmtime 50.0.5
+- Docs checked against the code before the release: `docs/operators/not-supported.md` no longer lists the abilities and icons routes as unserved and now lists Menus and Widgets, and `docs/EXTENSIONS.md` names SDK 0.9 and drops the limits that were lifted
+
 ## 2026-12-24: Menus form and hook order after the merge
 
 - The Menus screen spreads `nav-menu-data` into `$_POST` only past the action's nonce, on a copy: handlers read it as `$_POST` while `$_REQUEST` stays as sent, so a menu named in the data cannot differ from the one the nonce was made for. The spread is bounded in fields and in the depth of a name, and has a fuzz target (`nav_menu_data`).

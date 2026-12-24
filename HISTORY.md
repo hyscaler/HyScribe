@@ -25,6 +25,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Four differences came out of it and are fixed. A logged in user's own held comments (by user ID, whatever the commenter cookies say) are listed, as `include_unapproved` does for them. A reply link is a link to log in only for a visitor where registration is required, not for a logged in user. The legacy comments block's list gets each comment's Edit link for a user who may edit it, and enqueues the buttons' styles as PHP does. The odd and even classes of comments count on across the request's lists of comments, as the globals of `get_comment_class()` do: a legacy list starts its counts over, as `wp_list_comments()` does, and the comment template block carries on from the list before it.
 - A test checks that the pages of a logged in user, with their form, nonces and held comments, never enter the page cache or reach a shared cache, and that a visitor and another user asking after are shown their own.
 
+## 2026-12-24: Options stored with autoload off
+
+- A core option stored with autoload off, no or auto-off (by an import tool, a plugin or SQL) read as empty on the front end, so a static front page showed the latest posts. The statement that loads the autoloaded options now also takes the rows named by `READ_WHEN_OFF` and the `widget_` and `theme_mods_` prefixes: no further query on a page view, the same cache and invalidation as before, and no unrelated off row in memory (with 20,000 such rows the statement reads 296 rows against 117 and answers the same 117). Options read under a name made at run time (`{taxonomy}_children`) are read by name when not loaded.
+- `reference/pages/golden.sh autoload-off` records PHP's pages over such rows; writes keep the flag of an off or no row as `update_option()` does, and a test checks it.
+
 ## 2026-12-24: Attachment addresses under pretty permalinks
 
 - An attachment with no parent, or with a page for a parent, answered 404 at the address its link names (`/photo/`, `/sample-page/photo/`): the page path lookup found it and dropped it. It now answers as PHP does, the page of the attachment or, with attachment pages off, the redirect to its file. Found through the media library's View media file link, in 0.2.8 and on development.

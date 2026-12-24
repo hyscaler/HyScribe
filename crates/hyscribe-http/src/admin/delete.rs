@@ -193,7 +193,7 @@ async fn delete_one(admin: &Admin<'_>, install: &BrowserInstall, file: &str) -> 
 /// The files `active_plugins` names, read from the database now, as the
 /// command reads them; a value that is no list stops the deletion, as no
 /// plugin can then be told inactive.
-async fn active_now(site: &crate::Site) -> Result<Vec<String>, String> {
+pub(super) async fn active_now(site: &crate::Site) -> Result<Vec<String>, String> {
     let stored = site.db.option("active_plugins").await;
     let stored = stored.map_err(|err| format!("cannot read active_plugins: {err}"))?;
     let Some(stored) = stored else {

@@ -112,6 +112,12 @@ pub trait Dispatch: Send + Sync {
     fn render_block(&self, _name: &str, _args: [Value; 3]) -> Option<Value> {
         None
     }
+    /// The callback `number` of the active theme, which it handed the host by
+    /// number (a `wp_list_comments()` callback), run with `args` as a call of
+    /// `hook`: its answer, `None` when it was not run or did not answer.
+    fn theme_callback(&self, _number: u32, _hook: &str, _args: &[Value]) -> Option<Value> {
+        None
+    }
     /// The widget an extension registered with `register_widget()` as
     /// `id_base`, the last registered of a base: none for any other.
     fn widget_type(&self, _id_base: &str) -> Option<ExtWidget> {
@@ -478,6 +484,12 @@ pub fn block_hooks() -> Vec<(String, String, String)> {
 /// What an extension's render callback of block `name` answers.
 pub fn render_block(name: &str, args: [Value; 3]) -> Option<Value> {
     current().and_then(|dispatch| dispatch.render_block(name, args))
+}
+
+/// What the active theme's callback `number` answers, as
+/// [`Dispatch::theme_callback`] says.
+pub fn theme_callback(number: u32, hook: &str, args: &[Value]) -> Option<Value> {
+    current().and_then(|dispatch| dispatch.theme_callback(number, hook, args))
 }
 
 /// The widget an extension registered as `id_base`.

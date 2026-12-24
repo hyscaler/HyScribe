@@ -37,6 +37,7 @@ hyscribe_sdk::callbacks! {
         Check => check,
         Notes => notes,
         Broken => broken,
+        Listed => listed,
     }
 }
 
@@ -242,6 +243,12 @@ fn register(_: Vec<Value>) -> Answer {
 fn marked(args: &[Value], mark: &str) -> Answer {
     let text = args.first().and_then(Value::text).unwrap_or_default();
     Ok(Value::Text(format!("{text}{mark}")))
+}
+
+/// A `wp_list_comments()` callback, which the theme hands the host by its
+/// number: what it prints from the comment, the arguments and the depth.
+fn listed(args: Vec<Value>) -> Answer {
+    Ok(Value::Text(rounds(&[&args])))
 }
 
 /// A sanitize filter at priority 5, before the setting's own callback.

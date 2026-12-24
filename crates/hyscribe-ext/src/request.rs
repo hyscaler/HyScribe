@@ -1116,6 +1116,11 @@ impl hyscribe_model::hooks::Dispatch for Request {
         })
     }
 
+    fn theme_callback(&self, number: u32, hook: &str, args: &[Value]) -> Option<Value> {
+        let (ext, ..) = self.0.theme()?;
+        self.0.call(ext, number, hook, args, Registered::Other)
+    }
+
     fn render_widget(&self, id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {
         let &(ext, n) = self.0.extensions.widget_names.get(id_base)?;
         let widget = self.0.extensions.list.get(ext);

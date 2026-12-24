@@ -26,6 +26,7 @@ A 501 is a reason to keep PHP WordPress at hand: whatever answers 501 in HyScrib
 - Author archives are off unless `AUTHOR_ARCHIVES=on` ([configuration.md](configuration.md)), and while off hs-admin leaves out its links to them (the Users list's View, Edit User's View User); with it on, an author combined with any query var but `paged` and `feed`, such as a search, a date, a term or a post (`?author=1&s=x`, `?author=1&m=2026`, `?author=1&cat=1`, `?p=1&author=1`), still answers 404, and a classic theme's `is_author()` naming an author answers 501
 - A classic theme's `paginate_links()` and `the_posts_pagination()` under `/index.php/` permalinks answer 501; their previous and next links are served
 - A classic theme's custom background prints its style element in the head as `_custom_background_cb()` does, but a theme that names a callback of its own for it (`wp-head-callback`) prints nothing there, as that callback is not run
+- A classic theme's `wp_list_comments()` with a `callback` or `end-callback` of its own is served: the host runs the theme's callback for each comment of the page and closes the item as `Walker_Comment` does, but the comment tags the callback calls answer only for the comment being printed (its ID, author, URL, date, time, text, class, edit and reply links and avatar, never its address, IP or agent), with no WordPress filter run on them, and a list that also names `walker`, `max_depth`, `type`, `page`, `per_page`, `reverse_top_level`, `reverse_children` or `format` is not served
 
 ## Login (`/hs-login`)
 

@@ -11,7 +11,7 @@ use hyscribe_render::formatting::html_entity_decode_quotes;
 use hyscribe_render::head::json_hex_tag;
 
 use super::controls::{self, Field};
-use super::env::Env;
+use super::env::{Env, Fetched};
 use super::own;
 use crate::customize::settings::{self, Core, Kind as Storage};
 
@@ -588,6 +588,85 @@ fn button_labels(kind: Kind, mime: &str) -> Value {
     object(entries)
 }
 
+const IMAGE_EXTENSIONS: [&str; 12] = [
+    "jpg", "jpeg", "jpe", "gif", "png", "bmp", "tif", "tiff", "ico", "heic", "heif", "webp",
+];
+
+/// What `WP_Customize_Media_Control::to_json()` and
+/// `WP_Customize_Upload_Control::to_json()` add for a stored value: the
+/// default as a faked attachment and the attachment of the value. A control
+/// of several settings (the header image) has no default of its own.
+fn attachment(
+    env: &dyn Env,
+    entries: &mut Vec<(&'static str, Value)>,
+    (current, default): (&Value, &Value),
+    kind: Kind,
+) -> Option<()> {
+    let default = text(default);
+    let shown = text(current);
+    let wanted = !default.is_empty() && default != "0";
+    let mut put =
+        |key: &'static str, value: Value| match entries.iter_mut().find(|(name, _)| *name == key) {
+            Some(entry) => entry.1 = value,
+            None => entries.push((key, value)),
+        };
+    if kind != Kind::Header {
+        let faked = wanted.then(|| default_attachment(&env.home_url(), &default));
+        if let Some(faked) = &faked {
+            put("defaultAttachment", faked.clone());
+        }
+        if !current.is_empty() {
+            let found = match faked {
+                Some(faked) if shown == default => faked,
+                _ => match env.attachment_js(current) {
+                    Fetched::Found(found) => found,
+                    Fetched::Missing => Value::Null,
+                    Fetched::Unported => return None,
+                },
+            };
+            put("attachment", found);
+        }
+    }
+    if matches!(kind, Kind::Header | Kind::Background) && !current.is_empty() {
+        let id = env.attachment_id(&shown);
+        if id != 0 {
+            match env.attachment_js(&Value::Int(id.cast_signed())) {
+                Fetched::Found(found) => put("attachment", found),
+                Fetched::Missing => {}
+                Fetched::Unported => return None,
+            }
+        }
+    }
+    Some(())
+}
+
+/// The attachment a control fakes for a default, which is a URL.
+fn default_attachment(home: &str, url: &str) -> Value {
+    let extension = url
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    let image = extension.is_some_and(|extension| IMAGE_EXTENSIONS.contains(&extension.as_str()));
+    let kind = if image { "image" } else { "document" };
+    let icon = format!(
+        "{home}wp-includes/images/media/{}.svg",
+        if image { "default" } else { "document" }
+    );
+    let mut entries = vec![
+        ("id", int(1)),
+        ("url", s(url)),
+        ("type", s(kind)),
+        ("icon", s(&icon)),
+        ("title", s(url.rsplit('/').next().unwrap_or_default())),
+    ];
+    if image {
+        entries.push((
+            "sizes",
+            object(vec![("full", object(vec![("url", s(url))]))]),
+        ));
+    }
+    object(entries)
+}
+
 /// What a control adds to the page when it is enqueued.
 fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<Enqueue>> {
     Some(match control.kind {
@@ -736,10 +815,11 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
         ("description", s(&control.description)),
         ("instanceNumber", int(control.instance as i64)),
     ];
-    let media = |entries: &mut Vec<(&str, Value)>, mime: &str, kind: Kind| {
+    let media = |entries: &mut Vec<(&'static str, Value)>, mime: &str, kind: Kind| -> Option<()> {
         entries.push(("mime_type", s(mime)));
         entries.push(("button_labels", button_labels(kind, mime)));
         entries.push(("canUpload", Value::Bool(env.can("upload_files"))));
+        attachment(env, entries, (&current, &first.default_value(env)), kind)
     };
     match control.kind {
         Kind::DropdownPages => entries.push(("allow_addition", Value::Bool(true))),
@@ -748,17 +828,9 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
             entries.push(("defaultValue", first.default_value(env)));
             entries.push(("mode", s("full")));
         }
-        Kind::Media => {
-            if !shown.is_empty() {
-                return None;
-            }
-            media(&mut entries, "video", control.kind);
-        }
+        Kind::Media => media(&mut entries, "video", control.kind)?,
         Kind::SiteIcon | Kind::Cropped => {
-            if !shown.is_empty() && shown != "0" {
-                return None;
-            }
-            media(&mut entries, "image", control.kind);
+            media(&mut entries, "image", control.kind)?;
             let (width, height, flex_width, flex_height) = if control.kind == Kind::SiteIcon {
                 (int(512), int(512), int(0), int(0))
             } else {
@@ -779,19 +851,7 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
             entries.push(("flex_width", flex_width));
             entries.push(("flex_height", flex_height));
         }
-        Kind::Header => {
-            let default = text(&first.default_value(env));
-            if !shown.is_empty() && shown != default {
-                return None;
-            }
-            media(&mut entries, "image", control.kind);
-        }
-        Kind::Background => {
-            if !shown.is_empty() {
-                return None;
-            }
-            media(&mut entries, "image", control.kind);
-        }
+        Kind::Header | Kind::Background => media(&mut entries, "image", control.kind)?,
         _ => {}
     }
     Some(object(entries))

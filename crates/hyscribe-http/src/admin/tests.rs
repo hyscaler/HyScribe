@@ -1091,57 +1091,62 @@ async fn the_customizer_s_pages() {
         if f[0] != "c48" || f[1] != "administrator" || f[4] != "200" {
             continue;
         }
-        let query = String::from_utf8(hyscribe_testkit::unhex(f[2])).unwrap();
-        // The returned address is an admin screen under hs-admin's name.
-        let asked = query.replace("wp-admin%2Fthemes.php", "hs-admin%2Fthemes");
-        let path = format!("/hs-admin/customize{asked}");
-        let referer = String::from_utf8(hyscribe_testkit::unhex(f[3])).unwrap();
-        let referer = referer
-            .replace("/wp-admin/", "/hs-admin/")
-            .replace("wp-login.php", "hs-login")
-            .replace(".php", "");
-        let mut request = axum::http::Request::builder()
-            .uri(&path)
-            .header(header::HOST, "127.0.0.1:8081")
-            .header(header::COOKIE, &cookies);
-        if !referer.is_empty() {
-            request = request.header(header::REFERER, &referer);
-        }
-        let response = router(Arc::clone(&site))
-            .oneshot(request.body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status().as_u16(), 200, "{query} {referer}");
-        let page = customize_masked(&page_of(response).await, &query);
-        if sha256(&page) != f[5].strip_prefix("sha256:").unwrap() {
-            let kept = format!(
-                "{}/../../target/pages/customize/{}.html",
-                env!("CARGO_MANIFEST_DIR"),
-                n + 1
-            );
-            let php = std::fs::read_to_string(&kept).unwrap_or_default();
-            let mine = format!(
-                "{}/../../target/pages/customize-hyscribe",
-                env!("CARGO_MANIFEST_DIR")
-            );
-            std::fs::create_dir_all(&mine).unwrap();
-            std::fs::write(format!("{mine}/{}.html", n + 1), &page).unwrap();
-            let at = page.bytes().zip(php.bytes()).position(|(a, b)| a != b);
-            let around = |text: &str, at: usize| {
-                text.get(at.saturating_sub(120)..(at + 240).min(text.len()))
-                    .unwrap_or_default()
-                    .to_string()
-            };
-            let at = at.unwrap_or_default();
-            panic!(
-                "{query} differs from {kept} at byte {at}\nHyScribe: {}\nPHP: {}",
-                around(&page, at),
-                around(&php, at)
-            );
-        }
+        customizer_row(&site, &cookies, n, &f).await;
         served += 1;
     }
     assert_eq!(served, 12);
+}
+
+/// One row of `customize.tsv` against the page the site answers.
+async fn customizer_row(site: &Arc<Site>, cookies: &str, n: usize, f: &[&str]) {
+    let query = String::from_utf8(hyscribe_testkit::unhex(f[2])).unwrap();
+    // The returned address is an admin screen under hs-admin's name.
+    let asked = query.replace("wp-admin%2Fthemes.php", "hs-admin%2Fthemes");
+    let path = format!("/hs-admin/customize{asked}");
+    let referer = String::from_utf8(hyscribe_testkit::unhex(f[3])).unwrap();
+    let referer = referer
+        .replace("/wp-admin/", "/hs-admin/")
+        .replace("wp-login.php", "hs-login")
+        .replace(".php", "");
+    let mut request = axum::http::Request::builder()
+        .uri(&path)
+        .header(header::HOST, "127.0.0.1:8081")
+        .header(header::COOKIE, cookies);
+    if !referer.is_empty() {
+        request = request.header(header::REFERER, &referer);
+    }
+    let response = router(Arc::clone(site))
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200, "{query} {referer}");
+    let page = customize_masked(&page_of(response).await, &query);
+    if sha256(&page) != f[5].strip_prefix("sha256:").unwrap() {
+        let kept = format!(
+            "{}/../../target/pages/customize/{}.html",
+            env!("CARGO_MANIFEST_DIR"),
+            n + 1
+        );
+        let php = std::fs::read_to_string(&kept).unwrap_or_default();
+        let mine = format!(
+            "{}/../../target/pages/customize-hyscribe",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(format!("{mine}/{}.html", n + 1), &page).unwrap();
+        let at = page.bytes().zip(php.bytes()).position(|(a, b)| a != b);
+        let around = |text: &str, at: usize| {
+            text.get(at.saturating_sub(120)..(at + 240).min(text.len()))
+                .unwrap_or_default()
+                .to_string()
+        };
+        let at = at.unwrap_or_default();
+        panic!(
+            "{query} differs from {kept} at byte {at}\nHyScribe: {}\nPHP: {}",
+            around(&page, at),
+            around(&php, at)
+        );
+    }
 }
 
 /// `php` and `page` are the same but for their preloads, of which `page`
@@ -4711,13 +4716,44 @@ async fn the_customizer_s_unported_requests_answer_501() {
         let stamp = page.split("\"initialServerTimestamp\":").nth(1).unwrap();
         assert_eq!(stamp.chars().take_while(char::is_ascii_digit).count(), 13);
     }
-    let icon = "UPDATE wp_options SET option_value = '5' WHERE option_name = 'site_icon';";
-    hyscribe_testkit::writes::run_sql(&db, icon.into())
+}
+
+/// A site icon of the site's own, as the media library holds it: the page
+/// is PHP's, whose attachment model comes from `wp_prepare_attachment_for_js()`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_shows_a_stored_site_icon() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let media = include_str!("../../../../reference/customize/media.sql");
+    let (add, _) = media.split_once("-- cleanup").unwrap();
+    let icon = "UPDATE wp_options SET option_value = '901' WHERE option_name = 'site_icon';";
+    hyscribe_testkit::writes::run_sql(&db, format!("{add}{icon}"))
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let golden = include_str!("../../tests/golden/customize.tsv");
+    let (n, line) = golden
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.starts_with("c48icon\t"))
+        .unwrap();
+    let f: Vec<&str> = line.split('\t').collect();
+    customizer_row(&site, &cookies, n, &f).await;
+    // An icon of an attachment that is gone shows no attachment, as PHP's.
+    let gone = "UPDATE wp_options SET option_value = '999' WHERE option_name = 'site_icon';";
+    hyscribe_testkit::writes::run_sql(&db, gone.into())
         .await
         .unwrap();
     let (site, cookies) = logged_in(&db.name, dir.path()).await;
-    let response = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let page = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
+    assert_eq!(page.status(), StatusCode::OK);
 }
 
 /// The default install in `wordpress_saves` with the test theme active, a

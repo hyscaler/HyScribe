@@ -18,6 +18,12 @@
 //   c48tt1vwide, c48tt1vtall   the same with a header video
 //   c48tt1logo    a custom logo whose header text the theme controls
 //   c48tt1bare    custom logo and background with their defaults left out
+//   c48tt1med     stored media: a site icon, logo, header video, background
+//                 and header image, over media.sql's attachments
+//   c48tt1bgdef   a default background image that is an image, and c48tt1bgdoc one
+//                 that is no image
+//   c48tt1gone    the same where the attachments are gone or elsewhere
+//   c48icon       a block theme with a stored site icon
 //   c48tt1core    a custom background with core's own callback named
 //   c48own        what a theme registers: a panel, sections, settings, controls
 // The options of the c48opts variants come from filters.
@@ -44,11 +50,15 @@ if ( str_starts_with( $hyscribe_variant, 'c48tt1' ) ) {
 				add_theme_support( 'custom-background' );
 				return;
 			}
+			$defaults = array(
+				'c48tt1bgdef' => 'http://127.0.0.1:8081/wp-content/uploads/2026/05/wall.jpg',
+				'c48tt1bgdoc' => 'http://127.0.0.1:8081/wp-content/themes/twentytwentyone/readme.txt',
+			);
 			add_theme_support(
 				'custom-background',
 				array(
 					'default-color' => 'd1e4dd',
-					'default-image' => '',
+					'default-image' => $defaults[ $hyscribe_variant ] ?? '',
 				)
 			);
 			$logo = array(
@@ -93,6 +103,16 @@ $hyscribe_headers = array(
 	'c48tt1wide'  => array( 'width' => 1000 ),
 	'c48tt1tall'  => array( 'height' => 300 ),
 	'c48tt1flex'  => array(),
+	'c48tt1med'   => array(
+		'width'  => 1000,
+		'height' => 250,
+		'video'  => true,
+	),
+	'c48tt1gone'  => array(
+		'width'  => 1000,
+		'height' => 250,
+		'video'  => true,
+	),
 	'c48tt1vwide' => array(
 		'width' => 640,
 		'video' => true,
@@ -110,6 +130,25 @@ if ( isset( $hyscribe_headers[ $hyscribe_variant ] ) ) {
 		},
 		11
 	);
+}
+// Stored media, from the attachments of media.sql (ID 999 is none).
+$hyscribe_uploads = 'http://127.0.0.1:8081/wp-content/uploads/2026/05/';
+if ( 'c48icon' === $hyscribe_variant ) {
+	add_filter( 'pre_option_site_icon', fn() => '901' );
+}
+if ( 'c48tt1med' === $hyscribe_variant ) {
+	add_filter( 'pre_option_site_icon', fn() => '901' );
+	add_filter( 'theme_mod_custom_logo', fn() => 902 );
+	add_filter( 'theme_mod_header_video', fn() => 903 );
+	add_filter( 'theme_mod_background_image', fn() => $hyscribe_uploads . 'wall.jpg' );
+	add_filter( 'theme_mod_header_image', fn() => $hyscribe_uploads . 'banner.jpg' );
+}
+if ( 'c48tt1gone' === $hyscribe_variant ) {
+	add_filter( 'pre_option_site_icon', fn() => '999' );
+	add_filter( 'theme_mod_custom_logo', fn() => 999 );
+	add_filter( 'theme_mod_header_video', fn() => 999 );
+	add_filter( 'theme_mod_background_image', fn() => 'http://127.0.0.1:8081/elsewhere.jpg' );
+	add_filter( 'theme_mod_header_image', fn() => 'remove-header' );
 }
 if ( 'c48opts' === $hyscribe_variant ) {
 	add_filter( 'pre_option_blogname', fn() => 'My <b>site</b> & "co"' );

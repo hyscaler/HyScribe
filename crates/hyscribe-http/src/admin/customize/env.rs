@@ -8,7 +8,10 @@ use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::PageSite;
 use hyscribe_admin::posts::PostsSite;
 use hyscribe_ext::CustomizeKind;
+use hyscribe_kses::{parse_url, str_replace};
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
+use hyscribe_render::attachment::upload_baseurl;
+use hyscribe_render::site::Site as _;
 
 use super::super::Admin;
 use crate::customize::settings::{Attachment, Reads};
@@ -52,6 +55,21 @@ pub(crate) trait Env: Reads {
     /// `get_theme_support( $feature )[0]`, with the defaults
     /// `add_theme_support()` fills in; false where not supported.
     fn support_args(&self, feature: &str) -> Value;
+    /// `wp_prepare_attachment_for_js( $value )`.
+    fn attachment_js(&self, value: &Value) -> Fetched;
+    /// `attachment_url_to_postid( $url )`: 0 for none.
+    fn attachment_id(&self, url: &str) -> u64;
+}
+
+/// What `wp_prepare_attachment_for_js()` gives for a stored value.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Fetched {
+    /// The attachment model.
+    Found(Value),
+    /// Nothing, as PHP answers a value that is no attachment.
+    Missing,
+    /// An attachment whose model is not ported.
+    Unported,
 }
 
 /// `add_theme_support()`'s defaults of the custom features, in its order.
@@ -179,6 +197,42 @@ impl Reads for Admin<'_> {
 }
 
 impl Env for Admin<'_> {
+    fn attachment_js(&self, value: &Value) -> Fetched {
+        let id = match value {
+            Value::Int(id) => *id,
+            Value::String(text) => String::from_utf8_lossy(text).parse().unwrap_or(0),
+            _ => 0,
+        };
+        let post = u64::try_from(id)
+            .ok()
+            .and_then(|id| self.reads.reads.post(id))
+            .filter(|post| post.post_type == "attachment");
+        match post {
+            None => Fetched::Missing,
+            Some(post) => super::super::media::prepare_for_js(self, &post)
+                .map_or(Fetched::Unported, Fetched::Found),
+        }
+    }
+
+    fn attachment_id(&self, url: &str) -> u64 {
+        let reads = &self.reads.reads;
+        let base = upload_baseurl(&|name| reads.option(name).unwrap_or_default());
+        let scheme = |url: &[u8]| parse_url(url).and_then(|parts| parts.scheme);
+        let mut path = url.as_bytes().to_vec();
+        if let (Some(given), Some(own)) = (scheme(&path), scheme(&base))
+            && given != own
+        {
+            path = str_replace(&path, &given, &own);
+        }
+        let prefix = [&base[..], b"/"].concat();
+        if let Some(rest) = path.strip_prefix(&prefix[..]) {
+            path = rest.to_vec();
+        }
+        let found = reads.wait(self.site.db.attached_files(&path));
+        let exact = found.iter().find(|(_, file)| *file == path);
+        exact.or(found.first()).map_or(0, |(id, _)| *id)
+    }
+
     fn can(&self, capability: &str) -> bool {
         MenuUser::can(self, capability)
     }

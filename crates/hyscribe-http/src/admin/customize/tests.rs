@@ -10,11 +10,15 @@ use std::sync::Arc;
 use hyscribe_admin::customize::Enqueue;
 use hyscribe_phpser::{Key, Value};
 
-use super::env::{Env, merged};
+use super::env::{Env, Fetched, merged};
 use super::model::{Inputs, pane};
 use crate::customize::settings::{Attachment, Reads};
 use crate::extensions::customize::{Entry, Registry};
 use hyscribe_ext::CustomizeKind;
+
+fn text_of(value: &Value) -> String {
+    String::from_utf8_lossy(&value.to_php_string()).into_owned()
+}
 
 fn text(value: &str) -> Value {
     Value::String(value.as_bytes().to_vec())
@@ -51,6 +55,10 @@ struct Fake {
     bare: bool,
     /// Whether the user turned code highlighting off.
     plain_editor: bool,
+    /// The attachments of `customize-attachments.json`, by ID.
+    library: bool,
+    /// Whether the media library cannot give their models.
+    unported: bool,
 }
 
 impl Fake {
@@ -70,6 +78,8 @@ impl Fake {
             granted: Vec::new(),
             bare: false,
             plain_editor: false,
+            library: false,
+            unported: false,
         }
     }
 
@@ -138,7 +148,48 @@ impl Reads for Fake {
     }
 }
 
+/// What PHP's `wp_prepare_attachment_for_js()` gave for the media of
+/// `reference/customize/media.sql`, by ID.
+fn library() -> Vec<(String, Value)> {
+    let text = include_str!("../../../tests/golden/customize-attachments.json");
+    let all = hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    all.as_array()
+        .unwrap()
+        .iter()
+        .map(|(id, value)| {
+            (
+                String::from_utf8(id.to_php_string()).unwrap(),
+                value.clone(),
+            )
+        })
+        .collect()
+}
+
 impl Env for Fake {
+    fn attachment_js(&self, value: &Value) -> Fetched {
+        let wanted = text_of(value);
+        if self.unported {
+            return Fetched::Unported;
+        }
+        match library().into_iter().find(|(id, _)| *id == wanted) {
+            Some((_, found)) if self.library && !matches!(found, Value::Null) => {
+                Fetched::Found(found)
+            }
+            _ => Fetched::Missing,
+        }
+    }
+
+    fn attachment_id(&self, url: &str) -> u64 {
+        // A file whose attachment is gone.
+        if self.library && url.ends_with("/ghost.jpg") {
+            return 999;
+        }
+        let found = library().into_iter().find(|(_, model)| {
+            self.library && model.get_str("url").is_some_and(|own| text_of(own) == url)
+        });
+        found.map_or(0, |(id, _)| id.parse().unwrap())
+    }
+
     fn can(&self, capability: &str) -> bool {
         self.install
             || self.granted.contains(&capability)
@@ -418,10 +469,15 @@ fn own_registry() -> Registry {
 }
 
 fn variant(name: &str) -> Fake {
+    let image = match name {
+        "c48tt1bgdef" => "http://127.0.0.1:8081/wp-content/uploads/2026/05/wall.jpg",
+        "c48tt1bgdoc" => "http://127.0.0.1:8081/wp-content/themes/twentytwentyone/readme.txt",
+        _ => "",
+    };
     let background = || {
         args(vec![
             ("default-color", text("d1e4dd")),
-            ("default-image", text("")),
+            ("default-image", text(image)),
         ])
     };
     let logo = |text_support: bool| {
@@ -459,6 +515,12 @@ fn variant(name: &str) -> Fake {
             site.options.insert("page_on_front", "2");
             site
         }
+        "c48icon" => {
+            let mut site = Fake::new("twentytwentyfive", "Twenty Twenty-Five");
+            site.library = true;
+            site.options.insert("site_icon", "901");
+            site
+        }
         "c48tt1bare" => classic
             .with("custom-logo", Value::Bool(true))
             .with("custom-background", Value::Bool(true)),
@@ -479,6 +541,50 @@ fn variant(name: &str) -> Fake {
                         ("video", Value::Bool(true)),
                     ]),
                 ),
+                "c48tt1bgdef" | "c48tt1bgdoc" => {
+                    let mut site = site;
+                    site.library = true;
+                    site
+                }
+                "c48tt1med" | "c48tt1gone" => {
+                    let mut site = site.with(
+                        "custom-header",
+                        args(vec![
+                            ("width", Value::Int(1000)),
+                            ("height", Value::Int(250)),
+                            ("video", Value::Bool(true)),
+                        ]),
+                    );
+                    site.library = true;
+                    let (icon, logo, video, back, header) = if name == "c48tt1med" {
+                        let url = |file: &str| {
+                            text(&format!(
+                                "http://127.0.0.1:8081/wp-content/uploads/2026/05/{file}"
+                            ))
+                        };
+                        (
+                            "901",
+                            Value::Int(902),
+                            Value::Int(903),
+                            url("wall.jpg"),
+                            url("banner.jpg"),
+                        )
+                    } else {
+                        (
+                            "999",
+                            Value::Int(999),
+                            Value::Int(999),
+                            text("http://127.0.0.1:8081/elsewhere.jpg"),
+                            text("remove-header"),
+                        )
+                    };
+                    site.options.insert("site_icon", icon);
+                    site.mods.insert("custom_logo", logo);
+                    site.mods.insert("header_video", video);
+                    site.mods.insert("background_image", back);
+                    site.mods.insert("header_image", header);
+                    site
+                }
                 "c48tt1wide" | "c48tt1tall" | "c48tt1flex" | "c48tt1vwide" | "c48tt1vtall" => {
                     let mut given = Vec::new();
                     match name {
@@ -534,7 +640,7 @@ fn the_panes_of_the_variants_are_php_s() {
         assert_eq!(sha256(&shown.script), f[1], "{}", f[0]);
         assert_eq!(sha256(&localized(&shown.enqueues)), f[2], "{}", f[0]);
     }
-    assert_eq!(golden.lines().count(), 13);
+    assert_eq!(golden.lines().count(), 18);
 }
 
 fn registry(entries: &[Row]) -> Registry {
@@ -801,19 +907,24 @@ fn stored_media_and_other_unported_values_are_not_served() {
     let mut site = head();
     site.uploads = true;
     assert!(script(&site).is_none(), "uploaded headers");
-    let mut site = head();
-    site.options.insert("site_icon", "5");
-    assert!(script(&site).is_none(), "a site icon");
-    for (name, value) in [
-        ("custom_logo", Value::Int(5)),
-        ("header_image", text("http://x.test/a.jpg")),
-        ("header_video", Value::Int(7)),
-        ("background_image", text("http://x.test/a.png")),
-    ] {
-        let mut site = head();
-        site.mods.insert(name, value);
-        assert!(script(&site).is_none(), "{name}");
-    }
+    // A model the media library cannot give is not served.
+    let mut site = variant("c48icon");
+    site.unported = true;
+    assert!(script(&site).is_none(), "an unported attachment");
+    let mut site = variant("c48tt1gone");
+    site.unported = true;
+    assert!(
+        script(&site).is_none(),
+        "an unported attachment of a header"
+    );
+    // A header image of a file whose attachment is gone has none.
+    let mut site = variant("c48tt1med");
+    site.mods.insert(
+        "header_image",
+        text("http://127.0.0.1:8081/wp-content/uploads/ghost.jpg"),
+    );
+    let shown = script(&site).unwrap();
+    assert!(shown.contains("c[\"header_image\"]") && !shown.contains("\"id\":905"));
     // A stored header that is the default one, and no stored options.
     let mut site = head();
     site.mods.insert(
@@ -876,6 +987,9 @@ async fn the_admin_answers_the_pane_s_reads() {
     let dir = tempfile::tempdir().unwrap();
     let mods = r#"INSERT INTO wp_options (option_name, option_value) VALUES ('theme_mods_hyscribe-theme', 'a:1:{s:4:"mine";s:1:"x";}'), ('theme_mods_other', 's:1:"x";');
         INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_wp_attachment_is_custom_header', 'hyscribe-theme');"#;
+    let media = include_str!("../../../../../reference/customize/media.sql");
+    let mods = format!("{mods}{}", media.split_once("-- cleanup").unwrap().0);
+    let mods = mods.as_str();
     let (site, _, _) = crate::admin::tests::themed_site(dir.path(), mods).await;
     let running = site.running.as_ref().unwrap();
     let logo = hyscribe_phpser::json_decode(br#"{"width":100}"#).unwrap();
@@ -903,6 +1017,28 @@ async fn the_admin_answers_the_pane_s_reads() {
         let uri = "http://127.0.0.1:8081/wp-content/themes/hyscribe-theme";
         assert_eq!(env.directory_uris(), (uri.to_string(), uri.to_string()));
         assert!(env.attachment(1).is_none() && env.syntax_highlighting());
+        // Which values are an attachment, and which file is whose.
+        for value in [
+            Value::Int(1),
+            Value::Int(-5),
+            Value::Bool(true),
+            text("none"),
+        ] {
+            assert_eq!(env.attachment_js(&value), Fetched::Missing, "{value:?}");
+        }
+        let Fetched::Found(found) = env.attachment_js(&text("901")) else {
+            panic!("the site icon is an attachment");
+        };
+        assert_eq!(found.get_str("id"), Some(&Value::Int(901)));
+        let uploads = "wp-content/uploads/2026/05/icon.png";
+        for url in [
+            format!("http://127.0.0.1:8081/{uploads}"),
+            format!("https://127.0.0.1:8081/{uploads}"),
+            "2026/05/ICON.png".to_string(),
+        ] {
+            assert_eq!(env.attachment_id(&url), 901, "{url}");
+        }
+        assert_eq!(env.attachment_id("http://127.0.0.1:8081/elsewhere.jpg"), 0);
         // What the theme registers once the manager's hook has run.
         assert!(env.registered(CustomizeKind::Section).is_empty());
         site.running

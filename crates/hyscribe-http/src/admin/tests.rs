@@ -400,9 +400,8 @@ async fn logged_in_users_are_let_in() {
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
     }
     // A link to a screen not ported shows a page saying so, which a browser
-    // does not save as a file: the editors and the Customizer.
+    // does not save as a file: the editors.
     for path in [
-        "/hs-admin/customize",
         "/hs-admin/theme-editor",
         "/hs-admin/plugin-editor",
     ] {

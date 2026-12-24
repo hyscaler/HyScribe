@@ -1240,3 +1240,49 @@ async fn extensions_hear_the_switch_and_the_next_load() {
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].1, [text(FIVE.1), theme(FIVE)]);
 }
+
+/// Counts the actions no callback is attached to.
+#[derive(Default)]
+struct Counting(std::sync::Mutex<Vec<String>>);
+
+impl hyscribe_model::hooks::Dispatch for Counting {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn counted(&self, hook: &str, _: &[Value]) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(hook.to_string());
+    }
+}
+
+/// A switch and a next load with no callback on the actions count each
+/// action once, though the later one is told in two parts.
+#[tokio::test(flavor = "multi_thread")]
+async fn unattached_switch_actions_are_counted_once() {
+    let seen = std::sync::Arc::new(Counting::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    rolled_back(async |write| {
+        base(write).await;
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new())))
+                .await
+                .unwrap();
+            after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), None)
+                .await
+                .unwrap();
+        })
+        .await;
+    })
+    .await;
+    let counted = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(counted, ["switch_theme", "after_switch_theme"]);
+}

@@ -539,7 +539,7 @@ pub async fn custom_css_post_lookup(
         .custom_css_post_id(&sanitize_title(stylesheet.as_bytes()))
         .await?;
     let post = post.map_or(Value::Int(-1), |id| {
-        Value::Int(i64::try_from(id).unwrap_or(-1))
+        Value::Int(i64::try_from(id).unwrap_or(i64::MAX))
     });
     match mods.iter_mut().find(|(k, _)| *k == key) {
         Some((_, value)) => *value = post,

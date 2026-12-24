@@ -100,6 +100,15 @@ fn signed(bytes: &[u8], seed: u8, version: &str) -> String {
     Key(seed).sign(bytes, &claim)
 }
 
+/// The test extension's package at `version`.
+fn package_at(version: &str) -> Vec<u8> {
+    let manifest = MANIFEST.replace("version = \"0.1.0\"", &format!("version = \"{version}\""));
+    hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest.as_bytes(), true),
+        ("extension.wasm", guest::component(), true),
+    ])
+}
+
 /// The test roots, keys 1 to 3.
 fn roots() -> Vec<PublicKey> {
     let keys = (1..=3).map(|seed| PublicKey::parse(&Key(seed).public()));
@@ -122,7 +131,7 @@ impl hyscribe_fetch::Net for Local {
 
 /// A registry listing `hyscribe-forms` 0.3.0 and the test extension at
 /// 0.1.0, which it serves; its key list revokes packages key 13.
-fn registry() -> (Served, hyscribe_fetch::Client) {
+fn registry(newer: bool) -> (Served, hyscribe_fetch::Client) {
     let served = Served::start().unwrap();
     let now = now();
     let keys = [
@@ -136,17 +145,31 @@ fn registry() -> (Served, hyscribe_fetch::Client) {
         served.put(&format!("v1/keys.json.{}.minisig", n + 1), signature);
     }
     served.put("v1/keys.json", list);
-    let bytes = package();
-    let sha = sha256(&bytes);
-    let name = "v1/packages/hyscribe-test/hyscribe-test-0.1.0.hyx";
-    served.put(&format!("{name}.minisig"), signed(&bytes, 11, "0.1.0"));
+    // With `newer`, 0.2.0 is offered too, and the index's latest.
+    let versions = if newer {
+        vec!["0.1.0", "0.2.0"]
+    } else {
+        vec!["0.1.0"]
+    };
+    let mut entries = Vec::new();
+    for version in versions {
+        let bytes = package_at(version);
+        let sha = sha256(&bytes);
+        let name = format!("v1/packages/hyscribe-test/hyscribe-test-{version}.hyx");
+        served.put(&format!("{name}.minisig"), signed(&bytes, 11, version));
+        entries.push(format!(
+            r#"{{"version":"{version}","sdk":"0.9","requires_hyscribe":"0.1.0","replaces":"hyscribe-test/hyscribe-test.php","replaces_versions":">=0.1","size":{},"sha256":"{sha}","released":{now},"page":"extensions/hyscribe-test/","revoked":null}}"#,
+            bytes.len()
+        ));
+        served.put(&name, bytes);
+    }
+    let latest = if newer { "0.2.0" } else { "0.1.0" };
     let document = format!(
-        r#"{{"id":"hyscribe-test","versions":[{{"version":"0.1.0","sdk":"0.9","requires_hyscribe":"0.1.0","replaces":"hyscribe-test/hyscribe-test.php","replaces_versions":">=0.1","size":{},"sha256":"{sha}","released":{now},"page":"extensions/hyscribe-test/","revoked":null}}]}}"#,
-        bytes.len()
+        r#"{{"id":"hyscribe-test","versions":[{}]}}"#,
+        entries.join(",")
     );
-    served.put(name, bytes);
     let index = format!(
-        r#"{{"serial":1,"expires":{},"extensions":[{{"id":"hyscribe-forms","kind":"plugin","latest":{{"0.8":"0.3.0"}},"sha256":"{}","size":1}},{{"id":"hyscribe-test","kind":"plugin","latest":{{"0.8":"0.1.0"}},"sha256":"{}","size":{}}}],"revoked":[]}}"#,
+        r#"{{"serial":1,"expires":{},"extensions":[{{"id":"hyscribe-forms","kind":"plugin","latest":{{"0.8":"0.3.0"}},"sha256":"{}","size":1}},{{"id":"hyscribe-test","kind":"plugin","latest":{{"0.8":"{latest}"}},"sha256":"{}","size":{}}}],"revoked":[]}}"#,
         now + 1000,
         sha256(b"x"),
         sha256(document.as_bytes()),
@@ -184,6 +207,10 @@ struct Setup {
     kept: bool,
     /// The test extension installed beforehand.
     installed: bool,
+    /// The registry offers version 0.2.0 of the test extension.
+    newer: bool,
+    /// The test theme installed beforehand.
+    theme: bool,
 }
 
 const ON: Setup = Setup {
@@ -194,6 +221,8 @@ const ON: Setup = Setup {
     outbound: true,
     kept: true,
     installed: false,
+    newer: false,
+    theme: false,
 };
 
 /// A site logged in as the administrator, set up as asked, in a folder of
@@ -224,7 +253,10 @@ impl Test {
         if setup.installed {
             install_extension(&plugins);
         }
-        let (served, client) = registry();
+        if setup.theme {
+            install_theme(&home);
+        }
+        let (served, client) = registry(setup.newer);
         let keys = if setup.keys { roots() } else { Vec::new() };
         if setup.kept {
             let remote = hyscribe_registry::remote::Remote::new(&client, BASE).unwrap();
@@ -897,11 +929,7 @@ async fn a_site_without_the_switch_installs_nothing() {
     assert_eq!((status.as_str(), page), refused);
     assert!(denied.files().is_empty());
     let test = Test::new(ON).await;
-    for uri in [
-        "/hs-admin/update?action=upgrade-plugin",
-        "/hs-admin/update?action=upload-plugin",
-        "/hs-admin/update",
-    ] {
+    for uri in ["/hs-admin/update?action=upload-plugin", "/hs-admin/update"] {
         assert_eq!(test.get(uri).await.0, StatusCode::NOT_IMPLEMENTED, "{uri}");
     }
     let form = "application/x-www-form-urlencoded";
@@ -1422,4 +1450,353 @@ async fn a_plugin_activated_meanwhile_is_not_deleted() {
         "Plugin could not be deleted due to an error: hyscribe-test is active: deactivate it first";
     assert!(page.contains(why), "{page}");
     assert!(test.home().join("plugins/hyscribe-test").exists());
+}
+
+/// The test theme package, a classic theme, in `home`'s themes folder.
+fn install_theme(home: &std::path::Path) {
+    let folder = home.join("themes/hyscribe-theme");
+    std::fs::create_dir_all(folder.join("public")).unwrap();
+    let manifest = include_str!("../../../../hyscribe-ext/guest/theme/hyscribe.ext.toml");
+    std::fs::write(folder.join(hyscribe_ext::manifest::FILE), manifest).unwrap();
+    std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), guest::theme()).unwrap();
+    let style = include_str!("../../../../../reference/writes/themes/hyscribe-theme/style.css");
+    std::fs::write(folder.join("public/style.css"), style).unwrap();
+}
+
+/// The test extension at 0.1.0, installed as the registry's, in `test`.
+fn install_from_registry(test: &Test) {
+    let bytes = package();
+    let signature = signed(&bytes, 11, "0.1.0");
+    let key = PublicKey::parse(&Key(11).public()).unwrap();
+    let vouch = hyscribe_ext::installed::Vouch::Signed(
+        hyscribe_ext::origin::Signer::Registry,
+        &key,
+        signature.as_bytes(),
+    );
+    let home = test.home();
+    let folders = (home.join("plugins"), home.join("packages"));
+    hyscribe_ext::installed::install((&folders.0, &folders.1), &bytes, vouch).unwrap();
+}
+
+/// The version the installed test extension's manifest says.
+fn version_installed(test: &Test) -> String {
+    let manifest =
+        std::fs::read_to_string(test.home().join("plugins/hyscribe-test/hyscribe.ext.toml"));
+    let manifest = manifest.unwrap();
+    let line = manifest
+        .lines()
+        .find(|line| line.starts_with("version = "))
+        .unwrap();
+    line.trim_start_matches("version = ")
+        .trim_matches('"')
+        .to_string()
+}
+
+impl Test {
+    /// The update's GET link for `file`, with its nonce.
+    async fn upgrade_link(&self, file: &str) -> String {
+        let nonce = self.nonce(&format!("upgrade-plugin_{file}")).await;
+        let plugin = String::from_utf8(hyscribe_phpser::urlencode(file.as_bytes())).unwrap();
+        format!("/hs-admin/update?action=upgrade-plugin&plugin={plugin}&_wpnonce={nonce}")
+    }
+
+    /// The update's form for `file` with `password`.
+    async fn upgrade(&self, file: &str, password: &str) -> (StatusCode, String) {
+        let link = self.upgrade_link(file).await;
+        let nonce = self.nonce(&format!("upgrade-plugin_{file}")).await;
+        let body = format!("_wpnonce={nonce}&pwd={password}");
+        let form = "application/x-www-form-urlencoded";
+        self.post_body(&link, form, body.into_bytes()).await
+    }
+}
+
+/// Updating from the Plugins screen: the row offers it, the page asks for
+/// the password, and the right one runs the command's own update, which
+/// leaves a wrong password, an unknown plugin, a plugin of another origin
+/// and a site without the switch or the registry alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_is_updated_once_confirmed() {
+    let newer = Setup { newer: true, ..ON };
+    let test = Test::new(newer).await;
+    install_from_registry(&test);
+    let (_, screen) = test.get("/hs-admin/plugins").await;
+    let row = "There is a new version of HyScribe Test available. <a href=\"https://hyscribe.com/plugins/hyscribe-test/\"";
+    assert!(screen.contains(row), "{screen}");
+    let link =
+        "update?action=upgrade-plugin&amp;plugin=hyscribe-test%2Fhyscribe-test.php&amp;_wpnonce=";
+    assert!(screen.contains(link), "{screen}");
+    assert!(
+        screen.contains(
+            "class=\"update-link\" aria-label=\"Update HyScribe Test now\">update now</a>."
+        )
+    );
+    assert!(!screen.contains("hyscribe plugin update"));
+
+    let (status, page) = test.get(&test.upgrade_link(FILE).await).await;
+    assert_eq!(status, StatusCode::OK);
+    for part in [
+        "<h1>Updating Plugin: HyScribe Test 0.1.0</h1>",
+        "HyScribe Test 0.1.0 is installed; 0.2.0 is available from the plugin registry.",
+        "name=\"pwd\" id=\"pass\"",
+        "value=\"Update Now\"",
+    ] {
+        assert!(page.contains(part), "{part}\n{page}");
+    }
+    assert_eq!(version_installed(&test), "0.1.0");
+
+    // A link without its nonce, or with another plugin's: expired.
+    let bare = "/hs-admin/update?action=upgrade-plugin&plugin=hyscribe-test%2Fhyscribe-test.php";
+    assert_eq!(test.get(bare).await.0, StatusCode::FORBIDDEN);
+    let other = test.nonce("upgrade-plugin_other/other.php").await;
+    let (status, _) = test.get(&format!("{bare}&_wpnonce={other}")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A wrong password, then none, updates nothing.
+    for password in ["wrong", ""] {
+        let (_, page) = test.upgrade(FILE, password).await;
+        let said =
+            "<p>the password is not yours: nothing was updated</p>\n<p>Plugin update failed.</p>";
+        assert!(page.contains(said), "{page}");
+        assert_eq!(version_installed(&test), "0.1.0");
+    }
+
+    // An unknown plugin file is no installed extension.
+    let (_, page) = test
+        .get(&test.upgrade_link("nothing/nothing.php").await)
+        .await;
+    assert!(
+        page.contains("<p>it is not an installed extension</p>"),
+        "{page}"
+    );
+
+    // The right password updates it, as the command does.
+    let (status, page) = test.upgrade(FILE, PASSWORD).await;
+    assert_eq!(status, StatusCode::OK);
+    for part in [
+        "<p>Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key ",
+        "<p>It asks for nothing new.</p>",
+        "<p>Plugin updated successfully.</p>",
+    ] {
+        assert!(page.contains(part), "{part}\n{page}");
+    }
+    assert_eq!(version_installed(&test), "0.2.0");
+    // Nothing more is offered, so the page and the form stop.
+    let (_, page) = test.get(&test.upgrade_link(FILE).await).await;
+    assert!(
+        page.contains("<p>the registry offers no other version of it"),
+        "{page}"
+    );
+    let (_, page) = test.upgrade(FILE, PASSWORD).await;
+    assert!(page.contains("<p>Plugin update failed.</p>"), "{page}");
+    let (_, screen) = test.get("/hs-admin/plugins").await;
+    assert!(!screen.contains("update-link"), "{screen}");
+}
+
+/// A plugin that is not the registry's is not updated from the browser, a
+/// site that cannot reach the registry says so after the password, and
+/// without the switch nothing is offered or done.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_is_refused_where_the_registry_cannot_make_it() {
+    // Installed from a local file: the registry offers it nothing.
+    let local = Setup {
+        newer: true,
+        installed: true,
+        ..ON
+    };
+    let test = Test::new(local).await;
+    let (_, screen) = test.get("/hs-admin/plugins").await;
+    assert!(!screen.contains("update-link"), "{screen}");
+    let (_, page) = test.get(&test.upgrade_link(FILE).await).await;
+    assert!(
+        page.contains("a plugin installed from a local file is replaced on the server"),
+        "{page}"
+    );
+    let (_, page) = test.upgrade(FILE, PASSWORD).await;
+    assert!(page.contains("<p>Plugin update failed.</p>"));
+    assert_eq!(version_installed(&test), "0.1.0");
+
+    // No way to reach the registry: it is said after the password.
+    let unreached = Setup {
+        reach: false,
+        newer: true,
+        ..ON
+    };
+    let test = Test::new(unreached).await;
+    install_from_registry(&test);
+    let (_, page) = test.get(&test.upgrade_link(FILE).await).await;
+    assert!(page.contains("value=\"Update Now\""), "{page}");
+    let (_, page) = test.upgrade(FILE, PASSWORD).await;
+    assert!(
+        page.contains("Installing from the plugin registry needs HTTP_OUTBOUND=on"),
+        "{page}"
+    );
+    assert_eq!(version_installed(&test), "0.1.0");
+
+    // Without the key list there is no index to offer from.
+    let keyless = Setup {
+        keys: false,
+        kept: false,
+        newer: true,
+        ..ON
+    };
+    let test = Test::new(keyless).await;
+    install_from_registry(&test);
+    let (_, page) = test.get(&test.upgrade_link(FILE).await).await;
+    assert!(page.contains(super::NO_KEYS), "{page}");
+
+    // The switch off: no link on the screen, PHP's refusal on the action.
+    let off = Setup {
+        on: false,
+        data: false,
+        newer: true,
+        ..ON
+    };
+    let test = Test::new(off).await;
+    install_from_registry(&test);
+    let (_, screen) = test.get("/hs-admin/plugins").await;
+    assert!(!screen.contains("update-link"), "{screen}");
+    let (status, _) = test.get(&test.upgrade_link(FILE).await).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    // The switch on for the page but not for this user's role.
+    let denied = Test::new(Setup {
+        on: false,
+        newer: true,
+        ..ON
+    })
+    .await;
+    install_from_registry(&denied);
+    let (status, page) = denied.get(&denied.upgrade_link(FILE).await).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        page.contains("Sorry, you are not allowed to update plugins for this site."),
+        "{page}"
+    );
+    assert_eq!(version_installed(&denied), "0.1.0");
+}
+
+/// Deleting an installed theme from its link: the confirmation, the
+/// password, the removal and PHP's notice; never the active theme, one
+/// built into the binary or a theme the site does not have.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_is_deleted_once_confirmed() {
+    let _saves = SAVES.lock().await;
+    let themes = Setup { theme: true, ..ON };
+    let test = deleting(themes, false, false).await;
+    let (_, screen) = test.get("/hs-admin/themes").await;
+    let link = "\"delete\":\"http://127.0.0.1:8081/hs-admin/themes?action=delete&amp;stylesheet=hyscribe-theme&amp;_wpnonce=";
+    assert!(screen.contains(link), "{screen}");
+    let nonce = test.nonce("delete-theme_hyscribe-theme").await;
+    let uri = format!("/hs-admin/themes?action=delete&stylesheet=hyscribe-theme&_wpnonce={nonce}");
+    let (status, page) = test.get(&uri).await;
+    assert_eq!(status, StatusCode::OK);
+    for part in [
+        "<h1>Delete Theme</h1>",
+        "name=\"pwd\" id=\"pass\"",
+        "Yes, delete these files",
+    ] {
+        assert!(page.contains(part), "{part}\n{page}");
+    }
+    let folder = test.home().join("themes/hyscribe-theme");
+    assert!(folder.exists());
+    // No nonce, another theme's nonce: expired; a built-in theme or none: PHP's error.
+    let bare = "/hs-admin/themes?action=delete&stylesheet=hyscribe-theme";
+    assert_eq!(test.get(bare).await.0, StatusCode::FORBIDDEN);
+    let built_in = test.nonce("delete-theme_twentytwentyfive").await;
+    let uri_built_in =
+        format!("/hs-admin/themes?action=delete&stylesheet=twentytwentyfive&_wpnonce={built_in}");
+    let (status, page) = test.get(&uri_built_in).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        page.contains("The requested theme does not exist."),
+        "{page}"
+    );
+    // A wrong password, or none, deletes nothing.
+    for password in ["wrong", ""] {
+        let body = format!("_wpnonce={nonce}&pwd={password}");
+        let answer = test.post_raw(&uri, body).await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let page = page_of(answer).await;
+        assert!(
+            page.contains("The password is not yours. Nothing was deleted."),
+            "{page}"
+        );
+        assert!(folder.exists());
+    }
+    // The JavaScript's Ajax answer sends the user to the confirmation.
+    let updates = test.nonce("updates").await;
+    let body = format!("action=delete-theme&slug=hyscribe-theme&_ajax_nonce={updates}");
+    let form = "application/x-www-form-urlencoded";
+    let (_, json) = test
+        .post_body("/hs-admin/admin-ajax", form, body.into_bytes())
+        .await;
+    for part in [
+        "{\"success\":false,\"data\":{\"delete\":\"theme\",\"slug\":\"hyscribe-theme\"",
+        "Deleting a theme asks for your password again: ",
+        "themes?action=delete",
+    ] {
+        assert!(json.contains(part), "{part}\n{json}");
+    }
+    assert!(folder.exists());
+    // The right password deletes it.
+    let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");
+    let answer = test.post_raw(&uri, body).await;
+    assert_eq!(
+        location(answer).await,
+        "http://127.0.0.1:8081/hs-admin/themes?deleted=true"
+    );
+    assert!(!folder.exists());
+    let (_, page) = test.get("/hs-admin/themes?deleted=true").await;
+    assert!(page.contains("<p>Theme deleted.</p>"), "{page}");
+}
+
+/// The active theme and its parent are not deleted, and PHP's notice says
+/// so; the switch off leaves the link and the action to PHP's refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_active_theme_is_not_deleted() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let set = "UPDATE wp_options SET option_value = 'hyscribe-theme' WHERE option_name IN ('stylesheet', 'template')";
+    hyscribe_testkit::writes::run_sql(&db, set.into())
+        .await
+        .unwrap();
+    let themes = Setup { theme: true, ..ON };
+    let test = Test::over(&db.name, themes).await;
+    let nonce = test.nonce("delete-theme_hyscribe-theme").await;
+    let uri = format!("/hs-admin/themes?action=delete&stylesheet=hyscribe-theme&_wpnonce={nonce}");
+    let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");
+    let answer = test.post_raw(&uri, body).await;
+    assert_eq!(
+        location(answer).await,
+        "http://127.0.0.1:8081/hs-admin/themes?delete-active-child=true"
+    );
+    assert!(test.home().join("themes/hyscribe-theme").exists());
+    let (_, page) = test.get("/hs-admin/themes?delete-active-child=true").await;
+    assert!(
+        page.contains("You cannot delete a theme while it has an active child theme."),
+        "{page}"
+    );
+    // Without the switch: PHP's refusal for a user who may not delete themes.
+    let off = Setup {
+        on: false,
+        data: false,
+        theme: true,
+        ..ON
+    };
+    let test = Test::over(&db.name, off).await;
+    let nonce = test.nonce("delete-theme_hyscribe-theme").await;
+    let uri = format!("/hs-admin/themes?action=delete&stylesheet=hyscribe-theme&_wpnonce={nonce}");
+    let (status, page) = test.get(&uri).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        page.contains("Sorry, you are not allowed to delete this item."),
+        "{page}"
+    );
+    let (_, screen) = test.get("/hs-admin/themes").await;
+    assert!(!screen.contains("action=delete"), "{screen}");
 }

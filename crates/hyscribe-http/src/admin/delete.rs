@@ -7,18 +7,20 @@
 
 use std::net::IpAddr;
 
+use axum::http::StatusCode;
 use axum::response::Response;
 use hyscribe_admin::actions::{self, Asked};
 use hyscribe_admin::admin_bar::BarSite;
-use hyscribe_admin::page::Request;
-use hyscribe_admin::plugin_delete::{Confirm, confirmation};
+use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::page::{PageSite, Request};
+use hyscribe_admin::plugin_delete::{Confirm, ThemeConfirm, confirmation, theme_confirmation};
 use hyscribe_admin::plugins::{Plugin, invalid_path, option_array};
 use hyscribe_admin::posts::{Answer, PostsSite};
 use hyscribe_kses::esc_html;
-use hyscribe_phpser::{Value, urlencode};
+use hyscribe_phpser::{Key, Value, json_encode, urlencode};
 use tokio::runtime::Handle;
 
-use super::{Admin, install::password_matches, served};
+use super::{Admin, JSON, ajax_text, died, install::password_matches, served};
 use crate::BrowserInstall;
 
 /// The views `plugins.php` lets a request name.
@@ -213,4 +215,114 @@ async fn active_now(site: &crate::Site) -> Result<Vec<String>, String> {
 /// itself while the switch is on.
 pub(super) fn is_deletion(asked: &Asked) -> bool {
     actions::deletes_plugins(asked)
+}
+
+/// What `themes.php?action=delete` answers where PHP would delete at once:
+/// the confirmation, then, on its form with the user's password, the removal
+/// of the installed theme, never the active one or its parent.
+pub(super) fn theme(
+    admin: &Admin,
+    install: &BrowserInstall,
+    (asked, post): (&Asked, bool),
+    request: &Request,
+    client: Option<IpAddr>,
+) -> Response {
+    let slug = asked.get("stylesheet").map(Value::to_php_string);
+    let slug = String::from_utf8_lossy(&slug.unwrap_or_default()).into_owned();
+    let themes = admin.site.installed_themes();
+    let found = themes.iter().find(|theme| theme.slug == slug);
+    let Some(found) = found.filter(|_| hyscribe_ext::manifest::slug(&slug)) else {
+        return died(admin, StatusCode::FORBIDDEN, MISSING_THEME);
+    };
+    let back = |query: &str| {
+        let url = admin.admin_url(&format!("themes.php?{query}"));
+        served(admin, Answer::Redirect(url))
+    };
+    let asking = |error: Option<&str>| {
+        let name = hyscribe_admin::appearance::theme_name(found);
+        let page = ThemeConfirm {
+            name: &name,
+            slug: &slug,
+            error,
+        };
+        served(admin, theme_confirmation(admin, request, &page))
+    };
+    // PHP's redirect for the active theme and its parent, read now.
+    let active = Handle::current().block_on(active_theme(admin.site));
+    match &active {
+        Ok((stylesheet, template)) if *stylesheet == slug || *template == slug => {
+            return back("delete-active-child=true");
+        }
+        Err(why) => return died(admin, StatusCode::INTERNAL_SERVER_ERROR, why),
+        Ok(_) => {}
+    }
+    let password = asked.post("pwd").map(Value::to_php_string);
+    if !post || !password_matches(admin, &password.unwrap_or_default(), client) {
+        return asking(post.then_some(WRONG_PASSWORD));
+    }
+    let folders = (install.home.join("themes"), install.home.join("packages"));
+    let site = admin.site;
+    let named = || tokio::task::block_in_place(|| Handle::current().block_on(active_theme(site)));
+    match hyscribe_ext::installed::delete_theme((&folders.0, &folders.1), &slug, &named) {
+        Ok(_) => back("deleted=true"),
+        Err(why) => asking(Some(&format!(
+            "Theme could not be deleted due to an error: {}",
+            esc_html(why.as_bytes())
+        ))),
+    }
+}
+
+/// What `wp_die()` says of a theme the site cannot delete.
+const MISSING_THEME: &str = "<h1>An error occurred while deleting the theme.</h1><p>The requested theme does not exist.</p>";
+
+/// The options `stylesheet` and `template`, read from the database now, as
+/// the command reads them.
+async fn active_theme(site: &crate::Site) -> Result<(String, String), String> {
+    let read = |name: &'static str| async move {
+        let stored = site.db.option(name).await;
+        let stored = stored.map_err(|err| format!("cannot read {name}: {err}"))?;
+        Ok::<_, String>(String::from_utf8_lossy(&stored.unwrap_or_default()).into_owned())
+    };
+    Ok((read("stylesheet").await?, read("template").await?))
+}
+
+/// `wp_ajax_delete_theme()` where the site deletes with a password: the
+/// JavaScript has none to send, so it is told where the confirmation is.
+pub(super) fn theme_ajax(admin: &Admin, asked: &Asked) -> Response {
+    let slug = asked.post("slug").map(Value::to_php_string);
+    let slug: String = String::from_utf8_lossy(&slug.unwrap_or_default())
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .collect();
+    let message = if slug.is_empty() {
+        "No theme specified.".to_string()
+    } else if !admin.can("delete_themes") {
+        "Sorry, you are not allowed to delete themes on this site.".to_string()
+    } else {
+        let nonce = PageSite::nonce(admin, &format!("delete-theme_{slug}"));
+        let url = admin.admin_url(&format!(
+            "themes.php?action=delete&stylesheet={slug}&_wpnonce={nonce}"
+        ));
+        format!(
+            "Deleting a theme asks for your password again: <a href=\"{}\">continue to the confirmation</a>.",
+            esc_html(url.as_bytes())
+        )
+    };
+    let text = |value: &str| Value::String(value.as_bytes().to_vec());
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let data = Value::Array(vec![
+        (key("delete"), text("theme")),
+        (key("slug"), text(&slug)),
+        (key("errorMessage"), text(&message)),
+    ]);
+    let body = Value::Array(vec![
+        (key("success"), Value::Bool(false)),
+        (key("data"), data),
+    ]);
+    ajax_text(StatusCode::OK, JSON, json_encode(&body).unwrap_or_default())
+}
+
+/// Whether the request is `themes.php`'s deletion of a theme.
+pub(super) fn is_theme_deletion(asked: &Asked) -> bool {
+    actions::deletes_theme(asked)
 }

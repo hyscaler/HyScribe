@@ -141,6 +141,10 @@ pub enum Notice {
     Activated,
     /// `activated` and `previewed`: a theme was activated from its preview.
     Previewed,
+    /// `deleted`: a theme was deleted.
+    Deleted,
+    /// `delete-active-child`: the theme to delete is the active one or its parent.
+    ActiveChild,
 }
 
 /// What each theme's entry on the Themes screen depends on.
@@ -157,6 +161,8 @@ struct Grid<'a> {
     back: &'a [u8],
     /// `auto_update_themes`.
     enabled: &'a [(Key, Value)],
+    /// Whether the user may delete themes, which only an installed one is.
+    delete: bool,
 }
 
 /// `esc_url()` as a string.
@@ -230,6 +236,17 @@ impl Grid<'_> {
                     "delete",
                     if self.active && stylesheet != template && slug.as_bytes() == template {
                         String::new()
+                    } else if self.delete && theme.package.is_some() {
+                        // `wp_nonce_url()` escapes with `esc_html()`.
+                        let url = BarSite::admin_url(
+                            site,
+                            &format!(
+                                "themes.php?action=delete&stylesheet={}&_wpnonce={}",
+                                String::from_utf8_lossy(&urlencode(slug.as_bytes())),
+                                site.nonce(&format!("delete-theme_{slug}"))
+                            ),
+                        );
+                        format!("\"delete\":{},", text(&esc_html(url.as_bytes())))
                     } else {
                         "\"delete\":null,".into()
                     },
@@ -365,6 +382,12 @@ fn themes_notice(site: &dyn PostsSite, asked: Notice, installed: bool) -> String
             "<div class=\"notice is-dismissible updated\" id=\"message2\"><p>New theme activated. <a href=\"{}\">Visit site</a></p></div>",
             visit()
         )
+    } else if asked == Notice::Deleted {
+        "<div class=\"notice is-dismissible updated\" id=\"message3\"><p>Theme deleted.</p></div>"
+            .to_string()
+    } else if asked == Notice::ActiveChild {
+        "<div class=\"notice error\" id=\"message4\"><p>You cannot delete a theme while it has an active child theme.</p></div>"
+            .to_string()
     } else {
         String::new()
     }
@@ -425,6 +448,7 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
         switch,
         back: &back,
         enabled: &enabled,
+        delete: site.can("delete_themes"),
     };
     let (entries, blocks): (Vec<String>, Vec<String>) =
         shown.iter().map(|theme| grid.theme(theme)).unzip();

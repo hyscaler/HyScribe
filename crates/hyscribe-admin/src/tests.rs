@@ -1446,7 +1446,8 @@ impl PageSite for Role {
         String::from_utf8(stylesheet).unwrap()
     }
     fn installed_themes(&self) -> Vec<crate::appearance::InstalledTheme> {
-        if !self.variant().starts_with("x36") {
+        // `x30themes`: the installed themes of `x36`, with the browser switch.
+        if !self.variant().starts_with("x36") && self.variant() != "x30themes" {
             return Vec::new();
         }
         let theme = |slug: &str, style: &[u8], screenshot| crate::appearance::InstalledTheme {

@@ -1826,11 +1826,14 @@ fn only_argument(query: &str, name: &str) -> Option<Option<String>> {
 /// the screen does not take here.
 fn themes_notice(query: &str) -> Option<ThemesNotice> {
     let (mut broken, mut activated, mut previewed) = (false, false, false);
+    let (mut deleted, mut child) = (false, false);
     for (key, _) in query_strings(query)? {
         match key.as_str() {
             "broken" => broken = true,
             "activated" => activated = true,
             "previewed" => previewed = true,
+            "deleted" => deleted = true,
+            "delete-active-child" => child = true,
             _ => return None,
         }
     }
@@ -1838,6 +1841,8 @@ fn themes_notice(query: &str) -> Option<ThemesNotice> {
         (true, ..) => ThemesNotice::Broken,
         (_, true, true) => ThemesNotice::Previewed,
         (_, true, false) => ThemesNotice::Activated,
+        _ if deleted => ThemesNotice::Deleted,
+        _ if child => ThemesNotice::ActiveChild,
         _ => ThemesNotice::None,
     })
 }
@@ -2961,6 +2966,9 @@ fn ajax_answer(
                 Ok(()) if action == b"wp-privacy-erase-personal-data" => {
                     return privacy::erase(&admin, &asked);
                 }
+                Ok(()) if action == b"delete-theme" && site.browser_install.is_some() => {
+                    return delete::theme_ajax(&admin, &asked);
+                }
                 Ok(()) if action == b"generate-password" => {
                     return generated_password();
                 }
@@ -3069,6 +3077,9 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let deletes = name == "plugins"
                     && site.browser_install.is_some()
                     && delete::is_deletion(&asked);
+                let deletes_theme = name == "themes"
+                    && site.browser_install.is_some()
+                    && delete::is_theme_deletion(&asked);
                 let decides = name == "plugin-permissions";
                 let menus = name == "nav-menus";
                 if post && uploads::SCREENS.contains(&name) {
@@ -3079,7 +3090,7 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 match hyscribe_admin::actions::admin(&admin, name, &asked, post) {
                     Some(Err(refusal)) => return refused(reads.public(), refusal),
                     // A plugin deletion the site answers itself, below.
-                    Some(Ok(())) if deletes => {}
+                    Some(Ok(())) if deletes || deletes_theme => {}
                     // The deletion's confirmation page, a screen.
                     Some(Ok(()))
                         if !post
@@ -3139,6 +3150,22 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                         .ok()
                         .and_then(|ip| ip.parse().ok());
                     let answer = delete::plugins(&admin, install, (&asked, post), &request, client);
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
+                if let Some(install) = site.browser_install.as_deref().filter(|_| deletes_theme) {
+                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
+                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
+                    let request = Request {
+                        canonical: &canonical,
+                        origin: &origin,
+                        uri: &requested,
+                        browser: &browser,
+                    };
+                    let client = std::str::from_utf8(&asking.ip)
+                        .ok()
+                        .and_then(|ip| ip.parse().ok());
+                    let answer = delete::theme(&admin, install, (&asked, post), &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }
@@ -3246,6 +3273,13 @@ fn the_themes_notice_follows_the_arguments() {
         ("activated=1&previewed=1", Some(ThemesNotice::Previewed)),
         ("broken=1&activated=1", Some(ThemesNotice::Broken)),
         ("activated=1&x=1", None),
+        ("deleted=true", Some(ThemesNotice::Deleted)),
+        ("delete-active-child=true", Some(ThemesNotice::ActiveChild)),
+        (
+            "deleted=true&delete-active-child=true",
+            Some(ThemesNotice::Deleted),
+        ),
+        ("activated=1&deleted=true", Some(ThemesNotice::Activated)),
     ] {
         assert_eq!(themes_notice(query), notice, "{query}");
     }

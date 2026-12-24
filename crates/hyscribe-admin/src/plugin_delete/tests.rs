@@ -74,3 +74,45 @@ fn the_confirmation_names_what_goes() {
         assert!(many.contains(part), "{part}\n{many}");
     }
 }
+
+/// A theme's confirmation names it, escaped, takes the password and goes
+/// back to the Themes screen; a wrong password is told above the question.
+#[test]
+fn the_theme_confirmation_names_the_theme() {
+    let admin = Role("x30on:administrator");
+    let path = "/hs-admin/themes?action=delete&stylesheet=t&_wpnonce=n";
+    let canonical = format!("{SITE}{path}");
+    let request = request(&canonical, path, &BROWSER);
+    let page = |error| {
+        let theme = ThemeConfirm {
+            name: "Tee <i>",
+            slug: "t",
+            error,
+        };
+        match theme_confirmation(&admin, &request, &theme) {
+            Answer::Page(html) => html,
+            _ => panic!("not a page"),
+        }
+    };
+    let plain = page(None);
+    for part in [
+        "<title>Themes &lsaquo;",
+        "<h1>Delete Theme</h1>",
+        "<li><strong>Tee &lt;i&gt;</strong></li>",
+        "name=\"_wpnonce\" value=\"%nonce:delete-theme_t%\"",
+        "name=\"pwd\" id=\"pass\"",
+        "value=\"Yes, delete these files\"",
+        "value=\"No, return me to the theme list\"",
+        "<form method=\"get\" action=\"http://127.0.0.1:8081/hs-admin/themes\"",
+    ] {
+        assert!(plain.contains(part), "{part}\n{plain}");
+    }
+    assert!(!plain.contains("notice error"));
+    let wrong = page(Some("The password is not yours."));
+    assert!(
+        wrong.contains(
+            "<div class=\"notice error\">The password is not yours.</div><h1>Delete Theme</h1>"
+        ),
+        "{wrong}"
+    );
+}

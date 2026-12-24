@@ -5,9 +5,10 @@
 //! password: deleting from hs-admin needs `EXTENSION_BROWSER_INSTALL` (ADR
 //! 0024's 2026-12-24 amendment).
 
-use hyscribe_kses::{esc_attr, esc_url};
+use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_render::kses::wp_kses_plugin_data;
 
+use crate::admin_bar::BarSite;
 use crate::list_table::wp_nonce_field;
 use crate::menu::Screen;
 use crate::page::{Page, Request, admin_page, wp_admin_notice};
@@ -100,6 +101,68 @@ pub fn confirmation(site: &dyn PostsSite, request: &Request, page: &Confirm) -> 
         screen,
         id: "plugins",
         title: "Plugins",
+        help: &[],
+        sidebar: "",
+        screen_options: "",
+        styles: &[],
+        scripts: &[],
+        late_scripts: &[],
+        script_data: &[],
+        script_after: &[],
+        late_styles: &[],
+        admin_head: "",
+        admin_footer: "",
+        footer_scripts: "",
+        content: &content,
+        canonical: request.canonical,
+        origin: request.origin,
+        view: None,
+    };
+    Answer::from_page(admin_page(site, &page, request.browser))
+}
+
+/// The theme a page asks to delete.
+pub struct ThemeConfirm<'a> {
+    /// Its name, as the Themes screen shows it.
+    pub name: &'a str,
+    /// Its folder's name, which `stylesheet` carries.
+    pub slug: &'a str,
+    /// An error to show above the question, as the wrong password.
+    pub error: Option<&'a str>,
+}
+
+/// The confirmation of `themes.php?action=delete`, which PHP carries out at
+/// once: HyScribe asks for the user's password first.
+pub fn theme_confirmation(site: &dyn PostsSite, request: &Request, page: &ThemeConfirm) -> Answer {
+    let uri = request.uri;
+    let error = page.error.map_or_else(String::new, |error| {
+        wp_admin_notice(error, "", "error", false, "")
+    });
+    let back = BarSite::admin_url(site, "themes.php");
+    let content = format!(
+        "<div class=\"wrap\">\n{error}<h1>Delete Theme</h1>\n<p>You are about to remove the following theme:</p>\n<ul class=\"ul-disc\">\n<li><strong>{}</strong></li>\n</ul>\n<p>Are you sure you want to delete these files?</p>\n<form method=\"post\" action=\"{}\" style=\"display:inline;\">\n{}\n<p><label for=\"pass\">Confirm with your password</label><br />\n<input type=\"password\" name=\"pwd\" id=\"pass\" class=\"regular-text\" autocomplete=\"current-password\" spellcheck=\"false\" required=\"required\" /></p>\n<input type=\"submit\" name=\"submit\" id=\"submit\" class=\"button\" value=\"Yes, delete these files\"  />\n</form>\n<form method=\"get\" action=\"{}\" style=\"display:inline;\">\n<input type=\"submit\" class=\"button\" value=\"No, return me to the theme list\"  />\n</form>\n</div>\n",
+        esc_html(page.name.as_bytes()),
+        text(&esc_url(uri.as_bytes())),
+        wp_nonce_field(
+            site,
+            &format!("delete-theme_{}", page.slug),
+            "_wpnonce",
+            uri
+        ),
+        text(&esc_url(back.as_bytes())),
+    );
+    let screen = Screen {
+        pagenow: "themes.php",
+        typenow: "",
+        taxonomy: "",
+        parent_file: Some("themes.php"),
+        submenu_file: None,
+        plugin_page: None,
+    };
+    let page = Page {
+        screen,
+        id: "themes",
+        title: "Themes",
         help: &[],
         sidebar: "",
         screen_options: "",

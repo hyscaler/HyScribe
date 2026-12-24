@@ -59,7 +59,7 @@ impl Classic {
     }
 
     /// The page's image counts, in the main loop while it runs.
-    fn loop_loading(&self) -> Loading {
+    pub(super) fn loop_loading(&self) -> Loading {
         let mut loading = self.loading.clone();
         loading.in_the_loop = self.in_the_loop;
         loading
@@ -82,7 +82,10 @@ impl Classic {
     /// none. An address, a comment, another default and the other arguments
     /// are not served.
     fn avatar(&self, scope: &Scope<'_>, args: &[Value]) -> Result<Value, Unserved> {
-        let id = match &args[0] {
+        let Some(first) = args.first() else {
+            return Err(Unserved);
+        };
+        let id = match first {
             Value::Int(id) => id.unsigned_abs(),
             Value::String(id) if !id.is_empty() && id.iter().all(u8::is_ascii_digit) => {
                 std::str::from_utf8(id)
@@ -435,6 +438,9 @@ impl Classic {
             ("the_privacy_policy_link", 0..=2) => self.privacy_policy_link(scope, args),
             // A tag that answers a value prints it, as `echo` would.
             _ => {
+                if let Some(printed) = self.header_print(scope, name, args) {
+                    return printed;
+                }
                 return self
                     .get(scope, name, args)
                     .map(|value| value.to_php_string());
@@ -605,7 +611,12 @@ impl Classic {
             ("get_the_privacy_policy_link", [] | [_] | [_, _]) => {
                 string(self.privacy_policy_link(scope, args))
             }
-            _ => return text_tag(name, args).unwrap_or(Err(Unserved)),
+            _ => {
+                return match self.header_get(scope, name, args) {
+                    Some(answer) => answer,
+                    None => text_tag(name, args).unwrap_or(Err(Unserved)),
+                };
+            }
         })
     }
 

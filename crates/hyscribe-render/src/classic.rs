@@ -24,6 +24,7 @@ use crate::theme::Theme;
 
 mod archives;
 mod comment_tags;
+mod header;
 mod inline_script;
 mod menus;
 mod mods;
@@ -66,6 +67,11 @@ pub struct Scope<'a> {
     /// Whether the theme supports a custom background that is not its
     /// default, which `body_class()` shows; not served without the mods.
     pub custom_background: &'a dyn Fn() -> Result<bool, Unserved>,
+    /// `get_theme_support( 'custom-header' )`'s first array, merged with the
+    /// defaults core adds; none when the theme has no custom header.
+    pub header: &'a dyn Fn() -> Option<Vec<(Key, Value)>>,
+    /// `get_theme_mod( $name, $default )`.
+    pub mods: &'a dyn Fn(&str, Value) -> Result<Value, Unserved>,
 }
 
 /// A classic theme's page: the main loop's place and what the page has
@@ -224,6 +230,13 @@ impl Classic {
             "is_page_template" => kind.is_some() && page_template(site, request, args.first()),
             "in_the_loop" => self.in_the_loop,
             "has_custom_logo" => logo(site, &self.theme.1).is_some(),
+            "has_header_image"
+            | "has_header_video"
+            | "has_custom_header"
+            | "is_header_video_active" => match self.header_get(scope, name, args) {
+                Some(Ok(Value::Bool(answer))) => answer,
+                _ => return Err(Unserved),
+            },
             // On an author's archive, naming an author is not ported.
             "is_author" => match request.archive {
                 Some(Archive::Author(..)) if args.first().is_some_and(|a| !a.is_empty()) => {

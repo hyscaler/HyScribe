@@ -423,6 +423,59 @@ add_filter(
 			$put( "get_theme_mod:$at", serialize( get_theme_mod( $name, $default ) ) );
 		}
 		$put( 'get_custom_logo', get_custom_logo() );
+		// The custom header: first for a theme without one, then with the
+		// support below, over theme mods answered by filter.
+		$header_tags = function ( $case, $mods ) use ( $put, $print, $bool ) {
+			foreach ( $mods as $name => $value ) {
+				add_filter( "theme_mod_$name", fn() => $value );
+			}
+			$at = "header:$case:";
+			$put( $at . 'get_header_image', serialize( get_header_image() ) );
+			$put( $at . 'has_header_image', $bool( has_header_image() ) );
+			$put( $at . 'get_header_textcolor', serialize( get_header_textcolor() ) );
+			$put( $at . 'display_header_text', $bool( display_header_text() ) );
+			$print( $at . 'header_image', fn() => header_image() );
+			$print( $at . 'header_textcolor', fn() => header_textcolor() );
+			$put( $at . 'get_custom_header', serialize( get_custom_header() ) );
+			$print( $at . 'the_header_image_tag', fn() => the_header_image_tag() );
+			$put( $at . 'has_custom_header', $bool( has_custom_header() ) );
+			$put( $at . 'is_header_video_active', $bool( is_header_video_active() ) );
+			$put( $at . 'has_header_video', $bool( has_header_video() ) );
+			$put( $at . 'get_header_video_url', serialize( get_header_video_url() ) );
+			$print( $at . 'the_header_video_url', fn() => the_header_video_url() );
+			if ( ! ( is_header_video_active() && has_header_video() ) ) {
+				$print( $at . 'the_custom_header_markup', fn() => the_custom_header_markup() );
+			}
+			foreach ( $mods as $name => $value ) {
+				remove_all_filters( "theme_mod_$name" );
+			}
+		};
+		$header_tags( 'none', array() );
+		add_theme_support(
+			'custom-header',
+			array(
+				'default-image'      => 'http://example.org/h.jpg',
+				'width'              => 1000,
+				'height'             => 250,
+				'default-text-color' => '336699',
+				'header-text'        => true,
+				'video'              => true,
+			)
+		);
+		add_theme_support( 'custom-header', array( '__jit' => true ) );
+		$header_tags( 'default', array() );
+		$header_tags( 'removed', array( 'header_image' => 'remove-header', 'header_textcolor' => 'blank' ) );
+		$header_tags( 'custom', array(
+			'header_image'      => 'https://cdn.example.org/a b.jpg?x=1&y=2',
+			'header_textcolor'  => 'ff0000',
+			'header_image_data' => array( 'url' => 'x', 'width' => '500', 'height' => '100.5', 'description' => 'd' ),
+		) );
+		$header_tags( 'random', array( 'header_image' => 'random-default-image' ) );
+		$header_tags( 'scheme', array( 'header_image' => '//cdn.example.org/b.png' ) );
+		$header_tags( 'bad', array( 'header_image' => 7 ) );
+		$header_tags( 'empty', array( 'header_image' => '' ) );
+		$header_tags( 'video', array( 'external_header_video' => 'https://example.org/v.mp4', 'header_image' => '' ) );
+		$header_tags( 'videos', array( 'external_header_video' => 'http://example.org/v.webm', 'header_video' => 0 ) );
 		echo implode( "\n", $out ), "\n";
 		exit;
 	},

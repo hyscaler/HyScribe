@@ -249,6 +249,71 @@ impl State {
         }
     }
 
+    /// `get_theme_support( 'custom-header' )`'s first array, once core's
+    /// `_custom_header_background_just_in_time()` has added the defaults:
+    /// the first value a theme gave an argument wins. None for a theme
+    /// that has no custom header.
+    fn header_support(&self) -> Option<Vec<(Key, Value)>> {
+        if !self.supports.iter().any(|known| known == "custom-header") {
+            return None;
+        }
+        let key = |name: &str| Key::from_php_string(name.as_bytes().to_vec());
+        let mut args: Vec<(Key, Value)> = Vec::new();
+        let added = self
+            .support_args
+            .iter()
+            .filter(|(feature, _)| feature == "custom-header");
+        for (_, given) in added {
+            for (name, value) in given.first().and_then(Value::as_array).unwrap_or_default() {
+                if *name != key("__jit") && !args.iter().any(|(known, _)| known == name) {
+                    args.push((name.clone(), value.clone()));
+                }
+            }
+        }
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        let defaults = [
+            ("default-image", text("")),
+            ("random-default", Value::Bool(false)),
+            ("width", Value::Int(0)),
+            ("height", Value::Int(0)),
+            ("flex-height", Value::Bool(false)),
+            ("flex-width", Value::Bool(false)),
+            ("default-text-color", text("")),
+            ("header-text", Value::Bool(true)),
+            ("uploads", Value::Bool(true)),
+            ("wp-head-callback", text("")),
+            ("admin-head-callback", text("")),
+            ("admin-preview-callback", text("")),
+            ("video", Value::Bool(false)),
+            ("video-active-callback", text("is_front_page")),
+        ];
+        for (name, value) in defaults {
+            if !args.iter().any(|(known, _)| *known == key(name)) {
+                args.push((key(name), value));
+            }
+        }
+        let set = |args: &mut Vec<(Key, Value)>, name: &str, value: Value| match args
+            .iter_mut()
+            .find(|(known, _)| *known == key(name))
+        {
+            Some((_, held)) => *held = value,
+            None => args.push((key(name), value)),
+        };
+        let empty = |args: &[(Key, Value)], name: &str| {
+            hyscribe_phpser::lookup(args, name).is_none_or(Value::is_empty)
+        };
+        if !empty(&args, "default-image") {
+            set(&mut args, "random-default", Value::Bool(false));
+        }
+        if empty(&args, "width") && empty(&args, "flex-width") {
+            set(&mut args, "flex-width", Value::Bool(true));
+        }
+        if empty(&args, "height") && empty(&args, "flex-height") {
+            set(&mut args, "flex-height", Value::Bool(true));
+        }
+        Some(args)
+    }
+
     /// `get_theme_support( 'custom-background', $key )`: the first value
     /// the theme gave the argument, `''` for one not given, as the defaults
     /// core adds after the theme's setup leave it.
@@ -944,12 +1009,17 @@ impl Theme {
         &self,
         tag: &dyn Fn(&mut Classic, &Scope<'_>) -> Result<Value, Unserved>,
     ) -> Result<Value, String> {
-        let (supports, menus, sidebars, defaults) = {
+        let (supports, menus, sidebars, (defaults, header)) = {
             let state = lock(&self.0);
             let registered = (state.locations(), state.sidebars.clone());
             let defaults =
                 ["default-color", "default-image"].map(|key| state.background_default(key));
-            (state.supports.clone(), registered.0, registered.1, defaults)
+            (
+                state.supports.clone(),
+                registered.0,
+                registered.1,
+                (defaults, state.header_support()),
+            )
         };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         self.on_page(&|classic, reads, shared| {
@@ -972,6 +1042,11 @@ impl Theme {
                 theme_json: shared.head.as_ref().is_some_and(|(g, _)| !g.base_layout()),
                 has_template: &has_template,
                 custom_background: &background,
+                header: &|| header.clone(),
+                mods: &|name, default| {
+                    let mods = self.held(&shared.site, reads).ok_or(Unserved)?;
+                    mods.get(reads, name, default)
+                },
             };
             tag(classic, &scope)
         })

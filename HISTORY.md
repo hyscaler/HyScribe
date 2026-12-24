@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Custom header tags for classic themes
+
+- `get_header_image()`, `has_header_image()`, `header_image()`, `get_header_image_tag()`, `the_header_image_tag()`, `get_custom_header()`, `has_custom_header()`, `get_header_textcolor()`, `header_textcolor()`, `display_header_text()`, the header video URL tags, `is_header_video_active()` and `the_custom_header_markup()` answer a classic theme's template as PHP does, from its own mods and declared `custom-header` support merged with the defaults core adds (the first value of an argument wins). A theme cannot register default headers here, so a random header of them is empty; the Customizer is not served. A random header of the uploaded images, a media library image, a default image with a directory pattern and a video shown with its script answer `invalid`.
+
 ## 2026-12-25: Login, logout and registration tags for classic themes
 
 - `wp_login_url()`, `wp_registration_url()`, `wp_logout_url()`, `wp_loginout()`, `wp_register()` and `is_user_logged_in()` answer a classic theme's template, with the filters `login_url`, `register_url`, `logout_url`, `loginout` and `register`. The logout link carries the logged in viewer's own `log-out` nonce, from the code the comment form's "Log out?" link uses; a visitor is given none, so `wp_logout_url()` is refused for one. A page that shows it is a logged in viewer's, which is never kept in the page cache.

@@ -4,6 +4,8 @@ Last updated: 2026-12-24
 
 ## Current phase
 
+**Custom header tags for classic themes (2026-12-25).** The header image, its markup, the text colour and the header video URL tags follow PHP for a theme with `custom-header` support (recorded for Hello Elementor and Twenty Twenty-One with the support added by the oracle), over the theme's mods.
+
 **Login and logout tags for classic themes (2026-12-25).** `wp_login_url()`, `wp_registration_url()`, `wp_logout_url()`, `wp_loginout()`, `wp_register()` and `is_user_logged_in()` follow PHP for a classic theme; the logout link has the viewer's own nonce.
 
 **get_avatar for classic themes (2026-12-25).** `get_avatar()` of a user ID follows PHP (recorded for Hello Elementor and Twenty Twenty-One) through the Avatar block's code and the avatar filters.

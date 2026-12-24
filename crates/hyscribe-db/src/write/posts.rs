@@ -199,16 +199,6 @@ impl Write<'_> {
         self.ids(query.bind(post_type).bind(status)).await
     }
 
-    /// `wp_get_custom_css_post()`'s query: the `custom_css` posts of any
-    /// status named `name`, newest first.
-    pub async fn custom_css_post_ids(&mut self, name: &[u8]) -> Result<Vec<u64>, DbError> {
-        let query = self.sql(
-            "SELECT ID FROM {prefix}posts WHERE post_type = 'custom_css' AND post_name = ? \
-             ORDER BY post_date DESC",
-        );
-        self.ids(query.bind(name)).await
-    }
-
     /// `block_core_calendar_update_has_published_posts()`'s query.
     pub async fn published_post_exists(&mut self) -> Result<bool, DbError> {
         let query = self.sql(

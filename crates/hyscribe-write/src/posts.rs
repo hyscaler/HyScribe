@@ -515,8 +515,8 @@ pub fn custom_css_none_kept(mods: &[(Key, Value)]) -> bool {
 
 /// `wp_get_custom_css_post()`'s lookup for the active theme `stylesheet`
 /// (named `name`), kept in its theme mod `custom_css_post_id`: the post, or
-/// `-1` once it found none. A post that is not published, or a second one
-/// of the name, is not ported.
+/// `-1` once it found none. The newest `custom_css` post of the theme's name
+/// counts, of any status.
 pub async fn custom_css_post_lookup(
     write: &mut Write<'_>,
     stylesheet: &str,
@@ -542,17 +542,7 @@ pub async fn custom_css_post_lookup(
         return Ok(kept);
     }
     let named = sanitize_title(stylesheet.as_bytes());
-    let post = match write.custom_css_post_ids(&named).await?[..] {
-        [] => None,
-        [id] => {
-            let post = existing(write, id).await?;
-            if post.status != "publish" {
-                return Err(Error::Unported("a custom CSS post that is not published"));
-            }
-            Some(id)
-        }
-        _ => return Err(Error::Unported("more than one custom CSS post")),
-    };
+    let post = write.custom_css_post_id(&named).await?;
     let value = post.map_or(Value::Int(-1), |id| Value::Int(id.cast_signed()));
     match mods.iter_mut().find(|(k, _)| *k == key) {
         Some((_, kept)) => *kept = value,

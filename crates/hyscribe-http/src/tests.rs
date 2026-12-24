@@ -5073,6 +5073,24 @@ fn the_options_the_host_reads_are_loaded_when_stored_with_autoload_off() {
 /// name, in `wordpress_saves`.
 #[tokio::test(flavor = "multi_thread")]
 async fn pages_of_options_stored_with_autoload_off_match_php() {
+    let _saves = admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let state = include_str!("../../../reference/pages/autoload-off.sql");
+    hyscribe_testkit::writes::run_sql(&db, state.to_string())
+        .await
+        .unwrap();
+    saves_changed();
+    let golden = include_str!("../tests/golden/pages-autoload-off.tsv");
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
+    assert_eq!(golden.lines().count(), 17);
+}
+
 /// The pages of `reference/pages/custom-css.list` over the `custom_css`
 /// posts of `reference/pages/custom-css.sql`: a block theme's Additional
 /// CSS goes into its global styles, after the theme's and before their own
@@ -5092,14 +5110,6 @@ async fn additional_css_pages_match_php() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    let state = include_str!("../../../reference/pages/autoload-off.sql");
-    hyscribe_testkit::writes::run_sql(&db, state.to_string())
-        .await
-        .unwrap();
-    saves_changed();
-    let golden = include_str!("../tests/golden/pages-autoload-off.tsv");
-    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
-    assert_eq!(golden.lines().count(), 17);
     let options = sqlx::mysql::MySqlConnectOptions::new()
         .host(&db.host)
         .port(db.port)

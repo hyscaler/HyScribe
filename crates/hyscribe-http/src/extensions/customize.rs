@@ -156,17 +156,6 @@ impl Setting {
         called.is_some_and(|answer| !answer.is_empty())
     }
 
-    /// The features the setting needs the theme to support
-    /// (`theme_supports`: one name or a list of them).
-    pub(crate) fn theme_supports(&self) -> Vec<String> {
-        let lossy = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
-        match self.0.args.get_str("theme_supports") {
-            Some(Value::Array(list)) => list.iter().map(|(_, name)| lossy(name)).collect(),
-            Some(Value::Null) | None => Vec::new(),
-            Some(single) => vec![lossy(single)],
-        }
-    }
-
     /// An argument as text, `default` where it is not given (PHP's
     /// `isset()` takes a null for not given).
     fn text(&self, key: &str, default: &str) -> String {

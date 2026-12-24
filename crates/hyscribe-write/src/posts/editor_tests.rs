@@ -236,39 +236,7 @@ async fn the_custom_css_lookup_is_kept_as_php_keeps_it() {
     };
     let fresh = hyscribe_phpser::unserialize(b"a:1:{s:18:\"custom_css_post_id\";i:-1;}").unwrap();
     assert_eq!(looked_up(renamed).await.unwrap(), fresh);
-    // A custom CSS post is found, and its ID kept.
-    let css = async |w: &mut Write<'_>, status: &str| {
-        let mut post = w.post(1).await.unwrap().unwrap();
-        post.post_type = "custom_css".into();
-        post.name = b"twentytwentyfive".to_vec();
-        post.status = status.into();
-        w.insert_post(&post).await.unwrap()
-    };
-    let found = rolled_back(async |w| {
-        let id = css(w, "publish").await;
-        let post = custom_css_post_lookup(w, THEME.0, THEME.1).await?;
-        let mods = crate::options::get_option(w, "theme_mods_twentytwentyfive").await?;
-        Ok((id, post, mods))
-    })
-    .await
-    .unwrap();
-    assert_eq!(found.1, Some(found.0));
-    let id = Value::Int(found.0.cast_signed());
-    let mod_id = (crate::themes::key("custom_css_post_id"), id);
-    assert_eq!(found.2, Value::Array(vec![mod_id]));
-    // A post that is not published, or a second one, is not ported.
-    assert!(unported(
-        looked_up(async |w| {
-            css(w, "draft").await;
-        })
-        .await
-    ));
-    let twice = async |w: &mut Write<'_>| {
-        css(w, "publish").await;
-        css(w, "publish").await;
-    };
-    assert!(unported(looked_up(twice).await));
-    // A custom CSS post is the lookup's finding, the newest of two.
+    // A custom CSS post is found, and its ID kept, the newest of two.
     let css = async |w: &mut Write<'_>| {
         let mut post = w.post(1).await.unwrap().unwrap();
         post.post_type = "custom_css".into();
@@ -285,23 +253,25 @@ async fn the_custom_css_lookup_is_kept_as_php_keeps_it() {
         w.insert_post(&post).await.unwrap();
         set(w, "ext_css_newest", newest.to_string().as_bytes()).await;
     };
-    let (newest, found) = rolled_back(async |w| {
+    let found = rolled_back(async |w| {
         css(w).await;
         let newest = crate::options::get_option(w, "ext_css_newest")
             .await?
             .to_int();
-        custom_css_post_lookup(w, THEME.0, THEME.1).await?;
+        let looked = custom_css_post_lookup(w, THEME.0, THEME.1).await?;
         let mods = crate::options::get_option(w, "theme_mods_twentytwentyfive").await?;
-        Ok((newest, mods))
+        Ok((newest, looked, mods))
     })
     .await
     .unwrap();
-    let found = found.as_array().unwrap();
+    let (newest, looked, mods_found) = found;
+    assert_eq!(looked, Some(newest.cast_unsigned()));
+    let found = mods_found.as_array().unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].1, Value::Int(newest));
     // Unless the lookup was kept.
     let kept = async |w: &mut Write<'_>| {
-        css(w, "publish").await;
+        css(w).await;
         set(w, "theme_mods_twentytwentyfive", mods("i:-1;").as_bytes()).await;
     };
     assert_eq!(looked_up(kept).await.unwrap(), parsed("i:-1;"));

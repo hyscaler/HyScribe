@@ -567,24 +567,6 @@ async fn reads_posts_inside_an_action() {
     write.update_post(1, &trashed).await.unwrap();
     assert!(!write.published_post_exists().await.unwrap());
     assert_eq!(write.status_post_ids("post", "trash").await.unwrap(), [1]);
-    let mut css = write.post(1).await.unwrap().unwrap();
-    css.post_type = "custom_css".into();
-    css.name = b"theme".to_vec();
-    css.status = "publish".into();
-    let first = write.insert_post(&css).await.unwrap();
-    css.date = "2030-01-01 00:00:00".into();
-    let second = write.insert_post(&css).await.unwrap();
-    assert_eq!(
-        write.custom_css_post_ids(b"theme").await.unwrap(),
-        [second, first]
-    );
-    assert!(
-        write
-            .custom_css_post_ids(b"other")
-            .await
-            .unwrap()
-            .is_empty()
-    );
     assert_eq!(
         write
             .trashed_post_ids_named(b"hello-world", 0)
@@ -1587,7 +1569,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.object_meta_ids(meta, 1).await.err()),
         alone!(w.trashed_post_ids_named(b"n", 1).await.err()),
         alone!(w.status_post_ids("post", "trash").await.err()),
-        alone!(w.custom_css_post_ids(b"n").await.err()),
+        alone!(w.custom_css_post_id(b"n").await.err()),
         alone!(w.revision_ids(1).await.err()),
         alone!(w.object_meta(meta, 1).await.err()),
         alone!(w.user(1).await.err()),
@@ -3082,6 +3064,8 @@ async fn options_stored_with_autoload_off_are_loaded_when_the_host_reads_them() 
     db.flush();
     let options = db.autoload_options().await.unwrap();
     assert_eq!(options["page_on_front"], b"direct");
+}
+
 /// The newest `custom_css` post of the theme's name, of any status.
 #[tokio::test]
 async fn finds_the_newest_additional_css_post() {

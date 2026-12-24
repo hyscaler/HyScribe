@@ -844,3 +844,9 @@ async fn a_taxonomy_s_own_count_callback_runs_in_place_of_core_s() {
     })
     .await;
 }
+
+/// Classic menus count published `nav_menu_item` posts.
+#[test]
+fn nav_menu_counts_menu_items() {
+    assert_eq!(Taxonomy::counted("nav_menu"), ["nav_menu_item"]);
+}

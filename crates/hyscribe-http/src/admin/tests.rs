@@ -3345,11 +3345,12 @@ async fn settings_screens_read_options_stored_with_autoload_off() {
         let differ: Vec<_> = off
             .lines()
             .zip(loaded.lines())
-            // The clock lines tick.
+            // The clock lines and the formats' samples tick.
             .filter(|(a, b)| a != b && !a.contains("time is <code>"))
+            .filter(|(a, _)| !a.contains("date-time-text"))
             .collect();
         assert!(differ.is_empty(), "{differ:#?}");
-        assert_eq!(off.len(), loaded.len());
+        assert_eq!(off.lines().count(), loaded.lines().count());
     }
 }
 

@@ -15,14 +15,17 @@ use crate::core_blocks::{custom_logo, logo};
 use crate::link::rest_url;
 use crate::media::Loading;
 use crate::navigation::{NavMenu, NavMenuArgs, Printed, has_location, wp_nav_menu};
+use crate::pages::wp_page_menu;
 use crate::permalinks::Permalinks;
 use crate::post::{body_classes, page_template_slug};
 use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
+use crate::template::Renderer;
 use crate::theme::Theme;
 
 mod archives;
 mod comment_tags;
 mod inline_script;
+mod menus;
 mod mods;
 mod navigation;
 mod search_form;
@@ -320,6 +323,12 @@ impl Classic {
                 match wp_nav_menu(site, request, &args, &mut self.printed) {
                     NavMenu::Printed(markup) => Ok(Value::String(markup)),
                     NavMenu::False => Ok(Value::Bool(false)),
+                    NavMenu::PageMenu(array) => {
+                        let context = Renderer::new(scope.theme, site, request).context;
+                        wp_page_menu(&context, &array)
+                            .map(Value::String)
+                            .ok_or(Unserved)
+                    }
                     NavMenu::NotPorted => Err(Unserved),
                 }
             }

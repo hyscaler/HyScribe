@@ -279,6 +279,14 @@ impl Classic {
                     false => Vec::new(),
                 }
             }
+            ("wp_list_pages", 0 | 1) => {
+                let (markup, echo) = self.list_pages(scope, args.first())?;
+                if echo { markup } else { Vec::new() }
+            }
+            ("wp_page_menu", 0 | 1) => {
+                let (markup, echo) = self.page_menu(scope, args.first())?;
+                if echo { markup } else { Vec::new() }
+            }
             ("comments_popup_link", 0..=5) => self.comments_popup_link(scope, args)?,
             ("comment_form", 0..=2) => {
                 // Another post's form, and the old XHTML one, are not ported.
@@ -444,6 +452,14 @@ impl Classic {
                 string(apply_filters("author_link", link, &args))
             }
             ("paginate_links", [] | [_]) => paginate_links_tag(scope, args.first())?,
+            ("wp_list_pages", [] | [_]) => {
+                let (markup, echo) = self.list_pages(scope, args.first())?;
+                if echo { Value::Null } else { string(markup) }
+            }
+            ("wp_page_menu", [] | [_]) => {
+                let (markup, echo) = self.page_menu(scope, args.first())?;
+                if echo { Value::Null } else { string(markup) }
+            }
             ("get_comment_pages_count", []) => Value::Int(self.comment_pages_count()),
             ("get_previous_comments_link", [] | [_]) => self
                 .previous_comments_link(scope, args)

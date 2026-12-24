@@ -237,6 +237,45 @@ add_filter(
 			$print( $at . 'comments_popup_link', fn() => comments_popup_link() );
 			$print( $at . 'comments_popup_link:args', fn() => comments_popup_link( 'none', 'one', '% many', 'css-class', 'off' ) );
 			$print( $at . 'comments_popup_link:class', fn() => comments_popup_link( false, false, false, 'a "b"' ) );
+			$pages = array(
+				'default'      => array(),
+				'plain'        => array( 'title_li' => '' ),
+				'depth1'       => array( 'title_li' => '', 'depth' => 1 ),
+				'flat'         => array( 'title_li' => '', 'depth' => -1 ),
+				'depth2'       => array( 'title_li' => '', 'depth' => 2 ),
+				'dates'        => array( 'title_li' => '', 'show_date' => 'modified', 'date_format' => 'Y-m-d' ),
+				'created'      => array( 'title_li' => 'Made', 'show_date' => 'created', 'date_format' => 'j F' ),
+				'exclude'      => array( 'title_li' => '', 'exclude' => '970, 974 x' ),
+				'sorted'       => array( 'title_li' => '', 'sort_column' => 'post_title' ),
+				'spans'        => array( 'title_li' => '', 'link_before' => '<span>', 'link_after' => '</span>' ),
+				'discard'      => array( 'title_li' => '', 'item_spacing' => 'discard' ),
+				'badspacing'   => array( 'title_li' => '', 'item_spacing' => 'nope' ),
+			);
+			foreach ( $pages as $name => $page_args ) {
+				$page_args['echo'] = false;
+				$put( $at . "wp_list_pages:$name", serialize( wp_list_pages( $page_args ) ) );
+			}
+			$put( $at . 'wp_list_pages:string', serialize( wp_list_pages( 'title_li=&depth=1&echo=0' ) ) );
+			$print( $at . 'wp_list_pages:print', fn() => wp_list_pages( array( 'title_li' => '' ) ) );
+			$print( $at . 'wp_list_pages:print-default', fn() => wp_list_pages() );
+			$menus = array(
+				'default'  => array(),
+				'home'     => array( 'show_home' => true ),
+				'words'    => array( 'show_home' => 'Start', 'link_before' => '<i>', 'link_after' => '</i>' ),
+				'classes'  => array( 'menu_class' => 'a "b"', 'menu_id' => 'main', 'container' => 'nav' ),
+				'ul'       => array( 'container' => 'ul', 'before' => '', 'after' => '' ),
+				'spacing'  => array( 'item_spacing' => 'preserve', 'depth' => 1 ),
+				'nocontain' => array( 'container' => '' ),
+				'sorted'   => array( 'sort_column' => 'post_title', 'exclude' => '2' ),
+			);
+			foreach ( $menus as $name => $menu_args ) {
+				$menu_args['echo'] = false;
+				$put( $at . "wp_page_menu:$name", serialize( wp_page_menu( $menu_args ) ) );
+			}
+			$print( $at . 'wp_page_menu:print', fn() => wp_page_menu() );
+			$print( $at . 'wp_nav_menu:fallback', fn() => wp_nav_menu( array( 'theme_location' => 'nowhere' ) ) );
+			$print( $at . 'wp_nav_menu:fallback-args', fn() => wp_nav_menu( array( 'theme_location' => 'nowhere', 'container_class' => 'c', 'menu_class' => 'm', 'menu_id' => 'i', 'link_before' => '<b>', 'depth' => 1 ) ) );
+			$print( $at . 'wp_nav_menu:fallback-ul', fn() => wp_nav_menu( array( 'theme_location' => 'nowhere', 'container' => 'ul' ) ) );
 			$print( $at . 'comment_form:args', fn() => comment_form( array(
 				'title_reply'          => 'Say <b>more</b>',
 				'label_submit'         => 'Send',

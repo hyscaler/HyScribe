@@ -7,8 +7,8 @@
 //! the arguments as `WP_Term` without `term_group` and `term_taxonomy_id`.
 //! `nav_menu_item_args` is handed the arguments of each item and what it
 //! answers is what that item is printed with, the next item starting from
-//! the menu's again. `fallback_cb` is `false` or `wp_page_menu`, which is
-//! not ported.
+//! the menu's again. `fallback_cb` is `false` or `wp_page_menu`, which
+//! the caller prints from the arguments; another callback is not ported.
 
 use std::any::Any;
 
@@ -42,8 +42,10 @@ pub struct NavMenuArgs {
     pub menu_class: Vec<u8>,
     /// `menu_id`.
     pub menu_id: Vec<u8>,
-    /// `fallback_cb`: `wp_page_menu` when true, none when false.
+    /// `fallback_cb`: a callback when true, none when false.
     pub fallback: bool,
+    /// `fallback_cb` is `wp_page_menu`.
+    pub page_menu: bool,
     /// `before`.
     pub before: Vec<u8>,
     /// `after`.
@@ -136,6 +138,7 @@ impl NavMenuArgs {
             menu_class: Vec::new(),
             menu_id: Vec::new(),
             fallback: false,
+            page_menu: false,
             before: Vec::new(),
             after: Vec::new(),
             link_before: Vec::new(),
@@ -156,7 +159,10 @@ impl NavMenuArgs {
                 b"container_aria_label" => args.container_aria_label = bytes,
                 b"menu_class" => args.menu_class = bytes,
                 b"menu_id" => args.menu_id = bytes,
-                b"fallback_cb" => args.fallback = !value.is_empty(),
+                b"fallback_cb" => {
+                    args.fallback = !value.is_empty();
+                    args.page_menu = bytes == b"wp_page_menu";
+                }
                 b"before" => args.before = bytes,
                 b"after" => args.after = bytes,
                 b"link_before" => args.link_before = bytes,
@@ -215,8 +221,23 @@ pub enum NavMenu {
     Printed(Vec<u8>),
     /// `false`: no menu, or no items to print.
     False,
+    /// No menu to print: `wp_page_menu()` prints the pages from these
+    /// arguments, as `(array) $args`.
+    PageMenu(Vec<(Key, Value)>),
     /// A fallback, an item or a format that is not ported.
     NotPorted,
+}
+
+/// Why `menu()` stops: what is not ported, or the fallback callback.
+enum Stop {
+    NotPorted,
+    PageMenu,
+}
+
+impl From<NotPorted> for Stop {
+    fn from(_: NotPorted) -> Stop {
+        Stop::NotPorted
+    }
 }
 
 /// What the request printed before, which `wp_nav_menu()`'s static list
@@ -239,7 +260,8 @@ pub fn wp_nav_menu(
     match menu(site, request, args, printed) {
         Ok(Some(markup)) => NavMenu::Printed(markup),
         Ok(None) => NavMenu::False,
-        Err(NotPorted) => NavMenu::NotPorted,
+        Err(Stop::PageMenu) => NavMenu::PageMenu(args.array.clone()),
+        Err(Stop::NotPorted) => NavMenu::NotPorted,
     }
 }
 
@@ -248,7 +270,7 @@ fn menu(
     request: &Request,
     args: &NavMenuArgs,
     printed: &mut Printed,
-) -> Result<Option<Vec<u8>>, NotPorted> {
+) -> Result<Option<Vec<u8>>, Stop> {
     let all = site.taxonomy_terms("nav_menu");
     let location = String::from_utf8_lossy(&args.theme_location);
     let located = !is_empty_string(&args.theme_location);
@@ -273,7 +295,11 @@ fn menu(
     }
     let empty = items.as_ref().is_some_and(Vec::is_empty);
     if (menu.is_none() || (empty && !located)) && args.fallback {
-        return Err(NotPorted);
+        return Err(if args.page_menu {
+            Stop::PageMenu
+        } else {
+            Stop::NotPorted
+        });
     }
     let Some(menu) = menu else {
         return Ok(None);
@@ -293,7 +319,7 @@ fn menu(
     let items = menu_objects::filtered(sorted(items), &object);
     let walked = walker.walk(items, args.depth);
     printed.items = walker.used;
-    let wrap_id = wrap_id(args, &menu, &printed.menus).ok_or(NotPorted)?;
+    let wrap_id = wrap_id(args, &menu, &printed.menus).ok_or(Stop::NotPorted)?;
     printed.menus.push(wrap_id.clone());
     let walked = text_filter("wp_nav_menu_items", walked, &object);
     let slugged = format!("wp_nav_menu_{}_items", String::from_utf8_lossy(&menu.slug));
@@ -314,7 +340,7 @@ fn menu(
             &walked,
         ],
     )
-    .ok_or(NotPorted)?;
+    .ok_or(Stop::NotPorted)?;
     let markup = match container {
         Some(open) => [open, wrapped, [b"</", &args.container[..], b">"].concat()].concat(),
         None => wrapped,

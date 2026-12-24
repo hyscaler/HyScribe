@@ -937,6 +937,136 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
             at("comments_popup_link:class"),
             call_print("comments_popup_link", classed)
         );
+        type Entries<'a> = Vec<(&'a str, Value)>;
+        let pages: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("plain", vec![("title_li", text(""))]),
+            ("depth1", vec![("title_li", text("")), ("depth", int(1))]),
+            ("flat", vec![("title_li", text("")), ("depth", int(-1))]),
+            ("depth2", vec![("title_li", text("")), ("depth", int(2))]),
+            (
+                "dates",
+                vec![
+                    ("title_li", text("")),
+                    ("show_date", text("modified")),
+                    ("date_format", text("Y-m-d")),
+                ],
+            ),
+            (
+                "created",
+                vec![
+                    ("title_li", text("Made")),
+                    ("show_date", text("created")),
+                    ("date_format", text("j F")),
+                ],
+            ),
+            (
+                "exclude",
+                vec![("title_li", text("")), ("exclude", text("970, 974 x"))],
+            ),
+            (
+                "sorted",
+                vec![("title_li", text("")), ("sort_column", text("post_title"))],
+            ),
+            (
+                "spans",
+                vec![
+                    ("title_li", text("")),
+                    ("link_before", text("<span>")),
+                    ("link_after", text("</span>")),
+                ],
+            ),
+            (
+                "discard",
+                vec![("title_li", text("")), ("item_spacing", text("discard"))],
+            ),
+            (
+                "badspacing",
+                vec![("title_li", text("")), ("item_spacing", text("nope"))],
+            ),
+        ];
+        for (name, mut page_args) in pages {
+            page_args.push(("echo", Value::Bool(false)));
+            ser!(
+                at(&format!("wp_list_pages:{name}")),
+                call("wp_list_pages", vec![array(&page_args)])
+            );
+        }
+        ser!(
+            at("wp_list_pages:string"),
+            call("wp_list_pages", vec![text("title_li=&depth=1&echo=0")])
+        );
+        put!(
+            at("wp_list_pages:print"),
+            call_print("wp_list_pages", vec![array(&[("title_li", text(""))])])
+        );
+        put!(
+            at("wp_list_pages:print-default"),
+            print("wp_list_pages", &[])
+        );
+        let menus: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("home", vec![("show_home", Value::Bool(true))]),
+            (
+                "words",
+                vec![
+                    ("show_home", text("Start")),
+                    ("link_before", text("<i>")),
+                    ("link_after", text("</i>")),
+                ],
+            ),
+            (
+                "classes",
+                vec![
+                    ("menu_class", text("a \"b\"")),
+                    ("menu_id", text("main")),
+                    ("container", text("nav")),
+                ],
+            ),
+            (
+                "ul",
+                vec![
+                    ("container", text("ul")),
+                    ("before", text("")),
+                    ("after", text("")),
+                ],
+            ),
+            (
+                "spacing",
+                vec![("item_spacing", text("preserve")), ("depth", int(1))],
+            ),
+            ("nocontain", vec![("container", text(""))]),
+            (
+                "sorted",
+                vec![("sort_column", text("post_title")), ("exclude", text("2"))],
+            ),
+        ];
+        for (name, mut menu_args) in menus {
+            menu_args.push(("echo", Value::Bool(false)));
+            ser!(
+                at(&format!("wp_page_menu:{name}")),
+                call("wp_page_menu", vec![array(&menu_args)])
+            );
+        }
+        put!(at("wp_page_menu:print"), print("wp_page_menu", &[]));
+        let nowhere = |extra: Vec<(&str, Value)>| {
+            let mut args = vec![("theme_location", text("nowhere"))];
+            args.extend(extra);
+            call_print("wp_nav_menu", vec![array(&args)])
+        };
+        put!(at("wp_nav_menu:fallback"), nowhere(vec![]));
+        let more = vec![
+            ("container_class", text("c")),
+            ("menu_class", text("m")),
+            ("menu_id", text("i")),
+            ("link_before", text("<b>")),
+            ("depth", int(1)),
+        ];
+        put!(at("wp_nav_menu:fallback-args"), nowhere(more));
+        put!(
+            at("wp_nav_menu:fallback-ul"),
+            nowhere(vec![("container", text("ul"))])
+        );
         let fields = array(&[
             ("author", text("<p>Name <input name=\"author\" /></p>")),
             ("email", text("<p>Mail <input name=\"email\" /></p>")),
@@ -1174,6 +1304,11 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             None => {
                 let config = if fields[0].starts_with("_tags=content") {
                     content.clone()
+                } else if fields[0].starts_with("_tags=pages") {
+                    content_db(include_str!(
+                        "../../../../../reference/theme-tags/pages.sql"
+                    ))
+                    .await
                 } else if fields[0].starts_with("_tags=protected") {
                     content_db(include_str!(
                         "../../../../../reference/theme-tags/protected.sql"
@@ -1279,7 +1414,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         assert_eq!(expected.len(), got.len(), "{path}");
         pages += 1;
     }
-    assert_eq!(pages, 147);
+    assert_eq!(pages, 154);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -1806,9 +1941,10 @@ async fn parts_are_found_as_locate_template_finds_them() {
                 ))
             })
         });
-        // No menu falls back to `wp_page_menu()`, which is not ported.
+        // No menu falls back to `wp_page_menu()`.
         let menu = theme.answer(&ThemeCall::Get("wp_nav_menu".into(), Vec::new()));
-        assert_eq!(menu, Err(UNSERVED.into()));
+        let menu = menu.unwrap();
+        assert!(matches!(&menu, Value::String(html) if html.starts_with(b"<div class=\"menu\"><ul>\n<li")));
         let none = theme.answer(&ThemeCall::Conditional("is_none".into(), Vec::new()));
         assert_eq!(none, Err(UNSERVED.into()));
         assert!(theme.end(Ok(Vec::new())).is_ok());
@@ -3683,6 +3819,48 @@ async fn is_author_naming_an_author_is_refused() {
             b"Author: <span>admin</span>"
         ]
     );
+}
+
+/// The page list tags take an array or a query string and refuse what picks
+/// other pages; with `echo` off the printed tag has nothing to print.
+#[tokio::test(flavor = "multi_thread")]
+async fn page_list_tags_refuse_what_is_not_ported() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = content_db("SELECT 1;").await;
+    let site = site_on(&db, "template=hello-elementor&stylesheet=hello-elementor").await;
+    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
+    let raw = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
+    let quiet = array(&[("echo", Value::Bool(false)), ("title_li", text(""))]);
+    let answers = on_page(
+        &site,
+        "/",
+        (true, true),
+        vec![
+            raw("wp_list_pages", vec![Value::Int(3)]),
+            raw("wp_list_pages", vec![array(&[("child_of", Value::Int(3))])]),
+            raw("wp_list_pages", vec![quiet.clone()]),
+            raw("wp_page_menu", vec![Value::Bool(true)]),
+            raw("wp_page_menu", vec![array(&[("walker", text("x"))])]),
+            raw("wp_page_menu", vec![quiet]),
+            raw("wp_list_pages", vec![Value::Null]),
+            raw(
+                "wp_nav_menu",
+                vec![array(&[
+                    ("theme_location", text("nowhere")),
+                    ("fallback_cb", text("my_fallback")),
+                ])],
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(answers[0], unserved);
+    assert_eq!(answers[1], unserved);
+    assert_eq!(answers[2], b"");
+    assert_eq!(answers[3], unserved);
+    assert_eq!(answers[4], unserved);
+    assert_eq!(answers[5], b"");
+    assert!(answers[6].starts_with(b"<li class=\"pagenav\">Pages<ul>"));
+    assert_eq!(answers[7], unserved);
 }
 
 /// The tags' arguments and the states the pages of `tags.php` do not

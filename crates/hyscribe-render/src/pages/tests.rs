@@ -1,0 +1,425 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use std::sync::{Arc, Mutex};
+
+use hyscribe_model::hooks::{Dispatch, scoped};
+
+use super::*;
+use crate::fixture::DefaultInstall;
+use crate::site::{Request, Site};
+use crate::theme::twentytwentyfive;
+
+/// The default install with pages of its own and some options.
+struct Tree {
+    base: DefaultInstall,
+    pages: Vec<Post>,
+    options: Vec<(&'static str, &'static [u8])>,
+}
+
+impl Site for Tree {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        match self.options.iter().find(|(known, _)| *known == name) {
+            Some((_, value)) => Some(value.to_vec()),
+            None => self.base.option(name),
+        }
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        self.base.home_url()
+    }
+
+    fn post(&self, id: u64) -> Option<Post> {
+        self.pages
+            .iter()
+            .find(|page| page.id == id)
+            .cloned()
+            .or_else(|| self.base.post(id))
+    }
+
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.base.post_terms(post_id, taxonomy)
+    }
+
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.base.post_meta(post_id, key)
+    }
+
+    fn query(&self, query: &PostQuery) -> Vec<Post> {
+        let mut pages = self.pages.clone();
+        pages.retain(|page| !query.exclude.contains(&page.id));
+        pages
+    }
+}
+
+fn page(id: u64, parent: u64, title: &str) -> Post {
+    Post {
+        id,
+        parent,
+        title: title.as_bytes().to_vec(),
+        post_type: "page".into(),
+        status: "publish".into(),
+        date: "2026-03-04 05:06:07".into(),
+        modified: "2027-01-02 03:04:05".into(),
+        ..Post::default()
+    }
+}
+
+fn tree(options: Vec<(&'static str, &'static [u8])>) -> Tree {
+    Tree {
+        base: DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        pages: vec![
+            page(10, 0, "Top"),
+            page(11, 10, "Child"),
+            page(12, 11, "Grand"),
+            page(13, 99, "Orphan"),
+            page(14, 0, ""),
+        ],
+        options,
+    }
+}
+
+fn text(value: &str) -> Value {
+    Value::String(value.into())
+}
+
+fn args(pairs: &[(&str, Value)]) -> Vec<(Key, Value)> {
+    named(
+        pairs
+            .iter()
+            .map(|(name, value)| (*name, value.clone()))
+            .collect(),
+    )
+}
+
+/// `run` over a context for `query` on `site`, hooks answered by `dispatch`.
+fn with<R>(
+    site: &Tree,
+    query: &str,
+    dispatch: Option<Arc<dyn Dispatch>>,
+    run: impl FnOnce(&Context<'_>) -> R,
+) -> R {
+    let theme = twentytwentyfive();
+    let request: Request = site.base.request(query);
+    let context = Context {
+        theme: &theme,
+        site,
+        request: &request,
+        post_id: None,
+        query: None,
+        comment: None,
+        comment_depth: 0,
+        comment_held: false,
+        terms: Default::default(),
+        loading: Default::default(),
+        oembeds: Default::default(),
+        alternation: Default::default(),
+        passwords: Default::default(),
+        cookie_checks: Default::default(),
+    };
+    match dispatch {
+        Some(dispatch) => scoped(&dispatch, || run(&context)),
+        None => run(&context),
+    }
+}
+
+fn listed(pairs: &[(&str, Value)]) -> String {
+    let site = tree(vec![]);
+    let given = args(pairs);
+    let html = with(&site, "", None, |context| list_pages(context, &given));
+    String::from_utf8(html.unwrap()).unwrap()
+}
+
+/// Every level, one level, a flat list, a limit, and what a depth below
+/// minus one lists.
+#[test]
+fn depth_decides_what_is_listed() {
+    let all = listed(&[("title_li", text(""))]);
+    assert!(all.contains("<ul class='children'>\n\t<li class=\"page_item page-item-11"));
+    assert!(all.contains("page-item-13"), "orphans follow, flat: {all}");
+    let flat = listed(&[("title_li", text("")), ("depth", Value::Int(-1))]);
+    assert!(!flat.contains("children'"));
+    assert!(flat.contains("page-item-12"));
+    let one = listed(&[("title_li", text("")), ("depth", Value::Int(1))]);
+    assert!(!one.contains("page-item-11") && !one.contains("page-item-13"));
+    assert!(one.contains("page_item_has_children"));
+    let two = listed(&[("title_li", text("")), ("depth", Value::Int(2))]);
+    assert!(two.contains("page-item-11") && !two.contains("page-item-12"));
+    let none = listed(&[("title_li", text("")), ("depth", Value::Int(-2))]);
+    assert_eq!(none, "");
+}
+
+/// The title item wraps the list, an untitled page is named by its ID, a
+/// date follows by its argument and `item_spacing` keeps or drops the
+/// white space.
+#[test]
+fn the_list_is_wrapped_and_dated() {
+    let wrapped = listed(&[("depth", Value::Int(1))]);
+    assert!(wrapped.starts_with("<li class=\"pagenav\">Pages<ul>"));
+    assert!(wrapped.ends_with("</ul></li>"));
+    assert!(wrapped.contains(">#14 (no title)</a>"));
+    let modified = listed(&[
+        ("title_li", text("")),
+        ("depth", Value::Int(1)),
+        ("show_date", text("modified")),
+        ("date_format", text("Y")),
+    ]);
+    assert!(modified.contains("Top</a> 2027</li>"));
+    let created = listed(&[
+        ("title_li", text("")),
+        ("depth", Value::Int(1)),
+        ("show_date", text("1")),
+        ("date_format", text("Y")),
+    ]);
+    assert!(created.contains("Top</a> 2026</li>"));
+    let discard = listed(&[("title_li", text("")), ("item_spacing", text("discard"))]);
+    assert!(!discard.contains('\n') && !discard.contains('\t'));
+    let spans = listed(&[
+        ("title_li", text("")),
+        ("depth", Value::Int(1)),
+        ("link_before", text("<b>")),
+        ("link_after", text("</b>")),
+    ]);
+    assert!(spans.contains("<b>Top</b></a>"));
+}
+
+/// An argument that picks other pages, or another walker or order, is not
+/// ported.
+#[test]
+fn arguments_that_pick_other_pages_are_not_ported() {
+    let site = tree(vec![]);
+    for (name, value) in [
+        ("child_of", Value::Int(3)),
+        ("authors", text("1")),
+        ("walker", text("Walker_X")),
+        ("include", text("1")),
+        ("post_status", text("draft")),
+        ("sort_order", text("DESC")),
+    ] {
+        let given = args(&[(name, value)]);
+        let html = with(&site, "", None, |context| list_pages(context, &given));
+        assert_eq!(html, None, "{name}");
+    }
+    let given = args(&[("sort_order", text("ASC")), ("child_of", Value::Int(0))]);
+    assert!(with(&site, "", None, |context| list_pages(context, &given)).is_some());
+}
+
+/// Pages that are listed none leave no wrapper, and the current page, its
+/// ancestors and parent are marked.
+#[test]
+fn the_current_page_is_marked() {
+    let site = tree(vec![]);
+    let given = args(&[("title_li", text(""))]);
+    let mut request = site.base.request("");
+    request.singular = true;
+    request.queried_object_id = 12;
+    request.home = false;
+    let theme = twentytwentyfive();
+    let context = Context {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        post_id: None,
+        query: None,
+        comment: None,
+        comment_depth: 0,
+        comment_held: false,
+        terms: Default::default(),
+        loading: Default::default(),
+        oembeds: Default::default(),
+        alternation: Default::default(),
+        passwords: Default::default(),
+        cookie_checks: Default::default(),
+    };
+    let html = String::from_utf8(list_pages(&context, &given).unwrap()).unwrap();
+    assert!(html.contains("page-item-10 page_item_has_children current_page_ancestor\""));
+    assert!(html.contains(
+        "page-item-11 page_item_has_children current_page_ancestor current_page_parent\""
+    ));
+    assert!(html.contains(
+        "current_page_item\"><a href=\"http://127.0.0.1:8081/?page_id=12\" aria-current=\"page\""
+    ));
+    let empty = Tree {
+        pages: Vec::new(),
+        ..tree(vec![])
+    };
+    let none = with(&empty, "", None, |context| list_pages(context, &given));
+    assert_eq!(none, Some(Vec::new()));
+}
+
+/// A page menu: its container, the home item, the exclusion of the page
+/// that is the front page, and a container it makes up.
+#[test]
+fn a_page_menu_is_wrapped() {
+    let site = tree(vec![("show_on_front", b"page"), ("page_on_front", b"13")]);
+    let menu = |pairs: &[(&str, Value)]| {
+        let given = args(pairs);
+        let html = with(&site, "", None, |context| wp_page_menu(context, &given));
+        String::from_utf8(html.unwrap()).unwrap()
+    };
+    let plain = menu(&[("depth", Value::Int(1))]);
+    assert!(plain.starts_with("<div class=\"menu\"><ul><li class=\"page_item page-item-10"));
+    assert!(plain.ends_with("</ul></div>"));
+    let home = menu(&[("depth", Value::Int(1)), ("show_home", Value::Bool(true))]);
+    assert!(home.contains(
+        "<ul><li class=\"current_page_item\"><a href=\"http://127.0.0.1:8081/\">Home</a></li>"
+    ));
+    assert!(
+        !home.contains("page-item-13"),
+        "the front page is left out: {home}"
+    );
+    for one in [Value::Int(1), text("1")] {
+        let shown = menu(&[("depth", Value::Int(1)), ("show_home", one)]);
+        assert!(shown.contains(">Home</a>"));
+    }
+    let named = menu(&[
+        ("depth", Value::Int(1)),
+        ("show_home", text("Start")),
+        ("exclude", text("10")),
+        ("link_before", text("<i>")),
+    ]);
+    assert!(named.contains("<i>Start</a>"));
+    assert!(named.contains("page-item-14"));
+    assert!(!named.contains("page-item-10") && !named.contains("page-item-13"));
+    let nothing = menu(&[
+        ("container", text("")),
+        ("menu_id", text("m")),
+        ("depth", Value::Int(1)),
+    ]);
+    assert!(nothing.starts_with("<div id=\"m\" class=\"menu\">"));
+    let spaced = menu(&[("item_spacing", text("nope")), ("container", text("nav"))]);
+    assert!(spaced.ends_with("</nav>"));
+    let from_nav = menu(&[
+        ("fallback_cb", text("wp_page_menu")),
+        ("item_spacing", text("preserve")),
+        ("depth", Value::Int(1)),
+    ]);
+    assert!(from_nav.starts_with("<div class=\"menu\"><ul>\n<li"));
+    let ul = menu(&[
+        ("fallback_cb", text("wp_page_menu")),
+        ("container", text("ul")),
+    ]);
+    assert!(ul.starts_with("<ul class=\"menu\"><ul><li"));
+}
+
+/// A site with no front page that is a page, and a front page and a page
+/// not paged, show Home as the current item; a paged one does not.
+#[test]
+fn home_is_current_on_the_front_page_only() {
+    let site = tree(vec![]);
+    let given = args(&[("show_home", Value::Bool(true)), ("depth", Value::Int(1))]);
+    let front = with(&site, "", None, |context| wp_page_menu(context, &given));
+    assert!(
+        String::from_utf8(front.unwrap())
+            .unwrap()
+            .contains("<li class=\"current_page_item\"><a href=\"http://127.0.0.1:8081/\">Home")
+    );
+    let other = with(&site, "p=1", None, |context| wp_page_menu(context, &given));
+    assert!(
+        String::from_utf8(other.unwrap())
+            .unwrap()
+            .contains("<li ><a href=\"http://127.0.0.1:8081/\">Home")
+    );
+    let paged = with(&site, "paged=2", None, |context| {
+        wp_page_menu(context, &given)
+    });
+    assert!(
+        String::from_utf8(paged.unwrap())
+            .unwrap()
+            .contains("<li ><a")
+    );
+}
+
+/// What the filters see and answer.
+struct Marks {
+    seen: Mutex<Vec<(String, Vec<Value>)>>,
+}
+
+impl Dispatch for Marks {
+    fn attached(&self, _: &str) -> bool {
+        true
+    }
+
+    fn filter(&self, hook: &str, value: Value, given: &[Value]) -> Value {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((hook.to_string(), given.to_vec()));
+        match (hook, value) {
+            ("wp_list_pages_excludes", Value::Array(mut ids)) => {
+                ids.push((Key::Int(9), text("11")));
+                Value::Array(ids)
+            }
+            ("page_css_class", Value::Array(mut classes)) => {
+                classes.push((Key::Int(9), text("extra")));
+                Value::Array(classes)
+            }
+            ("page_menu_link_attributes", Value::Array(mut atts)) => {
+                atts.push((Key::String(b"data-x".to_vec()), text("a\"b")));
+                atts.push((Key::String(b"rel".to_vec()), text("")));
+                atts.push((Key::String(b"hidden".to_vec()), Value::Bool(false)));
+                atts.push((Key::String(b"tabindex".to_vec()), Value::Int(0)));
+                atts.push((Key::String(b"list".to_vec()), Value::Array(Vec::new())));
+                Value::Array(atts)
+            }
+            ("wp_page_menu_args", Value::Array(mut menu)) => {
+                menu.push((Key::String(b"depth".to_vec()), Value::Int(1)));
+                Value::Array(menu)
+            }
+            ("wp_list_pages" | "wp_page_menu", Value::String(mut html)) => {
+                html.extend(format!("<{hook}>").bytes());
+                Value::String(html)
+            }
+            (_, value) => value,
+        }
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The filters of a page list and a page menu are given the pages, depth,
+/// arguments and current page, and what they answer is used.
+#[test]
+fn the_page_filters_are_applied() {
+    let site = tree(vec![]);
+    let marks = Arc::new(Marks {
+        seen: Mutex::new(Vec::new()),
+    });
+    let dispatch: Arc<dyn Dispatch> = marks.clone();
+    let given = args(&[("title_li", text("")), ("exclude", text("14"))]);
+    let html = with(&site, "", Some(dispatch.clone()), |context| {
+        list_pages(context, &given)
+    });
+    let html = String::from_utf8(html.unwrap()).unwrap();
+    assert!(
+        !html.contains("page-item-11"),
+        "excluded by the filter: {html}"
+    );
+    assert!(html.contains("page_item page-item-10 extra\""));
+    assert!(html.contains(
+        "<a href=\"http://127.0.0.1:8081/?page_id=10\" data-x=\"a&quot;b\" tabindex=\"0\">"
+    ));
+    assert!(html.ends_with("<wp_list_pages>"));
+    {
+        let seen = marks.seen.lock().unwrap();
+        let find = |hook: &str| seen.iter().find(|(name, _)| name == hook).unwrap();
+        assert_eq!(find("wp_list_pages_excludes").1, Vec::<Value>::new());
+        let (_, css) = find("page_css_class");
+        assert!(matches!(&css[0], Value::Object { class, .. } if class == b"WP_Post"));
+        assert_eq!(css[1], Value::Int(0));
+        assert!(matches!(&css[2], Value::Array(_)));
+        let (_, all) = find("wp_list_pages");
+        assert!(matches!(&all[1], Value::Array(pages) if pages.len() == 3));
+    }
+    let given = args(&[("container", text("div"))]);
+    let menu = with(&site, "", Some(dispatch), |context| {
+        wp_page_menu(context, &given)
+    });
+    let menu = String::from_utf8(menu.unwrap()).unwrap();
+    assert!(
+        !menu.contains("page-item-11"),
+        "depth 1 by the filter: {menu}"
+    );
+    assert!(menu.ends_with("</ul></div><wp_page_menu>"));
+}

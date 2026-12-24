@@ -17,7 +17,8 @@
 # posts of reference/pages/authors.sql, added and deleted after, whose
 # requests carry _tags=authors; then a post that asks for a password, with a
 # comment (reference/theme-tags/protected.sql), whose requests carry
-# _tags=protected.
+# _tags=protected; then pages in levels (reference/theme-tags/pages.sql),
+# whose requests carry _tags=pages.
 #   reference/theme-tags/golden.sh [slug]   (default hello-elementor)
 # HYSCRIBE_PHP_HOST names the host the requests ask for (127.0.0.1:8081 on a
 # private port, where PHP answers as its home address says).
@@ -45,7 +46,7 @@ remove() {
     DELETE FROM wp_terms WHERE term_id IN (961, 962, 963); DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id IN (961, 962, 963);
     DELETE FROM wp_term_relationships WHERE term_taxonomy_id IN (961, 962, 963) OR object_id = 964; DELETE FROM wp_options WHERE option_id IN (961, 962);
     DELETE FROM wp_users WHERE ID BETWEEN 750 AND 752; DELETE FROM wp_usermeta WHERE umeta_id BETWEEN 750 AND 761;
-    DELETE FROM wp_posts WHERE ID BETWEEN 750 AND 757; DELETE FROM wp_posts WHERE ID = 965; DELETE FROM wp_comments WHERE comment_ID = 963; UPDATE wp_term_taxonomy SET description = '' WHERE term_taxonomy_id = 1;" | sql
+    DELETE FROM wp_posts WHERE ID BETWEEN 750 AND 757; DELETE FROM wp_posts WHERE ID = 965 OR ID BETWEEN 970 AND 974; DELETE FROM wp_comments WHERE comment_ID = 963; UPDATE wp_term_taxonomy SET description = '' WHERE term_taxonomy_id = 1;" | sql
 }
 cleanup() {
   rm -f "$HEADERS" "$BODY"
@@ -83,4 +84,7 @@ record "_tags=authors&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-ta
 remove
 sql < "$ROOT/reference/theme-tags/protected.sql"
 record "_tags=protected&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-tags/protected.list"
+remove
+sql < "$ROOT/reference/theme-tags/pages.sql"
+record "_tags=pages&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-tags/pages.list"
 wc -l "$OUT"

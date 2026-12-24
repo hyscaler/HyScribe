@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Page list tags and the page menu fallback for classic themes
+
+- `wp_list_pages()` and `wp_page_menu()` answer as PHP does for a classic theme, from one `Walker_Page` that the pages widget shares: depth, dates, link text, `item_spacing`, the exclusions and the filters `wp_list_pages_excludes`, `wp_list_pages`, `page_css_class`, `page_menu_link_attributes`, `wp_page_menu_args` and `wp_page_menu`.
+- `wp_nav_menu()` with no menu prints `wp_page_menu()` from its own arguments, as `fallback_cb` does by default. Another callback name, `child_of`, `authors`, a walker and the arguments that pick other pages are refused.
+
 ## 2026-12-25: Comment pagination tags and comment form arguments for classic themes
 
 - `get_comment_pages_count()`, the previous and next comments links with their attribute filters, `paginate_comments_links()`, the comments navigation and pagination, `comments_popup_link()` and `comments_number()` answer as PHP does, over the comments `comments_template()` set up; `paginate_links()` takes its own base, format, total and current page.

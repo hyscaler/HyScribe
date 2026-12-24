@@ -444,7 +444,7 @@ impl Request {
     /// callbacks of each priority, `core( Some( $priority ) )` runs core's
     /// up to it, then `core( None )` the rest.
     pub fn acting(&self, hook: &str, args: &[Value], core: &mut dyn FnMut(Option<i32>)) {
-        *lock(&self.0.did).entry(hook.to_string()).or_default() += 1;
+        self.0.count_action(hook, args);
         let at = |entry: &(usize, usize)| self.0.extensions.hook(*entry).map(|h| h.priority);
         for entries in self.0.chain(hook).chunk_by(|a, b| at(a) == at(b)) {
             let priority = entries.first().and_then(at).unwrap_or_default();

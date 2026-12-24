@@ -4784,6 +4784,49 @@ async fn a_style_s_path_data_gives_its_contents_and_block_styles_are_kept_apart(
     .unwrap();
 }
 
+/// A theme's style is read from the themes folder and a plugin's from the
+/// plugins folder, and an hs-admin screen takes no `path` data.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_style_s_path_is_read_from_its_own_folder() {
+    let options = "template=hello-elementor&stylesheet=hello-child";
+    let site = site_on(&hyscribe_testkit::fixture_database(), options).await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let (plugins, themes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for (root, text) in [(&plugins, "p{}"), (&themes, "t{}")] {
+        for slug in ["a-plugin", "hello-child"] {
+            let public = root.path().join(slug).join("public/css");
+            std::fs::create_dir_all(&public).unwrap();
+            std::fs::write(public.join("x.css"), text).unwrap();
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.for_site(&site);
+        theme.in_folders(plugins.path(), themes.path());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        for (slug, handle, css) in [("a-plugin", "p", "p{}"), ("hello-child", "t", "t{}")] {
+            let asset = Asset {
+                kind: AssetKind::Style,
+                handle: handle.into(),
+                src: "css/x.css".into(),
+                deps: Vec::new(),
+                version: None,
+                placement: String::new(),
+            };
+            theme.register_asset(slug, &asset).unwrap();
+            let data = theme.add_data(AssetKind::Style, handle, ("path", "css/x.css"));
+            assert_eq!(data, Ok(true));
+            let links = theme.styles_of(handle);
+            assert_eq!(links[0].css.as_deref(), Some(css));
+        }
+        let admin = Theme::new(true);
+        let data = admin.add_data(AssetKind::Style, "p", ("path", "css/x.css"));
+        assert!(data.is_err());
+    })
+    .await
+    .unwrap();
+}
+
 /// A block theme's first page view keeps `custom_css_post_id` -1 among the
 /// theme's mods, once, as PHP's head does (`theme-block-page-view`).
 #[tokio::test(flavor = "multi_thread")]

@@ -229,3 +229,53 @@ fn classic_theme_supports_give_settings() {
 fn font_sizes_that_are_no_list_stay() {
     assert_eq!(with_px(Value::Bool(true)), Value::Bool(true));
 }
+
+/// `wp_theme_json_data_theme` and `wp_theme_json_data_user` are handed the
+/// layer as an array and use the array they answer; an answer that is no
+/// array leaves the layer as it was.
+#[test]
+fn the_theme_json_data_filters_replace_a_layer() {
+    let fixture = fixture();
+    let sources = fixture.sources();
+    let blocks = Blocks::new(sources.blocks, sources.block_styles);
+    let changed = Value::Array(vec![
+        (Key::String(b"version".to_vec()), Value::Int(3)),
+        (
+            Key::String(b"styles".to_vec()),
+            Value::Array(vec![(
+                Key::String(b"color".to_vec()),
+                Value::Array(vec![(
+                    Key::String(b"text".to_vec()),
+                    Value::String(b"#123456".to_vec()),
+                )]),
+            )]),
+        ),
+    ]);
+    let (hook, run) = (
+        "wp_theme_json_data_user",
+        (|blocks: &Blocks| user_data(None, blocks)) as fn(&Blocks) -> Value,
+    );
+    {
+        let before = run(&blocks);
+        let (after, fired) =
+            hyscribe_testkit::hooks::recorded(&[(hook, changed.clone())], || run(&blocks));
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].1, before);
+        assert_ne!(after, before);
+        assert_eq!(
+            php::get(&after, &["styles", "color", "text"]),
+            Some(&Value::String(b"#123456".to_vec()))
+        );
+        let (kept, _) =
+            hyscribe_testkit::hooks::recorded(&[(hook, Value::Bool(false))], || run(&blocks));
+        assert_eq!(kept, before);
+    }
+    let mut blocks = Blocks::new(sources.blocks, sources.block_styles);
+    let before = theme_data(&sources, &|_| Value::Bool(false), &mut blocks);
+    let (after, fired) =
+        hyscribe_testkit::hooks::recorded(&[("wp_theme_json_data_theme", changed)], || {
+            theme_data(&sources, &|_| Value::Bool(false), &mut blocks)
+        });
+    assert_eq!(fired.len(), 1);
+    assert_ne!(after, before);
+}

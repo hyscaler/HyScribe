@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: More core hooks for extensions
+
+- `wp_list_categories` (the categories block and the Categories widget), `widget_tag_cloud_args`, `widget_custom_html_content`, `embed_defaults`, `wp_get_attachment_metadata`, `get_the_author_{$field}` (the author blocks), `wp_resource_hints`, `wp_get_custom_css`, `wp_theme_json_data_theme` and `wp_theme_json_data_user`, `current_theme_supports-{$feature}`, `switch_theme`, `after_switch_theme` and `frontpage_template` now reach the extensions that attach to them, with PHP's names and argument order. A widget crosses as its `id_base` and number, a theme as its stylesheet and name, and theme JSON as its decoded array.
+- The site's Additional CSS (the `custom_css` post of the active theme) is printed in `wp_head` as `wp_custom_css_cb()` prints it; it was left out, and a write that needs the post's ID refused. The ID is now kept in the theme's mods as PHP keeps it.
+- `login_enqueue_scripts` and `register_form` (the login and registration screens) and `script_loader_tag` (which sees core's scripts on hs-admin's screens) are sensitive hooks: a grant of their own, approved apart.
+- `widget_nav_menu_args` waits for the Navigation Menu widget, which is not ported.
+
 ## 2026-12-24: Output filters and footer script hooks for extensions
 
 - `get_archives_link`, `get_comment_date`, `get_comment_time` and `attachment_link` now reach the extensions that attach to them, where PHP applies them and with its arguments: the archives block's list and dropdown, the comment date block (`human-diff`'s Unix time and the `datetime` attribute too), the legacy comments template, and every link `get_attachment_link()` builds. A comment crosses as its ID. They are ordinary hooks: they change what a page prints, never a check.

@@ -7,7 +7,7 @@
 
 use hyscribe_auth::{generate_password, wp_verify_fast_hash};
 use hyscribe_kses::esc_attr;
-use hyscribe_model::hooks::{apply_filters, do_action};
+use hyscribe_model::hooks::{apply_filters, do_action, do_action_printing};
 use hyscribe_phpser::{
     Value, addslashes, hash_equals, is_empty_string, php_trim, remove_query_arg, string_to_number,
 };
@@ -186,10 +186,12 @@ pub fn registration(
         url(&site.login_url("?action=lostpassword"))
     );
     let body = format!(
-        "\t\t<form name=\"registerform\" id=\"registerform\" action=\"{}\" method=\"post\" novalidate=\"novalidate\">\n\t\t\t<p>\n\t\t\t\t<label for=\"user_login\">Username</label>\n\t\t\t\t<input type=\"text\" name=\"user_login\" id=\"user_login\" class=\"input ltr\" value=\"{}\" size=\"20\" autocapitalize=\"off\" autocomplete=\"username\" required=\"required\" />\n\t\t\t</p>\n\t\t\t<p>\n\t\t\t\t<label for=\"user_email\">Email</label>\n\t\t\t\t<input type=\"email\" name=\"user_email\" id=\"user_email\" class=\"input\" value=\"{}\" size=\"25\" autocomplete=\"email\" required=\"required\" />\n\t\t\t</p>\n\t\t\t\t\t\t<p id=\"reg_passmail\">\n\t\t\t\tRegistration confirmation will be emailed to you.\t\t\t</p>\n\t\t\t<input type=\"hidden\" name=\"redirect_to\" value=\"{}\" />\n\t\t\t<p class=\"submit\">\n\t\t\t\t<input type=\"submit\" name=\"wp-submit\" id=\"wp-submit\" class=\"button button-primary button-large\" value=\"Register\" />\n\t\t\t</p>\n\t\t</form>\n{}",
+        "\t\t<form name=\"registerform\" id=\"registerform\" action=\"{}\" method=\"post\" novalidate=\"novalidate\">\n\t\t\t<p>\n\t\t\t\t<label for=\"user_login\">Username</label>\n\t\t\t\t<input type=\"text\" name=\"user_login\" id=\"user_login\" class=\"input ltr\" value=\"{}\" size=\"20\" autocapitalize=\"off\" autocomplete=\"username\" required=\"required\" />\n\t\t\t</p>\n\t\t\t<p>\n\t\t\t\t<label for=\"user_email\">Email</label>\n\t\t\t\t<input type=\"email\" name=\"user_email\" id=\"user_email\" class=\"input\" value=\"{}\" size=\"25\" autocomplete=\"email\" required=\"required\" />\n\t\t\t</p>\n\t\t\t{}\t\t\t<p id=\"reg_passmail\">\n\t\t\t\tRegistration confirmation will be emailed to you.\t\t\t</p>\n\t\t\t<input type=\"hidden\" name=\"redirect_to\" value=\"{}\" />\n\t\t\t<p class=\"submit\">\n\t\t\t\t<input type=\"submit\" name=\"wp-submit\" id=\"wp-submit\" class=\"button button-primary button-large\" value=\"Register\" />\n\t\t\t</p>\n\t\t</form>\n{}",
         url(&site.login_url("?action=register")),
         esc_attr(login),
         esc_attr(email),
+        // `do_action( 'register_form' )`, after the address field.
+        String::from_utf8_lossy(&do_action_printing("register_form", &[], Vec::new())),
         esc_attr(&redirect),
         nav(site, Some(lost))
     );

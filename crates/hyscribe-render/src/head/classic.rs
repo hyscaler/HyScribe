@@ -181,6 +181,7 @@ impl ClassicPage<'_> {
         if let Some(post) = self.request.posts.first().filter(|_| self.request.preview) {
             core.push(Core::at(1, move || super::post_preview_js(post.id)));
         }
+        core.push(Core::at(2, super::hints::resource_hints));
         if feeds {
             core.push(Core::at(2, || head.feed_links()));
             core.push(Core::at(3, || head.feed_links_extra()));
@@ -191,12 +192,9 @@ impl ClassicPage<'_> {
         core.push(Core::at(10, || head.rest_links()));
         core.push(Core::at(10, super::generator));
         core.push(Core::at(10, || head.canonical(true, None)));
-        // `wp_custom_css_cb()`: a `custom_css` post's styles are not ported.
-        let custom_css = || {
-            self.site.custom_css_post_lookup(self.stylesheet);
-            Vec::new()
-        };
-        core.push(Core::at(101, custom_css));
+        core.push(Core::at(101, || {
+            super::wp_custom_css_cb(self.site, self.stylesheet)
+        }));
         do_action_printing("wp_head", &[], core)
     }
 

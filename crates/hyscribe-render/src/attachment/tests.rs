@@ -606,3 +606,42 @@ fn the_attachment_link_filter_is_handed_the_link_and_the_id() {
     assert_eq!(hook, "attachment_link");
     assert_eq!(args, &[Value::String(link), Value::Int(9)]);
 }
+
+/// `wp_get_attachment_metadata` is handed the stored array and the ID, and
+/// what it answers is read: not an array is none, a `sizes` that is not an
+/// array is empty. No filter, or an empty stored value, leaves it as stored.
+#[test]
+fn the_metadata_filter_changes_what_is_read() {
+    let mut site = site(vec![]);
+    site.meta = vec![
+        (
+            10,
+            "_wp_attachment_metadata",
+            meta(r#"{"width":1,"sizes":{"a":{}}}"#),
+        ),
+        (11, "_wp_attachment_metadata", meta(r#"[]"#)),
+    ];
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let stored = metadata(&site, 10).unwrap();
+    assert_eq!(stored.get(&key("width")), Some(&Value::Int(1)));
+    let wide = Value::Array(vec![
+        (key("width"), Value::Int(9)),
+        (key("sizes"), Value::Int(3)),
+    ]);
+    let (changed, fired) =
+        hyscribe_testkit::hooks::recorded(&[("wp_get_attachment_metadata", wide)], || {
+            (metadata(&site, 10), metadata(&site, 11))
+        });
+    let (changed, empty) = changed;
+    let changed = changed.unwrap();
+    assert_eq!(changed.get(&key("width")), Some(&Value::Int(9)));
+    assert_eq!(changed.get(&key("sizes")), Some(&Value::Array(Vec::new())));
+    assert!(empty.is_some());
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].2, vec![Value::Int(10)]);
+    let (none, _) = hyscribe_testkit::hooks::recorded(
+        &[("wp_get_attachment_metadata", Value::Bool(false))],
+        || metadata(&site, 10),
+    );
+    assert_eq!(none, None);
+}

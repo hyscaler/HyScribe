@@ -472,7 +472,10 @@ impl Theme {
     }
 
     /// `current_theme_supports( $feature, ...$args )`, its
-    /// `current_theme_supports-{$feature}` filter not fired.
+    /// `current_theme_supports-{$feature}` filter fired as PHP fires it: for
+    /// a supported feature asked with no arguments, or any but the features
+    /// PHP answers by their arguments, handed the arguments and what the
+    /// theme added the feature with.
     fn supports(&self, args: &[Value]) -> Result<Value, String> {
         let (feature, kind) = match args {
             [feature] => (lossy(&feature.to_php_string()), None),
@@ -490,7 +493,53 @@ impl Theme {
             (None, true) => state.classic_supports(feature, kind.as_deref()),
             (None, false) => None,
         };
+        drop(state);
+        let asked = kind
+            .as_deref()
+            .map(|kind| Value::String(kind.as_bytes().to_vec()));
+        let answer = answer.map(|answer| {
+            let by_arguments = ["post-thumbnails", "html5", "post-formats"]
+                .into_iter()
+                .chain(["custom-logo", "custom-header", "custom-background"])
+                .any(|known| known == feature);
+            let filtered = answer && (asked.is_none() || !by_arguments);
+            if filtered {
+                self.filtered_support(feature, asked.into_iter().collect())
+            } else {
+                answer
+            }
+        });
         answer.map(Value::Bool).ok_or(UNSERVED.into())
+    }
+
+    /// The answer of `current_theme_supports( $feature )` for a feature the
+    /// theme supports: true, through the extensions'
+    /// `current_theme_supports-{$feature}` filter handed the arguments asked
+    /// and the feature as `add_theme_support()` stored it.
+    fn filtered_support(&self, feature: &str, args: Vec<Value>) -> bool {
+        let hook = format!("current_theme_supports-{feature}");
+        if !hyscribe_model::hooks::has_filter(&hook) {
+            return true;
+        }
+        let stored = self.theme_support(feature);
+        let args = Value::Array(
+            args.into_iter()
+                .enumerate()
+                .map(|(at, arg)| (Key::Int(at as i64), arg))
+                .collect(),
+        );
+        let answer =
+            hyscribe_model::hooks::apply_filters_taking_any(&hook, Value::Bool(true), || {
+                vec![args, stored]
+            });
+        !answer.is_empty()
+    }
+
+    /// `current_theme_supports( $feature )`: what [`Theme::theme_support`]
+    /// says, through the extensions' filter.
+    pub(crate) fn current_theme_supports(&self, feature: &str) -> bool {
+        self.theme_support(feature) != Value::Bool(false)
+            && self.filtered_support(feature, Vec::new())
     }
 
     /// The request's links and reads (SDK 0.6) come from `site`.

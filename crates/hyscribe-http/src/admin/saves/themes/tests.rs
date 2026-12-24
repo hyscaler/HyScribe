@@ -247,14 +247,14 @@ async fn the_follow_up_writes_php_s_rows() {
         let done = settled(async |budget| {
             let mut write = writer.begin_on(conn).await?;
             write.fail_after(budget);
-            follow_up(&mut write, four, Registered::default()).await?;
+            follow_up(&mut write, four, Registered::default(), None).await?;
             write.commit().await.map_err(hyscribe_write::Error::from)
         })
         .await;
         done.map_err(|err| format!("{err:?}"))?;
         // The switch is done: the next load has nothing to do.
         let mut write = writer.begin_on(conn).await.map_err(|err| err.to_string())?;
-        let again = follow_up(&mut write, four, Registered::default()).await;
+        let again = follow_up(&mut write, four, Registered::default(), None).await;
         again.map_err(|err| format!("{err:?}"))
     };
     let golden = "admin-themes-next-load-twentytwentyfour";

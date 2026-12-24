@@ -5887,10 +5887,11 @@ async fn pages_keep_to_their_query_budgets() {
     use std::sync::atomic::Ordering::Relaxed;
     let site = oracle_site().await;
     for (uri, budget) in [
-        ("/", 15),
-        ("/?p=1", 20),
-        ("/?cat=1", 15),
-        ("/?s=hello", 16),
+        // Each page asks for the Additional CSS post once, as PHP does.
+        ("/", 16),
+        ("/?p=1", 21),
+        ("/?cat=1", 16),
+        ("/?s=hello", 17),
         ("/?feed=rss2", 5),
     ] {
         site.waits.store(0, Relaxed);
@@ -6437,4 +6438,33 @@ fn a_pretty_link_drops_the_argument_that_asked_by_id() {
         let kept = post_location(&plain, &post, Some(&asked));
         assert_eq!(kept, format!("{plain}&x=2"), "{post_type}");
     }
+}
+
+/// `frontpage_template` is handed the front page file the theme has, the
+/// type and the hierarchy; an empty answer drops `front-page` from the
+/// candidates, any other keeps it, and without it nothing is asked.
+#[test]
+fn the_frontpage_template_filter_can_turn_the_template_off() {
+    let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let all = names(&["front-page", "home", "index"]);
+    let answer = |value: hyscribe_phpser::Value, has: bool| {
+        hyscribe_testkit::hooks::recorded(&[("frontpage_template", value)], || {
+            super::frontpage_template(all.clone(), |_| has)
+        })
+    };
+    let text = |t: &str| hyscribe_phpser::Value::String(t.as_bytes().to_vec());
+    let (kept, fired) = answer(text("front-page.php"), true);
+    assert_eq!(kept, all);
+    assert_eq!(fired[0].1, text("front-page.php"));
+    assert_eq!(fired[0].2[0], text("frontpage"));
+    let (off, _) = answer(text(""), true);
+    assert_eq!(off, names(&["home", "index"]));
+    let (none, fired) = answer(text("x"), false);
+    assert_eq!(none, all);
+    assert_eq!(fired[0].1, text(""));
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[("frontpage_template", text(""))], || {
+        super::frontpage_template(names(&["home", "index"]), |_| true)
+    });
+    assert!(fired.is_empty());
+    assert_eq!(super::frontpage_template(all.clone(), |_| true), all);
 }

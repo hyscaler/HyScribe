@@ -142,6 +142,11 @@ fn hooks_around_the_checks_are_sensitive() {
         "heartbeat_received",
         "login_head",
         "login_footer",
+        // The login and registration screens take an extension's markup.
+        "login_enqueue_scripts",
+        "register_form",
+        // Hs-admin's screens give it core's own scripts' tags.
+        "script_loader_tag",
     ];
     for hook in around {
         let mut named = grants();

@@ -28,6 +28,7 @@ mod block_styles;
 pub mod classic;
 mod embed;
 pub(crate) mod footer;
+mod hints;
 pub use footer::A11Y_REGIONS;
 mod title;
 
@@ -214,6 +215,7 @@ pub fn wp_head(
     };
     core.extend([
         Core::late(1, || title_tag(title, "_block_template_render_title_tag")),
+        Core::at(2, hints::resource_hints),
         Core::at(2, || head.feed_links()),
         Core::at(3, || head.feed_links_extra()),
         Core::at(4, || head.oembed_links()),
@@ -236,11 +238,7 @@ pub fn wp_head(
             modules.head()
         }),
         Core::at(50, || head.font_faces()),
-        // `wp_custom_css_cb()`: a `custom_css` post's styles are not ported.
-        Core::at(101, || {
-            site.custom_css_post_lookup(theme.slug);
-            Vec::new()
-        }),
+        Core::at(101, || wp_custom_css_cb(site, theme.slug)),
     ]);
     out.extend(do_action_printing("wp_head", &[], core));
     out.extend_from_slice(b"</head>");
@@ -260,6 +258,32 @@ fn title_tag(title: &DocumentTitle, function: &str) -> Vec<u8> {
         return Vec::new();
     }
     [&b"<title>"[..], &title.get(), b"</title>\n"].concat()
+}
+
+/// `wp_custom_css_cb()`: the site's Additional CSS, the `custom_css` post of
+/// the theme `stylesheet` (looked up as `wp_get_custom_css_post()` looks it
+/// up) through the extensions' `wp_get_custom_css` filter, in a style tag.
+/// The tag keeps no text that would close it, as the HTML API refuses it.
+pub(crate) fn wp_custom_css_cb(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
+    site.custom_css_post_lookup(stylesheet);
+    let mut css = site.custom_css_post(stylesheet).unwrap_or_default();
+    if hyscribe_model::hooks::has_filter("wp_get_custom_css") {
+        let name = Value::String(stylesheet.as_bytes().to_vec());
+        css = hyscribe_model::hooks::apply_filters("wp_get_custom_css", css, &[&name]);
+    }
+    if css.is_empty() || css == b"0" {
+        return Vec::new();
+    }
+    let closes = css.windows(7).any(|w| w.eq_ignore_ascii_case(b"</style"));
+    if closes {
+        return b"<style id=\"wp-custom-css\"></style>\n".to_vec();
+    }
+    [
+        &b"<style id=\"wp-custom-css\">\n"[..],
+        &css,
+        b"\n</style>\n",
+    ]
+    .concat()
 }
 
 /// `wp_generator()`, with HyScribe's name and version.

@@ -4772,3 +4772,47 @@ fn enqueue_media_keeps_the_first_post_and_enqueues_only_once() {
         assert_eq!(lock(&theme.0).admin_assets.len(), count);
     }
 }
+
+/// `current_theme_supports-{$feature}` is handed the arguments asked and what
+/// the theme added the feature with, and its answer is the answer; a feature
+/// the theme lacks is not asked about, nor is one PHP answers by its
+/// arguments.
+#[test]
+fn the_theme_support_filter_decides_a_supported_feature() {
+    let theme = Theme::new(false);
+    theme.classic();
+    let add = |feature: &str, args: Vec<Value>| {
+        let added = ThemeCall::AddSupport(feature.into(), args);
+        assert_eq!(theme.answer(&added), Ok(Value::Null));
+    };
+    add("custom-spacing", Vec::new());
+    add("post-thumbnails", Vec::new());
+    let off = [("current_theme_supports-custom-spacing", Value::Bool(false))];
+    let (answer, fired) = hyscribe_testkit::hooks::recorded(&off, || {
+        (
+            supports(&theme, &["custom-spacing"]),
+            supports(&theme, &["custom-spacing", "x"]),
+            supports(&theme, &["editor-styles"]),
+            supports(&theme, &["post-thumbnails", "post"]),
+        )
+    });
+    assert_eq!(answer.0, Ok(Value::Bool(false)));
+    assert_eq!(answer.2, Ok(Value::Bool(false)));
+    assert_eq!(answer.3, Ok(Value::Bool(true)));
+    assert_eq!(
+        fired
+            .iter()
+            .filter(|f| f.0.ends_with("custom-spacing"))
+            .count(),
+        2
+    );
+    assert_eq!(fired[0].1, Value::Bool(true));
+    assert!(theme.current_theme_supports("custom-spacing"));
+    let (read, _) = hyscribe_testkit::hooks::recorded(&off, || {
+        (
+            theme.current_theme_supports("custom-spacing"),
+            theme.current_theme_supports("editor-styles"),
+        )
+    });
+    assert_eq!(read, (false, false));
+}

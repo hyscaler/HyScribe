@@ -1232,12 +1232,15 @@ fn avatar_filters_are_handed_the_id_or_the_hash_and_never_the_address() {
     );
     // The avatar block: a user's ID, a registered commenter's, or the hash.
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || avatar_block(None));
+    let fired = without_theme_json(fired);
     assert_eq!(fired[0].2[0], Value::Int(1));
     let (_, fired) =
         hyscribe_testkit::hooks::recorded(&[], || avatar_block(Some(commenter("comment", 1))));
+    let fired = without_theme_json(fired);
     assert_eq!(fired[0].2[0], Value::Int(1));
     let (_, fired) =
         hyscribe_testkit::hooks::recorded(&[], || avatar_block(Some(commenter("comment", 0))));
+    let fired = without_theme_json(fired);
     assert_eq!(fired[0].2[0], hash);
 }
 
@@ -1713,4 +1716,14 @@ fn the_comment_time_filter_is_handed_its_arguments() {
             Value::Int(7)
         ]
     );
+}
+
+/// What a render fired but the theme JSON's own filters.
+fn without_theme_json(
+    fired: Vec<hyscribe_testkit::hooks::Fired>,
+) -> Vec<hyscribe_testkit::hooks::Fired> {
+    fired
+        .into_iter()
+        .filter(|(name, ..)| !name.starts_with("wp_theme_json_data_"))
+        .collect()
 }

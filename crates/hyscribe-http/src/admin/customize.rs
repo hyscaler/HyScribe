@@ -116,7 +116,10 @@ fn sanitized(url: &[u8]) -> Vec<u8> {
 fn excluded(referer: &str) -> bool {
     let path = referer.split(['?', '#']).next().unwrap_or_default();
     let base = path.rsplit('/').next().unwrap_or_default();
-    base == "customize.php" || base == "customize" || base == "wp-login.php"
+    matches!(
+        base,
+        "customize.php" | "customize" | "wp-login.php" | "hs-login"
+    )
 }
 
 /// `$_GET['autofocus']`: what it holds for `panel`, `section` and

@@ -1095,8 +1095,23 @@ async fn the_customizer_s_pages() {
         // The returned address is an admin screen under hs-admin's name.
         let asked = query.replace("wp-admin%2Fthemes.php", "hs-admin%2Fthemes");
         let path = format!("/hs-admin/customize{asked}");
-        let response = get(&site, &path, "127.0.0.1:8081", &cookies).await;
-        assert_eq!(response.status().as_u16(), 200, "{query}");
+        let referer = String::from_utf8(hyscribe_testkit::unhex(f[3])).unwrap();
+        let referer = referer
+            .replace("/wp-admin/", "/hs-admin/")
+            .replace("wp-login.php", "hs-login")
+            .replace(".php", "");
+        let mut request = axum::http::Request::builder()
+            .uri(&path)
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, &cookies);
+        if !referer.is_empty() {
+            request = request.header(header::REFERER, &referer);
+        }
+        let response = router(Arc::clone(&site))
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200, "{query} {referer}");
         let page = customize_masked(&page_of(response).await, &query);
         if sha256(&page) != f[5].strip_prefix("sha256:").unwrap() {
             let kept = format!(
@@ -1126,7 +1141,7 @@ async fn the_customizer_s_pages() {
         }
         served += 1;
     }
-    assert_eq!(served, 7);
+    assert_eq!(served, 12);
 }
 
 /// `php` and `page` are the same but for their preloads, of which `page`

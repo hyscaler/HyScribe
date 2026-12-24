@@ -17,3 +17,8 @@ c48	administrator	?url=http%3A%2F%2Fevil.test%2F
 c48	administrator	?return=http%3A%2F%2F127.0.0.1%3A8081%2Fwp-admin%2Fthemes.php
 c48	administrator	?return=http%3A%2F%2Fevil.test%2F
 c48	administrator	?autofocus%5Bsection%5D=title_tagline&autofocus%5Bpanel%5D%5B%5D=x&autofocus%5Bcontrol%5D=blogname&autofocus%5Bother%5D=y
+c48	administrator	?autofocus%5Bsection%5D=colors	http://127.0.0.1:8081/wp-admin/themes.php
+c48	administrator	?autofocus%5Bsection%5D=colors	http://127.0.0.1:8081/wp-admin/customize.php?x=1
+c48	administrator	?autofocus%5Bsection%5D=colors	http://127.0.0.1:8081/wp-login.php
+c48	administrator	?autofocus%5Bsection%5D=colors	http://evil.test/page
+c48	administrator	?autofocus%5Bsection%5D=colors&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D1	http://127.0.0.1:8081/wp-admin/themes.php

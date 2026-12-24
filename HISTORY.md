@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: The image editor reads files below the uploads folder only
+
+- The image editor's previews and edits opened an attachment's file by the path its row names, so a row naming a path with `..`, or a link inside the uploads folder, could have an image from elsewhere on the disk read. Such a row takes a change made in the database itself, and only a file that decodes as an image could be shown. The file is now opened as every other upload is: each folder from the one above it, without following a link.
+
 ## 2026-12-24: Attachment addresses under pretty permalinks
 
 - An attachment with no parent, or with a page for a parent, answered 404 at the address its link names (`/photo/`, `/sample-page/photo/`): the page path lookup found it and dropped it. It now answers as PHP does, the page of the attachment or, with attachment pages off, the redirect to its file. Found through the media library's View media file link, in 0.2.8 and on development.

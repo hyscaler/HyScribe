@@ -2267,3 +2267,29 @@ fn an_exports_folder_that_cannot_be_kept_takes_no_export() {
     assert_eq!(uploads.keep_export("a.zip", b""), Err(index));
     assert!(!place.join("a.zip").exists());
 }
+
+/// A file is read below the uploads folder only: neither `..` in an
+/// attachment's stored path nor a link leads the image editor out of it.
+#[cfg(unix)]
+#[test]
+fn a_read_stays_below_the_uploads() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = dir.path().join("uploads");
+    std::fs::create_dir_all(uploads.join("2026/12")).unwrap();
+    std::fs::write(dir.path().join("secret.jpg"), b"secret").unwrap();
+    std::fs::write(uploads.join("2026/12/photo.jpg"), b"photo").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("secret.jpg"), uploads.join("link.jpg")).unwrap();
+    std::os::unix::fs::symlink(dir.path(), uploads.join("out")).unwrap();
+    let local = Local::new(uploads);
+    let read = |file: &str| Store::read(&local, file, 3);
+    assert_eq!(read("2026/12/photo.jpg").as_deref(), Some(&b"pho"[..]));
+    for escape in [
+        "../secret.jpg",
+        "2026/12/../../../secret.jpg",
+        "link.jpg",
+        "out/secret.jpg",
+        "2026/12",
+    ] {
+        assert_eq!(read(escape), None, "{escape}");
+    }
+}

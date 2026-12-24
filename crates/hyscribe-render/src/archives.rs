@@ -4,6 +4,7 @@
 //! `wp_get_archives()`.
 
 use hyscribe_kses::{esc_attr, esc_url, strip_tags};
+use hyscribe_model::hooks::{apply_filters, has_filter};
 use hyscribe_model::{DateCount, OrderBy, Period, PostQuery};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
@@ -121,7 +122,8 @@ impl Renderer<'_> {
             b"daily" => Period::Day,
             b"weekly" => Period::Week(Value::String(option("start_of_week")).to_int()),
             b"postbypost" | b"alpha" => {
-                let current = self.context.request.post;
+                // `get_the_ID()`: the post of the loop the block is in.
+                let current = self.context.post_id.or(self.context.request.post);
                 return post_links(site, current, kind == b"alpha", format);
             }
             _ => return Vec::new(),
@@ -266,14 +268,19 @@ pub(crate) enum Format {
     Option,
 }
 
-/// `get_archives_link()`.
+/// `get_archives_link()`, its answer through the `get_archives_link` filter
+/// of the extensions: the link, the escaped URL, the texturized text, the
+/// format, the `before` (always empty here), `after` and whether it is selected.
 fn archives_link(url: &[u8], text: &[u8], format: Format, after: &str, selected: bool) -> Vec<u8> {
     let text = String::from_utf8_lossy(&wptexturize(text, &CORE_SHORTCODE_TAGS)).into_owned();
     let url = String::from_utf8_lossy(&esc_url(url)).into_owned();
-    match format {
+    let (link, name) = match format {
         Format::Option => {
             let selected = if selected { " selected='selected'" } else { "" };
-            format!("\t<option value='{url}'{selected}> {text} {after}</option>\n")
+            (
+                format!("\t<option value='{url}'{selected}> {text} {after}</option>\n"),
+                "option",
+            )
         }
         Format::Html => {
             let current = if selected {
@@ -281,10 +288,25 @@ fn archives_link(url: &[u8], text: &[u8], format: Format, after: &str, selected:
             } else {
                 ""
             };
-            format!("\t<li><a href='{url}'{current}>{text}</a>{after}</li>\n")
+            (
+                format!("\t<li><a href='{url}'{current}>{text}</a>{after}</li>\n"),
+                "html",
+            )
         }
+    };
+    let link = link.into_bytes();
+    if !has_filter("get_archives_link") {
+        return link;
     }
-    .into_bytes()
+    let args: [&dyn std::any::Any; 6] = [
+        &url,
+        &text,
+        &name.to_string(),
+        &String::new(),
+        &after.to_string(),
+        &selected,
+    ];
+    apply_filters("get_archives_link", link, &args)
 }
 
 #[cfg(test)]

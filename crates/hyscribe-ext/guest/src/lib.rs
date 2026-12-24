@@ -197,6 +197,11 @@ hyscribe_sdk::callbacks! {
         MetaCap => meta_cap,
         Event => event,
         MailHook => mail_hook,
+        Traced => traced,
+        FooterNineteen => footer_nineteen,
+        FooterTwentyOne => footer_twenty_one,
+        ScriptsFive => scripts_five,
+        ScriptsEleven => scripts_eleven,
         Catalog => catalog_query,
         CatalogWhere => catalog_where,
         CatalogJoin => catalog_join,
@@ -620,6 +625,60 @@ fn subject_state(arg: &Value) -> Option<&'static str> {
         .iter()
         .find(|state| state.strip_prefix("mail-hooks-") == Some(name))
         .copied()
+}
+
+/// The arguments after a filter's value, as the PHP plugin's `traced` marks
+/// show them: a text as it is, a number, `true` or `false`.
+fn shown_args(args: &[Value]) -> String {
+    let each = |arg: &Value| match arg {
+        Value::Text(text) => text.clone(),
+        Value::Int(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    };
+    let shown: Vec<String> = args.iter().skip(1).map(each).collect();
+    shown.join(",")
+}
+
+/// A filter of core's output while `ext_hooks` is `traced`, `traced-footer` or
+/// `scripts-tagged`: its value with a mark of its arguments after it (an
+/// archive link's a comment, a comment's date and time a bracket, an
+/// attachment's link a fragment, the SVG emoji's URL one, and a script tag
+/// of the extension's own a comment).
+fn traced(args: Vec<Value>) -> Answer {
+    let shown = shown_args(&args);
+    let mark = match hooks::current().unwrap_or_default().as_str() {
+        "get_archives_link" => format!("<!--ext-arch:{shown}-->"),
+        "get_comment_date" => format!("[cd:{shown}]"),
+        "get_comment_time" => format!("[ct:{shown}]"),
+        "emoji_svg_url" => "#ext".to_string(),
+        "script_loader_tag" => match args.get(1) {
+            Some(Value::Text(handle)) if handle.starts_with("ext-") => {
+                format!("<!--ext-tag:{}-->", shown.replace(',', "|"))
+            }
+            _ => String::new(),
+        },
+        _ => format!("#ext:{shown}"),
+    };
+    appended(args.into_iter().next().unwrap_or(Value::Null), &mark)
+}
+
+/// `wp_footer` at 19 and 21, and `wp_print_footer_scripts` at 5 and 11, while
+/// `ext_hooks` is `traced-footer`: a mark of where the action runs.
+fn footer_nineteen(_: Vec<Value>) -> Answer {
+    text("<!--ext-wp_footer:19-->".into())
+}
+
+fn footer_twenty_one(_: Vec<Value>) -> Answer {
+    text("<!--ext-wp_footer:21-->".into())
+}
+
+fn scripts_five(_: Vec<Value>) -> Answer {
+    text("<!--ext-wp_print_footer_scripts:5-->".into())
+}
+
+fn scripts_eleven(_: Vec<Value>) -> Answer {
+    text("<!--ext-wp_print_footer_scripts:11-->".into())
 }
 
 /// The `wp_mail` array with `(edited) ` before its subject and a second
@@ -1627,7 +1686,7 @@ fn interactivity_round(_: Vec<Value>) -> Answer {
 /// its stylesheets, an RTL one that needs another among them.
 fn scripts(_: Vec<Value>) -> Answer {
     match switched().as_deref() {
-        Some("scripts") => {}
+        Some("scripts" | "scripts-tagged") => {}
         Some("modules") => return modules().map(|()| Value::Null).map_err(why),
         // Core's packages that carry the viewer's nonce and user.
         Some("apifetch") => {
@@ -8356,6 +8415,30 @@ impl Plugin for Guest {
             for hook in ["wp_mail_succeeded", "wp_mail_failed"] {
                 hooks::on_action(hook, Cb::MailHook, 10, 99).map_err(why)?;
             }
+        }
+        if switched().as_deref() == Some("traced") {
+            for (hook, accepted) in [
+                ("get_archives_link", 7),
+                ("get_comment_date", 3),
+                ("get_comment_time", 5),
+                ("attachment_link", 2),
+            ] {
+                hooks::on_filter(hook, Cb::Traced, 10, accepted).map_err(why)?;
+            }
+        }
+        if switched().as_deref() == Some("traced-footer") {
+            hooks::on_filter("emoji_svg_url", Cb::Traced, 10, 1).map_err(why)?;
+            for (hook, callback, priority) in [
+                ("wp_footer", Cb::FooterNineteen, 19),
+                ("wp_footer", Cb::FooterTwentyOne, 21),
+                ("wp_print_footer_scripts", Cb::ScriptsFive, 5),
+                ("wp_print_footer_scripts", Cb::ScriptsEleven, 11),
+            ] {
+                hooks::on_action(hook, callback, priority, 0).map_err(why)?;
+            }
+        }
+        if switched().as_deref() == Some("scripts-tagged") {
+            hooks::on_filter("script_loader_tag", Cb::Traced, 10, 3).map_err(why)?;
         }
         for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {
             hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;

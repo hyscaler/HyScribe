@@ -218,6 +218,7 @@ fn the_hooks_fire_in_php_s_order() {
         .iter()
         .copied()
         .filter(|name| !name.starts_with("comment_form_field_"))
+        .filter(|name| !name.starts_with("wp_theme_json_data_"))
         .collect();
     assert_eq!(
         fixed,

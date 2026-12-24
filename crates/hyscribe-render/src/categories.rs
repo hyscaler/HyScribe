@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 use hyscribe_html::TagProcessor;
 use hyscribe_kses::{esc_attr, esc_url};
 use hyscribe_model::Term;
-use hyscribe_phpser::Value;
+use hyscribe_model::hooks::{apply_filters, has_filter};
+use hyscribe_phpser::{Key, Value};
 
 use crate::archives::dropdown_script;
 use crate::blocks::Block;
@@ -186,7 +187,26 @@ impl Renderer<'_> {
             ]
             .concat();
         }
-        let items = self.category_list(&taxonomy, labels.no_terms, &listing, show_count);
+        let args = || {
+            let flag = |on| Value::Bool(on);
+            let text = |t: &str| Value::String(t.as_bytes().to_vec());
+            let entry = |k: &str, v| (Key::String(k.as_bytes().to_vec()), v);
+            let mut args = vec![
+                entry("echo", flag(false)),
+                entry("hierarchical", flag(hierarchical)),
+                entry("orderby", text("name")),
+                entry("show_count", flag(show_count)),
+                entry("taxonomy", text(&taxonomy)),
+                entry("title_li", text("")),
+                entry("hide_empty", flag(hide_empty)),
+            ];
+            if top_only {
+                args.push(entry("parent", Value::Int(0)));
+            }
+            args.push(entry("show_option_none", text(labels.no_terms)));
+            Value::Array(args)
+        };
+        let items = self.category_list(&taxonomy, labels.no_terms, &listing, show_count, &args);
         let enhanced = self
             .context
             .query
@@ -204,9 +224,27 @@ impl Renderer<'_> {
         [format!("<ul {wrapper}>").as_bytes(), &items, b"</ul>"].concat()
     }
 
-    /// `wp_list_categories()`'s items: each term linked, with its count,
-    /// the current one and its ancestors marked, nested for a tree.
+    /// `wp_list_categories()`: its items through the `wp_list_categories`
+    /// filter of the extensions, handed the arguments the caller gave it,
+    /// which `args` makes only when an extension is attached.
     pub(crate) fn category_list(
+        &self,
+        taxonomy: &str,
+        no_terms: &str,
+        listing: &Listing,
+        show_count: bool,
+        args: &dyn Fn() -> Value,
+    ) -> Vec<u8> {
+        let items = self.category_items(taxonomy, no_terms, listing, show_count);
+        if !has_filter("wp_list_categories") {
+            return items;
+        }
+        apply_filters("wp_list_categories", items, &[&args()])
+    }
+
+    /// The items: each term linked, with its count, the current one and
+    /// its ancestors marked, nested for a tree.
+    fn category_items(
         &self,
         taxonomy: &str,
         no_terms: &str,

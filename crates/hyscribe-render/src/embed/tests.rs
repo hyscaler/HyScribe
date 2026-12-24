@@ -6,7 +6,7 @@ use hyscribe_model::{Post, PostQuery, Term};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_testkit::unhex;
 
-use crate::embed::{Handler, handler};
+use crate::embed::{Handler, cache_key, embed_defaults, handler};
 use crate::fixture::DefaultInstall;
 use crate::outbound::{EmbedHosts, Get, Hooks, NOT_ALLOWED, Redirects, Response, Size, testing};
 use crate::site::{Request, Site};
@@ -655,5 +655,39 @@ fn handlers_take_web_addresses_alone() {
         b"http://x.test/a.txt",
     ] {
         assert!(handler(url).is_none());
+    }
+}
+
+/// `embed_defaults` is handed core's size and the URL, and its answer sets
+/// the size the embed asks for and its cache's name; an answer that is no
+/// array, or lacks a side, keeps core's.
+#[test]
+fn the_embed_defaults_filter_sets_the_size() {
+    let int = |n: i64| Value::Int(n);
+    let sized = |w, h| {
+        Value::Array(vec![
+            (Key::String(b"width".to_vec()), int(w)),
+            (Key::String(b"height".to_vec()), int(h)),
+        ])
+    };
+    let url = &b"https://a.test/x"[..];
+    let plain = cache_key(url, &[]);
+    assert_eq!((plain.0.width, plain.0.height), (500, 750));
+    let answers = [("embed_defaults", sized(300, 200))];
+    let (changed, fired) = hyscribe_testkit::hooks::recorded(&answers, || cache_key(url, &[]));
+    assert_eq!((changed.0.width, changed.0.height), (300, 200));
+    assert_ne!(changed.1, plain.1);
+    assert_eq!(fired[0].0, "embed_defaults");
+    assert_eq!(fired[0].1, sized(500, 750));
+    assert_eq!(fired[0].2, vec![Value::String(url.to_vec())]);
+    // A size the shortcode names wins over the filter's.
+    let named = [(Key::String(b"width".to_vec()), int(640))];
+    let (merged, _) = hyscribe_testkit::hooks::recorded(&answers, || cache_key(url, &named));
+    assert_eq!((merged.0.width, merged.0.height), (640, 200));
+    for answer in [Value::String(b"x".to_vec()), Value::Array(Vec::new())] {
+        let (kept, _) = hyscribe_testkit::hooks::recorded(&[("embed_defaults", answer)], || {
+            embed_defaults(url)
+        });
+        assert_eq!((kept.width, kept.height), (500, 750));
     }
 }

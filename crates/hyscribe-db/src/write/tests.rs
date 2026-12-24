@@ -3064,3 +3064,36 @@ async fn options_stored_with_autoload_off_are_loaded_when_the_host_reads_them() 
     let options = db.autoload_options().await.unwrap();
     assert_eq!(options["page_on_front"], b"direct");
 }
+
+/// The newest `custom_css` post of the theme's name, of any status.
+#[tokio::test]
+async fn finds_the_newest_additional_css_post() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let css = |name: &str, date: &str| PostFields {
+        post_type: "custom_css".into(),
+        status: "draft".into(),
+        name: name.as_bytes().to_vec(),
+        date: date.into(),
+        ..hello()
+    };
+    assert_eq!(write.custom_css_post_id(b"themeq").await.unwrap(), None);
+    let old = write
+        .insert_post(&css("themeq", "2020-01-01 00:00:00"))
+        .await
+        .unwrap();
+    let new = write
+        .insert_post(&css("themeq", "2021-01-01 00:00:00"))
+        .await
+        .unwrap();
+    write
+        .insert_post(&css("other", "2022-01-01 00:00:00"))
+        .await
+        .unwrap();
+    assert_ne!(old, new);
+    assert_eq!(
+        write.custom_css_post_id(b"themeq").await.unwrap(),
+        Some(new)
+    );
+}

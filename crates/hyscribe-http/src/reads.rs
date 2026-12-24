@@ -241,7 +241,7 @@ impl RenderSite for Reads<'_> {
 
     fn theme_supports(&self, feature: &str) -> bool {
         let running = self.site.running.as_ref();
-        running.is_some_and(|running| running.theme.theme_support(feature) != Value::Bool(false))
+        running.is_some_and(|running| running.theme.current_theme_supports(feature))
     }
 
     fn content_width(&self) -> i64 {
@@ -362,6 +362,59 @@ impl RenderSite for Reads<'_> {
         if let (false, Some(name)) = (kept, name.or(embedded)) {
             write(self.site, self, Write::CustomCss(stylesheet, &name));
         }
+    }
+
+    /// `wp_get_custom_css_post()` of the active theme: the post its theme
+    /// mod `custom_css_post_id` names while it is there, else the newest
+    /// `custom_css` post of any status named for the theme, unless the mod
+    /// says there is none.
+    fn custom_css_post(&self, stylesheet: &str) -> Vec<u8> {
+        let mods = self.option(&format!("theme_mods_{stylesheet}"));
+        let mods = mods.and_then(|mods| hyscribe_phpser::unserialize(&mods));
+        let id = mods
+            .as_ref()
+            .and_then(|mods| mods.get_str("custom_css_post_id"));
+        let id = id.map_or(0, Value::to_int);
+        if let Some(post) = u64::try_from(id)
+            .ok()
+            .and_then(|id| self.post(id))
+            .filter(|_| id > 0)
+        {
+            return post.content;
+        }
+        if id == -1 {
+            return Vec::new();
+        }
+        // `get_post_stati()`.
+        let statuses = [
+            "publish",
+            "future",
+            "draft",
+            "pending",
+            "private",
+            "trash",
+            "auto-draft",
+            "inherit",
+        ];
+        let query = PostQuery {
+            post_types: vec!["custom_css".into()],
+            statuses: statuses
+                .map(|status| StatusFilter {
+                    status: status.into(),
+                    ..Default::default()
+                })
+                .into(),
+            names: vec![
+                String::from_utf8_lossy(&hyscribe_render::formatting::sanitize_title(
+                    stylesheet.as_bytes(),
+                ))
+                .into_owned(),
+            ],
+            limit: 1,
+            ..Default::default()
+        };
+        let found = self.query(&query).into_iter().next();
+        found.map(|post| post.content).unwrap_or_default()
     }
 
     fn wp_hash(&self, data: &[u8]) -> Option<String> {

@@ -1604,21 +1604,29 @@ fn registers_in_init_only() -> Result<(), Fault> {
     assert_eq!(
         left,
         [
+            "attachment_link",
             "block_type_metadata",
             "block_type_metadata_settings",
+            "emoji_svg_url",
             "ext_gone",
+            "get_archives_link",
+            "get_comment_date",
+            "get_comment_time",
             "load-options-permalink.php",
             "pre_wp_mail",
             "publish_page",
             "publish_post",
             "sanitize_option_ext_title",
+            "script_loader_tag",
+            "wp_footer",
             "wp_mail",
             "wp_mail_charset",
             "wp_mail_content_type",
             "wp_mail_failed",
             "wp_mail_from",
             "wp_mail_from_name",
-            "wp_mail_succeeded"
+            "wp_mail_succeeded",
+            "wp_print_footer_scripts"
         ]
     );
     let seen: Vec<&Hook> = extension

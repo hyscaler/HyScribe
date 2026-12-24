@@ -1464,8 +1464,7 @@ impl WidgetsSite for Admin<'_> {
     /// theme's as exported, core's own among them.
     fn supports(&self, feature: &str) -> bool {
         let running = self.site.running.as_ref();
-        if running.is_some_and(|running| running.theme.theme_support(feature) != Value::Bool(false))
-        {
+        if running.is_some_and(|running| running.theme.current_theme_supports(feature)) {
             return true;
         }
         let theme = &self.site.theme;

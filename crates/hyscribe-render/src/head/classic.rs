@@ -15,7 +15,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use hyscribe_model::hooks::{Core, do_action_printing};
 use hyscribe_theme_json::GlobalStyles;
 
-use super::footer::{a11y_container, footer_actions, footer_scripts, siteurl};
+use super::footer::{
+    a11y_container, footer_actions, footer_scripts, siteurl, wp_print_footer_scripts,
+};
 use super::{
     AUTO_SIZES_CSS, Assets, COMMON_CSS, COMMON_SRC, DocumentTitle, EMOJI_CSS, Head, Style,
     block_style, inline_styles, normalize_relative_css_links, style_text, toolbar_styles,
@@ -181,6 +183,7 @@ impl ClassicPage<'_> {
         if let Some(post) = self.request.posts.first().filter(|_| self.request.preview) {
             core.push(Core::at(1, move || super::post_preview_js(post.id)));
         }
+        core.push(Core::at(2, super::hints::resource_hints));
         if feeds {
             core.push(Core::at(2, || head.feed_links()));
             core.push(Core::at(3, || head.feed_links_extra()));
@@ -192,12 +195,9 @@ impl ClassicPage<'_> {
         core.push(Core::at(10, super::generator));
         core.push(Core::at(10, || head.canonical(true, None)));
         core.push(Core::at(10, || self.background.to_vec()));
-        // `wp_custom_css_cb()`: a `custom_css` post's styles are not ported.
-        let custom_css = || {
-            self.site.custom_css_post_lookup(self.stylesheet);
-            Vec::new()
-        };
-        core.push(Core::at(101, custom_css));
+        core.push(Core::at(101, || {
+            super::wp_custom_css_cb(self.site, self.stylesheet)
+        }));
         do_action_printing("wp_head", &[], core)
     }
 
@@ -297,9 +297,11 @@ impl ClassicPage<'_> {
         let mut core = vec![
             Core::at(10, || footer_actions(self.site, &siteurl, &assets, true)),
             Core::at(20, || {
-                self.capture();
                 [
-                    footer_scripts(self.site, &assets),
+                    wp_print_footer_scripts(|| {
+                        self.capture();
+                        footer_scripts(self.site, &assets)
+                    }),
                     a11y_container(self.site, &siteurl, &assets),
                 ]
                 .concat()

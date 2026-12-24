@@ -236,14 +236,37 @@ async fn the_custom_css_lookup_is_kept_as_php_keeps_it() {
     };
     let fresh = hyscribe_phpser::unserialize(b"a:1:{s:18:\"custom_css_post_id\";i:-1;}").unwrap();
     assert_eq!(looked_up(renamed).await.unwrap(), fresh);
-    // A custom CSS post is not looked up.
+    // A custom CSS post is the lookup's finding, the newest of two.
     let css = async |w: &mut Write<'_>| {
         let mut post = w.post(1).await.unwrap().unwrap();
         post.post_type = "custom_css".into();
         post.name = b"twentytwentyfive".to_vec();
+        post.date = "2020-01-01 00:00:00".into();
         w.insert_post(&post).await.unwrap();
+        post.date = "2021-01-01 00:00:00".into();
+        let newest = w.insert_post(&post).await.unwrap();
+        post.name = b"other".to_vec();
+        post.date = "2022-01-01 00:00:00".into();
+        w.insert_post(&post).await.unwrap();
+        post.name = b"twentytwentyfive".to_vec();
+        post.post_type = "post".into();
+        w.insert_post(&post).await.unwrap();
+        set(w, "ext_css_newest", newest.to_string().as_bytes()).await;
     };
-    assert!(unported(looked_up(css).await));
+    let (newest, found) = rolled_back(async |w| {
+        css(w).await;
+        let newest = crate::options::get_option(w, "ext_css_newest")
+            .await?
+            .to_int();
+        custom_css_post_lookup(w, THEME.0, THEME.1).await?;
+        let mods = crate::options::get_option(w, "theme_mods_twentytwentyfive").await?;
+        Ok((newest, mods))
+    })
+    .await
+    .unwrap();
+    let found = found.as_array().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].1, Value::Int(newest));
     // Unless the lookup was kept.
     let kept = async |w: &mut Write<'_>| {
         css(w).await;

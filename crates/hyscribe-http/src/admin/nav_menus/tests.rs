@@ -10,7 +10,7 @@ use hyscribe_config::Mode;
 use hyscribe_db::Writer;
 use hyscribe_ext::ThemeCall;
 use hyscribe_model::hooks::{Dispatch, scoped};
-use hyscribe_phpser::{Key, parse_str};
+use hyscribe_phpser::{Key, lookup, parse_str};
 use hyscribe_testkit::writes::{load_default_install, run_sql};
 use hyscribe_testkit::{fixture_database, hs_admin_page, unhex};
 

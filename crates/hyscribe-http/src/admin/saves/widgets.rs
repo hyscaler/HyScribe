@@ -205,7 +205,7 @@ pub(super) fn save_form<'a>(
         let widget = addslashes(&field(asked, "widget-id"));
         let removes = filled(asked, "removewidget");
         if own.is_some() && !removes {
-            return Err(own_form());
+            return Err(own_form().into());
         }
         // A deletion sends no instance, so it fetches no feed.
         let saved = base.filter(|_| !removes);

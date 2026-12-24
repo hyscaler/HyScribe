@@ -11,7 +11,7 @@ use std::time::UNIX_EPOCH;
 
 #[cfg(unix)]
 use super::{Folder, open_below, stays};
-use super::{Unwritten, folder, place, read_plain, relative};
+use super::{Unwritten, folder, place, relative};
 
 /// `path`, relative to the uploads folder, without the `.` that `dirname()`
 /// and `path_join()` give one of a file kept in that folder itself.
@@ -267,7 +267,13 @@ impl Store for Local {
     }
 
     fn read(&self, file: &str, limit: u64) -> Option<Vec<u8>> {
-        read_plain(&self.dir.join(file), limit).map(|(bytes, _)| bytes)
+        use std::io::Read as _;
+        // Opened below the uploads folder without following a link, as
+        // everything is written: an attachment's file named `../x` or
+        // reached through a link is not read.
+        let mut bytes = Vec::new();
+        let read = self.open(file)?.file.take(limit).read_to_end(&mut bytes);
+        read.ok().map(|_| bytes)
     }
 
     fn basedir(&self) -> Vec<u8> {

@@ -416,7 +416,7 @@ fn prepared(
     // the edit context `insert_hooked_blocks_into_rest_response()`
     // renders the content again.
     let rendered = (unlocked && has("content.rendered")).then(|| rendering.the_content(&open));
-    let length = params.get("excerpt_length").map_or(55, Value::to_int);
+    let length = params.get("excerpt_length").map(Value::to_int);
     let excerpt = (unlocked && has("excerpt")).then(|| rendering.the_excerpt(&open, length));
     if lifted {
         // The filter is taken off, also where the `edit` context had added it

@@ -172,6 +172,8 @@ add_action(
 	function ( $ran = 'none' ) {
 		if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'mail-hooks' ) ) {
 			$ran = wp_mail( 'a@example.test', 'Hello', 'Hi there', 'Reply-To: r@example.test' ) ? 'Ok(true)' : 'Ok(false)';
+		} elseif ( 'init' === get_option( 'ext_hooks' ) ) {
+			$ran = 'init ' . did_action( 'init' );
 		} elseif ( 'mail' === get_option( 'ext_hooks' ) ) {
 			$sent = array();
 			for ( $n = 0; $n < 2; $n++ ) {
@@ -1448,7 +1450,7 @@ foreach ( array(
 			}
 			$hyscribe_test_hook = $hyscribe_test_hook[0];
 			$seen = array();
-			foreach ( array( 'wp_loaded', 'parse_request', 'send_headers', 'wp', 'template_redirect', 'shutdown' ) as $name ) {
+			foreach ( array( 'init', 'wp_loaded', 'parse_request', 'send_headers', 'wp', 'template_redirect', 'shutdown' ) as $name ) {
 				$seen[] = did_action( $name );
 			}
 			update_option( 'ext_life', get_option( 'ext_life', '' ) . $hyscribe_test_hook . ' ' . implode( ',', $seen ) . "\n", false );
@@ -1958,6 +1960,72 @@ add_filter(
 	},
 	20
 );
+
+// While `ext_hooks` is `template`: the hooks of the templates' tags and of
+// what a page prints around its content, each marking what it was handed.
+$hyscribe_test_template = function () {
+	return 'template' === get_option( 'ext_hooks' );
+};
+
+add_filter(
+	'excerpt_length',
+	function ( $length ) use ( $hyscribe_test_template ) {
+		return $hyscribe_test_template() ? 7 : $length;
+	}
+);
+add_filter(
+	'excerpt_more',
+	function ( $more ) use ( $hyscribe_test_template ) {
+		return $hyscribe_test_template() ? ' ext-more' : $more;
+	}
+);
+add_filter(
+	'the_content_more_link',
+	function ( $link, $text ) use ( $hyscribe_test_template ) {
+		return $hyscribe_test_template() ? $link . '<!--ext-more-link:' . wp_json_encode( $text ) . '-->' : $link;
+	},
+	10,
+	2
+);
+add_filter(
+	'get_calendar',
+	function ( $calendar, $args ) use ( $hyscribe_test_template ) {
+		return $hyscribe_test_template() ? $calendar . '<!--ext-calendar:' . wp_json_encode( $args ) . '-->' : $calendar;
+	},
+	10,
+	2
+);
+add_filter(
+	'get_the_archive_title',
+	function ( $title, $original, $prefix ) use ( $hyscribe_test_template ) {
+		return $hyscribe_test_template() ? $title . '<!--ext-title:' . wp_json_encode( $original ) . '|' . wp_json_encode( $prefix ) . '-->' : $title;
+	},
+	10,
+	3
+);
+add_filter(
+	'get_the_archive_title_prefix',
+	function ( $prefix ) use ( $hyscribe_test_template ) {
+		return $hyscribe_test_template() && '' !== $prefix ? $prefix . '!' : $prefix;
+	}
+);
+foreach (
+	array(
+		'wp_body_open' => 'body-open',
+		'wp_footer'    => 'footer',
+		'login_head'   => 'login-head',
+		'login_footer' => 'login-footer',
+	) as $hyscribe_test_hook => $hyscribe_test_name
+) {
+	add_action(
+		$hyscribe_test_hook,
+		function () use ( $hyscribe_test_template, $hyscribe_test_name ) {
+			if ( $hyscribe_test_template() ) {
+				echo '<!--ext-' . $hyscribe_test_name . "-->\n";
+			}
+		}
+	);
+}
 
 // While `ext_hooks` is `values`: hooks whose values are arrays or objects,
 // each marking the page with what it was handed as JSON.
@@ -3776,6 +3844,21 @@ function hyscribe_test_ids( $args ) {
 	return $query->posts;
 }
 
+/**
+ * The arguments of a `get_terms()` call of the `terms` group: the categories
+ * (or the taxonomy given), empty ones too, at most ten, with `more`.
+ */
+function hyscribe_test_term_args( $more ) {
+	return array_merge(
+		array(
+			'taxonomy'   => 'category',
+			'hide_empty' => false,
+			'number'     => 10,
+		),
+		$more
+	);
+}
+
 function hyscribe_test_reads( $group ) {
 	$term_link = function ( $id, $taxonomy ) {
 		$link = get_term_link( $id, $taxonomy );
@@ -4180,6 +4263,40 @@ function hyscribe_test_reads( $group ) {
 						'fields'     => 'ids',
 					)
 				),
+				// The arguments that find terms by their text and by their place
+				// in the tree (SDK 0.9).
+				'search'          => $listed( hyscribe_test_term_args( array( 'search' => 'ar' ) ) ),
+				'search_slug'     => $listed( hyscribe_test_term_args( array( 'search' => 'hil' ) ) ),
+				'search_like'     => $listed( hyscribe_test_term_args( array( 'search' => '%' ) ) ),
+				'search_none'     => $listed( hyscribe_test_term_args( array( 'search' => 'zzz' ) ) ),
+				'search_zero'     => $listed( hyscribe_test_term_args( array( 'search' => '0' ) ) ),
+				'search_empty'    => $listed( hyscribe_test_term_args( array( 'search' => '' ) ) ),
+				'slug'            => $listed( hyscribe_test_term_args( array( 'slug' => 'child' ) ) ),
+				'slug_case'       => $listed( hyscribe_test_term_args( array( 'slug' => 'Child ' ) ) ),
+				'slugs'           => $listed( hyscribe_test_term_args( array( 'slug' => array( 'Parent', 'child', 'nope' ) ) ) ),
+				'slug_none'       => $listed( hyscribe_test_term_args( array( 'slug' => '!!!' ) ) ),
+				'slug_empty'      => $listed( hyscribe_test_term_args( array( 'slug' => array() ) ) ),
+				'name'            => $listed( hyscribe_test_term_args( array( 'name' => 'Child' ) ) ),
+				'name_case'       => $listed( hyscribe_test_term_args( array( 'name' => 'PARENT' ) ) ),
+				'names'           => $listed( hyscribe_test_term_args( array( 'name' => array( 'parent', 'EMPTY', 'nope' ) ) ) ),
+				'name_tag'        => $listed( hyscribe_test_term_args( array( 'name' => 'Alpha', 'taxonomy' => 'post_tag' ) ) ),
+				'name_other'      => $listed( hyscribe_test_term_args( array( 'name' => 'Child', 'taxonomy' => 'post_tag' ) ) ),
+				'name_slug'       => $listed( hyscribe_test_term_args( array( 'name' => 'Child', 'slug' => 'parent' ) ) ),
+				'child_of'        => $listed( hyscribe_test_term_args( array( 'child_of' => 811, 'fields' => 'ids' ) ) ),
+				'child_of_used'   => $listed( hyscribe_test_term_args( array( 'child_of' => 811, 'hide_empty' => true, 'fields' => 'ids' ) ) ),
+				'child_of_leaf'   => $listed( hyscribe_test_term_args( array( 'child_of' => 812, 'fields' => 'ids' ) ) ),
+				'child_of_none'   => $listed( hyscribe_test_term_args( array( 'child_of' => 999, 'fields' => 'ids' ) ) ),
+				'child_of_neg'    => $listed( hyscribe_test_term_args( array( 'child_of' => -811, 'fields' => 'ids' ) ) ),
+				'child_of_tag'    => $listed( hyscribe_test_term_args( array( 'child_of' => 821, 'taxonomy' => 'post_tag', 'fields' => 'ids' ) ) ),
+				'child_of_all'    => $listed( hyscribe_test_term_args( array( 'child_of' => 811 ) ) ),
+				'child_of_search' => $listed( hyscribe_test_term_args( array( 'child_of' => 811, 'search' => 'chi', 'fields' => 'ids' ) ) ),
+				'child_of_miss'   => $listed( hyscribe_test_term_args( array( 'child_of' => 811, 'search' => 'zzz', 'fields' => 'ids' ) ) ),
+				'child_of_parent' => $listed( hyscribe_test_term_args( array( 'child_of' => 811, 'parent' => 0, 'fields' => 'ids' ) ) ),
+				'children_of'     => get_term_children( 811, 'category' ),
+				'children_leaf'   => get_term_children( 812, 'category' ),
+				'children_none'   => get_term_children( 999, 'category' ),
+				'children_zero'   => get_term_children( 0, 'category' ),
+				'children_tag'    => get_term_children( 821, 'post_tag' ),
 			);
 	}
 	return array();
@@ -4543,6 +4660,11 @@ add_action(
 		);
 	}
 );
+$hyscribe_test_hooks_ajax = function () {
+	wp_send_json_success( hyscribe_test_hooks_seen() );
+};
+add_action( 'wp_ajax_ext_hooks', $hyscribe_test_hooks_ajax );
+add_action( 'wp_ajax_nopriv_ext_hooks', $hyscribe_test_hooks_ajax );
 add_action(
 	'wp_ajax_nopriv_ext_ping',
 	function () {
@@ -4605,6 +4727,14 @@ function hyscribe_test_profile( $user ) {
  * Its own file is where the plugin is installed, as the extension's is,
  * though the REST goldens load it as a must-use plugin.
  */
+// How many times `init` and `admin_init` have run.
+function hyscribe_test_hooks_seen() {
+	return array(
+		'init'       => did_action( 'init' ),
+		'admin_init' => did_action( 'admin_init' ),
+	);
+}
+
 function hyscribe_test_basics( $part ) {
 	$file = WP_PLUGIN_DIR . '/hyscribe-test/hyscribe-test.php';
 	switch ( $part ) {
@@ -4724,6 +4854,8 @@ function hyscribe_test_basics( $part ) {
 			return array( 'month' => wp_upload_dir( '2026/05' ) );
 		case 'headers':
 			return hyscribe_test_headers_route();
+		case 'hooks':
+			return hyscribe_test_hooks_seen();
 		case 'write':
 			return hyscribe_test_write();
 	}

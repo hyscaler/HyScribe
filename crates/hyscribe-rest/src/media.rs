@@ -368,7 +368,7 @@ pub(crate) fn fields(
         put("description", object(parts));
     }
     if wants("caption") {
-        let rendered = rendering.the_excerpt(post, 55);
+        let rendered = rendering.the_excerpt(post, None);
         let parts = [
             ("raw", text(post.excerpt.clone())),
             ("rendered", text(rendered)),

@@ -508,7 +508,8 @@ pub fn grants() -> Grants {
              cancel_comment_reply_link posts_where posts_join posts_orderby posts_clauses ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers upload_dir wp_unique_filename \
              manage_ext_product_posts_columns manage_ext_coupon_posts_columns \
              manage_edit-ext_product_sortable_columns list_table_primary_column post_row_actions \
-             bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown",
+             bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown \
+             excerpt_length excerpt_more the_content_more_link get_calendar get_the_archive_title get_the_archive_title_prefix",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts ext_tally_count ext_tally_set publish_post publish_page \
@@ -522,10 +523,11 @@ pub fn grants() -> Grants {
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
              comment_form_logged_in_after comment_post wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts \
              manage_ext_product_posts_custom_column manage_ext_coupon_posts_custom_column \
-             restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box",
+             restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box init wp_body_open wp_footer \
+             wp_ajax_ext_hooks wp_ajax_nopriv_ext_hooks",
         ),
         sensitive: names(
-            "map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment \
+            "login_head login_footer map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment \
              wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed",
         ),
         shortcodes: names("ext ext_gone"),

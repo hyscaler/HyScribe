@@ -2938,6 +2938,10 @@ fn taxonomies_cross_by_name() {
             "get_term_by[Text(\"id\"), Int(9), Text(\"category\")]",
             Value::Bool(false),
         ),
+        (
+            "get_term_children[Int(3), Text(\"category\")]",
+            json("[4,5]"),
+        ),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -2963,6 +2967,8 @@ fn taxonomies_cross_by_name() {
     assert_eq!(by_slug, Ok(json("{\"term_id\":1}")));
     let none = reads::get_term_by("id", &Value::Int(9), "category");
     assert_eq!(none, Ok(Value::Bool(false)));
+    let below = reads::get_term_children(3, "category");
+    assert_eq!(below, Ok(json("[4,5]")));
 }
 
 /// Any user's capabilities cross as a bool, the user as a PHP integer.

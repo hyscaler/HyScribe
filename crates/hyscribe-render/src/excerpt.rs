@@ -6,7 +6,7 @@
 use hyscribe_html::{TagProcessor, TextClass};
 use hyscribe_kses::wp_strip_all_tags;
 use hyscribe_model::Post;
-use hyscribe_model::hooks::{apply_filters, has_filter};
+use hyscribe_model::hooks::{CoreFilter, apply_filters, apply_filters_among_untyped, has_filter};
 use hyscribe_phpser::{Value, php_trim};
 
 use crate::autop::wpautop;
@@ -41,9 +41,48 @@ const INNER_BLOCKS: [Option<&str>; 13] = [
 ];
 const WRAPPER_BLOCKS: [&str; 4] = ["core/columns", "core/column", "core/group", "core/list"];
 
-/// `excerpt_length` and `excerpt_more`.
-pub(crate) const EXCERPT_LENGTH: i64 = 55;
+/// `excerpt_length`'s default and `excerpt_more`'s.
+const EXCERPT_LENGTH: i64 = 55;
 pub(crate) const EXCERPT_MORE: &[u8] = b" [&hellip;]";
+
+/// The callbacks the caller adds to `excerpt_length` and `excerpt_more` as
+/// it asks for the excerpt, each a priority and the answer it gives. WordPress
+/// adds them after the extensions are loaded, so one at a priority an
+/// extension also uses runs after the extension's: the caller names the next
+/// priority, where this runs core's before the extensions' of it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Added<'a> {
+    pub length: Option<(i32, i64)>,
+    pub more: Option<(i32, &'a [u8])>,
+}
+
+/// `(int) apply_filters( 'excerpt_length', $default )` with the callbacks of
+/// `added` among the extensions'.
+pub(crate) fn excerpt_length(default: i64, added: Option<(i32, i64)>) -> i64 {
+    let core: Vec<CoreFilter<'_>> = added
+        .map(|(priority, length)| -> CoreFilter<'_> {
+            (priority, Box::new(move |_| Value::Int(length)))
+        })
+        .into_iter()
+        .collect();
+    apply_filters_among_untyped("excerpt_length", Value::Int(default), core).to_int()
+}
+
+/// `apply_filters( 'excerpt_more', ' [&hellip;]' )` as `wp_trim_words()`
+/// takes it: its `&hellip;` for null.
+fn excerpt_more(added: Option<(i32, &[u8])>) -> Vec<u8> {
+    let core: Vec<CoreFilter<'_>> = added
+        .map(|(priority, more)| -> CoreFilter<'_> {
+            (priority, Box::new(move |_| Value::String(more.to_vec())))
+        })
+        .into_iter()
+        .collect();
+    let more = Value::String(EXCERPT_MORE.to_vec());
+    match apply_filters_among_untyped("excerpt_more", more, core) {
+        Value::Null => b"&hellip;".to_vec(),
+        more => more.to_php_string(),
+    }
+}
 
 /// `get_the_excerpt( $post )` outside a page, as the admin's lists read it.
 pub fn the_excerpt(theme: &Theme, site: &dyn Site, post: &Post) -> Vec<u8> {
@@ -56,13 +95,18 @@ pub fn the_excerpt(theme: &Theme, site: &dyn Site, post: &Post) -> Vec<u8> {
 impl Renderer<'_> {
     /// `get_the_excerpt()` for `post`, the loop's post.
     pub(crate) fn get_the_excerpt(&mut self, post: &Post) -> Vec<u8> {
-        self.excerpt(post, EXCERPT_LENGTH, EXCERPT_MORE)
+        self.excerpt(post, &Added::default())
     }
 
     /// `apply_filters( 'the_excerpt', get_the_excerpt() )` for `post`, with
-    /// `excerpt_length` as `length`.
-    pub(crate) fn the_excerpt_filtered(&mut self, post: &Post, length: i64) -> Vec<u8> {
-        let excerpt = self.excerpt(post, length, EXCERPT_MORE);
+    /// a request's `excerpt_length` as the REST API's callback on that filter
+    /// gives it (WordPress adds it at priority 20).
+    pub(crate) fn the_excerpt_filtered(&mut self, post: &Post, length: Option<i64>) -> Vec<u8> {
+        let added = Added {
+            length: length.map(|length| (21, length)),
+            more: None,
+        };
+        let excerpt = self.excerpt(post, &added);
         let site = self.context.site;
         let excerpt = wptexturize(&excerpt, &Tags::now().all());
         let excerpt = convert_chars(&site_smilies(site, &excerpt));
@@ -82,15 +126,20 @@ impl Renderer<'_> {
         let has_more = prepared(name, parsed)
             .get_str("moreText")
             .is_some_and(|text| !text.is_empty());
-        // The more link replaces `excerpt_more`; 101 words leave the block's
-        // length to trim.
-        let more = if has_more { &b""[..] } else { EXCERPT_MORE };
-        let excerpt = self.excerpt(&post, 101, more);
+        // The more link replaces `excerpt_more`, a callback at priority 10
+        // added as the block renders; 101 words leave the block's length to
+        // trim, its callback at the last priority.
+        let added = Added {
+            length: Some((i32::MAX, 101)),
+            more: has_more.then_some((11, &b""[..])),
+        };
+        let excerpt = self.excerpt(&post, &added);
         render(&self.context, name, parsed, &excerpt).unwrap_or_default()
     }
 
-    /// `get_the_excerpt()` with `excerpt_length` and `excerpt_more` as given.
-    pub(crate) fn excerpt(&mut self, post: &Post, length: i64, more: &[u8]) -> Vec<u8> {
+    /// `get_the_excerpt()` with the callbacks `added` adds to `excerpt_length`
+    /// and `excerpt_more`.
+    pub(crate) fn excerpt(&mut self, post: &Post, added: &Added<'_>) -> Vec<u8> {
         if self.context.password_required(post) {
             return b"There is no excerpt because this is a protected post.".to_vec();
         }
@@ -111,7 +160,9 @@ impl Renderer<'_> {
         let content = self.apply_the_content(&content, &[8, 10, 11, 20]);
         let content = replace(&content, b"]]>", b"]]&gt;");
         self.making_excerpt = false;
-        wp_trim_words(&content, length, more)
+        let length = excerpt_length(EXCERPT_LENGTH, added.length);
+        let more = excerpt_more(added.more);
+        wp_trim_words(&content, length, &more)
     }
 
     /// `excerpt_remove_blocks()`: the rendered blocks an excerpt can show.

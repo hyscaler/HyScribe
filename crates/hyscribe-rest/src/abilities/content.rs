@@ -349,7 +349,7 @@ fn format_post(
                     return Err(RestError::not_ported());
                 }
                 if field == "excerpt" {
-                    rendering.the_excerpt(&open, 55)
+                    rendering.the_excerpt(&open, None)
                 } else {
                     rendering.the_content(&open)
                 }

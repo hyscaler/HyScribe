@@ -162,10 +162,20 @@ pub fn get_term(term: u64, taxonomy: &str) -> Result<Value, SdkError> {
 /// `get_terms( $args )`, `$args` as JSON: `taxonomy` (`category`,
 /// `post_tag`, `post_format` or one an extension registered, each under
 /// `[taxonomies] read`), `hide_empty`, `number` from 1 to 1000, `offset`,
-/// `orderby`, `order`, `parent`, `include` (at most 1000 term IDs) and
-/// `fields` (`all` or `ids`).
+/// `orderby`, `order`, `parent`, `child_of`, `include` (at most 1000 term
+/// IDs), `search` (at most 200 bytes), `slug` and `name` (a string or a list
+/// of at most 100, each of at most 200 bytes, a name of letters, digits,
+/// `-_.,` and single spaces) and `fields` (`all` or `ids`).
 pub fn get_terms(args: &str) -> Result<Value, SdkError> {
     context::get("get_terms", &[Value::Json(args.into())])
+}
+
+/// `get_term_children( $term, $taxonomy )` of a taxonomy under `[taxonomies]
+/// read`: the IDs of the terms below `term` at any depth, each parent's
+/// children before those under them, as a JSON list; none for a taxonomy
+/// that is not hierarchical.
+pub fn get_term_children(term: u64, taxonomy: &str) -> Result<Value, SdkError> {
+    context::get("get_term_children", &[id(term), taxonomy.into()])
 }
 
 /// An answer that is a `bool`.

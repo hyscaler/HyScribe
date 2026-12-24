@@ -1540,12 +1540,50 @@ fn marks(page: &str) -> String {
     found.join("\n")
 }
 
-/// `reference/plugins/values-golden.sh`'s marks of each page, by path.
-fn php_values() -> Vec<(String, String)> {
+/// What `reference/plugins/values-golden.sh` adds of `template.sql`.
+const TEMPLATE_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7311 AND 7313";
+
+/// What `reference/plugins/values-golden.sh` keeps of a page in its template
+/// state: the plugin's comments, the excerpts, the more links and the query
+/// title, in order.
+#[allow(clippy::string_slice)]
+fn template_marks(page: &str) -> String {
+    let mut found = Vec::new();
+    let mut rest = page;
+    loop {
+        let starts = [
+            ("<!--ext-", "", "-->"),
+            ("<p class=\"wp-block-post-excerpt__excerpt\">", "", "</p>"),
+            ("<a ", "class=\"more-link\"", "</a>"),
+            ("<h1", "wp-block-query-title", "</h1>"),
+        ];
+        let next = starts
+            .iter()
+            .filter_map(|&(start, within, end)| Some((rest.find(start)?, start, within, end)))
+            .min();
+        let Some((at, start, within, end)) = next else {
+            break;
+        };
+        let tag = &rest[at..];
+        let opening = &tag[..tag.find('>').unwrap_or(tag.len())];
+        if !opening.contains(within) {
+            rest = &tag[start.len()..];
+            continue;
+        }
+        let len = tag.find(end).map_or(tag.len(), |len| len + end.len());
+        found.push(&tag[..len]);
+        rest = &tag[len..];
+    }
+    found.join("\n")
+}
+
+/// The rows of `reference/plugins/values-golden.sh`'s golden of a `kind`:
+/// the path and what PHP kept of it.
+fn php_rows(kind: &str) -> Vec<(String, String)> {
     let golden = include_str!("../../../../tests/golden/extension-values.tsv");
     let rows = golden
         .lines()
-        .filter_map(|line| line.strip_prefix("page\t"));
+        .filter_map(|line| line.strip_prefix(kind)?.strip_prefix('\t'));
     rows.map(|row| {
         let (path, hex) = row.split_once('\t').unwrap();
         (
@@ -1767,13 +1805,42 @@ async fn the_extension_runs_as_its_hooks_say() {
     raw_sql(&config, values).await;
     hooks("values").await;
     let mut marked = 0;
-    for (path, php) in php_values() {
+    for (path, php) in php_rows("page") {
         let page = page_of(live(&site, &path, "").await).await;
         assert_eq!(marks(&page), php, "{path}");
         marked += 1;
     }
     assert_eq!(marked, 3);
     raw_sql(&config, VALUES_GONE).await;
+    // The hooks of the templates' tags and of what a page prints around its
+    // content, over a post with a "more" mark and a calendar.
+    raw_sql(
+        &config,
+        include_str!("../../../../../../reference/plugins/template.sql"),
+    )
+    .await;
+    hooks("template").await;
+    let mut marked = 0;
+    for (path, php) in php_rows("template") {
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(template_marks(&page), php, "{path}");
+        marked += 1;
+    }
+    assert_eq!(marked, 9);
+    for (route, php) in php_rows("rest") {
+        let uri = format!("/?rest_route={route}");
+        let body = page_of(live(&site, &uri, "").await).await;
+        let json = hyscribe_phpser::json_decode(body.as_bytes()).unwrap();
+        let excerpt = json.get_str("excerpt").and_then(|e| e.get_str("rendered"));
+        let rendered = excerpt.unwrap().to_php_string();
+        assert_eq!(String::from_utf8(rendered).unwrap(), php, "{route}");
+    }
+    for (path, php) in php_rows("login") {
+        let path = path.replace("/wp-login.php", "/hs-login");
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(marks(&page), php, "{path}");
+    }
+    raw_sql(&config, TEMPLATE_GONE).await;
     hooks("trap").await;
     for _ in 0..3 {
         assert_eq!(front("/").await, php_body("x13fail", "/"));
@@ -2987,7 +3054,7 @@ async fn user_meta_follows_the_visitor_rule() {
         basics_are_php_s(&site, case, (*user, cookies, nonce), dir.path()).await;
         count += 1;
     }
-    assert_eq!(count, 6 * 9 + 1 + 28);
+    assert_eq!(count, 6 * 11 + 1 + 28);
     let cases: Vec<_> = cases
         .iter()
         .filter(|case| case.target.contains("/ext/v1/user-meta/"))

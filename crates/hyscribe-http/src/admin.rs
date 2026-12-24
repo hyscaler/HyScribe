@@ -2972,6 +2972,10 @@ fn ajax_answer(
             }
         }
         None => {
+            // `admin-ajax.php` fires `admin_init` for a visitor as for a user.
+            if let Some(running) = &site.running {
+                tokio::task::block_in_place(|| running.request.action("admin_init", &[]));
+            }
             if let Some(answer) = extension_ajax(site, &asked, false) {
                 return answer;
             }

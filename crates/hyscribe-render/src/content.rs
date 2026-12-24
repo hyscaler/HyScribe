@@ -307,15 +307,16 @@ pub(crate) fn get_the_content(renderer: &Renderer<'_>, post: &Post, more_link: b
         label
     };
     let link = renderer_permalink(renderer, post);
-    [
-        &teaser[..],
-        b" <a href=\"",
+    let element = [
+        &b" <a href=\""[..],
         &link,
         format!("#more-{}\" class=\"more-link\">", post.id).as_bytes(),
         &link_text,
         b"</a>",
     ]
-    .concat()
+    .concat();
+    let element = hooks::apply_filters("the_content_more_link", element, &[&link_text]);
+    [&teaser[..], &element].concat()
 }
 
 /// A part of `content` without `core/more` block delimiters, which

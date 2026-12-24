@@ -5,6 +5,7 @@
 //! its days with posts linked and the months with posts around it.
 
 use hyscribe_kses::esc_attr;
+use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value, absint, is_empty_string};
 
 use super::{Block, Context};
@@ -34,7 +35,7 @@ pub(super) fn calendar(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         _ => None,
     };
     let (year, month) = shown_month(context, chosen);
-    let table = get_calendar(context, year, month);
+    let table = get_calendar(context, year, month, false);
     let (styles, classes) = color_styles(block);
     let table = table
         .replacen("<table", &format!("<table{styles}"), 1)
@@ -53,7 +54,7 @@ pub(crate) fn request_calendar(context: &Context<'_>) -> String {
         return String::new();
     }
     let (year, month) = shown_month(context, None);
-    get_calendar(context, year, month)
+    get_calendar(context, year, month, true)
 }
 
 /// The month `get_calendar()` shows: the request's `monthnum` and
@@ -107,8 +108,21 @@ fn shown_month(context: &Context<'_>, chosen: Option<(i64, i64)>) -> (i64, i64) 
     )
 }
 
-/// `get_calendar( true, false )` for `month` of `year`.
-fn get_calendar(context: &Context<'_>, year: i64, month: i64) -> String {
+/// `get_calendar( true, $display )` for `month` of `year`, through the
+/// `get_calendar` filter: the block asks for the markup, the widget prints it.
+fn get_calendar(context: &Context<'_>, year: i64, month: i64, display: bool) -> String {
+    let table = calendar_table(context, year, month);
+    let name = |name: &str| Key::String(name.as_bytes().to_vec());
+    let args = Value::Array(vec![
+        (name("initial"), Value::Bool(true)),
+        (name("display"), Value::Bool(display)),
+        (name("post_type"), Value::String(b"post".to_vec())),
+    ]);
+    hooks::apply_filters("get_calendar", table, &[&args])
+}
+
+/// The calendar's markup for `month` of `year`.
+fn calendar_table(context: &Context<'_>, year: i64, month: i64) -> String {
     let site = context.site;
     // `absint( get_option( 'start_of_week' ) ) % 7`: Sunday is 0; every use
     // below takes the weeks modulo 7, so the remainder is left to them.

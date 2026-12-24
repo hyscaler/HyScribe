@@ -431,3 +431,30 @@ fn a_filter_words_the_wrong_password_error() {
         "{html}"
     );
 }
+
+/// `the_content_more_link` of an extension is handed the link and its text
+/// and answers the markup in the link's place; a singular request has none.
+#[test]
+fn an_extension_filters_the_more_link() {
+    let theme = twentytwentyfive();
+    let state = br#"{"singular":false,"home":"","siteurl":""}"#;
+    let row =
+        br#"{"ID":5,"post_title":"T","post_content":"Before<!--more-->After","post_password":""}"#;
+    let (site, request) = case(state, row);
+    let html = || {
+        let markup = b"<!-- wp:post-content /-->";
+        String::from_utf8(render_content(&theme, &site, &request, markup)).unwrap()
+    };
+    let (shown, fired) = hyscribe_testkit::hooks::recorded(&[], html);
+    assert!(shown.contains("class=\"more-link\""), "{shown}");
+    let more = fired
+        .iter()
+        .find(|(hook, ..)| hook == "the_content_more_link")
+        .unwrap();
+    let text = b"<span aria-label=\"Continue reading T\">(more&hellip;)</span>".to_vec();
+    assert_eq!(more.2, [Value::String(text)]);
+    let answer = Value::String(b"<b>mine</b>".to_vec());
+    let (shown, _) = hyscribe_testkit::hooks::recorded(&[("the_content_more_link", answer)], html);
+    assert!(shown.contains("Before<b>mine</b>"), "{shown}");
+    assert!(!shown.contains("more-link"), "{shown}");
+}

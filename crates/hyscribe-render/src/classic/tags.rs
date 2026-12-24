@@ -17,7 +17,6 @@ use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
 use crate::content::wp_link_pages;
 use crate::core_blocks::{Look, Style, Thread, comments_open_at, open_comment_form};
-use crate::excerpt::EXCERPT_LENGTH;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, wptexturize};
 use crate::global::{Global, publishing};
 use crate::media::Loading;
@@ -204,7 +203,7 @@ impl Classic {
             ("the_excerpt", 0) => {
                 let post = self.needs_post(request)?;
                 let mut renderer = self.renderer(scope, post);
-                let excerpt = renderer.the_excerpt_filtered(post, EXCERPT_LENGTH);
+                let excerpt = renderer.the_excerpt_filtered(post, None);
                 self.kept(&renderer);
                 excerpt
             }

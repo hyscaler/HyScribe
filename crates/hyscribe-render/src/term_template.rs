@@ -36,6 +36,12 @@ pub struct TermArgs {
     pub child_of: i64,
     /// `include`.
     pub include: Vec<u64>,
+    /// `search`: the terms whose name or slug contains it.
+    pub search: Option<String>,
+    /// `slug`, each as `sanitize_title()` leaves it.
+    pub slugs: Vec<Vec<u8>>,
+    /// `name`, each as `sanitize_term_field()` leaves it.
+    pub names: Vec<Vec<u8>>,
 }
 
 impl Renderer<'_> {
@@ -214,6 +220,9 @@ pub fn keyed_terms(site: &dyn Site, args: &TermArgs) -> Vec<(usize, Term)> {
         limit: (args.number > 0 && !hierarchical && child_of == 0 && args.parent.is_none())
             .then_some(args.number),
         offset: args.offset,
+        search: args.search.clone(),
+        slugs: args.slugs.clone(),
+        names: args.names.clone(),
         ..TermQuery::default()
     };
     let mut terms = site.term_query(&query);

@@ -16,6 +16,16 @@ pub enum Note<'a> {
     Msg(&'a str),
 }
 
+/// The thumbnail the settings show, where `image_edit_thumbnails_separately`
+/// is on and the image has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Thumbnail<'a> {
+    /// `esc_url( $thumb['url'] )`.
+    pub url: &'a str,
+    /// `wp_constrain_dimensions( ..., 160, 120 )`: the width and height.
+    pub size: (i64, i64),
+}
+
 /// What `wp_image_editor()` reads.
 pub struct Panel<'a> {
     /// The attachment's ID.
@@ -34,6 +44,8 @@ pub struct Panel<'a> {
     pub note: Option<Note<'a>>,
     /// `rand( 1, 99999 )`, the preview URL's cache breaker.
     pub rand: u32,
+    /// The thumbnail settings, which only a filter turns on.
+    pub thumbnail: Option<Thumbnail<'a>>,
 }
 
 /// Whether the original is not the file the attachment shows now.
@@ -113,12 +125,23 @@ pub fn image_editor(panel: &Panel<'_>) -> Option<String> {
         template::MID2,
         restore,
         template::TAIL,
+        if panel.thumbnail.is_some() {
+            template::THUMBNAILS
+        } else {
+            ""
+        },
+        template::TAIL_END,
     ]
     .concat();
     let text = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
     let id = panel.id.to_string();
     let rand = panel.rand.to_string();
+    let (thumb_w, thumb_h) = panel.thumbnail.map_or((0, 0), |thumb| thumb.size);
+    let (thumb_w, thumb_h) = (thumb_w.to_string(), thumb_h.to_string());
     let values = [
+        ("THUMB_URL", panel.thumbnail.map_or("", |thumb| thumb.url)),
+        ("THUMB_W", thumb_w.as_str()),
+        ("THUMB_H", thumb_h.as_str()),
         ("NOTE", note.as_str()),
         ("ID", id.as_str()),
         ("NONCE", panel.nonce),

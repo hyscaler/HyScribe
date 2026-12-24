@@ -101,8 +101,12 @@ pub(crate) trait Acting: ActionSite {
     fn form_renders(&self) -> bool {
         true
     }
-    /// Deletes the files kept, once the action is `committed`, or forgets them.
+    /// Deletes the files kept, once the action is `committed`, or forgets
+    /// them; the files [`Acting::written`] named stay if it is.
     fn settle_files(&self, _committed: bool) {}
+    /// Notes files the action wrote under the uploads folder (each by its
+    /// path within it), which are deleted again unless the action commits.
+    fn written(&self, _files: Vec<String>) {}
     /// The extensions installed in `hyscribe/plugins/`, if the site has them.
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime>;
     /// The uploads folder, where an activation's extensions place files.
@@ -117,6 +121,10 @@ pub(crate) trait Acting: ActionSite {
     fn made_accounts(&self) -> Vec<String>;
     /// The names of the image sizes themes and extensions added.
     fn added_image_names(&self) -> Vec<String>;
+    /// The image sizes themes and extensions added.
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        Vec::new()
+    }
     /// The slugs `get_page_templates()` lists for `post_type`, where the
     /// site knows them.
     fn page_template_slugs(&self, _post_type: &str) -> Option<Vec<Vec<u8>>> {
@@ -166,6 +174,9 @@ impl Acting for Admin<'_> {
     fn added_image_names(&self) -> Vec<String> {
         let added = self.site.added_image_sizes();
         added.into_iter().map(|size| size.name).collect()
+    }
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        self.site.added_image_sizes()
     }
     fn theme_name(&self) -> String {
         self.site.theme.name()
@@ -263,9 +274,16 @@ impl Acting for Admin<'_> {
     }
     fn settle_files(&self, committed: bool) {
         let files = std::mem::take(&mut *self.files.borrow_mut());
-        if let Some(uploads) = self.site.uploads.as_ref().filter(|_| committed) {
-            uploads.delete(&files);
+        let written = std::mem::take(&mut *self.written.borrow_mut());
+        if let Some(uploads) = self.site.uploads.as_ref() {
+            match committed {
+                true => uploads.delete(&files),
+                false => written.iter().for_each(|file| uploads.delete_written(file)),
+            }
         }
+    }
+    fn written(&self, files: Vec<String>) {
+        self.written.borrow_mut().extend(files);
     }
 }
 
@@ -300,9 +318,14 @@ pub(super) enum Ajax {
     MenuItems(Vec<u64>),
     /// `wp_send_json_success( wp_prepare_attachment_for_js( $id ) )`.
     Attachment(u64),
+    /// The same with the sizes of a site icon, which `WP_Site_Icon::additional_sizes()`
+    /// leaves for `image_size_names_choose`.
+    SiteIcon(u64),
     /// `wp_ajax_image_editor()`'s answer to a restore of the attachment: the
     /// message and the panel as the rows left it.
     ImageEditor(u64, image_editor::Message),
+    /// `wp_ajax_image_editor()`'s answer to a save or a scale.
+    ImageSaved(image_editor::Saved),
 }
 
 /// The handler of `action` (as `hyscribe_admin::actions::action` names it)
@@ -371,6 +394,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"save-attachment-compat" => Some(media::save_attachment_compat),
         b"delete-post" => Some(media::delete_post),
         b"image-editor" => Some(image_editor::image_editor),
+        b"crop-image" => Some(image_editor::crop_image),
         b"wp-remove-post-lock" => Some(post_lock::remove_post_lock),
         b"dashboard-widgets" => Some(dashboard::primary_widget),
         b"get-community-events" => Some(dashboard::community_events),
@@ -401,6 +425,7 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
         Ajax::CommentRow(row) => (XML, row.sent(admin, asked)),
         Ajax::PostRow(id) => (HTML, post_row(admin, asked, id)),
         Ajax::ImageEditor(id, message) => return image_editor_served(admin, id, message),
+        Ajax::ImageSaved(saved) => return image_saved_served(admin, saved),
         Ajax::MenuItems(ids) => {
             let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
             reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
@@ -408,19 +433,15 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
             let items = hyscribe_admin::nav_menus::added_items(&fresh, &ids);
             (HTML, hyscribe_admin::menu::clean_links(&items))
         }
-        Ajax::Attachment(id) => {
-            let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
-            reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
-            let fresh = Admin::new(&reads, admin.site, admin.user.clone());
-            let post = fresh.full_post(id).unwrap_or_default();
-            let Some(data) = super::media::prepare_for_js(&fresh, &post) else {
-                return super::not_ported();
-            };
-            let json = [(b"success".as_slice(), Value::Bool(true)), (b"data", data)];
-            let json = json.map(|(key, value)| (hyscribe_phpser::Key::String(key.to_vec()), value));
-            let json = hyscribe_phpser::json_encode(&Value::Array(json.to_vec()));
-            (JSON, text(&json.unwrap_or_default()))
-        }
+        Ajax::Attachment(id) => match attachment_json(admin, id, &["thumbnail", "medium", "large"])
+        {
+            Some(json) => (JSON, json),
+            None => return super::not_ported(),
+        },
+        Ajax::SiteIcon(id) => match attachment_json(admin, id, &SITE_ICON_NAMES) {
+            Some(json) => (JSON, json),
+            None => return super::not_ported(),
+        },
     };
     ajax_text(StatusCode::OK, kind, body.into_bytes())
 }
@@ -449,6 +470,86 @@ fn image_editor_served(admin: &Admin, id: u64, message: image_editor::Message) -
     let json = super::object(vec![("success", Value::Bool(success)), ("data", data)]);
     let json = hyscribe_phpser::json_encode(&json).unwrap_or_default();
     ajax_text(StatusCode::OK, JSON, json)
+}
+
+/// `wp_ajax_image_editor()`'s answer to a save or a scale: what was made,
+/// and for a scale the panel over the rows as they are now.
+fn image_saved_served(admin: &Admin, saved: image_editor::Saved) -> Response {
+    use hyscribe_admin::media::image_editor::Note;
+    use hyscribe_render::attachment::{Size, attachment_url, image_src, metadata};
+    let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
+    reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+    let fresh = Admin::new(&reads, admin.site, admin.user.clone());
+    let id = saved.id;
+    let mut fields = Vec::new();
+    if let Some((width, height)) = saved.size {
+        fields.push(("fw", Value::Int(i64::from(width))));
+        fields.push(("fh", Value::Int(i64::from(height))));
+    }
+    if let Some(attachment_screen) = saved.thumbnail {
+        let reads = &fresh.reads.reads;
+        let url = if attachment_screen {
+            let size = Size::Dimensions {
+                width: 900,
+                height: 600,
+                original_ratio: false,
+            };
+            image_src(reads, id, size).map(|(url, ..)| url)
+        } else {
+            let file = attachment_url(reads, id).unwrap_or_default();
+            let sizes = metadata(reads, id).unwrap_or_default();
+            match sizes
+                .get_path(&["sizes", "thumbnail"])
+                .filter(|thumb| !thumb.is_empty())
+            {
+                Some(thumb) => {
+                    let name = thumb.get_str("file").map(Value::to_php_string);
+                    Some(super::media::beside(&file, &name.unwrap_or_default()))
+                }
+                None => Some([file.as_slice(), b"?w=128&h=128"].concat()),
+            }
+        };
+        fields.push(("thumbnail", url.map_or(Value::Null, super::text)));
+    }
+    fields.push(("msg", super::text("Image saved")));
+    let message = super::object(fields);
+    let data = if saved.scale {
+        let html = match super::media::printed_editor(&fresh, id, Some(Note::Msg("Image saved"))) {
+            None => return super::not_ported(),
+            Some(Err(died)) => return ajax_text(StatusCode::OK, HTML, died.into()),
+            Some(Ok(html)) => html,
+        };
+        super::object(vec![("message", message), ("html", super::text(html))])
+    } else {
+        message
+    };
+    let json = super::object(vec![("success", Value::Bool(true)), ("data", data)]);
+    let json = hyscribe_phpser::json_encode(&json).unwrap_or_default();
+    ajax_text(StatusCode::OK, JSON, json)
+}
+
+/// The sizes of a site icon, as the filter leaves them: the sizes of
+/// `WP_Site_Icon::$site_icon_sizes` below 512, the largest first.
+const SITE_ICON_NAMES: [&str; 5] = [
+    "site_icon-270",
+    "site_icon-192",
+    "site_icon-180",
+    "site_icon-64",
+    "site_icon-32",
+];
+
+/// `wp_send_json_success( wp_prepare_attachment_for_js( $id ) )` over the
+/// sizes `names`.
+fn attachment_json(admin: &Admin, id: u64, names: &[&str]) -> Option<String> {
+    let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
+    reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+    let fresh = Admin::new(&reads, admin.site, admin.user.clone());
+    let post = fresh.full_post(id).unwrap_or_default();
+    let data = super::media::prepared_for_js(&fresh, &post, names)?;
+    let json = [(b"success".as_slice(), Value::Bool(true)), (b"data", data)];
+    let json = json.map(|(key, value)| (hyscribe_phpser::Key::String(key.to_vec()), value));
+    let json = hyscribe_phpser::json_encode(&Value::Array(json.to_vec()));
+    Some(text(&json.unwrap_or_default()))
 }
 
 /// `wp_ajax_inline_save()`'s row of the post `id`, on the list `screen`

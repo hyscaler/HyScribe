@@ -783,7 +783,18 @@ fn the_replies_a_note_was_trashed_with_are_masked() {
 /// anything shorter, longer or not digits is no suffix.
 #[test]
 fn an_edit_suffix_is_thirteen_digits_before_a_quote() {
-    assert_eq!(suffixed(b"-1766000000123\"rest"), Some(&b"rest"[..]));
+    assert_eq!(
+        suffixed(b"-1766000000123\"rest"),
+        Some((false, &b"\"rest"[..]))
+    );
+    assert_eq!(suffixed(b"-e1766000000123.jpg"), Some((true, &b".jpg"[..])));
+    assert_eq!(suffixed(b"-e1766000000123\""), Some((true, &b"\""[..])));
+    assert_eq!(
+        suffixed(b"-e1766000000123-150x150.jpg"),
+        Some((true, &b"-150x150.jpg"[..]))
+    );
+    assert_eq!(suffixed(b"-1766000000123.jpg"), None);
+    assert_eq!(suffixed(b"-e1766000000123x"), None);
     assert_eq!(suffixed(b"-176600000012\""), None);
     assert_eq!(suffixed(b"-17660000001234\""), None);
     assert_eq!(suffixed(b"-17660000001a3\""), None);

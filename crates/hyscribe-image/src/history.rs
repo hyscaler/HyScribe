@@ -65,6 +65,35 @@ fn set<'a>(change: &'a Value, key: &str) -> Option<&'a Value> {
         .filter(|value| !matches!(value, Value::Null))
 }
 
+/// The longest history the editor's `history` parameter may be, in bytes.
+/// The editor's own is a few hundred; PHP has no bound but the request's.
+pub const MAX_HISTORY: usize = 64 << 10;
+
+/// The most changes a history may make once the turns and flips that follow
+/// one another are combined: each is a pass over the image.
+pub const MAX_CHANGES: usize = 32;
+
+/// The changes of the `history` parameter as `json_decode( wp_unslash(
+/// $_REQUEST['history'] ) )` and `image_edit_apply_changes()` read it: only a
+/// JSON list is a list of changes (an object is not an array there), a text
+/// that is no JSON gives none. `Stopped::Budget` for a history over
+/// [`MAX_HISTORY`] bytes or [`MAX_CHANGES`] changes, `Stopped::Unported` for
+/// what [`changes`] does not read.
+pub fn parse(history: &[u8]) -> Result<Vec<Change>, Stopped> {
+    if history.len() > MAX_HISTORY {
+        return Err(Stopped::Budget);
+    }
+    let Some(value) = hyscribe_phpser::json_decode(history) else {
+        return Ok(Vec::new());
+    };
+    let first = history.iter().find(|byte| !b" \t\r\n".contains(byte));
+    if first != Some(&b'[') {
+        return Ok(Vec::new());
+    }
+    let list = changes(&value)?;
+    combined(&list).map(|_| list)
+}
+
 /// The changes of a decoded history; what is no list gives none, as PHP
 /// leaves the image as it is. `Stopped::Unported` for a change PHP would
 /// make that this does not: an angle that is no whole number, a selection
@@ -122,6 +151,9 @@ fn combined(changes: &[Change]) -> Result<Vec<Change>, Stopped> {
         if !merged {
             out.push(*change);
         }
+    }
+    if out.len() > MAX_CHANGES {
+        return Err(Stopped::Budget);
     }
     Ok(out)
 }

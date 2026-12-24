@@ -287,8 +287,8 @@ impl Masks {
             if let Some(after) = folder.as_deref().and_then(|f| rest.strip_prefix(f)) {
                 out.extend_from_slice(b"%ym%/");
                 rest = after;
-            } else if let Some(after) = suffixed(rest) {
-                out.extend_from_slice(b"-%suffix%\"");
+            } else if let Some((edit, after)) = suffixed(rest) {
+                out.extend_from_slice(if edit { b"-e%suffix%" } else { b"-%suffix%" });
                 rest = after;
             } else if let Some(after) = rest.strip_prefix(&filesize[..]) {
                 let digits = after.iter().take_while(|b| b.is_ascii_digit()).count();
@@ -306,7 +306,9 @@ impl Masks {
     fn mask(&self, table: &Table, column: &str, value: &[u8]) -> Vec<u8> {
         let upload = matches!(
             (table.name, column),
-            ("wp_posts", "guid") | ("wp_postmeta", "meta_value") | ("wp_options", "option_value")
+            ("wp_posts", "guid" | "post_content")
+                | ("wp_postmeta", "meta_value")
+                | ("wp_options", "option_value")
         );
         let uploaded = upload.then(|| self.uploaded(value));
         let value = uploaded.as_deref().unwrap_or(value);
@@ -399,13 +401,20 @@ fn term_map(value: &[u8], replace: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Option<
     Some(out)
 }
 
-/// The text after `-<13 digits>"` where `text` starts with it: the suffix
-/// an image edit gives the copies it keeps, `time() . rand( 100, 999 )`.
-fn suffixed(text: &[u8]) -> Option<&[u8]> {
+/// Whether `text` starts with the suffix of an image edit, `time() .
+/// rand( 100, 999 )`, as `-<13 digits>` before a quote (a backup's tag) or
+/// as `-e<13 digits>` before a quote, a dot or a hyphen (the name of a file
+/// an edit makes, and of its sizes), and the text after it.
+fn suffixed(text: &[u8]) -> Option<(bool, &[u8])> {
     let digits = text.strip_prefix(b"-")?;
+    let (edit, digits) = match digits.strip_prefix(b"e") {
+        Some(digits) => (true, digits),
+        None => (false, digits),
+    };
     let (suffix, after) = digits.split_at_checked(13)?;
     let named = suffix.iter().all(u8::is_ascii_digit);
-    named.then(|| after.strip_prefix(b"\""))?
+    let ends = after.first() == Some(&b'"') || (edit && matches!(after.first(), Some(b'.' | b'-')));
+    (named && ends).then_some((edit, after))
 }
 
 /// `value` with each maximal run of ASCII digits replaced as `replace` says.

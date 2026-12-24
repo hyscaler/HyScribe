@@ -321,3 +321,34 @@ fn a_side_at_its_limit_is_not_raised() {
     assert_eq!(constrained((100, 10_000), (100.0, 9900.0)), (99, 9900));
     assert_eq!(constrained((10_000, 100), (9900.0, 100.0)), (9900, 99));
 }
+
+/// The `history` parameter is read as PHP reads it, within bounds: a list
+/// of changes, none for text that is no JSON list, and a refusal for a
+/// history too long or with too many passes over the image.
+#[test]
+fn the_history_parameter_is_read_within_bounds() {
+    assert_eq!(parse(b"[{\"r\":90}]"), Ok(vec![Change::Rotate(90)]));
+    assert_eq!(parse(b" \n[]"), Ok(Vec::new()));
+    // Not JSON, or JSON that is no list (an object is no array in PHP).
+    assert_eq!(parse(b"nonsense"), Ok(Vec::new()));
+    assert_eq!(parse(b"{\"0\":{\"r\":90}}"), Ok(Vec::new()));
+    assert_eq!(parse(b"7"), Ok(Vec::new()));
+    assert_eq!(parse(b""), Ok(Vec::new()));
+    // What the changes do not read stays unported.
+    assert_eq!(parse(b"[1]"), Err(Stopped::Unported));
+    // Turns that follow one another are one pass: any number of them fit,
+    // while alternating ones are each a pass.
+    let turns = format!("[{}]", vec!["{\"r\":90}"; 5000].join(","));
+    assert_eq!(parse(turns.as_bytes()).map(|c| c.len()), Ok(5000));
+    let each = |n: usize| {
+        let pair = "{\"r\":90},{\"f\":1}";
+        format!("[{}]", vec![pair; n].join(","))
+    };
+    assert_eq!(parse(each(16).as_bytes()).map(|c| c.len()), Ok(32));
+    assert_eq!(parse(each(17).as_bytes()), Err(Stopped::Budget));
+    // Over the length.
+    let long = format!("[{}]", " ".repeat(MAX_HISTORY));
+    assert_eq!(parse(long.as_bytes()), Err(Stopped::Budget));
+    let edge = format!("[{}]", " ".repeat(MAX_HISTORY - 2));
+    assert_eq!(parse(edge.as_bytes()), Ok(Vec::new()));
+}

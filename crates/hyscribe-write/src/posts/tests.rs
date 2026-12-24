@@ -2050,6 +2050,16 @@ async fn attachments_are_inserted_as_php_inserts_them() {
         assert_eq!(post.guid, b"http://example.test/wp-content/uploads/a.jpg");
         let file = get_metadata(w, Meta::Post, id, "_wp_attached_file").await?;
         assert_eq!(file, [Value::String(b"2026/11/a.jpg".to_vec())]);
+        // No context, no `_wp_attachment_context` row.
+        let none = get_metadata(w, Meta::Post, id, "_wp_attachment_context").await?;
+        assert!(none.is_empty());
+        let logo = PostArgs {
+            context: b"custom-logo".to_vec(),
+            ..args("Logo", "inherit")
+        };
+        let logo = wp_insert_attachment(w, ctx, logo, "2026/11/logo.jpg").await?;
+        let context = get_metadata(w, Meta::Post, logo, "_wp_attachment_context").await?;
+        assert_eq!(context, [Value::String(b"custom-logo".to_vec())]);
         let kept = wp_insert_attachment(w, ctx, args("feed", "private"), "b.jpg").await?;
         let post = existing(w, kept).await?;
         assert_eq!(

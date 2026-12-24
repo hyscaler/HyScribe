@@ -130,6 +130,8 @@ pub struct PostArgs {
     pub meta_input: Vec<(&'static str, Value)>,
     /// `guid`: a new attachment's URL; other posts' is their permalink.
     pub guid: Vec<u8>,
+    /// `context`: an attachment's `_wp_attachment_context`, such as `custom-logo`.
+    pub context: Vec<u8>,
 }
 
 impl From<TermError> for Error {
@@ -377,6 +379,7 @@ async fn update_args(
         registered_terms: Vec::new(),
         meta_input: Vec::new(),
         guid: Vec::new(),
+        context: Vec::new(),
     };
     // get_post( $id, ARRAY_A ) gives the post's `page_template` too.
     let kept = get_metadata(write, Meta::Post, id, "_wp_page_template").await?;
@@ -1031,6 +1034,11 @@ async fn store(
         let file = Value::String(file.as_bytes().to_vec());
         let any = Value::String(Vec::new());
         update_metadata(write, Meta::Post, id, "_wp_attached_file", &file, &any).await?;
+        if !args.context.is_empty() {
+            let context = Value::String(args.context.clone());
+            let key = "_wp_attachment_context";
+            add_metadata(write, Meta::Post, id, key, &context, true).await?;
+        }
         return Ok((id, kind, false));
     }
     // An attachment's update fires `attachment_updated` alone.

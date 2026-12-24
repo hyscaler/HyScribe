@@ -168,12 +168,56 @@ pub(super) const TAIL: &str = r##"					<div class="imgedit-group">
 		</div>
 	</div>
 
-			</div>
+	"##;
+
+pub(super) const TAIL_END: &str = r##"		</div>
 	</div>
 
 	</div>
 
 	<div class="imgedit-wait" id="imgedit-wait-@ID@"></div>
 	<div class="hidden" id="imgedit-leaving-@ID@">There are unsaved changes that will be lost. 'OK' to continue, 'Cancel' to return to the Image Editor.</div>
+	</div>
+	"##;
+
+/// The thumbnail settings, printed between the two halves of the tail where
+/// `image_edit_thumbnails_separately` is on and the image has a thumbnail.
+pub(super) const THUMBNAILS: &str = r##"
+	<div class="imgedit-group imgedit-applyto">
+		<div class="imgedit-group-top">
+			<h2>Thumbnail Settings</h2>
+			<button type="button" class="dashicons dashicons-editor-help imgedit-help-toggle" onclick="imageEdit.toggleHelp(this);" aria-expanded="false"><span class="screen-reader-text">
+			Thumbnail Settings Help			</span></button>
+			<div class="imgedit-help">
+			<p>You can edit the image while preserving the thumbnail. For example, you may wish to have a square thumbnail that displays just a section of the image.</p>
+			</div>
+		</div>
+		<div class="imgedit-thumbnail-preview-group">
+			<figure class="imgedit-thumbnail-preview">
+				<img src="@THUMB_URL@" width="@THUMB_W@" height="@THUMB_H@" class="imgedit-size-preview" alt="" draggable="false" />
+				<figcaption class="imgedit-thumbnail-preview-caption">Current thumbnail</figcaption>
+			</figure>
+			<div id="imgedit-save-target-@ID@" class="imgedit-save-target">
+			<fieldset>
+				<legend>Apply changes to:</legend>
+
+				<span class="imgedit-label">
+					<input type="radio" id="imgedit-target-all" name="imgedit-target-@ID@" value="all" checked="checked" />
+					<label for="imgedit-target-all">All image sizes</label>
+				</span>
+
+				<span class="imgedit-label">
+					<input type="radio" id="imgedit-target-thumbnail" name="imgedit-target-@ID@" value="thumbnail" />
+					<label for="imgedit-target-thumbnail">Thumbnail</label>
+				</span>
+
+				<span class="imgedit-label">
+					<input type="radio" id="imgedit-target-nothumb" name="imgedit-target-@ID@" value="nothumb" />
+					<label for="imgedit-target-nothumb">All sizes except thumbnail</label>
+				</span>
+
+				</fieldset>
+			</div>
+		</div>
 	</div>
 	"##;

@@ -10,21 +10,19 @@ use axum::response::Response;
 use hyscribe_admin::actions::Asked;
 use hyscribe_admin::assets::{Urls, cookie_path};
 use hyscribe_admin::media::EDITABLE;
-use hyscribe_admin::media::image_editor::{Note, Panel, image_editor};
+use hyscribe_admin::media::image_editor::{Note, Panel, Thumbnail, image_editor};
 use hyscribe_admin::media::{attachments_query, human_readable_duration, size_format};
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::PageSite;
 use hyscribe_admin::posts::PostsSite;
 use hyscribe_auth::caps::CapabilityData;
 use hyscribe_image::edit::Stopped;
-use hyscribe_image::history::changes;
+use hyscribe_image::history::parse;
 use hyscribe_model::Post;
-use hyscribe_phpser::{
-    Key, Maybe, Value, absint, json_decode, json_encode, maybe_unserialize, wp_basename,
-};
+use hyscribe_phpser::{Key, Maybe, Value, absint, json_encode, maybe_unserialize, wp_basename};
 use hyscribe_render::attachment::{
-    attachment_link, attachment_url, icon_name, image_constrain_size_for_editor, image_downsize,
-    metadata,
+    attachment_link, attachment_url, constrain_dimensions, icon_name,
+    image_constrain_size_for_editor, image_downsize, metadata,
 };
 use hyscribe_render::date::{Zone, format, stored_unix};
 use hyscribe_render::formatting::html_entity_decode;
@@ -63,21 +61,45 @@ fn cache_buster(nanos: u32) -> u32 {
     nanos % 99_999 + 1
 }
 
-/// `wp_image_editor( $id, $note )` printed: its HTML, or `None` where it
-/// is not ported (the editor's thumbnail settings) and `Some(Err)` where it
-/// `die()`s with its message.
+/// `wp_image_editor( $id, $note )` printed: its HTML, or `None` for an
+/// attachment that is not there and `Some(Err)` where it `die()`s with its
+/// message.
 pub(super) fn printed_editor(
     admin: &Admin,
     id: u64,
     note: Option<Note<'_>>,
 ) -> Option<Result<String, &'static str>> {
-    // The thumbnail settings of the editor are not ported.
-    if hyscribe_model::hooks::apply_filters("image_edit_thumbnails_separately", false, &[]) {
-        return None;
-    }
     admin
         .full_post(id)
         .map(|post| editor_of(admin, id, &post, note))
+}
+
+/// The thumbnail the editor's settings show, where a filter turns them on
+/// and the image has sizes with a thumbnail: `image_get_intermediate_size(
+/// $id, 'thumbnail' )`'s URL and `wp_constrain_dimensions()` of its size to
+/// 160 by 120.
+fn thumbnail_url(admin: &Admin, id: u64, meta: &Value) -> Option<(String, (i64, i64))> {
+    if !hyscribe_model::hooks::apply_filters("image_edit_thumbnails_separately", false, &[]) {
+        return None;
+    }
+    meta.get_str("sizes")?.as_array()?;
+    let thumb = meta
+        .get_path(&["sizes", "thumbnail"])
+        .filter(|thumb| !thumb.is_empty())?;
+    let file = thumb.get_str("file").map(Value::to_php_string);
+    let url = match file.filter(|file| !file.is_empty()) {
+        Some(file) => {
+            let whole = attachment_url(&admin.reads.reads, id)?;
+            let url = beside(&whole, &file);
+            String::from_utf8_lossy(&hyscribe_kses::esc_url(&url)).into_owned()
+        }
+        None => String::new(),
+    };
+    let side = |name| thumb.get_str(name).map_or(0, Value::to_int);
+    Some((
+        url,
+        constrain_dimensions(side("width"), side("height"), 160, 120),
+    ))
 }
 
 /// `printed_editor()` of the attachment `post`.
@@ -100,6 +122,11 @@ fn editor_of(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.subsec_nanos());
     let nonce = PageSite::nonce(admin, &format!("image_editor-{id}"));
+    let thumb = thumbnail_url(admin, id, &meta);
+    let thumbnail = thumb.as_ref().map(|(url, size)| Thumbnail {
+        url: url.as_str(),
+        size: *size,
+    });
     let panel = Panel {
         id,
         nonce: &nonce,
@@ -109,6 +136,7 @@ fn editor_of(
         rotate: EDITABLE.contains(&post.mime_type.as_str()) || post.mime_type.starts_with("video/"),
         note,
         rand: cache_buster(nanos),
+        thumbnail,
     };
     image_editor(&panel).ok_or(NO_IMAGE)
 }
@@ -147,10 +175,7 @@ fn preview_of(admin: &Admin, asked: &Asked, post: &hyscribe_model::Post) -> Opti
         .filter(|history| !history.is_empty())
     {
         None => Vec::new(),
-        Some(Value::String(history)) => match json_decode(history) {
-            Some(history) => changes(&history).ok()?,
-            None => Vec::new(),
-        },
+        Some(Value::String(history)) => parse(history).ok()?,
         // `json_decode()` of a list is a fatal error.
         Some(_) => return None,
     };
@@ -171,6 +196,12 @@ fn success(data: Value) -> Option<Vec<u8>> {
 
 fn json(body: Vec<u8>) -> Response {
     ajax_text(StatusCode::OK, JSON, body)
+}
+
+/// `path_join( dirname( $url ), $file )`.
+pub(super) fn beside(url: &[u8], file: &[u8]) -> Vec<u8> {
+    let cut = url.iter().rposition(|&byte| byte == b'/').unwrap_or(0);
+    [url.split_at(cut).0, b"/", file].concat()
 }
 
 /// `wp_ajax_get_attachment()`.
@@ -291,6 +322,12 @@ fn featured_image(admin: &Admin, id: u64, size: &str) -> Option<Value> {
 /// `wp_prepare_attachment_for_js( $post )` for the current user; `None`
 /// for what is not ported.
 pub(super) fn prepare_for_js(admin: &Admin, post: &Post) -> Option<Value> {
+    prepared_for_js(admin, post, &["thumbnail", "medium", "large"])
+}
+
+/// [`prepare_for_js`] with the sizes `image_size_names_choose` leaves,
+/// which the site icon's cropper replaces.
+pub(super) fn prepared_for_js(admin: &Admin, post: &Post, names: &[&str]) -> Option<Value> {
     let reads = &admin.reads.reads;
     let id = post.id;
     let meta = metadata(reads, id).filter(|meta| !meta.is_empty());
@@ -400,7 +437,13 @@ pub(super) fn prepare_for_js(admin: &Admin, post: &Post) -> Option<Value> {
         .collect();
     let sized = meta_of("sizes").is_some_and(|sizes| !sizes.is_empty());
     if let Some(meta) = meta.as_ref().filter(|_| kind == "image" || sized) {
-        image_fields(admin, &mut data, (meta, kind == "image"), (&url, &base_url));
+        image_fields(
+            admin,
+            &mut data,
+            (meta, kind == "image"),
+            (&url, &base_url),
+            names,
+        );
     }
     if kind == "video" {
         for key in ["width", "height"] {
@@ -493,6 +536,7 @@ fn image_fields(
     data: &mut Vec<(Key, Value)>,
     (meta, image): (&Value, bool),
     (url, base): (&[u8], &[u8]),
+    names: &[&str],
 ) {
     let mut push = |key: &str, value: Value| put(data, key, value);
     let mut sizes = Vec::new();
@@ -501,7 +545,7 @@ fn image_fields(
         let file = file.map(Value::to_php_string).unwrap_or_default();
         text(hyscribe_kses::esc_url_raw(&[base, &file[..]].concat()))
     };
-    for name in ["thumbnail", "medium", "large"] {
+    for name in names.iter().copied() {
         let Some(size) = meta.get_path(&["sizes", name]) else {
             continue;
         };
@@ -560,3 +604,6 @@ fn image_fields(
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+pub(crate) mod image_edits;

@@ -17,7 +17,7 @@ fn loaded_with(grants: Grants, exports: impl FnOnce(&mut Extension)) -> Result<L
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let mut extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -659,6 +659,109 @@ fn comment_inserts_and_what_their_grants_refuse() -> Result<(), Fault> {
         assert!(logged.contains(&call.to_string()), "{call} {logged:?}");
     }
     assert_eq!(logged.len(), 7);
+    Ok(())
+}
+
+/// `comments.set-status` asks the site for a status the host knows, only
+/// under `[comments] status`, and what the site refuses reaches the
+/// extension as it is.
+#[test]
+fn a_comment_status_follows_the_grant_and_the_site() -> Result<(), Fault> {
+    let asked = |grants: Grants| -> Result<(String, Vec<String>), Fault> {
+        let host = Host::new()?;
+        let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+        let extension = host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "ext",
+            wasm: guest::component(),
+            grants,
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?;
+        let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+        let site = TestSite::new();
+        let request = Request::new(&host, &extensions, site.clone());
+        let answered = request.filter("ext_db", text("comment_status"), &[]);
+        let answered = String::from_utf8_lossy(&answered.to_php_string()).into_owned();
+        Ok((answered, site.logged()))
+    };
+    let (answered, logged) = asked(grants())?;
+    let denied = r#"Err(SdkError::Denied("the user may not moderate that comment"))"#;
+    let failed = r#"Err(SdkError::Failed("the database went away"))"#;
+    let invalid = r#"Err(SdkError::Invalid("the status is hold, approve, spam or trash"))"#;
+    let expected = ["Ok(true)", "Ok(true)", denied, failed, invalid];
+    assert_eq!(answered, expected.join(" "));
+    assert_eq!(
+        logged,
+        [
+            "status 3 spam",
+            "status 3 hold",
+            "status 4 approve",
+            "status 5 trash"
+        ]
+    );
+    let (answered, logged) = asked(Grants {
+        comment_status: false,
+        ..grants()
+    })?;
+    let refusal = r#"Err(SdkError::Denied("changing a comment's status is not in the manifest's [comments] status"))"#;
+    assert_eq!(answered, [refusal; 5].join(" "));
+    assert!(logged.is_empty());
+    Ok(())
+}
+
+/// `uploads.put-file`, `delete-file` and `sideload` reach the site only for
+/// a type and a folder of the manifest, with the extension's folders.
+#[test]
+fn public_files_follow_the_grant_and_the_site() -> Result<(), Fault> {
+    let asked = |grants: Grants| -> Result<(String, Vec<String>), Fault> {
+        let host = Host::new()?;
+        let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+        let extension = host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "ext",
+            wasm: guest::component(),
+            grants,
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?;
+        let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+        let site = TestSite::new();
+        let request = Request::new(&host, &extensions, site.clone());
+        let answered = request.filter("ext_db", text("public_files"), &[]);
+        let answered = String::from_utf8_lossy(&answered.to_php_string()).into_owned();
+        Ok((answered, site.logged()))
+    };
+    let (answered, logged) = asked(grants())?;
+    let html = "a.html is not a file of a type that is written: css, js, json, txt, csv, map";
+    let elsewhere =
+        "elsewhere/a.css is not a file of a folder the manifest's [uploads] folders names";
+    let sideloaded = r#"Ok(Ok("{\"file\":\"ext_uploads\\/b.txt\",\"url\":\"http:\\/\\/x.test\\/ext_uploads\\/b.txt\",\"type\":\"text\\/plain\"}"))"#;
+    let expected = [
+        "Ok(true)".to_string(),
+        format!("Err(SdkError::Denied({html:?}))"),
+        format!("Err(SdkError::Denied({elsewhere:?}))"),
+        "Ok(true)".to_string(),
+        sideloaded.to_string(),
+    ];
+    assert_eq!(answered, expected.join(" "));
+    assert_eq!(
+        logged,
+        [
+            r#"put ext_uploads/a.css 3 ["ext-logs", "ext_uploads"]"#,
+            "delete ext_uploads/a.css",
+            "sideload ext_uploads b.txt 1",
+        ]
+    );
+    let (answered, logged) = asked(Grants {
+        upload_write: Default::default(),
+        upload_sideload: false,
+        ..grants()
+    })?;
+    assert_eq!(answered.matches("Denied").count(), 5, "{answered}");
+    assert!(logged.is_empty());
     Ok(())
 }
 

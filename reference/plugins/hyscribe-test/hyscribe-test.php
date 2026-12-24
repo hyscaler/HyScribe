@@ -3505,6 +3505,29 @@ add_action(
 			case 'away':
 				wp_safe_redirect( 'http://example.test/away', 302 );
 				exit;
+			// The `redirect-` maps: where the extension's `[http] redirect_hosts`
+			// approve the location, `wp_redirect()` sends it, else the safe one.
+			case 'redirect-pay':
+				wp_redirect( 'https://pay.example.com/x?a=1', 302 );
+				exit;
+			case 'redirect-pattern':
+				wp_redirect( 'https://x.auth.example.org/p', 302 );
+				exit;
+			case 'redirect-http':
+				wp_safe_redirect( 'http://pay.example.com/x', 302 );
+				exit;
+			case 'redirect-port':
+				wp_safe_redirect( 'https://pay.example.com:8443/x', 302 );
+				exit;
+			case 'redirect-other':
+				wp_safe_redirect( 'https://evil.example.net/x', 302 );
+				exit;
+			case 'redirect-space':
+				wp_safe_redirect( 'https://pay.example.com/a b', 302 );
+				exit;
+			case 'redirect-user':
+				wp_safe_redirect( 'https://pay.example.com@evil.example.net/x', 302 );
+				exit;
 			case 'core':
 				echo 'core';
 				exit;

@@ -597,9 +597,9 @@ fn upgrades_wait_until_their_version_ran() {
 fn earlier_sdks_never_upgrade() {
     let manifest = std::str::from_utf8(MANIFEST).unwrap();
     let (extension, _) = manifest.split_once("[capabilities]").unwrap();
-    for (sdk, upgrades) in [("0.9", 1), ("0.6", 0)] {
+    for (sdk, upgrades) in [("0.10", 1), ("0.6", 0)] {
         let (_dir, folder, runtime) = installed();
-        let asked = extension.replace("sdk = \"0.9\"", &format!("sdk = \"{sdk}\""));
+        let asked = extension.replace("sdk = \"0.10\"", &format!("sdk = \"{sdk}\""));
         std::fs::write(folder.join(manifest::FILE), asked).unwrap();
         approve(&runtime);
         let (pending, _) = runtime.upgrades(&files(&[FILE]));
@@ -1056,8 +1056,8 @@ fn a_required_permission_withheld_stops_it() {
     decisions::decide(runtime.plugins(), "hyscribe-test", asked(&approve)).unwrap();
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
     let requiring = manifest.replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = [\"capabilities.mail\"]",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = [\"capabilities.mail\"]",
         1,
     );
     std::fs::write(folder.join(manifest::FILE), requiring).unwrap();

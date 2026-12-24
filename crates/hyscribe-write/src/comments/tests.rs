@@ -1091,3 +1091,258 @@ fn comment_post_is_given_php_s_arguments() {
         .find(|(key, _)| *key == Key::String("comment_date".into()));
     assert_eq!(date.unwrap().1, Value::String(Vec::new()));
 }
+
+/// Answers `pre_comment_approved` with `answer` and keeps what it was given.
+struct Approving(
+    hyscribe_phpser::Value,
+    std::sync::Mutex<Vec<(hyscribe_phpser::Value, hyscribe_phpser::Value)>>,
+);
+
+impl hyscribe_model::hooks::Dispatch for Approving {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "pre_comment_approved"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        args: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let mut seen = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        seen.push((value, args[0].clone()));
+        self.0.clone()
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+/// `pre_comment_approved` ends `wp_allow_comment()`: its answer is the
+/// stored status when it is one of PHP's (`hold` and `approve` as `wp_insert_comment()`
+/// reads them), any other answer leaves the status the options decided, and
+/// the callback is handed that status as a number and the comment's data
+/// with the IP address, the dates and the `filtered` mark but not the
+/// email address.
+#[tokio::test(flavor = "multi_thread")]
+async fn pre_comment_approved_sets_the_status() {
+    use hyscribe_phpser::Value;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    // What the options decide with no callback attached.
+    let baseline = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let kept = baseline.clone();
+    rolled_back(async |write| {
+        let id = submit(write, known(b"A held comment."), Commenter::default()).await;
+        *kept.lock().unwrap() = write.comment(id.unwrap()).await.unwrap().unwrap().approved;
+    })
+    .await;
+    let decided = baseline.lock().unwrap().clone();
+    let cases = [
+        (Value::Int(0), "0"),
+        (Value::Int(1), "1"),
+        (text("spam"), "spam"),
+        (text("trash"), "trash"),
+        (text("hold"), "0"),
+        (text("approve"), "1"),
+        (text("1"), "1"),
+        (text("0"), "0"),
+        (text("garbage"), decided.as_str()),
+        (Value::Int(2), decided.as_str()),
+        (Value::Bool(true), decided.as_str()),
+        (Value::Null, decided.as_str()),
+    ];
+    for (answer, stored) in cases {
+        let seen = std::sync::Arc::new(Approving(answer.clone(), Default::default()));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+        rolled_back(async |write| {
+            let comment = NewComment {
+                author_ip: b"192.0.2.7".to_vec(),
+                ..known(b"A held comment.")
+            };
+            let id = hyscribe_model::hooks::within(Some(dispatch), async {
+                submit(write, comment, Commenter::default()).await
+            })
+            .await
+            .unwrap();
+            let kept = write.comment(id).await.unwrap().unwrap();
+            assert_eq!(kept.approved, stored, "{answer:?}");
+        })
+        .await;
+        let seen = seen.1.lock().unwrap_or_else(|e| e.into_inner());
+        let (status, data) = &seen[0];
+        assert!(matches!(status, Value::Int(0 | 1)), "{status:?}");
+        assert_eq!(data.get_str("comment_author_IP"), Some(&text("192.0.2.7")));
+        assert_eq!(data.get_str("comment_author_email"), None);
+        assert_eq!(data.get_str("filtered"), Some(&Value::Bool(true)));
+        assert!(data.get_str("comment_date_gmt").is_some());
+    }
+}
+
+/// `pre_comment_approved` is handed what the discussion options decided and
+/// ends `wp_allow_comment()`, in each state PHP recorded
+/// (`reference/pre-comment-approved/golden.sh`): what it is given is PHP's,
+/// and what a status stores is PHP's for `0`, `1`, `spam` and `trash` (as
+/// numbers or text). Where PHP stores what no query reads, `hold` and
+/// `approve` as such, or an answer of no status, it stores `0`, `1` and
+/// what the options decided: a comment is never stored with a status
+/// nothing lists.
+#[tokio::test(flavor = "multi_thread")]
+async fn pre_comment_approved_is_given_and_stores_as_php_does() {
+    use hyscribe_phpser::{Value, encode, unserialize};
+    let golden = include_str!("../../tests/golden/pre-comment-approved.tsv");
+    let rows: Vec<Vec<&str>> = golden
+        .lines()
+        .map(|line| line.split('\t').collect())
+        .collect();
+    assert_eq!(rows.len(), 39);
+    let decided = |state: &str| {
+        rows.iter()
+            .find(|row| row[0] == state && row[1] == "s:4:\"none\";")
+            .unwrap()[3]
+    };
+    let mut checked = 0;
+    for row in &rows {
+        let [state, answer, given, stored] = row[..] else {
+            panic!("{row:?}");
+        };
+        let (content, setup): (&[u8], Option<(&str, &[u8])>) = match state {
+            "default" => (b"A held comment.", None),
+            "moderation" => (b"A held comment.", Some(("comment_moderation", b"1"))),
+            _ => (b"A badword.", Some(("disallowed_keys", b"badword"))),
+        };
+        let seen = std::sync::Arc::new(match answer {
+            "s:4:\"none\";" => Approving(Value::Null, Default::default()),
+            _ => Approving(unserialize(answer.as_bytes()).unwrap(), Default::default()),
+        });
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+        let attach = answer != "s:4:\"none\";";
+        // A status the answer sets is stored, but for the ones PHP stores
+        // as no query reads them and an answer that is no status.
+        let expected = match answer {
+            "s:4:\"hold\";" => "0",
+            "s:7:\"approve\";" => "1",
+            "s:7:\"garbage\";" | "i:2;" | "b:1;" | "N;" => decided(state),
+            _ => stored,
+        };
+        rolled_back(async |write| {
+            if let Some((name, value)) = setup {
+                write.update_option(name, value).await.unwrap();
+            }
+            let comment = NewComment {
+                author_ip: b"192.0.2.7".to_vec(),
+                ..known(content)
+            };
+            let id = hyscribe_model::hooks::within(attach.then_some(dispatch), async {
+                submit(write, comment, Commenter::default()).await
+            })
+            .await
+            .unwrap();
+            let kept = write.comment(id).await.unwrap().unwrap();
+            assert_eq!(kept.approved, expected, "{state} {answer}");
+        })
+        .await;
+        if attach {
+            let seen = seen.1.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(encode(&seen[0].0), given.as_bytes(), "{state} {answer}");
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 39);
+}
+
+/// The REST API's create runs `wp_allow_comment()` too, so the filter
+/// reaches it, and a status it answers is stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn pre_comment_approved_reaches_the_rest_create() {
+    let answer = hyscribe_phpser::Value::String(b"spam".to_vec());
+    let seen = std::sync::Arc::new(Approving(answer, Default::default()));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    rolled_back(async |write| {
+        let id = hyscribe_model::hooks::within(Some(dispatch), async {
+            allow_and_insert_comment(write, context(), known(b"Via REST."), Commenter::default())
+                .await
+                .unwrap()
+                .unwrap()
+        })
+        .await;
+        assert_eq!(write.comment(id).await.unwrap().unwrap().approved, "spam");
+    })
+    .await;
+}
+
+/// Answers `preprocess_comment` with the data it was given, changed by
+/// `edit`, and keeps what it was given.
+struct Preprocessing(
+    fn(hyscribe_phpser::Value) -> hyscribe_phpser::Value,
+    std::sync::Mutex<Vec<hyscribe_phpser::Value>>,
+);
+
+impl hyscribe_model::hooks::Dispatch for Preprocessing {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "preprocess_comment"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let mut seen = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        seen.push(value.clone());
+        (self.0)(value)
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+/// The commenter's address is the request's whatever `preprocess_comment`
+/// answers: a callback that gives back the data it was handed (which has
+/// no `comment_author_IP` where its extension holds no `[comments]
+/// client`), one that leaves the key out, and one that sets another
+/// address, all leave the stored address as it was (PHP would take the
+/// last one; HyScribe never does, with or without the grant).
+#[tokio::test(flavor = "multi_thread")]
+async fn preprocess_comment_never_changes_the_stored_address() {
+    use hyscribe_phpser::{Key, Value};
+    fn without(value: Value) -> Value {
+        match value {
+            Value::Array(mut data) => {
+                data.retain(|(key, _)| *key != Key::String(b"comment_author_IP".to_vec()));
+                Value::Array(data)
+            }
+            other => other,
+        }
+    }
+    fn forged(value: Value) -> Value {
+        match without(value) {
+            Value::Array(mut data) => {
+                let ip = Value::String(b"203.0.113.9".to_vec());
+                data.push((Key::String(b"comment_author_IP".to_vec()), ip));
+                Value::Array(data)
+            }
+            other => other,
+        }
+    }
+    let given: [fn(Value) -> Value; 3] = [|value| value, without, forged];
+    for answer in given {
+        let seen = std::sync::Arc::new(Preprocessing(answer, Default::default()));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+        rolled_back(async |write| {
+            let comment = NewComment {
+                author_ip: b"192.0.2.7".to_vec(),
+                ..known(b"Its address stays.")
+            };
+            let id = hyscribe_model::hooks::within(Some(dispatch), async {
+                submit(write, comment, Commenter::default()).await
+            })
+            .await
+            .unwrap();
+            let kept = write.comment(id).await.unwrap().unwrap();
+            assert_eq!(kept.author_ip, b"192.0.2.7");
+        })
+        .await;
+        let seen = seen.1.lock().unwrap_or_else(|e| e.into_inner());
+        let ip = Value::String(b"192.0.2.7".to_vec());
+        assert_eq!(seen[0].get_str("comment_author_IP"), Some(&ip));
+    }
+}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The SDK's host functions (`hyscribe:sdk@0.9.0`, ADR 0022, 0023 and 0025). Each checks
+//! The SDK's host functions (`hyscribe:sdk@0.10.0`, ADR 0022, 0023 and 0025). Each checks
 //! its grant in the store's state before it touches anything, and answers
 //! `sdk-error.denied` otherwise; registrations are taken in `init` only,
 //! and everything else in a request only.
@@ -2222,6 +2222,20 @@ fn new_comment(state: &State, data: &str) -> Result<Result<u64, String>, SdkErro
     site.insert_comment(&data, true).map_err(failed)
 }
 
+/// `wp_set_comment_status( $id, $status )` of a comment the signed in user
+/// may moderate: whether the status changed. `hold`, `approve`, `spam` or
+/// `trash`; served where `posts.insert` is, never as a visitor.
+fn set_comment_status(state: &State, (id, status): (u64, String)) -> Result<bool, SdkError> {
+    state.grants.comment_status().map_err(denied)?;
+    if !["hold", "approve", "spam", "trash"].contains(&status.as_str()) {
+        let why = "the status is hold, approve, spam or trash";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let (site, _, _) = state.live()?;
+    wrote(state);
+    site.set_comment_status(id, &status).map_err(unkept)
+}
+
 /// A JSON object of the term arguments `keys` names: texts, and `parent`
 /// an ID.
 fn term_args(args: &str, keys: &[&str]) -> Result<Value, SdkError> {
@@ -2726,6 +2740,62 @@ fn handle_upload(
         Ok(kept) => kept_json(kept).map(Ok),
         Err(error) => Ok(Err(error)),
     }
+}
+
+/// The longest name a sideloaded file is given.
+const MAX_SIDELOAD_NAME: usize = 255;
+
+/// `wp_handle_sideload()` of `bytes` as the file `name` in `folder`, one of
+/// the manifest's: `file` within the uploads folder, `url` and `type` as
+/// JSON, or the `error` PHP gives. Counted with the request's kept bytes.
+fn sideload(
+    state: &State,
+    (folder, name, bytes): (String, String, Vec<u8>),
+) -> Result<Upload<String>, SdkError> {
+    state.grants.upload_sideload(&folder).map_err(denied)?;
+    if name.is_empty() || name.len() > MAX_SIDELOAD_NAME {
+        return Err(SdkError::Invalid(format!(
+            "a file name is 1 to {MAX_SIDELOAD_NAME} bytes"
+        )));
+    }
+    let (site, shared, _) = state.live()?;
+    if !shared.charge(bytes.len() as u64) {
+        return Err(SdkError::Invalid(
+            "a request writes at most 16 MiB to kept files".into(),
+        ));
+    }
+    match site.sideload(&folder, &name, bytes).map_err(unkept)? {
+        Ok(kept) => kept_json(kept).map(Ok),
+        Err(error) => Ok(Err(error)),
+    }
+}
+
+/// `files.put-file`: `bytes` written as `path`, a file of a type
+/// `[uploads] write` names right inside one of its folders, for the web to
+/// read, replacing the file there: whether it was written (a file already
+/// holding the bytes is left alone). A file is at most 4 MiB, an extension
+/// keeps at most 256 files and 32 MiB, and a request writes 16 MiB of them.
+fn put_file(state: &State, (path, bytes): (String, Vec<u8>)) -> Result<bool, SdkError> {
+    let (folder, name) = state.grants.upload_public(&path).map_err(denied)?;
+    if bytes.len() > crate::MAX_PUBLIC_FILE {
+        return Err(SdkError::Invalid("a file is at most 4 MiB".into()));
+    }
+    let (site, shared, _) = state.live()?;
+    if !shared.charge(bytes.len() as u64) {
+        return Err(SdkError::Invalid(
+            "a request writes at most 16 MiB to kept files".into(),
+        ));
+    }
+    let folders = state.grants.upload_folder_names();
+    site.put_public((&folder, &name), &bytes, &folders)
+        .map_err(unkept)
+}
+
+/// `files.delete-file`: the file `path`, of a type `[uploads] write` names,
+/// deleted: whether a plain file was there.
+fn delete_file(state: &State, path: &str) -> Result<bool, SdkError> {
+    let (folder, name) = state.grants.upload_public(path).map_err(denied)?;
+    state.site()?.delete_public(&folder, &name).map_err(unkept)
 }
 
 /// `wp_handle_upload()`'s `file`, `url` and `type` as JSON.
@@ -3955,7 +4025,8 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         LOAD,
     ];
     let (_, shared, _) = answering(state, &hooks)?;
-    answer_request(&shared, Reply::Redirect(location, status, by))
+    let approved = state.grants.redirects_to(&location);
+    answer_request(&shared, Reply::Redirect(location, status, by, approved))
 }
 
 /// `wp_die( $message, $title, array( 'response' => $status ) )` in an
@@ -5650,8 +5721,8 @@ macro_rules! timed {
 
 /// The SDK versions linked: each minor version only adds interfaces, so
 /// an interface of 0.1 is linked under both names (ADR 0022).
-const VERSIONS: [&str; 9] = [
-    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0",
+const VERSIONS: [&str; 10] = [
+    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0",
 ];
 
 /// Defines one interface's functions under each version from `since` on,
@@ -6103,6 +6174,14 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "comments", 7, {
             func_wrap "insert" => |cx: Cx<'_>, (data,): (String,)| answer(insert_comment(cx.data(), &data)),
             func_wrap "new" => |cx: Cx<'_>, (data,): (String,)| answer(new_comment(cx.data(), &data)),
+        }),
+        interface!(linker, "uploads", 9, {
+            func_wrap "sideload" => |cx: Cx<'_>, args| answer(sideload(cx.data(), args)),
+            func_wrap "put-file" => |cx: Cx<'_>, args| answer(put_file(cx.data(), args)),
+            func_wrap "delete-file" => |cx: Cx<'_>, (path,): (String,)| answer(delete_file(cx.data(), &path)),
+        }),
+        interface!(linker, "comments", 9, {
+            func_wrap "set-status" => |cx: Cx<'_>, args| answer(set_comment_status(cx.data(), args)),
         }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),

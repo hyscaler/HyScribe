@@ -248,3 +248,35 @@ fn an_option_action_is_told_only_for_an_option_that_is_read() {
     assert!(told(&reads, "updated_option", &args(b"secret_thing")).is_none());
     assert!(told(&reads, "added_option", &args(&[0xff, 0xfe])).is_none());
 }
+
+/// A new comment's data reaches `preprocess_comment` and
+/// `pre_comment_approved` with the commenter's IP address only under
+/// `[comments] client`; every other value and hook is told as it was.
+#[test]
+fn a_comments_ip_address_is_told_under_its_grant_only() {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let data = Value::Array(vec![
+        (key("comment_author"), text("Ann")),
+        (key("comment_author_IP"), text("192.0.2.1")),
+        (key("comment_agent"), text("Browser")),
+    ]);
+    let without = Value::Array(vec![
+        (key("comment_author"), text("Ann")),
+        (key("comment_agent"), text("Browser")),
+    ]);
+    let asking = Grants {
+        comment_client: true,
+        ..Grants::default()
+    };
+    let holding = Grants::default();
+    for hook in ["preprocess_comment", "pre_comment_approved"] {
+        let args = [Value::Int(1), data.clone()];
+        let given = told(&holding, hook, &args).unwrap();
+        assert_eq!(given.as_ref(), [Value::Int(1), without.clone()], "{hook}");
+        let given = told(&asking, hook, &args).unwrap();
+        assert_eq!(given.as_ref(), args, "{hook}");
+    }
+    let args = [data.clone()];
+    let given = told(&holding, "comment_post", &args).unwrap();
+    assert_eq!(given.as_ref(), args);
+}

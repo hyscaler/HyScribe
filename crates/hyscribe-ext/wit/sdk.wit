@@ -1473,7 +1473,7 @@ interface block-templates {
     register-part: func(name: string, args: part-args) -> result<_, sdk-error>;
 }
 
-/// The main query of a list page or a feed as `pre_get_posts` and the
+/// The main query of a front end request as `pre_get_posts` and the
 /// clause filters see it (ADR 0033): `WP_Query`'s methods on the query
 /// they are handed, served while one of them runs. The clauses are typed,
 /// never SQL text: a join reads a table the `[database]` grant covers, and

@@ -629,12 +629,8 @@ impl Request {
             .fire(hook, &entries, &mut args.to_vec(), Fired::Action);
     }
 
-    /// The main query of a list page or a feed, its `vars` as
-    /// `WP_Query::parse_query()` leaves them and the conditional tags in
-    /// `flags` true, through `pre_get_posts` and the clause filters (ADR
-    /// 0033): what they changed. Nothing fires when no extension has a
-    /// callback on one.
-    pub fn main_query(&self, vars: BTreeMap<String, Value>, flags: BTreeSet<String>) -> Changed {
+    /// Whether to prepare query vars and clauses for the main query.
+    pub fn has_main_query_hooks(&self) -> bool {
         let hooks = [
             PRE_GET_POSTS,
             POSTS_WHERE,
@@ -642,7 +638,16 @@ impl Request {
             POSTS_ORDERBY,
             POSTS_CLAUSES,
         ];
-        if !hooks.iter().any(|hook| self.attached(hook)) {
+        hooks.iter().any(|hook| self.attached(hook))
+    }
+
+    /// The main query of a front end request, its `vars` as
+    /// `WP_Query::parse_query()` leaves them and the conditional tags in
+    /// `flags` true, through `pre_get_posts` and the clause filters (ADR
+    /// 0033): what they changed. Nothing fires when no extension has a
+    /// callback on one.
+    pub fn main_query(&self, vars: BTreeMap<String, Value>, flags: BTreeSet<String>) -> Changed {
+        if !self.has_main_query_hooks() {
             return Changed::default();
         }
         *lock(&self.0.main_query) =

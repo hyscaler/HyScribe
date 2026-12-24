@@ -2307,6 +2307,16 @@ async fn term_archives_match_php() {
     assert_eq!(golden.lines().count(), 36);
 }
 
+#[tokio::test]
+async fn a_cleaned_redirect_to_the_request_keeps_the_404() {
+    let site = oracle_site().await;
+    let uri = "/?p=1".parse().unwrap();
+    let location = format!("{}/?p=1&cat=", site.home);
+    let redirect = Outcome::Redirect(location);
+    let outcome = cleaned(&site, &uri, &HashMap::new(), redirect, false);
+    assert!(matches!(outcome, Outcome::Page(page) if page.status == StatusCode::NOT_FOUND));
+}
+
 /// `redirect_canonical()` under pretty permalinks, past what the PHP
 /// goldens ask: dates by their parts, and terms by their query vars.
 #[tokio::test]

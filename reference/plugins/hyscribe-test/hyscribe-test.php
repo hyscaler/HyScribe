@@ -187,7 +187,7 @@ add_action(
 			register_post_type( $stored );
 		}
 		if ( get_option( 'ext_catalog' ) ) {
-			hyscribe_test_catalog();
+			hyscribe_test_catalog_types();
 		} elseif ( isset( $_GET['ext_reads'] ) ) {
 			// The taxonomies the extension registers in its `init`, listed
 			// by the reads (`ext_reads`) only, as other requests do not ask.
@@ -352,7 +352,7 @@ if ( get_option( 'ext_admin' ) ) {
 }
 
 // A shop's types: taxonomies first, as WooCommerce registers them.
-function hyscribe_test_catalog() {
+function hyscribe_test_catalog_types() {
 	register_taxonomy(
 		'ext_product_cat',
 		array( 'ext_product' ),
@@ -5151,6 +5151,10 @@ function hyscribe_test_catalog_state( $query ) {
 add_action(
 	'pre_get_posts',
 	function ( $query ) {
+		if ( 'only' === get_option( 'ext_catalog' ) && $query->is_main_query() ) {
+			$query->set( 'post__in', array( 851 ) );
+			return;
+		}
 		$state = hyscribe_test_catalog_state( $query );
 		switch ( $state ) {
 			case 'vars':
@@ -5160,7 +5164,12 @@ add_action(
 				foreach ( $names as $name ) {
 					$got[ $name ] = $query->get( $name );
 				}
-				$tags = array( 'is_home', 'is_front_page', 'is_archive', 'is_search', 'is_feed', 'is_paged', 'is_category', 'is_tag', 'is_tax', 'is_author', 'is_date', 'is_year', 'is_month', 'is_day', 'is_post_type_archive', 'is_singular' );
+				foreach ( array( 'ext_product', 'ext_product_tag', 'ext_ctx' ) as $name ) {
+					if ( '' !== $query->get( $name ) ) {
+						$got[ $name ] = $query->get( $name );
+					}
+				}
+				$tags = array( 'is_home', 'is_front_page', 'is_archive', 'is_search', 'is_feed', 'is_paged', 'is_category', 'is_tag', 'is_tax', 'is_author', 'is_date', 'is_year', 'is_month', 'is_day', 'is_post_type_archive', 'is_singular', 'is_single', 'is_page', 'is_attachment', 'is_404' );
 				$held  = array();
 				foreach ( $tags as $tag ) {
 					if ( $query->$tag() ) {
@@ -5267,6 +5276,10 @@ add_filter(
 add_filter(
 	'posts_clauses',
 	function ( $clauses, $query ) {
+		if ( 'empty' === get_option( 'ext_catalog' ) && $query->is_singular() ) {
+			global $wpdb;
+			$clauses['where'] .= $wpdb->prepare( " AND {$wpdb->posts}.ID = %d", 0 );
+		}
 		$orders = array(
 			'price'      => 'lookup.min_price ASC, lookup.product_id ASC',
 			'price-desc' => 'lookup.max_price DESC, lookup.product_id DESC',

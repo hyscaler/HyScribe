@@ -53,22 +53,34 @@ impl Lookup {
     }
 }
 
+/// The post type and name that `WP::parse_request()` takes from a type's query var.
+pub(crate) fn named_type<'a, 'q>(
+    site: &'a Site,
+    query: &'q HashMap<String, String>,
+) -> Option<(&'a PostType, &'q str)> {
+    let mut types = site
+        .rewriter
+        .post_types
+        .iter()
+        .filter(|kind| kind.viewable());
+    types.find_map(|kind| {
+        let slug = query.get(kind.query_var.as_ref()?)?;
+        (!hyscribe_phpser::is_empty_string(slug.as_bytes())).then_some((kind, slug.as_str()))
+    })
+}
+
 /// The request's ask: a viewable type's query var, its `post_type` with
 /// `p`, `name` or alone, a taxonomy's query var, or `taxonomy` and `term`.
 fn asked<'a>(site: &'a Site, query: &HashMap<String, String>) -> Option<Asked<'a>> {
     let rewriter = &site.rewriter;
     let value = |name: &str| query.get(name).filter(|value| !value.is_empty());
-    let viewable = rewriter.post_types.iter().filter(|kind| kind.viewable());
-    for kind in viewable {
-        if let Some(slug) = kind.query_var.as_deref().and_then(value) {
-            let slug = slug.clone();
-            let lookup = if kind.hierarchical {
-                Lookup::Path(slug)
-            } else {
-                Lookup::Name(slug)
-            };
-            return Some(Asked::Post(kind, lookup));
-        }
+    if let Some((kind, slug)) = named_type(site, query) {
+        let lookup = if kind.hierarchical {
+            Lookup::Path(slug.to_owned())
+        } else {
+            Lookup::Name(slug.to_owned())
+        };
+        return Some(Asked::Post(kind, lookup));
     }
     if let Some(kind) = value("post_type").and_then(|name| rewriter.viewable(name)) {
         if let Some(id) = value("p") {
@@ -175,6 +187,15 @@ async fn single(
     feed: bool,
 ) -> Result<Served, DbError> {
     let guessed = lookup.guessed();
+    let by_id = match &lookup {
+        Lookup::Id(id) => Some(*id),
+        _ => None,
+    };
+    let key = if matches!(lookup, Lookup::Id(_)) {
+        "p"
+    } else {
+        "name"
+    };
     let (names, include) = match lookup {
         Lookup::Path(path) => (Vec::new(), Some(vec![by_path(site, kind, &path).await?])),
         Lookup::Name(name) => {
@@ -193,8 +214,14 @@ async fn single(
         statuses_out: viewer.map(|_| Vec::new()),
         ..PostQuery::default()
     };
-    let found = site.db.posts(&viewer::listing(asked, viewer)).await?;
-    let found = match found.into_iter().next() {
+    let asked = viewer::listing(asked, viewer);
+    let found = match crate::extensions::main_query::hooks(site) {
+        Some(request) => {
+            crate::extensions::main_query::one(site, request, query, key, asked).await?
+        }
+        None => site.db.posts(&asked).await?.into_iter().next(),
+    };
+    let found = match found {
         Some(post) => shown(site, viewer, post, raw_query).await,
         None => None,
     };
@@ -207,11 +234,17 @@ async fn single(
                 false,
             ));
         }
+        // A miss asked by ID goes to the post's own link, whatever its type,
+        // as `redirect_canonical()` sends a 404's `p`.
+        if let Some(id) = by_id {
+            let missing = not_found(site, false);
+            let outcome = crate::redirect_to(site, id, raw_query, viewer, current, missing).await;
+            return Ok(Served::Done(Box::new(outcome?)));
+        }
         return Ok(Served::Done(Box::new(
             match guess(site, kind, &guessed, raw_query).await {
-                // Where the request already is, there is nowhere to go.
-                Some(location) if location != current => Outcome::Redirect(location),
-                _ => Outcome::Page(Box::new(not_found(site, false))),
+                Some(location) => Outcome::Redirect(location),
+                None => Outcome::Page(Box::new(not_found(site, false))),
             },
         )));
     };

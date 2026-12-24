@@ -628,6 +628,16 @@ pub(crate) fn globals(
     let query = uri.split_once('?').map_or("", |(_, query)| query);
     // The home URL's, never the `Host` header's, which the client sets.
     let host = hyscribe_render::link::host(site.home.as_bytes());
+    // A header sent more than once, joined by commas as PHP's server
+    // interface gives it.
+    let joined = |name: header::HeaderName| {
+        let values: Vec<&[u8]> = headers
+            .get_all(name)
+            .iter()
+            .map(HeaderValue::as_bytes)
+            .collect();
+        (!values.is_empty()).then(|| values.join(&b", "[..]))
+    };
     let sent = [
         ("REQUEST_URI", Some(uri.as_bytes().to_vec())),
         (
@@ -644,6 +654,8 @@ pub(crate) fn globals(
             "HTTP_REFERER",
             headers.get(header::REFERER).map(|v| v.as_bytes().to_vec()),
         ),
+        ("HTTP_ACCEPT", joined(header::ACCEPT)),
+        ("HTTP_ACCEPT_LANGUAGE", joined(header::ACCEPT_LANGUAGE)),
         ("SERVER_NAME", Some(server_name(&host).to_vec())),
         ("HTTP_HOST", Some(host.clone())),
         ("HTTPS", crate::login::is_ssl(site).then(|| b"on".to_vec())),

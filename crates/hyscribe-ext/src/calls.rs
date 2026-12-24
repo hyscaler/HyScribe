@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
+use hyscribe_kses::{
+    esc_attr, esc_url, esc_url_protocols, esc_url_raw, esc_url_raw_protocols, wp_strip_all_tags,
+};
 use hyscribe_model::block_templates::{self, RegisteredPart, RegisteredTemplate};
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
@@ -1472,11 +1474,69 @@ fn query(state: &State, args: &str) -> Result<Found, SdkError> {
         state.readable(site, &post_type)?;
     }
     meta_keys(state, args.as_array().unwrap_or_default())?;
+    let entries = args.as_array().unwrap_or_default();
+    query_lists(entries)?;
+    query_taxonomies(state, entries)?;
     let mut found = site.query(&args).map_err(failed)?;
     found
         .posts
         .retain(|post| state.readable(site, &post.post_type).is_ok());
     Ok(found)
+}
+
+/// The query variables that take a list of IDs, slugs or terms.
+const QUERY_LISTS: [&str; 11] = [
+    "post__in",
+    "post__not_in",
+    "post_parent__in",
+    "post_parent__not_in",
+    "author__in",
+    "author__not_in",
+    "post_name__in",
+    "category__in",
+    "category__not_in",
+    "tag__in",
+    "tag__not_in",
+];
+
+/// A list of a query variable is at most [`crate::MAX_QUERY_LIST`] entries,
+/// as is a `tax_query` of clauses and the terms of each: the host binds each
+/// entry as a value of the query, so they are bounded.
+fn query_lists(args: &[(Key, Value)]) -> Result<(), SdkError> {
+    let long = |name: &str, value: &Value| match value {
+        Value::Array(list) if list.len() > crate::MAX_QUERY_LIST => Err(SdkError::Invalid(
+            format!("{name} is at most {} entries", crate::MAX_QUERY_LIST),
+        )),
+        _ => Ok(()),
+    };
+    for name in QUERY_LISTS {
+        lookup(args, name).map_or(Ok(()), |list| long(name, list))?;
+    }
+    let Some(clauses) = lookup(args, "tax_query") else {
+        return Ok(());
+    };
+    long("tax_query", clauses)?;
+    for (_, clause) in clauses.as_array().unwrap_or_default() {
+        let terms = lookup(clause.as_array().unwrap_or_default(), "terms");
+        terms.map_or(Ok(()), |terms| {
+            long("the terms of a tax_query clause", terms)
+        })?;
+    }
+    Ok(())
+}
+
+/// The taxonomies a `tax_query` names, which the manifest lets the
+/// extension read.
+fn query_taxonomies(state: &State, args: &[(Key, Value)]) -> Result<(), SdkError> {
+    let clauses = lookup(args, "tax_query").and_then(Value::as_array);
+    for (_, clause) in clauses.unwrap_or_default() {
+        let taxonomy = lookup(clause.as_array().unwrap_or_default(), "taxonomy");
+        if let Some(Value::String(taxonomy)) = taxonomy {
+            let taxonomy = String::from_utf8_lossy(taxonomy);
+            state.grants.read_taxonomy(&taxonomy).map_err(denied)?;
+        }
+    }
+    Ok(())
 }
 
 fn get_post(state: &State, id: u64) -> Result<Option<Post>, SdkError> {
@@ -4562,17 +4622,28 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
         value => Ok(value.to_php_string()),
     };
     match (name.as_str(), args.as_slice()) {
-        // `esc_url( $url, $protocols )`: anything but an array is the defaults.
-        ("esc_url", [url]) => Ok(Value::String(esc_url(&text(url)?))),
-        ("esc_url", [url, Value::Array(protocols)]) => {
-            let protocols: Vec<String> = protocols
-                .iter()
-                .map(|(_, protocol)| String::from_utf8_lossy(&protocol.to_php_string()).into())
-                .collect();
-            let protocols: Vec<&str> = protocols.iter().map(String::as_str).collect();
-            Ok(Value::String(esc_url_protocols(&text(url)?, &protocols)))
+        // `esc_url( $url, $protocols )` and `esc_url_raw()`, which leaves `&`
+        // and `'` as they are: anything but an array is the defaults.
+        ("esc_url" | "esc_url_raw", [url, rest @ ..]) if rest.len() <= 1 => {
+            let protocols: Option<Vec<String>> = match rest {
+                [Value::Array(protocols)] => Some(
+                    protocols
+                        .iter()
+                        .map(|(_, p)| String::from_utf8_lossy(&p.to_php_string()).into())
+                        .collect(),
+                ),
+                _ => None,
+            };
+            let protocols: Option<Vec<&str>> = protocols
+                .as_ref()
+                .map(|listed| listed.iter().map(String::as_str).collect());
+            let raw = name == "esc_url_raw";
+            Ok(Value::String(escaped_url(
+                raw,
+                &text(url)?,
+                protocols.as_deref(),
+            )))
         }
-        ("esc_url", [url, _]) => Ok(Value::String(esc_url(&text(url)?))),
         ("wp_strip_all_tags", [value]) => {
             Ok(Value::String(wp_strip_all_tags(&text(value)?, false)))
         }
@@ -4853,6 +4924,17 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
     }
 }
 
+/// `esc_url()` or, `raw`, `esc_url_raw()` of `url`, over `protocols` or the
+/// allowed ones.
+fn escaped_url(raw: bool, url: &[u8], protocols: Option<&[&str]>) -> Vec<u8> {
+    match (raw, protocols) {
+        (false, None) => esc_url(url),
+        (false, Some(protocols)) => esc_url_protocols(url, protocols),
+        (true, None) => esc_url_raw(url),
+        (true, Some(protocols)) => esc_url_raw_protocols(url, protocols),
+    }
+}
+
 /// The most bytes `hmac_sha256_salt` signs: a token's header and payload
 /// are a few hundred.
 const SIGNED: usize = 8 << 10;
@@ -4861,6 +4943,8 @@ const SIGNED: usize = 8 << 10;
 /// its escaping and text helpers, the page being rendered and the posts of
 /// types read by `readable`. Any other name is refused (deny by default).
 const UNGRANTED: &[&str] = &[
+    "content_width",
+    "get_registered_nav_menus",
     "not_handled_page",
     "get_permalink",
     "get_post_type_archive_link",
@@ -5413,18 +5497,27 @@ fn localize(state: &State, handle: String, name: String, l10n: &str) -> Result<V
 }
 
 /// The names of `$_SERVER` the host serves.
-const SERVER: [&str; 7] = [
+const SERVER: [&str; 9] = [
     "REQUEST_URI",
     "REMOTE_ADDR",
     "HTTP_USER_AGENT",
     "HTTP_REFERER",
+    "HTTP_ACCEPT",
+    "HTTP_ACCEPT_LANGUAGE",
     "SERVER_NAME",
     "HTTP_HOST",
     "HTTPS",
 ];
 
-/// Those of them that are the client's, not the site's.
-const CLIENT: [&str; 3] = ["REMOTE_ADDR", "HTTP_USER_AGENT", "HTTP_REFERER"];
+/// Those of them that are the client's, not the site's: what the answer
+/// then depends on is the visitor's, so no page cache shares it.
+const CLIENT: [&str; 5] = [
+    "REMOTE_ADDR",
+    "HTTP_USER_AGENT",
+    "HTTP_REFERER",
+    "HTTP_ACCEPT",
+    "HTTP_ACCEPT_LANGUAGE",
+];
 
 /// `$_SERVER[ $name ]`: none when it is not set. The client's address, user
 /// agent and referer are personal data: `[request] client` grants them, and

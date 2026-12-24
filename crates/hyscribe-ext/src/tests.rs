@@ -1996,6 +1996,11 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         unserved,
         unserved,
         "Ok(([1, 2], 3, 1))",
+        "Ok(([1, 2], 3, 1))",
+        r#"Err(SdkError::Invalid("post__in is at most 256 entries"))"#,
+        r#"Err(SdkError::Invalid("the terms of a tax_query clause is at most 256 entries"))"#,
+        r#"Err(SdkError::Invalid("tax_query is at most 256 entries"))"#,
+        r#"Err(SdkError::Denied("taxonomy secret_tax is not in the manifest's [taxonomies] read"))"#,
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
         "Ok(None)",
@@ -4177,6 +4182,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         server: vec![
             ("REMOTE_ADDR".into(), b"127.0.0.1".to_vec()),
             ("HTTP_REFERER".into(), b"http://a.test/x".to_vec()),
+            ("HTTP_ACCEPT_LANGUAGE".into(), b"de-DE".to_vec()),
             ("HTTP_HOST".into(), b"a.test:8080".to_vec()),
         ],
         get: Value::Array(vec![(key("g"), text("1"))]),
@@ -4199,6 +4205,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         bytes("127.0.0.1"),
         "Ok(None)".into(),
         bytes("http://a.test/x"),
+        bytes("de-DE"),
         r#"Err(SdkError::Invalid("$_SERVER['SERVER_PROTOCOL'] is not served"))"#.into(),
         r#"Ok("{\"a\":\"it's\"}")"#.into(),
         r#"Ok("{\"f\":{\"name\":\"a.txt\",\"tmp_name\":\"hyscribe-upload-1\"}}")"#.into(),
@@ -4252,14 +4259,14 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     });
     let failed = r#"Err(SdkError::Failed("not UTF-8, which cannot cross"))"#;
     let expected = format!(
-        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None) Ok(\"null\") Ok(\"null\") Ok(None) Ok(None) {} {} Ok(Bool(false)) Ok(Bool(false)) Ok(Bool(false)) {} {} {}",
-        expected[3],
-        expected[6],
-        expected[15],
+        "Ok(None) Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None) Ok(\"null\") Ok(\"null\") Ok(None) Ok(None) {} {} Ok(Bool(false)) Ok(Bool(false)) Ok(Bool(false)) {} {} {}",
+        expected[4],
+        expected[7],
         expected[16],
-        expected[18],
+        expected[17],
         expected[19],
-        expected[20]
+        expected[20],
+        expected[21]
     );
     assert_eq!(round(&request, "ext_superglobals"), expected);
     *held(&site.superglobals) = Arc::new(Superglobals {
@@ -4478,6 +4485,7 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
         )
     };
     let expected = [
+        denied,
         denied,
         denied,
         denied,

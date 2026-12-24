@@ -1920,6 +1920,7 @@ fn a_plugin_reads_the_page_and_escapes() {
         ),
         ("get_locale", text("en_US")),
         ("esc_url[Text(\"a b\")]", text("http://a%20b")),
+        ("esc_url_raw[Text(\"a b&c\")]", text("http://a%20b&c")),
         (
             "esc_url[Text(\"x:y\"), Json(\"[\\\"x\\\",\\\"y\\\"]\")]",
             text("x:y"),
@@ -1962,6 +1963,10 @@ fn a_plugin_reads_the_page_and_escapes() {
     assert_eq!(format::esc_url("a b", None), Ok("http://a%20b".into()));
     let url = format::esc_url("x:y", Some(&["x", "y"]));
     assert_eq!(url, Ok("x:y".into()));
+    assert_eq!(
+        format::esc_url_raw("a b&c", None),
+        Ok("http://a%20b&c".into())
+    );
     let stripped = format::wp_strip_all_tags("<b>a</b>", true);
     assert_eq!(stripped, Ok("a".into()));
     assert_eq!(format::strip_shortcodes("[gallery]a"), Ok("a".into()));
@@ -2112,6 +2117,28 @@ fn basics_are_the_host_s() {
         true, false, true, false, true,
     ];
     assert_eq!(answers, expected);
+    assert_eq!(context::is_admin_bar_showing(), Ok(false));
+    host.state(|state| {
+        state
+            .conditionals
+            .extend(["is_admin_bar_showing".to_string()])
+    });
+    assert_eq!(context::is_admin_bar_showing(), Ok(true));
+    host.state(|state| {
+        state.values.insert("content_width".into(), Value::Null);
+    });
+    assert_eq!(context::content_width(), Ok(None));
+    host.state(|state| {
+        state.values.insert("content_width".into(), Value::Int(800));
+    });
+    assert_eq!(context::content_width(), Ok(Some(800)));
+    let menus = Value::Json("{\"primary\":\"Primary\"}".into());
+    host.state(|state| {
+        state
+            .values
+            .insert("get_registered_nav_menus".into(), menus.clone());
+    });
+    assert_eq!(context::get_registered_nav_menus(), Ok(menus));
     host.state(|state| {
         state.get = "{\"a\":\"1\"}".into();
         state.request = "{\"a\":\"2\"}".into();

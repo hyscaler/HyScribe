@@ -1551,6 +1551,8 @@ $hyscribe_test_context = function () {
 		'esc_url_script' => esc_url( 'javascript:alert(1)' ),
 		'esc_url_ftp'    => esc_url( 'ftp://example.com/x', array( 'http', 'https' ) ),
 		'esc_url_own'    => esc_url( 'ftp://example.com/x', array( 'ftp' ) ),
+		'esc_url_raw'    => esc_url_raw( "example.com/a b?x=1&y='2'" ),
+		'esc_url_raw_own' => esc_url_raw( 'ftp://example.com/x?a=1&b=2', array( 'ftp' ) ),
 		'strip'          => wp_strip_all_tags( "<p>a</p>\n<script>x</script><b>b</b>  c", true ),
 		'strip_kept'     => wp_strip_all_tags( "<p>a</p>\n<b>b</b>", false ),
 		'shortcodes'     => strip_shortcodes( 'a[gallery ids="1"]b[[caption]x[/caption]]c[unknown]d' ),
@@ -3797,6 +3799,10 @@ function hyscribe_test_reads( $group ) {
 			'excerpt'         => get_post_field( 'post_excerpt', $id ),
 			'name'            => get_post_field( 'post_name', $id ),
 			'mime_type'       => get_post_field( 'post_mime_type', $id ),
+			'date'            => get_post_field( 'post_date', $id ),
+			'date_gmt'        => get_post_field( 'post_date_gmt', $id ),
+			'modified'        => get_post_field( 'post_modified', $id ),
+			'modified_gmt'    => get_post_field( 'post_modified_gmt', $id ),
 		);
 	}
 	if ( 'balance' === $group ) {
@@ -4023,6 +4029,82 @@ function hyscribe_test_reads( $group ) {
 					array(
 						'has_password' => 1,
 						'post_type'    => 'page',
+					)
+				),
+				'in'           => hyscribe_test_ids( array( 'post__in' => array( 831, 1, 832, 999 ) ) ),
+				'in_ordered'   => hyscribe_test_ids(
+					array(
+						'post__in' => array( 832, 1, 831 ),
+						'orderby'  => 'post__in',
+					)
+				),
+				'not_in'       => hyscribe_test_ids( array( 'post__not_in' => array( 831, 1 ) ) ),
+				'parent'       => hyscribe_test_ids(
+					array(
+						'post_type'   => 'page',
+						'post_parent' => 834,
+					)
+				),
+				'top'          => hyscribe_test_ids(
+					array(
+						'post_type'   => 'page',
+						'post_parent' => '0',
+					)
+				),
+				'parent_in'    => hyscribe_test_ids(
+					array(
+						'post_type'       => 'page',
+						'post_parent__in' => array( 834, 0 ),
+					)
+				),
+				'parent_out'   => hyscribe_test_ids(
+					array(
+						'post_type'           => 'page',
+						'post_parent__not_in' => array( 834 ),
+					)
+				),
+				'author_in'    => hyscribe_test_ids( array( 'author__in' => array( 801, 1 ) ) ),
+				'author_out'   => hyscribe_test_ids( array( 'author__not_in' => array( 801 ) ) ),
+				'names'        => hyscribe_test_ids( array( 'post_name__in' => array( 'written', 'protected', 'nothing' ) ) ),
+				'cat_in'       => hyscribe_test_ids( array( 'category__in' => array( 811, 812 ) ) ),
+				'cat_out'      => hyscribe_test_ids( array( 'category__not_in' => array( 811 ) ) ),
+				'tag_in'       => hyscribe_test_ids( array( 'tag__in' => array( 821, 822 ) ) ),
+				'tag_out'      => hyscribe_test_ids( array( 'tag__not_in' => array( 821 ) ) ),
+				'tax_children' => hyscribe_test_ids(
+					array(
+						'tax_query' => array(
+							array(
+								'taxonomy' => 'category',
+								'terms'    => array( 811 ),
+							),
+						),
+					)
+				),
+				'tax_flat'     => hyscribe_test_ids(
+					array(
+						'tax_query' => array(
+							array(
+								'taxonomy'         => 'category',
+								'terms'            => array( 811 ),
+								'include_children' => false,
+							),
+						),
+					)
+				),
+				'tax_both'     => hyscribe_test_ids(
+					array(
+						'tax_query' => array(
+							'relation' => 'AND',
+							'a'        => array(
+								'taxonomy' => 'category',
+								'terms'    => array( 812 ),
+							),
+							'b'        => array(
+								'taxonomy' => 'post_tag',
+								'terms'    => array( 821 ),
+								'operator' => 'NOT IN',
+							),
+						),
 					)
 				),
 			);

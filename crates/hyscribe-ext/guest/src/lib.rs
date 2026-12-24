@@ -3288,6 +3288,14 @@ fn context_classes() -> Vec<String> {
             format::esc_url("ftp://example.com/x", Some(&["ftp"])),
         ),
         (
+            "esc_url_raw",
+            format::esc_url_raw("example.com/a b?x=1&y='2'", None),
+        ),
+        (
+            "esc_url_raw_own",
+            format::esc_url_raw("ftp://example.com/x?a=1&b=2", Some(&["ftp"])),
+        ),
+        (
             "strip",
             format::wp_strip_all_tags("<p>a</p>\n<script>x</script><b>b</b>  c", true),
         ),
@@ -4025,6 +4033,7 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
         &superglobals::server("REMOTE_ADDR"),
         &superglobals::server("HTTP_USER_AGENT"),
         &superglobals::server("HTTP_REFERER"),
+        &superglobals::server("HTTP_ACCEPT_LANGUAGE"),
         &superglobals::server("SERVER_PROTOCOL"),
         &superglobals::post(),
         &superglobals::files(),
@@ -4989,6 +4998,54 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                     "pages_locked",
                     found_ids(r#"{"has_password":1,"post_type":"page"}"#),
                 ),
+                ("in", found_ids(r#"{"post__in":[831,1,832,999]}"#)),
+                (
+                    "in_ordered",
+                    found_ids(r#"{"post__in":[832,1,831],"orderby":"post__in"}"#),
+                ),
+                ("not_in", found_ids(r#"{"post__not_in":[831,1]}"#)),
+                (
+                    "parent",
+                    found_ids(r#"{"post_type":"page","post_parent":834}"#),
+                ),
+                (
+                    "top",
+                    found_ids(r#"{"post_type":"page","post_parent":"0"}"#),
+                ),
+                (
+                    "parent_in",
+                    found_ids(r#"{"post_type":"page","post_parent__in":[834,0]}"#),
+                ),
+                (
+                    "parent_out",
+                    found_ids(r#"{"post_type":"page","post_parent__not_in":[834]}"#),
+                ),
+                ("author_in", found_ids(r#"{"author__in":[801,1]}"#)),
+                ("author_out", found_ids(r#"{"author__not_in":[801]}"#)),
+                (
+                    "names",
+                    found_ids(r#"{"post_name__in":["written","protected","nothing"]}"#),
+                ),
+                ("cat_in", found_ids(r#"{"category__in":[811,812]}"#)),
+                ("cat_out", found_ids(r#"{"category__not_in":[811]}"#)),
+                ("tag_in", found_ids(r#"{"tag__in":[821,822]}"#)),
+                ("tag_out", found_ids(r#"{"tag__not_in":[821]}"#)),
+                (
+                    "tax_children",
+                    found_ids(r#"{"tax_query":[{"taxonomy":"category","terms":[811]}]}"#),
+                ),
+                (
+                    "tax_flat",
+                    found_ids(
+                        r#"{"tax_query":[{"taxonomy":"category","terms":[811],"include_children":false}]}"#,
+                    ),
+                ),
+                (
+                    "tax_both",
+                    found_ids(
+                        r#"{"tax_query":{"relation":"AND","a":{"taxonomy":"category","terms":[812]},"b":{"taxonomy":"post_tag","terms":[821],"operator":"NOT IN"}}}"#,
+                    ),
+                ),
             ]
         }
         "users" => {
@@ -5259,6 +5316,10 @@ fn lookups_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("excerpt", field("post_excerpt")),
                 ("name", field("post_name")),
                 ("mime_type", field("post_mime_type")),
+                ("date", field("post_date")),
+                ("date_gmt", field("post_date_gmt")),
+                ("modified", field("post_modified")),
+                ("modified_gmt", field("post_modified_gmt")),
             ]
         }
         "balance" => BALANCED
@@ -6993,6 +7054,24 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(r#"{"post_status":["publish","ext_closed"]}"#)),
         &ids(raw_query::posts(r#"{"post_status":"publish,ext_hold"}"#)),
         &ids(raw_query::posts(r#"{"post_status":"publish"}"#)),
+        &ids(raw_query::posts(
+            r#"{"post__in":[1,2],"author__in":[1],"tax_query":[{"taxonomy":"category","terms":[1]}]}"#,
+        )),
+        &ids(raw_query::posts(&format!(
+            r#"{{"post__in":[{}1]}}"#,
+            "1,".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{{"taxonomy":"category","terms":[{}1]}}]}}"#,
+            "1,".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{}[]]}}"#,
+            "[],".repeat(256)
+        ))),
+        &ids(raw_query::posts(
+            r#"{"tax_query":[{"taxonomy":"secret_tax","terms":[1]},"x"]}"#,
+        )),
         &post(1),
         &post(3),
         &post(9),

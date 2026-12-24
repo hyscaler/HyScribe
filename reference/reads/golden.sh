@@ -28,6 +28,7 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; 
 "$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only wordpress wp_options > "$OPTIONS"
 cleanup() {
   sql <<'SQL'
+DELETE FROM wp_options WHERE option_name = 'category_children';
 DELETE FROM wp_term_relationships WHERE object_id BETWEEN 831 AND 835;
 DELETE FROM wp_posts WHERE ID BETWEEN 831 AND 835;
 DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id BETWEEN 811 AND 822;

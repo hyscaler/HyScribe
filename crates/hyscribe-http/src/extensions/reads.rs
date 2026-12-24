@@ -115,6 +115,10 @@ pub(super) fn answer(
                         b"post_content" => Ok(post.content),
                         b"post_name" => Ok(post.name),
                         b"post_mime_type" => Ok(post.mime_type.into_bytes()),
+                        b"post_date" => Ok(post.date.into_bytes()),
+                        b"post_date_gmt" => Ok(post.date_gmt.into_bytes()),
+                        b"post_modified" => Ok(post.modified.into_bytes()),
+                        b"post_modified_gmt" => Ok(post.modified_gmt.into_bytes()),
                         _ => Err(UNSERVED),
                     })
                     .transpose()?,

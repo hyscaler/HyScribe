@@ -452,6 +452,11 @@ impl PartialEq for Opened {
 
 impl Eq for Opened {}
 
+/// The most entries a list of a query variable holds (`post__in`,
+/// `author__in`, the terms of a `tax_query` clause and the rest), and the
+/// most clauses of a `tax_query`.
+pub const MAX_QUERY_LIST: usize = 256;
+
 /// The site a request runs on. Each call's grant is checked before it is
 /// made; errors answer `sdk-error.failed`.
 pub trait Site: Send + Sync {

@@ -4066,7 +4066,17 @@ async fn the_extension_s_content_reads_are_php_s() {
     assert_eq!(refused[3], format!("content={}\n", denied(866)));
     assert_eq!(refused[4], "file=0\n");
     let unseen = r#"Err(SdkError::Failed("a visitor does not see the post"))"#;
-    let fields = ["title_attribute", "title", "excerpt", "name", "mime_type"];
+    let fields = [
+        "title_attribute",
+        "title",
+        "excerpt",
+        "name",
+        "mime_type",
+        "date",
+        "date_gmt",
+        "modified",
+        "modified_gmt",
+    ];
     let fields: String = fields
         .iter()
         .map(|field| format!("{field}={unseen}\n"))

@@ -430,3 +430,212 @@ fn archives_put_no_sticky_post_first() {
     assert_eq!(sticky(r#"{"cat":2}"#), Vec::<u64>::new());
     assert_eq!(sticky(r#"{"tag_id":3}"#), Vec::<u64>::new());
 }
+
+/// `post__in` and `post__not_in`: the IDs `absint()`ed, in the order given
+/// and each once, the first in place of the second; both, a scalar and a
+/// list past the bound are not served.
+#[test]
+fn post_lists_as_wp_query_reads_them() {
+    let read = query(r#"{"post__in":[7,"3",7,-2,"x"],"orderby":"post__in"}"#);
+    assert_eq!(read.include, Some(vec![7, 3, 2, 0]));
+    assert_eq!(read.order, [(OrderBy::Included, true)]);
+    assert_eq!(query(r#"{"post__not_in":[4,"4",5]}"#).exclude, [4, 5]);
+    let empty = query(r#"{"post__in":[],"post__not_in":[]}"#);
+    assert_eq!((empty.include, empty.exclude), (None, Vec::new()));
+    assert_eq!(asked(r#"{"post__in":[1],"post__not_in":[2]}"#), None);
+    assert_eq!(asked(r#"{"post__in":"1,2"}"#), None);
+    let long: Vec<String> = (0..=hyscribe_ext::MAX_QUERY_LIST)
+        .map(|n| n.to_string())
+        .collect();
+    assert_eq!(
+        asked(&format!(r#"{{"post__in":[{}]}}"#, long.join(","))),
+        None
+    );
+    let most = &long[1..];
+    let most = asked(&format!(r#"{{"post__in":[{}]}}"#, most.join(",")));
+    assert_eq!(most.unwrap().query.include.map(|ids| ids.len()), Some(256));
+}
+
+/// `post_parent` over `post_parent__in` over `post_parent__not_in`, as the
+/// `elseif` of `get_posts()` has them; a parent that is not a number reads
+/// as none, a negative one is not served.
+#[test]
+fn parents_as_wp_query_reads_them() {
+    let parents = |args: &str| {
+        let query = query(args);
+        (query.parents, query.excluded_parents)
+    };
+    assert_eq!(parents(r#"{"post_parent":0}"#), (vec![0], Vec::new()));
+    assert_eq!(parents(r#"{"post_parent":"7"}"#), (vec![7], Vec::new()));
+    let both = r#"{"post_parent":3,"post_parent__in":[4],"post_parent__not_in":[5]}"#;
+    assert_eq!(parents(both), (vec![3], Vec::new()));
+    let lists = r#"{"post_parent__in":[4,4,6],"post_parent__not_in":[5]}"#;
+    assert_eq!(parents(lists), (vec![4, 6], Vec::new()));
+    let out = r#"{"post_parent":"","post_parent__not_in":[5]}"#;
+    assert_eq!(parents(out), (Vec::new(), vec![5]));
+    assert_eq!(asked(r#"{"post_parent":-1}"#), None);
+    assert_eq!(asked(r#"{"post_parent__in":5}"#), None);
+}
+
+/// `author__not_in` over `author__in`.
+#[test]
+fn authors_as_wp_query_reads_them() {
+    let authors = |args: &str| {
+        let query = query(args);
+        (query.authors, query.excluded_authors)
+    };
+    assert_eq!(authors(r#"{"author__in":[2,3]}"#), (vec![2, 3], Vec::new()));
+    assert_eq!(authors(r#"{"author__not_in":[2]}"#), (Vec::new(), vec![2]));
+    let both = r#"{"author__in":[2,3],"author__not_in":[3]}"#;
+    assert_eq!(authors(both), (Vec::new(), vec![3]));
+    assert_eq!(asked(r#"{"author__in":"2"}"#), None);
+}
+
+/// `post_name__in`: each slug cleaned as `sanitize_title_for_query()` does,
+/// each once, in the order given.
+#[test]
+fn names_as_wp_query_reads_them() {
+    let names = |args: &str| query(args).names;
+    assert_eq!(
+        names(r#"{"post_name__in":["Hello World","b","hello-world"]}"#),
+        ["hello-world", "b"]
+    );
+    assert!(names(r#"{"post_name__in":[]}"#).is_empty());
+    assert_eq!(asked(r#"{"post_name__in":"a"}"#), None);
+    assert_eq!(asked(r#"{"post_name__in":[1]}"#), None);
+    let long: Vec<String> = (0..=hyscribe_ext::MAX_QUERY_LIST)
+        .map(|n| format!("\"p{n}\""))
+        .collect();
+    assert_eq!(
+        asked(&format!(r#"{{"post_name__in":[{}]}}"#, long.join(","))),
+        None
+    );
+}
+
+/// `post_mime_type` of one type: a kind alone or with `*` any subtype.
+#[test]
+fn mime_types_as_wp_query_reads_them() {
+    let mime = |args: &str| query(args).mime_types;
+    assert_eq!(mime(r#"{"post_mime_type":"image"}"#), ["image/%"]);
+    assert_eq!(mime(r#"{"post_mime_type":"image/*"}"#), ["image/%"]);
+    assert_eq!(
+        mime(r#"{"post_mime_type":"image/svg+xml"}"#),
+        ["image/svg+xml"]
+    );
+    assert!(mime(r#"{"post_mime_type":""}"#).is_empty());
+    for other in [
+        r#"["image"]"#,
+        r#""image,audio""#,
+        r#""Image""#,
+        r#""all""#,
+        r#""image/""#,
+        r#""/png""#,
+        r#""image/a b""#,
+        "1",
+    ] {
+        assert_eq!(
+            asked(&format!(r#"{{"post_mime_type":{other}}}"#)),
+            None,
+            "{other}"
+        );
+    }
+}
+
+/// `category__in` and the rest: clauses of term IDs, a category's without
+/// its children; they make an archive unless they leave terms out.
+#[test]
+fn term_lists_as_wp_query_reads_them() {
+    let terms = |args: &str| query(args).terms;
+    let clause = |taxonomy: &str, terms: &[u64], exclude| TermFilter {
+        taxonomy: taxonomy.into(),
+        terms: terms.to_vec(),
+        exclude,
+    };
+    assert_eq!(
+        terms(r#"{"category__in":[2,2],"tag__in":[3]}"#),
+        [
+            clause("category", &[2], false),
+            clause("post_tag", &[3], false)
+        ]
+    );
+    assert_eq!(
+        terms(r#"{"category__not_in":[2],"tag__not_in":[4]}"#),
+        [
+            clause("category", &[2], true),
+            clause("post_tag", &[4], true)
+        ]
+    );
+    assert!(terms(r#"{"category__in":[],"tag__in":null}"#).is_empty());
+    assert_eq!(asked(r#"{"category__in":[0]}"#), None);
+    assert_eq!(asked(r#"{"tag__in":3}"#), None);
+    let sticky = |args: &str| asked_by(&VISITOR, args, "[5]").unwrap().query.sticky;
+    assert_eq!(sticky(r#"{"category__in":[2]}"#), Vec::<u64>::new());
+    assert_eq!(sticky(r#"{"category__not_in":[2]}"#), [5]);
+}
+
+/// `tax_query`: clauses on `term_id`, ANDed; a category's terms bring their
+/// children unless told not to.
+#[test]
+fn a_tax_query_as_wp_tax_query_reads_it() {
+    let terms = |args: &str| query(&format!(r#"{{"tax_query":{args}}}"#)).terms;
+    let clause = |taxonomy: &str, terms: &[u64], exclude| TermFilter {
+        taxonomy: taxonomy.into(),
+        terms: terms.to_vec(),
+        exclude,
+    };
+    let kept = r#"[{"taxonomy":"category","terms":[2],"include_children":0}]"#;
+    assert_eq!(terms(kept), [clause("category", &[2], false)]);
+    let tree = r#"[{"taxonomy":"category","terms":2,"field":"term_id","operator":"IN"}]"#;
+    assert_eq!(terms(tree), [clause("category", &[2, 5, 7], false)]);
+    let out = r#"{"relation":"and","a":{"taxonomy":"post_tag","terms":["3"],"operator":"NOT IN"},
+        "b":{"taxonomy":"ext_color","terms":[9],"include_children":false}}"#;
+    assert_eq!(
+        terms(out),
+        [
+            clause("post_tag", &[3], true),
+            clause("ext_color", &[9], false)
+        ]
+    );
+    assert!(terms("[]").is_empty());
+    let single = r#"{"relation":"OR","a":{"taxonomy":"post_tag","terms":[3]}}"#;
+    assert_eq!(terms(single), [clause("post_tag", &[3], false)]);
+    let sticky = |args: &str| asked_by(&VISITOR, args, "[5]").unwrap().query.sticky;
+    assert_eq!(
+        sticky(&format!(r#"{{"tax_query":{kept}}}"#)),
+        Vec::<u64>::new()
+    );
+    let not_in = r#"[{"taxonomy":"post_tag","terms":[3],"operator":"NOT IN"}]"#;
+    assert_eq!(sticky(&format!(r#"{{"tax_query":{not_in}}}"#)), [5]);
+    for other in [
+        "1",
+        r#"[1]"#,
+        r#"[{"terms":[1]}]"#,
+        r#"[{"taxonomy":["category"],"terms":[1]}]"#,
+        r#"[{"taxonomy":"category","terms":[1],"field":"slug"}]"#,
+        r#"[{"taxonomy":"category","terms":[1],"operator":"AND"}]"#,
+        r#"[{"taxonomy":"ext_color","terms":[1],"operator":"NOT IN","include_children":false}]"#,
+        r#"[{"taxonomy":"ext_color","terms":[1]}]"#,
+        r#"[{"taxonomy":"category"}]"#,
+        r#"[{"taxonomy":"category","terms":[]}]"#,
+        r#"[{"taxonomy":"category","terms":[0]}]"#,
+        r#"[{"taxonomy":"category","terms":[-3]}]"#,
+        r#"{"relation":"OR","a":{"taxonomy":"post_tag","terms":[3]},"b":{"taxonomy":"post_tag","terms":[4]}}"#,
+    ] {
+        assert_eq!(
+            asked(&format!(r#"{{"tax_query":{other}}}"#)),
+            None,
+            "{other}"
+        );
+    }
+    let long: Vec<String> = (1..=hyscribe_ext::MAX_QUERY_LIST + 1)
+        .map(|n| n.to_string())
+        .collect();
+    let terms = format!(
+        r#"[{{"taxonomy":"category","terms":[{}]}}]"#,
+        long.join(",")
+    );
+    assert_eq!(asked(&format!(r#"{{"tax_query":{terms}}}"#)), None);
+    let clauses = vec![r#"{"taxonomy":"post_tag","terms":[1]}"#; hyscribe_ext::MAX_QUERY_LIST + 1];
+    let clauses = format!("[{}]", clauses.join(","));
+    assert_eq!(asked(&format!(r#"{{"tax_query":{clauses}}}"#)), None);
+}

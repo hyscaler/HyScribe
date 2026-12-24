@@ -43,5 +43,7 @@ INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, p
    '2026-11-02 12:00:00', '2026-11-02 12:00:00', '', 834, 'http://127.0.0.1:8081/?page_id=835', 0, 'page', '', 0);
 INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALUES
   (831, 812, 0), (831, 821, 0), (832, 811, 0), (833, 811, 0);
--- As clean_term_cache() does when a term is added: the hierarchy is rebuilt.
+-- The hierarchy as _get_term_hierarchy() stores it once a category query asks, kept here so
+-- a query by categories with their children reads the same stored option under both.
 DELETE FROM wp_options WHERE option_name = 'category_children';
+INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('category_children', 'a:1:{i:811;a:1:{i:0;i:812;}}', 'auto');

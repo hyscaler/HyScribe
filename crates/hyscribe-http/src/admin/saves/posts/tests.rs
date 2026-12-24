@@ -235,6 +235,9 @@ async fn bulk_actions_write_as_php() {
     .await;
 }
 
+/// Posts as (ID, type, status) and kind terms as (post ID, name).
+type OwnPosts<'a> = (&'a [(u64, &'a str, &'a str)], &'a [(u64, &'a str)]);
+
 /// The administrator holds what the test extension gives it in its
 /// `ext_screens` state, and the posts `posts` of its types are in: their
 /// type and status (`trash` for one trashed after), by ID, and a term of
@@ -243,7 +246,7 @@ async fn bulk_actions_write_as_php() {
 async fn own_posts(
     writer: &Writer,
     conn: &mut Connection,
-    (posts, kinds): (&[(u64, &str, &str)], &[(u64, &str)]),
+    (posts, kinds): OwnPosts<'_>,
 ) -> Result<(), String> {
     setup(writer, conn, async |w, ctx| {
         for cap in crate::admin::saves::tests::types::TICKET_CAPS {

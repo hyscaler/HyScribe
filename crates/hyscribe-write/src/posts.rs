@@ -32,8 +32,8 @@ pub use autosave::{Revisioned, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
 pub use fired::wp_post;
 pub use registered::{
-    PostType, Prepared, Removal, wp_insert_page_data, wp_insert_post_data,
-    wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
+    PostType, Prepared, Removal, wp_insert_core_post_data, wp_insert_page_data,
+    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
 pub(crate) use trash::delete_term_menu_items;
 pub use trash::{

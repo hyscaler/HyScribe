@@ -25,7 +25,8 @@ block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_pr
 block_template_parts = ["checkout-header", "mini-cart", "footer-note", "nested-part", "loop-part", "site-part"]
 post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc", "ext_coupon"]
 core_posts = ["page"]
-post_writes = ["rest", "page"]
+other_posts = ["post", "page"]
+post_writes = ["rest", "page", "admin"]
 mail = true
 images = true
 filesystem = ["uploads/ext"]
@@ -45,7 +46,7 @@ actions = [
   "admin_head-toplevel_page_hyscribe-test-top", "admin_print_footer_scripts-toplevel_page_hyscribe-test-top",
   "admin_footer-toplevel_page_hyscribe-test-top", "admin_head-plugins.php", "admin_footer-plugins.php",
   "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
-  "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account",
+  "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account", "wp_ajax_ext_duplicate", "wp_ajax_nopriv_ext_duplicate",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
   "comment_form_logged_in_after", "comment_post", "ext_tally_count", "ext_tally_set", "publish_post", "publish_page",

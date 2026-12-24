@@ -5348,6 +5348,71 @@ $hyscribe_test_account_ajax = function () {
 add_action( 'wp_ajax_ext_account', $hyscribe_test_account_ajax );
 add_action( 'wp_ajax_nopriv_ext_account', $hyscribe_test_account_ajax );
 
+// The Ajax action ext_duplicate: what a duplicator does of a post for the
+// person using it, with the checks the host makes for the extension.
+$hyscribe_test_duplicate_ajax = function () {
+	$answer = hyscribe_test_duplicate( absint( $_POST['id'] ?? 0 ), $_POST['status'] ?? 'draft', isset( $_POST['author'] ) ? absint( $_POST['author'] ) : null );
+	wp_send_json( array( 'answer' => $answer ) );
+};
+add_action( 'wp_ajax_ext_duplicate', $hyscribe_test_duplicate_ajax );
+add_action( 'wp_ajax_nopriv_ext_duplicate', $hyscribe_test_duplicate_ajax );
+
+function hyscribe_test_duplicate( $id, $status, $author ) {
+	$source = get_post( $id );
+	// A post the person may not edit answers as no post does.
+	if ( ! $source || ! in_array( $source->post_type, array( 'post', 'page' ), true ) || ! current_user_can( 'edit_post', $id ) ) {
+		return 'none';
+	}
+	$type = get_post_type_object( $source->post_type );
+	if ( ! current_user_can( $type->cap->create_posts ) ) {
+		return 'denied';
+	}
+	if ( in_array( $status, array( 'publish', 'future', 'private' ), true ) && ! current_user_can( $type->cap->publish_posts ) ) {
+		return 'denied';
+	}
+	if ( null !== $author && get_current_user_id() !== $author ) {
+		if ( ! current_user_can( $type->cap->edit_others_posts ) || ! user_can( $author, $type->cap->edit_posts ) ) {
+			return 'denied';
+		}
+	}
+	if ( $source->post_parent && ! current_user_can( 'read_post', $source->post_parent ) ) {
+		return 'denied';
+	}
+	$meta = array();
+	foreach ( (array) get_post_custom_keys( $id ) as $key ) {
+		if ( ! is_protected_meta( $key, 'post' ) ) {
+			$meta[ $key ] = get_post_meta( $id, $key, true );
+		}
+	}
+	$thumbnail = get_post_meta( $id, '_thumbnail_id', true );
+	if ( '' !== $thumbnail ) {
+		$meta['_thumbnail_id'] = $thumbnail;
+	}
+	$arr = array(
+		'post_type'      => $source->post_type,
+		'post_title'     => $source->post_title,
+		'post_content'   => $source->post_content,
+		'post_excerpt'   => $source->post_excerpt,
+		'post_status'    => $status,
+		'comment_status' => $source->comment_status,
+		'ping_status'    => $source->ping_status,
+		'post_parent'    => $source->post_parent,
+		'menu_order'     => $source->menu_order,
+		'meta_input'     => $meta,
+	);
+	if ( null !== $author ) {
+		$arr['post_author'] = $author;
+	}
+	if ( 'post' === $source->post_type ) {
+		$arr['tax_input'] = array(
+			'category' => wp_get_post_categories( $id ),
+			'post_tag' => wp_get_post_tags( $id, array( 'fields' => 'names' ) ),
+		);
+	}
+	$new = wp_insert_post( wp_slash( $arr ), true );
+	return is_wp_error( $new ) ? implode( ',', $new->get_error_codes() ) : 'done';
+}
+
 // The save actions of posts, terms, users, comments, meta and options, with
 // the post types, statuses and taxonomies their dynamic names take.
 function hyscribe_test_save_actions() {

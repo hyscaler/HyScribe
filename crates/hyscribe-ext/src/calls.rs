@@ -1017,6 +1017,12 @@ fn get_meta(
     state: &State,
     (kind, id, key): (ObjectKind, u64, String),
 ) -> Result<Vec<Lifted>, SdkError> {
+    // A custom field of a post the person acting may edit, which their
+    // own screen shows, needs no key in the manifest.
+    if others::screen_meta(state, kind, id, &key) {
+        let values = state.site()?.get_meta(kind, id, &key).map_err(failed)?;
+        return values.iter().map(crossed).collect();
+    }
     meta_grant(state, kind, &key, false)?;
     let site = state.site()?;
     if kind == ObjectKind::User && !site.shows_user_meta(id).map_err(failed)? {
@@ -2030,6 +2036,10 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         Some(Value::String(name)) => String::from_utf8_lossy(name).into_owned(),
         Some(_) => return Err(SdkError::Invalid("post_type is a string".into())),
     };
+    let in_a_request = state.site().is_ok_and(|site| site.serving().is_some());
+    if in_a_request && state.grants.other_post(&post_type).is_ok() {
+        return others::insert(state, postarr, &post_type);
+    }
     if post_type != "page" {
         let (site, shared, me) = state.live()?;
         let postarr = self::postarr(postarr, &["tax_input"])?;
@@ -4689,7 +4699,11 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
         _ => {
             let site = state.site()?;
             read_grants(state, &name, &args)?;
-            let readable = |post_type: &str| state.readable(site, post_type).is_ok();
+            let copying = matches!(name.as_str(), "get_post" | "get_post_custom_keys");
+            let readable = |post_type: &str| match copying {
+                true => others::readable(state, post_type),
+                false => state.readable(site, post_type).is_ok(),
+            };
             let listing = matches!(name.as_str(), "get_taxonomies" | "get_object_taxonomies");
             let call = ContextCall::Get(name, args);
             let answer = site.context(&call, &readable).map_err(failed)?;
@@ -4810,6 +4824,12 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
         // Each answer lists only the taxonomies it may read.
         "get_taxonomies" | "get_object_taxonomies" => Ok(()),
         "user_can" => state.grants.user_capabilities().map_err(denied),
+        // The post types are checked where the post is read, with the
+        // person's own `edit_post`.
+        "get_post" | "get_post_custom_keys" if state.grants.reads_others() => Ok(()),
+        "get_post" | "get_post_custom_keys" => Err(denied(
+            "[capabilities] other_posts is not in the manifest".into(),
+        )),
         "get_user_by" => match args.first().map(Value::to_php_string).as_deref() {
             Some(b"login") => state.grants.users(true).map_err(denied),
             Some(b"email") if !state.grants.database.personal => {
@@ -6069,6 +6089,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
 }
 
 mod main_query;
+mod others;
 
 #[cfg(test)]
 mod tests;

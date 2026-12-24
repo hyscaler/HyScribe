@@ -1253,6 +1253,26 @@ async fn attachment_deletes_stop_as_php() {
     assert!(unported(absolute));
 }
 
+/// The core insert up to its filter serves a post and a page, and no other
+/// type of WordPress's.
+#[tokio::test]
+async fn the_core_insert_is_for_posts_and_pages() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let of = |post_type: &str| PostArgs {
+        post_type: post_type.into(),
+        title: b"A copy".to_vec(),
+        ..PostArgs::default()
+    };
+    for kept in ["post", "page"] {
+        let args = of(kept);
+        let ready = rolled_back(async |w, ctx| wp_insert_core_post_data(w, ctx, args).await);
+        assert!(ready.await.is_ok(), "{kept}");
+    }
+    let args = of("attachment");
+    let refused = rolled_back(async |w, ctx| wp_insert_core_post_data(w, ctx, args).await);
+    assert!(unported(refused.await.map(drop)));
+}
+
 /// An attachment is trashed only with `MEDIA_TRASH` and a Trash that is kept,
 /// and never by a forced delete.
 #[tokio::test]

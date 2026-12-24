@@ -14,7 +14,9 @@ async fn term_site(
     writer: Option<Writer>,
     dir: &Path,
 ) -> (Arc<crate::Site>, String, tempfile::TempDir) {
+    // The extension owns `post` here, so it is no other type to copy.
     let manifest = MANIFEST.replacen("post_types = [", r#"post_types = ["post", "#, 1);
+    let manifest = manifest.replacen(r#"other_posts = ["post", "#, "other_posts = [", 1);
     served_with(hyscribe_testkit::saves::name(), writer, dir, &manifest).await
 }
 

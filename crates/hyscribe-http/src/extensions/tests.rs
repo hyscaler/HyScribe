@@ -966,7 +966,18 @@ async fn extension_reads_without_a_writer() {
     missing.log_in(999999, false);
     let unknown = reading(missing, None, None).await;
     unknown.2.read_from(&site);
+    let visitor = reading(Viewer::default(), None, None).await;
+    visitor.2.read_from(&site);
     asked(&primary, move |live| {
+        // A post to copy is read for a signed in person alone, by its ID.
+        for (live, id) in [(&visitor, 1), (&shadow, 0), (&shadow, -4), (&shadow, 1)] {
+            let got = context_get(live, "get_post", &[Value::Int(id)]);
+            assert_eq!(got, Ok(Value::Null), "{id}");
+            let keys = context_get(live, "get_post_custom_keys", &[Value::Int(id)]);
+            assert_eq!(keys, Ok(Value::Null), "{id}");
+        }
+        let text_id = context_get(&shadow, "get_post", &[text("1")]);
+        assert_eq!(text_id, Err(UNSERVED.into()));
         let value = listed(&[text("a"), Value::Int(2)]);
         let set = |name: &str, value| live.update_option(name, value, Some(false)).unwrap();
         assert!(set("ext_option", value.clone()));

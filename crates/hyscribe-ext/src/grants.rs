@@ -76,6 +76,10 @@ pub struct Grants {
     /// `[capabilities] core_posts`: the WordPress post types it inserts in
     /// `activate` and `upgrade`, `page` alone.
     pub core_posts: BTreeSet<String>,
+    /// `[capabilities] other_posts`: the post types it did not register,
+    /// each named, whose posts it inserts for the person acting, `post`,
+    /// `page` or the type of another extension (SDK 0.9, ADR 0036).
+    pub other_posts: BTreeSet<String>,
     /// `[capabilities] post_writes`: where it writes posts of its own types
     /// outside the Plugins screen's actions and the cron: `rest` (its REST
     /// routes), `page` (page views, Ajax and form posts) and `admin` (its
@@ -731,6 +735,38 @@ pub(crate) const LOG_OUT: &str = "ends the current user's session";
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
 
+/// Post types no extension inserts for a person, whatever the manifest
+/// names: those that hold files, menus, templates, the site's own settings
+/// or other people's requests.
+pub(crate) const OTHER_POSTS_REFUSED: [&str; 14] = [
+    "attachment",
+    "revision",
+    "nav_menu_item",
+    "wp_template",
+    "wp_template_part",
+    "wp_global_styles",
+    "wp_navigation",
+    "wp_block",
+    "wp_font_family",
+    "wp_font_face",
+    "customize_changeset",
+    "oembed_cache",
+    "user_request",
+    "auto-draft",
+];
+
+/// What an approved `[capabilities] other_posts` type lets the extension
+/// do, in words for the Permissions screen: it reads the posts the person
+/// using it may edit, and writes new ones only as that person could.
+pub(crate) fn other_posts_words(post_type: &str) -> String {
+    format!(
+        "{post_type}: reads the {post_type} posts the person using it may edit, with their custom fields, and creates new {post_type} posts as that person could (their permission to create, publish and assign authors and terms, their HTML filtering), in a request they make; never for a visitor or in the background"
+    )
+}
+
+/// The most post types `[capabilities] other_posts` names.
+const MOST_OTHER_POSTS: usize = 16;
+
 /// What `[uploads] handle` may name: whose files of a request it keeps.
 const UPLOAD_HANDLERS: [&str; 2] = ["users", "visitors"];
 
@@ -1076,6 +1112,10 @@ impl Grants {
             (
                 "WordPress posts it creates, or restores from the trash, on activation and upgrade",
                 self.core_posts.iter().cloned().collect(),
+            ),
+            (
+                "Posts of other types it creates for the person using it",
+                self.other_posts.iter().cloned().collect(),
             ),
             (
                 "Requests it writes its posts in",
@@ -1470,6 +1510,7 @@ impl Grants {
                 "{post_type} is not a post type [capabilities] core_posts names: page"
             ));
         }
+        self.check_other_posts()?;
         if let Some(name) = self
             .post_writes
             .iter()
@@ -1570,6 +1611,47 @@ impl Grants {
             ));
         }
         Ok(())
+    }
+
+    /// `[capabilities] other_posts`: each type named one by one (never a
+    /// wildcard), of the characters of `register_post_type()`'s names, not
+    /// one of its own and not one of [`OTHER_POSTS_REFUSED`].
+    fn check_other_posts(&self) -> Result<(), String> {
+        if self.other_posts.len() > MOST_OTHER_POSTS {
+            return Err(format!(
+                "[capabilities] other_posts names at most {MOST_OTHER_POSTS} post types"
+            ));
+        }
+        let named = |name: &&String| {
+            (1..=20).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        };
+        if let Some(name) = self.other_posts.iter().find(|name| !named(name)) {
+            return Err(format!(
+                "[capabilities] other_posts {name:?} is not a post type's name: one by one, lowercase letters, digits, _ and -, at most 20"
+            ));
+        }
+        if let Some(name) = self
+            .other_posts
+            .iter()
+            .find(|name| OTHER_POSTS_REFUSED.contains(&name.as_str()))
+        {
+            return Err(format!(
+                "[capabilities] other_posts {name} is a post type no extension inserts for a person: it holds files, menus, templates, settings or requests"
+            ));
+        }
+        match self
+            .other_posts
+            .iter()
+            .find(|name| self.post_types.contains(*name))
+        {
+            Some(name) => Err(format!(
+                "[capabilities] other_posts {name} is a post type of its own: it is named in [capabilities] post_types"
+            )),
+            None => Ok(()),
+        }
     }
 
     /// The roles it creates accounts with, its own or a subscriber's, and
@@ -1802,6 +1884,19 @@ impl Grants {
         allow(self.core_posts.contains(name), || {
             format!("post type {name} is not in the manifest's [capabilities] core_posts")
         })
+    }
+
+    /// A post of the type `name`, which it did not register, inserted for
+    /// the person acting.
+    pub(crate) fn other_post(&self, name: &str) -> Result<(), String> {
+        allow(self.other_posts.contains(name), || {
+            format!("post type {name} is not in the manifest's [capabilities] other_posts")
+        })
+    }
+
+    /// Whether it reads the posts of other types for the person acting.
+    pub(crate) fn reads_others(&self) -> bool {
+        !self.other_posts.is_empty() || !self.post_types.is_empty()
     }
 
     /// Posts of its own types written in a request of the kind `name`.

@@ -1499,13 +1499,14 @@ const TRACE_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7311 AND 7313; \
 
 /// What `reference/plugins/trace-golden.sh` keeps of a page: the plugin's
 /// `<!--ext-...-->` comments, the time elements, the links that have an
-/// `#ext:` fragment, in order.
+/// `#ext:` fragment and the emoji settings' script, in order.
 #[allow(clippy::string_slice)]
 fn trace_marks(page: &str) -> String {
     let starts = [
         ("<!--ext-", "-->", ""),
         ("<time ", "</time>", ""),
         ("<a ", ">", "#ext:"),
+        ("<script ", "</script>", "wp-emoji-settings"),
     ];
     let mut found = Vec::new();
     let mut at = 0;
@@ -1821,6 +1822,17 @@ async fn the_extension_runs_as_its_hooks_say() {
         traced += 1;
     }
     assert_eq!(traced, 4);
+    // The footer's actions run around core's footer scripts, and the SVG
+    // emoji's URL and the plugin's own script tags are filtered.
+    for (state, kind) in [("traced-footer", "footer"), ("scripts-tagged", "tagged")] {
+        hooks(state).await;
+        for (path, php) in php_trace(kind) {
+            let page = page_of(live(&site, &path, "").await).await;
+            assert_eq!(trace_marks(&page), php, "{state} {path}");
+            traced += 1;
+        }
+    }
+    assert_eq!(traced, 6);
     raw_sql(&config, TRACE_GONE).await;
     hooks("trap").await;
     for _ in 0..3 {

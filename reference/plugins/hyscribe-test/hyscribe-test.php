@@ -73,6 +73,9 @@
  * - while it is `traced`, the filters of core's output a page runs
  *   (`get_archives_link`, `get_comment_date`, `get_comment_time`,
  *   `attachment_link`) mark what they answer with their arguments
+ * - while it is `traced-footer`, the footer's actions mark where they run
+ *   and the SVG emoji's URL gains a fragment; while it is `scripts-tagged`,
+ *   it is `scripts` and marks each script tag of its own
  * - while it is `cform`, the comment form's actions and filters each mark the
  *   form with an `<!--ext-cf:...-->` comment, and it gains a field of its own
  * - while it is `usermeta`, `body_class` and `admin_footer_text` show how
@@ -1795,7 +1798,7 @@ add_action(
 			hyscribe_test_interactivity();
 			return;
 		}
-		if ( 'scripts' !== get_option( 'ext_hooks' ) ) {
+		if ( ! in_array( get_option( 'ext_hooks' ), array( 'scripts', 'scripts-tagged' ), true ) ) {
 			return;
 		}
 		$js = plugins_url( 'js/', __FILE__ );
@@ -2267,6 +2270,47 @@ add_filter(
 	},
 	10,
 	2
+);
+
+// While `ext_hooks` is `traced-footer`: the footer's actions each mark the page
+// where they run, `wp_footer` at 19 and 21 around core's footer scripts at 20
+// and `wp_print_footer_scripts` at 5 and 11 around core's at 10, and the URL of
+// the SVG emoji gains a fragment. While it is `scripts-tagged`, the scripts
+// of the plugin (handles that start with `ext-`) are marked after their tags.
+$hyscribe_test_footer = function () {
+	return 'traced-footer' === get_option( 'ext_hooks' );
+};
+foreach ( array( 'wp_footer' => array( 19, 21 ), 'wp_print_footer_scripts' => array( 5, 11 ) ) as $hyscribe_test_hook => $hyscribe_test_priorities ) {
+	foreach ( $hyscribe_test_priorities as $hyscribe_test_priority ) {
+		add_action(
+			$hyscribe_test_hook,
+			function () use ( $hyscribe_test_footer, $hyscribe_test_hook, $hyscribe_test_priority ) {
+				if ( $hyscribe_test_footer() ) {
+					echo '<!--ext-' . $hyscribe_test_hook . ':' . $hyscribe_test_priority . '-->';
+				}
+			},
+			$hyscribe_test_priority
+		);
+	}
+}
+
+add_filter(
+	'emoji_svg_url',
+	function ( $url ) use ( $hyscribe_test_footer ) {
+		return $hyscribe_test_footer() ? $url . '#ext' : $url;
+	}
+);
+
+add_filter(
+	'script_loader_tag',
+	function ( $tag, $handle, $src ) {
+		if ( 'scripts-tagged' === get_option( 'ext_hooks' ) && str_starts_with( $handle, 'ext-' ) ) {
+			return $tag . '<!--ext-tag:' . $handle . '|' . $src . '-->';
+		}
+		return $tag;
+	},
+	10,
+	3
 );
 
 // The admin pages and the settings page the extension adds (SDK 0.4): a

@@ -4,7 +4,7 @@
 //! the footer scripts, and the emoji detection script.
 
 use hyscribe_kses::esc_url_raw;
-use hyscribe_model::hooks::{Core, do_action_printing};
+use hyscribe_model::hooks::{Core, apply_filters, do_action_printing, has_filter};
 use hyscribe_phpser::{Key, Value};
 
 use super::{
@@ -29,7 +29,9 @@ pub fn wp_footer(site: &dyn Site, assets: &Assets) -> Vec<u8> {
         Core::at(10, || speculation_rules(site, &siteurl)),
         Core::at(10, || assets.footer.clone()),
         Core::late(10, || block_markup(site, &siteurl, assets, false)),
-        Core::at(20, || footer_scripts(site, assets)),
+        Core::at(20, || {
+            wp_print_footer_scripts(|| footer_scripts(site, assets))
+        }),
         Core::late(20, || a11y_container(site, &siteurl, assets)),
     ];
     do_action_printing("wp_footer", &[], core)
@@ -115,9 +117,16 @@ fn block_markup(site: &dyn Site, siteurl: &str, assets: &Assets, classic: bool) 
     out
 }
 
-/// `wp_print_footer_scripts()`, at priority 20: the scripts in the order
-/// they were enqueued, the extensions' after the blocks', then the emoji
-/// detection script.
+/// `wp_print_footer_scripts()`, which `wp_footer()` runs at priority 20: the
+/// action of that name, on which core's `_wp_footer_scripts()` (`core`)
+/// prints at priority 10 and the extensions' callbacks print among it.
+pub(crate) fn wp_print_footer_scripts<'a>(core: impl FnOnce() -> Vec<u8> + 'a) -> Vec<u8> {
+    do_action_printing("wp_print_footer_scripts", &[], vec![Core::at(10, core)])
+}
+
+/// `_wp_footer_scripts()`, at priority 10 of `wp_print_footer_scripts`: the
+/// scripts in the order they were enqueued, the extensions' after the
+/// blocks', then the emoji detection script.
 pub(crate) fn footer_scripts(site: &dyn Site, assets: &Assets) -> Vec<u8> {
     let siteurl = siteurl(site);
     let mut out = Vec::new();
@@ -344,7 +353,17 @@ fn json_string(text: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-/// `_print_emoji_detection_script()`.
+/// `apply_filters( 'emoji_svg_url', ... )` of core's URL of the SVG emoji.
+fn svg_url() -> String {
+    let url = "https://s.w.org/images/core/emoji/17.0.2/svg/".to_string();
+    if !has_filter("emoji_svg_url") {
+        return url;
+    }
+    apply_filters("emoji_svg_url", url, &[])
+}
+
+/// `_print_emoji_detection_script()`, its `svgUrl` through the
+/// `emoji_svg_url` filter of the extensions.
 pub fn emoji_detection_script(siteurl: &str) -> Vec<u8> {
     let text = |s: &str| Value::String(s.as_bytes().to_vec());
     let entry = |k: &str, v: Value| (Key::String(k.as_bytes().to_vec()), v);
@@ -358,10 +377,7 @@ pub fn emoji_detection_script(siteurl: &str) -> Vec<u8> {
             text("https://s.w.org/images/core/emoji/17.0.2/72x72/"),
         ),
         entry("ext", text(".png")),
-        entry(
-            "svgUrl",
-            text("https://s.w.org/images/core/emoji/17.0.2/svg/"),
-        ),
+        entry("svgUrl", text(&svg_url())),
         entry("svgExt", text(".svg")),
         entry(
             "source",
@@ -490,6 +506,76 @@ mod tests {
         expected.extend_from_slice(b"<svg/>[plugin][overlay]");
         expected.extend(footer_scripts(&Child, &assets));
         assert_eq!(actual, expected);
+    }
+
+    /// Callbacks on `wp_print_footer_scripts` at 9 and 11 print around core's
+    /// scripts, which come at 10.
+    struct Scripts;
+
+    impl hyscribe_model::hooks::Dispatch for Scripts {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "wp_print_footer_scripts"
+        }
+
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+
+        fn printing(
+            &self,
+            hook: &str,
+            args: &[Value],
+            core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+        ) -> Vec<u8> {
+            assert_eq!((hook, args), ("wp_print_footer_scripts", &[][..]));
+            let mut out = core(Some(9));
+            out.extend_from_slice(b"[nine]");
+            out.extend(core(Some(11)));
+            out.extend_from_slice(b"[eleven]");
+            out.extend(core(None));
+            out
+        }
+    }
+
+    #[test]
+    fn footer_scripts_print_among_the_extensions_callbacks() {
+        use hyscribe_model::hooks::{Dispatch, scoped};
+        use std::sync::Arc;
+
+        let plugin: Arc<dyn Dispatch> = Arc::new(Scripts);
+        assert_eq!(plugin.filter("x", Value::Int(1), &[]), Value::Int(1));
+        plugin.action("x", &[]);
+        let assets = Assets::default();
+        let actual = scoped(&plugin, || wp_footer(&Child, &assets));
+        let plain = wp_footer(&Child, &assets);
+        let scripts = footer_scripts(&Child, &assets);
+        let at = |text: &[u8], part: &[u8]| text.windows(part.len()).position(|w| w == part);
+        let scripts_at = at(&plain, &scripts).unwrap();
+        let mut expected = plain[..scripts_at].to_vec();
+        expected.extend_from_slice(b"[nine]");
+        expected.extend(&scripts);
+        expected.extend_from_slice(b"[eleven]");
+        expected.extend(&plain[scripts_at + scripts.len()..]);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn the_emoji_svg_url_filter_changes_the_detection_script_s_url() {
+        use crate::recorder::Recorder;
+        use hyscribe_model::hooks::scoped;
+
+        let plain = String::from_utf8(emoji_detection_script("http://x.test")).unwrap();
+        let (extension, calls) = Recorder::answering(&["emoji_svg_url"], "#ext");
+        let marked = scoped(&extension, || emoji_detection_script("http://x.test"));
+        let marked = String::from_utf8(marked).unwrap();
+        assert!(plain.contains("emoji/17.0.2/svg/\""), "{plain}");
+        assert!(marked.contains("emoji/17.0.2/svg/#ext\""), "{marked}");
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "emoji_svg_url");
+        assert_eq!(calls[0].1.len(), 1);
     }
 
     #[test]

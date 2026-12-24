@@ -2,9 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-24: Output filters for extensions
+## 2026-12-24: Output filters and footer script hooks for extensions
 
 - `get_archives_link`, `get_comment_date`, `get_comment_time` and `attachment_link` now reach the extensions that attach to them, where PHP applies them and with its arguments: the archives block's list and dropdown, the comment date block (`human-diff`'s Unix time and the `datetime` attribute too), the legacy comments template, and every link `get_attachment_link()` builds. A comment crosses as its ID. They are ordinary hooks: they change what a page prints, never a check.
+- `wp_print_footer_scripts` fires where `wp_footer()` runs it, core's scripts at priority 10 among the extensions' callbacks, in block themes and classic ones. `emoji_svg_url` and `script_loader_tag` (the extensions' own scripts on the front end and every script of hs-admin's screens, never the login screens') are applied as `print_emoji_detection_script()` and `WP_Scripts::do_item()` apply them.
+- The archives block's list of posts marks the post of the loop it is in, as `get_the_ID()` does, where it marked the page's queried post.
 - Checked against PHP 7.2 with the plugin the test extension stands in for in its `traced` states (`reference/plugins/trace-golden.sh`).
 
 ## 2026-12-24: Media trash, featured images and attachment references over REST

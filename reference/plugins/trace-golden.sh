@@ -4,12 +4,14 @@
 # Records what the filters of core's output that extensions are served mark a
 # page with, with the plugin the test extension stands in for
 # (reference/plugins/hyscribe-test) active and its option ext_hooks set to
-# traced, over reference/plugins/trace.sql, which it adds and deletes after,
+# traced (and traced-footer and scripts-tagged for the footer's actions, the
+# SVG emoji's URL and the script tags), over reference/plugins/trace.sql, which it adds and deletes after,
 # as a visitor, into crates/hyscribe-http/tests/golden/extension-trace.tsv, a
 # row a page:
 #   kind<TAB>path<TAB>hex(marks)    the plugin's <!--ext-...--> comments, the
-#                                   time elements and the links with an
-#                                   #ext: fragment of the page, in order
+#                                   time elements, the links with an #ext:
+#                                   fragment and the emoji settings' script
+#                                   of the page, in order
 # Start from a fresh db.sh up and php.sh up answering as http://127.0.0.1:8081
 # (HYSCRIBE_PHP_HOME, when its port is another); the options are put back after.
 set -euo pipefail
@@ -49,11 +51,13 @@ record() {
     : > "$TMP"
     status=$(curl -s -H 'Host: 127.0.0.1:8081' -o "$TMP" -w '%{http_code}' "$BASE$path")
     [ "$status" = 200 ] || { echo "PHP answered $status for $path" >&2; exit 1; }
-    marks=$(php -r 'preg_match_all( "#<!--ext-.*?-->|<time [^>]*>.*?</time>|<a [^>]*\#ext:[^>]*>#s", file_get_contents( $argv[1] ), $m );
+    marks=$(php -r 'preg_match_all( "#<!--ext-.*?-->|<time [^>]*>.*?</time>|<a [^>]*\#ext:[^>]*>|<script [^>]*wp-emoji-settings[^>]*>.*?</script>#s", file_get_contents( $argv[1] ), $m );
       echo implode( "\n", $m[0] );' "$TMP" | xxd -p | tr -d '\n')
     printf '%s\t%s\t%s\n' "$kind" "$path" "$marks" >> "$OUT"
   done
 }
 : > "$OUT"
 record page traced '/?p=7311' '/?p=7313' '/?p=1' '/'
+record footer traced-footer '/'
+record tagged scripts-tagged '/'
 wc -l "$OUT"

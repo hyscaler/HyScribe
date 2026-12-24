@@ -1300,6 +1300,7 @@ impl Theme {
         }
         let mut state = lock(&self.0);
         let scripts = &mut state.scripts;
+        scripts.filter_tags();
         scripts.set_current_user(user);
         scripts.scripts_done(printed);
         if footer {

@@ -228,7 +228,6 @@ pub fn keyed_terms(site: &dyn Site, args: &TermArgs) -> Vec<(usize, Term)> {
         limit: (args.number > 0 && !hierarchical && child_of == 0 && args.parent.is_none())
             .then_some(args.number),
         offset: args.offset,
-        search: args.search.clone(),
         slugs: args.slugs.clone(),
         names: args.names.clone(),
         ..TermQuery::default()

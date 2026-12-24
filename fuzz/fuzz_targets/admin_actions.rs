@@ -72,6 +72,15 @@ impl ActionSite for Open {
     fn classic_widgets_screen(&self) -> bool {
         true
     }
+    fn stylesheet(&self) -> String {
+        "twentytwentyfive".into()
+    }
+    fn changeset(&self, uuid: &str) -> Option<(u64, String)> {
+        // One changeset in each status the actions tell apart.
+        let status = ["draft", "publish", "trash"];
+        let at = uuid.bytes().next().map_or(0, usize::from) % status.len();
+        uuid.contains('-').then(|| (811 + at as u64, status[at].into()))
+    }
     fn registered_settings(&self) -> Vec<(String, String)> {
         vec![("hello_settings".into(), "hello_greeting".into())]
     }

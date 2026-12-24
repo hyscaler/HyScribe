@@ -633,9 +633,9 @@ async fn the_panel_offers_a_restore_where_the_original_differs() {
     assert!(offered.contains("Restore image"), "{offered}");
 }
 
-/// The editor's thumbnail settings, which a filter turns on, are not ported.
+/// The editor's thumbnail settings, which a filter turns on, are printed.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_thumbnail_settings_of_the_editor_are_not_ported() {
+async fn the_thumbnail_settings_of_the_editor_are_printed() {
     struct Separately;
     impl hyscribe_model::hooks::Dispatch for Separately {
         fn attached(&self, hook: &str) -> bool {
@@ -651,10 +651,18 @@ async fn the_thumbnail_settings_of_the_editor_are_not_ported() {
     let db = loaded().await;
     let (site, cookies) = site(&db, dir.path(), false).await;
     let body = "action=image-editor&postid=801&_ajax_nonce=%nonce:image_editor-801%";
-    assert_eq!(sent(&site, &cookies, body).await.status().as_u16(), 200);
+    let plain = sent(&site, &cookies, body).await;
+    assert_eq!(plain.status().as_u16(), 200);
+    assert!(!page_of(plain).await.contains("Thumbnail Settings"));
     let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Separately);
     let asked = hyscribe_model::hooks::within(Some(dispatch), sent(&site, &cookies, body)).await;
-    assert_eq!(asked.status().as_u16(), 501);
+    assert_eq!(asked.status().as_u16(), 200);
+    let page = page_of(asked).await;
+    assert!(page.contains("Thumbnail Settings"), "{page}");
+    assert!(
+        page.contains("uploads\\/2026\\/03\\/sunset-150x150.jpg"),
+        "{page}"
+    );
 }
 
 /// The editor's panel and preview where the attachment has no metadata, no
@@ -741,8 +749,8 @@ async fn a_restore_answers_with_its_message_and_the_panel() {
     let body = task(812, "restore");
     let apart = sent(&site, &cookies, &body);
     let apart = hyscribe_model::hooks::within(Some(dispatch), apart).await;
-    assert_eq!(apart.status().as_u16(), 501);
-    // The settings turned on only once the rows are written leave the panel unported.
+    assert_eq!(apart.status().as_u16(), 200);
+    // The settings turned on only once the rows are written still print.
     struct Later(std::sync::atomic::AtomicUsize);
     impl hyscribe_model::hooks::Dispatch for Later {
         fn attached(&self, hook: &str) -> bool {
@@ -757,7 +765,7 @@ async fn a_restore_answers_with_its_message_and_the_panel() {
     let later: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Later(Default::default()));
     let body = task(812, "restore");
     let after = hyscribe_model::hooks::within(Some(later), sent(&site, &cookies, &body)).await;
-    assert_eq!(after.status().as_u16(), 501);
+    assert_eq!(after.status().as_u16(), 200);
 }
 
 /// The editor's previews answer as PHP's: the type and size of the image,

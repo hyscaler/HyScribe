@@ -252,6 +252,12 @@ impl<'a> Editor<'a> {
         })
     }
 
+    /// What `save()` does to the editor beyond writing: the file it wrote is
+    /// the file, which the sizes made after it are named after.
+    pub fn saved_as(&mut self, path: &str) {
+        self.file = path.into();
+    }
+
     /// `make_subsize( $size_data )`: the size saved from the image as it
     /// is, which stays as it was (its quality does not, as in PHP); `None`
     /// where it is the image's own size or no size comes of it.

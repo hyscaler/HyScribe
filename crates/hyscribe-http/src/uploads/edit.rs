@@ -139,7 +139,7 @@ fn edited_meta(meta: &Value, edit: &Edit) -> Value {
 
 impl Uploads {
     /// The bytes of the original `file`, `_load_image_to_edit_path()`'s.
-    fn original(&self, file: &str) -> Result<Vec<u8>, Stopped> {
+    pub(super) fn original(&self, file: &str) -> Result<Vec<u8>, Stopped> {
         // A file the uploads do not hold PHP reads by its URL, which is not ported.
         let read = self.store.read(file, self.limits.bytes.saturating_add(1));
         let original = read.ok_or(Stopped::Unported)?;

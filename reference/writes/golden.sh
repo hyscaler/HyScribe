@@ -46,6 +46,10 @@ tar -C "$ROOT/reference/plugins/hyscribe-test" -cf - blocks | "$DOCKER" exec -i 
 # The classic themes of reference/writes/themes (actions-themes.php).
 tar -C "$ROOT/reference/writes/themes" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$THEMES" -xf -
 mkdir -p "$OUT"
+# What the classic image editor's actions answer and leave on disk
+# (actions-image-editor.php), one line a case.
+ANSWERS="$ROOT/crates/hyscribe-http/tests/golden/image-editor-answers.tsv"
+"$DOCKER" exec "$NAME" rm -f "$DIR/answers.tsv"
 if [ $# -eq 0 ]; then
   set -- $("$DOCKER" exec "$NAME" php "$DIR/run.php")
 fi
@@ -53,3 +57,6 @@ for action in "$@"; do
   "$DOCKER" exec "$NAME" php "$DIR/run.php" "$action" > "$OUT/$action.tsv"
   echo "$action: $(grep -vc '^#' "$OUT/$action.tsv") lines"
 done
+if "$DOCKER" exec "$NAME" test -f "$DIR/answers.tsv"; then
+  "$DOCKER" exec "$NAME" sort "$DIR/answers.tsv" > "$ANSWERS"
+fi

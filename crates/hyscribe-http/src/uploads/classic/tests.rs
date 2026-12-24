@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The classic editor's files: the new file and sizes of a save, and the
+//! cropped file, on a folder and in a bucket, and what they refuse.
+
+use std::sync::Arc;
+
+use hyscribe_config::ImageLimits;
+use hyscribe_image::history::Change;
+
+use super::*;
+
+fn corpus(name: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/../hyscribe-image/tests/corpus/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read(path).unwrap()
+}
+
+fn option(name: &str) -> Vec<u8> {
+    match name {
+        "siteurl" | "home" => b"http://wp.test".to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+fn thumbnail() -> SubSize {
+    SubSize {
+        name: "thumbnail".into(),
+        width: 150,
+        height: 150,
+        crop: Crop::centre(),
+    }
+}
+
+fn save(edit: Edit) -> Save {
+    Save {
+        edit,
+        meta_ok: true,
+        suffix: 1_700_000_000_123,
+        sizes: vec![thumbnail()],
+    }
+}
+
+fn turn() -> Edit {
+    Edit::History(vec![Change::Rotate(90)])
+}
+
+fn folder() -> (tempfile::TempDir, Uploads) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("2026/12")).unwrap();
+    std::fs::write(dir.path().join("2026/12/photo.jpg"), corpus("photo.jpg")).unwrap();
+    let uploads = Uploads::new(dir.path().into(), 8 << 20, ImageLimits::default());
+    (dir, uploads)
+}
+
+fn names(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("2026/12"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A save writes the new file and the sizes named after it, numbered past a
+/// file already there, and refuses what PHP refuses.
+#[test]
+fn a_save_writes_its_files_beside_the_original() {
+    let (dir, uploads) = folder();
+    let done = uploads
+        .saved_edit("2026/12/photo.jpg", save(turn()))
+        .unwrap();
+    assert_eq!(done.full.path, "2026/12/photo-e1700000000123.jpg");
+    assert_eq!(
+        names(dir.path()),
+        [
+            "photo-e1700000000123-150x150.jpg",
+            "photo-e1700000000123.jpg",
+            "photo.jpg"
+        ]
+    );
+    // The next save, with the same suffix, is numbered past the file there.
+    let again = uploads
+        .saved_edit("2026/12/photo.jpg", save(turn()))
+        .unwrap();
+    assert_eq!(again.full.path, "2026/12/photo-e1700000000124.jpg");
+    // A file the written one replaces is deleted as PHP deletes it.
+    uploads.delete_written(&again.full.path);
+    assert!(!dir.path().join(&again.full.path).exists());
+    // A file the folder lacks is PHP's to fetch by its URL; a scale past
+    // the original and a save with nothing to do are PHP's messages.
+    let gone = uploads.saved_edit("2026/12/gone.jpg", save(turn()));
+    assert_eq!(gone.unwrap_err(), Failure::Stopped(Stopped::Unported));
+    let larger = Edit::Scale {
+        width: 9999,
+        height: 1,
+    };
+    let refused = uploads.saved_edit("2026/12/photo.jpg", save(larger));
+    assert_eq!(refused.unwrap_err(), Failure::Message(classic::LARGER));
+    let nothing = uploads.saved_edit("2026/12/photo.jpg", save(Edit::Nothing));
+    assert_eq!(nothing.unwrap_err(), Failure::Message(classic::NOTHING));
+}
+
+/// The files of the bucket are all the edit reads and writes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_and_a_crop_in_a_bucket_stay_in_the_bucket() {
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    store.insert("site/uploads/2026/12/photo.jpg", &corpus("photo.jpg"));
+    let uploads = crate::uploads::tests::in_bucket(&store, None);
+    let done = uploads
+        .saved_edit("2026/12/photo.jpg", save(turn()))
+        .unwrap();
+    let objects = store.objects();
+    assert!(objects.contains_key("site/uploads/2026/12/photo-e1700000000123.jpg"));
+    assert!(objects.contains_key("site/uploads/2026/12/photo-e1700000000123-150x150.jpg"));
+    assert_eq!(done.sizes.len(), 1);
+    let rect = [10, 20, 200, 200, 100, 100];
+    let cropped = uploads.cropped(&option, "2026/12/photo.jpg", rect);
+    let cropped = cropped.unwrap().unwrap();
+    assert_eq!(cropped.file, "2026/12/cropped-photo.jpg");
+    assert!(
+        store
+            .objects()
+            .contains_key("site/uploads/2026/12/cropped-photo.jpg")
+    );
+    assert_eq!(
+        cropped.url,
+        b"http://wp.test/wp-content/uploads/2026/12/cropped-photo.jpg"
+    );
+}
+
+/// A crop is numbered past the files there, and stops where PHP's cropper
+/// would not give the image Imagick reads, or where it is not ported.
+#[test]
+fn a_crop_is_written_beside_the_original_or_refused() {
+    let (dir, uploads) = folder();
+    let rect = [0, 0, 100, 100, 0, 0];
+    let first = uploads.cropped(&option, "2026/12/photo.jpg", rect);
+    assert_eq!(first.unwrap().unwrap().file, "2026/12/cropped-photo.jpg");
+    let second = uploads.cropped(&option, "2026/12/photo.jpg", rect);
+    assert_eq!(second.unwrap().unwrap().file, "2026/12/cropped-photo-1.jpg");
+    assert_eq!(
+        names(dir.path()),
+        ["cropped-photo-1.jpg", "cropped-photo.jpg", "photo.jpg"]
+    );
+    // A selection with no area, a file in the top folder and a missing file are not ported.
+    for (file, rect) in [
+        ("2026/12/photo.jpg", [0, 0, 0, 5, 0, 0]),
+        ("2026/12/photo.jpg", [0, 0, 5, 0, 0, 0]),
+        ("photo.jpg", [0, 0, 5, 5, 0, 0]),
+        ("2026/12/gone.jpg", [0, 0, 5, 5, 0, 0]),
+    ] {
+        let refused = uploads.cropped(&option, file, rect);
+        assert_eq!(refused.unwrap_err(), Stopped::Unported, "{file}");
+    }
+    // A file that is no image is no crop.
+    std::fs::write(dir.path().join("2026/12/text.jpg"), b"not an image").unwrap();
+    let none = uploads.cropped(&option, "2026/12/text.jpg", [0, 0, 5, 5, 0, 0]);
+    assert!(none.unwrap().is_none());
+}
+
+/// A site icon gets the sizes `WP_Site_Icon` adds, after the registered ones.
+#[test]
+fn the_site_icon_adds_its_sizes() {
+    let sizes = with_site_icon_sizes(vec![thumbnail()]);
+    let names: Vec<&str> = sizes.iter().map(|size| size.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "thumbnail",
+            "site_icon-270",
+            "site_icon-192",
+            "site_icon-180",
+            "site_icon-64",
+            "site_icon-32"
+        ]
+    );
+    assert!(sizes[1..].iter().all(|size| size.width == 0));
+}
+
+/// A link inside the uploads is not followed to a file outside them.
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_uploads_is_not_followed() {
+    let (dir, uploads) = folder();
+    let outside = dir.path().join("secret.jpg");
+    std::fs::write(&outside, corpus("photo.jpg")).unwrap();
+    std::os::unix::fs::symlink(&outside, dir.path().join("2026/12/link.jpg")).unwrap();
+    let saved = uploads.saved_edit("2026/12/link.jpg", save(turn()));
+    assert_eq!(saved.unwrap_err(), Failure::Stopped(Stopped::Unported));
+    let cropped = uploads.cropped(&option, "2026/12/link.jpg", [0, 0, 5, 5, 0, 0]);
+    assert_eq!(cropped.unwrap_err(), Stopped::Unported);
+    for escape in ["../secret.jpg", "2026/../../secret.jpg"] {
+        let saved = uploads.saved_edit(escape, save(turn()));
+        assert!(saved.is_err(), "{escape}");
+    }
+    assert_eq!(names(dir.path()), ["link.jpg", "photo.jpg"]);
+}

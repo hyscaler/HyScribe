@@ -28,7 +28,7 @@ async fn existing(write: &mut Write<'_>, id: u64) -> Result<hyscribe_db::PostFie
 }
 
 /// The action's context with the `attachment` post type's capabilities.
-async fn attachments_context(
+pub(super) async fn attachments_context(
     write: &mut Write<'_>,
     asked: &Asked<'_>,
     site: &dyn Acting,

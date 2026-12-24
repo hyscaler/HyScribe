@@ -5,7 +5,7 @@
 
 use hyscribe_phpser::{Key, Value, json_decode};
 
-use super::{Note, Panel, fill, image_editor};
+use super::{Note, Panel, Thumbnail, fill, image_editor};
 
 const GOLDEN: &str = include_str!("../../../tests/golden/image-editor.tsv");
 
@@ -42,6 +42,25 @@ fn golden(name: &str) -> String {
     String::from_utf8(html.to_php_string()).unwrap()
 }
 
+/// `ours` is `php`, or the place where they part.
+fn same(ours: &str, php: String) {
+    let at = ours
+        .bytes()
+        .zip(php.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let window = |text: &str| {
+        text.get(at.saturating_sub(60)..(at + 80).min(text.len()))
+            .map(str::to_string)
+    };
+    assert!(
+        ours == php,
+        "differ at {at}: {:?} and {:?}",
+        window(ours),
+        window(&php)
+    );
+}
+
 fn panel<'a>(meta: &'a Value, backup_sizes: &'a Value) -> Panel<'a> {
     Panel {
         id: 801,
@@ -52,6 +71,7 @@ fn panel<'a>(meta: &'a Value, backup_sizes: &'a Value) -> Panel<'a> {
         rotate: true,
         note: None,
         rand: 4242,
+        thumbnail: None,
     }
 }
 
@@ -64,28 +84,45 @@ fn the_panel_prints_as_php_does() {
         meta(40, 30, Some("2026/03/sunset-e1.jpg")),
         meta(1000, 1200, Some("a.jpg")),
     );
-    assert_eq!(
-        image_editor(&panel(&plain, &none)).unwrap(),
-        golden("plain")
+    same(
+        &image_editor(&panel(&plain, &none)).unwrap(),
+        golden("plain"),
     );
     let kept = backup("sunset.jpg");
     let mut restorable = panel(&small, &kept);
     restorable.note = Some(Note::Msg("Image restored successfully."));
-    assert_eq!(image_editor(&restorable).unwrap(), golden("restorable"));
+    same(&image_editor(&restorable).unwrap(), golden("restorable"));
     let mut unrotatable = panel(&tall, &none);
     unrotatable.rotate = false;
     unrotatable.note = Some(Note::Error("Cannot save image metadata."));
-    assert_eq!(image_editor(&unrotatable).unwrap(), golden("unrotatable"));
+    same(&image_editor(&unrotatable).unwrap(), golden("unrotatable"));
     let square = meta(600, 599, Some("2026/03/sunset.jpg"));
-    assert_eq!(
-        image_editor(&panel(&square, &backup("sunset.jpg"))).unwrap(),
-        golden("restored")
+    same(
+        &image_editor(&panel(&square, &backup("sunset.jpg"))).unwrap(),
+        golden("restored"),
     );
     let fileless = meta(2560, 1280, None);
-    assert_eq!(
-        image_editor(&panel(&fileless, &backup("sunset.jpg"))).unwrap(),
-        golden("backupless")
+    same(
+        &image_editor(&panel(&fileless, &backup("sunset.jpg"))).unwrap(),
+        golden("backupless"),
     );
+}
+
+/// The thumbnail settings print as PHP prints them.
+#[test]
+fn the_thumbnail_settings_print_as_php_does() {
+    let none = text("");
+    let meta = entries(&[
+        ("width", Value::Int(1200)),
+        ("height", Value::Int(600)),
+        ("file", text("2026/03/sunset.jpg")),
+    ]);
+    let mut shown = panel(&meta, &none);
+    shown.thumbnail = Some(Thumbnail {
+        url: "http://wp.test/wp-content/uploads/2026/03/sunset-150x75.jpg",
+        size: (160, 107),
+    });
+    same(&image_editor(&shown).unwrap(), golden("thumbnails"));
 }
 
 /// Without a width and a height there is no panel, and a null is no size.

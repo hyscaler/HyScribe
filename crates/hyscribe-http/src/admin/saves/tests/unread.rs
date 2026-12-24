@@ -11,6 +11,9 @@ use hyscribe_phpser::Value;
 use super::super::Acting;
 use super::SITE;
 
+/// The files the test's actions wrote, which its tests take turns at.
+static WRITTEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// A site any other read of fails the test: the write oracle's
 /// `admin_url()`, its constants, by default HyScribe's, whether it has no
 /// uploads folder, its plugins folder and the uploads its extensions place
@@ -139,6 +142,16 @@ impl Acting for Unread {
     }
     fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
         self.3.clone()
+    }
+    fn written(&self, files: Vec<String>) {
+        WRITTEN.lock().unwrap().extend(files);
+    }
+    /// Files a failed action wrote are deleted, as the site deletes them.
+    fn settle_files(&self, committed: bool) {
+        let written = std::mem::take(&mut *WRITTEN.lock().unwrap());
+        if let Some(uploads) = self.3.as_ref().filter(|_| !committed) {
+            written.iter().for_each(|file| uploads.delete_written(file));
+        }
     }
     /// Sessions in a folder of the test run's own, which a login change ends.
     fn sessions(&self) -> Option<std::sync::Arc<hyscribe_auth::sessions::Sessions>> {

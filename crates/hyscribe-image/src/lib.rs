@@ -5,6 +5,7 @@
 //! synchronous. Bytes go in; the files' bytes and the metadata come out.
 #![forbid(unsafe_code)]
 
+pub mod classic;
 pub mod codec;
 pub mod edit;
 pub mod editor;

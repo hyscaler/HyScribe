@@ -411,6 +411,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             online.remove_post(id, &own, Removal::Untrash),
             online.remove_post(id, &own, Removal::Delete(true)),
             online.remove_post(id, &own, Removal::Trash),
+            online.untrash_page(999_999),
         ];
         let options = [
             online
@@ -489,7 +490,15 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let refused = Err("Refused(\"invalid_post\")".to_string());
     assert_eq!(
         edits,
-        [Ok(true), refused, Ok(true), Ok(true), Ok(true), Ok(false)]
+        [
+            Ok(true),
+            refused,
+            Ok(true),
+            Ok(true),
+            Ok(true),
+            Ok(false),
+            Ok(false)
+        ]
     );
     assert_eq!(
         options,

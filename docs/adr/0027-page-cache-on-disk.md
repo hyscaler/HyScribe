@@ -75,7 +75,7 @@ Writes made outside HyScribe cannot be seen. The safe default: the cache is on b
 
 ## Consequences
 
-- Visitors' pages cost a file read instead of a render; logged in users, commenters and searches are rendered as before
+- Visitors' pages cost a file read instead of a render; logged in users and commenters are rendered as before, and searches too unless the amendment below is accepted
 - A page that shows the time (a calendar's today, a relative date) or random order (a random gallery) is the same for every hit until a write or the time to live passes, as with WordPress's cache plugins
 - Every write purges the whole cache, so a busy site with many writes gets fewer hits than with a narrower purge; correctness comes first
 - Extensions that vary a page on something the host cannot see must use `donotcachepage`
@@ -97,3 +97,14 @@ Writes made outside HyScribe cannot be seen. The safe default: the cache is on b
 - This is wider than it must be: a page whose extension asks for a cookie the visitor does not have is not cached either, since the next visitor may have it. The key holds no cookies, and adding granted ones to it would let a visitor fill the disk with variants
 - A page with only other headers of an extension's (`X-Robots-Tag` from `wp_headers`) is kept, and a hit sends them as the miss did
 - Tested with two visitors and a third without a cookie, one after another and at once, over pages, feeds, 404s, redirects, an extension's own answers, `HEAD`, REST and Ajax
+
+## Amendment: searches (2026-12-24, Proposed)
+
+- Status: Proposed
+- A visitor's search page (`?s=` alone, at most 200 bytes, and `/search/<term>/`) may be kept, in a share of the cache of its own: 5 percent of its size and of its entry count, the first page of results only (`paged` other than 1 is never kept), and only for a search asked twice within a minute, so a bot asking endless different searches never pushes out the real pages and never grows memory
+- The first ask is remembered as the key's hash and the time in a table of at most 4096 keys: expired asks are dropped first, and a table still full is emptied, so the table is bounded too. A write purges it with the cache
+- Searches are evicted among themselves, oldest hit first, down to nine tenths of their share; pages are evicted in the rest and never by a search
+- Every rule that keeps a page private or drops it on a write applies as to other pages: the same request checks (no cookie, no `Authorization`, no preview or nonce), the same answer checks, the same purge on any write and the same generation check against a fill that overlaps a write
+- A shared cache (`CDN_CACHE_TTL`) is never told to keep a search: its operator would have no bound on the number of different searches it holds, and HyScribe cannot purge it
+- A search with any other query var (`/?s=a&p=1`), a second `s`, a longer term or a later page is rendered as before
+- Measured with the ignored test `search_cost`: see HISTORY.md of this date

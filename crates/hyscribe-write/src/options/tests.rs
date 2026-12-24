@@ -333,7 +333,7 @@ async fn peeks_transients_as_the_getters_answer() {
 
     let _saves = crate::tests::SAVES.lock().await;
     let db = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

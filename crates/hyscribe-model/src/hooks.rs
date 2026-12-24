@@ -228,6 +228,13 @@ pub fn carry<R>(run: impl FnOnce() -> R + Send) -> impl FnOnce() -> R + Send {
     move || maybe(dispatch.as_ref(), run)
 }
 
+/// [`carry`] of a `run` that is given a value when it is run: for work that
+/// waits for an outcome before it fires its hooks.
+pub fn carry_with<A, R>(run: impl FnOnce(A) -> R + Send) -> impl FnOnce(A) -> R + Send {
+    let dispatch = current();
+    move |given| maybe(dispatch.as_ref(), || run(given))
+}
+
 /// A future answering the hooks it fires with its dispatcher, set on the
 /// thread for each poll only, so tasks sharing a thread keep their own.
 pub struct Within<F> {

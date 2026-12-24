@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::Mail;
+use crate::ext_hooks::inside;
 use crate::headers::{breaks_line, parse};
 use crate::hooks::Hooks;
 use crate::transport::{LIMIT, Relay, message};
@@ -96,15 +97,30 @@ pub struct Outgoing {
     pub html: bool,
 }
 
+/// What `wp_mail_succeeded` or `wp_mail_failed` of a message nobody waits
+/// for tells the hooks of the request that mailed it, once the relay has
+/// answered.
+type Told = Box<dyn FnOnce(Result<(), String>) + Send>;
+
 /// A message waiting for the relay.
 struct Job {
     kind: &'static str,
     domain: String,
-    data: Mail,
     message: Message,
-    /// Where a waiting caller hears the result.
-    done: Option<oneshot::Sender<bool>>,
+    /// Where a waiting caller hears the result, which it tells the hooks.
+    done: Option<oneshot::Sender<Result<(), String>>>,
+    /// What a message nobody waits for tells the hooks.
+    told: Option<Told>,
     queued: Instant,
+}
+
+/// Which hooks a message fires.
+#[derive(Clone, Copy)]
+struct Fire {
+    /// The sender's filters, which carry no part of the message.
+    values: bool,
+    /// The hooks that carry the message.
+    message: bool,
 }
 
 /// The mail transport: `wp_mail()` and the password reset limits.
@@ -165,7 +181,7 @@ impl Mailer {
             jobs: None,
             from: mail.from.clone().unwrap_or(sender),
             wait: limits.wait,
-            hooks: Arc::clone(&hooks),
+            hooks,
             resets: Mutex::default(),
             built: AtomicU64::new(0),
         };
@@ -182,7 +198,7 @@ impl Mailer {
             Err(err) => return (mailer, format!("mail off: the relay's TLS: {err}")),
         };
         let (jobs, waiting) = mpsc::channel(limits.queue);
-        tokio::spawn(work(waiting, relay, hooks, limits));
+        tokio::spawn(work(waiting, relay, limits));
         mailer.jobs = Some(jobs);
         (
             mailer,
@@ -192,48 +208,88 @@ impl Mailer {
 
     /// `wp_mail( $to, $subject, $message, $headers )` for a message of
     /// `kind` (for the log): whether it was sent, once the relay has
-    /// answered if `wait`, else once it is queued.
+    /// answered if `wait`, else once it is queued. A message sent from a
+    /// mail hook's callback fires no hooks, and one of a kind its hooks do
+    /// not open to fires only the sender's filters.
     pub async fn wp_mail(&self, mail: Mail, kind: &'static str, wait: bool) -> bool {
         let started = Instant::now();
-        let atts = self.hooks.wp_mail(mail);
-        if let Some(sent) = self.hooks.pre_wp_mail(&atts) {
+        let nested = inside();
+        let fire = Fire {
+            values: !nested,
+            message: !nested && self.hooks.opens(kind),
+        };
+        let atts = if fire.message {
+            blocking(|| self.hooks.wp_mail(mail))
+        } else {
+            mail
+        };
+        if let Some(sent) = fire
+            .message
+            .then(|| blocking(|| self.hooks.pre_wp_mail(&atts)))
+            .flatten()
+        {
             return sent;
         }
         let domain = domain(&atts.to);
-        let (out, message) = match self.prepare(&atts, kind) {
+        let (out, message) = match blocking(|| self.prepare(&atts, kind, fire.values)) {
             Ok(prepared) => prepared,
-            Err(why) => return self.failed(&atts, (kind, &domain), why, started),
+            Err(why) => return self.failed(&atts, fire, (kind, &domain), why, started),
         };
-        if let Some(sent) = self.hooks.phpmailer_init(&out) {
+        let replaced = fire
+            .message
+            .then(|| blocking(|| self.hooks.phpmailer_init(&out)))
+            .flatten();
+        if let Some(sent) = replaced {
             if !sent {
-                return self.failed(
-                    &atts,
-                    (kind, &domain),
-                    "not sent by phpmailer_init",
-                    started,
-                );
+                let why = "not sent by phpmailer_init";
+                return self.failed(&atts, fire, (kind, &domain), why, started);
             }
             log!(kind, &domain, "sent by phpmailer_init", started);
-            self.hooks.wp_mail_succeeded(&atts);
+            blocking(|| self.hooks.wp_mail_succeeded(&atts));
             return true;
         }
         let Some(jobs) = &self.jobs else {
-            return self.failed(&atts, (kind, &domain), "mail is off", started);
+            return self.failed(&atts, fire, (kind, &domain), "mail is off", started);
         };
         let (done, result) = oneshot::channel();
+        let told = (fire.message && !wait).then(|| self.told(atts.clone()));
         let job = Job {
             kind,
             domain: domain.clone(),
-            data: atts.clone(),
             message,
             done: wait.then_some(done),
+            told,
             queued: started,
         };
         if jobs.try_send(job).is_err() {
-            return self.failed(&atts, (kind, &domain), "the queue is full", started);
+            return self.failed(&atts, fire, (kind, &domain), "the queue is full", started);
         }
-        // The relay's task reports, and logs, every message it takes.
-        !wait || matches!(tokio::time::timeout(self.wait, result).await, Ok(Ok(true)))
+        // The relay's task logs every message it takes.
+        if !wait {
+            return true;
+        }
+        let outcome = match tokio::time::timeout(self.wait, result).await {
+            Ok(Ok(outcome)) => outcome,
+            _ => Err("not sent in time".into()),
+        };
+        if fire.message {
+            blocking(|| match &outcome {
+                Ok(()) => self.hooks.wp_mail_succeeded(&atts),
+                Err(why) => self.hooks.wp_mail_failed(&atts, why),
+            });
+        }
+        outcome.is_ok()
+    }
+
+    /// What the hooks of the request mailing `atts` are told of its outcome.
+    fn told(&self, atts: Mail) -> Told {
+        let hooks = Arc::clone(&self.hooks);
+        let tell =
+            hyscribe_model::hooks::carry_with(move |outcome: Result<(), String>| match outcome {
+                Ok(()) => hooks.wp_mail_succeeded(&atts),
+                Err(why) => hooks.wp_mail_failed(&atts, &why),
+            });
+        Box::new(tell)
     }
 
     /// `retrieve_password()`'s mail to `account` asked for from `address`,
@@ -264,7 +320,19 @@ impl Mailer {
 
     /// `wp_mail()`'s headers, filters and checks over `atts`: the message
     /// as hooks see it and as the relay takes it, else why it is refused.
-    fn prepare(&self, atts: &Mail, kind: &str) -> Result<(Outgoing, Message), &'static str> {
+    fn prepare(
+        &self,
+        atts: &Mail,
+        kind: &str,
+        values: bool,
+    ) -> Result<(Outgoing, Message), &'static str> {
+        let filtered = |value: Vec<u8>, filter: &Filter| {
+            if values {
+                filter(&*self.hooks, value)
+            } else {
+                value
+            }
+        };
         if breaks_line(&atts.subject) || breaks_line(&atts.to) {
             return Err("refused: a line break in the subject or recipient");
         }
@@ -276,23 +344,23 @@ impl Mailer {
         let from = headers
             .from_email
             .unwrap_or_else(|| self.from.clone().into_bytes());
-        self.hooks.wp_mail_from(from);
+        let _ = filtered(from, &|hooks, value| hooks.wp_mail_from(value));
         let from_name = headers.from_name.unwrap_or_else(|| b"WordPress".to_vec());
-        let from_name = self.hooks.wp_mail_from_name(from_name);
+        let from_name = filtered(from_name, &|hooks, value| hooks.wp_mail_from_name(value));
         let content_type = headers
             .content_type
             .unwrap_or_else(|| b"text/plain".to_vec());
-        let html = match &self.hooks.wp_mail_content_type(content_type)[..] {
+        let content_type = filtered(content_type, &|hooks, value| {
+            hooks.wp_mail_content_type(value)
+        });
+        let html = match &content_type[..] {
             b"text/plain" => false,
             b"text/html" => true,
             _ => return Err("refused: a content type other than text/plain or text/html"),
         };
         let charset = headers.charset.unwrap_or_else(|| b"UTF-8".to_vec());
-        if !self
-            .hooks
-            .wp_mail_charset(charset)
-            .eq_ignore_ascii_case(b"UTF-8")
-        {
+        let charset = filtered(charset, &|hooks, value| hooks.wp_mail_charset(value));
+        if !charset.eq_ignore_ascii_case(b"UTF-8") {
             return Err("refused: a charset other than UTF-8");
         }
         let reply_to: Option<Vec<Recipient>> =
@@ -324,12 +392,15 @@ impl Mailer {
     fn failed(
         &self,
         atts: &Mail,
+        fire: Fire,
         (kind, domain): (&str, &str),
         why: &str,
         started: Instant,
     ) -> bool {
         log!(kind, domain, why, started);
-        self.hooks.wp_mail_failed(atts, why);
+        if fire.message {
+            blocking(|| self.hooks.wp_mail_failed(atts, why));
+        }
         false
     }
 }
@@ -380,8 +451,10 @@ fn domain(to: &[u8]) -> String {
 }
 
 /// The relay's task: each message in turn, at most `limits.per_window` in
-/// a window; one whose waiting caller has given up is dropped.
-async fn work(mut jobs: mpsc::Receiver<Job>, relay: Relay, hooks: Arc<dyn Hooks>, limits: Limits) {
+/// a window; one whose waiting caller has given up is dropped. A waiting
+/// caller tells the hooks of the outcome itself; for any other the hooks
+/// of the request that mailed it are told here, on a blocking thread.
+async fn work(mut jobs: mpsc::Receiver<Job>, relay: Relay, limits: Limits) {
     let mut recent: VecDeque<Instant> = VecDeque::new();
     while let Some(job) = jobs.recv().await {
         if recent.len() >= limits.per_window
@@ -395,24 +468,22 @@ async fn work(mut jobs: mpsc::Receiver<Job>, relay: Relay, hooks: Arc<dyn Hooks>
             recent.push_back(Instant::now());
             relay.deliver(&job.message).await
         };
-        let sent = outcome.is_ok();
-        match outcome {
-            Ok(code) => {
-                log!(job.kind, &job.domain, &format!("sent, {code}"), job.queued);
-                hooks.wp_mail_succeeded(&job.data);
-            }
-            Err(why) => {
-                log!(
-                    job.kind,
-                    &job.domain,
-                    &format!("not sent: {why}"),
-                    job.queued,
-                );
-                hooks.wp_mail_failed(&job.data, &why);
-            }
+        match &outcome {
+            Ok(code) => log!(job.kind, &job.domain, &format!("sent, {code}"), job.queued),
+            Err(why) => log!(
+                job.kind,
+                &job.domain,
+                &format!("not sent: {why}"),
+                job.queued,
+            ),
+        }
+        let outcome = outcome.map(|_| ());
+        if let Some(told) = job.told {
+            let sent = outcome.clone();
+            let _ = tokio::task::spawn_blocking(move || told(sent)).await;
         }
         if let Some(done) = job.done {
-            let _ = done.send(sent);
+            let _ = done.send(outcome);
         }
     }
 }
@@ -464,3 +535,19 @@ fn prune<K>(times: &mut HashMap<K, Vec<Instant>>, now: Instant) {
 
 #[cfg(test)]
 mod tests;
+
+/// A sender's filter of the hooks, called with the value it filters.
+type Filter = dyn Fn(&dyn Hooks, Vec<u8>) -> Vec<u8>;
+
+/// Runs the hooks' `work`, which may wait for an extension's host call, off
+/// the async workers where the runtime has several, as the extension's own
+/// calls are made.
+fn blocking<R>(work: impl FnOnce() -> R) -> R {
+    let several = tokio::runtime::Handle::try_current()
+        .is_ok_and(|handle| handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+    if several {
+        tokio::task::block_in_place(work)
+    } else {
+        work()
+    }
+}

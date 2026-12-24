@@ -33,6 +33,7 @@
 
 mod comments;
 mod decode;
+mod ext_hooks;
 mod headers;
 mod hooks;
 mod mailer;
@@ -42,6 +43,7 @@ mod users;
 
 pub use comments::{Comment, Post, PostAuthor, notify_moderator, notify_postauthor};
 pub use decode::wp_specialchars_decode;
+pub use ext_hooks::ExtHooks;
 pub use headers::{Headers, breaks_line, parse as parse_headers};
 pub use hooks::{Hooks, NoHooks};
 pub use mailer::{Mailer, Outgoing, Recipient};

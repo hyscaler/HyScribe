@@ -441,14 +441,23 @@ const OUTBOX_BYTES: usize = 2 << 20;
 /// ends, bounded in count and size so a looping callback cannot grow the
 /// work that follows it.
 #[derive(Default)]
-pub(crate) struct Outbox(std::sync::Mutex<(Vec<Mail>, usize)>);
+pub(crate) struct Outbox {
+    held: std::sync::Mutex<(Vec<Mail>, usize)>,
+    /// Whether the event's callbacks have ended and its mail left.
+    closed: std::sync::atomic::AtomicBool,
+}
 
 impl Outbox {
-    /// Keeps `mail` to send, unless the outbox is full.
+    /// Keeps `mail` to send, unless the outbox is full or closed: a callback
+    /// that mails once the event's mail is out, from a mail hook, has none
+    /// to send it with.
     fn keep(&self, mail: Mail) -> Result<(), String> {
+        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the event's mail has already been sent".into());
+        }
         let size = [&mail.to, &mail.subject, &mail.message, &mail.headers];
         let size: usize = size.iter().map(|part| part.len()).sum();
-        let mut held = lock(&self.0);
+        let mut held = lock(&self.held);
         if held.0.len() >= OUTBOX_MESSAGES || held.1 + size > OUTBOX_BYTES {
             return Err("the event's mail is more than an event may send".into());
         }
@@ -457,9 +466,14 @@ impl Outbox {
         Ok(())
     }
 
+    /// Keeps the outbox from taking more: its messages are about to leave.
+    fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// The messages kept, in the order they were mailed, the outbox empty.
     fn take(&self) -> Vec<Mail> {
-        let mut held = lock(&self.0);
+        let mut held = lock(&self.held);
         held.1 = 0;
         std::mem::take(&mut held.0)
     }
@@ -3086,9 +3100,13 @@ pub struct Cron {
     /// The transport their mail leaves by once an event's callbacks have
     /// run; none, their mail is not served.
     mailer: Option<Arc<Mailer>>,
-    /// The mail of the event that ran, kept until its action has committed.
-    pending: std::sync::Mutex<Vec<Mail>>,
+    /// The mail of the event that ran, kept until its action has committed,
+    /// each with the request whose extensions' mail hooks it fires.
+    pending: std::sync::Mutex<Vec<Calls>>,
 }
+
+/// A cron event's mail and the request whose extensions answer its hooks.
+type Calls = (Arc<dyn Dispatch>, Mail);
 
 /// The extensions `active_plugins` names in `write`, as the cron runs them,
 /// with the configured `constants` and `SECRET_KEY`, and the transport their
@@ -3133,7 +3151,7 @@ impl Cron {
     /// when configured, else the stored home, for the command line's run.
     #[must_use]
     pub fn mailed_by(mut self, mail: &hyscribe_config::Mail, home_override: Option<&str>) -> Self {
-        let hooks = Arc::new(hyscribe_mail::NoHooks);
+        let hooks = Arc::new(hyscribe_mail::ExtHooks);
         let home = command_home(&self.posting.home, home_override);
         let (mailer, _) = Mailer::new(mail, home.as_bytes(), hooks);
         self.mailer = Some(Arc::new(mailer));
@@ -3160,7 +3178,8 @@ impl cron::Extensions for Cron {
                 std::mem::take(&mut *pending)
             };
             if let (true, Some(mailer)) = (committed, &self.mailer) {
-                send_all(mailer, pending).await;
+                let pending = pending.into_iter().map(|(calls, mail)| (Some(calls), mail));
+                send_all(mailer, pending.collect()).await;
             }
         })
     }
@@ -3195,8 +3214,10 @@ impl cron::Extensions for Cron {
                 // Mail a callback left before it faulted is never sent, and
                 // none leaves before the action has committed.
                 if let (Some(outbox), true) = (&outbox, reports.is_empty()) {
+                    let calls: Arc<dyn Dispatch> = acted.request.clone();
+                    outbox.close();
                     let mut pending = lock(&self.pending);
-                    pending.extend(outbox.take());
+                    pending.extend(outbox.take().into_iter().map(|mail| (calls.clone(), mail)));
                 }
             }
             Ok(())
@@ -3205,11 +3226,12 @@ impl cron::Extensions for Cron {
 }
 
 /// `wp_mail()` of each of `mails` the event's extensions left, one after
-/// another in their calls' order, as PHP's successive synchronous calls do.
-async fn send_all(mailer: &Arc<Mailer>, mails: Vec<Mail>) {
-    for mail in mails {
+/// another in their calls' order, as PHP's successive synchronous calls do,
+/// the mail hooks of the extensions of the request that left it answering.
+async fn send_all(mailer: &Arc<Mailer>, mails: Vec<(Option<Arc<dyn Dispatch>>, Mail)>) {
+    for (calls, mail) in mails {
         // A message the relay refuses is logged by the mailer, as in a request.
-        let _ = mailer.wp_mail(mail, "extension", true).await;
+        let _ = hooks::within(calls, mailer.wp_mail(mail, "extension", true)).await;
     }
 }
 

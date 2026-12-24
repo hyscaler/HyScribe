@@ -319,6 +319,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mail_hooks"
+path = "fuzz_targets/mail_hooks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "setup_form"
 path = "fuzz_targets/setup_form.rs"
 test = false

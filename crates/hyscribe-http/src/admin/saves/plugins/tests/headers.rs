@@ -636,6 +636,60 @@ async fn a_cron_event_mails_when_its_callbacks_end() {
     assert_eq!(ran, format!("{unserved}\n{unserved}"));
 }
 
+use crate::mail::tests::Transport;
+
+/// The mail hooks of the extensions reach a cron event's mail too, which goes
+/// out once the event's action has committed: `pre_wp_mail` answering ends
+/// the call, an answer of false stops it, a callback that faults leaves the
+/// message as it was and sent, and one that mails from its own `wp_mail`
+/// filter does not loop. The hooks of a message sent after its action ended
+/// have no write or read of their own, so the states of this test name what
+/// the callbacks do in the message's subject.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cron_event_s_mail_fires_the_mail_hooks() {
+    use hyscribe_write::cron::Extensions;
+    use std::sync::atomic::Ordering;
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_site, _, plugins, config) = active(dir.path(), false).await;
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    let folder = plugins.path();
+    let runtime = Arc::new(Runtime::new(folder, folder));
+    let sent_in = async |state: &str| {
+        hooks(&config, state).await;
+        let transport = Arc::new(Transport::default());
+        let mail = hyscribe_config::Mail::default();
+        let (mailer, _) =
+            hyscribe_mail::Mailer::new(&mail, b"http://127.0.0.1:8081", transport.clone());
+        let mut write = writer.begin().await.unwrap();
+        let given = (
+            hyscribe_config::Constants::default(),
+            None,
+            Some(Arc::new(mailer)),
+        );
+        let cron = crate::extensions::cron_extensions(&mut write, runtime.clone(), given);
+        let cron = cron.await.unwrap();
+        cron.fire(&mut write, "ext_event", Vec::new())
+            .await
+            .unwrap();
+        delete_option(&mut write, "ext_ran").await.unwrap();
+        write.commit().await.unwrap();
+        cron.settle(true).await;
+        transport.sent.load(Ordering::SeqCst)
+    };
+    // Sent through the transport once when nothing stops it.
+    assert_eq!(sent_in("mail-subject-plain").await, 1);
+    assert_eq!(sent_in("mail-subject-edit").await, 1);
+    // `pre_wp_mail` answered, so nothing was sent, true or false.
+    assert_eq!(sent_in("mail-subject-pre").await, 0);
+    assert_eq!(sent_in("mail-subject-pre-false").await, 0);
+    // A callback that faults leaves the mail as it was: sent.
+    assert_eq!(sent_in("mail-subject-fault").await, 1);
+    // A message mailed from the `wp_mail` filter of an action that ended is
+    // kept from queueing, so the hooks do not loop.
+    assert_eq!(sent_in("mail-subject-loop").await, 1);
+}
+
 /// A feed the client has ends at `send_headers`, as in PHP: the
 /// extensions' `template_redirect` callbacks never run, so a request that
 /// one of them would answer is a 304 all the same.

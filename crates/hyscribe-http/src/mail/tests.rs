@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hyscribe_mail::{Hooks, Outgoing};
+use hyscribe_mail::{ExtHooks, Hooks, Outgoing};
 
 use super::*;
 
@@ -215,4 +215,54 @@ async fn comment_notices_follow_the_status_and_the_options() {
     );
     drop(write);
     tx.rollback().await.unwrap();
+}
+
+/// The mail hooks of the extensions, with a stand-in for the transport that
+/// takes each message, or refuses it, and counts them.
+pub(crate) struct Transport {
+    pub(crate) takes: AtomicBool,
+    pub(crate) sent: std::sync::atomic::AtomicUsize,
+}
+
+impl Default for Transport {
+    fn default() -> Transport {
+        Transport {
+            takes: AtomicBool::new(true),
+            sent: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+impl hyscribe_mail::Hooks for Transport {
+    fn opens(&self, kind: &str) -> bool {
+        ExtHooks.opens(kind)
+    }
+    fn wp_mail(&self, atts: Mail) -> Mail {
+        ExtHooks.wp_mail(atts)
+    }
+    fn pre_wp_mail(&self, atts: &Mail) -> Option<bool> {
+        ExtHooks.pre_wp_mail(atts)
+    }
+    fn wp_mail_from(&self, from_email: Vec<u8>) -> Vec<u8> {
+        ExtHooks.wp_mail_from(from_email)
+    }
+    fn wp_mail_from_name(&self, from_name: Vec<u8>) -> Vec<u8> {
+        ExtHooks.wp_mail_from_name(from_name)
+    }
+    fn wp_mail_content_type(&self, content_type: Vec<u8>) -> Vec<u8> {
+        ExtHooks.wp_mail_content_type(content_type)
+    }
+    fn wp_mail_charset(&self, charset: Vec<u8>) -> Vec<u8> {
+        ExtHooks.wp_mail_charset(charset)
+    }
+    fn phpmailer_init(&self, _: &hyscribe_mail::Outgoing) -> Option<bool> {
+        self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(self.takes.load(Ordering::SeqCst))
+    }
+    fn wp_mail_succeeded(&self, mail_data: &Mail) {
+        ExtHooks.wp_mail_succeeded(mail_data);
+    }
+    fn wp_mail_failed(&self, mail_data: &Mail, error: &str) {
+        ExtHooks.wp_mail_failed(mail_data, error);
+    }
 }

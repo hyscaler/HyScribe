@@ -13,6 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::net::TcpListener;
 
 use super::*;
+use crate::ExtHooks;
 use crate::hooks::NoHooks;
 
 /// What the sink was told: every command line, and each message's data.
@@ -688,7 +689,7 @@ fn recipients_are_split_as_wp_mail_splits_them() {
 async fn the_relay_takes_starttls_tls_and_a_login() {
     let message = |mailer: &Mailer| {
         let atts = mail(b"a@example.test", b"Hi", b"");
-        mailer.prepare(&atts, "test").unwrap().1
+        mailer.prepare(&atts, "test", true).unwrap().1
     };
     let off = mailer(&hyscribe_config::Mail::default(), Arc::new(NoHooks));
     for (mode, tls) in [
@@ -745,7 +746,7 @@ async fn the_relay_takes_starttls_tls_and_a_login() {
 async fn relay_errors_are_logged_by_code_and_kind() {
     let off = mailer(&hyscribe_config::Mail::default(), Arc::new(NoHooks));
     let message = off
-        .prepare(&mail(b"a@example.test", b"Hi", b""), "test")
+        .prepare(&mail(b"a@example.test", b"Hi", b""), "test", true)
         .unwrap()
         .1;
     for (rcpt, wanted) in [
@@ -868,9 +869,12 @@ async fn the_queue_is_bounded_and_rate_limited() {
     pause(600).await;
     assert!(!send(true).await);
     pause(900).await;
+    // The caller that gave up tells the hooks at once; the worker, which
+    // drops its message, tells none, and the others' outcomes come as they leave.
+    let late = "wp_mail_failed not sent in time".to_string();
     assert_eq!(
-        hooks.calls().last().unwrap(),
-        "wp_mail_failed not sent in time"
+        hooks.calls().iter().filter(|call| **call == late).count(),
+        1
     );
     assert_eq!(told.lock().unwrap().data.len(), 3);
 }
@@ -941,8 +945,223 @@ fn the_hooks_default_to_their_value() {
     assert_eq!(NoHooks.wp_mail_content_type(b"c".to_vec()), b"c");
     assert_eq!(NoHooks.wp_mail_charset(b"d".to_vec()), b"d");
     let off = mailer(&hyscribe_config::Mail::default(), Arc::new(NoHooks));
-    let out = off.prepare(&atts, "test").unwrap().0;
+    let out = off.prepare(&atts, "test", true).unwrap().0;
     assert_eq!(NoHooks.phpmailer_init(&out), None);
     NoHooks.wp_mail_succeeded(&atts);
     NoHooks.wp_mail_failed(&atts, "why");
+    assert!(NoHooks.opens("any"));
+}
+
+/// What `recorder` has been handed, by hook name.
+fn names(recorder: &hyscribe_testkit::hooks::Recorder) -> Vec<String> {
+    recorder
+        .fired()
+        .into_iter()
+        .map(|(hook, ..)| hook)
+        .collect()
+}
+
+/// A recorder with every hook attached, and the dispatcher it is.
+fn watched() -> (
+    Arc<hyscribe_testkit::hooks::Recorder>,
+    Arc<dyn hyscribe_model::hooks::Dispatch>,
+) {
+    let recorder = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+    (recorder, dispatch)
+}
+
+/// A message of a kind that carries a key or a link is kept from the hooks
+/// that carry its text: they never see it, and only the sender's filters,
+/// which hold none of it, run. Any other kind runs them all, in WordPress's
+/// order, core's own `wp_mail_content_type` call among them.
+#[tokio::test]
+async fn a_message_with_a_key_or_a_link_is_kept_from_the_hooks_that_carry_it() {
+    let off = mailer(&hyscribe_config::Mail::default(), Arc::new(ExtHooks));
+    let sent = |kind: &'static str| {
+        let (recorder, dispatch) = watched();
+        let off = &off;
+        async move {
+            let send = off.wp_mail(mail(b"a@example.test", b"Hi", b""), kind, true);
+            let sent = hyscribe_model::hooks::within(Some(dispatch), send).await;
+            (sent, names(&recorder))
+        }
+    };
+    let open = [
+        "wp_mail",
+        "wp_mail_content_type",
+        "pre_wp_mail",
+        "wp_mail_from",
+        "wp_mail_from_name",
+        "wp_mail_content_type",
+        "wp_mail_charset",
+        "wp_mail_failed",
+    ];
+    assert_eq!(
+        sent("extension").await,
+        (false, open.map(String::from).to_vec())
+    );
+    let closed = [
+        "wp_mail_from",
+        "wp_mail_from_name",
+        "wp_mail_content_type",
+        "wp_mail_charset",
+    ];
+    for kind in [
+        "retrieve_password",
+        "wp_new_user_notification",
+        "anything else",
+    ] {
+        assert_eq!(
+            sent(kind).await,
+            (false, closed.map(String::from).to_vec()),
+            "{kind}"
+        );
+    }
+}
+
+/// Answers each filter as it was handed and, once, mails from inside the
+/// first `wp_mail` callback, as an extension that mails from its own filter.
+struct Nested {
+    mailer: std::sync::OnceLock<Arc<Mailer>>,
+    fired: Mutex<Vec<String>>,
+    inner: Mutex<Vec<bool>>,
+}
+
+impl hyscribe_model::hooks::Dispatch for Nested {
+    fn attached(&self, _: &str) -> bool {
+        true
+    }
+
+    fn filter(
+        &self,
+        hook: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        self.fired.lock().unwrap().push(hook.into());
+        if hook == "wp_mail" {
+            let mailer = self.mailer.get().unwrap().clone();
+            let handle = tokio::runtime::Handle::current();
+            let mail = mail(b"b@example.test", b"Inner", b"");
+            let sent = tokio::task::block_in_place(|| {
+                handle.block_on(mailer.wp_mail(mail, "extension", true))
+            });
+            self.inner.lock().unwrap().push(sent);
+        }
+        value
+    }
+
+    fn action(&self, hook: &str, args: &[hyscribe_phpser::Value]) {
+        self.filter(hook, hyscribe_phpser::Value::Null, args);
+    }
+}
+
+/// A message mailed from inside a mail hook's callback is checked and sent
+/// as any other, but fires no hooks of its own, so a callback that mails from
+/// its `wp_mail` filter, its `wp_mail_failed` action, or the filters of the
+/// message it sends, cannot loop.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_mailed_from_a_hook_fires_no_hooks() {
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let nested = Arc::new(Nested {
+        mailer: std::sync::OnceLock::new(),
+        fired: Mutex::new(Vec::new()),
+        inner: Mutex::new(Vec::new()),
+    });
+    let mailer = Arc::new(mailer(&plain(port), Arc::new(ExtHooks)));
+    assert!(nested.mailer.set(mailer.clone()).is_ok());
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = nested.clone();
+    let send = mailer.wp_mail(mail(b"a@example.test", b"Outer", b""), "extension", true);
+    assert!(hyscribe_model::hooks::within(Some(dispatch), send).await);
+    // Both messages left; the hooks ran once, for the outer one.
+    assert_eq!(*nested.inner.lock().unwrap(), [true]);
+    assert_eq!(told.lock().unwrap().data.len(), 2);
+    let fired = nested.fired.lock().unwrap().clone();
+    let outer = [
+        "wp_mail",
+        "wp_mail_content_type",
+        "pre_wp_mail",
+        "wp_mail_from",
+        "wp_mail_from_name",
+        "wp_mail_content_type",
+        "wp_mail_charset",
+        "wp_mail_succeeded",
+    ];
+    assert_eq!(fired, outer);
+    // The mark is gone once the callback returns.
+    assert!(!crate::ext_hooks::inside());
+}
+
+/// A message nobody waits for tells the hooks of the request that mailed
+/// it, when the relay has answered: sent, or refused.
+#[tokio::test]
+async fn a_message_nobody_waits_for_tells_its_request_s_hooks_once_the_relay_answers() {
+    for (rcpt, last) in [
+        ("250 ok\r\n", "wp_mail_succeeded"),
+        ("550 5.1.1 no\r\n", "wp_mail_failed"),
+    ] {
+        let (port, _) = sink(Sink::Plain, rcpt).await;
+        let mailer = mailer(&plain(port), Arc::new(ExtHooks));
+        let (recorder, dispatch) = watched();
+        let send = mailer.wp_mail(mail(b"a@example.test", b"Hi", b""), "extension", false);
+        assert!(hyscribe_model::hooks::within(Some(dispatch), send).await);
+        for _ in 0..100 {
+            if names(&recorder).last().map(String::as_str) == Some(last) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(names(&recorder).last().map(String::as_str), Some(last));
+        let fired = recorder.fired();
+        let told = fired.last().unwrap();
+        if last == "wp_mail_failed" {
+            let hyscribe_phpser::Value::Object { class, properties } = &told.2[0] else {
+                panic!("{:?}", told.2);
+            };
+            assert_eq!(class, b"WP_Error");
+            let message = properties[0].1.get_path(&["wp_mail_failed"]).unwrap();
+            assert_eq!(
+                message.as_array().unwrap()[0].1.as_bytes(),
+                Some(&b"refused, 550"[..])
+            );
+        }
+    }
+    // A kind that carries a key tells no one.
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let mailer = mailer(&plain(port), Arc::new(ExtHooks));
+    let (recorder, dispatch) = watched();
+    let send = mailer.wp_mail(
+        mail(b"a@example.test", b"Hi", b""),
+        "retrieve_password",
+        false,
+    );
+    assert!(hyscribe_model::hooks::within(Some(dispatch), send).await);
+    for _ in 0..100 {
+        if told.lock().unwrap().data.len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !names(&recorder)
+            .iter()
+            .any(|hook| hook.starts_with("wp_mail_s") || hook == "wp_mail_failed")
+    );
+}
+
+/// Hooks run off the async workers where the runtime has several, and where
+/// it has one, in place.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hooks_run_in_place_or_off_the_workers() {
+    assert_eq!(super::blocking(|| 7), 7);
+    let single = std::thread::spawn(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async { super::blocking(|| 8) })
+    });
+    assert_eq!(single.join().unwrap(), 8);
+    assert_eq!(super::blocking(|| 9), 9);
 }

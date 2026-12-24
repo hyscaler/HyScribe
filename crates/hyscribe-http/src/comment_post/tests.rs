@@ -787,6 +787,11 @@ async fn a_posted_comment_shows_to_the_next_read() {
 /// The site over the default install in the scratch database the test holds, with the test
 /// extension running in its `reviews` state, and its writer.
 async fn reviewing(dir: &std::path::Path) -> (Arc<Site>, Writer) {
+    reviewing_in(dir, "reviews").await
+}
+
+/// [`reviewing`] with `ext_hooks` set to `state`.
+async fn reviewing_in(dir: &std::path::Path, state: &str) -> (Arc<Site>, Writer) {
     let db = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
@@ -799,7 +804,7 @@ async fn reviewing(dir: &std::path::Path) -> (Arc<Site>, Writer) {
         "UPDATE wp_options SET option_value = 'a:1:{{i:0;s:{}:\"{file}\";}}' \
          WHERE option_name = 'active_plugins'; \
          INSERT INTO wp_options (option_name, option_value, autoload) \
-         VALUES ('ext_hooks', 'reviews', 'auto');",
+         VALUES ('ext_hooks', '{state}', 'auto');",
         file.len()
     );
     crate::tests::private_views::execute(&db, &sql).await;
@@ -845,6 +850,182 @@ async fn a_posted_review_is_kept_as_php_s_plugin_keeps_it() {
     check_writes(&db, "comment-post-review", nothing, action)
         .await
         .unwrap();
+}
+
+/// The lines of a log of the mail hooks: the hook and its arguments.
+fn mail_log(log: &str) -> Vec<(String, hyscribe_phpser::Value)> {
+    let line = |line: &str| {
+        let (hook, args) = line.split_once('\t').unwrap();
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        (hook.to_string(), args)
+    };
+    log.lines().map(line).collect()
+}
+
+/// The `n`th argument a hook was handed.
+fn arg(args: &hyscribe_phpser::Value, n: usize) -> &hyscribe_phpser::Value {
+    &args.as_array().unwrap()[n].1
+}
+
+/// The member `name` of an object or array.
+fn field<'a>(value: &'a hyscribe_phpser::Value, name: &str) -> &'a hyscribe_phpser::Value {
+    hyscribe_phpser::lookup(value.as_array().unwrap(), name).unwrap()
+}
+
+/// The keys of an object or array, in order.
+fn keys(value: &hyscribe_phpser::Value) -> Vec<String> {
+    let key = |key: &hyscribe_phpser::Key| match key {
+        hyscribe_phpser::Key::Int(n) => n.to_string(),
+        hyscribe_phpser::Key::String(name) => String::from_utf8_lossy(name).into_owned(),
+    };
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|(k, _)| key(k))
+        .collect()
+}
+
+/// A text value.
+fn text_of(value: &hyscribe_phpser::Value) -> String {
+    match value {
+        hyscribe_phpser::Value::String(bytes) => String::from_utf8(bytes.clone()).unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The notice of a held comment, mailed from the request that saved it,
+/// fires the mail hooks of the extensions the request runs as PHP fires them
+/// for `wp_mail()` (`reference/mail/hooks-golden.sh`): the same hooks in the
+/// same order, the sender's filters with the same values, the array of
+/// `wp_mail` and the data of the actions in the same shapes; what a callback
+/// answers goes back in: an edited message is what is sent, `pre_wp_mail` ends
+/// the call and a refusal tells `wp_mail_failed`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_notice_fires_the_mail_hooks_of_its_request() {
+    use std::sync::atomic::Ordering;
+    let golden = include_str!("../../tests/golden/extension-mail-hooks.tsv");
+    let golden = |state: &str| {
+        let row = golden
+            .lines()
+            .find(|row| row.starts_with(&format!("{state}\t")));
+        let log = row.unwrap().rsplit('\t').next().unwrap();
+        String::from_utf8(hyscribe_testkit::unhex(log)).unwrap()
+    };
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let form = "comment_post_ID=1&author=Ann&email=ann%40example.test&comment=Held.";
+    for state in [
+        "mail-hooks",
+        "mail-hooks-fail",
+        "mail-hooks-edit",
+        "mail-hooks-pre",
+        "mail-hooks-pre-false",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (site, writer) = reviewing_in(dir.path(), state).await;
+        let transport = Arc::new(crate::mail::tests::Transport::default());
+        let takes = state != "mail-hooks-fail";
+        transport.takes.store(takes, Ordering::SeqCst);
+        let site = Arc::into_inner(site).unwrap();
+        let (site, _) = site.with_mail(&hyscribe_config::Mail::default(), transport.clone());
+        let reply = crate::live(Arc::new(site))
+            .oneshot(request(form, FORM))
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::FOUND, "{state}");
+        let mut write = writer.begin().await.unwrap();
+        let log = write.option_value("ext_mail_log").await.unwrap();
+        let ours = mail_log(&String::from_utf8(log.unwrap_or_default()).unwrap());
+        let php = mail_log(&golden(state));
+        let names = |log: &[(String, hyscribe_phpser::Value)]| -> Vec<String> {
+            log.iter().map(|(hook, _)| hook.clone()).collect()
+        };
+        assert_eq!(names(&ours), names(&php), "{state}");
+        for ((hook, ours), (_, php)) in ours.iter().zip(&php) {
+            let what = format!("{state} {hook}");
+            match hook.as_str() {
+                "wp_mail_from"
+                | "wp_mail_from_name"
+                | "wp_mail_charset"
+                | "wp_mail_content_type" => assert_eq!(ours, php, "{what}"),
+                "wp_mail" | "wp_mail_succeeded" => {
+                    assert_eq!(keys(arg(ours, 0)), keys(arg(php, 0)), "{what}");
+                }
+                "pre_wp_mail" => {
+                    assert_eq!(arg(ours, 0), arg(php, 0), "{what}");
+                    assert_eq!(keys(arg(ours, 1)), keys(arg(php, 1)), "{what}");
+                }
+                "wp_mail_failed" => {
+                    assert_eq!(keys(arg(ours, 0)), keys(arg(php, 0)), "{what}");
+                }
+                _ => unreachable!("{hook}"),
+            }
+        }
+        let stopped = state.contains("-pre");
+        assert_eq!(
+            transport.sent.load(Ordering::SeqCst),
+            usize::from(!stopped),
+            "{state}"
+        );
+        // The message's own: the moderation notice to the site's address.
+        let named = |hook: &str| ours.iter().find(|(name, _)| name == hook);
+        let notice = arg(&named("wp_mail").unwrap().1, 0);
+        assert!(text_of(field(notice, "subject")).contains("Please moderate"));
+        assert_eq!(text_of(field(notice, "to")), "admin@default-install.test");
+        if state == "mail-hooks-edit" {
+            // What the extension edited is what the next hook is handed.
+            let next = arg(&named("pre_wp_mail").unwrap().1, 1);
+            assert!(
+                text_of(field(next, "subject")).starts_with("(edited) "),
+                "{:?} {:?}",
+                text_of(field(next, "subject")),
+                field(next, "to")
+            );
+            let to = field(next, "to").as_array().unwrap();
+            assert_eq!(to.len(), 2);
+        }
+        // PHP tells `wp_mail_succeeded` of a message it sent only.
+        let told = named("wp_mail_succeeded").is_none();
+        assert_eq!(told, state == "mail-hooks-fail" || stopped, "{state}");
+    }
+}
+
+/// A callback of the mail hooks that faults leaves the notice as it was and
+/// sent, the extension off for the rest of the request; one that mails from its own `wp_mail` filter does not loop, its
+/// message going out with no hooks of its own (the stand-in counts only the
+/// messages that reach `phpmailer_init`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mail_hook_that_faults_or_mails_leaves_the_notice_sent_once() {
+    use std::sync::atomic::Ordering;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let form = "comment_post_ID=1&author=Ann&email=ann%40example.test&comment=Held.";
+    // The extension that faulted is off for the rest of the request, so it is not
+    // told the message was sent.
+    for (state, sent, told) in [("mail-hooks-fault", 1, 0), ("mail-hooks-loop", 1, 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (site, writer) = reviewing_in(dir.path(), state).await;
+        let transport = Arc::new(crate::mail::tests::Transport::default());
+        let site = Arc::into_inner(site).unwrap();
+        let (site, _) = site.with_mail(&hyscribe_config::Mail::default(), transport.clone());
+        let reply = crate::live(Arc::new(site))
+            .oneshot(request(form, FORM))
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::FOUND, "{state}");
+        assert_eq!(transport.sent.load(Ordering::SeqCst), sent, "{state}");
+        let mut write = writer.begin().await.unwrap();
+        let log = write.option_value("ext_mail_log").await.unwrap();
+        let log = String::from_utf8(log.unwrap_or_default()).unwrap();
+        let calls = |hook: &str| {
+            mail_log(&log)
+                .iter()
+                .filter(|(name, _)| name == hook)
+                .count()
+        };
+        // Each hook fired once: the message of the loop's callback fired none.
+        assert_eq!(calls("wp_mail"), 1, "{state}");
+        assert_eq!(calls("wp_mail_succeeded"), told, "{state}");
+    }
 }
 
 /// The route hands the form's `$_POST` to the extensions of its request.

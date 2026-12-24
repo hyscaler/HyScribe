@@ -1793,16 +1793,16 @@ fn the_table_of_first_asks_is_bounded() {
     fill(now() - SEARCH_WINDOW);
     assert!(!cache.asked(key(1), generation));
     assert_eq!(cache.lock().seen.len(), 1, "the old asks are dropped");
-    // Half of them a minute old, half still within it: the old half goes.
+    // A quarter of them a minute old, the rest within it: the old ones go.
     {
         let mut index = cache.lock();
         let (old, fresh) = (now() - SEARCH_WINDOW, now() - SEARCH_WINDOW + 20);
         index.seen = (0..MAX_SEEN)
-            .map(|n| (key(n + 10), if n % 2 == 0 { old } else { fresh }))
+            .map(|n| (key(n + 10), if n % 4 == 0 { old } else { fresh }))
             .collect();
     }
     assert!(!cache.asked(key(3), generation));
-    assert_eq!(cache.lock().seen.len(), MAX_SEEN / 2 + 1);
+    assert_eq!(cache.lock().seen.len(), MAX_SEEN / 4 * 3 + 1);
     fill(now());
     assert!(!cache.asked(key(2), generation));
     assert_eq!(cache.lock().seen.len(), 1, "all dropped when none is old");

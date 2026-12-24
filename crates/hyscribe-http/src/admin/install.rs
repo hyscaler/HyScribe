@@ -407,7 +407,8 @@ fn upgrade(
         return stop(UNREACHED, &heading);
     };
     let ids = [manifest.id.clone()];
-    let before = granted_tables(runtime);
+    let before = runtime.map(|runtime| hyscribe_ext::installed::granted_tables(runtime.plugins()));
+    let before = before.unwrap_or_default();
     let which = hyscribe_registry::install::Update::Ids(&ids);
     let allow = hyscribe_registry::install::Allow::default();
     let done = Handle::current().block_on(hyscribe_registry::install::update(
@@ -430,15 +431,6 @@ fn upgrade(
         Ok((text, true)) => stop(&text, &heading),
         Err(why) => stop(&why, &heading),
     }
-}
-
-/// The tables each installed extension runs with, as the command reads them
-/// before an update.
-fn granted_tables(
-    runtime: Option<&hyscribe_ext::Runtime>,
-) -> BTreeMap<String, Option<hyscribe_ext::Tables>> {
-    let plugins = runtime.map(|runtime| runtime.plugins());
-    plugins.map_or_else(BTreeMap::new, hyscribe_ext::installed::granted_tables)
 }
 
 /// Settles the extensions' database accounts after an update, as the

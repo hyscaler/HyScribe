@@ -6,7 +6,6 @@
 //! from them: its type, capability, transport and default, and its
 //! `sanitize()` and `validate()`. The screen, the preview and the saves
 //! that read them are the next stages.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use hyscribe_ext::{CustomizeKind, Request};
 use hyscribe_phpser::{Key, Value};
@@ -96,6 +95,7 @@ impl Registry {
     }
 
     /// The ids of the entries of `kind`, in the order kept.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn ids(&self, kind: CustomizeKind) -> Vec<String> {
         let of_kind = self.0.iter().filter(|held| held.kind == kind);
         of_kind.map(|held| held.id.clone()).collect()
@@ -137,12 +137,27 @@ impl Setting {
         self.text("capability", "edit_theme_options")
     }
 
+    /// `$setting->theme_supports`: the arguments of `current_theme_supports()`
+    /// a theme must satisfy for the setting to be saved, none for any theme.
+    pub(crate) fn theme_supports(&self) -> Vec<String> {
+        let lossy = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
+        match self.0.args.get_str("theme_supports") {
+            Some(Value::Array(list)) => list.iter().map(|(_, item)| lossy(item)).collect(),
+            Some(Value::String(feature)) if !feature.is_empty() => {
+                vec![lossy(&Value::String(feature.clone()))]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// `$setting->transport`: `refresh` or `postMessage`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn transport(&self) -> String {
         self.text("transport", "refresh")
     }
 
     /// `$setting->default`: what its control shows where nothing is stored.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn default_value(&self) -> Value {
         let given = self.0.args.get_str("default");
         given

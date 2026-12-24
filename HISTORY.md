@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The Customizer's save publishes options and theme mods
+
+- `customize_save` was refusing everything past its checks. It now ports `WP_Customize_Manager::save()` for a new changeset published at once: the `customize_changeset` post as PHP writes it (JSON body, user, `date_modified_gmt`, then trashed), each setting's publish through its capability, validate and sanitize (options also through `sanitize_option()`, theme mods under the stylesheet), the dismissal of the user's auto-drafts and `setting_validities` in the answer
+- A save of an existing published or trashed changeset gets PHP's `changeset_already_published` answer, locks being irrelevant to it. The late validation PHP repeats is not repeated, as it asks the same filters the same question; the post hooks around the changeset and the manager argument of the `customize_save*` hooks are not given. Everything else (drafts, schedules, autosaves, Additional CSS, dynamic settings) answers 501 before a write. The write oracle gained `reference/writes/actions-customize.php`
+
 ## 2026-12-24: A theme's Customizer registrations
 
 - ADR 0037 sets out the Customizer's port in stages (registration, the screen for core's sections, the Menus and Widgets panels with a theme's own controls) and the rules for its preview: values previewed for one user's request never reach another visitor or a cache. PHP's `get_theme_mod()` never reads a setting's registered default (only its own argument), so the registry serves the Customizer's screen, preview and saves, not the front end

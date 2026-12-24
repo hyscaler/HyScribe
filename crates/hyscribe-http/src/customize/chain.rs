@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The settings a save of the Customizer's changeset works with (ADR 0037):
+//! which setting an id names, core's or a theme's, and what its
+//! `sanitize()` and `validate()` answer once the extensions' filters of
+//! `customize_sanitize_{id}` and `customize_validate_{id}` stand around core's
+//! own callback, at the priority PHP adds it at.
+
+use std::cell::RefCell;
+
+use hyscribe_ext::Request;
+use hyscribe_model::hooks;
+use hyscribe_phpser::{Key, Value};
+
+use super::settings::{self, Core, Problem, Reads, Sanitized};
+use crate::extensions::Running;
+use crate::extensions::customize::Setting as ThemeSetting;
+
+/// The priority `WP_Customize_Setting`'s constructor adds its callbacks at.
+const PRIORITY: i32 = 10;
+
+/// `WP_Error`'s code for a value that is not valid.
+const INVALID: &str = "invalid_value";
+
+/// What a save reads of the site to find and run a setting.
+pub(crate) struct Site<'a> {
+    pub(crate) reads: &'a dyn Reads,
+    /// The extensions' request and the active theme's state, which holds the
+    /// settings it registered, where the site has extensions.
+    pub(crate) running: Option<&'a Running>,
+    /// The active theme's stylesheet.
+    pub(crate) stylesheet: &'a str,
+}
+
+/// A setting of the manager, a theme's with the request that runs its
+/// callbacks.
+pub(crate) enum Setting<'a> {
+    Core(&'static Core),
+    Theme(ThemeSetting, &'a Request),
+}
+
+/// What `$wp_customize->get_setting( $id )` finds, or why the save cannot say.
+pub(crate) enum Lookup<'a> {
+    Known(Setting<'a>),
+    /// No such setting: PHP's `unrecognized`.
+    Missing,
+    /// A setting whose saving is not ported, with what it needs.
+    Unported(&'static str),
+}
+
+/// The ids of settings PHP creates on demand, from the dynamic settings of
+/// the menus and the widgets.
+fn dynamic(id: &str) -> bool {
+    id == "nav_menus_created_posts"
+        || [
+            "nav_menu[",
+            "nav_menu_item[",
+            "nav_menu_locations[",
+            "sidebars_widgets[",
+        ]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
+        || id.starts_with("widget_") && id.contains('[')
+}
+
+/// The ids of the settings whose callbacks read an attachment.
+const ATTACHMENTS: [&str; 2] = ["header_video", "header_image_data"];
+
+impl<'a> Site<'a> {
+    /// `$wp_customize->get_setting( $id )`: what a theme registered, which
+    /// replaces core's of the same id, else core's.
+    pub(crate) fn find(&self, id: &str) -> Lookup<'a> {
+        let registered = self.running.and_then(|running| {
+            let setting = running.theme.setting(id)?;
+            Some((setting, &*running.request))
+        });
+        if let Some((setting, request)) = registered {
+            let stored = ["theme_mod", "option"].contains(&setting.kind().as_str());
+            return if stored && !id.contains('[') {
+                Lookup::Known(Setting::Theme(setting, request))
+            } else {
+                Lookup::Unported("a setting of a theme stored other than as a mod or an option")
+            };
+        }
+        if id.starts_with("custom_css[") {
+            return Lookup::Unported("Additional CSS");
+        }
+        if let Some(core) = settings::core(id, self.stylesheet) {
+            return match () {
+                () if !core.registered(self.reads) => Lookup::Missing,
+                () if ATTACHMENTS.contains(&id) => {
+                    Lookup::Unported("a setting about an attachment")
+                }
+                () => Lookup::Known(Setting::Core(core)),
+            };
+        }
+        let hooked = [
+            "customize_dynamic_setting_args",
+            "customize_dynamic_setting_class",
+        ]
+        .iter()
+        .any(|hook| hooks::has_action(hook));
+        if dynamic(id) || hooked {
+            return Lookup::Unported("a dynamic setting");
+        }
+        Lookup::Missing
+    }
+
+    /// `apply_filters( $hook, $value, ...$args )` over the extensions'
+    /// filters with `core`, where given, among them at priority 10.
+    fn filtered(
+        &self,
+        hook: &str,
+        (value, args): (Value, &[Value]),
+        mut core: impl FnMut(Value) -> Value,
+    ) -> Value {
+        let Some(request) = self.running.map(|running| &running.request) else {
+            return core(value);
+        };
+        if !request.attached(hook) {
+            return core(value);
+        }
+        let mut pending = true;
+        request.filtering(hook, value, args, &mut |at, value| {
+            if pending && at.is_none_or(|priority| priority >= PRIORITY) {
+                pending = false;
+                return core(value);
+            }
+            value
+        })
+    }
+}
+
+/// The messages of a validity, an array's values or a text.
+fn messages(validity: &Value) -> Vec<String> {
+    let lossy = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    match validity {
+        Value::Array(list) => list
+            .iter()
+            .map(|(_, message)| lossy(&message.to_php_string()))
+            .collect(),
+        Value::String(text) => vec![lossy(text)],
+        _ => Vec::new(),
+    }
+}
+
+impl Setting<'_> {
+    /// `$setting->type`.
+    pub(crate) fn kind(&self) -> String {
+        match self {
+            Setting::Core(core) => core.kind_name().into(),
+            Setting::Theme(setting, _) => setting.kind(),
+        }
+    }
+
+    /// `$setting->capability`.
+    pub(crate) fn capability(&self) -> String {
+        match self {
+            Setting::Core(core) => core.capability.into(),
+            Setting::Theme(setting, _) => setting.capability(),
+        }
+    }
+
+    /// Whether the active theme supports what the setting needs, as
+    /// `check_capabilities()` asks after the capability.
+    pub(crate) fn supported(&self, site: &Site) -> bool {
+        match self {
+            Setting::Core(core) => core.supported(site.reads),
+            Setting::Theme(setting, _) => {
+                let needs = setting.theme_supports();
+                let needs: Vec<&str> = needs.iter().map(String::as_str).collect();
+                needs.is_empty() || site.reads.supports(&needs)
+            }
+        }
+    }
+
+    /// `$setting->sanitize( $value )` of the setting `id`.
+    pub(crate) fn sanitize(&self, site: &Site, id: &str, value: &Value) -> Sanitized {
+        let core = match self {
+            Setting::Core(core) => core,
+            Setting::Theme(setting, request) => {
+                return match setting.sanitize(request, value.clone()) {
+                    Value::Null => Sanitized::Null,
+                    value => Sanitized::Value(value),
+                };
+            }
+        };
+        let hook = format!("customize_sanitize_{id}");
+        let args = [Value::String(id.as_bytes().to_vec())];
+        let error = RefCell::new(None);
+        let answered = site.filtered(&hook, (value.clone(), &args), |value| {
+            match core.sanitize(site.reads, &value) {
+                Sanitized::Value(value) => value,
+                Sanitized::Null => Value::Null,
+                Sanitized::Invalid(problems) => {
+                    *error.borrow_mut() = Some(problems);
+                    Value::Null
+                }
+            }
+        });
+        match (error.into_inner(), answered) {
+            (Some(problems), _) => Sanitized::Invalid(problems),
+            (None, Value::Null) => Sanitized::Null,
+            (None, value) => Sanitized::Value(value),
+        }
+    }
+
+    /// What `validate_setting_values()` finds wrong with a value that is not
+    /// null: `validate()`, then `sanitize()`. The late application of
+    /// `customize_validate_{id}` after `validate()` is left out: it asks the
+    /// same filters the same question.
+    pub(crate) fn problems(&self, site: &Site, id: &str, value: &Value) -> Vec<Problem> {
+        let problems = self.validate(site, id, value);
+        if !problems.is_empty() {
+            return problems;
+        }
+        match self.sanitize(site, id, value) {
+            Sanitized::Value(_) => Vec::new(),
+            Sanitized::Null => vec![(INVALID.into(), "Invalid value.".into())],
+            Sanitized::Invalid(problems) => problems,
+        }
+    }
+
+    /// `$setting->validate( $value )` of the setting `id`: each problem with
+    /// the code of its `WP_Error`; none where valid.
+    pub(crate) fn validate(&self, site: &Site, id: &str, value: &Value) -> Vec<Problem> {
+        let coded = |message: String, known: &[Problem]| {
+            let code = known.iter().find(|(_, said)| *said == message);
+            (code.map_or(INVALID, |(code, _)| code).to_string(), message)
+        };
+        match self {
+            Setting::Theme(setting, request) => {
+                let messages = setting.validate(request, value);
+                messages
+                    .into_iter()
+                    .map(|message| coded(message, &[]))
+                    .collect()
+            }
+            Setting::Core(core) => {
+                let hook = format!("customize_validate_{id}");
+                let args = [value.clone(), Value::String(id.as_bytes().to_vec())];
+                let own = core.validate(site.reads, value);
+                let list = |texts: Vec<String>| {
+                    let items = texts.into_iter().zip(0..);
+                    let items =
+                        items.map(|(text, at)| (Key::Int(at), Value::String(text.into_bytes())));
+                    Value::Array(items.collect())
+                };
+                let answered = site.filtered(&hook, (list(Vec::new()), &args), |so_far| {
+                    let mut texts = messages(&so_far);
+                    texts.extend(own.iter().map(|(_, message)| message.clone()));
+                    list(texts)
+                });
+                let found = messages(&answered);
+                found
+                    .into_iter()
+                    .map(|message| coded(message, &own))
+                    .collect()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

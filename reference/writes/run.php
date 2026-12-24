@@ -133,6 +133,14 @@ require '/var/www/html/wp-load.php';
 			$value = preg_replace( '/-\d{13}(?=")/', '-%suffix%', $value );
 			$value = preg_replace( '/-e\d{13}(?=["\-.])/', '-e%suffix%', $value );
 		}
+		// The time a changeset's setting was last saved, inside its JSON.
+		if ( 'wp_posts' === $table && 'post_content' === $column ) {
+			$value = preg_replace_callback(
+				'/(?<="date_modified_gmt": ")\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?=")/',
+				fn( $m ) => $m[0] >= gmdate( 'Y-m-d H:i:s', $start ) && $m[0] <= gmdate( 'Y-m-d H:i:s', $end ) ? '%now%' : $m[0],
+				$value
+			);
+		}
 		// A password hash: bcrypt salts are random.
 		if ( preg_match( '/\A\$wp\$2y\$12\$[.\/A-Za-z0-9]{53}\z/', $value ) ) {
 			return '%password%';

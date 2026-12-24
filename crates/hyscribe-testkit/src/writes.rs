@@ -303,7 +303,37 @@ impl Masks {
         out
     }
 
+    /// A changeset's JSON with the time each setting was last saved, when
+    /// within the run, as `%now%`.
+    fn dated(&self, value: &[u8]) -> Vec<u8> {
+        let marker = b"\"date_modified_gmt\": \"";
+        let mut out = Vec::new();
+        let mut rest = value;
+        while let Some(at) = rest.windows(marker.len()).position(|w| w == marker) {
+            let (head, tail) = rest.split_at(at + marker.len());
+            out.extend_from_slice(head);
+            let (date, after) = tail.split_at_checked(19).unwrap_or((tail, &[]));
+            let ends = after.first() == Some(&b'"');
+            let within = date >= &self.start.1[..] && date <= &self.end.1[..];
+            if ends && Self::is_date(date) && within {
+                out.extend_from_slice(b"%now%");
+            } else {
+                out.extend_from_slice(date);
+            }
+            rest = after;
+        }
+        out.extend_from_slice(rest);
+        out
+    }
+
     fn mask(&self, table: &Table, column: &str, value: &[u8]) -> Vec<u8> {
+        let json;
+        let value = if (table.name, column) == ("wp_posts", "post_content") {
+            json = self.dated(value);
+            &json[..]
+        } else {
+            value
+        };
         let upload = matches!(
             (table.name, column),
             ("wp_posts", "guid" | "post_content")

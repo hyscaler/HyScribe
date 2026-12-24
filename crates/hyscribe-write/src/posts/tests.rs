@@ -1034,7 +1034,9 @@ async fn edge_cases_match_php() {
 
 /// Runs `f` as an action on the fixture inside a transaction that is
 /// rolled back.
-async fn rolled_back<T>(f: impl AsyncFnOnce(&mut Write<'_>, &Context) -> Result<T>) -> Result<T> {
+pub(crate) async fn rolled_back<T>(
+    f: impl AsyncFnOnce(&mut Write<'_>, &Context) -> Result<T>,
+) -> Result<T> {
     let writer = writer().await;
     let mut conn = connection().await;
     let mut outer = sqlx::Connection::begin(&mut conn).await.unwrap();
@@ -3152,7 +3154,7 @@ async fn a_trashed_suffix_ends_with_each_database_error() {
 }
 
 /// Takes core's `fresh_site` callback off the hooks named.
-struct Keeping(&'static [&'static str]);
+pub(crate) struct Keeping(pub(crate) &'static [&'static str]);
 
 impl hyscribe_model::hooks::Dispatch for Keeping {
     fn attached(&self, _: &str) -> bool {

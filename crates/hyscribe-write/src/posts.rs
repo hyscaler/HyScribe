@@ -19,6 +19,7 @@ use crate::terms::{
 use crate::{Error, cron};
 
 mod autosave;
+pub mod changeset;
 mod date;
 pub(crate) mod fired;
 mod hooks;

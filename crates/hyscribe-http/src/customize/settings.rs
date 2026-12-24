@@ -477,7 +477,9 @@ fn fill(format: &[u8], args: &[String]) -> Vec<u8> {
             out.push(byte);
             continue;
         }
-        let digits: Vec<u8> = format[at..]
+        let digits: Vec<u8> = format
+            .get(at..)
+            .unwrap_or_default()
             .iter()
             .take_while(|byte| byte.is_ascii_digit())
             .copied()
@@ -618,28 +620,33 @@ fn external_header_video(value: &Value) -> Vec<Problem> {
 /// `WP_Customize_Custom_CSS_Setting::validate()`'s check for a closing
 /// `</style` tag.
 fn css_markup(css: &[u8]) -> Vec<Problem> {
-    let mut from = 0;
-    while let Some(found) = css[from..].iter().position(|byte| *byte == b'<') {
-        let at = from + found;
-        let remaining = &css[at..];
-        let shown = remaining.len().min(7);
-        if remaining[..shown].eq_ignore_ascii_case(&b"</style"[..shown]) {
-            if remaining.len() < 8 {
+    let angles = css.iter().enumerate().filter(|(_, byte)| **byte == b'<');
+    for (at, _) in angles {
+        let remaining = css.get(at..).unwrap_or_default();
+        let tag = remaining.iter().zip(b"</style");
+        if !tag
+            .into_iter()
+            .all(|(byte, tag)| byte.eq_ignore_ascii_case(tag))
+        {
+            continue;
+        }
+        match remaining.get(7) {
+            None => {
                 let text = esc_html(remaining);
                 return vec![problem(
                     "illegal_markup",
                     &format!("The CSS must not end in \"{text}\"."),
                 )];
             }
-            if b" \t\x0c\r\n/>".contains(&remaining[7]) {
-                let text = esc_html(&remaining[..8]);
+            Some(byte) if b" \t\x0c\r\n/>".contains(byte) => {
+                let text = esc_html(remaining.get(..8).unwrap_or_default());
                 return vec![problem(
                     "illegal_markup",
                     &format!("The CSS must not contain \"{text}\"."),
                 )];
             }
+            Some(_) => {}
         }
-        from = at + 1;
     }
     Vec::new()
 }

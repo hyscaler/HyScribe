@@ -892,7 +892,6 @@ impl Theme {
     }
 
     /// `$wp_customize->get_setting( $id )`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn setting(&self, id: &str) -> Option<Setting> {
         lock(&self.0).customizer.setting(id)
     }
@@ -1893,4 +1892,4 @@ fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, 
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

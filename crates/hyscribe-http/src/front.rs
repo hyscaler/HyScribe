@@ -52,7 +52,17 @@ pub(crate) fn fire(site: &Site, hook: &str, priorities: (i32, i32)) -> Option<An
 /// The response that ends the request on `hook`, fired in every priority,
 /// when an extension's callback ended it there.
 pub(crate) fn ended(site: &Site, hook: &str, headers: &HeaderMap) -> Option<Response> {
-    let answer = fire(site, hook, (i32::MIN, i32::MAX))?;
+    ended_between(site, hook, (i32::MIN, i32::MAX), headers)
+}
+
+/// The same for the callbacks of `priorities` only.
+pub(crate) fn ended_between(
+    site: &Site,
+    hook: &str,
+    priorities: (i32, i32),
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let answer = fire(site, hook, priorities)?;
     response(site, answer, Vec::new(), headers).map(crate::sending::answered)
 }
 

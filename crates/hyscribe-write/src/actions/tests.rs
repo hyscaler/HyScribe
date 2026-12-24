@@ -1670,6 +1670,40 @@ async fn a_panic_between_the_core_steps_ends_the_write() {
     .await;
 }
 
+/// Callbacks that panic after both core steps have run.
+struct PanicsAfter;
+
+impl Dispatch for PanicsAfter {
+    fn attached(&self, _: &str) -> bool {
+        true
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn acting(&self, _: &str, _: &[Value], core: &mut dyn FnMut(Option<i32>)) {
+        core(None);
+        panic!("the callbacks end after the core steps");
+    }
+}
+
+/// A callback that panics after core's steps ends the write.
+#[tokio::test(flavor = "multi_thread")]
+#[should_panic(expected = "the callbacks end after the core steps")]
+async fn a_panic_after_the_core_steps_ends_the_write() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let dispatch: Arc<dyn Dispatch> = Arc::new(PanicsAfter);
+    hooks::within(Some(dispatch), async {
+        let _ = do_action_at(&mut write, "transition_post_status", Vec::new, 10, step).await;
+    })
+    .await;
+}
+
 /// With no extension on the hook, both core callbacks still run in order.
 #[tokio::test(flavor = "multi_thread")]
 async fn do_action_around_runs_both_without_callbacks() {

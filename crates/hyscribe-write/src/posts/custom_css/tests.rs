@@ -26,7 +26,10 @@ impl Dispatch for Filtering {
 }
 
 fn css_mod(id: u64) -> (Key, Value) {
-    (crate::themes::key("custom_css_post_id"), int(id))
+    (
+        crate::themes::key("custom_css_post_id"),
+        Value::Int(id.cast_signed()),
+    )
 }
 
 /// The first save makes the post, its theme mod and its first revision, the

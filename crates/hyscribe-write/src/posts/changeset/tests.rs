@@ -277,3 +277,40 @@ async fn the_users_other_auto_drafts_are_dismissed_newest_first() {
     assert!(metas[2].is_empty() && metas[3].is_empty(), "{ids:?}");
     assert_eq!(kept, [Value::String(b"1".to_vec())]);
 }
+
+/// A publish's trash keeps the status and time PHP's trash keeps, and the
+/// row's name as it was.
+#[tokio::test]
+async fn a_published_changeset_is_trashed_with_its_meta() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (post, status, time, now) = rolled_back(async |w, ctx| {
+        let id = insert(w, ctx, "publish", (UUID, b"", b"{}")).await?;
+        trash(w, ctx, id).await?;
+        let status = get_metadata(w, Meta::Post, id, "_wp_trash_meta_status").await?;
+        let time = get_metadata(w, Meta::Post, id, "_wp_trash_meta_time").await?;
+        Ok((row(w, id).await, status, time, ctx.now))
+    })
+    .await
+    .unwrap();
+    assert_eq!(post.status, "trash");
+    assert_eq!(post.name, UUID.as_bytes());
+    assert_eq!(status, [Value::String(b"publish".to_vec())]);
+    assert_eq!(time, [Value::String(now.to_string().into_bytes())]);
+}
+
+/// An option setting's value is stored as its option; the GMT clock reads
+/// as a MySQL date.
+#[tokio::test]
+async fn an_option_is_stored_and_the_gmt_clock_is_a_date() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (stored, gmt) = rolled_back(async |w, ctx| {
+        store_option(w, "blogdescription", Value::String(b"A tagline".to_vec())).await?;
+        let stored = crate::options::get_option(w, "blogdescription").await?;
+        Ok((stored, gmt_now(w, ctx).await?))
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored, Value::String(b"A tagline".to_vec()));
+    assert_eq!(gmt.len(), 19);
+    assert_eq!(gmt.as_bytes()[10], b' ');
+}

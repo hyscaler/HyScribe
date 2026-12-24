@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The active theme's headers and block-templates support under a classic theme
+
+- `wp_get_theme()` answers for an installed classic theme from its `style.css`, and for any theme adds `Author`, `AuthorURI`, `ThemeURI` and `Description`, each sanitized as `WP_Theme::get()` does; no path of the theme is given. `current_theme_supports( 'block-templates' )` under a classic theme is true when it added the feature or has a `theme.json`, and the arguments of `custom-header` answer from the support merged with the defaults core adds.
+
 ## 2026-12-25: Custom header tags for classic themes
 
 - `get_header_image()`, `has_header_image()`, `header_image()`, `get_header_image_tag()`, `the_header_image_tag()`, `get_custom_header()`, `has_custom_header()`, `get_header_textcolor()`, `header_textcolor()`, `display_header_text()`, the header video URL tags, `is_header_video_active()` and `the_custom_header_markup()` answer a classic theme's template as PHP does, from its own mods and declared `custom-header` support merged with the defaults core adds (the first value of an argument wins). A theme cannot register default headers here, so a random header of them is empty; the Customizer is not served. A random header of the uploaded images, a media library image, a default image with a directory pattern and a video shown with its script answer `invalid`.

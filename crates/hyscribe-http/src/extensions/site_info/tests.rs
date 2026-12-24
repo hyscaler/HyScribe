@@ -82,3 +82,68 @@ async fn the_site_s_information_is_read_anywhere() {
     let german = self::site(&[("WPLANG", "de_DE")]).await;
     assert_eq!(asked(&german, "get_locale", &[]), Err(UNSERVED));
 }
+
+/// `wp_get_theme()` of an installed classic theme reads its `style.css` as
+/// PHP reads a theme's headers, each as `WP_Theme::get()` sanitizes it, and
+/// gives none of where it lives; a name that is no folder's, or a theme
+/// that is not installed, is not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_s_headers_are_public_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, themes) = (dir.path().join("plugins"), dir.path().join("themes"));
+    let public = themes.join("kadence/public");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::create_dir_all(&plugins).unwrap();
+    let style = "/*\nTheme Name: Kadence <b>Pro</b> <em>X</em>\nTheme URI: https://example.org/k\n\
+        Author: Ann <script>x</script><a href=\"https://a.test\" onclick=\"x\">site</a>\n\
+        Author URI: javascript:alert(1)\nDescription: A <strong>fast</strong> theme\n\
+        Version: 1.<i>2</i>\nTemplate: parent\nText Domain: kadence\n*/\n";
+    std::fs::write(public.join("style.css"), style).unwrap();
+    std::fs::create_dir_all(themes.join("bare/public")).unwrap();
+    std::fs::write(themes.join("bare/public/style.css"), "/* nothing */").unwrap();
+    let with = |stylesheet: &str| {
+        let options = [("stylesheet", stylesheet.to_string())];
+        let (plugins, themes) = (plugins.clone(), themes.clone());
+        async move {
+            let options: Vec<(&str, &str)> =
+                options.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            site(&options).await.with_extensions(&plugins, &themes)
+        }
+    };
+    let headers = asked(&with("kadence").await, "wp_get_theme", &[]).unwrap();
+    let get = |name: &str| headers.get_str(name).cloned().unwrap();
+    assert_eq!(get("Name"), text("Kadence Pro <em>X</em>"));
+    assert_eq!(get("Version"), text("1.2"));
+    assert_eq!(get("Template"), text("parent"));
+    assert_eq!(get("Stylesheet"), text("kadence"));
+    assert_eq!(get("TextDomain"), text("kadence"));
+    assert_eq!(get("ThemeURI"), text("https://example.org/k"));
+    assert_eq!(get("AuthorURI"), text(""));
+    assert_eq!(get("Description"), text("A <strong>fast</strong> theme"));
+    assert_eq!(
+        get("Author"),
+        text("Ann <a href=\"https://a.test\">site</a>")
+    );
+    assert!(!format!("{headers:?}").contains("/themes/"));
+    let bare = asked(&with("bare").await, "wp_get_theme", &[]).unwrap();
+    assert_eq!(bare.get_str("Name"), Some(&text("bare")));
+    assert_eq!(bare.get_str("Template"), Some(&text("bare")));
+    for stylesheet in ["missing", "../bare", ".hidden", ""] {
+        let site = with(stylesheet).await;
+        assert_eq!(
+            asked(&site, "wp_get_theme", &[]),
+            Err(UNSERVED),
+            "{stylesheet}"
+        );
+    }
+    // The embedded theme answers the same headers, the author among them.
+    let embedded = site(&[]).await;
+    let own = embedded.theme.slug().to_string();
+    let embedded = site(&[("stylesheet", &own)]).await;
+    let headers = asked(&embedded, "wp_get_theme", &[]).unwrap();
+    assert_eq!(headers.get_str("Stylesheet"), Some(&text(&own)));
+    assert_eq!(headers.get_str("Author"), Some(&text("the WordPress team")));
+    // Without extensions there is no folder to read.
+    let none = site(&[("stylesheet", "kadence")]).await;
+    assert_eq!(asked(&none, "wp_get_theme", &[]), Err(UNSERVED));
+}

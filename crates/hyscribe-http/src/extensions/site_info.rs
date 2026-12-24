@@ -3,8 +3,11 @@
 //! What an extension's `context` reads of the site anywhere in a request
 //! (SDK 0.8): `get_bloginfo()`, the active plugins and the active theme.
 
+use hyscribe_admin::appearance::{HEADER_BYTES, file_data};
+use hyscribe_kses::{esc_url_raw, strip_tags};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::classic::get_bloginfo;
+use hyscribe_render::kses::wp_kses_plugin_data;
 
 use super::UNSERVED;
 use crate::Site;
@@ -48,21 +51,22 @@ pub(super) fn answer(
             Value::Bool(found == (name == "is_plugin_active"))
         }
         ("wp_get_theme", []) => {
-            let theme = &site.theme;
-            if site.option("stylesheet") != theme.slug() {
-                return Err(UNSERVED);
-            }
-            let template = theme.template_slug();
-            let headers = [
-                ("Name", theme.name()),
-                ("Version", theme.header("Version")),
-                ("TextDomain", theme.header("Text Domain")),
-                ("Template", template.to_string()),
-                ("Stylesheet", theme.slug().to_string()),
-            ];
-            let entries = headers
-                .map(|(key, value)| (Key::String(key.into()), Value::String(value.into_bytes())));
-            Value::Array(entries.to_vec())
+            let stylesheet = site.option("stylesheet");
+            // The embedded block theme's `style.css`, or an installed
+            // classic theme's, read as PHP reads a theme's headers.
+            let style = match stylesheet == site.theme.slug() {
+                true => None,
+                false => Some(installed_style(site, &stylesheet).ok_or(UNSERVED)?),
+            };
+            let header = |name: &str| match &style {
+                None => site.theme.header(name).into_bytes(),
+                Some(style) => file_data(style, name),
+            };
+            let template = match header("Template") {
+                template if template.is_empty() => stylesheet.clone().into_bytes(),
+                template => template,
+            };
+            theme_headers(&header, &stylesheet, template)
         }
         _ => return Err(UNSERVED),
     })
@@ -104,3 +108,44 @@ fn bloginfo(
 
 #[cfg(test)]
 mod tests;
+
+/// The `style.css` of the installed classic theme `slug`, none for a name
+/// that is not a plain folder name or a theme that is not installed.
+fn installed_style(site: &Site, slug: &str) -> Option<Vec<u8>> {
+    let plain = !slug.is_empty()
+        && !slug.starts_with('.')
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    let themes = site.extensions.as_ref()?.themes();
+    let path = themes.join(slug).join("public/style.css");
+    hyscribe_ext::installed::read_at_most(&path, HEADER_BYTES as u64)
+        .ok()
+        .filter(|_| plain)
+}
+
+/// `wp_get_theme()`'s public headers, each as `WP_Theme::get()` gives it:
+/// the name, version, text domain, template and stylesheet, the author and
+/// the URIs. Nothing of where the theme lives.
+fn theme_headers(header: &dyn Fn(&str) -> Vec<u8>, stylesheet: &str, template: Vec<u8>) -> Value {
+    let name = match wp_kses_plugin_data(&header("Theme Name"), false) {
+        name if name.is_empty() => stylesheet.as_bytes().to_vec(),
+        name => name,
+    };
+    let entries = [
+        ("Name", name),
+        ("Version", strip_tags(&header("Version"))),
+        ("TextDomain", header("Text Domain")),
+        ("Template", template),
+        ("Stylesheet", stylesheet.as_bytes().to_vec()),
+        ("Author", wp_kses_plugin_data(&header("Author"), true)),
+        ("AuthorURI", esc_url_raw(&header("Author URI"))),
+        ("ThemeURI", esc_url_raw(&header("Theme URI"))),
+        (
+            "Description",
+            wp_kses_plugin_data(&header("Description"), true),
+        ),
+    ];
+    let entries = entries.map(|(key, value)| (Key::String(key.into()), Value::String(value)));
+    Value::Array(entries.to_vec())
+}

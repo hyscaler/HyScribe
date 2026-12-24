@@ -5264,6 +5264,7 @@ fn theme_supports_follow_the_setup() {
         CORE_SUPPORTS,
         ["core-block-patterns", "widgets-block-editor"]
     );
+    // `block-templates` follows a `theme.json`, which a page's head tells.
     assert_eq!(supports(&theme, &["block-templates"]), unserved);
     let list = |items: &[&str]| {
         let items = items.iter().enumerate();
@@ -5304,8 +5305,11 @@ fn theme_supports_follow_the_setup() {
     add("custom-header", Vec::new());
     add("custom-background", Vec::new());
     assert_eq!(supports(&theme, &["custom-header"]), yes);
-    assert_eq!(supports(&theme, &["custom-header", "uploads"]), unserved);
-    assert_eq!(supports(&theme, &["custom-header-uploads"]), unserved);
+    // The header's arguments, over the defaults core adds.
+    assert_eq!(supports(&theme, &["custom-header", "uploads"]), yes);
+    assert_eq!(supports(&theme, &["custom-header-uploads"]), yes);
+    assert_eq!(supports(&theme, &["custom-header", "video"]), no);
+    assert_eq!(supports(&theme, &["custom-header", "nope"]), no);
     assert_eq!(
         supports(&theme, &["custom-background", "default-color"]),
         unserved
@@ -5327,6 +5331,40 @@ fn theme_supports_follow_the_setup() {
     assert_eq!(supports(&theme, &["html5", "gallery"]), no);
     assert_eq!(supports(&theme, &["post-formats", "aside"]), no);
     assert_eq!(supports(&theme, &["align-wide"]), no);
+}
+
+/// `current_theme_supports( 'block-templates' )` under a classic theme:
+/// true when it added the feature or has a `theme.json`, as core's
+/// `wp_enable_block_templates()` decides, and false otherwise.
+#[tokio::test(flavor = "multi_thread")]
+async fn block_templates_follow_a_classic_theme_s_json() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let answer = |json: Option<&'static [u8]>, added: bool| {
+            let probe = Theme::default();
+            let support = |feature: &str| probe.theme_support(feature);
+            let global =
+                hyscribe_render::theme::classic_global_styles((json, None), None, &support);
+            let theme = Theme::default();
+            theme.classic();
+            if added {
+                let call = ThemeCall::AddSupport("block-templates".into(), Vec::new());
+                theme.answer(&call).unwrap();
+            }
+            theme.begin(
+                (&site, &request),
+                &[],
+                (&untitled(), Some(Arc::new(global))),
+            );
+            supports(&theme, &["block-templates"])
+        };
+        let (yes, no) = (Ok(Value::Bool(true)), Ok(Value::Bool(false)));
+        assert_eq!(answer(None, false), no);
+        assert_eq!(answer(Some(br#"{"version":3}"#), false), yes);
+        assert_eq!(answer(None, true), yes);
+    })
+    .await
+    .unwrap();
 }
 
 /// `remove_theme_support()` of a classic theme: a feature it added, with

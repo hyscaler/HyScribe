@@ -224,8 +224,15 @@ impl State {
     /// decides by more: `theme.json`, or the defaults of a feature's arguments.
     fn classic_supports(&self, feature: &str, kind: Option<&str>) -> Option<bool> {
         let has = |name: &str| self.supports.iter().any(|known| known == name);
+        // Core adds it for a theme with a `theme.json`; the page's head
+        // knows whether the theme has one.
         if feature == "block-templates" {
-            return None;
+            let page = self.page.as_ref();
+            let theme_json = page.and_then(|page| page.head.as_ref());
+            return match has(feature) {
+                true => Some(true),
+                false => theme_json.map(|(global, _)| !global.base_layout()),
+            };
         }
         if !has(feature) {
             return Some(self.core_support(feature));
@@ -241,7 +248,13 @@ impl State {
         let bare = added.any(|(_, args)| args.is_empty());
         match feature {
             "post-thumbnails" => Some(bare || listed),
-            "custom-header" | "custom-background" => None,
+            // `isset( $args[0][ $kind ] ) && $args[0][ $kind ]`, over the
+            // defaults core adds.
+            "custom-header" => {
+                let args = self.header_support().unwrap_or_default();
+                Some(hyscribe_phpser::lookup(&args, kind).is_some_and(|value| !value.is_empty()))
+            }
+            "custom-background" => None,
             "html5" if bare => None,
             "html5" | "custom-logo" => Some(listed),
             "post-formats" => Some(listed && POST_FORMATS.contains(&kind)),

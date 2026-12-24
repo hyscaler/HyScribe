@@ -118,6 +118,16 @@ impl Write<'_> {
         Ok(self.count(query).await? > 0)
     }
 
+    /// `wp_get_custom_css_post()`'s query: the ID of the newest `custom_css`
+    /// post of any status named `name`.
+    pub async fn custom_css_post_id(&mut self, name: &[u8]) -> Result<Option<u64>, DbError> {
+        let query = self.sql(
+            "SELECT ID FROM {prefix}posts WHERE post_name = ? AND post_type = 'custom_css' \
+             ORDER BY post_date DESC LIMIT 1",
+        );
+        Ok(self.ids(query.bind(name)).await?.first().copied())
+    }
+
     /// `wp_filter_wp_template_unique_post_slug()`'s query: whether another
     /// published or private post of `post_type` in the `wp_theme` term
     /// named `theme` has the name.

@@ -33,6 +33,10 @@
 #   comments: reference/default-install/php.sh up, over the comments of
 #   reference/pages/comments.sql, which it adds, with the commenter cookies
 #   an option named _cookie sends (urlencoded, `name=value; name=value`)
+#   custom-css: reference/default-install/php.sh up, over the custom_css posts
+#   of reference/pages/custom-css.sql, which it adds: the Additional CSS of a
+#   block theme, which goes into its global styles (the options name the
+#   theme mod custom_css_post_id)
 #   rendered: reference/default-install/php.sh up, over the posts of
 #   reference/rest/rendered.sql, which it adds: players, playlists and embeds
 # A hashed run also writes the day it ran as pages-<list>.clock (noon UTC,
@@ -43,7 +47,7 @@
 # reset it after.
 set -euo pipefail
 
-LIST="${1:?usage: $0 default|ttd|site-edits|comments|titles|authors|rendered|folder|default-<theme>|ttd-<theme>}"
+LIST="${1:?usage: $0 default|ttd|site-edits|comments|titles|authors|custom-css|rendered|folder|default-<theme>|ttd-<theme>}"
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
@@ -79,7 +83,7 @@ if [ -n "$TTD" ]; then
 fi
 if [ "$LIST" = site-edits ]; then
   "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only "$DATABASE" < "$ROOT/reference/site-edits/content.sql"
-elif [ "$LIST" = comments ] || [ "$LIST" = titles ] || [ "$LIST" = authors ]; then
+elif [ "$LIST" = comments ] || [ "$LIST" = titles ] || [ "$LIST" = authors ] || [ "$LIST" = custom-css ]; then
   "$DOCKER" exec "$DB" mariadb -uroot -preference-only "$DATABASE" -e "DELETE FROM wp_posts WHERE post_type = 'wp_navigation'"
   "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only "$DATABASE" < "$ROOT/reference/pages/$LIST.sql"
 elif [ "$LIST" = rendered ]; then

@@ -236,11 +236,6 @@ pub fn wp_head(
             modules.head()
         }),
         Core::at(50, || head.font_faces()),
-        // `wp_custom_css_cb()`: a `custom_css` post's styles are not ported.
-        Core::at(101, || {
-            site.custom_css_post_lookup(theme.slug);
-            Vec::new()
-        }),
     ]);
     out.extend(do_action_printing("wp_head", &[], core));
     out.extend_from_slice(b"</head>");
@@ -260,6 +255,37 @@ fn title_tag(title: &DocumentTitle, function: &str) -> Vec<u8> {
         return Vec::new();
     }
     [&b"<title>"[..], &title.get(), b"</title>\n"].concat()
+}
+
+/// `wp_get_custom_css()`: the site's Additional CSS, the `custom_css` post of
+/// the theme `stylesheet`, looked up as `wp_get_custom_css_post()` looks it
+/// up, with its home URL made HTTPS where `wp_replace_insecure_home_url()`
+/// does.
+pub(crate) fn wp_get_custom_css(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
+    site.custom_css_post_lookup(stylesheet);
+    let css = site.custom_css_post(stylesheet);
+    crate::content::replace_insecure_home_url(site, &css)
+}
+
+/// `wp_custom_css_cb()` of a classic theme, on `wp_head` at 101: the
+/// Additional CSS in a style tag. A block theme's goes into its global
+/// styles instead (`wp_enqueue_global_styles()` takes this callback off).
+/// The text is set as the HTML API sets a style element's: `</style` escaped.
+pub(crate) fn wp_custom_css_cb(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
+    if removed("wp_custom_css_cb", 101) {
+        return Vec::new();
+    }
+    let css = wp_get_custom_css(site, stylesheet);
+    // PHP's `! $styles`: empty and "0" are false.
+    if css.is_empty() || css == b"0" {
+        return Vec::new();
+    }
+    [
+        &b"<style id=\"wp-custom-css\">\n"[..],
+        &style_text(&css),
+        b"\n</style>\n",
+    ]
+    .concat()
 }
 
 /// `wp_generator()`, with HyScribe's name and version.
@@ -493,7 +519,12 @@ impl Head<'_> {
             let handle = format!("wp-block-{}", name.trim_start_matches("core/"));
             queue.iter().any(|style| style.handle == handle)
         };
-        let global = self.theme.global.inline_css(&on_page);
+        // A block theme's `wp_enqueue_global_styles()` puts the Additional
+        // CSS, trimmed, before the global styles' own custom CSS.
+        let additional = wp_get_custom_css(self.site, self.theme.slug);
+        let additional = String::from_utf8_lossy(&additional);
+        let additional = additional.trim_matches([' ', '\n', '\r', '\t', '\x0b', '\0']);
+        let global = self.theme.global.inline_css_with(&on_page, additional);
         let library = Style::file("wp-block-library", COMMON_SRC, COMMON_CSS, None);
         let mut global = Style::inline("global-styles", &global);
         if !assets.global_presets.is_empty() {

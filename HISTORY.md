@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The site's Additional CSS is printed
+
+- Pages left out the Additional CSS (the `custom_css` post of the active theme, written by the Customizer) altogether, for block and classic themes alike, and a theme switch or a write that looked it up refused a site that had such a post. It is now looked up as `wp_get_custom_css_post()` looks it up (the post the theme mod `custom_css_post_id` names while it exists, else the newest `custom_css` post of any status named for the theme, `-1` kept for none) and printed as WordPress 7.2 prints it: for a block theme inside the global styles, after the presets and before the global custom CSS, with no tag of its own; for a classic theme in `<style id="wp-custom-css">` at the end of the head. `</style` in the text is escaped as the HTML API escapes it, and the home URL follows the HTTPS migration as core's default filter makes it.
+- `reference/pages/custom-css.list` and `reference/custom-css/classic-golden.sh` record the pages from PHP for a post found by name or by the mod, none, a stale ID, another theme's post, text that closes the style tag, comment openers and quotes, a draft, `0` and whitespace, with the feed, search and embed pages and the login screen left without it.
+
 ## 2026-12-24: The image editor reads files below the uploads folder only
 
 - The image editor's previews and edits opened an attachment's file by the path its row names, so a row naming a path with `..`, or a link inside the uploads folder, could have an image from elsewhere on the disk read. Such a row takes a change made in the database itself, and only a file that decodes as an image could be shown. The file is now opened as every other upload is: each folder from the one above it, without following a link.

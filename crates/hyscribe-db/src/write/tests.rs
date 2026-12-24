@@ -3014,3 +3014,36 @@ async fn an_anonymized_comment_keeps_its_text() {
     assert_eq!(write.comment(id).await.unwrap().unwrap(), ours);
     assert_eq!(write.comment(other).await.unwrap().unwrap(), stored);
 }
+
+/// The newest `custom_css` post of the theme's name, of any status.
+#[tokio::test]
+async fn finds_the_newest_additional_css_post() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let css = |name: &str, date: &str| PostFields {
+        post_type: "custom_css".into(),
+        status: "draft".into(),
+        name: name.as_bytes().to_vec(),
+        date: date.into(),
+        ..hello()
+    };
+    assert_eq!(write.custom_css_post_id(b"themeq").await.unwrap(), None);
+    let old = write
+        .insert_post(&css("themeq", "2020-01-01 00:00:00"))
+        .await
+        .unwrap();
+    let new = write
+        .insert_post(&css("themeq", "2021-01-01 00:00:00"))
+        .await
+        .unwrap();
+    write
+        .insert_post(&css("other", "2022-01-01 00:00:00"))
+        .await
+        .unwrap();
+    assert_ne!(old, new);
+    assert_eq!(
+        write.custom_css_post_id(b"themeq").await.unwrap(),
+        Some(new)
+    );
+}

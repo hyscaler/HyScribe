@@ -1,8 +1,10 @@
 # Progress
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## Current phase
+
+**Additional CSS (2026-12-25).** Pages print the site's Additional CSS as PHP does: in the global styles of a block theme, in a `wp-custom-css` style tag for a classic one; a theme switch no longer refuses a site that has a `custom_css` post. Matched against 38 recorded pages of PHP 7.2.
 
 **v0.2.9 (2026-12-24).** The plugin API and admin release. SDK 0.9 ships: each permission of a plugin is approved or refused apart (ADR 0032), and plugins register and serve post types, taxonomies, roles, pages and terms, write users, comments and posts, add block templates, template parts, page templates, widgets, rewrite endpoints and tags, list and term screens, dashboard widgets and admin bar items, change the main query by typed clauses (ADR 0033), set cookies and headers, hold database transactions, keep and serve files, send mail from cron, edit images and use their own nonces, signed tokens and WooCommerce's REST API keys. For site owners: Appearance > Menus and the classic Widgets screen with their saves, Export's download, personal data requests carried out, image editing in the block editor and the classic editor's panel, the password form of a protected post, the users sitemap, theme packages installed from the command line, and fixes to the extension grants and the widget routes. The release also carries v0.2.8's security fix.
 

@@ -5011,6 +5011,53 @@ async fn title_pages_match_php() {
     assert_eq!(golden.lines().count(), 25);
 }
 
+/// The pages of `reference/pages/custom-css.list` over the `custom_css`
+/// posts of `reference/pages/custom-css.sql`: a block theme's Additional
+/// CSS goes into its global styles, after the theme's and before their own
+/// custom CSS, and no `wp-custom-css` tag is printed; a post named for the
+/// theme, a theme mod naming a post, `-1` for none, a stale ID, text that
+/// would close the style tag, comment openers and quotes, `0` and
+/// whitespace, and the feed and search pages, in
+/// `wordpress_saves`.
+#[tokio::test(flavor = "multi_thread")]
+async fn additional_css_pages_match_php() {
+    use sqlx::Connection;
+    let _saves = admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let css = include_str!("../../../reference/pages/custom-css.sql");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(css))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    saves_changed();
+    let golden = include_str!("../tests/golden/pages-custom-css.tsv");
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
+    assert_eq!(golden.lines().count(), 18);
+    // The embed page prints no Additional CSS (its random IDs keep it out of
+    // the golden), nor does a login screen.
+    let named =
+        "theme_mods_twentytwentyfive=a%3A1%3A%7Bs%3A18%3A%22custom_css_post_id%22%3Bi%3A7401%3B%7D";
+    let site = Arc::new(site_with_options(hyscribe_testkit::saves::name(), named).await);
+    for path in ["/?p=1&embed=true", "/wp-login.php"] {
+        let reply = answer_with(router(site.clone()), "GET", path, "").await;
+        assert!(!reply.body.contains(".a > .b"), "{path}");
+        assert!(!reply.body.contains("wp-custom-css"), "{path}");
+    }
+}
+
 /// The pages of `reference/pages/rendered.list` over the posts of
 /// `reference/rest/rendered.sql`: the players, playlists and their scripts,
 /// `[embed]` and the URLs of media, and their feeds, in `wordpress_saves`.

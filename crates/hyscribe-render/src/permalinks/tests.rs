@@ -475,6 +475,7 @@ fn comment_pages_under_pretty_permalinks() {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };

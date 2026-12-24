@@ -794,12 +794,14 @@ async fn private_comment_types_are_left_out_of_every_comment_answer() {
             ids_of(&db.comment_query(&query).await.unwrap()),
         )
     };
+    let held_by_none = async |db: &Db| ids(db.user_held_comments(1, 0).await.unwrap());
     // Core shows them: they are comments of a type it does not know.
     let before = shown(&db).await;
     assert!(before.0.contains(&kept) && before.1 == [held]);
     assert!(before.2.contains(&kept) && before.3.contains(&kept) && before.4.contains(&kept));
     assert!(before.5.contains(&kept) && before.6.contains(&kept) && before.9.contains(&kept));
     assert_eq!(before.11, [kept, held]);
+    assert_eq!(held_by_none(&db).await, [held]);
     assert_eq!(before.8[0], 2);
     // Kept private, they are gone from all of it, and the one comment of
     // the fixture stays.
@@ -819,6 +821,7 @@ async fn private_comment_types_are_left_out_of_every_comment_answer() {
     assert_eq!(after.9, [1]);
     assert_eq!(after.10, 1);
     assert!(after.11.is_empty());
+    assert!(held_by_none(&db).await.is_empty());
     // Asked for by its ID, `get_comment()` finds it.
     let one = |by_id| CommentQuery {
         include: vec![kept],

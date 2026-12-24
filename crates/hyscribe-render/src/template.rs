@@ -230,10 +230,7 @@ pub(crate) struct Renderer<'a> {
     /// An interactive block is rendering; its directives are processed
     /// when it ends, with every interactive block inside it.
     in_interactive: bool,
-    /// `comment_class()`'s globals: comments and top-level comments seen,
-    /// and the depth being rendered.
-    pub(crate) comment_alt: u64,
-    pub(crate) comment_thread_alt: u64,
+    /// `$comment_depth`, the depth being rendered.
     pub(crate) comment_depth: u64,
     /// The `comments/paginationArrow` context of comments pagination links.
     pub(crate) pagination_arrow: Option<Value>,
@@ -323,6 +320,7 @@ impl<'a> Renderer<'a> {
                 terms: Default::default(),
                 loading: Loading::in_the_loop(request.singular || request.feed),
                 oembeds: Default::default(),
+                alternation: Default::default(),
                 passwords: Default::default(),
                 cookie_checks: Default::default(),
             },
@@ -344,8 +342,6 @@ impl<'a> Renderer<'a> {
             navigation: None,
             has_submenus: false,
             in_interactive: false,
-            comment_alt: 0,
-            comment_thread_alt: 0,
             comment_depth: 0,
             pagination_arrow: None,
             social_links: None,
@@ -602,6 +598,15 @@ impl Renderer<'_> {
             .flatten()
         {
             self.assets.enqueue_style(handle);
+        }
+        // `enqueue_legacy_post_comments_block_styles()`, which the legacy
+        // comments block calls once its own styles are in.
+        if let Some(name) = block.name.as_deref() {
+            let parsed = block.attrs.as_deref().unwrap_or_default();
+            if core_blocks::legacy_comments_ran(&self.context, name, parsed).is_some() {
+                self.assets.enqueue_style("wp-block-buttons");
+                self.assets.enqueue_style("wp-block-button");
+            }
         }
         let types = block.name.as_deref().and_then(block_type);
         for id in types.map_or(&[][..], |t| &t.view_script_modules) {

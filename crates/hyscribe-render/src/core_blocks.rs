@@ -12,7 +12,7 @@ use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, isset, php_tri
 use crate::autop::wpautop;
 use crate::balance::force_balance_tags;
 use crate::clickable::make_clickable;
-use crate::comments::unapproved;
+use crate::comments::held_comments;
 use crate::date::{self, Zone};
 use crate::excerpt::wp_trim_words;
 use crate::formatting::{CORE_SHORTCODE_TAGS, capital_p_dangit, convert_chars, wptexturize};
@@ -51,6 +51,10 @@ pub(crate) struct Context<'a> {
     /// How many embeds this render has fetched, which `embed::MAX_FETCHES`
     /// caps; every copy of the context counts in the same place.
     pub(crate) oembeds: std::rc::Rc<std::cell::Cell<u32>>,
+    /// `$comment_alt` and `$comment_thread_alt`, the counts of comments and
+    /// of top-level comments `get_comment_class()` has made odd or even in
+    /// the request, across every list of comments; every copy shares them.
+    pub(crate) alternation: std::rc::Rc<std::cell::Cell<(u64, u64)>>,
     /// Which posts' passwords are asked for.
     pub(crate) passwords: Passwords,
     /// The passwords the request's `wp-postpass_` cookie was checked
@@ -513,9 +517,7 @@ fn page_of_comment(context: &Context<'_>, comment: &Comment) -> i64 {
         }
     }
     let site = context.site;
-    let held = unapproved(site, context.request)
-        .map(|who| site.held_comments(top.post_id, &who.email, who.only))
-        .unwrap_or_default();
+    let held = held_comments(site, context.request, top.post_id);
     let held = held
         .iter()
         .filter(|c| c.parent == 0 && c.date_gmt < top.date_gmt)
@@ -625,17 +627,44 @@ fn comment_author_name(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     .concat()
 }
 
+/// `get_edit_comment_link( $comment )`, filtered: none for a user who may
+/// not edit the comment.
+fn get_edit_comment_link(context: &Context<'_>, comment: &Comment) -> Option<Vec<u8>> {
+    let link = context.site.edit_comment_link(comment.id)?;
+    let filter_args: [&dyn std::any::Any; 2] = [&(comment.id as i64), &"display".to_string()];
+    Some(apply_filters("get_edit_comment_link", link, &filter_args))
+}
+
+/// `edit_comment_link( $text, $before, $after )`: the link wrapped in
+/// `before` and `after`, empty for a user who may not edit the comment.
+pub(crate) fn edit_comment_link(
+    context: &Context<'_>,
+    comment: &Comment,
+    (text, before, after): (&str, &str, &str),
+) -> Vec<u8> {
+    let Some(href) = get_edit_comment_link(context, comment) else {
+        return Vec::new();
+    };
+    let link = [
+        &b"<a class=\"comment-edit-link\" href=\""[..],
+        &esc_url(&href),
+        format!("\">{text}</a>").as_bytes(),
+    ]
+    .concat();
+    let filter_args: [&dyn std::any::Any; 2] = [&(comment.id as i64), &text.to_string()];
+    let link = apply_filters("edit_comment_link", link, &filter_args);
+    [before.as_bytes(), &link, after.as_bytes()].concat()
+}
+
 /// `render_block_core_comment_edit_link()`: the Edit link, for the user who
 /// may edit the comment.
 fn comment_edit_link(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let Some(comment) = &context.comment else {
         return Vec::new();
     };
-    let Some(link) = context.site.edit_comment_link(comment.id) else {
+    let Some(link) = get_edit_comment_link(context, comment) else {
         return Vec::new();
     };
-    let filter_args: [&dyn std::any::Any; 2] = [&(comment.id as i64), &"display".to_string()];
-    let link = apply_filters("get_edit_comment_link", link, &filter_args);
     let target = block
         .attribute("linkTarget")
         .filter(|v| !v.is_empty())
@@ -707,7 +736,9 @@ pub(crate) fn reply_link(
     };
     let author = comment_author(context, comment);
     let reply_to = [&b"Reply to "[..], &author].concat();
-    let link = if Value::String(option("comment_registration")).is_empty() {
+    let may_reply =
+        Value::String(option("comment_registration")).is_empty() || context.site.viewer().user != 0;
+    let link = if may_reply {
         let separator: &[u8] = if permalink.contains(&b'?') {
             b"&"
         } else {

@@ -552,6 +552,10 @@ impl RenderSite for Reads<'_> {
         self.wait(self.site.db.held_comments(post_id, email, only))
     }
 
+    fn user_held_comments(&self, post_id: u64, user: u64) -> Vec<Comment> {
+        self.wait(self.site.db.user_held_comments(post_id, user))
+    }
+
     fn user(&self, id: u64) -> Option<User> {
         self.memo(&self.users, id, || self.wait(self.site.db.user(id)))
     }

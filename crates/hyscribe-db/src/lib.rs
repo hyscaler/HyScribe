@@ -1257,6 +1257,25 @@ impl Db {
         rows.iter().map(comment).collect()
     }
 
+    /// The comments of `post_id` held for moderation that the user `user`
+    /// wrote, notes and reactions left out, oldest first then by ID: what a
+    /// comment query's `include_unapproved` adds for a logged in user.
+    pub async fn user_held_comments(
+        &self,
+        post_id: u64,
+        user: u64,
+    ) -> Result<Vec<Comment>, DbError> {
+        let mut sql = select_comments(
+            " FROM {prefix}comments \
+             WHERE comment_post_ID = ? AND comment_approved = '0' AND comment_type NOT IN ({hidden}) \
+             AND user_id = ? ORDER BY comment_date_gmt ASC, comment_ID ASC",
+        );
+        sql.bind(Bind::Int(post_id));
+        sql.bind(Bind::Int(user));
+        let rows = self.all(sql).await?;
+        rows.iter().map(comment).collect()
+    }
+
     /// How many approved top level comments of every type, notes too,
     /// `post_id` has from before `date_gmt`: `get_page_of_comment()`'s count.
     pub async fn older_comments(&self, post_id: u64, date_gmt: &str) -> Result<u64, DbError> {

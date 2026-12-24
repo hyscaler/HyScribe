@@ -332,7 +332,7 @@ async fn views_match_php() {
 
 /// The site's routes behind a page cache and `CDN_CACHE_TTL`, as the
 /// service builds them.
-fn cached_routes(
+pub(crate) fn cached_routes(
     site: &Arc<Site>,
     dir: &std::path::Path,
 ) -> (axum::Router, Arc<crate::page_cache::PageCache>) {

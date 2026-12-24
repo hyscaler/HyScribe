@@ -3,7 +3,7 @@
 //! The legacy comments block, the old `core/post-comments`:
 //! `comments_template()` over WordPress's `theme-compat/comments.php`, which
 //! `wp_list_comments()` fills with `Walker_Comment`'s HTML5 items, and the
-//! classic comment form. A visitor has no edit links.
+//! classic comment form. Only a user who may edit a comment gets its Edit link.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,10 +15,10 @@ use super::avatar::{Subject, get_avatar};
 use super::comment_form::legacy_comment_form;
 use super::{
     Block, Context, align_class, comment_author, comment_author_link, comment_link_at,
-    comment_text, comments_open, number_format, reply_link,
+    comment_text, comments_open, edit_comment_link, number_format, reply_link,
 };
 use crate::comment_pages::{comments_pagenum_link, cpage, listed, paging};
-use crate::comments::{get_comment_class, post_comments};
+use crate::comments::{class_counting, post_comments};
 use crate::date;
 use crate::kses::wp_kses_no_tags;
 use crate::post::the_title;
@@ -305,17 +305,17 @@ impl List<'_, '_> {
                 children.entry(comment.parent).or_default().push(comment);
             }
         }
-        let (mut alt, mut thread_alt) = (0, 0);
+        // `wp_list_comments()` starts its counts over.
+        self.context.alternation.set((0, 0));
         let mut out = String::new();
         let mut steps: Vec<Step> = top.iter().rev().map(|c| Step::Show(c, 0)).collect();
         while let Some(step) = steps.pop() {
             match step {
                 Step::Show(comment, depth) => {
                     let replies = children.get(&comment.id);
-                    let class = get_comment_class(
-                        site,
+                    let class = class_counting(
+                        self.context,
                         comment,
-                        (&mut alt, &mut thread_alt),
                         depth as u64 + 1,
                         if replies.is_some() { "parent" } else { "" },
                     );
@@ -393,6 +393,11 @@ impl List<'_, '_> {
             let url = || comment_link_at(context, comment, self.link_page);
             reply_link(context, comment, ("div-comment", depth), &url)
         };
+        let edit = edit_comment_link(
+            context,
+            comment,
+            ("Edit", " <span class=\"edit-link\">", "</span>"),
+        );
         let moderation = if held {
             format!("\t\t\t\t\t<em class=\"comment-awaiting-moderation\">{note}</em>\n\t\t\t\t\t")
         } else {
@@ -405,7 +410,7 @@ impl List<'_, '_> {
             )
         });
         format!(
-            "\t\t<li id=\"comment-{id}\" class=\"{class}\">\n\t\t\t<article id=\"div-comment-{id}\" class=\"comment-body\">\n\t\t\t\t<footer class=\"comment-meta\">\n\t\t\t\t\t<div class=\"comment-author vcard\">\n\t\t\t\t\t\t{avatar}\t\t\t\t\t\t<b class=\"fn\">{author}</b> <span class=\"says\">says:</span>\t\t\t\t\t</div><!-- .comment-author -->\n\n\t\t\t\t\t<div class=\"comment-metadata\">\n\t\t\t\t\t\t<a href=\"{href}\"><time datetime=\"{c}\">{date} at {time}</time></a>\t\t\t\t\t</div><!-- .comment-metadata -->\n\n\t\t\t\t\t{moderation}\t\t\t\t</footer><!-- .comment-meta -->\n\n\t\t\t\t<div class=\"comment-content\">\n\t\t\t\t\t{text}\t\t\t\t</div><!-- .comment-content -->\n\n\t\t\t\t{reply}\t\t\t</article><!-- .comment-body -->\n\t\t",
+            "\t\t<li id=\"comment-{id}\" class=\"{class}\">\n\t\t\t<article id=\"div-comment-{id}\" class=\"comment-body\">\n\t\t\t\t<footer class=\"comment-meta\">\n\t\t\t\t\t<div class=\"comment-author vcard\">\n\t\t\t\t\t\t{avatar}\t\t\t\t\t\t<b class=\"fn\">{author}</b> <span class=\"says\">says:</span>\t\t\t\t\t</div><!-- .comment-author -->\n\n\t\t\t\t\t<div class=\"comment-metadata\">\n\t\t\t\t\t\t<a href=\"{href}\"><time datetime=\"{c}\">{date} at {time}</time></a>{edit}\t\t\t\t\t</div><!-- .comment-metadata -->\n\n\t\t\t\t\t{moderation}\t\t\t\t</footer><!-- .comment-meta -->\n\n\t\t\t\t<div class=\"comment-content\">\n\t\t\t\t\t{text}\t\t\t\t</div><!-- .comment-content -->\n\n\t\t\t\t{reply}\t\t\t</article><!-- .comment-body -->\n\t\t",
             id = comment.id,
             avatar = String::from_utf8_lossy(&avatar),
             author = String::from_utf8_lossy(&author),
@@ -414,6 +419,7 @@ impl List<'_, '_> {
             date = when_in("date_format"),
             time = when_in("time_format"),
             text = String::from_utf8_lossy(&text),
+            edit = String::from_utf8_lossy(&edit),
         )
     }
 }

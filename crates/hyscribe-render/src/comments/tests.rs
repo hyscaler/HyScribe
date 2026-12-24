@@ -23,6 +23,8 @@ struct WithComments {
     held: Vec<Comment>,
     /// PHP's `wp_hash()` of each date.
     hashes: Value,
+    /// The logged in user's ID, 0 for a visitor.
+    viewer: u64,
 }
 
 impl Site for WithComments {
@@ -83,6 +85,16 @@ impl Site for WithComments {
     }
     fn held_comment(&self, id: u64) -> Option<Comment> {
         self.held.iter().find(|c| c.id == id).cloned()
+    }
+    fn viewer(&self) -> hyscribe_model::Viewer {
+        hyscribe_model::Viewer {
+            user: self.viewer,
+            ..Default::default()
+        }
+    }
+    fn user_held_comments(&self, post_id: u64, user: u64) -> Vec<Comment> {
+        let theirs = |c: &&Comment| c.post_id == post_id && c.user_id == user;
+        self.held.iter().filter(theirs).cloned().collect()
     }
     fn held_comments(&self, post_id: u64, email: &[u8], only: Option<i64>) -> Vec<Comment> {
         let theirs = |c: &&Comment| {
@@ -189,6 +201,46 @@ fn a_site_without_comments_holds_none() {
         site.held_comments(1, b"held@example.test", None),
         [] as [hyscribe_model::Comment; 0]
     );
+    assert_eq!(
+        site.user_held_comments(1, 7),
+        [] as [hyscribe_model::Comment; 0]
+    );
+}
+
+/// A logged in user is shown their own held comments, whatever the
+/// commenter cookies say, and a visitor those of the cookies' email.
+#[test]
+fn a_user_is_shown_their_own_held_comments() {
+    let held = |id, user_id, email: &[u8]| Comment {
+        id,
+        post_id: 1,
+        user_id,
+        author_email: email.to_vec(),
+        date_gmt: format!("2026-11-15 00:00:0{id}"),
+        ..Comment::default()
+    };
+    let mut site = linked_site(b"", Vec::new());
+    site.held = vec![
+        held(1, 5, b"five@example.test"),
+        held(2, 6, b"six@example.test"),
+    ];
+    let request = Request {
+        commenter: Commenter {
+            email: b"six@example.test".to_vec(),
+            ..Commenter::default()
+        },
+        ..Request::default()
+    };
+    let ids = |site: &WithComments| {
+        let (all, held) = post_comments(site, &request, 1);
+        assert_eq!(all.len(), held.len());
+        let mut ids: Vec<u64> = all.iter().map(|c| c.id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(ids(&site), [2]);
+    site.viewer = 5;
+    assert_eq!(ids(&site), [1]);
 }
 
 /// A site without notes counts its comments' top level ones from before
@@ -266,6 +318,7 @@ fn linked_site(options: &[u8], comments: Vec<Comment>) -> WithComments {
         siteurl: b"http://127.0.0.1:8081".to_vec(),
         held: Vec::new(),
         hashes: Value::Null,
+        viewer: 0,
     }
 }
 
@@ -304,6 +357,7 @@ fn differences(golden: &str) -> Vec<String> {
             siteurl: siteurl.clone(),
             held: held.clone(),
             hashes: state.get_str("hashes").cloned().unwrap_or(Value::Null),
+            viewer: 0,
         };
         let uri = state
             .get_str("uri")
@@ -406,6 +460,7 @@ fn long_reply_chains_render_without_recursing() {
                 siteurl: b"http://example.test".to_vec(),
                 held: Vec::new(),
                 hashes: Value::Null,
+                viewer: 0,
             };
             let request = Request {
                 post: Some(1),
@@ -455,6 +510,7 @@ fn a_preview_needs_a_signed_held_comment() {
         siteurl: b"http://example.test".to_vec(),
         held: vec![held],
         hashes: Value::Null,
+        viewer: 0,
     };
     for query in [
         "unapproved=-3&moderation-hash=x",
@@ -494,6 +550,7 @@ fn a_preview_lasts_ten_minutes_on_its_post() {
         siteurl: b"http://example.test".to_vec(),
         held: vec![held(3, 1), held(4, 2)],
         hashes: json_decode(br#"{"2026-11-15 00:00:00":"signed"}"#).unwrap(),
+        viewer: 0,
     };
     let expiry = crate::date::stored_unix(date, crate::date::Zone::Utc) + 600;
     let request = |id: u64, now| Request {

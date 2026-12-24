@@ -220,8 +220,8 @@ async fn raw_writes_match_php_goldens() {
     .unwrap();
 }
 
-/// A check that waited a minute for its turn counts its times from before
-/// the wait.
+/// A check a minute after the process's first counts its times from before
+/// that one.
 #[tokio::test]
 async fn times_from_before_the_wait_are_masked() {
     let mut conn = MySqlConnection::connect_with(&options(&crate::fixture_database()))

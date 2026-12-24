@@ -1339,6 +1339,25 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
         text("12"),
         Value::Bool(true),
     ];
+    let float = |float: f64| Value::Float(hyscribe_phpser::Float::from_f64(float));
+    let numbers = [
+        numbers.to_vec(),
+        vec![
+            float(1234.5),
+            float(0.5),
+            float(2.5),
+            float(1.005),
+            float(-1234.567),
+            text("1.5"),
+            float(999.999),
+            float(-0.001),
+            float(1.0e20),
+            text("1e3"),
+            float(7.0),
+            float(0.125),
+        ],
+    ]
+    .concat();
     for (at, number) in numbers.into_iter().enumerate() {
         put!(
             format!("number_format_i18n:{at}"),
@@ -1349,6 +1368,32 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
             call("number_format_i18n", vec![number, int(2)])
         );
     }
+    let contexts = [
+        text(""),
+        text("post"),
+        text("data"),
+        text("strip"),
+        text("entities"),
+        text("user_description"),
+        text("pre_term_description"),
+        text("pre_user_description"),
+        text("nope"),
+        Value::Bool(true),
+        int(0),
+        array(&[
+            ("b", Value::Array(Vec::new())),
+            ("a", array(&[("href", Value::Bool(true))])),
+        ]),
+    ];
+    // The lists are long: the hash of each, as `serialize()` writes it.
+    let hash = |args: Vec<Value>| {
+        let answer = serialized_answer(theme, call("wp_kses_allowed_html", args));
+        hyscribe_phpser::md5(&answer).into_bytes()
+    };
+    for (at, context) in contexts.into_iter().enumerate() {
+        out.push((format!("wp_kses_allowed_html:{at}"), hash(vec![context])));
+    }
+    out.push(("wp_kses_allowed_html:none".into(), hash(vec![])));
 }
 
 /// `get_search_form( $args )`, a theme's own `searchform.php` rendered as

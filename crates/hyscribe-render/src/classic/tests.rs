@@ -1268,6 +1268,17 @@ fn text_helpers_answer_and_refuse() {
         Some(Ok(text("a@b.co")))
     );
     assert_eq!(call("is_email", &[text("a")]), Some(Ok(Value::Bool(false))));
+    assert_eq!(
+        call("wp_kses_allowed_html", &[text("strip")]),
+        Some(Ok(Value::Array(Vec::new())))
+    );
+    assert!(
+        matches!(call("wp_kses_allowed_html", &[]), Some(Ok(Value::Array(tags))) if tags.len() == 14)
+    );
+    assert_eq!(
+        call("wp_kses_allowed_html", &[text("a"), text("b")]),
+        Some(Err(Unserved))
+    );
     let number =
         |value: Value, decimals: i64| call("number_format_i18n", &[value, Value::Int(decimals)]);
     assert_eq!(
@@ -1277,10 +1288,55 @@ fn text_helpers_answer_and_refuse() {
     assert_eq!(number(text("-12"), 0), Some(Ok(text("-12"))));
     assert_eq!(number(Value::Bool(true), 0), Some(Ok(text("1"))));
     assert_eq!(number(Value::Null, 0), Some(Ok(text("0"))));
-    assert_eq!(number(text("1.5"), 0), Some(Err(Unserved)));
-    assert_eq!(number(text(""), 0), Some(Err(Unserved)));
-    assert_eq!(number(text("99999999999999999999"), 0), Some(Err(Unserved)));
-    assert_eq!(number(Value::Array(Vec::new()), 0), Some(Err(Unserved)));
+    // A float rounds half away from zero on its shortest form, as
+    // `number_format()` does; a numeric string is read as PHP reads it.
+    let float = |f: f64| Value::Float(hyscribe_phpser::Float::from_f64(f));
+    let cases = [
+        (float(1234.5), 0, "1,235"),
+        (float(2.5), 0, "3"),
+        (float(0.5), 0, "1"),
+        (float(1.005), 2, "1.01"),
+        (float(-1234.567), 2, "-1,234.57"),
+        (float(-0.001), 2, "0.00"),
+        (float(999.999), 2, "1,000.00"),
+        (float(99.5), 0, "100"),
+        (float(7.0), 3, "7.000"),
+        (float(0.125), 5, "0.12500"),
+        (float(1.0e20), 0, "100,000,000,000,000,000,000"),
+        (text("1.5"), 0, "2"),
+        (text("1e3"), 1, "1,000.0"),
+        (
+            text("99999999999999999999"),
+            0,
+            "100,000,000,000,000,000,000",
+        ),
+    ];
+    for (value, decimals, shown) in cases {
+        assert_eq!(
+            number(value.clone(), decimals),
+            Some(Ok(text(shown))),
+            "{value:?}"
+        );
+    }
+    // The most decimals asked for is capped.
+    let capped = number(float(1.5), 99);
+    assert_eq!(capped, Some(Ok(text(&format!("1.5{}", "0".repeat(19))))));
+    for refused in [
+        text(""),
+        text("-"),
+        text("1-2"),
+        text("abc"),
+        text("inf"),
+        float(f64::INFINITY),
+        float(f64::NAN),
+        Value::Array(Vec::new()),
+    ] {
+        assert_eq!(
+            number(refused.clone(), 0),
+            Some(Err(Unserved)),
+            "{refused:?}"
+        );
+    }
 }
 
 /// The login and logout tags: a visitor's links, a logged in viewer's logout

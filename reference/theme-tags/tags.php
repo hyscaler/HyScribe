@@ -389,10 +389,14 @@ add_filter(
 		foreach ( $emails as $at => $email ) {
 			$put( "is_email:$at", serialize( is_email( $email ) ) );
 		}
-		foreach ( array( 0, 5, 1234, 1234567, -9876543, '12', true ) as $at => $number ) {
+		foreach ( array( 0, 5, 1234, 1234567, -9876543, '12', true, 1234.5, 0.5, 2.5, 1.005, -1234.567, '1.5', 999.999, -0.001, 1.0E+20, '1e3', 7.0, 0.125 ) as $at => $number ) {
 			$put( "number_format_i18n:$at", number_format_i18n( $number ) );
 			$put( "number_format_i18n:$at:2", number_format_i18n( $number, 2 ) );
 		}
+		foreach ( array( '', 'post', 'data', 'strip', 'entities', 'user_description', 'pre_term_description', 'pre_user_description', 'nope', true, 0, array( 'b' => array(), 'a' => array( 'href' => true ) ) ) as $at => $context ) {
+			$put( "wp_kses_allowed_html:$at", md5( serialize( wp_kses_allowed_html( $context ) ) ) );
+		}
+		$put( 'wp_kses_allowed_html:none', md5( serialize( wp_kses_allowed_html() ) ) );
 		foreach ( array( 1, 750 ) as $user ) {
 			wp_set_current_user( $user );
 			while ( have_posts() ) {

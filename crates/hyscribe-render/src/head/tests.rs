@@ -1698,4 +1698,13 @@ fn the_additional_css_is_printed() {
     let off: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(CssOff);
     let taken = hyscribe_model::hooks::scoped(&off, || css("p { color: red }"));
     assert!(taken.is_empty());
+    // A site with no Additional CSS post prints none.
+    let plain = Options {
+        base: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: Vec::new(),
+        closed: false,
+    };
+    assert!(wp_custom_css_cb(&plain, "t").is_empty());
 }

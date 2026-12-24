@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: `hyscribe search-replace`
+
+- The command is the operator's way to move a site to a new address, which no extension may do (ADR 0025): it walks fixed statements, one pair per searched column of the core tables, with bound values, so no table or column name is ever built from input. Tables of plugins are refused for that reason. `posts.guid` is searched only with `--include-guid`.
+- Without `--apply` it runs the same code inside a transaction it rolls back, so the counts of a dry run are what an apply would change. With it, each batch of 500 rows is its own transaction. It refuses shadow mode and flushes the object cache and the page cache's stamp afterwards.
+- `hyscribe_phpser::Replacer` is the rewriter: strings of arrays and objects (never keys) are replaced, serialized strings nested up to eight deep are unpacked and packed again, a `Serializable` payload or a value that does not decode is skipped. The JSON escaped address is replaced beside the plain one. WP-CLI itself is not in the oracle's image, so `reference/search-replace/golden.php` runs WP-CLI's algorithm (`str_replace()` over an unserialized value, serialized again) with PHP's own functions, 72 cases; WP-CLI would also replace in a value that does not decode, which this command leaves alone.
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

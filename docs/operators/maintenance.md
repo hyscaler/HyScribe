@@ -84,3 +84,17 @@ Cron does not run in shadow mode, nor when an `object-cache.php` sits in the `wp
 A failing job is logged (`cron: <hook> failed and is tried again in the next run`), keeps its event, and its hook is not tried again in the same run but in the next.
 
 To keep PHP plugins' events and the update checks running, call PHP's `wp-cron.php` from the system's cron as well, as before (see [switching.md](switching.md)).
+
+## Moving a site to a new address
+
+`./hyscribe search-replace <old> <new>` replaces an address in the core tables, as `wp search-replace` does, when a site moves to a new domain or from `http` to `https`: the content, titles, excerpts, comments, meta, options (widgets and menus among them), term descriptions, user websites and links. `WP_HOME` and `WP_SITEURL` change where the site answers; this command changes the addresses saved in its content.
+
+- It makes no backup. Dump the database first (see above)
+- Without `--apply` it only reads: it prints the rows and replacements per column and writes nothing. Run it first, then run it again with `--apply`
+- PHP serialized values are unpacked, replaced in every string and packed again with the right lengths, also those nested in serialized strings; array keys are not replaced. The address is replaced in its JSON escaped form (`http:\/\/example.com`) too. A serialized value that does not decode, or holds the address where it cannot be rewritten safely, is left as it is and counted, with its row IDs, in the report
+- The match is exact, upper and lower case apart, as `wp search-replace`'s is
+- `guid` is left alone, as WordPress says it should be; `--include-guid` replaces in it too. Email addresses, names, slugs and passwords are never searched
+- `--tables posts,postmeta` limits the run to some core tables (with or without the prefix) and `--skip-columns meta_value` leaves columns out. Only the core tables are searched: a table of a plugin, or of PHP WordPress's own plugins, is refused by name
+- It writes in transactions of 500 rows, so a stop in the middle leaves the rows written so far replaced and the rest as they were; running it again finishes the work
+- Primary mode only: in shadow mode it refuses, as it would write. It empties the running service's object cache and page cache, as `cache flush` does
+- Run it from the command line as the site's user, never as root. Neither a request nor an extension can start it

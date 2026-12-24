@@ -87,6 +87,31 @@ enum Command {
         #[command(subcommand)]
         command: StorageCommand,
     },
+    /// Replace an address in the core tables, as `wp search-replace` does,
+    /// for a site that moves to a new domain or to https: the content, meta,
+    /// options, widgets, menus and links, serialized values included. It
+    /// lists what it would change unless given `--apply`, and makes no
+    /// backup: dump the database first.
+    SearchReplace {
+        /// The address, or text, to find.
+        old: String,
+        /// What replaces it.
+        new: String,
+        /// Write the changes; without it nothing is written.
+        #[arg(long)]
+        apply: bool,
+        /// Only these core tables, with or without the prefix, comma
+        /// separated.
+        #[arg(long, value_delimiter = ',')]
+        tables: Vec<String>,
+        /// Leave these columns alone, comma separated.
+        #[arg(long, value_delimiter = ',')]
+        skip_columns: Vec<String>,
+        /// Also replace in the posts' `guid`, which WordPress says never to
+        /// change.
+        #[arg(long)]
+        include_guid: bool,
+    },
     /// Themes installed from `.hyx` packages: install and delete. The
     /// themes built into the binary take no part in these.
     Theme {
@@ -459,6 +484,27 @@ pub fn run(ctx: Context<'_>) -> u8 {
             command: ThemeCommand::Delete { id },
         } => refuse_root(euid)
             .and_then(|()| delete_theme(&home, &env, &id))
+            .map(Reply::text),
+        Command::SearchReplace {
+            old,
+            new,
+            apply,
+            tables,
+            skip_columns,
+            include_guid,
+        } => refuse_root(euid)
+            .and_then(|()| configured(&home, &env))
+            .and_then(|config| {
+                let args = search_replace::Args {
+                    old,
+                    new,
+                    apply,
+                    tables,
+                    skip_columns,
+                    include_guid,
+                };
+                search_replace::run(&config, &args)
+            })
             .map(Reply::text),
         Command::Cron {
             command: CronCommand::Run,
@@ -1591,6 +1637,7 @@ mod cron;
 mod install_site;
 mod listen;
 mod registry;
+mod search_replace;
 mod setup;
 mod signed;
 mod storage;

@@ -2385,14 +2385,15 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         request.shortcode("ext", nest.clone(), text("[ext]")),
         Some(text("<u>done [ext]</u>"))
     );
-    assert_eq!(request.shortcode("ext", nest.clone(), text("fail")), None);
     assert_eq!(
         request.shortcode("ext", nest.clone(), Value::Null),
         Some(text("<u>done </u>"))
     );
     let large = Value::String(vec![b'a'; (8 << 20) + 1]);
     let other = loaded.request(&TestSite::new());
+    assert_eq!(other.shortcode("ext", nest.clone(), text("fail")), None);
     assert_eq!(other.shortcode("ext", nest, large), None);
+    assert!(!other.reports().is_empty());
     assert_eq!(
         request.block(0, 0, [Value::Null, text("c"), Value::Bool(false)]),
         Some(text(r#"<div>[Null, Text("c"), Bool(false)]</div>"#))

@@ -412,3 +412,46 @@ async fn a_block_theme_s_screen_takes_no_form() {
     let answer = live(&site, "/hs-admin/widgets", &cookies, form).await;
     assert_eq!(answer.status(), 501);
 }
+
+/// The class `promo`, which an extension registered.
+struct Promo;
+
+impl Dispatch for Promo {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn widget_type(&self, id_base: &str) -> Option<hyscribe_model::hooks::ExtWidget> {
+        (id_base == "promo").then(|| hyscribe_model::hooks::ExtWidget {
+            id_base: "promo".into(),
+            name: "Promo".into(),
+            class_name: "widget_promo".into(),
+        })
+    }
+}
+
+/// An extension's widget has no form to save: saving it is refused, never
+/// answered as saved, while removing it goes through.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_widget_s_form_is_refused() {
+    let _saves = SAVES.lock().await;
+    let stage = Stage::new().await;
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Promo);
+    within(Some(dispatch), async {
+        let form = "widget-id=promo-2&id_base=promo&sidebar=sidebar-1&widget-promo[2][x]=1";
+        let refused = |answer: Result<(), Error>| matches!(answer, Err(Error::Unported(_)));
+        let answer = acted(&stage, ("-", form), save_form).await;
+        assert!(refused(answer.map(drop)));
+        let answer = acted(&stage, ("-", form), save).await;
+        assert!(refused(answer.map(drop)));
+        let removed = "widget-id=promo-2&id_base=promo&sidebar=sidebar-1&removewidget=1";
+        assert!(acted(&stage, ("-", removed), save_form).await.is_ok());
+    })
+    .await;
+}

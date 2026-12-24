@@ -1086,3 +1086,72 @@ async fn sidebars_already_registered_are_left_alone() {
         .await;
     }
 }
+
+/// Answers `widget_type()` for the class `promo`, the one an extension
+/// registered.
+struct Promo;
+
+impl hyscribe_model::hooks::Dispatch for Promo {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn widget_type(&self, id_base: &str) -> Option<hyscribe_model::hooks::ExtWidget> {
+        (id_base == "promo").then(|| hyscribe_model::hooks::ExtWidget {
+            id_base: "promo".into(),
+            name: "Promo".into(),
+            class_name: "widget_promo".into(),
+        })
+    }
+}
+
+/// A widget class an extension registered counts as registered: its
+/// instances stay in their sidebars where `retrieve_widgets()` removes the
+/// unregistered ones, and an option no class is registered for does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_widgets_are_registered() {
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Promo);
+    rolled_back(async |write| {
+        let kept = Value::Array(vec![(Key::Int(2), Value::Array(Vec::new()))]);
+        update_option(write, "widget_promo", &kept, None)
+            .await
+            .unwrap();
+        update_option(write, "widget_other", &kept, None)
+            .await
+            .unwrap();
+        let ids = |widgets: &[RegisteredWidget]| -> Vec<String> {
+            widgets
+                .iter()
+                .map(|widget| String::from_utf8_lossy(&widget.id).into_owned())
+                .collect()
+        };
+        let without = registered_widgets(write).await.unwrap();
+        assert!(!ids(&without).contains(&"promo-2".to_string()));
+        let sidebar = Key::String(b"sidebar-1".to_vec());
+        let listed = Value::Array(vec![
+            (Key::Int(0), text("promo-2")),
+            (Key::Int(1), text("promo-9")),
+            (Key::Int(2), text("other-2")),
+        ]);
+        let stored = vec![(sidebar.clone(), listed)];
+        let (registered, left) = hyscribe_model::hooks::within(Some(dispatch), async {
+            let registered = registered_widgets(write).await.unwrap();
+            let left = retrieve_widgets(write, FIVE, &[sidebar], stored).await;
+            (registered, left.unwrap())
+        })
+        .await;
+        let found = ids(&registered);
+        assert!(found.contains(&"promo-2".to_string()));
+        assert!(!found.contains(&"promo-9".to_string()));
+        assert!(!found.contains(&"other-2".to_string()));
+        let widgets = left[0].1.as_array().unwrap();
+        assert_eq!(widgets, [(Key::Int(0), text("promo-2"))]);
+    })
+    .await;
+}

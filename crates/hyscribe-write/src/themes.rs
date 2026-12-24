@@ -8,6 +8,7 @@
 //! [`Write`], which the caller commits.
 
 use hyscribe_db::Write;
+use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value};
 
 use crate::options::{Autoload, add_option, delete_option, get_option, stored, update_option};
@@ -279,13 +280,40 @@ pub struct RegisteredWidget {
     /// `{id_base}-{number}`.
     pub id: Vec<u8>,
     /// Its class's `id_base`.
-    pub base: &'static str,
+    pub base: String,
     /// Its instance's number, none for a class's template.
     pub number: Option<i64>,
 }
 
+/// The widgets of the class `base` that its option `settings` holds: each
+/// numbered instance, or the one template.
+fn instances(base: &str, settings: &Value) -> Vec<RegisteredWidget> {
+    let numbers: Vec<i64> = settings
+        .as_array()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|(number, _)| match number {
+            Key::Int(number) => Some(*number),
+            Key::String(_) => None,
+        })
+        .collect();
+    let widget = |number: Option<i64>| RegisteredWidget {
+        id: format!("{base}-{}", number.unwrap_or(1)).into_bytes(),
+        base: base.to_string(),
+        number,
+    };
+    if numbers.is_empty() {
+        return vec![widget(None)];
+    }
+    numbers
+        .into_iter()
+        .map(|number| widget(Some(number)))
+        .collect()
+}
+
 /// The widget instances PHP has registered: each core widget's numbered
-/// instances kept in its `widget_<base>` option, or its one template.
+/// instances kept in its `widget_<base>` option, or its one template, then
+/// those of the classes the extensions registered.
 pub async fn registered_widgets(write: &mut Write<'_>) -> Result<Vec<RegisteredWidget>, Error> {
     if !get_option(write, "link_manager_enabled").await?.is_empty() {
         return Err(Error::Unported("the Links widget"));
@@ -293,27 +321,15 @@ pub async fn registered_widgets(write: &mut Write<'_>) -> Result<Vec<RegisteredW
     let mut widgets = Vec::new();
     for base in WIDGET_BASES {
         let settings = get_option(write, &format!("widget_{base}")).await?;
-        let numbers: Vec<i64> = settings
-            .as_array()
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|(number, _)| match number {
-                Key::Int(number) => Some(*number),
-                Key::String(_) => None,
-            })
-            .collect();
-        if numbers.is_empty() {
-            widgets.push(RegisteredWidget {
-                id: format!("{base}-1").into_bytes(),
-                base,
-                number: None,
-            });
+        widgets.extend(instances(base, &settings));
+    }
+    for (name, _) in write.options_starting("widget_").await? {
+        let base = name.strip_prefix("widget_").unwrap_or_default();
+        if WIDGET_BASES.contains(&base) || hooks::widget_type(base).is_none() {
+            continue;
         }
-        widgets.extend(numbers.into_iter().map(|number| RegisteredWidget {
-            id: format!("{base}-{number}").into_bytes(),
-            base,
-            number: Some(number),
-        }));
+        let settings = get_option(write, &name).await?;
+        widgets.extend(instances(base, &settings));
     }
     Ok(widgets)
 }

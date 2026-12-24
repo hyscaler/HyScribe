@@ -1,0 +1,19 @@
+# variant<TAB>role<TAB>query<TAB>referer; a role other than the administrator's is refused
+c48	administrator
+c48	editor
+c48	author
+c48	contributor
+c48	subscriber
+c48tt1	administrator
+c48tt1head	administrator
+c48tt1plain	administrator
+c48tt1logo	administrator
+c48tt1bare	administrator
+c48opts	administrator
+c48	administrator	?changeset_uuid=00000000-0000-4000-8000-000000000001
+c48	administrator	?changeset_uuid=not-a-uuid
+c48	administrator	?url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D1
+c48	administrator	?url=http%3A%2F%2Fevil.test%2F
+c48	administrator	?return=http%3A%2F%2F127.0.0.1%3A8081%2Fwp-admin%2Fthemes.php
+c48	administrator	?return=http%3A%2F%2Fevil.test%2F
+c48	administrator	?autofocus%5Bsection%5D=title_tagline&autofocus%5Bpanel%5D%5B%5D=x&autofocus%5Bcontrol%5D=blogname&autofocus%5Bother%5D=y

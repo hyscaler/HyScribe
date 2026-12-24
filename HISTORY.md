@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: The Customizer's screen refuses as PHP does
+
+- `/hs-admin/customize` answers a user who cannot customize with PHP's 403 and an invalid `changeset_uuid` with its 500, as recorded by `reference/customize/golden.sh`; for an administrator the page itself is not built yet and the screen answers 501, and no menu, toolbar or Themes link leads to it.
+
 ## 2026-12-24: A theme's Customizer registrations
 
 - ADR 0037 sets out the Customizer's port in stages (registration, the screen for core's sections, the Menus and Widgets panels with a theme's own controls) and the rules for its preview: values previewed for one user's request never reach another visitor or a cache. PHP's `get_theme_mod()` never reads a setting's registered default (only its own argument), so the registry serves the Customizer's screen, preview and saves, not the front end

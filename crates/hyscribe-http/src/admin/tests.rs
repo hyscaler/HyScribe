@@ -993,6 +993,59 @@ async fn the_site_editor_s_redirects_and_refusals() {
     assert_eq!(golden.lines().count(), 44);
 }
 
+/// The Customizer of `reference/customize/golden.sh`: the refusals of the
+/// roles that cannot customize and of a changeset UUID that is none.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_s_refusals() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let golden = include_str!("../../tests/golden/customize.tsv");
+    let handle = Handle::current();
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let query = String::from_utf8(hyscribe_testkit::unhex(f[2])).unwrap();
+        let path = format!("/hs-admin/customize{query}");
+        let response = if f[1] == "administrator" {
+            get(&site, &path, "127.0.0.1:8081", &cookies).await
+        } else {
+            let (site, handle) = (Arc::clone(&site), handle.clone());
+            tokio::task::spawn_blocking(move || {
+                let reads = LoginReads::new(&site, handle, now());
+                let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+                let url = format!("http://h{path}");
+                screen(
+                    &admin,
+                    "/hs-admin/customize",
+                    &path,
+                    &url,
+                    "http://h",
+                    &Browser::default(),
+                )
+                .unwrap()
+            })
+            .await
+            .unwrap()
+        };
+        assert_eq!(response.status().as_str(), f[4], "{line}");
+        let php = String::from_utf8(hyscribe_testkit::unhex(f[5])).unwrap();
+        assert_eq!(page_of(response).await, php, "{}", f[1]);
+    }
+    assert_eq!(golden.lines().count(), 5);
+    // Another shape of the argument: a key is sanitized first, an array is none.
+    for (query, status) in [
+        ("?changeset_uuid=00000000-0000-4000-8000-00000000000G", 500),
+        ("?changeset_uuid[]=1", 500),
+        ("?changeset_uuid=", 500),
+        ("?changeset_uuid=00000000-0000-4000-8000-0000000000012", 500),
+        ("?changeset_uuid=00000000-0000-4000-8000", 500),
+        ("?changeset_uuid=ABCDEF01-0000-4000-8000-000000000001", 501),
+    ] {
+        let path = format!("/hs-admin/customize{query}");
+        let response = get(&site, &path, "127.0.0.1:8081", &cookies).await;
+        assert_eq!(response.status().as_u16(), status, "{query}");
+    }
+}
+
 /// `php` and `page` are the same but for their preloads, of which `page`
 /// has those it serves: the REST API has no plugins route.
 fn only_served_preloads(php: &str, page: &str) {

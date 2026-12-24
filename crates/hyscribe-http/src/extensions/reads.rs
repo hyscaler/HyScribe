@@ -893,6 +893,7 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
     });
     let args = TermArgs {
         include,
+        exclude: Vec::new(),
         taxonomy,
         parent,
         child_of,

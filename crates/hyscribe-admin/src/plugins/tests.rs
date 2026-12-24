@@ -605,7 +605,7 @@ fn an_offered_update_is_made_from_the_row_where_it_may_be() {
     let on = row("x30on:administrator");
     let link = "<a href=\"update?action=upgrade-plugin&amp;plugin=hyscribe-test%2Fhyscribe-test.php&amp;_wpnonce=";
     let at = on.find(link).expect(&on);
-    let tail = &on[at..];
+    let tail = on.get(at..).expect(&on);
     assert!(
         tail.contains(
             "\" class=\"update-link\" aria-label=\"Update HyScribe Test now\">update now</a>.</p>"

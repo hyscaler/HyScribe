@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: RSS and Navigation Menu widgets, REST hooks, nested shortcodes
+
+- The RSS widget and the Navigation Menu widget print as PHP's `widget()` does, with `rss_widget_feed_link` and `widget_nav_menu_args` for extensions. The RSS widget shares the RSS block's feed cache and outbound fetch; the Navigation Menu widget shares `wp_nav_menu()`'s renderer and its rules for draft, private and deleted items.
+- REST requests fire `wp_loaded` and `rest_api_init` and the `parse_request` callbacks below priority 10 for extensions that hook them, in PHP's order.
+- `do_shortcode()` inside an extension's own shortcode callback runs through the host (`format::do_shortcode`, a by-name `context.get`, no WIT change): the callee runs in a further instance of the extension, up to four levels, so one component is never entered twice. Guest memory is not shared between those instances.
+
 ## 2026-12-24: Extensions that extend extensions
 
 - Checked against what the host does: hooks already cross between extensions as text, numbers and JSON, each callee under its own grants, time and memory, never entered twice (so a loop ends at its first repeat), with its faults reported under its own slug. A parent's port applies a filter named after each component (a form tag, a widget's controls and render) and an add-on's port answers it, which covers the shapes of Contact Form 7, Elementor and Divi add-ons without a new call

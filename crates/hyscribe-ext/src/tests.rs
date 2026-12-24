@@ -742,6 +742,11 @@ impl Site for TestSite {
                 fails(&content)?;
                 text(&format!("{content} {}", tags.join(",")))
             }
+            ContextCall::DoShortcode(content) => {
+                let content = String::from_utf8_lossy(content);
+                fails(&content)?;
+                text(&format!("done {content}"))
+            }
             ContextCall::Hash(data, scheme) => {
                 text(&format!("{} under {scheme}", String::from_utf8_lossy(data)))
             }
@@ -2373,6 +2378,21 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         Some(text(r#"<b class="ext-code">{"id":5}|"inner"|"ext"</b>"#))
     );
     assert_eq!(request.shortcode("gallery", Value::Null, Value::Null), None);
+    // Its content handed to the site's `do_shortcode()`, or an error that
+    // leaves the tag as written.
+    let nest = Value::Array(vec![(Key::String("nest".into()), Value::Int(1))]);
+    assert_eq!(
+        request.shortcode("ext", nest.clone(), text("[ext]")),
+        Some(text("<u>done [ext]</u>"))
+    );
+    assert_eq!(request.shortcode("ext", nest.clone(), text("fail")), None);
+    assert_eq!(
+        request.shortcode("ext", nest.clone(), Value::Null),
+        Some(text("<u>done </u>"))
+    );
+    let large = Value::String(vec![b'a'; (8 << 20) + 1]);
+    let other = loaded.request(&TestSite::new());
+    assert_eq!(other.shortcode("ext", nest, large), None);
     assert_eq!(
         request.block(0, 0, [Value::Null, text("c"), Value::Bool(false)]),
         Some(text(r#"<div>[Null, Text("c"), Bool(false)]</div>"#))
@@ -2823,9 +2843,9 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     Ok(())
 }
 
-/// `wp_loaded`, `wp` and `shutdown` reach the extension with the request's
-/// query vars: it may redirect on the first two, answer no body on any, and
-/// answer nothing on the last.
+/// `wp_loaded`, `rest_api_init`, `wp` and `shutdown` reach the extension with
+/// the request's query vars: it may redirect on `wp_loaded` and `wp`, answer
+/// no body on any, and answer nothing on the last.
 #[test]
 fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
@@ -2840,7 +2860,7 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into());
     // Not asked for: nothing is logged and nothing answered.
     request.set_query_vars(BTreeMap::new());
-    for hook in ["wp_loaded", "wp", "shutdown"] {
+    for hook in ["wp_loaded", "rest_api_init", "wp", "shutdown"] {
         request.action_between(hook, &[], all);
         assert_eq!(request.answer(), None, "{hook}");
     }
@@ -2857,10 +2877,15 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     request.action("wp", &[]);
     assert_eq!(request.answer(), Some(away));
     asked("1");
+    request.action("rest_api_init", &[]);
+    assert_eq!(request.answer(), None);
+    let log = site.option("ext_life");
+    assert_eq!(log, Some(text("rest_api_init 0,2,2,0,0,3,0,1\n")));
+    asked("1");
     request.action("shutdown", &[]);
     assert_eq!(request.answer(), None);
     let log = site.option("ext_life");
-    assert_eq!(log, Some(text("shutdown 0,2,0,0,3,0,2\n")));
+    assert_eq!(log, Some(text("shutdown 0,2,2,0,0,3,0,2\n")));
     // A body answers on neither, and a redirect on the first two only.
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let body = denied("parse_request or template_redirect or wp_ajax_* or load-*");

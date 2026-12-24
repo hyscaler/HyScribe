@@ -41,6 +41,11 @@ impl<'a> Rendering<'a> {
         renderer.apply_the_content(&post.content, &THE_CONTENT_PRIORITIES)
     }
 
+    /// `do_shortcode( $content )`.
+    pub fn do_shortcode(&mut self, content: &[u8]) -> Vec<u8> {
+        self.renderer.do_shortcode(content)
+    }
+
     /// `render_block()` of the block `name` with `attributes` and nothing
     /// inside, as the block renderer builds it, with the post `post` the
     /// global one.

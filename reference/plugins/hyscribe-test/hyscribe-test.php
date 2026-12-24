@@ -1392,8 +1392,8 @@ function hyscribe_test_form() {
 }
 
 // The request's lifecycle hooks, for a request with `ext_life` set: the
-// option `ext_life` gains a line for each of wp_loaded, wp and shutdown it
-// hears, with how many times each hook of the request had fired by then; the
+// option `ext_life` gains a line for each of wp_loaded, rest_api_init, wp and
+// shutdown it hears, with how many times each hook of the request had fired by then; the
 // value `loaded` or `wp` ends the request there with a redirect, as a form
 // handler's does.
 //
@@ -1433,6 +1433,7 @@ function hyscribe_test_send( $where, $flags ) {
 
 foreach ( array(
 	array( 'wp_loaded', 10, 'loaded' ),
+	array( 'rest_api_init', 10, 'rest' ),
 	array( 'wp', 10, 'wp' ),
 	array( 'shutdown', 10, 'shutdown' ),
 	array( 'shutdown', 0, 'shutdown0' ),
@@ -1456,7 +1457,7 @@ foreach ( array(
 			}
 			$hyscribe_test_hook = $hyscribe_test_hook[0];
 			$seen = array();
-			foreach ( array( 'init', 'wp_loaded', 'parse_request', 'send_headers', 'wp', 'template_redirect', 'shutdown' ) as $name ) {
+			foreach ( array( 'init', 'wp_loaded', 'rest_api_init', 'parse_request', 'send_headers', 'wp', 'template_redirect', 'shutdown' ) as $name ) {
 				$seen[] = did_action( $name );
 			}
 			update_option( 'ext_life', get_option( 'ext_life', '' ) . $hyscribe_test_hook . ' ' . implode( ',', $seen ) . "\n", false );
@@ -1865,6 +1866,10 @@ add_shortcode(
 			$id = get_the_ID();
 			return '<i class="ext-ctx">in_the_loop=' . var_export( in_the_loop(), true ) . ';get_the_ID=' . var_export( $id, true )
 				. ';is_singular=' . var_export( is_singular(), true ) . ';REQUEST_URI=' . esc_html( wp_unslash( $_SERVER['REQUEST_URI'] ) ) . '</i>';
+		}
+		// Its content expanded by `do_shortcode()`, the shortcodes inside it too.
+		if ( isset( $atts['nest'] ) ) {
+			return '<u>' . do_shortcode( $content ) . '</u>';
 		}
 		// An attachment's image, made where the shortcode runs.
 		if ( isset( $atts['img'] ) ) {

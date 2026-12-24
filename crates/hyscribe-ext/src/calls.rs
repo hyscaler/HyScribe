@@ -4598,6 +4598,22 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
             let call = ContextCall::StripShortcodes(text(content)?, tags);
             site.context(&call, &no_posts).map_err(failed)
         }
+        // `do_shortcode( $content )` in a request: core's tags and every
+        // active extension's, the caller's own in a further instance of it.
+        ("do_shortcode", [content]) => {
+            let content = text(content)?;
+            if content.len() > MAX_CONTENT {
+                return Err(SdkError::Invalid("do_shortcode takes at most 8 MiB".into()));
+            }
+            let (site, _, _) = state.live()?;
+            let expanded = site
+                .context(&ContextCall::DoShortcode(content), &no_posts)
+                .map_err(failed)?;
+            match expanded.to_php_string().len() > MAX_CONTENT {
+                true => Err(SdkError::Failed("the shortcodes made over 8 MiB".into())),
+                false => Ok(expanded),
+            }
+        }
         // A scheme of the plugin's own; `auth` and a scheme that is no
         // string go on to the site, which refuses all but `auth`.
         ("wp_hash", [data, Value::String(scheme)]) if scheme != b"auth" => {

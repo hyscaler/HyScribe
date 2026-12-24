@@ -28,6 +28,7 @@ const CONTEXT: u32 = 92;
 const USER_META: u32 = 93;
 const BASICS: u32 = 97;
 const TRAP: u32 = 1;
+const NOTHING: u32 = 98;
 const BATCH_ECHO: u32 = 120;
 const BATCH_COUNT: u32 = 121;
 
@@ -114,6 +115,7 @@ fn registered() -> Vec<PluginRoute> {
             (OPEN, USER_META),
             "{}".into(),
         ),
+        (at("/nothing"), &["GET"], (OPEN, NOTHING), "{}".into()),
     ];
     let routes = each
         .into_iter()
@@ -198,6 +200,7 @@ fn test_extension(callback: u32, args: &[Value], user: u64) -> Option<Value> {
         OPEN => Value::Bool(true),
         // The fixture's subscriber is the one role without `edit_posts`.
         EDITOR => Value::Bool(user != 0 && user != 704),
+        NOTHING => Value::Null,
         CLOSED => Value::Bool(false),
         DENIED => error("ext_denied", "Not for you.", 403),
         FAIL => error("ext_failed", "It failed.", 409),
@@ -264,7 +267,7 @@ fn with(plugins: &'static dyn Plugins, pretty: bool) -> Oracle {
 #[test]
 fn the_test_extension_s_routes_answer_as_php() {
     let cases = rest_cases(include_str!("../../tests/golden/extension.tsv"));
-    assert_eq!(cases.len(), 6 * 79 + 29);
+    assert_eq!(cases.len(), 6 * 83 + 29);
     let mut fatal = 0;
     let site_s = [
         "/ext/v1/query/",

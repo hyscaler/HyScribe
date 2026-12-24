@@ -2816,6 +2816,18 @@ add_action(
 				'permission_callback' => '__return_true',
 			)
 		);
+		// A route that answers 204 with data, which WordPress sends with no body.
+		register_rest_route(
+			'ext/v1',
+			'/gone',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function () {
+					return new WP_REST_Response( array( 'kept' => 'data' ), 204 );
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
 		// Its store's routes, where its own nonce keeps the logged in user.
 		register_rest_route(
 			'ext/store',

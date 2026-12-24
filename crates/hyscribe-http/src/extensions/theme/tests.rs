@@ -2289,6 +2289,8 @@ async fn twenty_twenty_one_s_custom_background_prints_as_php() {
         include_str!("../../../../../reference/classic-head/background/2.sql"),
         include_str!("../../../../../reference/classic-head/background/3.sql"),
         include_str!("../../../../../reference/classic-head/background/4.sql"),
+        include_str!("../../../../../reference/classic-head/background/5.sql"),
+        include_str!("../../../../../reference/classic-head/background/6.sql"),
     ];
     let mut supports = TT1_SUPPORTS.to_vec();
     supports.push(("custom-background", r#"{"default-color":"d1e4dd"}"#));
@@ -2309,7 +2311,7 @@ async fn twenty_twenty_one_s_custom_background_prints_as_php() {
         let page = String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
         page.contains("<style id=\"custom-background-css\">")
     });
-    assert_eq!(styled.count(), 8);
+    assert_eq!(styled.count(), 12);
 }
 
 /// A theme that names a callback of its own for the head's background style

@@ -214,12 +214,24 @@ impl Mods {
     }
 }
 
-/// `set_url_scheme( $url )`: an absolute `http` URL on a site served over
-/// HTTPS, as its home URL says, is `https`.
+/// `set_url_scheme( $url )` with no scheme: the request's own, the home URL's
+/// here, replaces any scheme of the trimmed URL, and a `//` one gains it.
 fn scheme_of(site: &dyn Site, url: Vec<u8>) -> Vec<u8> {
-    let secure = site.home_url().starts_with(b"https://");
-    match url.strip_prefix(b"http://") {
-        Some(rest) if secure => [&b"https://"[..], rest].concat(),
+    let scheme: &[u8] = match site.home_url().starts_with(b"https://") {
+        true => b"https",
+        false => b"http",
+    };
+    let trimmed = hyscribe_phpser::php_trim(&url);
+    let url = match trimmed.starts_with(b"//") {
+        true => [&b"http:"[..], trimmed].concat(),
+        false => trimmed.to_vec(),
+    };
+    let word = url
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
+        .count();
+    match url.get(word..).and_then(|rest| rest.strip_prefix(b"://")) {
+        Some(rest) if word > 0 => [scheme, b"://", rest].concat(),
         _ => url,
     }
 }

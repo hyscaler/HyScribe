@@ -19,6 +19,7 @@ use crate::content::wp_link_pages;
 use crate::core_blocks::{Look, Style, Thread, comments_open_at, open_comment_form};
 use crate::excerpt::EXCERPT_LENGTH;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, wptexturize};
+use crate::global::{Global, publishing};
 use crate::media::Loading;
 use crate::permalinks::{Permalinks, author_posts_url, feed_link, permalink, term_link};
 use crate::post::{post_class, the_title};
@@ -296,7 +297,15 @@ impl Classic {
                     block: None,
                 };
                 let post = self.needs_post(request)?;
-                open_comment_form(&self.renderer(scope, post).context, Some(post), &look)
+                let global = Global {
+                    post: Some(post.id),
+                    in_the_loop: self.in_the_loop,
+                    in_the_content: false,
+                };
+                let renderer = self.renderer(scope, post);
+                publishing(global, || {
+                    open_comment_form(&renderer.context, Some(post), &look)
+                })
             }
             ("the_archive_title", 0..=2) => {
                 let title = self.archive_title(scope);

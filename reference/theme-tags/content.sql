@@ -63,7 +63,7 @@ INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, p
   (964, 1, '2026-10-20 10:00:00', '2026-10-20 10:00:00', '<p>One</p><!--more--><p>Two</p><!--nextpage--><p>Three</p>', '',
     '', 'publish', 'closed', 'closed', '', '964', '', '', '2026-10-20 10:00:00', '2026-10-20 10:00:00', '', 0,
     'http://127.0.0.1:8081/?p=964', 0, 'post', '', 0),
-  (965, 1, '2026-10-19 10:00:00', '2026-10-19 10:00:00', '<p>Hidden</p>', 'Locked', '', 'publish', 'closed', 'open',
+  (965, 1, '2026-10-19 10:00:00', '2026-10-19 10:00:00', '<p>Hidden</p>', 'Locked', '', 'publish', 'open', 'open',
     'secret', 'locked', '', '', '2026-10-19 10:00:00', '2026-10-19 10:00:00', '', 0,
     'http://127.0.0.1:8081/?p=965', 0, 'post', '', 0);
 INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALUES (964, 1, 0), (965, 1, 0);

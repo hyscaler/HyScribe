@@ -521,7 +521,7 @@ pub fn image_src(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<u8>, i
     if width == 0 && height == 0 && isset("width") && isset("height") {
         (width, height) = dimensions(&meta);
     }
-    let (width, height) = constrain_for_editor(site, width, height, size);
+    let (width, height) = constrain_for_editor(site, (width, height), size, false);
     Some((url, width, height, intermediate))
 }
 
@@ -571,18 +571,33 @@ fn dimensions(image: &Value) -> (i64, i64) {
     (get("width"), get("height"))
 }
 
-/// `image_constrain_size_for_editor()` of a named size, the same in the
-/// `edit` context as in `display`.
+/// `image_constrain_size_for_editor()` of a named size in the `display`
+/// context.
 pub fn image_constrain_size_for_editor(
     site: &dyn Site,
     (width, height): (i64, i64),
     size: &str,
 ) -> (i64, i64) {
-    constrain_for_editor(site, width, height, Size::Named(size))
+    constrain_for_editor(site, (width, height), Size::Named(size), false)
 }
 
-/// `image_constrain_size_for_editor()` in the `display` context.
-fn constrain_for_editor(site: &dyn Site, width: i64, height: i64, size: Size<'_>) -> (i64, i64) {
+/// `image_constrain_size_for_editor()` in the `edit` context, which also
+/// narrows a size a theme or an extension added to the content width.
+pub fn image_constrain_size_for_edit(
+    site: &dyn Site,
+    (width, height): (i64, i64),
+    size: &str,
+) -> (i64, i64) {
+    constrain_for_editor(site, (width, height), Size::Named(size), true)
+}
+
+/// `image_constrain_size_for_editor()`, in the `edit` context when `edit`.
+fn constrain_for_editor(
+    site: &dyn Site,
+    (width, height): (i64, i64),
+    size: Size<'_>,
+    edit: bool,
+) -> (i64, i64) {
     let size = match size {
         Size::Named(size) => size,
         Size::Dimensions {
@@ -611,7 +626,14 @@ fn constrain_for_editor(site: &dyn Site, width: i64, height: i64, size: Size<'_>
         // The sizes a theme or an extension added, and then the two core adds
         // with `add_image_size()` when none registered the name again.
         _ => match hyscribe_model::image_sizes::find(&site.added_image_sizes(), size) {
-            Some(added) => (i64::from(added.width), i64::from(added.height)),
+            Some(added) => {
+                let width = i64::from(added.width);
+                // Only in the admin: a theme's authors know what they do.
+                match site.content_width() {
+                    content if content > 0 && edit => (width.min(content), i64::from(added.height)),
+                    _ => (width, i64::from(added.height)),
+                }
+            }
             None => match size {
                 "1536x1536" => (1536, 1536),
                 "2048x2048" => (2048, 2048),

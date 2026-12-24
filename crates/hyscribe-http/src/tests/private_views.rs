@@ -372,33 +372,48 @@ async fn the_editor_s_preloads_name_the_theme_served() {
     );
 }
 
-/// A `pagename` finds pages only: an attachment at the path, even one
-/// stored as published or private, is no page for a visitor or a user, and
-/// the request goes on to the guess as it did before users were read.
+/// A `pagename` also finds an attachment at the path, as PHP's
+/// `get_page_by_path()` does: a published one answers with its page. A private
+/// one, or one under a draft or a private page, is not found.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pagename_finds_no_attachment() {
+async fn a_pagename_finds_a_published_attachment_only() {
     let _saves = SAVES.lock().await;
     let db = database().await;
     let dir = tempfile::tempdir().unwrap();
-    let stray = "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
-                 post_title, post_excerpt, post_status, post_name, to_ping, pinged, \
-                 post_content_filtered, post_type, post_mime_type) VALUES \
-                 (960, 1, '2026-11-06 10:00:00', '2026-11-06 10:00:00', '', 'Stray file', '', \
-                 'publish', 'stray-file', '', '', '', 'attachment', 'image/png'), \
-                 (961, 1, '2026-11-06 11:00:00', '2026-11-06 11:00:00', '', 'Kept file', '', \
-                 'private', 'kept-file', '', '', '', 'attachment', 'image/png')";
-    execute(&db, stray).await;
+    let rows = [
+        (960, "publish", "stray-file", "attachment", 0),
+        (961, "private", "kept-file", "attachment", 0),
+        (962, "draft", "draft-page", "page", 0),
+        (963, "inherit", "on-draft", "attachment", 962),
+        (964, "private", "private-page", "page", 0),
+        (965, "inherit", "on-private", "attachment", 964),
+    ];
+    let rows = rows.map(|(id, status, name, kind, parent)| {
+        format!(
+            "({id}, 1, '2026-11-06 10:00:00', '2026-11-06 10:00:00', '', '{name}', '', \
+             '{status}', '{name}', '', '', '', '{kind}', 'image/png', {parent})"
+        )
+    });
+    let insert = format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+         post_title, post_excerpt, post_status, post_name, to_ping, pinged, \
+         post_content_filtered, post_type, post_mime_type, post_parent) VALUES {}",
+        rows.join(", ")
+    );
+    execute(&db, &insert).await;
     let site = site(&db, dir.path(), "").await;
     let admin = logged_in(&site, "admin").await;
     let now = crate::now();
     for cookie in ["", admin.as_str()] {
         let published = view(&site, "/?pagename=stray-file", cookie, now).await;
-        assert_eq!(published.status, StatusCode::MOVED_PERMANENTLY, "{cookie}");
-        assert_eq!(
-            header_of(&published.headers, header::LOCATION),
-            "http://127.0.0.1:8081/?attachment_id=960"
-        );
-        let private = view(&site, "/?pagename=kept-file", cookie, now).await;
-        assert_eq!(private.status, StatusCode::NOT_FOUND, "{cookie}");
+        assert_eq!(published.status, StatusCode::OK, "{cookie}");
+        for path in [
+            "kept-file",
+            "draft-page/on-draft",
+            "private-page/on-private",
+        ] {
+            let hidden = view(&site, &format!("/?pagename={path}"), cookie, now).await;
+            assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{path} {cookie}");
+        }
     }
 }

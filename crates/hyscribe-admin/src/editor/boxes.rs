@@ -78,13 +78,13 @@ fn sort_into(boxes: &mut Vec<ExtBox>, id: &str, context: &str) {
     let Some(at) = boxes.iter().position(|b| b.id == id) else {
         return;
     };
-    if boxes[at].priority != "sorted" {
-        let mut moved = boxes.remove(at);
-        moved.context = context.into();
-        moved.priority = "sorted".into();
-        boxes.push(moved);
-    } else if boxes[at].context == context {
-        boxes.remove(at);
+    let mut held = boxes.remove(at);
+    if held.priority != "sorted" {
+        held.context = context.into();
+        held.priority = "sorted".into();
+        boxes.push(held);
+    } else if held.context != context {
+        boxes.insert(at, held);
     }
 }
 

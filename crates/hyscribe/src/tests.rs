@@ -1981,7 +1981,7 @@ fn plugin_install() {
         "error: no signature {path}.minisig beside it; a package without a signature this site trusts installs only with --unsigned\n"
     );
     assert_eq!(unsigned.err, why);
-    let newer = hyscribe_testkit::hyx::importing("0.10.0", "unknown");
+    let newer = hyscribe_testkit::hyx::importing("0.11.0", "unknown");
     let incompatible = hyscribe_testkit::hyx::zip(&[
         ("hyscribe.ext.toml", manifest, true),
         ("extension.wasm", &newer, true),
@@ -1992,7 +1992,7 @@ fn plugin_install() {
     assert!(
         refused
             .err
-            .contains("built for SDK 0.10.0, this HyScribe supports up to SDK 0.9")
+            .contains("built for SDK 0.11.0, this HyScribe supports up to SDK 0.10")
     );
     std::fs::write(&file, package).unwrap();
     let output = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());

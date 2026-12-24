@@ -1323,11 +1323,11 @@ async fn a_failed_activation_writes_nothing() {
             matches!(failed, Ok(Answer::Redirect(ref at)) if reasoned(at).is_some_and(|why| why.starts_with("it "))),
             "{failed:?}"
         );
-        let newer = hyscribe_testkit::hyx::importing("0.10.0", "unknown");
+        let newer = hyscribe_testkit::hyx::importing("0.11.0", "unknown");
         std::fs::write(folder.join("extension.wasm"), newer).unwrap();
         let path = Some(dir.path().to_path_buf());
         let newer = answer((&writer, &mut *conn), b"activate", &get, path).await;
-        let why = "it was not loaded: built for SDK 0.10.0, this HyScribe supports up to SDK 0.9";
+        let why = "it was not loaded: built for SDK 0.11.0, this HyScribe supports up to SDK 0.10";
         assert!(
             matches!(&newer, Ok(Answer::Redirect(at)) if reasoned(at).as_deref() == Some(why)),
             "{newer:?}"

@@ -1484,13 +1484,12 @@ impl Shared {
             return Err("a Help panel is set for the extension's own page".into());
         }
         if let Some(tab) = tab {
-            let held = help.tabs.iter_mut().find(|held| held.id == tab.id);
-            match held {
-                Some(held) => *held = tab,
-                None if help.tabs.len() >= MAX_HELP_TABS => {
-                    return Err(format!("a page has at most {MAX_HELP_TABS} help tabs"));
-                }
-                None => help.tabs.push(tab),
+            if let Some(held) = help.tabs.iter_mut().find(|held| held.id == tab.id) {
+                *held = tab;
+            } else if help.tabs.len() >= MAX_HELP_TABS {
+                return Err(format!("a page has at most {MAX_HELP_TABS} help tabs"));
+            } else {
+                help.tabs.push(tab);
             }
         }
         if sidebar.is_some() {

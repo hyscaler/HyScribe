@@ -2988,6 +2988,10 @@ fn term_where(mut sql: Sql, query: &TermQuery) -> Sql {
     if let Some(search) = &query.search {
         search_terms(&mut sql, search);
     }
+    if let Some(name) = &query.name_like {
+        sql.push(" AND t.name LIKE ?");
+        sql.bind(Bind::Text(like(name)));
+    }
     if !query.objects.is_empty() {
         sql.push(" AND tr.object_id IN (");
         list(&mut sql, query.objects.iter().copied().map(Bind::Int));

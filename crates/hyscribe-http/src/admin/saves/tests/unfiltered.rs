@@ -82,6 +82,12 @@ impl Acting for Unfiltered {
     fn widget_form(&self, _: &str, _: Option<(&str, &Value)>, _: &[u8]) -> Option<String> {
         unreachable!()
     }
+    fn theme_name(&self) -> String {
+        unreachable!()
+    }
+    fn registered_menus(&self) -> Vec<(String, String)> {
+        unreachable!()
+    }
     fn feed_link(&self, _: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
         unreachable!()
     }

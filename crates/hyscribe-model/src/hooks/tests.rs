@@ -491,6 +491,97 @@ fn printing_actions_run_core_among_the_extensions_by_priority() {
     assert_eq!(seen(&fixed), [fired]);
 }
 
+/// Runs an extension's callbacks at 10 and at 20, logging into `seen`.
+struct Acting(Arc<Mutex<Vec<String>>>);
+
+impl Dispatch for Acting {
+    fn attached(&self, hook: &str) -> bool {
+        hook != "unattached"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn acting(&self, _: &str, args: &[Value], core: &mut dyn FnMut(Option<i32>)) {
+        let given = args.first().map(Value::to_php_string).unwrap_or_default();
+        let push = |entry: String| {
+            if let Ok(mut seen) = self.0.lock() {
+                seen.push(entry);
+            }
+        };
+        core(Some(10));
+        let given = String::from_utf8_lossy(&given);
+        push(format!("[e10:{given}]"));
+        core(Some(20));
+        push("[e20]".into());
+        core(None);
+    }
+}
+
+/// Core's callbacks, out of order: each records its name in `seen`.
+fn core_actions(seen: &Arc<Mutex<Vec<String>>>) -> Vec<CoreAction<'static>> {
+    let at = |priority: i32, name: &'static str| -> CoreAction<'static> {
+        let seen = seen.clone();
+        (
+            priority,
+            Box::new(move || {
+                if let Ok(mut seen) = seen.lock() {
+                    seen.push(name.into());
+                }
+            }),
+        )
+    };
+    vec![
+        at(10, "c10a"),
+        at(1, "c1"),
+        at(10, "c10b"),
+        at(20, "c20"),
+        at(99, "c99"),
+    ]
+}
+
+#[test]
+fn actions_run_core_among_the_extensions_by_priority() {
+    let take = |seen: &Arc<Mutex<Vec<String>>>| {
+        seen.lock()
+            .map(|mut seen| std::mem::take(&mut *seen))
+            .unwrap_or_default()
+    };
+    let log = Arc::new(Mutex::new(Vec::new()));
+    do_action_among("delete_post", &[], core_actions(&log));
+    assert_eq!(take(&log), ["c1", "c10a", "c10b", "c20", "c99"]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Acting(log.clone()));
+    scoped(&dispatch, || {
+        do_action_among("delete_post", &[&"a"], core_actions(&log));
+    });
+    assert_eq!(
+        take(&log),
+        ["c1", "c10a", "c10b", "[e10:a]", "c20", "[e20]", "c99"]
+    );
+    // Unattached, or with an argument that does not cross: core's only.
+    for (hook, args) in [
+        ("unattached", Vec::<&dyn Any>::new()),
+        ("delete_post", vec![&1_u8 as &dyn Any]),
+    ] {
+        scoped(&dispatch, || {
+            do_action_among(hook, &args, core_actions(&log));
+        });
+        assert_eq!(take(&log), ["c1", "c10a", "c10b", "c20", "c99"]);
+    }
+    // A dispatcher without `acting` runs the action, core's after.
+    let (fixed, dispatch) = fixed(Value::Null);
+    let steps = core_actions(&log);
+    scoped(&dispatch, || {
+        do_action_among("delete_term", &[&2_i64], steps);
+    });
+    assert_eq!(take(&log), ["c1", "c10a", "c10b", "c20", "c99"]);
+    let fired = ("delete_term".to_string(), Value::Null, vec![Value::Int(2)]);
+    assert_eq!(seen(&fixed), [fired]);
+}
+
 /// An extension filtering at 9 (or answering what is not text, with `true`),
 /// and a core callback it took off.
 struct Filtering(bool);

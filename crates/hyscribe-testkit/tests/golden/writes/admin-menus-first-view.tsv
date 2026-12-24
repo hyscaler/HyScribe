@@ -1,0 +1,67 @@
+# The rows PHP WordPress writes for the action admin-menus-first-view (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 02:58:31 to 2026-12-22 02:58:31 UTC.
+# %wp_posts:1% is 63.
+# %wp_posts:2% is 64.
+# %wp_posts:3% is 65.
+# %wp_posts:4% is 66.
+# %wp_posts:5% is 67.
+# %wp_postmeta:1% is 481.
+# %wp_postmeta:2% is 482.
+# %wp_postmeta:3% is 483.
+# %wp_postmeta:4% is 484.
+# %wp_postmeta:5% is 485.
+# %wp_postmeta:6% is 486.
+# %wp_postmeta:7% is 487.
+# %wp_postmeta:8% is 488.
+# %wp_postmeta:9% is 489.
+# %wp_postmeta:10% is 490.
+# %wp_postmeta:11% is 491.
+# %wp_postmeta:12% is 492.
+# %wp_postmeta:13% is 493.
+# %wp_postmeta:14% is 494.
+# %wp_postmeta:15% is 495.
+# %wp_postmeta:16% is 496.
+# %wp_postmeta:17% is 497.
+# %wp_postmeta:18% is 498.
+# %wp_postmeta:19% is 499.
+# %wp_postmeta:20% is 500.
+# %wp_postmeta:21% is 501.
+# %wp_postmeta:22% is 502.
+# %wp_postmeta:23% is 503.
+# %wp_postmeta:24% is 504.
+# %wp_postmeta:25% is 505.
+# %wp_postmeta:26% is 506.
+# %wp_postmeta:27% is 507.
+# %wp_postmeta:28% is 508.
+# %wp_postmeta:29% is 509.
+# %wp_postmeta:30% is 510.
+# %wp_postmeta:31% is 511.
+# %wp_postmeta:32% is 512.
+# %wp_postmeta:33% is 513.
+# %wp_postmeta:34% is 514.
+# %wp_postmeta:35% is 515.
+# %wp_postmeta:36% is 516.
+# %wp_postmeta:37% is 517.
+# %wp_postmeta:38% is 518.
+# %wp_postmeta:39% is 519.
+# %wp_postmeta:40% is 520.
+# %wp_terms:1% is 25.
+# %wp_terms:2% is 26.
+# %wp_term_taxonomy:1% is 25.
+# %wp_term_taxonomy:2% is 26.
+# %wp_options:1% is 144.
+# %wp_usermeta:1% is 17.
+# %wp_usermeta:2% is 18.
+# %wp_usermeta:3% is 19.
+wp_usermeta	%wp_usermeta:1%	+	meta_key	nav_menu_recently_edited
+wp_usermeta	%wp_usermeta:1%	+	meta_value	%wp_terms:1%
+wp_usermeta	%wp_usermeta:1%	+	umeta_id	%wp_usermeta:1%
+wp_usermeta	%wp_usermeta:1%	+	user_id	1
+wp_usermeta	%wp_usermeta:2%	+	meta_key	managenav-menuscolumnshidden
+wp_usermeta	%wp_usermeta:2%	+	meta_value	a:5:{i:0;s:11:"link-target";i:1;s:11:"css-classes";i:2;s:3:"xfn";i:3;s:11:"description";i:4;s:15:"title-attribute";}
+wp_usermeta	%wp_usermeta:2%	+	umeta_id	%wp_usermeta:2%
+wp_usermeta	%wp_usermeta:2%	+	user_id	1
+wp_usermeta	%wp_usermeta:3%	+	meta_key	metaboxhidden_nav-menus
+wp_usermeta	%wp_usermeta:3%	+	meta_value	a:2:{i:0;s:12:"add-post_tag";i:1;s:15:"add-post_format";}
+wp_usermeta	%wp_usermeta:3%	+	umeta_id	%wp_usermeta:3%
+wp_usermeta	%wp_usermeta:3%	+	user_id	1

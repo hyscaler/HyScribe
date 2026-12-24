@@ -40,6 +40,13 @@ pub trait Dispatch: Send + Sync {
             self.action(hook, args);
         }
     }
+    /// [`Dispatch::action`] of an action core has callbacks on: before the
+    /// callbacks of each priority, `core( Some( $priority ) )` runs core's
+    /// up to it, and `core( None )` the rest after the last.
+    fn acting(&self, hook: &str, args: &[Value], core: &mut dyn FnMut(Option<i32>)) {
+        self.action(hook, args);
+        core(None);
+    }
     /// [`Dispatch::action`] of an action that prints: before the callbacks
     /// of each priority, `core( Some( $priority ) )` prints core's up to it,
     /// and `core( None )` the rest after the last; what all print, in order.
@@ -164,6 +171,10 @@ impl<'a> Core<'a> {
         }
     }
 }
+
+/// A callback core adds to an action before the extensions', at its
+/// priority.
+pub type CoreAction<'a> = (i32, Box<dyn FnOnce() + 'a>);
 
 /// A callback core adds to a filter before the extensions', at its
 /// priority: the value it answers for the value it is handed.
@@ -553,6 +564,32 @@ pub fn do_action_printing(hook: &str, args: &[&dyn Any], mut core: Vec<Core<'_>>
         .collect::<Option<Vec<_>>>();
     match (attached(hook), given) {
         (Some(dispatch), Some(given)) => dispatch.printing(hook, &given, &mut run),
+        _ => run(None),
+    }
+}
+
+/// `do_action( $hook, ...$args )` over `core` and the extensions' callbacks,
+/// core's first at a priority.
+pub fn do_action_among(hook: &str, args: &[&dyn Any], mut core: Vec<CoreAction<'_>>) {
+    #[cfg(feature = "hook-log")]
+    FIRED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(hook.to_string());
+    core.sort_by_key(|(priority, _)| *priority);
+    let mut core = core.into_iter().peekable();
+    let mut run = |upto: Option<i32>| {
+        let due = |(at, _): &CoreAction<'_>| upto.is_none_or(|upto| *at <= upto);
+        while let Some((_, step)) = core.next_if(due) {
+            step();
+        }
+    };
+    let given = args
+        .iter()
+        .map(|arg| to_php(*arg))
+        .collect::<Option<Vec<_>>>();
+    match (attached(hook), given) {
+        (Some(dispatch), Some(given)) => dispatch.acting(hook, &given, &mut run),
         _ => run(None),
     }
 }

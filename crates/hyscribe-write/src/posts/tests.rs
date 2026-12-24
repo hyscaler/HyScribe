@@ -1192,21 +1192,21 @@ async fn other_post_types_are_refused() {
     let _one = ONE_AT_A_TIME.lock().await;
     let refused = rolled_back(async |w, ctx| {
         let post = existing(w, 1).await?;
-        let menu = PostFields {
-            post_type: "nav_menu_item".into(),
+        let other = PostFields {
+            post_type: "custom_css".into(),
             ..post
         };
-        let id = w.insert_post(&menu).await?;
+        let id = w.insert_post(&other).await?;
         let updated = wp_update_post(w, ctx, id, &|_| ()).await.map(drop);
         let trashed = wp_trash_post(w, ctx, id).await.map(drop);
         let deleted = wp_delete_post(w, ctx, id, true).await.map(drop);
-        let slug = wp_unique_post_slug(w, b"x".to_vec(), (id, "publish"), "nav_menu_item", 0);
+        let slug = wp_unique_post_slug(w, b"x".to_vec(), (id, "publish"), "custom_css", 0);
         let slug = slug.await.map(drop);
-        let menu = PostArgs {
-            post_type: "nav_menu_item".into(),
+        let other = PostArgs {
+            post_type: "custom_css".into(),
             ..oracle_post("publish")
         };
-        let inserted = wp_insert_post(w, ctx, menu).await.map(drop);
+        let inserted = wp_insert_post(w, ctx, other).await.map(drop);
         Ok([updated, trashed, deleted, slug, inserted])
     })
     .await;
@@ -1507,25 +1507,6 @@ async fn what_hyscribe_does_not_port_is_refused() {
         post_type: "page".into(),
         ..oracle_post("publish")
     };
-    let menus = rolled_back(async |w, ctx| {
-        let options = b"a:1:{s:8:\"auto_add\";a:1:{i:0;i:5;}}";
-        set(w, "nav_menu_options", options).await?;
-        wp_insert_post(w, ctx, page()).await
-    })
-    .await;
-    assert!(unported(menus));
-    let menu_item = rolled_back(async |w, ctx| {
-        w.add_meta(
-            hyscribe_db::Meta::Post,
-            2,
-            "_menu_item_object_id",
-            Some(b"1"),
-        )
-        .await?;
-        wp_delete_post(w, ctx, 1, true).await
-    })
-    .await;
-    assert!(unported(menu_item));
     let looped = rolled_back(async |w, ctx| {
         let a = wp_insert_post(w, ctx, page()).await?;
         let b = wp_insert_post(
@@ -3097,4 +3078,17 @@ async fn untrashing_a_page_refuses_a_post_of_another_type() {
         async |w, ctx, id| wp_untrash_page(w, ctx, id).await.map(drop),
     )
     .await;
+}
+
+/// `current_time( 'mysql' )` in the site's time zone.
+#[tokio::test]
+async fn the_current_time_is_the_site_s() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let times = rolled_back(async |w, _| {
+        let utc = super::current_time(w, 0).await?;
+        set(w, "gmt_offset", b"2").await?;
+        Ok([utc, super::current_time(w, 0).await?])
+    });
+    let times = times.await.unwrap();
+    assert_eq!(times, ["1970-01-01 00:00:00", "1970-01-01 02:00:00"]);
 }

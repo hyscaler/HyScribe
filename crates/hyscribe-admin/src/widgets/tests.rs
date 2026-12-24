@@ -104,6 +104,9 @@ impl WidgetsSite for Role {
     /// Twenty Twenty-One's footer in the `w84` variants, with the
     /// sidebars `reference/widgets/variants.php` adds.
     fn sidebars(&self) -> Vec<Sidebar> {
+        if self.menus().is_some_and(|menus| menus.sidebar()) {
+            return vec![sidebar(&[("name", "Side"), ("id", "side")], 1)];
+        }
         if !self.variant().starts_with("w84") {
             return Vec::new();
         }
@@ -133,6 +136,14 @@ impl WidgetsSite for Role {
         sidebars
     }
     fn supports(&self, feature: &str) -> bool {
+        if let Some(menus) = self.menus() {
+            return match feature {
+                "menus" => !menus.registered().is_empty(),
+                "widgets" => menus.sidebar(),
+                "post-formats" => !crate::posts::PostsSite::post_formats(self).is_empty(),
+                _ => false,
+            };
+        }
         let classic = self.variant().starts_with("w84");
         match feature {
             "widgets" => classic,

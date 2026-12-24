@@ -19,7 +19,11 @@ mod item;
 mod menu_objects;
 mod nav_menu;
 
-pub use nav_menu::{NavMenu, NavMenuArgs, Printed, privacy_policy_url, wp_nav_menu};
+pub use nav_menu::{
+    NavMenu, NavMenuArgs, Printed, nav_menu_item_fields, privacy_policy_url, wp_nav_menu,
+};
+
+pub use item::{post_type_label, taxonomy_label};
 
 use item::Skip;
 

@@ -1,0 +1,111 @@
+# The rows PHP WordPress writes for the action admin-menus-delete-item (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 02:58:31 to 2026-12-22 02:58:31 UTC.
+# %wp_posts:1% is 58.
+# %wp_posts:2% is 59.
+# %wp_posts:3% is 60.
+# %wp_posts:4% is 61.
+# %wp_posts:5% is 62.
+# %wp_postmeta:1% is 441.
+# %wp_postmeta:2% is 442.
+# %wp_postmeta:3% is 443.
+# %wp_postmeta:4% is 444.
+# %wp_postmeta:5% is 445.
+# %wp_postmeta:6% is 446.
+# %wp_postmeta:7% is 447.
+# %wp_postmeta:8% is 448.
+# %wp_postmeta:9% is 449.
+# %wp_postmeta:10% is 450.
+# %wp_postmeta:11% is 451.
+# %wp_postmeta:12% is 452.
+# %wp_postmeta:13% is 453.
+# %wp_postmeta:14% is 454.
+# %wp_postmeta:15% is 455.
+# %wp_postmeta:16% is 456.
+# %wp_postmeta:17% is 457.
+# %wp_postmeta:18% is 458.
+# %wp_postmeta:19% is 459.
+# %wp_postmeta:20% is 460.
+# %wp_postmeta:21% is 461.
+# %wp_postmeta:22% is 462.
+# %wp_postmeta:23% is 463.
+# %wp_postmeta:24% is 464.
+# %wp_postmeta:25% is 465.
+# %wp_postmeta:26% is 466.
+# %wp_postmeta:27% is 467.
+# %wp_postmeta:28% is 468.
+# %wp_postmeta:29% is 469.
+# %wp_postmeta:30% is 470.
+# %wp_postmeta:31% is 471.
+# %wp_postmeta:32% is 472.
+# %wp_postmeta:33% is 473.
+# %wp_postmeta:34% is 474.
+# %wp_postmeta:35% is 475.
+# %wp_postmeta:36% is 476.
+# %wp_postmeta:37% is 477.
+# %wp_postmeta:38% is 478.
+# %wp_postmeta:39% is 479.
+# %wp_postmeta:40% is 480.
+# %wp_terms:1% is 23.
+# %wp_terms:2% is 24.
+# %wp_term_taxonomy:1% is 23.
+# %wp_term_taxonomy:2% is 24.
+# %wp_options:1% is 143.
+wp_postmeta	%wp_postmeta:10%	-	meta_id	%wp_postmeta:10%
+wp_postmeta	%wp_postmeta:10%	-	meta_key	_menu_item_menu_item_parent
+wp_postmeta	%wp_postmeta:10%	-	meta_value	%wp_posts:1%
+wp_postmeta	%wp_postmeta:10%	-	post_id	%wp_posts:2%
+wp_postmeta	%wp_postmeta:11%	-	meta_id	%wp_postmeta:11%
+wp_postmeta	%wp_postmeta:11%	-	meta_key	_menu_item_object_id
+wp_postmeta	%wp_postmeta:11%	-	meta_value	%wp_posts:2%
+wp_postmeta	%wp_postmeta:11%	-	post_id	%wp_posts:2%
+wp_postmeta	%wp_postmeta:12%	-	meta_id	%wp_postmeta:12%
+wp_postmeta	%wp_postmeta:12%	-	meta_key	_menu_item_object
+wp_postmeta	%wp_postmeta:12%	-	meta_value	custom
+wp_postmeta	%wp_postmeta:12%	-	post_id	%wp_posts:2%
+wp_postmeta	%wp_postmeta:13%	-	meta_id	%wp_postmeta:13%
+wp_postmeta	%wp_postmeta:13%	-	meta_key	_menu_item_target
+wp_postmeta	%wp_postmeta:13%	-	meta_value	
+wp_postmeta	%wp_postmeta:13%	-	post_id	%wp_posts:2%
+wp_postmeta	%wp_postmeta:14%	-	meta_id	%wp_postmeta:14%
+wp_postmeta	%wp_postmeta:14%	-	meta_key	_menu_item_classes
+wp_postmeta	%wp_postmeta:14%	-	meta_value	a:1:{i:0;s:0:"";}
+wp_postmeta	%wp_postmeta:14%	-	post_id	%wp_posts:2%
+wp_postmeta	%wp_postmeta:15%	-	meta_id	%wp_postmeta:15%
+wp_postmeta	%wp_postmeta:15%	-	meta_key	_menu_item_xfn
+wp_postmeta	%wp_postmeta:15%	-	meta_value	
+wp_postmeta	%wp_postmeta:15%	-	post_id	%wp_posts:2%
+wp_postmeta	%wp_postmeta:16%	-	meta_id	%wp_postmeta:16%
+wp_postmeta	%wp_postmeta:16%	-	meta_key	_menu_item_url
+wp_postmeta	%wp_postmeta:16%	-	meta_value	http://example.test/child
+wp_postmeta	%wp_postmeta:16%	-	post_id	%wp_posts:2%
+wp_postmeta	%wp_postmeta:9%	-	meta_id	%wp_postmeta:9%
+wp_postmeta	%wp_postmeta:9%	-	meta_key	_menu_item_type
+wp_postmeta	%wp_postmeta:9%	-	meta_value	custom
+wp_postmeta	%wp_postmeta:9%	-	post_id	%wp_posts:2%
+wp_posts	%wp_posts:2%	-	ID	%wp_posts:2%
+wp_posts	%wp_posts:2%	-	comment_count	0
+wp_posts	%wp_posts:2%	-	comment_status	closed
+wp_posts	%wp_posts:2%	-	guid	http://127.0.0.1:8081/?p=%wp_posts:2%
+wp_posts	%wp_posts:2%	-	menu_order	2
+wp_posts	%wp_posts:2%	-	ping_status	closed
+wp_posts	%wp_posts:2%	-	pinged	
+wp_posts	%wp_posts:2%	-	post_author	1
+wp_posts	%wp_posts:2%	-	post_content	
+wp_posts	%wp_posts:2%	-	post_content_filtered	
+wp_posts	%wp_posts:2%	-	post_date	%now%
+wp_posts	%wp_posts:2%	-	post_date_gmt	%now%
+wp_posts	%wp_posts:2%	-	post_excerpt	
+wp_posts	%wp_posts:2%	-	post_mime_type	
+wp_posts	%wp_posts:2%	-	post_modified	%now%
+wp_posts	%wp_posts:2%	-	post_modified_gmt	%now%
+wp_posts	%wp_posts:2%	-	post_name	its-a-child-here
+wp_posts	%wp_posts:2%	-	post_parent	0
+wp_posts	%wp_posts:2%	-	post_password	
+wp_posts	%wp_posts:2%	-	post_status	publish
+wp_posts	%wp_posts:2%	-	post_title	It's a "child" \\ here
+wp_posts	%wp_posts:2%	-	post_type	nav_menu_item
+wp_posts	%wp_posts:2%	-	to_ping	
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:1%	-	object_id	%wp_posts:2%
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:1%	-	term_order	0
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:1%	-	term_taxonomy_id	%wp_term_taxonomy:1%
+wp_term_taxonomy	%wp_term_taxonomy:1%	~	count	5	4

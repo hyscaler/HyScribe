@@ -138,6 +138,26 @@ pub async fn write_theme_mods(
     update_option(write, &option, &Value::Array(mods.to_vec()), None).await
 }
 
+/// `get_nav_menu_locations()` of the active theme, its stylesheet and name.
+pub async fn nav_menu_locations(
+    write: &mut Write<'_>,
+    (stylesheet, name): (&str, &str),
+) -> Result<Vec<(Key, Value)>, Error> {
+    match get_theme_mod(write, stylesheet, name, "nav_menu_locations").await? {
+        Value::Array(locations) => Ok(locations),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// `set_theme_mod( 'nav_menu_locations', $locations )` of the active theme.
+pub async fn set_nav_menu_locations(
+    write: &mut Write<'_>,
+    theme: (&str, &str),
+    locations: Vec<(Key, Value)>,
+) -> Result<(), Error> {
+    set_theme_mod(write, theme, "nav_menu_locations", Value::Array(locations)).await
+}
+
 /// `wp_get_sidebars_widgets()` in the admin: the `sidebars_widgets` option
 /// without its `array_version`.
 pub(crate) async fn sidebars_widgets(write: &mut Write<'_>) -> Result<Vec<(Key, Value)>, Error> {
@@ -621,11 +641,11 @@ fn is_template(id: &[u8]) -> bool {
     digits && !head.is_empty() && number.parse::<u64>().is_ok_and(|number| number < 2)
 }
 
-/// `_wp_menus_changed()` for the active theme `stylesheet` (named `name`),
+/// `_wp_menus_changed()` for the active `theme`, its stylesheet and name,
 /// which registered the menu locations `registered`.
 async fn menus_changed(
     write: &mut Write<'_>,
-    (stylesheet, name): (&str, &str),
+    theme: (&str, &str),
     registered: &[Key],
 ) -> Result<(), Error> {
     let old = match get_option(write, "theme_switch_menu_locations").await? {
@@ -633,18 +653,9 @@ async fn menus_changed(
         old if old.is_empty() => Vec::new(),
         _ => return Err(Error::Unported("menu locations that are not an array")),
     };
-    let new = match get_theme_mod(write, stylesheet, name, "nav_menu_locations").await? {
-        Value::Array(new) => new,
-        _ => Vec::new(),
-    };
+    let new = nav_menu_locations(write, theme).await?;
     let mapped = map_nav_menu_locations(new, old, registered);
-    set_theme_mod(
-        write,
-        (stylesheet, name),
-        "nav_menu_locations",
-        Value::Array(mapped),
-    )
-    .await?;
+    set_nav_menu_locations(write, theme, mapped).await?;
     delete_option(write, "theme_switch_menu_locations").await?;
     Ok(())
 }

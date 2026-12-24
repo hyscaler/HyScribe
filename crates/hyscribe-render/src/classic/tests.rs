@@ -696,17 +696,22 @@ fn wp_body_open_opens_the_body() {
     assert!(printed.is_ok());
 }
 
-/// The toolbar is told what the theme supports and that the body opened.
+/// The toolbar is told whether the theme has menus and that the body opened.
 #[test]
 fn wp_body_open_hands_the_theme_to_the_toolbar() {
-    let printed = on_page(
-        &Fixture::default(),
-        Vec::new(),
-        (&|_: &str| false, false),
-        |page, scope| page.print(scope, ("wp_body_open", &[])),
-    );
-    let bar = ClassicBar { body_opened: true };
-    assert_eq!(printed, Ok(format!("{bar:?}").into_bytes()));
+    for (feature, menus) in [("menus", true), ("widgets", true), ("html5", false)] {
+        let printed = on_page(
+            &Fixture::default(),
+            Vec::new(),
+            (&|name: &str| name == feature, false),
+            |page, scope| page.print(scope, ("wp_body_open", &[])),
+        );
+        let bar = ClassicBar {
+            body_opened: true,
+            menus,
+        };
+        assert_eq!(printed, Ok(format!("{bar:?}").into_bytes()), "{feature}");
+    }
 }
 
 /// `wp_print_inline_script_tag()`: the script types served, each kind of

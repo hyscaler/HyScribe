@@ -216,6 +216,21 @@ require '/var/www/html/wp-load.php';
 			if ( 'wp_postmeta' === $table && '_thumbnail_id' === $row['meta_key'] && isset( $new['wp_posts'][ $row['meta_value'] ] ) ) {
 				$row['meta_value'] = $new['wp_posts'][ $row['meta_value'] ];
 			}
+			// The items a classic menu's item is under and links to, among the posts of the action.
+			if ( 'wp_postmeta' === $table && in_array( $row['meta_key'], array( '_menu_item_menu_item_parent', '_menu_item_object_id' ), true ) && isset( $new['wp_posts'][ $row['meta_value'] ] ) ) {
+				$row['meta_value'] = $new['wp_posts'][ $row['meta_value'] ];
+			}
+			// The classic menus at the theme's locations and those new pages are added to.
+			if ( 'wp_options' === $table && ( 'nav_menu_options' === $row['option_name'] || str_starts_with( $row['option_name'], 'theme_mods_' ) ) ) {
+				$row['option_value'] = preg_replace_callback(
+					'/\bi:(\d+);/',
+					fn( $m ) => 'i:' . ( isset( $new['wp_terms'][ $m[1] ] ) ? $new['wp_terms'][ $m[1] ] : $m[1] ) . ';',
+					$row['option_value']
+				);
+			}
+			if ( 'wp_usermeta' === $table && 'nav_menu_recently_edited' === $row['meta_key'] && isset( $new['wp_terms'][ $row['meta_value'] ] ) ) {
+				$row['meta_value'] = $new['wp_terms'][ $row['meta_value'] ];
+			}
 			$out[ implode( ',', array_map( fn( $c ) => $row[ $c ], $tables[ $table ][1] ) ) ] = $row;
 		}
 		return $out;

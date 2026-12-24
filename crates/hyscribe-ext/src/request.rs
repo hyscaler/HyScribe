@@ -440,6 +440,21 @@ impl Request {
             .fire(hook, self.0.chain(hook), &mut args.to_vec(), Fired::Action);
     }
 
+    /// [`Request::action`] of an action core has callbacks on: before the
+    /// callbacks of each priority, `core( Some( $priority ) )` runs core's
+    /// up to it, then `core( None )` the rest.
+    pub fn acting(&self, hook: &str, args: &[Value], core: &mut dyn FnMut(Option<i32>)) {
+        *lock(&self.0.did).entry(hook.to_string()).or_default() += 1;
+        let at = |entry: &(usize, usize)| self.0.extensions.hook(*entry).map(|h| h.priority);
+        for entries in self.0.chain(hook).chunk_by(|a, b| at(a) == at(b)) {
+            let priority = entries.first().and_then(at).unwrap_or_default();
+            core(Some(priority));
+            let mut given = args.to_vec();
+            self.0.fire(hook, entries, &mut given, Fired::Action);
+        }
+        core(None);
+    }
+
     /// [`Request::action`] of an action that prints: before the callbacks
     /// of each priority, `core( Some( $priority ) )` prints core's up to
     /// it, then `core( None )` the rest; a callback prints the string it
@@ -1021,6 +1036,10 @@ impl hyscribe_model::hooks::Dispatch for Request {
 
     fn action_between(&self, hook: &str, args: &[Value], priorities: (i32, i32)) {
         Request::action_between(self, hook, args, priorities);
+    }
+
+    fn acting(&self, hook: &str, args: &[Value], core: &mut dyn FnMut(Option<i32>)) {
+        Request::acting(self, hook, args, core);
     }
 
     fn filtering(

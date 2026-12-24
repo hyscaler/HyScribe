@@ -1,0 +1,18 @@
+					<tr class="menu-locations-row">
+						<td class="menu-location-title"><label for="locations-%slug%">%name%</label></td>
+						<td class="menu-location-menus">
+							<select name="menu-locations[%slug%]" id="locations-%slug%">
+								<option value="0">&mdash; Select a Menu &mdash;</option>
+								%options%							</select>
+							<div class="locations-row-links">
+								%?assigned%								<span class="locations-edit-menu-link">
+									<a href="%edit%">
+											<span aria-hidden="true">Edit</span>
+											<span class="screen-reader-text">Edit selected menu</span>
+										</a>								</span>
+								%/assigned%								<span class="locations-add-menu-link">
+									<a href="%new%">Use new menu</a>								</span>
+							</div><!-- .locations-row-links -->
+						</td><!-- .menu-location-menus -->
+					</tr><!-- .menu-locations-row -->
+				

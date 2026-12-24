@@ -380,6 +380,8 @@ pub struct TermQuery {
     pub offset: u64,
     /// `search`: the terms whose name or slug contains it.
     pub search: Option<String>,
+    /// `name__like`: the terms whose name contains it.
+    pub name_like: Option<String>,
     /// `exclude`: `t.term_id NOT IN (...)` when not empty.
     pub exclude: Vec<u64>,
     /// `slug`: `t.slug IN (...)` when not empty.

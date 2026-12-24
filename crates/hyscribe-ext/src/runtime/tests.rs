@@ -378,6 +378,21 @@ fn the_head_hooks_run_among_core_s() {
         );
     }
     assert!(!removing.core_removed("wp_head", "wp_robots", 1));
+    // `Dispatch::acting` runs core's callbacks up to each priority before
+    // the extension's callbacks of that priority.
+    let removing: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(on(&site));
+    let mut seen = Vec::new();
+    removing.acting("wp_head", &[], &mut |upto| {
+        let gone = removing.core_removed("wp_head", "rel_canonical", 10);
+        seen.push((upto, gone));
+    });
+    let expected = [
+        (Some(0), false),
+        (Some(1), true),
+        (Some(10), true),
+        (None, true),
+    ];
+    assert_eq!(seen, expected);
 }
 
 const THEME: &[u8] = include_bytes!("../../guest/theme/hyscribe.ext.toml");

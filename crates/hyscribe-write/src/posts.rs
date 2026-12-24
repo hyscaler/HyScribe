@@ -35,6 +35,7 @@ pub use registered::{
     PostType, Prepared, Removal, wp_insert_page_data, wp_insert_post_data,
     wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
+pub(crate) use trash::delete_term_menu_items;
 pub use trash::{
     AttachmentDeleted, stick_post, unstick_post, wp_delete_attachment, wp_delete_post,
     wp_trash_post, wp_untrash_page, wp_untrash_post,
@@ -170,6 +171,8 @@ enum Kind {
     TemplatePart,
     /// An attachment, which only [`wp_insert_attachment`] makes.
     Attachment,
+    /// `nav_menu_item`, a classic menu's item, which [`crate::menus`] saves.
+    MenuItem,
     /// A type an extension registered.
     Registered(registered::Traits),
 }
@@ -196,6 +199,7 @@ impl Kind {
             "wp_template" => Ok(Kind::Template),
             "wp_template_part" => Ok(Kind::TemplatePart),
             "attachment" => Ok(Kind::Attachment),
+            "nav_menu_item" => Ok(Kind::MenuItem),
             _ => Err(Error::Unported("a post type other than post and page")),
         }
     }
@@ -224,6 +228,7 @@ impl Kind {
             Kind::Block => &["wp_pattern_category"],
             Kind::Template | Kind::GlobalStyles => &["wp_theme"],
             Kind::TemplatePart => &["wp_theme", "wp_template_part_area"],
+            Kind::MenuItem => &["nav_menu"],
             Kind::Page
             | Kind::Revision
             | Kind::UserRequest
@@ -440,6 +445,11 @@ pub async fn get_default_post_to_edit(
     let hook = "wp_scheduled_auto_draft_delete";
     cron::schedule_unless_scheduled(write, ctx.now, "daily", hook).await?;
     Ok(id)
+}
+
+/// `current_time( 'mysql' )`.
+pub(crate) async fn current_time(write: &mut Write<'_>, now: i64) -> Result<String> {
+    Ok(date::Dates::read(write, now).await?.local_now())
 }
 
 /// The content a theme's first global styles post is created with.

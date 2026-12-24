@@ -3,11 +3,12 @@
 //! The term actions extensions are given (`created_term`, `edited_term`,
 //! `delete_term` and their taxonomy's), with PHP's arguments.
 
-use hyscribe_db::{DbError, TermRow};
-use hyscribe_phpser::{Key, Value};
+use hyscribe_db::{DbError, TermRow, Write};
+use hyscribe_phpser::{Key, Value, addslashes};
 
-use super::TaxonomyRef;
-use crate::actions::{fire, fired};
+use super::{Taxonomy, TaxonomyRef, TermError};
+use crate::Error;
+use crate::actions::{do_action_at, fire, fired};
 use crate::steps::Steps;
 
 fn text(text: &[u8]) -> Value {
@@ -56,10 +57,10 @@ pub(super) fn inserted_args(
 ) -> Value {
     array(vec![
         ("alias_of", text(alias_of)),
-        ("description", text(description)),
+        ("description", text(&addslashes(description))),
         ("parent", int(parent)),
-        ("slug", text(slug)),
-        ("name", text(name)),
+        ("slug", given_slug(taxonomy, slug)),
+        ("name", text(&addslashes(name))),
         ("taxonomy", text(taxonomy.name().as_bytes())),
         ("filter", text(b"db")),
     ])
@@ -75,17 +76,25 @@ pub(super) fn updated_args(
 ) -> Value {
     array(vec![
         ("alias_of", text(alias_of)),
-        ("description", text(description)),
+        ("description", text(&addslashes(description))),
         ("parent", int(parent)),
-        ("slug", text(slug)),
+        ("slug", given_slug(taxonomy, slug)),
         ("term_id", int(term.term_id)),
-        ("name", text(name)),
+        ("name", text(&addslashes(name))),
         ("term_group", Value::Int(term_group)),
         ("term_taxonomy_id", int(term.term_taxonomy_id)),
         ("taxonomy", text(taxonomy.name().as_bytes())),
         ("count", Value::Int(term.count)),
         ("filter", text(b"db")),
     ])
+}
+
+/// The `slug` argument: `wp_update_nav_menu_object()` gives a menu's none.
+fn given_slug(taxonomy: TaxonomyRef<'_>, slug: &[u8]) -> Value {
+    match taxonomy {
+        TaxonomyRef::Core(Taxonomy::NavMenu) => Value::Null,
+        _ => text(slug),
+    }
 }
 
 /// The pair of actions a term write fires, one of every taxonomy with the
@@ -112,6 +121,33 @@ pub(super) async fn pair<E: From<DbError>>(
         args.extend_from_slice(more);
         fire(steps, any, args).await;
     }
+    let mut args = vec![term_id, tt_id];
+    args.extend_from_slice(more);
+    fire(steps, &own, args).await;
+}
+
+/// `delete_term`, with `core` run at priority 10 among its callbacks, then
+/// `delete_{$taxonomy}`.
+pub(super) async fn deleted<'w>(
+    steps: &mut Steps<'_, 'w, TermError>,
+    (term_id, tt_id): (Value, Value),
+    taxonomy: TaxonomyRef<'_>,
+    more: &[Value],
+    core: impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>,
+) {
+    let delete_args = || {
+        let mut args = vec![
+            term_id.clone(),
+            tt_id.clone(),
+            text(taxonomy.name().as_bytes()),
+        ];
+        args.extend_from_slice(more);
+        args
+    };
+    steps
+        .run(async |w| do_action_at(w, "delete_term", delete_args, 10, core).await)
+        .await;
+    let own = format!("delete_{}", taxonomy.name());
     let mut args = vec![term_id, tt_id];
     args.extend_from_slice(more);
     fire(steps, &own, args).await;

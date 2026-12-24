@@ -5082,6 +5082,11 @@ function hyscribe_test_save_actions() {
 			'updated_option',
 			'added_option',
 			'deleted_option',
+			'wp_create_nav_menu',
+			'wp_update_nav_menu',
+			'wp_delete_nav_menu',
+			'wp_add_nav_menu_item',
+			'wp_update_nav_menu_item',
 		),
 		true
 	);

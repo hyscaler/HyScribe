@@ -571,6 +571,32 @@ fn replies_masked(value: &[u8], token: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Vec
     out
 }
 
+/// `value`, a serialized option, with each integer that is a menu of the
+/// action as its token.
+fn menus_masked(value: &[u8], token: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = value;
+    while let Some((byte, after)) = rest.split_first() {
+        let word = out.last().is_some_and(|b: &u8| b.is_ascii_alphanumeric());
+        let menu = serialized_int(rest)
+            .filter(|_| !word)
+            .and_then(|(id, after)| Some((token(id)?, after)));
+        if let Some((token, after)) = menu {
+            out.extend([b"i:", &token[..], b";"].concat());
+            rest = after;
+        } else {
+            out.push(*byte);
+            rest = after;
+        }
+    }
+    out
+}
+
+/// Whether `option` holds the IDs of classic menus.
+fn holds_menus(option: &[u8]) -> bool {
+    option == b"nav_menu_options" || option.starts_with(b"theme_mods_")
+}
+
 /// Rows of `table` masked, by masked key.
 fn masked(masks: &Masks, table: &Table, rows: &BTreeMap<Vec<u8>, Row>) -> BTreeMap<Vec<u8>, Row> {
     rows.values()
@@ -579,15 +605,16 @@ fn masked(masks: &Masks, table: &Table, rows: &BTreeMap<Vec<u8>, Row>) -> BTreeM
             let option = (table.name == "wp_options").then(|| value(row, "option_name"));
             let meta_key = value(row, "meta_key");
             let new_email = table.name == "wp_usermeta" && meta_key == b"_new_email";
-            let thumbnail = table.name == "wp_postmeta" && meta_key == b"_thumbnail_id";
             let replies = table.name == "wp_commentmeta" && meta_key == b"_wp_trash_meta_children";
-            let post = |id: Vec<u8>| {
-                masks
-                    .new
-                    .get(&("wp_posts", id.clone()))
-                    .cloned()
-                    .unwrap_or(id)
-            };
+            let linked = [
+                &b"_thumbnail_id"[..],
+                b"_menu_item_menu_item_parent",
+                b"_menu_item_object_id",
+            ];
+            let linked = table.name == "wp_postmeta" && linked.contains(&meta_key);
+            let edited = table.name == "wp_usermeta" && meta_key == b"nav_menu_recently_edited";
+            let id_of = |of, id: Vec<u8>| masks.new.get(&(of, id.clone())).cloned().unwrap_or(id);
+            let post = |id| id_of("wp_posts", id);
             let row: Row = row
                 .iter()
                 .map(|(column, value)| {
@@ -598,10 +625,16 @@ fn masked(masks: &Masks, table: &Table, rows: &BTreeMap<Vec<u8>, Row>) -> BTreeM
                         ("option_value", Some(b"cron")) => masks.rescheduled(&masked),
                         // `send_confirmation_on_profile_email()`'s random key.
                         ("meta_value", _) if new_email => hash_masked(&masked),
-                        // A new privacy policy page's ID, and a post's thumbnail
-                        // among the posts of the action.
+                        // A new privacy policy page's ID, and a post's thumbnail or a
+                        // menu item's links among the posts of the action.
                         ("option_value", Some(b"wp_page_for_privacy_policy")) => post(masked),
-                        ("meta_value", _) if thumbnail => post(masked),
+                        ("meta_value", _) if linked => post(masked),
+                        ("meta_value", _) if edited => id_of("wp_terms", masked),
+                        ("option_value", Some(option)) if holds_menus(option) => {
+                            menus_masked(&masked, |id| {
+                                masks.new.get(&("wp_terms", id.to_vec())).cloned()
+                            })
+                        }
                         // The replies a note was trashed with, among the comments of the action.
                         ("meta_value", _) if replies => replies_masked(&masked, |id| {
                             masks.new.get(&("wp_comments", id.to_vec())).cloned()

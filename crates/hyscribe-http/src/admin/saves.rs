@@ -31,6 +31,7 @@ pub(super) mod dashboard;
 pub(super) mod heartbeat;
 mod image_editor;
 pub(super) mod media;
+pub(super) mod nav_menus;
 pub(super) mod options;
 pub(super) mod plugins;
 pub(super) mod post_lock;
@@ -121,6 +122,11 @@ pub(crate) trait Acting: ActionSite {
     fn page_template_slugs(&self, _post_type: &str) -> Option<Vec<Vec<u8>>> {
         None
     }
+    /// The active theme's name.
+    fn theme_name(&self) -> String;
+    /// The menu locations the request's active theme registered, each with
+    /// its description.
+    fn registered_menus(&self) -> Vec<(String, String)>;
     /// The sidebars the request's active theme registered.
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         Vec::new()
@@ -160,6 +166,12 @@ impl Acting for Admin<'_> {
     fn added_image_names(&self) -> Vec<String> {
         let added = self.site.added_image_sizes();
         added.into_iter().map(|size| size.name).collect()
+    }
+    fn theme_name(&self) -> String {
+        self.site.theme.name()
+    }
+    fn registered_menus(&self) -> Vec<(String, String)> {
+        hyscribe_admin::nav_menus::MenusSite::registered_menus(self)
     }
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         let running = self.site.running.as_ref();
@@ -284,6 +296,8 @@ pub(super) enum Ajax {
     CommentRow(comments::Row),
     /// Quick Edit's answer: the posts list's row of the post saved.
     PostRow(u64),
+    /// The items `wp_ajax_add_menu_item()` saved, as the menu edits them.
+    MenuItems(Vec<u64>),
     /// `wp_send_json_success( wp_prepare_attachment_for_js( $id ) )`.
     Attachment(u64),
     /// `wp_ajax_image_editor()`'s answer to a restore of the attachment: the
@@ -350,6 +364,8 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"hidden-columns" => Some(screen::hidden_columns),
         b"meta-box-order" => Some(screen::meta_box_order),
         b"meta-box-reordering" => Some(screen::meta_box_reordering),
+        b"add-menu-item" => Some(nav_menus::ajax_add),
+        b"menu-locations-save" => Some(nav_menus::ajax_locations),
         b"heartbeat" => Some(heartbeat::heartbeat),
         b"save-attachment" => Some(media::save_attachment),
         b"save-attachment-compat" => Some(media::save_attachment_compat),
@@ -385,6 +401,13 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
         Ajax::CommentRow(row) => (XML, row.sent(admin, asked)),
         Ajax::PostRow(id) => (HTML, post_row(admin, asked, id)),
         Ajax::ImageEditor(id, message) => return image_editor_served(admin, id, message),
+        Ajax::MenuItems(ids) => {
+            let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
+            reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+            let fresh = Admin::reading(&reads, admin.site, admin.user.clone());
+            let items = hyscribe_admin::nav_menus::added_items(&fresh, &ids);
+            (HTML, hyscribe_admin::menu::clean_links(&items))
+        }
         Ajax::Attachment(id) => {
             let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
             reads.act_as(admin.user.id, admin.reads.session_token().to_vec());

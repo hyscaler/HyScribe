@@ -1368,6 +1368,89 @@ fn an_extension_s_settings_group_is_allowed() {
     assert_eq!(fired.first(), Some(&asked));
 }
 
+/// Each action of the Menus screen asks for its own nonce in its own field,
+/// and the locations' only when some were posted.
+#[test]
+fn the_menus_screen_s_nonces() {
+    let site = role("administrator");
+    let settings = "menu-settings-column-nonce";
+    for (action, field, nonce, saves) in [
+        ("add-menu-item", settings, "add-menu_item", false),
+        ("move-up-menu-item", "_wpnonce", "move-menu_item", false),
+        ("move-down-menu-item", "_wpnonce", "move-menu_item", false),
+        ("delete-menu-item", "_wpnonce", "delete-menu_item_7", false),
+        ("delete", "_wpnonce", "delete-nav_menu-5", false),
+        ("delete_menus", "_wpnonce", "nav_menus_bulk_actions", false),
+        ("update", "update-nav-menu-nonce", "update-nav_menu", false),
+        ("locations", "_wpnonce", "save-menu-locations", true),
+    ] {
+        let passes = |field: &str, nonce: &str, saves| {
+            let nonce = Value::String(format!("%nonce:{nonce}%").into_bytes());
+            let mut get = fields("menu=5&menu-item=7");
+            get.push((Key::String(field.into()), nonce));
+            let asked = Asked {
+                get: &get,
+                post: &[],
+                referer: None,
+                uri: b"/hs-admin/nav-menus",
+                home: "http://127.0.0.1:8081",
+                user: 1,
+                now: 0,
+                ip: b"",
+                agent: b"",
+            };
+            nav_menus(&site, &asked, action.as_bytes(), saves).is_ok()
+        };
+        assert!(passes(field, nonce, saves), "{action}");
+        assert!(!passes(field, "other", saves), "{action}");
+        assert!(!passes("other", nonce, saves), "{action}");
+        assert!(action != "locations" || passes(field, "other", false));
+    }
+}
+
+/// The Menus screen's Ajax actions ask for the capability, and those that
+/// write for the nonce too.
+#[test]
+fn the_menus_ajax_actions_checks() {
+    let refused = |who: &'static str, body: &str| {
+        let site = role(who);
+        let post = fields(body);
+        let asked = Asked {
+            get: &[],
+            post: &post,
+            referer: None,
+            uri: b"/hs-admin/admin-ajax",
+            home: "http://127.0.0.1:8081",
+            user: 1,
+            now: 0,
+            ip: b"",
+            agent: b"",
+        };
+        let said = |refusal: Refusal| match refusal.body {
+            Body::Text(text) => (refusal.status, text),
+            other => panic!("{other:?}"),
+        };
+        admin_ajax(Some(&site), &asked).err().map(said)
+    };
+    let nonce = "menu-settings-column-nonce=%25nonce:add-menu_item%25";
+    let no = |status, text: &str| Some((status, text.to_string()));
+    for (action, writes) in [
+        ("add-menu-item", true),
+        ("menu-locations-save", true),
+        ("menu-get-metabox", false),
+        ("menu-quick-search", false),
+    ] {
+        let body = format!("action={action}&menu-locations[a]=1");
+        let given = format!("{body}&{nonce}");
+        assert_eq!(refused("administrator", &given), None, "{action}");
+        assert_eq!(refused("editor", &given), no(200, "-1"), "{action}");
+        let bare = if writes { no(403, "-1") } else { None };
+        assert_eq!(refused("administrator", &body), bare, "{action}");
+    }
+    let none = format!("action=menu-locations-save&{nonce}");
+    assert_eq!(refused("administrator", &none), no(200, "0"));
+}
+
 /// The saves of the Widgets screen in `reference/widgets/saves.list` are
 /// refused where PHP refuses them, with its answer; only the classic screen
 /// takes the form.

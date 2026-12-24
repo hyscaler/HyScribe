@@ -514,6 +514,47 @@ fn masks_the_replies_in_comment_meta_only() {
     );
 }
 
+/// The options that hold classic menus have the new ones masked, and an
+/// integer's digits alone are read as one.
+#[test]
+fn masks_the_new_menus_in_their_options() {
+    let new = NewIds::from([
+        (("wp_terms", b"7".to_vec()), b"%wp_terms:1%".to_vec()),
+        (("wp_posts", b"9".to_vec()), b"%wp_posts:1%".to_vec()),
+    ]);
+    let masks = Masks {
+        start: (0, Vec::new()),
+        end: (0, Vec::new()),
+        new,
+    };
+    let value = |name: &str, key: (&str, &str), column: &str, value: &str| {
+        let table = TABLES.iter().find(|table| table.name == name).unwrap();
+        let row: Row = vec![
+            (key.0.to_string(), key.1.as_bytes().to_vec()),
+            (column.to_string(), value.as_bytes().to_vec()),
+        ];
+        let rows = BTreeMap::from([(b"1".to_vec(), row)]);
+        let rows = masked(&masks, table, &rows);
+        let row = rows.values().next().unwrap().clone();
+        String::from_utf8(row.get(1).unwrap().1.clone()).unwrap()
+    };
+    let option =
+        |name, text: &str| value("wp_options", ("option_name", name), "option_value", text);
+    let mods = "a:1:{s:1:\"x\";i:7;s:1:\"i\";i:8;s:5:\"ai:7;\"}";
+    let masked = mods.replace("\";i:7;", "\";i:%wp_terms:1%;");
+    assert_eq!(option("theme_mods_x", mods), masked);
+    assert_eq!(option("nav_menu_options", mods), masked);
+    assert_eq!(option("other", mods), mods);
+    let meta = |table, key, text| value(table, ("meta_key", key), "meta_value", text);
+    let edited = "nav_menu_recently_edited";
+    assert_eq!(meta("wp_usermeta", edited, "7"), "%wp_terms:1%");
+    assert_eq!(meta("wp_usermeta", "other", "7"), "7");
+    assert_eq!(meta("wp_postmeta", edited, "7"), "7");
+    for key in ["_menu_item_menu_item_parent", "_menu_item_object_id"] {
+        assert_eq!(meta("wp_postmeta", key, "9"), "%wp_posts:1%");
+    }
+}
+
 #[test]
 fn escapes_as_php_does() {
     assert_eq!(escape(None), b"\\N");

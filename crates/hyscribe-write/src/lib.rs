@@ -21,6 +21,7 @@ pub mod caps;
 pub mod comments;
 pub mod cron;
 pub mod install;
+pub mod menus;
 pub mod options;
 pub mod posts;
 pub mod privacy;

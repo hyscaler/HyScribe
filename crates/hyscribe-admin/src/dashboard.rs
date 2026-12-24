@@ -15,11 +15,13 @@ use hyscribe_render::{comment_avatar, number_format, wp_trim_words};
 use crate::admin_bar::{BarSite, Browser};
 use crate::comments::{comment_classes, comment_reply, comment_views, editor_footer};
 use crate::icons::wp_get_icon;
-use crate::list_table::{view_list, wp_nonce_field};
+use crate::list_table::{checked, fill, view_list, wp_nonce_field};
 use crate::look::{porting_mailto, release_url};
 use crate::menu::Screen;
 use crate::menu::{esc_link, link};
-use crate::page::{HelpTab, Page, Request, admin_page, json, object, text};
+use crate::page::{
+    HelpTab, Page, PageSite, Request, admin_page, json, meta_box_reordering, object, text,
+};
 use crate::posts::{PostsSite, draft_or_post_title};
 
 /// `$wp_version`.
@@ -889,6 +891,21 @@ fn events(site: &dyn DashboardSite) -> String {
     EVENTS.replace("%ajax%", &String::from_utf8_lossy(&ajax))
 }
 
+/// `render_screen_options()` of a screen of meta boxes: the boxes' `labels`
+/// and the fields of its `columns`, if it has any.
+pub(crate) fn box_options(site: &dyn PageSite, labels: &str, columns: &str) -> String {
+    let reordering = checked(meta_box_reordering(site));
+    fill(
+        SCREEN_OPTIONS,
+        &[
+            ("labels", labels.into()),
+            ("columns", columns.into()),
+            ("nonce", site.nonce("screen-options-nonce")),
+            ("reordering", reordering.into()),
+        ],
+    )
+}
+
 /// The screen options' checkbox of each of `boxes`, checked unless it is
 /// `hidden`.
 pub(crate) fn postbox_labels<'a>(
@@ -971,17 +988,7 @@ pub fn dashboard(site: &dyn DashboardSite, request: &Request) -> Option<String> 
         };
         labels.push_str(&format!("<label for=\"wp_welcome_panel-hide\"><input type=\"checkbox\" id=\"wp_welcome_panel-hide\"{checked} />Welcome</label>\n"));
     }
-    let screen_options = SCREEN_OPTIONS
-        .replace("%labels%", &labels)
-        .replace("%nonce%", &site.nonce("screen-options-nonce"))
-        .replace(
-            "%reordering%",
-            if crate::page::meta_box_reordering(site) {
-                " checked='checked'"
-            } else {
-                ""
-            },
-        );
+    let screen_options = box_options(site, &labels, "");
     // `WP_List_Table::_js_vars()` of each comments list table the Activity
     // widget made: the counts' and the reply form's.
     let tables = if data.comments.is_empty() {

@@ -10,6 +10,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hyscribe_db::{DbError, Write};
 use hyscribe_model::hooks;
@@ -17,11 +18,18 @@ use hyscribe_phpser::{Key, Value};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
+use crate::Error;
 use crate::steps::Steps;
 
 /// Database work of an extension's callback, run in the firing write.
 pub type Job =
     Box<dyn for<'a, 'w> FnOnce(&'a mut Write<'w>) -> Pin<Box<dyn Future<Output = ()> + 'a>> + Send>;
+
+type CoreSlot = Arc<Mutex<Option<std::sync::mpsc::Sender<()>>>>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 thread_local! {
     static FIRING: RefCell<Option<mpsc::Sender<Job>>> = const { RefCell::new(None) };
@@ -204,6 +212,104 @@ pub(crate) async fn fire_between<E: From<DbError>>(
         Ok::<(), DbError>(())
     };
     steps.run(fire).await;
+}
+
+/// Runs `job` in `write` without holding its `!Send` future across an
+/// `.await` point.
+fn run_job(write: &mut Write<'_>, job: Job) {
+    tokio::task::block_in_place(|| Handle::current().block_on(job(write)));
+}
+
+/// The callbacks' thread of [`do_action_at`] while it runs: its job queue
+/// and join handle.
+struct Action {
+    jobs: mpsc::Receiver<Job>,
+    callbacks: tokio::task::JoinHandle<()>,
+}
+
+impl Action {
+    /// Starts `hook`'s callbacks on a blocking thread with a core step at
+    /// `priority`.
+    fn start(hook: String, args: Vec<Value>, priority: i32) -> (Action, CoreSlot) {
+        let (sender, jobs) = mpsc::channel::<Job>(1);
+        let run_core = Arc::new(Mutex::new(None));
+        let ask_core = run_core.clone();
+        let callbacks = hooks::carry(move || {
+            let _firing = Firing::on(sender);
+            let args: Vec<&dyn Any> = args.iter().map(|arg| arg as &dyn Any).collect();
+            let step: hooks::CoreAction<'_> = (
+                priority,
+                Box::new(move || {
+                    let (done, ran) = std::sync::mpsc::channel();
+                    let wake: Job = Box::new(move |_| {
+                        *lock(&ask_core) = Some(done);
+                        Box::pin(async {})
+                    });
+                    let _ = run_in_firing_write(wake);
+                    let _ = ran.recv();
+                }),
+            );
+            hooks::do_action_among(&hook, &args, vec![step]);
+        });
+        let action = Action {
+            jobs,
+            callbacks: tokio::task::spawn_blocking(callbacks),
+        };
+        (action, run_core)
+    }
+
+    /// Runs the callbacks' jobs until core's turn comes, giving back the
+    /// channel that unblocks the callbacks' thread once core has run, or
+    /// `None` if the callbacks ended first.
+    async fn before_core(
+        &mut self,
+        write: &mut Write<'_>,
+        run_core: CoreSlot,
+    ) -> Option<std::sync::mpsc::Sender<()>> {
+        while let Some(job) = self.jobs.recv().await {
+            run_job(write, job);
+            if let Some(done) = lock(&run_core).take() {
+                return Some(done);
+            }
+        }
+        None
+    }
+
+    /// Runs the remaining callbacks' jobs and joins their thread.
+    async fn finish(mut self, write: &mut Write<'_>) {
+        while let Some(job) = self.jobs.recv().await {
+            run_job(write, job);
+        }
+        self.callbacks
+            .await
+            .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    }
+}
+
+/// `do_action( $hook, ...$args )` from within `write`, with `core` run
+/// where a core callback of `priority` stands: after any extension's
+/// callbacks of lower priority, and before those of `priority` and later.
+pub(crate) async fn do_action_at<'w>(
+    write: &mut Write<'w>,
+    hook: &str,
+    args: impl FnOnce() -> Vec<Value>,
+    priority: i32,
+    core: impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let Some(args) = fired(hook).then(|| redacted(hook, args())).flatten() else {
+        return core(write).await;
+    };
+    let (mut action, run_core) = Action::start(hook.to_string(), args, priority);
+    let result = match action.before_core(write, run_core).await {
+        Some(done) => {
+            let result = core(write).await;
+            let _ = done.send(());
+            result
+        }
+        None => Ok(()),
+    };
+    action.finish(write).await;
+    result
 }
 
 /// `apply_filters( $hook, $value, ...$args )` from within `write`, its

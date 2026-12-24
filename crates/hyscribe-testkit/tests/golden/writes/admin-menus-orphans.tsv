@@ -1,0 +1,131 @@
+# The rows PHP WordPress writes for the action admin-menus-orphans (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 02:58:32 to 2026-12-22 02:58:32 UTC.
+# %wp_posts:1% is 108.
+# %wp_posts:2% is 109.
+# %wp_posts:3% is 110.
+# %wp_posts:4% is 111.
+# %wp_posts:5% is 112.
+# %wp_posts:6% is 113.
+# %wp_posts:7% is 114.
+# %wp_postmeta:1% is 841.
+# %wp_postmeta:2% is 842.
+# %wp_postmeta:3% is 843.
+# %wp_postmeta:4% is 844.
+# %wp_postmeta:5% is 845.
+# %wp_postmeta:6% is 846.
+# %wp_postmeta:7% is 847.
+# %wp_postmeta:8% is 848.
+# %wp_postmeta:9% is 849.
+# %wp_postmeta:10% is 850.
+# %wp_postmeta:11% is 851.
+# %wp_postmeta:12% is 852.
+# %wp_postmeta:13% is 853.
+# %wp_postmeta:14% is 854.
+# %wp_postmeta:15% is 855.
+# %wp_postmeta:16% is 856.
+# %wp_postmeta:17% is 857.
+# %wp_postmeta:18% is 858.
+# %wp_postmeta:19% is 859.
+# %wp_postmeta:20% is 860.
+# %wp_postmeta:21% is 861.
+# %wp_postmeta:22% is 862.
+# %wp_postmeta:23% is 863.
+# %wp_postmeta:24% is 864.
+# %wp_postmeta:25% is 865.
+# %wp_postmeta:26% is 866.
+# %wp_postmeta:27% is 867.
+# %wp_postmeta:28% is 868.
+# %wp_postmeta:29% is 869.
+# %wp_postmeta:30% is 870.
+# %wp_postmeta:31% is 871.
+# %wp_postmeta:32% is 872.
+# %wp_postmeta:33% is 873.
+# %wp_postmeta:34% is 874.
+# %wp_postmeta:35% is 875.
+# %wp_postmeta:36% is 876.
+# %wp_postmeta:37% is 877.
+# %wp_postmeta:38% is 878.
+# %wp_postmeta:39% is 879.
+# %wp_postmeta:40% is 880.
+# %wp_postmeta:41% is 881.
+# %wp_postmeta:42% is 882.
+# %wp_postmeta:43% is 883.
+# %wp_postmeta:44% is 884.
+# %wp_postmeta:45% is 885.
+# %wp_postmeta:46% is 886.
+# %wp_postmeta:47% is 887.
+# %wp_postmeta:48% is 888.
+# %wp_postmeta:49% is 889.
+# %wp_postmeta:50% is 890.
+# %wp_postmeta:51% is 891.
+# %wp_postmeta:52% is 892.
+# %wp_postmeta:53% is 893.
+# %wp_postmeta:54% is 894.
+# %wp_postmeta:55% is 895.
+# %wp_postmeta:56% is 896.
+# %wp_postmeta:57% is 897.
+# %wp_postmeta:58% is 898.
+# %wp_terms:1% is 43.
+# %wp_terms:2% is 44.
+# %wp_term_taxonomy:1% is 43.
+# %wp_term_taxonomy:2% is 44.
+# %wp_options:1% is 153.
+wp_postmeta	%wp_postmeta:41%	-	meta_id	%wp_postmeta:41%
+wp_postmeta	%wp_postmeta:41%	-	meta_key	_menu_item_type
+wp_postmeta	%wp_postmeta:41%	-	meta_value	post_type
+wp_postmeta	%wp_postmeta:41%	-	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:42%	-	meta_id	%wp_postmeta:42%
+wp_postmeta	%wp_postmeta:42%	-	meta_key	_menu_item_menu_item_parent
+wp_postmeta	%wp_postmeta:42%	-	meta_value	0
+wp_postmeta	%wp_postmeta:42%	-	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:43%	-	meta_id	%wp_postmeta:43%
+wp_postmeta	%wp_postmeta:43%	-	meta_key	_menu_item_object_id
+wp_postmeta	%wp_postmeta:43%	-	meta_value	2
+wp_postmeta	%wp_postmeta:43%	-	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:44%	-	meta_id	%wp_postmeta:44%
+wp_postmeta	%wp_postmeta:44%	-	meta_key	_menu_item_object
+wp_postmeta	%wp_postmeta:44%	-	meta_value	page
+wp_postmeta	%wp_postmeta:44%	-	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:45%	-	meta_id	%wp_postmeta:45%
+wp_postmeta	%wp_postmeta:45%	-	meta_key	_menu_item_target
+wp_postmeta	%wp_postmeta:45%	-	meta_value	
+wp_postmeta	%wp_postmeta:45%	-	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:46%	-	meta_id	%wp_postmeta:46%
+wp_postmeta	%wp_postmeta:46%	-	meta_key	_menu_item_classes
+wp_postmeta	%wp_postmeta:46%	-	meta_value	a:1:{i:0;s:0:"";}
+wp_postmeta	%wp_postmeta:46%	-	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:47%	-	meta_id	%wp_postmeta:47%
+wp_postmeta	%wp_postmeta:47%	-	meta_key	_menu_item_xfn
+wp_postmeta	%wp_postmeta:47%	-	meta_value	
+wp_postmeta	%wp_postmeta:47%	-	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:48%	-	meta_id	%wp_postmeta:48%
+wp_postmeta	%wp_postmeta:48%	-	meta_key	_menu_item_url
+wp_postmeta	%wp_postmeta:48%	-	meta_value	
+wp_postmeta	%wp_postmeta:48%	-	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:49%	-	meta_id	%wp_postmeta:49%
+wp_postmeta	%wp_postmeta:49%	-	meta_key	_menu_item_orphaned
+wp_postmeta	%wp_postmeta:49%	-	meta_value	1000000000
+wp_postmeta	%wp_postmeta:49%	-	post_id	%wp_posts:6%
+wp_posts	%wp_posts:6%	-	ID	%wp_posts:6%
+wp_posts	%wp_posts:6%	-	comment_count	0
+wp_posts	%wp_posts:6%	-	comment_status	closed
+wp_posts	%wp_posts:6%	-	guid	http://127.0.0.1:8081/?p=%wp_posts:6%
+wp_posts	%wp_posts:6%	-	menu_order	1
+wp_posts	%wp_posts:6%	-	ping_status	closed
+wp_posts	%wp_posts:6%	-	pinged	
+wp_posts	%wp_posts:6%	-	post_author	1
+wp_posts	%wp_posts:6%	-	post_content	 
+wp_posts	%wp_posts:6%	-	post_content_filtered	
+wp_posts	%wp_posts:6%	-	post_date	%now%
+wp_posts	%wp_posts:6%	-	post_date_gmt	0000-00-00 00:00:00
+wp_posts	%wp_posts:6%	-	post_excerpt	
+wp_posts	%wp_posts:6%	-	post_mime_type	
+wp_posts	%wp_posts:6%	-	post_modified	%now%
+wp_posts	%wp_posts:6%	-	post_modified_gmt	0000-00-00 00:00:00
+wp_posts	%wp_posts:6%	-	post_name	
+wp_posts	%wp_posts:6%	-	post_parent	0
+wp_posts	%wp_posts:6%	-	post_password	
+wp_posts	%wp_posts:6%	-	post_status	draft
+wp_posts	%wp_posts:6%	-	post_title	
+wp_posts	%wp_posts:6%	-	post_type	nav_menu_item
+wp_posts	%wp_posts:6%	-	to_ping	

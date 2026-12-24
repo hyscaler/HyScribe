@@ -580,10 +580,24 @@ async fn refuses_what_is_not_ported() {
                 .await
                 .unwrap();
         }
-        let menu = wp_delete_term(write, Taxonomy::PostTag, id).await;
-        assert!(matches!(menu, Err(TermError::Unported(_))));
+        // An item of the same ID in another taxonomy stays.
+        let other = wp_delete_term(write, Taxonomy::Category, id).await;
+        assert_eq!(other.unwrap(), Deletion::Missing);
+        assert!(write.post(item).await.unwrap().is_some());
+        let deleted = wp_delete_term(write, Taxonomy::PostTag, id).await;
+        assert_eq!(deleted.unwrap(), Deletion::Deleted);
+        assert!(write.post(item).await.unwrap().is_none());
     })
     .await;
+}
+
+/// What stops the deletion of a term's menu items stops the term's.
+#[test]
+fn a_menu_item_s_error_is_the_term_s() {
+    let unported = |err: crate::Error| matches!(TermError::from(err), TermError::Unported(_));
+    assert!(unported(crate::Error::Unported("x")));
+    assert!(unported(crate::Error::Refused("x")));
+    assert!(unported(crate::Error::InvalidText("x".into())));
 }
 
 #[tokio::test]

@@ -1,0 +1,17 @@
+<p>%supported%</p>	<div id="menu-locations-wrap">
+		<form method="post" action="%screen%?action=locations">
+			<table class="widefat fixed" id="menu-locations-table">
+				<thead>
+				<tr>
+					<th scope="col" class="manage-column column-locations">Menu Location</th>
+					<th scope="col" class="manage-column column-menus">Assigned Menu</th>
+				</tr>
+				</thead>
+				<tbody class="menu-locations">
+				%rows%				</tbody>
+			</table>
+			<p class="button-controls wp-clearfix"><input type="submit" name="nav-menu-locations" id="nav-menu-locations" class="button button-primary left" value="Save Changes"  /></p>
+			%nonce%			<input type="hidden" name="menu" id="nav-menu-meta-object-id" value="%selected_id%" />
+		</form>
+	</div><!-- #menu-locations-wrap -->
+			

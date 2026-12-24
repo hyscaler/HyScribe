@@ -39,7 +39,8 @@ pub(super) async fn default_status(
         | Kind::Navigation
         | Kind::Block
         | Kind::Template
-        | Kind::TemplatePart => false,
+        | Kind::TemplatePart
+        | Kind::MenuItem => false,
     };
     if !supported {
         return Ok("closed".into());
@@ -58,7 +59,8 @@ pub(super) async fn delete_object_terms(
     for &name in taxonomies {
         let terms = write.object_terms(object, name).await?;
         let terms: Vec<TermRef<'_>> = terms.iter().map(|&(id, _)| TermRef::Id(id)).collect();
-        let taxonomy = match Taxonomy::named(name) {
+        let menu = Taxonomy::NavMenu;
+        let taxonomy = match Taxonomy::named(name).or((name == menu.name()).then_some(menu)) {
             Some(taxonomy) => taxonomy,
             None if terms.is_empty() => continue,
             None => {

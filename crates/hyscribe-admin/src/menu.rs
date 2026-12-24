@@ -38,6 +38,11 @@ pub trait MenuUser {
     /// The taxonomies the active extensions registered, with the screens
     /// of their terms.
     fn own_taxonomies(&self) -> Vec<TaxonomyScreen>;
+    /// Whether the active theme has the Menus screen, which
+    /// [`crate::nav_menus::supported`] answers.
+    fn classic_menus(&self) -> bool {
+        false
+    }
 }
 
 /// An extension's admin page (SDK 0.4), as `add_menu_page()` or
@@ -642,6 +647,12 @@ impl Registry {
             "themes.php",
             sub("Fonts", "edit_theme_options", "font-library.php"),
         );
+        if user.classic_menus() {
+            self.submenu.add(
+                "themes.php",
+                sub("Menus", "edit_theme_options", "nav-menus.php"),
+            );
+        }
     }
 
     fn plugins(&mut self) {

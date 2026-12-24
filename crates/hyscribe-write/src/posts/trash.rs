@@ -3,6 +3,7 @@
 //! `wp_trash_post()`, `wp_untrash_post()` and `wp_delete_post()`, with the
 //! comments, meta, terms and options that go with a post.
 
+use hyscribe_config::Constants;
 use hyscribe_db::Write;
 use hyscribe_phpser::{Key, Value, unserialize};
 
@@ -262,6 +263,36 @@ pub(super) async fn untrash(
     Ok(true)
 }
 
+/// `_wp_delete_post_menu_item( $id )`, on `delete_post`.
+async fn delete_menu_items(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> {
+    for item in write.linked_menu_items(id, None).await? {
+        Box::pin(delete(write, ctx, (item, true), None)).await?;
+    }
+    Ok(())
+}
+
+/// `_wp_delete_tax_menu_item( $id, $tt_id, $taxonomy )`, on `delete_term`.
+pub(crate) async fn delete_term_menu_items(
+    write: &mut Write<'_>,
+    id: u64,
+    taxonomy: &str,
+) -> Result<()> {
+    // What a menu item's deletion writes does not depend on who asks.
+    let ctx = Context {
+        user: 0,
+        can_publish: false,
+        home: Vec::new(),
+        upload_host: Vec::new(),
+        unfiltered_html: false,
+        constants: Constants::default(),
+        now: crate::now(),
+    };
+    for item in write.linked_menu_items(id, Some(taxonomy)).await? {
+        Box::pin(delete(write, &ctx, (item, true), None)).await?;
+    }
+    Ok(())
+}
+
 /// `wp_delete_post( $id, true )` of one post of `kind`, its revisions
 /// deleted where PHP's `wp_delete_post_revision()` deletes them.
 async fn delete_one(write: &mut Write<'_>, ctx: &Context, (id, kind): (u64, Kind)) -> Result<()> {
@@ -302,11 +333,21 @@ async fn delete_one(write: &mut Write<'_>, ctx: &Context, (id, kind): (u64, Kind
     write.reparent_posts(id, "attachment", post.parent).await?;
     delete_comments(write, ctx, id).await?;
     delete_object_meta(write, Meta::Post, id).await?;
-    fired::post_action(write, "delete_post", (id, &value), &[]);
-    // block_core_calendar_update_has_published_post_on_delete().
-    if post.status == "publish" && kind == Kind::Post {
-        hooks::update_has_published_posts(write).await?;
-    }
+    actions::do_action_at(
+        write,
+        "delete_post",
+        || vec![Value::Int(id.cast_signed()), value.clone()],
+        10,
+        async |write| {
+            delete_menu_items(write, ctx, id).await?;
+            // block_core_calendar_update_has_published_post_on_delete().
+            if post.status == "publish" && kind == Kind::Post {
+                hooks::update_has_published_posts(write).await?;
+            }
+            Ok(())
+        },
+    )
+    .await?;
     write.delete_post(id).await?;
     fired::post_action(write, "deleted_post", (id, &value), &[]);
     write.uncache_post(id);
@@ -351,17 +392,6 @@ pub(super) async fn delete(
     let to_trash = !force && ctx.constants.empty_trash_days != 0;
     if to_trash && matches!(kind, Kind::Post | Kind::Page) && post.status != "trash" {
         return Box::pin(trash(write, ctx, id, None)).await;
-    }
-    // _wp_delete_post_menu_item() deletes the classic menu items to it.
-    let menu_items = write
-        .meta_ids_of_key_valued(
-            Meta::Post,
-            "_menu_item_object_id",
-            id.to_string().as_bytes(),
-        )
-        .await?;
-    if !menu_items.is_empty() {
-        return Err(Error::Unported("a post in a classic menu"));
     }
     delete_one(write, ctx, (id, kind)).await?;
     Ok(true)
@@ -500,6 +530,7 @@ pub async fn wp_delete_attachment(
     delete_metadata(write, Meta::Post, 0, "_thumbnail_id", &thumbnail, true).await?;
     delete_comments(write, ctx, id).await?;
     delete_object_meta(write, Meta::Post, id).await?;
+    delete_menu_items(write, ctx, id).await?;
     write.delete_post(id).await?;
     Ok(Some(AttachmentDeleted::Deleted(files)))
 }

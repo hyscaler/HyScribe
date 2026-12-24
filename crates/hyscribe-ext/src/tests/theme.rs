@@ -239,6 +239,25 @@ fn callbacks_print_what_they_answer_on_an_action_that_prints() -> Result<(), Fau
     Ok(())
 }
 
+/// An action with core callbacks runs core's up to each priority before the
+/// extensions' callbacks of that priority, and the rest after.
+#[test]
+fn actions_run_core_before_callbacks_of_each_priority() -> Result<(), Fault> {
+    let plugins = load(&["ext", "ext-b"], Limits::default())?;
+    let request = plugins.request(&TestSite::new());
+    let mut asked = Vec::new();
+    let mut core = |upto: Option<i32>| asked.push(upto);
+    request.acting("ext_chain", &[text("x")], &mut core);
+    assert_eq!(asked, [Some(10), Some(20), None]);
+    assert_eq!(request.0.did_action("ext_chain"), 1);
+    let mut asked = Vec::new();
+    let mut core = |upto: Option<i32>| asked.push(upto);
+    request.acting("wp_body_open", &[], &mut core);
+    assert_eq!(asked, [None]);
+    assert_eq!(request.0.did_action("wp_body_open"), 1);
+    Ok(())
+}
+
 #[test]
 fn host_calls_are_left_out_of_rendering_time() -> Result<(), Fault> {
     let limits = Limits {

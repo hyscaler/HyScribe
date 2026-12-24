@@ -20,6 +20,7 @@ pub mod login;
 mod look;
 pub mod media;
 pub mod menu;
+pub mod nav_menus;
 pub mod own_taxonomies;
 pub mod own_types;
 pub mod page;

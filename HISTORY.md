@@ -28,6 +28,18 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `assets::localize` keeps a JSON object an object when it prints, whatever its keys and nesting, `{}` included, as `wp_json_encode()` does
 - A component built with a newer SDK than this HyScribe has, or than its manifest names, is refused with a message naming the SDK it was built for, at install and at activation, instead of the linker's error
 
+## 2026-12-22: Classic menus are edited on Appearance > Menus
+
+- Appearance > Menus (`nav-menus`) is served for a theme that registers menu locations or sidebars, with PHP's markup: the menu being edited with its items, nested, pending and invalid ones too, the boxes that pages, posts, custom links, categories, tags and formats are added from with their tabs, search and pages of 50, the Manage Locations tab, the screen options and the help. The Appearance menu and the toolbar link to it
+- Its actions write what PHP writes, row for row: a menu created, renamed or deleted, its items saved with their order, nesting and fields, theme locations, new pages added to a menu on their own, and the links that add, move and delete items without JavaScript. So do `admin-ajax.php`'s `add-menu-item`, `menu-get-metabox`, `menu-quick-search` and `menu-locations-save`. Each asks for PHP's nonce and `edit_theme_options`
+- A page published while a menu takes new pages is added to it, and deleting a post, a page, an upload or a term deletes the menu items that link to it, all of which answered 501 before
+- Fixed: a post saved published without a title takes its ID as its slug, as in PHP, when another post of its type has an empty slug; it took `-2`
+- Decided: a location's name is printed through kses where PHP prints it as registered, so an extension's markup there cannot carry a script; ordinary markup is unchanged
+- Extensions print fields of their own in each menu item's settings with `wp_nav_menu_item_custom_fields`, and hear of saves with `wp_create_nav_menu`, `wp_update_nav_menu`, `wp_delete_nav_menu`, `wp_add_nav_menu_item` and `wp_update_nav_menu_item`, all with PHP's arguments
+- Fixed: the term actions are given the name and description slashed, as PHP gives them
+- Not covered: the Customizer, whose link the screen leaves out, and boxes for the post types and taxonomies extensions register
+- Tests: 92 requests recorded from PHP as each role (`reference/menus/golden.sh`) and 32 actions of the write oracle (`reference/writes/actions-menus.php`)
+
 ## 2026-12-22: Extensions discover taxonomies, check any user's capabilities and send the not handled page
 
 - Extensions list and describe taxonomies as WordPress does: `taxonomy_exists()`, `get_taxonomy()`, `get_taxonomies()` and `get_object_taxonomies()` answer for the taxonomies core registers that a plugin may read and those plugins registered, in the order registered, and only for taxonomies its manifest reads or registers. `get_term_by()` finds a term by slug, name or ID, and finds none for any other field, as PHP does. `get_terms()` takes `include` and lists the terms of a taxonomy a plugin registered, a hierarchical one as PHP lists a hierarchical one. A list still names its `number`, at most 1000

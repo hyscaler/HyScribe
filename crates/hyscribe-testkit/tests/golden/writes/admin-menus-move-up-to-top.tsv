@@ -1,0 +1,56 @@
+# The rows PHP WordPress writes for the action admin-menus-move-up-to-top (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 02:58:32 to 2026-12-22 02:58:32 UTC.
+# %wp_posts:1% is 98.
+# %wp_posts:2% is 99.
+# %wp_posts:3% is 100.
+# %wp_posts:4% is 101.
+# %wp_posts:5% is 102.
+# %wp_postmeta:1% is 761.
+# %wp_postmeta:2% is 762.
+# %wp_postmeta:3% is 763.
+# %wp_postmeta:4% is 764.
+# %wp_postmeta:5% is 765.
+# %wp_postmeta:6% is 766.
+# %wp_postmeta:7% is 767.
+# %wp_postmeta:8% is 768.
+# %wp_postmeta:9% is 769.
+# %wp_postmeta:10% is 770.
+# %wp_postmeta:11% is 771.
+# %wp_postmeta:12% is 772.
+# %wp_postmeta:13% is 773.
+# %wp_postmeta:14% is 774.
+# %wp_postmeta:15% is 775.
+# %wp_postmeta:16% is 776.
+# %wp_postmeta:17% is 777.
+# %wp_postmeta:18% is 778.
+# %wp_postmeta:19% is 779.
+# %wp_postmeta:20% is 780.
+# %wp_postmeta:21% is 781.
+# %wp_postmeta:22% is 782.
+# %wp_postmeta:23% is 783.
+# %wp_postmeta:24% is 784.
+# %wp_postmeta:25% is 785.
+# %wp_postmeta:26% is 786.
+# %wp_postmeta:27% is 787.
+# %wp_postmeta:28% is 788.
+# %wp_postmeta:29% is 789.
+# %wp_postmeta:30% is 790.
+# %wp_postmeta:31% is 791.
+# %wp_postmeta:32% is 792.
+# %wp_postmeta:33% is 793.
+# %wp_postmeta:34% is 794.
+# %wp_postmeta:35% is 795.
+# %wp_postmeta:36% is 796.
+# %wp_postmeta:37% is 797.
+# %wp_postmeta:38% is 798.
+# %wp_postmeta:39% is 799.
+# %wp_postmeta:40% is 800.
+# %wp_terms:1% is 39.
+# %wp_terms:2% is 40.
+# %wp_term_taxonomy:1% is 39.
+# %wp_term_taxonomy:2% is 40.
+# %wp_options:1% is 151.
+wp_postmeta	%wp_postmeta:10%	~	meta_value	%wp_posts:1%	0
+wp_posts	%wp_posts:1%	~	menu_order	0	1
+wp_posts	%wp_posts:2%	~	menu_order	2	1
+wp_posts	%wp_posts:2%	~	post_title	It's a "child" \\ here	It's a "child"  here

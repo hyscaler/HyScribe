@@ -1159,6 +1159,30 @@ fn widgets(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     Some(admin_referer(site, asked, "remove-inactive-widgets", field))
 }
 
+/// The nonce of the Menus screen's `action`, past the screen's own checks;
+/// `saves` when it was posted locations to save.
+pub fn nav_menus(site: &dyn ActionSite, asked: &Asked, action: &[u8], saves: bool) -> Checked {
+    match action {
+        b"add-menu-item" => {
+            admin_referer(site, asked, "add-menu_item", "menu-settings-column-nonce")
+        }
+        b"move-up-menu-item" | b"move-down-menu-item" => referer(site, asked, "move-menu_item"),
+        b"delete-menu-item" => {
+            let action = format!("delete-menu_item_{}", asked.int("menu-item"));
+            referer(site, asked, &action)
+        }
+        b"delete" => referer(
+            site,
+            asked,
+            &format!("delete-nav_menu-{}", asked.int("menu")),
+        ),
+        b"delete_menus" => referer(site, asked, "nav_menus_bulk_actions"),
+        b"update" => admin_referer(site, asked, "update-nav_menu", "update-nav-menu-nonce"),
+        b"locations" if saves => referer(site, asked, "save-menu-locations"),
+        _ => Ok(()),
+    }
+}
+
 /// The Ajax actions `admin-ajax.php` answers for a user logged in, by the
 /// method that registers them.
 const AJAX_GET: [&str; 8] = [
@@ -1458,6 +1482,23 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
             let post = post_int(asked, "comment_post_ID");
             let found = u64::try_from(post).ok().and_then(|id| site.post(id));
             allowed(found.is_some() && can_for(site, "edit_post", post))
+        }
+        "add-menu-item" => {
+            let field = Some("menu-settings-column-nonce");
+            ajax_referer(site, asked, "add-menu_item", field)?;
+            allowed(site.current_user_can("edit_theme_options", &[]))
+        }
+        "menu-get-metabox" | "menu-quick-search" => {
+            allowed(site.current_user_can("edit_theme_options", &[]))
+        }
+        "menu-locations-save" => {
+            allowed(site.current_user_can("edit_theme_options", &[]))?;
+            let field = Some("menu-settings-column-nonce");
+            ajax_referer(site, asked, "add-menu_item", field)?;
+            match asked.post("menu-locations") {
+                Some(_) => Ok(()),
+                None => Err(ajax(200, "0")),
+            }
         }
         "closed-postboxes" => {
             ajax_referer(site, asked, "closedpostboxes", Some("closedpostboxesnonce"))?;

@@ -1,0 +1,65 @@
+# The rows PHP WordPress writes for the action admin-menus-create-use-location (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 02:58:30 to 2026-12-22 02:58:30 UTC.
+# %wp_posts:1% is 43.
+# %wp_posts:2% is 44.
+# %wp_posts:3% is 45.
+# %wp_posts:4% is 46.
+# %wp_posts:5% is 47.
+# %wp_postmeta:1% is 321.
+# %wp_postmeta:2% is 322.
+# %wp_postmeta:3% is 323.
+# %wp_postmeta:4% is 324.
+# %wp_postmeta:5% is 325.
+# %wp_postmeta:6% is 326.
+# %wp_postmeta:7% is 327.
+# %wp_postmeta:8% is 328.
+# %wp_postmeta:9% is 329.
+# %wp_postmeta:10% is 330.
+# %wp_postmeta:11% is 331.
+# %wp_postmeta:12% is 332.
+# %wp_postmeta:13% is 333.
+# %wp_postmeta:14% is 334.
+# %wp_postmeta:15% is 335.
+# %wp_postmeta:16% is 336.
+# %wp_postmeta:17% is 337.
+# %wp_postmeta:18% is 338.
+# %wp_postmeta:19% is 339.
+# %wp_postmeta:20% is 340.
+# %wp_postmeta:21% is 341.
+# %wp_postmeta:22% is 342.
+# %wp_postmeta:23% is 343.
+# %wp_postmeta:24% is 344.
+# %wp_postmeta:25% is 345.
+# %wp_postmeta:26% is 346.
+# %wp_postmeta:27% is 347.
+# %wp_postmeta:28% is 348.
+# %wp_postmeta:29% is 349.
+# %wp_postmeta:30% is 350.
+# %wp_postmeta:31% is 351.
+# %wp_postmeta:32% is 352.
+# %wp_postmeta:33% is 353.
+# %wp_postmeta:34% is 354.
+# %wp_postmeta:35% is 355.
+# %wp_postmeta:36% is 356.
+# %wp_postmeta:37% is 357.
+# %wp_postmeta:38% is 358.
+# %wp_postmeta:39% is 359.
+# %wp_postmeta:40% is 360.
+# %wp_terms:1% is 16.
+# %wp_terms:2% is 17.
+# %wp_terms:3% is 18.
+# %wp_term_taxonomy:1% is 16.
+# %wp_term_taxonomy:2% is 17.
+# %wp_term_taxonomy:3% is 18.
+# %wp_options:1% is 140.
+wp_options	theme_mods_twentytwentyfive	~	option_value	a:2:{s:18:"custom_css_post_id";i:-1;s:18:"nav_menu_locations";a:1:{s:7:"primary";i:%wp_terms:1%;}}	a:2:{s:18:"custom_css_post_id";i:-1;s:18:"nav_menu_locations";a:2:{s:7:"primary";i:%wp_terms:1%;s:6:"footer";i:%wp_terms:3%;}}
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	count	0
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	description	
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	parent	0
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	taxonomy	nav_menu
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	term_id	%wp_terms:3%
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	term_taxonomy_id	%wp_term_taxonomy:3%
+wp_terms	%wp_terms:3%	+	name	Foot
+wp_terms	%wp_terms:3%	+	slug	foot
+wp_terms	%wp_terms:3%	+	term_group	0
+wp_terms	%wp_terms:3%	+	term_id	%wp_terms:3%

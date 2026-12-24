@@ -719,8 +719,8 @@ fn hidden(site: &dyn MenusSite) -> Vec<String> {
 /// The boxes to show and hide, and the items' advanced fields.
 fn screen_options(site: &dyn MenusSite) -> String {
     let boxes = box_ids(site).into_iter().map(|(id, title)| Widget {
-        id,
-        title,
+        id: id.into(),
+        title: title.into(),
         context: "side".into(),
         inside: String::new(),
     });

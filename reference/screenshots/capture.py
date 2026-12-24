@@ -74,6 +74,14 @@ def log_in(browser, role):
     )
     page = context.new_page()
     page.goto(base + target("/wp-login.php"), wait_until="load")
+    # The oracle's container can lose its database for a moment. HyScribe gets
+    # no second try.
+    for _ in range(5 if side == "php" else 0):
+        if "Error establishing a database connection" not in page.content():
+            break
+        print("php: no database connection, trying again", flush=True)
+        page.wait_for_timeout(3000)
+        page.goto(base + target("/wp-login.php"), wait_until="load")
     try:
         page.fill("#user_login", USERS[role], timeout=10000)
         page.fill("#user_pass", PASSWORD)

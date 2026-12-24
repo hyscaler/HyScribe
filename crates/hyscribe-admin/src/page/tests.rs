@@ -650,6 +650,8 @@ fn the_editor_is_prefetched_from_its_entrances() {
     // Other screens, and post types with no editor entrance here, none.
     assert!(!screen(&admin, "tools.php", "").contains("rel='prefetch'"));
     assert!(!screen(&admin, "edit.php", "product").contains("rel='prefetch'"));
+    // A site with no extensions has no such types.
+    assert_eq!(Role("administrator").own_editor("ext_ticket"), None);
     // An extension's type with a block editor, for who holds its capability.
     let own = screen(&admin, "edit.php", "ext_ticket");
     assert!(own.contains("rel='prefetch'"));

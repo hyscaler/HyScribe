@@ -34,7 +34,7 @@ use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
 use tokio::runtime::Handle;
 
-use super::customize::{Registry, Setting};
+use super::customize::{Entry, Registry, Setting};
 use super::url_posts::{self, Named};
 use super::{UNSERVED, attachments, helpers, lock, reads, site_info, urls};
 use crate::Site;
@@ -943,6 +943,11 @@ impl Theme {
             hyscribe_phpser::Maybe::Value(value) => value,
             _ => Value::String(laid.to_vec()),
         })
+    }
+
+    /// What the theme registered of `kind`, in the order kept.
+    pub(crate) fn customize_entries(&self, kind: CustomizeKind) -> Vec<Entry> {
+        lock(&self.0).customizer.entries(kind)
     }
 
     /// `$wp_customize->get_setting( $id )`.

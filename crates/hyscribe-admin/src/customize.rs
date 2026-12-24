@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The Customizer's page, `customize.php` (ADR 0037): its head, the frame
+//! the panes are drawn into, the static JavaScript templates and the
+//! footer's scripts. What depends on the site's registrations (the panels,
+//! sections and controls, and the scripts they enqueue) comes in as
+//! [`Frame`].
+
+use hyscribe_kses::{esc_attr, esc_html, esc_url};
+
+use crate::admin_bar::Browser;
+use crate::assets::{Assets, Urls, site_icon_tags};
+use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media};
+use crate::page::{scheme, text};
+use crate::posts::PostsSite;
+
+/// The static templates of the panels, sections and controls, and of the
+/// theme details, as PHP prints them (`reference/customize/templates.py`).
+const TEMPLATES: &str = include_str!("customize/templates.html");
+/// The header image control's two templates, from the page of a theme with
+/// a custom header.
+const HEADER_TEMPLATES: &str = include_str!("customize/header-templates.html");
+
+/// What a control or panel adds to the page's styles and scripts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Enqueue {
+    /// `wp_enqueue_script( $handle )`.
+    Script(&'static str),
+    /// `wp_enqueue_media()`.
+    Media,
+    /// `wp_localize_script( $handle, $name, $data )`, `data` as JSON.
+    Localize(&'static str, &'static str, String),
+}
+
+/// What the page shows of the site's registrations and the request.
+pub struct Frame<'a> {
+    /// `$wp_customize->get_return_url()`.
+    pub return_url: &'a str,
+    /// `get_bloginfo( 'name', 'display' )`, as markup.
+    pub blogname: &'a str,
+    /// `wp_is_block_theme()`.
+    pub block_theme: bool,
+    /// `wp_use_widgets_block_editor()`.
+    pub embed_responsive: bool,
+    /// `$wp_customize->is_ios()`.
+    pub ios: bool,
+    /// `$wp_customize->is_theme_active()`.
+    pub theme_active: bool,
+    /// `$wp_customize->get_document_title_template()`, unescaped.
+    pub title_template: &'a str,
+    /// The controls' enqueues, in the order their `enqueue()` runs.
+    pub enqueues: &'a [Enqueue],
+    /// Whether a control printed the header image templates.
+    pub header_templates: bool,
+    /// `customize_pane_settings()`'s script, whole.
+    pub pane: &'a str,
+}
+
+/// The page, from the doctype to `</html>`.
+pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
+    let urls: &dyn Urls = site;
+    let mut assets = Assets::new();
+    let color = site.admin_color().unwrap_or_default();
+    let scheme = scheme(&color);
+    if scheme.stylesheet {
+        let url = urls.admin_url(&format!("css/colors/{}/colors.min.css", scheme.name));
+        assets.set_color_scheme(Some(url));
+    }
+    let secure = if urls.site_url().starts_with("https://") {
+        "1"
+    } else {
+        ""
+    };
+    let settings = crate::page::object(vec![
+        ("url", text(&crate::assets::cookie_path(&urls.site_url()))),
+        ("uid", text(&site.user_id().to_string())),
+        ("time", text("%time%")),
+        ("secure", text(secure)),
+    ]);
+    assets.set_script_data(
+        "utils",
+        "data",
+        text(&format!(
+            "var userSettings = {};",
+            crate::page::json(&settings)
+        )),
+    );
+    assets.enqueue_script("heartbeat");
+    assets.enqueue_script("customize-controls");
+    assets.enqueue_style("customize-controls");
+    let heartbeat = format!(
+        "var heartbeatSettings = {{\"nonce\":\"{}\",\"screenId\":\"customize\"}};",
+        site.nonce("heartbeat-nonce")
+    );
+    assets.set_script_data("heartbeat", "data", text(&heartbeat));
+    let mut media = String::new();
+    for step in frame.enqueues {
+        match step {
+            Enqueue::Script(handle) => assets.enqueue_script(handle),
+            Enqueue::Localize(handle, name, json) => {
+                assets.localize_script(handle, name, json);
+            }
+            Enqueue::Media => {
+                let (templates, data) = enqueue_media(site, browser, None);
+                for (handle, script) in &data {
+                    assets.set_script_data(handle, "data", text(script));
+                }
+                for script in MEDIA_SCRIPTS {
+                    assets.enqueue_script(script);
+                }
+                for style in MEDIA_STYLES {
+                    assets.enqueue_style(style);
+                }
+                media = templates;
+            }
+        }
+    }
+    let mut out = String::new();
+    let title = frame.title_template.replace("%s", "Loading&hellip;");
+    out.push_str(&format!(
+        "<!DOCTYPE html>\n<html class=\"\"\n\tlang=\"en-US\">\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\" />\n\t<title>{}</title>\n\n<script>\nvar ajaxurl = {},\n\tpagenow = 'customize';\n</script>\n\n",
+        esc_html(title.as_bytes()),
+        crate::page::json(&text(crate::assets::cookie_path(&urls.admin_url("admin-ajax.php")).trim_end_matches('/'))),
+    ));
+    let mut bytes = out.into_bytes();
+    bytes.extend(assets.print_admin_styles(urls));
+    let icons = site_icon_tags(&|size| site.site_icon(size));
+    if icons.is_empty() {
+        bytes.extend(b"<link rel=\"icon\" href=\"/favicon.ico\" sizes=\"32x32\" />\n");
+    } else {
+        bytes.extend(icons.into_bytes());
+    }
+    bytes.extend(assets.print_head_scripts(urls));
+    bytes.extend(
+        b"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\"></head>\n",
+    );
+    let mut class = String::from("wp-core-ui wp-customizer js");
+    if browser.is_mobile() {
+        class.push_str(" mobile");
+    }
+    if frame.ios {
+        class.push_str(" ios");
+    }
+    class.push_str(&format!(" locale-en-us admin-color-{}", scheme.name));
+    if frame.embed_responsive {
+        class.push_str(" wp-embed-responsive");
+    }
+    let mut out = format!(
+        "<body class=\"{}\">\n<div class=\"wp-full-overlay expanded\">\n\t<form id=\"customize-controls\" class=\"wrap wp-full-overlay-sidebar\">\n\t\t<div id=\"customize-header-actions\" class=\"wp-full-overlay-header\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t",
+        esc_attr(class.as_bytes())
+    );
+    let save = if frame.theme_active {
+        "Publish"
+    } else {
+        "Activate &amp; Publish"
+    };
+    out.push_str(&format!(
+        "<div id=\"customize-save-button-wrapper\" class=\"customize-save-button-wrapper\" >\n\t\t\t\t\t<input type=\"submit\" name=\"save\" id=\"save\" class=\"button button-primary button-compact save\" value=\"{save}\"  />\t\t\t\t\t<button id=\"publish-settings\" class=\"publish-settings button-primary button-compact button dashicons dashicons-admin-generic\" aria-label=\"Publish Settings\" aria-expanded=\"false\" disabled></button>\n\t\t\t\t</div>\n\t\t\t\t\t\t<span class=\"spinner\"></span>\n\t\t\t<button type=\"button\" class=\"customize-controls-preview-toggle\">\n\t\t\t\t<span class=\"controls\">Customize</span>\n\t\t\t\t<span class=\"preview\">Preview</span>\n\t\t\t</button>\n\t\t\t<a class=\"customize-controls-close\" href=\"{}\">\n\t\t\t\t<span class=\"screen-reader-text\">\n\t\t\t\t\tClose the Customizer and go back to the previous page\t\t\t\t</span>\n\t\t\t</a>\n\t\t</div>\n\n",
+        String::from_utf8_lossy(&esc_url(frame.return_url.as_bytes()))
+    ));
+    out.push_str(&format!(
+        "\t\t<div id=\"customize-sidebar-outer-content\">\n\t\t\t<div id=\"customize-outer-theme-controls\">\n\t\t\t\t<ul class=\"customize-outer-pane-parent\"></ul>\n\t\t\t</div>\n\t\t</div>\n\n\t\t<div id=\"widgets-right\" class=\"wp-clearfix\"><!-- For Widget Customizer, many widgets try to look for instances under div#widgets-right, so we have to add that ID to a container div in the Customizer for compat -->\n\t\t\t<div id=\"customize-notifications-area\" class=\"customize-control-notifications-container\">\n\t\t\t\t<ul></ul>\n\t\t\t</div>\n\t\t\t<div class=\"wp-full-overlay-sidebar-content\" tabindex=\"-1\">\n\t\t\t\t<div id=\"customize-info\" class=\"accordion-section customize-info\" data-block-theme=\"{}\">\n\t\t\t\t\t<div class=\"accordion-section-title\">\n\t\t\t\t\t\t<h2 class=\"preview-notice\">\n\t\t\t\t\t\tYou are customizing <strong class=\"panel-title site-title\">{}</strong>\t\t\t\t\t\t</h2>\n\t\t\t\t\t\t<button type=\"button\" class=\"customize-help-toggle dashicons dashicons-editor-help\" aria-expanded=\"false\"><span class=\"screen-reader-text\">\n\t\t\t\t\t\t\tHelp\t\t\t\t\t\t</span></button>\n\t\t\t\t\t</div>\n\t\t\t\t\t<div class=\"customize-panel-description\">\n\t\t\t\t\t\t<p>\n\t\t\t\t\t\t\tThe Customizer allows you to preview changes to your site before publishing them. You can navigate to different pages on your site within the preview. Edit shortcuts are shown for some editable elements. The Customizer is intended for use with non-block themes.\t\t\t\t\t\t</p>\n\t\t\t\t\t\t<p>\n\t\t\t\t\t\t\t<a href=\"https://wordpress.org/documentation/article/customizer/\">Documentation on Customizer</a>\t\t\t\t\t\t</p>\n\t\t\t\t\t</div>\n\t\t\t\t</div>\n\n\t\t\t\t<div id=\"customize-theme-controls\">\n\t\t\t\t\t<ul class=\"customize-pane-parent\"></ul>\n\t\t\t\t</div>\n\t\t\t</div>\n\t\t</div>\n\n\t\t<div id=\"customize-footer-actions\" class=\"wp-full-overlay-footer\">\n\t\t\t<button type=\"button\" class=\"collapse-sidebar button\" aria-expanded=\"true\" aria-label=\"Hide Controls\">\n\t\t\t\t<span class=\"collapse-sidebar-arrow\" aria-hidden=\"true\"></span>\n\t\t\t\t<span class=\"collapse-sidebar-label\">Hide Controls</span>\n\t\t\t</button>\n\t\t\t\t\t\t\t\t\t<div class=\"devices-wrapper\" role=\"group\" aria-label=\"Responsive Views\">\n\t\t\t\t<div class=\"devices\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t<button type=\"button\" class=\"preview-desktop active\" aria-pressed=\"true\" data-device=\"desktop\">\n\t\t\t\t\t\t\t<span class=\"devices__preview-label\">Desktop</span>\n\t\t\t\t\t\t</button>\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t<button type=\"button\" class=\"preview-tablet\" aria-pressed=\"false\" data-device=\"tablet\">\n\t\t\t\t\t\t\t<span class=\"devices__preview-label\">Tablet</span>\n\t\t\t\t\t\t</button>\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t<button type=\"button\" class=\"preview-mobile\" aria-pressed=\"false\" data-device=\"mobile\">\n\t\t\t\t\t\t\t<span class=\"devices__preview-label\">Mobile</span>\n\t\t\t\t\t\t</button>\n\t\t\t\t\t\t\t\t\t</div>\n\t\t\t</div>\n\t\t\t\t\t</div>\n\t</form>\n\t<div id=\"customize-preview\" class=\"wp-full-overlay-main\"></div>\n",
+        u8::from(frame.block_theme),
+        frame.blogname
+    ));
+    bytes.extend(out.into_bytes());
+    bytes.extend(
+        TEMPLATES
+            .replace("%title%", &esc_js_title(site))
+            .into_bytes(),
+    );
+    bytes.extend(b"\t");
+    bytes.extend(assets.print_footer_scripts(urls));
+    bytes.extend(media.into_bytes());
+    if frame.header_templates {
+        bytes.extend(HEADER_TEMPLATES.as_bytes());
+    }
+    bytes.extend(frame.pane.as_bytes());
+    bytes.extend(b"</div>\n</body>\n</html>\n");
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// The site title as `esc_js()` quotes it for a template's `print()`.
+fn esc_js_title(site: &dyn PostsSite) -> String {
+    let title = String::from_utf8_lossy(&site.option("blogname").unwrap_or_default()).into_owned();
+    crate::page::esc_js(&title)
+}

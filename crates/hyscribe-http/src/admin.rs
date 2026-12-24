@@ -68,6 +68,7 @@ use crate::login::{
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
+mod customize;
 pub(crate) mod export;
 mod install;
 mod media;
@@ -2399,6 +2400,7 @@ fn screen(
         }
         "/hs-admin/tools" => Answer::from_page(tools::tools(admin, &request)),
         "/hs-admin/widgets" => widgets(admin, query, &request)?,
+        "/hs-admin/customize" => customize::customize(admin, query, &request)?,
         // Their actions are not ported.
         "/hs-admin/export-personal-data" | "/hs-admin/erase-personal-data" => {
             let requests = match path {

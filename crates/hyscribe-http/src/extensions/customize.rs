@@ -24,15 +24,26 @@ const PRIORITY: i32 = 10;
 pub(crate) struct Registry(Vec<Entry>);
 
 #[derive(Clone)]
-struct Entry {
+pub(crate) struct Entry {
     kind: CustomizeKind,
-    id: String,
+    /// The id, a setting's as the manager keeps it.
+    pub(crate) id: String,
     /// The arguments as an array, as `add_setting()` takes them.
-    args: Value,
+    pub(crate) args: Value,
     /// `sanitize_callback` and the others, by number.
     callbacks: Vec<(String, u32)>,
     /// The extension that added it, which owns the callbacks.
     slug: String,
+}
+
+impl Entry {
+    /// The extension that added it and the number of its callback of `role`
+    /// (`active_callback`, `render_callback`), the last one named.
+    pub(crate) fn callback(&self, role: &str) -> Option<(&str, u32)> {
+        let mut named = self.callbacks.iter().rev();
+        let (_, number) = named.find(|(name, _)| name == role)?;
+        Some((&self.slug, *number))
+    }
 }
 
 /// The id a setting is kept under: `WP_Customize_Setting` rebuilds it from
@@ -105,6 +116,12 @@ impl Registry {
     pub(crate) fn of(&self, kind: CustomizeKind) -> Vec<Setting> {
         let entries = self.0.iter().filter(|held| held.kind == kind);
         entries.cloned().map(Setting).collect()
+    }
+
+    /// The entries of `kind`, in the order kept.
+    pub(crate) fn entries(&self, kind: CustomizeKind) -> Vec<Entry> {
+        let of_kind = self.0.iter().filter(|held| held.kind == kind);
+        of_kind.cloned().collect()
     }
 
     /// `$wp_customize->get_setting( $id )`.

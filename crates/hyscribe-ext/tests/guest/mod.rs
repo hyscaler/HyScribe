@@ -44,6 +44,27 @@ pub fn component() -> &'static [u8] {
     built("", &WASM)
 }
 
+/// The test add-on's component bytes (ADR 0035).
+#[allow(dead_code, reason = "only the add-on's tests load it")]
+pub fn addon() -> &'static [u8] {
+    static WASM: OnceLock<Vec<u8>> = OnceLock::new();
+    built("addon", &WASM)
+}
+
+/// Everything the test add-on asks for: filters named after its form tags
+/// and its widget.
+#[allow(dead_code, reason = "only the add-on's tests load it")]
+pub fn addon_grants() -> Grants {
+    Grants {
+        filters: names(
+            "ext_form_tag_render_stars ext_form_tag_render_boom \
+             ext_widget_controls_banner ext_widget_render_banner",
+        ),
+        plugin_file: Some("hyscribe-test-addon/hyscribe-test-addon.php".into()),
+        ..Grants::default()
+    }
+}
+
 /// The test theme's component bytes (ADR 0023).
 #[allow(dead_code, reason = "the cost harness loads no theme")]
 pub fn theme() -> &'static [u8] {
@@ -470,7 +491,7 @@ pub fn grants() -> Grants {
         filters: names(
             "the_content ext_trap ext_loop ext_grow ext_late ext_order ext_options ext_cron ext_echo \
              ext_meta ext_query ext_mail ext_auth ext_assets ext_interactivity script_module_data_ext/live ext_fire ext_chain ext_remove ext_current \
-             ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
+             ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest ext_form ext_widget body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite ext_kept pre_get_document_title document_title_separator \
              document_title_parts document_title wp_robots ext_posts ext_users ext_accounts ext_superglobals ext_uploads ext_reads ext_db ext_sql ext_fields \

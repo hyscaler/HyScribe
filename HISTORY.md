@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Extensions that extend extensions
+
+- Checked against what the host does: hooks already cross between extensions as text, numbers and JSON, each callee under its own grants, time and memory, never entered twice (so a loop ends at its first repeat), with its faults reported under its own slug. A parent's port applies a filter named after each component (a form tag, a widget's controls and render) and an add-on's port answers it, which covers the shapes of Contact Form 7, Elementor and Divi add-ons without a new call
+- [ADR 0035](docs/adr/0035-extensions-extending-extensions.md) (Proposed) records this and the limits (no callables, discovery at request time, two add-ons answering one name). The test extension and a second small extension (`guest/addon`) show a tag and a widget in `an_add_on_extends_its_parent_through_hooks`. The SDK and its WIT are unchanged
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

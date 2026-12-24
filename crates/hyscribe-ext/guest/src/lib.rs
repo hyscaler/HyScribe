@@ -51,6 +51,8 @@ hyscribe_sdk::callbacks! {
         Auth => auth_round,
         Assets => assets_round,
         Fire => fire_round,
+        ParentForm => parent_form,
+        ParentWidget => parent_widget,
         LinkOne => link_one,
         LinkTwo => link_two,
         Remove => remove_round,
@@ -691,6 +693,49 @@ fn schedule_recurrences() -> Result<(), SdkError> {
     known.sort();
     let kept = if missing.is_ok() { "scheduled" } else { "refused" };
     options::add("ext_locale", &Value::Text(format!("{kept} {}", known.join(" "))), None).map(drop)
+}
+
+/// A parent plugin's form (ADR 0035): each word of the body is a tag, and
+/// the tag's markup is what another extension's filter named after it
+/// answers, as Contact Form 7's add-on answers for a tag it added. A word
+/// no extension answers for is left as a comment. Only text and JSON text
+/// cross, and a callback that faults leaves its tag empty.
+fn parent_form(args: Vec<Value>) -> Answer {
+    let body = first(&args);
+    let mut page = String::new();
+    for name in body.split(' ').filter(|name| !name.is_empty()) {
+        let hook = format!("ext_form_tag_render_{name}");
+        if !hooks::has_filter(&hook) {
+            page.push_str(&format!("<!-- no tag {name} -->"));
+            continue;
+        }
+        let options = json::object(&[("value", &json::string("3"))]);
+        let given = [Value::Text(name.to_string()), Value::Json(options)];
+        let markup = hooks::filter::<Guest>(&hook, Value::Text(String::new()), &given);
+        page.push_str(markup.text().unwrap_or_default());
+    }
+    text(page)
+}
+
+/// A parent plugin's widget (ADR 0035), as Elementor's add-on gives one:
+/// what the widget's controls filter adds to the parent's own list, and
+/// the markup its render filter answers from the settings the parent
+/// chose to hand over.
+fn parent_widget(args: Vec<Value>) -> Answer {
+    let name = first(&args);
+    let render = format!("ext_widget_render_{name}");
+    if !hooks::has_filter(&render) {
+        return text(String::new());
+    }
+    let own = Value::Json(r#"[{"name":"width","type":"number","default":100}]"#.into());
+    let controls = hooks::filter::<Guest>(&format!("ext_widget_controls_{name}"), own, &[]);
+    let settings = Value::Json(r#"{"title":"Hi <b>","width":100}"#.into());
+    let markup = hooks::filter::<Guest>(&render, Value::Text(String::new()), &[Value::Text(name), settings]);
+    let controls = match controls {
+        Value::Json(list) => list,
+        _ => String::new(),
+    };
+    text(format!("{controls} {}", markup.text().unwrap_or_default()))
 }
 
 /// Fires `ext_chain` from inside a chain: run as another extension's step,
@@ -7429,6 +7474,8 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("ext_interactivity", Cb::Interactivity, 10, 1),
     ("script_module_data_ext/live", Cb::ModuleData, 10, 1),
     ("ext_fire", Cb::Fire, 10, 1),
+    ("ext_form", Cb::ParentForm, 10, 1),
+    ("ext_widget", Cb::ParentWidget, 10, 1),
     ("ext_chain", Cb::LinkOne, 10, 1),
     ("ext_chain", Cb::LinkTwo, 20, 1),
     ("ext_remove", Cb::Remove, 10, 1),

@@ -36,6 +36,7 @@ One file per decision, numbered, never renumbered. Status is one of: Proposed, A
 | [0031](0031-trusted-proxies-on-managed-platforms.md) | Trusted proxies on managed platforms | Accepted (2026-12-14) |
 | [0032](0032-capability-assignment.md) | Capability assignment for extensions | Accepted (2026-12-15) |
 | [0033](0033-main-query-hooks.md) | The main query's hooks for extensions, through typed clauses | Proposed (2026-12-15) |
+| [0035](0035-extensions-extending-extensions.md) | Extensions that extend extensions, through the hooks that cross | Proposed (2026-12-24) |
 
 ## Template
 

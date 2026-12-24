@@ -5,6 +5,7 @@ use super::*;
 use crate::tests::grants;
 
 const GUEST: &str = include_str!("../../guest/hyscribe.ext.toml");
+const ADDON: &str = include_str!("../../guest/addon/hyscribe.ext.toml");
 const THEME: &str = include_str!("../../guest/theme/hyscribe.ext.toml");
 
 /// The smallest plugin manifest, with `extra` after its `[extension]`.
@@ -51,6 +52,14 @@ fn reads_the_test_extensions_manifest() {
     assert!(manifest.description.starts_with("Drives every call"));
     assert_eq!(manifest.grants, grants());
     assert_eq!(manifest.limits, Limits::default());
+}
+
+#[test]
+fn reads_the_test_add_ons_manifest() {
+    let manifest = Manifest::parse(ADDON.as_bytes()).unwrap();
+    assert_eq!(manifest.kind, Kind::Plugin);
+    assert_eq!(manifest.id, "hyscribe-test-addon");
+    assert_eq!(manifest.grants, crate::tests::addon_grants());
 }
 
 #[test]

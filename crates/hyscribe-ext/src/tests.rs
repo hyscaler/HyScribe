@@ -19,7 +19,7 @@ use crate::host::State;
 #[path = "../tests/guest/mod.rs"]
 mod guest;
 use guest::callback;
-pub(crate) use guest::{component, grants, theme as theme_component};
+pub(crate) use guest::{addon, addon_grants, component, grants, theme as theme_component};
 
 /// A site in memory, failing where a name asks it to, and logging what
 /// the extension did that leaves no other trace.
@@ -2166,6 +2166,94 @@ fn a_run_of_other_extensions_is_one_step() -> Result<(), Fault> {
         "{fired}"
     );
     assert!(fired.ends_with(r#"Ok((4, Err(SdkError::Invalid("no such step")), Err(SdkError::Invalid("a value that does not decode"))))"#), "{fired}");
+    Ok(())
+}
+
+/// The test extension as the parent plugin, and the test add-on after it if
+/// `with_addon`: two components, each its own extension with its own grants.
+fn load_parent(with_addon: bool) -> Result<Loaded, Fault> {
+    let host = Host::new()?;
+    let mut list = Vec::new();
+    let mut folders = Vec::new();
+    let parts = [
+        ("ext", component(), grants()),
+        ("addon", addon(), addon_grants()),
+    ];
+    for (slug, wasm, grants) in parts.into_iter().take(1 + usize::from(with_addon)) {
+        let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+        list.push(Arc::new(host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.9",
+            slug,
+            wasm,
+            grants,
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?));
+        folders.push(folder);
+    }
+    let extensions = Arc::new(Extensions::new(list));
+    Ok(Loaded {
+        host,
+        extensions,
+        folders,
+    })
+}
+
+/// ADR 0035: an add-on gives its parent a form tag and a widget through the
+/// hooks that already cross between extensions, a filter named after the
+/// component, with text and JSON as its values. The parent asks whether
+/// anyone answers for a name, and each side runs under its own grants.
+#[test]
+fn an_add_on_extends_its_parent_through_hooks() -> Result<(), Fault> {
+    let alone = load_parent(false)?;
+    let request = alone.request(&TestSite::new());
+    assert_eq!(
+        request.filter("ext_form", text("stars"), &[]),
+        text("<!-- no tag stars -->")
+    );
+    assert_eq!(request.filter("ext_widget", text("banner"), &[]), text(""));
+
+    let loaded = load_parent(true)?;
+    let request = loaded.request(&TestSite::new());
+    let tag = concat!(
+        r#"<span class="stars" data-name="stars" "#,
+        r#"data-options="{&quot;value&quot;:&quot;3&quot;}">*****</span>"#
+    );
+    assert_eq!(
+        request.filter("ext_form", text("stars other"), &[]),
+        text(&format!("{tag}<!-- no tag other -->"))
+    );
+    // The add-on's controls are added to the parent's own list, and its
+    // markup is made from the settings the parent handed over.
+    let controls = concat!(
+        r#"[{"name":"width","type":"number","default":100},"#,
+        r#"{"name":"title","type":"text","default":"Welcome"}]"#
+    );
+    let banner = concat!(
+        r#"<div class="banner" data-settings="{&quot;title&quot;:&quot;Hi &lt;b&gt;&quot;,"#,
+        r#"&quot;width&quot;:100}"></div>"#
+    );
+    assert_eq!(
+        request.filter("ext_widget", text("banner"), &[]),
+        text(&format!("{controls} {banner}"))
+    );
+    assert_eq!(request.reports(), Vec::new());
+
+    // A fault in the add-on leaves the parent's page whole: what it had
+    // answered stays, it answers nothing more in this request, and the
+    // report names the add-on and the hook it faulted on.
+    assert_eq!(
+        request.filter("ext_form", text("stars boom stars"), &[]),
+        text(tag)
+    );
+    let reports = request.reports();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!(reports[0].extension, "addon");
+    assert_eq!(reports[0].hook, "ext_form_tag_render_boom");
+    // The next request runs it again.
+    let next = loaded.request(&TestSite::new());
+    assert_eq!(next.filter("ext_form", text("stars"), &[]), text(tag));
     Ok(())
 }
 

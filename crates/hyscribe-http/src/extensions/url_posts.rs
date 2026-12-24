@@ -120,7 +120,7 @@ pub(super) async fn url_to_postid(site: &Arc<Site>, url: &str) -> Result<Option<
         Some((_, id, post_type)) => (id, Some(post_type)),
         None => match by_slug(site, None, &query, None, None).await? {
             Some(Slug::Attachment(post, _)) => return Ok(Some(Named::Post(post))),
-            Some(Slug::Post((_, id, _))) => (id, None),
+            Some(Slug::Post((_, id, _), _)) => (id, None),
             Some(Slug::Moved(_)) | None => (0, None),
         },
     };

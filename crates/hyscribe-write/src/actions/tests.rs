@@ -1513,7 +1513,12 @@ async fn a_withheld_action_still_runs_both_core_steps() {
         async move |w: &mut Write<'_>| add_option(w, name, &Value::Int(1), None).await.map(drop)
     };
     hooks::within(Some(dispatch), async {
-        do_action_around(w, hook, Vec::new, (5, mark("ext_one")), (10, step))
+        // The second step finds what the first left, so it ran after it.
+        let after = async |w: &mut Write<'_>| match w.option_value("ext_one").await? {
+            Some(_) => Ok(()),
+            None => Err(crate::Error::Refused("the first step did not run first")),
+        };
+        do_action_around(w, hook, Vec::new, (5, mark("ext_one")), (10, after))
             .await
             .unwrap();
         assert!(w.option_value("ext_one").await.unwrap().is_some());

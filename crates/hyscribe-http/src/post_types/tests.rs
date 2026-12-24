@@ -211,3 +211,25 @@ fn a_feed_page_is_missing_only_past_the_first_and_empty() {
     assert!(!past_the_end(false, true));
     assert!(!past_the_end(false, false));
 }
+
+/// A viewable type with no query var is passed over for the next one that
+/// has it, and a guess for no name finds nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_type_without_a_query_var_is_passed_over() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let types = vec![
+        PostType::registered("ext_bare", &json(r#"{"public":true,"query_var":false}"#)),
+        PostType::registered("ext_item", &json(r#"{"public":true}"#)),
+    ];
+    let site = crate::tests::site_over(
+        Rewriter::of_types(types, Vec::new()),
+        crate::tests::fixture_config(),
+    )
+    .await;
+    let query = HashMap::from([("ext_item".to_string(), "one".to_string())]);
+    let (kind, slug) = named_type(&site, &query).unwrap();
+    assert_eq!((kind.name.as_str(), slug), ("ext_item", "one"));
+    let bare = HashMap::from([("ext_bare".to_string(), "one".to_string())]);
+    assert!(named_type(&site, &bare).is_none());
+    assert_eq!(guess(&site, kind, b"", None).await, None);
+}

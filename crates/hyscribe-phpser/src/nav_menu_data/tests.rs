@@ -80,8 +80,11 @@ fn a_form_without_usable_data_is_as_it_came() {
 #[test]
 fn a_name_nested_too_deep_is_dropped() {
     let deep = |levels: usize| format!("k{}", "[x]".repeat(levels));
-    let form =
-        wp_expand_nav_menu_post_data(&data(&[(&deep(MAX_PATH - 1), "1"), (&deep(MAX_PATH), "2")]));
+    let form = wp_expand_nav_menu_post_data(&data(&[
+        (&deep(MAX_PATH - 1), "1"),
+        (&deep(MAX_PATH), "2"),
+        (&deep(MAX_PATH + 1), "3"),
+    ]));
     let mut kept = Value::Array(form).get_str("k").cloned().unwrap_or_default();
     let mut depth = 1;
     while let Some(inner) = kept.get_str("x").cloned() {

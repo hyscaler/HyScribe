@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The Customizer's screen
+
+- `/hs-admin/customize` prints the controls frame: WordPress 7.2's own scripts, styles and templates, `_wpCustomizeSettings` and the panels, sections and controls of core and of the theme's `customize_register` callbacks, matched with PHP's page over a block theme, Twenty Twenty-One in nine variants and a theme's registrations. Requests it cannot print as PHP does answer 501 rather than a different page: another theme to preview, an existing changeset, stored media, uploaded headers, a user with `edit_css` or `install_themes`, and the Menus and Widgets panels, which are left off. The return address follows PHP's rules for `return` and the referer. The frame headers are unchanged, so only a page of the same origin may frame it. No link to the screen is offered yet.
+
 ## 2026-12-24: The Customizer's screen refuses as PHP does
 
 - `/hs-admin/customize` answers a user who cannot customize with PHP's 403 and an invalid `changeset_uuid` with its 500, as recorded by `reference/customize/golden.sh`; for an administrator the page itself is not built yet and the screen answers 501, and no menu, toolbar or Themes link leads to it.

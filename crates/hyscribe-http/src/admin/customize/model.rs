@@ -710,7 +710,7 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
         label: control.label,
         description: &control.description,
         value: &shown,
-        link: control.settings[0].1,
+        link: first.id,
     };
     let content = match control.kind {
         Kind::Text | Kind::Url => controls::input(&field),

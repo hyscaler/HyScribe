@@ -125,7 +125,7 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     out.push_str(&format!(
         "<!DOCTYPE html>\n<html class=\"\"\n\tlang=\"en-US\">\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\" />\n\t<title>{}</title>\n\n<script>\nvar ajaxurl = {},\n\tpagenow = 'customize';\n</script>\n\n",
         esc_html(title.as_bytes()),
-        crate::page::json(&text(&crate::assets::cookie_path(&urls.admin_url("admin-ajax.php")).trim_end_matches('/').to_string())),
+        crate::page::json(&text(crate::assets::cookie_path(&urls.admin_url("admin-ajax.php")).trim_end_matches('/'))),
     ));
     let mut bytes = out.into_bytes();
     bytes.extend(assets.print_admin_styles(urls));

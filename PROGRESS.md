@@ -1,10 +1,10 @@
 # Progress
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## Current phase
 
-**The Customizer's screen refuses as PHP does (2026-12-24).** `/hs-admin/customize` refuses a user without `customize` and an invalid changeset UUID as PHP's `customize.php` does (golden: `reference/customize/golden.sh`, which also records the administrator's pages over a block theme and Twenty Twenty-One); the page itself answers 501 for now and nothing links to it.
+**The Customizer's screen (2026-12-25).** `/hs-admin/customize` serves the controls frame as PHP's `customize.php` prints it: refusals for each role and for an invalid changeset UUID, the page frame with WordPress 7.2's scripts, styles and JS templates, `_wpCustomizeSettings` with its nonces, core's sections and controls for the active theme (Site Identity, Colors, Header Image or Media, Background Image, Homepage Settings, and Additional CSS's section) and the panels, sections, settings and controls a theme registered, whose own render callback prints through the theme. The page, its settings and each control's markup are compared with PHP's for a block theme, Twenty Twenty-One in nine feature variants and a theme's own registrations (`reference/customize/golden.sh`). Left different: the Menus and Widgets panels, the theme browser sections, previewing another theme, an existing changeset, a stored image or video in a media control, uploaded header images and a user with `edit_css` answer 501. Nothing links to the screen yet; the preview frame and the saves are served by their own work.
 
 **A theme's Customizer registrations (2026-12-24).** The host can fire `customize_register` and keep what a theme's callbacks add through the SDK's `customize` interface (panels, sections, settings, controls and partials, in the order PHP keeps them, a setting's id as `WP_Customize_Setting` rebuilds it), with each setting's type, capability, transport and default and its `sanitize()` and `validate()` over the `customize_sanitize_{id}` and `customize_validate_{id}` filters with the setting's own callback at priority 10 (ADR 0037). No Customizer screen or preview is served yet: every Customizer request still answers 501.
 

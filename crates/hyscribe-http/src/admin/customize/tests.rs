@@ -537,7 +537,7 @@ fn the_panes_of_the_variants_are_php_s() {
     assert_eq!(golden.lines().count(), 13);
 }
 
-fn registry(entries: &[(CustomizeKind, &str, &str, &[(&str, u32)])]) -> Registry {
+fn registry(entries: &[Row]) -> Registry {
     let mut registry = Registry::default();
     for (kind, id, json, callbacks) in entries {
         let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
@@ -584,7 +584,7 @@ fn registrations_that_are_not_ported_are_not_served() {
         script(&with(registry(&all)))
     };
     assert!(served(&[]).is_some());
-    let none: &[(&str, u32)] = &[];
+    let none: &'static [(&'static str, u32)] = &[];
     for (name, extra) in [
         ("a setting with keys", (Setting, "k[a]", "{}", none)),
         (
@@ -636,7 +636,7 @@ fn registrations_that_are_not_ported_are_not_served() {
     ] {
         assert!(served(&[extra]).is_none(), "{name}");
     }
-    let render: &[(&str, u32)] = &[("render_callback", 1)];
+    let render: &'static [(&'static str, u32)] = &[("render_callback", 1)];
     let mut broken = with(registry(&[
         SECTION,
         SETTING,
@@ -652,7 +652,7 @@ fn registrations_that_are_not_ported_are_not_served() {
 /// templates do.
 #[test]
 fn registrations_follow_capabilities_and_types() {
-    let none: &[(&str, u32)] = &[];
+    let none: &'static [(&'static str, u32)] = &[];
     let mut site = with(registry(&[
         (
             Panel,
@@ -948,7 +948,7 @@ async fn the_admin_answers_the_pane_s_reads() {
         let env: &dyn Env = &admin;
         assert!(env.registered(CustomizeKind::Setting).is_empty());
         assert!(env.support_args("custom-logo") == Value::Bool(false));
-        let callbacks: &[(&str, u32)] = &[("active_callback", 1)];
+        let callbacks: &'static [(&'static str, u32)] = &[("active_callback", 1)];
         let entry = registry(&[(Section, "s1", "{}", callbacks)])
             .entries(Section)
             .remove(0);

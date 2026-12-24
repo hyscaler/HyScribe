@@ -11,6 +11,7 @@ use hyscribe_ext::CustomizeKind;
 use hyscribe_kses::{parse_url, str_replace};
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
 use hyscribe_render::attachment::upload_baseurl;
+use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::site::Site as _;
 
 use super::super::Admin;
@@ -55,6 +56,11 @@ pub(crate) trait Env: Reads {
     /// `get_theme_support( $feature )[0]`, with the defaults
     /// `add_theme_support()` fills in; false where not supported.
     fn support_args(&self, feature: &str) -> Value;
+    /// `site_url()`.
+    fn site_url(&self) -> String;
+    /// `wp_get_custom_css_post( $stylesheet )`'s `post_content`, empty for
+    /// none; none where the post is not ported.
+    fn custom_css(&self, stylesheet: &str) -> Option<Vec<u8>>;
     /// `wp_prepare_attachment_for_js( $value )`.
     fn attachment_js(&self, value: &Value) -> Fetched;
     /// `attachment_url_to_postid( $url )`: 0 for none.
@@ -231,6 +237,34 @@ impl Env for Admin<'_> {
         let found = reads.wait(self.site.db.attached_files(&path));
         let exact = found.iter().find(|(_, file)| *file == path);
         exact.or(found.first()).map_or(0, |(id, _)| *id)
+    }
+
+    fn site_url(&self) -> String {
+        Urls::site_url(self)
+    }
+
+    fn custom_css(&self, stylesheet: &str) -> Option<Vec<u8>> {
+        let reads = &self.reads.reads;
+        let kept = self.theme_mod("custom_css_post_id");
+        let by_id = match kept {
+            Some(Value::Int(id)) if id > 0 => reads.post(id.cast_unsigned()),
+            _ => None,
+        };
+        if let Some(post) = by_id {
+            return Some(post.content);
+        }
+        if kept == Some(Value::Int(-1)) {
+            return Some(Vec::new());
+        }
+        let name = sanitize_title(stylesheet.as_bytes());
+        let name = String::from_utf8_lossy(&name).into_owned();
+        let post = reads.wait(self.site.db.newest_by_name(&name, "custom_css"));
+        // The lookup writes the finding of a published post, or of none.
+        if post.as_ref().is_some_and(|post| post.status != "publish") {
+            return None;
+        }
+        reads.custom_css_post_lookup(stylesheet);
+        Some(post.map_or_else(Vec::new, |post| post.content))
     }
 
     fn can(&self, capability: &str) -> bool {

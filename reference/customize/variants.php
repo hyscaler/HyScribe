@@ -22,6 +22,9 @@
 //                 and header image, over media.sql's attachments
 //   c48tt1bgdef   a default background image that is an image, and c48tt1bgdoc one
 //                 that is no image
+//   c48css        a user who may edit CSS (c48csscontent over css.sql's post,
+//                 c48cssplain with code highlighting off, c48tt1css over Twenty
+//                 Twenty-One)
 //   c48tt1gone    the same where the attachments are gone or elsewhere
 //   c48icon       a block theme with a stored site icon
 //   c48tt1core    a custom background with core's own callback named
@@ -149,6 +152,18 @@ if ( 'c48tt1gone' === $hyscribe_variant ) {
 	add_filter( 'theme_mod_header_video', fn() => 999 );
 	add_filter( 'theme_mod_background_image', fn() => 'http://127.0.0.1:8081/elsewhere.jpg' );
 	add_filter( 'theme_mod_header_image', fn() => 'remove-header' );
+}
+// Additional CSS, for a user who may edit CSS (golden.sh sets the cookie that
+// leaves unfiltered HTML to the user), with css.sql's posts where it says.
+if ( 'c48cssplain' === $hyscribe_variant ) {
+	add_filter(
+		'get_user_metadata',
+		function ( $value, $user_id, $key ) {
+			return 'syntax_highlighting' === $key ? 'false' : $value;
+		},
+		10,
+		3
+	);
 }
 if ( 'c48opts' === $hyscribe_variant ) {
 	add_filter( 'pre_option_blogname', fn() => 'My <b>site</b> & "co"' );

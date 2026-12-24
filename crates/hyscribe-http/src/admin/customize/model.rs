@@ -57,6 +57,7 @@ enum Kind {
     Header,
     Background,
     BackgroundPosition,
+    CodeEditor,
 }
 
 impl Kind {
@@ -75,6 +76,7 @@ impl Kind {
             Kind::Header => "header",
             Kind::Background => "background",
             Kind::BackgroundPosition => "background_position",
+            Kind::CodeEditor => "code_editor",
         }
     }
 }
@@ -86,7 +88,7 @@ struct Control {
     priority: i64,
     label: &'static str,
     description: String,
-    settings: Vec<(&'static str, &'static str)>,
+    settings: Vec<(&'static str, String)>,
     choices: &'static [(&'static str, &'static str)],
     instance: usize,
     active: bool,
@@ -117,6 +119,7 @@ const SIZES: &[(&str, &str)] = &[
 ];
 const FRONT: &[(&str, &str)] = &[("posts", "Your latest posts"), ("page", "A static page")];
 const NONE: &[(&str, &str)] = &[];
+const CSS_DESCRIBED_BY: &str = "editor-keyboard-trap-help-1 editor-keyboard-trap-help-2 editor-keyboard-trap-help-3 editor-keyboard-trap-help-4";
 
 const FRONT_DESCRIPTION: &str = "You can choose what&#8217;s displayed on the homepage of your site. It can be posts in reverse chronological order (classic blog), or a fixed/static page. To set a static homepage, you first need to create two Pages. One will become the homepage, and the other will be where your posts are displayed.";
 const SITE_ICON_DESCRIPTION: &str = "<p>The Site Icon is what you see in browser tabs, bookmark bars, and within mobile apps. It should be square and at least <strong>512 by 512</strong> pixels.</p>";
@@ -244,7 +247,7 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
                    priority,
                    label,
                    description: String,
-                   settings: Vec<(&'static str, &'static str)>,
+                   settings: Vec<(&'static str, String)>,
                    choices,
                    active| {
         let instance = all.len() + 1;
@@ -261,7 +264,7 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
             active,
         });
     };
-    let one = |id| vec![("default", id)];
+    let one = |id: &str| vec![("default", id.to_string())];
     add(
         "blogname",
         Kind::Text,
@@ -389,7 +392,10 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
         10,
         "Header Image",
         String::new(),
-        vec![("default", "header_image"), ("data", "header_image_data")],
+        vec![
+            ("default", "header_image".to_string()),
+            ("data", "header_image_data".to_string()),
+        ],
         NONE,
         true,
     );
@@ -423,8 +429,8 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
         "Image Position",
         String::new(),
         vec![
-            ("x", "background_position_x"),
-            ("y", "background_position_y"),
+            ("x", "background_position_x".to_string()),
+            ("y", "background_position_y".to_string()),
         ],
         NONE,
         true,
@@ -495,7 +501,17 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
         NONE,
         true,
     );
-    let _ = stylesheet;
+    add(
+        "custom_css",
+        Kind::CodeEditor,
+        "custom_css",
+        10,
+        "CSS code",
+        String::new(),
+        one(&settings::custom_css_id(stylesheet)),
+        NONE,
+        true,
+    );
     all
 }
 
@@ -738,6 +754,7 @@ fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<En
                 Enqueue::Localize("customize-views", "_wpCustomizeHeader", json(&data)),
             ]
         }
+        Kind::CodeEditor if env.syntax_highlighting() => vec![Enqueue::CodeEditor],
         _ => Vec::new(),
     })
 }
@@ -852,6 +869,23 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
             entries.push(("flex_height", flex_height));
         }
         Kind::Header | Kind::Background => media(&mut entries, "image", control.kind)?,
+        Kind::CodeEditor => {
+            // Highlighting off leaves `wp_enqueue_code_editor()` false.
+            let editor = hyscribe_admin::customize::css_editor_settings(&env.site_url());
+            let editor = hyscribe_phpser::json_decode(editor.as_bytes()).unwrap_or(Value::Null);
+            entries.push((
+                "editor_settings",
+                if env.syntax_highlighting() {
+                    editor
+                } else {
+                    Value::Bool(false)
+                },
+            ));
+            entries.push((
+                "input_attrs",
+                object(vec![("aria-describedby", s(CSS_DESCRIBED_BY))]),
+            ));
+        }
         _ => {}
     }
     Some(object(entries))
@@ -885,9 +919,12 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
         .collect();
     shown.sort_by_key(|(control, _)| (control.priority, control.instance));
     let custom_css = settings::custom_css_id(&stylesheet);
-    if settings::core(&custom_css, &stylesheet).is_some_and(|core| available(env, core)) {
-        return None;
-    }
+    let css_core = settings::core(&custom_css, &stylesheet).filter(|core| available(env, core));
+    // The lookup refuses a post that is not ported.
+    let css = match css_core {
+        Some(core) => Some((core, env.custom_css(&stylesheet)?)),
+        None => None,
+    };
     let mut settings_json: Vec<(String, Value)> = Vec::new();
     for core in settings::CORE {
         if !available(env, core) {
@@ -904,6 +941,17 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             ]),
         ));
     }
+    if let Some((core, post)) = css {
+        settings_json.push((
+            custom_css,
+            object(vec![
+                ("value", js_value(core, Value::String(post))),
+                ("transport", s(core.transport(env))),
+                ("dirty", Value::Bool(false)),
+                ("type", s(core.kind_name())),
+            ]),
+        ));
+    }
     let own = own::collect(
         env,
         &own::Core {
@@ -913,8 +961,7 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
                 .map(|section| section.instance as i64)
                 .max()
                 .unwrap_or(0),
-            // Additional CSS's code editor control is made last, never printed.
-            controls: 1 + all
+            controls: all
                 .iter()
                 .map(|control| control.instance as i64)
                 .max()

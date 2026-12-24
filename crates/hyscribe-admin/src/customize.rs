@@ -28,8 +28,19 @@ pub enum Enqueue {
     Script(&'static str),
     /// `wp_enqueue_media()`.
     Media,
+    /// `wp_enqueue_code_editor()` for Additional CSS.
+    CodeEditor,
     /// `wp_localize_script( $handle, $name, $data )`, `data` as JSON.
     Localize(&'static str, &'static str, String),
+}
+
+/// The code editor's settings for CSS, `wp_enqueue_code_editor()`'s answer
+/// for `text/css` as the Additional CSS control prints them.
+const CSS_EDITOR: &str = include_str!("customize/css-editor.json");
+
+/// [`CSS_EDITOR`] for the site at `site_url`, as JSON.
+pub fn css_editor_settings(site_url: &str) -> String {
+    CSS_EDITOR.replace("%site_url%", site_url)
 }
 
 /// What the page shows of the site's registrations and the request.
@@ -99,6 +110,13 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
             Enqueue::Script(handle) => assets.enqueue_script(handle),
             Enqueue::Localize(handle, name, json) => {
                 assets.localize_script(handle, name, json);
+            }
+            Enqueue::CodeEditor => {
+                assets.enqueue_script("code-editor");
+                assets.enqueue_style("code-editor");
+                let settings = css_editor_settings(&urls.site_url());
+                let after = format!("jQuery.extend( wp.codeEditor.defaultSettings, {settings} );");
+                assets.add_inline_script("code-editor", "after", &after);
             }
             Enqueue::Media => {
                 let (templates, data) = enqueue_media(site, browser, None);

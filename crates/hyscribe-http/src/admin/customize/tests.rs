@@ -59,6 +59,8 @@ struct Fake {
     library: bool,
     /// Whether the media library cannot give their models.
     unported: bool,
+    /// The Additional CSS post's content, none where its post is not ported.
+    css: Option<&'static str>,
 }
 
 impl Fake {
@@ -80,6 +82,7 @@ impl Fake {
             plain_editor: false,
             library: false,
             unported: false,
+            css: Some(""),
         }
     }
 
@@ -251,6 +254,14 @@ impl Env for Fake {
 
     fn home_url(&self) -> String {
         "http://127.0.0.1:8081/".into()
+    }
+
+    fn site_url(&self) -> String {
+        "http://127.0.0.1:8081".into()
+    }
+
+    fn custom_css(&self, _stylesheet: &str) -> Option<Vec<u8>> {
+        self.css.map(|css| css.as_bytes().to_vec())
     }
 
     fn login_url(&self) -> String {
@@ -515,6 +526,17 @@ fn variant(name: &str) -> Fake {
             site.options.insert("page_on_front", "2");
             site
         }
+        "c48css" | "c48csscontent" | "c48cssplain" => {
+            let mut site = Fake::new("twentytwentyfive", "Twenty Twenty-Five");
+            site.granted.push("edit_css");
+            site.css = Some(if name == "c48css" {
+                ""
+            } else {
+                "a { color: red; }\n/* it's \"quoted\" & </style> */"
+            });
+            site.plain_editor = name == "c48cssplain";
+            site
+        }
         "c48icon" => {
             let mut site = Fake::new("twentytwentyfive", "Twenty Twenty-Five");
             site.library = true;
@@ -541,6 +563,12 @@ fn variant(name: &str) -> Fake {
                         ("video", Value::Bool(true)),
                     ]),
                 ),
+                "c48tt1css" => {
+                    let mut site = site;
+                    site.granted.push("edit_css");
+                    site.css = Some("body { margin: 0; }");
+                    site
+                }
                 "c48tt1bgdef" | "c48tt1bgdoc" => {
                     let mut site = site;
                     site.library = true;
@@ -640,7 +668,7 @@ fn the_panes_of_the_variants_are_php_s() {
         assert_eq!(sha256(&shown.script), f[1], "{}", f[0]);
         assert_eq!(sha256(&localized(&shown.enqueues)), f[2], "{}", f[0]);
     }
-    assert_eq!(golden.lines().count(), 18);
+    assert_eq!(golden.lines().count(), 22);
 }
 
 fn registry(entries: &[Row]) -> Registry {
@@ -901,9 +929,9 @@ fn stored_media_and_other_unported_values_are_not_served() {
     let mut site = head();
     site.install = true;
     assert!(script(&site).is_none(), "installing themes");
-    let mut site = head();
-    site.granted.push("edit_css");
-    assert!(script(&site).is_none(), "additional CSS");
+    let mut site = variant("c48css");
+    site.css = None;
+    assert!(script(&site).is_none(), "an additional CSS post not ported");
     let mut site = head();
     site.uploads = true;
     assert!(script(&site).is_none(), "uploaded headers");

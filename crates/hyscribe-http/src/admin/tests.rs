@@ -645,6 +645,17 @@ pub(crate) async fn logged_in_at(
     dir: &std::path::Path,
     url: &str,
 ) -> (Arc<Site>, String) {
+    logged_in_with(database, dir, url, None).await
+}
+
+/// [`logged_in_at`] for an owner whose `.env` gives administrators unfiltered
+/// HTML where `open` is set.
+pub(crate) async fn logged_in_with(
+    database: &str,
+    dir: &std::path::Path,
+    url: &str,
+    open: Option<hyscribe_config::Constants>,
+) -> (Arc<Site>, String) {
     let config = hyscribe_config::Database {
         name: database.into(),
         ..hyscribe_testkit::fixture_database()
@@ -657,6 +668,10 @@ pub(crate) async fn logged_in_at(
     let url = Some(url.to_string());
     let site = Site::load(db, url.clone(), url).await.unwrap();
     let site = site.with_install(oracle_install());
+    let site = match open {
+        Some(constants) => site.with_constants(constants),
+        None => site,
+    };
     let site = Arc::new(salted(site).with_sessions(hyscribe_auth::sessions::Sessions::new(dir)));
     let login = axum::http::Request::builder()
         .method("POST")
@@ -4754,6 +4769,79 @@ async fn the_customizer_shows_a_stored_site_icon() {
     let (site, cookies) = logged_in(&db.name, dir.path()).await;
     let page = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
     assert_eq!(page.status(), StatusCode::OK);
+}
+
+/// The Customizer's Additional CSS for an administrator who may edit CSS:
+/// without a post, with one, and with code highlighting off.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_shows_additional_css() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let css = include_str!("../../../../reference/customize/css.sql");
+    let (add, _) = css.split_once("-- cleanup").unwrap();
+    let plain = "UPDATE wp_usermeta SET meta_value = 'false' \
+        WHERE user_id = 1 AND meta_key = 'syntax_highlighting';";
+    let golden = include_str!("../../tests/golden/customize.tsv");
+    let dir = tempfile::tempdir().unwrap();
+    let mods = |value: &str| {
+        format!(
+            "REPLACE INTO wp_options (option_name, option_value, autoload) VALUES \
+            ('theme_mods_twentytwentyfive', '{value}', 'on');"
+        )
+    };
+    let unmod = "DELETE FROM wp_options WHERE option_name = 'theme_mods_twentytwentyfive';";
+    let draft = "UPDATE wp_posts SET post_status = 'draft' WHERE ID = 911;";
+    let publish = "UPDATE wp_posts SET post_status = 'publish' WHERE ID = 911;";
+    // The row of the golden each request is compared with, and its status.
+    let steps = [
+        ("c48css", "SELECT 1;".to_string(), 200),
+        ("c48csscontent", add.to_string(), 200),
+        // The kept post, a post that is gone, and none kept.
+        (
+            "c48csscontent",
+            mods("a:1:{s:18:\"custom_css_post_id\";i:911;}"),
+            200,
+        ),
+        (
+            "c48csscontent",
+            mods("a:1:{s:18:\"custom_css_post_id\";i:999;}"),
+            200,
+        ),
+        (
+            "c48css",
+            mods("a:1:{s:18:\"custom_css_post_id\";i:-1;}"),
+            200,
+        ),
+        ("c48css", format!("{unmod}{draft}"), 501),
+        ("c48cssplain", format!("{publish}{plain}"), 200),
+    ];
+    for (variant, sql, status) in steps {
+        hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+        let open = hyscribe_config::Constants {
+            disallow_unfiltered_html: false,
+            ..hyscribe_config::Constants::default()
+        };
+        let (site, cookies) =
+            logged_in_with(&db.name, dir.path(), "http://127.0.0.1:8081", Some(open)).await;
+        if status == 501 {
+            let page = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
+            assert_eq!(page.status().as_u16(), 501, "{variant}");
+            continue;
+        }
+        let (n, line) = golden
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.starts_with(&format!("{variant}\t")))
+            .unwrap();
+        let f: Vec<&str> = line.split('\t').collect();
+        customizer_row(&site, &cookies, n, &f).await;
+    }
 }
 
 /// The default install in `wordpress_saves` with the test theme active, a

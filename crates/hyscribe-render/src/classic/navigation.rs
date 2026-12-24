@@ -12,10 +12,12 @@ use hyscribe_model::Post;
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Value, add_query_values, parse_str, urlencode_deep};
 
-use super::tags::{key_name, paged, pagenum};
+use super::tags::{key_name, paged};
 use super::{Classic, Scope, Unserved};
 use crate::core_blocks::{adjacent_post_link, number_format};
 use crate::formatting::{html_entity_decode, sprintf};
+use crate::permalinks::Permalinks;
+use crate::query_pagination::pagenum;
 use crate::template::replace;
 
 /// `_navigation_markup( $links, $css_class, $screen_reader_text, $aria_label )`.
@@ -189,7 +191,11 @@ impl Classic {
 /// not ported.
 fn paginate_links(scope: &Scope<'_>, args: &[(String, Value)]) -> Result<Vec<u8>, Unserved> {
     let (site, request) = (scope.site, scope.request);
-    let first = html_entity_decode(&pagenum(site, request, 1)?);
+    // The format of `index.php` permalinks is not ported.
+    if Permalinks::of(site).index() {
+        return Err(Unserved);
+    }
+    let first = html_entity_decode(&pagenum(site, request, 1));
     let mut parts = first.splitn(2, |&b| b == b'?');
     let mut base = parts.next().unwrap_or_default().to_vec();
     if base.last() != Some(&b'/') {

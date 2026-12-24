@@ -1011,3 +1011,47 @@ fn ordinary_callbacks_run_once_at_ten_when_an_action_is_split() {
         [("user_register".into(), Value::Null, vec![Value::Int(2)])]
     );
 }
+
+/// Notes the actions it is told of that nobody hooks.
+#[derive(Default)]
+struct Told(Mutex<Vec<(String, Vec<Value>)>>);
+
+impl Dispatch for Told {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "hooked"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn counted(&self, hook: &str, args: &[Value]) {
+        if let Ok(mut told) = self.0.lock() {
+            told.push((hook.into(), args.to_vec()));
+        }
+    }
+}
+
+/// An action nobody hooks is counted with its arguments by every way of
+/// firing it, one somebody hooks is not counted here.
+#[test]
+fn unhooked_actions_are_counted_by_every_way_of_firing_them() {
+    let counting = Arc::new(Told::default());
+    let dispatch: Arc<dyn Dispatch> = counting.clone();
+    scoped(&dispatch, || {
+        count_unattached("plain", || vec![Value::Int(1)]);
+        count_unattached("hooked", || vec![Value::Int(2)]);
+        do_action("plain", &[&5_i64]);
+        do_action("hooked", &[&6_i64]);
+        do_action_printing("plain", &[&7_i64], Vec::new());
+        do_action_among("plain", &[&8_i64], Vec::new());
+    });
+    let told = counting.0.lock().unwrap().clone();
+    let expected: Vec<(String, Vec<Value>)> = [1, 5, 7, 8]
+        .into_iter()
+        .map(|n| ("plain".to_string(), vec![Value::Int(n)]))
+        .collect();
+    assert_eq!(told, expected);
+}

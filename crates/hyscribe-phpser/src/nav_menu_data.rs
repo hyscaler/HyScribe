@@ -6,7 +6,6 @@
 //! work is bounded (fuzz target `nav_menu_data`).
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 
 use crate::json::json_decode;
 use crate::value::{Key, Value, lookup};
@@ -39,34 +38,40 @@ fn fields(post: &[(Key, Value)]) -> Vec<Field> {
 /// `explode( '][', $keys )`.
 fn split_keys(keys: &[u8]) -> Vec<&[u8]> {
     let mut parts = Vec::new();
-    let mut from = 0;
-    let mut at = 0;
-    while at < keys.len() {
-        if keys.get(at..at + 2) == Some(b"][") {
-            parts.push(keys.get(from..at).unwrap_or_default());
-            at += 2;
-            from = at;
-        } else {
-            at += 1;
-        }
+    let mut rest = keys;
+    while let Some(at) = rest.windows(2).position(|pair| pair == b"][") {
+        let (head, tail) = rest.split_at(at);
+        parts.push(head);
+        rest = tail.split_at(2).1;
     }
-    parts.push(keys.get(from..).unwrap_or_default());
+    parts.push(rest);
     parts
 }
 
 /// The array bits of a field name: what leads up to the first `[`, then the
-/// keys between the first `[` and the last `]`.
-fn path(name: &[u8]) -> Vec<&[u8]> {
+/// keys between the first `[` and the last `]`; the last bit apart from the
+/// ones before it, which are its parents.
+fn split_path(name: &[u8]) -> (Vec<&[u8]>, &[u8]) {
     let mut halves = name.splitn(2, |byte| *byte == b'[');
     let first = halves.next().unwrap_or_default();
     let rest = halves.next().unwrap_or_default();
     let mut ends = rest.rsplitn(2, |byte| *byte == b']');
     ends.next();
     let keys = ends.next().unwrap_or_default();
-    let mut bits = vec![first];
+    let (mut parents, mut last) = (Vec::new(), first);
     if !keys.is_empty() {
-        bits.extend(split_keys(keys));
+        for bit in split_keys(keys) {
+            parents.push(last);
+            last = bit;
+        }
     }
+    (parents, last)
+}
+
+/// All the bits of a field name's path, in order.
+fn path(name: &[u8]) -> Vec<&[u8]> {
+    let (mut bits, last) = split_path(name);
+    bits.push(last);
     bits
 }
 
@@ -79,64 +84,67 @@ pub fn nav_menu_data_sets(post: &[(Key, Value)], first: &str) -> bool {
             .any(|(name, _)| path(name).first() == Some(&first.as_bytes()))
 }
 
-/// A value of the form being built: a leaf, or an array indexed by its keys.
-enum Node {
-    Leaf(Value),
-    Map(Map),
+/// A value of the form being built: a leaf, or an array of nodes indexed by
+/// its keys when it has `map`.
+#[derive(Default)]
+struct Node {
+    leaf: Value,
+    map: Option<Map>,
 }
 
-/// An array in the order its keys were set, found by key.
+impl Node {
+    fn leaf(value: Value) -> Node {
+        Node {
+            leaf: value,
+            map: None,
+        }
+    }
+
+    fn into_value(self) -> Value {
+        match self.map {
+            Some(map) => Value::Array(map.into_entries()),
+            None => self.leaf,
+        }
+    }
+}
+
+/// An array found by key, with the place each key was first set.
 #[derive(Default)]
 struct Map {
-    order: Vec<Key>,
-    nodes: HashMap<Key, Node>,
+    nodes: HashMap<Key, (usize, Node)>,
 }
 
 impl Map {
     fn of(entries: Vec<(Key, Value)>) -> Map {
         let mut map = Map::default();
         for (key, value) in entries {
-            *map.node(key) = Node::Leaf(value);
+            *map.node(key) = Node::leaf(value);
         }
         map
     }
 
     /// The node at `key`, a null leaf when new.
     fn node(&mut self, key: Key) -> &mut Node {
-        match self.nodes.entry(key) {
-            Entry::Occupied(taken) => taken.into_mut(),
-            Entry::Vacant(free) => {
-                self.order.push(free.key().clone());
-                free.insert(Node::Leaf(Value::Null))
-            }
-        }
+        let next = self.nodes.len();
+        &mut self.nodes.entry(key).or_insert((next, Node::default())).1
     }
 
     /// The array at `key`: what is there that is not an array becomes one.
     fn descend(&mut self, key: Key) -> &mut Map {
         let node = self.node(key);
-        if let Node::Leaf(Value::Array(entries)) = node {
-            *node = Node::Map(Map::of(std::mem::take(entries)));
-        } else if !matches!(node, Node::Map(_)) {
-            *node = Node::Map(Map::default());
-        }
-        match node {
-            Node::Map(map) => map,
-            Node::Leaf(_) => unreachable!("the node was made a map"),
-        }
+        node.map
+            .get_or_insert_with(|| match std::mem::take(&mut node.leaf) {
+                Value::Array(entries) => Map::of(entries),
+                _ => Map::default(),
+            })
     }
 
-    fn into_value(mut self) -> Value {
-        let mut entries = Vec::with_capacity(self.order.len());
-        for key in self.order {
-            let value = match self.nodes.remove(&key) {
-                Some(Node::Leaf(value)) => value,
-                Some(Node::Map(map)) => map.into_value(),
-                None => continue,
-            };
-            entries.push((key, value));
-        }
-        Value::Array(entries)
+    /// The entries in the order their keys were set.
+    fn into_entries(self) -> Vec<(Key, Value)> {
+        let mut nodes: Vec<_> = self.nodes.into_iter().collect();
+        nodes.sort_by_key(|(_, (at, _))| *at);
+        let value = |(key, (_, node)): (Key, (usize, Node))| (key, node.into_value());
+        nodes.into_iter().map(value).collect()
     }
 }
 
@@ -150,23 +158,17 @@ pub fn wp_expand_nav_menu_post_data(post: &[(Key, Value)]) -> Vec<(Key, Value)> 
     }
     let mut form = Map::of(post.to_vec());
     for (name, value) in fields {
-        let bits = path(&name);
-        let Some((last, parents)) = bits.split_last() else {
-            continue;
-        };
-        if bits.len() > MAX_PATH {
+        let (parents, last) = split_path(&name);
+        if parents.len() >= MAX_PATH {
             continue;
         }
         let mut at = &mut form;
         for bit in parents {
             at = at.descend(Key::from_php_string(bit.to_vec()));
         }
-        *at.node(Key::from_php_string(last.to_vec())) = Node::Leaf(value);
+        *at.node(Key::from_php_string(last.to_vec())) = Node::leaf(value);
     }
-    match form.into_value() {
-        Value::Array(entries) => entries,
-        _ => Vec::new(),
-    }
+    form.into_entries()
 }
 
 #[cfg(test)]

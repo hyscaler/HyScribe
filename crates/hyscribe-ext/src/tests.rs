@@ -4853,6 +4853,23 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
     Ok(())
 }
 
+/// An action no extension hooks counts for `did_action()` all the same.
+#[test]
+fn an_action_nobody_hooks_counts_for_did_action() -> Result<(), Fault> {
+    use hyscribe_model::hooks::{Dispatch, count_unattached, do_action, scoped};
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = Arc::new(loaded.request(&site));
+    let dispatch: Arc<dyn Dispatch> = request.clone();
+    assert_eq!(request.0.did_action(0, "ext_nobody_hooks"), 0);
+    scoped(&dispatch, || {
+        count_unattached("ext_nobody_hooks", Vec::new);
+        do_action("ext_nobody_hooks", &[]);
+    });
+    assert_eq!(request.0.did_action(0, "ext_nobody_hooks"), 2);
+    Ok(())
+}
+
 mod admin;
 mod database;
 mod main_query;

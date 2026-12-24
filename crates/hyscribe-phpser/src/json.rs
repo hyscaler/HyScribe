@@ -409,6 +409,8 @@ fn utf8_sequence(bytes: &[u8]) -> Option<&[u8]> {
 enum Flags {
     /// None of the flags.
     Default,
+    /// `JSON_UNESCAPED_SLASHES` alone.
+    Slashes,
     /// `JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE`.
     Unescaped,
     /// Those with `JSON_HEX_TAG | JSON_UNESCAPED_LINE_TERMINATORS`.
@@ -435,6 +437,14 @@ pub fn json_encode(value: &Value) -> Option<Vec<u8>> {
 pub fn json_encode_pretty(value: &Value) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     encode_indented(value, Flags::Default, Some(0), false, &mut out)?;
+    Some(out)
+}
+
+/// `json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT )`, as a
+/// Customizer changeset is stored: [`json_encode_pretty`] with `/` as it is.
+pub fn json_encode_pretty_slashes(value: &Value) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    encode_indented(value, Flags::Slashes, Some(0), false, &mut out)?;
     Some(out)
 }
 
@@ -884,6 +894,15 @@ mod tests {
             let (pretty, localized, hex_amp) = (field(), field(), field());
             let value = crate::decode(&value).unwrap();
             assert_eq!(json_encode(&value), Some(php), "{value:?}");
+            // Slashes as they are: the escape's backslash before one goes.
+            let slashes = String::from_utf8(pretty.clone())
+                .unwrap()
+                .replace("\\/", "/");
+            assert_eq!(
+                json_encode_pretty_slashes(&value),
+                Some(slashes.into_bytes()),
+                "{value:?}"
+            );
             assert_eq!(json_encode_pretty(&value), Some(pretty), "{value:?}");
             assert_eq!(json_encode_unescaped(&value), Some(unescaped), "{value:?}");
             assert_eq!(json_encode_script_data(&value), Some(script), "{value:?}");
@@ -905,6 +924,7 @@ mod tests {
         assert_eq!(json_encode_localized(&Value::String(vec![0xff])), None);
         assert_eq!(json_encode_hex_amp(&Value::String(vec![0xff])), None);
         assert_eq!(json_encode_pretty(&Value::String(vec![0xff])), None);
+        assert_eq!(json_encode_pretty_slashes(&Value::String(vec![0xff])), None);
         for properties in [
             vec![(Key::String(vec![0xff]), Value::Null)],
             vec![(Key::Int(0), Value::String(vec![0xff]))],

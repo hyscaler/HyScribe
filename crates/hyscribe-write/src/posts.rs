@@ -19,6 +19,8 @@ use crate::terms::{
 use crate::{Error, cron};
 
 mod autosave;
+pub mod changeset;
+pub mod custom_css;
 mod date;
 pub(crate) mod fired;
 mod hooks;
@@ -175,6 +177,8 @@ enum Kind {
     Attachment,
     /// `nav_menu_item`, a classic menu's item, which [`crate::menus`] saves.
     MenuItem,
+    /// `custom_css`, the post that keeps a theme's Additional CSS.
+    CustomCss,
     /// A type an extension registered.
     Registered(registered::Traits),
 }
@@ -202,6 +206,7 @@ impl Kind {
             "wp_template_part" => Ok(Kind::TemplatePart),
             "attachment" => Ok(Kind::Attachment),
             "nav_menu_item" => Ok(Kind::MenuItem),
+            "custom_css" => Ok(Kind::CustomCss),
             _ => Err(Error::Unported("a post type other than post and page")),
         }
     }
@@ -236,6 +241,7 @@ impl Kind {
             | Kind::UserRequest
             | Kind::Navigation
             | Kind::Attachment
+            | Kind::CustomCss
             | Kind::Registered(_) => &[],
         }
     }
@@ -508,41 +514,49 @@ pub fn custom_css_none_kept(mods: &[(Key, Value)]) -> bool {
 }
 
 /// `wp_get_custom_css_post()`'s lookup for the active theme `stylesheet`
-/// (named `name`), kept in its theme mod `custom_css_post_id`: `-1` once
-/// it found no `custom_css` post. Finding one is not ported.
+/// (named `name`), kept in its theme mod `custom_css_post_id`: the post, or
+/// `-1` once it found none. A post that is not published, or a second one
+/// of the name, is not ported.
 pub async fn custom_css_post_lookup(
     write: &mut Write<'_>,
     stylesheet: &str,
     name: &str,
-) -> Result<()> {
+) -> Result<Option<u64>> {
     let mut mods = crate::themes::theme_mods_lookup(write, stylesheet, name)
         .await?
         .ok_or(Error::Unported("theme mods that are not an array"))?;
     if custom_css_none_kept(&mods) {
-        return Ok(());
+        return Ok(None);
     }
     let key = crate::themes::key("custom_css_post_id");
     let found = mods.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone());
     let kept = match found {
         // No post has the ID 0, so `$post_id > 0` is the conversion's.
         Some(Value::Int(id)) => match u64::try_from(id) {
-            Ok(id) => write.post(id).await?.is_some(),
-            Err(_) => false,
+            Ok(id) => write.post(id).await?.map(|_| id),
+            Err(_) => None,
         },
-        _ => false,
+        _ => None,
     };
-    if kept {
-        return Ok(());
+    if kept.is_some() {
+        return Ok(kept);
     }
-    if write
-        .post_name_used(&sanitize_title(stylesheet.as_bytes()), "custom_css", 0)
-        .await?
-    {
-        return Err(Error::Unported("a custom CSS post"));
-    }
+    let named = sanitize_title(stylesheet.as_bytes());
+    let post = match write.custom_css_post_ids(&named).await?[..] {
+        [] => None,
+        [id] => {
+            let post = existing(write, id).await?;
+            if post.status != "publish" {
+                return Err(Error::Unported("a custom CSS post that is not published"));
+            }
+            Some(id)
+        }
+        _ => return Err(Error::Unported("more than one custom CSS post")),
+    };
+    let value = post.map_or(Value::Int(-1), |id| Value::Int(id.cast_signed()));
     match mods.iter_mut().find(|(k, _)| *k == key) {
-        Some((_, value)) => *value = Value::Int(-1),
-        None => mods.push((key, Value::Int(-1))),
+        Some((_, kept)) => *kept = value,
+        None => mods.push((key, value)),
     }
     crate::options::update_option(
         write,
@@ -551,7 +565,7 @@ pub async fn custom_css_post_lookup(
         None,
     )
     .await?;
-    Ok(())
+    Ok(post)
 }
 
 /// The post a block editor's view is of.

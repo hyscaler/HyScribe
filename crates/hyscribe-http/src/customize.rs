@@ -4,4 +4,5 @@
 //! the preview and the screen share.
 #![cfg_attr(not(test), allow(dead_code))]
 
+pub(crate) mod chain;
 pub(crate) mod settings;

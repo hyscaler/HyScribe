@@ -1377,8 +1377,8 @@ fn is_uuid(uuid: &str) -> bool {
 
 /// `wp_ajax_customize_save`, up to the first write: `WP_Customize_Manager`'s
 /// setup (`_wp_customize_include()` and `setup_theme()`), then `save()` and
-/// the start of `save_changeset_post()`. The write, a schedule and an
-/// autosave are not ported and answer 501 (ADR 0037).
+/// the start of `save_changeset_post()`. A schedule and an autosave are not
+/// ported and answer 501 (ADR 0037).
 fn customize_save(site: &dyn ActionSite, asked: &Asked) -> Checked {
     // `$_GET` and `$_POST` merged, the latter winning: the keys of the manager.
     let key = |name: &str| match asked.request(name) {
@@ -1427,7 +1427,6 @@ fn customize_save(site: &dyn ActionSite, asked: &Asked) -> Checked {
             let denied = "{\"success\":false,\"data\":\"cannot_create_changeset_post\"}";
             return Err(json_error(200, denied));
         }
-        Some((_, status)) if status == "trash" => return Err(not_ported()),
         Some(_) if !customize => {
             let denied = "{\"success\":false,\"data\":\"cannot_edit_changeset_post\"}";
             return Err(json_error(200, denied));

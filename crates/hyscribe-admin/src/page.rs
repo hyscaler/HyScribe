@@ -643,6 +643,11 @@ pub(crate) const EDITOR_PREFETCH_STYLES: [&str; 6] = [
 /// and the post lists, for users who edit posts of the type, which prefetch
 /// the block editor's styles for `post-new.php`.
 fn admin_prefetch(site: &dyn PageSite, page: &Page, assets: &Assets) -> Vec<u8> {
+    // The screen of an extension's page has its own base, neither `edit` nor
+    // `dashboard`.
+    if page.screen.plugin_page.is_some() {
+        return Vec::new();
+    }
     let (post_type, cap) = match (page.screen.pagenow, page.screen.typenow) {
         ("index.php", _) => ("post", "edit_posts".to_string()),
         ("edit.php", "" | "post") => ("post", "edit_posts".to_string()),

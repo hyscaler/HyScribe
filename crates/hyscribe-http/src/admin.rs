@@ -639,26 +639,43 @@ fn extension_screen(
     request: &Request,
 ) -> Option<Response> {
     use hyscribe_admin::extension_page::{extension_page, settings_fields};
-    use hyscribe_admin::menu::{Look, Screen, admin_menu, plugin_page_hook};
+    use hyscribe_admin::menu::{Look, Screen, admin_menu, admin_page_exists, plugin_page_hook};
     let slug = page_argument(screen, query)?;
     let running = admin.site.running.as_ref()?;
     let pages = running.request.pages();
     let (ext, page) = pages.into_iter().find(|(_, page)| page.slug == slug)?;
     let pagenow = format!("{screen}.php");
+    // `admin.php` sets `$typenow` from a `post_type` that exists, as under
+    // the menu of an extension's post type.
+    let get = hyscribe_phpser::parse_str(query.as_bytes());
+    let kind = get.get_str("post_type").and_then(Value::as_bytes);
+    let kind = kind.and_then(|kind| std::str::from_utf8(kind).ok());
+    let typenow = kind
+        .filter(|kind| screen == "edit" && hyscribe_admin::actions::post_type_known(admin, kind));
     let asked = Screen {
         pagenow: &pagenow,
-        typenow: "",
+        typenow: typenow.unwrap_or_default(),
         taxonomy: "",
         parent_file: None,
         submenu_file: None,
         plugin_page: Some(&slug),
     };
+    // `wp_admin_page_exists()`, before the access check.
+    if !admin_page_exists(admin, &asked) {
+        let missing = Answer::Missing("The requested page does not exist.");
+        return Some(served(admin, missing));
+    }
     if admin_menu(admin, &asked, Look::Block).is_none() {
         return Some(served(admin, Answer::from_page(None)));
     }
     // A top level page asked under a menu the user may reach, without its
     // capability: no callback is on its hook.
-    let Some(hook) = plugin_page_hook(admin, &pagenow, &slug) else {
+    // `$the_parent`: the file, with the type under the menu of a post type.
+    let the_parent = match typenow {
+        Some(kind) => format!("{pagenow}?post_type={kind}"),
+        None => pagenow.clone(),
+    };
+    let Some(hook) = plugin_page_hook(admin, &the_parent, &slug) else {
         let message = format!("Cannot load {slug}.");
         return Some(died(admin, StatusCode::INTERNAL_SERVER_ERROR, &message));
     };
@@ -682,7 +699,12 @@ fn extension_screen(
         _ => String::new(),
     };
     let titles = (page.page_title.as_str(), head.as_str(), printed.as_slice());
-    let page = extension_page(admin, (&pagenow, &slug, &hook), titles, request);
+    let page = extension_page(
+        admin,
+        (&pagenow, typenow.unwrap_or_default(), &slug, &hook),
+        titles,
+        request,
+    );
     Some(served(admin, Answer::from_page(page)))
 }
 

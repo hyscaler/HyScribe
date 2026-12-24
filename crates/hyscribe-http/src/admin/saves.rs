@@ -11,7 +11,8 @@ use std::pin::Pin;
 use axum::http::StatusCode;
 use axum::response::Response;
 use hyscribe_admin::actions::{ActionSite, Asked};
-use hyscribe_admin::posts::{Answer, PAGE, POST, PostsSite};
+use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::posts::{Answer, PAGE, POST, PostType, PostsSite};
 use hyscribe_phpser::{Value, lookup};
 use tokio::runtime::Handle;
 
@@ -562,13 +563,21 @@ fn post_row(admin: &Admin, asked: &Asked, id: u64) -> String {
     reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
     let fresh = Admin::new(&reads, site, admin.user.clone());
     let field = |name| lookup(asked.post, name).map_or_else(Vec::new, Value::to_php_string);
-    let kind = match &field("screen")[..] {
-        b"edit-page" => &PAGE,
-        _ => &POST,
+    let post = PostsSite::post(&fresh, id);
+    // The list of a type an extension registered, where the post is of one.
+    let own = post.as_ref().and_then(|post| {
+        let list = format!("edit-{}", post.post_type);
+        (field("screen") == list.as_bytes())
+            .then(|| PostType::named(post.post_type.as_bytes(), MenuUser::own_types(&fresh)))
+            .flatten()
+    });
+    let kind = match (&own, &field("screen")[..]) {
+        (Some(own), _) => own,
+        (None, b"edit-page") => &PAGE,
+        (None, _) => &POST,
     };
     let filter = text(&field("post_status"));
     let excerpt = field("post_view") == b"excerpt";
-    let post = PostsSite::post(&fresh, id);
     post.map_or_else(String::new, |post| {
         hyscribe_admin::posts::saved_row(&fresh, &post, kind, &filter, excerpt)
     })

@@ -113,6 +113,9 @@ impl Acting for Unread {
     fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType> {
         super::types::registered()
     }
+    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
+        vec![super::types::kind_screen()]
+    }
     fn theme_name(&self) -> String {
         "Twenty Twenty-Five".into()
     }

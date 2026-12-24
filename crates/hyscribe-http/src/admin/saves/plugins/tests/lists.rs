@@ -81,21 +81,25 @@ async fn the_extension_s_lists_are_php_s() {
         same(&compared(&php), &compared(&page_of(response).await), path);
         seen += 1;
     }
-    assert_eq!(seen, 15);
+    assert_eq!(seen, 18);
 
     // The list still prints PHP's controls for actions hs-admin refuses.
     let nonce = session_nonce(&site, &cookies, "inlineeditnonce").await;
     let body = format!(
-        "action=inline-save&screen=edit-ext_product&post_type=ext_product&post_ID=970&_inline_edit={nonce}"
+        "action=inline-save&screen=edit-ext_product&post_type=ext_product&post_ID=970&_inline_edit={nonce}\
+         &post_title=Blue+Shirt&post_name=renamed-shirt&post_author=1&_status=publish&post_view=list&post_status=&comment_status=open"
     );
     let quick = posted(&site, "/hs-admin/admin-ajax", &cookies, body).await;
-    assert_eq!(quick.status(), 501);
-    // Bulk Edit is not served yet.
+    assert_eq!(quick.status(), 200);
+    let row = page_of(quick).await;
+    assert!(row.contains("id=\"post-970\""), "{row}");
+    assert!(row.contains("renamed-shirt"), "{row}");
+    // Bulk Edit of the type's post, sent back to its list.
     let nonce = session_nonce(&site, &cookies, "bulk-posts").await;
     let uri = format!(
         "/hs-admin/edit?post_type=ext_product&action=edit&bulk_edit=Update&post[]=970&_wpnonce={nonce}"
     );
-    assert_eq!(live(&site, &uri, &cookies).await.status(), 501);
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
     for (uri, status) in [
         ("/hs-admin/post?post=970&action=edit", 501),
         ("/hs-admin/post-new?post_type=ext_product", 500),

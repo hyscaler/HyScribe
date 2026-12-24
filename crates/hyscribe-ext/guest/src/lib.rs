@@ -79,6 +79,7 @@ hyscribe_sdk::callbacks! {
         Sanitize => sanitize,
         More => more,
         AdminPage => admin_page,
+        ReportsPage => reports_page,
         Answers => answers,
         Editor => editor,
         Closed => closed,
@@ -5685,6 +5686,19 @@ fn endpoints() -> Result<(), SdkError> {
     Ok(())
 }
 
+/// A page under the menu of the tickets.
+fn report_page() -> Result<(), SdkError> {
+    admin::add_submenu_page(
+        "edit.php?post_type=ext_ticket",
+        "HyScribe Test Reports",
+        "Reports",
+        "edit_tickets",
+        "hyscribe-test-reports",
+        Cb::ReportsPage,
+        None,
+    )
+}
+
 /// The post types the admin screens of an extension's own types are shown
 /// for: capabilities of its own, a page's, and a type without a screen.
 fn screen_types() -> Result<(), SdkError> {
@@ -6393,6 +6407,11 @@ fn admin_page(_: Vec<Value>) -> Answer {
     text(format!(
         "<div class=\"wrap\"><h1>HyScribe Test Admin</h1><p id=\"ext-admin\">{refused}</p></div>"
     ))
+}
+
+/// The page under the tickets' menu.
+fn reports_page(_: Vec<Value>) -> Answer {
+    text("<div class=\"wrap\"><h1>HyScribe Test Reports</h1><p id=\"ext-reports\">ext-reports</p></div>".into())
 }
 
 /// `ext_title`'s sanitize callback: letters, digits and spaces only.
@@ -7283,6 +7302,7 @@ fn in_init() -> String {
         &page("tools.php", "tools.php"),
         &admin::add_menu_page("T", "T", "read|", "ext-x", Cb::TopPage, "", Some(5)),
         &page("ext_x2", "profile.php"),
+        &page("ext_x3", "edit.php?post_type=ext_nope"),
         &page("hyscribe-test", "tools.php"),
         &admin::add_menu_page("T", "T", "", "ext-x", Cb::TopPage, "", Some(5)),
         &admin::add_menu_page("T", "T", "read", "ext-x", Cb::TopPage, "x.svg", None),
@@ -7400,6 +7420,7 @@ Err(SdkError::Invalid("a..b is not a page slug"))
 Err(SdkError::Invalid("tools.php is not a page slug"))
 Err(SdkError::Invalid("a page has a capability"))
 Err(SdkError::Invalid("profile.php is not a menu"))
+Err(SdkError::Invalid("edit.php?post_type=ext_nope is not a menu"))
 Err(SdkError::Invalid("page hyscribe-test is added"))
 Err(SdkError::Invalid("a page has a capability"))
 Err(SdkError::Invalid("an icon is a dashicons class, or none"))
@@ -8351,6 +8372,9 @@ impl Plugin for Guest {
         let name = "hooked_block_hyscribe-test/hooked";
         hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
         admin_pages().map_err(why)?;
+        if matches!(options::get("ext_screens"), Ok(Some(_))) {
+            report_page().map_err(why)?;
+        }
         if matches!(options::get("ext_admin"), Ok(Some(_))) {
             admin_surfaces().map_err(why)?;
         }

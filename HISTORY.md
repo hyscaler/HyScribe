@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Admin screens of an extension's post types
+
+- The checks of `edit.php`, `post.php` and the write layer knew core's types only. They now take the type's own capabilities as `map_meta_cap()` resolves them, on the server, in one place for reads and writes; a type with `show_ui` false, or one no active extension registers, answers as PHP answers an unknown type and its posts are not touched.
+- Trash, Restore, Delete, Empty Trash, bulk actions, Quick Edit and Bulk Edit of such posts write what PHP writes (recorded with the write oracle through the stand-in plugin: the `admin-own-*` actions), including the revision a trash leaves for a type that supports them and the removal of the type's own taxonomy terms on delete. A Quick Edit honours `show_in_quick_edit` and the capability that assigns each taxonomy's terms.
+- A page below a post type's menu (`edit.php?post_type=<name>`) is registered by an extension that registered the type, is reached with the type as `typenow`, marks its menu item current, prints no admin prefetch links, and a page not registered under its parent answers 404 as 7.2 does.
+- The block editor, the `wp/v2/<rest_base>` items, autosaves and revisions of such types are not built.
+
 ## 2026-12-24: Extension admin pages named like files, per user capabilities and the editor filters
 
 - A page slug may hold `.` (not `..` or `/`, nor a core menu's file): the hook leaves `.php` out as `get_plugin_page_hookname()` does and the menu links the page and its subpages through `admin.php?page=`, where the old test for a core file mistook it for one.

@@ -392,6 +392,19 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
     .await;
     let bug = [(970, "Bug")];
     check(
+        "admin-own-posts-bulk-edit",
+        async |conn| {
+            let tickets = [(970, "ext_ticket", "draft"), (971, "ext_ticket", "publish")];
+            own_posts(writer, conn, (&tickets, &[])).await
+        },
+        async |conn, ()| {
+            let query = "post_type=ext_ticket&action=edit&bulk_edit=Update&post[]=970&post[]=971\
+                         &post_author=-1&comment_status=closed&ping_status=&_status=pending";
+            edit(conn, query).await
+        },
+    )
+    .await;
+    check(
         "admin-own-post-trash-term",
         async |conn| own_posts(writer, conn, (&ticket("publish"), &bug)).await,
         async |conn, ()| post_php(conn, "post=970&action=trash").await,
@@ -485,6 +498,56 @@ async fn quick_edit_writes_as_php() {
         )
         .await;
     }
+}
+
+/// Quick Edit of a ticket, with terms of its taxonomy, and of a lease writes
+/// PHP's rows.
+#[tokio::test]
+async fn quick_edit_of_an_extension_s_posts_writes_as_php() {
+    let _turn = turn().await;
+    let writer = &writer().await;
+    let quick_edit = async |conn: &mut Connection, body: &str| {
+        let answer = answered(
+            writer,
+            conn,
+            (1, "admin-ajax", Constants::default()),
+            ("", body),
+        )
+        .await?;
+        assert_eq!(answer, Answer::Page(String::new()));
+        Ok(())
+    };
+    check(
+        "admin-own-post-inline-save",
+        async |conn| {
+            own_posts(
+                writer,
+                conn,
+                (&[(970, "ext_ticket", "publish")], &[(970, "Bug")]),
+            )
+            .await
+        },
+        async |conn, ()| {
+            let body = "post_title=A+ticket+again&post_name=a-ticket-again&post_author=1\
+                        &post_password=&_status=publish&screen=edit-ext_ticket&post_view=list\
+                        &action=inline-save&post_type=ext_ticket&post_ID=970&post_status=\
+                        &comment_status=open&tax_input[ext_ticket_kind]=Bug,+Crash+,+,";
+            quick_edit(conn, body).await
+        },
+    )
+    .await;
+    check(
+        "admin-own-lease-inline-save",
+        async |conn| own_posts(writer, conn, (&[(970, "ext_lease", "publish")], &[])).await,
+        async |conn, ()| {
+            let body = "post_title=A+lease+again&post_name=a-lease-again&post_author=1\
+                        &post_password=&_status=draft&screen=edit-ext_lease&post_view=list\
+                        &action=inline-save&post_type=ext_lease&post_ID=970&post_status=\
+                        &post_parent=0&menu_order=2&page_template=default";
+            quick_edit(conn, body).await
+        },
+    )
+    .await;
 }
 
 /// The database the answers are compared on: `wordpress_saves` loaded with

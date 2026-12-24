@@ -87,6 +87,14 @@ impl PostType {
         &self.taxonomies
     }
 
+    /// The taxonomy `name` registered for it.
+    #[must_use]
+    pub fn taxonomy(&self, name: &[u8]) -> Option<&Registered> {
+        self.taxonomies
+            .iter()
+            .find(|taxonomy| taxonomy.name.as_bytes() == name)
+    }
+
     /// The type with the taxonomies registered for it.
     #[must_use]
     pub fn with_taxonomies(self, taxonomies: Vec<Registered>) -> PostType {
@@ -99,10 +107,10 @@ impl PostType {
         PostType { statuses, ..self }
     }
 
-    /// Whether the type's posts may have `status`: a draft, published or
-    /// scheduled, or one its extension registered.
+    /// Whether the type's posts may have `status`: a draft, pending,
+    /// published or scheduled, or one its extension registered.
     pub(super) fn serves(&self, status: &str) -> bool {
-        ["draft", "publish", "future"].contains(&status)
+        ["draft", "pending", "publish", "future"].contains(&status)
             || self.statuses.iter().any(|s| s == status)
     }
 

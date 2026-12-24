@@ -457,6 +457,79 @@ return array(
 			);
 		},
 	),
+	// Quick Edit of a ticket, by the fields its list sends: a new title and
+	// slug, comments left open, terms of its taxonomy by name; with a revision
+	// as the type supports them. A lease of a page's capabilities, which
+	// supports neither.
+	'admin-own-post-inline-save'   => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'publish' ) ), array( 970 => 'Bug' ) ),
+		'action' => function () use ( $posts_admin_inline ) {
+			$posts_admin_inline(
+				array(
+					'post_title'     => 'A ticket again',
+					'post_name'      => 'a-ticket-again',
+					'post_author'    => '1',
+					'post_password'  => '',
+					'_status'        => 'publish',
+					'screen'         => 'edit-ext_ticket',
+					'post_view'      => 'list',
+					'action'         => 'inline-save',
+					'post_type'      => 'ext_ticket',
+					'post_ID'        => '970',
+					'post_status'    => '',
+					'comment_status' => 'open',
+					'tax_input'      => array( 'ext_ticket_kind' => 'Bug, Crash , ,' ),
+				)
+			);
+		},
+	),
+	'admin-own-lease-inline-save'  => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_lease', 'publish' ) ) ),
+		'action' => function () use ( $posts_admin_inline ) {
+			$posts_admin_inline(
+				array(
+					'post_title'    => 'A lease again',
+					'post_name'     => 'a-lease-again',
+					'post_author'   => '1',
+					'post_password' => '',
+					'_status'       => 'draft',
+					'screen'        => 'edit-ext_lease',
+					'post_view'     => 'list',
+					'action'        => 'inline-save',
+					'post_type'     => 'ext_lease',
+					'post_ID'       => '970',
+					'post_status'   => '',
+					'post_parent'   => '0',
+					'menu_order'    => '2',
+					'page_template' => 'default',
+				)
+			);
+		},
+	),
+	// Bulk Edit of two tickets: pending, comments closed, another author's
+	// capability to publish not asked.
+	'admin-own-posts-bulk-edit'    => array(
+		'setup'  => $posts_admin_own(
+			array(
+				970 => array( 'ext_ticket', 'draft' ),
+				971 => array( 'ext_ticket', 'publish' ),
+			)
+		),
+		'action' => function () use ( $posts_admin_edit ) {
+			$posts_admin_edit(
+				array(
+					'post_type'      => 'ext_ticket',
+					'action'         => 'edit',
+					'bulk_edit'      => 'Update',
+					'post'           => array( '970', '971' ),
+					'post_author'    => '-1',
+					'comment_status' => 'closed',
+					'ping_status'    => '',
+					'_status'        => 'pending',
+				)
+			);
+		},
+	),
 	// A ticket with a term of the type's taxonomy, whose count follows its
 	// status and whose relationship goes with it.
 	'admin-own-post-trash-term'    => array(

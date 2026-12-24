@@ -16,3 +16,6 @@ screens edit.php?post_type=ext_ticket
 screens edit.php?post_type=ext_ticket&post_status=trash
 screens edit.php?post_type=ext_lease
 screens edit.php?post_type=ext_closed
+screens edit.php?post_type=ext_ticket&page=hyscribe-test-reports
+screens edit.php?post_type=ext_lease&page=hyscribe-test-reports
+screens edit.php?page=hyscribe-test-reports

@@ -28,6 +28,16 @@ fn with_kind(mut own: OwnType) -> OwnType {
     own
 }
 
+/// The taxonomy of the `ext_screens` state as the admin shows it.
+pub(in crate::admin) fn kind_screen() -> hyscribe_admin::own_taxonomies::TaxonomyScreen {
+    let args = r#"{"labels":{"name":"Kinds","singular_name":"Kind"},"show_in_rest":true,"show_in_menu":false,"show_admin_column":true}"#;
+    hyscribe_admin::own_taxonomies::TaxonomyScreen::registered(
+        "ext_ticket_kind",
+        &["ext_ticket".to_string()],
+        &json_decode(args.as_bytes()).unwrap(),
+    )
+}
+
 /// The shop's types, and the types of the `ext_screens` state.
 pub(in crate::admin) fn registered() -> Vec<OwnType> {
     vec![

@@ -16,10 +16,10 @@ use hyscribe_write::caps::Caps;
 use hyscribe_write::options::update_metadata;
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal, stick_post, unstick_post, wp_checkdate, wp_delete_post,
-    wp_remove_registered_post, wp_restore_post_revision, wp_trash_post, wp_unique_post_slug,
-    wp_untrash_post, wp_update_post,
+    wp_insert_registered_post, wp_remove_registered_post, wp_restore_post_revision, wp_trash_post,
+    wp_unique_post_slug, wp_untrash_post, wp_update_post, wp_update_post_data,
 };
-use hyscribe_write::terms::{Taxonomy, TermList, TermRef, wp_set_post_terms};
+use hyscribe_write::terms::{Registered, Taxonomy, TermList, TermRef, wp_set_post_terms};
 use hyscribe_write::{Error, wp_timezone};
 
 use super::{Acting, Ajax, Saving, Stop, id_of, referer, text};
@@ -718,13 +718,17 @@ fn translate(
     Ok(Ok(data))
 }
 
+/// A type an extension registered, and the terms of its taxonomies in
+/// `tax_input`: IDs of a hierarchical one, else the names as sent.
+type Own<'a> = (&'a PostType, Vec<(Registered, Value)>);
+
 /// `wp_update_post( $data )` of the translated data, with its terms of
 /// `tax_input` (category IDs and tag IDs or names, slashed).
 async fn update(
     write: &mut Write<'_>,
     (ctx, id): (&Context, u64),
     data: &Data,
-    terms: &[(Taxonomy, Vec<Value>)],
+    (terms, own): (&[(Taxonomy, Vec<Value>)], Option<Own<'_>>),
     listed: Option<Vec<Vec<u8>>>,
 ) -> Result<(), Error> {
     let field = |name| data.text(name);
@@ -809,7 +813,20 @@ async fn update(
         }
         args.edit_date = edit_date;
     };
-    wp_update_post(write, ctx, id, &change).await?;
+    match own {
+        // A type an extension registered, with the terms of its taxonomies.
+        Some((kind, registered_terms)) => {
+            let change = |args: &mut PostArgs| {
+                change(args);
+                args.registered_terms.clone_from(&registered_terms);
+            };
+            let prepared = wp_update_post_data(write, ctx, id, &change, kind).await?;
+            wp_insert_registered_post(write, ctx, prepared, &[]).await?;
+        }
+        None => {
+            wp_update_post(write, ctx, id, &change).await?;
+        }
+    }
     for (taxonomy, values) in terms {
         // A term ID as text is read as the ID, as `term_exists()` reads it.
         let texts: Vec<Vec<u8>> = values
@@ -853,7 +870,8 @@ async fn edit_post(
     (post, id): (&PostFields, u64),
     mut data: Data,
 ) -> Result<Option<&'static str>, Error> {
-    let caps = Caps::load(write, asked.user, Some(id), site.constants()).await?;
+    let caps = load_caps(write, (asked, site), Some(id)).await?;
+    let own_type = registered(site, &post.post_type)?;
     data.unset("filter");
     data.set(
         "post_type",
@@ -893,12 +911,41 @@ async fn edit_post(
         set_post_format(write, id, format).await?;
     }
     let mut terms = Vec::new();
+    let mut own_terms = Vec::new();
     if let Some(Value::Array(taxonomies)) = data.get("tax_input") {
         for (taxonomy, given) in taxonomies {
-            let taxonomy = match &taxonomy.to_php_string()[..] {
+            let name = taxonomy.to_php_string();
+            let taxonomy = match &name[..] {
                 b"category" => Taxonomy::Category,
                 b"post_tag" => Taxonomy::PostTag,
-                _ => return Err(Error::Unported("a taxonomy but categories and tags")),
+                _ => {
+                    let own = own_type.as_ref().and_then(|kind| kind.taxonomy(&name));
+                    let screen = own.and_then(|own| {
+                        site.registered_taxonomies()
+                            .into_iter()
+                            .find(|screen| screen.name == own.name)
+                    });
+                    let (Some(own), Some(screen)) = (own, screen) else {
+                        return Err(Error::Unported(
+                            "a taxonomy but categories, tags and the type's own",
+                        ));
+                    };
+                    // `current_user_can( $taxonomy->cap->assign_terms )`.
+                    if caps.can(&screen.assign_terms, &[]) {
+                        let terms = match given {
+                            Value::Array(ids) => Value::Array(
+                                ids.iter()
+                                    .filter(|(_, id)| !id.is_empty())
+                                    .map(|(key, id)| (key.clone(), Value::Int(id.to_int())))
+                                    .collect(),
+                            ),
+                            Value::String(names) => Value::String(addslashes(names)),
+                            _ => return Err(Error::Unported("terms PHP cannot read")),
+                        };
+                        own_terms.push((own.clone(), terms));
+                    }
+                    continue;
+                }
             };
             let values = match (taxonomy, given) {
                 (Taxonomy::Category, Value::Array(ids)) => {
@@ -922,7 +969,8 @@ async fn edit_post(
     update_post_meta(write, id, "_edit_last", Value::Int(me)).await?;
     let ctx = context(asked, site, (&caps, &post.post_type));
     let listed = site.page_template_slugs(&post.post_type);
-    match update(write, (&ctx, id), &data, &terms, listed).await {
+    let own = own_type.as_ref().map(|kind| (kind, own_terms));
+    match update(write, (&ctx, id), &data, (&terms, own), listed).await {
         // What `wp_update_post()` refuses is left undone, and the rest goes on.
         Err(Error::Refused(_)) => {}
         updated => updated?,
@@ -956,11 +1004,15 @@ pub(super) fn inline_save<'a>(
         sent_by_the_lists(&data)?;
         let id = id_of(data.get("post_ID"));
         let screen = data.get("screen").and_then(Value::as_bytes);
-        if !matches!(screen, Some(b"edit-post" | b"edit-page")) {
+        let post = existing(write, id).await?;
+        let own = registered(site, &post.post_type)?.is_some();
+        let own_list = format!("edit-{}", post.post_type);
+        let listed = matches!(screen, Some(b"edit-post" | b"edit-page"))
+            || (own && screen == Some(own_list.as_bytes()));
+        if !listed {
             return Err(Error::Unported("a list of another post type").into());
         }
-        let post = existing(write, id).await?;
-        if !["post", "page"].contains(&post.post_type.as_str()) {
+        if !own && !["post", "page"].contains(&post.post_type.as_str()) {
             return Err(Error::Unported("a post type other than post and page").into());
         }
         data.set("content", Value::String(post.content.clone()));
@@ -987,7 +1039,16 @@ pub(super) fn inline_save<'a>(
                 b"link_category",
                 b"wp_pattern_category",
             ];
-            taxonomies.retain(|(name, _)| shown.contains(&&name.to_php_string()[..]));
+            let own_shown: Vec<String> = site
+                .registered_taxonomies()
+                .into_iter()
+                .filter(|taxonomy| taxonomy.quick_edit)
+                .map(|taxonomy| taxonomy.name)
+                .collect();
+            taxonomies.retain(|(name, _)| {
+                let name = name.to_php_string();
+                shown.contains(&&name[..]) || own_shown.iter().any(|own| own.as_bytes() == name)
+            });
             data.set("tax_input", Value::Array(taxonomies));
         }
         // wp_unique_post_slug() of a draft's slug, as if it were published.
@@ -1251,13 +1312,16 @@ async fn bulk_edit_posts(
     for &signed in &ids {
         let id = u64::try_from(signed).unwrap_or_default();
         let post = write.post(id).await?;
-        if post
-            .as_ref()
-            .is_some_and(|post| !["post", "page"].contains(&post.post_type.as_str()))
-        {
+        let own_type = match &post {
+            Some(post) => registered(site, &post.post_type)?,
+            None => None,
+        };
+        if post.as_ref().is_some_and(|post| {
+            own_type.is_none() && !["post", "page"].contains(&post.post_type.as_str())
+        }) {
             return Err(Error::Unported("a post type other than post and page"));
         }
-        let caps = Caps::load(write, asked.user, Some(id), site.constants()).await?;
+        let caps = load_caps(write, (asked, site), Some(id)).await?;
         let editable = caps.can("edit_post", &[Value::Int(signed)]);
         let Some(post) = post.filter(|_| editable && !children.contains(&signed)) else {
             skipped += 1;
@@ -1351,7 +1415,8 @@ async fn bulk_edit_posts(
         }
         let ctx = context(asked, site, (&caps, &post.post_type));
         let listed = site.page_template_slugs(&post.post_type);
-        update(write, (&ctx, id), &data, &terms, listed)
+        let own = own_type.as_ref().map(|kind| (kind, Vec::new()));
+        update(write, (&ctx, id), &data, (&terms, own), listed)
             .await
             .map_err(|err| match err {
                 Error::Refused(_) => Error::Unported("a save PHP leaves undone"),

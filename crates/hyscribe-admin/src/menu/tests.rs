@@ -829,6 +829,98 @@ fn the_extensions_types_take_php_s_places() {
     );
 }
 
+/// A user of the shop with a page under the menu of one of its types.
+struct Under(Shop, Vec<crate::menu::PluginPage>);
+
+impl MenuUser for Under {
+    fn own_taxonomies(&self) -> Vec<crate::own_taxonomies::TaxonomyScreen> {
+        Vec::new()
+    }
+    fn can(&self, cap: &str) -> bool {
+        cap != "ext_denied"
+    }
+    fn own_types(&self) -> Vec<OwnType> {
+        self.0.own_types()
+    }
+    fn moderated_comments(&self) -> u64 {
+        0
+    }
+    fn transient(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
+        self.1.clone()
+    }
+}
+
+/// A page added under `edit.php?post_type=<type>` is a submenu of that type's
+/// menu, reached asked under `edit.php` with the type, its hook named for the
+/// type; asked under another type, or none, it is refused.
+#[test]
+fn a_page_under_a_post_type_s_menu_is_reached_with_the_type() {
+    let args = hyscribe_phpser::json_decode(br#"{"public":true}"#).unwrap();
+    let kinds = vec![
+        OwnType::registered("ext_ticket", &args, Vec::new()),
+        OwnType::registered("ext_lease", &args, Vec::new()),
+    ];
+    let under = "edit.php?post_type=ext_ticket";
+    let user = Under(
+        Shop(kinds),
+        vec![
+            plugin(Some(under), "read", "ext-reports", None),
+            plugin(Some(under), "ext_denied", "ext-denied", None),
+        ],
+    );
+    let screen = |typenow, page| Screen {
+        typenow,
+        ..asked("edit.php", page)
+    };
+    let menu = admin_menu(&user, &screen("ext_ticket", "ext-reports"), Look::Block).unwrap();
+    assert!(!menu.contains("ext-denied"));
+    assert!(menu.contains(
+        "<li class=\"current\"><a href='edit?post_type=ext_ticket&#038;page=ext-reports' class=\"current\" aria-current=\"page\">"
+    ));
+    assert!(admin_menu(&user, &screen("ext_ticket", "ext-denied"), Look::Block).is_none());
+    // PHP refuses these later, where no callback is on the page's hook.
+    assert!(admin_menu(&user, &screen("ext_lease", "ext-reports"), Look::Block).is_some());
+    assert!(admin_menu(&user, &screen("", "ext-reports"), Look::Block).is_none());
+    // `wp_admin_page_exists()`: under the posts menu it is no page; under the
+    // type's, or one the user lacks the capability for, it is.
+    assert!(admin_page_exists(
+        &user,
+        &screen("ext_ticket", "ext-reports")
+    ));
+    assert!(admin_page_exists(
+        &user,
+        &screen("ext_ticket", "ext-denied")
+    ));
+    assert!(admin_page_exists(
+        &user,
+        &screen("ext_lease", "ext-reports")
+    ));
+    assert!(!admin_page_exists(&user, &screen("", "ext-reports")));
+    assert!(!admin_page_exists(
+        &user,
+        &screen("ext_ticket", "ext-missing")
+    ));
+    assert!(admin_page_exists(
+        &user,
+        &Screen {
+            plugin_page: None,
+            ..screen("", "")
+        }
+    ));
+    assert_eq!(
+        plugin_page_hook(&user, under, "ext-reports").as_deref(),
+        Some("ext_ticket_page_ext-reports")
+    );
+    assert_eq!(plugin_page_hook(&user, "edit.php", "ext-reports"), None);
+    assert_eq!(
+        plugin_page_hook(&user, "edit.php?post_type=ext_lease", "ext-reports"),
+        None
+    );
+}
+
 /// A user with these post types and taxonomies of the extensions.
 struct Taxed(Vec<OwnType>, Vec<crate::own_taxonomies::TaxonomyScreen>);
 

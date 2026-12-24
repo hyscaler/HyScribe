@@ -2346,6 +2346,19 @@ add_action(
 				echo '<div class="wrap"><h1>HyScribe Test Admin</h1><p id="ext-admin">true</p></div>';
 			}
 		);
+		// While `ext_screens` is set: a page under the menu of the tickets.
+		if ( get_option( 'ext_screens' ) ) {
+			add_submenu_page(
+				'edit.php?post_type=ext_ticket',
+				'HyScribe Test Reports',
+				'Reports',
+				'edit_tickets',
+				'hyscribe-test-reports',
+				function () {
+					echo '<div class="wrap"><h1>HyScribe Test Reports</h1><p id="ext-reports">ext-reports</p></div>';
+				}
+			);
+		}
 		// While `ext_hooks` is `file`: a top level page whose slug is a file
 		// name, with a submenu page, for the capability its user has.
 		if ( 'file' === get_option( 'ext_hooks' ) ) {

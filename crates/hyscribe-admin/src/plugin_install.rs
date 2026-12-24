@@ -449,6 +449,19 @@ pub enum Came<'a> {
     Upload(&'a str),
     /// `install-plugin`.
     Registry,
+    /// `upgrade-plugin`.
+    Update,
+}
+
+/// A registry update offered, as the page that asks for the password shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asking {
+    /// The plugin's name.
+    pub name: String,
+    /// The version installed and the one the registry offers.
+    pub versions: (String, String),
+    /// The plugin file it stands in for.
+    pub file: String,
 }
 
 /// What `update.php` says of the package: the confirmation of one waiting,
@@ -461,6 +474,10 @@ pub enum Said<'a> {
     Installed(&'a str),
     /// Refused, with why.
     Stopped(&'a str),
+    /// An update offered, waiting for the password.
+    Asking(&'a Asking),
+    /// Updated, with what the command says of it.
+    Updated(&'a str),
 }
 
 /// An `update.php` page around what it says, as PHP's installer skin prints
@@ -486,6 +503,11 @@ pub fn update(
             "Plugin Installation",
             format!("Installing Plugin: {}", esc_html(heading.as_bytes())),
         ),
+        Came::Update if heading.is_empty() => ("Update Plugin", "Update Plugin".into()),
+        Came::Update => (
+            "Update Plugin",
+            format!("Updating Plugin: {}", esc_html(heading.as_bytes())),
+        ),
     };
     let back = BarSite::admin_url(site, "plugin-install.php");
     let back = format!(
@@ -501,10 +523,27 @@ pub fn update(
                 text(&urlencode(file.as_bytes())),
             )
         }
+        Said::Stopped(why) if came == Came::Update => format!(
+            "<p>{}</p>\n<p>Plugin update failed.</p>\n<p><a href=\"{}\">Go to Plugins page</a></p>\n",
+            esc_html(why.as_bytes()),
+            text(&esc_url(BarSite::admin_url(site, "plugins.php").as_bytes()))
+        ),
         Said::Stopped(why) => format!(
             "<p>{}</p>\n<p>Plugin installation failed.</p>\n<p>{back}</p>\n",
             esc_html(why.as_bytes())
         ),
+        Said::Asking(asking) => asking_form(site, asking),
+        Said::Updated(lines) => {
+            let lines: String = lines
+                .lines()
+                .map(|line| format!("<p>{}</p>\n", esc_html(line.as_bytes())))
+                .collect();
+            let list = BarSite::admin_url(site, "plugins.php");
+            format!(
+                "{lines}<p>Plugin updated successfully.</p>\n<p><a href=\"{}\" target=\"_parent\">Go to Plugins page</a></p>\n",
+                text(&esc_url(list.as_bytes()))
+            )
+        }
     };
     let content = format!("<div class=\"wrap\"><h1>{h1}</h1>{body}</div>");
     let page = Page {
@@ -529,6 +568,28 @@ pub fn update(
         view: None,
     };
     Answer::from_page(admin_page(site, &page, request.browser))
+}
+
+/// HyScribe's step before an update: what is offered and the form that
+/// updates with the user's password.
+fn asking_form(site: &dyn PostsSite, asking: &Asking) -> String {
+    let nonce = site.nonce(&format!("upgrade-plugin_{}", asking.file));
+    let action = BarSite::admin_url(
+        site,
+        &format!(
+            "update.php?action=upgrade-plugin&plugin={}",
+            text(&urlencode(asking.file.as_bytes()))
+        ),
+    );
+    let cancel = BarSite::admin_url(site, "plugins.php");
+    format!(
+        "<p>{} {} is installed; {} is available from the plugin registry.</p>\n<p>The package is fetched and checked against the registry&#8217;s keys as an install checks it, and never replaces a newer version. A permission it asks for that is not approved stays withheld until it is decided on the plugin&#8217;s Permissions screen; an update that would stop the plugin for want of a new required one is refused here and stays on the command line.</p>\n<form method=\"post\" action=\"{}\">\n<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"{nonce}\" />\n<p><label for=\"pass\">Confirm with your password</label><br />\n<input type=\"password\" name=\"pwd\" id=\"pass\" class=\"regular-text\" autocomplete=\"current-password\" spellcheck=\"false\" required=\"required\" /></p>\n<p><input type=\"submit\" name=\"upgrade-plugin-submit\" id=\"upgrade-plugin-submit\" class=\"button button-primary\" value=\"Update Now\" /> <a href=\"{}\" class=\"button\">Cancel</a></p>\n</form>\n",
+        esc_html(asking.name.as_bytes()),
+        esc_html(asking.versions.0.as_bytes()),
+        esc_html(asking.versions.1.as_bytes()),
+        text(&esc_url(action.as_bytes())),
+        text(&esc_url(cancel.as_bytes())),
+    )
 }
 
 /// HyScribe's step before the install: what the package is and asks for,

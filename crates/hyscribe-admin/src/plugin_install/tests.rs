@@ -499,3 +499,52 @@ fn the_cards_are_paged() {
     assert!(second.contains("plugin-card-p36\""));
     assert!(page("3").is_none());
 }
+
+/// The pages of an update: the offer with its password form, what it did,
+/// and why it stopped, each around `update.php`'s header.
+#[test]
+fn the_update_pages_say_what_is_offered_and_done() {
+    let path = "/hs-admin/update?action=upgrade-plugin&plugin=a%2Fa.php";
+    let canonical = format!("{SITE}{path}");
+    let request = request(&canonical, path, &BROWSER);
+    let page = |heading: &str, said: &Said| {
+        let site = Role("x30on:administrator");
+        let Answer::Page(page) = update(&site, &request, (Came::Update, heading), said) else {
+            panic!("not a page");
+        };
+        page
+    };
+    let asking = Asking {
+        name: "Alpha <b>".into(),
+        versions: ("0.1.0".into(), "0.2.0".into()),
+        file: "a/a.php".into(),
+    };
+    let asked = page("Alpha 0.1.0", &Said::Asking(&asking));
+    for part in [
+        "<title>Update Plugin &lsaquo;",
+        "<h1>Updating Plugin: Alpha 0.1.0</h1>",
+        "<p>Alpha &lt;b&gt; 0.1.0 is installed; 0.2.0 is available from the plugin registry.</p>",
+        "<form method=\"post\" action=\"http://127.0.0.1:8081/hs-admin/update?action=upgrade-plugin&#038;plugin=a%2Fa.php\">",
+        "name=\"_wpnonce\" value=\"%nonce:upgrade-plugin_a/a.php%\"",
+        "name=\"pwd\" id=\"pass\"",
+        "value=\"Update Now\"",
+        "class=\"button\">Cancel</a>",
+    ] {
+        assert!(asked.contains(part), "{part}\n{asked}");
+    }
+    let done = page(
+        "",
+        &Said::Updated("Installed A 0.2.0.\nIt asks for nothing <new>.\n"),
+    );
+    for part in [
+        "<h1>Update Plugin</h1>",
+        "<p>Installed A 0.2.0.</p>\n<p>It asks for nothing &lt;new&gt;.</p>\n",
+        "<p>Plugin updated successfully.</p>",
+        "Go to Plugins page</a>",
+    ] {
+        assert!(done.contains(part), "{part}\n{done}");
+    }
+    let stopped = page("Alpha 0.1.0", &Said::Stopped("no <way>"));
+    assert!(stopped.contains("<p>no &lt;way&gt;</p>\n<p>Plugin update failed.</p>"));
+    assert!(!stopped.contains("Plugin installation failed."));
+}

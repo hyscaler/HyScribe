@@ -842,7 +842,7 @@ fn single_row(
         row_actions(&actions, true),
         meta.join(" | "),
         grants(plugin, active)
-    ) + &update_row(plugin, &name, active, shown)
+    ) + &update_row(site, plugin, &name, active, shown)
 }
 
 /// `$plugin_data` as the row's filters are given it: the plugin's headers.
@@ -902,7 +902,13 @@ fn listed(links: &Value) -> Vec<(String, String)> {
 /// `wp_plugin_update_row()`'s markup for a user who may not update, the
 /// details link opening the plugin's site in a new tab (ADR 0024), then
 /// the command that updates it; for a revoked version, an error row.
-fn update_row(plugin: &Plugin, name: &str, active: bool, shown: usize) -> String {
+fn update_row(
+    site: &dyn PostsSite,
+    plugin: &Plugin,
+    name: &str,
+    active: bool,
+    shown: usize,
+) -> String {
     let Some(update) = &plugin.update else {
         return String::new();
     };
@@ -911,12 +917,30 @@ fn update_row(plugin: &Plugin, name: &str, active: bool, shown: usize) -> String
         Update::Offer(version) => {
             let version = esc_attr(version.as_bytes());
             let label = esc_attr(format!("View {name} version {version} details").as_bytes());
-            let said = format!(
-                "There is a new version of {name} available. <a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"{label}\">View version {version} details</a>.",
+            let details = format!(
+                "There is a new version of {name} available. <a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"{label}\">View version {version} details</a>",
                 text(&esc_url(plugin.plugin_uri.as_bytes()))
             );
-            let then =
-                format!(" Install it on the server with <code>hyscribe plugin update {id}</code>.");
+            // With the browser switch on, the update is made here, after the
+            // password; else it is the command's.
+            let (said, then) = if site.can("update_extensions") {
+                let url = format!(
+                    "update.php?action=upgrade-plugin&amp;plugin={}",
+                    text(&urlencode(plugin.file.as_bytes()))
+                );
+                let nonce = format!("upgrade-plugin_{}", plugin.file);
+                let url = nonce_link(site, &url, &nonce);
+                let link = format!(
+                    " or <a href=\"{url}\" class=\"update-link\" aria-label=\"Update {} now\">update now</a>.",
+                    esc_attr(name.as_bytes())
+                );
+                (details + &link, String::new())
+            } else {
+                let then = format!(
+                    " Install it on the server with <code>hyscribe plugin update {id}</code>."
+                );
+                (details + ".", then)
+            };
             ("notice-warning", said, then)
         }
         Update::Revoked(reason) => {

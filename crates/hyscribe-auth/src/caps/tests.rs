@@ -154,8 +154,8 @@ fn match_php(browser_install: bool) {
                 };
                 let user = User::load(&data, "wp_", number(1));
                 let ours = user.has_cap(&data, f[2], &args);
-                let allowed =
-                    browser_install && matches!(f[2], "install_plugins" | "delete_plugins");
+                let allowed = browser_install
+                    && matches!(f[2], "install_plugins" | "delete_plugins" | "delete_themes");
                 let php = f[4] == "1" && (allowed || !FILE_MODS.contains(&f[2]));
                 if ours != php {
                     failures.push(format!(
@@ -217,27 +217,41 @@ fn constants_change_the_capabilities() {
 #[test]
 fn browser_install_is_for_administrators() {
     let mut data = fixture();
-    let roles = br#"a:2:{s:13:"administrator";a:2:{s:4:"name";s:13:"Administrator";s:12:"capabilities";a:2:{s:15:"install_plugins";b:1;s:14:"delete_plugins";b:1;}}s:6:"editor";a:2:{s:4:"name";s:6:"Editor";s:12:"capabilities";a:2:{s:15:"install_plugins";b:1;s:14:"delete_plugins";b:1;}}}"#;
+    let roles = br#"a:2:{s:13:"administrator";a:2:{s:4:"name";s:13:"Administrator";s:12:"capabilities";a:3:{s:15:"install_plugins";b:1;s:14:"delete_plugins";b:1;s:13:"delete_themes";b:1;}}s:6:"editor";a:2:{s:4:"name";s:6:"Editor";s:12:"capabilities";a:2:{s:15:"install_plugins";b:1;s:14:"delete_plugins";b:1;}}}"#;
     data.options.push(("wp_user_roles".into(), roles.to_vec()));
     data.users = vec![
         (1, br#"a:1:{s:13:"administrator";b:1;}"#.to_vec()),
         (2, br#"a:1:{s:6:"editor";b:1;}"#.to_vec()),
         (
             3,
-            br#"a:2:{s:15:"install_plugins";b:1;s:14:"delete_plugins";b:1;}"#.to_vec(),
+            br#"a:3:{s:15:"install_plugins";b:1;s:14:"delete_plugins";b:1;s:13:"delete_themes";b:1;}"#.to_vec(),
         ),
         (4, br#"a:1:{s:13:"administrator";b:0;}"#.to_vec()),
     ];
     let can = |data: &Fixture, id, cap| User::load(data, "wp_", id).has_cap(data, cap, &[]);
-    for cap in ["install_plugins", "upload_plugins", "delete_plugins"] {
+    for cap in [
+        "install_plugins",
+        "upload_plugins",
+        "delete_plugins",
+        "update_extensions",
+        "delete_themes",
+    ] {
         assert!((1..=4).all(|id| !can(&data, id, cap)), "{cap} off");
     }
     data.constants = vec!["EXTENSION_BROWSER_INSTALL".into()];
-    for cap in ["install_plugins", "upload_plugins", "delete_plugins"] {
+    for cap in [
+        "install_plugins",
+        "upload_plugins",
+        "delete_plugins",
+        "update_extensions",
+        "delete_themes",
+    ] {
         assert!(can(&data, 1, cap), "{cap}");
         assert!((2..=4).all(|id| !can(&data, id, cap)), "{cap}");
     }
-    for cap in FILE_MODS.iter().filter(|cap| !cap.ends_with("_plugins")) {
+    for cap in FILE_MODS.iter().filter(|cap| {
+        !cap.ends_with("_plugins") && **cap != "update_extensions" && **cap != "delete_themes"
+    }) {
         assert!(!can(&data, 1, cap), "{cap}");
     }
     for cap in ["update_plugins", "edit_plugins"] {

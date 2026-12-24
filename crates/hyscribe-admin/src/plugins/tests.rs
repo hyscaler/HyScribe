@@ -581,3 +581,53 @@ fn a_pending_theme_lists_what_it_asks_for() {
         "{shown}"
     );
 }
+
+/// Where the site lets its administrators update extensions, an offered
+/// version is updated from the row, with the update's own nonce; where it
+/// does not, the row names the command.
+#[test]
+fn an_offered_update_is_made_from_the_row_where_it_may_be() {
+    let row = |role: &'static str| {
+        let uri = "/hs-admin/plugins";
+        let canonical = format!("{SITE}{uri}");
+        let request = request(&canonical, uri, &BROWSER);
+        let plugin = Plugin {
+            update: Some(Update::Offer("0.2.0".into())),
+            ..installed()
+        };
+        let args = Args::parse("").unwrap();
+        let Some(Answer::Page(page)) = plugins(&Role(role), &request, (&[plugin], false), &args)
+        else {
+            panic!("{role}");
+        };
+        page
+    };
+    let on = row("x30on:administrator");
+    let link = "<a href=\"update?action=upgrade-plugin&amp;plugin=hyscribe-test%2Fhyscribe-test.php&amp;_wpnonce=";
+    let at = on.find(link).expect(&on);
+    let tail = &on[at..];
+    assert!(
+        tail.contains(
+            "\" class=\"update-link\" aria-label=\"Update HyScribe Test now\">update now</a>.</p>"
+        ),
+        "{tail}"
+    );
+    assert!(!on.contains("hyscribe plugin update"));
+    let off = row("administrator");
+    assert!(!off.contains("update-link"));
+    assert!(off.contains(
+        "Install it on the server with <code>hyscribe plugin update hyscribe-test</code>."
+    ));
+    // The nonce is the update's own, of this plugin's file.
+    let nonce = tail
+        .split("_wpnonce=")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert_eq!(
+        nonce,
+        "%nonce:upgrade-plugin_hyscribe-test/hyscribe-test.php%"
+    );
+}

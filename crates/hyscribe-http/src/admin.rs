@@ -2400,7 +2400,7 @@ fn screen(
         }
         "/hs-admin/tools" => Answer::from_page(tools::tools(admin, &request)),
         "/hs-admin/widgets" => widgets(admin, query, &request)?,
-        "/hs-admin/customize" => return Some(customize::customize(admin, query)),
+        "/hs-admin/customize" => customize::customize(admin, query, &request)?,
         // Their actions are not ported.
         "/hs-admin/export-personal-data" | "/hs-admin/erase-personal-data" => {
             let requests = match path {

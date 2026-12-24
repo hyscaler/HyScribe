@@ -1001,7 +1001,8 @@ async fn the_customizer_s_refusals() {
     let (site, cookies) = logged_in("wordpress", dir.path()).await;
     let golden = include_str!("../../tests/golden/customize.tsv");
     let handle = Handle::current();
-    for line in golden.lines() {
+    let refused: Vec<&str> = golden.lines().filter(|l| !l.contains("\t200\t")).collect();
+    for line in &refused {
         let f: Vec<&str> = line.split('\t').collect();
         let query = String::from_utf8(hyscribe_testkit::unhex(f[2])).unwrap();
         let path = format!("/hs-admin/customize{query}");
@@ -1030,7 +1031,7 @@ async fn the_customizer_s_refusals() {
         let php = String::from_utf8(hyscribe_testkit::unhex(f[5])).unwrap();
         assert_eq!(page_of(response).await, php, "{}", f[1]);
     }
-    assert_eq!(golden.lines().count(), 5);
+    assert_eq!(refused.len(), 5);
     // Another shape of the argument: a key is sanitized first, an array is none.
     for (query, status) in [
         ("?changeset_uuid=00000000-0000-4000-8000-00000000000G", 500),
@@ -1038,12 +1039,94 @@ async fn the_customizer_s_refusals() {
         ("?changeset_uuid=", 500),
         ("?changeset_uuid=00000000-0000-4000-8000-0000000000012", 500),
         ("?changeset_uuid=00000000-0000-4000-8000", 500),
-        ("?changeset_uuid=ABCDEF01-0000-4000-8000-000000000001", 501),
+        ("?changeset_uuid=ABCDEF01-0000-4000-8000-000000000001", 200),
     ] {
         let path = format!("/hs-admin/customize{query}");
         let response = get(&site, &path, "127.0.0.1:8081", &cookies).await;
         assert_eq!(response.status().as_u16(), status, "{query}");
     }
+}
+
+/// `page` as `reference/customize/mask.php` masks PHP's: its nonces and time
+/// as `masked_nonces` has them, a changeset UUID PHP made, the server's date
+/// and its clock.
+fn customize_masked(page: &str, query: &str) -> String {
+    let mut page = masked_nonces(page);
+    let mut mask = |key: &str, value: &dyn Fn(&str) -> bool, put: &str| {
+        let mut out = String::new();
+        let mut rest = page.as_str();
+        while let Some(at) = rest.find(key) {
+            let start = at + key.len();
+            let tail = rest.get(start..).unwrap();
+            let end = tail.find(['"', ',', '}']).unwrap();
+            out.push_str(rest.get(..start).unwrap());
+            let found = tail.get(..end).unwrap();
+            out.push_str(if value(found) { put } else { found });
+            rest = tail.get(end..).unwrap();
+        }
+        out.push_str(rest);
+        page = out;
+    };
+    if !query.contains("changeset_uuid=0") {
+        mask("\"uuid\":\"", &|v| v.len() == 36, "%uuid%");
+    }
+    mask("\"initialServerDate\":\"", &|_| true, "%date%");
+    mask("\"publishDate\":\"", &|_| true, "%date%");
+    mask("\"initialServerTimestamp\":", &|_| true, "0");
+    page
+}
+
+/// The pages of `reference/customize/golden.sh` for the default variant,
+/// Twenty Twenty-Five over the fixture, as hashes of the masked pages. A
+/// page that differs from PHP's, kept in `target/pages/customize` by the
+/// script, is reported where it first differs.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_s_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let golden = include_str!("../../tests/golden/customize.tsv");
+    let mut served = 0;
+    for (n, line) in golden.lines().enumerate() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f[0] != "c48" || f[1] != "administrator" || f[4] != "200" {
+            continue;
+        }
+        let query = String::from_utf8(hyscribe_testkit::unhex(f[2])).unwrap();
+        // The returned address is an admin screen under hs-admin's name.
+        let asked = query.replace("wp-admin%2Fthemes.php", "hs-admin%2Fthemes");
+        let path = format!("/hs-admin/customize{asked}");
+        let response = get(&site, &path, "127.0.0.1:8081", &cookies).await;
+        assert_eq!(response.status().as_u16(), 200, "{query}");
+        let page = customize_masked(&page_of(response).await, &query);
+        if sha256(&page) != f[5].strip_prefix("sha256:").unwrap() {
+            let kept = format!(
+                "{}/../../target/pages/customize/{}.html",
+                env!("CARGO_MANIFEST_DIR"),
+                n + 1
+            );
+            let php = std::fs::read_to_string(&kept).unwrap_or_default();
+            let mine = format!(
+                "{}/../../target/pages/customize-hyscribe",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            std::fs::create_dir_all(&mine).unwrap();
+            std::fs::write(format!("{mine}/{}.html", n + 1), &page).unwrap();
+            let at = page.bytes().zip(php.bytes()).position(|(a, b)| a != b);
+            let around = |text: &str, at: usize| {
+                text.get(at.saturating_sub(120)..(at + 240).min(text.len()))
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let at = at.unwrap_or_default();
+            panic!(
+                "{query} differs from {kept} at byte {at}\nHyScribe: {}\nPHP: {}",
+                around(&page, at),
+                around(&php, at)
+            );
+        }
+        served += 1;
+    }
+    assert_eq!(served, 7);
 }
 
 /// `php` and `page` are the same but for their preloads, of which `page`

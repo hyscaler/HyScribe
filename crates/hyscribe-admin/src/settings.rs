@@ -75,7 +75,7 @@ pub(crate) fn settings_fields(site: &dyn SettingsSite, group: &str, request_uri:
 }
 
 /// `wp_dropdown_pages()` of `name` over its `options`, none without.
-pub(crate) fn pages_dropdown(name: &str, options: &str) -> String {
+pub fn pages_dropdown(name: &str, options: &str) -> String {
     if options.is_empty() {
         return String::new();
     }

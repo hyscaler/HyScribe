@@ -265,20 +265,25 @@ impl Action {
     }
 
     /// Runs the callbacks' jobs until core's turn comes, giving back the
-    /// channel that unblocks the callbacks' thread once core has run, or
-    /// `None` if the callbacks ended first.
+    /// channel that unblocks the callbacks' thread once core has run.
+    /// Callbacks end before core's turn only by a panic, which goes on here.
     async fn before_core(
         &mut self,
         write: &mut Write<'_>,
         run_core: &CoreSlot,
-    ) -> Option<std::sync::mpsc::Sender<()>> {
+    ) -> std::sync::mpsc::Sender<()> {
         while let Some(job) = self.jobs.recv().await {
             run_job(write, job);
             if let Some(done) = lock(run_core).take() {
-                return Some(done);
+                return done;
             }
         }
-        None
+        let ended = (&mut self.callbacks).await.err();
+        std::panic::resume_unwind(
+            ended
+                .map(tokio::task::JoinError::into_panic)
+                .unwrap_or(Box::new("core's turn never came")),
+        )
     }
 
     /// Runs the remaining callbacks' jobs and joins their thread.
@@ -340,17 +345,14 @@ async fn do_action_in_steps<'w>(
         return second(write).await;
     };
     let (mut action, run_core) = Action::start(hook.to_string(), args, &[early, late]);
-    let mut result = Ok(());
-    if let Some(done) = action.before_core(write, &run_core).await {
-        result = first(write).await;
-        let _ = done.send(());
-        if let Some(done) = action.before_core(write, &run_core).await {
-            if result.is_ok() {
-                result = second(write).await;
-            }
-            let _ = done.send(());
-        }
+    let done = action.before_core(write, &run_core).await;
+    let mut result = first(write).await;
+    let _ = done.send(());
+    let done = action.before_core(write, &run_core).await;
+    if result.is_ok() {
+        result = second(write).await;
     }
+    let _ = done.send(());
     action.finish(write).await;
     result
 }

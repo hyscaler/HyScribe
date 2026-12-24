@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The more core hooks compared with PHP
+
+- The test extension's `traced-more` state notes what the filters of lists, widgets, embeds, resource hints, Additional CSS, theme JSON, attachments and authors are handed, as `<!--ext-hk:...-->` comments, and `reference/plugins/trace-golden.sh` records them from WordPress 7.2 (the front page as the posts' page and as a static page, a post with the blocks, the search page and the registration screen); `reference/themes/switch-hooks-golden.sh` records the arguments of `switch_theme` and `after_switch_theme`. Compared with them, HyScribe's calls were fixed where they differed: `embed_defaults` is asked twice for an `[embed]`, `wp_get_attachment_metadata` is heard for the image size lookup and the template's own content pass, the Categories widget's arguments carry booleans, `wp_theme_json_data_theme` is applied twice and both theme JSON filters again for each request, and what `login_enqueue_scripts` prints goes into the login head. The order of notes among hooks is not compared, as the theme JSON resolves when the request is loaded.
+
 ## 2026-12-24: More core hooks for extensions
 
 - `wp_list_categories` (the categories block and the Categories widget), `widget_tag_cloud_args`, `widget_custom_html_content`, `embed_defaults`, `wp_get_attachment_metadata`, `get_the_author_{$field}` (the author blocks), `wp_resource_hints`, `wp_get_custom_css`, `wp_theme_json_data_theme` and `wp_theme_json_data_user`, `current_theme_supports-{$feature}`, `switch_theme`, `after_switch_theme` and `frontpage_template` now reach the extensions that attach to them, with PHP's names and argument order. A widget crosses as its `id_base` and number, a theme as its stylesheet and name, and theme JSON as its decoded array.

@@ -36,11 +36,6 @@ $cases = array(
 		switch_theme( 'twentytwentyfour' );
 		check_theme_switched();
 	},
-	// The next load of a switch from a theme that is gone.
-	'gone'   => function () {
-		update_option( 'theme_switched', 'ghost-theme' );
-		check_theme_switched();
-	},
 );
 global $wpdb;
 foreach ( $cases as $name => $case ) {

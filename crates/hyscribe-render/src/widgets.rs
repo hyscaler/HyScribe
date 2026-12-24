@@ -504,19 +504,14 @@ impl Renderer<'_> {
             ]
             .concat()
         } else {
+            // WordPress 7.2 keeps the two flags as booleans.
             let args = || {
-                let entry = |k: &str, v: &str| {
-                    (
-                        Key::String(k.as_bytes().to_vec()),
-                        Value::String(v.as_bytes().to_vec()),
-                    )
-                };
-                let flag = |on| if on { "1" } else { "0" };
+                let key = |name: &str| Key::String(name.as_bytes().to_vec());
                 Value::Array(vec![
-                    entry("orderby", "name"),
-                    entry("show_count", flag(count)),
-                    entry("hierarchical", flag(hierarchical)),
-                    entry("title_li", ""),
+                    (key("orderby"), Value::String(b"name".to_vec())),
+                    (key("show_count"), Value::Bool(count)),
+                    (key("hierarchical"), Value::Bool(hierarchical)),
+                    (key("title_li"), Value::String(Vec::new())),
                 ])
             };
             let items = self.category_list("category", "No categories", &listing, count, &args);

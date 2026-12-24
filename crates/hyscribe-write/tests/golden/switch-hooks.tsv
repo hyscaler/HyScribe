@@ -1,0 +1,2 @@
+switch	switch_theme	["Twenty Twenty-Four",{"stylesheet":"twentytwentyfour","name":"Twenty Twenty-Four"},{"stylesheet":"twentytwentyfive","name":"Twenty Twenty-Five"}]
+switch	after_switch_theme	["Twenty Twenty-Five",{"stylesheet":"twentytwentyfive","name":"Twenty Twenty-Five"}]

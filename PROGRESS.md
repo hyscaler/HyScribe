@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**The more core hooks compared with PHP (2026-12-25).** The filters of lists, widgets, embeds, resource hints, Additional CSS, theme JSON, attachments and authors, `login_enqueue_scripts`, `register_form`, `switch_theme` and `after_switch_theme` are compared with WordPress 7.2 through the test extension's `traced-more` state and `reference/themes/switch-hooks-golden.sh`; the arguments and the number of calls agree, and the order among hooks is left out of the comparison.
+
 **More core hooks for extensions (2026-12-24).** `wp_list_categories`, `widget_tag_cloud_args`, `widget_custom_html_content`, `embed_defaults`, `wp_get_attachment_metadata`, `get_the_author_{$field}` on the author blocks, `wp_resource_hints`, `wp_get_custom_css` (with the Additional CSS now printed), `wp_theme_json_data_theme` and `_user`, `current_theme_supports-{$feature}`, `switch_theme`, `after_switch_theme`, `frontpage_template`, and the sensitive `login_enqueue_scripts`, `register_form` and `script_loader_tag` reach the extensions that attach to them, with PHP's names and argument order and plain data for widgets, themes and theme JSON.
 
 **Output filters and footer script hooks for extensions (2026-12-24).** `get_archives_link`, `get_comment_date`, `get_comment_time`, `attachment_link`, `wp_print_footer_scripts`, `emoji_svg_url` and `script_loader_tag` reach the extensions that attach to them, in PHP's order with its arguments (a comment as its ID), checked against PHP through the test extension's `traced` states; the archives block's post list marks the loop's post.

@@ -10,7 +10,7 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::router;
-use crate::tests::oracle_site;
+use crate::tests::{first_difference, oracle_site};
 
 const SALTS: [&str; 8] = [
     "AUTH_KEY",
@@ -982,12 +982,6 @@ async fn an_https_site_keeps_its_cookies_on_https() {
     let auth = cookies[1].split(';').next().unwrap();
     let again = send(&site, "GET", "/hs-login", auth, "").await;
     assert_eq!(again.status, StatusCode::FOUND);
-    // An interim login, for the admin's session expiry dialog, is not ported.
-    let form = "log=admin&pwd=reference-only-password&interim-login=1";
-    assert_eq!(
-        send(&site, "POST", "/hs-login", "", form).await.status,
-        StatusCode::NOT_IMPLEMENTED
-    );
 }
 
 /// The logout link's nonce on a page.
@@ -1380,4 +1374,434 @@ async fn a_password_form_waits_for_its_turn_and_permit() {
     drop(turn);
     let free = send_form("post_password=pw&redirect_to=%2F%3Fp%3D1").await;
     assert_eq!(free.status, StatusCode::FOUND);
+}
+
+/// A PHP page of `reference/login/golden.sh` for a request of the session
+/// expiry dialog, under HyScribe's URLs, with the request's nonce.
+fn dialog_page(php: &str, ours: &str) -> String {
+    // hs-admin's links go without `.php` (ADR 0008).
+    let page = hs_login(php).replace("/hs-admin/customize.php", "/hs-admin/customize");
+    match ours.contains("\"nonce\":\"") {
+        true => page.replace("%nonce:reset-password-for-user%", &nonce(ours)),
+        false => page,
+    }
+}
+
+/// A request of the golden as a URL: PHP's `[]` is percent-encoded.
+fn golden_uri(query: &str) -> String {
+    let query = query.replace('[', "%5B").replace(']', "%5D");
+    format!(
+        "/hs-login{}{query}",
+        if query.is_empty() { "" } else { "?" }
+    )
+}
+
+/// The dialog's screens, its success page and its refusals are PHP's: the
+/// rows of `reference/login/golden.sh` that name `interim-login`, over the
+/// visitor, the session of a user already logged in and a logged in cookie
+/// without its session.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dialog_s_pages_are_php_s_under_hyscribe_s_urls() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = login_site(Some(dir.path())).await;
+    let test = "hyscribe_test_cookie=WP%20Cookie%20check";
+    let logged = send(&site, "POST", "/hs-login", test, RIGHT).await;
+    let cookies = all(&logged.headers, header::SET_COOKIE);
+    let auth = cookies[1].split(';').next().unwrap();
+    let logged_in = cookies[2].split(';').next().unwrap();
+    let golden = include_str!("../../../hyscribe-admin/tests/golden/login.tsv");
+    let (mut compared, mut successes) = (0, 0);
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let named = f[1].contains("interim-login") || f[2].contains("interim-login");
+        if !named || f[4] != "200" {
+            continue;
+        }
+        let cookie = match f[3] {
+            "1" => "hyscribe_test_cookie=WP%20Cookie%20check".to_string(),
+            // A browser sends the auth cookie to wp-admin only: the logged in
+            // cookie alone is what the dialog's frame has.
+            "jar" => format!("hyscribe_test_cookie=WP%20Cookie%20check; {logged_in}"),
+            "all" => format!("hyscribe_test_cookie=WP%20Cookie%20check; {auth}; {logged_in}"),
+            _ => String::new(),
+        };
+        let php = String::from_utf8(unhex(f[5])).unwrap();
+        let method = if f[0] == "POST" { "POST" } else { "GET" };
+        let reply = send(&site, method, &golden_uri(f[1]), &cookie, f[2]).await;
+        assert_eq!(reply.status, StatusCode::OK, "{line}");
+        let expected = dialog_page(&php, &reply.body);
+        assert!(
+            reply.body == expected,
+            "{} {} {}{}",
+            f[0],
+            f[1],
+            f[2],
+            first_difference(&expected, &reply.body)
+        );
+        successes += usize::from(reply.body.contains("interim-login-success"));
+        compared += 1;
+    }
+    assert_eq!((compared, successes), (41, 19));
+}
+
+/// What a response's cookies are without their values, as the golden of
+/// headers masks PHP's: the name with HyScribe's prefix and hash made
+/// PHP's, the attributes in order, `SameSite` (HyScribe's addition) left out.
+fn cookie_shapes(headers: &HeaderMap) -> Vec<String> {
+    all(headers, header::SET_COOKIE)
+        .iter()
+        .map(|cookie| {
+            let mut parts = cookie.split("; ");
+            let name = parts.next().unwrap().split('=').next().unwrap();
+            let rest: Vec<String> = parts
+                .filter(|part| !part.starts_with("SameSite"))
+                .map(|part| match part.split_once('=') {
+                    Some(("expires", _)) => "expires=%t".to_string(),
+                    Some(("Max-Age", _)) => "Max-Age=%n".to_string(),
+                    _ => part.to_string(),
+                })
+                .collect();
+            format!("{name}=%v; {}", rest.join("; "))
+        })
+        .collect()
+}
+
+/// The headers of a response other than its cookies, `Content-Length` and the
+/// ones every response of the host carries.
+fn page_headers(headers: &HeaderMap) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = headers
+        .iter()
+        .filter(|(name, _)| *name != header::SET_COOKIE && *name != header::CONTENT_LENGTH)
+        .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_string()))
+        .collect();
+    found.sort();
+    found
+}
+
+/// The dialog's pages carry the headers of the ordinary login page, the
+/// success page too (frames of the same origin only), and the dialog's
+/// session is the ordinary form's: its cookies, its session on disk and the
+/// auth cookie it gives log in.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dialog_sends_the_login_screen_s_headers_and_keeps_its_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = login_site(Some(dir.path())).await;
+    let test = "hyscribe_test_cookie=WP%20Cookie%20check";
+    let ordinary = send(&site, "GET", "/hs-login", "", "").await;
+    let form = send(&site, "GET", "/hs-login?interim-login=1", "", "").await;
+    let refused = send(
+        &site,
+        "POST",
+        "/hs-login?interim-login=1",
+        test,
+        "log=admin&pwd=wrong&testcookie=1",
+    )
+    .await;
+    let signed = format!("{RIGHT}&interim-login=1");
+    let success = send(&site, "POST", "/hs-login", test, &signed).await;
+    let customizing = send(
+        &site,
+        "POST",
+        "/hs-login?customize-login=1&interim-login=1",
+        test,
+        RIGHT,
+    )
+    .await;
+    let plain = send(&site, "POST", "/hs-login", test, RIGHT).await;
+    for page in [&form, &refused, &success, &customizing] {
+        assert_eq!(page.status, StatusCode::OK);
+        assert_eq!(page_headers(&page.headers), page_headers(&ordinary.headers));
+    }
+    let header = |name| ordinary.headers.get(name).unwrap().to_str().unwrap();
+    assert_eq!(header(header::X_FRAME_OPTIONS), "SAMEORIGIN");
+    assert_eq!(
+        header(header::CONTENT_SECURITY_POLICY),
+        "frame-ancestors 'self'"
+    );
+    assert_eq!(
+        header(header::REFERRER_POLICY),
+        "strict-origin-when-cross-origin"
+    );
+    assert_eq!(header(header::CONTENT_TYPE), "text/html; charset=UTF-8");
+    assert!(header(header::CACHE_CONTROL).contains("no-store"));
+    // The same cookies as the ordinary form's, which sends the user on.
+    assert_eq!(plain.status, StatusCode::FOUND);
+    assert_eq!(
+        cookie_shapes(&success.headers),
+        cookie_shapes(&plain.headers)
+    );
+    let cookies = all(&success.headers, header::SET_COOKIE);
+    assert_eq!(cookies.len(), 3, "{cookies:?}");
+    assert!(cookies.iter().all(|cookie| cookie.contains("; HttpOnly")));
+    assert!(success.body.contains("interim-login-success"));
+    assert!(!success.body.contains("loginform"));
+    assert!(success.headers.get(header::LOCATION).is_none());
+    // A session for the user, and the dialog's cookie opens it again.
+    assert!(dir.path().join("1").exists());
+    let auth = cookies[1].split(';').next().unwrap();
+    let again = send(&site, "GET", "/hs-login?redirect_to=%2Fx", auth, "").await;
+    assert_eq!(again.status, StatusCode::FOUND);
+    // The customizer's message goes to the customizer of this site.
+    assert!(customizing.body.contains(
+        "url: 'http://127.0.0.1:8081/hs-admin/customize', channel: 'login' }).send('login')"
+    ));
+    assert!(!success.body.contains("wp.customize.Messenger"));
+    // The wp_lang the dialog asks for is kept as PHP keeps it.
+    let lang = send(
+        &site,
+        "GET",
+        "/hs-login?interim-login=1&wp_lang=de_DE",
+        "",
+        "",
+    )
+    .await;
+    let cookies = all(&lang.headers, header::SET_COOKIE);
+    assert_eq!(cookies[1], "wp_lang=de_DE; path=/; HttpOnly; SameSite=Lax");
+    let lang = send(
+        &site,
+        "GET",
+        "/hs-login?wp_lang=%3Cb%3Ex%3C%2Fb%3E%C3%A9",
+        "",
+        "",
+    )
+    .await;
+    let cookies = all(&lang.headers, header::SET_COOKIE);
+    assert_eq!(
+        cookies[1],
+        "wp_lang=x%C3%A9; path=/; HttpOnly; SameSite=Lax"
+    );
+    // And the language of the page is the one it names, or its cookie did.
+    let kept = send(&site, "GET", "/hs-login", "wp_lang=fr_FR", "").await;
+    assert!(
+        kept.body
+            .starts_with("<!DOCTYPE html>\n\t<html lang=\"fr-FR\">")
+    );
+    let kept = send(&site, "GET", "/hs-login?wp_lang=de_DE", "wp_lang=fr_FR", "").await;
+    assert!(
+        kept.body
+            .starts_with("<!DOCTYPE html>\n\t<html lang=\"de-DE\">")
+    );
+    let lang = send(&site, "GET", "/hs-login?wp_lang%5B%5D=x", "", "").await;
+    let cookies = all(&lang.headers, header::SET_COOKIE);
+    assert!(
+        cookies[1]
+            .starts_with("wp_lang=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0;"),
+        "{cookies:?}"
+    );
+}
+
+/// What the dialog's form gets is what the ordinary form's gets: whatever the
+/// ordinary form turns away, the dialog turns away, whatever it lets in the
+/// dialog lets in, and the dialog's parameters never reach the page.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dialog_accepts_nothing_the_ordinary_form_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = login_site(Some(dir.path())).await;
+    let test = "hyscribe_test_cookie=WP%20Cookie%20check";
+    let forms = [
+        (
+            "log=admin&pwd=reference-only-password&testcookie=1",
+            test,
+            true,
+        ),
+        (
+            "log=admin%40default-install.test&pwd=reference-only-password",
+            "",
+            true,
+        ),
+        ("log=admin&pwd=+reference-only-password+", "", true),
+        ("log=admin&pwd=wrong&testcookie=1", test, false),
+        ("log=admin&pwd=&testcookie=1", test, false),
+        ("log=&pwd=reference-only-password", "", false),
+        ("log=nobody&pwd=reference-only-password", "", false),
+        ("pwd=reference-only-password", "", false),
+        ("log=admin&pwd%5B%5D=reference-only-password", "", false),
+        ("log%5B%5D=admin&pwd=reference-only-password", "", false),
+        ("log=admin%00&pwd=reference-only-password", "", false),
+        // Cookies blocked: the user cannot log in even with the password.
+        (
+            "log=admin&pwd=reference-only-password&testcookie=1",
+            "",
+            false,
+        ),
+    ];
+    for (form, cookie, logs_in) in forms {
+        let ordinary = send(&site, "POST", "/hs-login", cookie, form).await;
+        let dialog = send(&site, "POST", "/hs-login?interim-login=1", cookie, form).await;
+        let in_body = send(
+            &site,
+            "POST",
+            "/hs-login",
+            cookie,
+            &format!("{form}&interim-login=1"),
+        )
+        .await;
+        assert_eq!(ordinary.status == StatusCode::FOUND, logs_in, "{form}");
+        for reply in [&dialog, &in_body] {
+            let success = reply.body.contains("interim-login-success");
+            assert_eq!(success, logs_in, "{form}");
+            assert_eq!(reply.status, StatusCode::OK, "{form}");
+            let cookies = all(&reply.headers, header::SET_COOKIE).len();
+            assert_eq!(cookies, if logs_in { 3 } else { 1 }, "{form}");
+        }
+    }
+    // A guess in the dialog is the same guess: every wrong one counts for the
+    // address, and then the right one is answered as a wrong one, in the
+    // dialog and in the ordinary form.
+    let wrong = format!("{WRONG}&interim-login=1");
+    for _ in 0..5 {
+        let reply = post_from(&site, "192.0.2.77", "", &wrong).await;
+        assert!(reply.body.contains("incorrect"), "{}", reply.body);
+    }
+    let right = format!("{RIGHT}&interim-login=1");
+    for form in [right.as_str(), RIGHT] {
+        let limited = post_from(&site, "192.0.2.77", "", form).await;
+        assert_eq!(limited.status, StatusCode::OK);
+        assert!(!limited.body.contains("interim-login-success"));
+        assert!(limited.body.contains("incorrect"));
+        assert_eq!(all(&limited.headers, header::SET_COOKIE).len(), 1);
+    }
+    // A proxy's header counts only from a trusted peer: naming other clients
+    // does not spread the dialog's guesses.
+    for n in 0..5 {
+        let named = format!("203.0.113.{n}");
+        post_from(&site, "192.0.2.78", &named, &wrong).await;
+    }
+    let spread = post_from(&site, "192.0.2.78", "203.0.113.99", &right).await;
+    assert!(!spread.body.contains("interim-login-success"));
+    // Nothing of a parameter reaches the page as markup.
+    let hostile = "interim-login=%3Cscript%3Ealert(1)%3C/script%3E&customize-login=%22%3E%3Cscript%3E\
+        &wp_lang=%3Cscript%3E&redirect_to=%22%3E%3Cscript%3Ealert(2)%3C/script%3E&loggedout=%3Cb%3E\
+        &action=%3Cscript%3E&reauth=%3Cb%3E";
+    for (method, uri, body) in [
+        ("GET", format!("/hs-login?{hostile}"), String::new()),
+        (
+            "POST",
+            format!("/hs-login?{hostile}"),
+            format!("{RIGHT}&{hostile}"),
+        ),
+        (
+            "POST",
+            format!("/hs-login?{hostile}"),
+            format!("{WRONG}&{hostile}"),
+        ),
+    ] {
+        let reply = send(&site, method, &uri, test, &body).await;
+        let marked = reply
+            .body
+            .replace("<script>\n", "")
+            .replace("<script id=", "");
+        assert!(!marked.contains("<script>alert"), "{uri}");
+        assert!(!marked.contains("\"><script"), "{uri}");
+        assert!(!marked.contains("<b>"), "{uri}");
+        for cookie in all(&reply.headers, header::SET_COOKIE) {
+            assert!(!cookie.contains('<') && !cookie.contains('"'), "{cookie}");
+        }
+    }
+}
+
+/// In shadow mode nobody logs in, in the dialog either; on an https site the
+/// dialog's cookies are secure, as the ordinary form's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dialog_is_read_only_in_shadow_mode_and_secure_on_https() {
+    let site = login_site(None).await;
+    let form = "log=admin&pwd=reference-only-password&interim-login=1";
+    let reply = send(&site, "POST", "/hs-login", "hyscribe_test_cookie=1", form).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains("This site is read only"));
+    assert!(!reply.body.contains("interim-login-success"));
+    assert_eq!(all(&reply.headers, header::SET_COOKIE).len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let db = hyscribe_db::Db::connect(&hyscribe_testkit::fixture_database())
+        .await
+        .unwrap();
+    let url = "https://127.0.0.1:8081";
+    let site = Site::load(db, Some(url.into()), Some(url.into()))
+        .await
+        .unwrap();
+    let salts = SALTS
+        .iter()
+        .map(|name| (*name, Secret::new(*name)))
+        .collect();
+    let site = Arc::new(
+        site.with_salts(salts)
+            .with_sessions(hyscribe_auth::sessions::Sessions::new(dir.path())),
+    );
+    let reply = send(&site, "POST", "/hs-login", "", form).await;
+    assert!(reply.body.contains("interim-login-success"));
+    let cookies = all(&reply.headers, header::SET_COOKIE);
+    assert_eq!(cookies.len(), 3);
+    assert!(cookies.iter().all(|cookie| cookie.contains("; secure;")));
+    assert!(cookies[1].starts_with(&format!("hyscribe_sec_{}=", md5(url.as_bytes()))));
+    assert!(reply.body.contains("https://127.0.0.1:8081/hs-admin/"));
+}
+
+/// The headers of the dialog's pages are PHP's, as `reference/login/golden.sh`
+/// records them for each request that names `interim-login`: what PHP sends
+/// is sent, with `X-Content-Type-Options` added by HyScribe and `SameSite`
+/// on its cookies, and the test cookie and the `wp_lang` cookie are PHP's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dialog_s_headers_are_php_s() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = login_site(Some(dir.path())).await;
+    let test = "hyscribe_test_cookie=WP%20Cookie%20check";
+    let logged = send(&site, "POST", "/hs-login", test, RIGHT).await;
+    let cookies = all(&logged.headers, header::SET_COOKIE);
+    let (auth, logged_in) = (
+        cookies[1].split(';').next().unwrap(),
+        cookies[2].split(';').next().unwrap(),
+    );
+    let golden = include_str!("../../../hyscribe-admin/tests/golden/login-headers.tsv");
+    let mut compared = 0;
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let php: Vec<&str> = f[4].split(" || ").collect();
+        if !(f[1].contains("interim-login") || f[2].contains("interim-login"))
+            || php[0] != "HTTP/1.1 200 OK"
+        {
+            continue;
+        }
+        let cookie = match f[3] {
+            "1" => test.to_string(),
+            "jar" => format!("{test}; {logged_in}"),
+            "all" => format!("{test}; {auth}; {logged_in}"),
+            _ => String::new(),
+        };
+        let reply = send(&site, f[0], &golden_uri(f[1]), &cookie, f[2]).await;
+        let lower = |text: &str| text.to_ascii_lowercase().replace("max-age=%n", "max-age=0");
+        let mut expected: Vec<String> = php[1..]
+            .iter()
+            .filter(|header| !header.starts_with("Set-Cookie") && !header.starts_with("Vary"))
+            .filter(|header| !header.starts_with("Transfer-Encoding"))
+            .map(|header| lower(header).trim_end_matches(';').to_string())
+            .collect();
+        let mut ours: Vec<String> = reply
+            .headers
+            .iter()
+            .filter(|(name, _)| *name != header::SET_COOKIE && *name != header::CONTENT_LENGTH)
+            .filter(|(name, _)| *name != header::X_CONTENT_TYPE_OPTIONS)
+            .map(|(name, value)| format!("{name}: {}", value.to_str().unwrap()))
+            .map(|header| lower(&header).trim_end_matches(';').to_string())
+            .collect();
+        expected.sort();
+        ours.sort();
+        assert_eq!(ours, expected, "{line}");
+        // The cookies that are not a session's.
+        let kept = |shape: &&str| {
+            shape.starts_with("wordpress_test_cookie") || shape.starts_with("wp_lang")
+        };
+        let wanted: Vec<&str> = php[1..]
+            .iter()
+            .filter_map(|header| header.strip_prefix("Set-Cookie: "))
+            .filter(kept)
+            .collect();
+        let shapes: Vec<String> = cookie_shapes(&reply.headers)
+            .iter()
+            .map(|shape| shape.replace("hyscribe_test_cookie", "wordpress_test_cookie"))
+            .collect();
+        let found: Vec<&str> = shapes.iter().map(String::as_str).filter(kept).collect();
+        assert_eq!(found, wanted, "{line}");
+        compared += 1;
+    }
+    assert_eq!(compared, 38);
 }

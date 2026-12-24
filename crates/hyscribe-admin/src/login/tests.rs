@@ -18,13 +18,28 @@ fn the_login_screen_is_php_s() {
         let request = Request {
             query: &query,
             form: (f[0] == "POST").then_some(&form),
-            test_cookie: matches!(state, "1" | "resetpass" | "use_ssl" | "private"),
-            logged_in_cookie: false,
+            test_cookie: matches!(
+                state,
+                "1" | "resetpass" | "use_ssl" | "private" | "jar" | "all"
+            ),
+            logged_in_cookie: matches!(state, "jar" | "all"),
             session: match state {
                 "expired" => Session::Expired,
+                // The login's cookies as a request to wp-login.php carries
+                // them: the auth cookie goes to wp-admin only.
+                "all" => Session::User(Account {
+                    id: 1,
+                    login: b"admin".to_vec(),
+                }),
                 _ => Session::None,
             },
             reset_cookie: (state == "resetpass").then_some(&b"::<b>Ad  min:key"[..]),
+            current_login: if matches!(state, "jar" | "all") {
+                b"admin"
+            } else {
+                b""
+            },
+            lang_cookie: b"",
             read_only: false,
         };
         let oracle = Oracle {
@@ -46,10 +61,15 @@ fn the_login_screen_is_php_s() {
             }
             continue;
         }
-        assert_eq!(f[4], "200", "{line}");
-        let Login::Page(ours) = login(&oracle, &request) else {
-            failures.push(format!("{} {} {}: logged in", f[0], f[1], f[2]));
-            continue;
+        let ours = match (f[4], login(&oracle, &request)) {
+            // Logged in, and sent on: the redirect is the host's.
+            ("302", Login::LoggedIn { .. }) => continue,
+            // The dialog's success page is the screen's to give.
+            ("200", Login::Page(page) | Login::Interim { page, .. }) => page,
+            _ => {
+                failures.push(format!("{} {} {} {state}: {}", f[0], f[1], f[2], f[4]));
+                continue;
+            }
         };
         let ours = String::from_utf8(ours).unwrap();
         let php = String::from_utf8(unhex(f[5])).unwrap();
@@ -83,6 +103,8 @@ fn request<'a>(query: &'a Value, form: Option<&'a Value>, session: Session) -> R
         logged_in_cookie: !matches!(session, Session::None),
         session,
         reset_cookie: None,
+        current_login: b"",
+        lang_cookie: b"",
         read_only: false,
     }
 }
@@ -189,26 +211,27 @@ fn good_credentials_log_in() {
     for (query, form, session, use_ssl, user, remember, secure, to) in cases {
         let (query, form) = (parse_str(query.as_bytes()), parse_str(form.as_bytes()));
         let form = Some(&form).filter(|form| **form != empty);
-        match login(
+        let outcome = login(
             &Oracle {
                 use_ssl,
                 ..Oracle::default()
             },
             &request(&query, form, session),
-        ) {
-            Login::LoggedIn {
-                user: id,
-                remember: kept,
-                secure: safe,
-                redirect_to,
-            } => {
-                assert_eq!(
-                    (id, kept, safe, redirect_to),
-                    (user, remember, secure, to.as_bytes().to_vec())
-                );
-            }
-            Login::Page(_) => assert_eq!(user, 0, "{query:?} {form:?}"),
-        }
+        );
+        let Login::LoggedIn {
+            user: id,
+            remember: kept,
+            secure: safe,
+            redirect_to,
+        } = outcome
+        else {
+            assert_eq!(user, 0, "{query:?} {form:?}");
+            continue;
+        };
+        assert_eq!(
+            (id, kept, safe, redirect_to),
+            (user, remember, secure, to.as_bytes().to_vec())
+        );
     }
     let golden = include_str!("../../tests/golden/login.tsv");
     let reauth = golden
@@ -226,6 +249,138 @@ fn good_credentials_log_in() {
         panic!("reauth logged in");
     };
     assert_eq!(page, unhex(reauth.rsplit('\t').next().unwrap()));
+}
+
+/// The session expiry dialog logs in as the ordinary form does, for the
+/// same users, and answers with its own page; what the ordinary form turns
+/// away it turns away, and the page it gives has no way to reflect the
+/// request.
+#[test]
+fn the_dialog_logs_in_as_the_form_does() {
+    let admin = "log=admin&pwd=reference-only-password";
+    // The query, the form, the session, then whether it logs in.
+    let cases = [
+        (
+            "interim-login=1",
+            admin,
+            Session::None,
+            Some((false, false)),
+        ),
+        (
+            "interim-login=1",
+            "log=admin&pwd=reference-only-password&rememberme=forever",
+            Session::None,
+            Some((true, false)),
+        ),
+        (
+            "",
+            "log=admin&pwd=reference-only-password&interim-login=0",
+            Session::None,
+            Some((false, false)),
+        ),
+        (
+            "interim-login=1",
+            "",
+            Session::User(seven()),
+            Some((false, false)),
+        ),
+        (
+            "interim-login=1",
+            "log=admin&pwd=wrong",
+            Session::None,
+            None,
+        ),
+        ("interim-login=1", "log=admin&pwd=", Session::None, None),
+        ("interim-login=1", "log=nobody&pwd=x", Session::None, None),
+        ("interim-login=1", "", Session::None, None),
+        ("interim-login=1", "", Session::Expired, None),
+        ("interim-login=1&reauth=1", admin, Session::None, None),
+        (
+            "interim-login=1",
+            "log=admin&pwd=wrong",
+            Session::User(seven()),
+            None,
+        ),
+    ];
+    for (query, form, session, logs_in) in cases {
+        let (query, form) = (parse_str(query.as_bytes()), parse_str(form.as_bytes()));
+        let form = Some(&form).filter(|form| !form.is_empty());
+        let outcome = login(&Oracle::default(), &request(&query, form, session));
+        match (outcome, logs_in) {
+            (
+                Login::Interim {
+                    remember,
+                    secure,
+                    page,
+                    ..
+                },
+                Some(expected),
+            ) => {
+                assert_eq!((remember, secure), expected, "{query:?} {form:?}");
+                let page = String::from_utf8(page).unwrap();
+                assert!(page.contains("interim-login interim-login-success"));
+                assert!(!page.contains("loginform"));
+            }
+            (Login::Page(page), None) => {
+                let page = String::from_utf8(page).unwrap();
+                assert!(
+                    !page.contains("interim-login-success"),
+                    "{query:?} {form:?}"
+                );
+            }
+            _ => panic!("{query:?} {form:?} {logs_in:?}"),
+        }
+    }
+    // A user whose `use_ssl` is on gets the secure cookie from the dialog too.
+    let (query, form) = (parse_str(b"interim-login=1"), parse_str(admin.as_bytes()));
+    let oracle = Oracle {
+        use_ssl: true,
+        ..Oracle::default()
+    };
+    let Login::Interim { secure, page, .. } =
+        login(&oracle, &request(&query, Some(&form), Session::None))
+    else {
+        panic!("not logged in");
+    };
+    assert!(secure);
+    assert!(String::from_utf8(page).unwrap().contains("https://"));
+    // Shadow mode logs nobody in, in the dialog as anywhere.
+    let mut shadow = request(&query, Some(&form), Session::None);
+    shadow.read_only = true;
+    let Login::Page(page) = login(&Oracle::default(), &shadow) else {
+        panic!("logged in read only");
+    };
+    assert!(
+        !String::from_utf8(page)
+            .unwrap()
+            .contains("interim-login-success")
+    );
+}
+
+/// The language of the login screens is `determine_locale()`'s: the locale
+/// `wp_lang` names in the query, else in its cookie, cleaned.
+#[test]
+fn the_language_is_the_one_wp_lang_names() {
+    let cases = [
+        ("", &b""[..], "en-US"),
+        ("wp_lang=de_DE", b"", "de-DE"),
+        ("wp_lang=de_DE", b"fr_FR", "de-DE"),
+        ("", b"fr_FR", "fr-FR"),
+        ("wp_lang=", b"fr_FR", "fr-FR"),
+        ("wp_lang=0", b"fr_FR", "fr-FR"),
+        ("wp_lang=%3Cb%3E%22", b"fr_FR", "b"),
+        ("wp_lang=%3C%22%3E", b"fr_FR", "en-US"),
+        ("wp_lang%5B%5D=x", b"fr_FR", "en-US"),
+        ("wp_lang%5B%5D=", b"fr_FR", "en-US"),
+        ("", b"0", "en-US"),
+        ("", b"%3Cb%3E", "3Cb3E"),
+    ];
+    for (query, cookie, language) in cases {
+        let query = parse_str(query.as_bytes());
+        let mut asked = request(&query, None, Session::None);
+        asked.lang_cookie = cookie;
+        assert_eq!(asked.language(), language, "{query:?} {cookie:?}");
+    }
 }
 
 /// `wp_login` fires for the user the credentials or the session log in,

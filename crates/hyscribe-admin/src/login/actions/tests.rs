@@ -28,6 +28,8 @@ fn request<'a>(query: &'a Value, cookie: Option<&'a [u8]>) -> Request<'a> {
         logged_in_cookie: false,
         session: Session::None,
         reset_cookie: cookie,
+        current_login: b"",
+        lang_cookie: b"",
         read_only: false,
     }
 }

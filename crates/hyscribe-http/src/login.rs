@@ -711,6 +711,29 @@ fn headers(names: &Names, https: bool) -> Vec<(header::HeaderName, String)> {
     headers
 }
 
+/// `wp-login.php`'s `wp_lang` cookie, which a login screen opened with a
+/// `wp_lang` query sets for the language it asks for: the text it names,
+/// cleaned, for the browser's session.
+fn language_cookie(
+    query: &Value,
+    names: &Names,
+    https: bool,
+) -> Option<(header::HeaderName, String)> {
+    let asked = query.get_str("wp_lang")?;
+    // `sanitize_text_field()` of an array is an empty string, and PHP's
+    // `setcookie()` of an empty value deletes the cookie.
+    let lang = match asked {
+        Value::String(text) => hyscribe_render::formatting::sanitize_text_field(text),
+        _ => Vec::new(),
+    };
+    let cookie = if lang.is_empty() {
+        set_cookie("wp_lang", b"deleted", (1, 1), &names.path, https)
+    } else {
+        set_cookie("wp_lang", &lang, (0, 0), &names.path, https)
+    };
+    Some((header::SET_COOKIE, cookie))
+}
+
 pub(crate) fn response(
     status: StatusCode,
     headers: Vec<(header::HeaderName, String)>,
@@ -749,6 +772,13 @@ fn answer(site: &Site, asked: &Asked, now: i64, handle: Handle) -> Response {
     {
         reads.current = current;
     }
+    let current_login = match reads.current.0 {
+        0 => Vec::new(),
+        id => reads
+            .reads
+            .wait(reads.site.db.user(id))
+            .map_or(Vec::new(), |user| user.login),
+    };
     let request = Request {
         query: &query,
         form: asked.post.then_some(&asked.form),
@@ -756,11 +786,12 @@ fn answer(site: &Site, asked: &Asked, now: i64, handle: Handle) -> Response {
         logged_in_cookie: cookie(&cookies, &names.logged_in()).is_some_and(|v| !v.is_empty()),
         session: reads.session(cookie(&cookies, &names.auth(https)), asked.post, https),
         reset_cookie: cookie(&cookies, &names.reset()),
+        current_login: &current_login,
+        lang_cookie: cookie(&cookies, "wp_lang").unwrap_or_default(),
         read_only: site.sessions.is_none(),
     };
     let mut headers = headers(&names, https);
-    let interim =
-        query.get_str("interim-login").is_some() || asked.form.get_str("interim-login").is_some();
+    headers.extend(language_cookie(&query, &names, https));
     let action = request.action();
     let outcome = match action.as_str() {
         "logout" => {
@@ -792,8 +823,23 @@ fn answer(site: &Site, asked: &Asked, now: i64, handle: Handle) -> Response {
     };
     let answer = match outcome {
         Login::Page(page) => Some((StatusCode::OK, page)),
-        // The admin's session expiry dialog is not ported yet.
-        Login::LoggedIn { .. } if interim => Some((StatusCode::NOT_IMPLEMENTED, Vec::new())),
+        // The session expiry dialog's login: the same session and cookies as
+        // the ordinary form's, and a page that tells the dialog to close.
+        Login::Interim {
+            user,
+            remember,
+            secure,
+            page,
+        } => session(
+            &reads,
+            &names,
+            &asked.headers,
+            (user, remember, secure || https),
+        )
+        .map(|cookies| {
+            headers.extend(cookies.into_iter().map(|c| (header::SET_COOKIE, c)));
+            (StatusCode::OK, page)
+        }),
         Login::LoggedIn {
             user,
             remember,
@@ -1269,6 +1315,22 @@ pub(crate) fn agent(headers: &HeaderMap) -> &[u8] {
         .map_or(&b""[..], HeaderValue::as_bytes)
 }
 
+/// `wp_set_auth_cookie()` as `wp_signon()` calls it: the session kept and its
+/// cookies, or `None` when the session cannot be kept.
+fn session(
+    reads: &LoginReads,
+    names: &Names,
+    headers: &HeaderMap,
+    (id, remember, secure): (u64, bool, bool),
+) -> Option<Vec<String>> {
+    let keeping = Keeping {
+        remember,
+        secure,
+        signon: true,
+    };
+    wp_set_auth_cookie(reads, names, agent(headers), (id, keeping))
+}
+
 /// `wp_set_auth_cookie()` and the redirect after a login: the cookies and
 /// where to go, or `None` when the session cannot be kept.
 fn logged_in(
@@ -1278,12 +1340,7 @@ fn logged_in(
     (id, remember, secure): (u64, bool, bool),
     redirect_to: &[u8],
 ) -> Option<(Vec<String>, String)> {
-    let keeping = Keeping {
-        remember,
-        secure,
-        signon: true,
-    };
-    let cookies = wp_set_auth_cookie(reads, names, agent(headers), (id, keeping));
+    let cookies = session(reads, names, headers, (id, remember, secure));
     cookies.map(|cookies| {
         let caps = Capabilities::load(reads, reads.site.db.prefix(), id);
         let can = |cap: &str| caps.has_cap(reads, cap, &[]);

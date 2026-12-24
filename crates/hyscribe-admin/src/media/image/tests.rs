@@ -187,6 +187,8 @@ fn site_icons_are_php_s() {
                 logged_in_cookie: false,
                 session: crate::login::Session::None,
                 reset_cookie: None,
+                current_login: b"",
+                lang_cookie: b"",
                 read_only: false,
             };
             let oracle = crate::tests::Oracle {
@@ -195,7 +197,9 @@ fn site_icons_are_php_s() {
             };
             match crate::login::login(&oracle, &request) {
                 crate::login::Login::Page(page) => String::from_utf8(page).unwrap(),
-                crate::login::Login::LoggedIn { .. } => String::new(),
+                crate::login::Login::LoggedIn { .. } | crate::login::Login::Interim { .. } => {
+                    String::new()
+                }
             }
         } else {
             let role: &'static str = Box::leak(format!("{}:{}", f[0], f[2]).into_boxed_str());

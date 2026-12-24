@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Logging in again from the session expired dialog
+
+- The dialog hs-admin opens when a session ends (an iframe of `/hs-login?interim-login=1`) posted its form to a login that answered 501. It now logs in through the ordinary form's path, with its limits, its session, its cookies and the address from `TRUSTED_PROXIES`, and answers with the page PHP gives (body class `interim-login-success`, "You have logged in successfully.", the customizer's message to its parent window with `customize-login`) in place of a redirect. A user already logged in gets the same page, a login that fails or is turned back gets the form again, and `redirect_to` is ignored as PHP ignores it.
+- A login screen opened with `wp_lang` sets the `wp_lang` cookie as `wp-login.php` does (the cleaned text, `HttpOnly` and `SameSite=Lax`, deleted for an empty or array value).
+- `reference/login/golden.sh` records the dialog's pages and headers from PHP for visitors, a user already logged in and each success, refusal and parameter (`login.tsv`, `login-headers.tsv`); it now writes sessions, so it starts from a fresh `db.sh up`.
+
 ## 2026-12-24: Attachment addresses under pretty permalinks
 
 - An attachment with no parent, or with a page for a parent, answered 404 at the address its link names (`/photo/`, `/sample-page/photo/`): the page path lookup found it and dropped it. It now answers as PHP does, the page of the attachment or, with attachment pages off, the redirect to its file. Found through the media library's View media file link, in 0.2.8 and on development.

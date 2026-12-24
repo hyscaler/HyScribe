@@ -82,7 +82,9 @@ fn frame(
     Frame {
         title,
         action,
+        lang: request.language(),
         interim: request.request("interim-login").is_some(),
+        success: false,
         customize: false,
         loggedout: false,
         secure: false,
@@ -352,7 +354,9 @@ fn reset_password(
     let page = Frame {
         title: "Reset Password",
         action,
+        lang: request.language(),
         interim: request.request("interim-login").is_some(),
+        success: false,
         customize: false,
         loggedout: false,
         secure: false,

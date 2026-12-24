@@ -366,3 +366,76 @@ fn what_extensions_get_and_send_is_bounded() {
     let nested = Value::Array(vec![(key("b"), deep(4))]);
     assert_eq!(run(one(Value::Int(1)), nested), (response, 1));
 }
+
+/// The session expiry dialog opens and closes: a heartbeat of a session
+/// past its cookie's expiry answers `wp-auth-check` false, which opens the
+/// dialog; the dialog's login gives the session's new cookies, and the next
+/// heartbeat answers true, which closes it; a visitor's always opens it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dialog_opens_when_the_session_expires_and_closes_on_login() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded("").await;
+    let (site, cookies) = writing(&db, dir.path()).await;
+    let now = crate::now();
+    let fresh = nonce(&site, &cookies, now).await;
+    let body = format!("action=heartbeat&_nonce={fresh}");
+    let answer = page_of(beat(&site, &cookies, &body).await).await;
+    assert!(answer.starts_with("{\"wp-auth-check\":true,"), "{answer}");
+    // The auth cookie past its expiry, within the hour a heartbeat is given.
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let query = sqlx::query_scalar("SELECT user_pass FROM wp_users WHERE ID = 1");
+    let pass: String = query.fetch_one(&mut conn).await.unwrap();
+    let salt = site.salt("auth", |_| None).unwrap();
+    let expired = hyscribe_auth::cookie::generate_auth_cookie(
+        b"admin",
+        pass.as_bytes(),
+        now - 60,
+        &token(&cookies),
+        &salt,
+    );
+    let expired = String::from_utf8(hyscribe_phpser::urlencode(&expired)).unwrap();
+    let auth = format!("{}={expired}", Names::new(&site).auth(false));
+    let answer = page_of(beat(&site, &auth, &body).await).await;
+    assert!(answer.starts_with("{\"wp-auth-check\":false,"), "{answer}");
+    // The dialog: its form, then the login of its form.
+    let form = crate::login::tests::send(
+        &site,
+        "GET",
+        "/hs-login?interim-login=1&wp_lang=en_US",
+        "",
+        "",
+    )
+    .await;
+    assert!(form.body.contains("name=\"interim-login\" value=\"1\""));
+    let login = "log=admin&pwd=reference-only-password&testcookie=1&interim-login=1";
+    let test = "hyscribe_test_cookie=WP%20Cookie%20check";
+    let sent = crate::login::tests::send(&site, "POST", "/hs-login", test, login).await;
+    assert!(sent.body.contains("interim-login-success"));
+    let renewed: Vec<String> = sent
+        .headers
+        .get_all(axum::http::header::SET_COOKIE)
+        .iter()
+        .skip(1)
+        .map(|cookie| {
+            cookie
+                .to_str()
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let renewed = renewed.join("; ");
+    let fresh = nonce(&site, &renewed, now).await;
+    let body = format!("action=heartbeat&_nonce={fresh}");
+    let answer = page_of(beat(&site, &renewed, &body).await).await;
+    assert!(answer.starts_with("{\"wp-auth-check\":true,"), "{answer}");
+}

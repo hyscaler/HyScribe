@@ -41,6 +41,13 @@ pub struct Request<'a> {
     pub session: Session,
     /// The reset password cookie's value, `login:key`.
     pub reset_cookie: Option<&'a [u8]>,
+    /// The login of the user the logged in cookie names, whom
+    /// `determine_current_user` finds although the auth cookie, which a
+    /// browser sends to `wp-admin` only, did not come: PHP's `$user_login`
+    /// global, which the form starts with.
+    pub current_login: &'a [u8],
+    /// The `wp_lang` cookie, which an earlier login screen set.
+    pub lang_cookie: &'a [u8],
     /// Shadow mode: the screen says so and nobody logs in.
     pub read_only: bool,
 }
@@ -135,6 +142,18 @@ pub enum Login {
         /// Where to go: `$_REQUEST['redirect_to']`, slashed, or `admin_url()`.
         redirect_to: Vec<u8>,
     },
+    /// The same, for the session expiry dialog (`interim-login`): log `user`
+    /// in and answer with the page that tells the dialog to close.
+    Interim {
+        /// The user's ID.
+        user: u64,
+        /// "Remember Me" was checked.
+        remember: bool,
+        /// The user's `use_ssl` asks for a secure cookie.
+        secure: bool,
+        /// The login screen's `interim-login-success` page.
+        page: Vec<u8>,
+    },
 }
 
 /// A `WP_Error` entry: its code, message and whether it is a message
@@ -201,6 +220,30 @@ impl Request<'_> {
     /// `$_POST[ $key ]`, none for a GET.
     pub fn posted(&self, key: &str) -> Option<&Value> {
         self.form.and_then(|form| form.get_str(key))
+    }
+
+    /// `get_bloginfo( 'language' )` on the login screens: `determine_locale()`
+    /// takes the locale named by `wp_lang`, in the query or else in its
+    /// cookie, cleaned to letters, digits, `_` and `-`, else the site's.
+    pub fn language(&self) -> String {
+        let asked = match self.query.get_str("wp_lang") {
+            Some(Value::String(name)) if !is_empty_string(name) => name.clone(),
+            // A query's array has an element: `empty()` is false, and the
+            // name is none.
+            Some(Value::Array(_)) => Vec::new(),
+            _ if !is_empty_string(self.lang_cookie) => self.lang_cookie.to_vec(),
+            _ => Vec::new(),
+        };
+        let name: String = asked
+            .iter()
+            .filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            .map(|&b| if b == b'_' { '-' } else { char::from(b) })
+            .collect();
+        if name.is_empty() {
+            "en-US".into()
+        } else {
+            name
+        }
     }
 
     /// `$_REQUEST['redirect_to']` where it is a string that is not empty,
@@ -310,6 +353,14 @@ pub fn login(site: &dyn Site, request: &Request) -> Login {
     }
     let mut errors = match user {
         Ok(user) if !reauth && !request.read_only => {
+            if interim {
+                return Login::Interim {
+                    user,
+                    remember,
+                    secure,
+                    page: success(site, request, &action, (customize, secure)),
+                };
+            }
             return Login::LoggedIn {
                 user,
                 remember,
@@ -378,11 +429,14 @@ pub fn login(site: &dyn Site, request: &Request) -> Login {
     if request.read_only {
         errors.push(message("read_only", READ_ONLY.into()));
     }
-    // The reset password cookie's login, unless one was posted.
-    let mut user_login = request.reset_cookie.map_or(Vec::new(), |cookie| {
-        let login = cookie.split(|&b| b == b':').find(|part| !part.is_empty());
-        sanitize_user(login.unwrap_or_default())
-    });
+    // The reset password cookie's login, else the current user's, unless one
+    // was posted.
+    let mut user_login = request
+        .reset_cookie
+        .map_or(request.current_login.to_vec(), |cookie| {
+            let login = cookie.split(|&b| b == b':').find(|part| !part.is_empty());
+            sanitize_user(login.unwrap_or_default())
+        });
     if request.posted("log").is_some() {
         user_login = match errors.first().map(|e| e.code) {
             Some("incorrect_password" | "empty_password") => {
@@ -393,6 +447,7 @@ pub fn login(site: &dyn Site, request: &Request) -> Login {
     }
     let screen = Screen {
         action: &action,
+        lang: request.language(),
         interim,
         customize,
         loggedout: errors.iter().any(|e| e.code == "loggedout"),
@@ -435,6 +490,7 @@ fn url(text: &str) -> String {
 /// What the login screen shows.
 struct Screen<'a> {
     action: &'a str,
+    lang: String,
     interim: bool,
     customize: bool,
     loggedout: bool,
@@ -453,7 +509,11 @@ struct Screen<'a> {
 struct Frame<'a> {
     title: &'a str,
     action: &'a str,
+    /// `get_bloginfo( 'language' )`.
+    lang: String,
     interim: bool,
+    /// `$interim_login` is `'success'`: the dialog logged in.
+    success: bool,
     customize: bool,
     loggedout: bool,
     /// Under `force_ssl_admin()`.
@@ -485,7 +545,7 @@ impl Frame<'_> {
         }
         let blogname = site.blogname();
         let mut out = String::new();
-        out.push_str("<!DOCTYPE html>\n\t<html lang=\"en-US\">\n\t<head>\n\t<meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\" />\n");
+        out.push_str(&format!("<!DOCTYPE html>\n\t<html lang=\"{}\">\n\t<head>\n\t<meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\" />\n", esc_attr(self.lang.as_bytes())));
         out.push_str(&format!(
             "\t<title>{} &lsaquo; {blogname} &#8212; HyScribe</title>\n\t",
             self.title
@@ -536,6 +596,9 @@ impl Frame<'_> {
         if self.interim {
             out.push_str("\t<style>html{background-color: transparent;}</style>\n\t\t\t");
             classes.push("interim-login".into());
+            if self.success {
+                classes.push("interim-login-success".into());
+            }
         }
         classes.push("locale-en-us".into());
         out.push_str(&format!(
@@ -545,13 +608,22 @@ impl Frame<'_> {
         out.push_str(&inline_script(
             "document.body.className = document.body.className.replace('no-js','js');",
         ));
-        out.push_str(&format!("\n\t\t\t\t<h1 class=\"screen-reader-text\">{}</h1>\n\t\t\t<div id=\"login\">\n\t\t<h1 role=\"presentation\" class=\"wp-login-logo\"><a href=\"{}\">HyScribe</a></h1>\n\t", self.title, url(&site.home_url())));
+        out.push('\n');
+        if !self.title.is_empty() {
+            out.push_str(&format!(
+                "\t\t\t\t<h1 class=\"screen-reader-text\">{}</h1>\n",
+                self.title
+            ));
+        }
+        out.push_str(&format!("\t\t\t<div id=\"login\">\n\t\t<h1 role=\"presentation\" class=\"wp-login-logo\"><a href=\"{}\">HyScribe</a></h1>\n\t", url(&site.home_url())));
         if !self.message.is_empty() {
             out.push_str(&format!("{}\n", self.message));
         }
         out.push_str(&self.notices());
         out.push_str(self.body);
-        if self.interim {
+        if self.success {
+            out.push_str("\t\t\t\t</div>\n\t\t\t\t");
+        } else if self.interim {
             out.push_str("\t</div>\n\t\n\t");
         } else {
             out.push_str(&format!(
@@ -588,7 +660,17 @@ impl Frame<'_> {
             prefetch(site, &assets.borrow(), (self.requested, self.secure))
         }));
         bytes.extend(do_action_printing("login_footer", &[], footer));
-        bytes.extend(b"\t</body>\n\t</html>\n\t");
+        if self.success {
+            if self.customize {
+                // `wp_customize_url()`: the customizer, which the dialog's
+                // parent window is.
+                let customizer = url(&admin_url("customize.php"));
+                bytes.extend(inline_script(&format!("setTimeout( function(){{ new wp.customize.Messenger({{ url: '{customizer}', channel: 'login' }}).send('login') }}, 1000 );")).into_bytes());
+            }
+            bytes.extend(b"\t\t\t\t</body></html>\n\t\t\t\t");
+        } else {
+            bytes.extend(b"\t</body>\n\t</html>\n\t");
+        }
         bytes
     }
 
@@ -622,6 +704,35 @@ impl Frame<'_> {
         }
         out
     }
+}
+
+/// The page the session expiry dialog gets once it logs in: `login_header()`
+/// with its message, and the customizer's message to its parent window when
+/// the dialog was opened from there.
+fn success(
+    site: &dyn Site,
+    request: &Request,
+    action: &str,
+    (customize, secure): (bool, bool),
+) -> Vec<u8> {
+    Frame {
+        title: "",
+        action,
+        lang: request.language(),
+        interim: true,
+        success: true,
+        customize,
+        loggedout: false,
+        secure,
+        message: "<p class=\"message\">You have logged in successfully.</p>",
+        errors: &[],
+        head_scripts: &[],
+        scripts: &[],
+        body: "",
+        input_id: "",
+        requested: request.requested_redirect(),
+    }
+    .render(site)
 }
 
 /// The block editor's own screens: `post-new.php`, and `post.php` to edit.
@@ -727,7 +838,9 @@ impl Screen<'_> {
         Frame {
             title: "Log In",
             action: self.action,
+            lang: self.lang.clone(),
             interim: self.interim,
+            success: false,
             customize: self.customize,
             loggedout: self.loggedout,
             secure: self.secure,

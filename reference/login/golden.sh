@@ -9,22 +9,33 @@
 # password cookie, or use_ssl for the test cookie with every user's use_ssl
 # option on (a must-use plugin filters it, and is removed after), or private
 # for the test cookie on a site that asks not to be indexed (blog_public 0, by
-# a must-use plugin too).
+# a must-use plugin too), or jar for the test cookie and the logged in cookie
+# of an administrator who logged in at the start of the run (a browser sends
+# the auth cookie to wp-admin and the plugins only), or all for every cookie
+# of the login, as a request to wp-login.php made with the auth cookie.
 # user-profile's nonce is replaced by %nonce:reset-password-for-user%, a logout
 # link's by %nonce:log-out%. Needs
-# the default install oracle running (db.sh up, then php.sh up). Failed logins
-# write nothing, so it only reads.
+# the default install oracle running (db.sh up, then php.sh up). The interim
+# logins that succeed (the dialog of the admin's session expiry) write the
+# user's sessions, so start from a fresh db.sh up and reset it after.
+# A request recorded with headers also gives the status, the headers PHP sent
+# (Date, Server, X-Powered-By, Content-Length, Connection and Keep-Alive left
+# out, each cookie's value, expiry and Max-Age masked) as
+# crates/hyscribe-admin/tests/golden/login-headers.tsv:
+#   method<TAB>query<TAB>body<TAB>state<TAB>headers joined by ' || '
 set -euo pipefail
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-admin/tests/golden/login.tsv"
+HEADERS_OUT="$ROOT/crates/hyscribe-admin/tests/golden/login-headers.tsv"
+JAR=$(mktemp)
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 MU=/var/www/html/wp-content/mu-plugins
 TMP=$(mktemp)
 HEADERS=$(mktemp)
 cleanup() {
-  rm -f "$TMP" "$HEADERS"
+  rm -f "$TMP" "$HEADERS" "$JAR"
   "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-use-ssl.php" "$MU/hyscribe-private.php"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
@@ -32,11 +43,14 @@ trap cleanup EXIT
 "$ROOT/reference/admin-look/look.sh" add
 HASH=$(printf %s "$BASE" | md5sum | cut -d ' ' -f 1)
 : > "$OUT"
+: > "$HEADERS_OUT"
 record() {
-  local method=$1 query=$2 body=$3 state=$4
+  local method=$1 query=$2 body=$3 state=$4 headers=${5:-}
   : > "$TMP"
-  local args=(-s -D "$HEADERS" -o "$TMP")
+  local args=(-g -s -D "$HEADERS" -o "$TMP")
   case "$state" in
+    all) args+=(-H "Cookie: wordpress_test_cookie=WP%20Cookie%20check; $(awk 'NF >= 7 && ($1 !~ /^#/ || $1 ~ /^#HttpOnly_/) { printf "%s=%s; ", $6, $7 }' "$JAR")") ;;
+    jar) args+=(-b 'wordpress_test_cookie=WP%20Cookie%20check' -b "$JAR") ;;
     1 | use_ssl | private) args+=(-b 'wordpress_test_cookie=WP%20Cookie%20check') ;;
     expired) args+=(-b "wordpress_$HASH=admin|1|x|y") ;;
     resetpass) args+=(-b "wordpress_test_cookie=WP%20Cookie%20check; wp-resetpass-$HASH=%3A%3A%3Cb%3EAd%20%20min%3Akey") ;;
@@ -47,6 +61,10 @@ record() {
   status=$(head -n 1 "$HEADERS" | cut -d ' ' -f 2)
   sed -i -E -e 's/("nonce":")[0-9a-f]{10}"/\1%nonce:reset-password-for-user%"/' -e 's/_wpnonce=[0-9a-f]{10}/_wpnonce=%nonce:log-out%/' "$TMP"
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$method" "$query" "$body" "$state" "$status" "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
+  if [ -n "$headers" ]; then
+    printf '%s\t%s\t%s\t%s\t%s\n' "$method" "$query" "$body" "$state" "$(tr -d '\r' < "$HEADERS" | grep -v -i -E '^(Date|Server|X-Powered-By|Content-Length|Connection|Keep-Alive):|^$' \
+      | sed -E -e 's/^(Set-Cookie: [^=]*)=[^;]*/\1=%v/' -e 's/expires=[^;]*/expires=%t/I' -e 's/Max-Age=[0-9]+/Max-Age=%n/I' | awk 'BEGIN { ORS = "" } { printf "%s%s", (NR > 1 ? " || " : ""), $0 }')" >> "$HEADERS_OUT"
+  fi
 }
 ADMIN="$BASE/wp-admin"
 for query in '' 'action=login' 'action=bogus' 'loggedout=true' 'loggedout=0' 'reauth=1' 'interim-login=1' \
@@ -92,4 +110,40 @@ record GET '' '' use_ssl
 "$DOCKER" exec "$NAME" sh -c "printf '%s\n' '<?php' \"add_filter( 'pre_option_blog_public', '__return_zero' );\" > $MU/hyscribe-private.php"
 record GET '' '' private
 record GET 'action=logout' '' private
+"$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-private.php"
+# The admin's session expiry dialog: wp-login.php?interim-login=1 and what it
+# answers when the login succeeds (a page of its own, class interim-login-success),
+# for a user already logged in, with the customizer's flag, a language, a
+# redirect_to it ignores and a login that is turned back.
+for query in '' 'interim-login=1' 'interim-login=1&customize-login=1'; do
+  record GET "$query" '' 1 headers
+done
+record POST '' 'log=admin&pwd=wrong&interim-login=1&testcookie=1' 1 headers
+OK='log=admin&pwd=reference-only-password&testcookie=1'
+curl -s -o /dev/null -c "$JAR" -b 'wordpress_test_cookie=WP%20Cookie%20check' --data-raw "$OK" "$BASE/wp-login.php"
+grep -c logged_in "$JAR"
+record GET '' '' jar headers
+for query in 'interim-login=1' 'interim-login=1&customize-login=1' 'interim-login=1&reauth=1' \
+  'interim-login=1&wp_lang=de_DE' 'interim-login=1&wp_lang=en_US' 'interim-login=1&wp_lang=%3Cb%3E%22' 'interim-login=1&wp_lang[]=x' \
+  'interim-login=1&redirect_to=http%3A%2F%2Fexample.test%2F%22%3E' 'interim-login=0' 'interim-login[]=1' 'interim-login=1&loggedout=true'; do
+  record GET "$query" '' jar headers
+done
+for query in '' 'interim-login=1' 'interim-login=1&customize-login=1' 'interim-login=1&reauth=1' \
+  'interim-login=1&wp_lang=de_DE' 'interim-login=1&redirect_to=http%3A%2F%2Fexample.test%2F%22%3E' 'interim-login=0' 'interim-login[]=1'; do
+  record GET "$query" '' all headers
+done
+record POST '' 'log=admin&pwd=wrong&interim-login=1&testcookie=1' all headers
+record POST 'interim-login=1' 'testcookie=1' all headers
+for spec in 'interim-login=1|' 'customize-login=1&interim-login=1|' 'wp_lang=de_DE&interim-login=1|' \
+  'wp_lang=%3Cb%3E%22&interim-login=1|' 'interim-login=1&reauth=1|' '|interim-login=1&redirect_to=http%3A%2F%2Fexample.test%2F%22%3E' \
+  '|interim-login=1&customize-login=1&rememberme=forever' '|interim-login=0' '|interim-login[]=1' \
+  '|interim-login=1&reauth=1' '|interim-login=1&loggedout=true' '|interim-login=1&redirect_to[]=x'; do
+  query=${spec%%|*}
+  extra=${spec#*|}
+  record POST "$query" "$OK${extra:+&$extra}" 1 headers
+done
+record POST '' 'log=admin%40default-install.test&pwd=reference-only-password&interim-login=1&testcookie=1' 1 headers
+record POST '' "$OK&interim-login=1" 0 headers
+record POST '' 'log=admin&pwd=reference-only-password&interim-login=1' 0 headers
+record POST '' "$OK" 1 headers
 wc -l "$OUT"

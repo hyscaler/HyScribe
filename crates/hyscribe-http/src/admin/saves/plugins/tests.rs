@@ -1458,6 +1458,19 @@ fn script_tags(page: &str) -> String {
     found.join("\n")
 }
 
+/// The style element of the extension's style with no source, as
+/// `golden.sh` keeps it: none for a link to it.
+fn inline_style(page: &str) -> String {
+    let link = page.contains("id='ext-inline-css'");
+    let from = page.find("<style id=\"ext-inline-inline-css\">");
+    let style = from.and_then(|from| {
+        let close = page.get(from..)?.find("</style>")?;
+        page.get(from..from + close + "</style>".len())
+    });
+    assert!(!link, "a style with no source has no link");
+    style.unwrap_or_default().to_string()
+}
+
 /// `reference/plugins/golden.sh`'s front end heads in `variant`, by path,
 /// as HyScribe names itself.
 fn php_heads(variant: &str) -> Vec<(String, String)> {
@@ -1709,6 +1722,18 @@ async fn the_extension_runs_as_its_hooks_say() {
         let page = page_of(live(&site, &path, "").await).await;
         assert_eq!(script_tags(&page), php, "{path}");
     }
+    // Its style with no source prints only its inline style.
+    let mut styled = 0;
+    for (path, php) in php_heads("x25styles") {
+        assert!(
+            php.starts_with("<style id=\"ext-inline-inline-css\">"),
+            "{php}"
+        );
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(inline_style(&page), php, "{path}");
+        styled += 1;
+    }
+    assert_eq!(styled, 2);
     // What its page context and escaping answer (SDK 0.6), page by page,
     // signing under the key the oracle stored.
     hooks("context").await;
@@ -2688,7 +2713,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         seen += 1;
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 6 * 68);
+    assert_eq!(seen, 6 * 72);
     let mut write = writer.begin().await.unwrap();
     let saved = write.option_value("ext").await.unwrap();
     assert_eq!(saved.as_deref(), Some(&b"Saved"[..]));
@@ -4566,7 +4591,7 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
     );
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
     let pages = php_content("content");
-    assert_eq!(pages.len(), 2);
+    assert_eq!(pages.len(), 3);
     for (path, php) in pages {
         let page = page_of(live(&site, &path, "").await).await;
         assert_eq!(entry_content(&page), php, "{path}");

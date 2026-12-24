@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Eight page differences of classic themes and extensions
+
+- Checked against PHP 7.2, each of the issue's eight differed and each is built. `wp_list_comments()` with `short_ping` prints a pingback or trackback as PHP's short entry (`Pingback:` and the author's link); a classic theme's `$content_width` narrows the `medium_large` and `large` sizes; a classic theme's custom background prints its `<style id="custom-background-css">` element in the head from the theme's mods and defaults (a theme's own `wp-head-callback` is not run); the password form of a protected post has the block theme's button classes only where `wp_is_block_theme()` is true; an extension's style registered with no source prints only its inline style, with no link; an image an extension makes with `attachments::image` inside a `the_content` callback gets its loading attributes from the filter's own pass, so the first images of a page are not lazy; and a REST route that answers `null` (or a 204) sends an empty body, with no JSONP wrapper.
+- An embed URL in a generated excerpt is recorded against PHP in `reference/feed/excerpt-golden.php` (a URL on a line of its own, and an embed block) and answers as PHP does.
+- Recorded in `reference/theme-tags` (a pingback, a trackback, a protected post and a photo of 1500 by 1000 pixels), `reference/classic-head` (the custom background in four states), `reference/plugins` (the style with no source and an image in a shortcode) and `reference/rest/extension.list`.
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

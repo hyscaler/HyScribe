@@ -12,6 +12,7 @@ use hyscribe_render::attachment::{
     Size, attachment_image_tag, attachment_url, image_src, metadata, post_status,
     post_thumbnail_id, upload_baseurl,
 };
+use hyscribe_render::global::global;
 use hyscribe_render::site::Site as _;
 
 use crate::Site;
@@ -119,7 +120,10 @@ pub(super) fn answer(
                     .iter()
                     .map(|(name, value)| (name.as_str(), value.clone()))
                     .collect();
-                let image = sized(size, |size| attachment_image_tag(reads, *id, size, &attr));
+                let in_the_content = global().is_some_and(|global| global.in_the_content);
+                let image = sized(size, |size| {
+                    attachment_image_tag(reads, *id, size, &attr, in_the_content)
+                });
                 Value::String(image)
             }
             None => Value::String(Vec::new()),

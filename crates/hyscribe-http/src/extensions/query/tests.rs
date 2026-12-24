@@ -510,6 +510,8 @@ fn names_as_wp_query_reads_them() {
         asked(&format!(r#"{{"post_name__in":[{}]}}"#, long.join(","))),
         None
     );
+    let most = format!(r#"{{"post_name__in":[{}]}}"#, long[1..].join(","));
+    assert!(asked(&most).is_some());
 }
 
 /// `post_mime_type` of one type: a kind alone or with `*` any subtype.

@@ -620,10 +620,13 @@ fn an_offered_update_is_made_from_the_row_where_it_may_be() {
     assert!(!on.contains("hyscribe plugin update"));
     // Where it may update it may delete: the row's link carries the bulk nonce.
     let delete = "<a href=\"plugins?action=delete-selected&amp;checked";
-    let tail = on.split_once(delete).expect(&on).1;
+    let after = on.split_once(delete).expect(&on).1;
     let end = "plugin_status=all&amp;paged=1&amp;s&amp;_wpnonce=%nonce:bulk-plugins%\"";
-    assert!(tail.contains(end), "{tail}");
-    assert!(tail.contains("hyscribe-test%2Fhyscribe-test.php"), "{tail}");
+    assert!(after.contains(end), "{after}");
+    assert!(
+        after.contains("hyscribe-test%2Fhyscribe-test.php"),
+        "{after}"
+    );
     let off = row("administrator");
     assert!(!off.contains("update-link"));
     assert!(off.contains(

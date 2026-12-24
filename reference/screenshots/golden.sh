@@ -136,7 +136,7 @@ hyscribe_round() {
   cp "$BIN" "$HOME_DIR/hyscribe"
   {
     printf 'DB_HOST=db\nDB_PORT=3306\nDB_NAME=wordpress\nDB_USER=wordpress\nDB_PASSWORD=reference-only\n'
-    printf 'BIND_HOST=0.0.0.0\nPORT=80\nMODE=primary\nWP_HOME=%s\nWP_SITEURL=%s\n' "$URL" "$URL"
+    printf 'BIND_HOST=0.0.0.0\nPORT=80\nMODE=primary\nDISABLE_WP_CRON=true\nWP_HOME=%s\nWP_SITEURL=%s\n' "$URL" "$URL"
     for key in AUTH_KEY SECURE_AUTH_KEY LOGGED_IN_KEY NONCE_KEY AUTH_SALT SECURE_AUTH_SALT LOGGED_IN_SALT NONCE_SALT; do
       printf '%s=screenshots-%s\n' "$key" "$key"
     done

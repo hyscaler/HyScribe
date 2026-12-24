@@ -4219,16 +4219,22 @@ async fn by_slug(
                 };
                 if key == "pagename" {
                     lookup.include = Some(vec![page.map_or(0, |p| p.id)]);
+                    // `get_page_by_path()` also finds an attachment, which then
+                    // is the query's type.
+                    if let Some(page) = page {
+                        lookup.post_types = vec![page.post_type.clone()];
+                    }
                 } else {
                     lookup.names.push(name.into_owned());
                 }
                 extensions::main_query::one(site, request, query, key, lookup).await?
             }
-            None if key == "pagename" => page.filter(|p| p.post_type == "page").cloned(),
+            None if key == "pagename" => page.cloned(),
             None if attachment || viewer.is_some() => site.db.newest_by_name(&name, kind).await?,
             None => site.db.post_by_name(&name).await?,
         };
-        let (post, viewer) = if attachment {
+        let found_attachment = post.as_ref().is_some_and(|p| p.post_type == "attachment");
+        let (post, viewer) = if attachment || found_attachment {
             (post, None)
         } else {
             (visible(post).await, viewer)
@@ -4240,7 +4246,7 @@ async fn by_slug(
         found => {
             return found.map(|post| {
                 post.map(|post| match post.post_type.as_str() {
-                    "attachment" => Slug::Attachment(Box::new(post), key == "attachment"),
+                    "attachment" => Slug::Attachment(Box::new(post), key != "name"),
                     _ => Slug::Post((key, post.id, post_type), Some(Box::new(post))),
                 })
             });

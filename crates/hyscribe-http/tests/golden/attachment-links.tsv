@@ -1,0 +1,120 @@
+wp_attachment_pages_enabled=0	801	/?attachment_id=801	301	/wp-content/uploads/2026/03/sunset.jpg?attachment_id=801	0	0
+wp_attachment_pages_enabled=0	802	/?attachment_id=802	301	/wp-content/uploads/2025/12/report.pdf?attachment_id=802	0	0
+wp_attachment_pages_enabled=0	803	/?attachment_id=803	404		0	1
+wp_attachment_pages_enabled=0	805	/?attachment_id=805	404		0	1
+wp_attachment_pages_enabled=0	807	/?attachment_id=807	301	/wp-content/uploads/2024/02/logo.svg?attachment_id=807	0	0
+wp_attachment_pages_enabled=0	9002	/?attachment_id=9002	200		1	0
+wp_attachment_pages_enabled=0	9005	/?attachment_id=9005	200		1	0
+wp_attachment_pages_enabled=0	9007	/?attachment_id=9007	301	/wp-content/uploads/2026/06/twin.png?attachment_id=9007	0	0
+wp_attachment_pages_enabled=0	9011	/?attachment_id=9011	301	/wp-content/uploads/2026/06/photo.png?attachment_id=9011	0	0
+wp_attachment_pages_enabled=0	9012	/?attachment_id=9012	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b841.png?attachment_id=9012	0	0
+wp_attachment_pages_enabled=0	9013	/?attachment_id=9013	301	/wp-content/uploads/2026/06/photo-on-post.png?attachment_id=9013	0	0
+wp_attachment_pages_enabled=0	9014	/?attachment_id=9014	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b842.png?attachment_id=9014	0	0
+wp_attachment_pages_enabled=0	9015	/?attachment_id=9015	404		0	1
+wp_attachment_pages_enabled=0	9016	/?attachment_id=9016	301	/wp-content/uploads/2026/06/photo-on-page.png?attachment_id=9016	0	0
+wp_attachment_pages_enabled=0	9017	/?attachment_id=9017	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b843.png?attachment_id=9017	0	0
+wp_attachment_pages_enabled=1	801	/?attachment_id=801	200		1	0
+wp_attachment_pages_enabled=1	802	/?attachment_id=802	200		1	0
+wp_attachment_pages_enabled=1	803	/?attachment_id=803	404		0	1
+wp_attachment_pages_enabled=1	805	/?attachment_id=805	404		0	1
+wp_attachment_pages_enabled=1	807	/?attachment_id=807	200		1	0
+wp_attachment_pages_enabled=1	9002	/?attachment_id=9002	200		1	0
+wp_attachment_pages_enabled=1	9005	/?attachment_id=9005	200		1	0
+wp_attachment_pages_enabled=1	9007	/?attachment_id=9007	200		1	0
+wp_attachment_pages_enabled=1	9011	/?attachment_id=9011	200		1	0
+wp_attachment_pages_enabled=1	9012	/?attachment_id=9012	200		1	0
+wp_attachment_pages_enabled=1	9013	/?attachment_id=9013	200		1	0
+wp_attachment_pages_enabled=1	9014	/?attachment_id=9014	200		1	0
+wp_attachment_pages_enabled=1	9015	/?attachment_id=9015	404		0	1
+wp_attachment_pages_enabled=1	9016	/?attachment_id=9016	200		1	0
+wp_attachment_pages_enabled=1	9017	/?attachment_id=9017	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	801	/hello-world/sunset-dusk-sea/	301	/wp-content/uploads/2026/03/sunset.jpg	0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	802	/hello-world/report/	301	/wp-content/uploads/2025/12/report.pdf	0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	803	/?attachment_id=803	404		0	1
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	805	/?attachment_id=805	404		0	1
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	807	/logo/	301	/wp-content/uploads/2024/02/logo.svg	0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9002	/?attachment_id=9002	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9005	/nowhere/	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9007	/twin/	301	/wp-content/uploads/2026/06/twin.png	0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9011	/photo/	301	/wp-content/uploads/2026/06/photo.png	0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9012	/6abcb394-a073-4b11-b7da-c7107ad3b841/	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b841.png	0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9013	/hello-world/photo-on-post/	301	/wp-content/uploads/2026/06/photo-on-post.png	0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9014	/hello-world/6abcb394-a073-4b11-b7da-c7107ad3b842/	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b842.png	0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9015	/?attachment_id=9015	404		0	1
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9016	/sample-page/photo-on-page/	301	/wp-content/uploads/2026/06/photo-on-page.png	0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9017	/sample-page/6abcb394-a073-4b11-b7da-c7107ad3b843/	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b843.png	0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	801	/hello-world/sunset-dusk-sea/	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	802	/hello-world/report/	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	803	/?attachment_id=803	404		0	1
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	805	/?attachment_id=805	404		0	1
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	807	/logo/	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9002	/?attachment_id=9002	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9005	/nowhere/	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9007	/twin/	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9011	/photo/	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9012	/6abcb394-a073-4b11-b7da-c7107ad3b841/	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9013	/hello-world/photo-on-post/	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9014	/hello-world/6abcb394-a073-4b11-b7da-c7107ad3b842/	200		1	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9015	/?attachment_id=9015	404		0	1
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9016	/sample-page/photo-on-page/	200		0	0
+permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9017	/sample-page/6abcb394-a073-4b11-b7da-c7107ad3b843/	200		0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	801	/blog/hello-world/sunset-dusk-sea/	301	/wp-content/uploads/2026/03/sunset.jpg	0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	802	/blog/hello-world/report/	301	/wp-content/uploads/2025/12/report.pdf	0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	803	/?attachment_id=803	404		0	1
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	805	/?attachment_id=805	404		0	1
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	807	/logo/	301	/wp-content/uploads/2024/02/logo.svg	0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9002	/?attachment_id=9002	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9005	/nowhere/	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9007	/twin/	301	/wp-content/uploads/2026/06/twin.png	0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9011	/photo/	301	/wp-content/uploads/2026/06/photo.png	0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9012	/6abcb394-a073-4b11-b7da-c7107ad3b841/	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b841.png	0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9013	/blog/hello-world/photo-on-post/	301	/wp-content/uploads/2026/06/photo-on-post.png	0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9014	/blog/hello-world/6abcb394-a073-4b11-b7da-c7107ad3b842/	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b842.png	0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9015	/?attachment_id=9015	404		0	1
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9016	/sample-page/photo-on-page/	301	/wp-content/uploads/2026/06/photo-on-page.png	0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9017	/sample-page/6abcb394-a073-4b11-b7da-c7107ad3b843/	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b843.png	0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	801	/blog/hello-world/sunset-dusk-sea/	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	802	/blog/hello-world/report/	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	803	/?attachment_id=803	404		0	1
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	805	/?attachment_id=805	404		0	1
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	807	/logo/	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9002	/?attachment_id=9002	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9005	/nowhere/	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9007	/twin/	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9011	/photo/	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9012	/6abcb394-a073-4b11-b7da-c7107ad3b841/	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9013	/blog/hello-world/photo-on-post/	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9014	/blog/hello-world/6abcb394-a073-4b11-b7da-c7107ad3b842/	200		1	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9015	/?attachment_id=9015	404		0	1
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9016	/sample-page/photo-on-page/	200		0	0
+permalink_structure=%2Fblog%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9017	/sample-page/6abcb394-a073-4b11-b7da-c7107ad3b843/	200		0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	801	/2026/10/hello-world/sunset-dusk-sea/	301	/wp-content/uploads/2026/03/sunset.jpg	0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	802	/2026/10/hello-world/report/	301	/wp-content/uploads/2025/12/report.pdf	0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	803	/?attachment_id=803	404		0	1
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	805	/?attachment_id=805	404		0	1
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	807	/logo/	301	/wp-content/uploads/2024/02/logo.svg	0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9002	/?attachment_id=9002	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9005	/nowhere/	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9007	/twin/	301	/wp-content/uploads/2026/06/twin.png	0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9011	/photo/	301	/wp-content/uploads/2026/06/photo.png	0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9012	/6abcb394-a073-4b11-b7da-c7107ad3b841/	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b841.png	0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9013	/2026/10/hello-world/photo-on-post/	301	/wp-content/uploads/2026/06/photo-on-post.png	0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9014	/2026/10/hello-world/6abcb394-a073-4b11-b7da-c7107ad3b842/	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b842.png	0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9015	/?attachment_id=9015	404		0	1
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9016	/sample-page/photo-on-page/	301	/wp-content/uploads/2026/06/photo-on-page.png	0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0	9017	/sample-page/6abcb394-a073-4b11-b7da-c7107ad3b843/	301	/wp-content/uploads/2026/06/6abcb394-a073-4b11-b7da-c7107ad3b843.png	0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	801	/2026/10/hello-world/sunset-dusk-sea/	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	802	/2026/10/hello-world/report/	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	803	/?attachment_id=803	404		0	1
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	805	/?attachment_id=805	404		0	1
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	807	/logo/	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9002	/?attachment_id=9002	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9005	/nowhere/	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9007	/twin/	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9011	/photo/	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9012	/6abcb394-a073-4b11-b7da-c7107ad3b841/	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9013	/2026/10/hello-world/photo-on-post/	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9014	/2026/10/hello-world/6abcb394-a073-4b11-b7da-c7107ad3b842/	200		1	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9015	/?attachment_id=9015	404		0	1
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9016	/sample-page/photo-on-page/	200		0	0
+permalink_structure=%2F%25year%25%2F%25monthnum%25%2F%25postname%25%2F&wp_attachment_pages_enabled=1	9017	/sample-page/6abcb394-a073-4b11-b7da-c7107ad3b843/	200		0	0

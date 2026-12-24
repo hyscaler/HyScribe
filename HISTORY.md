@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Attachment addresses under pretty permalinks
+
+- An attachment with no parent, or with a page for a parent, answered 404 at the address its link names (`/photo/`, `/sample-page/photo/`): the page path lookup found it and dropped it. It now answers as PHP does, the page of the attachment or, with attachment pages off, the redirect to its file. Found through the media library's View media file link, in 0.2.8 and on development.
+- `reference/attachment-page/golden.sh` also records the link PHP gives each attachment and what a visitor is answered there, under four permalink structures with attachment pages off and on. An attachment under a page is still shown as an attachment's page, where PHP shows it as a page.
+
 ## 2026-12-24: v0.2.9
 
 - The plugin API and admin release, with HyScribe SDK 0.9 (the first release to ship it): each permission of a plugin is approved or refused apart on its Permissions screen or with `hyscribe plugin grants` (ADR 0032), and a plugin runs with the approved items only. A plugin approved by an earlier release is read once as every item approved; an update keeps the decisions and turns the items it adds pending

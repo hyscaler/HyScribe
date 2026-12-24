@@ -4308,6 +4308,43 @@ fn kept_pages(list: &str) -> String {
     )
 }
 
+/// The site of `database` over PHP's oracle address with the options of
+/// `named` (a query string of `name=value` pairs, those starting with `_` the
+/// golden script's own), as `reference/pages/options.php` serves them.
+async fn site_with_options(database: &str, named: &str) -> Site {
+    let config = Database {
+        name: database.into(),
+        ..fixture_config()
+    };
+    let db = Db::connect(&config).await.unwrap();
+    let oracle = Some("http://127.0.0.1:8081".to_string());
+    let site = Site::load(db, oracle.clone(), oracle).await.unwrap();
+    let mut site = site.with_author_archives(true);
+    // Names from `_` are the golden script's, not options.
+    let options = named.split('&').filter_map(|o| o.split_once('='));
+    for (name, value) in options.filter(|(name, _)| !name.starts_with('_')) {
+        let value = hyscribe_phpser::urldecode(value.as_bytes());
+        if name == "home" {
+            site.home = String::from_utf8(value.clone()).unwrap();
+        }
+        Arc::make_mut(&mut site.options).insert(name.into(), value);
+    }
+    // The theme a `stylesheet` option names, as every request's reload picks it.
+    if let Some(stylesheet) = site.options.get("stylesheet") {
+        let slug = hyscribe_render::theme::resolve(&String::from_utf8_lossy(stylesheet));
+        site.theme = site.styled_theme(slug).await.unwrap();
+    }
+    // `options.php` declines the fallback post unless `_fallback` is set.
+    if !named
+        .split('&')
+        .any(|option| option.starts_with("_fallback="))
+    {
+        site.hooks = Arc::new(NoFallback);
+    }
+    site.build_rewriter();
+    site
+}
+
 /// Each request of a `reference/pages/golden.sh` list over `database`,
 /// served with the options it names, against PHP's status, location and
 /// page, or with `hashed` (a list's name and the time it was recorded at)
@@ -4345,36 +4382,7 @@ async fn assert_listed_pages(
         }
         let named = named.join("&");
         if !sites.contains_key(&named) {
-            let config = Database {
-                name: database.into(),
-                ..fixture_config()
-            };
-            let db = Db::connect(&config).await.unwrap();
-            let oracle = Some("http://127.0.0.1:8081".to_string());
-            let site = Site::load(db, oracle.clone(), oracle).await.unwrap();
-            let mut site = site.with_author_archives(true);
-            // Names from `_` are the golden script's, not options.
-            let options = named.split('&').filter_map(|o| o.split_once('='));
-            for (name, value) in options.filter(|(name, _)| !name.starts_with('_')) {
-                let value = hyscribe_phpser::urldecode(value.as_bytes());
-                if name == "home" {
-                    site.home = String::from_utf8(value.clone()).unwrap();
-                }
-                Arc::make_mut(&mut site.options).insert(name.into(), value);
-            }
-            // The theme a `stylesheet` option names, as every request's reload picks it.
-            if let Some(stylesheet) = site.options.get("stylesheet") {
-                let slug = hyscribe_render::theme::resolve(&String::from_utf8_lossy(stylesheet));
-                site.theme = site.styled_theme(slug).await.unwrap();
-            }
-            // `options.php` declines the fallback post unless `_fallback` is set.
-            if !named
-                .split('&')
-                .any(|option| option.starts_with("_fallback="))
-            {
-                site.hooks = Arc::new(NoFallback);
-            }
-            site.build_rewriter();
+            let site = site_with_options(database, &named).await;
             // Feeds and nothing else are fetched, from the test site.
             let pages = Arc::new(crate::rest::tests::url_details::Pages::default());
             let client = hyscribe_fetch::Client::new(
@@ -5413,6 +5421,82 @@ fn the_rules_compile_once_per_options() {
     assert!(!Arc::ptr_eq(&postname, &dropped));
 }
 
+/// The links of `reference/attachment-page/golden.sh`'s
+/// `attachment-links.tsv`: the address `get_attachment_link()` gives each
+/// attachment under each permalink structure, which must be the address PHP
+/// gives, and what a visitor is answered there: the status and location, and
+/// whether it is an attachment's page or the 404 page.
+async fn assert_attachment_links(database: &str) {
+    use hyscribe_render::attachment::attachment_link;
+    use hyscribe_render::site::Site as _;
+    let golden = include_str!("../tests/golden/attachment-links.tsv");
+    let mut sites: HashMap<String, Arc<Site>> = HashMap::new();
+    let mut failures = Vec::new();
+    for line in golden.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [options, id, link, status, location, attachment, missing] = fields[..] else {
+            panic!("a row of seven columns: {line}");
+        };
+        if !sites.contains_key(options) {
+            let site = site_with_options(database, options).await;
+            sites.insert(options.into(), Arc::new(site));
+        }
+        let site = &sites[options];
+        let id: u64 = id.parse().unwrap();
+        let ours = site
+            .read_through(String::new(), move |reads| {
+                let post = reads.post(id).unwrap();
+                let can_read = |_| false;
+                let link = attachment_link(reads, &post, false, &can_read);
+                String::from_utf8_lossy(&link).into_owned()
+            })
+            .await
+            .unwrap();
+        let home = site.home.clone();
+        let ours = ours.strip_prefix(&home).unwrap_or(&ours);
+        let ours = format!("/{}", ours.trim_start_matches('/'));
+        let reply = request(site, "GET", link).await;
+        let answered = (
+            reply.status.as_str().to_string(),
+            reply.headers.get("location").map_or(String::new(), |v| {
+                let location = v.to_str().unwrap();
+                location
+                    .strip_prefix("http://127.0.0.1:8081")
+                    .unwrap_or(location)
+                    .to_string()
+            }),
+            reply.body.contains("single-attachment") as u8,
+            reply.body.contains("error404") as u8,
+        );
+        // PHP serves an attachment under a page as a page (`is_page()`, the
+        // body class `page`), which is not ported.
+        let page_parent = [9016, 9017].contains(&id);
+        let wanted = if page_parent {
+            answered.2
+        } else {
+            attachment.parse::<u8>().unwrap().min(1)
+        };
+        let expected = (
+            status.to_string(),
+            location.to_string(),
+            wanted,
+            missing.parse::<u8>().unwrap().min(1),
+        );
+        if ours != link || answered != expected {
+            failures.push(format!(
+                "{options} {id}: link {ours:?}/{link:?}, answer {answered:?}/{expected:?}"
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert_eq!(golden.lines().count(), 120);
+}
+
 /// The pages of `reference/attachment-page/golden.sh`: attachments by ID
 /// and by name, with attachment pages off and on, over the default install
 /// with the attachments of `reference/attachment-edit/content.sql` and
@@ -5450,6 +5534,7 @@ async fn attachment_pages_match_php() {
     let known = "wp_attachment_pages_enabled=1\t/?attachment_id=825\tmediaelement\n";
     assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, known).await;
     assert_eq!(golden.lines().count(), 110);
+    assert_attachment_links(hyscribe_testkit::saves::name()).await;
     // Without the table of its meta the file of an attachment is unread.
     let tables = [
         "options",

@@ -3883,6 +3883,17 @@ function hyscribe_test_reads( $group ) {
 			'_builtin'           => $taxonomy->_builtin,
 		) : false;
 	};
+	$object = function ( $type ) {
+		return $type instanceof WP_Post_Type ? array(
+			'name'                => $type->name,
+			'label'               => $type->label,
+			'public'              => $type->public,
+			'publicly_queryable'  => $type->publicly_queryable,
+			'hierarchical'        => $type->hierarchical,
+			'exclude_from_search' => $type->exclude_from_search,
+			'_builtin'            => $type->_builtin,
+		) : false;
+	};
 	$by = function ( $field, $value, $taxonomy ) {
 		$term = get_term_by( $field, $value, $taxonomy );
 		return $term instanceof WP_Term ? hyscribe_test_terms( array( $term ) )[0] : false;
@@ -3952,6 +3963,43 @@ function hyscribe_test_reads( $group ) {
 				'none_exists'   => taxonomy_exists( 'nope' ),
 				'none_object'   => $taxonomy( get_taxonomy( 'nope' ) ),
 				'none_by_slug'  => $by( 'slug', 'child', 'nope' ),
+			);
+		// The post types the manifest reads, as the host lists them.
+		case 'types':
+			// The two types the extension registers in `init` outside the catalog state.
+			if ( ! get_option( 'ext_catalog' ) ) {
+				register_post_type( 'ext_item', array( 'public' => true ) );
+				register_post_type( 'ext_note', array( 'supports' => array( 'title', 'editor', 'revisions' ) ) );
+			}
+			$types  = function ( $types ) {
+				$own = array( 'ext_item', 'ext_note', 'ext_item_named_too_long', 'ext_stored', 'ext_limited', 'ext_product', 'ext_gadget', 'ext_doc', 'ext_coupon' );
+				return array_intersect_key( $types, array_flip( array_merge( array( 'post', 'page', 'attachment' ), $own ) ) );
+			};
+			return array(
+				'all'          => $types( get_post_types() ),
+				'public'       => $types( get_post_types( array( 'public' => true ) ) ),
+				'hierarchical' => $types( get_post_types( array( 'hierarchical' => true ) ) ),
+				'builtin'      => $types( get_post_types( array( '_builtin' => true, 'public' => true ) ) ),
+				'own'          => $types( get_post_types( array( '_builtin' => false ) ) ),
+				'searchable'   => $types( get_post_types( array( 'exclude_from_search' => false ) ) ),
+				'queryable'    => $types( get_post_types( array( 'publicly_queryable' => true, '_builtin' => false ) ) ),
+				'objects'      => array_map( $object, $types( get_post_types( array( '_builtin' => true ), 'objects' ) ) ),
+				'own_objects'  => array_map( $object, $types( get_post_types( array( '_builtin' => false ), 'objects' ) ) ),
+				'post'         => $object( get_post_type_object( 'post' ) ),
+				'page'         => $object( get_post_type_object( 'page' ) ),
+				'attachment'   => $object( get_post_type_object( 'attachment' ) ),
+				'product'      => $object( get_post_type_object( 'ext_product' ) ),
+				'gadget'       => $object( get_post_type_object( 'ext_gadget' ) ),
+				'doc'          => $object( get_post_type_object( 'ext_doc' ) ),
+				'item'         => $object( get_post_type_object( 'ext_item' ) ),
+				'note'         => $object( get_post_type_object( 'ext_note' ) ),
+				'none_match'   => $types( get_post_types( array( 'public' => false, 'hierarchical' => true ) ) ),
+			);
+		// What the manifest does not let it read, told as nothing.
+		case 'types-private':
+			return array(
+				'nav'  => $object( get_post_type_object( 'nav_menu_item' ) ),
+				'none' => $object( get_post_type_object( 'nope' ) ),
 			);
 		case 'capabilities':
 			return array(
@@ -4335,6 +4383,11 @@ function hyscribe_test_reads( $group ) {
 				'writer_url'  => get_the_author_meta( 'user_url', 801 ),
 				'login'       => get_the_author_meta( 'user_login', 801 ),
 				'reader_name' => get_the_author_meta( 'display_name', 802 ),
+				'joined'      => get_the_author_meta( 'user_registered', 1 ),
+				'writer_since' => get_the_author_meta( 'user_registered', 801 ),
+				'short_since' => get_the_author_meta( 'registered', 801 ),
+				'reader_since' => get_the_author_meta( 'user_registered', 802 ),
+				'no_since'    => get_the_author_meta( 'user_registered', 999 ),
 				'no_user'     => get_the_author_meta( 'display_name', 999 ),
 				'posts'       => count_user_posts( 1, array( 'post' ), true ),
 				'both'        => count_user_posts( 801, array( 'post', 'page' ), true ),

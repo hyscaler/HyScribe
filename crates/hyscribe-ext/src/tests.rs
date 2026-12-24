@@ -4664,6 +4664,8 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         r#"Ok("get_the_author_meta(display_name,1)")"#,
         r#"Ok("get_the_author_meta(user_nicename,1)")"#,
         r#"Ok("get_the_author_meta(user_url,1)")"#,
+        r#"Ok("get_the_author_meta(user_registered,1)")"#,
+        r#"Ok("get_the_author_meta(registered,1)")"#,
     ];
     let lists = [
         r#"Ok("get_author_posts_url(1)")"#,
@@ -4759,7 +4761,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     };
     without_profiles.database.read.remove("users");
     let expected = joined(vec![
-        vec![no_profiles.clone(); 10],
+        vec![no_profiles.clone(); 12],
         vec![unlisted("")],
         vec![no_profiles.clone(); 2],
         own_meta.to_vec(),

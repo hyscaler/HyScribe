@@ -4828,17 +4828,23 @@ fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, Sdk
     state.site()?.context(&call, &no_posts).map_err(failed)
 }
 
-/// What an author archive shows of a user, which `[users] profiles` grants.
-const PROFILE: [&[u8]; 3] = [b"display_name", b"user_nicename", b"user_url"];
+/// What an author archive shows of a user, which `[users] profiles` grants,
+/// and when the user registered, which a list of users tells as well.
+const PROFILE: [&[u8]; 5] = [
+    b"display_name",
+    b"user_nicename",
+    b"user_url",
+    b"user_registered",
+    b"registered",
+];
 
 /// The other columns of `wp_users` and their short names, which need
 /// `[users] logins`; the site serves only the sign in name of them.
-const COLUMNS: [&[u8]; 15] = [
+const COLUMNS: [&[u8]; 13] = [
     b"ID",
     b"user_login",
     b"user_pass",
     b"user_email",
-    b"user_registered",
     b"user_activation_key",
     b"user_status",
     b"login",
@@ -4846,7 +4852,6 @@ const COLUMNS: [&[u8]; 15] = [
     b"nicename",
     b"email",
     b"url",
-    b"registered",
     b"activation_key",
     b"status",
 ];
@@ -4948,6 +4953,8 @@ const UNGRANTED: &[&str] = &[
     "not_handled_page",
     "get_permalink",
     "get_post_type_archive_link",
+    "get_post_types",
+    "get_post_type_object",
     "the_title_attribute",
     "force_balance_tags",
     "get_post_field",

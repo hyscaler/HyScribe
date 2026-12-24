@@ -5115,6 +5115,11 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("writer_url", meta("user_url", 801)),
                 ("login", meta("user_login", 801)),
                 ("reader_name", meta("display_name", 802)),
+                ("joined", meta("user_registered", 1)),
+                ("writer_since", meta("user_registered", 801)),
+                ("short_since", meta("registered", 801)),
+                ("reader_since", meta("user_registered", 802)),
+                ("no_since", meta("user_registered", 999)),
                 ("no_user", meta("display_name", 999)),
                 ("posts", counted(reads::count_user_posts(1, &["post"]))),
                 (
@@ -5260,6 +5265,36 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             ));
             lines
         }
+        // The post types the manifest reads, as the plugin prints them.
+        "types" => {
+            let names = |args: &str| reads::get_post_types(args, "names");
+            let objects = |args: &str| reads::get_post_types(args, "objects");
+            vec![
+                ("all", names("{}")),
+                ("public", names(r#"{"public":true}"#)),
+                ("hierarchical", names(r#"{"hierarchical":true}"#)),
+                ("builtin", names(r#"{"_builtin":true,"public":true}"#)),
+                ("own", names(r#"{"_builtin":false}"#)),
+                ("searchable", names(r#"{"exclude_from_search":false}"#)),
+                ("queryable", names(r#"{"publicly_queryable":true,"_builtin":false}"#)),
+                ("objects", objects(r#"{"_builtin":true}"#)),
+                ("own_objects", objects(r#"{"_builtin":false}"#)),
+                ("post", reads::get_post_type_object("post")),
+                ("page", reads::get_post_type_object("page")),
+                ("attachment", reads::get_post_type_object("attachment")),
+                ("product", reads::get_post_type_object("ext_product")),
+                ("gadget", reads::get_post_type_object("ext_gadget")),
+                ("doc", reads::get_post_type_object("ext_doc")),
+                ("item", reads::get_post_type_object("ext_item")),
+                ("note", reads::get_post_type_object("ext_note")),
+                ("none_match", names(r#"{"public":false,"hierarchical":true}"#)),
+            ]
+        }
+        // What the manifest does not let it read, as nothing: no type shows.
+        "types-private" => vec![
+            ("nav", reads::get_post_type_object("nav_menu_item")),
+            ("none", reads::get_post_type_object("nope")),
+        ],
         // What the manifest does not let it read: PHP answers all of these.
         "taxonomies-private" => vec![
             ("exists", reads::taxonomy_exists("nav_menu").map(boolean)),
@@ -5617,6 +5652,8 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_the_author_meta("display_name", 1),
         &reads::get_the_author_meta("user_nicename", 1),
         &reads::get_the_author_meta("user_url", 1),
+        &reads::get_the_author_meta("user_registered", 1),
+        &reads::get_the_author_meta("registered", 1),
         &reads::get_the_author_meta("user_login", 1),
         &reads::get_the_author_meta("user_pass", 1),
         &context::get("get_the_author_meta", &[]),

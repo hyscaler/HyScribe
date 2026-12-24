@@ -53,12 +53,14 @@ for state in plain pretty; do
   if [ "$state" = pretty ]; then
     printf "UPDATE wp_options SET option_value = '/%%postname%%/' WHERE option_name = 'permalink_structure';\nDELETE FROM wp_options WHERE option_name = 'rewrite_rules';\n" | sql
   fi
-  for group in links posts users profiles terms taxonomies capabilities; do
+  for group in links posts users profiles terms taxonomies types capabilities; do
     curl -s -H 'Host: 127.0.0.1:8081' -o "$TMP" "$BASE/?ext_reads=$group"
     printf '%s\t%s\t%s\n' "$state" "$group" "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
   done
 done
 printf "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_catalog', '1', 'auto');\n" | sql
-curl -s -H 'Host: 127.0.0.1:8081' -o "$TMP" "$BASE/?ext_reads=taxonomies"
-printf '%s\t%s\t%s\n' catalog taxonomies "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
+for group in taxonomies types; do
+  curl -s -H 'Host: 127.0.0.1:8081' -o "$TMP" "$BASE/?ext_reads=$group"
+  printf '%s\t%s\t%s\n' catalog "$group" "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
+done
 wc -l "$OUT"

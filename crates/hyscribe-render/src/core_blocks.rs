@@ -888,7 +888,7 @@ pub(crate) fn legacy_comments_ran(
 }
 
 pub(crate) use comment_form::{Look, open_comment_form};
-pub(crate) use legacy_comments::{Style, Thread, legacy_cpage};
+pub(crate) use legacy_comments::{Style, Thread, legacy_cpage, previous_link, request_cpage};
 
 /// `render_block_core_comments_title()`: how many responses the post has,
 /// with its title.

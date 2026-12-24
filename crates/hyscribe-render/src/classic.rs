@@ -21,6 +21,7 @@ use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
 mod archives;
+mod comment_tags;
 mod inline_script;
 mod mods;
 mod navigation;

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Comment pagination tags and comment form arguments for classic themes
+
+- `get_comment_pages_count()`, the previous and next comments links with their attribute filters, `paginate_comments_links()`, the comments navigation and pagination, `comments_popup_link()` and `comments_number()` answer as PHP does, over the comments `comments_template()` set up; `paginate_links()` takes its own base, format, total and current page.
+- `comment_form()` takes every argument PHP does (the fields, notes, buttons, ids and the rest), not only the title ones; given fields keep the cookies consent as in PHP.
+- `comments_template()` on a post whose password was not given sets up no comments, so none are handed to a theme that does not check, where PHP hands them out. This is deliberate.
+
 ## 2026-12-24: Archive, term, author, link and text tags for classic themes and plugins
 
 - The tags of the issue's lists that have a core function in HyScribe already use it: the date archive links, the pagination links, the term description filters of the term description block, the authors' links and the privacy policy page. `paginate_links()` serves its `type` and the arguments the pagination tag has; a `base`, `format`, `total`, `current` or `add_args` of its own still answers not served.

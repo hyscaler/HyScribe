@@ -220,6 +220,36 @@ add_filter(
 			$put( $at . 'get_the_author_posts_link', get_the_author_posts_link() );
 			$print( $at . 'comments_number', fn() => comments_number() );
 			$print( $at . 'comments_number:words', fn() => comments_number( 'none', 'one', '% many' ) );
+			$put( $at . 'get_comment_pages_count', get_comment_pages_count() );
+			$put( $at . 'get_previous_comments_link', serialize( get_previous_comments_link() ) );
+			$put( $at . 'get_previous_comments_link:label', serialize( get_previous_comments_link( 'Back & forth' ) ) );
+			$put( $at . 'get_next_comments_link', serialize( get_next_comments_link() ) );
+			$put( $at . 'get_next_comments_link:max', serialize( get_next_comments_link( 'More', 5 ) ) );
+			$print( $at . 'previous_comments_link', fn() => previous_comments_link( '&larr; Before' ) );
+			$print( $at . 'next_comments_link', fn() => next_comments_link( 'After &rarr;', 9 ) );
+			$print( $at . 'paginate_comments_links', fn() => paginate_comments_links() );
+			$put( $at . 'paginate_comments_links:array', serialize( paginate_comments_links( array( 'type' => 'array', 'echo' => false ) ) ) );
+			$put( $at . 'paginate_comments_links:list', serialize( paginate_comments_links( array( 'type' => 'list', 'echo' => false, 'prev_text' => '<', 'next_text' => '>', 'add_fragment' => '' ) ) ) );
+			$put( $at . 'paginate_comments_links:own', serialize( paginate_comments_links( array( 'echo' => false, 'total' => 4, 'current' => 2, 'base' => '/c/%#%/', 'format' => '' ) ) ) );
+			$print( $at . 'the_comments_pagination', fn() => the_comments_pagination() );
+			$print( $at . 'the_comments_pagination:args', fn() => the_comments_pagination( array( 'prev_text' => 'Old', 'next_text' => 'New', 'screen_reader_text' => 'Pages', 'type' => 'array' ) ) );
+			$print( $at . 'the_comments_navigation:args', fn() => the_comments_navigation( array( 'prev_text' => 'Back', 'next_text' => 'Forward', 'screen_reader_text' => 'Discussion', 'class' => 'discuss' ) ) );
+			$print( $at . 'comments_popup_link', fn() => comments_popup_link() );
+			$print( $at . 'comments_popup_link:args', fn() => comments_popup_link( 'none', 'one', '% many', 'css-class', 'off' ) );
+			$print( $at . 'comments_popup_link:class', fn() => comments_popup_link( false, false, false, 'a "b"' ) );
+			$print( $at . 'comment_form:args', fn() => comment_form( array(
+				'title_reply'          => 'Say <b>more</b>',
+				'label_submit'         => 'Send',
+				'class_submit'         => 'button big',
+				'comment_notes_before' => '',
+				'comment_notes_after'  => '<p class="after">After</p>',
+				'id_form'              => 'discuss',
+				'novalidate'           => true,
+				'comment_field'        => '<p><textarea name="comment"></textarea></p>',
+				'fields'               => array( 'author' => '<p>Name <input name="author" /></p>', 'email' => '<p>Mail <input name="email" /></p>' ),
+				'must_log_in'          => '<p>Log in</p>',
+				'logged_in_as'         => '<p>Hello</p>',
+			) ) );
 		}
 		$texts = array( '', 'One two three four five six', "<p>Some <b>bold</b>\ttext,\nwith   spaces & more</p>", 'Ends here' );
 		foreach ( $texts as $at => $text ) {

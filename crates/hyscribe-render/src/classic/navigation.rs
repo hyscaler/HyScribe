@@ -46,7 +46,7 @@ pub(super) fn navigation_markup(
 
 /// The arguments a navigation tag takes over its defaults, as
 /// `wp_parse_args()` merges them; a name it does not port is refused.
-fn parsed(
+pub(super) fn parsed(
     given: Option<&Value>,
     defaults: &[(&str, Value)],
 ) -> Result<Vec<(String, Value)>, Unserved> {
@@ -68,13 +68,13 @@ fn parsed(
 }
 
 /// The argument `name` of `args`, which [`parsed`] gave every default.
-fn arg<'a>(args: &'a [(String, Value)], name: &str) -> &'a Value {
+pub(super) fn arg<'a>(args: &'a [(String, Value)], name: &str) -> &'a Value {
     let found = args.iter().find(|(known, _)| known == name);
     found.map_or(&Value::Null, |(_, value)| value)
 }
 
 /// The screen reader text as the aria label too, where only it is given.
-fn labelled(given: Option<&Value>) -> Option<Value> {
+pub(super) fn labelled(given: Option<&Value>) -> Option<Value> {
     let Some(Value::Array(given)) = given else {
         return given.cloned();
     };
@@ -102,7 +102,12 @@ impl Classic {
             return Ok(Vec::new());
         }
         let text = |text: &str| Value::String(text.as_bytes().to_vec());
-        let defaults = [
+        let defaults = vec![
+            ("base", Value::Null),
+            ("format", Value::Null),
+            ("total", Value::Null),
+            ("current", Value::Null),
+            ("add_args", Value::Array(Vec::new())),
             ("mid_size", Value::Int(1)),
             ("prev_text", text("Previous")),
             ("next_text", text("Next")),
@@ -119,12 +124,13 @@ impl Classic {
             ("after_page_number", text("")),
         ];
         let args = parsed(labelled(given).as_ref(), &defaults)?;
-        // Only links joined by new lines, which `array` becomes here.
-        let kind = arg(&args, "type").to_php_string();
-        if kind != b"plain" && kind != b"array" {
-            return Err(Unserved);
+        // A string comes back whatever the type: plain is the next best.
+        let mut kind = arg(&args, "type").to_php_string();
+        if kind == b"array" {
+            kind = b"plain".to_vec();
         }
-        let links = paginate_links(scope, &args)?.join(&b'\n');
+        let paging = main_paging(scope, &args)?;
+        let links = paginated(paginate_links(&args, &paging)?, &kind).to_php_string();
         let text = |name| arg(&args, name).to_php_string();
         navigation_markup(
             &links,
@@ -185,50 +191,168 @@ impl Classic {
     }
 }
 
-/// `paginate_links( $args )` over the main query and the request's URL:
-/// `get_pagenum_link()`'s base and format, the request's query on every
-/// link. A `base`, `format`, `total`, `current` or `add_args` of its own is
-/// not ported.
-fn paginate_links(scope: &Scope<'_>, args: &[(String, Value)]) -> Result<Vec<Vec<u8>>, Unserved> {
+/// What `paginate_links()` pages over: the link's base and format, the
+/// pages and the arguments added to each link.
+pub(super) struct Paging {
+    pub(super) base: Vec<u8>,
+    pub(super) format: Vec<u8>,
+    pub(super) total: i64,
+    pub(super) current: i64,
+    pub(super) add_args: Vec<(Key, Value)>,
+}
+
+/// The names `paginate_links()` takes, with what it defaults them to apart
+/// from the paging: [`Paging`]'s own are `null` for the default.
+pub(super) fn paginate_defaults(prev: &str, next: &str) -> Vec<(&'static str, Value)> {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    vec![
+        ("base", Value::Null),
+        ("format", Value::Null),
+        ("total", Value::Null),
+        ("current", Value::Null),
+        ("aria_current", text("page")),
+        ("show_all", Value::Bool(false)),
+        ("prev_next", Value::Bool(true)),
+        ("prev_text", text(prev)),
+        ("next_text", text(next)),
+        ("end_size", Value::Int(1)),
+        ("mid_size", Value::Int(2)),
+        ("type", text("plain")),
+        ("add_args", Value::Array(Vec::new())),
+        ("add_fragment", text("")),
+        ("before_page_number", text("")),
+        ("after_page_number", text("")),
+    ]
+}
+
+/// The paging of `paginate_links( $args )` over the main query and the
+/// request's URL: `get_pagenum_link()`'s base and format and the request's
+/// pages, each unless `$args` gives its own; the request's query is on every
+/// link but for the arguments the format names.
+pub(super) fn main_paging(scope: &Scope<'_>, args: &[(String, Value)]) -> Result<Paging, Unserved> {
     let (site, request) = (scope.site, scope.request);
+    let links = Permalinks::of(site);
     // The format of `index.php` permalinks is not ported.
-    if Permalinks::of(site).index() {
+    if links.index() {
         return Err(Unserved);
     }
-    let first = html_entity_decode(&pagenum(site, request, 1));
-    let mut parts = first.splitn(2, |&b| b == b'?');
-    let mut base = parts.next().unwrap_or_default().to_vec();
+    let (mut base, query) = first_page(scope);
+    let structure = site.option("permalink_structure").unwrap_or_default();
+    let slashed = structure.ends_with(b"/");
+    // `trailingslashit()`.
     if base.last() != Some(&b'/') {
         base.push(b'/');
     }
     base.extend_from_slice(b"%_%");
-    let structure = site.option("permalink_structure").unwrap_or_default();
-    let format: &[u8] = match (structure.is_empty(), structure.ends_with(b"/")) {
+    let format: &[u8] = match (structure.is_empty(), slashed) {
         (true, _) => b"?paged=%#%",
         (false, true) => b"page/%#%/",
         (false, false) => b"page/%#%",
     };
-    // The request's query on every link; the format's own argument,
-    // `paged`, which PHP takes out of it, `get_pagenum_link()` never has.
-    let query = urlencode_deep(parse_str(parts.next().unwrap_or_default()));
-    let add_args: Vec<(Key, Value)> = query.as_array().unwrap_or_default().to_vec();
-    let total = request.max_pages;
-    let current = paged(request).max(1);
+    Ok(own_paging(
+        args,
+        query,
+        (
+            base,
+            format.to_vec(),
+            request.max_pages as i64,
+            paged(request).max(1) as i64,
+        ),
+    ))
+}
+
+/// The address of the first page of the main query, without its query, and
+/// the query: `explode( '?', html_entity_decode( get_pagenum_link() ) )`.
+pub(super) fn first_page(scope: &Scope<'_>) -> (Vec<u8>, Option<Vec<u8>>) {
+    let first = html_entity_decode(&pagenum(scope.site, scope.request, 1));
+    let mut parts = first.splitn(2, |&b| b == b'?');
+    let address = parts.next().unwrap_or_default().to_vec();
+    (address, parts.next().map(<[u8]>::to_vec))
+}
+
+/// `paginate_links()`'s paging: what `$args` gives of the base, format,
+/// total and current page over the `defaults`, and its added arguments with
+/// the request's query on them.
+pub(super) fn own_paging(
+    args: &[(String, Value)],
+    query: Option<Vec<u8>>,
+    (base, format, total, current): (Vec<u8>, Vec<u8>, i64, i64),
+) -> Paging {
+    let own = |name: &str| Some(arg(args, name)).filter(|value| **value != Value::Null);
+    let base = own("base").map_or(base, Value::to_php_string);
+    let format = own("format").map_or(format, Value::to_php_string);
+    let total = own("total").map_or(total, Value::to_int);
+    let current = own("current").map_or(current, Value::to_int);
+    let given = arg(args, "add_args").as_array().unwrap_or_default();
+    let add_args = merged_args(query.as_deref(), (&base, &format), given);
+    Paging {
+        base,
+        format,
+        total,
+        current,
+        add_args,
+    }
+}
+
+/// `$args['add_args']` with the request's query on it, but for the
+/// arguments the base and format name.
+pub(super) fn merged_args(
+    query: Option<&[u8]>,
+    (base, format): (&[u8], &[u8]),
+    given: &[(Key, Value)],
+) -> Vec<(Key, Value)> {
+    let mut add_args = given.to_vec();
+    let Some(query) = query else {
+        return add_args;
+    };
+    let joined = replace(base, b"%_%", format);
+    let format_query = joined.splitn(2, |&b| b == b'?').nth(1).unwrap_or_default();
+    let named = parse_str(format_query);
+    let named = named.as_array().unwrap_or_default();
+    let mut url = parse_str(query).as_array().unwrap_or_default().to_vec();
+    url.retain(|(key, _)| !named.iter().any(|(known, _)| known == key));
+    let encoded = urlencode_deep(Value::Array(url));
+    for (key, value) in encoded.as_array().unwrap_or_default() {
+        match (key, add_args.iter_mut().find(|(known, _)| known == key)) {
+            (Key::String(_), Some(found)) => found.1 = value.clone(),
+            _ => add_args.push((key.clone(), value.clone())),
+        }
+    }
+    add_args
+}
+
+/// The links of `paginate_links( $args )` over `paging`.
+pub(super) fn paginate_links(
+    args: &[(String, Value)],
+    paging: &Paging,
+) -> Result<Vec<Vec<u8>>, Unserved> {
+    let Paging {
+        base,
+        format,
+        total,
+        current,
+        add_args,
+    } = paging;
+    let (total, current) = (*total, *current);
     let int = |name| arg(args, name).to_int();
-    let end_size = u64::try_from(int("end_size")).unwrap_or(0).max(1);
-    let mid_size = u64::try_from(int("mid_size")).unwrap_or(2);
+    let end_size = int("end_size").max(1);
+    let mid_size = if int("mid_size") < 0 {
+        2
+    } else {
+        int("mid_size")
+    };
     let text = |name| arg(args, name).to_php_string();
     let (before, after) = (text("before_page_number"), text("after_page_number"));
     let show_all = !arg(args, "show_all").is_empty();
     let prev_next = !arg(args, "prev_next").is_empty();
     let fragment = text("add_fragment");
-    let href = |n: u64, first: bool| {
-        let link = replace(&base, b"%_%", if first { b"" } else { format });
+    let href = |n: i64, first: bool| {
+        let link = replace(base, b"%_%", if first { b"" } else { format });
         let link = replace(&link, b"%#%", n.to_string().as_bytes());
         let mut link = if add_args.is_empty() {
             link
         } else {
-            add_query_values(&add_args, &link)
+            add_query_values(add_args, &link)
         };
         link.extend_from_slice(&fragment);
         esc_url(&apply_filters("paginate_links", link, &[]))
@@ -243,6 +367,9 @@ fn paginate_links(scope: &Scope<'_>, args: &[(String, Value)]) -> Result<Vec<Vec
         ];
         [&parts.concat()[..], label, b"</a>"].concat()
     };
+    if total < 2 {
+        return Ok(Vec::new());
+    }
     let mut links: Vec<Vec<u8>> = Vec::new();
     if prev_next && current > 1 {
         let href = href(current - 1, current == 2);
@@ -251,54 +378,31 @@ fn paginate_links(scope: &Scope<'_>, args: &[(String, Value)]) -> Result<Vec<Vec
     let mut dots = false;
     for n in 1..=total {
         let number = [&before[..], number_format(n).as_bytes(), &after].concat();
-        let near = n + mid_size >= current && n <= current + mid_size;
+        let near = current != 0 && n >= current - mid_size && n <= current + mid_size;
         if n == current {
             let aria = esc_attr(&text("aria_current"));
             let span = format!("<span aria-current=\"{aria}\" class=\"page-numbers current\">");
             links.push([span.as_bytes(), &number, b"</span>"].concat());
             dots = true;
-        } else if show_all || n <= end_size || near || n + end_size > total {
+        } else if show_all || n <= end_size || near || n > total - end_size {
             links.push(anchor("page-numbers", href(n, n == 1), &number));
             dots = true;
-        } else if dots {
+        } else if dots && !show_all {
             links.push(b"<span class=\"page-numbers dots\">&hellip;</span>".to_vec());
             dots = false;
         }
     }
-    if prev_next && current < total {
+    if prev_next && current != 0 && current < total {
         let href = href(current + 1, false);
         links.push(anchor("next page-numbers", href, &text("next_text")));
     }
     Ok(links)
 }
 
-/// `paginate_links( $args )` as a tag: the links of the main query's pages as
-/// the `type` says, none for one page.
-pub(super) fn paginate_links_tag(
-    scope: &Scope<'_>,
-    given: Option<&Value>,
-) -> Result<Value, Unserved> {
-    let text = |text: &str| Value::String(text.as_bytes().to_vec());
-    let defaults = [
-        ("aria_current", text("page")),
-        ("show_all", Value::Bool(false)),
-        ("prev_next", Value::Bool(true)),
-        ("prev_text", text("&laquo; Previous")),
-        ("next_text", text("Next &raquo;")),
-        ("end_size", Value::Int(1)),
-        ("mid_size", Value::Int(2)),
-        ("type", text("plain")),
-        ("add_fragment", text("")),
-        ("before_page_number", text("")),
-        ("after_page_number", text("")),
-    ];
-    let args = parsed(given, &defaults)?;
-    let kind = arg(&args, "type").to_php_string();
-    if scope.request.max_pages < 2 {
-        return Ok(Value::Null);
-    }
-    let links = paginate_links(scope, &args)?;
-    Ok(match &kind[..] {
+/// What `paginate_links()` answers for its `type`: the links as an array, a
+/// list or lines of text.
+pub(super) fn paginated(links: Vec<Vec<u8>>, kind: &[u8]) -> Value {
+    match kind {
         b"array" => Value::Array(
             links
                 .into_iter()
@@ -318,5 +422,21 @@ pub(super) fn paginate_links_tag(
             )
         }
         _ => Value::String(links.join(&b'\n')),
-    })
+    }
+}
+
+/// `paginate_links( $args )` as a tag: the links of the main query's pages as
+/// the `type` says, none for fewer than two pages.
+pub(super) fn paginate_links_tag(
+    scope: &Scope<'_>,
+    given: Option<&Value>,
+) -> Result<Value, Unserved> {
+    let defaults = paginate_defaults("&laquo; Previous", "Next &raquo;");
+    let args = parsed(given, &defaults)?;
+    let paging = main_paging(scope, &args)?;
+    if paging.total < 2 {
+        return Ok(Value::Null);
+    }
+    let links = paginate_links(&args, &paging)?;
+    Ok(paginated(links, &arg(&args, "type").to_php_string()))
 }

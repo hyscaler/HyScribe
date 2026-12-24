@@ -15,7 +15,6 @@ use hyscribe_phpser::Value;
 use super::tags::paged;
 use super::{Classic, Scope, Unserved};
 use crate::autop::wpautop;
-use crate::core_blocks::number_format;
 use crate::formatting::{
     CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, sanitize_title, wptexturize,
 };
@@ -233,24 +232,7 @@ impl Classic {
         scope: &Scope<'_>,
         args: &[Value],
     ) -> Result<Vec<u8>, Unserved> {
-        let post = self.needs_post(scope.request)?;
-        let count = post.comment_count.to_string().into_bytes();
-        let count = apply_filters("get_comments_number", count, &[&(post.id as i64)]);
-        let number = Value::String(count).to_int();
-        let given = |at: usize| {
-            args.get(at)
-                .filter(|text| !matches!(text, Value::Bool(false)))
-        };
-        let words = match number {
-            n if n > 1 => match given(2) {
-                None => [number_format(n).as_bytes(), b" Comments"].concat(),
-                Some(more) => replace_percent(&more.to_php_string(), &number_format(n)),
-            },
-            0 => given(0).map_or_else(|| b"No Comments".to_vec(), Value::to_php_string),
-            _ => given(1).map_or_else(|| b"1 Comment".to_vec(), Value::to_php_string),
-        };
-        let args: [&dyn std::any::Any; 2] = [&words, &number];
-        Ok(apply_filters("comments_number", words.clone(), &args))
+        self.comments_number_text(scope, (args.first(), args.get(1), args.get(2)))
     }
 
     /// `get_the_privacy_policy_link( $before, $after )`.
@@ -283,11 +265,6 @@ impl Classic {
             false => [text(args, 0), link, text(args, 1)].concat(),
         }
     }
-}
-
-/// `str_replace( '%', $number, $more )`.
-fn replace_percent(more: &[u8], number: &str) -> Vec<u8> {
-    crate::template::replace(more, b"%", number.as_bytes())
 }
 
 /// `is_nav_menu( $menu )`: whether the ID, slug or name names a menu, as

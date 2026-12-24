@@ -12,7 +12,7 @@ use hyscribe_model::{Post, Term, User};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use super::inline_script::inline_script_tag;
-use super::navigation::{navigation_markup, paginate_links_tag};
+use super::navigation::paginate_links_tag;
 use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
@@ -262,39 +262,47 @@ impl Classic {
                     .list(&self.renderer(scope, post).context, &style)
                     .into_bytes()
             }
-            ("the_comments_navigation", 0) => {
-                let thread = self.comments.as_ref().filter(|t| t.pages() > 1);
-                let (Some(thread), Some(post)) = (thread, self.post(request)) else {
-                    return Ok(Vec::new());
-                };
-                let context = &self.renderer(scope, post).context;
-                let mut links = String::new();
-                if let Some(older) = thread.older(context, "Older comments") {
-                    links.push_str(&format!("<div class=\"nav-previous\">{older}</div>"));
+            ("the_comments_navigation", 0 | 1) => self.comments_navigation(scope, args.first())?,
+            ("the_comments_pagination", 0 | 1) => self.comments_pagination(scope, args.first())?,
+            ("previous_comments_link", 0 | 1) => self
+                .previous_comments_link(scope, args)
+                .unwrap_or_default()
+                .into_bytes(),
+            ("next_comments_link", 0..=2) => self
+                .next_comments_link(scope, args)
+                .unwrap_or_default()
+                .into_bytes(),
+            ("paginate_comments_links", 0 | 1) => {
+                let (links, echo) = self.paginate_comments_links(scope, args.first())?;
+                match echo {
+                    true => links.to_php_string(),
+                    false => Vec::new(),
                 }
-                if let Some(newer) = thread.newer(context, "Newer comments") {
-                    links.push_str(&format!("<div class=\"nav-next\">{newer}</div>"));
-                }
-                let labels = (&b"Comments navigation"[..], &b"Comments"[..]);
-                navigation_markup(links.as_bytes(), b"comment-navigation", labels.0, labels.1)?
             }
-            ("comment_form", 0 | 1) => {
+            ("comments_popup_link", 0..=5) => self.comments_popup_link(scope, args)?,
+            ("comment_form", 0..=2) => {
+                // Another post's form, and the old XHTML one, are not ported.
+                let post = self.needs_post(request)?;
+                let own = args
+                    .get(1)
+                    .is_none_or(|id| matches!(id, Value::Null) || id.to_int() == post.id as i64);
                 let mut explicit = Vec::new();
                 for (key, value) in args.first().and_then(Value::as_array).unwrap_or_default() {
-                    let value = String::from_utf8_lossy(&value.to_php_string()).into_owned();
-                    let name = match key_name(key) {
-                        b"title_reply" => "title_reply",
-                        b"title_reply_before" => "title_reply_before",
-                        b"title_reply_after" => "title_reply_after",
-                        _ => return Err(Unserved),
-                    };
-                    explicit.push((name, value));
+                    let name = String::from_utf8_lossy(key_name(key)).into_owned();
+                    if name == "format" && value.to_php_string() != b"html5" {
+                        return Err(Unserved);
+                    }
+                    explicit.push((name, value.clone()));
+                }
+                if !own
+                    || matches!(args.first(), Some(v) if v.as_array().is_none() && !v.is_empty())
+                {
+                    return Err(Unserved);
                 }
                 let look = Look {
                     args: explicit,
                     block: None,
                 };
-                let post = self.needs_post(request)?;
                 open_comment_form(&self.renderer(scope, post).context, Some(post), &look)
             }
             ("the_archive_title", 0..=2) => {
@@ -436,6 +444,29 @@ impl Classic {
                 string(apply_filters("author_link", link, &args))
             }
             ("paginate_links", [] | [_]) => paginate_links_tag(scope, args.first())?,
+            ("get_comment_pages_count", []) => Value::Int(self.comment_pages_count()),
+            ("get_previous_comments_link", [] | [_]) => self
+                .previous_comments_link(scope, args)
+                .map_or(Value::Null, |link| string(link.into_bytes())),
+            ("get_next_comments_link", [] | [_] | [_, _]) => self
+                .next_comments_link(scope, args)
+                .map_or(Value::Null, |link| string(link.into_bytes())),
+            ("paginate_comments_links", [] | [_]) => {
+                let (links, echo) = self.paginate_comments_links(scope, args.first())?;
+                match echo {
+                    true => Value::Null,
+                    false => links,
+                }
+            }
+            ("get_the_comments_navigation", [] | [_]) => {
+                string(self.comments_navigation(scope, args.first())?)
+            }
+            ("get_the_comments_pagination", [] | [_]) => {
+                string(self.comments_pagination(scope, args.first())?)
+            }
+            ("get_comments_number_text", [] | [_] | [_, _] | [_, _, _]) => {
+                string(self.comments_number(scope, args)?)
+            }
             ("found_posts", []) => Value::Int(request.found_posts as i64),
             ("get_year_link" | "get_month_link" | "get_day_link", _) => {
                 self.date_link(scope, name, args)?
@@ -467,16 +498,22 @@ impl Classic {
     }
 
     /// `comments_template()` on a post shown on its own: the theme's
-    /// `comments.php`. Core's compat template and passwords are not ported.
+    /// `comments.php`. Core's compat template is not ported. A post whose
+    /// password was not given has no comments set up, whatever the theme
+    /// checks, so none are ever handed out without it.
     fn comments_template(&mut self, scope: &Scope<'_>) -> Result<Value, Unserved> {
         let request = scope.request;
         let Some(post) = self.post(request).filter(|_| request.singular) else {
             return Ok(Value::Null);
         };
-        if !(scope.has_template)("comments.php") || !post.password.is_empty() {
+        if !(scope.has_template)("comments.php") {
             return Err(Unserved);
         }
-        let thread = Thread::of(&self.renderer(scope, post).context, post);
+        let context = self.renderer(scope, post).context;
+        let thread = match context.password_required(post) {
+            true => Thread::empty(),
+            false => Thread::of(&context, post),
+        };
         self.comments = Some(thread);
         Ok(Value::String(b"comments.php".to_vec()))
     }

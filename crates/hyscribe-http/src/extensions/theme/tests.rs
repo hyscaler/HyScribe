@@ -744,6 +744,7 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     let is = |name: &str, args: Vec<Value>| ThemeCall::Conditional(name.into(), args);
     let call = |name: &str, args: Vec<Value>| ThemeCall::Get(name.into(), args);
     let int = Value::Int;
+    let call_print = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
     put!("is_customize_preview", is("is_customize_preview", vec![]));
     for menu in ["961", "Header", "header", "footer", "962", "nope", "", "1"] {
         let at = format!("is_nav_menu:{menu}");
@@ -840,6 +841,126 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
         put!(at("comments_number"), print("comments_number", &[]));
         let words = print("comments_number", &["none", "one", "% many"]);
         put!(at("comments_number:words"), words);
+        put!(
+            at("get_comment_pages_count"),
+            get("get_comment_pages_count", &[])
+        );
+        ser!(
+            at("get_previous_comments_link"),
+            get("get_previous_comments_link", &[])
+        );
+        ser!(
+            at("get_previous_comments_link:label"),
+            get("get_previous_comments_link", &["Back & forth"])
+        );
+        ser!(
+            at("get_next_comments_link"),
+            get("get_next_comments_link", &[])
+        );
+        ser!(
+            at("get_next_comments_link:max"),
+            call("get_next_comments_link", vec![text("More"), int(5)])
+        );
+        put!(
+            at("previous_comments_link"),
+            print("previous_comments_link", &["&larr; Before"])
+        );
+        let after = vec![text("After &rarr;"), int(9)];
+        put!(
+            at("next_comments_link"),
+            call_print("next_comments_link", after)
+        );
+        put!(
+            at("paginate_comments_links"),
+            print("paginate_comments_links", &[])
+        );
+        let quiet = [("type", text("array")), ("echo", Value::Bool(false))];
+        ser!(
+            at("paginate_comments_links:array"),
+            call("paginate_comments_links", vec![array(&quiet)])
+        );
+        let listed = [
+            ("type", text("list")),
+            ("echo", Value::Bool(false)),
+            ("prev_text", text("<")),
+            ("next_text", text(">")),
+            ("add_fragment", text("")),
+        ];
+        ser!(
+            at("paginate_comments_links:list"),
+            call("paginate_comments_links", vec![array(&listed)])
+        );
+        let own = [
+            ("echo", Value::Bool(false)),
+            ("total", int(4)),
+            ("current", int(2)),
+            ("base", text("/c/%#%/")),
+            ("format", text("")),
+        ];
+        ser!(
+            at("paginate_comments_links:own"),
+            call("paginate_comments_links", vec![array(&own)])
+        );
+        put!(
+            at("the_comments_pagination"),
+            print("the_comments_pagination", &[])
+        );
+        let pages = [
+            ("prev_text", text("Old")),
+            ("next_text", text("New")),
+            ("screen_reader_text", text("Pages")),
+            ("type", text("array")),
+        ];
+        let pages = call_print("the_comments_pagination", vec![array(&pages)]);
+        put!(at("the_comments_pagination:args"), pages);
+        let discuss = [
+            ("prev_text", text("Back")),
+            ("next_text", text("Forward")),
+            ("screen_reader_text", text("Discussion")),
+            ("class", text("discuss")),
+        ];
+        let discuss = call_print("the_comments_navigation", vec![array(&discuss)]);
+        put!(at("the_comments_navigation:args"), discuss);
+        put!(at("comments_popup_link"), print("comments_popup_link", &[]));
+        let popup = ["none", "one", "% many", "css-class", "off"];
+        put!(
+            at("comments_popup_link:args"),
+            print("comments_popup_link", &popup)
+        );
+        let classed = vec![
+            Value::Bool(false),
+            Value::Bool(false),
+            Value::Bool(false),
+            text("a \"b\""),
+        ];
+        put!(
+            at("comments_popup_link:class"),
+            call_print("comments_popup_link", classed)
+        );
+        let fields = array(&[
+            ("author", text("<p>Name <input name=\"author\" /></p>")),
+            ("email", text("<p>Mail <input name=\"email\" /></p>")),
+        ]);
+        let form = array(&[
+            ("title_reply", text("Say <b>more</b>")),
+            ("label_submit", text("Send")),
+            ("class_submit", text("button big")),
+            ("comment_notes_before", text("")),
+            ("comment_notes_after", text("<p class=\"after\">After</p>")),
+            ("id_form", text("discuss")),
+            ("novalidate", Value::Bool(true)),
+            (
+                "comment_field",
+                text("<p><textarea name=\"comment\"></textarea></p>"),
+            ),
+            ("fields", fields),
+            ("must_log_in", text("<p>Log in</p>")),
+            ("logged_in_as", text("<p>Hello</p>")),
+        ]);
+        put!(
+            at("comment_form:args"),
+            call_print("comment_form", vec![form])
+        );
     }
     let texts = [
         "",
@@ -1053,6 +1174,11 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             None => {
                 let config = if fields[0].starts_with("_tags=content") {
                     content.clone()
+                } else if fields[0].starts_with("_tags=protected") {
+                    content_db(include_str!(
+                        "../../../../../reference/theme-tags/protected.sql"
+                    ))
+                    .await
                 } else if fields[0].starts_with("_tags=authors") {
                     // The scratch database again, its content's pages done.
                     content_db(include_str!("../../../../../reference/pages/authors.sql")).await
@@ -1130,7 +1256,18 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             // never handed its title or its count.
             let draft = (path == "/privacy-policy/" || path.contains("page_id=3&preview"))
                 && (name == "found_posts" || name.starts_with("single_post_title"));
-            if php != ours && !own && !paged && !draft {
+            // A post whose password was not given has no comments set up,
+            // whatever its theme checks, so none are handed out: PHP's
+            // theme here lists them, ours must not show their text, and the
+            // password form of `the_content` is the block theme's button.
+            let guarded = fields[0].starts_with("_tags=protected");
+            if guarded {
+                assert!(
+                    !String::from_utf8_lossy(ours).contains("Kept behind the password."),
+                    "{name} hands out a protected post's comment"
+                );
+            }
+            if php != ours && !own && !paged && !draft && !guarded {
                 failures.push(format!(
                     "{} {path} {name}:\n  php:  {}\n  ours: {}",
                     fields[0],
@@ -1142,7 +1279,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         assert_eq!(expected.len(), got.len(), "{path}");
         pages += 1;
     }
-    assert_eq!(pages, 146);
+    assert_eq!(pages, 147);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -3569,7 +3706,6 @@ async fn tags_refuse_what_is_not_ported() {
         )
     };
     let raw = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
-    let list = Value::Array(vec![(Key::Int(0), text("x"))]);
     let answers = on_page(
         &site,
         "/?cat=1",
@@ -3591,7 +3727,7 @@ async fn tags_refuse_what_is_not_ported() {
             print("the_tags", &[]),
             raw("wp_list_comments", vec![array(&[("style", text("div"))])]),
             raw("wp_list_comments", vec![array(&[("walker", text("x"))])]),
-            raw("comment_form", vec![list.clone()]),
+            raw("comment_form", vec![text("x")]),
             raw("next_posts_link", vec![Value::Null, Value::Int(1)]),
             print("the_comments_navigation", &[]),
             print("the_none", &[]),
@@ -3644,12 +3780,26 @@ async fn tags_refuse_what_is_not_ported() {
             raw("the_tags", vec![Value::Null]),
             raw("wp_list_comments", vec![array(&[("style", text("ul"))])]),
             raw("comment_form", Vec::new()),
+            raw("comment_form", vec![array(&[("format", text("xhtml"))])]),
+            raw(
+                "comment_form",
+                vec![Value::Array(Vec::new()), Value::Int(2)],
+            ),
+            raw("comment_form", vec![text("title_reply=x")]),
+            raw(
+                "comment_form",
+                vec![array(&[("format", text("html5"))]), Value::Int(1)],
+            ),
         ],
     )
     .await;
     assert_eq!(answers[0], unserved);
     assert_eq!(answers[1], b"");
     assert_eq!(answers[2], b"");
+    assert_eq!(answers[4], unserved);
+    assert_eq!(answers[5], unserved);
+    assert_eq!(answers[6], unserved);
+    assert!(answers[7].starts_with(b"\t<div id=\"respond\""));
     let answers = on_page(
         &site,
         "/?p=1",
@@ -3657,7 +3807,8 @@ async fn tags_refuse_what_is_not_ported() {
         vec![print("comments_template", &[])],
     )
     .await;
-    assert_eq!(answers[0], unserved);
+    // A password protected post is set up with no comments.
+    assert_eq!(answers[0], b"");
     let answers = on_page(
         &site,
         "/?p=3",
@@ -3864,8 +4015,8 @@ async fn sidebars_and_meta_follow_their_arguments() {
     let calls = vec![get("get_the_date", &[])];
     let answers = on_request(&site, undated, (true, true), calls).await;
     assert_eq!(answers, [b"false".to_vec()]);
-    // A pagination of a type not ported, an argument not ported, and a
-    // navigation template a filter breaks.
+    // A pagination of a list type, a base of its own, an argument that is no
+    // array, and a navigation template a filter breaks.
     let request = Request {
         uri: b"/?paged=2".to_vec(),
         paged: 2,
@@ -3881,7 +4032,11 @@ async fn sidebars_and_meta_follow_their_arguments() {
         raw("the_posts_pagination", vec![text("x")]),
     ];
     let answers = on_request(&site, request.clone(), (true, true), calls).await;
-    assert_eq!(answers, vec![unserved.clone().into_bytes(); 3]);
+    // A type of list, and a base of its own, are served: PHP paginates over
+    // the request's own paging whatever the base.
+    assert!(answers[0].starts_with(b"\n\t<nav class=\"navigation pagination\""));
+    assert!(String::from_utf8_lossy(&answers[1]).contains("href=\"http://x"));
+    assert_eq!(answers[2], unserved.clone().into_bytes());
     // `_navigation_markup()` names an empty screen reader text, and labels
     // the navigation with it where the label is empty.
     let calls = vec![

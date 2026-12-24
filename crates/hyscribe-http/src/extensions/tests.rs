@@ -67,9 +67,23 @@ pub(crate) fn approve_every(found: &hyscribe_ext::installed::Installed) {
 
 /// [`install`] with no permission decided.
 pub(crate) fn install_undecided(plugins: &Path) -> std::path::PathBuf {
+    install_undecided_as(plugins, MANIFEST)
+}
+
+/// [`install`] with the wide time limits a manifest may ask for, for a test
+/// that loads the extension and does not test the limits: a busy machine
+/// does not end its calls. The Plugins screen lists such a manifest's limits.
+pub(crate) fn install_wide(plugins: &Path) -> std::path::PathBuf {
+    let wide = format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n");
+    let folder = install_undecided_as(plugins, &wide);
+    approve_every(&hyscribe_ext::installed::find(plugins, FILE).unwrap());
+    folder
+}
+
+fn install_undecided_as(plugins: &Path, manifest: &str) -> std::path::PathBuf {
     let folder = plugins.join("hyscribe-test");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("hyscribe.ext.toml"), MANIFEST).unwrap();
+    std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
     std::fs::write(folder.join("extension.wasm"), guest::component()).unwrap();
     folder
 }
@@ -3380,7 +3394,7 @@ async fn init_loads_of_a_pass() -> ([bool; 7], Vec<u64>) {
     write.commit().await.unwrap();
 
     let dir = tempfile::tempdir().unwrap();
-    install(dir.path());
+    install_wide(dir.path());
     let runtime = hyscribe_ext::Runtime::new(dir.path(), dir.path());
     let stamp = dir.path().join("object-cache.stamp");
     let db = reader().await;

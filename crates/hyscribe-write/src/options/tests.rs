@@ -389,6 +389,11 @@ async fn peeks_transients_as_the_getters_answer() {
         let by_read = peek_transient_in(&reads, name, site).await.unwrap();
         assert_eq!(&by_read, want, "{name} {site} by a read session");
     }
+    // A read session answers an expired transient as none and removes nothing.
+    for site in [false, true] {
+        let gone = Read::Shadow(&reads).transient("gone", site).await.unwrap();
+        assert_eq!(gone, none, "{site}");
+    }
     assert!(
         write
             .option_value("_transient_gone")

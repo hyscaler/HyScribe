@@ -302,12 +302,8 @@ pub(crate) async fn do_action_at<'w>(
     priority: i32,
     core: impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mut core = Some(core);
-    let run = async |_: usize, write: &mut Write<'w>| match core.take() {
-        Some(core) => core(write).await,
-        None => Ok(()),
-    };
-    do_action_in_steps(write, hook, args, &[priority], run).await
+    let nothing = async |_: &mut Write<'w>| Ok(());
+    do_action_in_steps(write, hook, args, (priority, core), (priority, nothing)).await
 }
 
 /// [`do_action_at`] with a core callback at two priorities: `first` at
@@ -319,57 +315,40 @@ pub(crate) async fn do_action_around<'w>(
     (early, first): (i32, impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>),
     (late, second): (i32, impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>),
 ) -> Result<(), Error> {
-    let (mut first, mut second) = (Some(first), Some(second));
-    let run = async |at: usize, write: &mut Write<'w>| {
-        if at == 0 {
-            match first.take() {
-                Some(first) => first(write).await,
-                None => Ok(()),
-            }
-        } else {
-            match second.take() {
-                Some(second) => second(write).await,
-                None => Ok(()),
-            }
-        }
-    };
-    do_action_in_steps(write, hook, args, &[early, late], run).await
+    do_action_in_steps(write, hook, args, (early, first), (late, second)).await
 }
 
-/// `do_action( $hook, ...$args )` with the core step `run( n )` at the
-/// `n`th of `priorities`, in order: a step that fails stops the ones after
-/// it, and its error is the action's once the callbacks are done. An action
-/// no extension hooks still counts for `did_action()`.
+/// `do_action( $hook, ...$args )` with the core step `first` at `early` and
+/// `second` at `late`, in order: a step that fails stops the one after it,
+/// and its error is the action's once the callbacks are done. An action no
+/// extension hooks still counts for `did_action()`.
 async fn do_action_in_steps<'w>(
     write: &mut Write<'w>,
     hook: &str,
     args: impl FnOnce() -> Vec<Value>,
-    priorities: &[i32],
-    mut run: impl AsyncFnMut(usize, &mut Write<'w>) -> Result<(), Error>,
+    (early, first): (i32, impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>),
+    (late, second): (i32, impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>),
 ) -> Result<(), Error> {
     if !fired(hook) {
         hooks::count_unattached(hook, args);
-        for at in 0..priorities.len() {
-            run(at, write).await?;
-        }
-        return Ok(());
+        first(write).await?;
+        return second(write).await;
     }
     let Some(args) = redacted(hook, args()) else {
-        for at in 0..priorities.len() {
-            run(at, write).await?;
-        }
-        return Ok(());
+        first(write).await?;
+        return second(write).await;
     };
-    let (mut action, run_core) = Action::start(hook.to_string(), args, priorities);
+    let (mut action, run_core) = Action::start(hook.to_string(), args, &[early, late]);
     let mut result = Ok(());
-    for at in 0..priorities.len() {
-        let Some(done) = action.before_core(write, &run_core).await else {
-            break;
-        };
-        if result.is_ok() {
-            result = run(at, write).await;
-        }
+    if let Some(done) = action.before_core(write, &run_core).await {
+        result = first(write).await;
         let _ = done.send(());
+        if let Some(done) = action.before_core(write, &run_core).await {
+            if result.is_ok() {
+                result = second(write).await;
+            }
+            let _ = done.send(());
+        }
     }
     action.finish(write).await;
     result

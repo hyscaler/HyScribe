@@ -34,7 +34,7 @@ use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
 use tokio::runtime::Handle;
 
-use super::customize::{Registry, Setting};
+use super::customize::{Entry, Registry, Setting};
 use super::url_posts::{self, Named};
 use super::{UNSERVED, attachments, helpers, lock, reads, site_info, urls};
 use crate::Site;
@@ -889,6 +889,11 @@ impl Theme {
     /// `$wp_customize->remove_*()`: whether an entry was kept.
     pub(crate) fn customize_remove(&self, kind: CustomizeKind, id: &str) -> bool {
         lock(&self.0).customizer.remove(kind, id)
+    }
+
+    /// What the theme registered of `kind`, in the order kept.
+    pub(crate) fn customize_entries(&self, kind: CustomizeKind) -> Vec<Entry> {
+        lock(&self.0).customizer.entries(kind)
     }
 
     /// `$wp_customize->get_setting( $id )`.

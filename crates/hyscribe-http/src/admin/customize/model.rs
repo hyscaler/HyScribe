@@ -12,6 +12,7 @@ use hyscribe_render::head::json_hex_tag;
 
 use super::controls::{self, Field};
 use super::env::Env;
+use super::own;
 use crate::customize::settings::{self, Core, Kind as Storage};
 
 /// What a request gives the pane.
@@ -121,15 +122,15 @@ const FRONT_DESCRIPTION: &str = "You can choose what&#8217;s displayed on the ho
 const SITE_ICON_DESCRIPTION: &str = "<p>The Site Icon is what you see in browser tabs, bookmark bars, and within mobile apps. It should be square and at least <strong>512 by 512</strong> pixels.</p>";
 const THEMES_DESCRIPTION: &str = "<p>Looking for a theme? You can search or browse the WordPress.org theme directory, install and preview themes, then activate them right here.</p><p>While previewing a new theme, you can continue to tailor things like widgets and menus, and explore theme-specific options.</p>";
 
-fn s(text: &str) -> Value {
+pub(super) fn s(text: &str) -> Value {
     Value::String(text.as_bytes().to_vec())
 }
 
-fn int(number: i64) -> Value {
+pub(super) fn int(number: i64) -> Value {
     Value::Int(number)
 }
 
-fn object(entries: Vec<(&str, Value)>) -> Value {
+pub(super) fn object(entries: Vec<(&str, Value)>) -> Value {
     Value::Array(
         entries
             .into_iter()
@@ -148,7 +149,7 @@ fn list(items: Vec<Value>) -> Value {
     )
 }
 
-fn text(value: &Value) -> String {
+pub(super) fn text(value: &Value) -> String {
     String::from_utf8_lossy(&value.to_php_string()).into_owned()
 }
 
@@ -609,6 +610,10 @@ fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<En
             ]
         }
         Kind::Header => {
+            // The uploaded headers are listed as attachments, not ported.
+            if env.uploaded_headers() {
+                return None;
+            }
             let image = settings::core("header_image", stylesheet)?;
             let default = text(&image.default_value(env));
             let defaults = if default.is_empty() {
@@ -841,24 +846,77 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             ]),
         ));
     }
-    let mut controls_json: Vec<(String, Value)> = Vec::new();
+    let own = own::collect(
+        env,
+        &own::Core {
+            panels: 1,
+            sections: sections
+                .iter()
+                .map(|section| section.instance as i64)
+                .max()
+                .unwrap_or(0),
+            // Additional CSS's code editor control is made last, never printed.
+            controls: 1 + all
+                .iter()
+                .map(|control| control.instance as i64)
+                .max()
+                .unwrap_or(0),
+            section_ids: sections
+                .iter()
+                .map(|section| section.id)
+                .chain(["installed_themes"])
+                .collect(),
+            control_ids: all.iter().map(|control| control.id).collect(),
+        },
+    )?;
+    settings_json.extend(own.settings);
+    let mut sorted: Vec<(i64, i64, String, Value)> = Vec::new();
     let mut enqueues: Vec<Enqueue> = Vec::new();
     for control in &shown {
-        controls_json.push((
+        sorted.push((
+            control.priority,
+            control.instance as i64,
             control.id.to_string(),
             control_json(env, control, &stylesheet, video)?,
         ));
         enqueues.extend(enqueued(env, control, &stylesheet)?);
     }
+    sorted.extend(
+        own.controls
+            .into_iter()
+            .map(|item| (item.priority, item.instance, item.id, item.json)),
+    );
+    sorted.sort_by_key(|(priority, instance, ..)| (*priority, *instance));
+    let controls_json: Vec<(String, Value)> = sorted
+        .into_iter()
+        .map(|(_, _, id, json)| (id, json))
+        .collect();
     let header_templates = shown.iter().any(|control| control.kind == Kind::Header);
     let theme_name = env.theme_name();
     let title = esc_html(theme_name.as_bytes());
     let action = format!("Customizing &#9656; {title}");
-    let mut sections_json: Vec<Value> = sections
+    let mut top: Vec<(i64, i64, Value)> = sections
         .iter()
         .filter(|section| section_ready(section))
-        .map(|section| section_json(section, None, "Customizing"))
+        .map(|section| {
+            (
+                section.priority,
+                section.instance as i64,
+                section_json(section, None, "Customizing"),
+            )
+        })
         .collect();
+    let (nested, plain): (Vec<_>, Vec<_>) = own
+        .sections
+        .into_iter()
+        .partition(|placed| !placed.panel.is_empty());
+    top.extend(
+        plain
+            .into_iter()
+            .map(|placed| (placed.item.priority, placed.item.instance, placed.item.json)),
+    );
+    top.sort_by_key(|(priority, instance, _)| (*priority, *instance));
+    let mut sections_json: Vec<Value> = top.into_iter().map(|(_, _, json)| json).collect();
     let mut installed = section_json(
         &Section {
             id: "installed_themes",
@@ -883,7 +941,35 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             *kind = s("themes");
         }
     }
-    sections_json.push(installed);
+    let themes_panel = object(vec![
+        ("id", s("themes")),
+        ("description", s(THEMES_DESCRIPTION)),
+        ("priority", int(0)),
+        ("type", s("themes")),
+        ("title", s(&theme_name)),
+        ("content", s("")),
+        ("active", Value::Bool(true)),
+        ("instanceNumber", int(1)),
+        ("autoExpandSoleSection", Value::Bool(false)),
+    ]);
+    let mut panels: Vec<(i64, i64, String, Value)> = vec![(0, 1, "themes".into(), themes_panel)];
+    panels.extend(
+        own.panels
+            .into_iter()
+            .map(|item| (item.priority, item.instance, item.id, item.json)),
+    );
+    panels.sort_by_key(|(priority, instance, ..)| (*priority, *instance));
+    let mut panels_json: Vec<(String, Value)> = Vec::new();
+    for (_, _, id, json) in panels {
+        if id == "themes" {
+            sections_json.push(std::mem::take(&mut installed));
+        } else {
+            let mut inside: Vec<_> = nested.iter().filter(|placed| placed.panel == id).collect();
+            inside.sort_by_key(|placed| (placed.item.priority, placed.item.instance));
+            sections_json.extend(inside.into_iter().map(|placed| placed.item.json.clone()));
+        }
+        panels_json.push((id, json));
+    }
     let sections_object = Value::Array(
         sections_json
             .into_iter()
@@ -896,18 +982,13 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             })
             .collect(),
     );
-    let panel = object(vec![
-        ("id", s("themes")),
-        ("description", s(THEMES_DESCRIPTION)),
-        ("priority", int(0)),
-        ("type", s("themes")),
-        ("title", s(&theme_name)),
-        ("content", s("")),
-        ("active", Value::Bool(true)),
-        ("instanceNumber", int(1)),
-        ("autoExpandSoleSection", Value::Bool(false)),
-    ]);
-    let main = main_settings(env, inputs, &stylesheet, panel, sections_object);
+    let panels_object = Value::Array(
+        panels_json
+            .into_iter()
+            .map(|(id, json)| (Key::String(id.into_bytes()), json))
+            .collect(),
+    );
+    let main = main_settings(env, inputs, &stylesheet, panels_object, sections_object);
     let mut script = format!(
         "<script>\n\t\t\tvar _wpCustomizeSettings = {};\n\t\t\t_wpCustomizeSettings.initialClientTimestamp = _.now();\n\t\t\t_wpCustomizeSettings.controls = {{}};\n\t\t\t_wpCustomizeSettings.settings = {{}};\n\t\t\t(function ( s ){{\n",
         json(&main)
@@ -933,7 +1014,7 @@ fn main_settings(
     env: &dyn Env,
     inputs: &Inputs,
     stylesheet: &str,
-    panel: Value,
+    panels: Value,
     sections: Value,
 ) -> Value {
     let home = env.home_url();
@@ -1020,7 +1101,7 @@ fn main_settings(
                 ("ios", Value::Bool(inputs.ios)),
             ]),
         ),
-        ("panels", object(vec![("themes", panel)])),
+        ("panels", panels),
         ("sections", sections),
         (
             "nonce",

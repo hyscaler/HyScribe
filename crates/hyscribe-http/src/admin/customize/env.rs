@@ -7,10 +7,12 @@ use hyscribe_admin::assets::Urls;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::PageSite;
 use hyscribe_admin::posts::PostsSite;
+use hyscribe_ext::CustomizeKind;
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
 
 use super::super::Admin;
 use crate::customize::settings::{Attachment, Reads};
+use crate::extensions::customize::Entry;
 
 /// The site as the screen sees it: the reads of core's settings and what
 /// the sections and controls print.
@@ -40,6 +42,13 @@ pub(crate) trait Env: Reads {
     fn home_url(&self) -> String;
     /// `wp_login_url()`.
     fn login_url(&self) -> String;
+    /// Whether `get_uploaded_header_images()` finds any.
+    fn uploaded_headers(&self) -> bool;
+    /// What the theme registered of `kind` (ADR 0037, stage 2).
+    fn registered(&self, kind: CustomizeKind) -> Vec<Entry>;
+    /// An entry's callback of `role`, run with `args`: its answer, none
+    /// where it has none or did not answer.
+    fn call(&self, entry: &Entry, role: &str, args: &[Value]) -> Option<Value>;
     /// `get_theme_support( $feature )[0]`, with the defaults
     /// `add_theme_support()` fills in; false where not supported.
     fn support_args(&self, feature: &str) -> Value;
@@ -232,6 +241,25 @@ impl Env for Admin<'_> {
 
     fn login_url(&self) -> String {
         PageSite::login_url(self)
+    }
+
+    fn uploaded_headers(&self) -> bool {
+        let stylesheet = PageSite::stylesheet(self);
+        let found = self.site.db.custom_headers(&stylesheet);
+        !self.reads.reads.wait(found).is_empty()
+    }
+
+    fn registered(&self, kind: CustomizeKind) -> Vec<Entry> {
+        self.site
+            .running
+            .as_ref()
+            .map_or_else(Vec::new, |running| running.theme.customize_entries(kind))
+    }
+
+    fn call(&self, entry: &Entry, role: &str, args: &[Value]) -> Option<Value> {
+        let (slug, number) = entry.callback(role)?;
+        let running = self.site.running.as_ref()?;
+        tokio::task::block_in_place(|| running.request.callback(slug, number, role, args))
     }
 
     fn support_args(&self, feature: &str) -> Value {

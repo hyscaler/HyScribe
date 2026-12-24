@@ -6,13 +6,14 @@
 mod controls;
 mod env;
 mod model;
+mod own;
 
 use hyscribe_admin::admin_bar::{BarSite, Browser};
 use hyscribe_admin::customize::{Frame, page};
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::{PageSite, REMOVABLE, Request};
 use hyscribe_admin::posts::{Answer, PostsSite};
-use hyscribe_phpser::{Key, Value, parse_str, remove_query_arg};
+use hyscribe_phpser::{Value, parse_str, remove_query_arg};
 use hyscribe_render::date::format_unix;
 
 use self::env::Env;
@@ -41,6 +42,10 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
     // A theme to preview and an existing changeset are not ported.
     if get.get_str("theme").is_some() {
         return None;
+    }
+    // Where PHP's manager fires it, on the screen's own request.
+    if let Some(running) = &admin.site.running {
+        tokio::task::block_in_place(|| running.request.action("customize_register", &[]));
     }
     let env: &dyn Env = admin;
     let home = env.home_url();

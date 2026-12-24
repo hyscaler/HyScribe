@@ -33,7 +33,7 @@ TMP=$(mktemp)
 NONCES=$(mktemp)
 cleanup() {
   rm -f "$TMP" "$NONCES"
-  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php" "$MU/hyscribe-own.php" "$MU/hyscribe-variants.php"
+  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php" "$MU/hyscribe-own.php" "$MU/hyscribe-variants.php" "$MU/../hyscribe-own-registrations.php"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
@@ -41,6 +41,7 @@ trap cleanup EXIT
 "$DOCKER" exec -i "$NAME" sh -c "mkdir -p $MU && cat > $MU/hyscribe-as-role.php" < "$ROOT/reference/admin-menu/as-role.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-own.php" < "$ROOT/reference/themes/own-callbacks.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-variants.php" < "$(dirname "$0")/variants.php"
+"$DOCKER" exec -i "$NAME" sh -c "cat > $MU/../hyscribe-own-registrations.php" < "$(dirname "$0")/own-registrations.php"
 actions="save-customize_twentytwentyfive preview-customize_twentytwentyfive save-customize_twentytwentyone preview-customize_twentytwentyone switch_themes customize_dismiss_autosave_or_lock customize_override_changeset_lock trash_customize_changeset heartbeat-nonce header-add header-remove wp_rest media-form media-send-to-editor set-attachment-thumbnail background-add"
 # shellcheck disable=SC2086
 "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); foreach ( array_slice( $argv, 1 ) as $action ) { echo wp_create_nonce( $action ), "\t", $action, "\n"; }' \

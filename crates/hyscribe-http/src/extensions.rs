@@ -63,7 +63,7 @@ use crate::uploads::attach::save;
 
 mod accounts;
 mod attachments;
-mod customize;
+pub(crate) mod customize;
 mod dates;
 mod helpers;
 pub(crate) mod main_query;

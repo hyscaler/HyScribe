@@ -16,6 +16,7 @@
 //   c48tt1logo    a custom logo whose header text the theme controls
 //   c48tt1bare    custom logo and background with their defaults left out
 //   c48tt1core    a custom background with core's own callback named
+//   c48own        what a theme registers: a panel, sections, settings, controls
 // The options of the c48opts variants come from filters.
 $hyscribe_variant = $_COOKIE['hyscribe_variant'] ?? '';
 if ( ! str_starts_with( $hyscribe_variant, 'c48' ) ) {
@@ -90,4 +91,7 @@ if ( 'c48opts' === $hyscribe_variant ) {
 	add_filter( 'pre_option_blogdescription', fn() => 'Just <i>another</i> & site' );
 	add_filter( 'pre_option_show_on_front', fn() => 'page' );
 	add_filter( 'pre_option_page_on_front', fn() => '2' );
+}
+if ( 'c48own' === $hyscribe_variant ) {
+	require WP_CONTENT_DIR . '/hyscribe-own-registrations.php';
 }

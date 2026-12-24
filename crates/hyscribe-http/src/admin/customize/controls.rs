@@ -3,7 +3,7 @@
 //! The markup `WP_Customize_Control::render_content()` prints for core's
 //! control types, tab for tab as PHP's templates leave it.
 
-use hyscribe_kses::{esc_attr, esc_html};
+use hyscribe_kses::{esc_attr, esc_html, esc_textarea};
 
 /// One level of a template's indentation.
 fn tabs(count: usize) -> String {
@@ -121,6 +121,26 @@ pub(super) fn input(field: &Field) -> String {
         tabs(5),
         field.link(),
         tabs(5),
+        tabs(4),
+    )
+}
+
+/// A `<textarea>` of five rows.
+pub(super) fn textarea(field: &Field) -> String {
+    format!(
+        "{}{}{}<textarea\n{}id=\"{}\"\n{}{}{}rows=\"5\" {}{}{}>{}</textarea>\n{}</li>",
+        field.open(),
+        field.heading(true),
+        tabs(4),
+        tabs(5),
+        field.input_id(),
+        tabs(5),
+        field.describedby(),
+        tabs(5),
+        tabs(5),
+        field.link(),
+        tabs(4),
+        String::from_utf8_lossy(&esc_textarea(field.value.as_bytes())),
         tabs(4),
     )
 }
@@ -248,6 +268,9 @@ pub(super) fn dropdown_pages(field: &Field, dropdown: &str, allow_addition: bool
             tabs(4),
             id = field.id,
         ));
+    } else {
+        // The template's two skipped lines leave their indentation.
+        out.push_str(&tabs(4));
     }
     out.push_str(&format!("{}</li>", tabs(4)));
     out

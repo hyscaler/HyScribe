@@ -90,6 +90,49 @@ pub(super) fn commentdata(comment: &NewComment) -> Vec<(Key, Value)> {
         .into()
 }
 
+/// [`commentdata`] as a comment filter is handed it, `preprocess_comment`
+/// and `pre_comment_approved`: without the commenter's email address, and
+/// with the IP address, which the host takes out again for each extension
+/// that does not hold `[comments] client`. With `dates`, the keys
+/// `wp_new_comment()` has added by `wp_allow_comment()`: the dates and the
+/// `filtered` mark of `wp_filter_comment()`.
+pub(super) fn given(comment: &NewComment, dates: bool) -> Value {
+    let date = |date: &Option<String>| {
+        let date = date.as_deref().unwrap_or_default();
+        Value::String(date.as_bytes().to_vec())
+    };
+    let mut data = commentdata(comment);
+    data.retain(|(key, _)| *key != Key::String(b"comment_author_email".to_vec()));
+    if dates {
+        let added = [
+            ("comment_date", date(&comment.date)),
+            ("comment_date_gmt", date(&comment.date_gmt)),
+            ("filtered", Value::Bool(true)),
+        ];
+        data.extend(added.map(|(name, value)| (Key::String(name.into()), value)));
+    }
+    Value::Array(data)
+}
+
+/// The status `pre_comment_approved` answered, as `wp_insert_comment()`
+/// stores it: `0`, `1`, `spam` or `trash`, as a number or text, and the
+/// words `hold` and `approve` it maps to `0` and `1`; none for any other
+/// answer, which leaves the status as it was.
+pub(super) fn status(answer: &Value) -> Option<&'static str> {
+    match answer {
+        Value::Int(0) => Some("0"),
+        Value::Int(1) => Some("1"),
+        Value::String(text) => match &text[..] {
+            b"0" | b"hold" => Some("0"),
+            b"1" | b"approve" => Some("1"),
+            b"spam" => Some("spam"),
+            b"trash" => Some("trash"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The texts of `$commentdata` a `preprocess_comment` callback may change,
 /// and the bytes each column holds.
 const CHANGED_TEXTS: [(&str, usize); 4] = [

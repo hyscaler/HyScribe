@@ -243,6 +243,7 @@ impl Manifest {
                 post_writes: capabilities.names("post_writes"),
                 hosts: http.names("hosts"),
                 dynamic_hosts: http.flag("dynamic"),
+                redirect_hosts: http.names("redirect_hosts"),
                 schedules: hooks.names("schedules"),
                 background: hooks.flag("background"),
                 client: request.flag("client"),
@@ -254,6 +255,7 @@ impl Manifest {
                 upload_folders: uploads.names("folders"),
                 serve_folders: capabilities.names("serve_folders"),
                 comment_types: comments.names("types"),
+                comment_client: comments.flag("client"),
                 upload_handle: uploads.names("handle"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
@@ -490,6 +492,9 @@ impl Manifest {
                 "[comments] private_types {kind} is not a comment type of its own: lower case letters, digits and _, at most 20 bytes, and none of WordPress's"
             ));
         }
+        if self.grants.comment_client && !since(&self.sdk, COMMENTS) {
+            return Err(format!("[comments] client needs SDK {COMMENTS} or later"));
+        }
         if self.grants.user_queries && !since(&self.sdk, USER_QUERIES) {
             return Err(format!("[users] queries needs SDK {USER_QUERIES} or later"));
         }
@@ -502,6 +507,14 @@ impl Manifest {
             && !since(&self.sdk, HEADERS)
         {
             return Err(format!("{key} needs SDK {HEADERS} or later"));
+        }
+        if self.grants.hosts.iter().any(|host| host.contains('*')) && !since(&self.sdk, HEADERS) {
+            return Err(format!("[http] hosts with * need SDK {HEADERS} or later"));
+        }
+        if !self.grants.redirect_hosts.is_empty() && !since(&self.sdk, HEADERS) {
+            return Err(format!(
+                "[http] redirect_hosts needs SDK {HEADERS} or later"
+            ));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));

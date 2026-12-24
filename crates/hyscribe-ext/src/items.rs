@@ -68,6 +68,7 @@ const LISTS: &[(&str, List)] = &[
     ("capabilities.core_posts", |g| &mut g.core_posts),
     ("capabilities.post_writes", |g| &mut g.post_writes),
     ("http.hosts", |g| &mut g.hosts),
+    ("http.redirect_hosts", |g| &mut g.redirect_hosts),
     ("hooks.schedules", |g| &mut g.schedules),
     ("request.cookies", |g| &mut g.cookies),
     ("request.set_cookies", |g| &mut g.set_cookies),
@@ -96,6 +97,7 @@ const LISTS: &[(&str, List)] = &[
 /// Each flag an item can be.
 const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.mail", |g| &mut g.mail),
+    ("comments.client", |g| &mut g.comment_client),
     ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
     ("roles.editable", |g| &mut g.editable_roles),
     ("capabilities.images", |g| &mut g.images),
@@ -190,6 +192,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
         "Requests it writes its posts in",
     ),
     ("http.hosts", "Sends requests to"),
+    ("http.redirect_hosts", "Sends visitors to"),
     (DYNAMIC_HOSTS, "Sends requests to hosts the site names"),
     ("hooks.schedules", "Cron recurrences it adds"),
     ("hooks.background", "Runs its cron events in the background"),
@@ -200,6 +203,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("constants.read", "Constants it reads"),
     ("capabilities.images", "Images"),
     ("comments.types", "Comment types it inserts"),
+    ("comments.client", "Reads of comments"),
     ("uploads.files", "Files it places in the uploads folder"),
     ("uploads.folders", "Its folders in the uploads folder"),
     ("uploads.handle", "Files it keeps from requests of"),
@@ -271,6 +275,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         DYNAMIC_HOSTS => crate::grants::DYNAMIC_HOSTS.into(),
         "hooks.background" => crate::grants::BACKGROUND_WORDS.into(),
         "request.client" => "the client's address, user agent and referer".into(),
+        "comments.client" => crate::grants::COMMENT_CLIENT.into(),
         "init.reads" => "its own transients and tables, as it loads".into(),
         "rest.api_keys" => crate::grants::API_KEYS_WORDS.into(),
         "users.profiles" => {
@@ -300,6 +305,18 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             format!("{}, users' email addresses", crate::tables::PERSONAL)
         }
         "database.personal" => crate::tables::PERSONAL.into(),
+        "http.redirect_hosts" => match crate::grants::host_pattern(name) {
+            Some(domain) => format!(
+                "https pages of any one label under {domain}, the owners of that domain included, where it redirects a visitor"
+            ),
+            None => format!("https pages of {name}, where it redirects a visitor"),
+        },
+        "http.hosts" => match crate::grants::host_pattern(name) {
+            Some(domain) => format!(
+                "any one label under {domain}: every host of the form <label>.{domain}, the owners of that domain included"
+            ),
+            None => name.into(),
+        },
         "roles.copy_from" => format!("creates roles with the capabilities of {name}"),
         "roles.editable" => "the site's editable role slugs and display names".into(),
         "roles.core_capabilities" => match crate::grants::reaching(name) {
@@ -341,10 +358,16 @@ pub const ESCALATING: [&str; 7] = [
 pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     let (key, name) = item.split_once(':').unwrap_or((item, ""));
     match key {
-        "hooks.sensitive" | HOSTS | DYNAMIC_HOSTS | "templates.pages" | "rest.own_nonce" => true,
+        "hooks.sensitive"
+        | HOSTS
+        | "http.redirect_hosts"
+        | DYNAMIC_HOSTS
+        | "templates.pages"
+        | "rest.own_nonce" => true,
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
         "uploads.handle" => name == "visitors",
-        "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
+        "capabilities.mail" | "request.client" | "comments.client" | "users.logins"
+        | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
         "rest.api_keys" => true,
@@ -551,6 +574,7 @@ fn every_field(grants: Grants, tables: Tables) {
         post_writes: _,
         hosts: _,
         dynamic_hosts: _,
+        redirect_hosts: _,
         schedules: _,
         background: _,
         client: _,
@@ -586,6 +610,7 @@ fn every_field(grants: Grants, tables: Tables) {
         upload_folders: _,
         serve_folders: _,
         comment_types: _,
+        comment_client: _,
         upload_handle: _,
         set_cookies: _,
         script_cookies: _,

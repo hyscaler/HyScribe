@@ -34,6 +34,7 @@ fn grants() -> Grants {
         post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
         dynamic_hosts: true,
+        redirect_hosts: set(&["pay.example.com"]),
         schedules: set(&["wpcf7_minute=60"]),
         background: true,
         client: true,
@@ -74,6 +75,7 @@ fn grants() -> Grants {
         upload_folders: set(&[]),
         serve_folders: set(&["wpcf7_downloads"]),
         comment_types: set(&[]),
+        comment_client: true,
         upload_handle: set(&[]),
         set_cookies: set(&["wpcf7_*"]),
         script_cookies: set(&["wpcf7_seen"]),
@@ -833,12 +835,14 @@ fn lists_what_it_asks_for() {
             "WordPress posts it creates, or restores from the trash, on activation and upgrade",
             "Requests it writes its posts in",
             "Sends requests to",
+            "Sends visitors to",
             "Sends requests to hosts the site names",
             "Cron recurrences it adds",
             "Runs its cron events in the background",
             "Reads of the request",
             "Constants it reads",
             "Images",
+            "Reads of comments",
             "Folders whose files it sends",
             "Cookies it sets",
             "Cookies it lets scripts read",
@@ -2388,4 +2392,165 @@ fn the_recurrences_a_manifest_adds_are_bounded() {
             "[hooks] schedules names more than {MAX_SCHEDULES} recurrences"
         ))
     );
+}
+
+/// A pattern covers exactly one label under its domain, whatever the case,
+/// and nothing else.
+#[test]
+fn a_host_pattern_matches_one_label() {
+    let grants = Grants {
+        hosts: set(&["*.api.example.com", "www.example.org"]),
+        ..Grants::default()
+    };
+    for yes in [
+        "us1.api.example.com",
+        "US2.API.example.com",
+        "www.example.org",
+    ] {
+        assert!(grants.host(yes), "{yes}");
+    }
+    for no in [
+        "api.example.com",
+        "a.b.api.example.com",
+        ".api.example.com",
+        "xapi.example.com",
+        "us1.api.example.com.evil.test",
+        "example.com",
+        "evil-api.example.com",
+    ] {
+        assert!(!grants.host(no), "{no}");
+    }
+    assert_eq!(host_pattern("*.api.example.com"), Some("api.example.com"));
+    assert_eq!(host_pattern("*.cdninstagram.com"), Some("cdninstagram.com"));
+    for no in [
+        "www.example.com",
+        "*.com",
+        "*.co.uk",
+        "*.com.au",
+        "*.sub.github.io",
+        "*.x.herokuapp.com",
+        "*.github.io",
+        "*.",
+        "*.-a.example.com",
+    ] {
+        assert_eq!(host_pattern(no), None, "{no}");
+    }
+    assert_eq!(host_pattern("*.foo.co.uk"), Some("foo.co.uk"));
+    assert_eq!(host_pattern("*.co.example"), Some("co.example"));
+    assert_eq!(host_pattern("*.xgithub.io"), Some("xgithub.io"));
+    assert_eq!(host_pattern("*.a.edu"), Some("a.edu"));
+    let listed = grants.listed();
+    let (_, hosts) = listed
+        .iter()
+        .find(|(heading, _)| *heading == "Sends requests to")
+        .unwrap();
+    assert!(hosts.contains(&"*.api.example.com (any one label under api.example.com)".to_string()));
+    assert!(hosts.contains(&"www.example.org".to_string()));
+}
+
+/// A redirect goes to `https://` and an approved host only, read as a
+/// browser reads the address: nothing in front of the host, nothing that a
+/// browser would turn into another one.
+#[test]
+fn a_redirect_goes_to_an_approved_https_host_only() {
+    let grants = Grants {
+        redirect_hosts: set(&["pay.example.com", "*.auth.example.org"]),
+        ..Grants::default()
+    };
+    for yes in [
+        "https://pay.example.com",
+        "https://pay.example.com/",
+        "https://PAY.example.com/a?b=c#d",
+        "https://pay.example.com?x=1",
+        "https://pay.example.com#frag",
+        "https://eu.auth.example.org/oauth?client=1&state=%2F",
+    ] {
+        assert!(grants.redirects_to(yes), "{yes}");
+    }
+    for no in [
+        "",
+        "/local",
+        "//pay.example.com/",
+        "http://pay.example.com/",
+        "HTTPS://pay.example.com/",
+        "https:pay.example.com",
+        "https://other.example.com/",
+        "https://pay.example.com.evil.test/",
+        "https://evil.test/pay.example.com",
+        "https://evil.test#@pay.example.com",
+        "https://evil.test?pay.example.com",
+        "https://user@pay.example.com/",
+        "https://pay.example.com@evil.test/",
+        "https://evil.test\\@pay.example.com/",
+        "https://pay.example.com\\.evil.test/",
+        "https://pay.example.com:8443/",
+        "https://pay.example.com./",
+        "https://pay.example.com /",
+        "https://pay.example.com\t/",
+        "https://pay.example.com\n/",
+        "https://pay.example.com/\0",
+        "https://pay.example.com/\u{e9}",
+        "https://pay%2eexample.com/",
+        "https://pay.example.com%2f.evil.test/",
+        "https://auth.example.org/",
+        "https://a.b.auth.example.org/",
+        "https://*.auth.example.org/",
+        "https://[::1]/",
+        "https://127.0.0.1/",
+        "https:///pay.example.com/",
+    ] {
+        assert!(!grants.redirects_to(no), "{no:?}");
+    }
+    assert!(!Grants::default().redirects_to("https://pay.example.com/"));
+}
+
+/// `[http] redirect_hosts` names hosts of two labels or more, no address,
+/// or a pattern of a domain.
+#[test]
+fn redirect_hosts_are_names_or_patterns() {
+    let with = |entry: &str| Grants {
+        redirect_hosts: set(&[entry]),
+        ..Grants::default()
+    };
+    for yes in [
+        "pay.example.com",
+        "a.b",
+        "*.auth.example.org",
+        "xn--e1afmkfd.test",
+    ] {
+        assert_eq!(with(yes).check(), Ok(()), "{yes}");
+    }
+    for no in [
+        "localhost",
+        "127.0.0.1",
+        "1.2",
+        "*.com",
+        "*.co.uk",
+        "*",
+        "Pay.example.com",
+        "a..b",
+        "a b.test",
+        "https://a.test",
+        "a.test/",
+        "a.test:8080",
+        "",
+    ] {
+        let why = with(no).check().expect_err(no);
+        assert!(why.contains("redirect_hosts"), "{no}: {why}");
+    }
+    let listed = with("*.auth.example.org").listed();
+    let (_, shown) = listed
+        .iter()
+        .find(|(heading, _)| *heading == "Sends visitors to")
+        .unwrap();
+    assert_eq!(
+        shown,
+        &["*.auth.example.org (any one label under auth.example.org)"]
+    );
+    let listed = with("pay.example.com").listed();
+    let (_, shown) = listed
+        .iter()
+        .find(|(heading, _)| *heading == "Sends visitors to")
+        .unwrap();
+    assert_eq!(shown, &["pay.example.com"]);
 }

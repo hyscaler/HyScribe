@@ -3895,7 +3895,8 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         LOAD,
     ];
     let (_, shared, _) = answering(state, &hooks)?;
-    answer_request(&shared, Reply::Redirect(location, status, by))
+    let approved = state.grants.redirects_to(&location);
+    answer_request(&shared, Reply::Redirect(location, status, by, approved))
 }
 
 /// `wp_die( $message, $title, array( 'response' => $status ) )` in an

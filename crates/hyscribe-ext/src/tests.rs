@@ -2615,7 +2615,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     let carried = Some(Answer::Sent(200, late_plain, b"late".to_vec()));
     assert_eq!(fired(all), carried);
     asked(&[("ext_map", "list"), ("ext_n", "1")]);
-    let page_one = Answer::Redirect("/ext-list.xml".into(), 301, "HyScribe Test".into());
+    let page_one = Answer::Redirect("/ext-list.xml".into(), 301, "HyScribe Test".into(), false);
     assert_eq!(fired(early), Some(page_one));
     asked(&[("ext_map", "round")]);
     let checks = [
@@ -2733,7 +2733,7 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
         site.set_option("ext_life", "");
     };
     let all = (i32::MIN, i32::MAX);
-    let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into());
+    let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into(), false);
     // Not asked for: nothing is logged and nothing answered.
     request.set_query_vars(BTreeMap::new());
     for hook in ["wp_loaded", "wp", "shutdown"] {
@@ -2799,7 +2799,7 @@ fn the_answer_gains_cookies_and_headers_from_wp_loaded_and_wp() -> Result<(), Fa
         let header = Header::Named("X-Ext-Sent".into(), name.into());
         assert_eq!(sending.headers, [Header::Nocache, header], "{hook}");
         assert!(sending.personal, "{hook}");
-        let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into());
+        let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into(), false);
         assert_eq!(request.answer(), Some(away), "{hook}");
         // Its own names only: WordPress's are refused.
         let request = loaded.request(&site);
@@ -2831,7 +2831,7 @@ fn an_admin_page_s_load_action_dies_or_redirects() -> Result<(), Fault> {
         ("die-plain", died("Plain.", "", 500)),
         (
             "away",
-            Answer::Redirect("https://evil.test/x".into(), 301, "WordPress".into()),
+            Answer::Redirect("https://evil.test/x".into(), 301, "WordPress".into(), false),
         ),
     ] {
         site.set_option("ext_hooks", hooks);
@@ -2902,7 +2902,7 @@ fn a_posted_form_is_handled_in_the_page_s_load_action() -> Result<(), Fault> {
     request.action(load, &[]);
     let sent = request.answer();
     let to = |answer: &Option<Answer>| match answer {
-        Some(Answer::Redirect(to, 302, by)) if by == "WordPress" => to.clone(),
+        Some(Answer::Redirect(to, 302, by, false)) if by == "WordPress" => to.clone(),
         other => format!("{other:?}"),
     };
     assert!(
@@ -3045,7 +3045,7 @@ fn a_download_from_an_admin_page_follows_its_nonce() -> Result<(), Fault> {
     ];
     let sent = ask(&[], &post, upload);
     let to = match sent {
-        Some(Answer::Redirect(to, 302, _)) => to,
+        Some(Answer::Redirect(to, 302, _, false)) => to,
         other => format!("{other:?}"),
     };
     assert_eq!(to, "admin_url(admin.php?page=hyscribe-test-top&kept=5,)");

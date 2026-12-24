@@ -881,3 +881,81 @@ fn hosts_recurrences_and_the_background_need_sdk_0_9() {
         "[hooks] schedules names more than 8 recurrences"
     );
 }
+
+/// A host pattern (SDK 0.9): `*.` before a domain of two labels or more
+/// that is no shared suffix, never earlier and never anywhere else.
+#[test]
+fn host_patterns_stand_before_a_domain_only() {
+    let sdk = |extra: &str, version: &str| {
+        plugin(extra).replace("sdk = \"0.1\"", &format!("sdk = \"{version}\""))
+    };
+    let ok = sdk(
+        "[http]\nhosts = ['*.api.mailchimp.com', 'www.example.com']\n",
+        "0.9",
+    );
+    let manifest = Manifest::parse(ok.as_bytes()).unwrap();
+    assert!(manifest.grants.host("us1.api.mailchimp.com"));
+    assert_eq!(
+        refused(&sdk("[http]\nhosts = ['*.api.mailchimp.com']\n", "0.8")),
+        "[http] hosts with * need SDK 0.9 or later"
+    );
+    for entry in [
+        "*.com",
+        "*.co.uk",
+        "*.github.io",
+        "*",
+        "a.*.example.com",
+        "*example.com",
+        "*.*.example.com",
+        "**.example.com",
+        "*.EXAMPLE.com",
+        "*.a_b.example.com",
+    ] {
+        let text = sdk(&format!("[http]\nhosts = ['{entry}']\n"), "0.9");
+        assert!(refused(&text).contains("is not a pattern"), "{entry}");
+    }
+}
+
+/// `[http] redirect_hosts` (SDK 0.9): read as names, a pattern allowed,
+/// and refused for an earlier SDK.
+#[test]
+fn redirect_hosts_need_sdk_0_9() {
+    let text = "[http]\nredirect_hosts = ['pay.example.com', '*.auth.example.org']\n";
+    let on = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    let manifest = Manifest::parse(on.as_bytes()).unwrap();
+    assert!(manifest.grants.redirects_to("https://x.auth.example.org/a"));
+    assert!(!manifest.grants.host("pay.example.com"));
+    let early = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.8\"");
+    assert_eq!(
+        refused(&early),
+        "[http] redirect_hosts needs SDK 0.9 or later"
+    );
+    let bad = plugin("[http]\nredirect_hosts = ['localhost']\n")
+        .replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert!(refused(&bad).contains("redirect_hosts localhost"));
+}
+
+/// `[comments] client` (SDK 0.9) asks for the commenter's IP address in the
+/// comment filters; an earlier SDK refuses it, and `pre_comment_approved`
+/// is a sensitive hook, named under `[hooks] sensitive` only.
+#[test]
+fn comments_client_needs_sdk_0_9() {
+    let on = plugin("[comments]\nclient = true\n").replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    let manifest = Manifest::parse(on.as_bytes()).unwrap();
+    assert!(manifest.grants.comment_client);
+    let early = plugin("[comments]\nclient = true\n").replace("sdk = \"0.1\"", "sdk = \"0.8\"");
+    assert_eq!(refused(&early), "[comments] client needs SDK 0.9 or later");
+    let off = plugin("[comments]\nclient = false\n");
+    assert!(
+        !Manifest::parse(off.as_bytes())
+            .unwrap()
+            .grants
+            .comment_client
+    );
+    let plain = plugin("[hooks]\nfilters = ['pre_comment_approved']\n")
+        .replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert!(refused(&plain).contains("pre_comment_approved is a sensitive hook"));
+    let named = plugin("[hooks]\nsensitive = ['pre_comment_approved']\n")
+        .replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert!(Manifest::parse(named.as_bytes()).is_ok());
+}

@@ -87,6 +87,10 @@ pub struct Grants {
     /// manifest does, on the plugin's permissions screen or the command
     /// line, for an address the site's own users type (SDK 0.9).
     pub dynamic_hosts: bool,
+    /// `[http] redirect_hosts`: the hosts it may send a visitor to, exact
+    /// names or `*.` patterns of [`host_pattern`], over HTTPS only (SDK
+    /// 0.9, ADR 0034).
+    pub redirect_hosts: BTreeSet<String>,
     /// `[hooks] schedules`: the cron recurrences it adds to
     /// `wp_get_schedules()`, each `<name>=<seconds>` (SDK 0.9).
     pub schedules: BTreeSet<String>,
@@ -184,6 +188,11 @@ pub struct Grants {
     /// `[comments] types`: the comment types it inserts comments of, never
     /// the types core keeps apart (`note`, `reaction`).
     pub comment_types: BTreeSet<String>,
+    /// `[comments] client`: the commenter's IP address, which the comment
+    /// filters `preprocess_comment` and `pre_comment_approved` are given
+    /// only under this grant, as the request's own client grant is (SDK
+    /// 0.9, ADR 0034).
+    pub comment_client: bool,
     /// `[uploads] files`: files it places in the uploads folder, as paths
     /// within it.
     pub upload_files: BTreeSet<String>,
@@ -298,6 +307,9 @@ pub(crate) const CORE_SETTINGS_SCREENS: [&str; 1] = ["permalink"];
 pub(crate) const DYNAMIC_HOSTS: &str =
     "the hosts the site's owner names, such as an address a user types";
 
+/// What the grant of `[comments] client` says in words.
+pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new comment's data for preprocess_comment and pre_comment_approved";
+
 /// What the grant of `[hooks] background` says in words.
 pub(crate) const BACKGROUND_WORDS: &str =
     "up to 30 seconds a cron event, where a page takes at most 2";
@@ -343,6 +355,89 @@ pub fn host_name(host: &str) -> bool {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     };
     host.len() <= 253 && host.split('.').all(label)
+}
+
+/// Domains many strangers hold a name under, which a host pattern never
+/// covers: a `*.` over one would reach every tenant. A short list kept by
+/// hand beside the rule that any second level name under a two letter
+/// country code that is `co`, `com`, `net`, `org`, `gov`, `edu`, `ac` or
+/// `or` is a suffix (ADR 0034).
+const SHARED_DOMAINS: [&str; 24] = [
+    "github.io",
+    "gitlab.io",
+    "herokuapp.com",
+    "appspot.com",
+    "cloudfront.net",
+    "amazonaws.com",
+    "azurewebsites.net",
+    "blogspot.com",
+    "wordpress.com",
+    "wixsite.com",
+    "netlify.app",
+    "vercel.app",
+    "pages.dev",
+    "workers.dev",
+    "web.app",
+    "firebaseapp.com",
+    "ngrok.io",
+    "onrender.com",
+    "fly.dev",
+    "glitch.me",
+    "repl.co",
+    "myshopify.com",
+    "weebly.com",
+    "squarespace.com",
+];
+
+/// The domain `entry` of `[http] hosts` covers when it is a pattern: `*.`
+/// and a domain of at least two labels that is no public suffix, the star
+/// standing for exactly one label. None for an exact name or any other use
+/// of `*`.
+pub fn host_pattern(entry: &str) -> Option<&str> {
+    let domain = entry.strip_prefix("*.")?;
+    let labels: Vec<&str> = domain.split('.').collect();
+    let country = |label: &str| label.len() == 2;
+    let second = ["co", "com", "net", "org", "gov", "edu", "ac", "or"];
+    let suffix = matches!(&labels[..], [kind, code] if country(code) && second.contains(kind));
+    let shared = SHARED_DOMAINS.iter().any(|shared| {
+        domain == *shared
+            || domain
+                .strip_suffix(shared)
+                .is_some_and(|rest| rest.ends_with('.'))
+    });
+    (labels.len() >= 2 && host_name(domain) && !suffix && !shared).then_some(domain)
+}
+
+/// Whether the name `entry` of `[http] redirect_hosts` is one a site's
+/// owner may approve: a pattern, or a name of two labels or more that is no
+/// address (a name of digits and dots is one the browser reads as an
+/// address, whatever the checks of the outbound client say).
+fn redirect_entry(entry: &str) -> bool {
+    host_pattern(entry).is_some() || redirect_name(entry)
+}
+
+/// Whether `host` is a name of two labels or more and no address.
+fn redirect_name(host: &str) -> bool {
+    let address = host.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    host_name(host) && host.contains('.') && !address
+}
+
+/// Whether `host` is `entry`, or one label under the pattern `entry`.
+fn host_matches(entry: &str, host: &str) -> bool {
+    entry.eq_ignore_ascii_case(host) || under(entry, host)
+}
+
+/// Whether `host` is one label under the domain of the pattern `entry`:
+/// `a.api.example` is under `*.api.example`, `a.b.api.example` and
+/// `api.example` are not.
+fn under(entry: &str, host: &str) -> bool {
+    let Some(domain) = host_pattern(entry) else {
+        return false;
+    };
+    let one = host
+        .strip_suffix(domain)
+        .and_then(|head| head.strip_suffix('.'));
+    one.is_some_and(|label| !label.is_empty() && !label.contains('.'))
 }
 
 /// The options an extension reads without a grant: what a visitor can read
@@ -768,6 +863,7 @@ const SENSITIVE: &[&str] = &[
     "password_reset_expiration",
     "post_password_required",
     "pre_wp_mail",
+    "pre_comment_approved",
     "preprocess_comment",
     "registration_errors",
     "rest_allow_anonymous_comments",
@@ -1078,7 +1174,26 @@ impl Grants {
                 "Requests it writes its posts in",
                 self.post_writes.iter().cloned().collect(),
             ),
-            ("Sends requests to", self.hosts.iter().cloned().collect()),
+            (
+                "Sends requests to",
+                self.hosts
+                    .iter()
+                    .map(|host| match host_pattern(host) {
+                        Some(domain) => format!("{host} (any one label under {domain})"),
+                        None => host.clone(),
+                    })
+                    .collect(),
+            ),
+            (
+                "Sends visitors to",
+                self.redirect_hosts
+                    .iter()
+                    .map(|host| match host_pattern(host) {
+                        Some(domain) => format!("{host} (any one label under {domain})"),
+                        None => host.clone(),
+                    })
+                    .collect(),
+            ),
             (
                 "Sends requests to hosts the site names",
                 self.dynamic_hosts
@@ -1109,6 +1224,13 @@ impl Grants {
             (
                 "Comment types it inserts",
                 self.comment_types.iter().cloned().collect(),
+            ),
+            (
+                "Reads of comments",
+                self.comment_client
+                    .then(|| COMMENT_CLIENT.to_string())
+                    .into_iter()
+                    .collect(),
             ),
             (
                 "Files it places in the uploads folder",
@@ -1280,6 +1402,24 @@ impl Grants {
         if self.api_keys && !self.database.own.contains(API_KEYS) {
             return Err(format!(
                 "[rest] api_keys needs [database] own to name {API_KEYS}"
+            ));
+        }
+        if let Some(entry) = self
+            .hosts
+            .iter()
+            .find(|entry| entry.contains('*') && host_pattern(entry).is_none())
+        {
+            return Err(format!(
+                "[http] hosts {entry} is not a pattern: * stands in front of a domain of two labels or more that is no public suffix, as *.api.example.com"
+            ));
+        }
+        if let Some(entry) = self
+            .redirect_hosts
+            .iter()
+            .find(|entry| !redirect_entry(entry))
+        {
+            return Err(format!(
+                "[http] redirect_hosts {entry} is not a host name of two labels or more or a * pattern of a domain"
             ));
         }
         let named = self.actions.iter().chain(&self.filters);
@@ -1812,9 +1952,33 @@ impl Grants {
 
     /// A request to, or a redirect through, `host`, its case ignored.
     pub(crate) fn host(&self, host: &str) -> bool {
+        let host = host.to_ascii_lowercase();
         self.hosts
             .iter()
-            .any(|granted| granted.eq_ignore_ascii_case(host))
+            .any(|granted| host_matches(granted, &host))
+    }
+
+    /// Whether `location` is a place the extension may send a visitor to:
+    /// `https://` and a host of `[http] redirect_hosts`, read as a browser
+    /// reads it. The host runs to the first `/`, `?` or `#`, and a location
+    /// holding a space, a control character, a backslash (which a browser
+    /// reads as `/`), a byte past ASCII, user information (`@`), a port or
+    /// an address in place of a name is refused whole.
+    pub fn redirects_to(&self, location: &str) -> bool {
+        let Some(rest) = location.strip_prefix("https://") else {
+            return false;
+        };
+        let plain = location
+            .bytes()
+            .all(|b| (0x21..0x7f).contains(&b) && b != b'\\');
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = authority.to_ascii_lowercase();
+        plain
+            && redirect_name(&host)
+            && self
+                .redirect_hosts
+                .iter()
+                .any(|granted| host_matches(granted, &host))
     }
 
     /// The post type `name`, to register or read.

@@ -1091,3 +1091,108 @@ fn comment_post_is_given_php_s_arguments() {
         .find(|(key, _)| *key == Key::String("comment_date".into()));
     assert_eq!(date.unwrap().1, Value::String(Vec::new()));
 }
+
+/// Answers `pre_comment_approved` with `answer` and keeps what it was given.
+struct Approving(
+    hyscribe_phpser::Value,
+    std::sync::Mutex<Vec<(hyscribe_phpser::Value, hyscribe_phpser::Value)>>,
+);
+
+impl hyscribe_model::hooks::Dispatch for Approving {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "pre_comment_approved"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        args: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let mut seen = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        seen.push((value, args[0].clone()));
+        self.0.clone()
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+/// `pre_comment_approved` ends `wp_allow_comment()`: its answer is the
+/// stored status when it is one of PHP's (`hold` and `approve` as `wp_insert_comment()`
+/// reads them), any other answer leaves the status the options decided, and
+/// the callback is handed that status as a number and the comment's data
+/// with the IP address, the dates and the `filtered` mark but not the
+/// email address.
+#[tokio::test(flavor = "multi_thread")]
+async fn pre_comment_approved_sets_the_status() {
+    use hyscribe_phpser::Value;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    // What the options decide with no callback attached.
+    let baseline = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let kept = baseline.clone();
+    rolled_back(async |write| {
+        let id = submit(write, known(b"A held comment."), Commenter::default()).await;
+        *kept.lock().unwrap() = write.comment(id.unwrap()).await.unwrap().unwrap().approved;
+    })
+    .await;
+    let decided = baseline.lock().unwrap().clone();
+    let cases = [
+        (Value::Int(0), "0"),
+        (Value::Int(1), "1"),
+        (text("spam"), "spam"),
+        (text("trash"), "trash"),
+        (text("hold"), "0"),
+        (text("approve"), "1"),
+        (text("1"), "1"),
+        (text("0"), "0"),
+        (text("garbage"), decided.as_str()),
+        (Value::Int(2), decided.as_str()),
+        (Value::Bool(true), decided.as_str()),
+        (Value::Null, decided.as_str()),
+    ];
+    for (answer, stored) in cases {
+        let seen = std::sync::Arc::new(Approving(answer.clone(), Default::default()));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+        rolled_back(async |write| {
+            let comment = NewComment {
+                author_ip: b"192.0.2.7".to_vec(),
+                ..known(b"A held comment.")
+            };
+            let id = hyscribe_model::hooks::within(Some(dispatch), async {
+                submit(write, comment, Commenter::default()).await
+            })
+            .await
+            .unwrap();
+            let kept = write.comment(id).await.unwrap().unwrap();
+            assert_eq!(kept.approved, stored, "{answer:?}");
+        })
+        .await;
+        let seen = seen.1.lock().unwrap_or_else(|e| e.into_inner());
+        let (status, data) = &seen[0];
+        assert!(matches!(status, Value::Int(0 | 1)), "{status:?}");
+        assert_eq!(data.get_str("comment_author_IP"), Some(&text("192.0.2.7")));
+        assert_eq!(data.get_str("comment_author_email"), None);
+        assert_eq!(data.get_str("filtered"), Some(&Value::Bool(true)));
+        assert!(data.get_str("comment_date_gmt").is_some());
+    }
+}
+
+/// The REST API's create runs `wp_allow_comment()` too, so the filter
+/// reaches it, and a status it answers is stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn pre_comment_approved_reaches_the_rest_create() {
+    let answer = hyscribe_phpser::Value::String(b"spam".to_vec());
+    let seen = std::sync::Arc::new(Approving(answer, Default::default()));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    rolled_back(async |write| {
+        let id = hyscribe_model::hooks::within(Some(dispatch), async {
+            allow_and_insert_comment(write, context(), known(b"Via REST."), Commenter::default())
+                .await
+                .unwrap()
+                .unwrap()
+        })
+        .await;
+        assert_eq!(write.comment(id).await.unwrap().unwrap().approved, "spam");
+    })
+    .await;
+}

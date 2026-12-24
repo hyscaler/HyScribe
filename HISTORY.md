@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Host patterns, redirect hosts and comment filters for extensions
+
+- `[http] hosts` accepts `*.` and a domain of two labels or more (one label deep, never a public suffix or a known shared hosting domain), `[http] redirect_hosts` names the hosts an extension may send a visitor to (https only, no user information, port, address or control character, each its own item the administrator approves), and `pre_comment_approved` reaches extensions as a sensitive hook, with the commenter's IP address given to it and `preprocess_comment` only under `[comments] client`. Each is an item of ADR 0032, described in ADR 0034 (Proposed). `reference/rest` and the other goldens are unchanged; the comment filter follows `wp_allow_comment()`'s end as PHP orders it.
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

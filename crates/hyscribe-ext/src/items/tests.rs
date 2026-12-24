@@ -234,6 +234,7 @@ fn marked() -> Grants {
         post_writes: one(),
         hosts: one(),
         dynamic_hosts: true,
+        redirect_hosts: one(),
         schedules: one(),
         background: true,
         client: true,
@@ -275,6 +276,7 @@ fn marked() -> Grants {
         upload_folders: one(),
         serve_folders: one(),
         comment_types: one(),
+        comment_client: true,
         upload_handle: one(),
         set_cookies: one(),
         script_cookies: one(),
@@ -698,6 +700,28 @@ fn every_item_is_described() {
     );
     assert_eq!(described(&manifest, "nothing"), None);
     assert_eq!(described(&manifest, "nothing:x"), None);
+    let (heading, words) = said("http.hosts:*.api.example.com");
+    assert_eq!(heading, "Sends requests to");
+    assert!(
+        words.contains("any one label under api.example.com"),
+        "{words}"
+    );
+    assert!(words.contains("owners of that domain"), "{words}");
+    assert_eq!(said("http.hosts:www.google.com").1, "www.google.com");
+    let (heading, words) = said("http.redirect_hosts:*.auth.example.org");
+    assert_eq!(heading, "Sends visitors to");
+    assert!(
+        words.contains("any one label under auth.example.org"),
+        "{words}"
+    );
+    let (_, words) = said("http.redirect_hosts:pay.example.com");
+    assert_eq!(
+        words,
+        "https pages of pay.example.com, where it redirects a visitor"
+    );
+    assert!(cautious("http.redirect_hosts:pay.example.com", &|_, _| {
+        false
+    }));
 }
 
 /// The items shown unchecked until decided (ADR 0032's defaults): a copy

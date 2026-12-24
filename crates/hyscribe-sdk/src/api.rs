@@ -2257,10 +2257,42 @@ pub mod uploads {
     /// or visitors `[uploads] handle` names. It is `wp_handle_upload()` with
     /// `test_form` off and checks no nonce: the extension verifies its own
     /// form's nonce before it calls, as the caller of PHP's function does. The
-    /// `upload_mimes` and `wp_handle_upload` filters of other plugins are not
+    /// `upload_mimes` and `wp_check_filetype_and_ext` filters of other plugins
+    /// narrow what is let through (SDK 0.10), and the `wp_handle_upload` filter is not
     /// applied, and a call needs the site to be writable.
     pub fn handle_upload(tmp_name: &str, folder: &str) -> Result<Result<String, String>, SdkError> {
         wit::handle_upload(tmp_name, folder)
+    }
+
+    /// `wp_handle_sideload()` of `bytes` as the file `name` (SDK 0.10, `[uploads]
+    /// sideload`), kept in `folder`, one of `[uploads] folders` or below it,
+    /// never empty: PHP's array as JSON (`file` within the uploads folder,
+    /// `url`, `type`), or its `error` message. The bytes are kept as an
+    /// upload is kept: `wp_handle_sideload_prefilter`, `UPLOAD_MAX_SIZE`, the
+    /// real type against the name, no type that runs, a sanitized name made
+    /// unique. It counts against the 10 files and 16 MiB a request keeps.
+    pub fn sideload(
+        folder: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<Result<String, String>, SdkError> {
+        wit::sideload(folder, name, bytes)
+    }
+
+    /// `bytes` written as `path` (SDK 0.10, `[uploads] write`), a file right
+    /// inside one of `[uploads] folders` of a type the manifest names (`css`,
+    /// `js`, `json`, `txt`, `csv` or `map`), replacing the file there, for
+    /// the web to read: whether it was written (a file with the same bytes
+    /// is left alone). At most 4 MiB a file, 256 files and 32 MiB in all, and
+    /// 16 MiB of a request. The files stay when the extension is deleted
+    /// unless its `uninstall` deletes them with [`delete_file`].
+    pub fn put_file(path: &str, bytes: &[u8]) -> Result<bool, SdkError> {
+        wit::put_file(path, bytes)
+    }
+
+    /// The file `path` deleted (SDK 0.10): whether a plain file was there.
+    pub fn delete_file(path: &str) -> Result<bool, SdkError> {
+        wit::delete_file(path)
     }
 
     /// `media_handle_upload()` of that file attached to the post `post_id`,
@@ -2439,6 +2471,14 @@ pub mod comments {
     /// of PHP's `WP_Error` (`comment_duplicate`, `comment_flood`).
     pub fn new(commentdata: &str) -> Result<Result<u64, String>, SdkError> {
         wit::new(commentdata)
+    }
+
+    /// `wp_set_comment_status( $id, $status )` (SDK 0.10, `[comments]
+    /// status`), `status` being `hold`, `approve`, `spam` or `trash`:
+    /// whether the status changed. Only for a signed in user who may edit
+    /// that comment, never a visitor or the cron.
+    pub fn set_status(id: u64, status: &str) -> Result<bool, SdkError> {
+        wit::set_status(id, status)
     }
 }
 

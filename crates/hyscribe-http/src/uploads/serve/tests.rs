@@ -44,6 +44,9 @@ async fn uploads_are_served_never_run() {
         ("2026/11/page.html", b"<script>x()</script>"),
         ("2026/11/old.htm", b"<script>x()</script>"),
         ("2026/11/app.js", b"x();"),
+        ("2026/11/style.CSS", b"a{}"),
+        ("2026/11/data.json", b"{}"),
+        ("2026/11/app.js.map", b"{}"),
         ("2026/11/notes.txt", b"notes"),
         ("2026/11/doc.pdf", b"%PDF-"),
         ("2026/11/archive.zip", b"PK"),
@@ -92,11 +95,9 @@ async fn uploads_are_served_never_run() {
     for download in [
         "page.html",
         "old.htm",
-        "app.js",
         "run.php",
         "image.svg",
         "archive.zip",
-        "sheet.csv",
         "letter.docx",
         "captions.vtt",
     ] {
@@ -107,6 +108,26 @@ async fn uploads_are_served_never_run() {
         assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
         assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment");
         assert_eq!(headers["x-content-type-options"], "nosniff", "{download}");
+    }
+    // The style sheets, scripts and data an extension writes are shown with
+    // their own type, never sniffed into another.
+    for (shown, kind) in [
+        ("app.js", "text/javascript"),
+        ("sheet.csv", "text/csv"),
+        ("style.CSS", "text/css"),
+        ("data.json", "application/json"),
+        ("app.js.map", "application/json"),
+    ] {
+        let path = format!("/wp-content/uploads/2026/11/{shown}");
+        let response = get(&site, &path, None).await;
+        assert_eq!(response.status(), StatusCode::OK, "{shown}");
+        let headers = response.headers();
+        assert_eq!(headers[header::CONTENT_TYPE], kind, "{shown}");
+        assert!(
+            !headers.contains_key(header::CONTENT_DISPOSITION),
+            "{shown}"
+        );
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{shown}");
     }
     for missing in [
         "/wp-content/uploads/2026/11/.hidden.jpg",

@@ -51,11 +51,32 @@ pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option
         });
         return Some(Cow::Owned(given.collect()));
     }
+    if COMMENT_FILTERS.contains(&hook) && !grants.comment_client {
+        return Some(Cow::Owned(args.iter().map(without_ip).collect()));
+    }
     if hook.ends_with("_user_meta") {
         let key = args.get(2).and_then(Value::as_bytes).unwrap_or_default();
         grants.user_meta(&String::from_utf8_lossy(key)).ok()?;
     }
     Some(Cow::Borrowed(args))
+}
+
+/// The filters handed a new comment's data, whose `comment_author_IP` is the
+/// commenter's address: given to an extension with `[comments] client` only.
+const COMMENT_FILTERS: [&str; 2] = ["preprocess_comment", "pre_comment_approved"];
+
+/// `value` without the `comment_author_IP` of a comment's data.
+fn without_ip(value: &Value) -> Value {
+    match value {
+        Value::Array(entries) => Value::Array(
+            entries
+                .iter()
+                .filter(|(key, _)| *key != Key::String(b"comment_author_IP".to_vec()))
+                .cloned()
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 /// The filter whose answer says what type of comment is stored.

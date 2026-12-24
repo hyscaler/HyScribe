@@ -93,7 +93,7 @@ fn package() -> Vec<u8> {
 /// `bytes`' signature by key `seed`, for the test extension at `version`.
 fn signed(bytes: &[u8], seed: u8, version: &str) -> String {
     let claim = format!(
-        "hyscribe-package id=hyscribe-test version={version} sdk=0.9 sha256={} signed={}",
+        "hyscribe-package id=hyscribe-test version={version} sdk=0.10 sha256={} signed={}",
         sha256(bytes),
         now() - 60
     );
@@ -141,7 +141,7 @@ fn registry() -> (Served, hyscribe_fetch::Client) {
     let name = "v1/packages/hyscribe-test/hyscribe-test-0.1.0.hyx";
     served.put(&format!("{name}.minisig"), signed(&bytes, 11, "0.1.0"));
     let document = format!(
-        r#"{{"id":"hyscribe-test","versions":[{{"version":"0.1.0","sdk":"0.9","requires_hyscribe":"0.1.0","replaces":"hyscribe-test/hyscribe-test.php","replaces_versions":">=0.1","size":{},"sha256":"{sha}","released":{now},"page":"extensions/hyscribe-test/","revoked":null}}]}}"#,
+        r#"{{"id":"hyscribe-test","versions":[{{"version":"0.1.0","sdk":"0.10","requires_hyscribe":"0.1.0","replaces":"hyscribe-test/hyscribe-test.php","replaces_versions":">=0.1","size":{},"sha256":"{sha}","released":{now},"page":"extensions/hyscribe-test/","revoked":null}}]}}"#,
         bytes.len()
     );
     served.put(name, bytes);
@@ -557,7 +557,7 @@ async fn the_screen_says_why_the_registry_is_not_listed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_incompatible_upload_names_both_sdk_versions() {
     let test = Test::new(ON).await;
-    let wasm = hyscribe_testkit::hyx::importing("0.10.0", "unknown");
+    let wasm = hyscribe_testkit::hyx::importing("0.11.0", "unknown");
     let bytes = hyscribe_testkit::hyx::zip(&[
         ("hyscribe.ext.toml", MANIFEST.as_bytes(), true),
         ("extension.wasm", &wasm, true),
@@ -568,7 +568,7 @@ async fn an_incompatible_upload_names_both_sdk_versions() {
         .await;
     let (_, page) = test.confirm(&package_of(&page), PASSWORD, None).await;
     assert!(
-        page.contains("built for SDK 0.10.0, this HyScribe supports up to SDK 0.9"),
+        page.contains("built for SDK 0.11.0, this HyScribe supports up to SDK 0.10"),
         "{page}"
     );
     assert!(page.contains("Plugin installation failed."));
@@ -1044,7 +1044,7 @@ async fn attacks_install_nothing() {
     let other = signed(&bytes, 7, "0.2.0");
     let (_, page) = upload("hyscribe-test.hyx", &bytes, Some(&other)).await;
     assert!(
-        page.contains("its signature is for hyscribe-test 0.2.0 of SDK 0.9"),
+        page.contains("its signature is for hyscribe-test 0.2.0 of SDK 0.10"),
         "{page}"
     );
     assert!(test.files().is_empty());

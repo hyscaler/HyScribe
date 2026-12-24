@@ -4201,7 +4201,7 @@ async fn by_slug(
     let found = if feed_404 {
         // The guess uses the slug even if the main query would find a row.
         extensions::main_query::missing(site, query);
-        None
+        Ok(None)
     } else {
         let name = String::from_utf8_lossy(&name);
         let kind = match key {
@@ -4233,16 +4233,18 @@ async fn by_slug(
         } else {
             (visible(post).await, viewer)
         };
-        narrowed(site, query, post, viewer).await?
+        narrowed(site, query, post, viewer).await
     };
-    if let Some(post) = found {
-        if post.post_type == "attachment" {
-            return Ok(Some(Slug::Attachment(Box::new(post), key == "attachment")));
+    match found {
+        Ok(None) => {}
+        found => {
+            return found.map(|post| {
+                post.map(|post| match post.post_type.as_str() {
+                    "attachment" => Slug::Attachment(Box::new(post), key == "attachment"),
+                    _ => Slug::Post((key, post.id, post_type), Some(Box::new(post))),
+                })
+            });
         }
-        return Ok(Some(Slug::Post(
-            (key, post.id, post_type),
-            Some(Box::new(post)),
-        )));
     }
     // `wp_old_slug_redirect()` runs on `template_redirect` before
     // `redirect_canonical()`, which does the guessing.

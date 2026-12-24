@@ -4000,6 +4000,8 @@ async fn a_post_that_cannot_be_read_fails_the_request_that_reaches_it() {
         ("vars", "post_type=ext_product&p=851", 851),
         // The type's own lookup reads it.
         ("vars", "post_type=ext_product&name=book", 872),
+        // The main query of its slug reads it.
+        ("vars", "name=hello-world", 1),
         // No post has the name, and a post's name starts with it.
         ("vars", "name=item", 851),
     ] {

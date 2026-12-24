@@ -883,7 +883,7 @@ fn the_customizer_s_save_leaves_what_is_not_ported() {
     );
     // The action is a `$_GET` one: the manager is made, but nothing is posted.
     let target = format!("admin-ajax.php?action=customize_save&{new}");
-    assert_eq!(checked(&target, &nonce), Some(501));
+    assert_eq!(checked(&target, nonce), Some(501));
 }
 
 /// The users list's refusals of a role that may list users but not change

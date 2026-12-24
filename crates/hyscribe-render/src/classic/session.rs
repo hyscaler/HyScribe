@@ -83,7 +83,7 @@ impl Classic {
         let (url, label) = if scope.site.logged_in(0).is_some() {
             (self.logout_url(scope, args)?, "Log out")
         } else {
-            (self.login_url(scope, &args[..args.len().min(1)]), "Log in")
+            (self.login_url(scope, args.get(..1).unwrap_or(args)), "Log in")
         };
         let link = [
             &b"<a href=\""[..],

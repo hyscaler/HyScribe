@@ -82,9 +82,9 @@ impl Classic {
     /// none. An address, a comment, another default and the other arguments
     /// are not served.
     fn avatar(&self, scope: &Scope<'_>, args: &[Value]) -> Result<Value, Unserved> {
-        let id = match &args[0] {
-            Value::Int(id) => id.unsigned_abs(),
-            Value::String(id) if !id.is_empty() && id.iter().all(u8::is_ascii_digit) => {
+        let id = match args.first() {
+            Some(Value::Int(id)) => id.unsigned_abs(),
+            Some(Value::String(id)) if !id.is_empty() && id.iter().all(u8::is_ascii_digit) => {
                 std::str::from_utf8(id)
                     .ok()
                     .and_then(|id| id.parse().ok())

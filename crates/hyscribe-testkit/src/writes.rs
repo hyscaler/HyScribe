@@ -154,9 +154,12 @@ type Row = Vec<(String, Vec<u8>)>;
 type NewIds = BTreeMap<(&'static str, Vec<u8>), Vec<u8>>;
 
 /// Every table of [`TABLES`] (each row tagged with its table's name) and the
-/// clock, now and five seconds earlier, in one round trip.
+/// clock, now and five seconds earlier than now or than when `@asked` says the
+/// check began to wait for its turn, in one round trip.
 const SNAPSHOT: &str = "SELECT 'clock', UNIX_TIMESTAMP() AS unix, UTC_TIMESTAMP() AS utc, \
-    UNIX_TIMESTAMP() - 5 AS earlier, UTC_TIMESTAMP() - INTERVAL 5 SECOND AS earlier_utc; \
+    CAST(COALESCE(@asked, UNIX_TIMESTAMP()) AS SIGNED) - 5 AS earlier, \
+    UTC_TIMESTAMP() - INTERVAL (UNIX_TIMESTAMP() + 5 \
+    - CAST(COALESCE(@asked, UNIX_TIMESTAMP()) AS SIGNED)) SECOND AS earlier_utc; \
     SELECT 'wp_posts', wp_posts.* FROM wp_posts; \
     SELECT 'wp_postmeta', wp_postmeta.* FROM wp_postmeta; \
     SELECT 'wp_comments', wp_comments.* FROM wp_comments; \
@@ -780,6 +783,9 @@ pub async fn check_writes<T>(
     let mut conn = MySqlConnection::connect_with(&options(db))
         .await
         .map_err(|err| format!("{}: {err}", crate::NO_FIXTURE_DATABASE))?;
+    // The test's clock may be read before the wait. Unset, the run's start counts.
+    let asked = sqlx::raw_sql("SET @asked = UNIX_TIMESTAMP()");
+    asked.execute(&mut conn).await.ok();
     let turn = TURN.lock().await;
     let ours = changed_rows(&mut conn, setup, action).await?;
     drop(turn);

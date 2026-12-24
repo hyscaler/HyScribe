@@ -108,6 +108,8 @@ fn with_saves(sql: &[&str], test: impl AsyncFnOnce(&Writer, &Settings)) {
 
 /// [`with_saves`] for an installation in `home`.
 fn with_saves_in(home: &Path, sql: &[&str], test: impl AsyncFnOnce(&Writer, &Settings)) {
+    // Its commits follow the process-wide cache settings.
+    let _cache = lock_cache();
     saves_with(
         &sql.iter()
             .map(std::string::ToString::to_string)

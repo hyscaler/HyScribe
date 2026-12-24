@@ -647,6 +647,10 @@ async fn terms_are_found_by_text_and_by_place_in_the_tree() {
     );
     assert_eq!(ids(",\"slug\":\"!!!\""), found("[]"));
     assert_eq!(ids(",\"slug\":[]"), all);
+    assert_eq!(ids(",\"slug\":\"\""), all);
+    assert_eq!(ids(",\"slug\":null"), all);
+    assert_eq!(ids(",\"name\":\"\""), all);
+    assert_eq!(ids(",\"name\":null"), all);
     assert_eq!(ids(",\"name\":\"PARENT\""), found("[811]"));
     assert_eq!(ids(",\"name\":[\"parent\",\"EMPTY\"]"), found("[813,811]"));
     assert_eq!(ids(",\"name\":\"Child\",\"slug\":\"parent\""), found("[]"));

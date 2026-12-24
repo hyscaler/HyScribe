@@ -12,17 +12,17 @@ use hyscribe_model::{Post, Term, User};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use super::inline_script::inline_script_tag;
-use super::navigation::navigation_markup;
+use super::navigation::{navigation_markup, paginate_links_tag};
+use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
 use crate::content::wp_link_pages;
 use crate::core_blocks::{Look, Style, Thread, comments_open_at, open_comment_form};
 use crate::excerpt::EXCERPT_LENGTH;
-use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, wptexturize};
+use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, wptexturize};
 use crate::media::Loading;
 use crate::permalinks::{Permalinks, author_posts_url, feed_link, permalink, term_link};
 use crate::post::{post_class, the_title};
-use crate::query_pagination::{is_single, link, pagenum};
 use crate::site::{Archive, Request, Site};
 use crate::template::Renderer;
 use crate::title::archive_title;
@@ -44,7 +44,7 @@ impl Classic {
 
     /// `$authordata`: the global post's author once `setup_postdata()` has
     /// run, else `queried`, the author archive's user.
-    fn authordata(
+    pub(super) fn authordata(
         &self,
         site: &dyn Site,
         request: &Request,
@@ -307,53 +307,37 @@ impl Classic {
                 .concat()
             }
             ("the_archive_description", 0..=2) => {
-                // Of a term, only one without a description is ported; an
-                // author's is `$authordata`'s, as is.
-                match &request.archive {
-                    Some(Archive::Term(_, Some(term))) if !term.description.is_empty() => {
-                        return Err(Unserved);
-                    }
-                    Some(Archive::Author(_, queried)) => {
-                        let user = self.authordata(site, request, queried);
-                        match user.filter(|user| !user.description.is_empty()) {
-                            Some(user) => [
-                                text(0).unwrap_or_default(),
-                                user.description,
-                                text(1).unwrap_or_default(),
-                            ]
-                            .concat(),
-                            None => Vec::new(),
-                        }
-                    }
-                    _ => Vec::new(),
+                // An author's is `$authordata`'s, as is; a term's goes
+                // through the display filters.
+                let description = match &request.archive {
+                    Some(Archive::Author(_, queried)) => self
+                        .authordata(site, request, queried)
+                        .map_or_else(Vec::new, |user| user.description),
+                    _ => self.queried_term_description(request),
+                };
+                match description.is_empty() {
+                    true => Vec::new(),
+                    false => [
+                        text(0).unwrap_or_default(),
+                        description,
+                        text(1).unwrap_or_default(),
+                    ]
+                    .concat(),
                 }
             }
             ("previous_posts_link", 0 | 1) => {
-                let paged = paged(request);
-                if is_single(request) || paged <= 1 {
-                    return Ok(Vec::new());
-                }
-                let label = label(args, b"&laquo; Previous Page");
-                let href = pagenum(site, request, paged - 1);
-                let attributes = apply_filters("previous_posts_link_attributes", Vec::new(), &[]);
-                link(&href, &attributes, &encode_ampersands(&label, false))
+                self.posts_link(scope, args, false).unwrap_or_default()
             }
-            ("next_posts_link", 0..=2) => {
-                let max = args.get(1).map_or(0, Value::to_int);
-                let max = if max == 0 {
-                    request.max_pages as i64
-                } else {
-                    max
-                };
-                let next = paged(request).max(1) + 1;
-                if is_single(request) || next as i64 > max {
-                    return Ok(Vec::new());
-                }
-                let label = label(args, b"Next Page &raquo;");
-                let href = pagenum(site, request, next);
-                let attributes = apply_filters("next_posts_link_attributes", Vec::new(), &[]);
-                link(&href, &attributes, &encode_ampersands(&label, false))
+            ("next_posts_link", 0..=2) => self.posts_link(scope, args, true).unwrap_or_default(),
+            ("single_post_title", 0..=2) if args.get(1).is_none_or(|d| !d.is_empty()) => {
+                self.single_post_title(scope, args).to_php_string()
             }
+            ("single_term_title", 0..=2) if args.get(1).is_none_or(|d| !d.is_empty()) => {
+                self.single_term_title(scope, args).to_php_string()
+            }
+            ("the_author_posts_link", 0) => self.author_posts_link(scope),
+            ("comments_number", 0..=3) => self.comments_number(scope, args)?,
+            ("the_privacy_policy_link", 0..=2) => self.privacy_policy_link(scope, args),
             // A tag that answers a value prints it, as `echo` would.
             _ => {
                 return self
@@ -451,7 +435,34 @@ impl Classic {
                 let args: [&dyn std::any::Any; 2] = [&id, &nicename];
                 string(apply_filters("author_link", link, &args))
             }
-            _ => return Err(Unserved),
+            ("paginate_links", [] | [_]) => paginate_links_tag(scope, args.first())?,
+            ("found_posts", []) => Value::Int(request.found_posts as i64),
+            ("get_year_link" | "get_month_link" | "get_day_link", _) => {
+                self.date_link(scope, name, args)?
+            }
+            ("get_pagenum_link", [_] | [_, _]) => self.pagenum_link(scope, args)?,
+            ("get_previous_posts_link", [] | [_]) => self
+                .posts_link(scope, args, false)
+                .map_or(Value::Null, string),
+            ("get_next_posts_link", [] | [_] | [_, _]) => self
+                .posts_link(scope, args, true)
+                .map_or(Value::Null, string),
+            ("single_post_title", [] | [_] | [_, _])
+                if args.get(1).is_some_and(Value::is_empty) =>
+            {
+                self.single_post_title(scope, args)
+            }
+            ("single_term_title", [] | [_] | [_, _])
+                if args.get(1).is_some_and(Value::is_empty) =>
+            {
+                self.single_term_title(scope, args)
+            }
+            ("term_description", []) => string(self.queried_term_description(request)),
+            ("get_the_author_posts_link", []) => string(self.author_posts_link(scope)),
+            ("get_the_privacy_policy_link", [] | [_] | [_, _]) => {
+                string(self.privacy_policy_link(scope, args))
+            }
+            _ => return text_tag(name, args).unwrap_or(Err(Unserved)),
         })
     }
 
@@ -523,7 +534,7 @@ impl Classic {
 
     /// `$authordata` as the template tags read it: the queried author's on
     /// their archive until a post is set up.
-    fn author(&self, site: &dyn Site, request: &Request) -> Option<User> {
+    pub(super) fn author(&self, site: &dyn Site, request: &Request) -> Option<User> {
         let queried = match &request.archive {
             Some(Archive::Author(_, queried)) => queried.clone(),
             _ => None,

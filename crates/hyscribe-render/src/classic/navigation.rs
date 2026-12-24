@@ -124,7 +124,7 @@ impl Classic {
         if kind != b"plain" && kind != b"array" {
             return Err(Unserved);
         }
-        let links = paginate_links(scope, &args)?;
+        let links = paginate_links(scope, &args)?.join(&b'\n');
         let text = |name| arg(&args, name).to_php_string();
         navigation_markup(
             &links,
@@ -189,7 +189,7 @@ impl Classic {
 /// `get_pagenum_link()`'s base and format, the request's query on every
 /// link. A `base`, `format`, `total`, `current` or `add_args` of its own is
 /// not ported.
-fn paginate_links(scope: &Scope<'_>, args: &[(String, Value)]) -> Result<Vec<u8>, Unserved> {
+fn paginate_links(scope: &Scope<'_>, args: &[(String, Value)]) -> Result<Vec<Vec<u8>>, Unserved> {
     let (site, request) = (scope.site, scope.request);
     // The format of `index.php` permalinks is not ported.
     if Permalinks::of(site).index() {
@@ -269,5 +269,54 @@ fn paginate_links(scope: &Scope<'_>, args: &[(String, Value)]) -> Result<Vec<u8>
         let href = href(current + 1, false);
         links.push(anchor("next page-numbers", href, &text("next_text")));
     }
-    Ok(links.join(&b'\n'))
+    Ok(links)
+}
+
+/// `paginate_links( $args )` as a tag: the links of the main query's pages as
+/// the `type` says, none for one page.
+pub(super) fn paginate_links_tag(
+    scope: &Scope<'_>,
+    given: Option<&Value>,
+) -> Result<Value, Unserved> {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let defaults = [
+        ("aria_current", text("page")),
+        ("show_all", Value::Bool(false)),
+        ("prev_next", Value::Bool(true)),
+        ("prev_text", text("&laquo; Previous")),
+        ("next_text", text("Next &raquo;")),
+        ("end_size", Value::Int(1)),
+        ("mid_size", Value::Int(2)),
+        ("type", text("plain")),
+        ("add_fragment", text("")),
+        ("before_page_number", text("")),
+        ("after_page_number", text("")),
+    ];
+    let args = parsed(given, &defaults)?;
+    let kind = arg(&args, "type").to_php_string();
+    if scope.request.max_pages < 2 {
+        return Ok(Value::Null);
+    }
+    let links = paginate_links(scope, &args)?;
+    Ok(match &kind[..] {
+        b"array" => Value::Array(
+            links
+                .into_iter()
+                .enumerate()
+                .map(|(at, link)| (Key::Int(at as i64), Value::String(link)))
+                .collect(),
+        ),
+        b"list" => {
+            let items = links.join(&b"</li>\n\t<li>"[..]);
+            Value::String(
+                [
+                    &b"<ul class='page-numbers'>\n\t<li>"[..],
+                    &items,
+                    b"</li>\n</ul>\n",
+                ]
+                .concat(),
+            )
+        }
+        _ => Value::String(links.join(&b'\n')),
+    })
 }

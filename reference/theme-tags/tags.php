@@ -184,6 +184,64 @@ add_filter(
 			$at = 'post:' . get_the_ID() . ':';
 			$print( $at . 'comment_form:tt1', fn() => comment_form( array( 'title_reply' => 'Leave a comment', 'title_reply_before' => '<h2 id="reply-title" class="comment-reply-title">', 'title_reply_after' => '</h2>' ) ) );
 		}
+		// The tags of the archive, term, author, link and text helpers, the
+		// last of which read no page.
+		$put( 'is_customize_preview', $bool( is_customize_preview() ) );
+		foreach ( array( '961', 'Header', 'header', 'footer', '962', 'nope', '', '1' ) as $menu ) {
+			$put( "is_nav_menu:$menu", $bool( is_nav_menu( $menu ) ) );
+		}
+		$put( 'found_posts', $wp_query->found_posts );
+		$put( 'single_post_title', serialize( single_post_title( 'Title: ', false ) ) );
+		$print( 'single_post_title:print', fn() => single_post_title( '> ' ) );
+		$put( 'single_term_title', serialize( single_term_title( 'Term: ', false ) ) );
+		$print( 'single_term_title:print', fn() => single_term_title() );
+		$put( 'term_description', term_description() );
+		$put( 'get_year_link', get_year_link( 2026 ) );
+		$put( 'get_month_link', get_month_link( 2026, 3 ) );
+		$put( 'get_day_link', get_day_link( 2026, 11, 2 ) );
+		foreach ( array( 1, 2, 5 ) as $page ) {
+			$put( "get_pagenum_link:$page", get_pagenum_link( $page ) );
+		}
+		$put( 'get_previous_posts_link', serialize( get_previous_posts_link() ) );
+		$put( 'get_previous_posts_link:label', serialize( get_previous_posts_link( 'Back & forth' ) ) );
+		$put( 'get_next_posts_link', serialize( get_next_posts_link() ) );
+		$put( 'get_next_posts_link:max', serialize( get_next_posts_link( 'More <b>posts</b>', 2 ) ) );
+		$put( 'paginate_links', serialize( paginate_links() ) );
+		$put( 'paginate_links:list', serialize( paginate_links( array( 'type' => 'list', 'prev_text' => 'Back', 'next_text' => 'On' ) ) ) );
+		$put( 'paginate_links:array', serialize( paginate_links( array( 'type' => 'array', 'show_all' => true, 'before_page_number' => '#' ) ) ) );
+		$put( 'paginate_links:ends', serialize( paginate_links( array( 'end_size' => 0, 'mid_size' => 0, 'prev_next' => false, 'add_fragment' => '#top' ) ) ) );
+		$put( 'paginate_links:odd', serialize( paginate_links( array( 'type' => 'nope', 'mid_size' => -3 ) ) ) );
+		$print( 'the_privacy_policy_link', fn() => the_privacy_policy_link( '<p>', '</p>' ) );
+		$put( 'get_the_privacy_policy_link', get_the_privacy_policy_link() );
+		while ( have_posts() ) {
+			the_post();
+			$at = 'post:' . get_the_ID() . ':';
+			$print( $at . 'the_author_posts_link', fn() => the_author_posts_link() );
+			$put( $at . 'get_the_author_posts_link', get_the_author_posts_link() );
+			$print( $at . 'comments_number', fn() => comments_number() );
+			$print( $at . 'comments_number:words', fn() => comments_number( 'none', 'one', '% many' ) );
+		}
+		$texts = array( '', 'One two three four five six', "<p>Some <b>bold</b>\ttext,\nwith   spaces & more</p>", 'Ends here' );
+		foreach ( $texts as $at => $text ) {
+			$put( "wp_trim_words:$at", serialize( wp_trim_words( $text ) ) );
+			$put( "wp_trim_words:$at:3", serialize( wp_trim_words( $text, 3 ) ) );
+			$put( "wp_trim_words:$at:2:more", serialize( wp_trim_words( $text, 2, ' [...]' ) ) );
+			$put( "wp_trim_words:$at:0", serialize( wp_trim_words( $text, 0 ) ) );
+			$put( "wp_trim_words:$at:-1", serialize( wp_trim_words( $text, -1 ) ) );
+		}
+		$autop = array( "One\n\nTwo\nthree", '<div>Block</div>text', "<pre>a\n\nb</pre>\n\nc", '   ', "A<br />\n<br />B" );
+		foreach ( $autop as $at => $text ) {
+			$put( "wpautop:$at", wpautop( $text ) );
+			$put( "wpautop:$at:nobr", wpautop( $text, false ) );
+		}
+		$emails = array( 'a@b.co', 'a@b', 'x.y+z@sub.example.com', 'a b@example.com', '@example.com', 'a@-b.com', '', 'ab@c.d' );
+		foreach ( $emails as $at => $email ) {
+			$put( "is_email:$at", serialize( is_email( $email ) ) );
+		}
+		foreach ( array( 0, 5, 1234, 1234567, -9876543, '12', true ) as $at => $number ) {
+			$put( "number_format_i18n:$at", number_format_i18n( $number ) );
+			$put( "number_format_i18n:$at:2", number_format_i18n( $number, 2 ) );
+		}
 		foreach ( array( 1, 750 ) as $user ) {
 			wp_set_current_user( $user );
 			while ( have_posts() ) {

@@ -20,16 +20,19 @@ use crate::post::{body_classes, page_template_slug};
 use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
+mod archives;
 mod inline_script;
 mod mods;
 mod navigation;
 mod search_form;
 mod sidebars;
 mod tags;
+mod text;
 
 pub use mods::Mods;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
+pub use text::{TEXT_TAGS, text_tag};
 
 /// A tag this host does not serve, or arguments it does not port.
 #[derive(Debug, PartialEq, Eq)]
@@ -225,6 +228,8 @@ impl Classic {
             },
             // The front end, in English.
             "is_rtl" => false,
+            // The Customizer is not served: nothing is a preview of it.
+            "is_customize_preview" => false,
             "has_nav_menu" => match args {
                 [location] => {
                     let location = location.to_php_string();
@@ -232,6 +237,10 @@ impl Classic {
                     let has = registered && has_location(site, &location);
                     apply_filters("has_nav_menu", has, &[&location])
                 }
+                _ => return Err(Unserved),
+            },
+            "is_nav_menu" => match args {
+                [menu] => archives::is_nav_menu(site, menu),
                 _ => return Err(Unserved),
             },
             "is_active_sidebar" => match args {

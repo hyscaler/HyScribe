@@ -64,3 +64,6 @@ INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, comment_au
     'A reply.', 0, '1', '', 'comment', 1, 0),
   (962, 1, 'Second', 'second@example.test', 'https://second.test/', '127.0.0.1', '2026-10-29 09:00:00',
     '2026-10-29 09:00:00', 'Another comment.', 0, '1', '', 'comment', 0, 0);
+-- The default category's description, which the archive tags print through
+-- the term description filters.
+UPDATE wp_term_taxonomy SET description = 'A "quoted" <b>note</b> & more.\n\nSecond <script>x</script> paragraph.' WHERE term_taxonomy_id = 1;

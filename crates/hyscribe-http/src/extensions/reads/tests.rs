@@ -427,6 +427,10 @@ async fn taxonomies_are_discovered() {
     assert_eq!(said("taxonomy_exists", "[\"category\"]"), "true");
     assert_eq!(said("taxonomy_exists", "[\"ext_kind\"]"), "true");
     assert_eq!(said("taxonomy_exists", "[\"nope\"]"), "false");
+    assert_eq!(said("is_taxonomy_hierarchical", "[\"category\"]"), "true");
+    assert_eq!(said("is_taxonomy_hierarchical", "[\"ext_kind\"]"), "true");
+    assert_eq!(said("is_taxonomy_hierarchical", "[\"post_tag\"]"), "false");
+    assert_eq!(said("is_taxonomy_hierarchical", "[\"nope\"]"), "false");
     assert_eq!(
         said("get_taxonomy", "[\"post_tag\"]"),
         r#"{"name":"post_tag","label":"Tags","singular_name":"Tag","object_type":["post"],"hierarchical":false,"publicly_queryable":true,"_builtin":true}"#

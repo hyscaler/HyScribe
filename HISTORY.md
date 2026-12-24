@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Archive, term, author, link and text tags for classic themes and plugins
+
+- The tags of the issue's lists that have a core function in HyScribe already use it: the date archive links, the pagination links, the term description filters of the term description block, the authors' links and the privacy policy page. `paginate_links()` serves its `type` and the arguments the pagination tag has; a `base`, `format`, `total`, `current` or `add_args` of its own still answers not served.
+- A draft page a visitor asks for is the queried object PHP counts and titles (`found_posts`, `single_post_title()`) though it shows a 404; the host does not hand a template its title.
+- The text helpers read no page, so an extension's `context.get` takes them too, with no grant.
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

@@ -1210,3 +1210,46 @@ fn the_conditional_tags_name_a_post_or_a_term() {
         Ok(false)
     );
 }
+
+/// The text helpers answer as PHP does (`reference/theme-tags/tags.php`
+/// records them over the pages), and refuse what they do not port.
+#[test]
+fn text_helpers_answer_and_refuse() {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let call = |name: &str, args: &[Value]| text_tag(name, args);
+    assert_eq!(call("nope", &[]), None);
+    assert_eq!(
+        call(
+            "wp_trim_words",
+            &[text("a b c"), Value::Int(2), Value::Null]
+        ),
+        Some(Ok(text("a b&hellip;")))
+    );
+    assert_eq!(
+        call("wp_trim_words", &[text("a b c"), Value::Int(2), text("!")]),
+        Some(Ok(text("a b!")))
+    );
+    assert_eq!(call("wp_trim_words", &[Value::Int(1)]), Some(Err(Unserved)));
+    assert_eq!(
+        call("wpautop", &[text("a\nb"), Value::Bool(false)]),
+        Some(Ok(text("<p>a\nb</p>\n")))
+    );
+    assert_eq!(
+        call("is_email", &[text("a@b.co")]),
+        Some(Ok(text("a@b.co")))
+    );
+    assert_eq!(call("is_email", &[text("a")]), Some(Ok(Value::Bool(false))));
+    let number =
+        |value: Value, decimals: i64| call("number_format_i18n", &[value, Value::Int(decimals)]);
+    assert_eq!(
+        number(Value::Int(1234567), 2),
+        Some(Ok(text("1,234,567.00")))
+    );
+    assert_eq!(number(text("-12"), 0), Some(Ok(text("-12"))));
+    assert_eq!(number(Value::Bool(true), 0), Some(Ok(text("1"))));
+    assert_eq!(number(Value::Null, 0), Some(Ok(text("0"))));
+    assert_eq!(number(text("1.5"), 0), Some(Err(Unserved)));
+    assert_eq!(number(text(""), 0), Some(Err(Unserved)));
+    assert_eq!(number(text("99999999999999999999"), 0), Some(Err(Unserved)));
+    assert_eq!(number(Value::Array(Vec::new()), 0), Some(Err(Unserved)));
+}

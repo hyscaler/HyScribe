@@ -1,6 +1,6 @@
 # Writing a HyScribe plugin in Go
 
-This guide builds one complete plugin, `hyscribe-hello-go`, from an empty folder to an installed, activated and tested extension. It has a content filter, a shortcode, a `wp_head` action, a style, a settings page, REST routes and a small table of its own, the same features as the [Rust plugin guide](../rust/plugins.md). Every code sample here is from that plugin, and every step was run: the plugin was built with TinyGo, packaged, installed into a HyScribe built from this repository over the default install fixture, activated, and each feature was checked over HTTP. The last section, [Themes in Go](#themes-in-go), covers a small classic theme built the same way. The full source is in the [appendix](#appendix-the-full-source-of-hyscribe-hello-go).
+This guide builds one complete plugin, `hyscribe-hello-go`, from an empty folder to an installed, activated and tested extension. It has a content filter, a shortcode, a `wp_head` action, a style, a settings page, REST routes and a small table of its own, the same features as the [Rust plugin guide](../rust/plugins.md). Every code sample here is from that plugin, and every step was run: the plugin was built with TinyGo, packaged, installed into a HyScribe built from this repository over the default install fixture, activated, and each feature was checked over HTTP. A small classic theme built the same way has its own guide, [Writing a HyScribe theme in Go](themes.md). The full source is in the [appendix](#appendix-the-full-source-of-hyscribe-hello-go).
 
 Go works, with caveats that are listed in [Limits of Go here](#15-limits-of-go-here). It needs no change to the host and no WASI shim, which is the main finding, so read the next section first. You should know how WordPress plugins work and a little Go. For the manifest, grants, limits, signing and debugging, which are the same for every language, this guide points at the Rust guide instead of repeating it.
 
@@ -486,7 +486,7 @@ Both plugins were built from the sources in their guides (the Rust one with its 
 
 - The first request pays about 140 ms for Go against 123 ms for Rust, which fits a bigger module to compile; it does not repeat while the service runs
 - Once loaded, the two cost the same per call, a few tenths of a millisecond a request. The host's instantiation and the SDK calls, not the language, dominate
-- The Go component is 63,000 bytes larger. Most of it is the standard library's `encoding/json` and the `reflect` it needs; the theme in the last section, which parses no JSON, is 51,412 bytes. A plugin that builds and reads its few JSON shapes by hand would be much smaller
+- The Go component is 63,000 bytes larger. Most of it is the standard library's `encoding/json` and the `reflect` it needs; the theme of [Writing a HyScribe theme in Go](themes.md), which parses no JSON, is 51,412 bytes. A plugin that builds and reads its few JSON shapes by hand would be much smaller
 
 ## 14. Install and activate
 
@@ -557,34 +557,7 @@ These would make Go, and every other language, easier:
 
 ## Themes in Go
 
-A classic theme is built the same way, from the same module, with the `theme` world of the SDK: the component exports `hyscribe:sdk/guest@0.9.0` and `hyscribe:sdk/theme-guest@0.9.0`, the latter with one function, `render(file)`, that returns the bytes of the template file the host picked. The example, `hyscribe-hello-classic-go`, is in the appendix, builds with `./build.sh theme out`, and was activated and rendered by a HyScribe built from this repository.
-
-What a classic theme needs, in Go:
-
-- **The exports.** `hs.ExportTheme(plugin, render)` is `hs.Export` plus the `render` export. `Init` registers the theme's hooks and lists its template files with `hs.ListTemplates("index.php", "single.php", "header.php", "footer.php")`; the host resolves WordPress's template hierarchy over that list, as `locate_template()` does over files
-- **The manifest.** `kind = "theme"`, `id`, `sdk`, `compatibility`, `license`, the options it may use and the hooks it adds. No `replaces`, `name` or `description`: a theme's headers are in `public/style.css`, as PHP reads them. The theme's is [in the appendix](#appendix-the-full-source-of-hyscribe-hello-go); the full rules are in the [Rust theme guide](../rust/themes.md#what-a-package-holds)
-- **Setup.** `functions.php` is a callback on `after_setup_theme`, which calls `hs.AddThemeSupport("title-tag", "")` and the other features by their WordPress names (the example adds `title-tag`, `post-thumbnails`, `automatic-feed-links` and `html5`)
-- **Templates.** Each file is a Go function that asks the host for the page's pieces in the order PHP's file would call them and joins the strings. `hs.Print(name, args...)` runs a template tag and answers the bytes PHP prints: `wp_head`, `wp_footer`, `body_class`, `post_class`, `the_content`, `the_excerpt`, `get_permalink`, `get_the_title`, `home_url`, `get_bloginfo`. Tags that answer markup (`wp_head`, `the_content`) are printed as they are; tags that answer text (`get_the_title`, `get_permalink`) must be escaped, with `text.EscHTML` or `text.EscAttr`. Tags that need arguments take them as `hs.Text`: `home_url` with `"/"`, `get_bloginfo` with `"name"`. Without them the host answers `not served by this host yet`
-- **The loop.** `hs.HavePosts()` and `hs.ThePost()` are `have_posts()` and `the_post()`
-- **Header and footer.** `hs.Part(hs.Header)` and `hs.Part(hs.Footer)` are `get_header()` and `get_footer()`: they fire the actions and answer the file to render, found among the files the theme listed. The example's `framed` renders it around the body
-
-The component of the theme is 51,412 bytes and its `.hyx` 36,312 bytes. Installing is the Rust theme guide's: `hyscribe plugin install` refuses a theme, so unpack the package into `themes/hyscribe-hello-classic-go/`, restart the service, and activate. The Themes screen of the build used here did not list the theme, so it was activated by hand as that guide describes: copy `hyscribe.ext.toml` to `approved.ext.toml` in the theme's folder, set the `template` and `stylesheet` options to the theme's id, flush the cache and run with `PAGE_CACHE=off` while developing. Then:
-
-```
-$ curl -s "http://127.0.0.1:18471/?p=1" | sed -n '/<body/,/<\/footer/p'
-<body class="wp-singular post-template-default single single-post postid-1 single-format-standard wp-theme-hyscribe-hello-classic-go">
-<header class="site-header"><a href="http://127.0.0.1:18471/">HyScribe Default Install</a></header>
-<main>
-<article class="post-1 post type-post status-publish format-standard hentry category-uncategorized">
-<h1 class="entry-title">Hello world!</h1>
-<div class="entry-content"><p>...</p>
-</div>
-</article>
-</main>
-<footer class="site-footer">Built with Go on HyScribe.</footer>
-```
-
-The theme's stylesheet answers 200 at `/wp-content/themes/hyscribe-hello-classic-go/style.css`, and the index template listed the post on the front page. What was not tried: menus, widget areas, the 404 and search templates, comments, a child theme and the Customizer. Their SDK calls are generated in `internal/hyscribe/sdk/` (`template`, `theme-setup`, `customize`) and would be called as `hs.Print` and `hs.AddThemeSupport` are. A block theme is only files and needs no language.
+A classic theme is built from this same module with the `theme` world of the SDK. It has its own guide: [Writing a HyScribe theme in Go](themes.md). Its source (`theme/`) is in that guide's appendix; `hs/theme.go` and `build.sh`, which it shares with this plugin, stay in the appendix below.
 
 ## Where to go next
 
@@ -1664,196 +1637,3 @@ sha256sum "$hyx" >&2
 ```
 
 </details>
-
-<details>
-<summary>theme/main.go (the classic theme)</summary>
-
-```go
-// SPDX-License-Identifier: AGPL-3.0-or-later
-
-// HyScribe Hello Classic (Go): a small classic theme whose templates are Go.
-package main
-
-import (
-	"errors"
-
-	"example.com/hyscribe-hello-go/hs"
-	"example.com/hyscribe-hello-go/text"
-)
-
-const (
-	cbSetup uint32 = iota
-	cbStyles
-)
-
-func main() {}
-
-func init() {
-	hs.ExportTheme(hs.Plugin{
-		Init: func() error {
-			if err := hs.AddAction("after_setup_theme", cbSetup, 10, 0); err != nil {
-				return err
-			}
-			if err := hs.AddAction("wp_enqueue_scripts", cbStyles, 10, 0); err != nil {
-				return err
-			}
-			return hs.ListTemplates("index.php", "single.php", "header.php", "footer.php")
-		},
-		Callbacks: []hs.Callback{
-			cbSetup: func([]hs.Value) (hs.Value, error) {
-				for _, feature := range []string{"title-tag", "post-thumbnails", "automatic-feed-links"} {
-					if err := hs.AddThemeSupport(feature, ""); err != nil {
-						return hs.Null(), err
-					}
-				}
-				return hs.Null(), hs.AddThemeSupport("html5", `["search-form","comment-form","comment-list","gallery","caption","style","script"]`)
-			},
-			cbStyles: func([]hs.Value) (hs.Value, error) {
-				return hs.Null(), hs.EnqueueStyle("hello-go-style", "style.css", "0.1.0", "")
-			},
-		},
-	}, render)
-}
-
-// render is called with the file the host picked from the template
-// hierarchy, over the files init listed.
-func render(file string) (string, error) {
-	switch file {
-	case "index.php":
-		return framed(index)
-	case "single.php":
-		return framed(single)
-	case "header.php":
-		return header()
-	case "footer.php":
-		return footer()
-	}
-	return "", errors.New("no template " + file)
-}
-
-// framed is get_header(), the body and get_footer().
-func framed(body func() (string, error)) (string, error) {
-	out := ""
-	if file := hs.Part(hs.Header); file != "" {
-		h, err := render(file)
-		if err != nil {
-			return "", err
-		}
-		out += h
-	}
-	b, err := body()
-	if err != nil {
-		return "", err
-	}
-	out += b
-	if file := hs.Part(hs.Footer); file != "" {
-		f, err := render(file)
-		if err != nil {
-			return "", err
-		}
-		out += f
-	}
-	return out, nil
-}
-
-// tags runs template tags one after the other and stops at the first error.
-type tags struct{ err error }
-
-func (t *tags) print(name string, args ...string) string {
-	if t.err != nil {
-		return ""
-	}
-	values := make([]hs.Value, len(args))
-	for i, a := range args {
-		values[i] = hs.Text(a)
-	}
-	s, err := hs.Print(name, values...)
-	t.err = err
-	return s
-}
-
-func header() (string, error) {
-	var t tags
-	out := "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\" />\n" +
-		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n" +
-		t.print("wp_head") + "</head>\n<body " + t.print("body_class") + ">\n" + t.print("wp_body_open") +
-		"<header class=\"site-header\"><a href=\"" + text.EscAttr(t.print("home_url", "/")) + "\">" +
-		text.EscHTML(t.print("get_bloginfo", "name")) + "</a></header>\n<main>\n"
-	return out, t.err
-}
-
-func footer() (string, error) {
-	var t tags
-	out := "</main>\n<footer class=\"site-footer\">Built with Go on HyScribe.</footer>\n" + t.print("wp_footer") + "</body>\n</html>\n"
-	return out, t.err
-}
-
-func index() (string, error) {
-	var t tags
-	out := ""
-	for hs.HavePosts() {
-		hs.ThePost()
-		out += "<article " + t.print("post_class") + ">\n<h2 class=\"entry-title\"><a href=\"" +
-			text.EscAttr(t.print("get_permalink")) + "\">" + text.EscHTML(t.print("get_the_title")) +
-			"</a></h2>\n<div class=\"entry-summary\">" + t.print("the_excerpt") + "</div>\n</article>\n"
-	}
-	if out == "" {
-		out = "<p>Nothing here yet.</p>\n"
-	}
-	return out, t.err
-}
-
-func single() (string, error) {
-	var t tags
-	out := ""
-	for hs.HavePosts() {
-		hs.ThePost()
-		out += "<article " + t.print("post_class") + ">\n<h1 class=\"entry-title\">" +
-			text.EscHTML(t.print("get_the_title")) + "</h1>\n<div class=\"entry-content\">" +
-			t.print("the_content") + "</div>\n</article>\n"
-	}
-	return out, t.err
-}
-```
-
-</details>
-
-<details>
-<summary>theme/hyscribe.ext.toml</summary>
-
-```toml
-[extension]
-kind = "theme"
-id = "hyscribe-hello-classic-go"
-version = "0.1.0"
-sdk = "0.9"
-compatibility = "full"
-license = "AGPL-3.0-or-later"
-
-[hooks]
-actions = ["after_setup_theme", "wp_enqueue_scripts"]
-```
-
-</details>
-
-<details>
-<summary>theme/public/style.css</summary>
-
-```css
-/*
-Theme Name: HyScribe Hello Classic (Go)
-Description: A small classic theme for HyScribe, with its templates written in Go.
-Author: Example Author
-Version: 0.1.0
-Requires at least: 7.0
-Requires PHP: 8.1
-License: AGPL-3.0-or-later
-Text Domain: hyscribe-hello-classic-go
-*/
-body { font-family: Georgia, serif; margin: 2rem auto; max-width: 40rem; }
-.site-header a { font-weight: 700; text-decoration: none; }
-.site-footer { margin-top: 2rem; color: #50575e; }
-```
-
-</details>
-

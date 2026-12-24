@@ -51,7 +51,7 @@ Every extension talks to the host through one WebAssembly interface (a WIT packa
 | --- | --- | --- |
 | Rust | [plugins](docs/extensions/rust/plugins.md), [themes](docs/extensions/rust/themes.md) | Supported: the HyScribe SDK itself |
 | JavaScript and TypeScript | [plugins and themes](docs/extensions/javascript/plugins.md) | Tested |
-| Go | [plugins and themes](docs/extensions/go/plugins.md) | Tested |
+| Go | [plugins](docs/extensions/go/plugins.md), [themes](docs/extensions/go/themes.md) | Tested |
 | C and C++ | [plugins and themes](docs/extensions/c/plugins.md) | Tested |
 | Ruby | [plugins and themes](docs/extensions/ruby/plugins.md) | Experimental |
 | PHP | [plugins and themes](docs/extensions/php/plugins.md) | Experimental: PHP compiled to WebAssembly travels inside the package, so the site still runs no PHP |

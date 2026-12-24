@@ -14,7 +14,6 @@ use hyscribe_sqlcheck::secret_user_meta;
 
 use super::{OwnType, SdkError, Site, State, denied, failed, own_taxonomy_of, postarr, wrote};
 use crate::extension::Registrations;
-use crate::request::Shared;
 use crate::{NewPost, ObjectKind, OtherPost};
 
 /// The statuses a post is inserted with for a person.
@@ -82,22 +81,8 @@ fn type_cap(registered: Option<&OwnType>, post_type: &str, key: &str) -> String 
 }
 
 /// The type `name` of another extension, with the taxonomies and statuses
-/// it registered for it.
-fn registered_by_another(
-    shared: &Shared,
-    me: usize,
-    name: &str,
-) -> Result<Option<OwnType>, SdkError> {
-    let others = shared
-        .extensions
-        .list
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| *at != me);
-    registered_in(others.map(|(_, extension)| &extension.registered), name)
-}
-
-/// [`registered_by_another`] over what the other extensions registered.
+/// it registered for it, among what the extensions registered. An extension's
+/// own types are never named in `other_posts`, so none is found here.
 pub(super) fn registered_in<'a>(
     others: impl Iterator<Item = &'a Registrations>,
     name: &str,
@@ -142,9 +127,9 @@ fn id(value: &Value) -> Option<u64> {
 
 /// `tax_input` of a post, as the person may assign it: `category` a list of
 /// term IDs and `post_tag` a text or a list of texts, of the type `post`
-/// alone. The terms are left out, as PHP leaves out those a user may not
-/// assign, when the person may not edit posts.
-fn terms(entries: &[(Key, Value)], assign: bool, post_type: &str) -> Result<Assigned, SdkError> {
+/// alone. Whoever may create a post may edit posts, which is all assigning
+/// categories and tags takes.
+fn terms(entries: &[(Key, Value)], post_type: &str) -> Result<Assigned, SdkError> {
     let given = match lookup(entries, "tax_input") {
         None => return Ok((None, None)),
         Some(Value::Array(given)) => given,
@@ -190,10 +175,7 @@ fn terms(entries: &[(Key, Value)], assign: bool, post_type: &str) -> Result<Assi
             tags = Some(names.join(&b','));
         }
     }
-    Ok(match assign {
-        true => (category, tags),
-        false => (None, None),
-    })
+    Ok((category, tags))
 }
 
 /// `$postarr`'s `meta_input` for a person: a key the screen of custom
@@ -245,11 +227,16 @@ pub(super) fn insert(
     postarr_value: Value,
     post_type: &str,
 ) -> Result<u64, SdkError> {
-    let (site, shared, me) = state.live()?;
+    let (site, shared, _) = state.live()?;
     let site = site.as_ref();
     state.grants.other_post(post_type).map_err(denied)?;
     person(state, site)?;
-    let registered = registered_by_another(&shared, me, post_type)?;
+    let all = shared
+        .extensions
+        .list
+        .iter()
+        .map(|extension| &extension.registered);
+    let registered = registered_in(all, post_type)?;
     insert_for(state, site, registered, postarr_value, post_type)
 }
 
@@ -312,8 +299,7 @@ pub(super) fn insert_for(
         }
     }
     meta(state, site, entries)?;
-    let assign = site.user_can(&type_cap(None, "post", "edit_posts"), &[]);
-    let (category, tags) = terms(entries, assign, post_type)?;
+    let (category, tags) = terms(entries, post_type)?;
     let other = OtherPost {
         post_type: post_type.to_string(),
         registered,

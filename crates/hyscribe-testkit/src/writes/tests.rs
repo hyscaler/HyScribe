@@ -220,6 +220,27 @@ async fn raw_writes_match_php_goldens() {
     .unwrap();
 }
 
+/// A check that waited a minute for its turn counts its times from before
+/// the wait.
+#[tokio::test]
+async fn times_from_before_the_wait_are_masked() {
+    let mut conn = MySqlConnection::connect_with(&options(&crate::fixture_database()))
+        .await
+        .unwrap();
+    let asked = sqlx::raw_sql("SET @asked = UNIX_TIMESTAMP() - 60");
+    asked.execute(&mut conn).await.unwrap();
+    let earlier = then(&[
+        "UPDATE wp_posts SET post_modified = UTC_TIMESTAMP() - INTERVAL 65 SECOND, \
+         comment_count = UNIX_TIMESTAMP() - 65 WHERE ID = 1",
+    ]);
+    let lines = changed_rows(&mut conn, steps(&[]), earlier).await.unwrap();
+    let values: Vec<&[u8]> = lines
+        .iter()
+        .map(|line| line.rsplit(|&b| b == b'\t').next().unwrap())
+        .collect();
+    assert_eq!(values, [&b"%now%"[..], b"%unix%"]);
+}
+
 /// A time from five seconds before the run, such as one a test read
 /// before connecting, is the run's.
 #[tokio::test]

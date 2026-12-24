@@ -38,9 +38,20 @@ async fn a_handle_keeps_the_queue_of_the_listener_it_came_from() {
 }
 
 /// The site takes setup mode's socket over with the connection waiting on
-/// it, and on another address listens anew with the handed one closed.
+/// it, and on another address listens anew with the handed one closed. A
+/// test beside this one may be given the closed port at once, so one refusal
+/// of a few tries shows it.
 #[tokio::test]
 async fn the_site_takes_over_the_socket_of_its_address_only() {
+    let mut refused = false;
+    for _ in 0..5 {
+        refused |= the_handed_socket_is_closed().await;
+    }
+    assert!(refused);
+}
+
+/// Whether the address of a socket handed to a site on another is refused.
+async fn the_handed_socket_is_closed() -> bool {
     let handed = bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
     let address = handed.local_addr().unwrap();
     let client = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -51,7 +62,7 @@ async fn the_site_takes_over_the_socket_of_its_address_only() {
     let handed = site.into_std().unwrap();
     let elsewhere = take_over(Some(handed), SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
     assert_ne!(elsewhere.local_addr().unwrap(), address);
-    assert!(tokio::net::TcpStream::connect(address).await.is_err());
+    tokio::net::TcpStream::connect(address).await.is_err()
 }
 
 /// `::` answers over IPv6 and IPv4 alike. A machine with no IPv6 loopback

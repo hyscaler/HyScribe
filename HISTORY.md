@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Menus form and hook order after the merge
+
+- The Menus screen spreads `nav-menu-data` into `$_POST` only past the action's nonce, on a copy: handlers read it as `$_POST` while `$_REQUEST` stays as sent, so a menu named in the data cannot differ from the one the nonce was made for. The spread is bounded in fields and in the depth of a name, and has a fuzz target (`nav_menu_data`).
+- Core's `_transition_post_status()` runs at priority 5 among the extensions' callbacks, the rest of core's transition at 10; `did_action()` counts an action nobody hooks.
+- A class registered with `register_widget()` counts as a registered widget, so its instances stay in their sidebars; saving such a widget's own form is answered as not ported.
+
 ## 2026-12-24: Singular query lookups
 
 - Page paths and post slugs share the filtered lookup. Pages retain their resolved ID and drafts still require permission to preview.

@@ -195,7 +195,7 @@ Result: pass. Known edges: hashes in Argon2 and SHA-crypt formats never verify (
 | Media library | `query-attachments` and the other media Ajax: 66 Ajax goldens match PHP; attachment edit saves, attach, detach, deletes | Pass |
 | Non-image uploads | Every type in PHP's default list: 196 of 222 PHP type checks match, none of 1,068 libmagic samples disagree | Pass, with the 501 edges below |
 
-Differences from PHP accepted in ADR 0015 or by decision: AVIF gets no sizes, WebP sizes are lossless, CMYK JPEG and 16 bit PNG come out as 8 bit RGB, BMP gets no sizes, GPS data is dropped from sizes, the palette PNG similarity bound of 0.94 for one scaled test file. Still 501: PDF previews (Ghostscript in PHP), the getID3 metadata of MP3, MP4 and MOV, Ogg, FLAC, ASF, Matroska, AVI and FLV, Word 97 and other OLE files, bytes libmagic calls `data`, a custom `upload_path`, the async uploader's `fetch`. Media trash and restore, and deleting a logo, site icon or header attachment, are also 501.
+Differences from PHP accepted in ADR 0015 or by decision: AVIF gets no sizes, WebP sizes are lossless, CMYK JPEG and 16 bit PNG come out as 8 bit RGB, GPS data is dropped from sizes, the palette PNG similarity bound of 0.94 for one scaled test file. Still 501: PDF previews (Ghostscript in PHP), the getID3 metadata of MP3, MP4 and MOV, Ogg, FLAC, ASF, Matroska, AVI and FLV, Word 97 and other OLE files, bytes libmagic calls `data`, a custom `upload_path`, the async uploader's `fetch`. Media trash and restore, and deleting a logo, site icon or header attachment, are also 501.
 
 Result: S3 is met, with the edges above.
 
@@ -258,7 +258,7 @@ Ranked by how often a default install user is likely to hit them. Status: Decide
 | 7 | Front end: `[playlist]` and `[embed]` in classic content, a classic menu with items of a post, a term or an archive for the navigation fallback, and the video attachment page's player; the Theme Test Data pages all match | Visitors of sites with older content | To do; default install pages are not affected |
 | 8 | Login: a registration form with an array as `redirect_to`, other POST actions of `/hs-login` | Rare | To do |
 | 9 | Stricter than PHP on purpose: a global styles value with `{` or `}` is dropped, `X-Forwarded-For` only from `TRUSTED_PROXIES`, a request over `REQUEST_TIME_LIMIT` answers 503, registrations capped at 3 an hour per address, redirect hops of embeds and RSS must stay on the allowed hosts, XML-RPC, pingbacks and user enumeration off (author archives turn on with `AUTHOR_ARCHIVES=on`) | Rare, or by design | Deliberate (ADR 0006) |
-| 10 | Image pixel differences: AVIF without sizes, lossless WebP sizes, CMYK and 16 bit images come out as 8 bit RGB, no BMP sizes, GPS data dropped from sizes | Sites with those images | Decided (ADR 0015) |
+| 10 | Image pixel differences: AVIF without sizes, lossless WebP sizes, CMYK and 16 bit images come out as 8 bit RGB, GPS data dropped from sizes | Sites with those images | Decided (ADR 0015) |
 | 11 | Multisite refused, WordPress's own `wp-cron.php` and XML-RPC not served, database client certificates unsupported | Few default installs | Decided (out of the MVP) |
 | 12 | Wizard: no new site path, no compatibility scan, no timed test | New installs | To do (the scan is M2) |
 

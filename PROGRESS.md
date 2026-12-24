@@ -377,6 +377,7 @@ Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 cau
 ## Recently done
 
 Done 2026-12-24 (issue 118): eight page differences of classic themes and extensions answer as PHP does: the short pingback entry of `wp_list_comments()`, a classic theme's `$content_width` in the image sizes, the custom background's style element, the password form of a classic theme, a style registered with no source, the loading attributes of `attachments::image` inside `the_content`, and a REST route that answers `null`; an embed URL in an excerpt is recorded against PHP.
+Done 2026-12-24 (issues 52 and 45): searches are kept in a page cache share of their own (first page, asked twice within a minute, 5 percent of the cache, ADR 0027 amendment Proposed), and BMP uploads get sizes through an in-house decoder checked against PHP (AVIF and HEIC still without sizes).
 
 Done 2026-12-24 (issue 105): an option stored with autoload off, no or auto-off is read by name where the site reads it, as `get_option()` does: the autoloaded rows come with the rows of the options the host reads under a fixed list of names (`hyscribe_db::READ_WHEN_OFF`, which a test keeps complete) and the `widget_` and `theme_mods_` options, in the same statement, so a page view sends no more queries and no other off row is loaded. The static front page and posts page, permalinks, `blog_public`, `posts_per_page`, sticky posts, the time zone and the others are PHP's (`reference/pages/golden.sh autoload-off`).
 

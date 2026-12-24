@@ -375,6 +375,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "image_bmp"
+path = "fuzz_targets/image_bmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "image_pipeline"
 path = "fuzz_targets/image_pipeline.rs"
 test = false

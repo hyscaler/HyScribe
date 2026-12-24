@@ -109,8 +109,7 @@ pub enum Error {
     /// Over a limit: the [`Refusal`] names the picture and the limit, for
     /// the log.
     TooLarge(Refusal),
-    /// No codec for its type here (AVIF, BMP, HEIC), or its decoder
-    /// rejects it.
+    /// No codec for its type here (AVIF, HEIC), or its decoder rejects it.
     Undecodable,
     /// Its encoder fails, as on a JPEG over 65,535 pixels a side.
     Unwritable,
@@ -257,6 +256,7 @@ pub fn decode(bytes: &[u8], kind: ImageType, limits: &Limits) -> Result<Decoded,
         ImageType::Png => png(bytes, &header),
         ImageType::Gif => gif(bytes, &header),
         ImageType::Webp => webp(bytes, &header),
+        ImageType::Bmp => bmp(bytes, &header),
         _ => Err(Error::Undecodable),
     }
 }
@@ -394,6 +394,16 @@ fn gif(bytes: &[u8], header: &Header) -> Result<Decoded, Error> {
     })
 }
 
+fn bmp(bytes: &[u8], header: &Header) -> Result<Decoded, Error> {
+    let info = crate::bmp::read(bytes).ok_or(Error::Undecodable)?;
+    header.agrees((info.width, info.height))?;
+    let pixels = info.pixels(bytes).ok_or(Error::Undecodable)?;
+    Ok(Decoded {
+        pixels,
+        kept: Kept::default(),
+    })
+}
+
 fn webp(bytes: &[u8], header: &Header) -> Result<Decoded, Error> {
     let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes))
         .map_err(|_| Error::Undecodable)
@@ -430,6 +440,7 @@ pub fn encode(pixels: &Pixels, mime: &str, quality: u8, kept: &Kept) -> Result<V
         "image/jpeg" => encode_jpeg(&mut out, pixels, quality, kept.icc.as_deref()),
         "image/png" => encode_png(&mut out, pixels, kept.indexed),
         "image/gif" => encode_gif(&mut out, pixels),
+        "image/bmp" => crate::bmp::encode(pixels).map(|bytes| out = bytes),
         _ => encode_webp(&mut out, pixels, kept.icc.as_deref()),
     };
     written.map(|()| out).ok_or(Error::Unwritable)

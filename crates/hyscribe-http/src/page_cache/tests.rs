@@ -119,7 +119,6 @@ fn only_content_query_vars_are_keyed() {
         assert!(keyed(target, &[]).is_some(), "{target}");
     }
     for target in [
-        "/?s=hello",
         "/?p=1&preview=true",
         "/?preview_id=1&preview_nonce=abc",
         "/?_wpnonce=abc",
@@ -134,6 +133,33 @@ fn only_content_query_vars_are_keyed() {
     ] {
         assert_eq!(keyed(target, &[]), None, "{target}");
     }
+}
+
+/// A search alone is keyed, a short one: with any other argument, a second
+/// `s`, a list, or more than 200 bytes it never is.
+#[test]
+fn only_a_lone_short_search_is_keyed() {
+    let long = |n: usize| format!("/?s={}", "a".repeat(n));
+    for target in ["/?s=hello", "/?s=post+42", "/?s=", &long(200)] {
+        assert!(keyed(target, &[]).is_some(), "{target}");
+    }
+    for target in [
+        "/?s=a&p=1",
+        "/?p=1&s=a",
+        "/?s=a&s=b",
+        "/?s=a&",
+        "/?s",
+        "/?S=x",
+        "/?s[]=x",
+        &long(201),
+    ] {
+        assert_eq!(keyed(target, &[]), None, "{target}");
+    }
+    assert_eq!(
+        keyed("/?s=a", &[("cookie", "wordpress_logged_in_x=y")]),
+        None
+    );
+    assert_eq!(keyed("/?s=a", &[("if-none-match", "x")]), None);
 }
 
 /// The key is the home, path and raw query only: headers the client sets
@@ -284,6 +310,8 @@ fn the_gzip_copy_is_the_body() {
 struct Answer {
     status: StatusCode,
     marked: bool,
+    /// Marked as a search's as well.
+    search: bool,
     headers: Vec<(&'static str, &'static str)>,
     body: Vec<u8>,
     delay: Duration,
@@ -294,6 +322,7 @@ impl Default for Answer {
         Answer {
             status: StatusCode::OK,
             marked: true,
+            search: false,
             headers: vec![("content-type", "text/html; charset=UTF-8")],
             body: b"<html>page</html>".to_vec(),
             delay: Duration::ZERO,
@@ -326,6 +355,9 @@ fn route(answer: Answer, renders: &Arc<AtomicUsize>) -> Router {
             }
             if answer.marked {
                 response.extensions_mut().insert(Cacheable);
+            }
+            if answer.search {
+                response.extensions_mut().insert(Search);
             }
             response
         }
@@ -513,7 +545,7 @@ async fn refused_requests_render() {
     let renders = Arc::new(AtomicUsize::new(0));
     let app = app(&cache, Answer::default(), &renders);
     for _ in 0..2 {
-        get(&app, "GET", "/?s=x", &[]).await;
+        get(&app, "GET", "/?s=x&y=1", &[]).await;
         get(&app, "GET", "/", &[("cookie", "wordpress_logged_in_x=y")]).await;
         get(&app, "POST", "/", &[]).await;
     }
@@ -637,7 +669,8 @@ async fn stale_missing_and_damaged_entries_miss() {
 async fn eviction_keeps_the_size_limit() {
     let dir = tempfile::tempdir().unwrap();
     let size = MIN_WEIGHT;
-    let cache = cache_in(dir.path(), 600, size * 3);
+    // Pages may take all but the searches' twentieth.
+    let cache = cache_in(dir.path(), 600, size * 4);
     let renders = Arc::new(AtomicUsize::new(0));
     let app = app(&cache, Answer::default(), &renders);
     for p in 1..=3 {
@@ -658,7 +691,7 @@ async fn eviction_keeps_the_size_limit() {
     get(&app, "GET", "/?p=2", &[]).await;
     assert_eq!(renders.load(Ordering::SeqCst), counted + 1, "evicted");
     let health = cache.health();
-    assert_eq!((health.ttl, health.max_size), (600, size * 3));
+    assert_eq!((health.ttl, health.max_size), (600, size * 4));
     assert_eq!((health.pages, health.bytes), (3, size * 3));
 }
 
@@ -752,7 +785,7 @@ fn entries_are_their_owner_s_alone() {
     std::fs::set_permissions(&cache_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
     let cache = cache_in(&cache_dir, 600, 1 << 20);
     let key = Key([7; 32]);
-    assert!(cache.store(key, 0, &entry()));
+    assert!(cache.store(key, 0, &entry(), false));
     let root = cache_dir.join("pages");
     let file = root.join(key.relative_path());
     let folders = [&cache_dir, &root, &root.join("tmp"), &root.join("07")];
@@ -839,22 +872,101 @@ async fn marked(site: &Arc<crate::Site>, target: &str) -> (StatusCode, bool) {
 
 /// [`marked`] with a `Cookie` header, none when `cookie` is empty.
 async fn marked_with(site: &Arc<crate::Site>, target: &str, cookie: &str) -> (StatusCode, bool) {
-    let mut asked = axum::http::Request::builder().uri(target);
-    if !cookie.is_empty() {
-        asked = asked.header(header::COOKIE, cookie);
-    }
-    let app = crate::layered(
+    let (status, marks) = marks_with(site, target, cookie).await;
+    (status, marks.0)
+}
+
+/// The site's page route as the tests call it, without the cache.
+fn pages(site: &Arc<crate::Site>) -> Router {
+    crate::layered(
         Router::new()
             .fallback(crate::page)
             .with_state(Arc::clone(site)),
         1 << 20,
         Duration::from_secs(30),
         crate::files::Statics::new(Arc::clone(site), crate::files::FOLDER_TTL),
-    );
+    )
+}
+
+/// The status of the visitor's answer to `target` and whether the route
+/// marks it cacheable and as a search's.
+async fn marks_with(
+    site: &Arc<crate::Site>,
+    target: &str,
+    cookie: &str,
+) -> (StatusCode, (bool, bool)) {
+    let mut asked = axum::http::Request::builder().uri(target);
+    if !cookie.is_empty() {
+        asked = asked.header(header::COOKIE, cookie);
+    }
+    let app = pages(site);
     let response = app.oneshot(asked.body(Body::empty()).unwrap()).await;
     let response = response.unwrap();
-    let mark = response.extensions().get::<Cacheable>().is_some();
-    (response.status(), mark)
+    let marks = (
+        response.extensions().get::<Cacheable>().is_some(),
+        response.extensions().get::<Search>().is_some(),
+    );
+    (response.status(), marks)
+}
+
+/// A search's first page is marked cacheable and as a search; its later
+/// pages and a commenter's are not marked at all.
+#[tokio::test]
+async fn routes_mark_a_search_s_first_page_only() {
+    let site = crate::tests::oracle_site().await;
+    for target in ["/?s=post", "/?s=", "/?s=post&paged=1", "/?s=zzzzqqq"] {
+        let (status, marks) = marks_with(&site, target, "").await;
+        assert_eq!((status, marks), (StatusCode::OK, (true, true)), "{target}");
+    }
+    for target in ["/?s=post&paged=2", "/?s=post&paged=0", "/?s=post&paged=x"] {
+        let (_, marks) = marks_with(&site, target, "").await;
+        assert_eq!(marks, (false, false), "{target}");
+    }
+    let (_, marks) = marks_with(&site, "/?paged=2", "").await;
+    assert_eq!(marks, (true, false), "other pages are marked as before");
+    let commenter = "comment_author_x=a";
+    let (_, marks) = marks_with(&site, "/?s=post", commenter).await;
+    assert_eq!(marks, (false, false));
+}
+
+/// What a search costs with the cache and without it, and what a flood of
+/// different ones leaves behind. Run with `cargo test --release -p
+/// hyscribe-http --lib -- --ignored --nocapture search_cost`.
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn search_cost() {
+    let site = crate::tests::oracle_site().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 256 << 20);
+    let open = pages(&site);
+    let shared = pages(&site).layer(axum::middleware::from_fn_with_state(
+        Arc::clone(&cache),
+        serve,
+    ));
+    let run = |app: Router, targets: Vec<String>| async move {
+        let start = std::time::Instant::now();
+        for target in &targets {
+            let got = get(&app, "GET", target, &[]).await;
+            assert_eq!(got.status, StatusCode::OK);
+        }
+        start.elapsed().as_micros() as f64 / targets.len() as f64
+    };
+    let same: Vec<String> = (0..300).map(|_| "/?s=post+42".to_string()).collect();
+    let uncached = run(open.clone(), same.clone()).await;
+    let cached = run(shared.clone(), same).await;
+    let home: Vec<String> = (0..300).map(|_| "/".to_string()).collect();
+    let page = run(shared.clone(), home).await;
+    let flood: Vec<String> = (0..3000).map(|n| format!("/?s=word{n}")).collect();
+    let flooded = run(shared.clone(), flood.clone()).await;
+    run(shared, flood).await;
+    let (held, bytes) = cache.held();
+    let seen = cache.lock().seen.len();
+    println!(
+        "search with the cache off: {uncached:.0} us each; the same search with it on: {cached:.0} us each; the home page: {page:.0} us each"
+    );
+    println!(
+        "3000 different searches twice over: {flooded:.0} us each, {held} entries ({bytes} bytes) kept, {seen} first asks remembered"
+    );
 }
 
 /// Rendered pages, posts feeds and sitemaps are marked for a visitor;
@@ -1176,12 +1288,40 @@ async fn entries_weigh_a_block_and_are_counted() {
                 size: 4096,
                 created: now(),
                 used: 0,
+                search: false,
             },
         )
     }));
     let app = super::tests::app(&many, Answer::default(), &renders);
     get(&app, "GET", "/?p=1", &[]).await;
-    assert_eq!(many.held().0, MAX_ENTRIES / 10 * 9, "down to nine tenths");
+    let pages = MAX_ENTRIES - MAX_ENTRIES / 20;
+    assert_eq!(
+        many.held().0,
+        pages / 10 * 9,
+        "down to nine tenths of theirs"
+    );
+    // With searches beside them, the pages are counted alone.
+    let beside = cache_in(dir.path(), 600, 1 << 40);
+    {
+        let mut index = beside.lock();
+        let entry = |search| Indexed {
+            size: 4096,
+            created: now(),
+            used: 0,
+            search,
+        };
+        let kept = (0..pages).map(|n| (n + 1000, false));
+        let searches = (0..5).map(|n| (n + 100_000, true));
+        for (n, search) in kept.chain(searches) {
+            let key = keyed(&format!("/?p={n}"), &[]).unwrap();
+            index.entries.insert(key, entry(search));
+        }
+        index.searches = (5 * 4096, 5);
+        index.total = (pages as u64 + 5) * 4096;
+    }
+    let app = super::tests::app(&beside, Answer::default(), &renders);
+    get(&app, "GET", "/?p=1", &[]).await;
+    assert_eq!(beside.held().0, pages / 10 * 9 + 5);
 }
 
 /// A plain answer also says it varies by `Accept-Encoding`.
@@ -1258,7 +1398,7 @@ type Asked = (
 /// post password, the settings and a comment author however it is written,
 /// the conditional and identifying headers, methods other than `GET` and
 /// `HEAD`, and every query var that is not one of the cached content vars.
-const NOT_SHARED: [Asked; 33] = [
+const NOT_SHARED: [Asked; 32] = [
     (
         "GET",
         "/",
@@ -1311,7 +1451,6 @@ const NOT_SHARED: [Asked; 33] = [
     ("GET", "/", &[("range", "bytes=0-1")]),
     ("POST", "/", &[]),
     ("PUT", "/", &[]),
-    ("GET", "/?s=hello", &[]),
     ("GET", "/?p=1&preview=true", &[]),
     ("GET", "/?p=1&preview_id=1&preview_nonce=abc", &[]),
     ("GET", "/?p=1&_wpnonce=abc", &[]),
@@ -1398,6 +1537,16 @@ async fn shared_caches_are_told_only_of_kept_answers() {
             let control = control.map(|(_, value)| HeaderValue::from_static(value));
             assert_eq!(got.headers.get(header::CACHE_CONTROL), control.as_ref());
         }
+        // A search is kept by the page cache, never told to a shared one.
+        let search = Answer {
+            search: true,
+            ..Answer::default()
+        };
+        let app = shared_app(cache, search);
+        for _ in 0..3 {
+            let got = get(&app, "GET", "/?s=hello", &[]).await;
+            assert!(!told(&got) && got.headers.get(header::CACHE_CONTROL).is_none());
+        }
         for status in [301, 302, 304, 400, 401, 403, 404, 410, 500, 501, 503] {
             let status = StatusCode::from_u16(status).unwrap();
             let answer = Answer {
@@ -1461,7 +1610,7 @@ async fn a_commit_landing_late_leaves_no_stale_page() {
     drop(commit);
     assert_eq!(cache.held().0, 0, "purged when its caller left");
     let generation = cache.lock().generation;
-    assert!(!cache.store(Key([7; 32]), generation, &entry()));
+    assert!(!cache.store(Key([7; 32]), generation, &entry(), false));
     assert!(
         !cache.root.join("tmp").exists(),
         "nothing written meanwhile"
@@ -1477,7 +1626,7 @@ async fn a_commit_landing_late_leaves_no_stale_page() {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     assert!(
-        !cache.store(Key([7; 32]), generation, &entry()),
+        !cache.store(Key([7; 32]), generation, &entry(), false),
         "purged when it landed"
     );
     get(&app, "GET", "/", &[]).await;
@@ -1557,4 +1706,237 @@ fn a_told_answer_is_still_checked() {
     let mut missing = told(&[control]);
     *missing.status_mut() = StatusCode::NOT_FOUND;
     assert!(!keepable(&missing));
+}
+
+/// A search asked for twice within a minute is kept in its own share: the
+/// first ask only remembers it, the second stores it, the third is a hit.
+#[tokio::test]
+async fn a_search_is_kept_when_asked_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let searched = Answer {
+        search: true,
+        ..Answer::default()
+    };
+    let app = app(&cache, searched, &renders);
+    let key = keyed("/?s=post+42", &[]).unwrap();
+    let first = get(&app, "GET", "/?s=post+42", &[]).await;
+    assert_eq!(first.headers["vary"], "Accept-Encoding", "as a hit varies");
+    assert_eq!((cache.held().0, cache.lock().seen.len()), (0, 1));
+    let head = get(&app, "HEAD", "/?s=post+42", &[]).await;
+    assert_eq!(head.status, StatusCode::OK);
+    assert_eq!(cache.lock().seen.len(), 1, "a HEAD asks nothing");
+    let second = get(&app, "GET", "/?s=post+42", &[]).await;
+    assert_eq!(cache.held().0, 1);
+    assert_eq!(cache.lock().searches, (MIN_WEIGHT, 1));
+    assert!(cache.lock().entries[&key].search);
+    assert!(
+        cache.lock().seen.is_empty(),
+        "asked twice, no longer waiting"
+    );
+    let third = get(&app, "GET", "/?s=post+42", &[]).await;
+    same(&second, &third);
+    assert_eq!((first.body, second.body), (third.body.clone(), third.body));
+    assert_eq!(renders.load(Ordering::SeqCst), 3, "the HEAD rendered too");
+    // Every rule that keeps a page private applies as to other pages.
+    let cookie = [("cookie", "wordpress_logged_in_abc=x")];
+    for _ in 0..3 {
+        get(&app, "GET", "/?s=other", &cookie).await;
+    }
+    assert_eq!((cache.held().0, cache.lock().seen.len()), (1, 0));
+    // A write purges searches as pages, and what waited for a second ask.
+    get(&app, "GET", "/?s=waiting", &[]).await;
+    assert_eq!(cache.lock().seen.len(), 1);
+    cache.changed(&changes(&["blogname"], &[]));
+    let index = cache.lock();
+    assert_eq!(
+        (index.entries.len(), index.searches, index.seen.len()),
+        (0, (0, 0), 0)
+    );
+}
+
+/// A search asked again after the minute is a first ask again.
+#[tokio::test]
+async fn a_search_asked_after_a_minute_waits_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let searched = Answer {
+        search: true,
+        ..Answer::default()
+    };
+    let app = app(&cache, searched, &renders);
+    let key = keyed("/?s=old", &[]).unwrap();
+    cache.lock().seen.insert(key, now() - SEARCH_WINDOW);
+    get(&app, "GET", "/?s=old", &[]).await;
+    assert_eq!(cache.held().0, 0, "a minute old is a first ask");
+    assert!(cache.lock().seen[&key] >= now() - 1, "asked now");
+    cache.lock().seen.insert(key, now() - SEARCH_WINDOW + 5);
+    get(&app, "GET", "/?s=old", &[]).await;
+    assert_eq!(cache.held().0, 1, "within the minute");
+}
+
+/// The table of searches asked once never grows past its limit: the old
+/// asks go first, all of them when none is old, and a purge in between
+/// remembers nothing.
+#[test]
+fn the_table_of_first_asks_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let key = |n: usize| keyed(&format!("/?s={n}"), &[]).unwrap();
+    let generation = cache.lock().generation;
+    let fill = |at: u64| {
+        let mut index = cache.lock();
+        index.seen = (0..MAX_SEEN).map(|n| (key(n + 10), at)).collect();
+    };
+    fill(now() - SEARCH_WINDOW);
+    assert!(!cache.asked(key(1), generation));
+    assert_eq!(cache.lock().seen.len(), 1, "the old asks are dropped");
+    // A quarter of them a minute old, the rest within it: the old ones go.
+    {
+        let mut index = cache.lock();
+        let (old, fresh) = (now() - SEARCH_WINDOW, now() - SEARCH_WINDOW + 20);
+        index.seen = (0..MAX_SEEN)
+            .map(|n| (key(n + 10), if n % 4 == 0 { old } else { fresh }))
+            .collect();
+    }
+    assert!(!cache.asked(key(3), generation));
+    assert_eq!(cache.lock().seen.len(), MAX_SEEN / 4 * 3 + 1);
+    fill(now());
+    assert!(!cache.asked(key(2), generation));
+    assert_eq!(cache.lock().seen.len(), 1, "all dropped when none is old");
+    assert!(cache.lock().seen.contains_key(&key(2)));
+    assert!(cache.asked(key(2), generation), "the second ask");
+    assert!(!cache.lock().seen.contains_key(&key(2)));
+    cache.purge();
+    assert!(!cache.asked(key(3), generation), "a purge came since");
+    assert!(cache.lock().seen.is_empty());
+    let generation = cache.lock().generation;
+    assert!(!cache.asked(key(3), generation));
+    cache.lock().seen.insert(key(4), now() - SEARCH_WINDOW + 5);
+    assert!(cache.asked(key(4), generation));
+    cache.lock().seen.insert(key(4), now() - SEARCH_WINDOW - 5);
+    assert!(!cache.asked(key(4), generation), "too old");
+}
+
+/// Searches take a twentieth of the cache and no more, and a flood of them
+/// never pushes a page out, nor a flood of pages a search.
+#[tokio::test]
+async fn searches_have_a_share_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 40 * MIN_WEIGHT);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let page = app(&cache, Answer::default(), &renders);
+    let searched = Answer {
+        search: true,
+        ..Answer::default()
+    };
+    let search = super::tests::app(&cache, searched, &renders);
+    for p in 1..=2 {
+        get(&page, "GET", &format!("/?p={p}"), &[]).await;
+    }
+    for word in ["a", "b", "c"] {
+        for _ in 0..2 {
+            get(&search, "GET", &format!("/?s={word}"), &[]).await;
+        }
+    }
+    {
+        let index = cache.lock();
+        // A twentieth of 40 blocks is two; the third went in over it and
+        // took the older two down to nine tenths of that, one.
+        assert_eq!(index.searches, (MIN_WEIGHT, 1));
+        assert_eq!(index.entries.len(), 3);
+        assert_eq!(index.total, 3 * MIN_WEIGHT);
+    }
+    let before = renders.load(Ordering::SeqCst);
+    get(&page, "GET", "/?p=1", &[]).await;
+    get(&page, "GET", "/?p=2", &[]).await;
+    get(&search, "GET", "/?s=c", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), before, "kept");
+    for p in 3..=58 {
+        get(&page, "GET", &format!("/?p={p}"), &[]).await;
+    }
+    let index = cache.lock();
+    assert_eq!(index.searches, (MIN_WEIGHT, 1), "no page pushes it out");
+    let pages = index.entries.len() - 1;
+    assert_eq!(pages, 38, "all but a twentieth, the searches not counted");
+    assert_eq!(index.total, (pages as u64 + 1) * MIN_WEIGHT);
+    drop(index);
+    let health = cache.health();
+    assert_eq!(health.pages, pages + 1, "searches are counted too");
+}
+
+/// A search is never told to a CDN, whose copy nothing would purge, though
+/// the pages beside it are.
+#[tokio::test]
+async fn a_cdn_is_not_told_of_searches() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let searched = Answer {
+        search: true,
+        ..Answer::default()
+    };
+    let app = shared_app(Some(&cache), searched);
+    for round in ["first", "second", "hit"] {
+        let got = get(&app, "GET", "/?s=a", &[]).await;
+        assert!(!told(&got), "{round}");
+        assert_eq!(got.headers.get(header::CACHE_CONTROL), None);
+    }
+    assert_eq!(cache.held().0, 1);
+    let plain = shared_app(Some(&cache), Answer::default());
+    assert!(told(&get(&plain, "GET", "/?p=1", &[]).await));
+    let off = shared_app(
+        None,
+        Answer {
+            search: true,
+            ..Answer::default()
+        },
+    );
+    assert!(!told(&get(&off, "GET", "/?s=a", &[]).await));
+}
+
+/// A stored search replaced counts once, by whatever it is replaced.
+#[tokio::test]
+async fn a_replaced_search_counts_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let key = keyed("/?s=a", &[]).unwrap();
+    assert!(cache.store(key, 0, &entry(), true));
+    assert!(cache.store(key, 0, &entry(), true));
+    assert_eq!(cache.lock().searches, (MIN_WEIGHT, 1));
+    assert!(cache.store(key, 0, &entry(), false));
+    assert_eq!(cache.lock().searches, (0, 0));
+    assert_eq!(cache.held(), (1, MIN_WEIGHT));
+}
+
+/// Searches are also held to a twentieth of the entries, down to nine
+/// tenths of it.
+#[tokio::test]
+async fn searches_are_counted_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 40);
+    let share = MAX_ENTRIES / 20;
+    {
+        let mut index = cache.lock();
+        index.entries.extend((0..share).map(|n| {
+            let key = keyed(&format!("/?s=w{n}"), &[]).unwrap();
+            let size = MIN_WEIGHT;
+            (
+                key,
+                Indexed {
+                    size,
+                    created: now(),
+                    used: 0,
+                    search: true,
+                },
+            )
+        }));
+        index.searches = (share as u64 * MIN_WEIGHT, share);
+        index.total = share as u64 * MIN_WEIGHT;
+    }
+    let key = keyed("/?s=one+more", &[]).unwrap();
+    assert!(cache.store(key, 0, &entry(), true));
+    assert_eq!(cache.lock().searches.1, share / 10 * 9);
+    assert_eq!(cache.held().0, share / 10 * 9);
 }

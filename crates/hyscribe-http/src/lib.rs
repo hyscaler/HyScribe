@@ -1894,8 +1894,15 @@ async fn page(
     {
         response.headers_mut().append(header::LINK, link);
     }
-    if cacheable && !post && !extensions::refuse_cache(&site) {
+    // A search's first page only, marked for its own share of the cache
+    // (ADR 0027's amendment); its later pages are never kept.
+    let search = query.contains_key("s");
+    let later = query.get("paged").is_some_and(|paged| paged != "1");
+    if cacheable && !post && !(search && later) && !extensions::refuse_cache(&site) {
         response.extensions_mut().insert(page_cache::Cacheable);
+        if search {
+            response.extensions_mut().insert(page_cache::Search);
+        }
     }
     uncached(response, closed)
 }

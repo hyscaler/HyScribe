@@ -98,8 +98,8 @@ fn makes_the_sizes_and_metadata_php_makes() {
     let mut hashes = Vec::new();
     let mut compared = 0;
     for (name, php) in golden("meta") {
-        // ADR 0015: no AVIF or BMP sizes; WordPress makes no sizes of a TIFF
-        // (the golden asks the editor directly).
+        // ADR 0015: no AVIF sizes; a BMP's are `bmp::tests`'; WordPress makes
+        // no sizes of a TIFF (the golden asks the editor directly).
         if [".avif", ".bmp", ".tif"]
             .iter()
             .any(|ext| name.ends_with(ext))
@@ -452,9 +452,9 @@ fn applies_the_hooks() {
 
 #[test]
 fn keeps_what_no_editor_opens_without_sizes() {
-    // ADR 0015: AVIF and BMP get no sizes; the rest of their metadata is
-    // PHP's.
-    for name in ["photo.avif", "photo.bmp"] {
+    // ADR 0015: AVIF gets no sizes; the rest of its metadata is PHP's.
+    let name = "photo.avif";
+    {
         let made = generated(name);
         assert_eq!(
             (made.files.len(), made.unedited),

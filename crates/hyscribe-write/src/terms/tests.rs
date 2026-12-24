@@ -598,6 +598,9 @@ fn a_menu_item_s_error_is_the_term_s() {
     assert!(unported(crate::Error::Unported("x")));
     assert!(unported(crate::Error::Refused("x")));
     assert!(unported(crate::Error::InvalidText("x".into())));
+    let io = || std::io::Error::other("x");
+    assert!(unported(crate::Error::Random(io())));
+    assert!(unported(crate::Error::Sessions(io())));
 }
 
 #[tokio::test]

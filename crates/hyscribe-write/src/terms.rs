@@ -186,7 +186,9 @@ impl From<Error> for TermError {
         match err {
             Error::Db(err) => TermError::Db(err),
             Error::Unported(what) | Error::Refused(what) => TermError::Unported(what),
-            Error::InvalidText(_) | Error::Random(_) => TermError::Unported("a menu item's row"),
+            Error::InvalidText(_) | Error::Random(_) | Error::Sessions(_) => {
+                TermError::Unported("a menu item's row")
+            }
         }
     }
 }

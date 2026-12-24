@@ -302,8 +302,11 @@ fn unported_arguments_are_unserved() {
     let classes = print(&mut page, "body_class", &[text("")]).unwrap();
     assert_eq!(classes, b"class=\"wp-embed-responsive wp-theme-t\"");
     assert_eq!(page.get(&scope, "the_title", &[]), Err(Unserved));
-    // No menu falls back to `wp_page_menu()`, which is not ported.
-    assert_eq!(page.get(&scope, "wp_nav_menu", &[]), Err(Unserved));
+    // No menu falls back to `wp_page_menu()`, here of no pages.
+    assert_eq!(
+        page.get(&scope, "wp_nav_menu", &[]),
+        Ok(text("<div class=\"menu\"></div>\n"))
+    );
 }
 
 /// `body_class()` adds `custom-background` after the toolbar's classes
@@ -666,7 +669,7 @@ fn comments_template_needs_the_theme_s_file() {
         password: "x".into(),
         ..post(1, "post")
     };
-    assert_eq!(comments(vec![locked], true), Err(Unserved));
+    assert_eq!(comments(vec![locked], true), Ok(text("comments.php")));
 }
 
 /// `wp_body_open()` prints nothing of its own for a site with no toolbar,
@@ -796,7 +799,7 @@ fn comment_form_takes_the_reply_title_arguments() {
     let html = String::from_utf8(named.unwrap()).unwrap();
     assert!(html.contains("<h5 id=\"b\">"), "{html}");
     assert!(html.contains("</h5>"), "{html}");
-    assert_eq!(form(vec![("class_form", "x")]), Err(Unserved));
+    assert!(form(vec![("class_form", "x")]).is_ok());
 }
 
 /// A site that does not show the toolbar prints none.
@@ -836,7 +839,7 @@ fn the_comment_form_takes_its_titles() {
     .unwrap();
     let html = String::from_utf8(titled).unwrap();
     assert!(html.contains("<h9>Say hi</h9>"), "{html}");
-    assert_eq!(form(vec![(key("class_form"), text("x"))]), Err(Unserved));
+    assert!(form(vec![(key("class_form"), text("x"))]).is_ok());
 }
 
 /// `$wp_registered_sidebars`' entry keeps the defaults in their order, each

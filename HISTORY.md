@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Archive lists and category lists for classic themes
+
+- `wp_get_archives()` takes every argument of PHP's (`type`, `limit`, `format`, `before`, `after`, `show_post_count`, `order`, `echo`, the date vars, `post_type=post`) from the same archive code the Archives block uses, with the `wp_get_archives_args` and `get_archives_link` filters; `get_categories()` answers as PHP does with its `WP_Term` objects and the `cat_ID` aliases, for `fields` of all, `ids` and `names`, `exclude`, `search`, `child_of` and `parent`, with the `get_categories_taxonomy` filter. Another post type, `type=link` and the filters that add SQL are refused.
+
 ## 2026-12-25: Page list tags and the page menu fallback for classic themes
 
 - `wp_list_pages()` and `wp_page_menu()` answer as PHP does for a classic theme, from one `Walker_Page` that the pages widget shares: depth, dates, link text, `item_spacing`, the exclusions and the filters `wp_list_pages_excludes`, `wp_list_pages`, `page_css_class`, `page_menu_link_attributes`, `wp_page_menu_args` and `wp_page_menu`.

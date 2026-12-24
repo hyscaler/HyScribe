@@ -276,6 +276,59 @@ add_filter(
 			$print( $at . 'wp_nav_menu:fallback', fn() => wp_nav_menu( array( 'theme_location' => 'nowhere' ) ) );
 			$print( $at . 'wp_nav_menu:fallback-args', fn() => wp_nav_menu( array( 'theme_location' => 'nowhere', 'container_class' => 'c', 'menu_class' => 'm', 'menu_id' => 'i', 'link_before' => '<b>', 'depth' => 1 ) ) );
 			$print( $at . 'wp_nav_menu:fallback-ul', fn() => wp_nav_menu( array( 'theme_location' => 'nowhere', 'container' => 'ul' ) ) );
+			$archives = array(
+				'default'  => array(),
+				'yearly'   => array( 'type' => 'yearly' ),
+				'daily'    => array( 'type' => 'daily' ),
+				'weekly'   => array( 'type' => 'weekly' ),
+				'post'     => array( 'type' => 'postbypost' ),
+				'alpha'    => array( 'type' => 'alpha' ),
+				'count'    => array( 'show_post_count' => true ),
+				'limit'    => array( 'limit' => 2, 'type' => 'daily' ),
+				'asc'      => array( 'order' => 'asc', 'type' => 'yearly' ),
+				'option'   => array( 'format' => 'option', 'before' => '[', 'after' => ']', 'show_post_count' => 1 ),
+				'link'     => array( 'format' => 'link', 'type' => 'yearly' ),
+				'custom'   => array( 'format' => 'p', 'before' => '<p>', 'after' => '</p>' ),
+				'html'     => array( 'before' => '<b>', 'after' => '</b>', 'show_post_count' => 1 ),
+				'empty'    => array( 'type' => '' ),
+				'unknown'  => array( 'type' => 'nope' ),
+				'zero'     => array( 'limit' => 'abc' ),
+				'selected' => array( 'year' => 2026, 'monthnum' => 9, 'type' => 'monthly' ),
+				'postlimit' => array( 'type' => 'alpha', 'limit' => 1, 'show_post_count' => 1 ),
+			);
+			foreach ( $archives as $name => $archive_args ) {
+				$archive_args['echo'] = false;
+				$put( $at . "wp_get_archives:$name", serialize( wp_get_archives( $archive_args ) ) );
+			}
+			$put( $at . 'wp_get_archives:string', serialize( wp_get_archives( 'type=yearly&limit=1&echo=0' ) ) );
+			$print( $at . 'wp_get_archives:print', fn() => wp_get_archives( array( 'type' => 'yearly' ) ) );
+			$print( $at . 'wp_get_archives:print-default', fn() => wp_get_archives() );
+			$cats = array(
+				'default'  => array(),
+				'all'      => array( 'hide_empty' => 0 ),
+				'count'    => array( 'orderby' => 'count', 'order' => 'DESC', 'hide_empty' => 0 ),
+				'top'      => array( 'parent' => 0, 'hide_empty' => 0 ),
+				'number'   => array( 'number' => 1, 'hide_empty' => 0 ),
+				'exclude'  => array( 'exclude' => 1, 'hide_empty' => 0 ),
+				'ids'      => array( 'fields' => 'ids', 'hide_empty' => 0 ),
+				'names'    => array( 'fields' => 'names', 'hide_empty' => 0 ),
+				'tags'     => array( 'taxonomy' => 'post_tag', 'hide_empty' => 0 ),
+				'search'   => array( 'search' => 'Unc', 'hide_empty' => 0 ),
+			);
+			// The host does not read a term's group or taxonomy ID.
+			$plain = function ( $terms ) {
+				foreach ( $terms as $term ) {
+					if ( is_object( $term ) ) {
+						unset( $term->term_group, $term->term_taxonomy_id );
+					}
+				}
+				return $terms;
+			};
+			foreach ( $cats as $name => $cat_args ) {
+				$put( $at . "get_categories:$name", serialize( $plain( get_categories( $cat_args ) ) ) );
+			}
+			$put( $at . 'get_categories:string', serialize( $plain( get_categories( 'hide_empty=0&orderby=name&order=DESC' ) ) ) );
+			$put( $at . 'get_categories:none', serialize( $plain( get_categories() ) ) );
 			$print( $at . 'comment_form:args', fn() => comment_form( array(
 				'title_reply'          => 'Say <b>more</b>',
 				'label_submit'         => 'Send',

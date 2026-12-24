@@ -1067,6 +1067,129 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
             at("wp_nav_menu:fallback-ul"),
             nowhere(vec![("container", text("ul"))])
         );
+        let archives: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("yearly", vec![("type", text("yearly"))]),
+            ("daily", vec![("type", text("daily"))]),
+            ("weekly", vec![("type", text("weekly"))]),
+            ("post", vec![("type", text("postbypost"))]),
+            ("alpha", vec![("type", text("alpha"))]),
+            ("count", vec![("show_post_count", Value::Bool(true))]),
+            ("limit", vec![("limit", int(2)), ("type", text("daily"))]),
+            (
+                "asc",
+                vec![("order", text("asc")), ("type", text("yearly"))],
+            ),
+            (
+                "option",
+                vec![
+                    ("format", text("option")),
+                    ("before", text("[")),
+                    ("after", text("]")),
+                    ("show_post_count", int(1)),
+                ],
+            ),
+            (
+                "link",
+                vec![("format", text("link")), ("type", text("yearly"))],
+            ),
+            (
+                "custom",
+                vec![
+                    ("format", text("p")),
+                    ("before", text("<p>")),
+                    ("after", text("</p>")),
+                ],
+            ),
+            (
+                "html",
+                vec![
+                    ("before", text("<b>")),
+                    ("after", text("</b>")),
+                    ("show_post_count", int(1)),
+                ],
+            ),
+            ("empty", vec![("type", text(""))]),
+            ("unknown", vec![("type", text("nope"))]),
+            ("zero", vec![("limit", text("abc"))]),
+            (
+                "selected",
+                vec![
+                    ("year", int(2026)),
+                    ("monthnum", int(9)),
+                    ("type", text("monthly")),
+                ],
+            ),
+            (
+                "postlimit",
+                vec![
+                    ("type", text("alpha")),
+                    ("limit", int(1)),
+                    ("show_post_count", int(1)),
+                ],
+            ),
+        ];
+        for (name, mut archive_args) in archives {
+            archive_args.push(("echo", Value::Bool(false)));
+            ser!(
+                at(&format!("wp_get_archives:{name}")),
+                call("wp_get_archives", vec![array(&archive_args)])
+            );
+        }
+        ser!(
+            at("wp_get_archives:string"),
+            call("wp_get_archives", vec![text("type=yearly&limit=1&echo=0")])
+        );
+        put!(
+            at("wp_get_archives:print"),
+            call_print("wp_get_archives", vec![array(&[("type", text("yearly"))])])
+        );
+        put!(
+            at("wp_get_archives:print-default"),
+            print("wp_get_archives", &[])
+        );
+        let cats: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("all", vec![("hide_empty", int(0))]),
+            (
+                "count",
+                vec![
+                    ("orderby", text("count")),
+                    ("order", text("DESC")),
+                    ("hide_empty", int(0)),
+                ],
+            ),
+            ("top", vec![("parent", int(0)), ("hide_empty", int(0))]),
+            ("number", vec![("number", int(1)), ("hide_empty", int(0))]),
+            ("exclude", vec![("exclude", int(1)), ("hide_empty", int(0))]),
+            ("ids", vec![("fields", text("ids")), ("hide_empty", int(0))]),
+            (
+                "names",
+                vec![("fields", text("names")), ("hide_empty", int(0))],
+            ),
+            (
+                "tags",
+                vec![("taxonomy", text("post_tag")), ("hide_empty", int(0))],
+            ),
+            (
+                "search",
+                vec![("search", text("Unc")), ("hide_empty", int(0))],
+            ),
+        ];
+        for (name, cat_args) in cats {
+            ser!(
+                at(&format!("get_categories:{name}")),
+                call("get_categories", vec![array(&cat_args)])
+            );
+        }
+        ser!(
+            at("get_categories:string"),
+            call(
+                "get_categories",
+                vec![text("hide_empty=0&orderby=name&order=DESC")]
+            )
+        );
+        ser!(at("get_categories:none"), call("get_categories", vec![]));
         let fields = array(&[
             ("author", text("<p>Name <input name=\"author\" /></p>")),
             ("email", text("<p>Mail <input name=\"email\" /></p>")),
@@ -1827,6 +1950,79 @@ async fn script_modules_are_registered_and_enqueued_per_page() {
         }
         assert!(many.enqueue_module("m").is_err());
         many.enqueue_module("m0").unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+/// The archive and category tags refuse what they do not port, and give the
+/// filters PHP does the arguments and take their answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_and_category_tags_refuse_and_filter() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let get = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
+        let unserved = Err(UNSERVED.to_string());
+        let quiet = ("echo", Value::Bool(false));
+        assert_eq!(
+            get(
+                "wp_get_archives",
+                vec![array(&[("post_type", text("page")), quiet.clone()])]
+            ),
+            unserved
+        );
+        assert_eq!(get("wp_get_archives", vec![Value::Int(1)]), unserved);
+        for bad in [
+            vec![("type", text("link"))],
+            vec![("fields", text("count"))],
+            vec![("nope", Value::Int(1))],
+            vec![("include", Value::Bool(true))],
+        ] {
+            assert_eq!(get("get_categories", vec![array(&bad)]), unserved);
+        }
+        assert_eq!(get("get_categories", vec![Value::Int(1)]), unserved);
+        let ids = |include: Value| {
+            let args = array(&[("include", include), ("fields", text("ids"))]);
+            get("get_categories", vec![args]).unwrap()
+        };
+        let one = hyscribe_phpser::json_decode(b"[1]").unwrap();
+        assert_eq!(ids(text("1, 2")), one);
+        assert_eq!(ids(Value::Int(1)), one);
+        assert_eq!(ids(Value::Array(vec![(Key::Int(0), Value::Int(1))])), one);
+        assert_eq!(ids(Value::Null), one);
+        let answers = [
+            (
+                "wp_get_archives_args",
+                array(&[("type", text("yearly")), quiet.clone()]),
+            ),
+            ("get_archives_link", text("[link]")),
+            ("get_categories_taxonomy", text("post_tag")),
+        ];
+        let (found, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+            (
+                get("wp_get_archives", Vec::new()),
+                get(
+                    "get_categories",
+                    vec![array(&[("hide_empty", Value::Int(0))])],
+                ),
+            )
+        });
+        let (archives, tags) = (found.0.unwrap(), found.1.unwrap());
+        assert!(matches!(&archives, Value::String(links) if links.starts_with(b"[link]")));
+        assert_eq!(tags, Value::Array(Vec::new()));
+        let names: Vec<&str> = fired.iter().map(|(name, ..)| name.as_str()).collect();
+        assert_eq!(names[0], "wp_get_archives_args");
+        assert!(names.contains(&"get_archives_link"));
+        let link = fired
+            .iter()
+            .find(|(name, ..)| name == "get_archives_link")
+            .unwrap();
+        assert_eq!(link.2.len(), 6);
+        assert_eq!(link.2[2], text("html"));
+        assert_eq!(link.2[5], Value::Bool(false));
+        assert!(names.contains(&"get_categories_taxonomy"));
     })
     .await
     .unwrap();

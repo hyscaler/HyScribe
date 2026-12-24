@@ -283,6 +283,10 @@ impl Classic {
                 let (markup, echo) = self.list_pages(scope, args.first())?;
                 if echo { markup } else { Vec::new() }
             }
+            ("wp_get_archives", 0 | 1) => {
+                let (markup, echo) = self.archives(scope, args.first())?;
+                if echo { markup } else { Vec::new() }
+            }
             ("wp_page_menu", 0 | 1) => {
                 let (markup, echo) = self.page_menu(scope, args.first())?;
                 if echo { markup } else { Vec::new() }
@@ -454,6 +458,11 @@ impl Classic {
             ("paginate_links", [] | [_]) => paginate_links_tag(scope, args.first())?,
             ("wp_list_pages", [] | [_]) => {
                 let (markup, echo) = self.list_pages(scope, args.first())?;
+                if echo { Value::Null } else { string(markup) }
+            }
+            ("get_categories", [] | [_]) => self.categories(scope, args.first())?,
+            ("wp_get_archives", [] | [_]) => {
+                let (markup, echo) = self.archives(scope, args.first())?;
                 if echo { Value::Null } else { string(markup) }
             }
             ("wp_page_menu", [] | [_]) => {

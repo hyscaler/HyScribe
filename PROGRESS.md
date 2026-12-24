@@ -4,6 +4,8 @@ Last updated: 2026-12-24
 
 ## Current phase
 
+**Archive lists and category lists for classic themes (2026-12-25).** `wp_get_archives()` and `get_categories()` follow PHP for a classic theme (recorded for Hello Elementor and Twenty Twenty-One), sharing the Archives block's code; a post type other than `post`, `type=link` and the SQL filters are refused.
+
 **Page list tags and the page menu fallback for classic themes (2026-12-25).** `wp_list_pages()`, `wp_page_menu()` and the default `fallback_cb` of `wp_nav_menu()` follow PHP (recorded for Hello Elementor and Twenty Twenty-One over pages in three levels), with the page walker's filters.
 
 **Comment pagination tags and comment form arguments for classic themes (2026-12-25).** The comment page count, the previous and next comments links, `paginate_comments_links()`, the comments navigation and pagination, `comments_popup_link()` and `comments_number()` follow PHP (recorded for Hello Elementor and Twenty Twenty-One), `paginate_links()` takes its own base, format, total and current, and `comment_form()` takes all its arguments. A post whose password was not given has no comments set up.

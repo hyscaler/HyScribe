@@ -1651,6 +1651,22 @@ impl Db {
         c.finish(approved).map(Some)
     }
 
+    /// The `customize_changeset` post of `uuid`, as `find_changeset_post_id()`
+    /// finds it in any status: its ID and status.
+    pub async fn changeset(&self, uuid: &str) -> Result<Option<(u64, String)>, DbError> {
+        let sql = Sql::new(concat!(
+            "SELECT ID, post_status FROM {prefix}posts ",
+            "WHERE post_type = 'customize_changeset' AND post_name = ? LIMIT 1"
+        ));
+        let row = sql.and(uuid).optional(self).await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let mut c = Columns::new(&row);
+        let found = (c.integer("ID"), c.text("post_status"));
+        c.finish(found).map(Some)
+    }
+
     /// `get_comment( $id )` in any state.
     pub async fn any_comment(&self, id: u64) -> Result<Option<Comment>, DbError> {
         let mut sql = select_comments(" FROM {prefix}comments WHERE comment_ID = ?");

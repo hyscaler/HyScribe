@@ -38,6 +38,11 @@ pub trait ActionSite: CapabilityData {
     fn registered_settings(&self) -> Vec<(String, String)>;
     /// Whether the Widgets screen is the classic one, which takes the form.
     fn classic_widgets_screen(&self) -> bool;
+    /// `get_stylesheet()`.
+    fn stylesheet(&self) -> String;
+    /// The `customize_changeset` post of `uuid`, as `find_changeset_post_id()`
+    /// finds it in any status: its ID and status.
+    fn changeset(&self, uuid: &str) -> Option<(u64, String)>;
 }
 
 /// The request an action is read from.
@@ -1325,13 +1330,20 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
             _ => Err(ajax(400, "0")),
         };
     };
-    // The Customizer, which checks its own nonce first, is not ported:
-    // none of its requests goes on to a handler.
+    // The Customizer's manager is made for a request that names a changeset
+    // or turns it on, and checks its own nonce first. Only the save is
+    // ported (ADR 0037); the rest of its requests go to no handler.
     if ["wp_customize", "customize_changeset_uuid"]
         .iter()
         .any(|n| asked.request(n).is_some())
     {
-        return Err(not_ported());
+        let named = asked.request("customize_changeset_uuid");
+        return match (action.as_str(), named) {
+            ("customize_save", Some(_)) if asked.post("action").is_some() => {
+                customize_save(site, asked)
+            }
+            _ => Err(not_ported()),
+        };
     }
     let registered = |given: Option<&Value>, list: &[&str]| {
         given.and_then(Value::as_bytes) == Some(action.as_bytes()) && list.contains(&&*action)
@@ -1343,6 +1355,119 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
         return Err(ajax(400, "0"));
     }
     ajax_action(site, asked, &action)
+}
+
+/// `wp_send_json_error( $code )`, with the status given.
+fn json_error(status: u16, body: &'static str) -> Refusal {
+    Refusal {
+        status,
+        body: Body::Json(body),
+    }
+}
+
+/// `wp_is_uuid( $uuid )`: five groups of hexadecimal digits.
+fn is_uuid(uuid: &str) -> bool {
+    let groups: Vec<&str> = uuid.split('-').collect();
+    let sizes = [8, 4, 4, 4, 12];
+    groups.len() == sizes.len()
+        && groups.iter().zip(sizes).all(|(group, size)| {
+            group.len() == size && group.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
+/// `wp_ajax_customize_save`, up to the first write: `WP_Customize_Manager`'s
+/// setup (`_wp_customize_include()` and `setup_theme()`), then `save()` and
+/// the start of `save_changeset_post()`. The write, a schedule and an
+/// autosave are not ported and answer 501 (ADR 0037).
+fn customize_save(site: &dyn ActionSite, asked: &Asked) -> Checked {
+    // `$_GET` and `$_POST` merged, the latter winning: the keys of the manager.
+    let key = |name: &str| match asked.request(name) {
+        Some(Value::String(bytes)) => sanitize_key(bytes),
+        _ => String::new(),
+    };
+    let uuid = key("customize_changeset_uuid");
+    // An empty value is no UUID: the manager makes one, which no save names.
+    if uuid.is_empty()
+        && asked
+            .request("customize_changeset_uuid")
+            .is_some_and(Value::is_empty)
+    {
+        return Err(not_ported());
+    }
+    if !is_uuid(&uuid) {
+        return Err(ajax(200, "-1"));
+    }
+    let stylesheet = site.stylesheet();
+    // Another theme than the active one is previewed, which is not ported.
+    let theme = asked.request("customize_theme").map(Value::to_php_string);
+    if theme.is_some_and(|theme| !theme.is_empty() && theme != stylesheet.as_bytes()) {
+        return Err(not_ported());
+    }
+    let changeset = site.changeset(&uuid);
+    let customize = site.current_user_can("edit_theme_options", &[]);
+    if !customize && changeset.is_none() {
+        // `wp_die( $this->messenger_channel ? 0 : -1 )`.
+        let channel = key("customize_messenger_channel");
+        let embedded = !channel.is_empty() && channel != "0";
+        return Err(ajax(200, if embedded { "0" } else { "-1" }));
+    }
+    let nonce = asked.request("nonce");
+    if !verified(site, nonce, &format!("save-customize_{stylesheet}")) {
+        return Err(json_error(
+            200,
+            "{\"success\":false,\"data\":\"invalid_nonce\"}",
+        ));
+    }
+    // `current_user_can( ...->cap->create_posts )` or `edit_post`: the
+    // `customize` capability. A changeset already published is refused
+    // later, by the save itself, with a fresh UUID for the next one.
+    match &changeset {
+        None if customize => {}
+        None => {
+            let denied = "{\"success\":false,\"data\":\"cannot_create_changeset_post\"}";
+            return Err(json_error(200, denied));
+        }
+        Some((_, status)) if status == "trash" => return Err(not_ported()),
+        Some(_) if !customize => {
+            let denied = "{\"success\":false,\"data\":\"cannot_edit_changeset_post\"}";
+            return Err(json_error(200, denied));
+        }
+        Some(_) => {}
+    }
+    if asked
+        .post("customize_changeset_data")
+        .is_some_and(|data| !data.is_empty())
+    {
+        let data = asked
+            .post("customize_changeset_data")
+            .map(Value::to_php_string);
+        let decoded = data.and_then(|data| hyscribe_phpser::json_decode(&data));
+        if !matches!(decoded, Some(Value::Array(_))) {
+            return Err(json_error(
+                200,
+                "{\"success\":false,\"data\":\"invalid_customize_changeset_data\"}",
+            ));
+        }
+    }
+    if let Some(status) = asked.post("customize_changeset_status") {
+        let status = status.to_php_string();
+        if !["draft", "pending", "publish", "future"]
+            .iter()
+            .any(|known| known.as_bytes() == status)
+        {
+            return Err(json_error(
+                400,
+                "{\"success\":false,\"data\":\"bad_customize_changeset_status\"}",
+            ));
+        }
+    }
+    // A date and an autosave are not ported.
+    let autosave = asked.post("customize_changeset_autosave");
+    let scheduled = asked.post("customize_changeset_date").is_some();
+    if scheduled || autosave.is_some_and(|autosave| !autosave.is_empty()) {
+        return Err(not_ported());
+    }
+    Ok(())
 }
 
 /// `wp_send_json_error()` with no data.

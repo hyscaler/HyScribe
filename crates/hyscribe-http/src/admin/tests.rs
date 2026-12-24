@@ -5060,8 +5060,9 @@ async fn a_theme_s_registrations_reach_the_customizer() {
     );
     assert!(has("\"hyscribe_links\":{\"id\":\"hyscribe_links\""));
     assert!(has("\"panel\":\"hyscribe_panel\""));
+    // The setting's script callback marks its value.
     assert!(has(
-        "s[\"hyscribe_text\"] = {\"value\":\"hello\",\"transport\":\"postMessage\""
+        "s[\"hyscribe_text\"] = {\"value\":\"hello10\",\"transport\":\"postMessage\""
     ));
     assert!(has(
         "c[\"hyscribe_text\"] = {\"settings\":{\"default\":\"hyscribe_text\"},\"type\":\"text\""

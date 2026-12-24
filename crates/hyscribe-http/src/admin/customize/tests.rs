@@ -24,6 +24,15 @@ fn text(value: &str) -> Value {
     Value::String(value.as_bytes().to_vec())
 }
 
+fn assoc(entries: Vec<(&str, Value)>) -> Value {
+    Value::Array(
+        entries
+            .into_iter()
+            .map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value))
+            .collect(),
+    )
+}
+
 fn args(entries: Vec<(&str, Value)>) -> Value {
     let map = Value::Array(
         entries
@@ -42,7 +51,9 @@ struct Fake {
     options: HashMap<&'static str, &'static str>,
     pages: bool,
     install: bool,
-    uploads: bool,
+    headers: Vec<(u64, Value)>,
+    /// The settings with bracket ids, script values and input attributes.
+    own2: bool,
     registry: Registry,
     mods: HashMap<&'static str, Value>,
     /// What a callback answers, none where it fails.
@@ -72,7 +83,8 @@ impl Fake {
             options: HashMap::new(),
             pages: true,
             install: false,
-            uploads: false,
+            headers: Vec::new(),
+            own2: false,
             registry: Registry::default(),
             mods: HashMap::new(),
             fault: false,
@@ -106,6 +118,9 @@ impl Reads for Fake {
         }
         if let Some(value) = self.options.get(name) {
             return text(value);
+        }
+        if name == "own_opts" && self.own2 {
+            return assoc(vec![("color", text("teal"))]);
         }
         let stored = match name {
             "blogname" => "HyScribe Default Install",
@@ -260,6 +275,16 @@ impl Env for Fake {
         "http://127.0.0.1:8081".into()
     }
 
+    fn js_value(&self, entry: &Entry, value: Value) -> Value {
+        match (&value, entry.callback("sanitize_js_callback")) {
+            (Value::String(bytes), Some(_)) => {
+                let upper = String::from_utf8_lossy(bytes).to_uppercase();
+                text(&format!("{upper} &amp; js"))
+            }
+            _ => value,
+        }
+    }
+
     fn changeset(&self, _uuid: &str) -> Option<Changeset> {
         None
     }
@@ -284,8 +309,8 @@ impl Env for Fake {
         "http://127.0.0.1:8081/hs-login".into()
     }
 
-    fn uploaded_headers(&self) -> bool {
-        self.uploads
+    fn uploaded_headers(&self) -> Vec<(u64, Value)> {
+        self.headers.clone()
     }
 
     fn registered(&self, kind: CustomizeKind) -> Vec<Entry> {
@@ -350,6 +375,90 @@ fn localized(enqueues: &[Enqueue]) -> String {
 
 /// What `reference/customize/own-registrations.php` registers, as an
 /// extension's calls add it.
+fn own2_registry() -> Registry {
+    let mut registry = Registry::default();
+    let mut add = |kind, id: &str, json: &str, callbacks: &[(&str, u32)]| {
+        let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        let callbacks: Vec<(String, u32)> = callbacks
+            .iter()
+            .map(|(role, number)| (role.to_string(), *number))
+            .collect();
+        registry
+            .add("theme", (kind, id, &args, &callbacks))
+            .unwrap();
+    };
+    use CustomizeKind::{Control, Section, Setting};
+    add(
+        Section,
+        "own_attrs",
+        r#"{"title":"Own attributes","priority":5}"#,
+        &[],
+    );
+    let settings = [
+        ("own_group[title]", r#"{"default":"Group"}"#, false),
+        ("own_group[size]", r#"{"default":3}"#, false),
+        ("own_group[none]", r#"{"default":"dflt"}"#, false),
+        (
+            "own_opts[color]",
+            r#"{"type":"option","default":"red"}"#,
+            false,
+        ),
+        ("own_js", r#"{"default":"say \"hi\" & <b>go</b>"}"#, true),
+        ("own_js_int", r#"{"default":4}"#, true),
+        ("own_range", r#"{"default":5}"#, false),
+        ("own_area", r#"{"default":"Lines"}"#, false),
+        ("own_plain", r#"{"default":"p"}"#, false),
+        ("own_given", r#"{"default":"g"}"#, false),
+    ];
+    for (id, json, script) in settings {
+        let callbacks: &[(&str, u32)] = if script {
+            &[("sanitize_js_callback", 3)]
+        } else {
+            &[]
+        };
+        add(Setting, id, json, callbacks);
+    }
+    let controls = [
+        ("own_group[title]", r#""label":"Group title""#),
+        (
+            "own_group[size]",
+            r#""type":"number","label":"Group size","input_attrs":{"min":1,"max":9,"step":2}"#,
+        ),
+        ("own_group[none]", r#""label":"Group none""#),
+        ("own_opts[color]", r#""label":"Colour""#),
+        (
+            "own_js",
+            r#""label":"Script value","input_attrs":{"placeholder":"Say \"x\" & <y>","class":"own-input","data-n":true}"#,
+        ),
+        ("own_js_int", r#""label":"Script int""#),
+        (
+            "own_range",
+            r#""type":"range","label":"Range","input_attrs":{"min":0}"#,
+        ),
+        (
+            "own_area",
+            r#""type":"textarea","label":"Area","input_attrs":{"cols":20,"rows":3}"#,
+        ),
+        (
+            "own_plain",
+            r#""type":"textarea","label":"Area plain","input_attrs":{"maxlength":40}"#,
+        ),
+        (
+            "own_given",
+            r#""label":"Given value","input_attrs":{"value":"fixed"}"#,
+        ),
+    ];
+    for (id, json) in controls {
+        add(
+            Control,
+            id,
+            &format!("{{\"section\":\"own_attrs\",{json}}}"),
+            &[],
+        );
+    }
+    registry
+}
+
 fn own_registry() -> Registry {
     let mut registry = Registry::default();
     let mut add = |kind, id: &str, json: &str, callbacks: &[(&str, u32)]| {
@@ -497,6 +606,52 @@ fn own_registry() -> Registry {
     registry
 }
 
+fn upload_url(file: &str) -> String {
+    format!("http://127.0.0.1:8081/wp-content/uploads/2026/05/{file}")
+}
+
+/// The custom headers of `reference/customize/uploads.sql` for Twenty
+/// Twenty-One, as PHP lists them.
+pub(crate) fn uploads() -> Vec<(u64, Value)> {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let image =
+        |id: i64, file: &str, alt: &str, parent: Value, size: Option<(i64, i64)>, stamp: &str| {
+            let url = text(&upload_url(file));
+            let mut data = vec![
+                (key("attachment_id"), Value::Int(id)),
+                (key("url"), url.clone()),
+                (key("thumbnail_url"), url),
+                (key("alt_text"), text(alt)),
+                (key("attachment_parent"), parent),
+            ];
+            if let Some((width, height)) = size {
+                data.push((key("width"), Value::Int(width)));
+                data.push((key("height"), Value::Int(height)));
+            }
+            data.push((key("timestamp"), text(stamp)));
+            (id.cast_unsigned(), Value::Array(data))
+        };
+    vec![
+        image(
+            951,
+            "crop-one.jpg",
+            "First crop",
+            Value::Int(905),
+            Some((1000, 250)),
+            "1778000000",
+        ),
+        image(
+            952,
+            "crop-two.jpg",
+            "",
+            Value::Int(905),
+            Some((900, 200)),
+            "",
+        ),
+        image(955, "crop-bare.jpg", "", text(""), None, ""),
+    ]
+}
+
 fn variant(name: &str) -> Fake {
     let image = match name {
         "c48tt1bgdef" => "http://127.0.0.1:8081/wp-content/uploads/2026/05/wall.jpg",
@@ -535,6 +690,19 @@ fn variant(name: &str) -> Fake {
             site.registry = own_registry();
             site
         }
+        "c48own2" => {
+            let mut site = Fake::new("twentytwentyfive", "Twenty Twenty-Five");
+            site.own2 = true;
+            site.registry = own2_registry();
+            site.mods.insert(
+                "own_group",
+                assoc(vec![
+                    ("title", text("Stored <b>title</b>")),
+                    ("size", Value::Int(7)),
+                ]),
+            );
+            site
+        }
         "c48opts" => {
             let mut site = Fake::new("twentytwentyfive", "Twenty Twenty-Five");
             site.options.insert("blogname", "My <b>site</b> & \"co\"");
@@ -564,12 +732,22 @@ fn variant(name: &str) -> Fake {
         "c48tt1bare" => classic
             .with("custom-logo", Value::Bool(true))
             .with("custom-background", Value::Bool(true)),
+        "c48tt1up" | "c48tt1upcur" => {
+            let mut site = variant("c48tt1head");
+            site.library = true;
+            site.headers = uploads();
+            if name == "c48tt1upcur" {
+                site.mods
+                    .insert("header_image", text(&upload_url("crop-one.jpg")));
+            }
+            site
+        }
         _ => {
             let site = classic
                 .with("custom-background", background())
                 .with("custom-logo", logo(name == "c48tt1logo"));
             match name {
-                "c48tt1head" => site.with(
+                "c48tt1head" | "c48tt1up" | "c48tt1upcur" => site.with(
                     "custom-header",
                     args(vec![
                         ("default-image", text("%s/images/header.jpg")),
@@ -686,7 +864,7 @@ fn the_panes_of_the_variants_are_php_s() {
         assert_eq!(sha256(&shown.script), f[1], "{}", f[0]);
         assert_eq!(sha256(&localized(&shown.enqueues)), f[2], "{}", f[0]);
     }
-    assert_eq!(golden.lines().count(), 22);
+    assert_eq!(golden.lines().count(), 25);
 }
 
 fn registry(entries: &[Row]) -> Registry {
@@ -738,14 +916,9 @@ fn registrations_that_are_not_ported_are_not_served() {
     assert!(served(&[]).is_some());
     let none: &'static [(&'static str, u32)] = &[];
     for (name, extra) in [
-        ("a setting with keys", (Setting, "k[a]", "{}", none)),
         (
             "a setting of another type",
             (Setting, "t", r#"{"type":"x"}"#, none),
-        ),
-        (
-            "a setting with a script callback",
-            (Setting, "j", "{}", &[("sanitize_js_callback", 1)][..]),
         ),
         ("a setting of core's", (Setting, "blogname", "{}", none)),
         ("the themes panel", (Panel, "themes", "{}", none)),
@@ -756,13 +929,35 @@ fn registrations_that_are_not_ported_are_not_served() {
         ),
         ("a control of core's", (Control, "blogname", "{}", none)),
         (
-            "a control with input attributes",
+            "a control with an attribute named to break out",
             (
                 Control,
                 "c1",
-                r#"{"section":"s1","input_attrs":{"a":"b"}}"#,
+                r#"{"section":"s1","input_attrs":{"a\" onfocus=\"x":"b"}}"#,
                 none,
             ),
+        ),
+        (
+            "a control with an empty attribute name",
+            (
+                Control,
+                "c1",
+                r#"{"section":"s1","input_attrs":{"":"b"}}"#,
+                none,
+            ),
+        ),
+        (
+            "a control with an attribute that is a list",
+            (
+                Control,
+                "c1",
+                r#"{"section":"s1","input_attrs":{"a":["b"]}}"#,
+                none,
+            ),
+        ),
+        (
+            "a control with input attributes that are text",
+            (Control, "c1", r#"{"section":"s1","input_attrs":"a"}"#, none),
         ),
         (
             "a control of a setting not registered",
@@ -951,8 +1146,8 @@ fn stored_media_and_other_unported_values_are_not_served() {
     site.css = None;
     assert!(script(&site).is_none(), "an additional CSS post not ported");
     let mut site = head();
-    site.uploads = true;
-    assert!(script(&site).is_none(), "uploaded headers");
+    site.headers = uploads();
+    assert!(script(&site).is_some(), "uploaded headers");
     // A model the media library cannot give is not served.
     let mut site = variant("c48icon");
     site.unported = true;
@@ -1032,9 +1227,18 @@ async fn the_admin_answers_the_pane_s_reads() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let mods = r#"INSERT INTO wp_options (option_name, option_value) VALUES ('theme_mods_hyscribe-theme', 'a:1:{s:4:"mine";s:1:"x";}'), ('theme_mods_other', 's:1:"x";');
-        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_wp_attachment_is_custom_header', 'hyscribe-theme');"#;
+        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (905, '_wp_attachment_is_custom_header', 'hyscribe-theme');"#;
     let media = include_str!("../../../../../reference/customize/media.sql");
-    let mods = format!("{mods}{}", media.split_once("-- cleanup").unwrap().0);
+    let headers = include_str!("../../../../../reference/customize/uploads.sql")
+        .split_once("-- cleanup")
+        .unwrap()
+        .0
+        .replace("'twentytwentyone'", "'hyscribe-theme'")
+        .replace("last_used_twentytwentyone", "last_used_hyscribe-theme");
+    let mods = format!(
+        "{mods}{}{headers}",
+        media.split_once("-- cleanup").unwrap().0
+    );
     let mods = mods.as_str();
     let (site, _, _) = crate::admin::tests::themed_site(dir.path(), mods).await;
     let running = site.running.as_ref().unwrap();
@@ -1052,7 +1256,12 @@ async fn the_admin_answers_the_pane_s_reads() {
         let env: &dyn Env = &admin;
         assert_eq!(env.theme_mod("mine"), Some(text("x")));
         assert_eq!(env.theme_mod("none"), None);
-        assert!(env.uploaded_headers() && env.has_pages());
+        let listed = env.uploaded_headers();
+        // The ones of its own theme that are public, by ID, as PHP lists them.
+        let ids: Vec<u64> = listed.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, [905, 951, 952, 955]);
+        assert_eq!(listed[1..], uploads()[..]);
+        assert!(env.has_pages());
         assert!(env.dropdown_pages("n", "2").contains("Sample Page"));
         assert!(env.support_args("custom-header") == Value::Bool(false));
         assert!(env.supports(&["custom-logo"]) && env.supports(&["custom-logo", "width"]));
@@ -1098,6 +1307,22 @@ async fn the_admin_answers_the_pane_s_reads() {
         assert!(env.call(&sections[0], "render_callback", &[]).is_none());
         let panels = env.registered(CustomizeKind::Panel);
         assert!(env.call(&panels[0], "active_callback", &[]).is_none());
+        // A setting's script value goes through its own callback, a setting
+        // without one keeps the value, and so does one that is not the theme's.
+        let settings = env.registered(CustomizeKind::Setting);
+        let setting = |id: &str| settings.iter().find(|entry| entry.id == id).unwrap();
+        assert_eq!(
+            env.js_value(setting("hyscribe_text"), text("a")),
+            text("a10")
+        );
+        assert_eq!(
+            env.js_value(setting("hyscribe_plain"), text("a")),
+            text("a")
+        );
+        let own = registry(&[(Setting, "unknown", "{}", &[("sanitize_js_callback", 1)])])
+            .entries(Setting)
+            .remove(0);
+        assert_eq!(env.js_value(&own, text("a")), text("a"));
     })
     .await
     .unwrap();
@@ -1116,7 +1341,7 @@ async fn the_admin_answers_the_pane_s_reads() {
             let admin = Admin::new(&reads, &site, user);
             let env: &dyn Env = &admin;
             assert_eq!(env.theme_mod("mine"), None);
-            assert!(!env.uploaded_headers() && !env.has_pages());
+            assert!(env.uploaded_headers().is_empty() && !env.has_pages());
             assert_eq!(env.syntax_highlighting(), state == gone);
             assert!(env.dropdown_pages("n", "2").is_empty());
         })
@@ -1139,6 +1364,10 @@ async fn the_admin_answers_the_pane_s_reads() {
             .entries(Section)
             .remove(0);
         assert!(env.call(&entry, "active_callback", &[]).is_none());
+        let own = registry(&[(Setting, "own", "{}", &[("sanitize_js_callback", 1)])])
+            .entries(Setting)
+            .remove(0);
+        assert_eq!(env.js_value(&own, text("a")), text("a"));
     })
     .await
     .unwrap();

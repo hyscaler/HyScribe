@@ -12,6 +12,8 @@
 //   c48tt1        a custom background and a custom logo
 //   c48tt1head    also a custom header with header text, a default image
 //                 and video
+//   c48tt1up      uploaded header images, over uploads.sql's attachments, and
+//                 c48tt1upcur with one of them the stored header image
 //   c48tt1plain   a custom header without header text
 //   c48tt1wide, c48tt1tall, c48tt1flex   a custom header of a width only, a
 //                 height only and neither
@@ -28,6 +30,8 @@
 //   c48tt1gone    the same where the attachments are gone or elsewhere
 //   c48icon       a block theme with a stored site icon
 //   c48tt1core    a custom background with core's own callback named
+//   c48own2       a theme's settings with bracket ids, a script value callback
+//                 and controls with input attributes
 //   c48own        what a theme registers: a panel, sections, settings, controls
 // The options of the c48opts variants come from filters.
 $hyscribe_variant = $_COOKIE['hyscribe_variant'] ?? '';
@@ -74,7 +78,7 @@ if ( str_starts_with( $hyscribe_variant, 'c48tt1' ) ) {
 				$logo['header-text'] = array( 'site-title', 'site-description' );
 			}
 			add_theme_support( 'custom-logo', $logo );
-			if ( 'c48tt1head' === $hyscribe_variant ) {
+			if ( in_array( $hyscribe_variant, array( 'c48tt1head', 'c48tt1up', 'c48tt1upcur' ), true ) ) {
 				add_theme_support(
 					'custom-header',
 					array(
@@ -146,6 +150,9 @@ if ( 'c48tt1med' === $hyscribe_variant ) {
 	add_filter( 'theme_mod_background_image', fn() => $hyscribe_uploads . 'wall.jpg' );
 	add_filter( 'theme_mod_header_image', fn() => $hyscribe_uploads . 'banner.jpg' );
 }
+if ( 'c48tt1upcur' === $hyscribe_variant ) {
+	add_filter( 'theme_mod_header_image', fn() => $hyscribe_uploads . 'crop-one.jpg' );
+}
 if ( 'c48tt1gone' === $hyscribe_variant ) {
 	add_filter( 'pre_option_site_icon', fn() => '999' );
 	add_filter( 'theme_mod_custom_logo', fn() => 999 );
@@ -171,6 +178,6 @@ if ( 'c48opts' === $hyscribe_variant ) {
 	add_filter( 'pre_option_show_on_front', fn() => 'page' );
 	add_filter( 'pre_option_page_on_front', fn() => '2' );
 }
-if ( 'c48own' === $hyscribe_variant ) {
+if ( in_array( $hyscribe_variant, array( 'c48own', 'c48own2' ), true ) ) {
 	require WP_CONTENT_DIR . '/hyscribe-own-registrations.php';
 }

@@ -3467,19 +3467,46 @@ async fn custom_headers_belong_to_their_theme() {
     let db = fixture().await;
     let writer = crate::statement::tests::writer().await;
     assert!(db.custom_headers("headerless").await.unwrap().is_empty());
-    sqlx::raw_sql(
-        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
-         (990001, '_wp_attachment_is_custom_header', 'headerless'), \
+    let post = |id: u32, kind: &str, status: &str| {
+        format!(
+            "({id}, 1, '2026-05-06 07:08:09', '2026-05-06 07:08:09', '', '', '', '{status}', 'open', \
+             'closed', '', 'h{id}', '', '', '2026-05-06 07:08:09', '2026-05-06 07:08:09', '', 0, '', \
+             0, '{kind}', '', 0)"
+        )
+    };
+    let posts = [
+        post(990_001, "attachment", "inherit"),
+        post(990_002, "attachment", "publish"),
+        post(990_003, "attachment", "inherit"),
+        post(990_004, "attachment", "trash"),
+        post(990_005, "attachment", "private"),
+        post(990_006, "post", "publish"),
+    ]
+    .join(", ");
+    let sql = format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, \
+         pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, \
+         menu_order, post_type, post_mime_type, comment_count) VALUES {posts}; \
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
          (990002, '_wp_attachment_is_custom_header', 'headerless'), \
-         (990003, '_wp_attachment_is_custom_header', 'other')",
+         (990001, '_wp_attachment_is_custom_header', 'headerless'), \
+         (990003, '_wp_attachment_is_custom_header', 'other'), \
+         (990004, '_wp_attachment_is_custom_header', 'headerless'), \
+         (990005, '_wp_attachment_is_custom_header', 'headerless'), \
+         (990006, '_wp_attachment_is_custom_header', 'headerless')"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(&writer.pool)
+        .await
+        .unwrap();
+    let found = db.custom_headers("headerless").await.unwrap();
+    sqlx::raw_sql(
+        "DELETE FROM wp_postmeta WHERE post_id BETWEEN 990001 AND 990006; \
+         DELETE FROM wp_posts WHERE ID BETWEEN 990001 AND 990006",
     )
     .execute(&writer.pool)
     .await
     .unwrap();
-    let found = db.custom_headers("headerless").await.unwrap();
-    sqlx::raw_sql("DELETE FROM wp_postmeta WHERE post_id IN (990001, 990002, 990003)")
-        .execute(&writer.pool)
-        .await
-        .unwrap();
-    assert_eq!(found, [990_002, 990_001]);
+    assert_eq!(found, [990_001, 990_002]);
 }

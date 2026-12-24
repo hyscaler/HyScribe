@@ -44,6 +44,7 @@ cleanup() {
   media_remove
   css_remove
   cs_remove
+  uploads_remove
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
@@ -59,9 +60,12 @@ media_remove() { sed -n '/^-- cleanup$/,$p' "$ROOT/reference/customize/media.sql
 css_mods() { echo "DELETE FROM wp_options WHERE option_name IN ('theme_mods_twentytwentyfive', 'theme_mods_twentytwentyone');" | sql; }
 css_add() { css_mods; sed '/^-- cleanup$/,$d' "$ROOT/reference/customize/css.sql" | sql; }
 css_remove() { css_mods; sed -n '/^-- cleanup$/,$p' "$ROOT/reference/customize/css.sql" | sql; }
+uploads_add() { sed '/^-- cleanup$/,$d' "$ROOT/reference/customize/uploads.sql" | sql; }
+uploads_remove() { sed -n '/^-- cleanup$/,$p' "$ROOT/reference/customize/uploads.sql" | sql; }
 cs_add() { sed '/^-- cleanup$/,$d' "$ROOT/reference/customize/changesets.sql" | sql; }
 cs_remove() { sed -n '/^-- cleanup$/,$p' "$ROOT/reference/customize/changesets.sql" | sql; }
 media_page=0
+upload_page=0
 attachment_actions=$(for id in 901 902 903 904 905; do printf 'update-post_%s delete-post_%s image_editor-%s ' "$id" "$id" "$id"; done)
 actions="$attachment_actions save-customize_twentytwentyfive preview-customize_twentytwentyfive save-customize_twentytwentyone preview-customize_twentytwentyone switch_themes customize_dismiss_autosave_or_lock customize_override_changeset_lock trash_customize_changeset heartbeat-nonce header-add header-remove wp_rest media-form media-send-to-editor set-attachment-thumbnail background-add"
 # shellcheck disable=SC2086
@@ -78,7 +82,9 @@ while IFS=$'\t' read -r variant role query referer; do
   # Only the stored media variants have the attachments: the media library's data counts them.
   case "$variant" in c48icon|c48tt1med|c48tt1gone|c48tt1bgdef|c48tt1bgdoc) media_add ;; esac
   [ "$variant" != c48tt1med ] || media_page=$n
+  [ "$variant" != c48tt1upcur ] || upload_page=$n
   case "$variant" in c48cs) cs_add ;; esac
+  case "$variant" in c48tt1up*) uploads_add ;; esac
   case "$variant" in c48css) css_mods ;; c48css*|c48tt1css) css_add ;; esac
   cookies="hyscribe_role=$role; hyscribe_variant=$variant"
   case "$variant" in *css*) cookies="$cookies; hyscribe_unfiltered_html=1" ;; esac
@@ -95,8 +101,9 @@ while IFS=$'\t' read -r variant role query referer; do
   case "$variant" in c48icon|c48tt1med|c48tt1gone|c48tt1bgdef|c48tt1bgdoc) media_remove ;; esac
   case "$variant" in c48css*|c48tt1css) css_remove ;; esac
   case "$variant" in c48cs) cs_remove ;; esac
+  case "$variant" in c48tt1up*) uploads_remove ;; esac
 done < "$(dirname "$0")/requests.list"
 # The attachments of the stored media variant's page, as its controls hold them.
 ATT="$ROOT/crates/hyscribe-http/tests/golden/customize-attachments.json"
-php "$(dirname "$0")/attachments.php" "$PAGES/$media_page.html" > "$ATT"
+php "$(dirname "$0")/attachments.php" "$PAGES/$media_page.html" "$PAGES/$upload_page.html" > "$ATT"
 wc -l "$OUT" "$PANES" "$ATT"

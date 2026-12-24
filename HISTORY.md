@@ -6,6 +6,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - `/hs-admin/customize` shows the media a site stores, Additional CSS with its code editor, and an existing changeset (named by `changeset_uuid`, or the latest unpublished one) with its values previewed and dirty, its status, autosave, lock and schedule, PHP's 403 for a changeset the user may not edit or that is published or trashed, and the edit lock PHP writes when it opens one. Checked against PHP's recorded pages.
 
+## 2026-12-25: The Customizer lists uploaded headers and a theme's own inputs
+
+- The header image control lists the images uploaded for the theme as PHP does (public attachments marked as the theme's custom headers, by ID, with alt text, parent, size and last use). A theme's settings may have ids with brackets (their value is read from inside the stored array), a `sanitize_js_callback` and controls with `input_attrs`, printed as PHP prints them; an attribute name that could break out of its tag answers 501. Checked against PHP's recorded pages.
+
 ## 2026-12-25: The Customizer's screen
 
 - `/hs-admin/customize` prints the controls frame: WordPress 7.2's own scripts, styles and templates, `_wpCustomizeSettings` and the panels, sections and controls of core and of the theme's `customize_register` callbacks, matched with PHP's page over a block theme, Twenty Twenty-One in nine variants and a theme's registrations. Requests it cannot print as PHP does answer 501 rather than a different page: another theme to preview, an existing changeset, stored media, uploaded headers, a user with `edit_css` or `install_themes`, and the Menus and Widgets panels, which are left off. The return address follows PHP's rules for `return` and the referer. The frame headers are unchanged, so only a page of the same origin may frame it. No link to the screen is offered yet.

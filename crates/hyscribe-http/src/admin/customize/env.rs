@@ -47,8 +47,9 @@ pub(crate) trait Env: Reads {
     fn home_url(&self) -> String;
     /// `wp_login_url()`.
     fn login_url(&self) -> String;
-    /// Whether `get_uploaded_header_images()` finds any.
-    fn uploaded_headers(&self) -> bool;
+    /// `$custom_image_header->get_uploaded_header_images()`: each image by
+    /// its attachment's ID, as the header control lists it.
+    fn uploaded_headers(&self) -> Vec<(u64, Value)>;
     /// What the theme registered of `kind` (ADR 0037, stage 2).
     fn registered(&self, kind: CustomizeKind) -> Vec<Entry>;
     /// An entry's callback of `role`, run with `args`: its answer, none
@@ -65,6 +66,9 @@ pub(crate) trait Env: Reads {
     /// The UUID of the latest unpublished changeset of any author, which
     /// `establish_loaded_changeset()` adopts where no UUID is given.
     fn adoptable_changeset(&self) -> Option<String>;
+    /// `$setting->js_value()` for a theme's setting holding `value`: what
+    /// its `sanitize_js_callback` and the extensions' filters make of it.
+    fn js_value(&self, entry: &Entry, value: Value) -> Value;
     /// The UUID of the user's latest auto-draft changeset not dismissed.
     fn restorable_changeset(&self) -> Option<String>;
     /// What the setting `id` makes of a value a changeset holds for it.
@@ -461,6 +465,16 @@ impl Env for Admin<'_> {
         })
     }
 
+    fn js_value(&self, entry: &Entry, value: Value) -> Value {
+        let running = self.site.running.as_ref();
+        match running.and_then(|running| Some((running, running.theme.setting(&entry.id)?))) {
+            Some((running, setting)) => {
+                tokio::task::block_in_place(|| setting.for_js(&running.request, value))
+            }
+            None => value,
+        }
+    }
+
     fn adoptable_changeset(&self) -> Option<String> {
         let found = self
             .reads
@@ -541,10 +555,48 @@ impl Env for Admin<'_> {
         PageSite::login_url(self)
     }
 
-    fn uploaded_headers(&self) -> bool {
+    fn uploaded_headers(&self) -> Vec<(u64, Value)> {
+        let reads = &self.reads.reads;
         let stylesheet = PageSite::stylesheet(self);
-        let found = self.site.db.custom_headers(&stylesheet);
-        !self.reads.reads.wait(found).is_empty()
+        let ids = reads.wait(self.site.db.custom_headers(&stylesheet));
+        let text = |bytes: Vec<u8>| Value::String(bytes);
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        let mut found = Vec::new();
+        for id in ids {
+            let Some(post) = reads.post(id) else {
+                continue;
+            };
+            let url = hyscribe_render::attachment::attachment_url(reads, id).unwrap_or_default();
+            let url = text(hyscribe_kses::esc_url_raw(&url));
+            let meta = hyscribe_render::attachment::metadata(reads, id);
+            let given = |name: &str| {
+                meta.as_ref()
+                    .and_then(|meta| meta.get_str(name))
+                    .filter(|value| **value != Value::Null)
+            };
+            let kept = |name: &str| PostsSite::meta(self, &post, name).unwrap_or_default();
+            let mut data = vec![
+                (key("attachment_id"), Value::Int(id.cast_signed())),
+                (key("url"), url.clone()),
+                (key("thumbnail_url"), url),
+                (key("alt_text"), text(kept("_wp_attachment_image_alt"))),
+                (
+                    key("attachment_parent"),
+                    given("attachment_parent")
+                        .cloned()
+                        .unwrap_or_else(|| text(Vec::new())),
+                ),
+            ];
+            for name in ["width", "height"] {
+                if let Some(size) = given(name) {
+                    data.push((key(name), size.clone()));
+                }
+            }
+            let used = format!("_wp_attachment_custom_header_last_used_{stylesheet}");
+            data.push((key("timestamp"), text(kept(&used))));
+            found.push((id, Value::Array(data)));
+        }
+        found
     }
 
     fn registered(&self, kind: CustomizeKind) -> Vec<Entry> {

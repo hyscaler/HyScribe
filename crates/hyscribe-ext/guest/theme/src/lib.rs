@@ -202,6 +202,7 @@ fn register(_: Vec<Value>) -> Answer {
         text,
         &[
             ("sanitize_callback", number(Cb::Sanitize)),
+            ("sanitize_js_callback", number(Cb::Sanitize)),
             ("validate_callback", number(Cb::Check)),
         ],
     )

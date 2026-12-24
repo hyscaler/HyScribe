@@ -238,6 +238,19 @@ impl Setting {
         )
     }
 
+    /// `$setting->js_value()` of `value`: the `customize_sanitize_js_{id}`
+    /// filters, the setting's own `sanitize_js_callback` among them.
+    pub(crate) fn for_js(&self, request: &Request, value: Value) -> Value {
+        let hook = format!("customize_sanitize_js_{}", self.0.id);
+        let args = [self.id()];
+        self.through(
+            request,
+            (&hook, "sanitize_js_callback"),
+            (value, &args),
+            &Value::Null,
+        )
+    }
+
     /// `$setting->validate( $value )`: the messages of the
     /// `customize_validate_{id}` filters, none where the value is valid. A
     /// filter answers the messages so far, an array of them or one text; a

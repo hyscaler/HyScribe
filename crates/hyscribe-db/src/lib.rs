@@ -1891,13 +1891,15 @@ impl Db {
             .collect()
     }
 
-    /// The attachments `get_uploaded_header_images()` finds: each one marked
-    /// a custom header of the theme `stylesheet`.
+    /// The attachments `get_uploaded_header_images()` finds: each one, public
+    /// or inheriting, marked a custom header of the theme `stylesheet`, by ID.
     pub async fn custom_headers(&self, stylesheet: &str) -> Result<Vec<u64>, DbError> {
         let mut sql = Sql::new(
-            "SELECT post_id FROM {prefix}postmeta \
-             WHERE meta_key = '_wp_attachment_is_custom_header' AND meta_value = ? \
-             ORDER BY post_id DESC",
+            "SELECT m.post_id FROM {prefix}postmeta m \
+             INNER JOIN {prefix}posts p ON p.ID = m.post_id \
+             WHERE m.meta_key = '_wp_attachment_is_custom_header' AND m.meta_value = ? \
+             AND p.post_type = 'attachment' AND p.post_status IN ('publish', 'inherit') \
+             ORDER BY m.post_id",
         );
         sql.bind(Bind::Text(stylesheet.to_string()));
         let rows = self.all(sql).await?;

@@ -134,7 +134,7 @@ impl Env for Previewed<'_> {
         self.inner.login_url()
     }
 
-    fn uploaded_headers(&self) -> bool {
+    fn uploaded_headers(&self) -> Vec<(u64, Value)> {
         self.inner.uploaded_headers()
     }
 
@@ -159,6 +159,10 @@ impl Env for Previewed<'_> {
             Some(css) => Some(css.clone()),
             None => self.inner.custom_css(stylesheet),
         }
+    }
+
+    fn js_value(&self, entry: &Entry, value: Value) -> Value {
+        self.inner.js_value(entry, value)
     }
 
     fn changeset(&self, uuid: &str) -> Option<Changeset> {

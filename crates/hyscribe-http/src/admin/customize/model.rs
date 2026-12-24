@@ -10,7 +10,7 @@ use hyscribe_phpser::{Key, Value};
 use hyscribe_render::formatting::html_entity_decode_quotes;
 use hyscribe_render::head::json_hex_tag;
 
-use super::controls::{self, Field};
+use super::controls::{self, Attrs, Field};
 use super::env::{Env, Fetched};
 use super::own;
 use super::preview::{Preview, Previewed};
@@ -711,10 +711,6 @@ fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<En
             ]
         }
         Kind::Header => {
-            // The uploaded headers are listed as attachments, not ported.
-            if env.uploaded_headers() {
-                return None;
-            }
             let default = settings::core("header_image", stylesheet)
                 .map(|image| text(&image.default_value(env)))
                 .unwrap_or_default();
@@ -754,7 +750,15 @@ fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<En
                         ("remove", s(&env.nonce("header-remove"))),
                     ]),
                 ),
-                ("uploads", Value::Array(Vec::new())),
+                (
+                    "uploads",
+                    Value::Array(
+                        env.uploaded_headers()
+                            .into_iter()
+                            .map(|(id, image)| (Key::Int(id.cast_signed()), image))
+                            .collect(),
+                    ),
+                ),
                 ("defaults", defaults),
             ]);
             vec![
@@ -807,6 +811,7 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
         description: &control.description,
         value: &shown,
         link: first.id,
+        attrs: &Attrs::default(),
     };
     let content = match control.kind {
         Kind::Text | Kind::Url => controls::input(&field),

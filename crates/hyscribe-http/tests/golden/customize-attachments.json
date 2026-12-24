@@ -303,5 +303,55 @@
         },
         "mediaStates": "Current Header Image"
     },
+    "951": {
+        "id": 951,
+        "title": "Crop-One",
+        "filename": "crop-one.jpg",
+        "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/crop-one.jpg",
+        "link": "http://127.0.0.1:8081/?attachment_id=951",
+        "alt": "First crop",
+        "author": "1",
+        "description": "",
+        "caption": "",
+        "name": "crop-one",
+        "status": "inherit",
+        "uploadedTo": 0,
+        "date": 1778051289000,
+        "modified": 1778051289000,
+        "menuOrder": 0,
+        "mime": "image/jpeg",
+        "type": "image",
+        "subtype": "jpeg",
+        "icon": "http://127.0.0.1:8081/wp-includes/images/media/default.svg",
+        "dateFormatted": "May 6, 2026",
+        "nonces": {
+            "update": "c305e873a8",
+            "delete": "b9c1cd97d3",
+            "edit": "9d125794c5"
+        },
+        "editLink": "http://127.0.0.1:8081/hs-admin/post?post=951&action=edit",
+        "meta": false,
+        "authorName": "admin",
+        "authorLink": "http://127.0.0.1:8081/hs-admin/profile",
+        "filesizeInBytes": 25000,
+        "filesizeHumanReadable": "24 KB",
+        "context": "",
+        "height": 250,
+        "width": 1000,
+        "orientation": "landscape",
+        "sizes": {
+            "full": {
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/crop-one.jpg",
+                "height": 250,
+                "width": 1000,
+                "orientation": "landscape"
+            }
+        },
+        "compat": {
+            "item": "",
+            "meta": ""
+        },
+        "mediaStates": "Current Header Image"
+    },
     "999": null
 }

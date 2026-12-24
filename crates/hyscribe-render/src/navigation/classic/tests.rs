@@ -37,6 +37,8 @@ struct Menus {
     categories: Vec<Term>,
     /// The categories of the first post.
     post_categories: Vec<u64>,
+    /// Whether the theme supports HTML5 navigation widgets.
+    html5: std::cell::Cell<bool>,
 }
 
 /// A hook that declines to create a fallback.
@@ -119,6 +121,15 @@ impl Site for Menus {
         if query.post_types == ["wp_navigation"] {
             return self.existing.iter().cloned().collect();
         }
+        if query.post_types == ["page"] {
+            let pages = self.posts.iter().filter(|post| post.post_type == "page");
+            let mut pages: Vec<Post> = pages
+                .filter(|post| post.status == "publish" && !query.exclude.contains(&post.id))
+                .cloned()
+                .collect();
+            pages.sort_by(|a, b| (a.menu_order, &a.title).cmp(&(b.menu_order, &b.title)));
+            return pages;
+        }
         if query.post_types != ["nav_menu_item"] {
             return Vec::new();
         }
@@ -129,7 +140,7 @@ impl Site for Menus {
         let mut found: Vec<Post> = self
             .entries
             .iter()
-            .filter(|entry| entry.menu == menu)
+            .filter(|entry| entry.menu == menu && entry.post.status == "publish")
             .map(|entry| entry.post.clone())
             .collect();
         found.sort_by_key(|post| post.menu_order);
@@ -150,6 +161,14 @@ impl Site for Menus {
 
     fn hooks(&self) -> &dyn Hooks {
         self.hooks.unwrap_or(&())
+    }
+
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        Some(hyscribe_phpser::hash_hmac_md5(data, b"test-salt"))
+    }
+
+    fn html5_supports(&self, kind: &str) -> bool {
+        self.html5.get() && kind == "navigation-widgets"
     }
 }
 

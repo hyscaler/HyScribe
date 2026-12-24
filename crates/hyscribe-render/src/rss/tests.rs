@@ -28,6 +28,10 @@ pub(crate) struct Feeds {
     /// What every fetch answers instead of the test site, if anything.
     pub(crate) body: Option<Vec<u8>>,
     pub(crate) hooks: Box<dyn Hooks>,
+    /// Whether the viewer manages options, and the theme supports HTML5
+    /// navigation widgets.
+    pub(crate) manager: bool,
+    pub(crate) html5: bool,
 }
 
 impl Feeds {
@@ -42,6 +46,8 @@ impl Feeds {
             error: None,
             body: None,
             hooks: Box::new(()),
+            manager: false,
+            html5: false,
         }
     }
 
@@ -128,6 +134,18 @@ impl Site for Feeds {
 
     fn hooks(&self) -> &dyn Hooks {
         self.hooks.as_ref()
+    }
+
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        Some(hyscribe_phpser::hash_hmac_md5(data, b"test-salt"))
+    }
+
+    fn can_manage_options(&self) -> bool {
+        self.manager
+    }
+
+    fn html5_supports(&self, kind: &str) -> bool {
+        self.html5 && kind == "navigation-widgets"
     }
 }
 
@@ -227,6 +245,104 @@ fn matches_php() {
         failures.join("\n")
     );
     assert_eq!(golden.lines().count(), 23);
+}
+
+/// The callbacks of `reference/rss-widget/golden.php`'s flags, as an
+/// extension attaches them.
+struct Flagged(Vec<String>);
+
+impl hyscribe_model::hooks::Dispatch for Flagged {
+    fn attached(&self, hook: &str) -> bool {
+        match hook {
+            "rss_widget_feed_link" => ["mark", "bare"].iter().any(|flag| self.has(flag)),
+            "navigation_widgets_format" => self.has("xhtml"),
+            "wp_lazy_loading_enabled" => self.has("lazy-off"),
+            _ => false,
+        }
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        match (hook, value) {
+            ("rss_widget_feed_link", _) if self.has("bare") => Value::String(Vec::new()),
+            ("rss_widget_feed_link", Value::String(link)) => {
+                let Some(Value::Array(instance)) = args.first() else {
+                    panic!("the instance comes second");
+                };
+                let mark = format!("<!--feed-link:{}-->", instance.len());
+                Value::String([&link[..], mark.as_bytes()].concat())
+            }
+            ("navigation_widgets_format", _) => Value::String(b"xhtml".to_vec()),
+            (_, _) => Value::Bool(false),
+        }
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+impl Flagged {
+    fn has(&self, flag: &str) -> bool {
+        self.0.iter().any(|set| set == flag)
+    }
+}
+
+/// Every case of `reference/rss-widget/golden.sh`: the widget in a legacy
+/// widget block, over the same cache and fetches as the RSS block.
+#[test]
+fn widget_matches_php() {
+    let theme = twentytwentyfive();
+    let golden = include_str!("../../tests/golden/rss-widget.tsv");
+    let mut site = Feeds::new();
+    site.set("siteurl", b"http://127.0.0.1:8081");
+    let mut failures = Vec::new();
+    let mut cases = 0;
+    for line in golden.lines() {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let [kind, name, rest @ ..] = cells.as_slice() else {
+            panic!("{line}");
+        };
+        if *kind == "option" {
+            site.set(name, &unhex(rest[0]));
+            continue;
+        }
+        let [role, flags, markup, html] = rest else {
+            panic!("{line}");
+        };
+        let flags: Vec<String> = flags.split(',').map(str::to_string).collect();
+        let keep = flags.iter().any(|flag| flag == "keep");
+        if !keep {
+            site.options
+                .borrow_mut()
+                .retain(|(name, _)| !name.starts_with("_site_transient"));
+        }
+        // A cached feed must not be fetched again.
+        site.fetches = !keep;
+        site.manager = *role == "admin";
+        site.html5 = flags.iter().any(|flag| flag == "html5");
+        let request = Request {
+            now: NOW,
+            ..Request::default()
+        };
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+            std::sync::Arc::new(Flagged(flags));
+        let ours = hyscribe_model::hooks::scoped(&dispatch, || {
+            Renderer::new(&theme, &site, &request).render(&unhex(markup))
+        });
+        let (ours, php) = (
+            String::from_utf8_lossy(&ours).into_owned(),
+            String::from_utf8_lossy(&unhex(html)).into_owned(),
+        );
+        if ours != php {
+            failures.push(format!("{name}\n  php:  {php:?}\n  ours: {ours:?}"));
+        }
+        cases += 1;
+    }
+    assert!(
+        failures.is_empty(),
+        "{} differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert_eq!(cases, 46);
 }
 
 /// A site with nothing but what every site must give.

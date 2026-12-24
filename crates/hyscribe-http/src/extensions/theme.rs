@@ -620,6 +620,12 @@ impl Theme {
             && self.filtered_support(feature, Vec::new())
     }
 
+    /// `current_theme_supports( 'html5', $kind )`.
+    pub(crate) fn html5_supports(&self, kind: &str) -> bool {
+        let asked = [Value::String(b"html5".to_vec()), Value::String(kind.into())];
+        self.supports(&asked) == Ok(Value::Bool(true))
+    }
+
     /// The request's links and reads (SDK 0.6) come from `site`.
     pub(crate) fn read_from(&self, site: &Arc<Site>) {
         lock(&self.0).site = Some((Arc::downgrade(site), Handle::current()));
@@ -652,6 +658,19 @@ impl Theme {
             let mut rendering = Rendering::new(&site.theme, reading, &request);
             let rendered = hyscribe_render::global::kept(|| rendering.the_content(&post));
             Ok(Some(rendered))
+        })
+    }
+
+    /// `do_shortcode( $content )` as a REST request renders it, for a
+    /// visitor: core's tags and the extensions', each of them in an instance
+    /// of its own while it runs.
+    fn do_shortcode(&self, content: &[u8]) -> Result<Vec<u8>, Unread> {
+        self.reading(|site, reading| {
+            let request = Request::default();
+            let mut rendering = Rendering::new(&site.theme, reading, &request);
+            Ok(hyscribe_render::global::kept(|| {
+                rendering.do_shortcode(content)
+            }))
         })
     }
 
@@ -1644,6 +1663,10 @@ impl Theme {
                 let tags: Vec<&[u8]> = CORE_SHORTCODE_TAGS.iter().copied().chain(own).collect();
                 Ok(Value::String(strip_shortcodes(content, &tags)))
             }
+            ContextCall::DoShortcode(content) => self
+                .do_shortcode(content)
+                .map(Value::String)
+                .map_err(|(Unread::Failed(why) | Unread::Hidden(why))| why),
             ContextCall::Conditional(name, args) if name == "current_theme_supports" => {
                 self.supports(args)
             }

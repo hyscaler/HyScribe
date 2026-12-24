@@ -4746,7 +4746,7 @@ async fn sidebars_and_meta_follow_their_arguments() {
     assert!(shown.contains("archives-dropdown-2") && shown.ends_with("</li>\n</div>"));
     assert_eq!(
         answers[10..17],
-        ["", "", &unserved, &unserved, &unserved, "", &unserved]
+        ["", "", "", &unserved, &unserved, "", &unserved]
     );
     assert_eq!(answers[17], "Ok(Null)");
     assert_eq!(answers[18..], vec![unserved.clone(); answers.len() - 18]);

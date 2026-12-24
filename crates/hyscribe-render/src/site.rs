@@ -59,6 +59,17 @@ pub trait Site {
         false
     }
 
+    /// `current_user_can( 'manage_options' )`, which a visitor never can.
+    fn can_manage_options(&self) -> bool {
+        false
+    }
+
+    /// `current_theme_supports( 'html5', $kind )`: no embedded theme
+    /// supports a kind the widgets read.
+    fn html5_supports(&self, _kind: &str) -> bool {
+        false
+    }
+
     /// The logged in user as `comment_form()` shows them on a page whose
     /// global post is `post_id`; none for a visitor.
     fn logged_in(&self, _post_id: u64) -> Option<LoggedIn> {

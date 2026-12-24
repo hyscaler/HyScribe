@@ -543,3 +543,4 @@ fn an_attachment_has_no_terms_above_it() {
     matches_golden("navigation-fallback-attachment", &site, &request, menu);
 }
 mod nav_menu;
+mod widget;

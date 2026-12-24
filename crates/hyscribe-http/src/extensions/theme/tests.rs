@@ -2314,24 +2314,54 @@ async fn twenty_twenty_one_s_custom_background_prints_as_php() {
     assert_eq!(styled.count(), 12);
 }
 
-/// A theme that names a callback of its own for the head's background style
-/// has none of core's printed: the differences from PHP's page are exactly
-/// that style element.
+/// The head's background style: a theme's own `wp-head-callback` prints none
+/// of core's, and mods that cannot be read or a default that is a pattern
+/// the theme's URIs cannot fill leave the page not served.
 #[tokio::test(flavor = "multi_thread")]
-#[should_panic(expected = "custom-background-css")]
-async fn a_theme_s_own_background_callback_prints_no_core_style() {
-    let golden = include_str!("../../../tests/golden/classic-head-twentytwentyone-background.tsv");
-    let first = "page\t_head=background1&";
-    let only: String = golden
-        .lines()
-        .filter(|line| line.starts_with(first))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    let sql = include_str!("../../../../../reference/classic-head/background/1.sql");
-    let mut supports = TT1_SUPPORTS.to_vec();
-    let own = r#"{"default-color":"d1e4dd","wp-head-callback":"own_background"}"#;
-    supports.push(("custom-background", own));
-    heads_over(&only, sql, (None, &supports), (None, 2)).await;
+async fn the_head_s_background_style_is_served_as_far_as_ported() {
+    let fixture = hyscribe_testkit::fixture_database();
+    let stored = "a%3A1%3A%7Bs%3A16%3A%22background_color%22%3Bs%3A6%3A%22ff0000%22%3B%7D";
+    let tinted = format!("theme_mods_t={stored}&template=t&stylesheet=t");
+    let tinted = site_on(&fixture, &tinted).await;
+    let legacy = "current_theme=Hello&mods_Hello=x&template=t&stylesheet=t";
+    let legacy = site_on(&fixture, legacy).await;
+    let bare = site_on(&fixture, "template=t&stylesheet=t").await;
+    let (request, _, _) = page_of(&tinted, "/").await.unwrap();
+    let print = ThemeCall::Print("wp_head".into(), Vec::new());
+    let head = |site: &Arc<Site>, support: Vec<(&str, Value)>| {
+        let theme = Theme::default();
+        for (name, value) in support {
+            let call =
+                ThemeCall::AddSupport("custom-background".into(), vec![array(&[(name, value)])]);
+            assert_eq!(theme.answer(&call), Ok(Value::Null));
+        }
+        let probe = Theme::default();
+        let global =
+            hyscribe_render::theme::classic_global_styles((None, None), None, &|_: &str| {
+                probe.theme_support("")
+            });
+        theme.begin(
+            (site, &request),
+            &hello_files(),
+            (&untitled(), Some(Arc::new(global))),
+        );
+        theme.answer(&print)
+    };
+    let printed = |answer: Result<Value, String>| match answer {
+        Ok(Value::String(head)) => String::from_utf8_lossy(&head).contains("custom-background-css"),
+        other => panic!("{other:?}"),
+    };
+    tokio::task::block_in_place(|| {
+        let plain = vec![("default-color", text("d1e4dd"))];
+        assert!(printed(head(&tinted, plain.clone())));
+        let own = vec![("wp-head-callback", text("own_background"))];
+        assert!(!printed(head(&tinted, own)));
+        let core = vec![("wp-head-callback", text("_custom_background_cb"))];
+        assert!(printed(head(&tinted, core)));
+        assert_eq!(head(&legacy, plain), Err(UNSERVED.into()));
+        let pattern = vec![("default-color", text("%3$s"))];
+        assert_eq!(head(&bare, pattern), Err(UNSERVED.into()));
+    });
 }
 
 /// What the test extension's plugin does in `wp_enqueue_scripts` while its

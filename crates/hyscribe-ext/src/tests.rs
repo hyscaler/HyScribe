@@ -2266,7 +2266,7 @@ fn load_parent(with_addon: bool) -> Result<Loaded, Fault> {
         let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
         list.push(Arc::new(host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.9",
+            sdk: "0.10",
             slug,
             wasm,
             grants,

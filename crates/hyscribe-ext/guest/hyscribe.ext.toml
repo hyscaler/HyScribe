@@ -6,7 +6,7 @@
 kind = "plugin"
 id = "hyscribe-test"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 replaces = "hyscribe-test/hyscribe-test.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -114,6 +114,8 @@ read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
 files = ["ext-placeholder.png"]
 folders = ["ext_uploads", "ext-logs"]
 handle = ["users", "visitors"]
+sideload = true
+write = ["css", "js", "json", "txt", "csv", "map"]
 
 [meta]
 keys = ["_ext", "_ext_*"]
@@ -150,6 +152,7 @@ editable = true
 
 [http]
 hosts = ["api.test", "redirect.test"]
+redirect_hosts = ["pay.example.com", "*.auth.example.org"]
 dynamic = true
 
 [request]
@@ -168,6 +171,7 @@ send = [
 [comments]
 private_types = ["ext_private"]
 types = ["review", "ext_review"]
+status = true
 
 [admin]
 dashboard_widgets = ["ext_widget", "ext_widget_side", "ext_widget_late"]

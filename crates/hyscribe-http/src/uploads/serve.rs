@@ -8,10 +8,11 @@
 //! folder is streamed from its open descriptor the same way, with `Range`
 //! honoured and a HEAD answered without reading. A path that is not a plain
 //! file inside the folder (`..`, a hidden name, a link leading out) is not
-//! found. Images, audio, video, PDFs and plain
-//! text are shown in the browser with their type; any other file, HTML and
-//! SVG among them, is sent as a download, so nothing uploaded runs as the
-//! site's own page. A file in a folder whose `.htaccess` denies
+//! found. Images, audio, video, PDFs, plain
+//! text and the style sheets, scripts and data an extension writes
+//! (`.css`, `.js`, `.json`, `.map`, `.csv`) are shown in the browser with
+//! their type; any other file, HTML and SVG among them, is sent as a
+//! download, so nothing uploaded runs as the site's own page. A file in a folder whose `.htaccess` denies
 //! everything, as WooCommerce keeps its downloads and logs, is forbidden, as
 //! Apache forbids it (see `htaccess`).
 
@@ -35,8 +36,28 @@ use crate::Site;
 /// The URL path the uploads folder is served at.
 const PREFIX: &str = "/wp-content/uploads/";
 
+/// The type of a file of the types an extension writes for the web
+/// (`own`, ADR 0034): style sheets, scripts and data, shown with their own
+/// type where a browser takes them from a page. Markup, a vector picture and
+/// anything else stay downloads, and nosniff keeps any of these from being
+/// read as another type.
+fn written(name: &str) -> Option<&'static str> {
+    let (_, kind) = name.rsplit_once('.')?;
+    let kind = match kind.to_ascii_lowercase().as_str() {
+        "css" => "text/css",
+        "js" => "text/javascript",
+        "json" | "map" => "application/json",
+        "csv" => "text/csv",
+        _ => return None,
+    };
+    Some(kind)
+}
+
 /// The type a file is shown with, `None` for one only downloaded.
 fn shown(name: &str) -> Option<&'static str> {
+    if let Some(kind) = written(name) {
+        return Some(kind);
+    }
     let (_, kind) = wp_check_filetype(name, false)?;
     let shown = ["image/", "audio/", "video/"]
         .iter()

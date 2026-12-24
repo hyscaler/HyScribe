@@ -994,6 +994,19 @@ impl Site for TestSite {
         }
     }
 
+    /// Keeps the call in the log; comment 3 changes, 4 is the user's to
+    /// leave alone and 5 fails.
+    fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept> {
+        self.note(format!("status {id} {status}"));
+        match id {
+            3 => Ok(true),
+            4 => Err(Unkept::Denied(
+                "the user may not moderate that comment".into(),
+            )),
+            _ => Err(Unkept::Failed(FAIL.into())),
+        }
+    }
+
     /// Keeps the call in the log; a term `fail` fails, a term `taken`
     /// answers `term_exists`, appending to post 70 answers
     /// `invalid_taxonomy`, and each call answers what it would.
@@ -1249,6 +1262,54 @@ impl Site for TestSite {
         }
     }
 
+    /// The call kept in the log; `denied.css` is refused, `failed.css`
+    /// fails, `same.css` is already as it is.
+    fn put_public(
+        &self,
+        (folder, name): (&str, &str),
+        bytes: &[u8],
+        folders: &[String],
+    ) -> Result<bool, Unkept> {
+        held(&self.log).push(format!("put {folder}/{name} {} {folders:?}", bytes.len()));
+        match name {
+            "denied.css" => Err(Unkept::Denied("no".into())),
+            "failed.css" => Err(Unkept::Failed(FAIL.into())),
+            "same.css" => Ok(false),
+            _ => Ok(true),
+        }
+    }
+
+    fn delete_public(&self, folder: &str, name: &str) -> Result<bool, Unkept> {
+        held(&self.log).push(format!("delete {folder}/{name}"));
+        match name {
+            "denied.css" => Err(Unkept::Denied("no".into())),
+            "failed.css" => Err(Unkept::Failed(FAIL.into())),
+            "gone.css" => Ok(false),
+            _ => Ok(true),
+        }
+    }
+
+    /// The call kept in the log; the name `denied` is refused, `failed`
+    /// fails and `refused` gets PHP's error.
+    fn sideload(
+        &self,
+        folder: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Result<Stored, String>, Unkept> {
+        held(&self.log).push(format!("sideload {folder} {name} {}", bytes.len()));
+        match name {
+            "denied" => Err(Unkept::Denied("no".into())),
+            "failed" => Err(Unkept::Failed(FAIL.into())),
+            "refused" => Ok(Err("File is empty.".into())),
+            _ => Ok(Ok(Stored {
+                file: format!("{folder}/{name}"),
+                url: format!("http://x.test/{folder}/{name}"),
+                mime: "text/plain".into(),
+            })),
+        }
+    }
+
     fn media_handle_upload(
         &self,
         ask: &UploadAsk,
@@ -1429,7 +1490,7 @@ pub(crate) fn load_on(host: Host, slugs: &[&str], limits: Limits) -> Result<Load
         let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
         list.push(Arc::new(host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.9",
+            sdk: "0.10",
             slug,
             wasm: guest::component(),
             // The page the administrator approved for `ext_shop_page`.
@@ -2305,7 +2366,7 @@ fn basics_asked(grants: Grants, part: &str) -> Result<Vec<String>, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -2555,7 +2616,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -2566,7 +2627,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     faults::clear(folder).map_err(|e| Fault::Refused(e.to_string()))?;
     let cleared = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -2724,7 +2785,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     let carried = Some(Answer::Sent(200, late_plain, b"late".to_vec()));
     assert_eq!(fired(all), carried);
     asked(&[("ext_map", "list"), ("ext_n", "1")]);
-    let page_one = Answer::Redirect("/ext-list.xml".into(), 301, "HyScribe Test".into());
+    let page_one = Answer::Redirect("/ext-list.xml".into(), 301, "HyScribe Test".into(), false);
     assert_eq!(fired(early), Some(page_one));
     asked(&[("ext_map", "round")]);
     let checks = [
@@ -2842,7 +2903,7 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
         site.set_option("ext_life", "");
     };
     let all = (i32::MIN, i32::MAX);
-    let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into());
+    let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into(), false);
     // Not asked for: nothing is logged and nothing answered.
     request.set_query_vars(BTreeMap::new());
     for hook in ["wp_loaded", "wp", "shutdown"] {
@@ -2908,7 +2969,7 @@ fn the_answer_gains_cookies_and_headers_from_wp_loaded_and_wp() -> Result<(), Fa
         let header = Header::Named("X-Ext-Sent".into(), name.into());
         assert_eq!(sending.headers, [Header::Nocache, header], "{hook}");
         assert!(sending.personal, "{hook}");
-        let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into());
+        let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into(), false);
         assert_eq!(request.answer(), Some(away), "{hook}");
         // Its own names only: WordPress's are refused.
         let request = loaded.request(&site);
@@ -2940,7 +3001,7 @@ fn an_admin_page_s_load_action_dies_or_redirects() -> Result<(), Fault> {
         ("die-plain", died("Plain.", "", 500)),
         (
             "away",
-            Answer::Redirect("https://evil.test/x".into(), 301, "WordPress".into()),
+            Answer::Redirect("https://evil.test/x".into(), 301, "WordPress".into(), false),
         ),
     ] {
         site.set_option("ext_hooks", hooks);
@@ -3011,7 +3072,7 @@ fn a_posted_form_is_handled_in_the_page_s_load_action() -> Result<(), Fault> {
     request.action(load, &[]);
     let sent = request.answer();
     let to = |answer: &Option<Answer>| match answer {
-        Some(Answer::Redirect(to, 302, by)) if by == "WordPress" => to.clone(),
+        Some(Answer::Redirect(to, 302, by, false)) if by == "WordPress" => to.clone(),
         other => format!("{other:?}"),
     };
     assert!(
@@ -3154,7 +3215,7 @@ fn a_download_from_an_admin_page_follows_its_nonce() -> Result<(), Fault> {
     ];
     let sent = ask(&[], &post, upload);
     let to = match sent {
-        Some(Answer::Redirect(to, 302, _)) => to,
+        Some(Answer::Redirect(to, 302, _, false)) => to,
         other => format!("{other:?}"),
     };
     assert_eq!(to, "admin_url(admin.php?page=hyscribe-test-top&kept=5,)");
@@ -3610,7 +3671,7 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
     let gone = folder.path().join("gone");
     let package = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -3669,7 +3730,7 @@ fn users_are_written_as_granted() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: Grants {
@@ -3800,7 +3861,7 @@ fn account_calls_need_their_grants_and_an_answer() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: Grants {
@@ -3837,7 +3898,7 @@ fn grants_nothing_by_default() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |grants| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -3871,7 +3932,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |wasm, limits| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm,
         grants: grants(),
@@ -3885,7 +3946,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let empty = [0, b'a', b's', b'm', 0x0d, 0, 1, 0];
     assert_eq!(
         host.load(package(&empty, Limits::default())).err(),
-        Some(Fault::Refused("no hyscribe:sdk/guest@0.9.0".into()))
+        Some(Fault::Refused("no hyscribe:sdk/guest@0.10.0".into()))
     );
     // A deadline of no ticks interrupts `init` at its first check.
     let hurried = Limits {
@@ -3930,7 +3991,7 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     let Err(Fault::Refused(why)) = host.load(package) else {
         panic!("a 0.6 component loaded as 0.1");
     };
-    assert_eq!(why, "built for SDK 0.9.0, the manifest declares SDK 0.1");
+    assert_eq!(why, "built for SDK 0.10.0, the manifest declares SDK 0.1");
     assert!(extension::of_sdk("hyscribe:sdk/hooks@0.2.1", "0.2"));
     assert!(!extension::of_sdk("hyscribe:sdk/hooks@0.20.0", "0.2"));
     assert!(!extension::of_sdk("hyscribe:sdk/hooks", "0.2"));
@@ -3956,9 +4017,9 @@ fn newer_sdk_imports_are_explained_before_linking() -> Result<(), Fault> {
         host.load(package).err()
     };
     let refusal = |version, sdk| refusing(version, "unknown", sdk);
-    for version in ["0.10.1", "1.0.0"] {
-        let why = format!("built for SDK {version}, this HyScribe supports up to SDK 0.9");
-        assert_eq!(refusal(version, "0.9"), Some(Fault::Refused(why)));
+    for version in ["0.11.1", "1.0.0"] {
+        let why = format!("built for SDK {version}, this HyScribe supports up to SDK 0.10");
+        assert_eq!(refusal(version, "0.10"), Some(Fault::Refused(why)));
     }
     let why = "built for SDK 0.9.0, the manifest declares SDK 0.8";
     assert_eq!(refusal("0.9.0", "0.8"), Some(Fault::Refused(why.into())));
@@ -3975,8 +4036,8 @@ fn newer_sdk_imports_are_explained_before_linking() -> Result<(), Fault> {
         "hyscribe:sdk/api@0.11.0",
         "hyscribe:sdk/api@0.9.2",
     ];
-    let why = "built for SDK 0.11.0, this HyScribe supports up to SDK 0.9";
-    let newer = extension::newer_sdk(imports.into_iter(), "0.9");
+    let why = "built for SDK 0.11.0, this HyScribe supports up to SDK 0.10";
+    let newer = extension::newer_sdk(imports.into_iter(), "0.10");
     assert_eq!(newer, Some(Fault::Refused(why.into())));
     let patch = ["hyscribe:sdk/api@0.9.1"];
     assert_eq!(extension::newer_sdk(patch.into_iter(), "0.9"), None);
@@ -4003,7 +4064,7 @@ fn newer_sdk_imports_are_explained_before_linking() -> Result<(), Fault> {
         assert_eq!(refused, Some(Fault::Refused(why)), "{sdk}");
     }
     let metadata = format!("hyscribe:sdk/api@0.11.0+{}", "abc".repeat(200));
-    let newer = extension::newer_sdk(std::iter::once(metadata.as_str()), "0.9");
+    let newer = extension::newer_sdk(std::iter::once(metadata.as_str()), "0.10");
     assert_eq!(newer, Some(Fault::Refused(why.into())));
     Ok(())
 }
@@ -4521,7 +4582,7 @@ fn a_granted_extension_that_runs_has_keys_checked() -> Result<(), Fault> {
         grants.database.own.insert("woocommerce_api_keys".into());
         let extension = host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.9",
+            sdk: "0.10",
             slug: "ext",
             wasm: guest::component(),
             grants,
@@ -4575,7 +4636,7 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: Grants {
@@ -4722,7 +4783,7 @@ fn reads_with(grants: Grants) -> Result<String, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -4895,7 +4956,7 @@ fn users_are_listed_for_a_person_only() -> Result<(), Fault> {
         let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
         let extension = host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.9",
+            sdk: "0.10",
             slug: "ext",
             wasm: guest::component(),
             grants,
@@ -5245,7 +5306,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let load = |slug, root: &tempfile::TempDir| {
         host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.9",
+            sdk: "0.10",
             slug,
             wasm: guest::component(),
             grants: grants(),
@@ -5308,7 +5369,7 @@ fn block_templates_are_registered_in_init() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = || Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -5370,7 +5431,7 @@ fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = || Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),

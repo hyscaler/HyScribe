@@ -596,8 +596,12 @@ fn comment_inserts_are_kept() {
     let host = host();
     assert_eq!(comments::insert("{}"), Ok(1));
     assert_eq!(comments::new(r#"{"a":1}"#), Ok(Ok(2)));
+    assert_eq!(comments::set_status(5, "spam"), Ok(true));
     host.state(|state| {
-        assert_eq!(state.comments, ["insert {}", r#"new {"a":1}"#]);
+        assert_eq!(
+            state.comments,
+            ["insert {}", r#"new {"a":1}"#, "status 5 spam"]
+        );
         state.fails.insert("comments");
     });
     assert_eq!(comments::insert("{}"), Err(failed("comments")));
@@ -2569,12 +2573,20 @@ fn files_of_the_request_are_kept_by_the_host() {
         uploads::media_handle_upload("/etc/passwd", 0),
         Ok(Err(gone))
     );
+    let sideloaded = uploads::sideload("logs", "a.css", b"a{}").unwrap();
+    assert_eq!(uploads::put_file("logs/a.css", b"a{}"), Ok(true));
+    assert_eq!(uploads::delete_file("logs/a.css"), Ok(true));
+    let json = r#"{"file":"logs/a.css","url":"/logs/a.css","type":"text\/plain"}"#;
+    assert_eq!(sideloaded, Ok(json.to_string()));
     let calls = host.state(|state| state.placed.clone());
     let expected = [
         "handle hyscribe-upload-1 logs",
         "media hyscribe-upload-1 4",
         "handle /etc/passwd ",
         "media /etc/passwd 0",
+        "sideload logs a.css 3",
+        "put logs/a.css 3",
+        "delete logs/a.css",
     ];
     assert_eq!(calls, expected);
     host.state(|state| state.fails.insert("uploads.handle-upload"));
@@ -2583,6 +2595,19 @@ fn files_of_the_request_are_kept_by_the_host() {
     host.state(|state| state.fails.insert("uploads.media-handle-upload"));
     let refused = uploads::media_handle_upload("hyscribe-upload-1", 0);
     assert_eq!(refused, Err(failed("uploads.media-handle-upload")));
+    host.state(|state| state.fails.insert("uploads.put-file"));
+    assert_eq!(
+        uploads::put_file("logs/a.css", b"a"),
+        Err(failed("uploads.put-file"))
+    );
+    host.state(|state| state.fails.insert("uploads.delete-file"));
+    assert_eq!(
+        uploads::delete_file("logs/a.css"),
+        Err(failed("uploads.delete-file"))
+    );
+    host.state(|state| state.fails.insert("uploads.sideload"));
+    let refused = uploads::sideload("logs", "a.css", b"a");
+    assert_eq!(refused, Err(failed("uploads.sideload")));
 }
 
 /// `db::transaction()` of `work`.

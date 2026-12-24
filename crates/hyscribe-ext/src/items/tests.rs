@@ -187,8 +187,8 @@ fn mandatory_items_are_the_limits_and_what_it_requires() {
     assert_eq!(limits, manifest.limits);
     assert_ne!(limits, Limits::default());
     let text = format!("{GUEST}[limits]\ncall_ms = 100\n").replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['http.hosts:api.test', 'hooks']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['http.hosts:api.test', 'hooks']",
         1,
     );
     let requiring = Manifest::parse(text.as_bytes()).unwrap();
@@ -237,6 +237,7 @@ fn marked() -> Grants {
         post_writes: one(),
         hosts: one(),
         dynamic_hosts: true,
+        redirect_hosts: one(),
         schedules: one(),
         background: true,
         client: true,
@@ -278,6 +279,10 @@ fn marked() -> Grants {
         upload_folders: one(),
         serve_folders: one(),
         comment_types: one(),
+        comment_client: true,
+        comment_status: true,
+        upload_sideload: true,
+        upload_write: one(),
         upload_handle: one(),
         set_cookies: one(),
         script_cookies: one(),
@@ -371,8 +376,8 @@ fn reading_users_goes_with_the_profiles() {
 #[test]
 fn a_required_read_of_users_needs_the_profiles() {
     let text = format!("{GUEST}\n").replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['database.read:users']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['database.read:users']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -399,8 +404,8 @@ fn an_account_s_role_goes_with_the_role() {
     assert_eq!(grants.user_creates, set(&["subscriber"]));
     assert_eq!(grants.check(), Ok(()));
     let text = GUEST.replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['users.create:ext_shop']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['users.create:ext_shop']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -423,8 +428,8 @@ fn a_script_cookie_goes_with_the_cookie_set() {
     assert_eq!(grants.set_cookies, set(&["ext_pref"]));
     assert_eq!(grants.check(), Ok(()));
     let text = format!("{GUEST}\n").replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['request.script_cookies:ext_c_*']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['request.script_cookies:ext_c_*']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -444,8 +449,8 @@ fn core_capabilities_go_with_the_roles() {
     assert!(grants.roles.is_empty() && grants.core_capabilities.is_empty());
     assert_eq!(grants.check(), Ok(()));
     let text = format!("{GUEST}\n").replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['roles.core_capabilities:read']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['roles.core_capabilities:read']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -701,6 +706,55 @@ fn every_item_is_described() {
     );
     assert_eq!(described(&manifest, "nothing"), None);
     assert_eq!(described(&manifest, "nothing:x"), None);
+    let (heading, words) = said("http.hosts:*.api.example.com");
+    assert_eq!(heading, "Sends requests to");
+    assert!(
+        words.contains("any one label under api.example.com"),
+        "{words}"
+    );
+    assert!(words.contains("owners of that domain"), "{words}");
+    assert_eq!(said("http.hosts:www.google.com").1, "www.google.com");
+    assert_eq!(
+        said("comments.client"),
+        ("Reads of comments", crate::grants::COMMENT_CLIENT.into())
+    );
+    assert_eq!(
+        said("comments.status"),
+        (
+            "Comment statuses it changes",
+            crate::grants::COMMENT_STATUS.into()
+        )
+    );
+    let words = crate::grants::public_words("js");
+    assert!(words.contains("authority of the site"), "{words}");
+    for (kind, ends) in [
+        ("css", ".css"),
+        ("json", ".json"),
+        ("txt", ".txt"),
+        ("csv", ".csv"),
+        ("map", ".map"),
+    ] {
+        assert!(crate::grants::public_words(kind).contains(ends), "{kind}");
+    }
+    assert_eq!(crate::grants::public_words("other"), "other");
+    assert_eq!(
+        said("uploads.sideload"),
+        ("Files it writes from bytes", crate::grants::SIDELOAD.into())
+    );
+    let (heading, words) = said("http.redirect_hosts:*.auth.example.org");
+    assert_eq!(heading, "Sends visitors to");
+    assert!(
+        words.contains("any one label under auth.example.org"),
+        "{words}"
+    );
+    let (_, words) = said("http.redirect_hosts:pay.example.com");
+    assert_eq!(
+        words,
+        "https pages of pay.example.com, where it redirects a visitor"
+    );
+    assert!(cautious("http.redirect_hosts:pay.example.com", &|_, _| {
+        false
+    }));
 }
 
 /// The items shown unchecked until decided (ADR 0032's defaults): a copy
@@ -731,6 +785,7 @@ fn the_cautious_items() {
         "templates.pages:ext_shop_page",
         "database.write:postmeta",
         "uploads.handle:visitors",
+        "uploads.write:js",
         "roles.copy_from:administrator",
         "roles.copy_from:shop_admin",
         "rest.own_nonce:ext/store",
@@ -747,6 +802,8 @@ fn the_cautious_items() {
         "database.write:ext_fields",
         "database.read:posts",
         "uploads.handle:users",
+        "uploads.write:css",
+        "uploads.write:json",
         "roles.copy_from:author",
         "roles.editable",
     ] {

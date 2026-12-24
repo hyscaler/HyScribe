@@ -18,7 +18,7 @@ use hyscribe_db::{CommentFields, DbError, Meta, Write};
 use hyscribe_phpser::{Key, Value, is_empty_string, unserialize};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 
-use crate::actions::{apply_filters, do_action, fired, withheld};
+use crate::actions::{apply_filters, do_action, fired};
 use crate::options::{add_metadata, delete_metadata, delete_object_meta};
 use crate::posts::fired::{count_stored, counted_post};
 use crate::steps::{Steps, step};
@@ -202,10 +202,37 @@ async fn preprocess(steps: &mut Steps<'_, '_, DbError>, comment: &mut NewComment
     if !fired(HOOK) {
         return;
     }
-    let data = withheld(Value::Array(fired::commentdata(comment)), false);
+    let data = fired::given(comment, false);
     let filter =
         async |w: &mut Write<'_>| Ok::<_, DbError>(apply_filters(w, HOOK, data, Vec::new()));
     fired::preprocessed(comment, &steps.run(filter).await);
+}
+
+/// `apply_filters( 'pre_comment_approved', $approved, $commentdata )`, the
+/// end of `wp_allow_comment()`: `approved` as PHP hands it, `0` and `1` as
+/// numbers, and the comment's data with the commenter's IP address but not
+/// its email address. An answer that is none of the statuses
+/// [`fired::status`] reads leaves the status as it was; a `WP_Error` does
+/// not cross to an extension, so none refuses the comment.
+async fn pre_approved(
+    steps: &mut Steps<'_, '_, DbError>,
+    comment: &NewComment,
+    approved: String,
+) -> String {
+    const HOOK: &str = "pre_comment_approved";
+    if !fired(HOOK) {
+        return approved;
+    }
+    let status = match approved.as_str() {
+        "0" => Value::Int(0),
+        "1" => Value::Int(1),
+        other => Value::String(other.as_bytes().to_vec()),
+    };
+    let data = fired::given(comment, true);
+    let filter =
+        async |w: &mut Write<'_>| Ok::<_, DbError>(apply_filters(w, HOOK, status, vec![data]));
+    let answer = steps.run(filter).await;
+    fired::status(&answer).map_or(approved, str::to_owned)
 }
 
 /// `wp_new_comment()` with `$wp_error`, from the point where the request's
@@ -258,7 +285,7 @@ pub async fn new_comment(
         "trash" | "spam" => approved,
         _ => allow::check_comment_data(&mut steps, context, &comment, commenter).await,
     };
-    comment.approved = Some(approved);
+    comment.approved = Some(pre_approved(&mut steps, &comment, approved).await);
     let id = insert(&mut steps, context, &comment).await;
     if fired("comment_post") {
         let args = fired::comment_post(id, &comment);
@@ -281,7 +308,7 @@ pub async fn allow_and_insert_comment(
         Ok(approved) => approved,
         Err(refused) => return steps.finish(Ok(Err(refused))),
     };
-    comment.approved = Some(approved);
+    comment.approved = Some(pre_approved(&mut steps, &comment, approved).await);
     let id = filtered_insert(&mut steps, context, comment, commenter.unfiltered_html).await;
     steps.finish(Ok(Ok(id)))
 }

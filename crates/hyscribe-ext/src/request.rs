@@ -53,8 +53,11 @@ pub struct Report {
 pub enum Answer {
     /// `respond`: the status, the headers and the body.
     Sent(u16, Vec<(String, String)>, Vec<u8>),
-    /// `redirect`: the location as given, the status and `X-Redirect-By`.
-    Redirect(String, u16, String),
+    /// `redirect`: the location as given, the status, `X-Redirect-By` and
+    /// whether the location is `https://` and a host of `[http]
+    /// redirect_hosts` the site approved, which `wp_safe_redirect()`'s
+    /// check of the site's host does not apply to.
+    Redirect(String, u16, String, bool),
     /// `set-not-found`: the request carries on to the 404 page.
     NotFound,
     /// `wp-die` (SDK 0.8): the message markup, the title and the status.

@@ -183,6 +183,7 @@ hyscribe_sdk::callbacks! {
         MetaCap => meta_cap,
         Event => event,
         MailHook => mail_hook,
+        Traced => traced,
         Catalog => catalog_query,
         CatalogWhere => catalog_where,
         CatalogJoin => catalog_join,
@@ -603,6 +604,34 @@ fn subject_state(arg: &Value) -> Option<&'static str> {
         .iter()
         .find(|state| state.strip_prefix("mail-hooks-") == Some(name))
         .copied()
+}
+
+/// The arguments after a filter's value, as the PHP plugin's `traced` marks
+/// show them: a text as it is, a number, `true` or `false`.
+fn shown_args(args: &[Value]) -> String {
+    let each = |arg: &Value| match arg {
+        Value::Text(text) => text.clone(),
+        Value::Int(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    };
+    let shown: Vec<String> = args.iter().skip(1).map(each).collect();
+    shown.join(",")
+}
+
+/// A filter of core's output while `ext_hooks` is `traced`: its value with a mark of its arguments after it (an
+/// archive link's a comment, a comment's date and time a bracket, an
+/// attachment's link a fragment, the SVG emoji's URL one, and a script tag
+/// of the extension's own a comment).
+fn traced(args: Vec<Value>) -> Answer {
+    let shown = shown_args(&args);
+    let mark = match hooks::current().unwrap_or_default().as_str() {
+        "get_archives_link" => format!("<!--ext-arch:{shown}-->"),
+        "get_comment_date" => format!("[cd:{shown}]"),
+        "get_comment_time" => format!("[ct:{shown}]"),
+        _ => format!("#ext:{shown}"),
+    };
+    appended(args.into_iter().next().unwrap_or(Value::Null), &mark)
 }
 
 /// The `wp_mail` array with `(edited) ` before its subject and a second
@@ -8083,6 +8112,16 @@ impl Plugin for Guest {
             }
             for hook in ["wp_mail_succeeded", "wp_mail_failed"] {
                 hooks::on_action(hook, Cb::MailHook, 10, 99).map_err(why)?;
+            }
+        }
+        if switched().as_deref() == Some("traced") {
+            for (hook, accepted) in [
+                ("get_archives_link", 7),
+                ("get_comment_date", 3),
+                ("get_comment_time", 5),
+                ("attachment_link", 2),
+            ] {
+                hooks::on_filter(hook, Cb::Traced, 10, accepted).map_err(why)?;
             }
         }
         for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {

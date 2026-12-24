@@ -1600,3 +1600,117 @@ fn a_cookie_opens_only_the_post_it_is_the_hash_of() {
     let request = asking(None);
     assert!(with!(&request).password_required(&post("pw")));
 }
+
+/// The comment date block's dates go through the `get_comment_date` filter
+/// of the extensions, in PHP's order: the date (a Unix time for a
+/// `human-diff` one), then the `c` of its `datetime`, each handed the
+/// format as the block gave it and the comment's ID.
+#[test]
+fn the_comment_date_block_applies_the_comment_date_filter() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+    let theme = twentytwentyfive();
+    let site = Fixture {
+        options: HashMap::from([("date_format".to_owned(), b"F j, Y".to_vec())]),
+        ..Fixture::default()
+    };
+    let request = Request {
+        now: 1_772_600_767 + 3 * 3600,
+        ..Request::default()
+    };
+    let comment = hyscribe_model::Comment {
+        id: 7,
+        date: "2026-03-04 05:06:07".into(),
+        ..hyscribe_model::Comment::default()
+    };
+    let context = Context {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        post_id: Some(1),
+        query: None,
+        comment: Some(comment),
+        comment_depth: 1,
+        comment_held: false,
+        terms: Default::default(),
+        loading: Default::default(),
+        oembeds: Default::default(),
+        alternation: Default::default(),
+        passwords: Default::default(),
+        cookie_checks: Default::default(),
+    };
+    let render = |markup: &[u8]| String::from_utf8(render_markup(&context, markup)).unwrap();
+    let plain = render(b"<!-- wp:comment-date /-->");
+    assert!(
+        plain.contains("<time datetime=\"2026-03-04T05:06:07+00:00\"><a href=\"#comment-7\">March 4, 2026</a></time>"),
+        "{plain}"
+    );
+    let text = |value: &str| Value::String(value.as_bytes().to_vec());
+    let (extension, calls) = Recorder::answering(&["get_comment_date"], "~");
+    let marked = scoped(&extension, || render(b"<!-- wp:comment-date /-->"));
+    assert!(
+        marked.contains("<time datetime=\"2026-03-04T05:06:07+00:00~\"><a href=\"#comment-7\">March 4, 2026~</a></time>"),
+        "{marked}"
+    );
+    scoped(&extension, || {
+        render(br#"<!-- wp:comment-date {"format":"Y"} /-->"#)
+    });
+    // A `human-diff` date asks for the Unix time, which an answer that is
+    // not a number leaves as it was.
+    let human = scoped(&extension, || {
+        render(br#"<!-- wp:comment-date {"format":"human-diff"} /-->"#)
+    });
+    assert!(human.contains("3 hours ago</a></time>"), "{human}");
+    let (same, again) = Recorder::answering(&["get_comment_date"], "");
+    let human = scoped(&same, || {
+        render(br#"<!-- wp:comment-date {"format":"human-diff"} /-->"#)
+    });
+    assert!(human.contains("3 hours ago</a></time>"), "{human}");
+    let calls: Vec<_> = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, args)| args.clone())
+        .collect();
+    assert_eq!(calls[0], [text("March 4, 2026"), text(""), Value::Int(7)]);
+    assert_eq!(
+        calls[1],
+        [text("2026-03-04T05:06:07+00:00"), text("c"), Value::Int(7)]
+    );
+    assert_eq!(calls[2], [text("2026"), text("Y"), Value::Int(7)]);
+    assert_eq!(calls[4], [text("1772600767"), text("U"), Value::Int(7)]);
+    assert_eq!(again.lock().unwrap().len(), 2);
+}
+
+/// `get_comment_time()`'s filter is handed the format, that the time is not
+/// GMT and is translated, and the comment's ID, and answers for the legacy
+/// comments' template.
+#[test]
+fn the_comment_time_filter_is_handed_its_arguments() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+    let comment = hyscribe_model::Comment {
+        id: 7,
+        ..hyscribe_model::Comment::default()
+    };
+    assert_eq!(
+        get_comment_time(&comment, b"c", b"12:00".to_vec()),
+        b"12:00"
+    );
+    let (extension, calls) = Recorder::answering(&["get_comment_time"], "~");
+    let time = scoped(&extension, || {
+        get_comment_time(&comment, b"c", b"12:00".to_vec())
+    });
+    assert_eq!(time, b"12:00~");
+    let text = |value: &str| Value::String(value.as_bytes().to_vec());
+    assert_eq!(
+        calls.lock().unwrap()[0].1,
+        [
+            text("12:00"),
+            text("c"),
+            Value::Bool(false),
+            Value::Bool(true),
+            Value::Int(7)
+        ]
+    );
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use hyscribe_model::{DateCount, OrderBy, Period, Post, PostQuery, Term};
-use hyscribe_phpser::parse_str;
+use hyscribe_phpser::{Value, parse_str};
 use hyscribe_testkit::unhex;
 
 use crate::fixture::{DefaultInstall, NoData};
@@ -200,4 +200,93 @@ fn repeated_weeks_and_untitled_posts() {
             vec![(OrderBy::Title, true)]
         ]
     );
+}
+
+/// Each archive link goes through the `get_archives_link` filter of the
+/// extensions with the link, its escaped URL, the texturized text, the
+/// format, `before`, `after` and whether it is selected, as PHP's arguments
+/// are, for the list's items and the dropdown's options.
+#[test]
+fn the_archive_link_filter_is_handed_the_link_and_its_parts() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+    let site = Listed {
+        counts: vec![DateCount {
+            year: 2026,
+            month: 1,
+            day: 5,
+            week: 1,
+            posts: 3,
+        }],
+        posts: Vec::new(),
+        orders: std::cell::RefCell::default(),
+    };
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    let plain = renderer.render(br#"<!-- wp:archives {"showPostCounts":true} /-->"#);
+    let (extension, calls) = Recorder::answering(&["get_archives_link"], "<!--x-->");
+    let list = scoped(&extension, || {
+        renderer.render(br#"<!-- wp:archives {"showPostCounts":true} /-->"#)
+    });
+    let dropdown = scoped(&extension, || {
+        renderer.render(br#"<!-- wp:archives {"displayAsDropdown":true} /-->"#)
+    });
+    let (list, dropdown) = (
+        String::from_utf8(list).unwrap(),
+        String::from_utf8(dropdown).unwrap(),
+    );
+    assert!(!String::from_utf8(plain).unwrap().contains("<!--x-->"));
+    assert!(list.contains("</li>\n<!--x-->"), "{list}");
+    assert!(dropdown.contains("</option>\n<!--x-->"), "{dropdown}");
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    let text = |value: &str| Value::String(value.as_bytes().to_vec());
+    let (hook, args) = &calls[0];
+    assert_eq!(hook, "get_archives_link");
+    assert_eq!(args[2], text("January 2026"));
+    assert_eq!(
+        &args[3..],
+        [
+            text("html"),
+            text(""),
+            text("&nbsp;(3)"),
+            Value::Bool(false)
+        ]
+    );
+    let (_, args) = &calls[1];
+    assert_eq!(
+        &args[3..],
+        [text("option"), text(""), text(""), Value::Bool(false)]
+    );
+}
+
+/// The post list marks the post of the loop the block is in (`get_the_ID()`),
+/// not the page's queried post.
+#[test]
+fn the_list_of_posts_marks_the_post_of_the_loop() {
+    let post = |id| Post {
+        id,
+        title: format!("Post {id}").into_bytes(),
+        post_type: "post".into(),
+        status: "publish".into(),
+        date: "2026-01-01 00:00:00".into(),
+        ..Post::default()
+    };
+    let site = Listed {
+        counts: Vec::new(),
+        posts: vec![post(7), post(8)],
+        orders: std::cell::RefCell::default(),
+    };
+    let theme = twentytwentyfive();
+    let request = Request {
+        post: Some(7),
+        ..Request::default()
+    };
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    renderer.context.post_id = Some(8);
+    let list = renderer.render(br#"<!-- wp:archives {"type":"postbypost"} /-->"#);
+    let list = String::from_utf8(list).unwrap();
+    assert!(list.contains("aria-current=\"page\">Post 8</a>"), "{list}");
+    assert!(!list.contains("aria-current=\"page\">Post 7</a>"), "{list}");
 }

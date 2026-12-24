@@ -5,7 +5,7 @@
 //! dimensions, and `srcset` and `sizes` from the sizes stored.
 
 use hyscribe_kses::{esc_attr, strip_tags};
-use hyscribe_model::hooks::{CoreFilter, apply_filters_among_with};
+use hyscribe_model::hooks::{self, CoreFilter, apply_filters_among_with};
 use hyscribe_phpser::{
     Key, Maybe, Value, float_to_string, is_empty_string, isset, maybe_unserialize, php_trim,
     wp_basename,
@@ -366,8 +366,24 @@ pub fn post_status(site: &dyn Site, post: &Post) -> String {
 }
 
 /// `get_attachment_link()`, with `%postname%` left in the link of a
-/// `sample` one; `can_read` is `current_user_can( 'read_post', $id )`.
+/// `sample` one; `can_read` is `current_user_can( 'read_post', $id )`. The
+/// link goes through the `attachment_link` filter of the extensions.
 pub fn attachment_link(
+    site: &dyn Site,
+    post: &Post,
+    sample: bool,
+    can_read: &dyn Fn(u64) -> bool,
+) -> Vec<u8> {
+    let link = unfiltered_link(site, post, sample, can_read);
+    if !hooks::has_filter("attachment_link") {
+        return link;
+    }
+    let args: [&dyn std::any::Any; 1] = [&(post.id as i64)];
+    hooks::apply_filters("attachment_link", link, &args)
+}
+
+/// [`attachment_link`] before the filter.
+fn unfiltered_link(
     site: &dyn Site,
     post: &Post,
     sample: bool,

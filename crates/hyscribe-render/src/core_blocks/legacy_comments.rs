@@ -415,9 +415,21 @@ impl List<'_, '_> {
             avatar = String::from_utf8_lossy(&avatar),
             author = String::from_utf8_lossy(&author),
             href = String::from_utf8_lossy(&esc_url(&link)),
-            c = when("c"),
-            date = when_in("date_format"),
-            time = when_in("time_format"),
+            c = String::from_utf8_lossy(&super::get_comment_time(
+                comment,
+                b"c",
+                when("c").into_bytes()
+            )),
+            date = String::from_utf8_lossy(&super::get_comment_date(
+                comment,
+                b"",
+                when_in("date_format").into_bytes()
+            )),
+            time = String::from_utf8_lossy(&super::get_comment_time(
+                comment,
+                b"",
+                when_in("time_format").into_bytes()
+            )),
             text = String::from_utf8_lossy(&text),
             edit = String::from_utf8_lossy(&edit),
         )

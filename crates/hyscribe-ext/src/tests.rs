@@ -1604,9 +1604,13 @@ fn registers_in_init_only() -> Result<(), Fault> {
     assert_eq!(
         left,
         [
+            "attachment_link",
             "block_type_metadata",
             "block_type_metadata_settings",
             "ext_gone",
+            "get_archives_link",
+            "get_comment_date",
+            "get_comment_time",
             "load-options-permalink.php",
             "pre_wp_mail",
             "publish_page",

@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Output filters for extensions
+
+- `get_archives_link`, `get_comment_date`, `get_comment_time` and `attachment_link` now reach the extensions that attach to them, where PHP applies them and with its arguments: the archives block's list and dropdown, the comment date block (`human-diff`'s Unix time and the `datetime` attribute too), the legacy comments template, and every link `get_attachment_link()` builds. A comment crosses as its ID. They are ordinary hooks: they change what a page prints, never a check.
+- Checked against PHP 7.2 with the plugin the test extension stands in for in its `traced` states (`reference/plugins/trace-golden.sh`).
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

@@ -1492,6 +1492,62 @@ const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7306; 
     DELETE FROM wp_comments WHERE comment_ID = 7301; \
     UPDATE wp_term_taxonomy SET count = count - 1 WHERE term_taxonomy_id = 1";
 
+/// What `reference/plugins/trace-golden.sh` deletes of `trace.sql`.
+const TRACE_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7311 AND 7313; \
+    DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7351 AND 7352; \
+    DELETE FROM wp_comments WHERE comment_ID BETWEEN 7311 AND 7312";
+
+/// What `reference/plugins/trace-golden.sh` keeps of a page: the plugin's
+/// `<!--ext-...-->` comments, the time elements, the links that have an
+/// `#ext:` fragment, in order.
+#[allow(clippy::string_slice)]
+fn trace_marks(page: &str) -> String {
+    let starts = [
+        ("<!--ext-", "-->", ""),
+        ("<time ", "</time>", ""),
+        ("<a ", ">", "#ext:"),
+    ];
+    let mut found = Vec::new();
+    let mut at = 0;
+    loop {
+        let rest = &page[at..];
+        let next = starts
+            .iter()
+            .filter_map(|&(start, end, id)| Some((rest.find(start)?, end, id)))
+            .min_by_key(|found| found.0);
+        let Some((start, end, id)) = next else {
+            break;
+        };
+        let tag = &rest[start..];
+        let len = tag.find(end).map_or(tag.len(), |len| len + end.len());
+        let opening = &tag[..tag.find('>').unwrap_or(tag.len())];
+        if opening.contains(id) {
+            found.push(&tag[..len]);
+            at += start + len;
+        } else {
+            at += start + 1;
+        }
+    }
+    found.join("\n")
+}
+
+/// `reference/plugins/trace-golden.sh`'s marks of each page of a `kind`, by path.
+fn php_trace(kind: &str) -> Vec<(String, String)> {
+    let golden = include_str!("../../../../tests/golden/extension-trace.tsv");
+    let prefix = format!("{kind}\t");
+    let rows = golden
+        .lines()
+        .filter_map(|line| line.strip_prefix(prefix.as_str()));
+    rows.map(|row| {
+        let (path, hex) = row.split_once('\t').unwrap();
+        (
+            path.to_string(),
+            String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap(),
+        )
+    })
+    .collect()
+}
+
 /// Runs `sql` on the database `config` names.
 async fn raw_sql(config: &hyscribe_config::Database, sql: &str) {
     let ran = hyscribe_testkit::writes::run_sql(config, sql.to_string());
@@ -1749,6 +1805,23 @@ async fn the_extension_runs_as_its_hooks_say() {
     }
     assert_eq!(marked, 3);
     raw_sql(&config, VALUES_GONE).await;
+    // The filters of core's output, over content of their own: the archive
+    // links, a comment's date and time and an attachment's link are marked
+    // with their arguments as PHP's plugin marks them.
+    raw_sql(
+        &config,
+        include_str!("../../../../../../reference/plugins/trace.sql"),
+    )
+    .await;
+    hooks("traced").await;
+    let mut traced = 0;
+    for (path, php) in php_trace("page") {
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(trace_marks(&page), php, "{path}");
+        traced += 1;
+    }
+    assert_eq!(traced, 4);
+    raw_sql(&config, TRACE_GONE).await;
     hooks("trap").await;
     for _ in 0..3 {
         assert_eq!(front("/").await, php_body("x13fail", "/"));

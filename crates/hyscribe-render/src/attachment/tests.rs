@@ -572,3 +572,37 @@ fn an_extension_s_image_tag_is_the_default_tag() {
     );
     assert_eq!(tag, same);
 }
+
+/// `get_attachment_link()` goes through the `attachment_link` filter of the
+/// extensions, handed the link and the attachment's ID, and only then.
+#[test]
+fn the_attachment_link_filter_is_handed_the_link_and_the_id() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let post = Post {
+        id: 9,
+        post_type: "attachment".into(),
+        status: "inherit".into(),
+        ..Post::default()
+    };
+    let link = attachment_link(&site, &post, false, &|_| false);
+    assert_eq!(link, b"http://127.0.0.1:8081/?attachment_id=9");
+    let (other, calls) = Recorder::answering(&["the_title"], "!");
+    assert_eq!(
+        scoped(&other, || attachment_link(&site, &post, false, &|_| false)),
+        link
+    );
+    assert!(calls.lock().unwrap().is_empty());
+    let (extension, calls) = Recorder::answering(&["attachment_link"], "#ext");
+    let filtered = scoped(&extension, || {
+        attachment_link(&site, &post, true, &|_| false)
+    });
+    assert_eq!(filtered, b"http://127.0.0.1:8081/?attachment_id=9#ext");
+    let calls = calls.lock().unwrap();
+    let (hook, args) = &calls[0];
+    assert_eq!(hook, "attachment_link");
+    assert_eq!(args, &[Value::String(link), Value::Int(9)]);
+}

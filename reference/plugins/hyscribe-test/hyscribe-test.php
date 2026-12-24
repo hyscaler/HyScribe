@@ -70,6 +70,9 @@
  * - while it is `values`, hooks whose values are arrays or objects (a block,
  *   a post, image attributes, a menu's arguments, items and each item's
  *   arguments, avatars) mark the page
+ * - while it is `traced`, the filters of core's output a page runs
+ *   (`get_archives_link`, `get_comment_date`, `get_comment_time`,
+ *   `attachment_link`) mark what they answer with their arguments
  * - while it is `cform`, the comment form's actions and filters each mark the
  *   form with an `<!--ext-cf:...-->` comment, and it gains a field of its own
  * - while it is `usermeta`, `body_class` and `admin_footer_text` show how
@@ -2209,6 +2212,61 @@ add_filter(
 	function ( $nav_menu ) use ( $hyscribe_test_values ) {
 		return $hyscribe_test_values() ? $nav_menu . '<!--ext-menu-->' : $nav_menu;
 	}
+);
+
+// While `ext_hooks` is `traced`: the filters of core's output a page runs
+// mark what they answer with the arguments after the value, a comment as its
+// ID (an address is never handed over): an archive link a comment after it,
+// a comment's date and time text after them, and an attachment's link a
+// fragment.
+$hyscribe_test_traced = function () {
+	return 'traced' === get_option( 'ext_hooks' );
+};
+$hyscribe_test_shown  = function ( $args ) {
+	$shown = array();
+	foreach ( $args as $arg ) {
+		if ( $arg instanceof WP_Comment ) {
+			$arg = (int) $arg->comment_ID;
+		}
+		$shown[] = true === $arg ? 'true' : ( false === $arg ? 'false' : (string) $arg );
+	}
+	return implode( ',', $shown );
+};
+
+add_filter(
+	'get_archives_link',
+	function ( $link, ...$args ) use ( $hyscribe_test_traced, $hyscribe_test_shown ) {
+		return $hyscribe_test_traced() ? $link . '<!--ext-arch:' . $hyscribe_test_shown( $args ) . '-->' : $link;
+	},
+	10,
+	7
+);
+
+add_filter(
+	'get_comment_date',
+	function ( $date, ...$args ) use ( $hyscribe_test_traced, $hyscribe_test_shown ) {
+		return $hyscribe_test_traced() ? $date . '[cd:' . $hyscribe_test_shown( $args ) . ']' : $date;
+	},
+	10,
+	3
+);
+
+add_filter(
+	'get_comment_time',
+	function ( $time, ...$args ) use ( $hyscribe_test_traced, $hyscribe_test_shown ) {
+		return $hyscribe_test_traced() ? $time . '[ct:' . $hyscribe_test_shown( $args ) . ']' : $time;
+	},
+	10,
+	5
+);
+
+add_filter(
+	'attachment_link',
+	function ( $link, $id ) use ( $hyscribe_test_traced ) {
+		return $hyscribe_test_traced() ? $link . '#ext:' . $id : $link;
+	},
+	10,
+	2
 );
 
 // The admin pages and the settings page the extension adds (SDK 0.4): a

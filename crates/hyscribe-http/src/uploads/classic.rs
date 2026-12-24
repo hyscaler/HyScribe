@@ -98,7 +98,8 @@ impl Uploads {
     /// and written beside it as `cropped-<name>`, numbered past the files
     /// there. `None` where PHP gives an error (an image no editor loads,
     /// a file that cannot be written), for a size over the image limits; `Err(Stopped)` for what is not
-    /// ported, which includes a selection beside the image.
+    /// ported, which includes a selection beside an image that is no
+    /// JPEG or truecolor PNG.
     pub(crate) fn cropped(
         &self,
         option: &dyn Fn(&str) -> Vec<u8>,
@@ -116,20 +117,26 @@ impl Uploads {
         let made = self.worked(move |limits, hooks| {
             let mut editor = Editor::load(&original, &owned, limits, hooks).ok()?;
             let from = editor.size();
-            // PHP answers a selection beside the image with a blank crop.
-            if x >= from.0 || y >= from.1 {
+            // Imagick crops a blank canvas of the size asked for where the
+            // selection is beside the image, which only a size made says.
+            let beside = x >= from.0 || y >= from.1;
+            let side = |to: u32, own: u32| if to == 0 { own } else { to };
+            if beside && (dst_w == 0 || dst_h == 0) {
                 return Some(Err(Stopped::Unported));
             }
-            if (dst_w, dst_h) == (0, 0) {
+            // The request names the size made: it is held to the image
+            // limits before anything of it is allocated.
+            let to = (side(dst_w, width), side(dst_h, height));
+            if (dst_w, dst_h) != (0, 0) && !limits.allows_turned(to, from) {
+                return None;
+            }
+            if beside {
+                if !editor.beside(to) {
+                    return Some(Err(Stopped::Unported));
+                }
+            } else if (dst_w, dst_h) == (0, 0) {
                 editor.trim(x, y, width, height);
             } else {
-                // The request names the size made: it is held to the image
-                // limits before anything of it is allocated.
-                let side = |to: u32, own: u32| if to == 0 { own } else { to };
-                let to = (side(dst_w, width), side(dst_h, height));
-                if !limits.allows_turned(to, from) {
-                    return None;
-                }
                 editor.crop((x, y, width, height), to);
             }
             let mime = editor.mime();

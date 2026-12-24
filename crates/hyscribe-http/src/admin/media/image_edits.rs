@@ -327,6 +327,12 @@ pub(crate) fn cases() -> Vec<Case> {
             ["0", "0", "300", "100", "0", "0"],
             Seed::Plain,
         ),
+        crop(
+            "crop-image-beside",
+            "custom_logo",
+            ["9999", "0", "200", "200", "100", "100"],
+            Seed::Plain,
+        ),
         crop("crop-image-site-icon", "site_icon", square, Seed::Plain),
         crop(
             "crop-image-site-icon-again",
@@ -680,7 +686,7 @@ async fn what_is_not_ported_is_refused_and_writes_nothing() {
     let mut serialised = Scene::of(Seed::Plain);
     serialised.sql = "UPDATE wp_postmeta SET meta_value = 'a:0:{}' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'";
     let beside = cropping(
-        "cropDetails[x1]=9999&cropDetails[y1]=0&cropDetails[width]=200&cropDetails[height]=200&cropDetails[dst_width]=100&cropDetails[dst_height]=100",
+        "cropDetails[x1]=9999&cropDetails[y1]=0&cropDetails[width]=200&cropDetails[height]=200&cropDetails[dst_width]=0&cropDetails[dst_height]=0",
     );
     for (scene, body, why) in [
         (&bare, &save, "a save with no uploads"),
@@ -702,7 +708,7 @@ async fn what_is_not_ported_is_refused_and_writes_nothing() {
         (
             &Scene::of(Seed::Plain),
             &beside,
-            "a selection beside the image",
+            "a selection beside the image with no size asked for",
         ),
     ] {
         let (status, _, untouched) = scene.asked(body).await;

@@ -176,6 +176,26 @@ impl<'a> Editor<'a> {
         self.kept.indexed = false;
     }
 
+    /// What Imagick makes of a crop whose selection is beside the image,
+    /// then sized to `size`: a canvas of zeros, black for a JPEG and
+    /// transparent black for a PNG. `false` for any other kind of image,
+    /// and for a palette PNG, whose colour is the palette's.
+    pub fn beside(&mut self, (width, height): (u32, u32)) -> bool {
+        let channels = match (self.mime, self.kept.indexed) {
+            ("image/jpeg", _) => 3,
+            ("image/png", false) => 4,
+            _ => return false,
+        };
+        let len = width as usize * height as usize * channels;
+        self.image = Pixels {
+            width,
+            height,
+            channels,
+            data: vec![0; len],
+        };
+        true
+    }
+
     /// `flip( $horz, $vert )`: `$horz` upside down, `$vert` left to right.
     pub fn flip(&mut self, horz: bool, vert: bool) {
         if horz {

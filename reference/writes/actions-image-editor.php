@@ -228,6 +228,7 @@ return array(
 	'image-editor-scale-none'            => $editor_none( $editor_case( 'image-editor-scale-none', 'image-editor', $editor_fields( 'scale', array( 'fwidth' => '0', 'fheight' => '0' ) ) ) ),
 	'crop-image'                         => $editor_case( 'crop-image', 'crop-image', $editor_crop( 'custom_logo' ) ),
 	'crop-image-header'                  => $editor_case( 'crop-image-header', 'crop-image', $editor_crop( 'header', array( 'x1' => '0', 'y1' => '0', 'width' => '300', 'height' => '100', 'dst_width' => '0', 'dst_height' => '0' ) ) ),
+	'crop-image-beside'                  => $editor_case( 'crop-image-beside', 'crop-image', $editor_crop( 'custom_logo', array( 'x1' => '9999', 'y1' => '0', 'width' => '200', 'height' => '200', 'dst_width' => '100', 'dst_height' => '100' ) ) ),
 	'crop-image-site-icon'               => $editor_case( 'crop-image-site-icon', 'crop-image', $editor_crop( 'site_icon' ) ),
 	'crop-image-site-icon-again'         => $editor_none( $editor_case( 'crop-image-site-icon-again', 'crop-image', $editor_crop( 'site_icon' ), $editor_icon ) ),
 );

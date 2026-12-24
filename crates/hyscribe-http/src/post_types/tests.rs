@@ -60,6 +60,34 @@ async fn a_failed_listing_of_a_term_archive_fails_the_request() {
     assert!(answered.is_err());
 }
 
+/// A hierarchical taxonomy's tree is an option, and a read of it that fails
+/// fails the request: a site over tables of its own that hold terms and no
+/// options.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_read_of_a_taxonomy_s_tree_fails_the_request() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let taxonomies = vec![Taxonomy::registered(
+        "ext_group",
+        &["post".to_string()],
+        &json(r#"{"public":true,"hierarchical":true}"#),
+    )];
+    let mut config = crate::tests::fixture_config();
+    for table in ["terms", "term_taxonomy"] {
+        let sql = format!("CREATE TABLE IF NOT EXISTS ptt_{table} LIKE wp_{table}");
+        crate::tests::private_views::execute(&config, &sql).await;
+    }
+    config.prefix = hyscribe_config::Prefix::new("ptt_").unwrap();
+    let site =
+        crate::tests::site_over(Rewriter::of_types(Vec::new(), taxonomies), config.clone()).await;
+    let query = HashMap::from([("ext_group".to_string(), "red".to_string())]);
+    let answered = outcome(&site, (&query, None), None, (None, None), "").await;
+    for table in ["terms", "term_taxonomy"] {
+        let sql = format!("DROP TABLE ptt_{table}");
+        crate::tests::private_views::execute(&config, &sql).await;
+    }
+    assert!(answered.is_err());
+}
+
 /// A post of an extension's type is linked by its query var under plain
 /// permalinks, which takes the reads, and a post of core's type is not.
 #[tokio::test(flavor = "multi_thread")]

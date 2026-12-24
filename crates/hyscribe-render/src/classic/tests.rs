@@ -24,11 +24,22 @@ struct Fixture {
     user: Option<crate::site::LoggedIn>,
     /// Whether published posts have more than one author.
     multi: bool,
+    /// The term of a tag whose description a tag asks for: its ID and text.
+    tag: Option<(u64, &'static [u8])>,
 }
 
 impl Site for Fixture {
     fn multi_author(&self) -> bool {
         self.multi
+    }
+
+    fn term(&self, id: u64, taxonomy: &str) -> Option<Term> {
+        let (own, text) = self.tag.filter(|(own, _)| *own == id)?;
+        (taxonomy == "post_tag").then(|| Term {
+            id: own,
+            description: text.to_vec(),
+            ..Term::default()
+        })
     }
 
     fn option(&self, name: &str) -> Option<Vec<u8>> {
@@ -1797,4 +1808,83 @@ fn multi_author_follows_the_transient_then_the_posts() {
         });
     assert_eq!(answer, Ok(true));
     assert_eq!(fired[0].0, "is_multi_author");
+}
+
+/// `name( ...$args )` of the tags that answer a value, as the twentytwentyfive
+/// theme asks it.
+fn get(site: &Fixture, request: &Request, name: &str, args: &[Value]) -> Result<Value, Unserved> {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site,
+        request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    classic().get(&scope, name, args)
+}
+
+/// `get_pagenum_link( $page, $escape )`: `esc_url()` of the filter's answer,
+/// or `sanitize_url()` of it for a false `$escape`; a page before the first
+/// is the first's link, with the page as the filter was given it.
+#[test]
+fn pagenum_link_escapes_only_when_asked() {
+    let site = Fixture::default();
+    let request = Request {
+        uri: b"/?s=a&b=it's".to_vec(),
+        ..Request::default()
+    };
+    let link = |args: &[Value]| get(&site, &request, "get_pagenum_link", args);
+    let escaped = link(&[Value::Int(2)]);
+    assert_eq!(escaped, Ok(text("/?s=a&#038;b=it%27s&#038;paged=2")));
+    assert_eq!(link(&[Value::Int(2), Value::Bool(true)]), escaped);
+    assert_eq!(
+        link(&[Value::Int(2), Value::Bool(false)]),
+        Ok(text("/?s=a&b=it%27s&paged=2"))
+    );
+    assert_eq!(
+        link(&[Value::Int(-3), Value::Int(0)]),
+        link(&[Value::Int(1), Value::Int(0)])
+    );
+    assert_eq!(link(&[Value::Int(0)]), link(&[Value::Int(1)]));
+    assert_eq!(link(&[]), Err(Unserved));
+    // The commenter's cookies are not handed to a theme's tags.
+    let commenter = get(&site, &request, "wp_get_current_commenter", &[]);
+    assert_eq!(commenter, Err(Unserved));
+    // The filter takes the link unescaped and the page as given.
+    let (answered, fired) =
+        hyscribe_testkit::hooks::recorded(&[("get_pagenum_link", text("/x?a=1&b=2"))], || {
+            link(&[Value::Int(-3)])
+        });
+    assert_eq!(answered, Ok(text("/x?a=1&#038;b=2")));
+    assert_eq!(fired[0].2, [Value::Int(-3)]);
+}
+
+/// `term_description( $id )`: a tag's description through the display
+/// filters, empty for a term that is not there, an ID that is not positive
+/// and text; none given is the queried term's.
+#[test]
+fn term_description_of_an_id() {
+    let site = Fixture {
+        tag: Some((7, b"A \"tag\" text")),
+        ..Fixture::default()
+    };
+    let request = Request::default();
+    let described = |args: &[Value]| get(&site, &request, "term_description", args);
+    let shown = Ok(text("<p>A &#8220;tag&#8221; text</p>\n"));
+    assert_eq!(described(&[Value::Int(7)]), shown);
+    assert_eq!(described(&[text("7")]), shown);
+    assert_eq!(described(&[Value::Int(7), Value::Null]), shown);
+    for other in [Value::Int(8), Value::Int(-7), text("abc")] {
+        assert_eq!(described(&[other]), Ok(text("")));
+    }
+    for queried in [Value::Int(0), Value::Bool(false), Value::Null, text("")] {
+        assert_eq!(described(&[queried]), Ok(text("")));
+    }
 }

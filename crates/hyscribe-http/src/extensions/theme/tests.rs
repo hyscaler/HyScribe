@@ -485,6 +485,15 @@ fn interface_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>
             at("get_the_date:w3c"),
             get("get_the_date", &["Y-m-d\\TH:i:sP"])
         );
+        // An empty format is the site's `date_format`.
+        for (name, format) in [
+            ("empty", text("")),
+            ("false", Value::Bool(false)),
+            ("null", Value::Null),
+        ] {
+            let call = ThemeCall::Get("get_the_date".into(), vec![format]);
+            put!(at(&format!("get_the_date:{name}")), call);
+        }
         put!(at("get_the_author"), get("get_the_author", &[]));
         let fields = [
             "description",
@@ -766,6 +775,22 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     );
     put!("single_term_title:print", print("single_term_title", &[]));
     put!("term_description", get("term_description", &[]));
+    for term in [
+        int(1),
+        int(2),
+        int(3),
+        int(999),
+        int(0),
+        int(-1),
+        text("1"),
+        text("abc"),
+    ] {
+        let at = format!(
+            "term_description:{}",
+            String::from_utf8_lossy(&term.to_php_string())
+        );
+        ser!(at, call("term_description", vec![term]));
+    }
     put!("get_year_link", call("get_year_link", vec![int(2026)]));
     put!(
         "get_month_link",
@@ -779,6 +804,14 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
         let at = format!("get_pagenum_link:{page}");
         put!(at, call("get_pagenum_link", vec![int(page)]));
     }
+    for page in [1, 2, 5, 0, -3] {
+        let at = format!("get_pagenum_link:{page}:raw");
+        put!(
+            at,
+            call("get_pagenum_link", vec![int(page), Value::Bool(false)])
+        );
+    }
+    put!("get_pagenum_link:0", call("get_pagenum_link", vec![int(0)]));
     ser!(
         "get_previous_posts_link",
         get("get_previous_posts_link", &[])

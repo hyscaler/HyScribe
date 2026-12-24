@@ -13,6 +13,9 @@
 //   c48tt1head    also a custom header with header text, a default image
 //                 and video
 //   c48tt1plain   a custom header without header text
+//   c48tt1wide, c48tt1tall, c48tt1flex   a custom header of a width only, a
+//                 height only and neither
+//   c48tt1vwide, c48tt1vtall   the same with a header video
 //   c48tt1logo    a custom logo whose header text the theme controls
 //   c48tt1bare    custom logo and background with their defaults left out
 //   c48tt1core    a custom background with core's own callback named
@@ -82,6 +85,28 @@ if ( str_starts_with( $hyscribe_variant, 'c48tt1' ) ) {
 					)
 				);
 			}
+		},
+		11
+	);
+}
+$hyscribe_headers = array(
+	'c48tt1wide'  => array( 'width' => 1000 ),
+	'c48tt1tall'  => array( 'height' => 300 ),
+	'c48tt1flex'  => array(),
+	'c48tt1vwide' => array(
+		'width' => 640,
+		'video' => true,
+	),
+	'c48tt1vtall' => array(
+		'height' => 360,
+		'video'  => true,
+	),
+);
+if ( isset( $hyscribe_headers[ $hyscribe_variant ] ) ) {
+	add_action(
+		'after_setup_theme',
+		function () use ( $hyscribe_variant, $hyscribe_headers ) {
+			add_theme_support( 'custom-header', $hyscribe_headers[ $hyscribe_variant ] );
 		},
 		11
 	);

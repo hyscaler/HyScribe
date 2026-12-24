@@ -4661,12 +4661,21 @@ async fn the_admin_takes_the_modules_of_the_running_extension() {
         .unwrap();
 }
 
-/// What the screen does not serve answers 501: another theme to preview and
-/// a `url` that is not text.
+/// What the screen does not serve answers 501: another theme to preview, a
+/// `url` that is not text and a site icon the control would draw by script.
+/// A phone's browser is told so.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_customizer_s_unported_requests_answer_501() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
     for query in ["?theme=twentytwentyone", "?url%5B%5D=x"] {
         let response = get(
             &site,
@@ -4677,15 +4686,33 @@ async fn the_customizer_s_unported_requests_answer_501() {
         .await;
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{query}");
     }
+    let phone =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
+    let request = axum::http::Request::builder()
+        .uri("/hs-admin/customize")
+        .header(header::HOST, "127.0.0.1:8081")
+        .header(header::COOKIE, &cookies)
+        .header(header::USER_AGENT, phone)
+        .body(Body::empty())
+        .unwrap();
+    let response = router(Arc::clone(&site)).oneshot(request).await.unwrap();
+    let page = page_of(response).await;
+    assert!(page.contains("\"browser\":{\"mobile\":true,\"ios\":true}"));
+    let icon = "UPDATE wp_options SET option_value = '5' WHERE option_name = 'site_icon';";
+    hyscribe_testkit::writes::run_sql(&db, icon.into())
+        .await
+        .unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let response = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
 }
 
-/// A theme's own registrations reach the pane with the callbacks of the
-/// extension: the test theme's panel, section (whose callback answers an
-/// empty list, so it is inactive), settings and control, over the database
-/// that has it active.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_theme_s_registrations_reach_the_customizer() {
-    let _saves = SAVES.lock().await;
+/// The default install in `wordpress_saves` with the test theme active, a
+/// site that runs its extension, and an administrator's cookies.
+pub(crate) async fn themed_site(
+    dir: &std::path::Path,
+    sql: &str,
+) -> (Arc<Site>, String, hyscribe_config::Database) {
     let db = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
@@ -4695,11 +4722,10 @@ async fn a_theme_s_registrations_reach_the_customizer() {
         .unwrap();
     let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
         WHERE option_name IN ('template', 'stylesheet');";
-    hyscribe_testkit::writes::run_sql(&db, active.into())
+    hyscribe_testkit::writes::run_sql(&db, format!("{active}{sql}"))
         .await
         .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let (plugins, themes) = (dir.path().join("plugins"), dir.path().join("themes"));
+    let (plugins, themes) = (dir.join("plugins"), dir.join("themes"));
     let folder = themes.join("hyscribe-theme");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::create_dir_all(&plugins).unwrap();
@@ -4718,7 +4744,7 @@ async fn a_theme_s_registrations_reach_the_customizer() {
     .await
     .unwrap();
     let site = salted(site.with_install(oracle_install()))
-        .with_sessions(hyscribe_auth::sessions::Sessions::new(dir.path()))
+        .with_sessions(hyscribe_auth::sessions::Sessions::new(dir))
         .with_extensions(&plugins, &themes);
     let running = crate::extensions::request(&site, true).unwrap();
     let mut site = Site {
@@ -4740,13 +4766,19 @@ async fn a_theme_s_registrations_reach_the_customizer() {
         .iter()
         .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_string())
         .collect();
-    let response = get(
-        &site,
-        "/hs-admin/customize",
-        "127.0.0.1:8081",
-        &cookies.join("; "),
-    )
-    .await;
+    (site, cookies.join("; "), db)
+}
+
+/// A theme's own registrations reach the pane with the callbacks of the
+/// extension: the test theme's panel, section (whose callback answers an
+/// empty list, so it is inactive), settings and control, over the database
+/// that has it active.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_s_registrations_reach_the_customizer() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _) = themed_site(dir.path(), "").await;
+    let response = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
     let page = page_of(response).await;
     let has = |part: &str| page.contains(part);
     assert!(

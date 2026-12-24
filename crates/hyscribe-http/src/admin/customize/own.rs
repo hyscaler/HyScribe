@@ -181,8 +181,9 @@ fn choices(entry: &Entry) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// A control's settings as `(key, id)`, none where they are not ported.
-fn control_settings(entry: &Entry, known: &[String]) -> Option<Vec<(String, String)>> {
+/// A control's settings as `(key, id)` and the id of its `default`, none
+/// where they are not ported.
+fn control_settings(entry: &Entry, known: &[String]) -> Option<(Vec<(String, String)>, String)> {
     let named: Vec<(String, String)> = match given(entry, "settings") {
         None => vec![("default".into(), entry.id.clone())],
         Some(Value::Array(list)) => list
@@ -203,22 +204,19 @@ fn control_settings(entry: &Entry, known: &[String]) -> Option<Vec<(String, Stri
             String::from_utf8_lossy(&value.to_php_string()).into_owned(),
         )],
     };
-    let ready = !named.is_empty()
-        && named.iter().any(|(key, _)| key == "default")
-        && named.iter().all(|(_, id)| known.contains(id));
-    ready.then_some(named)
+    let first = named.iter().find(|(key, _)| key == "default")?.1.clone();
+    let ready = named.iter().all(|(_, id)| known.contains(id));
+    ready.then_some((named, first))
 }
 
 fn control(
     env: &dyn Env,
     entry: &Entry,
     instance: i64,
-    settings: &[Setting],
-    named: &[(String, String)],
+    (current, named): (&Setting, &[(String, String)]),
 ) -> Option<Item> {
     let kind = string(entry, "type", "text");
-    let first = named.iter().find(|(key, _)| key == "default")?;
-    let current = settings.iter().find(|held| held.id == first.1)?;
+    let first = &current.id;
     let shown = text(&current.value);
     let label = string(entry, "label", "");
     let description = string(entry, "description", "");
@@ -228,7 +226,7 @@ fn control(
         label: &label,
         description: &description,
         value: &shown,
-        link: &first.1,
+        link: first,
     };
     let options = choices(entry);
     let pairs: Vec<(&str, &str)> = options
@@ -389,7 +387,7 @@ pub(super) fn collect(env: &dyn Env, core: &Core) -> Option<Own> {
         .chain(sections.iter().map(|entry| entry.id.as_str()))
         .collect();
     for (index, entry) in controls.iter().enumerate() {
-        let named = control_settings(entry, &known)?;
+        let picked = control_settings(entry, &known)?;
         let instance = core.controls + index as i64 + 1;
         let section = string(entry, "section", "");
         if given(entry, "input_attrs").is_some_and(|attrs| !attrs.is_empty()) {
@@ -397,14 +395,18 @@ pub(super) fn collect(env: &dyn Env, core: &Core) -> Option<Own> {
         }
         let capable =
             string(entry, "capability", "").is_empty() || env.can(&string(entry, "capability", ""));
-        let ready = named
+        let Some(current) = held.iter().find(|setting| setting.id == picked.1) else {
+            continue;
+        };
+        let ready = picked
+            .0
             .iter()
             .all(|(_, id)| held.iter().any(|setting| setting.id == *id));
         if !section_ids.contains(&section.as_str()) || !capable || !ready {
             continue;
         }
         own.controls
-            .push(control(env, entry, instance, &held, &named)?);
+            .push(control(env, entry, instance, (current, &picked.0))?);
     }
     Some(own)
 }

@@ -507,19 +507,18 @@ fn video_active(env: &dyn Env) -> bool {
     name.is_empty() || name != "is_front_page"
 }
 
-/// The value of a core setting, none where it is not stored in a form the
-/// pane prints.
-fn value(env: &dyn Env, core: &Core) -> Option<Value> {
+/// The value of a core setting as the pane holds it: stored, else its
+/// default. Additional CSS is a post, which the pane does not print.
+pub(super) fn value(env: &dyn Env, core: &Core) -> Value {
     match core.kind {
-        Storage::ThemeMod => Some(
-            env.theme_mod(core.id)
-                .unwrap_or_else(|| core.default_value(env)),
-        ),
-        Storage::Option => Some(match env.option(core.id) {
+        Storage::ThemeMod => env
+            .theme_mod(core.id)
+            .unwrap_or_else(|| core.default_value(env)),
+        Storage::Option => match env.option(core.id) {
             Value::Bool(false) => core.default_value(env),
             stored => stored,
-        }),
-        Storage::CustomCss => None,
+        },
+        Storage::CustomCss => Value::String(Vec::new()),
     }
 }
 
@@ -536,13 +535,18 @@ fn available(env: &dyn Env, core: &Core) -> bool {
     core.registered(env) && core.supported(env) && env.can(core.capability)
 }
 
-fn section_json(section: &Section, panel: Option<&str>, action: &str) -> Value {
-    object(vec![
+fn section_json(
+    section: &Section,
+    (panel, kind): (Option<&str>, &str),
+    action: &str,
+    extra: Vec<(&str, Value)>,
+) -> Value {
+    let mut entries = vec![
         ("id", s(section.id)),
         ("description", s(&section.description)),
         ("priority", int(section.priority)),
-        ("panel", s(panel.map_or("", |_| "themes"))),
-        ("type", s("default")),
+        ("panel", s(panel.unwrap_or(""))),
+        ("type", s(kind)),
         (
             "description_hidden",
             Value::Bool(section.hidden_description),
@@ -552,7 +556,9 @@ fn section_json(section: &Section, panel: Option<&str>, action: &str) -> Value {
         ("active", Value::Bool(section.active)),
         ("instanceNumber", int(section.instance as i64)),
         ("customizeAction", s(action)),
-    ])
+    ];
+    entries.extend(extra);
+    object(entries)
 }
 
 const BUTTONS: [(&str, &str); 7] = [
@@ -614,8 +620,9 @@ fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<En
             if env.uploaded_headers() {
                 return None;
             }
-            let image = settings::core("header_image", stylesheet)?;
-            let default = text(&image.default_value(env));
+            let default = settings::core("header_image", stylesheet)
+                .map(|image| text(&image.default_value(env)))
+                .unwrap_or_default();
             let defaults = if default.is_empty() {
                 Value::Array(Vec::new())
             } else {
@@ -694,9 +701,8 @@ fn header_intro(env: &dyn Env, video: bool) -> String {
 }
 
 /// A control's JSON, or none where the pane cannot print it yet.
-fn control_json(env: &dyn Env, control: &Control, stylesheet: &str, video: bool) -> Option<Value> {
-    let first = settings::core(control.settings.first()?.1, stylesheet)?;
-    let current = value(env, first)?;
+fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool) -> Option<Value> {
+    let current = value(env, first);
     let shown = text(&current);
     let field = Field {
         id: control.id,
@@ -813,19 +819,25 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
     let all = controls(env, video, &stylesheet);
     let section_ready =
         |section: &Section| section.supports.is_empty() || env.supports(section.supports);
-    let mut shown: Vec<&Control> = Vec::new();
-    for control in &all {
-        let settings_ready = control.settings.iter().all(|(_, id)| {
-            settings::core(id, &stylesheet).is_some_and(|core| available(env, core))
-        });
-        let in_section = sections
-            .iter()
-            .any(|section| section.id == control.section && section_ready(section));
-        if settings_ready && in_section {
-            shown.push(control);
-        }
-    }
-    shown.sort_by_key(|control| (control.priority, control.instance));
+    let mut shown: Vec<(&Control, &Core)> = all
+        .iter()
+        .filter_map(|control| {
+            let ready = control.settings.iter().all(|(_, id)| {
+                settings::core(id, &stylesheet).is_some_and(|core| available(env, core))
+            });
+            let in_section = sections
+                .iter()
+                .any(|section| section.id == control.section && section_ready(section));
+            let first = control
+                .settings
+                .first()
+                .and_then(|(_, id)| settings::core(id, &stylesheet));
+            first
+                .filter(|_| ready && in_section)
+                .map(|core| (control, core))
+        })
+        .collect();
+    shown.sort_by_key(|(control, _)| (control.priority, control.instance));
     let custom_css = settings::custom_css_id(&stylesheet);
     if settings::core(&custom_css, &stylesheet).is_some_and(|core| available(env, core)) {
         return None;
@@ -835,7 +847,7 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
         if !available(env, core) {
             continue;
         }
-        let current = value(env, core)?;
+        let current = value(env, core);
         settings_json.push((
             core.id.to_string(),
             object(vec![
@@ -872,12 +884,12 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
     settings_json.extend(own.settings);
     let mut sorted: Vec<(i64, i64, String, Value)> = Vec::new();
     let mut enqueues: Vec<Enqueue> = Vec::new();
-    for control in &shown {
+    for (control, core) in &shown {
         sorted.push((
             control.priority,
             control.instance as i64,
             control.id.to_string(),
-            control_json(env, control, &stylesheet, video)?,
+            control_json(env, (control, core), video)?,
         ));
         enqueues.extend(enqueued(env, control, &stylesheet)?);
     }
@@ -891,7 +903,9 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
         .into_iter()
         .map(|(_, _, id, json)| (id, json))
         .collect();
-    let header_templates = shown.iter().any(|control| control.kind == Kind::Header);
+    let header_templates = shown
+        .iter()
+        .any(|(control, _)| control.kind == Kind::Header);
     let theme_name = env.theme_name();
     let title = esc_html(theme_name.as_bytes());
     let action = format!("Customizing &#9656; {title}");
@@ -902,7 +916,7 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             (
                 section.priority,
                 section.instance as i64,
-                section_json(section, None, "Customizing"),
+                section_json(section, (None, "default"), "Customizing", Vec::new()),
             )
         })
         .collect();
@@ -917,7 +931,7 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
     );
     top.sort_by_key(|(priority, instance, _)| (*priority, *instance));
     let mut sections_json: Vec<Value> = top.into_iter().map(|(_, _, json)| json).collect();
-    let mut installed = section_json(
+    let installed = section_json(
         &Section {
             id: "installed_themes",
             priority: 0,
@@ -928,19 +942,10 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             active: true,
             instance: 1,
         },
-        Some("themes"),
+        (Some("themes"), "themes"),
         &action,
+        vec![("action", s("installed")), ("filter_type", s("local"))],
     );
-    if let Value::Array(entries) = &mut installed {
-        entries.push((Key::String(b"action".to_vec()), s("installed")));
-        entries.push((Key::String(b"filter_type".to_vec()), s("local")));
-        if let Some((_, kind)) = entries
-            .iter_mut()
-            .find(|(key, _)| key == &Key::String(b"type".to_vec()))
-        {
-            *kind = s("themes");
-        }
-    }
     let themes_panel = object(vec![
         ("id", s("themes")),
         ("description", s(THEMES_DESCRIPTION)),
@@ -962,7 +967,7 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
     let mut panels_json: Vec<(String, Value)> = Vec::new();
     for (_, _, id, json) in panels {
         if id == "themes" {
-            sections_json.push(std::mem::take(&mut installed));
+            sections_json.push(installed.clone());
         } else {
             let mut inside: Vec<_> = nested.iter().filter(|placed| placed.panel == id).collect();
             inside.sort_by_key(|placed| (placed.item.priority, placed.item.instance));

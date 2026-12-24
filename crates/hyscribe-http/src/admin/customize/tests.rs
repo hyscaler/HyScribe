@@ -5,6 +5,7 @@
 //! filters do.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use hyscribe_admin::customize::Enqueue;
 use hyscribe_phpser::{Key, Value};
@@ -42,8 +43,14 @@ struct Fake {
     mods: HashMap<&'static str, Value>,
     /// What a callback answers, none where it fails.
     fault: bool,
-    /// Whether the user may publish pages.
-    publisher: bool,
+    /// The capabilities the user lacks besides the default ones, and those
+    /// she has besides.
+    denied: Vec<&'static str>,
+    granted: Vec<&'static str>,
+    /// Whether no option is stored.
+    bare: bool,
+    /// Whether the user turned code highlighting off.
+    plain_editor: bool,
 }
 
 impl Fake {
@@ -59,7 +66,10 @@ impl Fake {
             registry: Registry::default(),
             mods: HashMap::new(),
             fault: false,
-            publisher: true,
+            denied: Vec::new(),
+            granted: Vec::new(),
+            bare: false,
+            plain_editor: false,
         }
     }
 
@@ -78,6 +88,9 @@ impl Fake {
 
 impl Reads for Fake {
     fn option(&self, name: &str) -> Value {
+        if self.bare {
+            return Value::Bool(false);
+        }
         if let Some(value) = self.options.get(name) {
             return text(value);
         }
@@ -128,6 +141,7 @@ impl Reads for Fake {
 impl Env for Fake {
     fn can(&self, capability: &str) -> bool {
         self.install
+            || self.granted.contains(&capability)
             || ![
                 "install_themes",
                 "edit_css",
@@ -135,7 +149,7 @@ impl Env for Fake {
                 "manage_network",
             ]
             .contains(&capability)
-                && (self.publisher || capability != "publish_pages")
+                && !self.denied.contains(&capability)
     }
 
     fn stylesheet(&self) -> String {
@@ -173,7 +187,7 @@ impl Env for Fake {
     }
 
     fn syntax_highlighting(&self) -> bool {
-        true
+        !self.plain_editor
     }
 
     fn profile_url(&self) -> String {
@@ -465,6 +479,23 @@ fn variant(name: &str) -> Fake {
                         ("video", Value::Bool(true)),
                     ]),
                 ),
+                "c48tt1wide" | "c48tt1tall" | "c48tt1flex" | "c48tt1vwide" | "c48tt1vtall" => {
+                    let mut given = Vec::new();
+                    match name {
+                        "c48tt1wide" => given.push(("width", Value::Int(1000))),
+                        "c48tt1tall" => given.push(("height", Value::Int(300))),
+                        "c48tt1vwide" => {
+                            given.push(("width", Value::Int(640)));
+                            given.push(("video", Value::Bool(true)));
+                        }
+                        "c48tt1vtall" => {
+                            given.push(("height", Value::Int(360)));
+                            given.push(("video", Value::Bool(true)));
+                        }
+                        _ => {}
+                    }
+                    site.with("custom-header", args(given))
+                }
                 "c48tt1plain" => site.with(
                     "custom-header",
                     args(vec![
@@ -503,7 +534,7 @@ fn the_panes_of_the_variants_are_php_s() {
         assert_eq!(sha256(&shown.script), f[1], "{}", f[0]);
         assert_eq!(sha256(&localized(&shown.enqueues)), f[2], "{}", f[0]);
     }
-    assert_eq!(golden.lines().count(), 8);
+    assert_eq!(golden.lines().count(), 13);
 }
 
 fn registry(entries: &[(CustomizeKind, &str, &str, &[(&str, u32)])]) -> Registry {
@@ -595,6 +626,10 @@ fn registrations_that_are_not_ported_are_not_served() {
             ),
         ),
         (
+            "a control with a list of settings",
+            (Control, "c2", r#"{"section":"s1","settings":["c1"]}"#, none),
+        ),
+        (
             "a control without settings",
             (Control, "c2", r#"{"section":"s1","settings":[]}"#, none),
         ),
@@ -652,6 +687,12 @@ fn registrations_follow_capabilities_and_types() {
             none,
         ),
         (Section, "s5", r#"{"title":"S5","capability":""}"#, none),
+        (
+            Section,
+            "s6",
+            r#"{"title":"S6","panel":"p3","priority":1}"#,
+            none,
+        ),
         (Setting, "a", r#"{"default":"x"}"#, none),
         (Setting, "b", r#"{"type":"option","default":"y"}"#, none),
         (Setting, "c", r#"{"capability":"manage_network"}"#, none),
@@ -714,6 +755,13 @@ fn registrations_follow_capabilities_and_types() {
     assert!(has("s[\"a\"] = {\"value\":\"stored\"") && has("s[\"b\"] = {\"value\":\"y\""));
     assert!(has("\"settings\":{\"default\":\"b\",\"x\":\"a\"}"));
     assert!(!has("s[\"c\"]") && !has("s[\"d\"]"));
+    // A stored option is the value, over the default.
+    site.options.insert("b", "stored");
+    assert!(
+        script(&site)
+            .unwrap()
+            .contains("s[\"b\"] = {\"value\":\"stored\"")
+    );
     // Without the right to publish pages the button is not printed.
     let mut limited = with(registry(&[
         SECTION,
@@ -731,6 +779,181 @@ fn registrations_follow_capabilities_and_types() {
         line.unwrap().contains("add-new-toggle")
     };
     assert!(button(&limited));
-    limited.publisher = false;
+    limited.denied.push("publish_pages");
     assert!(!button(&limited));
+}
+
+/// What the pane cannot print as PHP prints it, because a value is stored
+/// that a control draws by script or a list is read, is not served.
+#[test]
+fn stored_media_and_other_unported_values_are_not_served() {
+    let head = || variant("c48tt1head");
+    assert!(script(&head()).is_some());
+    let mut site = head();
+    site.install = true;
+    assert!(script(&site).is_none(), "installing themes");
+    let mut site = head();
+    site.granted.push("edit_css");
+    assert!(script(&site).is_none(), "additional CSS");
+    let mut site = head();
+    site.uploads = true;
+    assert!(script(&site).is_none(), "uploaded headers");
+    let mut site = head();
+    site.options.insert("site_icon", "5");
+    assert!(script(&site).is_none(), "a site icon");
+    for (name, value) in [
+        ("custom_logo", Value::Int(5)),
+        ("header_image", text("http://x.test/a.jpg")),
+        ("header_video", Value::Int(7)),
+        ("background_image", text("http://x.test/a.png")),
+    ] {
+        let mut site = head();
+        site.mods.insert(name, value);
+        assert!(script(&site).is_none(), "{name}");
+    }
+    // A stored header that is the default one, and no stored options.
+    let mut site = head();
+    site.mods.insert(
+        "header_image",
+        text("http://127.0.0.1:8081/wp-content/themes/twentytwentyone/images/header.jpg"),
+    );
+    assert!(script(&site).is_some());
+    let mut site = head();
+    site.bare = true;
+    assert!(script(&site).is_some());
+    // A site without a page has no dropdown to draw, and without highlighting
+    // Additional CSS has no word of it.
+    let mut site = head();
+    site.pages = false;
+    let empty = "name=\\\"_customize-dropdown-pages-page_on_front\\\"\\u003E\\u003Coption value=\\\"0\\\"\\u003E";
+    assert!(script(&site).unwrap().contains(empty));
+    assert!(script(&head()).unwrap().contains("highlights code syntax"));
+    let mut site = head();
+    site.plain_editor = true;
+    assert!(!script(&site).unwrap().contains("highlights code syntax"));
+    // Additional CSS is no setting the pane holds.
+    let id = crate::customize::settings::custom_css_id("twentytwentyfive");
+    let core = crate::customize::settings::core(&id, "twentytwentyfive").unwrap();
+    assert_eq!(super::model::value(&head(), core), text(""));
+}
+
+/// The checkbox and the header control print what their templates print for
+/// a description and for a user who may not upload.
+#[test]
+fn descriptions_and_uploads_change_the_markup() {
+    let mut site = with(registry(&[
+        SECTION,
+        SETTING,
+        (
+            Control,
+            "c1",
+            r#"{"section":"s1","type":"checkbox","label":"L","description":"D"}"#,
+            &[],
+        ),
+    ]));
+    assert!(
+        script(&site)
+            .unwrap()
+            .contains("customize-control-description")
+    );
+    site = variant("c48tt1head");
+    site.denied.push("upload_files");
+    let shown = script(&site).unwrap();
+    assert!(!shown.contains("button remove"));
+}
+
+/// The reads of the screen over the database: the theme's mods, its uploaded
+/// headers, published pages, the features and registrations of the theme
+/// the request runs, and without extensions none of those.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admin_answers_the_pane_s_reads() {
+    use crate::admin::Admin;
+    use hyscribe_ext::ThemeCall;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mods = r#"INSERT INTO wp_options (option_name, option_value) VALUES ('theme_mods_hyscribe-theme', 'a:1:{s:4:"mine";s:1:"x";}'), ('theme_mods_other', 's:1:"x";');
+        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_wp_attachment_is_custom_header', 'hyscribe-theme');"#;
+    let (site, _, _) = crate::admin::tests::themed_site(dir.path(), mods).await;
+    let running = site.running.as_ref().unwrap();
+    let logo = hyscribe_phpser::json_decode(br#"{"width":100}"#).unwrap();
+    let added = ThemeCall::AddSupport("custom-logo".into(), vec![logo]);
+    running.theme.answer(&added).unwrap();
+    let handle = tokio::runtime::Handle::current();
+    let themed = Arc::clone(&site);
+    tokio::task::spawn_blocking(move || {
+        let site = themed;
+        let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+        reads.act_as(1, Vec::new());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let admin = Admin::new(&reads, &site, user);
+        let env: &dyn Env = &admin;
+        assert_eq!(env.theme_mod("mine"), Some(text("x")));
+        assert_eq!(env.theme_mod("none"), None);
+        assert!(env.uploaded_headers() && env.has_pages());
+        assert!(env.dropdown_pages("n", "2").contains("Sample Page"));
+        assert!(env.support_args("custom-header") == Value::Bool(false));
+        assert!(env.supports(&["custom-logo"]) && env.supports(&["custom-logo", "width"]));
+        assert!(!env.supports(&["custom-logo", "unlink-homepage-logo"]));
+        assert!(!env.supports(&["nothing"]) && !env.supports(&[]));
+        assert_eq!(env.support("custom-logo", "width"), Value::Int(100));
+        assert_eq!(env.support("nothing", "width"), Value::Bool(false));
+        let uri = "http://127.0.0.1:8081/wp-content/themes/hyscribe-theme";
+        assert_eq!(env.directory_uris(), (uri.to_string(), uri.to_string()));
+        assert!(env.attachment(1).is_none());
+        // What the theme registers once the manager's hook has run.
+        assert!(env.registered(CustomizeKind::Section).is_empty());
+        site.running
+            .as_ref()
+            .unwrap()
+            .request
+            .action("customize_register", &[]);
+        let sections = env.registered(CustomizeKind::Section);
+        assert_eq!(sections.len(), 1);
+        assert!(env.call(&sections[0], "active_callback", &[]).is_some());
+        assert!(env.call(&sections[0], "render_callback", &[]).is_none());
+        let panels = env.registered(CustomizeKind::Panel);
+        assert!(env.call(&panels[0], "active_callback", &[]).is_none());
+    })
+    .await
+    .unwrap();
+    // Mods that are no array, and none at all, with no page.
+    let broken = "INSERT INTO wp_options (option_name, option_value) VALUES ('theme_mods_hyscribe-theme', 'plain');";
+    let gone = "DELETE FROM wp_options WHERE option_name = 'theme_mods_hyscribe-theme';";
+    for state in [broken, gone] {
+        let drafts =
+            format!("UPDATE wp_posts SET post_status = 'draft' WHERE post_type = 'page';{state}");
+        let (site, _, _) = crate::admin::tests::themed_site(dir.path(), &drafts).await;
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+            reads.act_as(1, Vec::new());
+            let user = reads.reads.wait(site.db.user(1)).unwrap();
+            let admin = Admin::new(&reads, &site, user);
+            let env: &dyn Env = &admin;
+            assert_eq!(env.theme_mod("mine"), None);
+            assert!(!env.uploaded_headers() && !env.has_pages());
+            assert!(env.dropdown_pages("n", "2").is_empty());
+        })
+        .await
+        .unwrap();
+    }
+    // Without extensions the theme registers and supports nothing.
+    let (site, _) = crate::admin::tests::logged_in("wordpress", dir.path()).await;
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+        reads.act_as(1, Vec::new());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let admin = Admin::new(&reads, &site, user);
+        let env: &dyn Env = &admin;
+        assert!(env.registered(CustomizeKind::Setting).is_empty());
+        assert!(env.support_args("custom-logo") == Value::Bool(false));
+        let callbacks: &[(&str, u32)] = &[("active_callback", 1)];
+        let entry = registry(&[(Section, "s1", "{}", callbacks)])
+            .entries(Section)
+            .remove(0);
+        assert!(env.call(&entry, "active_callback", &[]).is_none());
+    })
+    .await
+    .unwrap();
 }

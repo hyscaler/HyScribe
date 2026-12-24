@@ -111,12 +111,9 @@ pub(super) fn merged(feature: &str, given: Option<&Value>) -> Value {
         })
         .collect();
     let set = |out: &mut Vec<(Key, Value)>, key: &str, value: Value| {
-        if let Some(entry) = out
-            .iter_mut()
-            .find(|(k, _)| *k == Key::String(key.as_bytes().to_vec()))
-        {
-            entry.1 = value;
-        }
+        out.iter_mut()
+            .filter(|(k, _)| *k == Key::String(key.as_bytes().to_vec()))
+            .for_each(|entry| entry.1 = value.clone());
     };
     let empty = |out: &[(Key, Value)], key: &str| {
         out.iter()
@@ -154,15 +151,13 @@ impl Reads for Admin<'_> {
     }
 
     fn supports(&self, args: &[&str]) -> bool {
-        let Some((feature, keys)) = args.split_first() else {
-            return false;
-        };
-        let support = Env::support_args(self, feature);
-        match (support, keys.first()) {
-            (Value::Bool(false), _) => false,
-            (_, None) => true,
-            (support, Some(key)) => support.get_str(key).is_some_and(|value| !value.is_empty()),
-        }
+        args.split_first().is_some_and(|(feature, keys)| {
+            match (Env::support_args(self, feature), keys.first()) {
+                (Value::Bool(false), _) => false,
+                (_, None) => true,
+                (support, Some(key)) => support.get_str(key).is_some_and(|value| !value.is_empty()),
+            }
+        })
     }
 
     fn support(&self, feature: &str, key: &str) -> Value {

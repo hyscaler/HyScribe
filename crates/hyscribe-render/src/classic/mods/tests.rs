@@ -21,7 +21,7 @@ impl Site for Options {
     }
 
     fn home_url(&self) -> Vec<u8> {
-        Vec::new()
+        self.option("home").unwrap_or_default()
     }
 
     fn post(&self, _: u64) -> Option<Post> {
@@ -169,6 +169,115 @@ fn mods_change_as_php_changes_them() {
     );
     assert_eq!(mods.remove("custom_logo", false), Err(Unserved));
     assert!(mods.remove("b", true).unwrap().is_some());
+}
+
+/// `_custom_background_cb()`: nothing for the default color and no image, a
+/// color or an image's style otherwise, with the values the style allows.
+#[test]
+fn the_custom_background_style_is_the_mods_and_their_defaults() {
+    let plain = site(&[]);
+    let defaults = || {
+        [
+            text("d1e4dd"),
+            text(""),
+            text("center"),
+            text("bottom"),
+            text("cover"),
+            text("no-repeat"),
+            text("fixed"),
+        ]
+    };
+    let style =
+        |mods: &'static [u8], site: &dyn Site| with_mods(mods).background_style(site, defaults());
+    assert_eq!(style(b"a:0:{}", &plain), Ok(Vec::new()));
+    let zero = b"a:2:{s:16:\"background_color\";s:1:\"0\";s:16:\"background_image\";s:1:\"0\";}";
+    assert_eq!(style(zero, &plain), Ok(Vec::new()));
+    let color = style(b"a:1:{s:16:\"background_color\";s:3:\"f00\";}", &plain).unwrap();
+    let want = "<style id=\"custom-background-css\">\nbody.custom-background { background-color: #f00; }\n</style>\n";
+    assert_eq!(String::from_utf8(color).unwrap(), want);
+    let named = style(b"a:1:{s:16:\"background_color\";s:3:\"red\";}", &plain).unwrap();
+    assert!(
+        String::from_utf8(named)
+            .unwrap()
+            .contains("background-color: red;")
+    );
+    let image = b"a:1:{s:16:\"background_image\";s:25:\"http://example.test/a.png\";}";
+    let printed = String::from_utf8(style(image, &plain).unwrap()).unwrap();
+    assert!(printed.contains(
+        " background-image: url(\"http://example.test/a.png\"); background-position: center bottom; background-size: cover; background-repeat: no-repeat; background-attachment: fixed; }"
+    ));
+    let odd = b"a:5:{s:16:\"background_image\";s:25:\"http://example.test/a.png\";s:21:\"background_position_x\";s:1:\"x\";s:15:\"background_size\";s:1:\"y\";s:17:\"background_repeat\";s:1:\"z\";s:21:\"background_attachment\";s:1:\"w\";}";
+    let printed = String::from_utf8(style(odd, &plain).unwrap()).unwrap();
+    assert!(printed.contains("background-position: left bottom; background-size: auto; background-repeat: repeat; background-attachment: scroll;"));
+    let closing = b"a:1:{s:16:\"background_color\";s:9:\"</style>x\";}";
+    assert_eq!(style(closing, &plain), Err(Unserved));
+    let unread = b"a:0:{}";
+    let pattern = [
+        text("d1e4dd"),
+        text("%3$s"),
+        text(""),
+        text(""),
+        text(""),
+        text(""),
+        text(""),
+    ];
+    assert_eq!(
+        with_mods(unread).background_style(&plain, pattern),
+        Err(Unserved)
+    );
+}
+
+/// `set_url_scheme()` and `maybe_hash_hex_color()` of the background's
+/// values: a site served over HTTPS has an `https` image, and a hex color
+/// has its `#`.
+#[test]
+fn the_background_follows_the_site_s_scheme_and_hashes_hex() {
+    let site = site(&[("home", b"https://example.test")]);
+    let defaults = [
+        text(""),
+        text(""),
+        text(""),
+        text(""),
+        text(""),
+        text(""),
+        text(""),
+    ];
+    let image = b"a:2:{s:16:\"background_image\";s:25:\"http://example.test/a.png\";s:16:\"background_color\";s:7:\"#abcdef\";}";
+    let printed = with_mods(image).background_style(&site, defaults).unwrap();
+    let printed = String::from_utf8(printed).unwrap();
+    assert!(
+        printed.contains("url(\"https://example.test/a.png\")"),
+        "{printed}"
+    );
+    assert!(printed.contains("background-color: #abcdef;"), "{printed}");
+}
+
+/// `set_url_scheme( $url )`: the request's scheme replaces any scheme, also
+/// `https` on an `http` request, and a `//` URL gains it.
+#[test]
+fn the_background_url_takes_the_request_s_scheme() {
+    let plain = site(&[]);
+    let secure = site(&[("home", b"https://example.test")]);
+    let scheme =
+        |site: &Options, url: &[u8]| String::from_utf8(scheme_of(site, url.to_vec())).unwrap();
+    assert_eq!(
+        scheme(&plain, b"https://x.test/a.png"),
+        "http://x.test/a.png"
+    );
+    assert_eq!(scheme(&plain, b" //x.test/a.png "), "http://x.test/a.png");
+    assert_eq!(
+        scheme(&secure, b"http://x.test/a.png"),
+        "https://x.test/a.png"
+    );
+    assert_eq!(scheme(&secure, b"//x.test/a.png"), "https://x.test/a.png");
+    assert_eq!(
+        scheme(&secure, b"ftp_1://x.test/a.png"),
+        "https://x.test/a.png"
+    );
+    assert_eq!(scheme(&secure, b"/a.png"), "/a.png");
+    assert_eq!(scheme(&secure, b"://a.png"), "://a.png");
+    assert_eq!(scheme(&secure, b"a.png"), "a.png");
+    assert_eq!(scheme(&secure, b""), "");
 }
 
 /// `body_class()`'s custom background: a color other than the default, or

@@ -295,6 +295,8 @@ struct State {
     posts_per_page: Vec<u8>,
     /// The arguments of each `add_theme_support()`, in the order added.
     support_args: Vec<(String, Vec<Value>)>,
+    /// The `$content_width` the theme set.
+    content_width: i64,
     /// The features of [`CORE_SUPPORTS`] `remove_theme_support()` took off.
     removed: Vec<String>,
     /// The styles registered, and by which extension.
@@ -462,6 +464,17 @@ impl Theme {
     /// The active theme is an extension.
     pub(crate) fn classic(&self) {
         lock(&self.0).classic = true;
+    }
+
+    /// The `$content_width` the theme set, 0 for none.
+    pub(crate) fn content_width(&self) -> i64 {
+        lock(&self.0).content_width
+    }
+
+    /// Whether the active theme is an extension, `wp_is_block_theme()`'s
+    /// opposite.
+    pub(crate) fn is_classic(&self) -> bool {
+        lock(&self.0).classic
     }
 
     /// The request's query has `_locale=user`.
@@ -757,9 +770,10 @@ impl Theme {
     }
 
     /// The active theme's `call`, answered from the request's state. The
-    /// menu locations, editor styles and content width are taken as PHP
-    /// takes them, adding the features PHP adds; what reads them (the
-    /// Menus screen, the block editor, embeds) follows with its port.
+    /// menu locations and editor styles are taken as PHP takes them, adding
+    /// the features PHP adds; what reads them (the Menus screen, the block
+    /// editor) follows with its port. The content width narrows the larger
+    /// image sizes.
     pub(crate) fn answer(&self, call: &ThemeCall) -> Result<Value, String> {
         let page = lock(&self.0).page.clone();
         let printing = matches!(call, ThemeCall::Print(..) | ThemeCall::Part(..));
@@ -782,7 +796,10 @@ impl Theme {
                 self.support("editor-style");
                 Ok(Value::Null)
             }
-            ThemeCall::ContentWidth(_) => Ok(Value::Null),
+            ThemeCall::ContentWidth(width) => {
+                lock(&self.0).content_width = i64::from(*width);
+                Ok(Value::Null)
+            }
             ThemeCall::GetMod(name, default) => self.with_mods(&mut |mods, reads| {
                 let default = default.clone().unwrap_or(Value::Bool(false));
                 mods.get(reads, name, default)
@@ -1007,11 +1024,36 @@ impl Theme {
     fn printed(&self, head: bool) -> Result<Value, String> {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
         let (global, title) = page.head.clone().ok_or(UNSERVED)?;
-        let supports = lock(&self.0).supports.clone();
+        let (supports, background) = {
+            let state = lock(&self.0);
+            let keys = [
+                "default-color",
+                "default-image",
+                "default-position-x",
+                "default-position-y",
+                "default-size",
+                "default-repeat",
+                "default-attachment",
+            ];
+            let callback = state.background_default("wp-head-callback");
+            // A theme's own `wp-head-callback` is not run: its style prints nothing.
+            let own = !matches!(&callback, Value::String(name) if name.is_empty() || name == b"_custom_background_cb");
+            let defaults = keys.map(|key| state.background_default(key));
+            (state.supports.clone(), (defaults, own))
+        };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         let mut reads = Reads::new(&page.site, page.handle.clone());
         reads.read_page_as(page.viewer.clone());
         reads.with_theme(self);
+        let background = match head && supported("custom-background") {
+            false => Ok(Vec::new()),
+            true if background.1 => Ok(Vec::new()),
+            true => self
+                .held(&page.site, &reads)
+                .ok_or(Unserved)
+                .and_then(|mods| mods.background_style(&reads, background.0))
+                .map_err(|Unserved| UNSERVED.to_string()),
+        }?;
         let stylesheet = page.site.option("stylesheet");
         let content_styles = lock(&page.progress).classic.block_styles().to_vec();
         let classic = ClassicPage {
@@ -1026,6 +1068,7 @@ impl Theme {
             hole: &page.hole,
             body_opened: lock(&page.progress).classic.body_opened(),
             content_styles: &content_styles,
+            background: &background,
         };
         let printed = if head {
             classic.wp_head()
@@ -1101,10 +1144,14 @@ impl Theme {
             .into_iter()
             .map(|(slug, asset)| {
                 let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
-                let path = asset_path(&state, &slug, &asset.src);
+                // A style with no `src` is only its inline code.
+                let href = match asset.src.is_empty() {
+                    true => String::new(),
+                    false => format!("{siteurl}{}", asset_url(&state, &slug, &asset.src)),
+                };
                 Link {
                     after: after.map(|(_, css)| css.clone()).collect(),
-                    href: format!("{siteurl}/wp-content/{path}"),
+                    href,
                     handle: asset.handle,
                     version: asset.version,
                     // `wp_register_style()`'s default.

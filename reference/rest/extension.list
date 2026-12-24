@@ -16,7 +16,8 @@
 # the administrator, the editor and the subscriber (extension.sql); and
 # what SDK 0.8's WordPress basics answer, a group a request, and posts of
 # its own type written in the request as the user it runs for (SDK 0.9); and its
-# admin-ajax.php actions, as a visitor and each role.
+# admin-ajax.php actions, as a visitor and each role, and a route that
+# answers null, which is an empty body.
 GET	/?rest_route=/ext/v1
 GET	/?rest_route=/ext/v1&context=help
 OPTIONS	/?rest_route=/ext/v1
@@ -103,3 +104,10 @@ POST	/?rest_route=/ext/v1/basics/request&a=1&0=g	form	a=2&c=3&0=p&d[k]=v
 GET	/?rest_route=/ext/v1/user-meta/1
 GET	/?rest_route=/ext/v1/user-meta/701
 GET	/?rest_route=/ext/v1/user-meta/704
+GET	/?rest_route=/ext/v1/nothing
+GET	/?rest_route=/ext/v1/nothing&_jsonp=cb
+GET	/?rest_route=/ext/v1/nothing&_envelope
+HEAD	/?rest_route=/ext/v1/nothing
+GET	/?rest_route=/ext/v1/gone
+GET	/?rest_route=/ext/v1/gone&_jsonp=cb
+GET	/?rest_route=/ext/v1/gone&_envelope

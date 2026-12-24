@@ -66,11 +66,13 @@ pub(crate) struct Thread {
     link_page: i64,
 }
 
-/// How `wp_list_comments()` lists: the avatars' size, and whether replies
-/// nest in an `ol` rather than a `ul`.
+/// How `wp_list_comments()` lists: the avatars' size, whether replies
+/// nest in an `ol` rather than a `ul`, and whether pingbacks and trackbacks
+/// are the short `Pingback:` lines.
 pub(crate) struct Style {
     pub(crate) avatar: i64,
     pub(crate) ol: bool,
+    pub(crate) short_ping: bool,
 }
 
 impl Thread {
@@ -193,6 +195,7 @@ fn comments_template(context: &Context<'_>, post: &Post) -> Vec<u8> {
         let style = Style {
             avatar: 32,
             ol: false,
+            short_ping: false,
         };
         out.push_str(&thread.list(context, &style));
         out.push_str(&format!("\t</ol>\n\n{nav}\n\n"));
@@ -352,10 +355,32 @@ impl List<'_, '_> {
         out
     }
 
+    /// `Walker_Comment::ping()`, an `<li>` left open: the author's link of
+    /// a pingback or trackback.
+    fn ping(&self, comment: &Comment, class: &str) -> String {
+        let context = self.context;
+        let author = comment_author_link(context, comment);
+        let edit = edit_comment_link(
+            context,
+            comment,
+            ("Edit", "<span class=\"edit-link\">", "</span>"),
+        );
+        format!(
+            "\t\t<li id=\"comment-{id}\" class=\"{class}\">\n\t\t\t<div class=\"comment-body\">\n\t\t\t\tPingback: {author} {edit}\t\t\t</div>\n\t\t",
+            id = comment.id,
+            author = String::from_utf8_lossy(&author),
+            edit = String::from_utf8_lossy(&edit),
+        )
+    }
+
     /// `Walker_Comment::html5_comment()`, an `<li>` left open, for a comment
     /// at `depth`.
     fn item(&self, comment: &Comment, depth: usize, class: &str) -> String {
         let context = self.context;
+        if self.style.short_ping && matches!(&comment.comment_type[..], b"pingback" | b"trackback")
+        {
+            return self.ping(comment, class);
+        }
         let site = context.site;
         let commenter = &context.request.commenter;
         let show_pending = !is_empty_string(&commenter.author);

@@ -1814,6 +1814,10 @@ add_action(
 		wp_register_style( 'ext-print', $css . 'print.css', array(), false, 'print' );
 		wp_enqueue_style( 'ext-style' );
 		wp_enqueue_style( 'ext-print' );
+		// A style with no source is only its inline code.
+		wp_register_style( 'ext-inline', false );
+		wp_add_inline_style( 'ext-inline', '.ext-inline{color:red}' );
+		wp_enqueue_style( 'ext-inline' );
 		// SDK 0.8's helpers: data for a script, a script and a style taken
 		// back out, and what wp_script_is() and wp_style_is() answer.
 		$data = array(
@@ -1853,6 +1857,10 @@ add_shortcode(
 			$id = get_the_ID();
 			return '<i class="ext-ctx">in_the_loop=' . var_export( in_the_loop(), true ) . ';get_the_ID=' . var_export( $id, true )
 				. ';is_singular=' . var_export( is_singular(), true ) . ';REQUEST_URI=' . esc_html( wp_unslash( $_SERVER['REQUEST_URI'] ) ) . '</i>';
+		}
+		// An attachment's image, made where the shortcode runs.
+		if ( isset( $atts['img'] ) ) {
+			return wp_get_attachment_image( (int) $atts['img'], 'full' );
 		}
 		return '<b class="ext-code">' . wp_json_encode( $atts ) . '|' . wp_json_encode( $content ) . '|' . wp_json_encode( $tag ) . '</b>';
 	}
@@ -2794,6 +2802,28 @@ add_action(
 				'methods'             => 'GET',
 				'callback'            => function ( WP_REST_Request $request ) {
 					return array( 'values' => get_user_meta( (int) $request['id'], '_ext_bio' ) );
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		// A route that answers null, which WordPress sends as an empty body.
+		register_rest_route(
+			'ext/v1',
+			'/nothing',
+			array(
+				'methods'             => 'GET',
+				'callback'            => '__return_null',
+				'permission_callback' => '__return_true',
+			)
+		);
+		// A route that answers 204 with data, which WordPress sends with no body.
+		register_rest_route(
+			'ext/v1',
+			'/gone',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function () {
+					return new WP_REST_Response( array( 'kept' => 'data' ), 204 );
 				},
 				'permission_callback' => '__return_true',
 			)

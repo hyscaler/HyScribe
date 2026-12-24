@@ -18,6 +18,10 @@
 # from the plugins folder, with ext_hooks set to modules, which registers and enqueues script modules and a classic script
 # naming some, and only `/`, `/?p=1`, `/?page_id=2`, `/?s=hello` and `/?cat=1`
 # are recorded, into classic-head-<slug>-modules.tsv.
+# With background as the third argument (with core, for twentytwentyone), `/`
+# and `/?p=1` are recorded in each state of the custom background of
+# reference/classic-head/background/<state>.sql (option _head=background<state>,
+# which is no option), into classic-head-twentytwentyone-background.tsv.
 # With core, every request carries _core=1 and the theme's own callbacks are
 # taken off (reference/themes/own-callbacks.php), for a theme whose port the
 # host's tests do not stand in for.
@@ -43,13 +47,13 @@ BODY=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
 cleanup() {
   rm -f "$HEADERS" "$BODY"
-  echo "DELETE FROM wp_posts WHERE ID = 971;" | sql
+  echo "DELETE FROM wp_posts WHERE ID = 971; DELETE FROM wp_options WHERE option_name = 'theme_mods_twentytwentyone';" | sql
   "$DOCKER" exec "$NAME" rm -rf "$PLUGIN"
   "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-options.php" "$MU/hyscribe-head.php" "$MU/hyscribe-own.php" "$MU/hyscribe-modules.php" "$MU/hyscribe-head"
 }
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$MU/hyscribe-head"
-if [ -n "$MODULES" ]; then
+if [ "$MODULES" = modules ]; then
   "$DOCKER" exec "$NAME" mkdir -p "$PLUGIN"
   "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGIN/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
   # Loaded from the plugins folder, so its URLs are a plugin's, not a must-use one's.
@@ -71,6 +75,16 @@ record() {
     "$(xxd -p < "$BODY" | tr -d '\n')" >> "$OUT"
 }
 THEME="${2:+_core=1&}template=$SLUG&stylesheet=$SLUG"
+if [ "$MODULES" = background ]; then
+  for state in 1 2 3 4 5 6; do
+    sql < "$ROOT/reference/classic-head/background/$state.sql"
+    for path in / '/?p=1'; do
+      record "_head=background$state&$THEME" "$path"
+    done
+  done
+  wc -l "$OUT"
+  exit 0
+fi
 if [ -n "$MODULES" ]; then
   THEME="$THEME&ext_hooks=modules"
   for path in / '/?p=1' '/?page_id=2' '/?s=hello' '/?cat=1'; do

@@ -5,10 +5,12 @@ use super::*;
 const FIRST: Global = Global {
     post: Some(1),
     in_the_loop: true,
+    in_the_content: false,
 };
 const SECOND: Global = Global {
     post: Some(2),
     in_the_loop: false,
+    in_the_content: true,
 };
 
 /// A rendering publishes its global post while it runs, an inner one

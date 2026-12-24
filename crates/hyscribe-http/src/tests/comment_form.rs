@@ -309,3 +309,155 @@ async fn the_edit_link_is_php_s() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!(golden.lines().count(), 12);
 }
+
+/// The database of `reference/comment-form/pages-golden.sh`: the default
+/// install with the users and the comments of its pages.
+async fn pages_database() -> hyscribe_config::Database {
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..super::fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    for sql in [
+        include_str!("../../../../reference/rest/users.sql"),
+        include_str!("../../../../reference/comment-form/pages.sql"),
+    ] {
+        super::private_views::execute(&db, sql).await;
+    }
+    db
+}
+
+/// [`form_site`] with the theme the options' `stylesheet` names, as every
+/// request's reload picks it.
+async fn pages_site(
+    db: &hyscribe_config::Database,
+    dir: &std::path::Path,
+    options: &str,
+) -> Arc<Site> {
+    let mut site = Arc::into_inner(form_site(db, dir, options).await).unwrap();
+    if let Some(stylesheet) = site.options.get("stylesheet") {
+        let slug = hyscribe_render::theme::resolve(&String::from_utf8_lossy(stylesheet));
+        site.theme = site.styled_theme(slug).await.unwrap();
+    }
+    Arc::new(site)
+}
+
+/// A visitor's and each role's whole page of each path of
+/// `reference/comment-form/pages.list`, with its comments, their Edit and
+/// reply links, its form and the toolbar, is PHP's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pages_of_users_with_comments_are_php_s() {
+    let _saves = SAVES.lock().await;
+    let db = pages_database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let golden = include_str!("../../tests/golden/comment-pages.tsv");
+    // PHP's pages, when recorded here, to show where ours differ.
+    let raw = std::fs::read_to_string("../../target/pages/comment-pages.tsv").unwrap_or_default();
+    let mut sites = HashMap::new();
+    let mut jars = HashMap::new();
+    let mut failures = Vec::new();
+    for (at, line) in golden.lines().enumerate() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let (role, options) = (fields[0], fields[1]);
+        if !sites.contains_key(options) {
+            sites.insert(options, pages_site(&db, dir.path(), options).await);
+        }
+        let site = &sites[options];
+        if !jars.contains_key(role) {
+            jars.insert(role, cookies(site, role).await);
+        }
+        let path = String::from_utf8(hyscribe_testkit::unhex(fields[2])).unwrap();
+        let reply = answer_with(router(Arc::clone(site)), "GET", &path, &jars[role]).await;
+        let page = super::toolbar::as_php(&super::as_wordpress(reply.body));
+        let (page, nonces) = unfiltered_nonce(&page);
+        for nonce in &nonces {
+            let action = "unfiltered-html-comment_1";
+            assert!(verifies(site, &jars[role], nonce, action).await, "{action}");
+        }
+        if reply.status.as_str() != fields[3] || crate::admin::tests::sha256(&page) != fields[4] {
+            let php = raw.lines().nth(at).and_then(|l| l.split('\t').nth(4));
+            let php = php.map(|hex| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap());
+            let differ = php.map(|php| super::first_difference(&php, &page));
+            failures.push(format!(
+                "{role} {options} {path}: {} {differ:?}",
+                reply.status
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(golden.lines().count(), 6 * 20);
+}
+
+/// `page` with the unfiltered HTML comment nonce masked, and the nonces.
+fn unfiltered_nonce(page: &str) -> (String, Vec<String>) {
+    let mark = "name=\"_wp_unfiltered_html_comment_disabled\" value=\"";
+    let mut nonces = Vec::new();
+    let mut masked = String::new();
+    let mut rest = page;
+    while let Some((head, tail)) = rest.split_once(mark) {
+        masked.push_str(head);
+        masked.push_str(mark);
+        masked.push_str("%nonce%");
+        let (nonce, after) = tail.split_at_checked(10).unwrap();
+        nonces.push(nonce.to_string());
+        rest = after;
+    }
+    masked.push_str(rest);
+    (masked, nonces)
+}
+
+/// A page shown to a logged in user, with the user's form, comments and
+/// links, is never stored in the page cache or told to a shared cache, and a
+/// visitor and another user asking after are shown their own: no user's
+/// name, nonce or held comment reaches them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_logged_in_users_page_is_never_cached_or_shared() {
+    let _saves = SAVES.lock().await;
+    let db = pages_database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = form_site(&db, dir.path(), "").await;
+    let cache_dir = tempfile::tempdir().unwrap();
+    let (app, cache) = super::postpass::cached_routes(&site, cache_dir.path());
+    let subscriber = cookies(&site, "subscriber").await;
+    let contributor = cookies(&site, "contributor").await;
+    let admin = cookies(&site, "administrator").await;
+    let held = "Held by the subscriber.";
+    let others = "Held by the contributor.";
+    for cookie in [&subscriber, &admin, &subscriber, &contributor] {
+        let reply = answer_with(app.clone(), "GET", "/?p=1", cookie).await;
+        assert_eq!(reply.status, axum::http::StatusCode::OK);
+        let control = reply
+            .headers
+            .get("cache-control")
+            .map_or("", |v| v.to_str().unwrap());
+        assert!(
+            !control.contains("public") && !control.contains("s-maxage"),
+            "{control}"
+        );
+        assert!(reply.headers.get("cdn-cache-control").is_none());
+        assert!(
+            reply.body.contains("Logged in as"),
+            "the form greets the user"
+        );
+        if cookie == &subscriber {
+            assert!(reply.body.contains(held) && !reply.body.contains(others));
+        } else if cookie == &contributor {
+            assert!(reply.body.contains(others) && !reply.body.contains(held));
+        } else {
+            // A moderator is not shown others' held comments here, as PHP.
+            assert!(!reply.body.contains(held) && !reply.body.contains(others));
+        }
+        assert_eq!(cache.held().0, 0, "a logged in page was stored");
+    }
+    // A visitor is then shown the form to log in, and no held comment.
+    for _ in 0..2 {
+        let reply = answer_with(app.clone(), "GET", "/?p=1", "").await;
+        assert_eq!(reply.status, axum::http::StatusCode::OK);
+        assert!(!reply.body.contains("Logged in as"));
+        assert!(!reply.body.contains(held) && !reply.body.contains(others));
+        assert!(!reply.body.contains("wpadminbar"));
+        assert!(!reply.body.contains("_wp_unfiltered_html_comment"));
+    }
+}

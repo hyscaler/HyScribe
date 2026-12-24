@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Comments for a logged in user (issue 98)
+
+- The comment form and the comment edit links were already served to a logged in user (the form since 0.2.2, the block's Edit link since 0.2.4); `docs/operators/not-supported.md` was out of date. `reference/comment-form/pages-golden.sh` now records whole single pages with open comments as a visitor and each role logged in, 120 pages over Twenty Twenty-Five and Ipsum with comments of users, replies three deep, held comments of users and of a visitor, a legacy comments block, registration required, paging, unthreaded and reversed lists, with the toolbar on.
+- Four differences came out of it and are fixed. A logged in user's own held comments (by user ID, whatever the commenter cookies say) are listed, as `include_unapproved` does for them. A reply link is a link to log in only for a visitor where registration is required, not for a logged in user. The legacy comments block's list gets each comment's Edit link for a user who may edit it, and enqueues the buttons' styles as PHP does. The odd and even classes of comments count on across the request's lists of comments, as the globals of `get_comment_class()` do: a legacy list starts its counts over, as `wp_list_comments()` does, and the comment template block carries on from the list before it.
+- A test checks that the pages of a logged in user, with their form, nonces and held comments, never enter the page cache or reach a shared cache, and that a visitor and another user asking after are shown their own.
+
 ## 2026-12-24: Attachment addresses under pretty permalinks
 
 - An attachment with no parent, or with a page for a parent, answered 404 at the address its link names (`/photo/`, `/sample-page/photo/`): the page path lookup found it and dropped it. It now answers as PHP does, the page of the attachment or, with attachment pages off, the redirect to its file. Found through the media library's View media file link, in 0.2.8 and on development.

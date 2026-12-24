@@ -811,6 +811,7 @@ async fn every_query() -> Vec<DbError> {
         db.comments(1).await.unwrap_err(),
         db.older_comments(1, "").await.unwrap_err(),
         db.held_comments(1, b"e", None).await.unwrap_err(),
+        db.user_held_comments(1, 1).await.unwrap_err(),
         db.comment(1).await.unwrap_err(),
         db.adjacent_post(&Post::default(), true, None, &[])
             .await
@@ -1346,6 +1347,7 @@ async fn options_meta_and_terms() {
             .unwrap()
             .is_empty()
     );
+    assert!(db.user_held_comments(1, 1).await.unwrap().is_empty());
     assert_eq!(
         db.post_meta(2, "_wp_page_template").await.unwrap(),
         Some(b"default".to_vec())

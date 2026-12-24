@@ -181,6 +181,14 @@ pub trait Site {
         vec![]
     }
 
+    /// The comments of `post_id` held for moderation that the user `user`
+    /// wrote, notes left out, oldest first then by ID: what a comment
+    /// query's `include_unapproved` adds for a logged in user. Sites
+    /// without comment data have none.
+    fn user_held_comments(&self, _post_id: u64, _user: u64) -> Vec<Comment> {
+        vec![]
+    }
+
     /// `get_userdata( $id )`. Sites without user data have none.
     fn user(&self, _id: u64) -> Option<User> {
         None

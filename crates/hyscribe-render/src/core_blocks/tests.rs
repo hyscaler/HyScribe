@@ -193,6 +193,7 @@ fn matches_php() {
             terms: Default::default(),
             loading: Default::default(),
             oembeds: Default::default(),
+            alternation: Default::default(),
             passwords: Default::default(),
             cookie_checks: Default::default(),
         };
@@ -249,6 +250,7 @@ fn relative_dates() {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -279,6 +281,7 @@ fn blocks_without_a_callback_render_their_saved_markup() {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -337,6 +340,7 @@ fn bindings_and_the_front_page() {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -421,6 +425,7 @@ fn post_terms_match_php() {
             terms: Default::default(),
             loading: Default::default(),
             oembeds: Default::default(),
+            alternation: Default::default(),
             passwords: Default::default(),
             cookie_checks: Default::default(),
         };
@@ -549,6 +554,7 @@ fn post_navigation_links(scripts: bool) {
             terms: Default::default(),
             loading: Default::default(),
             oembeds: Default::default(),
+            alternation: Default::default(),
             passwords: Default::default(),
             cookie_checks: Default::default(),
         };
@@ -591,6 +597,7 @@ fn comments_match_php() {
             terms: Default::default(),
             loading: Default::default(),
             oembeds: Default::default(),
+            alternation: Default::default(),
             passwords: Default::default(),
             cookie_checks: Default::default(),
         };
@@ -632,6 +639,7 @@ fn legacy_comments_need_a_single_post() {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -678,6 +686,7 @@ fn legacy_comments_run_for_posts_with_comments() {
             terms: Default::default(),
             loading: Default::default(),
             oembeds: Default::default(),
+            alternation: Default::default(),
             passwords: Default::default(),
             cookie_checks: Default::default(),
         };
@@ -719,6 +728,7 @@ fn avatar_defaults_without_options() {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -758,6 +768,7 @@ fn avatar_shadows_join_the_border() {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -811,6 +822,7 @@ fn comment_form_without_comment_data() {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -890,6 +902,7 @@ fn footnotes_match_php() {
             terms: Default::default(),
             loading: Default::default(),
             oembeds: Default::default(),
+            alternation: Default::default(),
             passwords: Default::default(),
             cookie_checks: Default::default(),
         };
@@ -1069,6 +1082,7 @@ fn avatar_block_of(user: u64, comment: Option<hyscribe_model::Comment>) -> Strin
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -1486,6 +1500,7 @@ fn an_extension_s_password_answer_counts_by_php_truth() {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -1557,6 +1572,7 @@ fn a_cookie_opens_only_the_post_it_is_the_hash_of() {
                 terms: Default::default(),
                 loading: Default::default(),
                 oembeds: Default::default(),
+                alternation: Default::default(),
                 passwords: Default::default(),
                 cookie_checks: Default::default(),
             }

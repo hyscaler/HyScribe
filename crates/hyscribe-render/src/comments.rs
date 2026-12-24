@@ -12,6 +12,7 @@ use hyscribe_phpser::{Value, hash_equals, is_empty_string};
 
 use crate::blocks::Block;
 use crate::comment_pages::{listed, paging};
+use crate::core_blocks::Context;
 use crate::date::{Zone, stored_unix};
 use crate::elements::elements_class;
 use crate::post::sanitize_html_class;
@@ -136,14 +137,27 @@ impl Renderer<'_> {
 
     /// `get_comment_class()` with the template's alternation counters.
     fn comment_class(&mut self, comment: &Comment) -> String {
-        get_comment_class(
-            self.context.site,
-            comment,
-            (&mut self.comment_alt, &mut self.comment_thread_alt),
-            self.comment_depth,
-            "",
-        )
+        class_counting(&self.context, comment, self.comment_depth, "")
     }
+}
+
+/// `get_comment_class()` counting on the request's alternation globals.
+pub(crate) fn class_counting(
+    context: &Context<'_>,
+    comment: &Comment,
+    depth: u64,
+    extra: &str,
+) -> String {
+    let (mut alt, mut thread_alt) = context.alternation.get();
+    let class = get_comment_class(
+        context.site,
+        comment,
+        (&mut alt, &mut thread_alt),
+        depth,
+        extra,
+    );
+    context.alternation.set((alt, thread_alt));
+    class
 }
 
 /// `get_comment_class()`, joined, with its alternation counters (the
@@ -218,13 +232,23 @@ pub(crate) fn post_comments(
     post_id: u64,
 ) -> (Vec<Comment>, HashSet<u64>) {
     let mut all = site.comments(post_id);
-    let held = unapproved(site, request)
-        .map(|who| site.held_comments(post_id, &who.email, who.only))
-        .unwrap_or_default();
+    let held = held_comments(site, request, post_id);
     let ids = held.iter().map(|comment| comment.id).collect();
     all.extend(held);
     all.sort_by(|a, b| (&a.date_gmt, a.id).cmp(&(&b.date_gmt, b.id)));
     (all, ids)
+}
+
+/// The held comments of `post_id` a comment query includes for the request:
+/// a logged in user's own, else those of [`unapproved`]'s email.
+pub(crate) fn held_comments(site: &dyn Site, request: &Request, post_id: u64) -> Vec<Comment> {
+    let user = site.viewer().user;
+    if user != 0 {
+        return site.user_held_comments(post_id, user);
+    }
+    unapproved(site, request)
+        .map(|who| site.held_comments(post_id, &who.email, who.only))
+        .unwrap_or_default()
 }
 
 /// Whose held comments a comment query includes: `include_unapproved`.

@@ -75,6 +75,7 @@ fn form(site: &Logins) -> String {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -342,6 +343,7 @@ fn a_closed_form_prints_its_action() {
         terms: Default::default(),
         loading: Default::default(),
         oembeds: Default::default(),
+        alternation: Default::default(),
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
@@ -382,6 +384,7 @@ fn the_edit_link_is_for_those_who_may_edit() {
             terms: Default::default(),
             loading: Default::default(),
             oembeds: Default::default(),
+            alternation: Default::default(),
             passwords: Default::default(),
             cookie_checks: Default::default(),
         };

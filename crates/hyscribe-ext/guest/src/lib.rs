@@ -4600,6 +4600,22 @@ fn int(value: &str) -> u64 {
     })
 }
 
+/// The locations the `redirect-` maps send to: the first two are of the
+/// manifest's `[http] redirect_hosts`, the others are not (a plain `http`
+/// scheme, a port, another host, a space, user information).
+fn redirect_to(map: &str) -> Option<&'static str> {
+    Some(match map {
+        "redirect-pay" => "https://pay.example.com/x?a=1",
+        "redirect-pattern" => "https://x.auth.example.org/p",
+        "redirect-http" => "http://pay.example.com/x",
+        "redirect-port" => "https://pay.example.com:8443/x",
+        "redirect-other" => "https://evil.example.net/x",
+        "redirect-space" => "https://pay.example.com/a b",
+        "redirect-user" => "https://pay.example.com@evil.example.net/x",
+        _ => return None,
+    })
+}
+
 /// `template_redirect` at 1, before `redirect_canonical()`: each map's
 /// answer, as the plugin it stands in for gives it; the 404 page otherwise.
 fn front(_: Vec<Value>) -> Answer {
@@ -4647,6 +4663,9 @@ fn front(_: Vec<Value>) -> Answer {
         }
         "gone" => rewrite::respond(410, &[], b""),
         "away" => rewrite::redirect("http://example.test/away", 302, "WordPress"),
+        _ if redirect_to(&map).is_some() => {
+            rewrite::redirect(redirect_to(&map).unwrap_or_default(), 302, "WordPress")
+        }
         "core" => rewrite::respond(rewrite::PAGE_STATUS, &[], b"core"),
         "keep" => rewrite::respond(200, &[], b"keep"),
         "round" => return front_round(),

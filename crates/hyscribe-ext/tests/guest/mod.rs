@@ -563,7 +563,7 @@ pub fn grants() -> Grants {
         editable_roles: true,
         hosts: names("api.test redirect.test"),
         dynamic_hosts: true,
-        redirect_hosts: names(""),
+        redirect_hosts: names("pay.example.com *.auth.example.org"),
         schedules: names("ext_week=604800 ext_minute=60"),
         background: true,
         client: true,

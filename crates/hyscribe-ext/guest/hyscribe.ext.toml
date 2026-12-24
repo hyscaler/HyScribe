@@ -147,6 +147,7 @@ editable = true
 
 [http]
 hosts = ["api.test", "redirect.test"]
+redirect_hosts = ["pay.example.com", "*.auth.example.org"]
 dynamic = true
 
 [request]

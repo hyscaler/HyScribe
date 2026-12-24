@@ -1177,6 +1177,78 @@ async fn pre_comment_approved_sets_the_status() {
     }
 }
 
+/// `pre_comment_approved` is handed what the discussion options decided and
+/// ends `wp_allow_comment()`, in each state PHP recorded
+/// (`reference/pre-comment-approved/golden.sh`): what it is given is PHP's,
+/// and what a status stores is PHP's for `0`, `1`, `spam` and `trash` (as
+/// numbers or text). Where PHP stores what no query reads, `hold` and
+/// `approve` as such, or an answer of no status, it stores `0`, `1` and
+/// what the options decided: a comment is never stored with a status
+/// nothing lists.
+#[tokio::test(flavor = "multi_thread")]
+async fn pre_comment_approved_is_given_and_stores_as_php_does() {
+    use hyscribe_phpser::{Value, encode, unserialize};
+    let golden = include_str!("../../tests/golden/pre-comment-approved.tsv");
+    let rows: Vec<Vec<&str>> = golden
+        .lines()
+        .map(|line| line.split('\t').collect())
+        .collect();
+    assert_eq!(rows.len(), 39);
+    let decided = |state: &str| {
+        rows.iter()
+            .find(|row| row[0] == state && row[1] == "s:4:\"none\";")
+            .unwrap()[3]
+    };
+    let mut checked = 0;
+    for row in &rows {
+        let [state, answer, given, stored] = row[..] else {
+            panic!("{row:?}");
+        };
+        let (content, setup): (&[u8], Option<(&str, &[u8])>) = match state {
+            "default" => (b"A held comment.", None),
+            "moderation" => (b"A held comment.", Some(("comment_moderation", b"1"))),
+            _ => (b"A badword.", Some(("disallowed_keys", b"badword"))),
+        };
+        let seen = std::sync::Arc::new(match answer {
+            "s:4:\"none\";" => Approving(Value::Null, Default::default()),
+            _ => Approving(unserialize(answer.as_bytes()).unwrap(), Default::default()),
+        });
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+        let attach = answer != "s:4:\"none\";";
+        // A status the answer sets is stored, but for the ones PHP stores
+        // as no query reads them and an answer that is no status.
+        let expected = match answer {
+            "s:4:\"hold\";" => "0",
+            "s:7:\"approve\";" => "1",
+            "s:7:\"garbage\";" | "i:2;" | "b:1;" | "N;" => decided(state),
+            _ => stored,
+        };
+        rolled_back(async |write| {
+            if let Some((name, value)) = setup {
+                write.update_option(name, value).await.unwrap();
+            }
+            let comment = NewComment {
+                author_ip: b"192.0.2.7".to_vec(),
+                ..known(content)
+            };
+            let id = hyscribe_model::hooks::within(attach.then_some(dispatch), async {
+                submit(write, comment, Commenter::default()).await
+            })
+            .await
+            .unwrap();
+            let kept = write.comment(id).await.unwrap().unwrap();
+            assert_eq!(kept.approved, expected, "{state} {answer}");
+        })
+        .await;
+        if attach {
+            let seen = seen.1.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(encode(&seen[0].0), given.as_bytes(), "{state} {answer}");
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 39);
+}
+
 /// The REST API's create runs `wp_allow_comment()` too, so the filter
 /// reaches it, and a status it answers is stored.
 #[tokio::test(flavor = "multi_thread")]

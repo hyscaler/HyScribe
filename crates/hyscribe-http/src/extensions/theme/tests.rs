@@ -60,7 +60,11 @@ fn hello_setup() -> Setup {
         "navigation-widgets",
     ]);
     Setup {
-        calls: vec![ThemeCall::NavMenus(menus), html5],
+        calls: vec![
+            ThemeCall::NavMenus(menus),
+            html5,
+            ThemeCall::ContentWidth(800),
+        ],
         locations: &["menu-1", "menu-2"],
         sidebars: &[],
         own: &[],
@@ -99,6 +103,7 @@ fn tt1_setup() -> Setup {
         calls: vec![
             ThemeCall::NavMenus(menus),
             ThemeCall::Sidebar(sidebar),
+            ThemeCall::ContentWidth(750),
             ThemeCall::AddSupport("custom-logo".into(), vec![logo]),
             ThemeCall::AddSupport(
                 "custom-background".into(),
@@ -1014,6 +1019,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         }
         let got = tokio::task::spawn_blocking(move || {
             let theme = Theme::default();
+            theme.classic();
             let support = ThemeCall::AddSupport("responsive-embeds".into(), Vec::new());
             assert_eq!(theme.answer(&support), Ok(Value::Null));
             assert_eq!(theme.answer(&support), Ok(Value::Null));
@@ -2395,6 +2401,62 @@ async fn twenty_twenty_one_s_head_and_footer_print_as_php() {
     heads_print_as_php(golden, (None, &TT1_SUPPORTS), None, 68).await;
 }
 
+/// Twenty Twenty-One's custom background, which its head prints as a style
+/// element of the mods and its defaults (`reference/classic-head/golden.sh`,
+/// each state of `reference/classic-head/background`).
+#[tokio::test(flavor = "multi_thread")]
+async fn twenty_twenty_one_s_custom_background_prints_as_php() {
+    let golden = include_str!("../../../tests/golden/classic-head-twentytwentyone-background.tsv");
+    let states = [
+        include_str!("../../../../../reference/classic-head/background/1.sql"),
+        include_str!("../../../../../reference/classic-head/background/2.sql"),
+        include_str!("../../../../../reference/classic-head/background/3.sql"),
+        include_str!("../../../../../reference/classic-head/background/4.sql"),
+        include_str!("../../../../../reference/classic-head/background/5.sql"),
+        include_str!("../../../../../reference/classic-head/background/6.sql"),
+    ];
+    let mut supports = TT1_SUPPORTS.to_vec();
+    supports.push(("custom-background", r#"{"default-color":"d1e4dd"}"#));
+    let mut printed = String::new();
+    for (state, sql) in states.iter().enumerate() {
+        let own = format!("page\t_head=background{}&", state + 1);
+        let only: String = golden
+            .lines()
+            .filter(|line| line.starts_with(&own))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        heads_over(&only, sql, (None, &supports), (None, 2)).await;
+        printed.push_str(&only);
+    }
+    // PHP printed a style element on both pages of each state.
+    let styled = printed.lines().filter(|line| {
+        let hex = line.rsplit('\t').next().unwrap();
+        let page = String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+        page.contains("<style id=\"custom-background-css\">")
+    });
+    assert_eq!(styled.count(), 12);
+}
+
+/// A theme that names a callback of its own for the head's background style
+/// has none of core's printed: the differences from PHP's page are exactly
+/// that style element.
+#[tokio::test(flavor = "multi_thread")]
+#[should_panic(expected = "custom-background-css")]
+async fn a_theme_s_own_background_callback_prints_no_core_style() {
+    let golden = include_str!("../../../tests/golden/classic-head-twentytwentyone-background.tsv");
+    let first = "page\t_head=background1&";
+    let only: String = golden
+        .lines()
+        .filter(|line| line.starts_with(first))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let sql = include_str!("../../../../../reference/classic-head/background/1.sql");
+    let mut supports = TT1_SUPPORTS.to_vec();
+    let own = r#"{"default-color":"d1e4dd","wp-head-callback":"own_background"}"#;
+    supports.push(("custom-background", own));
+    heads_over(&only, sql, (None, &supports), (None, 2)).await;
+}
+
 /// What the test extension's plugin does in `wp_enqueue_scripts` while its
 /// `ext_hooks` is `modules`: script modules registered and enqueued, and a
 /// classic script naming some of them.
@@ -2766,7 +2828,7 @@ async fn heads_over(
         let site = match sites.get(fields[0]) {
             Some(site) => site.clone(),
             None => {
-                let config = if ["_head=content", "_blocks=1"]
+                let config = if ["_head=content", "_blocks=1", "_head=background"]
                     .iter()
                     .any(|own| fields[0].starts_with(own))
                 {
@@ -4237,6 +4299,7 @@ async fn the_request_s_page_answers_before_a_page_renders() {
         let global = Global {
             post: Some(7),
             in_the_loop: true,
+            in_the_content: false,
         };
         let none = Global::default();
         let mut answers = vec![ask("none"), publishing(global, || ask("none, published"))];

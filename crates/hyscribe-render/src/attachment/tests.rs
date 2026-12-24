@@ -5,7 +5,7 @@ use hyscribe_testkit::unhex;
 use sha2::{Digest, Sha256};
 
 use super::*;
-use crate::fixture::{ThemeTestData, attachment, meta, site};
+use crate::fixture::{Fake, ThemeTestData, attachment, meta, site};
 
 /// The icon of the file's type, by extension, then by MIME type.
 #[test]
@@ -198,12 +198,12 @@ fn downsizes_files_that_are_not_images() {
 #[test]
 fn constrains_dimensions() {
     assert_eq!(
-        constrain_for_editor(&site(vec![]), 1000, 1000, Size::Named("thumbnail")),
+        constrain_for_editor(&site(vec![]), (1000, 1000), Size::Named("thumbnail"), false),
         (96, 96)
     );
     let unlimited = site(vec![("medium_size_w", "0"), ("medium_size_h", "0")]);
     assert_eq!(
-        constrain_for_editor(&unlimited, 500, 400, Size::Named("medium")),
+        constrain_for_editor(&unlimited, (500, 400), Size::Named("medium"), false),
         (500, 400)
     );
     // One pixel short of the limit rounds up to it.
@@ -503,6 +503,60 @@ fn sizes_are_constrained_for_the_editor() {
     assert_eq!(constrained("full"), (2000, 1000));
 }
 
+/// A theme's `$content_width` narrows the `medium_large` and `large` sizes
+/// to the smaller of it and the option, and leaves `medium` and a content
+/// width of 0 alone.
+#[test]
+fn the_content_width_narrows_the_larger_sizes() {
+    let mut site = site(vec![
+        ("medium_size_w", "300"),
+        ("medium_size_h", "300"),
+        ("medium_large_size_w", "768"),
+        ("medium_large_size_h", "0"),
+        ("large_size_w", "1024"),
+        ("large_size_h", "1024"),
+    ]);
+    let constrained = |site: &Fake, size| image_constrain_size_for_editor(site, (3000, 2000), size);
+    assert_eq!(constrained(&site, "large"), (1024, 683));
+    site.content_width = 200;
+    assert_eq!(constrained(&site, "medium"), (300, 200));
+    assert_eq!(constrained(&site, "medium_large"), (200, 133));
+    assert_eq!(constrained(&site, "large"), (200, 133));
+    site.content_width = 2000;
+    assert_eq!(constrained(&site, "large"), (1024, 683));
+    site.content_width = 1024;
+    assert_eq!(constrained(&site, "large"), (1024, 683));
+    site.content_width = 1025;
+    assert_eq!(constrained(&site, "large"), (1024, 683));
+}
+
+/// A size a theme or an extension added is narrowed to the content width in
+/// the `edit` context only, and by no more than its own width.
+#[test]
+fn the_content_width_narrows_an_added_size_for_the_editor_only() {
+    use hyscribe_model::image_sizes::AddedSize;
+    let mut site = site(vec![]);
+    site.sizes = vec![AddedSize {
+        name: "wide".into(),
+        width: 1200,
+        height: 0,
+        crop: Value::Bool(false),
+    }];
+    let both = |site: &Fake| {
+        (
+            image_constrain_size_for_editor(site, (3000, 2000), "wide"),
+            image_constrain_size_for_edit(site, (3000, 2000), "wide"),
+        )
+    };
+    assert_eq!(both(&site), ((1200, 800), (1200, 800)));
+    site.content_width = 600;
+    assert_eq!(both(&site), ((1200, 800), (600, 400)));
+    site.content_width = 1200;
+    assert_eq!(both(&site), ((1200, 800), (1200, 800)));
+    site.content_width = 2000;
+    assert_eq!(both(&site), ((1200, 800), (1200, 800)));
+}
+
 /// A size a theme or an extension added constrains an image by its own
 /// width and height, and a name core registers keeps core's.
 #[test]
@@ -555,7 +609,7 @@ fn an_extension_s_image_tag_is_the_default_tag() {
         (20, "_wp_attachment_metadata", meta(stored)),
     ];
     let attr = [("class", b"mine".to_vec())];
-    let tag = attachment_image_tag(&site, 20, Size::Named("medium"), &attr);
+    let tag = attachment_image_tag(&site, 20, Size::Named("medium"), &attr, false);
     let html = String::from_utf8(tag.clone()).unwrap();
     assert!(
         html.starts_with("<img width=\"300\" height=\"150\" src="),
@@ -571,4 +625,14 @@ fn an_extension_s_image_tag_is_the_default_tag() {
         &ImageOptions::default(),
     );
     assert_eq!(tag, same);
+    // Inside `the_content` it has no `loading` or `decoding`: the filter's
+    // pass over the content counts the image and adds them.
+    let inside = attachment_image_tag(&site, 20, Size::Named("medium"), &attr, true);
+    let inside = String::from_utf8(inside).unwrap();
+    assert!(html.contains("loading=\"lazy\""), "{html}");
+    assert!(html.contains("decoding=\"async\""), "{html}");
+    assert!(
+        !inside.contains("loading=") && !inside.contains("decoding="),
+        "{inside}"
+    );
 }

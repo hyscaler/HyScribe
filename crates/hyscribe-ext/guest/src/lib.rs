@@ -239,6 +239,8 @@ hyscribe_sdk::callbacks! {
         Accounts => accounts_round,
         AjaxAccount => ajax_account,
         Keep => keep_round,
+        Nothing => nothing,
+        Gone => gone,
     }
 }
 
@@ -1627,6 +1629,9 @@ fn scripts(_: Vec<Value>) -> Answer {
         assets::register(&style("ext-print", "css/print.css", &[], None, "print"))?;
         assets::enqueue(AssetKind::Style, "ext-style")?;
         assets::enqueue(AssetKind::Style, "ext-print")?;
+        assets::register(&style("ext-inline", "", &[], None, ""))?;
+        assets::add_inline(AssetKind::Style, "ext-inline", ".ext-inline{color:red}", false)?;
+        assets::enqueue(AssetKind::Style, "ext-inline")?;
         let url = json::string(&urls::home_url("/", None)?);
         let data =
             format!("{{\"url\":{url},\"n\":3,\"on\":true,\"html\":\"&amp; <b>\",\"list\":[1,2]}}");
@@ -4221,6 +4226,11 @@ fn shortcode(args: Vec<Value>) -> Answer {
     if atts.contains("\"ctx\":") {
         return shortcode_context().map_err(why);
     }
+    // `[ext img="<id>"]`: an attachment's image, made where it runs.
+    let image = atts.split("\"img\":\"").nth(1).and_then(|rest| rest.split('"').next());
+    if let Some(id) = image.and_then(|id| id.parse().ok()) {
+        return attachments::image(id, Size::Named("full"), &[]).map(Value::Text).map_err(why);
+    }
     text(format!("<b class=\"ext-code\">{atts}|{content}|{tag}</b>"))
 }
 
@@ -4314,6 +4324,17 @@ fn denied(_: Vec<Value>) -> Answer {
 
 fn fail(_: Vec<Value>) -> Answer {
     Ok(rest::error("ext_failed", "It failed.", 409))
+}
+
+/// `/ext/v1/nothing`: answers `null`, which WordPress sends as an empty body.
+fn nothing(_: Vec<Value>) -> Answer {
+    Ok(Value::Null)
+}
+
+/// `/ext/v1/gone`: answers 204 with data, which WordPress sends with no body.
+fn gone(_: Vec<Value>) -> Answer {
+    let data = json::object(&[("kept", &json::string("data"))]);
+    Ok(rest::response(204, &[], &data))
 }
 
 /// A `sanitize_callback`: `strtoupper()`.
@@ -7562,6 +7583,8 @@ fn routes() -> Result<(), SdkError> {
             Cb::UserMetaRoute,
             "{}",
         ),
+        ("/nothing", &["GET"], open, Cb::Nothing, "{}"),
+        ("/gone", &["GET"], open, Cb::Gone, "{}"),
     ];
     for &(path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;

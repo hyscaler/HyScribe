@@ -53,7 +53,9 @@
 #   as the container's are random, so wp_hash() answers alike)
 # - the front end's head in x22head, x22title and x22remove (the plugin's
 #   ext_hooks), and a feed's first title, as extension-head.tsv: variant<TAB>path<TAB>hex(head)
-#   and in x25scripts the page's script tags and its </head>, in order, and
+#   and in x25scripts the page's script tags and its </head>, in order,
+#   and in x25styles the link and style tags of the plugin's style with
+#   no source (ext-inline), and
 #   in x26vars the query vars its wp_head prints (its ext-vars meta tag)
 # Nonces are masked as %nonce:action%, as reference/appearance/golden.sh
 # masks them. The states are written with SQL and the options table is put
@@ -383,6 +385,17 @@ for path in / '/?p=1'; do
   tags=$(php -r 'preg_match_all( "#<script\b.*?</script>|</head>#s", file_get_contents( $argv[1] ), $m );
     echo implode( "\n", $m[0] );' "$TMP" | xxd -p | tr -d '\n')
   printf '%s\t%s\t%s\n' x25scripts "$path" "$tags" >> "$HEAD"
+  sql < "$OPTIONS"
+done
+# The plugin's style with no source and an inline style (SDK 0.6): its
+# style element only, no link.
+for path in / '/?p=1'; do
+  state x25scripts
+  : > "$TMP"
+  curl -s -o "$TMP" "$BASE$path"
+  tags=$(php -r 'preg_match_all( "#<link[^>]*ext-inline[^>]*>|<style[^>]*ext-inline[^>]*>.*?</style>#s", file_get_contents( $argv[1] ), $m );
+    echo implode( "\n", $m[0] );' "$TMP" | xxd -p | tr -d '\n')
+  printf '%s\t%s\t%s\n' x25styles "$path" "$tags" >> "$HEAD"
   sql < "$OPTIONS"
 done
 # The query vars its head reads, as the ext-vars meta tag.

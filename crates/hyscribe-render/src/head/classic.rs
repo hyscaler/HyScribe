@@ -34,7 +34,7 @@ const CLASSIC_CSS: &str =
 pub struct Link {
     /// `$handle`.
     pub handle: String,
-    /// The file's address.
+    /// The file's address, empty for a style with no source.
     pub href: String,
     /// `$ver`, `None` for WordPress's version.
     pub version: Option<String>,
@@ -153,6 +153,8 @@ pub struct ClassicPage<'a> {
     pub body_opened: bool,
     /// The core blocks' styles the posts' content enqueued, in order.
     pub content_styles: &'a [String],
+    /// `_custom_background_cb()`'s style element, empty for none.
+    pub background: &'a [u8],
 }
 
 impl ClassicPage<'_> {
@@ -189,6 +191,7 @@ impl ClassicPage<'_> {
         core.push(Core::at(10, || head.rest_links()));
         core.push(Core::at(10, super::generator));
         core.push(Core::at(10, || head.canonical(true, None)));
+        core.push(Core::at(10, || self.background.to_vec()));
         // `wp_custom_css_cb()`: a `custom_css` post's styles are not ported.
         let custom_css = || {
             self.site.custom_css_post_lookup(self.stylesheet);

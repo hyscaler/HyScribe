@@ -798,6 +798,9 @@ fn post_arg_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
         let gone = export(get("get_permalink", &["99999"]));
         out.push((at("get_permalink:gone"), gone));
         put!(at("get_the_time"), get("get_the_time", &[]));
+        put!(at("get_the_time:U"), get("get_the_time", &["U"]));
+        let modified = get("get_the_modified_time", &["G", "1"]);
+        put!(at("get_the_modified_time:G"), modified);
         put!(at("get_the_time:g"), get("get_the_time", &["g:i a"]));
         put!(at("get_the_time:1"), get("get_the_time", &["Y", "1"]));
         put!(at("the_time"), print("the_time", &["H:i"]));
@@ -3703,7 +3706,6 @@ async fn sidebars_and_meta_follow_their_arguments() {
         ThemeCall::ThePost,
         ThemeCall::Conditional("is_active_sidebar".into(), Vec::new()),
         ThemeCall::Conditional("has_nav_menu".into(), Vec::new()),
-        get("get_the_date", &["U"]),
         get("wp_unique_id", &["a", "b"]),
         get("get_the_tag_list", &["", ", ", "", "x"]),
         get("get_the_category_list", &[", ", "", "x"]),

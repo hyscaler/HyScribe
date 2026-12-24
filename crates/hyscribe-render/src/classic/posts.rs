@@ -342,9 +342,6 @@ impl Classic {
             Some(_) => given.clone(),
             None => scope.site.option(stamp.option()).unwrap_or_default(),
         };
-        if format == b"U" || format == b"G" {
-            return Err(Unserved);
-        }
         let stored = if stamp.modified() {
             &post.modified
         } else {
@@ -355,7 +352,14 @@ impl Classic {
         }
         let zone = self.renderer(scope, post).context.zone();
         let format = String::from_utf8_lossy(&format).into_owned();
-        let formatted = crate::date::format(&format, stored, zone).into_bytes();
+        // A Unix time is the stamp plus the zone's offset, an integer.
+        let formatted = if matches!(format.as_str(), "U" | "G") {
+            let at = |code| crate::date::format(code, stored, zone).parse::<i64>();
+            let unix = at("U").unwrap_or_default() + at("Z").unwrap_or_default();
+            unix.to_string().into_bytes()
+        } else {
+            crate::date::format(&format, stored, zone).into_bytes()
+        };
         let hook = if stamp.modified() {
             "get_post_modified_time"
         } else {

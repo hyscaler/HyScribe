@@ -157,6 +157,8 @@ add_filter(
 			$put( $at . 'get_the_permalink', get_the_permalink() );
 			$put( $at . 'get_permalink:gone', $export( get_permalink( 99999 ) ) );
 			$put( $at . 'get_the_time', get_the_time() );
+			$put( $at . 'get_the_time:U', get_the_time( 'U' ) );
+			$put( $at . 'get_the_modified_time:G', get_the_modified_time( 'G', 1 ) );
 			$put( $at . 'get_the_time:g', get_the_time( 'g:i a' ) );
 			$put( $at . 'get_the_time:1', get_the_time( 'Y', 1 ) );
 			$print( $at . 'the_time', fn() => the_time( 'H:i' ) );

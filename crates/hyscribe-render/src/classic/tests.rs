@@ -1495,7 +1495,12 @@ fn the_date_tags_read_the_post_named() {
         bare(&[text("Y"), Value::Int(2)]).unwrap(),
         Value::Bool(false)
     );
-    assert_eq!(get("get_the_time", &[text("U")]), Err(Unserved));
+    // A Unix time is the stamp in the site's zone, UTC here.
+    assert_eq!(get("get_the_time", &[text("U")]).unwrap(), b"1793527200");
+    assert_eq!(
+        get("get_the_modified_time", &[text("G")]).unwrap(),
+        b"1793611800"
+    );
     assert_eq!(print("the_time", &[text("H:i")]).unwrap(), b"10:00");
     assert_eq!(
         print("the_modified_time", &[text("H:i")]).unwrap(),

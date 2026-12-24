@@ -329,6 +329,17 @@ add_filter(
 			}
 			$put( $at . 'get_categories:string', serialize( $plain( get_categories( 'hide_empty=0&orderby=name&order=DESC' ) ) ) );
 			$put( $at . 'get_categories:none', serialize( $plain( get_categories() ) ) );
+			$put( $at . 'wp_login_url', wp_login_url() );
+			$put( $at . 'wp_login_url:redirect', wp_login_url( 'http://example.org/a b?x=1&y=2' ) );
+			$put( $at . 'wp_login_url:zero', wp_login_url( '0' ) );
+			$put( $at . 'wp_login_url:reauth', wp_login_url( '/x/', true ) );
+			$put( $at . 'wp_registration_url', wp_registration_url() );
+			$print( $at . 'wp_loginout', fn() => wp_loginout() );
+			$print( $at . 'wp_loginout:redirect', fn() => wp_loginout( '/back/?a=1&b=2' ) );
+			$put( $at . 'wp_loginout:return', wp_loginout( '', false ) );
+			$print( $at . 'wp_register', fn() => wp_register() );
+			$put( $at . 'wp_register:return', wp_register( '<p>', '</p>', false ) );
+			$put( $at . 'is_user_logged_in', $bool( is_user_logged_in() ) );
 			$uid = get_the_author_meta( 'ID' );
 			$avatars = array(
 				'id'      => array( $uid ),

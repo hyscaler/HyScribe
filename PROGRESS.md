@@ -4,6 +4,8 @@ Last updated: 2026-12-24
 
 ## Current phase
 
+**Login and logout tags for classic themes (2026-12-25).** `wp_login_url()`, `wp_registration_url()`, `wp_logout_url()`, `wp_loginout()`, `wp_register()` and `is_user_logged_in()` follow PHP for a classic theme; the logout link has the viewer's own nonce.
+
 **get_avatar for classic themes (2026-12-25).** `get_avatar()` of a user ID follows PHP (recorded for Hello Elementor and Twenty Twenty-One) through the Avatar block's code and the avatar filters.
 
 **Archive lists and category lists for classic themes (2026-12-25).** `wp_get_archives()` and `get_categories()` follow PHP for a classic theme (recorded for Hello Elementor and Twenty Twenty-One), sharing the Archives block's code; a post type other than `post`, `type=link` and the SQL filters are refused.

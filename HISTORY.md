@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Login, logout and registration tags for classic themes
+
+- `wp_login_url()`, `wp_registration_url()`, `wp_logout_url()`, `wp_loginout()`, `wp_register()` and `is_user_logged_in()` answer a classic theme's template, with the filters `login_url`, `register_url`, `logout_url`, `loginout` and `register`. The logout link carries the logged in viewer's own `log-out` nonce, from the code the comment form's "Log out?" link uses; a visitor is given none, so `wp_logout_url()` is refused for one. A page that shows it is a logged in viewer's, which is never kept in the page cache.
+
 ## 2026-12-25: get_avatar as a template tag for classic themes
 
 - `get_avatar()` of a user ID answers a classic theme's template as PHP does, through the code the Avatar block uses and the avatar filters of the extensions: `size`, `alt`, and the `class` and `extra_attr` arguments. An address, a comment, a default, a list of classes and the arguments that set `loading`, `fetchpriority` or `decoding` are refused.

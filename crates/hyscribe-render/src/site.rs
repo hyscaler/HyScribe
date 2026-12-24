@@ -506,6 +506,10 @@ pub struct LoggedIn {
     pub login: Vec<u8>,
     /// `wp_create_nonce( 'log-out' )`.
     pub logout_nonce: String,
+    /// `admin_url()`, which `wp_register()` links to.
+    pub admin: Vec<u8>,
+    /// `current_user_can( 'read' )`.
+    pub read: bool,
     /// `wp_create_nonce( "unfiltered-html-comment_$post_id" )`, for a user
     /// who may post unfiltered HTML.
     pub unfiltered_html: Option<String>,

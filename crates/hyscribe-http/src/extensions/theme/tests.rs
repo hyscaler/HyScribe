@@ -1190,6 +1190,41 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
             )
         );
         ser!(at("get_categories:none"), call("get_categories", vec![]));
+        put!(at("wp_login_url"), call("wp_login_url", vec![]));
+        put!(
+            at("wp_login_url:redirect"),
+            call("wp_login_url", vec![text("http://example.org/a b?x=1&y=2")])
+        );
+        put!(
+            at("wp_login_url:zero"),
+            call("wp_login_url", vec![text("0")])
+        );
+        put!(
+            at("wp_login_url:reauth"),
+            call("wp_login_url", vec![text("/x/"), Value::Bool(true)])
+        );
+        put!(
+            at("wp_registration_url"),
+            call("wp_registration_url", vec![])
+        );
+        put!(at("wp_loginout"), call_print("wp_loginout", vec![]));
+        put!(
+            at("wp_loginout:redirect"),
+            call_print("wp_loginout", vec![text("/back/?a=1&b=2")])
+        );
+        put!(
+            at("wp_loginout:return"),
+            call("wp_loginout", vec![text(""), Value::Bool(false)])
+        );
+        put!(at("wp_register"), call_print("wp_register", vec![]));
+        put!(
+            at("wp_register:return"),
+            call(
+                "wp_register",
+                vec![text("<p>"), text("</p>"), Value::Bool(false)]
+            )
+        );
+        put!(at("is_user_logged_in"), is("is_user_logged_in", vec![]));
         let uid = theme
             .answer(&call("get_the_author_meta", vec![text("ID")]))
             .unwrap();

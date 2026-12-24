@@ -29,6 +29,7 @@ mod menus;
 mod mods;
 mod navigation;
 mod search_form;
+mod session;
 mod sidebars;
 mod tags;
 mod text;
@@ -170,6 +171,7 @@ impl Classic {
         let date = Dates::of(request);
         let given = args.first();
         let answer = match name {
+            "is_user_logged_in" => site.logged_in(0).is_some(),
             "is_home" => request.home,
             "is_front_page" => request.front_page,
             // A singular query that found no post is singular still, with no

@@ -763,6 +763,12 @@ pub trait Site: Send + Sync {
     /// checked, texts slashed as PHP takes them, in an action: the new
     /// comment's ID, or the code of PHP's `WP_Error`.
     fn insert_comment(&self, data: &Value, new: bool) -> Result<Result<u64, String>, String>;
+    /// `wp_set_comment_status( $id, $status )` of a comment that is there
+    /// and the signed in user may moderate (`edit_comment`), `status` one of
+    /// `hold`, `approve`, `spam` and `trash`: whether the status changed.
+    /// `denied` for no signed in user, a comment of a type core keeps apart
+    /// and one the user may not moderate.
+    fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept>;
     /// A term write of the extension's own taxonomy, in an action.
     fn write_terms(&self, call: &TermCall) -> Result<Termed, String>;
     /// The extension `slug`'s statement, checked against its grants, within

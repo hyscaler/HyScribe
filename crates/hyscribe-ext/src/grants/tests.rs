@@ -76,6 +76,7 @@ fn grants() -> Grants {
         serve_folders: set(&["wpcf7_downloads"]),
         comment_types: set(&[]),
         comment_client: true,
+        comment_status: true,
         upload_handle: set(&[]),
         set_cookies: set(&["wpcf7_*"]),
         script_cookies: set(&["wpcf7_seen"]),
@@ -842,6 +843,7 @@ fn lists_what_it_asks_for() {
             "Reads of the request",
             "Constants it reads",
             "Images",
+            "Comment statuses it changes",
             "Reads of comments",
             "Folders whose files it sends",
             "Cookies it sets",
@@ -2439,6 +2441,38 @@ fn a_host_pattern_matches_one_label() {
     assert_eq!(host_pattern("*.co.example"), Some("co.example"));
     assert_eq!(host_pattern("*.xgithub.io"), Some("xgithub.io"));
     assert_eq!(host_pattern("*.a.edu"), Some("a.edu"));
+    for suffix in [
+        "*.ne.jp",
+        "*.go.kr",
+        "*.me.uk",
+        "*.ltd.uk",
+        "*.plc.uk",
+        "*.sch.uk",
+        "*.mil.br",
+        "*.gob.mx",
+        "*.gouv.fr",
+        "*.gen.in",
+        "*.firm.in",
+        "*.ind.in",
+        "*.nic.in",
+    ] {
+        assert_eq!(host_pattern(suffix), None, "{suffix}");
+    }
+    for shared in [
+        "azureedge.net",
+        "windows.net",
+        "googleusercontent.com",
+        "run.app",
+        "digitaloceanspaces.com",
+        "r2.dev",
+        "trycloudflare.com",
+        "ngrok-free.app",
+        "surge.sh",
+        "tumblr.com",
+    ] {
+        assert_eq!(host_pattern(&format!("*.{shared}")), None, "{shared}");
+        assert_eq!(host_pattern(&format!("*.x.{shared}")), None, "x.{shared}");
+    }
     let listed = grants.listed();
     let (_, hosts) = listed
         .iter()
@@ -2518,6 +2552,13 @@ fn redirect_hosts_are_names_or_patterns() {
         "*.auth.example.org",
         "xn--e1afmkfd.test",
     ] {
+        assert_eq!(with(yes).check(), Ok(()), "{yes}");
+    }
+    // A last label a browser reads as a number, or `0x` and hex digits.
+    for no in ["a.123", "a.0x7f", "a.0x", "1.2.3.0x4", "a.0X1"] {
+        assert!(with(no).check().is_err(), "{no}");
+    }
+    for yes in ["a.0xzz", "a.1a", "a.x1", "123.example"] {
         assert_eq!(with(yes).check(), Ok(()), "{yes}");
     }
     for no in [

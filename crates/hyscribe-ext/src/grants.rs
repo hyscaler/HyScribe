@@ -193,6 +193,9 @@ pub struct Grants {
     /// only under this grant, as the request's own client grant is (SDK
     /// 0.9, ADR 0034).
     pub comment_client: bool,
+    /// `[comments] status`: the status of a comment the acting user may
+    /// moderate, `comments.set-status` (SDK 0.10, ADR 0034).
+    pub comment_status: bool,
     /// `[uploads] files`: files it places in the uploads folder, as paths
     /// within it.
     pub upload_files: BTreeSet<String>,
@@ -310,6 +313,10 @@ pub(crate) const DYNAMIC_HOSTS: &str =
 /// What the grant of `[comments] client` says in words.
 pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new comment's data for preprocess_comment and pre_comment_approved";
 
+/// What the grant of `[comments] status` says in words.
+pub(crate) const COMMENT_STATUS: &str =
+    "approves, holds, spams or trashes comments the signed in user may moderate";
+
 /// What the grant of `[hooks] background` says in words.
 pub(crate) const BACKGROUND_WORDS: &str =
     "up to 30 seconds a cron event, where a page takes at most 2";
@@ -360,9 +367,8 @@ pub fn host_name(host: &str) -> bool {
 /// Domains many strangers hold a name under, which a host pattern never
 /// covers: a `*.` over one would reach every tenant. A short list kept by
 /// hand beside the rule that any second level name under a two letter
-/// country code that is `co`, `com`, `net`, `org`, `gov`, `edu`, `ac` or
-/// `or` is a suffix (ADR 0034).
-const SHARED_DOMAINS: [&str; 24] = [
+/// country code that is one of [`SECOND_LEVEL`] is a suffix (ADR 0034).
+const SHARED_DOMAINS: &[&str] = &[
     "github.io",
     "gitlab.io",
     "herokuapp.com",
@@ -387,6 +393,22 @@ const SHARED_DOMAINS: [&str; 24] = [
     "myshopify.com",
     "weebly.com",
     "squarespace.com",
+    "azureedge.net",
+    "windows.net",
+    "googleusercontent.com",
+    "run.app",
+    "digitaloceanspaces.com",
+    "r2.dev",
+    "trycloudflare.com",
+    "ngrok-free.app",
+    "surge.sh",
+    "tumblr.com",
+];
+
+/// The second level names a country code's registry hands out to anyone.
+const SECOND_LEVEL: [&str; 21] = [
+    "co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "me", "ltd", "plc", "sch",
+    "mil", "gob", "gouv", "gen", "firm", "ind", "nic",
 ];
 
 /// The domain `entry` of `[http] hosts` covers when it is a pattern: `*.`
@@ -397,8 +419,8 @@ pub fn host_pattern(entry: &str) -> Option<&str> {
     let domain = entry.strip_prefix("*.")?;
     let labels: Vec<&str> = domain.split('.').collect();
     let country = |label: &str| label.len() == 2;
-    let second = ["co", "com", "net", "org", "gov", "edu", "ac", "or"];
-    let suffix = matches!(&labels[..], [kind, code] if country(code) && second.contains(kind));
+    let suffix =
+        matches!(&labels[..], [kind, code] if country(code) && SECOND_LEVEL.contains(kind));
     let shared = SHARED_DOMAINS.iter().any(|shared| {
         domain == *shared
             || domain
@@ -416,10 +438,16 @@ fn redirect_entry(entry: &str) -> bool {
     host_pattern(entry).is_some() || redirect_name(entry)
 }
 
-/// Whether `host` is a name of two labels or more and no address.
+/// Whether `host` is a name of two labels or more that a browser does not
+/// read as an address: a name whose last label is all digits, or `0x` and
+/// hex digits, is one (`1.2.3.4`, `1.2.3.0x4`, `a.123`).
 fn redirect_name(host: &str) -> bool {
-    let address = host.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-    host_name(host) && host.contains('.') && !address
+    let last = host.rsplit('.').next().unwrap_or_default();
+    let number = !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit());
+    let hex = last
+        .strip_prefix("0x")
+        .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
+    host_name(host) && host.contains('.') && !number && !hex
 }
 
 /// Whether `host` is `entry`, or one label under the pattern `entry`.
@@ -1224,6 +1252,13 @@ impl Grants {
             (
                 "Comment types it inserts",
                 self.comment_types.iter().cloned().collect(),
+            ),
+            (
+                "Comment statuses it changes",
+                self.comment_status
+                    .then(|| COMMENT_STATUS.to_string())
+                    .into_iter()
+                    .collect(),
             ),
             (
                 "Reads of comments",
@@ -2233,6 +2268,13 @@ impl Grants {
     pub(crate) fn comment_type(&self, kind: &str) -> Result<(), String> {
         allow(self.comment_types.contains(kind), || {
             format!("comment type {kind} is not in the manifest's [comments] types")
+        })
+    }
+
+    /// `wp_set_comment_status()`: `[comments] status`.
+    pub(crate) fn comment_status(&self) -> Result<(), String> {
+        allow(self.comment_status, || {
+            "changing a comment's status is not in the manifest's [comments] status".into()
         })
     }
 

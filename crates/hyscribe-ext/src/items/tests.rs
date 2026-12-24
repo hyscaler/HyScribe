@@ -185,8 +185,8 @@ fn mandatory_items_are_the_limits_and_what_it_requires() {
     assert_eq!(limits, manifest.limits);
     assert_ne!(limits, Limits::default());
     let text = format!("{GUEST}[limits]\ncall_ms = 100\n").replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['http.hosts:api.test', 'hooks']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['http.hosts:api.test', 'hooks']",
         1,
     );
     let requiring = Manifest::parse(text.as_bytes()).unwrap();
@@ -277,6 +277,7 @@ fn marked() -> Grants {
         serve_folders: one(),
         comment_types: one(),
         comment_client: true,
+        comment_status: true,
         upload_handle: one(),
         set_cookies: one(),
         script_cookies: one(),
@@ -370,8 +371,8 @@ fn reading_users_goes_with_the_profiles() {
 #[test]
 fn a_required_read_of_users_needs_the_profiles() {
     let text = format!("{GUEST}\n").replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['database.read:users']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['database.read:users']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -398,8 +399,8 @@ fn an_account_s_role_goes_with_the_role() {
     assert_eq!(grants.user_creates, set(&["subscriber"]));
     assert_eq!(grants.check(), Ok(()));
     let text = GUEST.replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['users.create:ext_shop']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['users.create:ext_shop']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -422,8 +423,8 @@ fn a_script_cookie_goes_with_the_cookie_set() {
     assert_eq!(grants.set_cookies, set(&["ext_pref"]));
     assert_eq!(grants.check(), Ok(()));
     let text = format!("{GUEST}\n").replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['request.script_cookies:ext_c_*']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['request.script_cookies:ext_c_*']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -443,8 +444,8 @@ fn core_capabilities_go_with_the_roles() {
     assert!(grants.roles.is_empty() && grants.core_capabilities.is_empty());
     assert_eq!(grants.check(), Ok(()));
     let text = format!("{GUEST}\n").replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['roles.core_capabilities:read']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['roles.core_capabilities:read']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -711,6 +712,13 @@ fn every_item_is_described() {
     assert_eq!(
         said("comments.client"),
         ("Reads of comments", crate::grants::COMMENT_CLIENT.into())
+    );
+    assert_eq!(
+        said("comments.status"),
+        (
+            "Comment statuses it changes",
+            crate::grants::COMMENT_STATUS.into()
+        )
     );
     let (heading, words) = said("http.redirect_hosts:*.auth.example.org");
     assert_eq!(heading, "Sends visitors to");

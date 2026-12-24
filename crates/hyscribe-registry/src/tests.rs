@@ -75,9 +75,9 @@ pub(crate) fn package(version: &str, more: &str) -> Vec<u8> {
         .strip_suffix('!')
         .map_or((more, false), |more| (more, true));
     let requires = if required {
-        format!("sdk = \"0.9\"\nrequires = ['capabilities.options:{more}']")
+        format!("sdk = \"0.10\"\nrequires = ['capabilities.options:{more}']")
     } else {
-        "sdk = \"0.9\"".into()
+        "sdk = \"0.10\"".into()
     };
     let more = if more.is_empty() {
         String::new()
@@ -86,7 +86,7 @@ pub(crate) fn package(version: &str, more: &str) -> Vec<u8> {
     };
     let manifest = include_str!("../../hyscribe-ext/guest/hyscribe.ext.toml")
         .replace("version = \"0.1.0\"", &format!("version = \"{version}\""))
-        .replacen("sdk = \"0.9\"", &requires, 1)
+        .replacen("sdk = \"0.10\"", &requires, 1)
         .replace("options = [\"ext\",", &format!("options = [{more}\"ext\","));
     hyscribe_testkit::hyx::zip(&[
         ("hyscribe.ext.toml", manifest.as_bytes(), true),
@@ -111,7 +111,7 @@ pub(crate) struct Release {
 pub(crate) const fn release(version: &'static str) -> Release {
     Release {
         version,
-        sdk: "0.9",
+        sdk: "0.10",
         requires: "0.1.0",
         revoked: None,
         option: "",

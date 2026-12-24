@@ -733,6 +733,15 @@ fn db_round(args: Vec<Value>) -> Answer {
     let name = match args.first() {
         Some(Value::Text(name)) if name == "shop" => return shop_round(),
         Some(Value::Text(name)) if name == "comments" => return comments_round(),
+        Some(Value::Text(name)) if name == "comment_status" => {
+            return rounds(&[
+                &comments::set_status(3, "spam"),
+                &comments::set_status(3, "hold"),
+                &comments::set_status(4, "approve"),
+                &comments::set_status(5, "trash"),
+                &comments::set_status(3, "later"),
+            ]);
+        }
         Some(Value::Text(name)) if name == "unported" => {
             let input = r#"{"post_type":"ext_item","tax_input":{"ext_odd":["a"]}}"#;
             return rounds(&[&posts::insert(input)]);

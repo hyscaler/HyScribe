@@ -17,7 +17,7 @@ fn loaded_with(grants: Grants, exports: impl FnOnce(&mut Extension)) -> Result<L
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let mut extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -659,6 +659,55 @@ fn comment_inserts_and_what_their_grants_refuse() -> Result<(), Fault> {
         assert!(logged.contains(&call.to_string()), "{call} {logged:?}");
     }
     assert_eq!(logged.len(), 7);
+    Ok(())
+}
+
+/// `comments.set-status` asks the site for a status the host knows, only
+/// under `[comments] status`, and what the site refuses reaches the
+/// extension as it is.
+#[test]
+fn a_comment_status_follows_the_grant_and_the_site() -> Result<(), Fault> {
+    let asked = |grants: Grants| -> Result<(String, Vec<String>), Fault> {
+        let host = Host::new()?;
+        let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+        let extension = host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "ext",
+            wasm: guest::component(),
+            grants,
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?;
+        let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+        let site = TestSite::new();
+        let request = Request::new(&host, &extensions, site.clone());
+        let answered = request.filter("ext_db", text("comment_status"), &[]);
+        let answered = String::from_utf8_lossy(&answered.to_php_string()).into_owned();
+        Ok((answered, site.logged()))
+    };
+    let (answered, logged) = asked(grants())?;
+    let denied = r#"Err(SdkError::Denied("the user may not moderate that comment"))"#;
+    let failed = r#"Err(SdkError::Failed("the database went away"))"#;
+    let invalid = r#"Err(SdkError::Invalid("the status is hold, approve, spam or trash"))"#;
+    let expected = ["Ok(true)", "Ok(true)", denied, failed, invalid];
+    assert_eq!(answered, expected.join(" "));
+    assert_eq!(
+        logged,
+        [
+            "status 3 spam",
+            "status 3 hold",
+            "status 4 approve",
+            "status 5 trash"
+        ]
+    );
+    let (answered, logged) = asked(Grants {
+        comment_status: false,
+        ..grants()
+    })?;
+    let refusal = r#"Err(SdkError::Denied("changing a comment's status is not in the manifest's [comments] status"))"#;
+    assert_eq!(answered, [refusal; 5].join(" "));
+    assert!(logged.is_empty());
     Ok(())
 }
 

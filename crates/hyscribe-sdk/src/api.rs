@@ -2440,6 +2440,14 @@ pub mod comments {
     pub fn new(commentdata: &str) -> Result<Result<u64, String>, SdkError> {
         wit::new(commentdata)
     }
+
+    /// `wp_set_comment_status( $id, $status )` (SDK 0.10, `[comments]
+    /// status`), `status` being `hold`, `approve`, `spam` or `trash`:
+    /// whether the status changed. Only for a signed in user who may edit
+    /// that comment, never a visitor or the cron.
+    pub fn set_status(id: u64, status: &str) -> Result<bool, SdkError> {
+        wit::set_status(id, status)
+    }
 }
 
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and

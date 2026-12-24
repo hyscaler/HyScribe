@@ -1196,3 +1196,81 @@ async fn pre_comment_approved_reaches_the_rest_create() {
     })
     .await;
 }
+
+/// Answers `preprocess_comment` with the data it was given, changed by
+/// `edit`, and keeps what it was given.
+struct Preprocessing(
+    fn(hyscribe_phpser::Value) -> hyscribe_phpser::Value,
+    std::sync::Mutex<Vec<hyscribe_phpser::Value>>,
+);
+
+impl hyscribe_model::hooks::Dispatch for Preprocessing {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "preprocess_comment"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let mut seen = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        seen.push(value.clone());
+        (self.0)(value)
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+/// The commenter's address is the request's whatever `preprocess_comment`
+/// answers: a callback that gives back the data it was handed (which has
+/// no `comment_author_IP` where its extension holds no `[comments]
+/// client`), one that leaves the key out, and one that sets another
+/// address, all leave the stored address as it was (PHP would take the
+/// last one; HyScribe never does, with or without the grant).
+#[tokio::test(flavor = "multi_thread")]
+async fn preprocess_comment_never_changes_the_stored_address() {
+    use hyscribe_phpser::{Key, Value};
+    fn without(value: Value) -> Value {
+        match value {
+            Value::Array(mut data) => {
+                data.retain(|(key, _)| *key != Key::String(b"comment_author_IP".to_vec()));
+                Value::Array(data)
+            }
+            other => other,
+        }
+    }
+    fn forged(value: Value) -> Value {
+        match without(value) {
+            Value::Array(mut data) => {
+                let ip = Value::String(b"203.0.113.9".to_vec());
+                data.push((Key::String(b"comment_author_IP".to_vec()), ip));
+                Value::Array(data)
+            }
+            other => other,
+        }
+    }
+    let given: [fn(Value) -> Value; 3] = [|value| value, without, forged];
+    for answer in given {
+        let seen = std::sync::Arc::new(Preprocessing(answer, Default::default()));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+        rolled_back(async |write| {
+            let comment = NewComment {
+                author_ip: b"192.0.2.7".to_vec(),
+                ..known(b"Its address stays.")
+            };
+            let id = hyscribe_model::hooks::within(Some(dispatch), async {
+                submit(write, comment, Commenter::default()).await
+            })
+            .await
+            .unwrap();
+            let kept = write.comment(id).await.unwrap().unwrap();
+            assert_eq!(kept.author_ip, b"192.0.2.7");
+        })
+        .await;
+        let seen = seen.1.lock().unwrap_or_else(|e| e.into_inner());
+        let ip = Value::String(b"192.0.2.7".to_vec());
+        assert_eq!(seen[0].get_str("comment_author_IP"), Some(&ip));
+    }
+}

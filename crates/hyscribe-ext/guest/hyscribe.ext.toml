@@ -6,7 +6,7 @@
 kind = "plugin"
 id = "hyscribe-test"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 replaces = "hyscribe-test/hyscribe-test.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -163,6 +163,7 @@ send = [
 [comments]
 private_types = ["ext_private"]
 types = ["review", "ext_review"]
+status = true
 
 [admin]
 dashboard_widgets = ["ext_widget", "ext_widget_side", "ext_widget_late"]

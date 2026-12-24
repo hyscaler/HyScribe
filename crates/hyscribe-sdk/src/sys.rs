@@ -2583,6 +2583,10 @@ pub mod comments {
     pub fn new(commentdata: &str) -> Result<Result<u64, String>, SdkError> {
         kept(format!("new {commentdata}")).map(Ok)
     }
+
+    pub fn set_status(id: u64, status: &str) -> Result<bool, SdkError> {
+        kept(format!("status {id} {status}")).map(|_| true)
+    }
 }
 
 pub mod users {

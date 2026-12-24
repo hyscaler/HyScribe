@@ -596,8 +596,12 @@ fn comment_inserts_are_kept() {
     let host = host();
     assert_eq!(comments::insert("{}"), Ok(1));
     assert_eq!(comments::new(r#"{"a":1}"#), Ok(Ok(2)));
+    assert_eq!(comments::set_status(5, "spam"), Ok(true));
     host.state(|state| {
-        assert_eq!(state.comments, ["insert {}", r#"new {"a":1}"#]);
+        assert_eq!(
+            state.comments,
+            ["insert {}", r#"new {"a":1}"#, "status 5 spam"]
+        );
         state.fails.insert("comments");
     });
     assert_eq!(comments::insert("{}"), Err(failed("comments")));

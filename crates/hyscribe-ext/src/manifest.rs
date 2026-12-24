@@ -25,9 +25,17 @@ const MAX_NAME: usize = 255;
 const MAX_TEXT: usize = 1_000;
 
 /// The SDK versions the host links (ADR 0022).
-pub const SDK: [&str; 9] = [
-    "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9",
+pub const SDK: [&str; 10] = [
+    "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "0.10",
 ];
+
+/// The first SDK with host patterns in `[http] hosts`, `[http]
+/// redirect_hosts`, `[comments] client`, `comments.set-status`,
+/// `uploads.sideload`, `uploads.put-file` and `uploads.delete-file` (ADR
+/// 0034). A manifest naming any of them under an earlier SDK is refused, so
+/// a HyScribe that predates them says which version the package needs
+/// instead of meeting a key it does not know.
+pub const SDK_10: &str = "0.10";
 
 /// The SDK version that brought `[database]`, the `db` interface and the
 /// `upgrade` and `uninstall` exports (ADR 0025).
@@ -198,7 +206,7 @@ impl Manifest {
             kind: kind.unwrap_or(Kind::Plugin),
             id: id.clone().unwrap_or_default(),
             version: extension.required("version", version),
-            sdk: extension.required("sdk", |sdk| SDK.contains(&sdk)),
+            sdk: extension.sdk(),
             replaces: extension.text("replaces"),
             replaces_versions: extension.optional("replaces_versions", expression),
             compatibility: extension.optional("compatibility", |c| matches!(c, "full" | "partial")),
@@ -256,6 +264,7 @@ impl Manifest {
                 serve_folders: capabilities.names("serve_folders"),
                 comment_types: comments.names("types"),
                 comment_client: comments.flag("client"),
+                comment_status: comments.flag("status"),
                 upload_handle: uploads.names("handle"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
@@ -492,8 +501,11 @@ impl Manifest {
                 "[comments] private_types {kind} is not a comment type of its own: lower case letters, digits and _, at most 20 bytes, and none of WordPress's"
             ));
         }
-        if self.grants.comment_client && !since(&self.sdk, COMMENTS) {
-            return Err(format!("[comments] client needs SDK {COMMENTS} or later"));
+        if self.grants.comment_client && !since(&self.sdk, SDK_10) {
+            return Err(format!("[comments] client needs SDK {SDK_10} or later"));
+        }
+        if self.grants.comment_status && !since(&self.sdk, SDK_10) {
+            return Err(format!("[comments] status needs SDK {SDK_10} or later"));
         }
         if self.grants.user_queries && !since(&self.sdk, USER_QUERIES) {
             return Err(format!("[users] queries needs SDK {USER_QUERIES} or later"));
@@ -508,13 +520,11 @@ impl Manifest {
         {
             return Err(format!("{key} needs SDK {HEADERS} or later"));
         }
-        if self.grants.hosts.iter().any(|host| host.contains('*')) && !since(&self.sdk, HEADERS) {
-            return Err(format!("[http] hosts with * need SDK {HEADERS} or later"));
+        if self.grants.hosts.iter().any(|host| host.contains('*')) && !since(&self.sdk, SDK_10) {
+            return Err(format!("[http] hosts with * need SDK {SDK_10} or later"));
         }
-        if !self.grants.redirect_hosts.is_empty() && !since(&self.sdk, HEADERS) {
-            return Err(format!(
-                "[http] redirect_hosts needs SDK {HEADERS} or later"
-            ));
+        if !self.grants.redirect_hosts.is_empty() && !since(&self.sdk, SDK_10) {
+            return Err(format!("[http] redirect_hosts needs SDK {SDK_10} or later"));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));
@@ -662,6 +672,22 @@ impl Keys {
         let text = self.text(key);
         if text.as_deref().is_some_and(|text| !valid(text)) {
             self.wrong(key, "a valid value");
+        }
+        text
+    }
+
+    /// The `sdk` of the extension: one of [`SDK`], else a refusal naming the
+    /// versions this HyScribe links.
+    fn sdk(&mut self) -> String {
+        let text = self.text("sdk").unwrap_or_default();
+        if text.is_empty() {
+            self.wrong("sdk", "given");
+        } else if !SDK.contains(&text.as_str()) {
+            let what = format!(
+                "one of the versions this HyScribe links: {}",
+                SDK.join(", ")
+            );
+            self.wrong("sdk", &what);
         }
         text
     }

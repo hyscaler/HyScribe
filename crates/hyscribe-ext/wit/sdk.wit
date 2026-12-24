@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-/// HyScribe's extension SDK 0.9 (ADR 0022): what a plugin or theme component
+/// HyScribe's extension SDK 0.10 (ADR 0022): what a plugin or theme component
 /// imports from the host and exports to it. Every import is checked against
 /// the extension's manifest on every call; nothing is granted by default.
 /// Each minor version only adds to the one before, whose interfaces the
@@ -39,7 +39,13 @@
 /// - `roles`' `editable`, which needs `[roles] editable`
 /// - `files`, a file of a granted folder sent as the answer
 /// - `images`, the image editor
-package hyscribe:sdk@0.9.0;
+///
+/// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status`, and
+/// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`. Its
+/// manifest also names host patterns in `[http] hosts`, `[http]
+/// redirect_hosts` and `[comments] client`. An addition to this version is a
+/// function in an interface below and a line of the host's linker.
+package hyscribe:sdk@0.10.0;
 
 interface types {
     /// The kind of a PHP value.
@@ -1252,6 +1258,13 @@ interface comments {
     /// code of the `WP_Error` PHP answers (`comment_duplicate`,
     /// `comment_flood`).
     new: func(commentdata: string) -> result<result<u64, string>, sdk-error>;
+    /// `wp_set_comment_status( $id, $status )` (0.10, `[comments] status`),
+    /// `status` being `hold`, `approve`, `spam` or `trash`: whether the
+    /// status changed. Only for a signed in user who may edit that very
+    /// comment (`edit_comment`), never a visitor or the cron; notes and
+    /// reactions are not served. Fires `transition_comment_status` as every
+    /// status change of the host does.
+    set-status: func(id: u64, status: string) -> result<bool, sdk-error>;
 }
 
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and

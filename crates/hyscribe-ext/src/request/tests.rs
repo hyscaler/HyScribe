@@ -468,7 +468,7 @@ fn told(grants: crate::Grants, hook: &str, first: Value, rest: &[Value]) -> Opti
     let folder = tempfile::tempdir().unwrap();
     let extension = host.load(crate::Package {
         kind: crate::manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: crate::tests::component(),
         grants,
@@ -574,7 +574,7 @@ fn a_cron_event_runs_in_the_background_envelope() -> Result<(), Fault> {
     };
     let plain = host.load(crate::Package {
         kind: crate::manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: crate::tests::component(),
         grants,

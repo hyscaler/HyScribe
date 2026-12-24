@@ -374,6 +374,9 @@ impl Site for Quiet {
     fn writes(&self, _: &str) -> u64 {
         0
     }
+    fn set_comment_status(&self, _: u64, _: &str) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
     fn insert_comment(&self, _: &Value, _: bool) -> Result<Result<u64, String>, String> {
         Err(String::new())
     }
@@ -553,6 +556,7 @@ pub fn grants() -> Grants {
         serve_folders: names("ext_downloads ext_uploads"),
         comment_types: names("review ext_review"),
         comment_client: false,
+        comment_status: true,
         upload_handle: names("users visitors"),
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),

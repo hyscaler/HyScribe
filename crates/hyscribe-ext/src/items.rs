@@ -98,6 +98,7 @@ const LISTS: &[(&str, List)] = &[
 const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.mail", |g| &mut g.mail),
     ("comments.client", |g| &mut g.comment_client),
+    ("comments.status", |g| &mut g.comment_status),
     ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
     ("roles.editable", |g| &mut g.editable_roles),
     ("capabilities.images", |g| &mut g.images),
@@ -204,6 +205,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("capabilities.images", "Images"),
     ("comments.types", "Comment types it inserts"),
     ("comments.client", "Reads of comments"),
+    ("comments.status", "Comment statuses it changes"),
     ("uploads.files", "Files it places in the uploads folder"),
     ("uploads.folders", "Its folders in the uploads folder"),
     ("uploads.handle", "Files it keeps from requests of"),
@@ -276,6 +278,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "hooks.background" => crate::grants::BACKGROUND_WORDS.into(),
         "request.client" => "the client's address, user agent and referer".into(),
         "comments.client" => crate::grants::COMMENT_CLIENT.into(),
+        "comments.status" => crate::grants::COMMENT_STATUS.into(),
         "init.reads" => "its own transients and tables, as it loads".into(),
         "rest.api_keys" => crate::grants::API_KEYS_WORDS.into(),
         "users.profiles" => {
@@ -366,8 +369,8 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         | "rest.own_nonce" => true,
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
         "uploads.handle" => name == "visitors",
-        "capabilities.mail" | "request.client" | "comments.client" | "users.logins"
-        | "database.personal" => true,
+        "capabilities.mail" | "request.client" | "comments.client" | "comments.status"
+        | "users.logins" | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
         "rest.api_keys" => true,
@@ -611,6 +614,7 @@ fn every_field(grants: Grants, tables: Tables) {
         serve_folders: _,
         comment_types: _,
         comment_client: _,
+        comment_status: _,
         upload_handle: _,
         set_cookies: _,
         script_cookies: _,

@@ -33,7 +33,9 @@ use hyscribe_phpser::{Key, Value, lookup, stripslashes};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
-use hyscribe_write::comments::{Commenter, NewComment, Refused, insert_comment, new_comment};
+use hyscribe_write::comments::{
+    Commenter, NewComment, Refused, insert_comment, new_comment, set_comment_status,
+};
 use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
@@ -2219,6 +2221,45 @@ impl hyscribe_ext::Site for Live {
                 Ok(saved.map_err(refusal_code))
             })
         }))
+    }
+
+    /// `wp_set_comment_status()` as the signed in user, who must be able to
+    /// edit the comment (`edit_comment`: `edit_post` of its post), never
+    /// the visitor or the cron.
+    fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept> {
+        let posting = self.posting().map_err(Unkept::Failed)?;
+        if posting.user == 0 {
+            let why = "changing a comment's status needs a signed in user";
+            return Err(Unkept::Denied(why.into()));
+        }
+        let status = status.to_string();
+        let moderated = self
+            .ask(Box::new(move |write| {
+                Box::pin(async move {
+                    let Some(comment) = write.comment(id).await? else {
+                        return Ok(Err("there is no such comment".to_string()));
+                    };
+                    // Core keeps notes and reactions apart.
+                    if matches!(comment.comment_type.as_str(), "note" | "reaction") {
+                        return Ok(Err("a note or a reaction is not served".to_string()));
+                    }
+                    let caps = UserCaps::load(
+                        write,
+                        posting.user,
+                        Some(comment.post_id),
+                        posting.constants,
+                    )
+                    .await?;
+                    let post = [Value::Int(i64::try_from(comment.post_id).unwrap_or(0))];
+                    if !caps.can("edit_post", &post) {
+                        let why = "the user may not moderate that comment";
+                        return Ok(Err(why.to_string()));
+                    }
+                    set_comment_status(write, id, &status).await.map(Ok)
+                })
+            }))
+            .map_err(Unkept::Failed)?;
+        moderated.map_err(Unkept::Denied)
     }
 
     /// Served where the post writes are.

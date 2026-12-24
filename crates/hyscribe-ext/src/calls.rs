@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The SDK's host functions (`hyscribe:sdk@0.9.0`, ADR 0022, 0023 and 0025). Each checks
+//! The SDK's host functions (`hyscribe:sdk@0.10.0`, ADR 0022, 0023 and 0025). Each checks
 //! its grant in the store's state before it touches anything, and answers
 //! `sdk-error.denied` otherwise; registrations are taken in `init` only,
 //! and everything else in a request only.
@@ -2160,6 +2160,20 @@ fn new_comment(state: &State, data: &str) -> Result<Result<u64, String>, SdkErro
     let (site, data) = comment_data(state, data, true)?;
     wrote(state);
     site.insert_comment(&data, true).map_err(failed)
+}
+
+/// `wp_set_comment_status( $id, $status )` of a comment the signed in user
+/// may moderate: whether the status changed. `hold`, `approve`, `spam` or
+/// `trash`; served where `posts.insert` is, never as a visitor.
+fn set_comment_status(state: &State, (id, status): (u64, String)) -> Result<bool, SdkError> {
+    state.grants.comment_status().map_err(denied)?;
+    if !["hold", "approve", "spam", "trash"].contains(&status.as_str()) {
+        let why = "the status is hold, approve, spam or trash";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let (site, _, _) = state.live()?;
+    wrote(state);
+    site.set_comment_status(id, &status).map_err(unkept)
 }
 
 /// A JSON object of the term arguments `keys` names: texts, and `parent`
@@ -5558,8 +5572,8 @@ macro_rules! timed {
 
 /// The SDK versions linked: each minor version only adds interfaces, so
 /// an interface of 0.1 is linked under both names (ADR 0022).
-const VERSIONS: [&str; 9] = [
-    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0",
+const VERSIONS: [&str; 10] = [
+    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0",
 ];
 
 /// Defines one interface's functions under each version from `since` on,
@@ -6011,6 +6025,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "comments", 7, {
             func_wrap "insert" => |cx: Cx<'_>, (data,): (String,)| answer(insert_comment(cx.data(), &data)),
             func_wrap "new" => |cx: Cx<'_>, (data,): (String,)| answer(new_comment(cx.data(), &data)),
+        }),
+        interface!(linker, "comments", 9, {
+            func_wrap "set-status" => |cx: Cx<'_>, args| answer(set_comment_status(cx.data(), args)),
         }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),

@@ -1975,6 +1975,62 @@ async fn a_user_is_edited_by_themselves_or_who_edits_users() {
     }
 }
 
+/// A comment's status is changed by a signed in user who may edit that
+/// comment, as PHP's `wp_set_comment_status()` changes it with
+/// `transition_comment_status` fired; a missing comment, a note, a visitor,
+/// the cron and a user who may not edit the post are refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_s_status_is_changed_by_who_may_edit_it() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_writer, mut live) = scratch(Theme::new(false), Some(posting())).await;
+    let users = include_str!("../../../../reference/rest/users.sql");
+    hyscribe_testkit::writes::run_sql(&saves(), users.to_string())
+        .await
+        .unwrap();
+    let note = "INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, \
+                comment_author_email, comment_author_url, comment_author_IP, comment_date, \
+                comment_date_gmt, comment_content, comment_karma, comment_approved, \
+                comment_agent, comment_type, comment_parent, user_id) VALUES (9001, 1, 'N', 'n@example.test', '', '', \
+                '2026-10-28 08:08:15', '2026-10-28 08:08:15', 'x', 0, '1', '', 'note', 0, 0)";
+    hyscribe_testkit::writes::run_sql(&saves(), note.to_string())
+        .await
+        .unwrap();
+    let status = async |live: &Arc<Live>, id: u64, status: &'static str| {
+        asked(live, move |live| live.set_comment_status(id, status)).await
+    };
+    let denied = |why: &str| Err(Unkept::Denied(why.into()));
+    assert_eq!(status(&live, 1, "spam").await, Ok(true));
+    assert_eq!(status(&live, 1, "spam").await, Ok(false));
+    assert_eq!(status(&live, 1, "hold").await, Ok(true));
+    assert_eq!(status(&live, 1, "later").await, Ok(false));
+    assert_eq!(
+        status(&live, 999_999, "spam").await,
+        denied("there is no such comment")
+    );
+    assert_eq!(
+        status(&live, 9001, "spam").await,
+        denied("a note or a reaction is not served")
+    );
+    let subscriber = Posting {
+        user: 704,
+        ..posting()
+    };
+    Arc::get_mut(&mut live).unwrap().6 = Some(subscriber);
+    assert_eq!(
+        status(&live, 1, "spam").await,
+        denied("the user may not moderate that comment")
+    );
+    let cron = Posting {
+        user: 0,
+        ..posting()
+    };
+    Arc::get_mut(&mut live).unwrap().6 = Some(cron);
+    assert_eq!(
+        status(&live, 1, "spam").await,
+        denied("changing a comment's status needs a signed in user")
+    );
+}
+
 /// A request makes 20 user writes at most, each kind counted, and is not a
 /// page to keep once it made one; an action's are not counted.
 #[tokio::test(flavor = "multi_thread")]

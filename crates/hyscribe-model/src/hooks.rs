@@ -33,6 +33,9 @@ pub trait Dispatch: Send + Sync {
     fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value;
     /// `do_action( $hook, ...$args )` over the extensions' callbacks.
     fn action(&self, hook: &str, args: &[Value]);
+    /// `do_action( $hook, ...$args )` of a hook no extension has a callback
+    /// on, which `did_action()` still counts.
+    fn counted(&self, _hook: &str, _args: &[Value]) {}
     /// The inclusive priority range of an action split around a core callback.
     /// Dispatchers without priorities run their callbacks at the default 10.
     fn action_between(&self, hook: &str, args: &[Value], (from, to): (i32, i32)) {
@@ -502,6 +505,15 @@ pub fn apply_filters_taking_any(
     filters_among(hook, value, || Some(args()), Vec::new(), false)
 }
 
+/// `do_action( $hook )` of a hook no extension has a callback on, as the
+/// count `did_action()` reads: the arguments are built only when the
+/// request has extensions.
+pub fn count_unattached(hook: &str, args: impl FnOnce() -> Vec<Value>) {
+    if let Some(dispatch) = current().filter(|dispatch| !dispatch.attached(hook)) {
+        dispatch.counted(hook, &args());
+    }
+}
+
 /// `has_action( $hook )` of the extensions' callbacks.
 pub fn has_action(hook: &str) -> bool {
     attached(hook).is_some()
@@ -522,8 +534,10 @@ pub fn do_action(hook: &str, args: &[&dyn Any]) {
         .iter()
         .map(|arg| to_php(*arg))
         .collect::<Option<Vec<_>>>();
-    if let (Some(dispatch), Some(given)) = (attached(hook), given) {
-        dispatch.action(hook, &given);
+    match (attached(hook), given) {
+        (Some(dispatch), Some(given)) => dispatch.action(hook, &given),
+        (None, Some(given)) => count_unattached(hook, || given),
+        _ => {}
     }
 }
 
@@ -564,6 +578,10 @@ pub fn do_action_printing(hook: &str, args: &[&dyn Any], mut core: Vec<Core<'_>>
         .collect::<Option<Vec<_>>>();
     match (attached(hook), given) {
         (Some(dispatch), Some(given)) => dispatch.printing(hook, &given, &mut run),
+        (None, Some(given)) => {
+            count_unattached(hook, || given);
+            run(None)
+        }
         _ => run(None),
     }
 }
@@ -590,6 +608,10 @@ pub fn do_action_among(hook: &str, args: &[&dyn Any], mut core: Vec<CoreAction<'
         .collect::<Option<Vec<_>>>();
     match (attached(hook), given) {
         (Some(dispatch), Some(given)) => dispatch.acting(hook, &given, &mut run),
+        (None, Some(given)) => {
+            count_unattached(hook, || given);
+            run(None)
+        }
         _ => run(None),
     }
 }

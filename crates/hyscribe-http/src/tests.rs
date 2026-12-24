@@ -6233,3 +6233,25 @@ async fn search_page_costs() {
     .await
     .unwrap();
 }
+
+/// A 404's ID goes to the post's link with `feed=rss` as `feed=rss2`, as
+/// every redirect of a request does.
+#[test]
+fn a_404_s_redirect_to_a_post_writes_rss_as_rss2() {
+    let post = Post {
+        id: 1,
+        post_type: "post".into(),
+        ..Post::default()
+    };
+    for query in ["error=404&p=1&feed=rss", "feed=rss&p=1&error=404"] {
+        let link = post_location("http://example.test/?p=1", &post, Some(query));
+        assert!(
+            link.ends_with("feed=rss2") || link.contains("feed=rss2&"),
+            "{link}"
+        );
+        assert!(
+            !link.contains("feed=rss&") && !link.ends_with("feed=rss"),
+            "{link}"
+        );
+    }
+}

@@ -13,7 +13,9 @@ use hyscribe_model::hooks::{self, Dispatch};
 use hyscribe_phpser::{Key, Value, json_encode, lookup};
 use hyscribe_testkit::fixture_database;
 
-use super::{Firing, Job, do_action, do_action_at, firing, redacted, run_in_firing_write};
+use super::{
+    Firing, Job, do_action, do_action_around, do_action_at, firing, redacted, run_in_firing_write,
+};
 
 use crate::comments::{
     CommentEdit, Commenter, NewComment, delete_comment, insert_comment, new_comment,
@@ -1508,4 +1510,147 @@ async fn a_callback_s_panic_in_do_action_at_ends_the_write() {
         let _ = do_action_at(w, "ext_panics", Vec::new, 10, step).await;
     })
     .await;
+}
+
+/// Callbacks at priorities 3 and 7 around a core step at 5 and one at 10.
+#[derive(Default)]
+struct Staged(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+impl Staged {
+    fn log(&self, line: &'static str) {
+        self.0.lock().unwrap().push(line);
+    }
+}
+
+impl Dispatch for Staged {
+    fn attached(&self, _: &str) -> bool {
+        true
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn acting(&self, _: &str, _: &[Value], core: &mut dyn FnMut(Option<i32>)) {
+        core(Some(3));
+        self.log("callback 3");
+        core(Some(7));
+        self.log("callback 7");
+        core(None);
+    }
+}
+
+/// A core callback at each of two priorities runs between the extensions'
+/// callbacks, in order; one that fails keeps the later one from running and
+/// is the action's error once the callbacks are done.
+#[tokio::test(flavor = "multi_thread")]
+async fn do_action_around_runs_core_between_the_callbacks() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let w = &mut write;
+    for fails in [false, true] {
+        let staged = Arc::new(Staged::default());
+        let log = staged.0.clone();
+        let dispatch: Arc<dyn Dispatch> = staged;
+        let ran = hooks::within(Some(dispatch), async {
+            let note = |line: &'static str| log.lock().unwrap().push(line);
+            do_action_around(
+                w,
+                "transition_post_status",
+                Vec::new,
+                (5, async |_| {
+                    note("core 5");
+                    match fails {
+                        true => Err(crate::Error::Refused("stop")),
+                        false => Ok(()),
+                    }
+                }),
+                (10, async |_| {
+                    note("core 10");
+                    Ok(())
+                }),
+            )
+            .await
+        })
+        .await;
+        let seen = log.lock().unwrap().clone();
+        if fails {
+            assert!(matches!(ran, Err(crate::Error::Refused("stop"))));
+            assert_eq!(seen, ["callback 3", "core 5", "callback 7"]);
+        } else {
+            assert!(ran.is_ok());
+            assert_eq!(seen, ["callback 3", "core 5", "callback 7", "core 10"]);
+        }
+    }
+}
+
+/// With no extension on the hook, both core callbacks still run in order.
+#[tokio::test(flavor = "multi_thread")]
+async fn do_action_around_runs_both_without_callbacks() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let ran = std::sync::Mutex::new(Vec::new());
+    let both = do_action_around(
+        &mut write,
+        "unattached",
+        Vec::new,
+        (5, async |_| {
+            ran.lock().unwrap().push(5);
+            Ok(())
+        }),
+        (10, async |_| {
+            ran.lock().unwrap().push(10);
+            Err(crate::Error::Refused("stop"))
+        }),
+    )
+    .await;
+    assert!(matches!(both, Err(crate::Error::Refused("stop"))));
+    assert_eq!(*ran.lock().unwrap(), [5, 10]);
+}
+
+/// Counts what `did_action()` is told of hooks nobody hooks.
+#[derive(Default)]
+struct Told(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl Dispatch for Told {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "hooked"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn counted(&self, hook: &str, _: &[Value]) {
+        self.0.lock().unwrap().push(hook.to_string());
+    }
+}
+
+/// An action nobody hooks counts for `did_action()` all the same, whichever
+/// way core fires it, and one somebody hooks is counted by its callbacks.
+#[tokio::test(flavor = "multi_thread")]
+async fn actions_nobody_hooks_are_counted() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let w = &mut write;
+    let told = Arc::new(Told::default());
+    let log = told.0.clone();
+    let dispatch: Arc<dyn Dispatch> = told;
+    hooks::within(Some(dispatch), async {
+        do_action(w, "plain", Vec::new());
+        do_action(w, "hooked", Vec::new());
+        do_action_at(w, "at", Vec::new, 10, step).await.unwrap();
+        hooks::do_action_among("among", &[], Vec::new());
+        let printed = hooks::do_action_printing("printing", &[], Vec::new());
+        assert!(printed.is_empty());
+    })
+    .await;
+    assert_eq!(*log.lock().unwrap(), ["plain", "at", "among", "printing"]);
 }

@@ -411,8 +411,11 @@ pub(super) fn ajax_add<'a>(
                 if kind.as_bytes() == Some(b"taxonomy") {
                     let taxonomy = field("object").map(Value::to_php_string);
                     let taxonomy = text(&taxonomy.unwrap_or_default());
-                    let id = id.to_int().unsigned_abs();
-                    let term = menus.write.term_in(&taxonomy, id).await?;
+                    // A negative ID is no term's, as `get_term()` finds none.
+                    let term = match u64::try_from(id.to_int()) {
+                        Ok(id) => menus.write.term_in(&taxonomy, id).await?,
+                        Err(_) => None,
+                    };
                     let term = term.map(|term| term.description).unwrap_or_default();
                     description = shown_description(&term);
                 }

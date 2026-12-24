@@ -159,6 +159,7 @@ pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
 /// write, so the caller's future holds nothing it cannot send.
 pub fn do_action(write: &mut Write<'_>, hook: &str, args: Vec<Value>) {
     if !fired(hook) {
+        hooks::count_unattached(hook, || args);
         return;
     }
     let Some(args) = redacted(hook, args) else {
@@ -229,27 +230,32 @@ struct Action {
 
 impl Action {
     /// Starts `hook`'s callbacks on a blocking thread with a core step at
-    /// `priority`.
-    fn start(hook: String, args: Vec<Value>, priority: i32) -> (Action, CoreSlot) {
+    /// each of `priorities`.
+    fn start(hook: String, args: Vec<Value>, priorities: &[i32]) -> (Action, CoreSlot) {
         let (sender, jobs) = mpsc::channel::<Job>(1);
         let run_core = Arc::new(Mutex::new(None));
         let ask_core = run_core.clone();
+        let priorities = priorities.to_vec();
         let callbacks = hooks::carry(move || {
             let _firing = Firing::on(sender);
             let args: Vec<&dyn Any> = args.iter().map(|arg| arg as &dyn Any).collect();
-            let step: hooks::CoreAction<'_> = (
-                priority,
-                Box::new(move || {
-                    let (done, ran) = std::sync::mpsc::channel();
-                    let wake: Job = Box::new(move |_| {
-                        *lock(&ask_core) = Some(done);
-                        Box::pin(async {})
+            let steps: Vec<hooks::CoreAction<'_>> = priorities
+                .into_iter()
+                .map(|priority| {
+                    let ask_core = ask_core.clone();
+                    let step: Box<dyn FnOnce() + '_> = Box::new(move || {
+                        let (done, ran) = std::sync::mpsc::channel();
+                        let wake: Job = Box::new(move |_| {
+                            *lock(&ask_core) = Some(done);
+                            Box::pin(async {})
+                        });
+                        let _ = run_in_firing_write(wake);
+                        let _ = ran.recv();
                     });
-                    let _ = run_in_firing_write(wake);
-                    let _ = ran.recv();
-                }),
-            );
-            hooks::do_action_among(&hook, &args, vec![step]);
+                    (priority, step)
+                })
+                .collect();
+            hooks::do_action_among(&hook, &args, steps);
         });
         let action = Action {
             jobs,
@@ -264,11 +270,11 @@ impl Action {
     async fn before_core(
         &mut self,
         write: &mut Write<'_>,
-        run_core: CoreSlot,
+        run_core: &CoreSlot,
     ) -> Option<std::sync::mpsc::Sender<()>> {
         while let Some(job) = self.jobs.recv().await {
             run_job(write, job);
-            if let Some(done) = lock(&run_core).take() {
+            if let Some(done) = lock(run_core).take() {
                 return Some(done);
             }
         }
@@ -296,18 +302,75 @@ pub(crate) async fn do_action_at<'w>(
     priority: i32,
     core: impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let Some(args) = fired(hook).then(|| redacted(hook, args())).flatten() else {
-        return core(write).await;
-    };
-    let (mut action, run_core) = Action::start(hook.to_string(), args, priority);
-    let result = match action.before_core(write, run_core).await {
-        Some(done) => {
-            let result = core(write).await;
-            let _ = done.send(());
-            result
-        }
+    let mut core = Some(core);
+    let run = async |_: usize, write: &mut Write<'w>| match core.take() {
+        Some(core) => core(write).await,
         None => Ok(()),
     };
+    do_action_in_steps(write, hook, args, &[priority], run).await
+}
+
+/// [`do_action_at`] with a core callback at two priorities: `first` at
+/// `early`, `second` at `late`, each among the extensions' callbacks.
+pub(crate) async fn do_action_around<'w>(
+    write: &mut Write<'w>,
+    hook: &str,
+    args: impl FnOnce() -> Vec<Value>,
+    (early, first): (i32, impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>),
+    (late, second): (i32, impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>),
+) -> Result<(), Error> {
+    let (mut first, mut second) = (Some(first), Some(second));
+    let run = async |at: usize, write: &mut Write<'w>| {
+        if at == 0 {
+            match first.take() {
+                Some(first) => first(write).await,
+                None => Ok(()),
+            }
+        } else {
+            match second.take() {
+                Some(second) => second(write).await,
+                None => Ok(()),
+            }
+        }
+    };
+    do_action_in_steps(write, hook, args, &[early, late], run).await
+}
+
+/// `do_action( $hook, ...$args )` with the core step `run( n )` at the
+/// `n`th of `priorities`, in order: a step that fails stops the ones after
+/// it, and its error is the action's once the callbacks are done. An action
+/// no extension hooks still counts for `did_action()`.
+async fn do_action_in_steps<'w>(
+    write: &mut Write<'w>,
+    hook: &str,
+    args: impl FnOnce() -> Vec<Value>,
+    priorities: &[i32],
+    mut run: impl AsyncFnMut(usize, &mut Write<'w>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if !fired(hook) {
+        hooks::count_unattached(hook, args);
+        for at in 0..priorities.len() {
+            run(at, write).await?;
+        }
+        return Ok(());
+    }
+    let Some(args) = redacted(hook, args()) else {
+        for at in 0..priorities.len() {
+            run(at, write).await?;
+        }
+        return Ok(());
+    };
+    let (mut action, run_core) = Action::start(hook.to_string(), args, priorities);
+    let mut result = Ok(());
+    for at in 0..priorities.len() {
+        let Some(done) = action.before_core(write, &run_core).await else {
+            break;
+        };
+        if result.is_ok() {
+            result = run(at, write).await;
+        }
+        let _ = done.send(());
+    }
     action.finish(write).await;
     result
 }

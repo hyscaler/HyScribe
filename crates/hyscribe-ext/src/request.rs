@@ -1034,6 +1034,10 @@ impl hyscribe_model::hooks::Dispatch for Request {
         Request::action(self, hook, args);
     }
 
+    fn counted(&self, hook: &str, args: &[Value]) {
+        self.0.count_action(hook, args);
+    }
+
     fn action_between(&self, hook: &str, args: &[Value], priorities: (i32, i32)) {
         Request::action_between(self, hook, args, priorities);
     }

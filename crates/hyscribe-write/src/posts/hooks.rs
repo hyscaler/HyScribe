@@ -126,8 +126,26 @@ async fn publish_post(
     Ok(())
 }
 
-/// Core's `transition_post_status` callbacks: `_transition_post_status()`,
-/// term counts, `_wp_auto_add_pages_to_menu()` and the calendar option.
+/// Core's `transition_post_status` callback at priority 5:
+/// `_transition_post_status()`.
+async fn transition_early(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    post: &PostFields,
+    (new, old): (&str, &str),
+) -> Result<()> {
+    if old != "publish" && new == "publish" && post.guid.is_empty() {
+        let guid = link::permalink(write, ctx, id, post).await?;
+        write.set_post_guid(id, &guid).await?;
+    }
+    let future = cron::args(Some(id));
+    cron::wp_clear_scheduled_hook(write, "publish_future_post", &future).await?;
+    Ok(())
+}
+
+/// Core's `transition_post_status` callbacks at priority 10: term counts,
+/// `_wp_auto_add_pages_to_menu()` and the calendar option.
 async fn transition_core(
     write: &mut Write<'_>,
     ctx: &Context,
@@ -136,13 +154,6 @@ async fn transition_core(
     (new, old): (&str, &str),
     own: &[Registered],
 ) -> Result<()> {
-    // _transition_post_status().
-    if old != "publish" && new == "publish" && post.guid.is_empty() {
-        let guid = link::permalink(write, ctx, id, post).await?;
-        write.set_post_guid(id, &guid).await?;
-    }
-    let future = cron::args(Some(id));
-    cron::wp_clear_scheduled_hook(write, "publish_future_post", &future).await?;
     let crosses_publish = new != old && (new == "publish") != (old == "publish");
     // _update_term_count_on_transition_post_status().
     if crosses_publish {
@@ -180,12 +191,16 @@ pub(super) async fn transition(
     let post = super::existing(write, id).await?;
     let [moved, to, typed] = fired::transition_hooks(new, old, &post.post_type);
     let text = |text: &str| Value::String(text.as_bytes().to_vec());
-    actions::do_action_at(
+    actions::do_action_around(
         write,
         &moved,
         || vec![text(new), text(old), value.clone()],
-        10,
-        async |w| transition_core(w, ctx, kind, (id, &post), (new, old), own).await,
+        (5, async |w| {
+            transition_early(w, ctx, id, &post, (new, old)).await
+        }),
+        (10, async |w| {
+            transition_core(w, ctx, kind, (id, &post), (new, old), own).await
+        }),
     )
     .await?;
     actions::do_action(write, &to, vec![value.clone()]);

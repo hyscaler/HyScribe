@@ -532,6 +532,44 @@ async fn the_ajax_actions_are_written_as_php() {
     .await;
 }
 
+/// A term's description goes to the item of a box for that term, and a
+/// negative ID, which is no term's, gets none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_negative_id_copies_no_term_s_description() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let write = &mut writer.begin().await.unwrap();
+    let state = site(write).await;
+    let args = TermArgs {
+        description: Some(b"News"),
+        ..TermArgs::default()
+    };
+    wp_update_term(write, Taxonomy::Category, 1, &args)
+        .await
+        .unwrap();
+    let mut described = Vec::new();
+    for id in ["1", "-1"] {
+        let box_ = BOXES[4].replace(
+            "[menu-item-object-id]=1",
+            &format!("[menu-item-object-id]={id}"),
+        );
+        let name = "menu-item[-5]";
+        let post = fields(&format!(
+            "menu={}&{name}{}",
+            state.main,
+            box_.replace("&%", &format!("&{name}"))
+        ));
+        let asked = asked("/hs-admin/admin-ajax", &[], &post);
+        let site = Unread::default();
+        let Ok(Ajax::MenuItems(ids)) = ajax_add(write, &asked, &site).await else {
+            panic!("the box was not saved");
+        };
+        let item = write.post(ids[0]).await.unwrap().unwrap();
+        described.push(item.content);
+    }
+    assert_eq!(described, [b"News".to_vec(), Vec::new()]);
+}
+
 /// `run` in one write on `conn`, committed once every budget of statements
 /// short of it has failed.
 async fn written(

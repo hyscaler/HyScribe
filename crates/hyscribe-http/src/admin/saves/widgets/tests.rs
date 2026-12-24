@@ -244,8 +244,11 @@ async fn saves_fail_whole() {
         let saved = acted(&stage, ("saves-gone", post), save_form).await;
         assert!(saved.is_ok(), "{post}");
     }
+    // A position at the end of the integers puts the widget first.
     let deleted = "widget-id=block-2&id_base=block&sidebar=sidebar-1&delete_widget=1";
     let form = "widget-id=block-2&id_base=block&sidebar=sidebar-1&widget-block[2][content]=x";
+    let least = format!("{form}&sidebar-1_position={}", i64::MIN);
+    assert!(acted(&stage, ("-", &least), save).await.is_ok());
     let feedless = "widget-id=rss-2&id_base=rss&sidebar=sidebar-1&widget-rss[2][title]=x";
     for post in [deleted, form, feedless] {
         assert!(acted(&stage, ("-", post), save).await.is_ok(), "{post}");

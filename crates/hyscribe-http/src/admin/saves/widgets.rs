@@ -214,7 +214,9 @@ pub(super) fn save_form<'a>(
                 update(write, site, base, sent, feed).await?;
             }
             let position = format!("{}_position", text(&sidebar.to_php_string()));
-            let position = asked.post(&position).map_or(0, |at| at.to_int() - 1);
+            let position = asked
+                .post(&position)
+                .map_or(0, |at| at.to_int().saturating_sub(1));
             set(&mut sidebars, sidebar.clone(), widgets);
             place(&mut sidebars, &sidebar, position, &widget);
         }

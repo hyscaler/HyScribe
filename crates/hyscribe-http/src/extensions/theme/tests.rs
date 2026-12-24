@@ -722,6 +722,638 @@ fn leftover_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>)
         let form = ThemeCall::Print("comment_form".into(), vec![args]);
         out.push((format!("post:{id}:comment_form:tt1"), told(theme, form)));
     }
+    helper_tags(theme, out);
+}
+
+/// What `call` answers as PHP's `serialize()` writes it.
+fn serialized_answer(theme: &Theme, call: ThemeCall) -> Vec<u8> {
+    match theme.answer(&call) {
+        Ok(value) => hyscribe_phpser::encode(&value),
+        other => format!("{other:?}").into_bytes(),
+    }
+}
+
+/// The tags `tags.php` records after the comment form: the archive, term,
+/// author, link and text tags.
+fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    macro_rules! put {
+        ($name:expr, $call:expr $(,)?) => {
+            out.push(($name.to_string(), told(theme, $call)))
+        };
+    }
+    macro_rules! ser {
+        ($name:expr, $call:expr $(,)?) => {
+            out.push(($name.to_string(), serialized_answer(theme, $call)))
+        };
+    }
+    let is = |name: &str, args: Vec<Value>| ThemeCall::Conditional(name.into(), args);
+    let call = |name: &str, args: Vec<Value>| ThemeCall::Get(name.into(), args);
+    let int = Value::Int;
+    let call_print = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
+    put!("is_customize_preview", is("is_customize_preview", vec![]));
+    for menu in ["961", "Header", "header", "footer", "962", "nope", "", "1"] {
+        let at = format!("is_nav_menu:{menu}");
+        put!(at, is("is_nav_menu", vec![text(menu)]));
+    }
+    put!("found_posts", get("found_posts", &[]));
+    let falsy = Value::Bool(false);
+    ser!(
+        "single_post_title",
+        call("single_post_title", vec![text("Title: "), falsy.clone()])
+    );
+    put!(
+        "single_post_title:print",
+        print("single_post_title", &["> "])
+    );
+    ser!(
+        "single_term_title",
+        call("single_term_title", vec![text("Term: "), falsy])
+    );
+    put!("single_term_title:print", print("single_term_title", &[]));
+    put!("term_description", get("term_description", &[]));
+    put!("get_year_link", call("get_year_link", vec![int(2026)]));
+    put!(
+        "get_month_link",
+        call("get_month_link", vec![int(2026), int(3)])
+    );
+    put!(
+        "get_day_link",
+        call("get_day_link", vec![int(2026), int(11), int(2)])
+    );
+    for page in [1, 2, 5] {
+        let at = format!("get_pagenum_link:{page}");
+        put!(at, call("get_pagenum_link", vec![int(page)]));
+    }
+    ser!(
+        "get_previous_posts_link",
+        get("get_previous_posts_link", &[])
+    );
+    ser!(
+        "get_previous_posts_link:label",
+        get("get_previous_posts_link", &["Back & forth"])
+    );
+    ser!("get_next_posts_link", get("get_next_posts_link", &[]));
+    ser!(
+        "get_next_posts_link:max",
+        call(
+            "get_next_posts_link",
+            vec![text("More <b>posts</b>"), int(2)]
+        )
+    );
+    let links = |args: &[(&str, Value)]| call("paginate_links", vec![array(args)]);
+    ser!("paginate_links", call("paginate_links", vec![]));
+    let list = [
+        ("type", text("list")),
+        ("prev_text", text("Back")),
+        ("next_text", text("On")),
+    ];
+    ser!("paginate_links:list", links(&list));
+    let array_of = [
+        ("type", text("array")),
+        ("show_all", Value::Bool(true)),
+        ("before_page_number", text("#")),
+    ];
+    ser!("paginate_links:array", links(&array_of));
+    let ends = [
+        ("end_size", int(0)),
+        ("mid_size", int(0)),
+        ("prev_next", Value::Bool(false)),
+        ("add_fragment", text("#top")),
+    ];
+    ser!("paginate_links:ends", links(&ends));
+    ser!(
+        "paginate_links:odd",
+        links(&[("type", text("nope")), ("mid_size", int(-3))])
+    );
+    let privacy = print("the_privacy_policy_link", &["<p>", "</p>"]);
+    put!("the_privacy_policy_link", privacy);
+    put!(
+        "get_the_privacy_policy_link",
+        get("get_the_privacy_policy_link", &[])
+    );
+    while theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+        theme.answer(&ThemeCall::ThePost).unwrap();
+        let id = String::from_utf8(told(theme, get("get_the_ID", &[]))).unwrap();
+        let at = |name: &str| format!("post:{id}:{name}");
+        put!(
+            at("the_author_posts_link"),
+            print("the_author_posts_link", &[])
+        );
+        put!(
+            at("get_the_author_posts_link"),
+            get("get_the_author_posts_link", &[])
+        );
+        put!(at("comments_number"), print("comments_number", &[]));
+        let words = print("comments_number", &["none", "one", "% many"]);
+        put!(at("comments_number:words"), words);
+        put!(
+            at("get_comment_pages_count"),
+            get("get_comment_pages_count", &[])
+        );
+        ser!(
+            at("get_previous_comments_link"),
+            get("get_previous_comments_link", &[])
+        );
+        ser!(
+            at("get_previous_comments_link:label"),
+            get("get_previous_comments_link", &["Back & forth"])
+        );
+        ser!(
+            at("get_next_comments_link"),
+            get("get_next_comments_link", &[])
+        );
+        ser!(
+            at("get_next_comments_link:max"),
+            call("get_next_comments_link", vec![text("More"), int(5)])
+        );
+        put!(
+            at("previous_comments_link"),
+            print("previous_comments_link", &["&larr; Before"])
+        );
+        let after = vec![text("After &rarr;"), int(9)];
+        put!(
+            at("next_comments_link"),
+            call_print("next_comments_link", after)
+        );
+        put!(
+            at("paginate_comments_links"),
+            print("paginate_comments_links", &[])
+        );
+        let quiet = [("type", text("array")), ("echo", Value::Bool(false))];
+        ser!(
+            at("paginate_comments_links:array"),
+            call("paginate_comments_links", vec![array(&quiet)])
+        );
+        let listed = [
+            ("type", text("list")),
+            ("echo", Value::Bool(false)),
+            ("prev_text", text("<")),
+            ("next_text", text(">")),
+            ("add_fragment", text("")),
+        ];
+        ser!(
+            at("paginate_comments_links:list"),
+            call("paginate_comments_links", vec![array(&listed)])
+        );
+        let own = [
+            ("echo", Value::Bool(false)),
+            ("total", int(4)),
+            ("current", int(2)),
+            ("base", text("/c/%#%/")),
+            ("format", text("")),
+        ];
+        ser!(
+            at("paginate_comments_links:own"),
+            call("paginate_comments_links", vec![array(&own)])
+        );
+        put!(
+            at("the_comments_pagination"),
+            print("the_comments_pagination", &[])
+        );
+        let pages = [
+            ("prev_text", text("Old")),
+            ("next_text", text("New")),
+            ("screen_reader_text", text("Pages")),
+            ("type", text("array")),
+        ];
+        let pages = call_print("the_comments_pagination", vec![array(&pages)]);
+        put!(at("the_comments_pagination:args"), pages);
+        let discuss = [
+            ("prev_text", text("Back")),
+            ("next_text", text("Forward")),
+            ("screen_reader_text", text("Discussion")),
+            ("class", text("discuss")),
+        ];
+        let discuss = call_print("the_comments_navigation", vec![array(&discuss)]);
+        put!(at("the_comments_navigation:args"), discuss);
+        put!(at("comments_popup_link"), print("comments_popup_link", &[]));
+        let popup = ["none", "one", "% many", "css-class", "off"];
+        put!(
+            at("comments_popup_link:args"),
+            print("comments_popup_link", &popup)
+        );
+        let classed = vec![
+            Value::Bool(false),
+            Value::Bool(false),
+            Value::Bool(false),
+            text("a \"b\""),
+        ];
+        put!(
+            at("comments_popup_link:class"),
+            call_print("comments_popup_link", classed)
+        );
+        type Entries<'a> = Vec<(&'a str, Value)>;
+        let pages: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("plain", vec![("title_li", text(""))]),
+            ("depth1", vec![("title_li", text("")), ("depth", int(1))]),
+            ("flat", vec![("title_li", text("")), ("depth", int(-1))]),
+            ("depth2", vec![("title_li", text("")), ("depth", int(2))]),
+            (
+                "dates",
+                vec![
+                    ("title_li", text("")),
+                    ("show_date", text("modified")),
+                    ("date_format", text("Y-m-d")),
+                ],
+            ),
+            (
+                "created",
+                vec![
+                    ("title_li", text("Made")),
+                    ("show_date", text("created")),
+                    ("date_format", text("j F")),
+                ],
+            ),
+            (
+                "exclude",
+                vec![("title_li", text("")), ("exclude", text("970, 974 x"))],
+            ),
+            (
+                "sorted",
+                vec![("title_li", text("")), ("sort_column", text("post_title"))],
+            ),
+            (
+                "spans",
+                vec![
+                    ("title_li", text("")),
+                    ("link_before", text("<span>")),
+                    ("link_after", text("</span>")),
+                ],
+            ),
+            (
+                "discard",
+                vec![("title_li", text("")), ("item_spacing", text("discard"))],
+            ),
+            (
+                "badspacing",
+                vec![("title_li", text("")), ("item_spacing", text("nope"))],
+            ),
+        ];
+        for (name, mut page_args) in pages {
+            page_args.push(("echo", Value::Bool(false)));
+            ser!(
+                at(&format!("wp_list_pages:{name}")),
+                call("wp_list_pages", vec![array(&page_args)])
+            );
+        }
+        ser!(
+            at("wp_list_pages:string"),
+            call("wp_list_pages", vec![text("title_li=&depth=1&echo=0")])
+        );
+        put!(
+            at("wp_list_pages:print"),
+            call_print("wp_list_pages", vec![array(&[("title_li", text(""))])])
+        );
+        put!(
+            at("wp_list_pages:print-default"),
+            print("wp_list_pages", &[])
+        );
+        let menus: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("home", vec![("show_home", Value::Bool(true))]),
+            (
+                "words",
+                vec![
+                    ("show_home", text("Start")),
+                    ("link_before", text("<i>")),
+                    ("link_after", text("</i>")),
+                ],
+            ),
+            (
+                "classes",
+                vec![
+                    ("menu_class", text("a \"b\"")),
+                    ("menu_id", text("main")),
+                    ("container", text("nav")),
+                ],
+            ),
+            (
+                "ul",
+                vec![
+                    ("container", text("ul")),
+                    ("before", text("")),
+                    ("after", text("")),
+                ],
+            ),
+            (
+                "spacing",
+                vec![("item_spacing", text("preserve")), ("depth", int(1))],
+            ),
+            ("nocontain", vec![("container", text(""))]),
+            (
+                "sorted",
+                vec![("sort_column", text("post_title")), ("exclude", text("2"))],
+            ),
+        ];
+        for (name, mut menu_args) in menus {
+            menu_args.push(("echo", Value::Bool(false)));
+            ser!(
+                at(&format!("wp_page_menu:{name}")),
+                call("wp_page_menu", vec![array(&menu_args)])
+            );
+        }
+        put!(at("wp_page_menu:print"), print("wp_page_menu", &[]));
+        let nowhere = |extra: Vec<(&str, Value)>| {
+            let mut args = vec![("theme_location", text("nowhere"))];
+            args.extend(extra);
+            call_print("wp_nav_menu", vec![array(&args)])
+        };
+        put!(at("wp_nav_menu:fallback"), nowhere(vec![]));
+        let more = vec![
+            ("container_class", text("c")),
+            ("menu_class", text("m")),
+            ("menu_id", text("i")),
+            ("link_before", text("<b>")),
+            ("depth", int(1)),
+        ];
+        put!(at("wp_nav_menu:fallback-args"), nowhere(more));
+        put!(
+            at("wp_nav_menu:fallback-ul"),
+            nowhere(vec![("container", text("ul"))])
+        );
+        let archives: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("yearly", vec![("type", text("yearly"))]),
+            ("daily", vec![("type", text("daily"))]),
+            ("weekly", vec![("type", text("weekly"))]),
+            ("post", vec![("type", text("postbypost"))]),
+            ("alpha", vec![("type", text("alpha"))]),
+            ("count", vec![("show_post_count", Value::Bool(true))]),
+            ("limit", vec![("limit", int(2)), ("type", text("daily"))]),
+            (
+                "asc",
+                vec![("order", text("asc")), ("type", text("yearly"))],
+            ),
+            (
+                "option",
+                vec![
+                    ("format", text("option")),
+                    ("before", text("[")),
+                    ("after", text("]")),
+                    ("show_post_count", int(1)),
+                ],
+            ),
+            (
+                "link",
+                vec![("format", text("link")), ("type", text("yearly"))],
+            ),
+            (
+                "custom",
+                vec![
+                    ("format", text("p")),
+                    ("before", text("<p>")),
+                    ("after", text("</p>")),
+                ],
+            ),
+            (
+                "html",
+                vec![
+                    ("before", text("<b>")),
+                    ("after", text("</b>")),
+                    ("show_post_count", int(1)),
+                ],
+            ),
+            ("empty", vec![("type", text(""))]),
+            ("unknown", vec![("type", text("nope"))]),
+            ("zero", vec![("limit", text("abc"))]),
+            (
+                "selected",
+                vec![
+                    ("year", int(2026)),
+                    ("monthnum", int(9)),
+                    ("type", text("monthly")),
+                ],
+            ),
+            (
+                "postlimit",
+                vec![
+                    ("type", text("alpha")),
+                    ("limit", int(1)),
+                    ("show_post_count", int(1)),
+                ],
+            ),
+        ];
+        for (name, mut archive_args) in archives {
+            archive_args.push(("echo", Value::Bool(false)));
+            ser!(
+                at(&format!("wp_get_archives:{name}")),
+                call("wp_get_archives", vec![array(&archive_args)])
+            );
+        }
+        ser!(
+            at("wp_get_archives:string"),
+            call("wp_get_archives", vec![text("type=yearly&limit=1&echo=0")])
+        );
+        put!(
+            at("wp_get_archives:print"),
+            call_print("wp_get_archives", vec![array(&[("type", text("yearly"))])])
+        );
+        put!(
+            at("wp_get_archives:print-default"),
+            print("wp_get_archives", &[])
+        );
+        let cats: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("all", vec![("hide_empty", int(0))]),
+            (
+                "count",
+                vec![
+                    ("orderby", text("count")),
+                    ("order", text("DESC")),
+                    ("hide_empty", int(0)),
+                ],
+            ),
+            ("top", vec![("parent", int(0)), ("hide_empty", int(0))]),
+            ("number", vec![("number", int(1)), ("hide_empty", int(0))]),
+            ("exclude", vec![("exclude", int(1)), ("hide_empty", int(0))]),
+            ("ids", vec![("fields", text("ids")), ("hide_empty", int(0))]),
+            (
+                "names",
+                vec![("fields", text("names")), ("hide_empty", int(0))],
+            ),
+            (
+                "tags",
+                vec![("taxonomy", text("post_tag")), ("hide_empty", int(0))],
+            ),
+            (
+                "search",
+                vec![("search", text("Unc")), ("hide_empty", int(0))],
+            ),
+        ];
+        for (name, cat_args) in cats {
+            ser!(
+                at(&format!("get_categories:{name}")),
+                call("get_categories", vec![array(&cat_args)])
+            );
+        }
+        ser!(
+            at("get_categories:string"),
+            call(
+                "get_categories",
+                vec![text("hide_empty=0&orderby=name&order=DESC")]
+            )
+        );
+        ser!(at("get_categories:none"), call("get_categories", vec![]));
+        put!(at("wp_login_url"), call("wp_login_url", vec![]));
+        put!(
+            at("wp_login_url:redirect"),
+            call("wp_login_url", vec![text("http://example.org/a b?x=1&y=2")])
+        );
+        put!(
+            at("wp_login_url:zero"),
+            call("wp_login_url", vec![text("0")])
+        );
+        put!(
+            at("wp_login_url:reauth"),
+            call("wp_login_url", vec![text("/x/"), Value::Bool(true)])
+        );
+        put!(
+            at("wp_registration_url"),
+            call("wp_registration_url", vec![])
+        );
+        put!(at("wp_loginout"), call_print("wp_loginout", vec![]));
+        put!(
+            at("wp_loginout:redirect"),
+            call_print("wp_loginout", vec![text("/back/?a=1&b=2")])
+        );
+        put!(
+            at("wp_loginout:return"),
+            call("wp_loginout", vec![text(""), Value::Bool(false)])
+        );
+        put!(at("wp_register"), call_print("wp_register", vec![]));
+        put!(
+            at("wp_register:return"),
+            call(
+                "wp_register",
+                vec![text("<p>"), text("</p>"), Value::Bool(false)]
+            )
+        );
+        put!(at("is_user_logged_in"), is("is_user_logged_in", vec![]));
+        let uid = theme
+            .answer(&call("get_the_author_meta", vec![text("ID")]))
+            .unwrap();
+        let int_uid = Value::Int(uid.to_int());
+        let own = array(&[
+            ("class", text("me you")),
+            ("extra_attr", text("data-x='1'")),
+        ]);
+        let over = array(&[
+            ("size", int(12)),
+            ("alt", text("b")),
+            ("default", text("identicon")),
+        ]);
+        let avatars = [
+            ("id", vec![uid.clone()]),
+            ("size", vec![uid.clone(), int(48)]),
+            ("zero", vec![uid.clone(), int(0)]),
+            ("neg", vec![uid.clone(), int(-20)]),
+            (
+                "alt",
+                vec![uid.clone(), int(48), text(""), text("Alt <b>\"x\"</b>")],
+            ),
+            ("args", vec![uid.clone(), int(32), text(""), text(""), own]),
+            (
+                "over",
+                vec![uid.clone(), int(40), text(""), text("a"), over],
+            ),
+            ("int", vec![int_uid.clone()]),
+            ("missing", vec![int(99999)]),
+            ("none", vec![int(0)]),
+            ("neg-id", vec![int(-int_uid.to_int())]),
+        ];
+        for (name, args) in avatars {
+            put!(at(&format!("get_avatar:{name}")), call("get_avatar", args));
+        }
+        let fields = array(&[
+            ("author", text("<p>Name <input name=\"author\" /></p>")),
+            ("email", text("<p>Mail <input name=\"email\" /></p>")),
+        ]);
+        let form = array(&[
+            ("title_reply", text("Say <b>more</b>")),
+            ("label_submit", text("Send")),
+            ("class_submit", text("button big")),
+            ("comment_notes_before", text("")),
+            ("comment_notes_after", text("<p class=\"after\">After</p>")),
+            ("id_form", text("discuss")),
+            ("novalidate", Value::Bool(true)),
+            (
+                "comment_field",
+                text("<p><textarea name=\"comment\"></textarea></p>"),
+            ),
+            ("fields", fields),
+            ("must_log_in", text("<p>Log in</p>")),
+            ("logged_in_as", text("<p>Hello</p>")),
+        ]);
+        put!(
+            at("comment_form:args"),
+            call_print("comment_form", vec![form])
+        );
+    }
+    let texts = [
+        "",
+        "One two three four five six",
+        "<p>Some <b>bold</b>\ttext,\nwith   spaces & more</p>",
+        "Ends here",
+    ];
+    for (at, sample) in texts.iter().enumerate() {
+        let trim = |args: Vec<Value>| call("wp_trim_words", [vec![text(sample)], args].concat());
+        ser!(format!("wp_trim_words:{at}"), trim(vec![]));
+        ser!(format!("wp_trim_words:{at}:3"), trim(vec![int(3)]));
+        ser!(
+            format!("wp_trim_words:{at}:2:more"),
+            trim(vec![int(2), text(" [...]")])
+        );
+        ser!(format!("wp_trim_words:{at}:0"), trim(vec![int(0)]));
+        ser!(format!("wp_trim_words:{at}:-1"), trim(vec![int(-1)]));
+    }
+    let autop = [
+        "One\n\nTwo\nthree",
+        "<div>Block</div>text",
+        "<pre>a\n\nb</pre>\n\nc",
+        "   ",
+        "A<br />\n<br />B",
+    ];
+    for (at, sample) in autop.iter().enumerate() {
+        put!(format!("wpautop:{at}"), call("wpautop", vec![text(sample)]));
+        let plain = call("wpautop", vec![text(sample), Value::Bool(false)]);
+        put!(format!("wpautop:{at}:nobr"), plain);
+    }
+    let emails = [
+        "a@b.co",
+        "a@b",
+        "x.y+z@sub.example.com",
+        "a b@example.com",
+        "@example.com",
+        "a@-b.com",
+        "",
+        "ab@c.d",
+    ];
+    for (at, email) in emails.iter().enumerate() {
+        ser!(
+            format!("is_email:{at}"),
+            call("is_email", vec![text(email)])
+        );
+    }
+    let numbers = [
+        int(0),
+        int(5),
+        int(1234),
+        int(1234567),
+        int(-9876543),
+        text("12"),
+        Value::Bool(true),
+    ];
+    for (at, number) in numbers.into_iter().enumerate() {
+        put!(
+            format!("number_format_i18n:{at}"),
+            call("number_format_i18n", vec![number.clone()])
+        );
+        put!(
+            format!("number_format_i18n:{at}:2"),
+            call("number_format_i18n", vec![number, int(2)])
+        );
+    }
 }
 
 /// `get_search_form( $args )`, a theme's own `searchform.php` rendered as
@@ -870,6 +1502,16 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             None => {
                 let config = if fields[0].starts_with("_tags=content") {
                     content.clone()
+                } else if fields[0].starts_with("_tags=pages") {
+                    content_db(include_str!(
+                        "../../../../../reference/theme-tags/pages.sql"
+                    ))
+                    .await
+                } else if fields[0].starts_with("_tags=protected") {
+                    content_db(include_str!(
+                        "../../../../../reference/theme-tags/protected.sql"
+                    ))
+                    .await
                 } else if fields[0].starts_with("_tags=authors") {
                     // The scratch database again, its content's pages done.
                     content_db(include_str!("../../../../../reference/pages/authors.sql")).await
@@ -943,7 +1585,23 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             // `comments_template()` over paged comments are not ported.
             let paged =
                 fields[0].contains("page_comments=1") && name.starts_with("dynamic_sidebar");
-            if php != ours && !own && !paged {
+            // A draft page a visitor asks for is the queried object PHP
+            // counts and titles, though it shows a 404; a template is
+            // never handed its title or its count.
+            let draft = (path == "/privacy-policy/" || path.contains("page_id=3&preview"))
+                && (name == "found_posts" || name.starts_with("single_post_title"));
+            // A post whose password was not given has no comments set up,
+            // whatever its theme checks, so none are handed out: PHP's
+            // theme here lists them, ours must not show their text, and the
+            // password form of `the_content` is the block theme's button.
+            let guarded = fields[0].starts_with("_tags=protected");
+            if guarded {
+                assert!(
+                    !String::from_utf8_lossy(ours).contains("Kept behind the password."),
+                    "{name} hands out a protected post's comment"
+                );
+            }
+            if php != ours && !own && !paged && !draft && !guarded {
                 failures.push(format!(
                     "{} {path} {name}:\n  php:  {}\n  ours: {}",
                     fields[0],
@@ -955,7 +1613,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         assert_eq!(expected.len(), got.len(), "{path}");
         pages += 1;
     }
-    assert_eq!(pages, 146);
+    assert_eq!(pages, 154);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -1373,6 +2031,113 @@ async fn script_modules_are_registered_and_enqueued_per_page() {
     .unwrap();
 }
 
+/// The archive and category tags refuse what they do not port, and give the
+/// filters PHP does the arguments and take their answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_and_category_tags_refuse_and_filter() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let get = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
+        let unserved = Err(UNSERVED.to_string());
+        let quiet = ("echo", Value::Bool(false));
+        assert_eq!(
+            get(
+                "wp_get_archives",
+                vec![array(&[("post_type", text("page")), quiet.clone()])]
+            ),
+            unserved
+        );
+        assert_eq!(get("wp_get_archives", vec![Value::Int(1)]), unserved);
+        for bad in [
+            vec![("type", text("link"))],
+            vec![("fields", text("count"))],
+            vec![("nope", Value::Int(1))],
+            vec![("include", Value::Bool(true))],
+        ] {
+            assert_eq!(get("get_categories", vec![array(&bad)]), unserved);
+        }
+        assert_eq!(get("get_categories", vec![Value::Int(1)]), unserved);
+        let ids = |include: Value| {
+            let args = array(&[("include", include), ("fields", text("ids"))]);
+            get("get_categories", vec![args]).unwrap()
+        };
+        let one = hyscribe_phpser::json_decode(b"[1]").unwrap();
+        assert_eq!(ids(text("1, 2")), one);
+        assert_eq!(ids(Value::Int(1)), one);
+        assert_eq!(ids(Value::Array(vec![(Key::Int(0), Value::Int(1))])), one);
+        assert_eq!(ids(Value::Null), one);
+        let answers = [
+            (
+                "wp_get_archives_args",
+                array(&[("type", text("yearly")), quiet.clone()]),
+            ),
+            ("get_archives_link", text("[link]")),
+            ("get_categories_taxonomy", text("post_tag")),
+        ];
+        let (found, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+            (
+                get("wp_get_archives", Vec::new()),
+                get(
+                    "get_categories",
+                    vec![array(&[("hide_empty", Value::Int(0))])],
+                ),
+            )
+        });
+        let (archives, tags) = (found.0.unwrap(), found.1.unwrap());
+        assert!(matches!(&archives, Value::String(links) if links.starts_with(b"[link]")));
+        assert_eq!(tags, Value::Array(Vec::new()));
+        let names: Vec<&str> = fired.iter().map(|(name, ..)| name.as_str()).collect();
+        assert_eq!(names[0], "wp_get_archives_args");
+        assert!(names.contains(&"get_archives_link"));
+        let link = fired
+            .iter()
+            .find(|(name, ..)| name == "get_archives_link")
+            .unwrap();
+        assert_eq!(link.2.len(), 6);
+        assert_eq!(link.2[2], text("html"));
+        assert_eq!(link.2[5], Value::Bool(false));
+        assert!(names.contains(&"get_categories_taxonomy"));
+        // An avatar by address, a default, another argument, a class list
+        // and attributes the avatar sets itself are not served.
+        let at_user = |args: Vec<Value>| get("get_avatar", args);
+        assert_eq!(at_user(vec![text("a@b.c")]), unserved);
+        assert_eq!(at_user(vec![text("")]), unserved);
+        assert_eq!(at_user(vec![Value::Bool(true)]), unserved);
+        assert_eq!(
+            at_user(vec![Value::Int(1), Value::Null, text("blank")]),
+            unserved
+        );
+        assert_eq!(
+            at_user(vec![
+                Value::Int(1),
+                Value::Int(9),
+                text(""),
+                text(""),
+                Value::Int(1)
+            ]),
+            unserved
+        );
+        for bad in [
+            array(&[("rating", text("g"))]),
+            array(&[("extra_attr", text("LOADING='lazy'"))]),
+            array(&[("class", array(&[("0", text("a"))]))]),
+        ] {
+            let args = vec![Value::Int(1), Value::Null, text(""), text(""), bad];
+            assert_eq!(at_user(args), unserved);
+        }
+        let plain = array(&[("size", Value::Int(1)), ("class", text("a"))]);
+        let args = vec![Value::Int(1), Value::Null, Value::Null, Value::Null, plain];
+        assert!(matches!(
+            at_user(args),
+            Ok(Value::String(_)) | Ok(Value::Bool(false))
+        ));
+    })
+    .await
+    .unwrap();
+}
+
 /// The Interactivity API's state and configuration an extension seeds while
 /// a page renders are merged as `array_replace_recursive()` merges them and
 /// kept for the page, at most 256 KiB of both; before a page and in
@@ -1482,9 +2247,10 @@ async fn parts_are_found_as_locate_template_finds_them() {
                 ))
             })
         });
-        // No menu falls back to `wp_page_menu()`, which is not ported.
+        // No menu falls back to `wp_page_menu()`.
         let menu = theme.answer(&ThemeCall::Get("wp_nav_menu".into(), Vec::new()));
-        assert_eq!(menu, Err(UNSERVED.into()));
+        let menu = menu.unwrap();
+        assert!(matches!(&menu, Value::String(html) if html.starts_with(b"<div class=\"menu\"><ul>\n<li")));
         let none = theme.answer(&ThemeCall::Conditional("is_none".into(), Vec::new()));
         assert_eq!(none, Err(UNSERVED.into()));
         assert!(theme.end(Ok(Vec::new())).is_ok());
@@ -3447,6 +4213,48 @@ async fn is_author_naming_an_author_is_refused() {
     );
 }
 
+/// The page list tags take an array or a query string and refuse what picks
+/// other pages; with `echo` off the printed tag has nothing to print.
+#[tokio::test(flavor = "multi_thread")]
+async fn page_list_tags_refuse_what_is_not_ported() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = content_db("SELECT 1;").await;
+    let site = site_on(&db, "template=hello-elementor&stylesheet=hello-elementor").await;
+    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
+    let raw = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
+    let quiet = array(&[("echo", Value::Bool(false)), ("title_li", text(""))]);
+    let answers = on_page(
+        &site,
+        "/",
+        (true, true),
+        vec![
+            raw("wp_list_pages", vec![Value::Int(3)]),
+            raw("wp_list_pages", vec![array(&[("child_of", Value::Int(3))])]),
+            raw("wp_list_pages", vec![quiet.clone()]),
+            raw("wp_page_menu", vec![Value::Bool(true)]),
+            raw("wp_page_menu", vec![array(&[("walker", text("x"))])]),
+            raw("wp_page_menu", vec![quiet]),
+            raw("wp_list_pages", vec![Value::Null]),
+            raw(
+                "wp_nav_menu",
+                vec![array(&[
+                    ("theme_location", text("nowhere")),
+                    ("fallback_cb", text("my_fallback")),
+                ])],
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(answers[0], unserved);
+    assert_eq!(answers[1], unserved);
+    assert_eq!(answers[2], b"");
+    assert_eq!(answers[3], unserved);
+    assert_eq!(answers[4], unserved);
+    assert_eq!(answers[5], b"");
+    assert!(answers[6].starts_with(b"<li class=\"pagenav\">Pages<ul>"));
+    assert_eq!(answers[7], unserved);
+}
+
 /// The tags' arguments and the states the pages of `tags.php` do not
 /// reach: what is not ported answers not served.
 #[tokio::test(flavor = "multi_thread")]
@@ -3468,7 +4276,6 @@ async fn tags_refuse_what_is_not_ported() {
         )
     };
     let raw = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
-    let list = Value::Array(vec![(Key::Int(0), text("x"))]);
     let answers = on_page(
         &site,
         "/?cat=1",
@@ -3490,7 +4297,7 @@ async fn tags_refuse_what_is_not_ported() {
             print("the_tags", &[]),
             raw("wp_list_comments", vec![array(&[("style", text("div"))])]),
             raw("wp_list_comments", vec![array(&[("walker", text("x"))])]),
-            raw("comment_form", vec![list.clone()]),
+            raw("comment_form", vec![text("x")]),
             raw("next_posts_link", vec![Value::Null, Value::Int(1)]),
             print("the_comments_navigation", &[]),
             print("the_none", &[]),
@@ -3508,7 +4315,8 @@ async fn tags_refuse_what_is_not_ported() {
         b"false",
         &unserved,
         &unserved,
-        &unserved,
+        // A category's description, through the display filters.
+        b"<p>About</p>\n",
         b"class=\"post-1 post type-post status-publish format-standard post-password-required hentry category-uncategorized\"",
         b"class=\"has-post-thumbnail post-1 post type-post status-publish format-standard post-password-required hentry category-uncategorized\"",
         b"",
@@ -3542,12 +4350,26 @@ async fn tags_refuse_what_is_not_ported() {
             raw("the_tags", vec![Value::Null]),
             raw("wp_list_comments", vec![array(&[("style", text("ul"))])]),
             raw("comment_form", Vec::new()),
+            raw("comment_form", vec![array(&[("format", text("xhtml"))])]),
+            raw(
+                "comment_form",
+                vec![Value::Array(Vec::new()), Value::Int(2)],
+            ),
+            raw("comment_form", vec![text("title_reply=x")]),
+            raw(
+                "comment_form",
+                vec![array(&[("format", text("html5"))]), Value::Int(1)],
+            ),
         ],
     )
     .await;
     assert_eq!(answers[0], unserved);
     assert_eq!(answers[1], b"");
     assert_eq!(answers[2], b"");
+    assert_eq!(answers[4], unserved);
+    assert_eq!(answers[5], unserved);
+    assert_eq!(answers[6], unserved);
+    assert!(answers[7].starts_with(b"\t<div id=\"respond\""));
     let answers = on_page(
         &site,
         "/?p=1",
@@ -3555,7 +4377,8 @@ async fn tags_refuse_what_is_not_ported() {
         vec![print("comments_template", &[])],
     )
     .await;
-    assert_eq!(answers[0], unserved);
+    // A password protected post is set up with no comments.
+    assert_eq!(answers[0], b"");
     let answers = on_page(
         &site,
         "/?p=3",
@@ -3762,8 +4585,8 @@ async fn sidebars_and_meta_follow_their_arguments() {
     let calls = vec![get("get_the_date", &[])];
     let answers = on_request(&site, undated, (true, true), calls).await;
     assert_eq!(answers, [b"false".to_vec()]);
-    // A pagination of a type not ported, an argument not ported, and a
-    // navigation template a filter breaks.
+    // A pagination of a list type, a base of its own, an argument that is no
+    // array, and a navigation template a filter breaks.
     let request = Request {
         uri: b"/?paged=2".to_vec(),
         paged: 2,
@@ -3779,7 +4602,11 @@ async fn sidebars_and_meta_follow_their_arguments() {
         raw("the_posts_pagination", vec![text("x")]),
     ];
     let answers = on_request(&site, request.clone(), (true, true), calls).await;
-    assert_eq!(answers, vec![unserved.clone().into_bytes(); 3]);
+    // A type of list, and a base of its own, are served: PHP paginates over
+    // the request's own paging whatever the base.
+    assert!(answers[0].starts_with(b"\n\t<nav class=\"navigation pagination\""));
+    assert!(String::from_utf8_lossy(&answers[1]).contains("href=\"http://x"));
+    assert_eq!(answers[2], unserved.clone().into_bytes());
     // `_navigation_markup()` names an empty screen reader text, and labels
     // the navigation with it where the label is empty.
     let calls = vec![
@@ -4908,4 +5735,41 @@ fn the_theme_support_filter_decides_a_supported_feature() {
         )
     });
     assert_eq!(read, (false, false));
+}
+
+/// The title tags print with `$display` true or left out and answer a value
+/// with it false, as PHP's do; the other combinations are not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn title_tags_print_or_answer_by_display() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let site = site_on(
+        &hyscribe_testkit::fixture_database(),
+        "template=hello-elementor&stylesheet=hello-elementor",
+    )
+    .await;
+    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
+    let calls = |name: &str| {
+        let with = |args: Vec<Value>| ThemeCall::Print(name.into(), args);
+        let value = |args: Vec<Value>| ThemeCall::Get(name.into(), args);
+        let (shown, hidden) = (Value::Bool(true), Value::Bool(false));
+        vec![
+            with(vec![text("> ")]),
+            with(vec![text("> "), shown.clone()]),
+            with(vec![text("> "), hidden.clone()]),
+            value(vec![text("> ")]),
+            value(vec![text("> "), shown]),
+            value(vec![text("> "), hidden]),
+        ]
+    };
+    for (path, name, title) in [
+        ("/?p=1", "single_post_title", "> Hello world!"),
+        ("/?cat=1", "single_term_title", "> Uncategorized"),
+    ] {
+        let answers = on_page(&site, path, (false, false), calls(name)).await;
+        let expected = [title.as_bytes(), title.as_bytes(), title.as_bytes()];
+        assert_eq!(answers[..3], expected, "{name}");
+        assert_eq!(answers[3], unserved, "{name}");
+        assert_eq!(answers[4], unserved, "{name}");
+        assert_eq!(answers[5], title.as_bytes(), "{name}");
+    }
 }

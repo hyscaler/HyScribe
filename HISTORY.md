@@ -60,6 +60,35 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Without `--apply` it runs the same code inside a transaction it rolls back, so the counts of a dry run are what an apply would change. With it, each batch of 500 rows is its own transaction. It refuses shadow mode and flushes the object cache and the page cache's stamp afterwards.
 - `hyscribe_phpser::Replacer` is the rewriter: strings of arrays and objects (never keys) are replaced, serialized strings nested up to eight deep are unpacked and packed again, a `Serializable` payload or a value that does not decode is skipped. The JSON escaped address is replaced beside the plain one. WP-CLI itself is not in the oracle's image, so `reference/search-replace/golden.php` runs WP-CLI's algorithm (`str_replace()` over an unserialized value, serialized again) with PHP's own functions, 72 cases; WP-CLI would also replace in a value that does not decode, which this command leaves alone.
 
+## 2026-12-25: Login, logout and registration tags for classic themes
+
+- `wp_login_url()`, `wp_registration_url()`, `wp_logout_url()`, `wp_loginout()`, `wp_register()` and `is_user_logged_in()` answer a classic theme's template, with the filters `login_url`, `register_url`, `logout_url`, `loginout` and `register`. The logout link carries the logged in viewer's own `log-out` nonce, from the code the comment form's "Log out?" link uses; a visitor is given none, so `wp_logout_url()` is refused for one. A page that shows it is a logged in viewer's, which is never kept in the page cache.
+
+## 2026-12-25: get_avatar as a template tag for classic themes
+
+- `get_avatar()` of a user ID answers a classic theme's template as PHP does, through the code the Avatar block uses and the avatar filters of the extensions: `size`, `alt`, and the `class` and `extra_attr` arguments. An address, a comment, a default, a list of classes and the arguments that set `loading`, `fetchpriority` or `decoding` are refused.
+
+## 2026-12-25: Archive lists and category lists for classic themes
+
+- `wp_get_archives()` takes every argument of PHP's (`type`, `limit`, `format`, `before`, `after`, `show_post_count`, `order`, `echo`, the date vars, `post_type=post`) from the same archive code the Archives block uses, with the `wp_get_archives_args` and `get_archives_link` filters; `get_categories()` answers as PHP does with its `WP_Term` objects and the `cat_ID` aliases, for `fields` of all, `ids` and `names`, `exclude`, `search`, `child_of` and `parent`, with the `get_categories_taxonomy` filter. Another post type, `type=link` and the filters that add SQL are refused.
+
+## 2026-12-25: Page list tags and the page menu fallback for classic themes
+
+- `wp_list_pages()` and `wp_page_menu()` answer as PHP does for a classic theme, from one `Walker_Page` that the pages widget shares: depth, dates, link text, `item_spacing`, the exclusions and the filters `wp_list_pages_excludes`, `wp_list_pages`, `page_css_class`, `page_menu_link_attributes`, `wp_page_menu_args` and `wp_page_menu`.
+- `wp_nav_menu()` with no menu prints `wp_page_menu()` from its own arguments, as `fallback_cb` does by default. Another callback name, `child_of`, `authors`, a walker and the arguments that pick other pages are refused.
+
+## 2026-12-25: Comment pagination tags and comment form arguments for classic themes
+
+- `get_comment_pages_count()`, the previous and next comments links with their attribute filters, `paginate_comments_links()`, the comments navigation and pagination, `comments_popup_link()` and `comments_number()` answer as PHP does, over the comments `comments_template()` set up; `paginate_links()` takes its own base, format, total and current page.
+- `comment_form()` takes every argument PHP does (the fields, notes, buttons, ids and the rest), not only the title ones; given fields keep the cookies consent as in PHP.
+- `comments_template()` on a post whose password was not given sets up no comments, so none are handed to a theme that does not check, where PHP hands them out. This is deliberate.
+
+## 2026-12-24: Archive, term, author, link and text tags for classic themes and plugins
+
+- The tags of the issue's lists that have a core function in HyScribe already use it: the date archive links, the pagination links, the term description filters of the term description block, the authors' links and the privacy policy page. `paginate_links()` serves its `type` and the arguments the pagination tag has; a `base`, `format`, `total`, `current` or `add_args` of its own still answers not served.
+- A draft page a visitor asks for is the queried object PHP counts and titles (`found_posts`, `single_post_title()`) though it shows a 404; the host does not hand a template its title.
+- The text helpers read no page, so an extension's `context.get` takes them too, with no grant.
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

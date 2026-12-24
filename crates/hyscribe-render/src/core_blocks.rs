@@ -924,7 +924,7 @@ pub(crate) fn legacy_comments_ran(
 }
 
 pub(crate) use comment_form::{Look, open_comment_form};
-pub(crate) use legacy_comments::{Style, Thread, legacy_cpage};
+pub(crate) use legacy_comments::{Style, Thread, legacy_cpage, previous_link, request_cpage};
 
 /// `render_block_core_comments_title()`: how many responses the post has,
 /// with its title.
@@ -1962,6 +1962,7 @@ fn footnotes(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
 mod author;
 mod avatar;
 mod avatar_hooks;
+pub(crate) use avatar::user_tag_avatar;
 pub use avatar::{
     avatar_url, comment_avatar, default_avatar, forced_avatar_url, user_avatar, user_avatar_url,
     user_name,

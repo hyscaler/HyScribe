@@ -20,6 +20,8 @@ struct Fixture {
     edit: Option<&'static [u8]>,
     /// What `get_page_by_path()` finds: path, post type and ID.
     paths: &'static [(&'static str, &'static str, u64)],
+    /// The logged in viewer.
+    user: Option<crate::site::LoggedIn>,
 }
 
 impl Site for Fixture {
@@ -56,6 +58,10 @@ impl Site for Fixture {
 
     fn edit_post_link(&self, _: u64) -> Option<Vec<u8>> {
         self.edit.map(<[u8]>::to_vec)
+    }
+
+    fn logged_in(&self, _: u64) -> Option<crate::site::LoggedIn> {
+        self.user.clone()
     }
 
     fn toolbar(&self, _: &Request, theme: &ClassicBar) -> String {
@@ -302,8 +308,11 @@ fn unported_arguments_are_unserved() {
     let classes = print(&mut page, "body_class", &[text("")]).unwrap();
     assert_eq!(classes, b"class=\"wp-embed-responsive wp-theme-t\"");
     assert_eq!(page.get(&scope, "the_title", &[]), Err(Unserved));
-    // No menu falls back to `wp_page_menu()`, which is not ported.
-    assert_eq!(page.get(&scope, "wp_nav_menu", &[]), Err(Unserved));
+    // No menu falls back to `wp_page_menu()`, here of no pages.
+    assert_eq!(
+        page.get(&scope, "wp_nav_menu", &[]),
+        Ok(text("<div class=\"menu\"></div>\n"))
+    );
 }
 
 /// `body_class()` adds `custom-background` after the toolbar's classes
@@ -666,7 +675,7 @@ fn comments_template_needs_the_theme_s_file() {
         password: "x".into(),
         ..post(1, "post")
     };
-    assert_eq!(comments(vec![locked], true), Err(Unserved));
+    assert_eq!(comments(vec![locked], true), Ok(text("comments.php")));
 }
 
 /// `wp_body_open()` prints nothing of its own for a site with no toolbar,
@@ -796,7 +805,7 @@ fn comment_form_takes_the_reply_title_arguments() {
     let html = String::from_utf8(named.unwrap()).unwrap();
     assert!(html.contains("<h5 id=\"b\">"), "{html}");
     assert!(html.contains("</h5>"), "{html}");
-    assert_eq!(form(vec![("class_form", "x")]), Err(Unserved));
+    assert!(form(vec![("class_form", "x")]).is_ok());
 }
 
 /// A site that does not show the toolbar prints none.
@@ -836,7 +845,7 @@ fn the_comment_form_takes_its_titles() {
     .unwrap();
     let html = String::from_utf8(titled).unwrap();
     assert!(html.contains("<h9>Say hi</h9>"), "{html}");
-    assert_eq!(form(vec![(key("class_form"), text("x"))]), Err(Unserved));
+    assert!(form(vec![(key("class_form"), text("x"))]).is_ok());
 }
 
 /// `$wp_registered_sidebars`' entry keeps the defaults in their order, each
@@ -1209,4 +1218,208 @@ fn the_conditional_tags_name_a_post_or_a_term() {
         is(&Request::default(), "is_category", &[text("news")]),
         Ok(false)
     );
+}
+
+/// The text helpers answer as PHP does (`reference/theme-tags/tags.php`
+/// records them over the pages), and refuse what they do not port.
+#[test]
+fn text_helpers_answer_and_refuse() {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let call = |name: &str, args: &[Value]| text_tag(name, args);
+    assert_eq!(call("nope", &[]), None);
+    assert_eq!(
+        call(
+            "wp_trim_words",
+            &[text("a b c"), Value::Int(2), Value::Null]
+        ),
+        Some(Ok(text("a b&hellip;")))
+    );
+    assert_eq!(
+        call("wp_trim_words", &[text("a b c"), Value::Int(2), text("!")]),
+        Some(Ok(text("a b!")))
+    );
+    assert_eq!(call("wp_trim_words", &[Value::Int(1)]), Some(Err(Unserved)));
+    assert_eq!(
+        call("wpautop", &[text("a\nb"), Value::Bool(false)]),
+        Some(Ok(text("<p>a\nb</p>\n")))
+    );
+    assert_eq!(
+        call("is_email", &[text("a@b.co")]),
+        Some(Ok(text("a@b.co")))
+    );
+    assert_eq!(call("is_email", &[text("a")]), Some(Ok(Value::Bool(false))));
+    let number =
+        |value: Value, decimals: i64| call("number_format_i18n", &[value, Value::Int(decimals)]);
+    assert_eq!(
+        number(Value::Int(1234567), 2),
+        Some(Ok(text("1,234,567.00")))
+    );
+    assert_eq!(number(text("-12"), 0), Some(Ok(text("-12"))));
+    assert_eq!(number(Value::Bool(true), 0), Some(Ok(text("1"))));
+    assert_eq!(number(Value::Null, 0), Some(Ok(text("0"))));
+    assert_eq!(number(text("1.5"), 0), Some(Err(Unserved)));
+    assert_eq!(number(text(""), 0), Some(Err(Unserved)));
+    assert_eq!(number(text("99999999999999999999"), 0), Some(Err(Unserved)));
+    assert_eq!(number(Value::Array(Vec::new()), 0), Some(Err(Unserved)));
+}
+
+/// The login and logout tags: a visitor's links, a logged in viewer's logout
+/// link with their own nonce and the admin link, and the filters.
+#[test]
+fn login_and_logout_tags_follow_the_viewer() {
+    let visitor = Fixture {
+        options: HashMap::from([
+            ("siteurl", &b"http://s.test"[..]),
+            ("users_can_register", b"1"),
+        ]),
+        ..Fixture::default()
+    };
+    let member = Fixture {
+        user: Some(crate::site::LoggedIn {
+            login: b"http://s.test/hs-login".to_vec(),
+            logout_nonce: "abc123".into(),
+            admin: b"http://s.test/hs-admin/".to_vec(),
+            read: true,
+            ..crate::site::LoggedIn::default()
+        }),
+        ..Fixture::default()
+    };
+    let closed = Fixture {
+        user: Some(crate::site::LoggedIn {
+            read: false,
+            ..member.user.clone().unwrap()
+        }),
+        ..Fixture::default()
+    };
+    let request = Request::default();
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let run = |site: &Fixture, name: &str, args: &[Value]| {
+        let scope = Scope {
+            theme: &theme,
+            site,
+            request: &request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+        };
+        classic().get(&scope, name, args)
+    };
+    let said = |value: Result<Value, Unserved>| match value {
+        Ok(Value::String(text)) => String::from_utf8(text).unwrap(),
+        other => format!("{other:?}"),
+    };
+    let quiet = Value::Bool(false);
+    assert_eq!(
+        said(run(&visitor, "wp_login_url", &[])),
+        "http://s.test/wp-login.php"
+    );
+    assert_eq!(
+        said(run(
+            &visitor,
+            "wp_login_url",
+            &[text("/a b/?x=1&y"), Value::Int(1)]
+        )),
+        "http://s.test/wp-login.php?redirect_to=%2Fa+b%2F%3Fx%3D1%26y&reauth=1"
+    );
+    assert_eq!(
+        said(run(&visitor, "wp_login_url", &[text("0")])),
+        "http://s.test/wp-login.php"
+    );
+    assert_eq!(
+        said(run(&visitor, "wp_registration_url", &[])),
+        "http://s.test/wp-login.php?action=register"
+    );
+    assert_eq!(said(run(&visitor, "wp_logout_url", &[])), "Err(Unserved)");
+    assert_eq!(
+        said(run(
+            &visitor,
+            "wp_loginout",
+            &[text("/back/"), quiet.clone()]
+        )),
+        "<a href=\"http://s.test/wp-login.php?redirect_to=%2Fback%2F\">Log in</a>"
+    );
+    assert_eq!(run(&visitor, "wp_loginout", &[]), Ok(Value::Null));
+    assert_eq!(
+        said(run(
+            &visitor,
+            "wp_register",
+            &[text("<p>"), text("</p>"), quiet.clone()]
+        )),
+        "<p><a href=\"http://s.test/wp-login.php?action=register\">Register</a></p>"
+    );
+    assert_eq!(
+        said(run(
+            &Fixture::default(),
+            "wp_register",
+            &[text(""), text(""), quiet.clone()]
+        )),
+        ""
+    );
+    assert_eq!(
+        said(run(&member, "wp_logout_url", &[text("/back/")])),
+        "http://s.test/hs-login?action=logout&amp;redirect_to=%2Fback%2F&amp;_wpnonce=abc123"
+    );
+    assert_eq!(
+        said(run(&member, "wp_logout_url", &[])),
+        "http://s.test/hs-login?action=logout&amp;_wpnonce=abc123"
+    );
+    assert_eq!(
+        said(run(&member, "wp_loginout", &[text(""), quiet.clone()])),
+        "<a href=\"http://s.test/hs-login?action=logout&#038;_wpnonce=abc123\">Log out</a>"
+    );
+    assert_eq!(
+        said(run(
+            &member,
+            "wp_register",
+            &[Value::Null, Value::Null, quiet.clone()]
+        )),
+        "<a href=\"http://s.test/hs-admin/\">Site Admin</a>"
+    );
+    assert_eq!(
+        said(run(
+            &closed,
+            "wp_register",
+            &[text(""), text(""), quiet.clone()]
+        )),
+        ""
+    );
+    let (found, fired) = hyscribe_testkit::hooks::recorded(
+        &[
+            ("loginout", text("L")),
+            ("register", text("R")),
+            ("login_url", text("U")),
+        ],
+        || {
+            [
+                run(&visitor, "wp_loginout", &[text(""), quiet.clone()]),
+                run(
+                    &visitor,
+                    "wp_register",
+                    &[text(""), text(""), quiet.clone()],
+                ),
+                run(&visitor, "wp_login_url", &[]),
+            ]
+        },
+    );
+    assert_eq!(found, [Ok(text("L")), Ok(text("R")), Ok(text("U"))]);
+    assert_eq!(fired[0].0, "login_url");
+    let scope_is = |site: &Fixture| {
+        let scope = Scope {
+            theme: &theme,
+            site,
+            request: &request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+        };
+        classic().is(&scope, "is_user_logged_in", &[])
+    };
+    assert_eq!(scope_is(&visitor), Ok(false));
+    assert_eq!(scope_is(&member), Ok(true));
 }

@@ -4818,7 +4818,7 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
     match name {
         "get_term_link" | "get_the_terms" | "get_term" => taxonomy(args.get(1)),
         "get_terms" => taxonomy(args.first().and_then(|args| args.get_str("taxonomy"))),
-        "taxonomy_exists" | "get_taxonomy" => taxonomy(args.first()),
+        "taxonomy_exists" | "get_taxonomy" | "is_taxonomy_hierarchical" => taxonomy(args.first()),
         "get_term_by" => taxonomy(args.get(2)),
         "get_term_children" => taxonomy(args.get(1)),
         // Each answer lists only the taxonomies it may read.
@@ -4909,6 +4909,10 @@ const UNGRANTED: &[&str] = &[
     "esc_js",
     "wp_kses_post",
     "wp_kses",
+    "wp_trim_words",
+    "wpautop",
+    "is_email",
+    "number_format_i18n",
     "site_url",
     "network_site_url",
     "home_url",

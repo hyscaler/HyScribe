@@ -78,3 +78,6 @@ INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, comment_au
     '2026-10-30 09:00:00', 'A pingback.', 0, '1', '', 'pingback', 0, 0),
   (964, 1, 'Tracking site', '', 'https://tracker.test/', '127.0.0.1', '2026-10-31 09:00:00',
     '2026-10-31 09:00:00', 'A trackback.', 0, '1', '', 'trackback', 0, 0);
+-- The default category's description, which the archive tags print through
+-- the term description filters.
+UPDATE wp_term_taxonomy SET description = 'A "quoted" <b>note</b> & more.\n\nSecond <script>x</script> paragraph.' WHERE term_taxonomy_id = 1;

@@ -97,6 +97,7 @@ fn a_logged_in_user_is_greeted() {
         login: b"http://127.0.0.1:8081/hs-login".to_vec(),
         logout_nonce: "0123456789".into(),
         unfiltered_html: None,
+        ..LoggedIn::default()
     };
     let greeting = "<form action=\"http://default-install.test/wp-comments-post.php\" method=\"post\" id=\"commentform\" class=\"comment-form\"><p class=\"logged-in-as\">Logged in as Ann. <a href=\"http://127.0.0.1:8081/hs-admin/profile\">Edit your profile</a>. <a href=\"http://127.0.0.1:8081/hs-login?action=logout&amp;redirect_to=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D1&amp;_wpnonce=0123456789\">Log out?</a> <span class=\"required-field-message\">Required fields are marked <span class=\"required\">*</span></span></p>";
     let end = "</form>\t</div><!-- #respond -->\n\t";
@@ -550,6 +551,7 @@ fn a_logged_in_user_gets_only_the_extension_s_fields() {
             login: b"http://127.0.0.1:8081/hs-login".to_vec(),
             logout_nonce: "0123456789".into(),
             unfiltered_html: None,
+            ..LoggedIn::default()
         }),
         ..visitor_site()
     };

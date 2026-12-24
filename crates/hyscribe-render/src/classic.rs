@@ -15,21 +15,29 @@ use crate::core_blocks::{custom_logo, logo};
 use crate::link::rest_url;
 use crate::media::Loading;
 use crate::navigation::{NavMenu, NavMenuArgs, Printed, has_location, wp_nav_menu};
+use crate::pages::wp_page_menu;
 use crate::permalinks::Permalinks;
 use crate::post::{body_classes, page_template_slug};
 use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
+use crate::template::Renderer;
 use crate::theme::Theme;
 
+mod archives;
+mod comment_tags;
 mod inline_script;
+mod menus;
 mod mods;
 mod navigation;
 mod search_form;
+mod session;
 mod sidebars;
 mod tags;
+mod text;
 
 pub use mods::Mods;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
+pub use text::{TEXT_TAGS, text_tag};
 
 /// A tag this host does not serve, or arguments it does not port.
 #[derive(Debug, PartialEq, Eq)]
@@ -163,6 +171,7 @@ impl Classic {
         let date = Dates::of(request);
         let given = args.first();
         let answer = match name {
+            "is_user_logged_in" => site.logged_in(0).is_some(),
             "is_home" => request.home,
             "is_front_page" => request.front_page,
             // A singular query that found no post is singular still, with no
@@ -225,6 +234,8 @@ impl Classic {
             },
             // The front end, in English.
             "is_rtl" => false,
+            // The Customizer is not served: nothing is a preview of it.
+            "is_customize_preview" => false,
             "has_nav_menu" => match args {
                 [location] => {
                     let location = location.to_php_string();
@@ -232,6 +243,10 @@ impl Classic {
                     let has = registered && has_location(site, &location);
                     apply_filters("has_nav_menu", has, &[&location])
                 }
+                _ => return Err(Unserved),
+            },
+            "is_nav_menu" => match args {
+                [menu] => archives::is_nav_menu(site, menu),
                 _ => return Err(Unserved),
             },
             "is_active_sidebar" => match args {
@@ -310,6 +325,12 @@ impl Classic {
                 match wp_nav_menu(site, request, &args, &mut self.printed) {
                     NavMenu::Printed(markup) => Ok(Value::String(markup)),
                     NavMenu::False => Ok(Value::Bool(false)),
+                    NavMenu::PageMenu(array) => {
+                        let context = Renderer::new(scope.theme, site, request).context;
+                        wp_page_menu(&context, &array)
+                            .map(Value::String)
+                            .ok_or(Unserved)
+                    }
                     NavMenu::NotPorted => Err(Unserved),
                 }
             }

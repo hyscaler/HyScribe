@@ -23,7 +23,7 @@ const REQUIRED_TEXT: &str = " <span class=\"required-field-message\">Required fi
 /// `submit_button` and `submit_field` a block theme's callback on
 /// `comment_form_defaults` sets.
 pub(crate) struct Look {
-    pub(crate) args: Vec<(&'static str, String)>,
+    pub(crate) args: Vec<(String, Value)>,
     pub(crate) block: Option<(&'static str, &'static str)>,
 }
 
@@ -186,6 +186,19 @@ fn comment_form(context: &Context<'_>, post: &Post, look: &Look) -> Vec<u8> {
     let fields = fields.as_array().map(<[_]>::to_vec).unwrap_or_default();
     let defaults = defaults(context, post, (&fields, user.as_ref()));
     let mut args = parsed_args(&defaults, look);
+    // Fields the caller gives still carry the cookies consent.
+    let given_fields = look.args.iter().any(|(name, _)| name == "fields");
+    let cookies = original.iter().find(|(name, _)| *name == "cookies");
+    if let (true, Some((_, consent))) = (given_fields, cookies) {
+        let mut fields = args_fields(&args);
+        if !fields
+            .iter()
+            .any(|(key, _)| *key == Key::String(b"cookies".to_vec()))
+        {
+            fields.push((Key::String(b"cookies".to_vec()), text(consent)));
+            put(&mut args, "fields", Value::Array(fields));
+        }
+    }
     // `aria-describedby` goes where the notes it names are gone.
     if !arg(&args, "comment_notes_before").contains("id=\"email-notes\"") {
         let mut fields = args_fields(&args);
@@ -271,7 +284,7 @@ fn parsed_args(defaults: &[(Key, Value)], look: &Look) -> Vec<(Key, Value)> {
     }
     put(&mut args, "format", text("html5"));
     for (name, value) in &look.args {
-        put(&mut args, name, text(value));
+        put(&mut args, name, value.clone());
     }
     args
 }

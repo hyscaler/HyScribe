@@ -162,6 +162,8 @@ impl Viewer {
             profile: Urls::admin_url(&reads, "profile.php").into_bytes(),
             login: LoginSite::login_url(&reads, "").into_bytes(),
             logout_nonce: nonce("log-out"),
+            admin: Urls::admin_url(&reads, "").into_bytes(),
+            read: self.caps.has_cap(&reads, "read", &[]),
             unfiltered_html: unfiltered,
         };
         reads.reads.finish().map(|()| logged_in)

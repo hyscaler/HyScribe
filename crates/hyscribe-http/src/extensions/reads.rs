@@ -54,6 +54,7 @@ pub(super) const NAMES: &[&str] = &[
     "get_terms",
     "taxonomy_exists",
     "get_taxonomy",
+    "is_taxonomy_hierarchical",
     "get_taxonomies",
     "get_object_taxonomies",
     "get_term_by",
@@ -255,6 +256,9 @@ pub(super) fn answer(
         ("taxonomy_exists", [Value::String(name)]) => {
             Value::Bool(known(reads, &String::from_utf8_lossy(name)).is_some())
         }
+        ("is_taxonomy_hierarchical", [Value::String(name)]) => Value::Bool(
+            known(reads, &String::from_utf8_lossy(name)).is_some_and(|known| known.hierarchical),
+        ),
         ("get_taxonomy", [Value::String(name)]) => {
             known(reads, &String::from_utf8_lossy(name)).map_or(Value::Bool(false), taxonomy_value)
         }

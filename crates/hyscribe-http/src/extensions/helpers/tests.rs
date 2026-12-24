@@ -65,3 +65,21 @@ async fn the_not_handled_page_is_the_host_s_own() {
         Err(UNSERVED)
     );
 }
+
+/// The text helpers of a theme's templates answer through `context.get`
+/// too, and refuse what they do not port.
+#[tokio::test(flavor = "multi_thread")]
+async fn text_helpers_answer_to_context() {
+    let site = crate::tests::oracle_site().await;
+    let said = |name: &str, args: &[Value]| answer(&site, name, args);
+    assert_eq!(
+        said("wp_trim_words", &[text("a b c"), Value::Int(2)]),
+        Ok(text("a b&hellip;"))
+    );
+    assert_eq!(
+        said("number_format_i18n", &[Value::Int(12345)]),
+        Ok(text("12,345"))
+    );
+    assert_eq!(said("is_email", &[text("nope")]), Ok(Value::Bool(false)));
+    assert_eq!(said("wpautop", &[Value::Int(1)]), Err(UNSERVED));
+}

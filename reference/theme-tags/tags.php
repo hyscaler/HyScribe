@@ -184,6 +184,215 @@ add_filter(
 			$at = 'post:' . get_the_ID() . ':';
 			$print( $at . 'comment_form:tt1', fn() => comment_form( array( 'title_reply' => 'Leave a comment', 'title_reply_before' => '<h2 id="reply-title" class="comment-reply-title">', 'title_reply_after' => '</h2>' ) ) );
 		}
+		// The tags of the archive, term, author, link and text helpers, the
+		// last of which read no page.
+		$put( 'is_customize_preview', $bool( is_customize_preview() ) );
+		foreach ( array( '961', 'Header', 'header', 'footer', '962', 'nope', '', '1' ) as $menu ) {
+			$put( "is_nav_menu:$menu", $bool( is_nav_menu( $menu ) ) );
+		}
+		$put( 'found_posts', $wp_query->found_posts );
+		$put( 'single_post_title', serialize( single_post_title( 'Title: ', false ) ) );
+		$print( 'single_post_title:print', fn() => single_post_title( '> ' ) );
+		$put( 'single_term_title', serialize( single_term_title( 'Term: ', false ) ) );
+		$print( 'single_term_title:print', fn() => single_term_title() );
+		$put( 'term_description', term_description() );
+		$put( 'get_year_link', get_year_link( 2026 ) );
+		$put( 'get_month_link', get_month_link( 2026, 3 ) );
+		$put( 'get_day_link', get_day_link( 2026, 11, 2 ) );
+		foreach ( array( 1, 2, 5 ) as $page ) {
+			$put( "get_pagenum_link:$page", get_pagenum_link( $page ) );
+		}
+		$put( 'get_previous_posts_link', serialize( get_previous_posts_link() ) );
+		$put( 'get_previous_posts_link:label', serialize( get_previous_posts_link( 'Back & forth' ) ) );
+		$put( 'get_next_posts_link', serialize( get_next_posts_link() ) );
+		$put( 'get_next_posts_link:max', serialize( get_next_posts_link( 'More <b>posts</b>', 2 ) ) );
+		$put( 'paginate_links', serialize( paginate_links() ) );
+		$put( 'paginate_links:list', serialize( paginate_links( array( 'type' => 'list', 'prev_text' => 'Back', 'next_text' => 'On' ) ) ) );
+		$put( 'paginate_links:array', serialize( paginate_links( array( 'type' => 'array', 'show_all' => true, 'before_page_number' => '#' ) ) ) );
+		$put( 'paginate_links:ends', serialize( paginate_links( array( 'end_size' => 0, 'mid_size' => 0, 'prev_next' => false, 'add_fragment' => '#top' ) ) ) );
+		$put( 'paginate_links:odd', serialize( paginate_links( array( 'type' => 'nope', 'mid_size' => -3 ) ) ) );
+		$print( 'the_privacy_policy_link', fn() => the_privacy_policy_link( '<p>', '</p>' ) );
+		$put( 'get_the_privacy_policy_link', get_the_privacy_policy_link() );
+		while ( have_posts() ) {
+			the_post();
+			$at = 'post:' . get_the_ID() . ':';
+			$print( $at . 'the_author_posts_link', fn() => the_author_posts_link() );
+			$put( $at . 'get_the_author_posts_link', get_the_author_posts_link() );
+			$print( $at . 'comments_number', fn() => comments_number() );
+			$print( $at . 'comments_number:words', fn() => comments_number( 'none', 'one', '% many' ) );
+			$put( $at . 'get_comment_pages_count', get_comment_pages_count() );
+			$put( $at . 'get_previous_comments_link', serialize( get_previous_comments_link() ) );
+			$put( $at . 'get_previous_comments_link:label', serialize( get_previous_comments_link( 'Back & forth' ) ) );
+			$put( $at . 'get_next_comments_link', serialize( get_next_comments_link() ) );
+			$put( $at . 'get_next_comments_link:max', serialize( get_next_comments_link( 'More', 5 ) ) );
+			$print( $at . 'previous_comments_link', fn() => previous_comments_link( '&larr; Before' ) );
+			$print( $at . 'next_comments_link', fn() => next_comments_link( 'After &rarr;', 9 ) );
+			$print( $at . 'paginate_comments_links', fn() => paginate_comments_links() );
+			$put( $at . 'paginate_comments_links:array', serialize( paginate_comments_links( array( 'type' => 'array', 'echo' => false ) ) ) );
+			$put( $at . 'paginate_comments_links:list', serialize( paginate_comments_links( array( 'type' => 'list', 'echo' => false, 'prev_text' => '<', 'next_text' => '>', 'add_fragment' => '' ) ) ) );
+			$put( $at . 'paginate_comments_links:own', serialize( paginate_comments_links( array( 'echo' => false, 'total' => 4, 'current' => 2, 'base' => '/c/%#%/', 'format' => '' ) ) ) );
+			$print( $at . 'the_comments_pagination', fn() => the_comments_pagination() );
+			$print( $at . 'the_comments_pagination:args', fn() => the_comments_pagination( array( 'prev_text' => 'Old', 'next_text' => 'New', 'screen_reader_text' => 'Pages', 'type' => 'array' ) ) );
+			$print( $at . 'the_comments_navigation:args', fn() => the_comments_navigation( array( 'prev_text' => 'Back', 'next_text' => 'Forward', 'screen_reader_text' => 'Discussion', 'class' => 'discuss' ) ) );
+			$print( $at . 'comments_popup_link', fn() => comments_popup_link() );
+			$print( $at . 'comments_popup_link:args', fn() => comments_popup_link( 'none', 'one', '% many', 'css-class', 'off' ) );
+			$print( $at . 'comments_popup_link:class', fn() => comments_popup_link( false, false, false, 'a "b"' ) );
+			$pages = array(
+				'default'      => array(),
+				'plain'        => array( 'title_li' => '' ),
+				'depth1'       => array( 'title_li' => '', 'depth' => 1 ),
+				'flat'         => array( 'title_li' => '', 'depth' => -1 ),
+				'depth2'       => array( 'title_li' => '', 'depth' => 2 ),
+				'dates'        => array( 'title_li' => '', 'show_date' => 'modified', 'date_format' => 'Y-m-d' ),
+				'created'      => array( 'title_li' => 'Made', 'show_date' => 'created', 'date_format' => 'j F' ),
+				'exclude'      => array( 'title_li' => '', 'exclude' => '970, 974 x' ),
+				'sorted'       => array( 'title_li' => '', 'sort_column' => 'post_title' ),
+				'spans'        => array( 'title_li' => '', 'link_before' => '<span>', 'link_after' => '</span>' ),
+				'discard'      => array( 'title_li' => '', 'item_spacing' => 'discard' ),
+				'badspacing'   => array( 'title_li' => '', 'item_spacing' => 'nope' ),
+			);
+			foreach ( $pages as $name => $page_args ) {
+				$page_args['echo'] = false;
+				$put( $at . "wp_list_pages:$name", serialize( wp_list_pages( $page_args ) ) );
+			}
+			$put( $at . 'wp_list_pages:string', serialize( wp_list_pages( 'title_li=&depth=1&echo=0' ) ) );
+			$print( $at . 'wp_list_pages:print', fn() => wp_list_pages( array( 'title_li' => '' ) ) );
+			$print( $at . 'wp_list_pages:print-default', fn() => wp_list_pages() );
+			$menus = array(
+				'default'  => array(),
+				'home'     => array( 'show_home' => true ),
+				'words'    => array( 'show_home' => 'Start', 'link_before' => '<i>', 'link_after' => '</i>' ),
+				'classes'  => array( 'menu_class' => 'a "b"', 'menu_id' => 'main', 'container' => 'nav' ),
+				'ul'       => array( 'container' => 'ul', 'before' => '', 'after' => '' ),
+				'spacing'  => array( 'item_spacing' => 'preserve', 'depth' => 1 ),
+				'nocontain' => array( 'container' => '' ),
+				'sorted'   => array( 'sort_column' => 'post_title', 'exclude' => '2' ),
+			);
+			foreach ( $menus as $name => $menu_args ) {
+				$menu_args['echo'] = false;
+				$put( $at . "wp_page_menu:$name", serialize( wp_page_menu( $menu_args ) ) );
+			}
+			$print( $at . 'wp_page_menu:print', fn() => wp_page_menu() );
+			$print( $at . 'wp_nav_menu:fallback', fn() => wp_nav_menu( array( 'theme_location' => 'nowhere' ) ) );
+			$print( $at . 'wp_nav_menu:fallback-args', fn() => wp_nav_menu( array( 'theme_location' => 'nowhere', 'container_class' => 'c', 'menu_class' => 'm', 'menu_id' => 'i', 'link_before' => '<b>', 'depth' => 1 ) ) );
+			$print( $at . 'wp_nav_menu:fallback-ul', fn() => wp_nav_menu( array( 'theme_location' => 'nowhere', 'container' => 'ul' ) ) );
+			$archives = array(
+				'default'  => array(),
+				'yearly'   => array( 'type' => 'yearly' ),
+				'daily'    => array( 'type' => 'daily' ),
+				'weekly'   => array( 'type' => 'weekly' ),
+				'post'     => array( 'type' => 'postbypost' ),
+				'alpha'    => array( 'type' => 'alpha' ),
+				'count'    => array( 'show_post_count' => true ),
+				'limit'    => array( 'limit' => 2, 'type' => 'daily' ),
+				'asc'      => array( 'order' => 'asc', 'type' => 'yearly' ),
+				'option'   => array( 'format' => 'option', 'before' => '[', 'after' => ']', 'show_post_count' => 1 ),
+				'link'     => array( 'format' => 'link', 'type' => 'yearly' ),
+				'custom'   => array( 'format' => 'p', 'before' => '<p>', 'after' => '</p>' ),
+				'html'     => array( 'before' => '<b>', 'after' => '</b>', 'show_post_count' => 1 ),
+				'empty'    => array( 'type' => '' ),
+				'unknown'  => array( 'type' => 'nope' ),
+				'zero'     => array( 'limit' => 'abc' ),
+				'selected' => array( 'year' => 2026, 'monthnum' => 9, 'type' => 'monthly' ),
+				'postlimit' => array( 'type' => 'alpha', 'limit' => 1, 'show_post_count' => 1 ),
+			);
+			foreach ( $archives as $name => $archive_args ) {
+				$archive_args['echo'] = false;
+				$put( $at . "wp_get_archives:$name", serialize( wp_get_archives( $archive_args ) ) );
+			}
+			$put( $at . 'wp_get_archives:string', serialize( wp_get_archives( 'type=yearly&limit=1&echo=0' ) ) );
+			$print( $at . 'wp_get_archives:print', fn() => wp_get_archives( array( 'type' => 'yearly' ) ) );
+			$print( $at . 'wp_get_archives:print-default', fn() => wp_get_archives() );
+			$cats = array(
+				'default'  => array(),
+				'all'      => array( 'hide_empty' => 0 ),
+				'count'    => array( 'orderby' => 'count', 'order' => 'DESC', 'hide_empty' => 0 ),
+				'top'      => array( 'parent' => 0, 'hide_empty' => 0 ),
+				'number'   => array( 'number' => 1, 'hide_empty' => 0 ),
+				'exclude'  => array( 'exclude' => 1, 'hide_empty' => 0 ),
+				'ids'      => array( 'fields' => 'ids', 'hide_empty' => 0 ),
+				'names'    => array( 'fields' => 'names', 'hide_empty' => 0 ),
+				'tags'     => array( 'taxonomy' => 'post_tag', 'hide_empty' => 0 ),
+				'search'   => array( 'search' => 'Unc', 'hide_empty' => 0 ),
+			);
+			// The host does not read a term's group or taxonomy ID.
+			$plain = function ( $terms ) {
+				foreach ( $terms as $term ) {
+					if ( is_object( $term ) ) {
+						unset( $term->term_group, $term->term_taxonomy_id );
+					}
+				}
+				return $terms;
+			};
+			foreach ( $cats as $name => $cat_args ) {
+				$put( $at . "get_categories:$name", serialize( $plain( get_categories( $cat_args ) ) ) );
+			}
+			$put( $at . 'get_categories:string', serialize( $plain( get_categories( 'hide_empty=0&orderby=name&order=DESC' ) ) ) );
+			$put( $at . 'get_categories:none', serialize( $plain( get_categories() ) ) );
+			$put( $at . 'wp_login_url', wp_login_url() );
+			$put( $at . 'wp_login_url:redirect', wp_login_url( 'http://example.org/a b?x=1&y=2' ) );
+			$put( $at . 'wp_login_url:zero', wp_login_url( '0' ) );
+			$put( $at . 'wp_login_url:reauth', wp_login_url( '/x/', true ) );
+			$put( $at . 'wp_registration_url', wp_registration_url() );
+			$print( $at . 'wp_loginout', fn() => wp_loginout() );
+			$print( $at . 'wp_loginout:redirect', fn() => wp_loginout( '/back/?a=1&b=2' ) );
+			$put( $at . 'wp_loginout:return', wp_loginout( '', false ) );
+			$print( $at . 'wp_register', fn() => wp_register() );
+			$put( $at . 'wp_register:return', wp_register( '<p>', '</p>', false ) );
+			$put( $at . 'is_user_logged_in', $bool( is_user_logged_in() ) );
+			$uid = get_the_author_meta( 'ID' );
+			$avatars = array(
+				'id'      => array( $uid ),
+				'size'    => array( $uid, 48 ),
+				'zero'    => array( $uid, 0 ),
+				'neg'     => array( $uid, -20 ),
+				'alt'     => array( $uid, 48, '', 'Alt <b>"x"</b>' ),
+				'args'    => array( $uid, 32, '', '', array( 'class' => 'me you', 'extra_attr' => "data-x='1'" ) ),
+				'over'    => array( $uid, 40, '', 'a', array( 'size' => 12, 'alt' => 'b', 'default' => 'identicon' ) ),
+				'int'     => array( (int) $uid ),
+				'missing' => array( 99999 ),
+				'none'    => array( 0 ),
+				'neg-id'  => array( -1 * (int) $uid ),
+			);
+			foreach ( $avatars as $name => $avatar_args ) {
+				$got = get_avatar( ...$avatar_args );
+				$put( $at . "get_avatar:$name", false === $got ? 'false' : $got );
+			}
+			$print( $at . 'comment_form:args', fn() => comment_form( array(
+				'title_reply'          => 'Say <b>more</b>',
+				'label_submit'         => 'Send',
+				'class_submit'         => 'button big',
+				'comment_notes_before' => '',
+				'comment_notes_after'  => '<p class="after">After</p>',
+				'id_form'              => 'discuss',
+				'novalidate'           => true,
+				'comment_field'        => '<p><textarea name="comment"></textarea></p>',
+				'fields'               => array( 'author' => '<p>Name <input name="author" /></p>', 'email' => '<p>Mail <input name="email" /></p>' ),
+				'must_log_in'          => '<p>Log in</p>',
+				'logged_in_as'         => '<p>Hello</p>',
+			) ) );
+		}
+		$texts = array( '', 'One two three four five six', "<p>Some <b>bold</b>\ttext,\nwith   spaces & more</p>", 'Ends here' );
+		foreach ( $texts as $at => $text ) {
+			$put( "wp_trim_words:$at", serialize( wp_trim_words( $text ) ) );
+			$put( "wp_trim_words:$at:3", serialize( wp_trim_words( $text, 3 ) ) );
+			$put( "wp_trim_words:$at:2:more", serialize( wp_trim_words( $text, 2, ' [...]' ) ) );
+			$put( "wp_trim_words:$at:0", serialize( wp_trim_words( $text, 0 ) ) );
+			$put( "wp_trim_words:$at:-1", serialize( wp_trim_words( $text, -1 ) ) );
+		}
+		$autop = array( "One\n\nTwo\nthree", '<div>Block</div>text', "<pre>a\n\nb</pre>\n\nc", '   ', "A<br />\n<br />B" );
+		foreach ( $autop as $at => $text ) {
+			$put( "wpautop:$at", wpautop( $text ) );
+			$put( "wpautop:$at:nobr", wpautop( $text, false ) );
+		}
+		$emails = array( 'a@b.co', 'a@b', 'x.y+z@sub.example.com', 'a b@example.com', '@example.com', 'a@-b.com', '', 'ab@c.d' );
+		foreach ( $emails as $at => $email ) {
+			$put( "is_email:$at", serialize( is_email( $email ) ) );
+		}
+		foreach ( array( 0, 5, 1234, 1234567, -9876543, '12', true ) as $at => $number ) {
+			$put( "number_format_i18n:$at", number_format_i18n( $number ) );
+			$put( "number_format_i18n:$at:2", number_format_i18n( $number, 2 ) );
+		}
 		foreach ( array( 1, 750 ) as $user ) {
 			wp_set_current_user( $user );
 			while ( have_posts() ) {

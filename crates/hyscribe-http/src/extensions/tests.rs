@@ -2308,6 +2308,12 @@ async fn a_users_meta_shows_as_the_site_shows_its_users() {
         shows(visitor, &[1, 701]).await.unwrap(),
         [Ok(true), Ok(false)]
     );
+    // An acting user whose capabilities cannot be loaded decides nothing.
+    let unserved = reading(Viewer::showing(authors), Some(posting()), None).await;
+    assert_eq!(
+        shows(unserved, &[701]).await.unwrap(),
+        [Err("the site is read only".to_string())]
+    );
 }
 
 /// `wp_rand()` draws from zero to 4294967295 when it is given no bound or

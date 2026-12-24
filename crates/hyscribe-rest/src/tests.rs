@@ -1004,3 +1004,25 @@ fn a_client_is_the_request_s_user() {
     request.get = &get;
     assert_eq!(served_method(&request), None);
 }
+
+/// A body PHP's JSON decoder refuses is answered with the decoder's own
+/// code and message.
+#[test]
+fn an_invalid_json_body_names_the_decoders_error() {
+    for (code, message) in [
+        (1, "Maximum stack depth exceeded"),
+        (3, "Control character error, possibly incorrectly encoded"),
+        (
+            5,
+            "Malformed UTF-8 characters, possibly incorrectly encoded",
+        ),
+        (9, "The decoded property name is invalid"),
+        (10, "Single unpaired UTF-16 surrogate in unicode escape"),
+    ] {
+        let error = invalid_json(JsonError(code));
+        let shown = error.data.get_str("json_error_message");
+        assert_eq!(shown, Some(&text(message)), "{code}");
+        let numbered = error.data.get_str("json_error_code");
+        assert_eq!(numbered, Some(&Value::Int(code.into())), "{code}");
+    }
+}

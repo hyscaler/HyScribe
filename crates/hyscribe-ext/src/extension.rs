@@ -714,24 +714,24 @@ fn sdk_import(name: &str) -> Option<(&str, &str)> {
 /// never an interface name or build metadata supplied by the component.
 pub(crate) fn newer_sdk<'a>(imports: impl Iterator<Item = &'a str>, sdk: &str) -> Option<Fault> {
     let release = |version: &str| {
-        let mut parts = version.split('.');
-        Some((
-            parts.next()?.parse::<u64>().ok()?,
-            parts.next()?.parse::<u64>().ok()?,
-        ))
+        let mut parts = version.split('.').map(|part| part.parse::<u64>().ok());
+        parts.next().flatten().zip(parts.next().flatten())
     };
     let versions = imports.filter_map(|name| {
         let (_, version) = sdk_import(name)?;
-        let mut parts = version.split(['.', '-', '+']);
-        let patch = parts.nth(2)?.parse::<u64>().ok()?;
-        Some((release(version)?, patch))
+        let patch = version.split(['.', '-', '+']).nth(2);
+        let patch = patch.and_then(|patch| patch.parse::<u64>().ok());
+        patch
+            .zip(release(version))
+            .map(|(patch, built)| (built, patch))
     });
     let (built, patch) = versions.max()?;
-    let latest = crate::manifest::SDK.last()?;
+    // A version that cannot be read is never taken as one that fits.
+    let latest = crate::manifest::SDK.last().copied().unwrap_or_default();
     let version = format!("{}.{}.{patch}", built.0, built.1);
-    let why = if built > release(latest)? {
+    let why = if release(latest).is_none_or(|latest| built > latest) {
         format!("built for SDK {version}, this HyScribe supports up to SDK {latest}")
-    } else if built > release(sdk)? {
+    } else if release(sdk).is_none_or(|sdk_release| built > sdk_release) {
         format!("built for SDK {version}, the manifest declares SDK {sdk}")
     } else {
         return None;

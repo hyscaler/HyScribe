@@ -157,3 +157,20 @@ async fn read_session_queries_posts_users_and_database() {
     })
     .await;
 }
+
+/// A read session over tables that are not there answers the database's
+/// error, for a user and for the user's metadata.
+#[tokio::test]
+async fn a_read_session_over_missing_tables_fails() {
+    let mut config = fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    let db = Db::connect(&config).await.unwrap();
+    let mut read = crate::Read::Shadow(&db);
+    let err = read.user_exists(1).await.unwrap_err();
+    assert!(err.to_string().contains("missing_"), "{err}");
+    let err = read
+        .get_metadata(hyscribe_db::Meta::User, 1, "nickname")
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("missing_"), "{err}");
+}

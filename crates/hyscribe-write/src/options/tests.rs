@@ -773,3 +773,40 @@ async fn a_delete_of_a_row_a_callback_removed_is_false() {
     })
     .await;
 }
+
+/// A transient is read through a session that fails at each step, expired
+/// or not, and over tables that are not there.
+#[tokio::test]
+async fn reading_a_transient_ends_with_the_databases_error() {
+    let kept = async |write: &mut Write<'_>| {
+        set_transient(write, "fresh", &text("v"), 30).await.unwrap();
+    };
+    let expired = async |write: &mut Write<'_>| {
+        set_transient(write, "stale", &text("v"), 30).await.unwrap();
+        update_option(write, "_transient_timeout_stale", &Value::Int(1), None)
+            .await
+            .unwrap();
+    };
+    fails_at_each_step(kept, async |write, ()| {
+        let value = Read::Action(write).transient("fresh", false).await?;
+        assert_eq!(value, text("v"));
+        Ok(())
+    })
+    .await;
+    fails_at_each_step(expired, async |write, ()| {
+        let value = Read::Action(write).transient("stale", false).await?;
+        assert_eq!(value, Value::Bool(false));
+        Ok(())
+    })
+    .await;
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    let db = hyscribe_db::Db::connect(&config).await.unwrap();
+    for site in [false, true] {
+        let err = Read::Shadow(&db)
+            .transient("fresh", site)
+            .await
+            .unwrap_err();
+        assert!(format!("{err:?}").contains("missing_"), "{site}: {err:?}");
+    }
+}

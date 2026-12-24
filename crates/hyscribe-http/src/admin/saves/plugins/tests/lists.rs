@@ -132,6 +132,22 @@ async fn the_extension_s_lists_are_php_s() {
         let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
         assert_eq!(live(&site, &uri, &cookies).await.status(), 501, "{query}");
     }
+    // An empty value or no term filters by nothing.
+    for query in [
+        "ext_product_cat=",
+        "taxonomy=ext_product_cat",
+        "taxonomy=ext_product_cat&term=",
+    ] {
+        let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
+        let response = live(&site, &uri, &cookies).await;
+        assert_eq!(response.status(), 200, "{query}");
+        let page = page_of(response).await;
+        assert!(page.contains("Blue Shirt"), "{query}");
+        assert!(page.contains("Red Hat"), "{query}");
+    }
+    // Terms arguments that are not ported and name no taxonomy are not served.
+    let uri = "/hs-admin/edit-tags?x=1";
+    assert_eq!(live(&site, uri, &cookies).await.status(), 501);
     // Its per page option is saved as core's are, another type's is not.
     let nonce = session_nonce(&site, &cookies, "screen-options-nonce").await;
     for (name, status) in [("ext_product", 302), ("ext_other", 501)] {

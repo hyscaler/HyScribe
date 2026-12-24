@@ -3312,6 +3312,19 @@ async fn object_meta_reads_a_users_rows() {
     );
 }
 
+/// Metadata rows are not read from tables that are not there.
+#[tokio::test]
+async fn object_meta_ends_with_the_databases_error() {
+    let mut config = fixture_config();
+    config.prefix = Prefix::new("missing_").unwrap();
+    let db = Db::connect(&config).await.unwrap();
+    let err = db
+        .object_meta(crate::write::Meta::User, 1)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("missing_"), "{err}");
+}
+
 /// The autoload flag of an option that exists, and none for one that does not.
 #[tokio::test]
 async fn option_autoload_reads_the_flag() {

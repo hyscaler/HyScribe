@@ -3825,8 +3825,8 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
 fn newer_sdk_imports_are_explained_before_linking() -> Result<(), Fault> {
     let host = Host::new()?;
     let folder = tempfile::tempdir().unwrap();
-    let refusal = |version, sdk| {
-        let wasm = importing(version, "unknown");
+    let refusing = |version, name, sdk| {
+        let wasm = importing(version, name);
         let package = Package {
             kind: manifest::Kind::Plugin,
             sdk,
@@ -3838,12 +3838,17 @@ fn newer_sdk_imports_are_explained_before_linking() -> Result<(), Fault> {
         };
         host.load(package).err()
     };
+    let refusal = |version, sdk| refusing(version, "unknown", sdk);
     for version in ["0.10.1", "1.0.0"] {
         let why = format!("built for SDK {version}, this HyScribe supports up to SDK 0.9");
         assert_eq!(refusal(version, "0.9"), Some(Fault::Refused(why)));
     }
     let why = "built for SDK 0.9.0, the manifest declares SDK 0.8";
     assert_eq!(refusal("0.9.0", "0.8"), Some(Fault::Refused(why.into())));
+    // An import of an older SDK that links is still not the manifest's.
+    let older = refusing("0.8.0", "set-404", "0.9");
+    let why = "hyscribe:sdk/rewrite@0.8.0 is not of SDK 0.9, which its manifest names";
+    assert_eq!(older, Some(Fault::Refused(why.into())));
     let other = refusal("0.9.0", "0.9");
     assert!(matches!(other, Some(Fault::Refused(why)) if !why.contains("built for SDK")));
     let imports = [
@@ -3866,6 +3871,20 @@ fn newer_sdk_imports_are_explained_before_linking() -> Result<(), Fault> {
         "hyscribe:sdk/api@1.0.x",
     ];
     assert_eq!(extension::newer_sdk(absent.into_iter(), "0.9"), None);
+    // Parts that are missing or not numbers are no version at all, and a
+    // manifest's SDK that is no version fits nothing.
+    let unread = [
+        "hyscribe:sdk/api@1",
+        "hyscribe:sdk/api@a.1.0",
+        "hyscribe:sdk/api@0.b.0",
+    ];
+    assert_eq!(extension::newer_sdk(unread.into_iter(), "0.9"), None);
+    let nine = ["hyscribe:sdk/api@0.9.0"];
+    for sdk in ["", "x", "0", "0.x"] {
+        let why = format!("built for SDK 0.9.0, the manifest declares SDK {sdk}");
+        let refused = extension::newer_sdk(nine.into_iter(), sdk);
+        assert_eq!(refused, Some(Fault::Refused(why)), "{sdk}");
+    }
     let metadata = format!("hyscribe:sdk/api@0.11.0+{}", "abc".repeat(200));
     let newer = extension::newer_sdk(std::iter::once(metadata.as_str()), "0.9");
     assert_eq!(newer, Some(Fault::Refused(why.into())));

@@ -843,3 +843,41 @@ fn the_title_without_the_primary_column_has_no_row_actions() {
     let (title, _) = title.split_once("</th>").unwrap();
     assert!(!title.contains("row-actions"), "{title}");
 }
+
+/// A custom column is printed by the hook of its list: a hierarchical
+/// type's by `manage_pages_custom_column`, any other's by
+/// `manage_posts_custom_column`, then the type's own.
+#[test]
+fn a_custom_column_is_printed_by_its_list_s_hook() {
+    let site = Role("administrator");
+    let answers = [
+        ("manage_pages_custom_column", ""),
+        ("manage_posts_custom_column", ""),
+        ("manage_ext_item_posts_custom_column", ""),
+    ];
+    for (args, general) in [
+        (
+            r#"{"show_ui":true,"hierarchical":true}"#,
+            "manage_pages_custom_column",
+        ),
+        (r#"{"show_ui":true}"#, "manage_posts_custom_column"),
+    ] {
+        let kind = kind(args, Vec::new());
+        let printed = with(&answers, || column_default(&site, &kind, &item(), "sku"));
+        let expected = format!("[{general} sku 1][manage_ext_item_posts_custom_column sku 1]");
+        assert_eq!(printed, expected, "{args}");
+    }
+}
+
+/// The link of a term in a post of an extension's type carries the type.
+#[test]
+fn a_term_link_of_an_extension_s_post_names_its_type() {
+    let site = Role("administrator");
+    let own = vec![taxonomy("category", r#"{"query_var":"shelf"}"#)];
+    let kind = kind(r#"{"show_ui":true}"#, own);
+    let cell = column_default(&site, &kind, &item(), "taxonomy-category");
+    assert!(
+        cell.contains("?post_type=ext_item&#038;shelf=uncategorized\""),
+        "{cell}"
+    );
+}

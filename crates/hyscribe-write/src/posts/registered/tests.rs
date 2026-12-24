@@ -380,6 +380,10 @@ async fn registered_posts_change_as_their_own_type() {
     // Post 1 has a category, as a post of a type with that taxonomy.
     let post = PostType::registered("post", &args("{}")).unwrap();
     let categorized = post.with_taxonomies(vec![taxonomy("post_tag"), taxonomy("category")]);
+    let named = |name: &[u8]| categorized.taxonomy(name).map(|found| found.name.clone());
+    assert_eq!(named(b"category").as_deref(), Some("category"));
+    assert_eq!(named(b"post_tag").as_deref(), Some("post_tag"));
+    assert_eq!(named(b"ext_gone"), None);
     let termed = rolled_back(async |w, ctx| {
         let before = w.object_terms(1, "category").await?.len();
         let deleted = wp_remove_registered_post(w, ctx, 1, Removal::Delete(true), &categorized);

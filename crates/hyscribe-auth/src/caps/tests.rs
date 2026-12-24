@@ -54,6 +54,21 @@ fn registered_meta_caps_follow_the_posts_author_and_status() {
     assert!(direct.has_cap(&data, "change_one", &[]));
     assert!(direct.has_cap(&data, "edit_post", &[Value::Int(1)]));
     assert!(!direct.has_cap(&data, "delete_post", &[Value::Int(1)]));
+    // `get_post_type_object()->cap->$key` of a registered type, core's and
+    // none for a type nobody registered.
+    assert_eq!(
+        direct.type_cap("book", "edit_post").as_deref(),
+        Some("change_one")
+    );
+    assert_eq!(
+        direct.type_cap("book", "read_post").as_deref(),
+        Some("read_post")
+    );
+    assert_eq!(
+        direct.type_cap("post", "edit_posts").as_deref(),
+        Some("edit_posts")
+    );
+    assert_eq!(direct.type_cap("magazine", "edit_post"), None);
 }
 
 /// The data `reference/capabilities/golden.sh` inserted and rolled back.

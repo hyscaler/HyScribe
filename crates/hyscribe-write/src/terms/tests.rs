@@ -681,3 +681,9 @@ async fn a_deleted_children_option_is_told() {
     })
     .await;
 }
+
+/// Classic menus count published `nav_menu_item` posts.
+#[test]
+fn nav_menu_counts_menu_items() {
+    assert_eq!(Taxonomy::counted("nav_menu"), ["nav_menu_item"]);
+}

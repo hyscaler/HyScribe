@@ -169,8 +169,10 @@ pub async fn menu_object(write: &mut Write<'_>, id: i64) -> Result<Option<TermRo
     if id == 0 {
         return Ok(None);
     }
-    if let Some(menu) = write.term_in("nav_menu", id.unsigned_abs()).await? {
-        return Ok((id > 0).then_some(menu));
+    if let Ok(positive) = u64::try_from(id)
+        && let Some(menu) = write.term_in("nav_menu", positive).await?
+    {
+        return Ok(Some(menu));
     }
     let text = id.to_string();
     match write.term_by_slug("nav_menu", Some(&text)).await? {
@@ -770,3 +772,6 @@ pub fn absint_locations(locations: &Value) -> Vec<(Key, Value)> {
         .map(|(location, menu)| (location.clone(), id_value(absint(menu))))
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

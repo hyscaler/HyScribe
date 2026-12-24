@@ -4,7 +4,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-25: The active theme's headers and block-templates support under a classic theme
 
-- `wp_get_theme()` answers for an installed classic theme from its `style.css`, and for any theme adds `Author`, `AuthorURI`, `ThemeURI` and `Description`, each sanitized as `WP_Theme::get()` does; no path of the theme is given. `current_theme_supports( 'block-templates' )` under a classic theme is true when it added the feature or has a `theme.json`, and the arguments of `custom-header` answer from the support merged with the defaults core adds.
+- `wp_get_theme()` answers for an installed classic theme from its `style.css`, and for any theme adds `Author`, `AuthorURI`, `ThemeURI` and `Description`, each sanitized as `WP_Theme::get()` does; no path of the theme is given. `is_multi_author()` answers from PHP's transient while it stands, else from the published posts' authors. `current_theme_supports( 'block-templates' )` under a classic theme is true when it added the feature or has a `theme.json`, and the arguments of `custom-header` answer from the support merged with the defaults core adds.
 
 ## 2026-12-25: Custom header tags for classic themes
 

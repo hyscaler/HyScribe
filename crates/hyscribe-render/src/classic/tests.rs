@@ -22,9 +22,15 @@ struct Fixture {
     paths: &'static [(&'static str, &'static str, u64)],
     /// The logged in viewer.
     user: Option<crate::site::LoggedIn>,
+    /// Whether published posts have more than one author.
+    multi: bool,
 }
 
 impl Site for Fixture {
+    fn multi_author(&self) -> bool {
+        self.multi
+    }
+
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         self.options.get(name).map(|value| value.to_vec())
     }
@@ -1682,4 +1688,57 @@ fn header_tags_follow_the_support_and_mods() {
     assert_eq!(got.0, Ok(Value::Bool(false)));
     assert_eq!(got.1, Ok(false));
     assert_eq!(fired[0].0, "get_header_image");
+}
+
+/// `is_multi_author()` reads PHP's transient while it stands, the site's
+/// posts otherwise, and runs its filter.
+#[test]
+fn multi_author_follows_the_transient_then_the_posts() {
+    let request = Request {
+        now: 1000,
+        ..Request::default()
+    };
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let is = |posts: bool, options: &[(&'static str, &'static [u8])]| {
+        let site = Fixture {
+            options: options.iter().copied().collect(),
+            multi: posts,
+            ..Fixture::default()
+        };
+        let scope = Scope {
+            theme: &theme,
+            site: &site,
+            request: &request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
+        };
+        classic().is(&scope, "is_multi_author", &[])
+    };
+    assert_eq!(is(false, &[]), Ok(false));
+    assert_eq!(is(true, &[]), Ok(true));
+    // The stored answer wins, "0" being empty, until its timeout passes.
+    assert_eq!(is(true, &[("_transient_is_multi_author", b"0")]), Ok(false));
+    assert_eq!(is(false, &[("_transient_is_multi_author", b"1")]), Ok(true));
+    let late = ("_transient_timeout_is_multi_author", &b"2000"[..]);
+    assert_eq!(
+        is(false, &[("_transient_is_multi_author", b"1"), late]),
+        Ok(true)
+    );
+    let past = ("_transient_timeout_is_multi_author", &b"999"[..]);
+    assert_eq!(
+        is(false, &[("_transient_is_multi_author", b"1"), past]),
+        Ok(false)
+    );
+    let (answer, fired) =
+        hyscribe_testkit::hooks::recorded(&[("is_multi_author", Value::Bool(true))], || {
+            is(false, &[])
+        });
+    assert_eq!(answer, Ok(true));
+    assert_eq!(fired[0].0, "is_multi_author");
 }

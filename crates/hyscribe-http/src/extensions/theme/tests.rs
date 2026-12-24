@@ -1590,6 +1590,12 @@ fn header_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     }
 }
 
+/// `is_multi_author()`, which `tags.php` records before the header tags.
+fn out_multi(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    let multi = ThemeCall::Conditional("is_multi_author".into(), Vec::new());
+    out.push(("is_multi_author".into(), told(theme, multi)));
+}
+
 fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
     match answer {
         Ok(Value::Bool(false)) => b"false".to_vec(),
@@ -1697,6 +1703,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             // the page's other images used the first image's priority.
             let mut last = Vec::new();
             mod_tags(&theme, &mut last);
+            out_multi(&theme, &mut last);
             header_tags(&theme, &mut last);
             assert!(theme.end(Ok(Vec::new())).is_ok());
             // The edit links, as each user.

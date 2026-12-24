@@ -240,6 +240,12 @@ pub trait Site {
         Default::default()
     }
 
+    /// `is_multi_author()`'s read: whether published posts have more than
+    /// one author. Sites without post data have not.
+    fn multi_author(&self) -> bool {
+        false
+    }
+
     /// `wp_get_archives()`'s periods of published posts, newest first.
     /// Sites without post data have none.
     fn date_counts(&self, _period: Period) -> Vec<DateCount> {

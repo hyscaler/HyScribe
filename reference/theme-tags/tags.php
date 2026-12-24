@@ -423,6 +423,9 @@ add_filter(
 			$put( "get_theme_mod:$at", serialize( get_theme_mod( $name, $default ) ) );
 		}
 		$put( 'get_custom_logo', get_custom_logo() );
+		// PHP keeps the answer in a transient, which the oracle starts without.
+		delete_transient( 'is_multi_author' );
+		$put( 'is_multi_author', $bool( is_multi_author() ) );
 		// The custom header: first for a theme without one, then with the
 		// support below, over theme mods answered by filter.
 		$header_tags = function ( $case, $mods ) use ( $put, $print, $bool ) {

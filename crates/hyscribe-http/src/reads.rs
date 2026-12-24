@@ -524,6 +524,10 @@ impl RenderSite for Reads<'_> {
         self.wait(self.site.db.term_posts(taxonomy))
     }
 
+    fn multi_author(&self) -> bool {
+        self.wait(self.site.db.multi_author())
+    }
+
     fn has_published_posts(&self) -> bool {
         self.wait(self.site.db.has_published_posts("post"))
     }

@@ -848,6 +848,7 @@ async fn every_query() -> Vec<DbError> {
         db.taxonomy_terms("category").await.unwrap_err(),
         db.term_query(&TermQuery::default()).await.unwrap_err(),
         db.has_published_posts("post").await.unwrap_err(),
+        db.multi_author().await.unwrap_err(),
         db.calendar_month(2026, 10, 31).await.unwrap_err(),
         db.term_posts("category").await.unwrap_err(),
         db.archive_feed_comments(
@@ -1500,6 +1501,7 @@ async fn date_counts_group_published_posts() {
     // October has the two posts; November follows it, before nothing.
     assert!(db.has_published_posts("post").await.unwrap());
     assert!(!db.has_published_posts("attachment").await.unwrap());
+    assert!(!db.multi_author().await.unwrap());
     let october = db.calendar_month(2026, 10, 31).await.unwrap();
     assert_eq!(
         (october.previous, october.next, &october.days[..]),

@@ -230,6 +230,7 @@ impl Classic {
             "is_page_template" => kind.is_some() && page_template(site, request, args.first()),
             "in_the_loop" => self.in_the_loop,
             "has_custom_logo" => logo(site, &self.theme.1).is_some(),
+            "is_multi_author" => is_multi_author(site, request.now),
             "has_header_image"
             | "has_header_video"
             | "has_custom_header"
@@ -614,6 +615,23 @@ fn language_attributes(site: &dyn Site, doctype: Option<&Value>) -> Vec<u8> {
     }
     let output = attributes.join(&b' ');
     apply_filters("language_attributes", output, &[&doctype])
+}
+
+/// `is_multi_author()`: the transient PHP keeps (`_transient_is_multi_author`,
+/// unless it has expired), else the read PHP makes. PHP stores that answer in
+/// the transient; here it is read again on each page that asks.
+fn is_multi_author(site: &dyn Site, now: i64) -> bool {
+    let expired = site
+        .option("_transient_timeout_is_multi_author")
+        .is_some_and(|timeout| Value::String(timeout).to_int() < now);
+    let stored = site
+        .option("_transient_is_multi_author")
+        .filter(|_| !expired);
+    let multi = match stored {
+        Some(stored) => !is_empty_string(&stored),
+        None => site.multi_author(),
+    };
+    apply_filters("is_multi_author", multi, &[])
 }
 
 #[cfg(test)]

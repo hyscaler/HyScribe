@@ -4,7 +4,7 @@ Last updated: 2026-12-24
 
 ## Current phase
 
-**Theme headers and block-templates support under a classic theme (2026-12-25).** `wp_get_theme()` of an installed classic theme (public headers, `Author` included), `current_theme_supports( 'block-templates' )` and the arguments of `custom-header` answer as PHP does.
+**Theme headers and block-templates support under a classic theme (2026-12-25).** `wp_get_theme()` of an installed classic theme (public headers, `Author` included), `is_multi_author()`, `current_theme_supports( 'block-templates' )` and the arguments of `custom-header` answer as PHP does.
 
 **Custom header tags for classic themes (2026-12-25).** The header image, its markup, the text colour and the header video URL tags follow PHP for a theme with `custom-header` support (recorded for Hello Elementor and Twenty Twenty-One with the support added by the oracle), over the theme's mods.
 

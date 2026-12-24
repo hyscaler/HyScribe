@@ -5073,6 +5073,17 @@ fn the_options_the_host_reads_are_loaded_when_stored_with_autoload_off() {
 /// name, in `wordpress_saves`.
 #[tokio::test(flavor = "multi_thread")]
 async fn pages_of_options_stored_with_autoload_off_match_php() {
+/// The pages of `reference/pages/custom-css.list` over the `custom_css`
+/// posts of `reference/pages/custom-css.sql`: a block theme's Additional
+/// CSS goes into its global styles, after the theme's and before their own
+/// custom CSS, and no `wp-custom-css` tag is printed; a post named for the
+/// theme, a theme mod naming a post, `-1` for none, a stale ID, text that
+/// would close the style tag, comment openers and quotes, `0` and
+/// whitespace, and the feed and search pages, in
+/// `wordpress_saves`.
+#[tokio::test(flavor = "multi_thread")]
+async fn additional_css_pages_match_php() {
+    use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
@@ -5089,6 +5100,32 @@ async fn pages_of_options_stored_with_autoload_off_match_php() {
     let golden = include_str!("../tests/golden/pages-autoload-off.tsv");
     assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
     assert_eq!(golden.lines().count(), 17);
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let css = include_str!("../../../reference/pages/custom-css.sql");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(css))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    saves_changed();
+    let golden = include_str!("../tests/golden/pages-custom-css.tsv");
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
+    assert_eq!(golden.lines().count(), 18);
+    // The embed page prints no Additional CSS (its random IDs keep it out of
+    // the golden), nor does a login screen.
+    let named =
+        "theme_mods_twentytwentyfive=a%3A1%3A%7Bs%3A18%3A%22custom_css_post_id%22%3Bi%3A7401%3B%7D";
+    let site = Arc::new(site_with_options(hyscribe_testkit::saves::name(), named).await);
+    for path in ["/?p=1&embed=true", "/wp-login.php"] {
+        let reply = answer_with(router(site.clone()), "GET", path, "").await;
+        assert!(!reply.body.contains(".a > .b"), "{path}");
+        assert!(!reply.body.contains("wp-custom-css"), "{path}");
+    }
 }
 
 /// The pages of `reference/pages/rendered.list` over the posts of
@@ -5888,7 +5925,14 @@ pub(crate) fn saves_changed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn pages_keep_to_their_query_budgets() {
     use std::sync::atomic::Ordering::Relaxed;
-    let site = oracle_site().await;
+    // The theme mods keep `custom_css_post_id` -1 once a page looked up the
+    // Additional CSS and found none, as PHP keeps it: the pages cost no
+    // query for it after the first.
+    let unlooked = oracle_site().await;
+    let mut site = oracle_site().await;
+    let mods = b"a:1:{s:18:\"custom_css_post_id\";i:-1;}".to_vec();
+    let options = Arc::make_mut(&mut Arc::get_mut(&mut site).unwrap().options);
+    options.insert("theme_mods_twentytwentyfive".into(), mods);
     for (uri, budget) in [
         ("/", 15),
         ("/?p=1", 20),
@@ -5902,6 +5946,11 @@ async fn pages_keep_to_their_query_budgets() {
         let waited = site.waits.load(Relaxed);
         assert!(waited <= budget, "{uri}: {waited} queries, budget {budget}");
     }
+    // Until then it costs the one query PHP makes, for the newest post named
+    // for the theme.
+    unlooked.waits.store(0, Relaxed);
+    assert_eq!(request(&unlooked, "GET", "/").await.status, StatusCode::OK);
+    assert_eq!(unlooked.waits.load(Relaxed), 16);
 }
 
 /// Through every layer: a `501` without a body or a type of its own becomes

@@ -34,6 +34,8 @@ exclude_re = [
     "hyscribe-render/src/site\\.rs:.*replace Site::(post_types|taxonomies) -> &\\[crate::types::(PostType|Taxonomy)\\] with Vec::leak\\(Vec::new\\(\\)\\)",
     # render Site: a site without extensions prints no script, an empty list.
     "hyscribe-render/src/site\\.rs:.*replace Site::extension_scripts -> Vec<u8> with vec!\\[\\]",
+    # render Site: a site with no Additional CSS post answers an empty content, which is what `vec![]` gives.
+    "hyscribe-render/src/site\\.rs:.*replace Site::custom_css_post -> Vec<u8> with vec!\\[\\]",
     # render Site: both expressions return a fresh Arc containing an empty vector.
     "hyscribe-render/src/site\\.rs:.*replace Site::registered_templates -> Arc<Vec<hyscribe_model::block_templates::RegisteredTemplate>> with Arc::new\\(vec!\\[\\]\\)$",
     # An admin site without extensions adds no widgets or admin bar items.

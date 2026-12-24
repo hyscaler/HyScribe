@@ -6,6 +6,8 @@
 //! taxonomy and user grants; here a post is read of a readable type, a user
 //! when public on the site, and a list up to its `number`.
 
+use std::collections::{HashMap, HashSet};
+
 use hyscribe_ext::lists::{MOST, UserList, ascending, only, page};
 use hyscribe_kses::{esc_attr, strip_tags};
 use hyscribe_model::{
@@ -52,9 +54,13 @@ pub(super) const NAMES: &[&str] = &[
     "get_terms",
     "taxonomy_exists",
     "get_taxonomy",
+    "is_taxonomy_hierarchical",
     "get_taxonomies",
     "get_object_taxonomies",
+    "get_post_types",
+    "get_post_type_object",
     "get_term_by",
+    "get_term_children",
     "user_can",
 ];
 
@@ -76,6 +82,15 @@ const CORE: [(&str, &str, &str, bool); 3] = [
     ("category", "Categories", "Category", true),
     ("post_tag", "Tags", "Tag", false),
     ("post_format", "Formats", "Format", false),
+];
+
+/// The post types core registers that an extension may read, in the order
+/// core registers them: name, label, whether `publicly_queryable` and
+/// whether hierarchical. All are public and in searches.
+const CORE_TYPES: [(&str, &str, bool, bool); 3] = [
+    ("post", "Posts", true, false),
+    ("page", "Pages", false, true),
+    ("attachment", "Media", true, false),
 ];
 
 /// Which post types an extension may read.
@@ -115,6 +130,10 @@ pub(super) fn answer(
                         b"post_content" => Ok(post.content),
                         b"post_name" => Ok(post.name),
                         b"post_mime_type" => Ok(post.mime_type.into_bytes()),
+                        b"post_date" => Ok(post.date.into_bytes()),
+                        b"post_date_gmt" => Ok(post.date_gmt.into_bytes()),
+                        b"post_modified" => Ok(post.modified.into_bytes()),
+                        b"post_modified_gmt" => Ok(post.modified_gmt.into_bytes()),
                         _ => Err(UNSERVED),
                     })
                     .transpose()?,
@@ -158,6 +177,11 @@ pub(super) fn answer(
                 b"user_nicename" => column(|user| user.nicename),
                 b"user_url" => column(|user| user.url),
                 b"user_login" => column(|user| user.login),
+                b"user_registered" | b"registered" => {
+                    Value::String(user.map_or_else(Vec::new, |user| {
+                        reads.wait(site.db.user_registered(user.id)).into_bytes()
+                    }))
+                }
                 field if NOT_META.contains(&field) => return Err(UNSERVED),
                 key => user_meta((site, reads), user.as_ref(), key),
             }
@@ -245,9 +269,16 @@ pub(super) fn answer(
                 }
             }
         }
+        ("get_term_children", [Value::Int(id), Value::String(name)]) => {
+            let taxonomy = known(reads, &String::from_utf8_lossy(name)).ok_or(UNSERVED)?;
+            term_children(reads, *id, &taxonomy)
+        }
         ("taxonomy_exists", [Value::String(name)]) => {
             Value::Bool(known(reads, &String::from_utf8_lossy(name)).is_some())
         }
+        ("is_taxonomy_hierarchical", [Value::String(name)]) => Value::Bool(
+            known(reads, &String::from_utf8_lossy(name)).is_some_and(|known| known.hierarchical),
+        ),
         ("get_taxonomy", [Value::String(name)]) => {
             known(reads, &String::from_utf8_lossy(name)).map_or(Value::Bool(false), taxonomy_value)
         }
@@ -271,6 +302,35 @@ pub(super) fn answer(
                 .into_iter()
                 .filter(|known| known.object_types.iter().any(|kind| *kind == object));
             output(of.collect(), args.get(1), false)?
+        }
+        ("get_post_types", [] | [_] | [_, _]) => {
+            let filters = match args.first() {
+                None => &[][..],
+                Some(Value::Array(filters)) => filters,
+                Some(_) => return Err(UNSERVED),
+            };
+            let mut kept = Vec::new();
+            for each in registered_types(reads)
+                .into_iter()
+                .filter(|t| readable(&t.name))
+            {
+                if type_matches(&each, filters)? {
+                    kept.push(each);
+                }
+            }
+            type_output(kept, args.get(1))?
+        }
+        // A type the extension may not read is refused, one that is none
+        // alike, so that no answer shows which types a site has.
+        ("get_post_type_object", [Value::String(name)]) => {
+            let name = String::from_utf8_lossy(name);
+            if !readable(&name) {
+                return Err(UNREADABLE);
+            }
+            registered_types(reads)
+                .into_iter()
+                .find(|known| known.name == name)
+                .map_or(Value::Bool(false), type_value)
         }
         // The `slug`, the `name` and the ID of a term, which `get_terms()` and
         // `get_term()` read the same way. Any other field finds none, as in
@@ -340,7 +400,7 @@ pub(super) fn answer(
 
 /// Fields `get_the_author_meta()` reads other than as the meta key of their
 /// name: `wp_users` columns, their short names and `WP_User`'s renamed keys.
-const NOT_META: [&[u8]; 18] = [
+const NOT_META: [&[u8]; 16] = [
     b"ID",
     b"id",
     b"user_firstname",
@@ -348,7 +408,6 @@ const NOT_META: [&[u8]; 18] = [
     b"user_description",
     b"user_pass",
     b"user_email",
-    b"user_registered",
     b"user_activation_key",
     b"user_status",
     b"login",
@@ -356,7 +415,6 @@ const NOT_META: [&[u8]; 18] = [
     b"nicename",
     b"email",
     b"url",
-    b"registered",
     b"activation_key",
     b"status",
 ];
@@ -588,6 +646,97 @@ fn output(list_of: Vec<Known>, output: Option<&Value>, keyed: bool) -> Result<Va
     }
 }
 
+/// A post type as `get_post_type_object()` answers it.
+struct KnownType {
+    name: String,
+    label: Vec<u8>,
+    public: bool,
+    queryable: bool,
+    hierarchical: bool,
+    searchable: bool,
+    builtin: bool,
+}
+
+/// The post types `get_post_types()` lists, in the order they are
+/// registered: those of [`CORE_TYPES`], then the extensions'.
+fn registered_types(reads: &Reads<'_>) -> Vec<KnownType> {
+    let core = CORE_TYPES.map(|(name, label, queryable, hierarchical)| KnownType {
+        name: name.into(),
+        label: label.into(),
+        public: true,
+        queryable,
+        hierarchical,
+        searchable: true,
+        builtin: true,
+    });
+    let own = reads.post_types().iter().map(|kind| KnownType {
+        name: kind.name.clone(),
+        label: kind.label.clone(),
+        public: kind.public,
+        queryable: kind.queryable,
+        hierarchical: kind.hierarchical,
+        searchable: !kind.exclude_from_search,
+        builtin: false,
+    });
+    core.into_iter().chain(own).collect()
+}
+
+/// The post type as the fields of `WP_Post_Type` the host reads.
+fn type_value(kind: KnownType) -> Value {
+    object(vec![
+        ("name", Value::String(kind.name.into_bytes())),
+        ("label", Value::String(kind.label)),
+        ("public", Value::Bool(kind.public)),
+        ("publicly_queryable", Value::Bool(kind.queryable)),
+        ("hierarchical", Value::Bool(kind.hierarchical)),
+        ("exclude_from_search", Value::Bool(!kind.searchable)),
+        ("_builtin", Value::Bool(kind.builtin)),
+    ])
+}
+
+/// `wp_filter_object_list( $wp_post_types, $args, 'and' )` for the boolean
+/// fields of [`type_value`].
+fn type_matches(kind: &KnownType, filters: &[(Key, Value)]) -> Result<bool, &'static str> {
+    for (key, wanted) in filters {
+        let (Key::String(key), Value::Bool(wanted)) = (key, wanted) else {
+            return Err(UNSERVED);
+        };
+        let held = match &key[..] {
+            b"public" => kind.public,
+            b"publicly_queryable" => kind.queryable,
+            b"hierarchical" => kind.hierarchical,
+            b"exclude_from_search" => !kind.searchable,
+            b"_builtin" => kind.builtin,
+            _ => return Err(UNSERVED),
+        };
+        if held != *wanted {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A list of post types as `$output` asks for it, `names` or `objects`,
+/// both keyed by name as PHP keys them.
+fn type_output(kinds: Vec<KnownType>, output: Option<&Value>) -> Result<Value, &'static str> {
+    let key = |kind: &KnownType| Key::String(kind.name.clone().into_bytes());
+    match output.map(Value::to_php_string).as_deref() {
+        None | Some(b"names") => Ok(Value::Array(
+            kinds
+                .iter()
+                .map(|kind| (key(kind), Value::String(kind.name.clone().into_bytes())))
+                .collect(),
+        )),
+        Some(b"objects") => Ok(Value::Array(
+            kinds
+                .into_iter()
+                .map(|kind| (key(&kind), type_value(kind)))
+                .collect(),
+        )),
+        Some(_) => Err(UNSERVED),
+    }
+}
+
 /// What a read of a post a visitor does not see answers.
 const HIDDEN: &str = "a visitor does not see the post";
 
@@ -732,6 +881,78 @@ pub(super) fn role_names(caps: Option<Vec<u8>>, defined: &[(Key, Value)]) -> Val
     list(roles.map(|role| Value::String(role.to_php_string())))
 }
 
+/// The most bytes of a search, a name or a slug: no column holds more.
+const MOST_TEXT: usize = 200;
+
+/// The most names or slugs one `get_terms()` call lists.
+const MOST_NAMES: usize = 100;
+
+/// A search, a name or a slug a term is compared with: UTF-8 within a
+/// column's width.
+fn term_text(text: &[u8]) -> Result<&str, &'static str> {
+    let text = std::str::from_utf8(text).map_err(|_| UNSERVED)?;
+    (text.len() <= MOST_TEXT).then_some(text).ok_or(UNSERVED)
+}
+
+/// The strings of a `name` or a `slug`, `(array) $value` of one, or a list of
+/// at most [`MOST_NAMES`]; none for what `empty()` takes for no argument.
+fn texts(value: Option<&Value>) -> Result<Vec<&[u8]>, &'static str> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::String(text)) if is_empty_string(text) => Ok(Vec::new()),
+        Some(Value::String(text)) => Ok(vec![text]),
+        Some(Value::Array(items)) if items.len() <= MOST_NAMES => items
+            .iter()
+            .map(|(_, item)| match item {
+                Value::String(text) => Ok(&text[..]),
+                _ => Err(UNSERVED),
+            })
+            .collect(),
+        Some(_) => Err(UNSERVED),
+    }
+}
+
+/// `get_term_children( $id, $taxonomy )` of a taxonomy, the IDs below `id`.
+fn term_children(reads: &Reads<'_>, id: i64, taxonomy: &Known) -> Value {
+    let terms = match taxonomy.hierarchical {
+        true => reads.taxonomy_terms(&taxonomy.name),
+        false => Vec::new(),
+    };
+    let tree: Vec<(u64, u64)> = terms.iter().map(|term| (term.id, term.parent)).collect();
+    // No term has the parent 0 or less, where PHP's hierarchy keeps none.
+    let found = descendants(u64::try_from(id).unwrap_or(0), tree);
+    list(found.into_iter().map(int))
+}
+
+/// The terms below `id` of a tree of `(id, parent)` pairs: each parent's
+/// children, in the order of their IDs, before those under them. A loop of
+/// parents is cut where it returns to a term seen.
+fn descendants(id: u64, mut tree: Vec<(u64, u64)>) -> Vec<u64> {
+    tree.sort_unstable();
+    let mut kids: HashMap<u64, Vec<u64>> = HashMap::new();
+    for (term, parent) in tree.into_iter().filter(|&(_, parent)| parent > 0) {
+        kids.entry(parent).or_default().push(term);
+    }
+    let mut found: Vec<u64> = Vec::new();
+    let mut seen = HashSet::from([id]);
+    let mut open: Vec<std::slice::Iter<'_, u64>> = Vec::new();
+    if let Some(direct) = kids.get(&id) {
+        found.extend(direct);
+        open.push(direct.iter());
+    }
+    while let Some(level) = open.last_mut() {
+        let Some(&child) = level.next() else {
+            open.pop();
+            continue;
+        };
+        if let Some(direct) = kids.get(&child).filter(|_| seen.insert(child)) {
+            found.extend(direct);
+            open.push(direct.iter());
+        }
+    }
+    found
+}
+
 /// `get_terms( $args )` of one taxonomy of [`LISTED`] or one an extension
 /// registered, and whether its `fields` asks for IDs.
 fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, bool), &'static str> {
@@ -744,7 +965,11 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
         "order",
         "fields",
         "parent",
+        "child_of",
         "include",
+        "search",
+        "slug",
+        "name",
     ];
     only(asked, &served)?;
     let get = |name| lookup(asked, name);
@@ -783,10 +1008,36 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
         Some(_) => return Err(UNSERVED),
     };
     let (number, offset) = page(asked)?;
+    // `! empty( $args['search'] )`, of at most a column's width.
+    let search = match get("search") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) if is_empty_string(text) => None,
+        Some(Value::String(text)) => Some(term_text(text)?.to_string()),
+        Some(_) => return Err(UNSERVED),
+    };
+    let child_of = match get("child_of") {
+        None | Some(Value::Null) => 0,
+        Some(Value::Int(id)) => *id,
+        Some(_) => return Err(UNSERVED),
+    };
+    let slugs = texts(get("slug"))?;
+    let slugs = slugs
+        .into_iter()
+        .map(|slug| Ok(sanitize_title(term_text(slug)?.as_bytes())));
+    let names = texts(get("name"))?;
+    let names = names.into_iter().map(|name| {
+        plain_name(term_text(name)?.as_bytes())?;
+        Ok(name.to_vec())
+    });
     let args = TermArgs {
         include,
+        exclude: Vec::new(),
         taxonomy,
         parent,
+        child_of,
+        search,
+        slugs: slugs.collect::<Result<_, &'static str>>()?,
+        names: names.collect::<Result<_, &'static str>>()?,
         number,
         offset,
         order: get("order")
@@ -794,10 +1045,36 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
             .unwrap_or(Value::String(b"ASC".to_vec())),
         orderby: get("orderby").map_or(b"name".to_vec(), Value::to_php_string),
         hide_empty: get("hide_empty").is_none_or(|hide| !hide.is_empty()),
-        ..TermArgs::default()
     };
     Ok((args, ids))
 }
 
 #[cfg(test)]
 mod tests;
+
+/// A post as `WP_Post` holds its fields, for the extension of a copy.
+pub(super) fn wp_post(post: &Post) -> Value {
+    let text = |bytes: &[u8]| Value::String(bytes.to_vec());
+    let fields = [
+        ("ID", int(post.id)),
+        ("post_author", int(post.author)),
+        ("post_date", text(post.date.as_bytes())),
+        ("post_date_gmt", text(post.date_gmt.as_bytes())),
+        ("post_content", text(&post.content)),
+        ("post_title", text(&post.title)),
+        ("post_excerpt", text(&post.excerpt)),
+        ("post_status", text(post.status.as_bytes())),
+        ("comment_status", text(post.comment_status.as_bytes())),
+        ("ping_status", text(post.ping_status.as_bytes())),
+        ("post_password", text(&post.password)),
+        ("post_name", text(&post.name)),
+        ("post_modified", text(post.modified.as_bytes())),
+        ("post_modified_gmt", text(post.modified_gmt.as_bytes())),
+        ("post_parent", int(post.parent)),
+        ("menu_order", Value::Int(post.menu_order)),
+        ("post_type", text(post.post_type.as_bytes())),
+        ("post_mime_type", text(post.mime_type.as_bytes())),
+    ];
+    let keyed = |(key, value): (&str, Value)| (Key::String(key.as_bytes().to_vec()), value);
+    Value::Array(fields.into_iter().map(keyed).collect())
+}

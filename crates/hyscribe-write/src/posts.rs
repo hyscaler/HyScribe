@@ -32,8 +32,8 @@ pub use autosave::{Revisioned, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
 pub use fired::wp_post;
 pub use registered::{
-    PostType, Prepared, Removal, wp_insert_page_data, wp_insert_post_data,
-    wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
+    PostType, Prepared, Removal, wp_insert_core_post_data, wp_insert_page_data,
+    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
 pub(crate) use trash::delete_term_menu_items;
 pub use trash::{
@@ -508,8 +508,9 @@ pub fn custom_css_none_kept(mods: &[(Key, Value)]) -> bool {
 }
 
 /// `wp_get_custom_css_post()`'s lookup for the active theme `stylesheet`
-/// (named `name`), kept in its theme mod `custom_css_post_id`: `-1` once
-/// it found no `custom_css` post. Finding one is not ported.
+/// (named `name`), kept in its theme mod `custom_css_post_id`: the ID of
+/// the newest `custom_css` post named for the theme, `-1` once it found
+/// none.
 pub async fn custom_css_post_lookup(
     write: &mut Write<'_>,
     stylesheet: &str,
@@ -534,15 +535,15 @@ pub async fn custom_css_post_lookup(
     if kept {
         return Ok(());
     }
-    if write
-        .post_name_used(&sanitize_title(stylesheet.as_bytes()), "custom_css", 0)
-        .await?
-    {
-        return Err(Error::Unported("a custom CSS post"));
-    }
+    let post = write
+        .custom_css_post_id(&sanitize_title(stylesheet.as_bytes()))
+        .await?;
+    let post = post.map_or(Value::Int(-1), |id| {
+        Value::Int(i64::try_from(id).unwrap_or(i64::MAX))
+    });
     match mods.iter_mut().find(|(k, _)| *k == key) {
-        Some((_, value)) => *value = Value::Int(-1),
-        None => mods.push((key, Value::Int(-1))),
+        Some((_, value)) => *value = post,
+        None => mods.push((key, post)),
     }
     crate::options::update_option(
         write,

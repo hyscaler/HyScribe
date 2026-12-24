@@ -289,6 +289,20 @@ pub async fn wp_insert_page_data(
     prepare(write, ctx, args, None, None).await
 }
 
+/// `wp_insert_post( $postarr )` of a new post or page for the user acting,
+/// `args.post_type` which of the two, up to its `wp_insert_post_data` filter:
+/// its categories and tags as the save sets them.
+pub async fn wp_insert_core_post_data(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    args: PostArgs,
+) -> Result<Prepared> {
+    if !["post", "page"].contains(&args.post_type.as_str()) {
+        return Err(Error::Unported("a type other than post and page"));
+    }
+    prepare(write, ctx, args, None, None).await
+}
+
 /// `wp_update_post( $postarr )` of post `id` of `post_type`, `change` setting
 /// the fields `$postarr` gives, up to its `wp_insert_post_data` filter.
 pub async fn wp_update_post_data(

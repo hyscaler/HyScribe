@@ -2784,6 +2784,65 @@ async fn the_upgrade_statements_read_and_write_the_options() {
     assert!(write.has_links().await.unwrap());
 }
 
+/// The statements of `hyscribe search-replace`: every column's read runs,
+/// the pattern matches literally, rows come in ID order after a given one,
+/// and a write reads back, all rolled back.
+#[tokio::test]
+async fn the_search_replace_statements_read_and_write_each_column() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    for column in SEARCH_COLUMNS {
+        let none = ("hyscribe-no-such-text", "hyscribe-no-such-text");
+        assert!(
+            write
+                .rows_holding(column, none, 0, 5)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let column = |name: &str| SEARCH_COLUMNS.iter().find(|c| c.column == name).unwrap();
+    assert!(column("guid").identity);
+    assert!(!column("post_content").identity);
+    let content = column("post_content");
+    let welcome = ("welcome to wordpress", "welcome to wordpress");
+    let found = write.rows_holding(content, welcome, 0, 10).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, 1);
+    assert!(String::from_utf8_lossy(&found[0].1).contains("Welcome to WordPress"));
+    assert!(
+        write
+            .rows_holding(content, welcome, 1, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let title = column("post_title");
+    assert_eq!(write.set_column(title, 1, b"50%_|x").await.unwrap(), 1);
+    let literal = |text| (text, text);
+    let held = |rows: Vec<(u64, Vec<u8>)>| rows.into_iter().map(|row| row.0).collect::<Vec<_>>();
+    for (text, ids) in [
+        ("0%_|x", vec![1]),
+        ("5_", vec![]),
+        ("%", vec![1]),
+        ("|", vec![1]),
+    ] {
+        let rows = write
+            .rows_holding(title, literal(text), 0, 10)
+            .await
+            .unwrap();
+        assert_eq!(held(rows), ids, "{text}");
+    }
+    let rows = write
+        .rows_holding(title, literal("0%_|x"), 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(rows[0].1, b"50%_|x");
+    let many = write.rows_holding(title, literal("a"), 0, 1).await.unwrap();
+    assert_eq!(many.len(), 1);
+}
+
 /// Comments of every type and status, as `reference/comment-types/golden.sh`
 /// has PHP 7.2 read them: notes and reactions are left out of the comment
 /// template, the feeds, the latest comments, the counts, the pending counts,
@@ -3063,4 +3122,37 @@ async fn options_stored_with_autoload_off_are_loaded_when_the_host_reads_them() 
     db.flush();
     let options = db.autoload_options().await.unwrap();
     assert_eq!(options["page_on_front"], b"direct");
+}
+
+/// The newest `custom_css` post of the theme's name, of any status.
+#[tokio::test]
+async fn finds_the_newest_additional_css_post() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let css = |name: &str, date: &str| PostFields {
+        post_type: "custom_css".into(),
+        status: "draft".into(),
+        name: name.as_bytes().to_vec(),
+        date: date.into(),
+        ..hello()
+    };
+    assert_eq!(write.custom_css_post_id(b"themeq").await.unwrap(), None);
+    let old = write
+        .insert_post(&css("themeq", "2020-01-01 00:00:00"))
+        .await
+        .unwrap();
+    let new = write
+        .insert_post(&css("themeq", "2021-01-01 00:00:00"))
+        .await
+        .unwrap();
+    write
+        .insert_post(&css("other", "2022-01-01 00:00:00"))
+        .await
+        .unwrap();
+    assert_ne!(old, new);
+    assert_eq!(
+        write.custom_css_post_id(b"themeq").await.unwrap(),
+        Some(new)
+    );
 }

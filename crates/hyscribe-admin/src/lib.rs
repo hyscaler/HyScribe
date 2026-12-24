@@ -24,6 +24,7 @@ pub mod nav_menus;
 pub mod own_taxonomies;
 pub mod own_types;
 pub mod page;
+pub mod plugin_delete;
 pub mod plugin_install;
 pub mod plugin_permissions;
 pub mod plugins;

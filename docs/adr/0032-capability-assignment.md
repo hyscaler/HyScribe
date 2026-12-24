@@ -66,6 +66,8 @@ Each item, refused:
 | `roles.names` | `add_role()` answers null, `remove_role()` changes nothing |
 | `roles.capabilities` | `add_cap()` and `remove_cap()` of it change nothing; a `map_meta_cap` mapping of it is dropped, so a check of the capability answers `false` for every user (no role holds a capability nobody may give) |
 | `roles.copy_from` | `roles::add_from` and `roles::sync` from it answer false and change nothing (amendment 2026-12-17) |
+| `http.redirect_hosts` | `rewrite::redirect` of a location on the host goes through `wp_safe_redirect()`'s check of the site's host: hs-admin, as for any host not approved (ADR 0034) |
+| `comments.client` | `preprocess_comment` and `pre_comment_approved` are handed the comment's data without `comment_author_IP` (ADR 0034) |
 | `http.hosts` | the request answers PHP's `WP_Error` for a blocked host, `http_request_failed` with "User has blocked requests through HTTP.", as `WP_HTTP_BLOCK_EXTERNAL` answers |
 | `request.client` | the address, user agent and referer answer empty, as PHP answers when `$_SERVER` lacks them |
 | `init.reads` | `transients::get` and `db::query` in `init` answer `failed` as they always did there ("runs in a request, not in init") |

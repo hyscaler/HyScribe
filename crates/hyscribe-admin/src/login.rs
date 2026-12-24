@@ -583,6 +583,7 @@ impl Frame<'_> {
             Core::at(99, || icons.into_bytes()),
             Core::at(100, || login_style(&admin_url).into_bytes()),
         ];
+        hyscribe_model::hooks::do_action("login_enqueue_scripts", &[]);
         bytes.extend(do_action_printing("login_head", &[], head));
         for script in self.scripts {
             assets.enqueue_script(script);

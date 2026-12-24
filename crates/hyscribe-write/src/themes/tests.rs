@@ -57,7 +57,7 @@ async fn check_case<T>(
 
 /// The next load of a site whose active theme is `theme`.
 async fn next_load(write: &mut Write<'_>, theme: (&str, &str)) {
-    if after_switch_theme(write, theme.0, theme.1, Registered::default())
+    if after_switch_theme(write, theme.0, theme.1, Registered::default(), None)
         .await
         .unwrap()
     {
@@ -538,7 +538,7 @@ async fn odd_sites_are_php_s() {
 async fn no_switch_leaves_the_next_load_alone() {
     rolled_back(async |write| {
         assert!(
-            !after_switch_theme(write, FIVE.0, FIVE.1, Registered::default())
+            !after_switch_theme(write, FIVE.0, FIVE.1, Registered::default(), None)
                 .await
                 .unwrap()
         );
@@ -551,7 +551,7 @@ async fn no_switch_leaves_the_next_load_alone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn each_statement_can_fail() {
     let load = async |write: &mut Write<'_>, theme: (&str, &str)| -> Result<(), crate::Error> {
-        if after_switch_theme(write, theme.0, theme.1, Registered::default()).await? {
+        if after_switch_theme(write, theme.0, theme.1, Registered::default(), None).await? {
             theme_switch_done(write).await?;
         }
         Ok(())
@@ -656,7 +656,7 @@ async fn what_is_not_ported_is_refused() {
         switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new())))
             .await
             .unwrap();
-        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default()).await;
+        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), None).await;
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
@@ -682,7 +682,7 @@ async fn what_is_not_ported_is_refused() {
         update_option(write, "theme_mods_twentytwentyfour", &kept, None)
             .await
             .unwrap();
-        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default()).await;
+        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), None).await;
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
@@ -695,7 +695,7 @@ async fn what_is_not_ported_is_refused() {
         switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new())))
             .await
             .unwrap();
-        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default()).await;
+        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), None).await;
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
@@ -772,7 +772,7 @@ async fn next_load_of(
     sidebars: &[String],
 ) {
     let registered = Registered { menus, sidebars };
-    if after_switch_theme(write, theme.0, theme.1, registered)
+    if after_switch_theme(write, theme.0, theme.1, registered, None)
         .await
         .unwrap()
     {
@@ -968,7 +968,7 @@ async fn odd_menu_locations_are_refused() {
         update_option(write, "theme_switched", &text("twentytwentyfive"), None)
             .await
             .unwrap();
-        let refused = after_switch_theme(write, FIVE.0, FIVE.1, Registered::default()).await;
+        let refused = after_switch_theme(write, FIVE.0, FIVE.1, Registered::default(), None).await;
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
@@ -1181,4 +1181,108 @@ async fn listing_an_extension_s_widgets_fails_with_the_database() {
         },
     )
     .await;
+}
+
+/// The calls an extension's callbacks on the theme switch actions got.
+#[derive(Default)]
+struct Switches(std::sync::Mutex<Vec<(String, Vec<Value>)>>);
+
+impl hyscribe_model::hooks::Dispatch for Switches {
+    fn attached(&self, hook: &str) -> bool {
+        matches!(hook, "switch_theme" | "after_switch_theme")
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        let mut seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        seen.push((hook.to_string(), args.to_vec()));
+    }
+}
+
+/// `switch_theme` is handed the new theme's name, and the new and old
+/// themes as their stylesheet and name; `after_switch_theme` on the next
+/// load the old theme's name and the old theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn extensions_hear_the_switch_and_the_next_load() {
+    let seen = std::sync::Arc::new(Switches::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    rolled_back(async |write| {
+        base(write).await;
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new())))
+                .await
+                .unwrap();
+            assert!(
+                after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), Some(FIVE.1))
+                    .await
+                    .unwrap()
+            );
+        })
+        .await;
+    })
+    .await;
+    let calls = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let theme = |(stylesheet, name): (&str, &str)| {
+        Value::Array(vec![
+            (Key::String(b"stylesheet".to_vec()), text(stylesheet)),
+            (Key::String(b"name".to_vec()), text(name)),
+        ])
+    };
+    assert_eq!(calls[0].0, "switch_theme");
+    assert_eq!(calls[0].1, [text(FOUR.1), theme(FOUR), theme(FIVE)]);
+    let after: Vec<_> = calls
+        .iter()
+        .filter(|c| c.0 == "after_switch_theme")
+        .collect();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].1, [text(FIVE.1), theme(FIVE)]);
+}
+
+/// Counts the actions no callback is attached to.
+#[derive(Default)]
+struct Counting(std::sync::Mutex<Vec<String>>);
+
+impl hyscribe_model::hooks::Dispatch for Counting {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn counted(&self, hook: &str, _: &[Value]) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(hook.to_string());
+    }
+}
+
+/// A switch and a next load with no callback on the actions count each
+/// action once, though the later one is told in two parts.
+#[tokio::test(flavor = "multi_thread")]
+async fn unattached_switch_actions_are_counted_once() {
+    let seen = std::sync::Arc::new(Counting::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    rolled_back(async |write| {
+        base(write).await;
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new())))
+                .await
+                .unwrap();
+            after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), None)
+                .await
+                .unwrap();
+        })
+        .await;
+    })
+    .await;
+    let counted = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(counted, ["switch_theme", "after_switch_theme"]);
 }

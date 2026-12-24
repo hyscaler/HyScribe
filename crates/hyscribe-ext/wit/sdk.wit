@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-/// HyScribe's extension SDK 0.9 (ADR 0022): what a plugin or theme component
+/// HyScribe's extension SDK 0.10 (ADR 0022): what a plugin or theme component
 /// imports from the host and exports to it. Every import is checked against
 /// the extension's manifest on every call; nothing is granted by default.
 /// Each minor version only adds to the one before, whose interfaces the
@@ -39,7 +39,13 @@
 /// - `roles`' `editable`, which needs `[roles] editable`
 /// - `files`, a file of a granted folder sent as the answer
 /// - `images`, the image editor
-package hyscribe:sdk@0.9.0;
+///
+/// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status`, and
+/// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`. Its
+/// manifest also names host patterns in `[http] hosts`, `[http]
+/// redirect_hosts` and `[comments] client`. An addition to this version is a
+/// function in an interface below and a line of the host's linker.
+package hyscribe:sdk@0.10.0;
 
 interface types {
     /// The kind of a PHP value.
@@ -1206,6 +1212,36 @@ interface uploads {
     /// fired. The attachment's ID, or PHP's `WP_Error` message. A parent
     /// needs a user who may edit it.
     media-handle-upload: func(tmp-name: string, post-id: u64) -> result<result<u64, string>, sdk-error>;
+    /// `wp_handle_sideload( array( 'name' => $name, 'tmp_name' => <bytes> ),
+    /// array( 'test_form' => false ) )` (0.10, `[uploads] sideload`): the
+    /// bytes kept in `folder`, one of `[uploads] folders` or below it (never
+    /// empty), as an upload is kept: `wp_handle_sideload_prefilter`, the
+    /// size against `UPLOAD_MAX_SIZE`, the real type against the name, no type
+    /// that runs, `wp_handle_upload` fired with the context `sideload`, and a
+    /// sanitized name made unique. A user without `unfiltered_html` keeps no
+    /// HTML or SVG, and none is kept without `unfiltered_upload` that the
+    /// media library would refuse. Answers `file` (within the uploads
+    /// folder), `url` and `type` as JSON, or PHP's `error` message. Served
+    /// wherever a request or an action runs, as the user acting or no one;
+    /// at most 10 files and 16 MiB of a request, counted with the files the
+    /// request keeps.
+    sideload: func(folder: string, name: string, bytes: list<u8>) -> result<result<string, string>, sdk-error>;
+    /// `bytes` written as `path` (0.10, `[uploads] write`), replacing the file
+    /// there, for the web to read from the uploads folder: a file right
+    /// inside one of `[uploads] folders`, of a type the manifest's `write`
+    /// names, which the administrator approved type by type (`css`, `js`,
+    /// `json`, `txt`, `csv`, `map`; never HTML, SVG, XML, PHP or a name
+    /// starting with a dot). The host sends such a file with its own type
+    /// and `X-Content-Type-Options: nosniff`. At most 4 MiB a file, 256
+    /// files and 32 MiB in all the extension's folders, and a request writes
+    /// at most 16 MiB; a file holding the bytes already is left alone. It
+    /// answers whether it wrote. Files are not removed with the extension:
+    /// `uninstall` deletes its own with `delete-file`. Not served with a
+    /// bucket for the uploads.
+    put-file: func(path: string, bytes: list<u8>) -> result<bool, sdk-error>;
+    /// The file `path` deleted (0.10), of a type `[uploads] write` names, in
+    /// a folder the manifest grants: whether a plain file was there.
+    delete-file: func(path: string) -> result<bool, sdk-error>;
 }
 
 /// The cookies and headers of the request and of its answer (0.9), behind
@@ -1252,6 +1288,13 @@ interface comments {
     /// code of the `WP_Error` PHP answers (`comment_duplicate`,
     /// `comment_flood`).
     new: func(commentdata: string) -> result<result<u64, string>, sdk-error>;
+    /// `wp_set_comment_status( $id, $status )` (0.10, `[comments] status`),
+    /// `status` being `hold`, `approve`, `spam` or `trash`: whether the
+    /// status changed. Only for a signed in user who may edit that very
+    /// comment (`edit_comment`), never a visitor or the cron; notes and
+    /// reactions are not served. Fires `transition_comment_status` as every
+    /// status change of the host does.
+    set-status: func(id: u64, status: string) -> result<bool, sdk-error>;
 }
 
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and

@@ -29,6 +29,6 @@ pub use protocol::{
 };
 pub use strip::{collapse_breaks, strip_tags, wp_strip_all_tags};
 pub use url::{
-    Parts, deep_replace, esc_url, esc_url_protocols, esc_url_raw, parse_url, url_host, url_query,
-    url_scheme, wp_parse_url,
+    Parts, deep_replace, esc_url, esc_url_protocols, esc_url_raw, esc_url_raw_protocols, parse_url,
+    url_host, url_query, url_scheme, wp_parse_url,
 };

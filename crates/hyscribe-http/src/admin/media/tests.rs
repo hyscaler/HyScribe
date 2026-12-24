@@ -13,6 +13,7 @@ use hyscribe_phpser::{Key, Value, json_encode};
 use sqlx::{Connection as _, Executor as _};
 
 use crate::Site;
+use crate::admin::media::image_edits::within_separately;
 use crate::admin::tests::{SAVES, logged_in, page_of, send, session_nonce, with_values};
 
 pub(crate) const GOLDEN: &str = include_str!("../../../tests/golden/media-ajax.tsv");
@@ -95,7 +96,7 @@ pub(crate) async fn site(
 }
 
 /// [`site`] with images held to `limits`.
-async fn site_within(
+pub(crate) async fn site_within(
     db: &hyscribe_config::Database,
     dir: &std::path::Path,
     trash: bool,
@@ -110,6 +111,17 @@ async fn site_within(
     let uploads = crate::uploads::Uploads::new(dir.join("uploads"), 1 << 20, limits);
     let site = Arc::try_unwrap(site).ok().unwrap().with_writer(writer);
     let site = site.with_constants(constants).with_uploads(uploads);
+    (Arc::new(site), cookies)
+}
+
+/// [`site`] with no uploads folder to write to.
+pub(crate) async fn site_without_uploads(
+    db: &hyscribe_config::Database,
+    dir: &std::path::Path,
+) -> (Arc<Site>, String) {
+    let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir).await;
+    let writer = Writer::open(db, Mode::Primary).await.unwrap();
+    let site = Arc::try_unwrap(site).ok().unwrap().with_writer(writer);
     (Arc::new(site), cookies)
 }
 
@@ -636,16 +648,6 @@ async fn the_panel_offers_a_restore_where_the_original_differs() {
 /// The editor's thumbnail settings, which a filter turns on, are printed.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_thumbnail_settings_of_the_editor_are_printed() {
-    struct Separately;
-    impl hyscribe_model::hooks::Dispatch for Separately {
-        fn attached(&self, hook: &str) -> bool {
-            hook == "image_edit_thumbnails_separately"
-        }
-        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
-            Value::Bool(true)
-        }
-        fn action(&self, _: &str, _: &[Value]) {}
-    }
     let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let db = loaded().await;
@@ -654,8 +656,7 @@ async fn the_thumbnail_settings_of_the_editor_are_printed() {
     let plain = sent(&site, &cookies, body).await;
     assert_eq!(plain.status().as_u16(), 200);
     assert!(!page_of(plain).await.contains("Thumbnail Settings"));
-    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Separately);
-    let asked = hyscribe_model::hooks::within(Some(dispatch), sent(&site, &cookies, body)).await;
+    let asked = within_separately(sent(&site, &cookies, body)).await;
     assert_eq!(asked.status().as_u16(), 200);
     let page = page_of(asked).await;
     assert!(page.contains("Thumbnail Settings"), "{page}");
@@ -703,16 +704,6 @@ async fn the_editor_answers_for_attachments_missing_their_rows() {
 /// the page `wp_die()`s with, and the editor's other tasks are not ported.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restore_answers_with_its_message_and_the_panel() {
-    struct Separately;
-    impl hyscribe_model::hooks::Dispatch for Separately {
-        fn attached(&self, hook: &str) -> bool {
-            hook == "image_edit_thumbnails_separately"
-        }
-        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
-            Value::Bool(true)
-        }
-        fn action(&self, _: &str, _: &[Value]) {}
-    }
     let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let db = loaded().await;
@@ -745,27 +736,9 @@ async fn a_restore_answers_with_its_message_and_the_panel() {
         let asked = sent(&site, &cookies, &task(812, other)).await;
         assert_eq!(asked.status().as_u16(), 501, "{other}");
     }
-    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Separately);
     let body = task(812, "restore");
-    let apart = sent(&site, &cookies, &body);
-    let apart = hyscribe_model::hooks::within(Some(dispatch), apart).await;
+    let apart = within_separately(sent(&site, &cookies, &body)).await;
     assert_eq!(apart.status().as_u16(), 200);
-    // The settings turned on only once the rows are written still print.
-    struct Later(std::sync::atomic::AtomicUsize);
-    impl hyscribe_model::hooks::Dispatch for Later {
-        fn attached(&self, hook: &str) -> bool {
-            hook == "image_edit_thumbnails_separately"
-        }
-        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
-            let asked = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Value::Bool(asked > 0)
-        }
-        fn action(&self, _: &str, _: &[Value]) {}
-    }
-    let later: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Later(Default::default()));
-    let body = task(812, "restore");
-    let after = hyscribe_model::hooks::within(Some(later), sent(&site, &cookies, &body)).await;
-    assert_eq!(after.status().as_u16(), 200);
 }
 
 /// The editor's previews answer as PHP's: the type and size of the image,

@@ -17,7 +17,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string};
 use super::avatar::{Subject, get_avatar};
 use super::{
     Context, comment_author, comment_author_link, comment_author_url, comment_link_at,
-    comment_text, edit_comment_link, reply_link_to,
+    comment_text, edit_comment_link, get_comment_date, get_comment_time, reply_link_to,
 };
 use crate::classic::Unserved;
 use crate::comments::get_comment_class;
@@ -297,14 +297,22 @@ const GETS: [&str; 11] = [
     "get_avatar",
 ];
 
-/// Whether `name` is a tag of the current comment that prints.
-pub(crate) fn prints(name: &str) -> bool {
-    PRINTS.contains(&name)
+/// Whether a list's callback is printing a comment, which the comment tags
+/// are served for; outside one they are the page's own.
+fn listing() -> bool {
+    STATE.with(|state| state.borrow().current.is_some())
 }
 
-/// Whether `name` is a tag of the current comment that answers a value.
-pub(crate) fn gets(name: &str) -> bool {
-    GETS.contains(&name)
+/// Whether `name` is a tag of the current comment that prints.
+pub(crate) fn prints(name: &str) -> bool {
+    listing() && PRINTS.contains(&name)
+}
+
+/// Whether `name` with `args` is a tag of the current comment that answers
+/// a value; `get_avatar()` of a user or an address is the page's own.
+pub(crate) fn gets(name: &str, args: &[Value]) -> bool {
+    let of_comment = name != "get_avatar" || matches!(args.first(), Some(Value::Array(_)));
+    listing() && of_comment && GETS.contains(&name)
 }
 
 /// The comment tag `name` that prints, over the current comment.
@@ -406,14 +414,20 @@ fn when(
     (time, format): (bool, Option<&Value>),
 ) -> Vec<u8> {
     let given = format.map(Value::to_php_string).unwrap_or_default();
-    let format = if is_empty_string(&given) {
+    let used = if is_empty_string(&given) {
         let option = if time { "time_format" } else { "date_format" };
         context.site.option(option).unwrap_or_default()
     } else {
-        given
+        given.clone()
     };
-    let format = String::from_utf8_lossy(&format);
-    date::format(&format, &comment.date, context.zone()).into_bytes()
+    let used = String::from_utf8_lossy(&used);
+    let shown = date::format(&used, &comment.date, context.zone()).into_bytes();
+    // Through the extensions' filters, as the comment blocks and lists are.
+    if time {
+        get_comment_time(comment, &given, shown)
+    } else {
+        get_comment_date(comment, &given, shown)
+    }
 }
 
 /// `comment_class( $css_class, $comment )` as it prints, counting on the

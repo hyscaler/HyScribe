@@ -1930,8 +1930,8 @@ fn plugin_grants() {
     let manifest = String::from_utf8(manifest.to_vec()).unwrap();
     let requiring = manifest
         .replacen(
-            "sdk = \"0.9\"",
-            "sdk = \"0.9\"\nrequires = [\"capabilities.mail\"]",
+            "sdk = \"0.10\"",
+            "sdk = \"0.10\"\nrequires = [\"capabilities.mail\"]",
             1,
         )
         .replacen("version = \"0.1.0\"", "version = \"0.2.0\"", 1);
@@ -2075,7 +2075,7 @@ fn plugin_install_signatures() {
     let path = file.to_str().unwrap();
     let minisig = home.join("hyscribe-test-0.1.0.hyx.minisig");
     let claim = format!(
-        "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.9 sha256={sha} signed=1800000000"
+        "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.10 sha256={sha} signed=1800000000"
     );
     let sign = |seed: u8, comment: &str| {
         std::fs::write(&minisig, Key(seed).sign(&package, comment)).unwrap();
@@ -3531,6 +3531,270 @@ fn upgrade_brings_the_database_to_7_2() {
     let root = run_as(&["upgrade"], site_env(home), home, 0, child_server());
     assert!(root.err.starts_with("error: refusing to run as root"));
     load("7.1.3-upgraded-7.2");
+}
+
+/// `hyscribe search-replace` over a site that holds its old address in
+/// plain, serialized and JSON values, in more rows than one transaction
+/// takes: a dry run writes nothing, `--apply` rewrites with the right
+/// lengths and leaves `guid` and what does not decode alone.
+#[test]
+fn search_replace_moves_the_addresses_of_a_site() {
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let digits = "(SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 \
+                  UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL \
+                  SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
+    let bulk = format!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         SELECT 1, 'hs_bulk', CONCAT('http://old.test/', a.d + 10 * b.d + 100 * c.d + 1000 * e.d) \
+         FROM {digits} a, {digits} b, {digits} c, {digits} e \
+         WHERE a.d + 10 * b.d + 100 * c.d + 1000 * e.d < 1203"
+    );
+    let bad = "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+        SELECT 1, 'hs_bad', 'a:1:{s:1:\"a\";s:20:\"http://old.test/xyz\";}' FROM \
+        (SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL \
+         SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL \
+         SELECT 8 UNION ALL SELECT 9 UNION ALL SELECT 10 UNION ALL SELECT 11) twelve";
+    let meta = r#"INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES
+        (1, 'hs_plain', 'Visit http://old.test/a and http://old.test/b'),
+        (1, 'hs_ser', 'a:1:{s:1:"u";s:19:"http://old.test/abc";}'),
+        (1, 'hs_json', '{"u":"http:\\/\\/old.test\\/a"}'),
+        (1, 'hs_upper', 'HTTP://OLD.TEST/x')"#;
+    saves_with(&[
+        meta.into(),
+        bulk,
+        bad.into(),
+        "UPDATE wp_posts SET post_content = 'Go <a href=\"http://old.test/p\">here</a>', \
+         guid = 'http://old.test/?p=1' WHERE ID = 1"
+            .into(),
+        "UPDATE wp_options SET option_value = 'http://old.test' \
+         WHERE option_name IN ('home', 'siteurl')"
+            .into(),
+        r#"INSERT INTO wp_options (option_name, option_value, autoload) VALUES
+        ('hs_ser_opt', 'a:1:{s:1:"h";s:15:"http://old.test";}', 'no')"#
+            .into(),
+    ]);
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let search = |args: &[&str], extra: &[(&str, &str)]| {
+        let mut env = site_env(home);
+        env.insert("DB_NAME".into(), "wordpress_saves".into());
+        env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let args: Vec<&str> = ["search-replace"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect();
+        run_as(&args, env, home, USER, child_server())
+    };
+    let primary = [("MODE", "primary")];
+    let old = "http://old.test";
+    let new = "https://new.test";
+    let value = |key: &str| {
+        let sql = format!("SELECT meta_value FROM wp_postmeta WHERE meta_key = '{key}'");
+        saves_scalar(&sql).unwrap()
+    };
+    let count = |sql: &str| saves_scalar(sql).unwrap();
+
+    let shadow = search(&[old, new, "--apply"], &[]);
+    assert_eq!(
+        shadow.err,
+        "error: shadow mode writes nothing: set MODE=primary to search and replace\n"
+    );
+    assert_eq!(shadow.code, 1);
+
+    let dry = search(&[old, new], &primary);
+    assert_eq!(dry.code, 0, "{}", dry.err);
+    assert!(
+        dry.out
+            .contains("wp_postmeta.meta_value: 1206 rows, 1207 replacements\n"),
+        "{}",
+        dry.out
+    );
+    assert!(
+        dry.out
+            .contains("wp_posts.post_content: 1 rows, 1 replacements\n")
+    );
+    assert!(
+        dry.out
+            .contains("wp_options.option_value: 3 rows, 3 replacements\n")
+    );
+    assert!(!dry.out.contains("guid"));
+    assert!(
+        dry.out
+            .contains("  12 values hold the address where it cannot be rewritten safely")
+    );
+    assert!(dry.out.contains(" and 2 more\n"), "{}", dry.out);
+    assert!(
+        dry.out
+            .contains("Total: 1210 rows, 1211 replacements, 12 values left as they are.\n")
+    );
+    assert!(
+        dry.out
+            .ends_with("Run again with --apply to write these changes.\n")
+    );
+    assert_eq!(
+        value("hs_ser"),
+        "a:1:{s:1:\"u\";s:19:\"http://old.test/abc\";}"
+    );
+    assert_eq!(
+        count("SELECT option_value FROM wp_options WHERE option_name = 'home'"),
+        old
+    );
+
+    let only = search(
+        &[old, new, "--skip-columns", "meta_value,post_content"],
+        &primary,
+    );
+    assert!(
+        only.out
+            .contains("Total: 3 rows, 3 replacements, 0 values left as they are.\n"),
+        "{}",
+        only.out
+    );
+    let option = search(&[old, new, "--tables", "wp_options,users"], &primary);
+    assert!(
+        option
+            .out
+            .contains("Total: 3 rows, 3 replacements, 0 values"),
+        "{}",
+        option.out
+    );
+
+    let applied = search(&[old, new, "--apply"], &primary);
+    assert_eq!(applied.code, 0, "{}", applied.err);
+    assert!(
+        applied
+            .out
+            .contains("Total: 1210 rows, 1211 replacements, 12 values left as they are.\n")
+    );
+    assert!(
+        applied
+            .out
+            .ends_with("Written. The service's object cache is emptied on its next read.\n")
+    );
+    assert_eq!(
+        value("hs_plain"),
+        "Visit https://new.test/a and https://new.test/b"
+    );
+    assert_eq!(
+        value("hs_ser"),
+        "a:1:{s:1:\"u\";s:20:\"https://new.test/abc\";}"
+    );
+    assert_eq!(value("hs_json"), "{\"u\":\"https:\\/\\/new.test\\/a\"}");
+    assert_eq!(value("hs_upper"), "HTTP://OLD.TEST/x");
+    assert_eq!(
+        count(
+            "SELECT COUNT(*) FROM wp_postmeta WHERE meta_key = 'hs_bulk' \
+               AND meta_value LIKE 'https://new.test/%'"
+        ),
+        "1203"
+    );
+    assert_eq!(
+        count(
+            "SELECT COUNT(*) FROM wp_postmeta WHERE meta_key = 'hs_bad' \
+               AND meta_value LIKE '%http://old.test/xyz%'"
+        ),
+        "12"
+    );
+    assert_eq!(
+        count("SELECT option_value FROM wp_options WHERE option_name = 'siteurl'"),
+        new
+    );
+    assert_eq!(
+        count("SELECT option_value FROM wp_options WHERE option_name = 'hs_ser_opt'"),
+        "a:1:{s:1:\"h\";s:16:\"https://new.test\";}"
+    );
+    assert_eq!(
+        count("SELECT guid FROM wp_posts WHERE ID = 1"),
+        "http://old.test/?p=1"
+    );
+
+    let guid = search(
+        &[old, new, "--apply", "--include-guid", "--tables", "posts"],
+        &primary,
+    );
+    assert!(
+        guid.out.contains("wp_posts.guid: 1 rows, 1 replacements\n"),
+        "{}",
+        guid.out
+    );
+    assert_eq!(
+        count("SELECT guid FROM wp_posts WHERE ID = 1"),
+        "https://new.test/?p=1"
+    );
+    let skipped_guid = search(
+        &[old, new, "--include-guid", "--skip-columns", "guid"],
+        &primary,
+    );
+    assert!(!skipped_guid.out.contains("guid"));
+
+    for (args, message) in [
+        (
+            vec![old, old],
+            "error: the old and the new text must differ",
+        ),
+        (vec!["", new], "error: the old and the new text must differ"),
+        (
+            vec![old, new, "--tables", "wp_nope"],
+            "error: wp_nope is not a core table",
+        ),
+        (
+            vec![old, new, "--skip-columns", "nope"],
+            "error: nope is not a column that is searched: post_content, ",
+        ),
+    ] {
+        let refused = search(&args, &primary);
+        assert_eq!(refused.code, 1);
+        assert!(refused.err.starts_with(message), "{}", refused.err);
+    }
+    let unreachable = search(&[old, new], &[("MODE", "primary"), ("DB_PORT", "1")]);
+    assert!(
+        unreachable
+            .err
+            .starts_with("error: cannot open the writer: "),
+        "{}",
+        unreachable.err
+    );
+    // A statement that fails stops the run with the column's name.
+    let trigger = "CREATE TRIGGER hs_refuse_meta BEFORE UPDATE ON wp_postmeta FOR EACH ROW \
+                   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'";
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime
+        .block_on(hyscribe_testkit::writes::run_sql(&db, trigger.into()))
+        .unwrap();
+    let failed = search(
+        &["https://new.test", "http://again.test", "--apply"],
+        &primary,
+    );
+    assert!(
+        failed.err.starts_with("error: meta_value: "),
+        "{}",
+        failed.err
+    );
+    saves_with(&[
+        "UPDATE wp_options SET option_value = '1' WHERE option_name = 'db_version'".into(),
+    ]);
+    let refused = search(&[old, new], &primary);
+    assert!(
+        refused.err.starts_with("error: post_content: "),
+        "{}",
+        refused.err
+    );
+    let root = run_as(
+        &["search-replace", old, new],
+        site_env(home),
+        home,
+        0,
+        child_server(),
+    );
+    assert!(root.err.starts_with("error: refusing to run as root"));
+    saves_with(&[]);
 }
 
 #[test]

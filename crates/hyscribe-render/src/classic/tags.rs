@@ -12,19 +12,20 @@ use hyscribe_model::{Post, Term, User};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use super::inline_script::inline_script_tag;
-use super::navigation::navigation_markup;
+use super::navigation::paginate_links_tag;
+use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
 use crate::content::wp_link_pages;
 use crate::core_blocks::comment_list::{self, Callbacks};
-use crate::core_blocks::{Look, Style, Thread, comments_open_at, open_comment_form};
-use crate::excerpt::EXCERPT_LENGTH;
-use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, wptexturize};
+use crate::core_blocks::{
+    Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
+};
+use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, wptexturize};
 use crate::global::{Global, publishing};
 use crate::media::Loading;
 use crate::permalinks::{Permalinks, author_posts_url, feed_link, permalink, term_link};
 use crate::post::{post_class, the_title};
-use crate::query_pagination::{is_single, link, pagenum};
 use crate::site::{Archive, Request, Site};
 use crate::template::Renderer;
 use crate::title::archive_title;
@@ -46,7 +47,7 @@ impl Classic {
 
     /// `$authordata`: the global post's author once `setup_postdata()` has
     /// run, else `queried`, the author archive's user.
-    fn authordata(
+    pub(super) fn authordata(
         &self,
         site: &dyn Site,
         request: &Request,
@@ -59,7 +60,7 @@ impl Classic {
     }
 
     /// The page's image counts, in the main loop while it runs.
-    fn loop_loading(&self) -> Loading {
+    pub(super) fn loop_loading(&self) -> Loading {
         let mut loading = self.loading.clone();
         loading.in_the_loop = self.in_the_loop;
         loading
@@ -75,6 +76,74 @@ impl Classic {
         renderer.unique_id = self.unique_id;
         renderer.without_theme_json = !scope.theme_json;
         renderer
+    }
+
+    /// `get_avatar( $user_id, $size, '', $alt, $args )` of a user by ID,
+    /// with the arguments `class` and `extra_attr`; `false` where PHP gives
+    /// none. An address, a comment, another default and the other arguments
+    /// are not served.
+    fn avatar(&self, scope: &Scope<'_>, args: &[Value]) -> Result<Value, Unserved> {
+        let Some(first) = args.first() else {
+            return Err(Unserved);
+        };
+        let id = match first {
+            Value::Int(id) => id.unsigned_abs(),
+            Value::String(id) if !id.is_empty() && id.iter().all(u8::is_ascii_digit) => {
+                std::str::from_utf8(id)
+                    .ok()
+                    .and_then(|id| id.parse().ok())
+                    .ok_or(Unserved)?
+            }
+            _ => return Err(Unserved),
+        };
+        let size = match args.get(1) {
+            None | Some(Value::Null) => 96,
+            Some(size) => size.to_int(),
+        };
+        if !args.get(2).is_none_or(|default| default.is_empty()) {
+            return Err(Unserved);
+        }
+        let alt = args.get(3).map(Value::to_php_string).unwrap_or_default();
+        let (mut class, mut extra) = (String::new(), String::new());
+        match args.get(4) {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(given)) => {
+                for (key, value) in given {
+                    let text = || String::from_utf8_lossy(&value.to_php_string()).into_owned();
+                    match (key_name(key), value) {
+                        (b"class", Value::Array(_)) => return Err(Unserved),
+                        (b"class", _) => class = text(),
+                        (b"extra_attr", _) => extra = text(),
+                        // `size`, `alt` and `default` are the parameters'.
+                        (b"size" | b"alt" | b"default", _) => {}
+                        _ => return Err(Unserved),
+                    }
+                }
+            }
+            Some(_) => return Err(Unserved),
+        }
+        // get_avatar() adds these attributes unless the extra ones have them.
+        let lower = extra.to_ascii_lowercase();
+        if ["loading", "fetchpriority", "decoding"]
+            .iter()
+            .any(|name| lower.contains(name))
+        {
+            return Err(Unserved);
+        }
+        let renderer = match self.post(scope.request) {
+            Some(post) => self.renderer(scope, post),
+            None => {
+                let mut renderer = Renderer::new(scope.theme, scope.site, scope.request);
+                renderer.context.loading = self.loop_loading();
+                renderer
+            }
+        };
+        let avatar = user_tag_avatar(&renderer.context, id, size, (&alt, &class, &extra));
+        Ok(if avatar.is_empty() {
+            Value::Bool(false)
+        } else {
+            Value::String(avatar)
+        })
     }
 
     /// Keeps what `renderer` changed of the page's state.
@@ -205,7 +274,7 @@ impl Classic {
             ("the_excerpt", 0) => {
                 let post = self.needs_post(request)?;
                 let mut renderer = self.renderer(scope, post);
-                let excerpt = renderer.the_excerpt_filtered(post, EXCERPT_LENGTH);
+                let excerpt = renderer.the_excerpt_filtered(post, None);
                 self.kept(&renderer);
                 excerpt
             }
@@ -274,39 +343,67 @@ impl Classic {
                     .list(&self.renderer(scope, post).context, &style)
                     .into_bytes()
             }
-            ("the_comments_navigation", 0) => {
-                let thread = self.comments.as_ref().filter(|t| t.pages() > 1);
-                let (Some(thread), Some(post)) = (thread, self.post(request)) else {
-                    return Ok(Vec::new());
-                };
-                let context = &self.renderer(scope, post).context;
-                let mut links = String::new();
-                if let Some(older) = thread.older(context, "Older comments") {
-                    links.push_str(&format!("<div class=\"nav-previous\">{older}</div>"));
+            ("the_comments_navigation", 0 | 1) => self.comments_navigation(scope, args.first())?,
+            ("the_comments_pagination", 0 | 1) => self.comments_pagination(scope, args.first())?,
+            ("previous_comments_link", 0 | 1) => self
+                .previous_comments_link(scope, args)
+                .unwrap_or_default()
+                .into_bytes(),
+            ("next_comments_link", 0..=2) => self
+                .next_comments_link(scope, args)
+                .unwrap_or_default()
+                .into_bytes(),
+            ("paginate_comments_links", 0 | 1) => {
+                let (links, echo) = self.paginate_comments_links(scope, args.first())?;
+                match echo {
+                    true => links.to_php_string(),
+                    false => Vec::new(),
                 }
-                if let Some(newer) = thread.newer(context, "Newer comments") {
-                    links.push_str(&format!("<div class=\"nav-next\">{newer}</div>"));
-                }
-                let labels = (&b"Comments navigation"[..], &b"Comments"[..]);
-                navigation_markup(links.as_bytes(), b"comment-navigation", labels.0, labels.1)?
             }
-            ("comment_form", 0 | 1) => {
+            ("wp_list_pages", 0 | 1) => {
+                let (markup, echo) = self.list_pages(scope, args.first())?;
+                if echo { markup } else { Vec::new() }
+            }
+            ("wp_get_archives", 0 | 1) => {
+                let (markup, echo) = self.archives(scope, args.first())?;
+                if echo { markup } else { Vec::new() }
+            }
+            ("wp_page_menu", 0 | 1) => {
+                let (markup, echo) = self.page_menu(scope, args.first())?;
+                if echo { markup } else { Vec::new() }
+            }
+            ("wp_loginout", 0..=2) => {
+                let (link, display) = self.loginout(scope, args)?;
+                if display { link } else { Vec::new() }
+            }
+            ("wp_register", 0..=3) => {
+                let (link, display) = self.register_link(scope, args)?;
+                if display { link } else { Vec::new() }
+            }
+            ("comments_popup_link", 0..=5) => self.comments_popup_link(scope, args)?,
+            ("comment_form", 0..=2) => {
+                // Another post's form, and the old XHTML one, are not ported.
+                let post = self.needs_post(request)?;
+                let own = args
+                    .get(1)
+                    .is_none_or(|id| matches!(id, Value::Null) || id.to_int() == post.id as i64);
                 let mut explicit = Vec::new();
                 for (key, value) in args.first().and_then(Value::as_array).unwrap_or_default() {
-                    let value = String::from_utf8_lossy(&value.to_php_string()).into_owned();
-                    let name = match key_name(key) {
-                        b"title_reply" => "title_reply",
-                        b"title_reply_before" => "title_reply_before",
-                        b"title_reply_after" => "title_reply_after",
-                        _ => return Err(Unserved),
-                    };
-                    explicit.push((name, value));
+                    let name = String::from_utf8_lossy(key_name(key)).into_owned();
+                    if name == "format" && value.to_php_string() != b"html5" {
+                        return Err(Unserved);
+                    }
+                    explicit.push((name, value.clone()));
+                }
+                if !own
+                    || matches!(args.first(), Some(v) if v.as_array().is_none() && !v.is_empty())
+                {
+                    return Err(Unserved);
                 }
                 let look = Look {
                     args: explicit,
                     block: None,
                 };
-                let post = self.needs_post(request)?;
                 let global = Global {
                     post: Some(post.id),
                     in_the_loop: self.in_the_loop,
@@ -327,60 +424,47 @@ impl Classic {
                 .concat()
             }
             ("the_archive_description", 0..=2) => {
-                // Of a term, only one without a description is ported; an
-                // author's is `$authordata`'s, as is.
-                match &request.archive {
-                    Some(Archive::Term(_, Some(term))) if !term.description.is_empty() => {
-                        return Err(Unserved);
-                    }
-                    Some(Archive::Author(_, queried)) => {
-                        let user = self.authordata(site, request, queried);
-                        match user.filter(|user| !user.description.is_empty()) {
-                            Some(user) => [
-                                text(0).unwrap_or_default(),
-                                user.description,
-                                text(1).unwrap_or_default(),
-                            ]
-                            .concat(),
-                            None => Vec::new(),
-                        }
-                    }
-                    _ => Vec::new(),
+                // An author's is `$authordata`'s, as is; a term's goes
+                // through the display filters.
+                let description = match &request.archive {
+                    Some(Archive::Author(_, queried)) => self
+                        .authordata(site, request, queried)
+                        .map_or_else(Vec::new, |user| user.description),
+                    _ => self.queried_term_description(request),
+                };
+                match description.is_empty() {
+                    true => Vec::new(),
+                    false => [
+                        text(0).unwrap_or_default(),
+                        description,
+                        text(1).unwrap_or_default(),
+                    ]
+                    .concat(),
                 }
             }
             ("previous_posts_link", 0 | 1) => {
-                let paged = paged(request);
-                if is_single(request) || paged <= 1 {
-                    return Ok(Vec::new());
-                }
-                let label = label(args, b"&laquo; Previous Page");
-                let href = pagenum(site, request, paged - 1);
-                let attributes = apply_filters("previous_posts_link_attributes", Vec::new(), &[]);
-                link(&href, &attributes, &encode_ampersands(&label, false))
+                self.posts_link(scope, args, false).unwrap_or_default()
             }
-            ("next_posts_link", 0..=2) => {
-                let max = args.get(1).map_or(0, Value::to_int);
-                let max = if max == 0 {
-                    request.max_pages as i64
-                } else {
-                    max
-                };
-                let next = paged(request).max(1) + 1;
-                if is_single(request) || next as i64 > max {
-                    return Ok(Vec::new());
-                }
-                let label = label(args, b"Next Page &raquo;");
-                let href = pagenum(site, request, next);
-                let attributes = apply_filters("next_posts_link_attributes", Vec::new(), &[]);
-                link(&href, &attributes, &encode_ampersands(&label, false))
+            ("next_posts_link", 0..=2) => self.posts_link(scope, args, true).unwrap_or_default(),
+            ("single_post_title", 0..=2) if args.get(1).is_none_or(|d| !d.is_empty()) => {
+                self.single_post_title(scope, args).to_php_string()
             }
             // The tags of the comment a list's callback is printing.
             (name, _) if comment_list::prints(name) => {
                 let post = self.post(request).ok_or(Unserved)?;
                 comment_list::print(&self.renderer(scope, post).context, name, args)?
             }
+            ("single_term_title", 0..=2) if args.get(1).is_none_or(|d| !d.is_empty()) => {
+                self.single_term_title(scope, args).to_php_string()
+            }
+            ("the_author_posts_link", 0) => self.author_posts_link(scope),
+            ("comments_number", 0..=3) => self.comments_number(scope, args)?,
+            ("the_privacy_policy_link", 0..=2) => self.privacy_policy_link(scope, args),
             // A tag that answers a value prints it, as `echo` would.
             _ => {
+                if let Some(printed) = self.header_print(scope, name, args) {
+                    return printed;
+                }
                 return self
                     .get(scope, name, args)
                     .map(|value| value.to_php_string());
@@ -398,7 +482,7 @@ impl Classic {
         let (site, request) = (scope.site, scope.request);
         let string = Value::String;
         Ok(match (name, args) {
-            (name, _) if comment_list::gets(name) => {
+            (name, _) if comment_list::gets(name, args) => {
                 let post = self.post(request).ok_or(Unserved)?;
                 comment_list::get(&self.renderer(scope, post).context, name, args)?
             }
@@ -414,6 +498,7 @@ impl Classic {
                 .map_or(Value::Bool(false), |post| Value::Int(post.id as i64)),
             ("get_the_title", []) => string(the_title(self.needs_post(request)?)),
             ("comments_template", []) => self.comments_template(scope)?,
+            ("get_avatar", [_, ..]) if args.len() <= 5 => self.avatar(scope, args)?,
             ("get_search_form", [] | [_]) => self.search_form(scope, args.first())?.0,
             ("get_edit_post_link", []) => self.edit_link(scope)?.map_or(Value::Null, string),
             ("get_permalink", []) => string(permalink(site, self.needs_post(request)?)),
@@ -480,21 +565,106 @@ impl Classic {
                 let args: [&dyn std::any::Any; 2] = [&id, &nicename];
                 string(apply_filters("author_link", link, &args))
             }
-            _ => return Err(Unserved),
+            ("paginate_links", [] | [_]) => paginate_links_tag(scope, args.first())?,
+            ("wp_list_pages", [] | [_]) => {
+                let (markup, echo) = self.list_pages(scope, args.first())?;
+                if echo { Value::Null } else { string(markup) }
+            }
+            ("get_categories", [] | [_]) => self.categories(scope, args.first())?,
+            ("wp_get_archives", [] | [_]) => {
+                let (markup, echo) = self.archives(scope, args.first())?;
+                if echo { Value::Null } else { string(markup) }
+            }
+            ("wp_page_menu", [] | [_]) => {
+                let (markup, echo) = self.page_menu(scope, args.first())?;
+                if echo { Value::Null } else { string(markup) }
+            }
+            ("wp_login_url", [] | [_] | [_, _]) => string(self.login_url(scope, args)),
+            ("wp_registration_url", []) => string(self.registration_url(scope)),
+            ("wp_logout_url", [] | [_]) => string(self.logout_url(scope, args)?),
+            ("wp_loginout", [] | [_] | [_, _]) => {
+                let (link, display) = self.loginout(scope, args)?;
+                if display { Value::Null } else { string(link) }
+            }
+            ("wp_register", [] | [_] | [_, _] | [_, _, _]) => {
+                let (link, display) = self.register_link(scope, args)?;
+                if display { Value::Null } else { string(link) }
+            }
+            ("get_comment_pages_count", []) => Value::Int(self.comment_pages_count()),
+            ("get_previous_comments_link", [] | [_]) => self
+                .previous_comments_link(scope, args)
+                .map_or(Value::Null, |link| string(link.into_bytes())),
+            ("get_next_comments_link", [] | [_] | [_, _]) => self
+                .next_comments_link(scope, args)
+                .map_or(Value::Null, |link| string(link.into_bytes())),
+            ("paginate_comments_links", [] | [_]) => {
+                let (links, echo) = self.paginate_comments_links(scope, args.first())?;
+                match echo {
+                    true => Value::Null,
+                    false => links,
+                }
+            }
+            ("get_the_comments_navigation", [] | [_]) => {
+                string(self.comments_navigation(scope, args.first())?)
+            }
+            ("get_the_comments_pagination", [] | [_]) => {
+                string(self.comments_pagination(scope, args.first())?)
+            }
+            ("get_comments_number_text", [] | [_] | [_, _] | [_, _, _]) => {
+                string(self.comments_number(scope, args)?)
+            }
+            ("found_posts", []) => Value::Int(request.found_posts as i64),
+            ("get_year_link" | "get_month_link" | "get_day_link", _) => {
+                self.date_link(scope, name, args)?
+            }
+            ("get_pagenum_link", [_] | [_, _]) => self.pagenum_link(scope, args)?,
+            ("get_previous_posts_link", [] | [_]) => self
+                .posts_link(scope, args, false)
+                .map_or(Value::Null, string),
+            ("get_next_posts_link", [] | [_] | [_, _]) => self
+                .posts_link(scope, args, true)
+                .map_or(Value::Null, string),
+            ("single_post_title", [] | [_] | [_, _])
+                if args.get(1).is_some_and(Value::is_empty) =>
+            {
+                self.single_post_title(scope, args)
+            }
+            ("single_term_title", [] | [_] | [_, _])
+                if args.get(1).is_some_and(Value::is_empty) =>
+            {
+                self.single_term_title(scope, args)
+            }
+            ("term_description", []) => string(self.queried_term_description(request)),
+            ("get_the_author_posts_link", []) => string(self.author_posts_link(scope)),
+            ("get_the_privacy_policy_link", [] | [_] | [_, _]) => {
+                string(self.privacy_policy_link(scope, args))
+            }
+            _ => {
+                return match self.header_get(scope, name, args) {
+                    Some(answer) => answer,
+                    None => text_tag(name, args).unwrap_or(Err(Unserved)),
+                };
+            }
         })
     }
 
     /// `comments_template()` on a post shown on its own: the theme's
-    /// `comments.php`. Core's compat template and passwords are not ported.
+    /// `comments.php`. Core's compat template is not ported. A post whose
+    /// password was not given has no comments set up, whatever the theme
+    /// checks, so none are ever handed out without it.
     fn comments_template(&mut self, scope: &Scope<'_>) -> Result<Value, Unserved> {
         let request = scope.request;
         let Some(post) = self.post(request).filter(|_| request.singular) else {
             return Ok(Value::Null);
         };
-        if !(scope.has_template)("comments.php") || !post.password.is_empty() {
+        if !(scope.has_template)("comments.php") {
             return Err(Unserved);
         }
-        let thread = Thread::of(&self.renderer(scope, post).context, post);
+        let context = self.renderer(scope, post).context;
+        let thread = match context.password_required(post) {
+            true => Thread::empty(),
+            false => Thread::of(&context, post),
+        };
         self.comments = Some(thread);
         Ok(Value::String(b"comments.php".to_vec()))
     }
@@ -552,7 +722,7 @@ impl Classic {
 
     /// `$authordata` as the template tags read it: the queried author's on
     /// their archive until a post is set up.
-    fn author(&self, site: &dyn Site, request: &Request) -> Option<User> {
+    pub(super) fn author(&self, site: &dyn Site, request: &Request) -> Option<User> {
         let queried = match &request.archive {
             Some(Archive::Author(_, queried)) => queried.clone(),
             _ => None,

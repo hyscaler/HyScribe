@@ -72,7 +72,7 @@ fn error<T>(code: &str) -> Result<T, Unedited> {
 /// with no file and one of a file that is gone, by their IDs.
 async fn attachments(writer: &Writer) -> [u64; 7] {
     let mut write = writer.begin().await.unwrap();
-    let ctx = posting().context(&mut write).await.unwrap();
+    let ctx = posting().context(&mut write, false).await.unwrap();
     let draft = PostArgs {
         title: b"Draft".to_vec(),
         status: "draft".into(),

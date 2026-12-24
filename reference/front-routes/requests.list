@@ -17,6 +17,13 @@ plain	/?ext_map=list&ext_n=1
 plain	/?ext_map=list&p=1
 plain	/?ext_map=gone
 plain	/?ext_map=away
+plain	/?ext_map=redirect-pay
+plain	/?ext_map=redirect-pattern
+plain	/?ext_map=redirect-http
+plain	/?ext_map=redirect-port
+plain	/?ext_map=redirect-other
+plain	/?ext_map=redirect-space
+plain	/?ext_map=redirect-user
 plain	/?ext_map=nope
 plain	/?ext_map=nope&sitemap=x
 plain	/?ext_style=1

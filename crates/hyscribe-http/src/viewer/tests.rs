@@ -34,12 +34,22 @@ async fn a_status_an_extension_registered_shows_a_post_to_nobody() {
     });
     let handle = Handle::current();
     let reading = extended.clone();
-    let admin = tokio::task::spawn_blocking(move || {
-        let reads = LoginReads::new(&reading, handle, now());
-        Arc::new(Viewer::read(&reads, 1, Vec::new()))
+    let (admin, nobody) = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&reading, handle.clone(), now());
+        let admin = Arc::new(Viewer::read(&reads, 1, Vec::new()));
+        let nobody = Viewer::read(&reads, 99_999, Vec::new());
+        // The links `wp_register()` and `wp_logout_url()` take: the admin
+        // for who may read, and none for a user with no capabilities.
+        let site = |viewer: &Viewer| viewer.logged_in(&reading, handle.clone(), Vec::new(), 1);
+        let (member, stranger) = (site(&admin).unwrap(), site(&nobody).unwrap());
+        assert!(member.read && !stranger.read);
+        assert!(member.admin.ends_with(b"/hs-admin/"), "{:?}", member.admin);
+        assert!(!member.logout_nonce.is_empty());
+        (admin, nobody)
     })
     .await
     .unwrap();
+    drop(nobody);
     let post = |status: &str| Post {
         id: 1,
         status: status.into(),

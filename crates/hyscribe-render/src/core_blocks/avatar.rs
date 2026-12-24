@@ -112,6 +112,19 @@ pub(super) fn avatar(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     [format!("<div {wrapper}>").as_bytes(), &image, b"</div>"].concat()
 }
 
+/// `get_avatar( $user_id, $size, '', $alt, array( 'class' => $class,
+/// 'extra_attr' => $extra ) )` for a classic theme's template tag: empty
+/// where it returns `false`.
+pub(crate) fn user_tag_avatar(
+    context: &Context<'_>,
+    id: u64,
+    size: i64,
+    (alt, class, extra): (&[u8], &str, &str),
+) -> Vec<u8> {
+    let user = context.site.user(id);
+    get_avatar(context, &Subject::User(user), size, alt, class, extra)
+}
+
 fn link_to(url: &[u8], target: &[u8], label: Option<Vec<u8>>, image: &[u8]) -> Vec<u8> {
     let label = label.map_or(String::new(), |label| {
         format!("aria-label=\"{}\"", esc_attr(&label))

@@ -397,7 +397,7 @@ impl Renderer<'_> {
             "tag_cloud" => self.tag_cloud_widget(args, instance),
             "pages" => self.pages_widget(args, instance),
             "search" => self.search_widget(args, instance),
-            "custom_html" => self.custom_html_widget(args, instance),
+            "custom_html" => self.custom_html_widget(number, args, instance),
             "meta" => self.meta_widget(args, instance),
             "text" => self.text_widget(args, instance),
             "media_image" => self.media_image_widget(args, instance),
@@ -458,14 +458,8 @@ impl Renderer<'_> {
         let site = self.context.site;
         let title = widget_title(instance, b"Categories");
         let count = checked(instance, "count");
-        let listing = terms(
-            site,
-            "category",
-            checked(instance, "hierarchical"),
-            true,
-            false,
-            count,
-        );
+        let hierarchical = checked(instance, "hierarchical");
+        let listing = terms(site, "category", hierarchical, true, false, count);
         let body = if checked(instance, "dropdown") {
             let id = if std::mem::replace(&mut self.categories_dropdown_used, true) {
                 [b"categories-dropdown-", number].concat()
@@ -510,7 +504,22 @@ impl Renderer<'_> {
             ]
             .concat()
         } else {
-            let items = self.category_list("category", "No categories", &listing, count);
+            let args = || {
+                let entry = |k: &str, v: &str| {
+                    (
+                        Key::String(k.as_bytes().to_vec()),
+                        Value::String(v.as_bytes().to_vec()),
+                    )
+                };
+                let flag = |on| if on { "1" } else { "0" };
+                Value::Array(vec![
+                    entry("orderby", "name"),
+                    entry("show_count", flag(count)),
+                    entry("hierarchical", flag(hierarchical)),
+                    entry("title_li", ""),
+                ])
+            };
+            let items = self.category_list("category", "No categories", &listing, count, &args);
             [
                 &b"\n\t\t\t<ul>\n\t\t\t\t"[..],
                 &items,
@@ -654,13 +663,51 @@ impl Renderer<'_> {
             .into_iter()
             .find(|(name, _)| chosen.as_deref() == Some(name.as_bytes()))
             .unwrap_or(("post_tag", "Tags"));
+        let (mut taxonomy, mut smallest, mut largest) = (taxonomy, b"8".to_vec(), b"22".to_vec());
+        let (mut number, mut show_count) = (45, checked(instance, "count"));
+        if hooks::has_filter("widget_tag_cloud_args") {
+            let key = |name: &str| Key::String(name.as_bytes().to_vec());
+            let given = Value::Array(vec![
+                (key("taxonomy"), Value::String(taxonomy.as_bytes().to_vec())),
+                (key("echo"), Value::Bool(false)),
+                (key("show_count"), Value::Bool(show_count)),
+            ]);
+            let answer = hooks::apply_filters("widget_tag_cloud_args", given, &[instance]);
+            // `wp_tag_cloud()` reads these of its arguments; the others it
+            // accepts are not.
+            if let Value::Array(entries) = &answer {
+                let named = |name| {
+                    entries
+                        .iter()
+                        .find(|(k, _)| *k == key(name))
+                        .map(|(_, v)| v)
+                };
+                if let Some(chosen) = named("taxonomy").map(Value::to_php_string) {
+                    taxonomy = TAXONOMIES
+                        .into_iter()
+                        .map(|(name, _)| name)
+                        .find(|name| name.as_bytes() == chosen)
+                        .unwrap_or("");
+                }
+                show_count = named("show_count").is_some_and(|value| !value.is_empty());
+                if let Some(value) = named("smallest") {
+                    smallest = value.to_php_string();
+                }
+                if let Some(value) = named("largest") {
+                    largest = value.to_php_string();
+                }
+                if let Some(value) = named("number") {
+                    number = hyscribe_phpser::absint(value);
+                }
+            }
+        }
         let cloud = wp_tag_cloud(
             &self.context,
             taxonomy,
-            b"8",
-            b"22",
-            45,
-            checked(instance, "count"),
+            &smallest,
+            &largest,
+            number,
+            show_count,
         );
         if cloud.is_empty() {
             return Vec::new();
@@ -824,10 +871,39 @@ impl Renderer<'_> {
     }
 
     /// `WP_Widget_Custom_HTML::widget()`.
-    fn custom_html_widget(&self, args: &Args, instance: &Value) -> Vec<u8> {
+    ///
+    /// The content goes through the `widget_custom_html_content` filter of
+    /// the extensions, handed the instance as `array_merge()` of the
+    /// widget's defaults and its settings, and the widget as an array of
+    /// its `id_base` and `number`.
+    fn custom_html_widget(&self, number: &[u8], args: &Args, instance: &Value) -> Vec<u8> {
         let title = widget_title(instance, b"");
         let content = instance.get_str("content").map(Value::to_php_string);
-        let content = self.balance_tags(&content.unwrap_or_default());
+        let mut content = self.balance_tags(&content.unwrap_or_default());
+        if hooks::has_filter("widget_custom_html_content") {
+            let text = |bytes: &[u8]| Value::String(bytes.to_vec());
+            let key = |name: &str| Key::String(name.as_bytes().to_vec());
+            let mut merged = vec![(key("title"), text(b"")), (key("content"), text(b""))];
+            if let Value::Array(entries) = instance {
+                for (name, value) in entries {
+                    match merged.iter_mut().find(|(have, _)| have == name) {
+                        Some(found) => found.1 = value.clone(),
+                        None => merged.push((name.clone(), value.clone())),
+                    }
+                }
+            }
+            // `$number`, an integer: -1 for a widget no instance is saved for.
+            let number = Value::String(number.to_vec()).to_int();
+            let widget = Value::Array(vec![
+                (key("id_base"), text(b"custom_html")),
+                (key("number"), Value::Int(number)),
+            ]);
+            content = hooks::apply_filters(
+                "widget_custom_html_content",
+                content,
+                &[&Value::Array(merged), &widget],
+            );
+        }
         [
             &with_text_class(&args.before_widget)[..],
             &titled(args, &title),

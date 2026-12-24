@@ -19,6 +19,10 @@ pub(super) const NAMES: &[&str] = &[
     "esc_js",
     "wp_kses_post",
     "wp_kses",
+    "wp_trim_words",
+    "wpautop",
+    "is_email",
+    "number_format_i18n",
 ];
 
 /// `name( ...$args )` of [`NAMES`], text in and text out; `wp_kses()` takes
@@ -27,6 +31,9 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
     // The page of a request HyScribe does not handle, which no text asks for.
     if matches!((name, args), ("not_handled_page", [])) {
         return Ok(Value::String(crate::not_handled_page()));
+    }
+    if let Some(answer) = hyscribe_render::classic::text_tag(name, args) {
+        return answer.map_err(|_| UNSERVED);
     }
     let text = match args.first() {
         Some(Value::String(text)) => text.as_slice(),

@@ -1209,9 +1209,14 @@ pub fn plugin_page_hook(user: &dyn MenuUser, pagenow: &str, plugin_page: &str) -
     hook.or_else(|| menu.plugin_hook(plugin_page, plugin_page))
 }
 
-/// `file_exists( $menu_file )` in `wp-admin`: a core screen's file.
-fn core_file(file: &str) -> bool {
-    file.ends_with(".php")
+/// `file_exists( $menu_file )` in `wp-admin`: a core screen's file, which an
+/// extension's own top level page named like a file is not.
+fn core_file(menu: &Menu, file: &str) -> bool {
+    let own = menu
+        .parent_pages
+        .iter()
+        .any(|(page, parent)| parent.is_none() && page == file);
+    file.ends_with(".php") && !own
 }
 
 /// `_wp_menu_output()`.
@@ -1301,7 +1306,7 @@ fn output(menu: &Menu, user: &dyn MenuUser, screen: &Screen, parent_file: &str, 
                     // `$self_type` is never a parent here: no typed screen has a page.
                     (None, Some(plugin_page)) => {
                         plugin_page == entry.slug
-                            && (item.slug == self_file || !core_file(menu_file))
+                            && (item.slug == self_file || !core_file(menu, menu_file))
                     }
                 };
                 if current {
@@ -1317,7 +1322,7 @@ fn output(menu: &Menu, user: &dyn MenuUser, screen: &Screen, parent_file: &str, 
                     String::from_utf8_lossy(&wptexturize(entry.title.as_bytes(), &[])).into_owned();
                 let href = match menu.plugin_hook(&entry.slug, &item.slug) {
                     Some(_) => {
-                        let file = if core_file(menu_file) {
+                        let file = if core_file(menu, menu_file) {
                             item.slug.as_str()
                         } else {
                             "admin.php"

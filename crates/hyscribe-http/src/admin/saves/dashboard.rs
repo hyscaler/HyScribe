@@ -97,7 +97,7 @@ pub(super) fn quickdraft_save<'a>(
         let id = id_of(lookup(asked.post, "post_ID"));
         let post = write.post(id).await?;
         // The form only ever names an auto-draft.
-        if post.is_none_or(|post| post.status != "auto-draft") {
+        if post.as_ref().is_none_or(|post| post.status != "auto-draft") {
             return Err(
                 Error::Unported("a Quick Draft of a post that is not an auto-draft").into(),
             );
@@ -105,7 +105,9 @@ pub(super) fn quickdraft_save<'a>(
         // The route answers a form with an array before it saves.
         let trimmed = quickdraft_field(asked, "content").unwrap_or_default();
         let marked = trimmed.windows(21).any(|w| w == b"<!-- wp:paragraph -->");
-        let content = if Value::String(trimmed.clone()).is_empty() || marked {
+        let kind = post.map_or_else(String::new, |post| post.post_type);
+        let blocks = hyscribe_admin::editor::use_block_editor_for_post_type(&kind);
+        let content = if Value::String(trimmed.clone()).is_empty() || marked || !blocks {
             lookup(asked.post, "content").map(Value::to_php_string)
         } else {
             let wrapped = [

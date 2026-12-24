@@ -1,0 +1,28 @@
+administrator	id=8001
+administrator	id=8001 & status=publish
+administrator	id=8002 & author=702
+administrator	id=8004
+administrator	id=8007
+administrator	id=8099
+administrator	id=0
+administrator	id=1
+editor	id=8002
+editor	id=8001 & status=publish
+editor	id=8003
+editor	id=8001 & author=702
+editor	id=8001 & author=704
+editor	id=8001 & author=999
+editor	id=8004
+author	id=8001
+author	id=8001 & status=publish
+author	id=8002
+author	id=8003
+author	id=8004
+author	id=8001 & author=701
+author	id=8001 & author=702
+contributor	id=8006
+contributor	id=8006 & status=publish
+contributor	id=8001
+contributor	id=8004
+subscriber	id=8001
+-	id=8001

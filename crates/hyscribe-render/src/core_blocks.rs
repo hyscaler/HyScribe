@@ -5,7 +5,7 @@
 //! `prepare_attributes_for_render()` leaves them.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_protocols, url_host, url_scheme};
-use hyscribe_model::hooks::{apply_filters, apply_filters_among_untyped_with};
+use hyscribe_model::hooks::{apply_filters, apply_filters_among_untyped_with, has_filter};
 use hyscribe_model::{Comment, Post, StatusFilter, User};
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, isset, php_trim, urlencode};
 
@@ -416,15 +416,23 @@ fn comment_date(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         .map(Value::to_php_string);
     let mut date = match format.as_deref() {
         Some(b"human-diff") => {
+            // `human_time_diff( get_comment_date( 'U', $comment ) )`.
             let from = date::stored_unix(&comment.date, zone);
+            let shown = get_comment_date(comment, b"U", from.to_string().into_bytes());
+            let from = String::from_utf8_lossy(&shown)
+                .trim()
+                .parse()
+                .unwrap_or(from);
             format!("{} ago", date::human_time_diff(from, context.request.now)).into_bytes()
         }
         Some(format) => {
-            date::format(&String::from_utf8_lossy(format), &comment.date, zone).into_bytes()
+            let date = date::format(&String::from_utf8_lossy(format), &comment.date, zone);
+            get_comment_date(comment, format, date.into_bytes())
         }
         None => {
             let site_format = context.site.option("date_format").unwrap_or_default();
-            date::format(&String::from_utf8_lossy(&site_format), &comment.date, zone).into_bytes()
+            let date = date::format(&String::from_utf8_lossy(&site_format), &comment.date, zone);
+            get_comment_date(comment, b"", date.into_bytes())
         }
     };
     // Escaped as WordPress 7.2 escapes it.
@@ -439,7 +447,12 @@ fn comment_date(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         ]
         .concat();
     }
-    let datetime = esc_attr(date::format("c", &comment.date, zone).as_bytes());
+    let atom = get_comment_date(
+        comment,
+        b"c",
+        date::format("c", &comment.date, zone).into_bytes(),
+    );
+    let datetime = esc_attr(&atom);
     [
         format!(
             "<div {}><time datetime=\"{datetime}\">",
@@ -450,6 +463,29 @@ fn comment_date(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         b"</time></div>",
     ]
     .concat()
+}
+
+/// `get_comment_date( $format, $comment )`'s answer for `date`, the
+/// comment's date in `format` (empty for the site's): through the
+/// `get_comment_date` filter of the extensions, which is handed the comment's ID where
+/// PHP hands the comment, which holds its author's address.
+fn get_comment_date(comment: &Comment, format: &[u8], date: Vec<u8>) -> Vec<u8> {
+    if !has_filter("get_comment_date") {
+        return date;
+    }
+    let args: [&dyn std::any::Any; 2] = [&format.to_vec(), &(comment.id as i64)];
+    apply_filters("get_comment_date", date, &args)
+}
+
+/// `get_comment_time( $format, false, true, $comment )`'s answer for `time`,
+/// through the `get_comment_time` filter of the extensions, handed the
+/// comment's ID as [`get_comment_date`] is.
+fn get_comment_time(comment: &Comment, format: &[u8], time: Vec<u8>) -> Vec<u8> {
+    if !has_filter("get_comment_time") {
+        return time;
+    }
+    let args: [&dyn std::any::Any; 4] = [&format.to_vec(), &false, &true, &(comment.id as i64)];
+    apply_filters("get_comment_time", time, &args)
 }
 
 /// `get_comment_link( $comment )`: the post's permalink, on paged comments
@@ -900,7 +936,7 @@ pub(crate) fn legacy_comments_ran(
 }
 
 pub(crate) use comment_form::{Look, open_comment_form};
-pub(crate) use legacy_comments::{Style, Thread, legacy_cpage};
+pub(crate) use legacy_comments::{Style, Thread, legacy_cpage, previous_link, request_cpage};
 
 /// `render_block_core_comments_title()`: how many responses the post has,
 /// with its title.
@@ -1938,6 +1974,7 @@ fn footnotes(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
 mod author;
 mod avatar;
 mod avatar_hooks;
+pub(crate) use avatar::user_tag_avatar;
 pub use avatar::{
     avatar_url, comment_avatar, default_avatar, forced_avatar_url, user_avatar, user_avatar_url,
     user_name,

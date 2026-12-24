@@ -6,3 +6,5 @@ page_comments=1&comments_per_page=2	/?p=1&cpage=2
 _cookie=comment_author_868d72495b7d63175cfbaed4ef4dd9ea%3DHeld%2520visitor%3B%20comment_author_email_868d72495b7d63175cfbaed4ef4dd9ea%3Dheld%2540example.test	/?p=1
 page_comments=1&comments_per_page=2&default_comments_page=oldest	/?p=1
 page_comments=1&comments_per_page=2&default_comments_page=oldest	/?p=1&cpage=2
+_login=editor	/?p=1
+_login=subscriber	/?p=1

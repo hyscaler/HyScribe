@@ -93,7 +93,9 @@ impl CapabilityData for Oracle {
         }
     }
     fn constant(&self, name: &str) -> bool {
+        // `role+browser` is a site with `EXTENSION_BROWSER_INSTALL`.
         name == "DISALLOW_UNFILTERED_HTML"
+            || (name == "EXTENSION_BROWSER_INSTALL" && self.role.ends_with("+browser"))
     }
 }
 
@@ -188,6 +190,25 @@ fn check(
         return Some(admin_ajax(Some(site), &asked));
     }
     admin(site, screen, &asked, body.is_some())
+}
+
+/// Whether `deletes` finds the request at `target` one it names.
+fn names(deletes: fn(&Asked) -> bool, target: &str) -> bool {
+    let query = target.split_once('?').map_or("", |(_, query)| query);
+    let get = fields(query);
+    let asked = Asked {
+        get: &get,
+        post: &[],
+        referer: None,
+        uri: b"",
+        home: HOME,
+        user: 1,
+        now: 0,
+        ip: b"",
+        agent: b"",
+        form: None,
+    };
+    deletes(&asked)
 }
 
 /// What PHP sends for `refusal`, on the default install, which is public.
@@ -632,7 +653,7 @@ fn what_is_not_ported_goes_on() {
         (
             "themes.php?action=delete&stylesheet=twentytwentyfive".into(),
             None,
-            Some(501),
+            Some(403),
         ),
         (
             format!("themes.php?action=activate&{}", nonce("switch-theme_")),
@@ -732,6 +753,39 @@ fn only_who_may_switch_themes_acts_on_them() {
         nonce("switch-theme_twentytwentythree")
     );
     assert_eq!(outcome(&admin, &other, None), Some(403));
+}
+
+/// `themes.php?action=delete` checks its nonce, then `delete_themes`, which
+/// the browser switch grants to administrators; who may only edit options is
+/// shown the screen.
+#[test]
+fn deleting_a_theme_checks_the_nonce_then_the_capability() {
+    let target = "themes.php?action=delete&stylesheet=hyscribe-classic-fixture";
+    let nonced = format!(
+        "{target}&{}",
+        nonce("delete-theme_hyscribe-classic-fixture")
+    );
+    let on = role("administrator+browser");
+    assert_eq!(outcome(&on, target, None), Some(403));
+    assert_eq!(outcome(&on, &nonced, None), Some(501));
+    let other = format!("{target}&{}", nonce("delete-theme_x"));
+    assert_eq!(outcome(&on, &other, None), Some(403));
+    // Without the switch the capability is never granted.
+    let refusal = check(&role("administrator"), &nonced, None, None);
+    let Some(Err(refusal)) = refusal else {
+        panic!("not refused");
+    };
+    assert_eq!(refusal.status, 403);
+    let body = sent(&refusal);
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains("Sorry, you are not allowed to delete this item."),
+        "{body}"
+    );
+    let options = role("editor+edit_theme_options+browser");
+    assert_eq!(outcome(&options, &nonced, None), None);
+    assert!(names(deletes_theme, &nonced));
+    assert!(!names(deletes_theme, "themes.php?action=activate"));
 }
 
 /// `wp_get_referer()` prefers `_wp_http_referer`, and gives nothing for the
@@ -883,7 +937,7 @@ fn the_customizer_s_save_leaves_what_is_not_ported() {
     );
     // The action is a `$_GET` one: the manager is made, but nothing is posted.
     let target = format!("admin-ajax.php?action=customize_save&{new}");
-    assert_eq!(checked(&target, &nonce), Some(501));
+    assert_eq!(checked(&target, nonce), Some(501));
 }
 
 /// The users list's refusals of a role that may list users but not change
@@ -1369,6 +1423,16 @@ fn plugin_actions() {
         nonce("bulk-plugins")
     );
     assert_eq!(outcome(&admin, &delete, None), Some(500));
+    // With the switch, the list's nonce lets the deletion on to the site.
+    let on = role("administrator+browser");
+    assert_eq!(outcome(&on, &delete, None), Some(501));
+    let bare = format!("plugins.php?action=delete-selected&checked[]={file}");
+    assert_eq!(outcome(&on, &bare, None), Some(403));
+    assert!(names(deletes_plugins, &delete));
+    assert!(!names(
+        deletes_plugins,
+        &bare.replace("delete-selected", "activate")
+    ));
     let clear = Some("clear-recent-list=Clear+List&action=-1");
     assert_eq!(outcome(&admin, "plugins.php", clear), Some(501));
     assert_eq!(

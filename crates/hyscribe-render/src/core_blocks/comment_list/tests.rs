@@ -193,3 +193,50 @@ fn the_reply_link_follows_the_depths_and_arguments_given() {
         assert!(get(context, "get_avatar", &[other]).is_err());
     });
 }
+
+/// An extension's filters answer for the tags of a callback as they do in
+/// the comment blocks: the date, the time, the edit link and the avatar.
+#[test]
+fn an_extension_s_filters_apply_to_the_tags_of_a_callback() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+    let (extension, calls) = Recorder::answering(
+        &[
+            "get_comment_date",
+            "get_comment_time",
+            "edit_comment_link",
+            "get_avatar",
+        ],
+        "~",
+    );
+    listing(|context| {
+        let comment_args = [array(&[("comment_ID", 1)])];
+        scoped(&extension, || {
+            let marked = |answer: Vec<u8>| answer.ends_with(b"~");
+            assert!(marked(
+                print(context, "comment_date", &[text("Y")]).unwrap()
+            ));
+            assert!(marked(
+                print(context, "comment_time", &[text("H")]).unwrap()
+            ));
+            assert!(marked(print(context, "edit_comment_link", &[]).unwrap()));
+            let get_text = |name: &str, args: &[Value]| match get(context, name, args) {
+                Ok(Value::String(bytes)) => bytes,
+                other => panic!("{name}: {other:?}"),
+            };
+            assert!(marked(get_text("get_comment_date", &[text("Y")])));
+            assert!(marked(get_text("get_comment_time", &[text("H")])));
+            assert!(marked(get_text("get_avatar", &comment_args)));
+        });
+        // What the filters were handed: the format as given and the ID.
+        let seen = calls.lock().unwrap();
+        let date = seen.iter().find(|(hook, _)| hook == "get_comment_date");
+        let date = date.expect("the date filter ran");
+        assert_eq!(date.1[1], text("Y"));
+        assert_eq!(date.1[2], Value::Int(1));
+        let hooks: Vec<&str> = seen.iter().map(|(hook, _)| hook.as_str()).collect();
+        for hook in ["get_comment_time", "edit_comment_link", "get_avatar"] {
+            assert!(hooks.contains(&hook), "{hook} {hooks:?}");
+        }
+    });
+}

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, esc_url_raw};
-use hyscribe_model::hooks::apply_filters_among;
+use hyscribe_model::hooks::{apply_filters, apply_filters_among, has_filter};
 use hyscribe_phpser::{Key, Value, json_decode, json_localize, rawurlencode};
 use hyscribe_render::formatting::html_entity_decode_quotes;
 use hyscribe_render::head::tag;
@@ -150,6 +150,20 @@ fn delayed(strategy: &str) -> bool {
 /// The fetch priorities, lowest first.
 const PRIORITIES: [&str; 3] = ["low", "auto", "high"];
 
+/// `apply_filters( 'script_loader_tag', $tag, $handle, $src )` of the
+/// extensions, which are handed the tag with the translations and the inline
+/// scripts around it, the handle and the source URL.
+fn script_loader_tag(tag: Vec<u8>, handle: &str, src: &[u8]) -> Vec<u8> {
+    if !has_filter("script_loader_tag") {
+        return tag;
+    }
+    let args: [&dyn std::any::Any; 2] = [
+        &handle.to_string(),
+        &String::from_utf8_lossy(src).into_owned(),
+    ];
+    apply_filters("script_loader_tag", tag, &args)
+}
+
 /// `trim( preg_replace( "#<{$name}[^>]*>(.*)</{$name}>#is", '$1', $data ) )`,
 /// which `wp_add_inline_script()` and `wp_add_inline_style()` run on code
 /// given with its tags.
@@ -234,6 +248,10 @@ const MAX_DEPTH: usize = 512;
 #[derive(Default)]
 struct Dependencies {
     scripts: bool,
+    /// Whether a script's tag goes through the `script_loader_tag` filter of
+    /// the extensions: the front end's and hs-admin's pages, never the login
+    /// screens', which no extension marks up.
+    filtered: bool,
     /// `extra` values this request sets, by handle and key.
     extra: HashMap<(String, String), Value>,
     /// The admin color scheme's stylesheet, `wp_style_loader_src()`'s.
@@ -270,6 +288,12 @@ impl Assets {
                 ..Dependencies::default()
             },
         }
+    }
+
+    /// Has each script's tag go through the `script_loader_tag` filter of the
+    /// extensions as `WP_Scripts::do_item()` does.
+    pub fn filter_tags(&mut self) {
+        self.scripts.filtered = true;
     }
 
     /// `wp_enqueue_style()` of a registered handle.
@@ -1073,7 +1097,11 @@ impl Dependencies {
             Vec::new()
         };
         let markup = [translations, before, script, after].concat();
-        out.extend(markup);
+        out.extend(if self.filtered {
+            script_loader_tag(markup, handle, &src)
+        } else {
+            markup
+        });
         true
     }
 

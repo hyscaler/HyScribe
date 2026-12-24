@@ -151,12 +151,13 @@ fn what_is_not_ported_says_so() {
         theme_location: b"menu-9".to_vec(),
         ..NavMenuArgs::default()
     };
-    assert_eq!(not_ported(missing), NavMenu::NotPorted);
+    // The fallback is `wp_page_menu()`, which the caller prints.
+    assert!(matches!(not_ported(missing), NavMenu::PageMenu(_)));
     let empty = NavMenuArgs {
         menu: Value::String(b"Empty".to_vec()),
         ..NavMenuArgs::default()
     };
-    assert_eq!(not_ported(empty.clone()), NavMenu::NotPorted);
+    assert!(matches!(not_ported(empty.clone()), NavMenu::PageMenu(_)));
     // With a location, an empty menu falls back to nothing.
     let located = NavMenuArgs {
         theme_location: b"menu-3".to_vec(),

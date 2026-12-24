@@ -26,6 +26,8 @@ exclude_re = [
     "pixels\\.rs:.*replace > with >= in Pixels::turn",
     # hyscribe-image turned_size: a rectangle is as wide turned either way and through its centre, so mirroring its corners leaves the span.
     "pixels\\.rs:91:.* in turned_size",
+    # hyscribe-image classic save: a scale's ratios are rounded to hundredths and differ by a float that is never exactly 0.1 on a corpus image's ratio.
+    "image/src/classic\\.rs:134:.*replace < with <= in save",
     # getid3: no header's bitrate lies exactly one percent from its frames'.
     "getid3/mp3\\.rs:.*replace < with <= in within_a_percent",
     # render Site: the default user is a visitor, which is Viewer's default.

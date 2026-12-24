@@ -172,6 +172,27 @@ pub fn do_action(write: &mut Write<'_>, hook: &str, args: Vec<Value>) {
     });
 }
 
+/// One part of `do_action( $hook, ...$args )` from within `write`, for an
+/// action core has callbacks on amid the extensions': the callbacks whose
+/// priority is within `priorities`, the part from `i32::MIN` counting the
+/// action as done even with no callback attached.
+pub fn do_action_between(
+    write: &mut Write<'_>,
+    hook: &'static str,
+    args: Vec<Value>,
+    priorities: (i32, i32),
+) {
+    if !fired(hook) {
+        if priorities.0 == i32::MIN {
+            hooks::count_unattached(hook, || args);
+        }
+        return;
+    }
+    in_write(write, move || {
+        hooks::do_action_between(hook, &args, priorities);
+    });
+}
+
 /// An extension's `update_count_callback` of `taxonomy` over `tt_ids`, run
 /// as [`do_action`] runs callbacks: whether it ran.
 pub(crate) fn count_callback(

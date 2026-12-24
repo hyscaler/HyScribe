@@ -44,6 +44,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "phpser_replace"
+path = "fuzz_targets/phpser_replace.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "phpser_is_serialized"
 path = "fuzz_targets/phpser_is_serialized.rs"
 test = false
@@ -368,6 +375,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "image_bmp"
+path = "fuzz_targets/image_bmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "image_pipeline"
 path = "fuzz_targets/image_pipeline.rs"
 test = false
@@ -615,6 +629,13 @@ bench = false
 [[bin]]
 name = "personal_data"
 path = "fuzz_targets/personal_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ext_hosts"
+path = "fuzz_targets/ext_hosts.rs"
 test = false
 doc = false
 bench = false

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use hyscribe_model::{CalendarMonth, Post, PostQuery, Term};
-use hyscribe_phpser::{json_decode, parse_str};
+use hyscribe_phpser::{Value, json_decode, json_encode, parse_str};
 use hyscribe_testkit::unhex;
 
 use crate::blocks::parse_blocks;
@@ -213,5 +213,27 @@ fn published_posts_option() {
     assert!(
         calendar.contains("<caption>January 1970</caption>") && !calendar.contains("<a "),
         "{calendar}"
+    );
+}
+
+/// `get_calendar` of an extension is handed the markup and the arguments the
+/// block made it with, and its answer is what is shown.
+#[test]
+fn an_extension_filters_the_calendar() {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let context = Renderer::new(&theme, &Cached(Some(b"1")), &request).context;
+    let answer = Value::String(b"<p>mine</p>".to_vec());
+    let (shown, fired) = hyscribe_testkit::hooks::recorded(&[("get_calendar", answer)], || {
+        render(&context, "core/calendar", &[], b"").unwrap()
+    });
+    assert!(String::from_utf8(shown).unwrap().contains("<p>mine</p>"));
+    let (hook, markup, args) = &fired[0];
+    assert_eq!(hook, "get_calendar");
+    assert!(markup.to_php_string().starts_with(b"<table"));
+    let args = json_encode(&args[0]).unwrap();
+    assert_eq!(
+        String::from_utf8(args).unwrap(),
+        r#"{"initial":true,"display":false,"post_type":"post"}"#
     );
 }

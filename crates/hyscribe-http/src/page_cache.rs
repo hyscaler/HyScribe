@@ -27,8 +27,13 @@ pub(crate) struct Cacheable;
 #[derive(Clone, Copy, Debug)]
 struct Told;
 
+/// The mark of a response to a search, which the cache keeps only in its own
+/// small share and only once its key was asked for twice within a minute.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Search;
+
 /// The query vars that only select content; a request with any other
-/// argument is never cached.
+/// argument is never cached, a lone `s` apart ([`Search`]).
 const QUERY_VARS: [&str; 26] = [
     "p",
     "page_id",
@@ -102,6 +107,20 @@ const MAX_ENTRY: usize = 8 << 20;
 
 /// The keys noted as not kept, at most.
 const MAX_PASSED: usize = 65_536;
+
+/// The share of the cache's size, and of its entries, that searches may
+/// take, as a divisor: a twentieth, 5 percent.
+const SEARCH_SHARE: u64 = 20;
+
+/// The longest search a key may carry, in bytes as the request writes it.
+const MAX_SEARCH: usize = 200;
+
+/// How long a search's first ask is remembered, in seconds: a second ask
+/// within it is kept.
+const SEARCH_WINDOW: u64 = 60;
+
+/// The searches remembered between their first and second ask, at most.
+const MAX_SEEN: usize = 4096;
 
 /// New entries a second, so no request pattern writes without bound.
 const FILLS_PER_SECOND: u32 = 100;
@@ -191,13 +210,16 @@ pub fn key(home: &str, method: &Method, uri: &Uri, headers: &HeaderMap) -> Optio
 
 /// Whether a shared cache may answer the request: a `GET` or `HEAD` with
 /// no cookie of WordPress's, no conditional header and each of its query
-/// vars once, one that only selects content.
+/// vars once, one that only selects content, or a short search alone.
 fn admitted(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
     if method != Method::GET && method != Method::HEAD {
         return false;
     }
     if CONDITIONAL.iter().any(|name| headers.contains_key(name)) || identified(headers) {
         return false;
+    }
+    if let Some(search) = uri.query().and_then(|q| q.strip_prefix("s=")) {
+        return search.len() <= MAX_SEARCH && !search.contains('&');
     }
     let mut seen = Vec::new();
     for arg in uri.query().into_iter().flat_map(|q| q.split('&')) {
@@ -416,6 +438,8 @@ struct Indexed {
     size: u64,
     created: u64,
     used: u64,
+    /// A search's entry, counted in the searches' share.
+    search: bool,
 }
 
 /// What the cache holds in memory.
@@ -425,6 +449,11 @@ struct Index {
     generation: u64,
     entries: HashMap<Key, Indexed>,
     total: u64,
+    /// The bytes and the number of the entries that are searches'.
+    searches: (u64, usize),
+    /// The searches asked once within [`SEARCH_WINDOW`], by key and the
+    /// second they were asked in; bounded by [`MAX_SEEN`].
+    seen: HashMap<Key, u64>,
     /// The last use, counted up.
     clock: u64,
     /// The keys being filled, each waited on through its channel.
@@ -436,6 +465,19 @@ struct Index {
     fills: (u64, u32),
     /// When a change's purge is made again.
     repurge: Option<Instant>,
+}
+
+impl Index {
+    /// Takes `key` out of the index and the totals; its file is left.
+    fn unindex(&mut self, key: &Key) {
+        if let Some(gone) = self.entries.remove(key) {
+            self.total = self.total.saturating_sub(gone.size);
+            if gone.search {
+                self.searches.0 -= gone.size;
+                self.searches.1 -= 1;
+            }
+        }
+    }
 }
 
 /// The page cache of a site (ADR 0027).
@@ -535,7 +577,9 @@ impl PageCache {
         index.generation += 1;
         index.entries.clear();
         index.passed.clear();
+        index.seen.clear();
         index.total = 0;
+        index.searches = (0, 0);
         let aside = self.root.with_extension(format!(
             "purged.{}.{}",
             std::process::id(),
@@ -626,8 +670,7 @@ impl PageCache {
 
     /// Drops `key` from the index and removes its file.
     fn forget(&self, index: &mut Index, key: Key) {
-        let size = index.entries.remove(&key).map_or(0, |gone| gone.size);
-        index.total = index.total.saturating_sub(size);
+        index.unindex(&key);
         let _ = std::fs::remove_file(self.root.join(key.relative_path()));
     }
 
@@ -664,11 +707,36 @@ impl PageCache {
         index.passed.insert(key, now() + self.ttl);
     }
 
+    /// Whether a search was asked for before, within [`SEARCH_WINDOW`]: it
+    /// is then kept. A first ask is only remembered, unless a purge came
+    /// since the fill began; the table is emptied of the old asks, and of
+    /// all of them when still full, so it never grows past [`MAX_SEEN`].
+    fn asked(&self, key: Key, generation: u64) -> bool {
+        let mut index = self.lock();
+        let second = now();
+        let before = index.seen.remove(&key);
+        if before.is_some_and(|first| first + SEARCH_WINDOW > second) {
+            return true;
+        }
+        if index.generation == generation {
+            if index.seen.len() >= MAX_SEEN {
+                index
+                    .seen
+                    .retain(|_, first| *first + SEARCH_WINDOW > second);
+            }
+            if index.seen.len() >= MAX_SEEN {
+                index.seen.clear();
+            }
+            index.seen.insert(key, second);
+        }
+        false
+    }
+
     /// Stores `entry` under `key`, unless a purge came since the fill began,
     /// the second's fills are spent or a commit whose end was not seen may
     /// still land: written to a temporary file, then renamed into place.
     /// Whether it was stored.
-    fn store(&self, key: Key, generation: u64, entry: &Entry) -> bool {
+    fn store(&self, key: Key, generation: u64, entry: &Entry, search: bool) -> bool {
         // Checked before anything is written: no file for an entry refused.
         self.refresh();
         if self.unsettled() {
@@ -714,26 +782,49 @@ impl PageCache {
             size,
             created: entry.created,
             used: index.clock,
+            search,
         };
-        if let Some(old) = index.entries.insert(key, indexed) {
-            index.total = index.total.saturating_sub(old.size);
-        }
+        index.unindex(&key);
+        index.entries.insert(key, indexed);
         index.total += size;
-        self.evict(&mut index);
+        if search {
+            index.searches.0 += size;
+            index.searches.1 += 1;
+        }
+        self.evict(&mut index, search);
         true
     }
 
-    /// Removes the least recently used entries past `PAGE_CACHE_MAX_SIZE`
-    /// or [`MAX_ENTRIES`], down to nine tenths of them.
-    fn evict(&self, index: &mut Index) {
-        if index.total <= self.max_size && index.entries.len() <= MAX_ENTRIES {
+    /// Removes the least recently used entries of the group just stored to
+    /// (pages or searches) past its limits, down to nine tenths of them:
+    /// searches may take a [`SEARCH_SHARE`] of `PAGE_CACHE_MAX_SIZE` and of
+    /// [`MAX_ENTRIES`], pages the rest.
+    fn evict(&self, index: &mut Index, search: bool) {
+        let share = |whole: u64| whole / SEARCH_SHARE;
+        let (bytes, count) = match search {
+            true => (share(self.max_size), share(MAX_ENTRIES as u64) as usize),
+            false => (
+                self.max_size - share(self.max_size),
+                MAX_ENTRIES - share(MAX_ENTRIES as u64) as usize,
+            ),
+        };
+        let held = |index: &Index| match search {
+            true => index.searches,
+            false => (
+                index.total - index.searches.0,
+                index.entries.len() - index.searches.1,
+            ),
+        };
+        let (held_bytes, held_count) = held(index);
+        if held_bytes <= bytes && held_count <= count {
             return;
         }
-        let mut by_use: Vec<(u64, Key)> = index.entries.iter().map(|(k, e)| (e.used, *k)).collect();
+        let group = index.entries.iter().filter(|(_, e)| e.search == search);
+        let mut by_use: Vec<(u64, Key)> = group.map(|(k, e)| (e.used, *k)).collect();
         by_use.sort_unstable_by_key(|(used, _)| *used);
-        let target = self.max_size / 10 * 9;
         for (_, key) in by_use {
-            if index.total <= target && index.entries.len() <= MAX_ENTRIES / 10 * 9 {
+            let (held_bytes, held_count) = held(index);
+            if held_bytes <= bytes / 10 * 9 && held_count <= count / 10 * 9 {
                 break;
             }
             self.forget(index, key);
@@ -809,6 +900,9 @@ pub(crate) async fn serve(
         cache.pass(key, filling.generation);
         return response;
     }
+    // A search is kept when this is its second ask, never on its first.
+    let search = response.extensions().get::<Search>().is_some();
+    let asked = !search || cache.asked(key, filling.generation);
     let (parts, body) = response.into_parts();
     let body = match read_up_to(body, MAX_ENTRY).await {
         Ok(Ok(body)) => body,
@@ -819,6 +913,9 @@ pub(crate) async fn serve(
         }
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
+    if !asked {
+        return unstored(parts, body);
+    }
     let entry = Entry::new(now(), &parts, body);
     let fits = entry.body.len() + entry.gzip.len() <= MAX_ENTRY;
     if !fits {
@@ -827,7 +924,7 @@ pub(crate) async fn serve(
     let stored = fits && {
         let (cache, entry) = (Arc::clone(&cache), entry.clone());
         let generation = filling.generation;
-        let store = move || cache.store(key, generation, &entry);
+        let store = move || cache.store(key, generation, &entry, search);
         tokio::task::spawn_blocking(store).await.unwrap_or(false)
     };
     drop(filling);
@@ -835,16 +932,17 @@ pub(crate) async fn serve(
     cache.read_back(stored, key, &entry);
     match stored {
         true => entry.response(gzip),
-        false => {
-            let mut response = Response::from_parts(parts, Body::from(entry.body));
-            // A page that fits varies as its hits will; one too large never has hits.
-            if fits {
-                let vary = HeaderValue::from_static("Accept-Encoding");
-                response.headers_mut().append(header::VARY, vary);
-            }
-            response
-        }
+        false if fits => unstored(parts, entry.body),
+        false => Response::from_parts(parts, Body::from(entry.body)),
     }
+}
+
+/// A page rendered and not kept, varying as its hits will.
+fn unstored(parts: axum::http::response::Parts, body: Vec<u8>) -> Response {
+    let mut response = Response::from_parts(parts, Body::from(body));
+    let vary = HeaderValue::from_static("Accept-Encoding");
+    response.headers_mut().append(header::VARY, vary);
+    response
 }
 
 /// `body` read whole when it is at most `limit` bytes, else a body that
@@ -881,7 +979,9 @@ pub(crate) async fn shared(
 ) -> Response {
     let admitted = admitted(request.method(), request.uri(), request.headers());
     let mut response = next.run(request).await;
-    if admitted && keepable(&response) {
+    // A search is never told to a CDN, which would keep any word asked.
+    let search = response.extensions().get::<Search>().is_some();
+    if admitted && !search && keepable(&response) {
         let headers = response.headers_mut();
         headers.insert(header::CACHE_CONTROL, control);
         headers.insert(CDN_CACHE_CONTROL, cdn);

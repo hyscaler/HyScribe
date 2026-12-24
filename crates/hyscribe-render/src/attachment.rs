@@ -5,7 +5,7 @@
 //! dimensions, and `srcset` and `sizes` from the sizes stored.
 
 use hyscribe_kses::{esc_attr, strip_tags};
-use hyscribe_model::hooks::{CoreFilter, apply_filters_among_with};
+use hyscribe_model::hooks::{self, CoreFilter, apply_filters_among_with};
 use hyscribe_phpser::{
     Key, Maybe, Value, float_to_string, is_empty_string, isset, maybe_unserialize, php_trim,
     wp_basename,
@@ -370,8 +370,24 @@ pub fn post_status(site: &dyn Site, post: &Post) -> String {
 }
 
 /// `get_attachment_link()`, with `%postname%` left in the link of a
-/// `sample` one; `can_read` is `current_user_can( 'read_post', $id )`.
+/// `sample` one; `can_read` is `current_user_can( 'read_post', $id )`. The
+/// link goes through the `attachment_link` filter of the extensions.
 pub fn attachment_link(
+    site: &dyn Site,
+    post: &Post,
+    sample: bool,
+    can_read: &dyn Fn(u64) -> bool,
+) -> Vec<u8> {
+    let link = unfiltered_link(site, post, sample, can_read);
+    if !hooks::has_filter("attachment_link") {
+        return link;
+    }
+    let args: [&dyn std::any::Any; 1] = [&(post.id as i64)];
+    hooks::apply_filters("attachment_link", link, &args)
+}
+
+/// [`attachment_link`] before the filter.
+fn unfiltered_link(
     site: &dyn Site,
     post: &Post,
     sample: bool,
@@ -419,14 +435,33 @@ pub fn file_url(file: &[u8], guid: impl FnOnce() -> Vec<u8>, base: &[u8]) -> Opt
     (!url.is_empty()).then_some(url)
 }
 
-/// `wp_get_attachment_metadata()`: the stored value. PHP turns down one
-/// that is not an array or is empty; neither has keys for the callers.
+/// `wp_get_attachment_metadata()`: the stored value, through the filter of
+/// the extensions of the same name, handed the attachment's ID. PHP turns
+/// down one that is not an array or is empty, and an answer that is no
+/// array, and gives a `sizes` that is no array an empty one; neither has
+/// keys for the callers.
 pub fn metadata(site: &dyn Site, id: u64) -> Option<Value> {
     let stored = site.post_meta(id, "_wp_attachment_metadata")?;
-    match maybe_unserialize(&stored) {
-        Maybe::Value(value) => Some(value),
-        _ => None,
+    let Maybe::Value(value) = maybe_unserialize(&stored) else {
+        return None;
+    };
+    let kept = matches!(&value, Value::Array(entries) if !entries.is_empty());
+    if !kept || !hooks::has_filter("wp_get_attachment_metadata") {
+        return Some(value);
     }
+    let answer = hooks::apply_filters_taking_any("wp_get_attachment_metadata", value, || {
+        vec![Value::Int(i64::try_from(id).unwrap_or_default())]
+    });
+    let Value::Array(mut entries) = answer else {
+        return None;
+    };
+    let sizes = Key::String(b"sizes".to_vec());
+    if let Some((_, sizes)) = entries.iter_mut().find(|(key, _)| *key == sizes)
+        && !matches!(sizes, Value::Array(_))
+    {
+        *sizes = Value::Array(Vec::new());
+    }
+    Some(Value::Array(entries))
 }
 
 /// `wp_attachment_is( 'image', $post )`: an attached file, and an image

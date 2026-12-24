@@ -24,6 +24,7 @@ mod cache;
 mod oembed;
 
 use hyscribe_kses::{esc_html, esc_url, url_host};
+use hyscribe_model::hooks::{apply_filters, has_filter};
 use hyscribe_phpser::{Key, Value, is_empty_string, md5, urlencode};
 
 use crate::attachment::prepend::{AUDIO, VIDEO_TYPES};
@@ -46,6 +47,28 @@ const DEFAULTS: Size = Size {
     height: 750,
 };
 
+/// `wp_embed_defaults( $url )`: the size, `width` and `height` as the
+/// `embed_defaults` filter of the extensions leaves them. An answer that is
+/// not an array, or lacks a side, keeps core's.
+fn embed_defaults(url: &[u8]) -> Size {
+    if !has_filter("embed_defaults") {
+        return DEFAULTS;
+    }
+    let sides = Value::Array(vec![
+        (Key::String(b"width".to_vec()), Value::Int(DEFAULTS.width)),
+        (Key::String(b"height".to_vec()), Value::Int(DEFAULTS.height)),
+    ]);
+    let answer = apply_filters("embed_defaults", sides, &[&Value::String(url.to_vec())]);
+    let Value::Array(entries) = &answer else {
+        return DEFAULTS;
+    };
+    let side = |name, core| given(entries, name).map_or(core, Value::to_int);
+    Size {
+        width: side("width", DEFAULTS.width),
+        height: side("height", DEFAULTS.height),
+    }
+}
+
 /// How many embeds one render fetches at most. PHP fetches every one, so a
 /// page of covers with distinct URLs makes the site fetch for as long as it
 /// takes; this is a deliberate difference, for the site's safety. An embed
@@ -62,8 +85,9 @@ pub(crate) fn oembed_html(
     fetched: &std::cell::Cell<u32>,
 ) -> Option<Vec<u8>> {
     let cache = site.oembed_cache();
+    let defaults = embed_defaults(url);
     let key =
-        cache.map(|_| OembedCache::key(&site.home_url(), url, DEFAULTS.width, DEFAULTS.height));
+        cache.map(|_| OembedCache::key(&site.home_url(), url, defaults.width, defaults.height));
     let now = std::time::Instant::now();
     if let Some(kept) = cache.zip(key.as_deref()).and_then(|(c, k)| c.get(k, now)) {
         return kept;
@@ -73,7 +97,7 @@ pub(crate) fn oembed_html(
     }
     // A fetch that failed is kept as well, so a page that cannot be reached
     // is not asked for again on every render; one that was off is not.
-    let got = match wp_oembed_get(site, url, DEFAULTS) {
+    let got = match wp_oembed_get(site, url, defaults) {
         Got::Html(html) => Some(Some(html)),
         Got::Failed | Got::Away => Some(None),
         Got::Off => None,
@@ -243,9 +267,10 @@ fn handler(url: &[u8]) -> Option<Handler<'_>> {
 /// The size `$attr`, over `wp_embed_defaults()`, asks for, and
 /// `md5( $url . serialize( $attr ) )`, which names the embed's cache.
 fn cache_key(url: &[u8], attr: &[(Key, Value)]) -> (Size, String) {
+    let defaults = embed_defaults(url);
     let mut args = vec![
-        (Key::String(b"width".to_vec()), Value::Int(DEFAULTS.width)),
-        (Key::String(b"height".to_vec()), Value::Int(DEFAULTS.height)),
+        (Key::String(b"width".to_vec()), Value::Int(defaults.width)),
+        (Key::String(b"height".to_vec()), Value::Int(defaults.height)),
     ];
     // `array_merge()` sets named arguments and adds the others.
     let mut unnamed = 0;

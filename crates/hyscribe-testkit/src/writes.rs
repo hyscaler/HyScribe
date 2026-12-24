@@ -758,6 +758,10 @@ fn cells(lines: Vec<&[u8]>) -> BTreeMap<Cell, String> {
         .collect()
 }
 
+/// The checks take turns: two rolled back actions inserting into one table
+/// at once can deadlock.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Runs an action as [`changed_rows`] does, over a new connection to `db`
 /// (normally [`crate::fixture_database`]), and compares its rows with the
 /// golden of the action `golden` that `reference/writes/golden.sh`
@@ -776,7 +780,9 @@ pub async fn check_writes<T>(
     let mut conn = MySqlConnection::connect_with(&options(db))
         .await
         .map_err(|err| format!("{}: {err}", crate::NO_FIXTURE_DATABASE))?;
+    let turn = TURN.lock().await;
     let ours = changed_rows(&mut conn, setup, action).await?;
+    drop(turn);
     let differences = differences(&php, &ours);
     if differences.is_empty() {
         Ok(())

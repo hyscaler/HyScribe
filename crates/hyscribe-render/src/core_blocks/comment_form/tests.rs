@@ -423,6 +423,45 @@ fn the_edit_link_is_for_those_who_may_edit() {
     );
 }
 
+/// `edit_comment_link()`: the link in its `before` and `after`, for who may
+/// edit the comment, none otherwise.
+#[test]
+fn the_edit_comment_link_is_wrapped_for_those_who_may_edit() {
+    let mut site = visitor_site();
+    let theme = twentytwentyfive();
+    let request: Request = site.base.request("p=1");
+    let comment = Comment {
+        id: 7,
+        ..Comment::default()
+    };
+    let wrap = ("Edit", " <span class=\"edit-link\">", "</span>");
+    let link = |site: &Logins| {
+        let context = Context {
+            theme: &theme,
+            site,
+            request: &request,
+            post_id: Some(1),
+            query: None,
+            comment: None,
+            comment_depth: 0,
+            comment_held: false,
+            terms: Default::default(),
+            loading: Default::default(),
+            oembeds: Default::default(),
+            alternation: Default::default(),
+            passwords: Default::default(),
+            cookie_checks: Default::default(),
+        };
+        super::super::edit_comment_link(&context, &comment, wrap)
+    };
+    assert!(link(&site).is_empty());
+    site.edit = Some(b"http://x.test/hs-admin/comment?action=editcomment&amp;c=7");
+    assert_eq!(
+        String::from_utf8(link(&site)).unwrap(),
+        " <span class=\"edit-link\"><a class=\"comment-edit-link\" href=\"http://x.test/hs-admin/comment?action=editcomment&#038;c=7\">Edit</a></span>"
+    );
+}
+
 /// Answers each filter of `answers` with its value, passing the rest on.
 struct Answers(Vec<(&'static str, Value)>);
 

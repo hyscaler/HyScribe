@@ -71,14 +71,14 @@ impl Uploads {
         let path = format!("{folder}/{name}");
         let target = local.dir().join(folder).join(name);
         let held = local.open(&path);
-        if let Some(opened) = held {
-            if opened.size == bytes.len() as u64 {
-                let mut there = Vec::new();
-                let read = std::io::Read::take(opened.file, bytes.len() as u64 + 1)
-                    .read_to_end(&mut there);
-                if read.is_ok() && there == bytes {
-                    return Ok(Put::Same);
-                }
+        if let Some(opened) = held
+            && opened.size == bytes.len() as u64
+        {
+            let mut there = Vec::new();
+            let limit = bytes.len() as u64 + 1;
+            let read = std::io::Read::take(opened.file, limit).read_to_end(&mut there);
+            if read.is_ok() && there == bytes {
+                return Ok(Put::Same);
             }
         }
         let (files, total, own) = usage(local.dir(), granted, &target);

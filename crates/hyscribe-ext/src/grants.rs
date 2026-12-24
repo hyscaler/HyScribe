@@ -325,10 +325,11 @@ pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new co
 /// server runs.
 pub const PUBLIC_TYPES: [&str; 6] = ["css", "js", "json", "txt", "csv", "map"];
 
-/// The most files, and bytes, an extension keeps through `put-file` in all
-/// its folders, and the most bytes of one file.
+/// The most files an extension keeps through `put-file` in all its folders.
 pub const MAX_PUBLIC_FILES: usize = 256;
+/// The most bytes an extension keeps through `put-file` in all its folders.
 pub const MAX_PUBLIC_BYTES: u64 = 32 << 20;
+/// The most bytes of one file `put-file` writes.
 pub const MAX_PUBLIC_FILE: usize = 4 << 20;
 
 /// What the grant of `[uploads] write` says in words, for `kind`.

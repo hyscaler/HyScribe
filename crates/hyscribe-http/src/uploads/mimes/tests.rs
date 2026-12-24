@@ -205,13 +205,9 @@ fn a_renamed_file_is_refused_whole() {
     assert_eq!(out.proper_filename, None);
 }
 
-/// What `hex` spells, as text; `-` is what PHP gave as false.
+/// What `hex` spells; `-` is what PHP gave as false.
 fn unhex(hex: &str) -> Option<Vec<u8>> {
-    (hex != "-").then(|| {
-        (0..hex.len() / 2)
-            .map(|at| u8::from_str_radix(&hex[at * 2..at * 2 + 2], 16).unwrap())
-            .collect()
-    })
+    (hex != "-").then(|| hyscribe_testkit::unhex(hex))
 }
 
 /// The answers of the hooks for a state of the golden file.

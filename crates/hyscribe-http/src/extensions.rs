@@ -2688,6 +2688,10 @@ impl hyscribe_ext::Site for Live {
     }
 }
 
+/// The site, its database's runtime, the uploads folder and the writer of
+/// a request or action that keeps files.
+type Uploading = (Arc<Site>, Handle, Arc<crate::Uploads>, Arc<Writer>);
+
 /// A file of the request to keep, once its user, the request's bounds and
 /// the file are checked, with what the keeping reads.
 struct Keeping {
@@ -2784,7 +2788,7 @@ impl Live {
     /// The site, its database's runtime, the uploads folder and the writer
     /// of a request or action that keeps files: a failure for one without
     /// an uploads folder or that cannot write.
-    fn uploading(&self) -> Result<(Arc<Site>, Handle, Arc<crate::Uploads>, Arc<Writer>), Unkept> {
+    fn uploading(&self) -> Result<Uploading, Unkept> {
         let (site, handle) = self
             .2
             .site_handle()

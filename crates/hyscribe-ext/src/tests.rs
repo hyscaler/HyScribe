@@ -59,7 +59,7 @@ fn post(id: u64, post_type: &str) -> Post {
     }
 }
 
-const FAIL: &str = "the database went away";
+pub(crate) const FAIL: &str = "the database went away";
 
 /// The columns of the test extension's lookup table.
 const LOOKUP_COLUMNS: [&str; 6] = [
@@ -1014,6 +1014,11 @@ impl Site for TestSite {
             TermCall::SetObject(_, _, terms, _) if terms.is_empty() => Ok(Termed::Ids(5, 6)),
             TermCall::SetObject(_, 70, _, true) => Ok(Termed::Error("invalid_taxonomy".into(), 0)),
             TermCall::SetObject(..) => Ok(Termed::Set(vec![6])),
+            TermCall::Count(_, ids) if ids.contains(&71) => Err(FAIL.into()),
+            TermCall::Count(_, ids) if ids.contains(&72) => {
+                Ok(Termed::Error("invalid_term".into(), 0))
+            }
+            TermCall::Count(_, ids) if ids.contains(&73) => Ok(Termed::Ids(5, 6)),
             TermCall::Count(..) | TermCall::SetCount(..) => Ok(Termed::Counted),
         }
     }

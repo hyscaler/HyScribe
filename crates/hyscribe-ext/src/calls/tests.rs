@@ -961,6 +961,9 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(insert_post(state, "{}"), Err(none()));
     assert_eq!(update_post(state, "{}"), Err(none()));
     assert_eq!(remove_post(state, 1, Removal::Trash), Err(none()));
+    assert_eq!(query(state, "{}"), Err(none()));
+    assert_eq!(count_posts(state, ("t".into(), vec![1])), Err(none()));
+    assert_eq!(set_count(state, ("t".into(), 1, 1)), Err(none()));
     assert_eq!(cookie(state, "k"), Err(none()));
     let get = |name: &str, args: Vec<Lifted>| {
         lifted_all(args).and_then(|args| context_get(state, name.into(), args))
@@ -1358,6 +1361,17 @@ fn post_statuses_are_bounded_and_checked() {
         "post status other is not in the manifest".into(),
     ));
     assert_eq!(status(state, "other", "{}"), denied);
+    // Past init, a status that passed every check is refused.
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    state.phase = Phase::Live {
+        site,
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    assert_eq!(
+        status(state, "s0", "{}"),
+        Err(SdkError::Denied(IN_INIT.into()))
+    );
 }
 
 /// A taxonomy granted for a withheld post type is registered without it;
@@ -2821,6 +2835,16 @@ fn registration_lengths_are_capped() {
         too_long("a block's folder", MAX_NAME)
     );
 
+    let crop = (crate::value::Kind::Boolean, 0, 0.0, String::new());
+    assert_eq!(
+        theme_image_size(state, (over.clone(), 1, 1, crop)),
+        too_long("a name", MAX_NAME)
+    );
+    assert_eq!(
+        supported(state, over.clone(), Vec::new()),
+        too_long("a name", MAX_NAME)
+    );
+
     // At the length a name goes through to the checks after it.
     assert_ne!(
         add_shortcode(state, (name.clone(), 1)),
@@ -3807,4 +3831,71 @@ fn a_withheld_recurrence_is_denied_to_a_cron_event() {
     for name in [Some("kept"), Some("daily"), Some("unknown"), None] {
         assert_eq!(schedule(state, event(name)), in_init, "{name:?}");
     }
+}
+
+/// A count write's answer reaches the guest as the site gave it: a failed
+/// write, a code and an answer that is no count are each an error.
+#[test]
+fn a_count_write_answers_as_the_site_did() {
+    let (store, _request, site) = live_store(crate::Grants::default());
+    let state = store.data();
+    let own = || crate::site::OwnTaxonomy {
+        name: "t".into(),
+        hierarchical: false,
+        object_types: Vec::new(),
+        counter: None,
+    };
+    let count = |id| TermCall::Count(own(), vec![id]);
+    assert_eq!(counted(state, site.as_ref(), &count(1)), Ok(()));
+    assert_eq!(
+        counted(state, site.as_ref(), &count(71)),
+        Err(failed(crate::tests::FAIL.to_string()))
+    );
+    assert_eq!(
+        counted(state, site.as_ref(), &count(72)),
+        Err(SdkError::Failed("invalid_term".into()))
+    );
+    assert_eq!(
+        counted(state, site.as_ref(), &count(73)),
+        Err(SdkError::Failed(
+            "Ids(5, 6) does not answer the call".into()
+        ))
+    );
+}
+
+/// A page is untrashed by an activation or an upgrade of an extension that
+/// names `page` in `core_posts`, in a request its `post_writes` serve.
+#[test]
+fn a_page_is_untrashed_only_where_granted() {
+    let grants = |core_posts: &[&str], post_writes: &[&str]| crate::Grants {
+        core_posts: strings_of(core_posts),
+        post_writes: strings_of(post_writes),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(grants(&[], &[]));
+    assert_eq!(
+        untrash_page(store.data(), site.as_ref(), 1),
+        Err(SdkError::Denied(
+            "post type page is not in the manifest's [capabilities] core_posts".into()
+        ))
+    );
+    let test_site = crate::tests::TestSite::new();
+    let (mut store, _request, site) = live_over(grants(&["page"], &[]), test_site.clone());
+    assert_eq!(
+        untrash_page(store.data(), site.as_ref(), 1),
+        Err(SdkError::Failed(
+            "a page is untrashed in activate and upgrade only".into()
+        ))
+    );
+    store.data_mut().lifecycle = Some(Lifecycle::Activate);
+    assert_eq!(untrash_page(store.data(), site.as_ref(), 1), Ok(true));
+    test_site.set_option("ext_serving", "rest");
+    assert!(matches!(
+        untrash_page(store.data(), site.as_ref(), 1),
+        Err(SdkError::Denied(why)) if why.contains("not written in a rest request")
+    ));
+}
+
+fn strings_of(names: &[&str]) -> std::collections::BTreeSet<String> {
+    names.iter().map(|name| name.to_string()).collect()
 }

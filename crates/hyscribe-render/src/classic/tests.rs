@@ -236,6 +236,8 @@ fn conditional(
         theme_json: true,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
     };
     classic().is(&scope, name, args)
 }
@@ -263,6 +265,8 @@ fn language_attributes_follow_the_document_type() {
             theme_json: true,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
         };
         let printed = classic().print(&scope, ("language_attributes", &args));
         String::from_utf8(printed.unwrap()).unwrap()
@@ -300,6 +304,8 @@ fn unported_arguments_are_unserved() {
         theme_json: true,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
     };
     let mut page = classic();
     let print = |page: &mut Classic, name: &str, args: &[Value]| page.print(&scope, (name, args));
@@ -335,6 +341,8 @@ fn a_changed_background_is_a_body_class() {
             theme_json: true,
             has_template: &|_| true,
             custom_background: background,
+            header: &|| None,
+            mods: &|_, default| Ok(default),
         };
         let mut page = classic();
         let printed = page.print(&scope, ("body_class", &[]));
@@ -371,6 +379,8 @@ fn the_page_context_answers_its_values() {
             theme_json: true,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
         };
         classic().get(&scope, name, args)
     };
@@ -511,6 +521,8 @@ fn a_post_without_categories_is_uncategorized() {
         theme_json: true,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
     };
     let mut page = classic();
     page.the_post();
@@ -542,6 +554,8 @@ fn on_page<R>(
         theme_json: false,
         has_template: &|_| files,
         custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
     };
     let mut page = classic();
     page.the_post();
@@ -1304,6 +1318,8 @@ fn login_and_logout_tags_follow_the_viewer() {
             theme_json: true,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
         };
         classic().get(&scope, name, args)
     };
@@ -1417,9 +1433,253 @@ fn login_and_logout_tags_follow_the_viewer() {
             theme_json: true,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
         };
         classic().is(&scope, "is_user_logged_in", &[])
     };
     assert_eq!(scope_is(&visitor), Ok(false));
     assert_eq!(scope_is(&member), Ok(true));
+}
+
+/// A custom header's tags over the support and mods given: what is not
+/// served says so, and the video and its callback follow the support.
+#[test]
+fn header_tags_follow_the_support_and_mods() {
+    let site = Fixture {
+        options: HashMap::from([("siteurl", &b"https://s.test"[..])]),
+        ..Fixture::default()
+    };
+    let request = Request::default();
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let support = |pairs: &[(&str, Value)]| -> Vec<(Key, Value)> {
+        let mut args: Vec<(Key, Value)> = pairs
+            .iter()
+            .map(|(name, value)| (key(name), value.clone()))
+            .collect();
+        for (name, value) in [
+            ("default-image", text("")),
+            ("width", Value::Int(10)),
+            ("height", Value::Int(20)),
+            ("default-text-color", text("abc")),
+            ("header-text", Value::Bool(true)),
+            ("video", Value::Bool(false)),
+            ("video-active-callback", text("is_front_page")),
+        ] {
+            if !args.iter().any(|(known, _)| *known == key(name)) {
+                args.push((key(name), value));
+            }
+        }
+        args
+    };
+    let run = |args: Option<Vec<(Key, Value)>>, mods: &[(&str, Value)], name: &str| {
+        let mods: Vec<(String, Value)> = mods
+            .iter()
+            .map(|(n, v)| (n.to_string(), v.clone()))
+            .collect();
+        let header = move || args.clone();
+        let read = |name: &str, default: Value| {
+            Ok(mods
+                .iter()
+                .find(|(n, _)| n == name)
+                .map_or(default, |(_, v)| v.clone()))
+        };
+        let scope = Scope {
+            theme: &theme,
+            site: &site,
+            request: &request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+            header: &header,
+            mods: &read,
+        };
+        let mut page = classic();
+        let print = page.print(&scope, (name, &[]));
+        let got = page.get(&scope, name, &[]);
+        (print, got)
+    };
+    let said = |answer: Result<Value, Unserved>| match answer {
+        Ok(Value::String(text)) => String::from_utf8(text).unwrap(),
+        other => format!("{other:?}"),
+    };
+    let is_text = |answer: Result<Vec<u8>, Unserved>| match answer {
+        Ok(text) => String::from_utf8(text).unwrap(),
+        other => format!("{other:?}"),
+    };
+    // No support: nothing is set, and a header text is not shown.
+    assert_eq!(
+        said(run(None, &[], "get_header_image").1),
+        "Ok(Bool(false))"
+    );
+    assert_eq!(
+        run(None, &[], "display_header_text").1,
+        Ok(Value::Bool(false))
+    );
+    assert_eq!(run(None, &[], "has_header_image").1, Ok(Value::Bool(false)));
+    assert_eq!(
+        run(None, &[], "is_header_video_active").1,
+        Ok(Value::Bool(false))
+    );
+    let plain = Some(support(&[("default-image", text("http://x.test/h.jpg"))]));
+    assert_eq!(
+        said(run(plain.clone(), &[], "get_header_image").1),
+        "https://x.test/h.jpg".replace("https", "http")
+    );
+    assert_eq!(
+        is_text(run(plain.clone(), &[], "header_image").0),
+        "http://x.test/h.jpg"
+    );
+    assert_eq!(
+        is_text(run(plain.clone(), &[], "header_textcolor").0),
+        "abc"
+    );
+    assert_eq!(
+        is_text(
+            run(
+                plain.clone(),
+                &[("header_textcolor", text("blank"))],
+                "header_textcolor"
+            )
+            .0
+        ),
+        "blank"
+    );
+    assert_eq!(
+        run(
+            plain.clone(),
+            &[("header_textcolor", text("blank"))],
+            "display_header_text"
+        )
+        .1,
+        Ok(Value::Bool(false))
+    );
+    let off = Some(support(&[("header-text", Value::Bool(false))]));
+    assert_eq!(
+        run(off, &[], "display_header_text").1,
+        Ok(Value::Bool(false))
+    );
+    // Uploaded random headers, a default image of the theme's directories
+    // and a media library image are not served.
+    let upload = [("header_image", text("random-uploaded-image"))];
+    assert_eq!(
+        run(plain.clone(), &upload, "get_header_image").1,
+        Err(Unserved)
+    );
+    assert_eq!(
+        run(plain.clone(), &upload, "get_custom_header").1,
+        Err(Unserved)
+    );
+    let themed = Some(support(&[("default-image", text("%s/h.jpg"))]));
+    assert_eq!(run(themed, &[], "get_custom_header").1, Err(Unserved));
+    let library = [(
+        "header_image_data",
+        Value::Array(vec![(key("attachment_id"), Value::Int(5))]),
+    )];
+    let with_image = [
+        ("header_image", text("http://x.test/a.jpg")),
+        library[0].clone(),
+    ];
+    assert_eq!(
+        run(plain.clone(), &with_image, "get_header_image_tag").1,
+        Err(Unserved)
+    );
+    assert_eq!(
+        run(plain.clone(), &with_image, "the_header_image_tag").0,
+        Err(Unserved)
+    );
+    // An image with no URL has no tag and no markup.
+    assert_eq!(is_text(run(None, &[], "the_header_image_tag").0), "");
+    assert_eq!(is_text(run(None, &[], "the_custom_header_markup").0), "");
+    assert_eq!(is_text(run(None, &[], "header_image").0), "");
+    assert_eq!(is_text(run(None, &[], "the_header_video_url").0), "");
+    // The header video: shown on the front page only, by default.
+    let video = Some(support(&[("video", Value::Bool(true))]));
+    let url = [("external_header_video", text("https://x.test/v.mp4"))];
+    assert_eq!(
+        is_text(run(video.clone(), &url, "the_header_video_url").0),
+        "http://x.test/v.mp4"
+    );
+    assert_eq!(
+        run(video.clone(), &url, "has_header_video").1,
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(
+        run(video.clone(), &[], "has_header_video").1,
+        Ok(Value::Bool(false))
+    );
+    assert_eq!(
+        run(video.clone(), &url, "has_custom_header").1,
+        Ok(Value::Bool(false))
+    );
+    assert_eq!(
+        run(plain.clone(), &url, "has_custom_header").1,
+        Ok(Value::Bool(true))
+    );
+    let front = Some(support(&[
+        ("video", Value::Bool(true)),
+        ("video-active-callback", text("")),
+    ]));
+    assert_eq!(
+        run(front.clone(), &url, "has_custom_header").1,
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(
+        run(front.clone(), &url, "is_header_video_active").1,
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(
+        run(front, &url, "the_custom_header_markup").0,
+        Err(Unserved)
+    );
+    // A callback of the theme's own is PHP that is not run.
+    let own = Some(support(&[
+        ("video", Value::Bool(true)),
+        ("video-active-callback", text("my_theme_video_on")),
+    ]));
+    assert_eq!(run(own, &url, "is_header_video_active").1, Err(Unserved));
+    let named = Some(support(&[
+        ("video", Value::Bool(true)),
+        ("video-active-callback", text("is_home")),
+    ]));
+    assert_eq!(
+        run(named, &url, "is_header_video_active").1,
+        Ok(Value::Bool(false))
+    );
+    // The tags it has no such arguments for, and the filters.
+    let mut page = classic();
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    assert_eq!(
+        page.get(&scope, "get_header_image", &[Value::Int(1)]),
+        Err(Unserved)
+    );
+    let answers = [
+        ("get_header_image", Value::Int(3)),
+        ("is_header_video_active", Value::Bool(true)),
+    ];
+    let (got, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+        (
+            page.get(&scope, "get_header_image", &[]),
+            page.is(&scope, "is_header_video_active", &[]),
+        )
+    });
+    assert_eq!(got.0, Ok(Value::Bool(false)));
+    assert_eq!(got.1, Ok(false));
+    assert_eq!(fired[0].0, "get_header_image");
 }

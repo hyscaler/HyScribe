@@ -1453,6 +1453,148 @@ fn mod_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     ));
 }
 
+/// The custom header tags `tags.php` records last: for a theme without a
+/// header, then with one, over theme mods the filters answer.
+fn header_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let cases: Vec<(&str, Vec<(&str, Value)>)> = vec![
+        ("none", vec![]),
+        ("default", vec![]),
+        (
+            "removed",
+            vec![
+                ("header_image", text("remove-header")),
+                ("header_textcolor", text("blank")),
+            ],
+        ),
+        (
+            "custom",
+            vec![
+                (
+                    "header_image",
+                    text("https://cdn.example.org/a b.jpg?x=1&y=2"),
+                ),
+                ("header_textcolor", text("ff0000")),
+                (
+                    "header_image_data",
+                    array(&[
+                        ("url", text("x")),
+                        ("width", text("500")),
+                        ("height", text("100.5")),
+                        ("description", text("d")),
+                    ]),
+                ),
+            ],
+        ),
+        (
+            "random",
+            vec![("header_image", text("random-default-image"))],
+        ),
+        (
+            "scheme",
+            vec![("header_image", text("//cdn.example.org/b.png"))],
+        ),
+        ("bad", vec![("header_image", Value::Int(7))]),
+        ("empty", vec![("header_image", text(""))]),
+        (
+            "video",
+            vec![
+                ("external_header_video", text("https://example.org/v.mp4")),
+                ("header_image", text("")),
+            ],
+        ),
+        (
+            "videos",
+            vec![
+                ("external_header_video", text("http://example.org/v.webm")),
+                ("header_video", Value::Int(0)),
+            ],
+        ),
+    ];
+    for (case, mods) in cases {
+        if case == "default" {
+            let support = array(&[
+                ("default-image", text("http://example.org/h.jpg")),
+                ("width", Value::Int(1000)),
+                ("height", Value::Int(250)),
+                ("default-text-color", text("336699")),
+                ("header-text", Value::Bool(true)),
+                ("video", Value::Bool(true)),
+            ]);
+            let added = ThemeCall::AddSupport("custom-header".into(), vec![support]);
+            theme.answer(&added).unwrap();
+        }
+        let answers: Vec<(String, Value)> = mods
+            .into_iter()
+            .map(|(name, value)| (format!("theme_mod_{name}"), value))
+            .collect();
+        let answers: Vec<(&str, Value)> = answers
+            .iter()
+            .map(|(hook, value)| (hook.as_str(), value.clone()))
+            .collect();
+        let (tags, _) = hyscribe_testkit::hooks::recorded(&answers, || {
+            let at = |name: &str| format!("header:{case}:{name}");
+            let is = |name: &str| ThemeCall::Conditional(name.into(), Vec::new());
+            let serialized = |call: ThemeCall| serialized_answer(theme, call);
+            let mut tags = vec![
+                (
+                    at("get_header_image"),
+                    serialized(get("get_header_image", &[])),
+                ),
+                (at("has_header_image"), told(theme, is("has_header_image"))),
+                (
+                    at("get_header_textcolor"),
+                    serialized(get("get_header_textcolor", &[])),
+                ),
+                (
+                    at("display_header_text"),
+                    told(theme, get("display_header_text", &[])),
+                ),
+                (at("header_image"), told(theme, print("header_image", &[]))),
+                (
+                    at("header_textcolor"),
+                    told(theme, print("header_textcolor", &[])),
+                ),
+                (
+                    at("get_custom_header"),
+                    serialized(get("get_custom_header", &[])),
+                ),
+                (
+                    at("the_header_image_tag"),
+                    told(theme, print("the_header_image_tag", &[])),
+                ),
+                (
+                    at("has_custom_header"),
+                    told(theme, is("has_custom_header")),
+                ),
+                (
+                    at("is_header_video_active"),
+                    told(theme, is("is_header_video_active")),
+                ),
+                (at("has_header_video"), told(theme, is("has_header_video"))),
+                (
+                    at("get_header_video_url"),
+                    serialized(get("get_header_video_url", &[])),
+                ),
+                (
+                    at("the_header_video_url"),
+                    told(theme, print("the_header_video_url", &[])),
+                ),
+            ];
+            let shown = told(theme, is("is_header_video_active")) == b"true"
+                && told(theme, is("has_header_video")) == b"true";
+            if !shown {
+                tags.push((
+                    at("the_custom_header_markup"),
+                    told(theme, print("the_custom_header_markup", &[])),
+                ));
+            }
+            tags
+        });
+        out.extend(tags);
+    }
+}
+
 fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
     match answer {
         Ok(Value::Bool(false)) => b"false".to_vec(),
@@ -1561,6 +1703,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             // the page's other images used the first image's priority.
             let mut last = Vec::new();
             mod_tags(&theme, &mut last);
+            header_tags(&theme, &mut last);
             assert!(theme.end(Ok(Vec::new())).is_ok());
             // The edit links, as each user.
             for viewer in viewers {
@@ -2029,6 +2172,41 @@ async fn script_modules_are_registered_and_enqueued_per_page() {
     })
     .await
     .unwrap();
+}
+
+/// A theme's custom header support as `get_theme_support()` gives it once
+/// core's just in time pass has run: the first value of an argument wins,
+/// the defaults fill the rest, a default image turns off the random header
+/// and a header with no size is flexible.
+#[test]
+fn header_support_merges_as_core_does() {
+    let theme = Theme::default();
+    assert_eq!(lock(&theme.0).header_support(), None);
+    let add = |args: Value| {
+        let call = ThemeCall::AddSupport("custom-header".into(), vec![args]);
+        theme.answer(&call).unwrap();
+    };
+    add(array(&[
+        ("width", Value::Int(300)),
+        ("random-default", Value::Bool(true)),
+        ("default-image", text("http://x.test/a.jpg")),
+        ("__jit", Value::Bool(true)),
+    ]));
+    add(array(&[
+        ("width", Value::Int(1)),
+        ("video", Value::Bool(true)),
+    ]));
+    let args = lock(&theme.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("width"), Some(Value::Int(300)));
+    assert_eq!(get("video"), Some(Value::Bool(true)));
+    assert_eq!(get("random-default"), Some(Value::Bool(false)));
+    assert_eq!(get("flex-width"), Some(Value::Bool(false)));
+    assert_eq!(get("height"), Some(Value::Int(0)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(true)));
+    assert_eq!(get("header-text"), Some(Value::Bool(true)));
+    assert_eq!(get("video-active-callback"), Some(text("is_front_page")));
+    assert_eq!(get("__jit"), None);
 }
 
 /// The archive and category tags refuse what they do not port, and give the

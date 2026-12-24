@@ -1131,6 +1131,23 @@ async fn attachment_deletes_stop_as_php() {
     })
     .await;
     assert!(unported(spaced));
+    // An attachment with no file has its GUID as its URL, and a mod of it goes.
+    let left = rolled_back(async |w, ctx| {
+        let args = PostArgs {
+            title: b"A file".to_vec(),
+            mime_type: "image/png".into(),
+            guid: b"http://wp.test/kept.png".to_vec(),
+            ..PostArgs::default()
+        };
+        let id = wp_insert_attachment(w, ctx, args, "").await?;
+        let set_mods =
+            b"a:2:{s:16:\"background_image\";s:23:\"http://wp.test/kept.png\";s:4:\"more\";i:1;}";
+        set(w, mods, set_mods).await?;
+        wp_delete_attachment(w, ctx, id, true).await?;
+        Ok(w.option_value(mods).await?)
+    })
+    .await;
+    assert_eq!(left.unwrap().unwrap(), b"a:1:{s:4:\"more\";i:1;}");
     // What goes: the logo and header text, the Site Logo, the header image
     // and its data, and the background image, with the other mods kept.
     let kept = rolled_back(async |w, ctx| {

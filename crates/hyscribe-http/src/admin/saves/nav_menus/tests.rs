@@ -567,7 +567,7 @@ async fn a_negative_id_copies_no_term_s_description() {
         let item = write.post(ids[0]).await.unwrap().unwrap();
         described.push(item.content);
     }
-    assert_eq!(described, [b"News".to_vec(), Vec::new()]);
+    assert_eq!(described, [b"<p>News</p>\n".to_vec(), Vec::new()]);
 }
 
 /// `run` in one write on `conn`, committed once every budget of statements

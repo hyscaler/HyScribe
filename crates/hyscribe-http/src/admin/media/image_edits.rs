@@ -598,6 +598,8 @@ struct Scene {
     bytes: Option<u64>,
     /// Whether the attachment's file is in the uploads folder itself.
     at_root: bool,
+    /// Whether the file is kept again where a name with a drive letter finds it.
+    drive: bool,
 }
 
 impl Scene {
@@ -615,6 +617,7 @@ impl Scene {
             uploads: true,
             bytes: None,
             at_root: false,
+            drive: false,
         }
     }
 
@@ -636,6 +639,16 @@ impl Scene {
         seed_files(self.seed, &uploads);
         if let Some(bytes) = &self.file {
             std::fs::write(uploads.join(month()).join("photo.jpg"), bytes).unwrap();
+        }
+        if self.drive {
+            let kept = uploads.join(month()).join("photo.jpg");
+            let (year, rest) = month()
+                .split_once('/')
+                .map(|(y, m)| (y.to_string(), m.to_string()))
+                .unwrap();
+            let there = uploads.join(format!("C:\\{year}")).join(rest);
+            std::fs::create_dir_all(&there).unwrap();
+            std::fs::copy(kept, there.join("photo.jpg")).unwrap();
         }
         let before = listing(&uploads);
         let limits = hyscribe_config::ImageLimits {
@@ -685,22 +698,26 @@ async fn what_is_not_ported_is_refused_and_writes_nothing() {
     apart.separately = true;
     let mut serialised = Scene::of(Seed::Plain);
     serialised.sql = "UPDATE wp_postmeta SET meta_value = 'a:0:{}' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'";
-    let outside = |file: &'static str| {
-        let mut scene = Scene::of(Seed::Plain);
-        scene.sql = match file {
-            "" => {
-                "UPDATE wp_postmeta SET meta_value = '' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'"
-            }
-            "/" => {
-                "UPDATE wp_postmeta SET meta_value = '/srv/photo.jpg' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'"
-            }
-            _ => {
-                "UPDATE wp_postmeta SET meta_value = 'C:\\\\photo.jpg' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'"
-            }
-        };
+    // The same file of the uploads, named as no file of the uploads is.
+    let outside = |sql: &'static str, drive: bool| {
+        let mut scene = Scene::of(Seed::Plain).with(sql);
+        scene.drive = drive;
         scene
     };
-    let (empty, absolute, drive) = (outside(""), outside("/"), outside("C:"));
+    let (empty, absolute, drive) = (
+        outside(
+            "UPDATE wp_postmeta SET meta_value = '' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'",
+            false,
+        ),
+        outside(
+            "UPDATE wp_postmeta SET meta_value = CONCAT('/', meta_value) WHERE post_id = 9301 AND meta_key = '_wp_attached_file'",
+            false,
+        ),
+        outside(
+            "UPDATE wp_postmeta SET meta_value = CONCAT('C:\\\\', meta_value) WHERE post_id = 9301 AND meta_key = '_wp_attached_file'",
+            true,
+        ),
+    );
     let beside = cropping(
         "cropDetails[x1]=9999&cropDetails[y1]=0&cropDetails[width]=200&cropDetails[height]=200&cropDetails[dst_width]=0&cropDetails[dst_height]=0",
     );

@@ -268,13 +268,17 @@ if ( $styles ) {
 	}
 }
 
-// The plugins: the site's own, which HyScribe does not have, still active, and
-// the one the extension HyScribe activated stands in for, as PHP loads them.
+// The plugins: the one the extension HyScribe activated stands in for, as PHP
+// loads it. The site's own Hello Dolly, which HyScribe does not have, is no
+// longer active: HyScribe's view of the Plugins screen deactivates an active
+// plugin whose file is missing, as PHP's plugins.php does through
+// validate_active_plugins() (checked: PHP with hello.php removed and
+// active_plugins naming it ends with an empty list after the screen's view).
 if ( $default_install ) {
 	// As stored, without the filter that left the test plugin unloaded.
 	remove_all_filters( 'option_active_plugins' );
 	// activate_plugin() keeps the option sorted.
-	$active = array_merge( array( 'hello.php' ), $ext_plugins );
+	$active = array_values( $ext_plugins );
 	sort( $active );
 	if ( get_option( 'active_plugins' ) !== $active ) {
 		$failures[] = 'active_plugins is not ' . implode( ', ', $active );

@@ -23,6 +23,7 @@ use crate::theme::Theme;
 mod inline_script;
 mod mods;
 mod navigation;
+mod posts;
 mod search_form;
 mod sidebars;
 mod tags;
@@ -238,7 +239,7 @@ impl Classic {
                 [index] => sidebars::is_active_sidebar(site, index),
                 _ => return Err(Unserved),
             },
-            _ => return self.is_post(site, request, name, args),
+            _ => return self.is_post(scope, name, args),
         };
         Ok(answer)
     }

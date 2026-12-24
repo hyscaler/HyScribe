@@ -144,6 +144,57 @@ add_filter(
 			$print( $at . 'the_post_navigation', fn() => the_post_navigation( array( 'next_text' => '<p class="meta-nav">Next post</p><p class="post-title">%title</p>', 'prev_text' => '<p class="meta-nav">Previous post</p><p class="post-title">%title</p>' ) ) );
 			$print( $at . 'the_post_navigation:same', fn() => the_post_navigation( array( 'in_same_term' => true, 'screen_reader_text' => 'Around' ) ) );
 		}
+		// The tags that take a post, over the loop's post and over others
+		// by ID (a published post, an attachment, one that is not there).
+		$export = fn( $value ) => var_export( $value, true );
+		while ( have_posts() ) {
+			the_post();
+			$at = 'post:' . get_the_ID() . ':';
+			$print( $at . 'the_ID', fn() => the_ID() );
+			$put( $at . 'get_the_title:1', get_the_title( 1 ) );
+			$put( $at . 'get_the_title:gone', get_the_title( 99999 ) );
+			$put( $at . 'get_permalink:1', get_permalink( 1 ) );
+			$put( $at . 'get_the_permalink', get_the_permalink() );
+			$put( $at . 'get_permalink:gone', $export( get_permalink( 99999 ) ) );
+			$put( $at . 'get_the_time', get_the_time() );
+			$put( $at . 'get_the_time:g', get_the_time( 'g:i a' ) );
+			$put( $at . 'get_the_time:1', get_the_time( 'Y', 1 ) );
+			$print( $at . 'the_time', fn() => the_time( 'H:i' ) );
+			$put( $at . 'get_the_modified_date', get_the_modified_date() );
+			$put( $at . 'get_the_modified_date:1', get_the_modified_date( 'Y-m-d', 1 ) );
+			$put( $at . 'get_the_modified_time', get_the_modified_time() );
+			$print( $at . 'the_modified_date', fn() => the_modified_date( 'j M', '<b>', '</b>' ) );
+			$print( $at . 'the_modified_time', fn() => the_modified_time( 'H:i' ) );
+			$put( $at . 'get_the_date:1', get_the_date( 'F j, Y', 1 ) );
+			$put( $at . 'get_the_date:gone', $export( get_the_date( 'Y', 99999 ) ) );
+			$put( $at . 'has_post_thumbnail:1', $bool( has_post_thumbnail( 1 ) ) );
+			$put( $at . 'has_post_thumbnail:2', $bool( has_post_thumbnail( 2 ) ) );
+			$put( $at . 'get_post_thumbnail_id:1', get_post_thumbnail_id( 1 ) );
+			$put( $at . 'get_the_post_thumbnail:1', get_the_post_thumbnail( 1, 'large' ) );
+			$put( $at . 'get_the_post_thumbnail:attr', get_the_post_thumbnail( 1, 'thumbnail', array( 'class' => 'a b' ) ) );
+			$put( $at . 'get_the_post_thumbnail_url:1', $export( get_the_post_thumbnail_url( 1, 'large' ) ) );
+			$put( $at . 'get_the_post_thumbnail_url', $export( get_the_post_thumbnail_url( null, 'medium' ) ) );
+			$put( $at . 'get_the_post_thumbnail_caption:1', get_the_post_thumbnail_caption( 1 ) );
+			$put( $at . 'get_post_class', implode( ' ', get_post_class() ) );
+			$put( $at . 'get_post_class:given', implode( ' ', get_post_class( 'x  y', 1 ) ) );
+			$put( $at . 'get_post_class:gone', implode( ' ', get_post_class( array( 'x"', 'y' ), 99999 ) ) );
+			$put( $at . 'pings_open:1', $bool( pings_open( 1 ) ) );
+			$put( $at . 'has_excerpt', $bool( has_excerpt() ) );
+			$put( $at . 'has_excerpt:1', $bool( has_excerpt( 1 ) ) );
+			$put( $at . 'is_sticky', $bool( is_sticky() ) );
+			$put( $at . 'is_sticky:1', $bool( is_sticky( 1 ) ) );
+			$put( $at . 'get_post_mime_type', $export( get_post_mime_type() ) );
+			$put( $at . 'get_post_mime_type:961', $export( get_post_mime_type( 961 ) ) );
+			$put( $at . 'get_post_format', $export( get_post_format() ) );
+			$put( $at . 'get_page_template_slug', $export( get_page_template_slug() ) );
+			$put( $at . 'get_page_template_slug:2', $export( get_page_template_slug( 2 ) ) );
+			$print( $at . 'previous_post_link', fn() => previous_post_link() );
+			$print( $at . 'next_post_link', fn() => next_post_link() );
+			$print( $at . 'previous_post_link:args', fn() => previous_post_link( '<span>%link</span>', '%title (%date)', true ) );
+			$print( $at . 'next_post_link:args', fn() => next_post_link( '%link', 'Next: %title', true, '', 'post_tag' ) );
+			$put( $at . 'get_previous_post_link', get_previous_post_link() );
+			$put( $at . 'get_next_post_link', get_next_post_link() );
+		}
 		$locations = array_keys( get_registered_nav_menus() );
 		foreach ( array_merge( $locations, array( 'nope' ) ) as $location ) {
 			$put( "has_nav_menu:$location", $bool( has_nav_menu( $location ) ) );

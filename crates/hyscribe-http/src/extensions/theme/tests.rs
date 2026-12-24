@@ -557,6 +557,7 @@ fn interface_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>
             call("the_post_navigation", vec![same])
         );
     }
+    post_arg_tags(theme, out);
     for location in setup.locations.iter().chain(&["nope"]) {
         let has = is("has_nav_menu", vec![text(location)]);
         put!(format!("has_nav_menu:{location}"), has);
@@ -757,6 +758,125 @@ fn told_answer_text(answer: Result<Value, String>) -> Vec<u8> {
     match answer {
         Ok(Value::String(text)) => text,
         other => format!("{other:?}").into_bytes(),
+    }
+}
+
+/// The tags that take a post, as `tags.php` records them last over the
+/// loop's posts: the loop's own, post 1, an attachment and a post that is
+/// not there.
+fn post_arg_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    macro_rules! put {
+        ($name:expr, $call:expr $(,)?) => {
+            out.push(($name, told(theme, $call)))
+        };
+    }
+    // `var_export()`: a string is quoted, false is `false`.
+    let export = |call: ThemeCall| match theme.answer(&call) {
+        Ok(Value::String(value)) => [&b"'"[..], &value, b"'"].concat(),
+        _ => b"false".to_vec(),
+    };
+    let joined = |call: ThemeCall| match theme.answer(&call) {
+        Ok(Value::Array(classes)) => {
+            let classes: Vec<Vec<u8>> = classes.iter().map(|(_, c)| c.to_php_string()).collect();
+            classes.join(&b' ')
+        }
+        other => format!("{other:?}").into_bytes(),
+    };
+    while theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+        theme.answer(&ThemeCall::ThePost).unwrap();
+        let id = String::from_utf8(told(theme, get("get_the_ID", &[]))).unwrap();
+        let at = |name: &str| format!("post:{id}:{name}");
+        let is = |name: &str, args: &[&str]| {
+            let args = args.iter().map(|arg| text(arg)).collect();
+            ThemeCall::Conditional(name.into(), args)
+        };
+        put!(at("the_ID"), print("the_ID", &[]));
+        put!(at("get_the_title:1"), get("get_the_title", &["1"]));
+        put!(at("get_the_title:gone"), get("get_the_title", &["99999"]));
+        put!(at("get_permalink:1"), get("get_permalink", &["1"]));
+        put!(at("get_the_permalink"), get("get_the_permalink", &[]));
+        let gone = export(get("get_permalink", &["99999"]));
+        out.push((at("get_permalink:gone"), gone));
+        put!(at("get_the_time"), get("get_the_time", &[]));
+        put!(at("get_the_time:g"), get("get_the_time", &["g:i a"]));
+        put!(at("get_the_time:1"), get("get_the_time", &["Y", "1"]));
+        put!(at("the_time"), print("the_time", &["H:i"]));
+        put!(
+            at("get_the_modified_date"),
+            get("get_the_modified_date", &[])
+        );
+        let dated = get("get_the_modified_date", &["Y-m-d", "1"]);
+        put!(at("get_the_modified_date:1"), dated);
+        put!(
+            at("get_the_modified_time"),
+            get("get_the_modified_time", &[])
+        );
+        let shown = print("the_modified_date", &["j M", "<b>", "</b>"]);
+        put!(at("the_modified_date"), shown);
+        put!(
+            at("the_modified_time"),
+            print("the_modified_time", &["H:i"])
+        );
+        put!(at("get_the_date:1"), get("get_the_date", &["F j, Y", "1"]));
+        let gone = export(get("get_the_date", &["Y", "99999"]));
+        out.push((at("get_the_date:gone"), gone));
+        put!(at("has_post_thumbnail:1"), is("has_post_thumbnail", &["1"]));
+        put!(at("has_post_thumbnail:2"), is("has_post_thumbnail", &["2"]));
+        put!(
+            at("get_post_thumbnail_id:1"),
+            get("get_post_thumbnail_id", &["1"])
+        );
+        let large = get("get_the_post_thumbnail", &["1", "large"]);
+        put!(at("get_the_post_thumbnail:1"), large);
+        let class = array(&[("class", text("a b"))]);
+        let attr = vec![text("1"), text("thumbnail"), class];
+        let attr = ThemeCall::Get("get_the_post_thumbnail".into(), attr);
+        put!(at("get_the_post_thumbnail:attr"), attr);
+        let url = export(get("get_the_post_thumbnail_url", &["1", "large"]));
+        out.push((at("get_the_post_thumbnail_url:1"), url));
+        let own = vec![Value::Null, text("medium")];
+        let url = export(ThemeCall::Get("get_the_post_thumbnail_url".into(), own));
+        out.push((at("get_the_post_thumbnail_url"), url));
+        let caption = get("get_the_post_thumbnail_caption", &["1"]);
+        put!(at("get_the_post_thumbnail_caption:1"), caption);
+        out.push((at("get_post_class"), joined(get("get_post_class", &[]))));
+        let given = joined(get("get_post_class", &["x  y", "1"]));
+        out.push((at("get_post_class:given"), given));
+        let classes = Value::Array(vec![(Key::Int(0), text("x\"")), (Key::Int(1), text("y"))]);
+        let gone = ThemeCall::Get("get_post_class".into(), vec![classes, text("99999")]);
+        out.push((at("get_post_class:gone"), joined(gone)));
+        put!(at("pings_open:1"), is("pings_open", &["1"]));
+        put!(at("has_excerpt"), is("has_excerpt", &[]));
+        put!(at("has_excerpt:1"), is("has_excerpt", &["1"]));
+        put!(at("is_sticky"), is("is_sticky", &[]));
+        put!(at("is_sticky:1"), is("is_sticky", &["1"]));
+        let mime = export(get("get_post_mime_type", &[]));
+        out.push((at("get_post_mime_type"), mime));
+        let mime = export(get("get_post_mime_type", &["961"]));
+        out.push((at("get_post_mime_type:961"), mime));
+        let format = export(get("get_post_format", &[]));
+        out.push((at("get_post_format"), format));
+        let slug = export(get("get_page_template_slug", &[]));
+        out.push((at("get_page_template_slug"), slug));
+        let slug = export(get("get_page_template_slug", &["2"]));
+        out.push((at("get_page_template_slug:2"), slug));
+        put!(at("previous_post_link"), print("previous_post_link", &[]));
+        put!(at("next_post_link"), print("next_post_link", &[]));
+        let previous = print(
+            "previous_post_link",
+            &["<span>%link</span>", "%title (%date)", "1"],
+        );
+        put!(at("previous_post_link:args"), previous);
+        let next = print(
+            "next_post_link",
+            &["%link", "Next: %title", "1", "", "post_tag"],
+        );
+        put!(at("next_post_link:args"), next);
+        put!(
+            at("get_previous_post_link"),
+            get("get_previous_post_link", &[])
+        );
+        put!(at("get_next_post_link"), get("get_next_post_link", &[]));
     }
 }
 
@@ -3385,7 +3505,7 @@ async fn tags_refuse_what_is_not_ported() {
             supports("attachment"),
             supports("thing"),
             conditional("post_type_supports", Vec::new()),
-            conditional("has_post_thumbnail", vec![Value::Int(1)]),
+            conditional("has_post_thumbnail", vec![list.clone()]),
             print("the_archive_description", &[]),
             print("post_class", &[]),
             raw(

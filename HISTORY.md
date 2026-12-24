@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Template tags of a given post for classic themes
+
+- A classic theme's tags that take a `$post` answered for the global post only or not at all. They now answer for a post named by ID too, as a visitor sees it: a post of a public type that is published (an attachment by its parent's status) or one the viewer may read; any other answers as no post, so the draft, private, protected or foreign-type post a plugin or theme names is never shown more than PHP's own page would show that viewer. One resolution serves every tag, and the date tags share one function for the stamps and default formats.
+- Served: `get_the_title`, `get_permalink`, `get_the_permalink`, `get_the_date`, `get_the_time`, `get_the_modified_date`, `get_the_modified_time`, `the_time`, `the_modified_date`, `the_modified_time`, `the_ID`, `has_post_thumbnail`, `get_post_thumbnail_id`, `get_the_post_thumbnail`, `get_the_post_thumbnail_url`, `get_the_post_thumbnail_caption`, `get_post_class`, `pings_open`, `has_excerpt`, `is_sticky`, `get_post_mime_type`, `get_post_format`, `get_page_template_slug`, `previous_post_link`, `next_post_link`, `get_previous_post_link` and `get_next_post_link`, recorded against PHP in `reference/theme-tags/golden.sh` for both themes over post 1, an attachment and a post that is not there.
+
 ## 2026-12-24: Media trash, featured images and attachment references over REST
 
 - Checked against PHP 7.2 for a visitor and each role, the issue's list was mostly built: a post's `featured_media`, a media update's `post`, the categories' and tags' creation (inline from the editor and in batches) and the trash-off refusals answered as PHP does. What answered 501 was a media delete without `force` with `MEDIA_TRASH` on, `featured_media` on a media update, a negative `post` on a media update, and deleting an attachment that a theme mod or the Site Logo names.

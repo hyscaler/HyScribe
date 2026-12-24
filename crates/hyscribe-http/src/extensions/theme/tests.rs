@@ -4796,12 +4796,22 @@ async fn a_theme_s_customizer_registrations_are_collected() {
     fired.await;
     let ids = |kind| lock(&running.theme.0).customizer.ids(kind);
     assert_eq!(ids(Panel), ["hyscribe_panel"]);
-    assert_eq!(ids(Section), ["hyscribe_links"]);
+    assert_eq!(
+        ids(Section),
+        ["hyscribe_links", "hyscribe_hidden", "hyscribe_shown"]
+    );
     assert_eq!(ids(Control), ["hyscribe_text"]);
     assert_eq!(ids(Partial), ["hyscribe_text"]);
     assert_eq!(
         ids(Setting),
-        ["hyscribe_text", "hyscribe_broken", "hyscribe_plain"]
+        [
+            "hyscribe_text",
+            "hyscribe_broken",
+            "hyscribe_plain",
+            "ext_note",
+            "hyscribe_gated",
+            "hyscribe_denied"
+        ]
     );
     let text = running.theme.setting("hyscribe_text").unwrap();
     assert_eq!(text.kind(), "theme_mod");
@@ -4836,3 +4846,5 @@ async fn a_theme_s_customizer_registrations_are_collected() {
     // `remove_*()` answered for an entry that was not there.
     assert!(!running.theme.customize_remove(Section, "hyscribe_gone"));
 }
+
+mod preview;

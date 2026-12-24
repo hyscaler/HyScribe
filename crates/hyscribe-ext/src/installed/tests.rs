@@ -1661,9 +1661,7 @@ fn revoked_is_what_the_loader_refuses() {
 fn a_plugin_and_a_theme_do_not_share_options() {
     let plugin =
         package(&MANIFEST.replace("options = [\"ext\", ", "options = [\"acme_*\", \"ext\", "));
-    let theme = theme_package(&format!(
-        "{THEME}\n[capabilities]\noptions = [\"acme_x\"]\n"
-    ));
+    let theme = theme_package(&THEME.replace("[\"ext_note\"]", "[\"ext_note\", \"acme_x\"]"));
     for plugin_first in [true, false] {
         let dir = tempfile::tempdir().unwrap();
         let (plugins, packages) = folders(dir.path());

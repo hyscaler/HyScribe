@@ -101,6 +101,12 @@ impl Registry {
         of_kind.map(|held| held.id.clone()).collect()
     }
 
+    /// The entries of `kind`, in the order they were added.
+    pub(crate) fn of(&self, kind: CustomizeKind) -> Vec<Setting> {
+        let entries = self.0.iter().filter(|held| held.kind == kind);
+        entries.cloned().map(Setting).collect()
+    }
+
     /// `$wp_customize->get_setting( $id )`.
     pub(crate) fn setting(&self, id: &str) -> Option<Setting> {
         let id = keyed(CustomizeKind::Setting, id);
@@ -113,6 +119,37 @@ impl Registry {
 pub(crate) struct Setting(Entry);
 
 impl Setting {
+    /// The id the setting is kept under.
+    pub(crate) fn key(&self) -> &str {
+        &self.0.id
+    }
+
+    /// The extension that added it, which owns its callbacks.
+    pub(crate) fn slug(&self) -> &str {
+        &self.0.slug
+    }
+
+    /// `$entry->active()`, without the filter: its `active_callback`, true
+    /// where it has none and false where the callback does not answer.
+    pub(crate) fn active(&self, request: &Request) -> bool {
+        let Some(number) = self.callback("active_callback") else {
+            return true;
+        };
+        let called = request.callback(&self.0.slug, number, "customize_active", &[]);
+        called.is_some_and(|answer| !answer.is_empty())
+    }
+
+    /// The features the setting needs the theme to support
+    /// (`theme_supports`: one name or a list of them).
+    pub(crate) fn theme_supports(&self) -> Vec<String> {
+        let lossy = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
+        match self.0.args.get_str("theme_supports") {
+            Some(Value::Array(list)) => list.iter().map(|(_, name)| lossy(name)).collect(),
+            Some(Value::Null) | None => Vec::new(),
+            Some(single) => vec![lossy(single)],
+        }
+    }
+
     /// An argument as text, `default` where it is not given (PHP's
     /// `isset()` takes a null for not given).
     fn text(&self, key: &str, default: &str) -> String {

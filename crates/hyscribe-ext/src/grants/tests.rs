@@ -352,6 +352,22 @@ fn option_prefixes_reach_only_the_extension_s_own_names() {
     assert!(grants.is_sensitive("option_blogname"));
 }
 
+/// A preview lays values over the extension's own options only: the exact
+/// name of a core option, which an administrator may approve for a write, is
+/// not its own.
+#[test]
+fn an_extension_owns_the_options_its_manifest_names_that_are_not_core() {
+    let mut grants = grants();
+    grants.options = set(&["wpcf7", "woocommerce_*", "blogname", "auth_key"]);
+    for name in ["wpcf7", "woocommerce_", "woocommerce_x"] {
+        assert!(grants.owns_option(name), "{name}");
+    }
+    for name in ["blogname", "auth_key", "woocommerce_user_roles", "other"] {
+        assert!(!grants.owns_option(name), "{name}");
+    }
+    assert_eq!(grants.option("blogname"), Ok(()));
+}
+
 #[test]
 fn option_prefixes_are_refused_when_short_or_overlapping_core() {
     let refuse = |name: &str| {

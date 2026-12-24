@@ -1,0 +1,21 @@
+# name	role	method	query	customized	nonce
+# An empty customized is -. Each case is one request of the Customizer's frame: the changeset UUID in the query, the posted values and the nonce they carry (valid, save, wrong or none).
+invalid-uuid-visitor	visitor	GET	customize_changeset_uuid=not-a-uuid	-	none
+invalid-uuid-admin	administrator	GET	customize_changeset_uuid=not-a-uuid	-	none
+unknown-visitor	visitor	GET	customize_changeset_uuid=11111111-2222-4333-8444-555555555555	-	none
+unknown-channel-visitor	visitor	GET	customize_changeset_uuid=11111111-2222-4333-8444-555555555555&customize_messenger_channel=abc	-	none
+unknown-subscriber	subscriber	GET	customize_changeset_uuid=11111111-2222-4333-8444-555555555555	-	none
+unknown-editor	editor	GET	customize_changeset_uuid=11111111-2222-4333-8444-555555555555	-	none
+post-visitor	visitor	POST	customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"hi"}	valid
+get-admin	administrator	GET	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	-	none
+post-admin	administrator	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"hi"}	valid
+post-admin-save	administrator	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"hi"}	save
+post-admin-wrong	administrator	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"hi"}	wrong
+post-admin-none	administrator	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"hi"}	none
+get-admin-values	administrator	GET	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555&customized=%7B%22hyscribe_text%22%3A%22hi%22%7D	-	none
+post-admin-bad	administrator	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"bad"}	valid
+post-admin-worse	administrator	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"worse"}	valid
+post-admin-unknown	administrator	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"unknown":"x"}	valid
+post-admin-nested	administrator	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_nested[a]":"z"}	valid
+post-subscriber	subscriber	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"hi"}	valid
+post-editor	editor	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"hi"}	valid

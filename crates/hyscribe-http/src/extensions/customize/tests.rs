@@ -171,3 +171,37 @@ fn messages_are_an_array_s_values_or_a_text() {
         assert!(messages(&none).is_empty());
     }
 }
+
+/// `theme_supports` is one name or a list, and none where it is absent or
+/// null.
+#[test]
+fn a_setting_names_the_features_it_needs() {
+    let mut registry = Registry::default();
+    add(&mut registry, Setting, "none", &args(&[]));
+    add(
+        &mut registry,
+        Setting,
+        "null",
+        &args(&[("theme_supports", Value::Null)]),
+    );
+    add(
+        &mut registry,
+        Setting,
+        "one",
+        &args(&[("theme_supports", text("custom-logo"))]),
+    );
+    let list = Value::Array(vec![
+        (Key::Int(0), text("custom-logo")),
+        (Key::Int(1), text("widgets")),
+    ]);
+    add(
+        &mut registry,
+        Setting,
+        "two",
+        &args(&[("theme_supports", list)]),
+    );
+    let needs = |id: &str| registry.setting(id).unwrap().theme_supports();
+    assert!(needs("none").is_empty() && needs("null").is_empty());
+    assert_eq!(needs("one"), ["custom-logo"]);
+    assert_eq!(needs("two"), ["custom-logo", "widgets"]);
+}

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The Customizer's preview
+
+- A page answers with a user's unsaved values for the one request, after PHP's manager: UUID and capability checks with its `wp_die()` pages, the posted `customized` taken only with a verified preview or save nonce, a changeset only for its author, each setting checked for its own capability and theme supports, validated and sanitized by its callbacks, and PHP's rule that a setting with nothing stored previews as its default. The values are laid over `theme_mods_{theme}` and the options an extension owns (never a core or secret one) for the render, so `get_theme_mod()`, `get_option()`, an extension's own `get_option()` and the blocks that read the mods all see them
+- Decided against PHP: a visitor naming an existing changeset gets the stored page (the UUID is no secret to show values for), another theme's preview is refused, and `wp_customize=on` alone is not served. A theme that stores a mod during a preview writes the mods as stored, never the previewed ones
+- The preview's chrome (the `customize-preview` script and style, the loading style and `_wpCustomizeSettings`) is added to the finished page rather than printed by each of the three head and footer paths, so its script handles differ from PHP's in order and in the media scripts it leaves out
+
 ## 2026-12-24: A theme's Customizer registrations
 
 - ADR 0037 sets out the Customizer's port in stages (registration, the screen for core's sections, the Menus and Widgets panels with a theme's own controls) and the rules for its preview: values previewed for one user's request never reach another visitor or a cache. PHP's `get_theme_mod()` never reads a setting's registered default (only its own argument), so the registry serves the Customizer's screen, preview and saves, not the front end

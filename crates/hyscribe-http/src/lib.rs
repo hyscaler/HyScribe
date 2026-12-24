@@ -52,6 +52,7 @@ mod admin;
 mod attachment_page;
 mod canonical;
 mod comment_post;
+mod customize_preview;
 mod extensions;
 pub use extensions::{Cron, cron_extensions, uninstall};
 mod feed;
@@ -101,6 +102,7 @@ pub struct BrowserInstall {
 #[doc(hidden)]
 pub mod fuzzing {
     pub use crate::comment_post::{address as forwarded_address, read_form};
+    pub use crate::customize_preview::{changeset_values, posted_values};
     pub use crate::files::http_date;
     pub use crate::login::cookies;
     pub use crate::multipart::{
@@ -158,7 +160,7 @@ fn filtered_where_callbacks_may_block<T: 'static>(hook: &str, value: T) -> T {
 
 /// What a request needs: the database and the options WordPress loads on
 /// every request.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Site {
     db: Db,
     /// Shared by the requests that read the same answer (ADR 0026).
@@ -241,6 +243,10 @@ pub struct Site {
     /// `CDN_CACHE_TTL`: how long a shared cache in front may keep what the
     /// page cache would keep, when set.
     cdn_ttl: Option<u32>,
+    /// The values a Customizer preview lays over the options for the one
+    /// request this site is made for, set once and never shared with another
+    /// request (ADR 0037).
+    overlay: Arc<std::sync::OnceLock<customize_preview::Overlay>>,
     /// The queries the site's requests waited on, for the tests' budgets.
     #[cfg(test)]
     waits: Arc<std::sync::atomic::AtomicU32>,
@@ -371,6 +377,7 @@ impl Site {
             hooks: Arc::new(()),
             page_cache: None,
             cdn_ttl: None,
+            overlay: Arc::default(),
             #[cfg(test)]
             waits: Arc::default(),
             #[cfg(test)]
@@ -439,6 +446,7 @@ impl Site {
             hooks: Arc::clone(&self.hooks),
             page_cache: self.page_cache.clone(),
             cdn_ttl: self.cdn_ttl,
+            overlay: Arc::default(),
             #[cfg(test)]
             waits: Arc::clone(&self.waits),
             #[cfg(test)]
@@ -853,16 +861,49 @@ impl Site {
     /// of the code gives (`{taxonomy}_children`): the loaded set, or by name
     /// where its row is stored with autoload off.
     pub(crate) async fn option_by_name(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
+        if let Some(laid) = self.previewed(name) {
+            return Ok(Some(laid.to_vec()));
+        }
         match self.options.get(name) {
             Some(value) => Ok(Some(value.clone())),
             None => self.db.option(name).await,
         }
     }
 
-    /// The address a configured constant sets for the option `name`.
+    /// The value a Customizer preview lays over the option `name`.
+    pub(crate) fn previewed(&self, name: &str) -> Option<&[u8]> {
+        self.overlay.get().and_then(|overlay| overlay.get(name))
+    }
+
+    /// Whether a preview's values are laid over the options now.
+    pub(crate) fn previewed_live(&self) -> bool {
+        self.overlay
+            .get()
+            .is_some_and(customize_preview::Overlay::is_live)
+    }
+
+    /// The site as the database has it, without the preview's values.
+    pub(crate) fn without_preview(&self) -> Site {
+        Site {
+            overlay: Arc::default(),
+            ..self.clone()
+        }
+    }
+
+    /// The theme mods `stored` once the preview's values are over them.
+    pub(crate) fn previewed_mods(&self, stored: &[(Key, Value)]) -> Option<Vec<(Key, Value)>> {
+        self.overlay.get()?.patched_mods(stored)
+    }
+
+    /// What replaces the stored option `name` for this request: the address
+    /// a configured constant sets, else the value a Customizer preview lays
+    /// over it.
     fn url(&self, name: &str) -> Option<&[u8]> {
-        let (_, url) = self.urls.iter().find(|(option, _)| *option == name)?;
-        Some(url)
+        let configured = self.urls.iter().find(|(option, _)| *option == name);
+        match configured {
+            Some((_, url)) => Some(url),
+            None => self.previewed(name),
+        }
     }
 
     /// The site's time zone, `wp_timezone()`.
@@ -1761,6 +1802,18 @@ async fn page(
         running.viewer.log_in(viewer.seen.user, false);
         running.viewer.session(&viewer.token);
     }
+    // The Customizer's preview: the manager's setup, on `wp_loaded`'s heels
+    // for it registers on that hook (ADR 0037).
+    let previewing = match customize_preview::wanted(&query, (&headers, &body, post), &uri) {
+        Some(asked) => match customize_preview::begin(&site, asked, viewer.as_ref()).await {
+            customize_preview::Begun::Refused(refused) => return refused,
+            customize_preview::Begun::Previewing => true,
+            customize_preview::Begun::Ordinary => false,
+        },
+        None => false,
+    };
+    // A preview is posted to carry its values: served as a page.
+    let post = post && !previewing;
     // `wp_loaded`, the end of `wp-settings.php`, before `WP::main()`.
     if let Some(answered) = front::ended(&site, "wp_loaded", &headers) {
         return answered;
@@ -1804,6 +1857,7 @@ async fn page(
     };
     let handled_page = handled && matches!(outcome, Outcome::Page(_));
     // What the page cache may keep, a visitor's answer (ADR 0027).
+    let previewed = previewing && matches!(outcome, Outcome::Page(_));
     let cacheable = viewer.is_none()
         && !page_cache::identified(&headers)
         && match &outcome {
@@ -1866,8 +1920,15 @@ async fn page(
             page.request.commenter = comment_post::commenter(&site, &headers);
             (page.request.postpass, page.request.referer) =
                 login::postpass_request(&site, &headers);
-            let mut response =
-                html(render(&site, requested(*page, &original, &uri), viewer.clone()).await);
+            if previewed {
+                customize_preview::go_live(&site);
+            }
+            let mut rendered =
+                render(&site, requested(*page, &original, &uri), viewer.clone()).await;
+            if previewed {
+                rendered.document = customize_preview::dress(&site, rendered.document);
+            }
+            let mut response = html(rendered);
             if embed {
                 response
                     .headers_mut()
@@ -1891,7 +1952,11 @@ async fn page(
     if cacheable && !post && !extensions::refuse_cache(&site) {
         response.extensions_mut().insert(page_cache::Cacheable);
     }
-    uncached(response, closed)
+    let mut response = uncached(response, closed);
+    if previewed {
+        customize_preview::mark(response.headers_mut());
+    }
+    response
 }
 
 /// `response` with `nocache_headers()` when `closed`, for a user or where

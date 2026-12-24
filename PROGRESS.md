@@ -1,8 +1,10 @@
 # Progress
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## Current phase
+
+**The Customizer's preview (2026-12-25).** A page of the site is answered with a user's unsaved values for that one request: the frame's `customize_changeset_uuid` with posted `customized` values and a `preview-customize` or `save-customize` nonce, or a changeset its author wrote, for a logged in user who may edit the theme's options. Each setting is held to its capability and theme supports, validated and sanitized by its callbacks, bounded (1,000 settings, 1 MiB of JSON, fuzzed), and laid over the theme's mods and the options an extension owns for the render of that page alone, as `get_theme_mod()`, `get_option()` and an extension's own reads see them; the answer carries `noindex`, no-store and same-origin framing, never reaches the page cache, a feed, REST, another visitor or a write, and the preview's scripts and `_wpCustomizeSettings` are printed. Visitors, users without the capability, a wrong nonce and another theme get what the test matches against PHP (`reference/customize-preview/golden.sh`, 19 requests) or a refusal. Selective refresh, core's settings and the screen are not built.
 
 **A theme's Customizer registrations (2026-12-24).** The host can fire `customize_register` and keep what a theme's callbacks add through the SDK's `customize` interface (panels, sections, settings, controls and partials, in the order PHP keeps them, a setting's id as `WP_Customize_Setting` rebuilds it), with each setting's type, capability, transport and default and its `sanitize()` and `validate()` over the `customize_sanitize_{id}` and `customize_validate_{id}` filters with the setting's own callback at priority 10 (ADR 0037). No Customizer screen or preview is served yet: every Customizer request still answers 501.
 

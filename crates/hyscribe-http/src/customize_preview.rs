@@ -1,0 +1,971 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The Customizer's preview (ADR 0037): a page of the site answered with a
+//! user's unsaved values for that one request.
+//!
+//! A request that names a changeset UUID is the manager's. Only a logged in
+//! user with `edit_theme_options` is previewed: the values come from the
+//! `customized` form field, taken when the nonce `preview-customize_{theme}`
+//! verifies, and from a changeset the user wrote. Each registered setting is
+//! then held to its own capability and theme support, validated and
+//! sanitized by its callbacks, and the result is laid over the options the
+//! page reads (`theme_mods_{theme}` and the options an extension's manifest
+//! grants it) in the request's own [`Overlay`]. It reaches the render only,
+//! never the queries, a feed, the REST API, a write or the page cache: the
+//! response is `no-store`, `noindex` and framed by the same origin only.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::Response;
+use hyscribe_ext::CustomizeKind;
+use hyscribe_kses::sanitize_key;
+use hyscribe_phpser::{
+    Key, Maybe, Value, encode, json_decode, json_encode_localized, maybe_unserialize, wp_array_set,
+};
+use tokio::runtime::Handle;
+
+use crate::extensions::Running;
+use crate::login::LoginReads;
+use crate::{Site, now, sending, viewer::Viewer};
+
+/// The settings one request previews, and the bytes of JSON it reads them from.
+const MAX_SETTINGS: usize = 1000;
+const MAX_JSON: usize = 1 << 20;
+
+/// What the user needs to preview: `customize` maps to this.
+const CAPABILITY: &str = "edit_theme_options";
+
+const ROBOTS: &str = "noindex, nofollow, noarchive";
+
+/// The values laid over the options for one request.
+#[derive(Debug)]
+pub(crate) struct Overlay {
+    values: HashMap<String, Vec<u8>>,
+    /// Set once the page is rendered: the queries before it, and a feed or
+    /// anything else but a page, never see the values.
+    live: AtomicBool,
+    chrome: Chrome,
+    /// The theme mods the preview changed, by their path in the mods array.
+    patch: Vec<(Vec<String>, Value)>,
+}
+
+impl Overlay {
+    /// The previewed bytes of the option `name`, once the render began.
+    pub(crate) fn get(&self, name: &str) -> Option<&[u8]> {
+        if !self.live.load(Ordering::Acquire) {
+            return None;
+        }
+        self.values.get(name).map(Vec::as_slice)
+    }
+
+    /// Whether the values apply.
+    pub(crate) fn is_live(&self) -> bool {
+        self.live.load(Ordering::Acquire)
+    }
+
+    /// `stored` mods with the previewed ones over them, none while the
+    /// values do not apply or no mod was previewed.
+    pub(crate) fn patched_mods(&self, stored: &[(Key, Value)]) -> Option<Vec<(Key, Value)>> {
+        if !self.is_live() || self.patch.is_empty() {
+            return None;
+        }
+        let mut mods = Value::Array(stored.to_vec());
+        for (path, value) in &self.patch {
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            wp_array_set(&mut mods, &path, value.clone());
+        }
+        match mods {
+            Value::Array(entries) => Some(entries),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn laid(values: HashMap<String, Vec<u8>>, patch: Vec<(Vec<String>, Value)>) -> Self {
+        Self {
+            values,
+            live: AtomicBool::new(false),
+            chrome: Chrome::default(),
+            patch,
+        }
+    }
+
+    /// The render begins: the values apply from here on.
+    pub(crate) fn go_live(&self) {
+        self.live.store(true, Ordering::Release);
+    }
+}
+
+/// What the preview's scripts carry.
+#[derive(Debug, Default)]
+pub(crate) struct Chrome {
+    uuid: String,
+    autosaved: bool,
+    channel: Option<String>,
+    stylesheet: String,
+    dirty: Vec<String>,
+    validities: Vec<(String, Vec<String>)>,
+    values: Vec<(String, Value)>,
+    panels: Vec<(String, bool)>,
+    sections: Vec<(String, bool)>,
+    controls: Vec<(String, bool)>,
+    nonces: Vec<(&'static str, String)>,
+    own: String,
+    classic: bool,
+}
+
+/// What a request's manager keys say.
+pub(crate) struct Asked {
+    uuid: String,
+    channel: Option<String>,
+    theme: Vec<u8>,
+    autosaved: bool,
+    customized: Option<Vec<u8>>,
+    nonce: Option<Vec<u8>>,
+    /// The request's path and query without the manager's keys.
+    own: String,
+}
+
+impl Asked {
+    /// `_wp_customize_include()`'s test: a changeset UUID in the query or
+    /// the form, named by `sanitize_key()`. The posted values and nonce are
+    /// the form's alone.
+    pub(crate) fn of(
+        query: &HashMap<String, String>,
+        (form, post): (&Value, bool),
+        uri: &axum::http::Uri,
+    ) -> Option<Asked> {
+        let posted = |name: &str| form.get_str(name).map(Value::to_php_string);
+        let given = |name: &str| {
+            let text = query.get(name).map(|text| text.as_bytes().to_vec());
+            posted(name).or(text).filter(|value| !value.is_empty())
+        };
+        let raw = given("customize_changeset_uuid")?;
+        let channel = given("customize_messenger_channel").map(|channel| sanitize_key(&channel));
+        let theme = given("customize_theme").or_else(|| given("theme"));
+        Some(Asked {
+            uuid: sanitize_key(&raw),
+            channel: channel.filter(|channel| !channel.is_empty()),
+            theme: theme.unwrap_or_default(),
+            autosaved: given("customize_autosaved").is_some_and(|value| value != b"0"),
+            customized: post.then(|| posted("customized")).flatten(),
+            nonce: post
+                .then(|| posted("nonce").or_else(|| posted("customize_preview_nonce")))
+                .flatten(),
+            own: own_url(uri),
+        })
+    }
+}
+
+/// `remove_query_arg()` of the keys the manager adds, over the request URI.
+fn own_url(uri: &axum::http::Uri) -> String {
+    const REMOVABLE: [&str; 4] = [
+        "customize_theme",
+        "customize_changeset_uuid",
+        "customize_messenger_channel",
+        "customize_autosaved",
+    ];
+    let kept: Vec<&str> = uri
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| !REMOVABLE.contains(&pair.split('=').next().unwrap_or_default()))
+        .collect();
+    match kept.is_empty() {
+        true => uri.path().to_string(),
+        false => format!("{}?{}", uri.path(), kept.join("&")),
+    }
+}
+
+/// How a request goes on.
+pub(crate) enum Begun {
+    /// As any page: nothing is previewed.
+    Ordinary,
+    /// The manager's `wp_die()`.
+    Refused(Response),
+    /// The overlay is set, and goes live when the page renders.
+    Previewing,
+}
+
+/// The manager's gate and the overlay, before `wp_loaded`.
+pub(crate) async fn begin(site: &Arc<Site>, asked: Asked, viewer: Option<&Arc<Viewer>>) -> Begun {
+    if !hyscribe_admin::actions::is_uuid(&asked.uuid) {
+        return Begun::Refused(died(site, &asked, "Invalid changeset UUID", None));
+    }
+    let customize = match viewer {
+        Some(viewer) => {
+            let (site, viewer, handle) = (Arc::clone(site), Arc::clone(viewer), Handle::current());
+            let can = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
+                viewer.can_now(&site, handle, CAPABILITY, 0)
+            }));
+            can.await.unwrap_or(false)
+        }
+        None => false,
+    };
+    let found = match site.db.changeset(&asked.uuid).await {
+        Ok(found) => found,
+        Err(err) => return Begun::Refused(crate::html(crate::database_error(site, &err))),
+    };
+    let Some(viewer) = viewer.filter(|_| customize) else {
+        return match found {
+            // PHP previews a changeset for anyone who names its UUID; here
+            // only its author sees it (ADR 0037).
+            Some(_) => Begun::Ordinary,
+            None => Begun::Refused(died(site, &asked, "Non-existent changeset UUID.", Some(0))),
+        };
+    };
+    let stylesheet = site.option("stylesheet");
+    if !asked.theme.is_empty() && asked.theme != stylesheet.as_bytes() {
+        let message = "Previewing another theme is not supported.";
+        let mut refused = died(site, &asked, message, None);
+        *refused.status_mut() = StatusCode::NOT_IMPLEMENTED;
+        return Begun::Refused(refused);
+    }
+    match prepare(site, &asked, viewer, (&stylesheet, found)).await {
+        Ok(overlay) => {
+            // Once per request: a second call finds the first's.
+            let _ = site.overlay.set(overlay);
+            Begun::Previewing
+        }
+        Err(err) => Begun::Refused(crate::html(crate::database_error(site, &err))),
+    }
+}
+
+/// `wp_die( $message, '', 500 )` of the manager, where a messenger channel
+/// has its frame told (`$error` is the code it gets).
+fn died(site: &Site, asked: &Asked, message: &str, error: Option<i64>) -> Response {
+    let title = "WordPress &rsaquo; Error";
+    let mut message = message.to_string();
+    if let (Some(channel), Some(error)) = (&asked.channel, error) {
+        message.push_str(&frame_error(site, channel, error));
+    }
+    let page = hyscribe_admin::die::page(site.public(), title, &message);
+    let mut headers = crate::login::nocache();
+    headers.push((header::CONTENT_TYPE, "text/html; charset=UTF-8".to_string()));
+    crate::login::response(StatusCode::INTERNAL_SERVER_ERROR, headers, page)
+}
+
+/// The scripts that tell the Customizer's frame its preview failed.
+fn frame_error(site: &Site, channel: &str, error: i64) -> String {
+    let siteurl = site.option("siteurl");
+    let data = Value::Array(vec![
+        (
+            Key::String(b"messengerArgs".to_vec()),
+            Value::Array(vec![
+                (Key::String(b"channel".to_vec()), text(channel)),
+                (
+                    Key::String(b"url".to_vec()),
+                    text(&format!("{siteurl}/hs-admin/customize")),
+                ),
+            ]),
+        ),
+        (Key::String(b"error".to_vec()), Value::Int(error)),
+    ]);
+    let json = json_encode_localized(&data).unwrap_or_default();
+    let json = String::from_utf8_lossy(&json);
+    let version = VERSION.trim();
+    format!(
+        concat!(
+            "<script id=\"jquery-core-js\" src=\"{u}/wp-includes/js/jquery/jquery.min.js?ver=3.7.1\"></script>\n",
+            "<script id=\"jquery-migrate-js\" src=\"{u}/wp-includes/js/jquery/jquery-migrate.min.js?ver=3.6.0\"></script>\n",
+            "<script id=\"underscore-js\" src=\"{u}/wp-includes/js/underscore.min.js?ver=1.13.8\"></script>\n",
+            "<script id=\"customize-base-js\" src=\"{u}/wp-includes/js/customize-base.min.js?ver={v}\"></script>\n",
+            "<script>\n",
+            "\t\t\t( function( api, settings ) {{\n",
+            "\t\t\t\tvar preview = new api.Messenger( settings.messengerArgs );\n",
+            "\t\t\t\tpreview.send( 'iframe-loading-error', settings.error );\n",
+            "\t\t\t}} )( wp.customize, {j} );\n",
+            "\t\t\t\n",
+            "//# sourceURL=WP_Customize_Manager%3A%3Awp_die\n",
+            "</script>\n",
+        ),
+        u = siteurl,
+        v = version,
+        j = json,
+    )
+}
+
+const VERSION: &str = include_str!("../../../wordpress/VERSION");
+
+fn text(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
+}
+
+fn string_key(key: &Key) -> String {
+    String::from_utf8_lossy(&key.to_php_string()).into_owned()
+}
+
+/// One setting after its callbacks.
+struct Prepared {
+    id: String,
+    kind: String,
+    slug: String,
+    /// The sanitized value of a valid posted one.
+    value: Option<Value>,
+    /// The messages of the validation of a posted value.
+    invalid: Vec<String>,
+    posted: bool,
+    /// What the setting's own default is.
+    default: Value,
+    /// Whether the user may see and change it.
+    allowed: bool,
+}
+
+/// The values the request carries: the user's own changeset's, then the
+/// posted ones over them.
+async fn carried(
+    site: &Arc<Site>,
+    asked: &Asked,
+    viewer: &Arc<Viewer>,
+    (stylesheet, found): (&str, Option<(u64, String)>),
+) -> Result<(Vec<(String, Value)>, Vec<String>), hyscribe_db::DbError> {
+    let mut values: Vec<(String, Value)> = Vec::new();
+    if let Some((id, _)) = found.filter(|(_, status)| status != "trash") {
+        let post = site.db.post(id).await?;
+        let mine = post.filter(|post| post.author == viewer.seen.user);
+        for entry in mine
+            .map(|post| changeset_values(&post.content, stylesheet))
+            .unwrap_or_default()
+        {
+            put(&mut values, entry);
+        }
+    }
+    let mut dirty = Vec::new();
+    if verified(site, asked, viewer, stylesheet).await {
+        for (id, value) in posted_values(asked.customized.as_deref().unwrap_or_default()) {
+            dirty.push(id.clone());
+            put(&mut values, (id, value));
+        }
+    }
+    Ok((values, dirty))
+}
+
+/// The values a changeset's JSON holds for this theme, at most
+/// [`MAX_SETTINGS`], none from JSON over [`MAX_JSON`] bytes or that is no
+/// array of entries.
+pub fn changeset_values(content: &[u8], stylesheet: &str) -> Vec<(String, Value)> {
+    let Some(Value::Array(entries)) = Some(content)
+        .filter(|json| json.len() <= MAX_JSON)
+        .and_then(json_decode)
+    else {
+        return Vec::new();
+    };
+    let taken = entries.iter().take(MAX_SETTINGS);
+    taken
+        .filter_map(|(key, params)| changeset_entry(&string_key(key), params, stylesheet))
+        .collect()
+}
+
+/// The values of a posted `customized`, as [`changeset_values`] reads them.
+pub fn posted_values(json: &[u8]) -> Vec<(String, Value)> {
+    let Some(Value::Array(entries)) = Some(json)
+        .filter(|json| json.len() <= MAX_JSON)
+        .and_then(json_decode)
+    else {
+        return Vec::new();
+    };
+    let taken = entries.into_iter().take(MAX_SETTINGS);
+    taken
+        .map(|(key, value)| (string_key(&key), value))
+        .collect()
+}
+
+fn put(values: &mut Vec<(String, Value)>, (id, value): (String, Value)) {
+    match values.iter_mut().find(|(held, _)| *held == id) {
+        Some(held) => held.1 = value,
+        None => values.push((id, value)),
+    }
+}
+
+/// A changeset's entry as `unsanitized_post_values()` takes it: a theme mod
+/// only if it was saved under this theme.
+fn changeset_entry(id: &str, params: &Value, stylesheet: &str) -> Option<(String, Value)> {
+    let value = params.get_str("value")?.clone();
+    let theme_mod = params
+        .get_str("type")
+        .is_some_and(|kind| kind.to_php_string() == b"theme_mod");
+    if !theme_mod {
+        return Some((id.to_string(), value));
+    }
+    let (owner, setting) = id.split_once("::")?;
+    (!setting.is_empty() && owner == stylesheet).then(|| (setting.to_string(), value))
+}
+
+/// Whether the posted `customized` may be used: the form was posted, and its
+/// nonce is the user's for previewing or saving this theme.
+async fn verified(site: &Arc<Site>, asked: &Asked, viewer: &Arc<Viewer>, stylesheet: &str) -> bool {
+    let Some(nonce) = asked.nonce.clone().filter(|_| asked.customized.is_some()) else {
+        return false;
+    };
+    let (site, handle, now) = (Arc::clone(site), Handle::current(), now());
+    let (user, token) = (viewer.seen.user, viewer.token.clone());
+    let actions = [
+        format!("preview-customize_{stylesheet}"),
+        format!("save-customize_{stylesheet}"),
+    ];
+    let checked = tokio::task::spawn_blocking(move || {
+        let mut reads = LoginReads::new(&site, handle, now);
+        reads.act_as(user, token);
+        actions
+            .iter()
+            .any(|action| reads.verify_nonce(&nonce, action))
+    });
+    checked.await.unwrap_or(false)
+}
+
+async fn prepare(
+    site: &Arc<Site>,
+    asked: &Asked,
+    viewer: &Arc<Viewer>,
+    (stylesheet, found): (&str, Option<(u64, String)>),
+) -> Result<Overlay, hyscribe_db::DbError> {
+    let (values, dirty) = carried(site, asked, viewer, (stylesheet, found)).await?;
+    let mut chrome = Chrome {
+        uuid: asked.uuid.clone(),
+        autosaved: asked.autosaved,
+        channel: asked.channel.clone(),
+        stylesheet: stylesheet.to_string(),
+        dirty,
+        validities: Vec::new(),
+        values: Vec::new(),
+        panels: Vec::new(),
+        sections: Vec::new(),
+        controls: Vec::new(),
+        nonces: nonces(site, viewer, stylesheet),
+        own: asked.own.clone(),
+        classic: site
+            .running
+            .as_ref()
+            .is_some_and(|running| running.theme.is_classic()),
+    };
+    let Some(running) = site.running.clone() else {
+        return Ok(Overlay {
+            values: HashMap::new(),
+            live: AtomicBool::new(false),
+            chrome,
+            patch: Vec::new(),
+        });
+    };
+    crate::extensions::customize_register();
+    let (held, handle) = (Arc::clone(site), Handle::current());
+    let viewer = Arc::clone(viewer);
+    let job = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
+        settings(&held, &running, &viewer, handle, values)
+    }));
+    let Ok(prepared) = job.await else {
+        return Ok(Overlay {
+            values: HashMap::new(),
+            live: AtomicBool::new(false),
+            chrome,
+            patch: Vec::new(),
+        });
+    };
+    let (laid, shown, patch) = lay(site, stylesheet, &prepared, &mut chrome);
+    chrome.values = shown;
+    Ok(Overlay {
+        values: laid,
+        live: AtomicBool::new(false),
+        chrome,
+        patch,
+    })
+}
+
+fn nonces(site: &Site, viewer: &Viewer, stylesheet: &str) -> Vec<(&'static str, String)> {
+    let mut reads = LoginReads::new(site, Handle::current(), now());
+    reads.act_as(viewer.seen.user, viewer.token.clone());
+    let actions = [
+        ("save", format!("save-customize_{stylesheet}")),
+        ("preview", format!("preview-customize_{stylesheet}")),
+        ("switch_themes", "switch_themes".to_string()),
+        (
+            "dismiss_autosave_or_lock",
+            "customize_dismiss_autosave_or_lock".to_string(),
+        ),
+        (
+            "override_lock",
+            "customize_override_changeset_lock".to_string(),
+        ),
+        ("trash", "trash_customize_changeset".to_string()),
+    ];
+    actions
+        .into_iter()
+        .map(|(name, action)| (name, reads.guest_nonce(&action, None)))
+        .collect()
+}
+
+/// Each registered setting held to its capability and theme support, its
+/// value validated and sanitized by its callbacks.
+fn settings(
+    site: &Arc<Site>,
+    running: &Running,
+    viewer: &Viewer,
+    handle: Handle,
+    values: Vec<(String, Value)>,
+) -> Vec<Prepared> {
+    let theme = &running.theme;
+    let request = &running.request;
+    let mut prepared = Vec::new();
+    for setting in theme.customized(CustomizeKind::Setting) {
+        let can = viewer.can_now(site, handle.clone(), &setting.capability(), 0);
+        let supported = setting
+            .theme_supports()
+            .iter()
+            .all(|feature| !theme.theme_support(feature).is_empty());
+        let given = values
+            .iter()
+            .find(|(id, _)| id == setting.key())
+            .map(|(_, value)| value);
+        let invalid = given
+            .map(|value| setting.validate(request, value))
+            .unwrap_or_default();
+        let clean = given.filter(|_| invalid.is_empty());
+        let value = clean
+            .map(|value| setting.sanitize(request, value.clone()))
+            .filter(|value| *value != Value::Null);
+        prepared.push(Prepared {
+            id: setting.key().to_string(),
+            kind: setting.kind(),
+            slug: setting.slug().to_string(),
+            value: value.filter(|_| can && supported),
+            invalid,
+            posted: given.is_some(),
+            default: setting.default_value(),
+            allowed: can && supported,
+        });
+    }
+    prepared
+}
+
+/// The setting's id split as `WP_Customize_Setting` does: its base and the
+/// keys between brackets.
+fn split(id: &str) -> (String, Vec<String>) {
+    let flat = id.replace(']', "");
+    let mut parts = flat.split('[').map(str::to_string);
+    let base = parts.next().unwrap_or_default();
+    (base, parts.collect())
+}
+
+/// The stored option as an array, empty where it is none or no array.
+fn stored(site: &Site, name: &str) -> Value {
+    match maybe_unserialize(site.raw_option(name)) {
+        Maybe::Value(array @ Value::Array(_)) => array,
+        _ => Value::Array(Vec::new()),
+    }
+}
+
+/// How a previewed option is held: serialized, so that a text which looks
+/// like serialized data reads back as the text.
+fn kept(value: &Value) -> Vec<u8> {
+    match value {
+        Value::Array(_) => encode(value),
+        scalar => encode(&Value::String(scalar.to_php_string())),
+    }
+}
+
+/// What the settings lay over the options, what each shows, and the theme
+/// mods they change.
+type Laid = (
+    HashMap<String, Vec<u8>>,
+    Vec<(String, Value)>,
+    Vec<(Vec<String>, Value)>,
+);
+
+/// The values to lay over the options, and what each setting shows.
+fn lay(site: &Arc<Site>, stylesheet: &str, prepared: &[Prepared], chrome: &mut Chrome) -> Laid {
+    let running = site.running.as_ref();
+    let mut patch = Vec::new();
+    let mods_name = format!("theme_mods_{stylesheet}");
+    let before = stored(site, &mods_name);
+    let mut mods = before.clone();
+    let mut options: HashMap<String, Value> = HashMap::new();
+    let mut laid_mods = false;
+    let mut shown = Vec::new();
+    for setting in prepared {
+        let (base, keys) = split(&setting.id);
+        let path: Vec<&str> = std::iter::once(base.as_str())
+            .chain(keys.iter().map(String::as_str))
+            .collect();
+        let granted =
+            running.is_some_and(|running| running.request.owns_option(&setting.slug, &base));
+        let applies = match setting.kind.as_str() {
+            "theme_mod" => true,
+            "option" => granted,
+            _ => false,
+        };
+        let kept = original(site, setting, (&before, &path, &base, &keys));
+        let previewed = match (&setting.value, applies, &kept) {
+            (Some(value), true, _) => Some(value.clone()),
+            // As `WP_Customize_Setting::preview()` does, a setting with
+            // nothing stored is previewed as its default.
+            (None, true, None) if setting.allowed => Some(setting.default.clone()),
+            _ => None,
+        };
+        if let Some(value) = &previewed {
+            if setting.kind == "theme_mod" {
+                wp_array_set(&mut mods, &path, value.clone());
+                patch.push((
+                    path.iter().map(|step| (*step).to_string()).collect(),
+                    value.clone(),
+                ));
+                laid_mods = true;
+            } else {
+                let held = options
+                    .entry(base.clone())
+                    .or_insert_with(|| stored(site, &base));
+                match keys.is_empty() {
+                    true => *held = value.clone(),
+                    false => {
+                        let steps: Vec<&str> = keys.iter().map(String::as_str).collect();
+                        wp_array_set(held, &steps, value.clone());
+                    }
+                }
+            }
+        }
+        let current = previewed
+            .or(kept)
+            .unwrap_or_else(|| setting.default.clone());
+        if setting.posted {
+            chrome
+                .validities
+                .push((setting.id.clone(), setting.invalid.clone()));
+        }
+        if setting.allowed {
+            shown.push((setting.id.clone(), current));
+        }
+    }
+    let mut laid = HashMap::new();
+    if laid_mods {
+        laid.insert(mods_name, encode(&mods));
+    }
+    for (name, value) in options {
+        laid.insert(name, kept(&value));
+    }
+    chrome_active(running, chrome);
+    (laid, shown, patch)
+}
+
+/// The value a setting has stored apart from the preview, none where it has
+/// none (a null is none).
+fn original(
+    site: &Site,
+    setting: &Prepared,
+    (mods, path, base, keys): (&Value, &[&str], &str, &[String]),
+) -> Option<Value> {
+    let found = match setting.kind.as_str() {
+        "theme_mod" => mods.get_path(path).cloned(),
+        "option" => {
+            let raw = site.raw_option(base);
+            let value = match maybe_unserialize(raw) {
+                Maybe::Value(value) => value,
+                _ => Value::String(raw.to_vec()),
+            };
+            match (raw.is_empty(), keys.is_empty()) {
+                (true, _) => None,
+                (false, true) => Some(value),
+                (false, false) => {
+                    let steps: Vec<&str> = keys.iter().map(String::as_str).collect();
+                    value.get_path(&steps).cloned()
+                }
+            }
+        }
+        _ => None,
+    };
+    found.filter(|value| *value != Value::Null)
+}
+
+fn chrome_active(running: Option<&Running>, chrome: &mut Chrome) {
+    let Some(running) = running else {
+        return;
+    };
+    let active = |kind| {
+        let entries = running.theme.customized(kind);
+        entries
+            .iter()
+            .map(|entry| (entry.key().to_string(), entry.active(&running.request)))
+            .collect::<Vec<_>>()
+    };
+    chrome.panels = active(CustomizeKind::Panel);
+    chrome.sections = active(CustomizeKind::Section);
+    chrome.controls = active(CustomizeKind::Control);
+}
+
+impl Overlay {
+    /// What the preview's frame is given.
+    pub(crate) fn chrome(&self) -> &Chrome {
+        &self.chrome
+    }
+}
+
+fn pairs(entries: &[(String, bool)]) -> Value {
+    let key = |id: &String| Key::String(id.clone().into_bytes());
+    Value::Array(
+        entries
+            .iter()
+            .map(|(id, on)| (key(id), Value::Bool(*on)))
+            .collect(),
+    )
+}
+
+fn object(entries: Vec<(&str, Value)>) -> Value {
+    Value::Array(
+        entries
+            .into_iter()
+            .map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value))
+            .collect(),
+    )
+}
+
+/// `customize_preview_settings()`'s data: the manager's keys for the frame.
+fn settings_json(site: &Site, chrome: &Chrome) -> String {
+    let home = format!("{}/", site.home);
+    let host = home
+        .split_once("://")
+        .map_or(home.as_str(), |(_, rest)| rest);
+    let host = host.split('/').next().unwrap_or_default();
+    let validity = |(id, messages): &(String, Vec<String>)| {
+        let notes = messages.iter().map(|message| {
+            let note = object(vec![("message", text(message))]);
+            (Key::String(b"invalid".to_vec()), note)
+        });
+        let valid = Value::Array(notes.take(1).collect());
+        (
+            Key::String(id.clone().into_bytes()),
+            if messages.is_empty() {
+                Value::Bool(true)
+            } else {
+                valid
+            },
+        )
+    };
+    let nonces = chrome
+        .nonces
+        .iter()
+        .map(|(name, nonce)| (*name, text(nonce)))
+        .collect();
+    let l10n = [
+        ("shiftClickToEdit", "Shift-click to edit this element."),
+        ("linkUnpreviewable", "This link is not live-previewable."),
+        ("formUnpreviewable", "This form is not live-previewable."),
+    ];
+    let data = object(vec![
+        (
+            "changeset",
+            object(vec![
+                ("uuid", text(&chrome.uuid)),
+                ("autosaved", Value::Bool(chrome.autosaved)),
+            ]),
+        ),
+        (
+            "timeouts",
+            object(vec![
+                ("selectiveRefresh", Value::Int(250)),
+                ("keepAliveSend", Value::Int(1000)),
+            ]),
+        ),
+        (
+            "theme",
+            object(vec![
+                ("stylesheet", text(&chrome.stylesheet)),
+                ("active", Value::Bool(true)),
+                ("isBlockTheme", Value::Bool(!chrome.classic)),
+            ]),
+        ),
+        (
+            "url",
+            object(vec![
+                ("self", text(&chrome.own)),
+                ("allowed", Value::Array(vec![(Key::Int(0), text(&home))])),
+                (
+                    "allowedHosts",
+                    Value::Array(vec![(Key::Int(0), text(host))]),
+                ),
+                ("isCrossDomain", Value::Bool(false)),
+            ]),
+        ),
+        (
+            "channel",
+            chrome.channel.as_deref().map_or(Value::Null, text),
+        ),
+        ("activePanels", pairs(&chrome.panels)),
+        ("activeSections", pairs(&chrome.sections)),
+        ("activeControls", pairs(&chrome.controls)),
+        (
+            "settingValidities",
+            Value::Array(chrome.validities.iter().map(validity).collect()),
+        ),
+        ("nonce", object(nonces)),
+        (
+            "l10n",
+            object(l10n.map(|(key, message)| (key, text(message))).to_vec()),
+        ),
+        (
+            "_dirty",
+            Value::Array(
+                chrome
+                    .dirty
+                    .iter()
+                    .enumerate()
+                    .map(|(at, id)| (Key::Int(at.cast_signed() as i64), text(id)))
+                    .collect(),
+            ),
+        ),
+    ]);
+    String::from_utf8_lossy(&json_encode_localized(&data).unwrap_or_default()).into_owned()
+}
+
+/// `customize_preview_settings()`: the settings and each shown value.
+fn settings_script(site: &Site, chrome: &Chrome) -> String {
+    let mut script = format!(
+        "<script>\n\t\t\tvar _wpCustomizeSettings = {};\n\t\t\t_wpCustomizeSettings.values = {{}};\n\t\t\t(function( v ) {{\n",
+        settings_json(site, chrome),
+    );
+    let lines: Vec<String> = chrome
+        .values
+        .iter()
+        .map(|(id, value)| {
+            let id = json_encode_localized(&text(id)).unwrap_or_default();
+            let json = json_encode_localized(value).unwrap_or_default();
+            format!(
+                "v[{}] = {};",
+                String::from_utf8_lossy(&id),
+                String::from_utf8_lossy(&json)
+            )
+        })
+        .collect();
+    script.push_str("\t\t\t\t");
+    script.push_str(&lines.join("\n"));
+    script.push_str("\n\t\t\t})( _wpCustomizeSettings.values );\n\t\t\n//# sourceURL=WP_Customize_Manager%3A%3Acustomize_preview_settings\n</script>\n");
+    script
+}
+
+const LOADING_STYLE: &str = "\t\t<style>
+\t\t\tbody.wp-customizer-unloading {
+\t\t\t\topacity: 0.25;
+\t\t\t\tcursor: progress !important;
+\t\t\t\t-webkit-transition: opacity 0.5s;
+\t\t\t\ttransition: opacity 0.5s;
+\t\t\t}
+\t\t\tbody.wp-customizer-unloading * {
+\t\t\t\tpointer-events: none !important;
+\t\t\t}
+\t\t\tform.customize-unpreviewable,
+\t\t\tform.customize-unpreviewable input,
+\t\t\tform.customize-unpreviewable select,
+\t\t\tform.customize-unpreviewable button,
+\t\t\ta.customize-unpreviewable,
+\t\t\tarea.customize-unpreviewable {
+\t\t\t\tcursor: not-allowed !important;
+\t\t\t}
+\t\t</style>
+";
+
+/// The preview's own markup in a page: `noindex` among the robots, the
+/// loading style and stylesheet in the head, and the scripts and settings
+/// before the body ends.
+pub(crate) fn dress(site: &Site, document: String) -> String {
+    let Some(overlay) = site.overlay.get() else {
+        return document;
+    };
+    let siteurl = site.option("siteurl");
+    let version = VERSION.trim();
+    let head = format!(
+        "<link rel='stylesheet' id='customize-preview-css' href='{siteurl}/wp-includes/css/customize-preview.min.css?ver={version}' media='all' />\n{LOADING_STYLE}"
+    );
+    let scripts = format!(
+        concat!(
+            "<script id=\"jquery-core-js\" src=\"{u}/wp-includes/js/jquery/jquery.min.js?ver=3.7.1\"></script>\n",
+            "<script id=\"jquery-migrate-js\" src=\"{u}/wp-includes/js/jquery/jquery-migrate.min.js?ver=3.6.0\"></script>\n",
+            "<script id=\"underscore-js\" src=\"{u}/wp-includes/js/underscore.min.js?ver=1.13.8\"></script>\n",
+            "<script id=\"customize-base-js\" src=\"{u}/wp-includes/js/customize-base.min.js?ver={v}\"></script>\n",
+            "<script id=\"customize-preview-js\" src=\"{u}/wp-includes/js/customize-preview.min.js?ver={v}\"></script>\n",
+        ),
+        u = siteurl,
+        v = version,
+    );
+    let foot = format!("{scripts}{}", settings_script(site, overlay.chrome()));
+    let document = noindex(document);
+    let mut document = insert_before(document, "</head>", &head);
+    // A page whose theme prints no closing tag still gets the scripts.
+    if !document.contains("</body>") {
+        document.push_str(&foot);
+        return document;
+    }
+    insert_before(document, "</body>", &foot)
+}
+
+fn insert_before(mut document: String, marker: &str, added: &str) -> String {
+    if let Some(at) = document.rfind(marker) {
+        document.insert_str(at, added);
+    }
+    document
+}
+
+/// `wp_robots_no_robots()`: `noindex, follow` joins the robots meta, or is one.
+fn noindex(document: String) -> String {
+    let marker = "<meta name='robots' content='";
+    let split = document
+        .split_once(marker)
+        .and_then(|(before, rest)| Some((before, rest.split_once('\'')?)));
+    match split {
+        Some((before, (directives, after))) => {
+            format!("{before}{marker}{directives}, noindex, follow'{after}")
+        }
+        None => insert_before(
+            document,
+            "</head>",
+            "<meta name='robots' content='noindex, follow' />\n",
+        ),
+    }
+}
+
+/// `customize_preview_init()`'s headers on top of the page's own.
+pub(crate) fn mark(headers: &mut HeaderMap) {
+    sending::close(headers);
+    let robots = HeaderValue::from_static(ROBOTS);
+    headers.insert("x-robots", robots.clone());
+    headers.insert("x-robots-tag", robots);
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+}
+
+/// The query keys of answers that are no page: a preview never reaches them.
+const NOT_PAGES: [&str; 7] = [
+    "feed",
+    "sitemap",
+    "sitemap-stylesheet",
+    "robots",
+    "rest_route",
+    "doing_wp_cron",
+    "xmlrpc",
+];
+
+/// The manager's keys of a page request, none for anything but a page.
+pub(crate) fn wanted(
+    query: &HashMap<String, String>,
+    (headers, body, post): (&HeaderMap, &[u8], bool),
+    uri: &axum::http::Uri,
+) -> Option<Asked> {
+    let page = query.keys().all(|key| !NOT_PAGES.contains(&key.as_str()));
+    let form = match post {
+        true => crate::trackback::form(headers, body),
+        false => Value::Array(Vec::new()),
+    };
+    Asked::of(query, (&form, post), uri).filter(|_| page && !crate::trackback::is_file(uri.path()))
+}
+
+/// The render begins: the previewed values apply from here on, to the mods
+/// the request has read too.
+pub(crate) fn go_live(site: &Site) {
+    if let Some(overlay) = site.overlay.get() {
+        overlay.go_live();
+    }
+    if let Some(running) = &site.running {
+        running.theme.forget_mods();
+    }
+}

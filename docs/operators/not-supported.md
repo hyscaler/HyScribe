@@ -84,7 +84,7 @@ Ported, through the same checks as PHP:
 - Plugins: activating and deactivating an installed extension
 - Tools: carrying out a confirmed personal data request, the export with its file and mail and the erasure
 
-Every other action answers 501 once its permission and nonce checks pass, for example the personal data screens' own forms (adding, resending, completing or deleting a request), saving a post from the classic `post.php` form, adding an existing user, theme actions other than activating a built-in or installed theme, and every Customizer request.
+Every other action answers 501 once its permission and nonce checks pass, for example the personal data screens' own forms (adding, resending, completing or deleting a request), saving a post from the classic `post.php` form, adding an existing user, theme actions other than activating a built-in or installed theme, and every Customizer request but a page's preview, which is served to a logged in user who may edit the theme's options (a theme's own settings and the options an extension owns, without a selective refresh, another theme's preview, or the settings, controls and screens of core).
 
 ## REST API (`/wp-json/`)
 

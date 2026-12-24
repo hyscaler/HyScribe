@@ -373,6 +373,7 @@ async fn database_errors_show_no_details() {
         hooks: Arc::new(()),
         page_cache: None,
         cdn_ttl: None,
+        overlay: Arc::default(),
         waits: Arc::default(),
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
@@ -1245,6 +1246,7 @@ async fn the_front_page_links_to_home() {
         hooks: Arc::new(()),
         page_cache: None,
         cdn_ttl: None,
+        overlay: Arc::default(),
         waits: Arc::default(),
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
@@ -1450,6 +1452,7 @@ pub(crate) async fn site_over(rewriter: crate::rewrite::Rewriter, config: Databa
         hooks: Arc::new(()),
         page_cache: None,
         cdn_ttl: None,
+        overlay: Arc::default(),
         waits: Arc::default(),
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     })

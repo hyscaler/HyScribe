@@ -111,6 +111,54 @@ async fn quick_drafts_php_keeps_as_they_are() {
     assert_eq!(saved(&mut write, "post_title=Only").await, untouched);
 }
 
+/// An extension that sends the post type to the classic editor.
+struct Classic;
+
+impl hyscribe_model::hooks::Dispatch for Classic {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "use_block_editor_for_post_type"
+    }
+    fn filter(
+        &self,
+        _: &str,
+        _: hyscribe_phpser::Value,
+        args: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        assert_eq!(args[0].to_php_string(), b"post");
+        hyscribe_phpser::Value::Bool(false)
+    }
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+    fn printing(
+        &self,
+        _: &str,
+        _: &[hyscribe_phpser::Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        core(None)
+    }
+}
+
+/// `use_block_editor_for_post_type` false: the form's text is saved as
+/// typed, without the paragraph block the block editor needs.
+#[tokio::test(flavor = "multi_thread")]
+async fn quick_drafts_of_a_classic_post_type_are_not_wrapped() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let id = drafted(&mut write).await.unwrap();
+    let query = format!("post_ID={id}&content=A+line+longer+than+the+mark+of+a+block");
+    let saving = run(&mut write, quickdraft_save, &query);
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Classic);
+    let handle = tokio::runtime::Handle::current();
+    let saved = hyscribe_model::hooks::scoped(&dispatch, || {
+        tokio::task::block_in_place(|| handle.block_on(saving))
+    });
+    assert!(saved.is_ok());
+    let content = write.post(id).await.unwrap().unwrap().content;
+    assert_eq!(content, b"A line longer than the mark of a block");
+}
+
 /// A Quick Draft keeps a PDF from the uploads, which `wp_upload_dir()`
 /// puts under `siteurl` (the site's `admin_url()`), not under a home URL
 /// elsewhere.

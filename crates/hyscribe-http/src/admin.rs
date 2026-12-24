@@ -544,8 +544,11 @@ impl ActionSite for Admin<'_> {
 }
 
 impl MenuUser for Admin<'_> {
+    /// A capability of an extension's page may name several, joined by `|`:
+    /// any one shows the page.
     fn can(&self, cap: &str) -> bool {
-        self.caps.has_cap(self, cap, &[])
+        let has = |cap: &str| self.caps.has_cap(self, cap, &[]);
+        cap.split('|').any(has)
     }
     fn own_types(&self) -> Vec<OwnType> {
         let Some(running) = self.site.running.as_ref() else {
@@ -710,9 +713,12 @@ fn loaded(admin: &Admin, request: &hyscribe_ext::Request, hook: &str) -> Option<
     tokio::task::block_in_place(|| request.action(&load, &[]));
     let answer = request.answer()?;
     let hyscribe_ext::Answer::Died(message, title, status) = answer else {
-        let file = matches!(answer, hyscribe_ext::Answer::File(..));
+        let file = matches!(
+            answer,
+            hyscribe_ext::Answer::File(..) | hyscribe_ext::Answer::Sent(..)
+        );
         let mut sent = crate::front::response(admin.site, answer, nocache(), &HeaderMap::new());
-        // A download from an admin page is never sniffed into a page.
+        // A download or an answer from an admin page is never sniffed into a page.
         if let (true, Some(sent)) = (file, sent.as_mut()) {
             let nosniff = HeaderValue::from_static("nosniff");
             sent.headers_mut()

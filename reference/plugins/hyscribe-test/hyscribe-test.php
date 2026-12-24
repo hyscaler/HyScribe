@@ -2443,8 +2443,48 @@ add_action(
 				echo '<div class="wrap"><h1>HyScribe Test Admin</h1><p id="ext-admin">true</p></div>';
 			}
 		);
+		// While `ext_hooks` is `file`: a top level page whose slug is a file
+		// name, with a submenu page, for the capability its user has.
+		if ( 'file' === get_option( 'ext_hooks' ) ) {
+			$file = current_user_can( 'hyscribe_none' ) ? 'hyscribe_none' : 'manage_options';
+			add_menu_page(
+				'HyScribe Test File',
+				'HyScribe Test File',
+				$file,
+				'hyscribe-test-file.php',
+				function () {
+					echo '<div class="wrap"><h1>HyScribe Test File</h1><p id="ext-file">ext-file</p></div>';
+				}
+			);
+			add_submenu_page(
+				'hyscribe-test-file.php',
+				'HyScribe Test File',
+				'File Tools',
+				'manage_options',
+				'hyscribe-test-file-sub.php',
+				function () {
+					echo '<div class="wrap"><h1>HyScribe Test Tools</h1><p id="ext-sub">ext-sub</p></div>';
+				}
+			);
+		}
 	}
 );
+
+// The file page's load action, while `ext_hooks` is `file`: `ext_export` in
+// the query is answered with a CSV download, as a plugin's export is.
+if ( 'file' === get_option( 'ext_hooks' ) ) {
+	add_action(
+		'load-toplevel_page_hyscribe-test-file',
+		function () {
+			if ( isset( $_GET['ext_export'] ) ) {
+				header( 'Content-Type: text/csv; charset=UTF-8' );
+				header( 'Content-Disposition: attachment; filename="ext.csv"' );
+				echo "id,name\n1,Ext\n";
+				exit;
+			}
+		}
+	);
+}
 
 // The top page's form posted while `ext_hooks` is `forms` (SDK 0.9), in its
 // load action: its own nonce and capability checked, a note saved with a

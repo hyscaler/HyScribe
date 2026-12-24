@@ -2283,6 +2283,51 @@ async fn the_extension_s_admin_pages_are_php_s() {
         seen += 1;
     }
     assert_eq!(seen, 19);
+    // A page named like a file, shown for either of two capabilities (SDK
+    // 0.9, x84file), as the administrator and an editor, and its load
+    // action's CSV download (x84export): the two headers, then the body.
+    let mut write = writer.begin().await.unwrap();
+    let file = Value::String(b"file".to_vec());
+    update_option(&mut write, "ext_hooks", &file, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let mut files = 0;
+    for asked_as in ["administrator", "editor"] {
+        crate::admin::media::tests::as_role(&config, asked_as).await;
+        for line in golden.lines().filter(|line| line.starts_with("x84")) {
+            let [variant, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..]
+            else {
+                panic!("{line}");
+            };
+            if role != asked_as {
+                continue;
+            }
+            let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
+            let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+            let response = live(&site, &asked, &cookies).await;
+            assert_eq!(response.status().as_str(), status, "{variant} {path}");
+            if variant == "x84export" {
+                let header = |name| {
+                    let value = response.headers().get(name).unwrap();
+                    value.to_str().unwrap().to_string()
+                };
+                let (kind, saved) = (header("content-type"), header("content-disposition"));
+                assert_eq!(header("x-content-type-options"), "nosniff");
+                let ours = format!(
+                    "Content-Disposition: {saved}\nContent-Type: {kind}\n{}",
+                    page_of(response).await
+                );
+                assert_eq!(ours, php, "{variant}");
+            } else {
+                let php = hyscribe_testkit::hs_admin_page(&php);
+                same(&compared(&php), &compared(&page_of(response).await), path);
+            }
+            files += 1;
+        }
+    }
+    assert_eq!(files, 4);
+    crate::admin::media::tests::as_role(&config, "administrator").await;
     let mut write = writer.begin().await.unwrap();
     delete_option(&mut write, "ext_hooks").await.unwrap();
     write.commit().await.unwrap();

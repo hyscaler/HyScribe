@@ -248,6 +248,8 @@ hyscribe_sdk::callbacks! {
         PermalinkSection => permalink_section,
         PermalinkField => permalink_field,
         PermalinkSave => permalink_save,
+        FilePage => file_page,
+        FileLoad => file_load,
         Interactivity => interactivity_round,
         ModuleData => module_data,
         Live => live,
@@ -7791,6 +7793,10 @@ fn in_init() -> String {
         &hooks::on_filter("user_has_cap", Cb::Echo, 10, 1),
         &hooks::on_action("the_content", Cb::Echo, 10, 1),
         &page("Bad Slug", "tools.php"),
+        &page("a/b", "tools.php"),
+        &page("a..b", "tools.php"),
+        &page("tools.php", "tools.php"),
+        &admin::add_menu_page("T", "T", "read|", "ext-x", Cb::TopPage, "", Some(5)),
         &page("ext_x2", "profile.php"),
         &page("hyscribe-test", "tools.php"),
         &admin::add_menu_page("T", "T", "", "ext-x", Cb::TopPage, "", Some(5)),
@@ -7904,6 +7910,10 @@ Err(SdkError::Invalid("../x is not a folder inside the package"))
 Err(SdkError::Denied("user_has_cap is not in the manifest"))
 Err(SdkError::Denied("the_content is not in the manifest"))
 Err(SdkError::Invalid("Bad Slug is not a page slug"))
+Err(SdkError::Invalid("a/b is not a page slug"))
+Err(SdkError::Invalid("a..b is not a page slug"))
+Err(SdkError::Invalid("tools.php is not a page slug"))
+Err(SdkError::Invalid("a page has a capability"))
 Err(SdkError::Invalid("profile.php is not a menu"))
 Err(SdkError::Invalid("page hyscribe-test is added"))
 Err(SdkError::Invalid("a page has a capability"))
@@ -8260,6 +8270,35 @@ fn admin_surfaces() -> Result<(), SdkError> {
     let tag = "{\"name\":\"ext_permalink_tag\",\"label_for\":\"ext_permalink_tag\"}";
     admin::add_settings_field("ext_permalink_tag", "Ext tag", Cb::PermalinkField, page, id, tag)?;
     hooks::on_action("load-options-permalink.php", Cb::PermalinkSave, 10, 0)
+}
+
+/// The `file` state's pages: one named like a file (SDK 0.9), shown to
+/// those with either capability, whose load action answers an export as a
+/// download.
+fn file_pages() -> Result<(), SdkError> {
+    let file = "hyscribe-test-file.php";
+    let title = "HyScribe Test File";
+    admin::add_menu_page(title, title, "hyscribe_none|manage_options", file, Cb::FilePage, "", None)?;
+    admin::add_submenu_page(file, title, "File Tools", "manage_options", "hyscribe-test-file-sub.php", Cb::SubPage, None)?;
+    hooks::on_action("load-toplevel_page_hyscribe-test-file", Cb::FileLoad, 10, 0)
+}
+
+fn file_page(_: Vec<Value>) -> Answer {
+    text("<div class=\"wrap\"><h1>HyScribe Test File</h1><p id=\"ext-file\">ext-file</p></div>".into())
+}
+
+/// `load-toplevel_page_hyscribe-test-file`: `ext_export` in the query is
+/// answered with a CSV download, as a plugin's export is from `init`.
+fn file_load(_: Vec<Value>) -> Answer {
+    let get = superglobals::get().map_err(why)?;
+    if posted_in(&get, "ext_export").is_some() {
+        let headers = [
+            ("Content-Type", "text/csv; charset=UTF-8"),
+            ("Content-Disposition", "attachment; filename=\"ext.csv\""),
+        ];
+        rewrite::respond(200, &headers, b"id,name\n1,Ext\n").map_err(why)?;
+    }
+    Ok(Value::Null)
 }
 
 fn admin_pages() -> Result<(), SdkError> {
@@ -8873,6 +8912,9 @@ impl Plugin for Guest {
         admin_pages().map_err(why)?;
         if matches!(options::get("ext_admin"), Ok(Some(_))) {
             admin_surfaces().map_err(why)?;
+        }
+        if switched().as_deref() == Some("file") {
+            file_pages().map_err(why)?;
         }
         let answered = in_init();
         if answered == IN_INIT {

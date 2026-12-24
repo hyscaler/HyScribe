@@ -4966,3 +4966,40 @@ fn enqueue_media_keeps_the_first_post_and_enqueues_only_once() {
         assert_eq!(lock(&theme.0).admin_assets.len(), count);
     }
 }
+
+/// The title tags print with `$display` true or left out and answer a value
+/// with it false, as PHP's do; the other combinations are not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn title_tags_print_or_answer_by_display() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let site = site_on(
+        &hyscribe_testkit::fixture_database(),
+        "template=hello-elementor&stylesheet=hello-elementor",
+    )
+    .await;
+    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
+    let calls = |name: &str| {
+        let with = |args: Vec<Value>| ThemeCall::Print(name.into(), args);
+        let value = |args: Vec<Value>| ThemeCall::Get(name.into(), args);
+        let (shown, hidden) = (Value::Bool(true), Value::Bool(false));
+        vec![
+            with(vec![text("> ")]),
+            with(vec![text("> "), shown.clone()]),
+            with(vec![text("> "), hidden.clone()]),
+            value(vec![text("> ")]),
+            value(vec![text("> "), shown]),
+            value(vec![text("> "), hidden]),
+        ]
+    };
+    for (path, name, title) in [
+        ("/?p=1", "single_post_title", "> Hello world!"),
+        ("/?cat=1", "single_term_title", "> Uncategorized"),
+    ] {
+        let answers = on_page(&site, path, (false, false), calls(name)).await;
+        let expected = [title.as_bytes(), title.as_bytes(), title.as_bytes()];
+        assert_eq!(answers[..3], expected, "{name}");
+        assert_eq!(answers[3], unserved, "{name}");
+        assert_eq!(answers[4], unserved, "{name}");
+        assert_eq!(answers[5], title.as_bytes(), "{name}");
+    }
+}

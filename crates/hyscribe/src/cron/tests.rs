@@ -108,6 +108,8 @@ fn with_saves(sql: &[&str], test: impl AsyncFnOnce(&Writer, &Settings)) {
 
 /// [`with_saves`] for an installation in `home`.
 fn with_saves_in(home: &Path, sql: &[&str], test: impl AsyncFnOnce(&Writer, &Settings)) {
+    // Its commits follow the process-wide cache settings.
+    let _cache = lock_cache();
     saves_with(
         &sql.iter()
             .map(std::string::ToString::to_string)
@@ -175,6 +177,7 @@ fn a_command_writes_nothing_it_cannot_mark_for_the_service() {
     let _saves = SAVES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _cache = lock_cache();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let home = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join("cache"), "no folder").unwrap();
@@ -190,7 +193,6 @@ fn a_command_writes_nothing_it_cannot_mark_for_the_service() {
         let cached = (rows, pages) != ("off", "off");
         assert_eq!(before == after, cached, "{rows} {pages}");
     }
-    hyscribe_db::cache::configure(hyscribe_db::cache::Settings::environment());
 }
 
 #[test]

@@ -1155,3 +1155,30 @@ async fn an_extension_s_widgets_are_registered() {
     })
     .await;
 }
+
+/// A read of an extension's widget option that fails ends the listing with
+/// the database's error.
+#[tokio::test(flavor = "multi_thread")]
+async fn listing_an_extension_s_widgets_fails_with_the_database() {
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Promo);
+    fails_at_each_step(
+        async |write| {
+            let kept = Value::Array(vec![(Key::Int(2), Value::Array(Vec::new()))]);
+            update_option(write, "widget_promo", &kept, None)
+                .await
+                .unwrap();
+        },
+        async |write, ()| {
+            let dispatch = dispatch.clone();
+            let widgets =
+                hyscribe_model::hooks::within(Some(dispatch), registered_widgets(write)).await?;
+            assert!(
+                widgets
+                    .iter()
+                    .any(|widget| widget.id.as_slice() == b"promo-2")
+            );
+            Ok(())
+        },
+    )
+    .await;
+}

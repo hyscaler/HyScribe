@@ -3080,6 +3080,8 @@ async fn route(
     {
         return Ok(outcome);
     }
+    // The post a slug found, which its ID need not read again.
+    let mut found = None;
     let single = match single_post(query) {
         Some(single) => Some(single),
         None => match by_slug(
@@ -3095,7 +3097,10 @@ async fn route(
             Some(Slug::Attachment(post, asked)) => {
                 return attachment_page::outcome(site, *post, raw_query, asked).await;
             }
-            Some(Slug::Post(single)) => Some(single),
+            Some(Slug::Post(single, post)) => {
+                found = post.map(|post| *post);
+                Some(single)
+            }
             None => None,
         },
     };
@@ -3150,7 +3155,7 @@ async fn route(
             let post = if by_id {
                 extensions::main_query::by_id(site, query, name, id).await?
             } else {
-                site.db.post(id).await?
+                found
             };
             if by_id
                 && post.is_none()
@@ -4135,7 +4140,7 @@ fn queryable_post_type(query: &HashMap<String, String>) -> Option<&str> {
 /// What `name` or `pagename` asks for.
 enum Slug {
     /// The post found, as `(query var, ID, post type)`, ID 0 when none is.
-    Post((&'static str, u64, &'static str)),
+    Post((&'static str, u64, &'static str), Option<Box<Post>>),
     /// The attachment found, and whether the query asked for an attachment.
     Attachment(Box<Post>, bool),
     /// Where `redirect_guess_404_permalink()` sends a miss.
@@ -4191,12 +4196,12 @@ async fn by_slug(
         None
     };
     if let Some(page) = page.filter(|p| site.posts_page() == Some(p.id)) {
-        return Ok(Some(Slug::Post((key, page.id, post_type))));
+        return Ok(Some(Slug::Post((key, page.id, post_type), None)));
     }
     let found = if feed_404 {
         // The guess uses the slug even if the main query would find a row.
         extensions::main_query::missing(site, query);
-        None
+        Ok(None)
     } else {
         let name = String::from_utf8_lossy(&name);
         let kind = match key {
@@ -4223,17 +4228,23 @@ async fn by_slug(
             None if attachment || viewer.is_some() => site.db.newest_by_name(&name, kind).await?,
             None => site.db.post_by_name(&name).await?,
         };
-        if attachment {
-            narrowed(site, query, post, None).await?
+        let (post, viewer) = if attachment {
+            (post, None)
         } else {
-            narrowed(site, query, visible(post).await, viewer).await?
-        }
+            (visible(post).await, viewer)
+        };
+        narrowed(site, query, post, viewer).await
     };
-    if let Some(post) = found {
-        if post.post_type == "attachment" {
-            return Ok(Some(Slug::Attachment(Box::new(post), key == "attachment")));
+    match found {
+        Ok(None) => {}
+        found => {
+            return found.map(|post| {
+                post.map(|post| match post.post_type.as_str() {
+                    "attachment" => Slug::Attachment(Box::new(post), key == "attachment"),
+                    _ => Slug::Post((key, post.id, post_type), Some(Box::new(post))),
+                })
+            });
         }
-        return Ok(Some(Slug::Post((key, post.id, post_type))));
     }
     // `wp_old_slug_redirect()` runs on `template_redirect` before
     // `redirect_canonical()`, which does the guessing.
@@ -4258,7 +4269,7 @@ async fn by_slug(
         site.db.guess_post(&name, &post_types, parts).await?
     };
     let Some(post) = guess else {
-        return Ok(Some(Slug::Post((key, 0, post_type))));
+        return Ok(Some(Slug::Post((key, 0, post_type), None)));
     };
     if feed_404 {
         return Ok(Some(Slug::Moved(single_feed_location(

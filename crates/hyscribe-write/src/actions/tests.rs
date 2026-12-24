@@ -1498,6 +1498,45 @@ async fn do_action_at_returns_core_s_error() {
     assert!(matches!(err, Err(crate::Error::Refused("stop"))));
 }
 
+/// A secret option's action fires nothing, yet its core steps still run in
+/// order and an error of the first stops the second.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_withheld_action_still_runs_both_core_steps() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let w = &mut write;
+    let recorder = Arc::new(Recorder::default());
+    let dispatch: Arc<dyn Dispatch> = recorder.clone();
+    let hook = "update_option_auth_key";
+    let mark = |name: &'static str| {
+        async move |w: &mut Write<'_>| add_option(w, name, &Value::Int(1), None).await.map(drop)
+    };
+    hooks::within(Some(dispatch), async {
+        // The second step finds what the first left, so it ran after it.
+        let after = async |w: &mut Write<'_>| match w.option_value("ext_one").await? {
+            Some(_) => Ok(()),
+            None => Err(crate::Error::Refused("the first step did not run first")),
+        };
+        do_action_around(w, hook, Vec::new, (5, mark("ext_one")), (10, after))
+            .await
+            .unwrap();
+        assert!(w.option_value("ext_one").await.unwrap().is_some());
+        add_option(w, "ext_fail", &Value::Int(1), None)
+            .await
+            .unwrap();
+        let stopped = do_action_around(w, hook, Vec::new, (5, step), (10, mark("ext_two"))).await;
+        assert!(matches!(stopped, Err(crate::Error::Refused("stop"))));
+        assert!(w.option_value("ext_two").await.unwrap().is_none());
+    })
+    .await;
+    let seen = recorder.0.lock().unwrap();
+    assert!(
+        seen.iter().all(|line| !line.contains("auth_key")),
+        "{seen:?}"
+    );
+}
+
 /// A callback that panics in [`do_action_at`] before core runs ends the write.
 #[tokio::test(flavor = "multi_thread")]
 #[should_panic(expected = "the callback panics")]

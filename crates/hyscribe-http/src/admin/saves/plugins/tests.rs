@@ -3401,14 +3401,14 @@ async fn singular_reads_without_hooks(site: &Arc<crate::Site>) {
     let found = crate::by_slug(site, None, &vars, None, None).await.unwrap();
     assert!(matches!(
         found,
-        Some(crate::Slug::Post(("pagename", 2, "page")))
+        Some(crate::Slug::Post(("pagename", 2, "page"), _))
     ));
 
     let vars = HashMap::from([("name".into(), "item-a".into())]);
     let post = site.db.post_by_name("item-a").await.unwrap().unwrap();
     let hits = site.db.cache_stats().hits;
     let found = crate::by_slug(site, None, &vars, None, None).await.unwrap();
-    assert!(matches!(found, Some(crate::Slug::Post(("name", id, "post"))) if id == post.id));
+    assert!(matches!(found, Some(crate::Slug::Post(("name", id, "post"), _)) if id == post.id));
     assert_eq!(site.db.cache_stats().hits, hits + 1);
 
     // Without filters the failed lookup already answered get_post() for the redirect.
@@ -3909,6 +3909,130 @@ async fn the_extension_s_main_query_changes_are_php_s() {
     hyscribe_testkit::writes::run_sql(&config, dropped)
         .await
         .unwrap();
+}
+
+/// The columns of `wp_posts`.
+const POST_COLUMNS: [&str; 23] = [
+    "ID",
+    "post_author",
+    "post_date",
+    "post_date_gmt",
+    "post_content",
+    "post_title",
+    "post_excerpt",
+    "post_status",
+    "comment_status",
+    "ping_status",
+    "post_password",
+    "post_name",
+    "to_ping",
+    "pinged",
+    "post_modified",
+    "post_modified_gmt",
+    "post_content_filtered",
+    "post_parent",
+    "guid",
+    "menu_order",
+    "post_type",
+    "post_mime_type",
+    "comment_count",
+];
+
+/// Puts the view of [`POST_COLUMNS`] in the place of `wp_posts`, with the
+/// excerpt of post `broken` unreadable.
+async fn break_post(config: &hyscribe_config::Database, broken: u64) {
+    let columns: Vec<String> = POST_COLUMNS
+        .iter()
+        .map(|&name| match name {
+            "post_excerpt" => format!(
+                "IF(ID = {broken}, (SELECT 1 UNION SELECT 2), post_excerpt) AS post_excerpt"
+            ),
+            _ => name.to_string(),
+        })
+        .collect();
+    let sql = format!(
+        "RENAME TABLE wp_posts TO wp_posts_real; CREATE VIEW wp_posts AS SELECT {} FROM wp_posts_real",
+        columns.join(", ")
+    );
+    raw_sql(config, &sql).await;
+    hyscribe_db::cache::flush(config);
+}
+
+/// Puts the posts table back.
+async fn mend_posts(config: &hyscribe_config::Database) {
+    let sql = "DROP VIEW IF EXISTS wp_posts; RENAME TABLE wp_posts_real TO wp_posts";
+    raw_sql(config, sql).await;
+    hyscribe_db::cache::flush(config);
+}
+
+/// A post that cannot be read fails the request that reaches it after the
+/// reads that leave it out: the lookups an extension's main query hooks
+/// excluded it from, a miss by ID that goes to the post's own link, and
+/// the guess at a slug.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_that_cannot_be_read_fails_the_request_that_reaches_it() {
+    use crate::admin::tests::{SAVES, session_nonce};
+    let _saves = SAVES.lock().await;
+    let content = include_str!("../../../../../../reference/main-query/content.sql");
+    let config = crate::extensions::tests::content_reads(content).await;
+    let extra = include_str!("../../../../../../reference/main-query/singular.sql");
+    raw_sql(&config, extra).await;
+    hyscribe_db::cache::flush(&config);
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut answers = Vec::new();
+    for (state, query, broken) in [
+        // Left out by the hooks, then read to find where it is.
+        ("terms", "p=2&error=404&feed=rss2", 2),
+        // Not the type asked, so the type's lookup misses it.
+        ("vars", "post_type=ext_product&p=851", 851),
+        // The type's own lookup reads it.
+        ("vars", "post_type=ext_product&name=book", 872),
+        // The main query of its slug reads it.
+        ("vars", "name=hello-world", 1),
+        // No post has the name, and a post's name starts with it.
+        ("vars", "name=item", 851),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        let value = Value::String(state.as_bytes().to_vec());
+        update_option(&mut write, "ext_catalog", &value, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        // A view of the site lets its extension register for the state.
+        assert_eq!(live(&site, "/", "").await.status(), 200);
+        let now = site.reloaded().await.unwrap();
+        let running = crate::extensions::request(&now, false);
+        let mut per_request = crate::Site { running, ..now };
+        per_request.build_rewriter();
+        let per_request = Arc::new(per_request);
+        let asked: std::collections::HashMap<String, String> = query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        break_post(&config, broken).await;
+        per_request.db.flush();
+        let routed = crate::route(&per_request, "/", Some(query), &asked, None).await;
+        mend_posts(&config).await;
+        answers.push((query, routed.err().map(|err| err.to_string())));
+    }
+    for (query, error) in answers {
+        let error = error.unwrap_or_else(|| panic!("{query} was answered"));
+        assert!(error.contains("more than 1 row"), "{query}: {error}");
+    }
 }
 
 /// The test extension reads posts' content as the plugin it stands in for

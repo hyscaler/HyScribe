@@ -6255,3 +6255,23 @@ fn a_404_s_redirect_to_a_post_writes_rss_as_rss2() {
         );
     }
 }
+
+/// A post with a pretty link loses the argument that asked for it by ID,
+/// and keeps the others; with a plain link the argument stays, a page's as
+/// `page_id`.
+#[test]
+fn a_pretty_link_drops_the_argument_that_asked_by_id() {
+    for (post_type, var) in [("post", "p"), ("page", "page_id"), ("attachment", "p")] {
+        let post = Post {
+            id: 1,
+            post_type: post_type.into(),
+            ..Post::default()
+        };
+        let asked = format!("{var}=1&x=2");
+        let pretty = post_location("http://example.test/hello/", &post, Some(&asked));
+        assert_eq!(pretty, "http://example.test/hello/?x=2", "{post_type}");
+        let plain = format!("http://example.test/?{var}=1");
+        let kept = post_location(&plain, &post, Some(&asked));
+        assert_eq!(kept, format!("{plain}&x=2"), "{post_type}");
+    }
+}

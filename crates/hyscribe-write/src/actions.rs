@@ -329,12 +329,13 @@ async fn do_action_in_steps<'w>(
     (early, first): (i32, impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>),
     (late, second): (i32, impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>),
 ) -> Result<(), Error> {
-    if !fired(hook) {
+    let shown = if fired(hook) {
+        redacted(hook, args())
+    } else {
         hooks::count_unattached(hook, args);
-        first(write).await?;
-        return second(write).await;
-    }
-    let Some(args) = redacted(hook, args()) else {
+        None
+    };
+    let Some(args) = shown else {
         first(write).await?;
         return second(write).await;
     };

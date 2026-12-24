@@ -452,6 +452,9 @@ async fn an_extension_widget_s_form_is_refused() {
         assert!(refused(answer.map(drop)));
         let removed = "widget-id=promo-2&id_base=promo&sidebar=sidebar-1&removewidget=1";
         assert!(acted(&stage, ("-", removed), save_form).await.is_ok());
+        // A class name that is not text names no class of any extension.
+        let bytes = "widget-id=x-2&id_base=%FF&sidebar=sidebar-1&widget-x[2][a]=1";
+        assert!(acted(&stage, ("-", bytes), save_form).await.is_ok());
     })
     .await;
 }

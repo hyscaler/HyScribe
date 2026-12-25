@@ -161,8 +161,12 @@ impl Reads for Fake {
         (uri.clone(), uri)
     }
 
-    fn attachment(&self, _id: u64) -> Option<Attachment> {
-        None
+    fn attachment(&self, id: u64) -> Option<Attachment> {
+        (self.library && id == 905).then(|| Attachment {
+            mime: "image/jpeg".into(),
+            file: "banner.jpg".into(),
+            size: 21_000,
+        })
     }
 }
 
@@ -285,16 +289,8 @@ impl Env for Fake {
         }
     }
 
-    fn changeset(&self, _uuid: &str) -> Option<Changeset> {
-        None
-    }
-
-    fn adoptable_changeset(&self) -> Option<String> {
-        None
-    }
-
-    fn restorable_changeset(&self) -> Option<String> {
-        None
+    fn dirty(&self, _id: &str) -> bool {
+        false
     }
 
     fn posted(&self, id: &str, value: &Value) -> Posted {
@@ -1481,4 +1477,72 @@ fn a_changeset_of_settings_that_are_not_ported_is_not_served() {
     let site = variant("c48css");
     let held = changes(&[("nav_menu[-1]", text("x"))]);
     assert!(opened(&site, held).is_none());
+}
+
+/// A schedule has passed only when its time is before now.
+#[test]
+fn a_schedule_has_passed_before_now_only() {
+    let at = |status: &str, time: i64| Changeset {
+        status: status.into(),
+        time,
+        ..changes(&[])
+    };
+    assert!(super::lapsed(&at("future", 99), 100));
+    assert!(!super::lapsed(&at("future", 100), 100));
+    assert!(!super::lapsed(&at("future", 101), 100));
+    assert!(!super::lapsed(&at("draft", 99), 100));
+}
+
+/// The values a changeset holds are `unsanitized_post_values()`': a theme
+/// mod of the active stylesheet by its bare id, others by theirs, a later
+/// value over an earlier one, and none for an entry with no value.
+#[test]
+fn a_changeset_s_values_are_read_as_php_reads_them() {
+    let read = |json: &str| super::env::saved_values(json.as_bytes(), "twentytwentyfive");
+    let pair = |id: &str, value: Value| (id.to_string(), value);
+    let json = r#"{
+        "twentytwentyfive::own_text":{"value":"a","type":"theme_mod"},
+        "twentytwentyone::own_text":{"value":"other theme","type":"theme_mod"},
+        "twentytwentyfive::":{"value":"no id","type":"theme_mod"},
+        "plain":{"value":"no namespace","type":"theme_mod"},
+        "blogname":{"value":"opt","type":"option"},
+        "nothing":{"type":"option"},
+        "twentytwentyfive::own_text ":{"value":"b","type":"theme_mod"},
+        "blogname ":{"value":"x","type":"option"}
+    }"#;
+    assert_eq!(
+        read(json),
+        [
+            pair("own_text", text("a")),
+            pair("blogname", text("opt")),
+            pair("own_text ", text("b")),
+            pair("blogname ", text("x")),
+        ]
+    );
+    let twice = r#"{"a":{"value":1,"type":"option"},"a":{"value":2,"type":"option"}}"#;
+    assert_eq!(read(twice), [pair("a", Value::Int(2))]);
+    assert!(read("not json").is_empty() && read("[]").is_empty());
+}
+
+/// What a site stores for a mod that is a theme's, as a stored theme mod
+/// shows, and `has_pages` and the library through the changeset's view.
+#[test]
+fn the_previewed_site_answers_as_the_site_does() {
+    let mut site = variant("c48tt1med");
+    site.pages = false;
+    site.library = true;
+    let previewed = super::preview::Previewed {
+        inner: &site,
+        preview: super::preview::Preview::default(),
+    };
+    assert!(!previewed.has_pages());
+    let found = previewed.attachment(905).unwrap();
+    assert_eq!((found.mime.as_str(), found.size), ("image/jpeg", 21_000));
+    assert!(previewed.attachment(1).is_none());
+    site.pages = true;
+    let previewed = super::preview::Previewed {
+        inner: &site,
+        preview: super::preview::Preview::default(),
+    };
+    assert!(previewed.has_pages());
 }

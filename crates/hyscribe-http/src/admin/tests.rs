@@ -401,10 +401,7 @@ async fn logged_in_users_are_let_in() {
     }
     // A link to a screen not ported shows a page saying so, which a browser
     // does not save as a file: the editors.
-    for path in [
-        "/hs-admin/theme-editor",
-        "/hs-admin/plugin-editor",
-    ] {
+    for path in ["/hs-admin/theme-editor", "/hs-admin/plugin-editor"] {
         let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
         let kind = &response.headers()[header::CONTENT_TYPE];
@@ -4920,6 +4917,72 @@ async fn the_customizer_opens_changesets() {
     assert_eq!(opened, 8);
 }
 
+/// The names a request gives its changeset, theme and autosave, as PHP
+/// reads them: `changeset_uuid` before the preview's own, and the ones
+/// that are not ported answer 501.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_reads_its_request() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let changesets = include_str!("../../../../reference/customize/changesets.sql");
+    let (add, _) = changesets.split_once("-- cleanup").unwrap();
+    hyscribe_testkit::writes::run_sql(&db, add.into())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let one = "aaaaaaaa-0000-4000-8000-000000000001";
+    let three = "aaaaaaaa-0000-4000-8000-000000000003";
+    let asked = async |query: &str| {
+        let response = get(
+            &site,
+            &format!("/hs-admin/customize{query}"),
+            "127.0.0.1:8081",
+            &cookies,
+        )
+        .await;
+        (response.status().as_u16(), page_of(response).await)
+    };
+    // The preview's name for it stands in for the screen's, which wins.
+    for (query, uuid) in [
+        (format!("?customize_changeset_uuid={one}"), one),
+        (
+            format!("?changeset_uuid={three}&customize_changeset_uuid={one}"),
+            three,
+        ),
+        (
+            format!("?customize_changeset_uuid=&changeset_uuid={one}"),
+            one,
+        ),
+    ] {
+        let (status, page) = asked(&query).await;
+        assert_eq!(status, 200, "{query}");
+        assert!(page.contains(&format!("\"uuid\":\"{uuid}\"")), "{query}");
+    }
+    // An empty preview name is none: the changeset PHP adopts is the latest.
+    let (status, page) = asked("?customize_changeset_uuid=").await;
+    assert_eq!(status, 200);
+    assert!(page.contains("\"uuid\":\"aaaaaaaa-0000-4000-8000-000000000004\""));
+    // One that is no UUID is refused, as is an empty one the screen names.
+    for query in ["?changeset_uuid=", "?customize_changeset_uuid=bad"] {
+        assert_eq!(asked(query).await.0, 500, "{query}");
+    }
+    // The theme to preview and an autosave to restore are not ported; an
+    // autosave asked for with an empty or false value is none.
+    for query in ["?customize_theme=twentytwentyone", "?customize_autosaved=1"] {
+        assert_eq!(asked(query).await.0, 501, "{query}");
+    }
+    for query in ["?customize_autosaved=", "?customize_autosaved=0"] {
+        assert_eq!(asked(query).await.0, 200, "{query}");
+    }
+}
+
 /// Opening a changeset takes its edit lock as `customize.php` does, for
 /// the answers that refuse it too, and leaves another user's fresh lock.
 #[tokio::test(flavor = "multi_thread")]
@@ -5039,6 +5102,39 @@ pub(crate) async fn themed_site(
         .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_string())
         .collect();
     (site, cookies.join("; "), db)
+}
+
+/// A changeset's values for a theme's own settings are previewed where each
+/// keeps its value: a theme mod and an option, each shown dirty, and a
+/// theme mod saved under another theme's name is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_previews_a_theme_s_settings() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let data = r#"{"hyscribe-theme::hyscribe_text":{"value":"stored","type":"theme_mod","user_id":1},"hyscribe_plain":{"value":"plain!","type":"option","user_id":1}}"#;
+    let sql = format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES (950, 1, '2026-05-06 07:08:09', '2026-05-06 07:08:09', '{}', '', '', 'draft', 'closed', 'closed', '', 'aaaaaaaa-0000-4000-8000-000000000050', '', '', '2026-05-06 07:08:09', '2026-05-06 07:08:09', '', 0, 'http://example.com/?p=950', 0, 'customize_changeset', '', 0);",
+        data.replace('\'', "''")
+    );
+    let (site, cookies, _) = themed_site(dir.path(), &sql).await;
+    let uri = "/hs-admin/customize?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000050";
+    let page = page_of(get(&site, uri, "127.0.0.1:8081", &cookies).await).await;
+    let line = |id: &str| {
+        let start = format!("s[\"{id}\"] = ");
+        page.lines()
+            .find(|line| line.starts_with(&start))
+            .unwrap_or_default()
+    };
+    let plain = line("hyscribe_plain");
+    assert!(
+        plain.contains("\"value\":\"plain!\"") && plain.contains("\"dirty\":true"),
+        "{plain}"
+    );
+    let text = line("hyscribe_text");
+    assert!(
+        text.contains("\"dirty\":true") && !text.contains("hello10"),
+        "{text}"
+    );
 }
 
 /// A theme's own registrations reach the pane with the callbacks of the

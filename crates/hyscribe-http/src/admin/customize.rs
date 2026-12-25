@@ -17,7 +17,7 @@ use hyscribe_admin::posts::{Answer, PostsSite};
 use hyscribe_phpser::{Value, parse_str, remove_query_arg};
 use hyscribe_render::date::format_unix;
 
-use self::env::{Changeset, Env};
+use self::env::{Changeset, Changesets, Env};
 use self::model::Inputs;
 use super::Admin;
 
@@ -45,14 +45,12 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
     if named("theme") || named("customize_theme") || get_truthy(&get, "customize_autosaved") {
         return None;
     }
-    let env: &dyn Env = admin;
-    let (uuid, changeset) = loaded(env, given);
+    let (uuid, changeset) = loaded(admin, given);
     if let Some(changeset) = &changeset {
         if !changeset.editable {
             return Some(Answer::Denied(NOT_EDITABLE));
         }
-        let now = admin.reads.now;
-        if changeset.status == "future" && changeset.time < now {
+        if lapsed(changeset, admin.reads.now) {
             // The page publishes it with a script of its own.
             return None;
         }
@@ -66,7 +64,7 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
     }
     let restorable = changeset
         .is_none()
-        .then(|| env.restorable_changeset())
+        .then(|| admin.restorable_changeset())
         .flatten();
     // Where PHP's manager fires it, on the screen's own request.
     if let Some(running) = &admin.site.running {
@@ -138,10 +136,16 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
     Some(Answer::Page(page(admin, browser, &frame)))
 }
 
+/// Whether a scheduled changeset's time has come, as `customize.php` finds
+/// it before it opens the changeset.
+fn lapsed(changeset: &Changeset, now: i64) -> bool {
+    changeset.status == "future" && changeset.time < now
+}
+
 /// The changeset the request names, empty where none: its UUID and where
 /// the changeset is, or a fresh UUID. The latest unpublished changeset is
 /// adopted where no UUID is given.
-fn loaded(env: &dyn Env, given: Option<String>) -> (String, Option<Changeset>) {
+fn loaded(env: &dyn Changesets, given: Option<String>) -> (String, Option<Changeset>) {
     let adopted = || {
         let uuid = env.adoptable_changeset()?;
         Some((uuid.clone(), env.changeset(&uuid)?))
@@ -188,8 +192,7 @@ pub(super) fn lock_target(admin: &Admin, get: &Value) -> Option<u64> {
         return None;
     }
     let given = requested(get).ok()?;
-    let env: &dyn Env = admin;
-    loaded(env, given).1.map(|changeset| changeset.id)
+    loaded(admin, given).1.map(|changeset| changeset.id)
 }
 
 /// `get_bloginfo( 'name', 'display' )` of an option's text.

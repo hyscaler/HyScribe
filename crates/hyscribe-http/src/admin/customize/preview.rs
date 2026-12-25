@@ -165,18 +165,6 @@ impl Env for Previewed<'_> {
         self.inner.js_value(entry, value)
     }
 
-    fn changeset(&self, uuid: &str) -> Option<Changeset> {
-        self.inner.changeset(uuid)
-    }
-
-    fn adoptable_changeset(&self) -> Option<String> {
-        self.inner.adoptable_changeset()
-    }
-
-    fn restorable_changeset(&self) -> Option<String> {
-        self.inner.restorable_changeset()
-    }
-
     fn posted(&self, id: &str, value: &Value) -> Posted {
         self.inner.posted(id, value)
     }

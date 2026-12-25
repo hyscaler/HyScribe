@@ -1030,3 +1030,79 @@ async fn a_theme_is_missing_unless_built_in_or_installed() {
     assert!(with.theme_fallback());
     assert_eq!(with.editor_stylesheet(), with.theme.slug());
 }
+
+/// The Customizer's lock is written with its page and with PHP's refusal
+/// after it, and with no other answer; an attachment's lock only with its
+/// page, whatever else the view answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_s_lock_is_kept_with_its_page_and_refusal() {
+    use hyscribe_db::Meta;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = crate::admin::tests::logged_in(&db.name, dir.path()).await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = crate::login::LoginReads::new(&site, handle.clone(), crate::now());
+        reads.act_as(1, Vec::new());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let mut admin = Admin::new(&reads, &site, user);
+        let lock = |id: u64| {
+            handle.block_on(async {
+                let mut write = writer.begin().await.unwrap();
+                write
+                    .meta_value(Meta::Post, id, "_edit_lock")
+                    .await
+                    .unwrap()
+            })
+        };
+        let answer = |status: StatusCode| {
+            move |_: &Admin| {
+                let mut response = Response::new(axum::body::Body::empty());
+                *response.status_mut() = status;
+                response
+            }
+        };
+        for (n, status, kept) in [
+            (1, StatusCode::OK, true),
+            (2, StatusCode::FORBIDDEN, true),
+            (3, StatusCode::NOT_FOUND, false),
+            (4, StatusCode::NOT_IMPLEMENTED, false),
+            (5, StatusCode::FOUND, false),
+        ] {
+            let id = 940_000 + n;
+            let view = View {
+                changeset: Some(id),
+                ..view(false, false)
+            };
+            viewed(&mut admin, &writer, view, &answer(status));
+            assert_eq!(lock(id).is_some(), kept, "{status}");
+        }
+        // An attachment's lock is taken with its page only.
+        for (n, status, kept) in [
+            (6, StatusCode::OK, true),
+            (7, StatusCode::FORBIDDEN, false),
+            (8, StatusCode::FOUND, false),
+        ] {
+            let id = 940_000 + n;
+            let view = View {
+                lock: Some(id),
+                ..view(false, false)
+            };
+            viewed(&mut admin, &writer, view, &answer(status));
+            assert_eq!(lock(id).is_some(), kept, "{status}");
+        }
+    })
+    .await
+    .unwrap();
+}

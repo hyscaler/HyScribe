@@ -1710,13 +1710,10 @@ fn header_tags_follow_the_support_and_mods() {
         run(off, &[], "display_header_text").1,
         Ok(Value::Bool(false))
     );
-    // An uploaded random header and a default image that is no pattern of the
-    // theme's directories are not served.
+    // Without an uploaded image a random one is empty, and a default image
+    // that is no pattern of the theme's directories is not served.
     let upload = [("header_image", text("random-uploaded-image"))];
-    assert_eq!(
-        run(plain.clone(), &upload, "get_header_image").1,
-        Err(Unserved)
-    );
+    assert_eq!(said(run(plain.clone(), &upload, "get_header_image").1), "");
     let themed = Some(support(&[("default-image", text("%3$s/h.jpg"))]));
     assert_eq!(run(themed, &[], "get_custom_header").1, Err(Unserved));
     // An image with no URL has no tag and no markup.
@@ -1869,6 +1866,51 @@ fn with_headers<R>(
     run(&mut Classic::new(("parent", "child")), &scope)
 }
 
+/// A random uploaded header is one of the theme's a visitor sees, each at
+/// times, and the first picked stays for the page.
+#[test]
+fn a_random_uploaded_header_is_one_a_visitor_sees() {
+    let mods = [("header_image", text("random-uploaded-image"))];
+    let picked = |images: &[u64]| {
+        with_headers(images, (&[], &mods), &map_of(&[]), |page, scope| {
+            let first = page.get(scope, "get_header_image", &[]).unwrap();
+            for _ in 0..8 {
+                assert_eq!(page.get(scope, "get_header_image", &[]).unwrap(), first);
+            }
+            let header = page.get(scope, "get_custom_header", &[]).unwrap();
+            let id = property(&header, "attachment_id").map(Value::to_int);
+            (String::from_utf8(first.to_php_string()).unwrap(), id)
+        })
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        seen.insert(picked(&[1, 9, 2, 3]));
+    }
+    let own = |id: i64| {
+        (
+            format!("http://s.test/wp-content/uploads/h{id}.jpg"),
+            Some(id),
+        )
+    };
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        [own(1), own(2), own(3)]
+    );
+    assert_eq!(picked(&[9]), (String::new(), None));
+    assert_eq!(picked(&[]), (String::new(), None));
+    // What is stored of an image, and what is not.
+    let header = |id: u64| {
+        with_headers(&[id], (&[], &mods), &map_of(&[]), |page, scope| {
+            page.get(scope, "get_custom_header", &[]).unwrap()
+        })
+    };
+    let field = |header: &Value, name: &str| property(header, name).cloned();
+    assert_eq!(field(&header(1), "width"), Some(Value::Int(90)));
+    assert_eq!(field(&header(1), "alt_text"), Some(text(" A \"b\" ")));
+    assert_eq!(field(&header(2), "alt_text"), Some(text("")));
+    assert_eq!(field(&header(2), "attachment_parent"), Some(text("")));
+}
+
 /// A random header of the default ones is one of those registered.
 #[test]
 fn a_random_default_header_is_one_registered() {
@@ -1902,6 +1944,41 @@ fn a_random_default_header_is_one_registered() {
         page.get(scope, "get_header_image", &[])
     });
     assert_eq!(answer, Err(Unserved));
+}
+
+/// The text and sizes of a header image of the media library, those of an
+/// image a visitor does not see left out.
+#[test]
+fn a_header_image_has_its_attachment_s_text_and_sizes_if_seen() {
+    let tag = |id: Value| {
+        let data = map_of(&[
+            ("attachment_id", id),
+            ("width", Value::Int(90)),
+            ("height", Value::Int(30)),
+        ]);
+        let mods = [
+            (
+                "header_image",
+                text("http://s.test/wp-content/uploads/h1.jpg"),
+            ),
+            ("header_image_data", data),
+        ];
+        with_headers(&[], (&[], &mods), &map_of(&[]), |page, scope| {
+            page.get(scope, "get_header_image_tag", &[]).unwrap()
+        })
+    };
+    let shown = |more: &str| {
+        text(&format!(
+            "<img src=\"http://s.test/wp-content/uploads/h1.jpg\" width=\"90\" height=\"30\" {more} decoding=\"async\" />"
+        ))
+    };
+    let uploads = "http://s.test/wp-content/uploads";
+    let full = shown(&format!(
+        "alt=\" A &quot;b&quot; \" srcset=\"{uploads}/h1.jpg 90w, {uploads}/h-9.jpg 9w\" sizes=\"(max-width: 90px) 100vw, 90px\""
+    ));
+    assert_eq!(tag(Value::Int(1)), full);
+    assert_eq!(tag(Value::Int(9)), shown("alt=\"\""));
+    assert_eq!(tag(Value::Int(-1)), shown("alt=\"\""));
 }
 
 /// `paginate_links( $given )` as a list, over a base of its own.

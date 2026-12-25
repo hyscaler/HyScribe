@@ -3,18 +3,21 @@
 //! The custom header tags of a classic theme: the header image and its
 //! markup, the text colour and the header video. They read the theme's own
 //! mods, what its `add_theme_support( 'custom-header' )` gave and the
-//! default headers it registered, never the Customizer. An uploaded
-//! image and one of the media library are not ported.
+//! default headers it registered, never the Customizer. An uploaded image,
+//! and the text and sizes of an image of the media library, are those of an
+//! attachment the viewer sees.
 
 use std::hash::{BuildHasher, RandomState};
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw};
 use hyscribe_model::hooks::apply_filters;
+use hyscribe_model::{MetaClause, MetaCompare, MetaQuery, Post, PostQuery, StatusFilter};
 use hyscribe_phpser::{Key, Value, absint, lookup};
 
 use super::mods::directory_uri;
+use super::posts::visible;
 use super::{Classic, Scope, Unserved};
-use crate::attachment::attachment_url;
+use crate::attachment::{attachment_url, metadata, srcset, uploads_url};
 use crate::formatting::{set_url_scheme, sprintf};
 
 /// `get_theme_support( 'custom-header', $key )`: `false` for a theme that
@@ -89,8 +92,8 @@ impl Classic {
         Ok(header)
     }
 
-    /// `_get_random_header_data()`: one of the default headers, empty
-    /// without any, which stays; an uploaded one is not served.
+    /// `_get_random_header_data()`: one of the uploaded header images or of
+    /// the default headers, empty without any; the first picked stays.
     fn random_header(&self, scope: &Scope<'_>) -> Result<Vec<(Key, Value)>, Unserved> {
         if let Some(kept) = self.random_header.get() {
             return Ok(kept.clone());
@@ -99,7 +102,7 @@ impl Classic {
         let defaults =
             named(&mode, b"random-default-image") || !feature(scope, "random-default").is_empty();
         let picked = if named(&mode, b"random-uploaded-image") {
-            return Err(Unserved);
+            self.uploaded_header(scope)
         } else if defaults {
             draw(scope.default_headers.len())
                 .and_then(|at| scope.default_headers.get(at))
@@ -111,6 +114,50 @@ impl Classic {
         Ok(picked.map_or(Vec::new(), |picked| {
             self.random_header.get_or_init(|| picked).clone()
         }))
+    }
+
+    /// One of `get_uploaded_header_images()` that the viewer sees: the
+    /// attachments uploaded as a header image of this theme.
+    fn uploaded_header(&self, scope: &Scope<'_>) -> Option<Vec<(Key, Value)>> {
+        let site = scope.site;
+        let query = PostQuery {
+            post_types: vec!["attachment".into()],
+            statuses: vec![StatusFilter {
+                status: "inherit".into(),
+                author: None,
+                post_type: None,
+            }],
+            meta: Some(MetaQuery {
+                any: false,
+                clauses: vec![MetaClause {
+                    key: "_wp_attachment_is_custom_header".into(),
+                    value: Some((MetaCompare::Equal, self.theme.1.clone())),
+                }],
+            }),
+            limit: u32::MAX,
+            ..PostQuery::default()
+        };
+        let images = site.query(&query);
+        let from = draw(images.len())?;
+        let mut from_there = images.iter().cycle().skip(from).take(images.len());
+        let image = from_there.find(|image| visible(site, image))?;
+        let url = esc_url_raw(&attachment_url(site, image.id).unwrap_or_default());
+        let meta = metadata(site, image.id).unwrap_or_default();
+        let set = |name| meta.get_str(name).filter(|v| **v != Value::Null).cloned();
+        let mut header = vec![
+            (key("attachment_id"), Value::Int(image.id as i64)),
+            (key("url"), string(&url)),
+            (key("thumbnail_url"), string(&url)),
+            (key("alt_text"), string(&alternative(scope, image))),
+            (
+                key("attachment_parent"),
+                set("attachment_parent").unwrap_or(string(b"")),
+            ),
+        ];
+        for name in ["width", "height"] {
+            header.extend(set(name).map(|side| (key(name), side)));
+        }
+        Some(header)
     }
 
     /// `get_random_header_image()` where `is_random_header_image()`, given
@@ -205,17 +252,27 @@ impl Classic {
         }
         let size = |name| absint(lookup(&header, name).unwrap_or(&Value::Int(0)));
         let (width, height) = (size("width").cast_signed(), size("height").cast_signed());
-        // The alternative text and `srcset` of an image of the media library
-        // are not served.
-        if lookup(&header, "attachment_id").is_some_and(|id| !id.is_empty()) {
-            return Err(Unserved);
-        }
+        let image = lookup(&header, "attachment_id")
+            .and_then(|id| u64::try_from(id.to_int()).ok())
+            .and_then(|id| scope.site.post(id))
+            .filter(|image| visible(scope.site, image));
+        let alt = image.as_ref().map(|image| alternative(scope, image));
         let mut attributes = vec![
             (key("src"), url.clone()),
             (key("width"), Value::Int(width)),
             (key("height"), Value::Int(height)),
-            (key("alt"), string(b"")),
+            (key("alt"), string(&alt.unwrap_or_default())),
         ];
+        let sources = image.and_then(|image| {
+            let meta = metadata(scope.site, image.id)?;
+            let base = uploads_url(scope.site);
+            srcset((width, height), &url.to_php_string(), &meta, &base)
+        });
+        if let Some(sources) = sources {
+            let sizes = format!("(max-width: {width}px) 100vw, {width}px");
+            attributes.push((key("srcset"), string(sources.as_bytes())));
+            attributes.push((key("sizes"), string(sizes.as_bytes())));
+        }
         // The header image is in the viewport, as an image in a header.
         let mut loading = self.loop_loading();
         loading.in_header = true;
@@ -385,4 +442,10 @@ impl Classic {
             _ => return None,
         })
     }
+}
+
+/// The alternative text of an image as stored.
+fn alternative(scope: &Scope<'_>, image: &Post) -> Vec<u8> {
+    let stored = scope.site.post_meta(image.id, "_wp_attachment_image_alt");
+    stored.unwrap_or_default()
 }

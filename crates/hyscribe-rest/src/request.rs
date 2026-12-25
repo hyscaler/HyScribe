@@ -134,6 +134,8 @@ pub(crate) enum Sanitize {
     IsArray,
     /// The endpoint's own sanitizer, which reads the site.
     Site(fn(&Context, &Value) -> Checked<Value>),
+    /// `sanitize_post_statuses()` of a post type.
+    Status(crate::posts::Kind),
     /// The endpoint's own sanitizer, which reads the other parameters as
     /// they were before sanitizing.
     Params(fn(&Params, &Value) -> Checked<Value>),
@@ -328,6 +330,7 @@ pub(crate) fn sanitize_params(
                 Sanitize::Endpoint | Sanitize::NotPorted | Sanitize::IsArray => Ok(value.clone()),
                 Sanitize::Nullable if *value == Value::Null => Ok(Value::Null),
                 Sanitize::Site(sanitize) => sanitize(context, value),
+                Sanitize::Status(kind) => crate::posts::args::statuses(context, value, kind),
                 Sanitize::Params(sanitize) => sanitize(&given, value),
                 Sanitize::Schema | Sanitize::Nullable => {
                     validate_value_from_schema(value, &arg.schema, arg.name)

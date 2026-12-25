@@ -99,14 +99,7 @@ pub(super) fn collection(kind: Kind) -> Vec<Arg> {
             "status",
             statuses_schema(kind),
             false,
-            Sanitize::Site(match kind {
-                Kind::Post => |context, value| statuses(context, value, Kind::Post),
-                Kind::Page => |context, value| statuses(context, value, Kind::Page),
-                Kind::Block => |context, value| statuses(context, value, Kind::Block),
-                Kind::Navigation => |context, value| statuses(context, value, Kind::Navigation),
-                Kind::MenuItem => |context, value| statuses(context, value, Kind::MenuItem),
-                Kind::Attachment => |context, value| statuses(context, value, Kind::Attachment),
-            }),
+            Sanitize::Status(kind),
         ),
     ]);
     if kind == Kind::Attachment {
@@ -287,7 +280,7 @@ fn limit_schema(include: bool) -> String {
 /// `sanitize_post_statuses()`: `wp_parse_slug_list()`, each status but
 /// the type's default allowed only to those who can edit the type's posts, or
 /// read its private ones for `private`.
-fn statuses(context: &Context, statuses: &Value, kind: Kind) -> Checked<Value> {
+pub(crate) fn statuses(context: &Context, statuses: &Value, kind: Kind) -> Checked<Value> {
     let parsed = crate::schema::parse_slug_list(statuses);
     let schema = json_decode(statuses_schema(kind).as_bytes()).unwrap_or_default();
     let default = schema.get_str("default").map(Value::to_php_string);

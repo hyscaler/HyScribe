@@ -1185,7 +1185,8 @@ pub(crate) fn self_link_with(
 /// `get`: the methods allowed, as `rest_send_allow_header()` gives them,
 /// when the route is ported, its parameters valid and it allows any.
 fn core_hints(context: &Context, route: &[u8], get: Vec<(Key, Value)>) -> Option<Value> {
-    let matched = routes::match_request("GET", route)?;
+    let matched =
+        routes::match_request("GET", route).or_else(|| posts::own_match(context, "GET", route))?;
     let (permissions, endpoint) = ported(&matched)?;
     let mut params = Params {
         route: matched.regex,
@@ -1257,7 +1258,9 @@ fn dispatch(
             &params,
         ));
     }
-    let Some(matched) = routes::match_request(method, route) else {
+    let found =
+        routes::match_request(method, route).or_else(|| posts::own_match(context, method, route));
+    let Some(matched) = found else {
         // The extensions' routes, after core's (ADR 0022).
         if let Some(answered) = plugins::dispatch(context, (method, route), (params, refused)) {
             return answered;

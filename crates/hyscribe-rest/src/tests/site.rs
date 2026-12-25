@@ -271,6 +271,10 @@ thread_local! {
     /// The block templates the test's thread has extensions register.
     pub(crate) static REGISTERED: RefCell<Vec<RegisteredTemplate>> = const { RefCell::new(Vec::new()) };
     /// The block template parts the test's thread has extensions register.
+    /// The post types the test's thread has extensions register, as the front end reads them.
+    pub(crate) static OWN_TYPES: Cell<&'static [hyscribe_render::types::PostType]> = const { Cell::new(&[]) };
+    /// The taxonomies the test's thread has extensions register.
+    pub(crate) static OWN_TAXONOMIES: Cell<&'static [hyscribe_render::types::Taxonomy]> = const { Cell::new(&[]) };
     pub(crate) static REGISTERED_PARTS: RefCell<Vec<RegisteredPart>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -285,6 +289,14 @@ impl hyscribe_render::site::Hooks for Declined {
 }
 
 impl Site for Fixture {
+    fn taxonomies(&self) -> &[hyscribe_render::types::Taxonomy] {
+        OWN_TAXONOMIES.get()
+    }
+
+    fn post_types(&self) -> &[hyscribe_render::types::PostType] {
+        OWN_TYPES.get()
+    }
+
     fn registered_templates(&self) -> Arc<Vec<RegisteredTemplate>> {
         Arc::new(REGISTERED.with_borrow(Clone::clone))
     }

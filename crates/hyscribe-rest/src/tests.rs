@@ -86,6 +86,18 @@ const ROLES: [(&str, u64); 5] = [
 ];
 
 impl CapabilityData for Oracle {
+    fn own_taxonomy_caps(&self, taxonomy: &str) -> Option<hyscribe_auth::caps::OwnCaps> {
+        let known = self
+            .registered
+            .iter()
+            .any(|item| matches!(item, Registered::Taxonomy { name, .. } if name == taxonomy));
+        known.then(|| hyscribe_auth::caps::OwnCaps {
+            manage_terms: "manage_categories".into(),
+            edit_terms: "manage_categories".into(),
+            delete_terms: "manage_categories".into(),
+            assign_terms: "edit_posts".into(),
+        })
+    }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         self.content.options.get(name).cloned()
     }
@@ -170,7 +182,13 @@ impl Site for Oracle {
         if user == 0 {
             return cap == "exist";
         }
-        Capabilities::load(self, "wp_", user).has_cap(self, cap, args)
+        let mut caps = Capabilities::load(self, "wp_", user);
+        for item in &self.registered {
+            if let Registered::PostType { name, args } = item {
+                caps.register_post_type(name, hyscribe_auth::caps::TypeCaps::registered(args));
+            }
+        }
+        caps.has_cap(self, cap, args)
     }
     fn terms(&self, query: &TermQuery) -> Vec<Term> {
         self.content.terms(query)

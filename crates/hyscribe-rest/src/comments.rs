@@ -258,7 +258,7 @@ pub fn supports_notes(post_type: &str) -> bool {
 
 /// `check_read_post_permission()`.
 fn can_read_post(context: &Context, params: &Params, post: &Post) -> bool {
-    if !crate::types::registered(&post.post_type) {
+    if !crate::posts::shown_in_rest(context, &post.post_type) {
         return false;
     }
     let posts = post_ids(params);
@@ -292,7 +292,7 @@ fn can_access_password(context: &Context, params: &Params, post: &Post) -> bool 
 
 /// `WP_REST_Posts_Controller::check_read_permission()`.
 fn readable(context: &Context, post: &Post) -> bool {
-    if items_route(&post.post_type).is_none() {
+    if !crate::posts::shown_in_rest(context, &post.post_type) {
         return false;
     }
     // `publish` is the only public status.

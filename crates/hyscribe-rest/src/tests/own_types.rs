@@ -1402,3 +1402,149 @@ fn own_types_answer_as_php() {
         failures.join("\n")
     );
 }
+
+/// The post types of `reference/rest/own-posts.php` on `wp/v2/<rest_base>`
+/// answer as PHP does for a visitor and each role: the reads of items.
+#[test]
+fn own_posts_answer_as_php() {
+    let golden = include_str!("../../tests/golden/own-posts.tsv");
+    let cases = rest_cases(golden);
+    assert_eq!(cases.len(), 6 * 36);
+    let registered = vec![
+        taxonomy(
+            "ext_ticket_kind",
+            &["ext_ticket"],
+            r#"{"show_in_rest":true,"labels":{"name":"Kinds","singular_name":"Kind"}}"#,
+        ),
+        post_type(
+            "ext_ticket",
+            r#"{"labels":{"name":"Tickets","singular_name":"Ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments","thumbnail"],"taxonomies":["ext_ticket_kind"]}"#,
+        ),
+        post_type(
+            "ext_note",
+            r#"{"public":true,"show_in_rest":true,"supports":["title"]}"#,
+        ),
+        post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#),
+    ];
+    let caps = [
+        "edit_tickets",
+        "edit_others_tickets",
+        "delete_tickets",
+        "publish_tickets",
+        "read_private_tickets",
+        "delete_private_tickets",
+        "delete_published_tickets",
+        "delete_others_tickets",
+        "edit_private_tickets",
+        "edit_published_tickets",
+    ];
+    let over = |pretty| {
+        let mut content =
+            content::default_install_with(include_str!("../../../../reference/rest/own-posts.sql"));
+        let caps = std::iter::once("administrator")
+            .chain(caps)
+            .map(|cap| (Key::String(cap.as_bytes().to_vec()), Value::Bool(true)))
+            .collect();
+        content
+            .usermeta
+            .retain(|(user, name, _)| !(*user == 1 && name == "wp_capabilities"));
+        content
+            .usermeta
+            .push((1, "wp_capabilities".into(), encode(&Value::Array(caps))));
+        Oracle {
+            registered: registered.clone(),
+            ..Oracle::over(Box::leak(Box::new(content)), pretty)
+        }
+    };
+    let sites = (over(false), over(true));
+    let types: Vec<hyscribe_render::types::PostType> = registered
+        .iter()
+        .filter_map(|item| match item {
+            Registered::PostType { name, args } => {
+                Some(hyscribe_render::types::PostType::registered(name, args))
+            }
+            Registered::Taxonomy { .. } => None,
+        })
+        .collect();
+    super::site::OWN_TYPES.set(Box::leak(types.into_boxed_slice()));
+    let taxonomies: Vec<hyscribe_render::types::Taxonomy> = registered
+        .iter()
+        .filter_map(|item| match item {
+            Registered::Taxonomy {
+                name,
+                object_types,
+                args,
+            } => Some(hyscribe_render::types::Taxonomy::registered(
+                name,
+                object_types,
+                args,
+            )),
+            Registered::PostType { .. } => None,
+        })
+        .collect();
+    super::site::OWN_TAXONOMIES.set(Box::leak(taxonomies.into_boxed_slice()));
+    let mut failures = Vec::new();
+    for case in &cases {
+        let site = if case.flag("pretty") {
+            &sites.1
+        } else {
+            &sites.0
+        };
+        let served = serve_with(site, case);
+        let mut php = case.headers.clone();
+        php.sort();
+        let body = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        if served.status != case.status
+            || rest_headers(&served.headers) != php
+            || served.body != case.body
+        {
+            failures.push(
+                format!(
+                    "{} {} {} {}\n  php {} {}\n  our {} {}",
+                    case.who,
+                    case.method,
+                    case.target,
+                    case.flags,
+                    case.status,
+                    body(&case.body),
+                    served.status,
+                    body(&served.body)
+                ) + &format!(
+                    "\n  headers {php:?}\n  ours {:?}",
+                    rest_headers(&served.headers)
+                ),
+            );
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} differ\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// Embedding the terms of an extension's taxonomy is not ported: PHP's
+/// answer would hold them, so the request answers 501, not a 404 inside.
+#[test]
+fn embedding_own_terms_is_not_ported() {
+    let site = with(
+        vec![
+            taxonomy("ext_kind", &["ext_ticket"], r#"{"show_in_rest":true}"#),
+            post_type(
+                "ext_ticket",
+                r#"{"public":true,"show_in_rest":true,"taxonomies":["ext_kind"],"supports":["title"]}"#,
+            ),
+        ],
+        false,
+    );
+    let served = ask(
+        &site,
+        "visitor",
+        "GET",
+        "/?rest_route=/wp/v2/ext_ticket&_embed",
+    );
+    assert_eq!(served.status, 501);
+    let served = ask(&site, "visitor", "GET", "/?rest_route=/wp/v2/ext_ticket");
+    assert_eq!(served.status, 200);
+}

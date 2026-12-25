@@ -25,7 +25,7 @@ use crate::statuses::STATUSES;
 use crate::{Context, Endpoint};
 
 /// A post type the controller serves.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Post,
     Page,
@@ -33,6 +33,8 @@ pub(crate) enum Kind {
     Navigation,
     MenuItem,
     Attachment,
+    /// A post type an extension registered with `show_in_rest`.
+    Own(&'static Own),
 }
 
 const KINDS: [Kind; 6] = [
@@ -44,6 +46,147 @@ const KINDS: [Kind; 6] = [
     Kind::Attachment,
 ];
 
+/// A post type an extension registered, as `/wp/v2/types` shows it. One is
+/// made for each distinct registration and kept for the process, as the
+/// routes of the other types are static.
+pub(crate) struct Own {
+    name: String,
+    base: String,
+    /// The route of its items and of one item.
+    pub(crate) routes: (String, String),
+    fields: Value,
+    taxonomies: &'static [(&'static str, &'static str)],
+    pub(crate) properties: &'static crate::fields::Properties,
+}
+
+impl std::fmt::Debug for Own {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+impl PartialEq for Own {
+    fn eq(&self, other: &Own) -> bool {
+        self.name == other.name
+    }
+}
+
+impl Eq for Own {}
+
+static OWN: std::sync::Mutex<Vec<&'static Own>> = std::sync::Mutex::new(Vec::new());
+
+/// The leaked copy of `text`, for names that live as long as the process.
+fn kept(text: &str) -> &'static str {
+    Box::leak(text.to_string().into_boxed_str())
+}
+
+impl Own {
+    /// The post type `name` with the fields `/wp/v2/types` shows, and its
+    /// taxonomies shown in REST as (name, REST base).
+    fn of(name: &str, fields: &Value, taxonomies: Vec<(String, String)>) -> &'static Own {
+        let mut known = OWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let found = known.iter().find(|own| own.name == name);
+        if let Some(own) = found.filter(|own| own.fields == *fields) {
+            return own;
+        }
+        let base = String::from_utf8_lossy(
+            &fields
+                .get_str("rest_base")
+                .map(Value::to_php_string)
+                .unwrap_or_default(),
+        )
+        .into_owned();
+        let taxonomies: Vec<(&'static str, &'static str)> = taxonomies
+            .iter()
+            .map(|(name, base)| (kept(name), kept(base)))
+            .collect();
+        let supports =
+            |feature: &str| fields.get_path(&["supports", feature]) == Some(&Value::Bool(true));
+        let all: &'static [&'static str] = &["view", "edit", "embed"];
+        let shown: &'static [&'static str] = &["view", "edit"];
+        let mut properties: Vec<(&'static str, &'static [&'static str])> = vec![
+            ("date", all),
+            ("date_gmt", shown),
+            ("guid", shown),
+            ("id", all),
+            ("link", all),
+            ("modified", shown),
+            ("modified_gmt", shown),
+            ("slug", all),
+            ("status", shown),
+            ("type", all),
+            ("password", &["edit"]),
+            ("permalink_template", &["edit"]),
+            ("generated_slug", &["edit"]),
+            ("class_list", shown),
+        ];
+        for (feature, property, contexts) in [
+            ("title", "title", all),
+            ("editor", "content", shown),
+            ("author", "author", all),
+            ("excerpt", "excerpt", all),
+            ("thumbnail", "featured_media", all),
+            ("comments", "comment_status", shown),
+            ("comments", "ping_status", shown),
+            ("post-formats", "format", shown),
+            ("custom-fields", "meta", shown),
+            ("page-attributes", "menu_order", all),
+        ] {
+            if supports(feature) {
+                properties.push((property, contexts));
+            }
+        }
+        if fields.get_str("hierarchical") == Some(&Value::Bool(true)) {
+            properties.push(("parent", all));
+        }
+        properties.push(("template", shown));
+        properties.extend(taxonomies.iter().map(|(_, base)| (*base, shown)));
+        let own: &'static Own = Box::leak(Box::new(Own {
+            name: name.to_string(),
+            routes: (
+                format!("/wp/v2/{base}"),
+                format!("/wp/v2/{base}/(?P<id>[\\d]+)"),
+            ),
+            base,
+            fields: fields.clone(),
+            taxonomies: Box::leak(taxonomies.into_boxed_slice()),
+            properties: Box::leak(properties.into_boxed_slice()),
+        }));
+        known.retain(|old| old.name != name);
+        known.push(own);
+        own
+    }
+}
+
+/// The post types extensions registered that this controller serves, each
+/// shown in REST under `wp/v2` and not core's.
+pub(crate) fn own_kinds(context: &Context) -> Vec<Kind> {
+    let catalog = context.catalog();
+    let mut found = Vec::new();
+    for (name, fields) in &catalog.types {
+        let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
+        let core = crate::types::registered(&name);
+        let namespace = fields.get_str("rest_namespace");
+        let plain = namespace.is_some_and(|namespace| namespace.to_php_string() == b"wp/v2");
+        if core || !plain || !matches!(fields, Value::Array(_)) {
+            continue;
+        }
+        let taxonomies = catalog.rest_taxonomies(&name);
+        found.push(Kind::Own(Own::of(&name, fields, taxonomies)));
+    }
+    found
+}
+
+/// Whether the post type `name` is shown in REST, core's or an extension's.
+pub(crate) fn shown_in_rest(context: &Context, name: &str) -> bool {
+    crate::types::post_type(name).is_some()
+        || context.catalog().types.iter().any(|(key, fields)| {
+            key.to_php_string() == name.as_bytes() && matches!(fields, Value::Array(_))
+        })
+}
+
 impl Kind {
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -53,6 +196,7 @@ impl Kind {
             Kind::Navigation => "wp_navigation",
             Kind::MenuItem => "nav_menu_item",
             Kind::Attachment => "attachment",
+            Kind::Own(own) => &own.name,
         }
     }
 
@@ -64,6 +208,7 @@ impl Kind {
             Kind::Navigation => "navigation",
             Kind::MenuItem => "menu-items",
             Kind::Attachment => "media",
+            Kind::Own(own) => &own.base,
         }
     }
 
@@ -71,11 +216,27 @@ impl Kind {
     pub(crate) fn of(route: &str) -> Kind {
         let base = route.trim_start_matches("/wp/v2/").split('/').next();
         let found = KINDS.into_iter().find(|kind| base == Some(kind.base()));
-        found.unwrap_or(Kind::Post)
+        let known = OWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let own = known.iter().find(|own| base == Some(own.base.as_str()));
+        found
+            .or(own.map(|own| Kind::Own(own)))
+            .unwrap_or(Kind::Post)
+    }
+
+    /// The extension's type named `name`, if it registered one.
+    pub(crate) fn of_name(context: &Context, name: &str) -> Option<Kind> {
+        own_kinds(context)
+            .into_iter()
+            .find(|kind| kind.name() == name)
     }
 
     fn field(self, path: &[&str]) -> Option<&'static Value> {
-        crate::types::post_type(self.name()).and_then(|fields| fields.get_path(path))
+        match self {
+            Kind::Own(own) => own.fields.get_path(path),
+            _ => crate::types::post_type(self.name()).and_then(|fields| fields.get_path(path)),
+        }
     }
 
     /// `$post_type->cap->$cap`.
@@ -87,6 +248,11 @@ impl Kind {
     /// `post_type_supports()`.
     pub(crate) fn supports(self, feature: &str) -> bool {
         self.field(&["supports", feature]) == Some(&Value::Bool(true))
+    }
+
+    /// `is_post_type_viewable()`.
+    fn viewable(self) -> bool {
+        self.field(&["viewable"]) == Some(&Value::Bool(true))
     }
 
     /// Whether the type's creates, updates and deletes are ported.
@@ -104,6 +270,7 @@ impl Kind {
             Kind::Block => &[("wp_pattern_category", "wp_pattern_category")],
             Kind::MenuItem => &[("nav_menu", "menus")],
             Kind::Page | Kind::Navigation | Kind::Attachment => &[],
+            Kind::Own(own) => own.taxonomies,
         }
     }
 }
@@ -115,9 +282,58 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
         "/wp/v2/pages" => (Kind::Page, false),
         "/wp/v2/posts/(?P<id>[\\d]+)" => (Kind::Post, true),
         "/wp/v2/pages/(?P<id>[\\d]+)" => (Kind::Page, true),
-        _ => return None,
+        _ => {
+            let (kind, single) = own_route(regex)?;
+            return Some(type_endpoints(kind, single));
+        }
     };
     Some(type_endpoints(kind, single))
+}
+
+/// The route of an extension's post type that `path` is and has an endpoint
+/// for `method`, with the methods of the posts' routes, which every type's
+/// controller shares.
+pub(crate) fn own_match(
+    context: &Context,
+    method: &str,
+    path: &[u8],
+) -> Option<crate::routes::Matched> {
+    let kinds = own_kinds(context);
+    kinds.into_iter().find_map(|kind| {
+        let Kind::Own(own) = kind else { return None };
+        let (like, regex) = [
+            ("/wp/v2/posts", own.routes.0.as_str()),
+            ("/wp/v2/posts/(?P<id>[\\d]+)", own.routes.1.as_str()),
+        ]
+        .into_iter()
+        .find(|(_, regex)| {
+            hyscribe_phpser::Pattern::caseless(&format!("^{regex}$"))
+                .and_then(|pattern| crate::routes::named(&pattern, path))
+                .is_some()
+        })?;
+        let pattern = hyscribe_phpser::Pattern::caseless(&format!("^{regex}$"))?;
+        let params = crate::routes::named(&pattern, path)?;
+        let methods = crate::routes::methods_of(like)?;
+        let endpoint = crate::routes::serving(methods.iter(), method)?;
+        Some(crate::routes::Matched {
+            regex,
+            methods,
+            endpoint,
+            params,
+        })
+    })
+}
+
+/// The extension's post type whose route is `regex`, and whether it is the
+/// route of one item.
+fn own_route(regex: &str) -> Option<(Kind, bool)> {
+    let known = OWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    known.iter().find_map(|own| {
+        let single = regex == own.routes.1;
+        (single || regex == own.routes.0).then_some((Kind::Own(own), single))
+    })
 }
 
 /// The endpoints of a type's collection, or of its single items; each
@@ -272,7 +488,7 @@ pub(crate) fn can_read(context: &Context, post: &Post) -> bool {
     let mut post = post.clone();
     loop {
         let readable = || context.can_for("read_post", post.id);
-        let shown = crate::types::post_type(&post.post_type).is_some();
+        let shown = shown_in_rest(context, &post.post_type);
         if !shown || post.post_type == "wp_block" && !readable() {
             return false;
         }
@@ -400,7 +616,7 @@ fn item(context: &Context, params: &Params, kind: Kind) -> Result<Response, Rest
     let request = render_request(context);
     let mut rendering = rendering(context, params, &request);
     let mut response = prepare::post(context, params, kind, &post, &mut rendering)?;
-    if crate::types::viewable(kind.name()) {
+    if kind.viewable() {
         let link = link(context, &post);
         let link = String::from_utf8_lossy(&link);
         response.header(

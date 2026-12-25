@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The Customizer saves widgets
+
+- `customize_save` stores `sidebars_widgets[...]` and `widget_<class>[<number>]` settings with PHP's encoding: an instance is taken when its `wp_hash()` signature matches, compared in constant time, and only then unserialized, by the bounded parser; the raw instance the block editor sends is taken for the core classes
+- Decided against PHP: a raw instance from a user who may not post unfiltered HTML goes through its class's `update()`, so a Custom HTML or Text widget stores no script PHP would let through. An instance that is no array is refused
+
 ## 2026-12-25: The Customizer's preview
 
 - Core's settings are previewed through the table the save uses, each held to its capability and theme supports and sanitized as PHP's preview shows (`sanitize_option()` for the options, the text decoded again for the frame), so the site title, tagline, homepage settings, colors, header and background, menu locations and Additional CSS reach the page. The values apply from the first query, never to a feed, REST, the page cache or a write, so a previewed `page_on_front` chooses the page asked for

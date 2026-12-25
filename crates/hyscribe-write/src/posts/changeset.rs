@@ -7,10 +7,11 @@
 //! `wp_insert_post()` writes it, for the one case the save ports.
 
 use hyscribe_db::{PostFields, Write};
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Value, wp_array_set};
 
 use crate::options::{
-    Autoload, Meta, add_metadata, get_metadata, sanitize_option, update_metadata, update_option,
+    Autoload, Meta, add_metadata, get_metadata, get_option, sanitize_option, update_metadata,
+    update_option,
 };
 use crate::{Error, actions};
 
@@ -203,6 +204,22 @@ pub async fn store_option(write: &mut Write<'_>, name: &str, value: Value) -> Re
     let value = sanitize_option(write, name, value).await?.value;
     update_option(write, name, &value, Some(Autoload::On)).await?;
     Ok(())
+}
+
+/// [`store_option`] of a setting `$name[ $key ]`: the value is put in the
+/// option's array, which `WP_Customize_Setting::update()` stores whole.
+pub async fn store_entry(
+    write: &mut Write<'_>,
+    (name, key): (&str, &str),
+    value: Value,
+) -> Result<()> {
+    let mut root = match get_option(write, name).await? {
+        root @ Value::Array(_) => root,
+        root if root.is_empty() => Value::Array(Vec::new()),
+        _ => return Err(Error::Unported("an option that is not an array")),
+    };
+    wp_array_set(&mut root, &[key], value);
+    store_option(write, name, root).await
 }
 
 /// `WP_Customize_Manager::dismiss_user_auto_draft_changesets()`: the auto

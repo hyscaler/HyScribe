@@ -13,6 +13,7 @@ use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value};
 
 use super::settings::{self, Core, Problem, Reads, Sanitized};
+use super::widgets::{self, Widget};
 use crate::extensions::Running;
 use crate::extensions::customize::Setting as ThemeSetting;
 
@@ -36,6 +37,8 @@ pub(crate) struct Site<'a> {
 /// callbacks.
 pub(crate) enum Setting<'a> {
     Core(&'static Core),
+    /// A setting of the Widgets panel, made on demand.
+    Widget(Widget),
     Theme(ThemeSetting, &'a Request),
 }
 
@@ -49,18 +52,12 @@ pub(crate) enum Lookup<'a> {
 }
 
 /// The ids of settings PHP creates on demand, from the dynamic settings of
-/// the menus and the widgets.
+/// the menus.
 fn dynamic(id: &str) -> bool {
     id == "nav_menus_created_posts"
-        || [
-            "nav_menu[",
-            "nav_menu_item[",
-            "nav_menu_locations[",
-            "sidebars_widgets[",
-        ]
-        .iter()
-        .any(|prefix| id.starts_with(prefix))
-        || id.starts_with("widget_") && id.contains('[')
+        || ["nav_menu[", "nav_menu_item[", "nav_menu_locations["]
+            .iter()
+            .any(|prefix| id.starts_with(prefix))
 }
 
 /// The ids of the settings whose callbacks read an attachment.
@@ -103,11 +100,18 @@ impl<'a> Site<'a> {
         let hooked = [
             "customize_dynamic_setting_args",
             "customize_dynamic_setting_class",
+            "widget_customizer_setting_args",
         ]
         .iter()
         .any(|hook| hooks::has_action(hook));
         if dynamic(id) || hooked {
             return Lookup::Unported("a dynamic setting");
+        }
+        if let Some(widget) = widgets::named(id).filter(|_| self.reads.classic_theme()) {
+            return match widget {
+                Ok(widget) => Lookup::Known(Setting::Widget(widget)),
+                Err(why) => Lookup::Unported(why),
+            };
         }
         Lookup::Missing
     }
@@ -155,6 +159,7 @@ impl Setting<'_> {
     pub(crate) fn kind(&self) -> String {
         match self {
             Setting::Core(core) => core.kind_name().into(),
+            Setting::Widget(_) => "option".into(),
             Setting::Theme(setting, _) => setting.kind(),
         }
     }
@@ -163,6 +168,7 @@ impl Setting<'_> {
     pub(crate) fn capability(&self) -> String {
         match self {
             Setting::Core(core) => core.capability.into(),
+            Setting::Widget(_) => "edit_theme_options".into(),
             Setting::Theme(setting, _) => setting.capability(),
         }
     }
@@ -172,6 +178,7 @@ impl Setting<'_> {
     pub(crate) fn supported(&self, site: &Site) -> bool {
         match self {
             Setting::Core(core) => core.supported(site.reads),
+            Setting::Widget(_) => true,
             Setting::Theme(setting, _) => {
                 let needs = setting.theme_supports();
                 let needs: Vec<&str> = needs.iter().map(String::as_str).collect();
@@ -182,8 +189,9 @@ impl Setting<'_> {
 
     /// `$setting->sanitize( $value )` of the setting `id`.
     pub(crate) fn sanitize(&self, site: &Site, id: &str, value: &Value) -> Sanitized {
-        let core = match self {
-            Setting::Core(core) => core,
+        let own: Box<dyn Fn(&Value) -> Sanitized> = match self {
+            Setting::Core(core) => Box::new(|value| core.sanitize(site.reads, value)),
+            Setting::Widget(widget) => Box::new(|value| widget.sanitize(site.reads, value)),
             Setting::Theme(setting, request) => {
                 return match setting.sanitize(request, value.clone()) {
                     Value::Null => Sanitized::Null,
@@ -194,14 +202,12 @@ impl Setting<'_> {
         let hook = format!("customize_sanitize_{id}");
         let args = [Value::String(id.as_bytes().to_vec())];
         let error = RefCell::new(None);
-        let answered = site.filtered(&hook, (value.clone(), &args), |value| {
-            match core.sanitize(site.reads, &value) {
-                Sanitized::Value(value) => value,
-                Sanitized::Null => Value::Null,
-                Sanitized::Invalid(problems) => {
-                    *error.borrow_mut() = Some(problems);
-                    Value::Null
-                }
+        let answered = site.filtered(&hook, (value.clone(), &args), |value| match own(&value) {
+            Sanitized::Value(value) => value,
+            Sanitized::Null => Value::Null,
+            Sanitized::Invalid(problems) => {
+                *error.borrow_mut() = Some(problems);
+                Value::Null
             }
         });
         match (error.into_inner(), answered) {
@@ -234,36 +240,34 @@ impl Setting<'_> {
             let code = known.iter().find(|(_, said)| *said == message);
             (code.map_or(INVALID, |(code, _)| code).to_string(), message)
         };
-        match self {
+        let own = match self {
             Setting::Theme(setting, request) => {
                 let messages = setting.validate(request, value);
-                messages
+                return messages
                     .into_iter()
                     .map(|message| coded(message, &[]))
-                    .collect()
+                    .collect();
             }
-            Setting::Core(core) => {
-                let hook = format!("customize_validate_{id}");
-                let args = [value.clone(), Value::String(id.as_bytes().to_vec())];
-                let own = core.validate(site.reads, value);
-                let list = |texts: Vec<String>| {
-                    let items = texts.into_iter().zip(0..);
-                    let items =
-                        items.map(|(text, at)| (Key::Int(at), Value::String(text.into_bytes())));
-                    Value::Array(items.collect())
-                };
-                let answered = site.filtered(&hook, (list(Vec::new()), &args), |so_far| {
-                    let mut texts = messages(&so_far);
-                    texts.extend(own.iter().map(|(_, message)| message.clone()));
-                    list(texts)
-                });
-                let found = messages(&answered);
-                found
-                    .into_iter()
-                    .map(|message| coded(message, &own))
-                    .collect()
-            }
-        }
+            Setting::Core(core) => core.validate(site.reads, value),
+            Setting::Widget(_) => Vec::new(),
+        };
+        let hook = format!("customize_validate_{id}");
+        let args = [value.clone(), Value::String(id.as_bytes().to_vec())];
+        let list = |texts: Vec<String>| {
+            let items = texts.into_iter().zip(0..);
+            let items = items.map(|(text, at)| (Key::Int(at), Value::String(text.into_bytes())));
+            Value::Array(items.collect())
+        };
+        let answered = site.filtered(&hook, (list(Vec::new()), &args), |so_far| {
+            let mut texts = messages(&so_far);
+            texts.extend(own.iter().map(|(_, message)| message.clone()));
+            list(texts)
+        });
+        let found = messages(&answered);
+        found
+            .into_iter()
+            .map(|message| coded(message, &own))
+            .collect()
     }
 }
 

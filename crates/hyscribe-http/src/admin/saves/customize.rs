@@ -4,14 +4,15 @@
 //! `WP_Customize_Manager::save()` of a changeset saved as a draft, as a
 //! pending one or as an auto-draft, or published, over the settings of core
 //! and of the active theme stored as options, theme mods and the
-//! `custom_css` post. What is not ported (a schedule, an autosave, a changeset
-//! another user holds the lock of, the dynamic settings of menus and
-//! widgets) answers 501 before anything is written.
+//! `custom_css` post, and over the widgets of the sidebars. What is not
+//! ported (a schedule, an autosave, a changeset another user holds the lock
+//! of, the dynamic settings of menus) answers 501 before anything is written.
 
 use hyscribe_admin::actions::Asked;
 use hyscribe_db::Write;
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value, json_decode, json_encode, json_encode_pretty_slashes, lookup};
+use hyscribe_render::IMAGE_SIZES;
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_write::Error;
 use hyscribe_write::actions::{apply_filters, do_action, fired};
@@ -39,9 +40,9 @@ const MAX_BYTES: usize = 1 << 20;
 struct Reading<'a>(&'a dyn Acting);
 
 impl Reads for Reading<'_> {
-    /// Only defaults read options, which a save does not ask for.
-    fn option(&self, _: &str) -> Value {
-        Value::Bool(false)
+    fn option(&self, name: &str) -> Value {
+        let stored = self.0.option(name);
+        stored.map_or(Value::Bool(false), Value::String)
     }
     /// A feature with no arguments: those of a custom header or background
     /// are asked of themes that never support them.
@@ -59,6 +60,20 @@ impl Reads for Reading<'_> {
     /// The settings that read an attachment are not ported.
     fn attachment(&self, _: u64) -> Option<Attachment> {
         None
+    }
+    fn classic_theme(&self) -> bool {
+        let running = self.0.running();
+        running.is_some_and(|running| running.theme.is_classic())
+    }
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        self.0.wp_hash(data)
+    }
+    fn unfiltered_html(&self) -> bool {
+        self.0.current_user_can("unfiltered_html", &[])
+    }
+    fn image_sizes(&self) -> Vec<String> {
+        let core = IMAGE_SIZES.map(String::from).into_iter();
+        core.chain(self.0.added_image_names()).collect()
     }
 }
 
@@ -711,7 +726,10 @@ async fn publish(
         let base = id.split_once('[').map_or(id.as_str(), |(base, _)| base);
         do_action(write, &format!("customize_save_{base}"), vec![Value::Null]);
         match kind.as_str() {
-            "option" => changeset::store_option(write, id, value).await?,
+            "option" => match id.strip_suffix(']').and_then(|id| id.split_once('[')) {
+                Some((name, key)) => changeset::store_entry(write, (name, key), value).await?,
+                None => changeset::store_option(write, id, value).await?,
+            },
             "custom_css" => {
                 // `edit_css` is `unfiltered_html`, as that user has it.
                 let ctx = Context {

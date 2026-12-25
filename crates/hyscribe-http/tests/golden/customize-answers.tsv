@@ -69,3 +69,13 @@ customize-titled	{"success":true,"data":{"setting_validities":{"blogname":true},
 customize-unauthorized	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"blogname":{"unauthorized":{"message":"Unauthorized to modify setting due to capability.","data":null}},"hyscribe_text":true}}}
 customize-unrecognized	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"no_such_setting":{"unrecognized":{"message":"Setting does not exist or is unrecognized.","data":null}}}}}
 customize-unsupported-setting	{"success":true,"data":{"setting_validities":{"header_textcolor":true,"blogdescription":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-widget-bad-hash	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"widget_text[2]":{"invalid_value":{"message":"Invalid value.","data":null}}}}}
+customize-widget-draft	{"success":true,"data":{"setting_validities":{"widget_text[2]":true,"sidebars_widgets[wp_inactive_widgets]":true},"changeset_status":"draft"}}
+customize-widget-empty	{"success":true,"data":{"setting_validities":{"widget_search[3]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-widget-new-sidebar	{"success":true,"data":{"setting_validities":{"sidebars_widgets[footer]":true,"widget_text[2]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-widget-raw	{"success":true,"data":{"setting_validities":{"widget_search[3]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-widget-raw-block	{"success":true,"data":{"setting_validities":{"widget_block[2]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-widget-raw-unfiltered-html	{"success":true,"data":{"setting_validities":{"widget_custom_html[4]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-widget-sidebar	{"success":true,"data":{"setting_validities":{"sidebars_widgets[wp_inactive_widgets]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-widget-signed-false	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"widget_text[2]":{"invalid_value":{"message":"Invalid value.","data":null}}}}}
+customize-widget-unsigned	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"widget_text[2]":{"invalid_value":{"message":"Invalid value.","data":null}}}}}

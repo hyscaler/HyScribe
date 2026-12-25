@@ -159,6 +159,8 @@ pub(crate) fn post_value(
                     Storage::Option => Store::Option,
                     Storage::CustomCss => Store::CustomCss,
                 },
+                // The screen has no Widgets panel to show it in.
+                Setting::Widget(_) => return Posted::Unported,
                 Setting::Theme(..) if found.kind() == "theme_mod" => Store::Mod,
                 Setting::Theme(..) => Store::Option,
             };
@@ -336,6 +338,11 @@ impl Reads for Admin<'_> {
 
     fn attachment(&self, _id: u64) -> Option<Attachment> {
         None
+    }
+
+    fn classic_theme(&self) -> bool {
+        let running = self.site.running.as_ref();
+        running.is_some_and(|running| running.theme.is_classic())
     }
 }
 

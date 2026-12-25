@@ -6,3 +6,4 @@
 
 pub(crate) mod chain;
 pub(crate) mod settings;
+pub(crate) mod widgets;

@@ -133,6 +133,10 @@ pub(crate) trait Acting: ActionSite {
     fn account_made(&self, id: &str);
     /// The extensions whose accounts the action made, forgotten after.
     fn made_accounts(&self) -> Vec<String>;
+    /// `wp_hash( $data )`, none where the site has no salt.
+    fn wp_hash(&self, _: &[u8]) -> Option<String> {
+        None
+    }
     /// The names of the image sizes themes and extensions added.
     fn added_image_names(&self) -> Vec<String>;
     /// The image sizes themes and extensions added.
@@ -196,6 +200,9 @@ impl Acting for Admin<'_> {
         if let Some(running) = self.site.running.as_ref() {
             running.request.saving_meta_boxes(post_type);
         }
+    }
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        hyscribe_render::site::Site::wp_hash(&self.reads.reads, data)
     }
     fn added_image_names(&self) -> Vec<String> {
         let added = self.site.added_image_sizes();

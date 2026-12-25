@@ -298,6 +298,45 @@ return array(
 		),
 		'action' => $media_delete_forced,
 	),
+	// Where both are stored and differ, the Site Logo option answers for the theme's mod.
+	'rest-media-delete-logo-kept-mod' => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				set_theme_mod( 'custom_logo', $id );
+				set_theme_mod( 'header_text', 0 );
+				update_option( 'site_logo', $id + 1 );
+			}
+		),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-logo-kept-last' => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				set_theme_mod( 'custom_logo', $id );
+				update_option( 'site_logo', $id + 1 );
+			}
+		),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-logo-other-mod' => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				set_theme_mod( 'custom_logo', $id + 1 );
+				set_theme_mod( 'header_text', 0 );
+				update_option( 'site_logo', $id );
+			}
+		),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-logo-no-mod' => array(
+		'setup'  => $media_kept(
+			function ( $id ) {
+				update_option( 'site_logo', $id );
+				set_theme_mod( 'header_text', 0 );
+			}
+		),
+		'action' => $media_delete_forced,
+	),
 	'rest-media-delete-site-icon'         => array(
 		'setup'  => $media_kept(
 			function ( $id ) {

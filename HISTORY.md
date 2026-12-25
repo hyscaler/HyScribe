@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Differences from PHP found by reading the joined work
+
+- Deleting an attachment took the theme's `custom_logo` mod for the site's logo even where a Site Logo is stored, so deleting an unused image could remove another file's Site Logo. A stored Site Logo now answers for the mod as in PHP (`_override_custom_logo_theme_mod()`): the logo, the header text and the Site Logo go only with the file the site shows. The case that answered 501 (the logo as the theme's last mod) is served
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

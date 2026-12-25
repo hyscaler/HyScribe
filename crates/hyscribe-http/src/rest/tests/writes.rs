@@ -674,6 +674,66 @@ async fn media_writes_are_php_s() {
             Also::Options(&[("site_logo", "9301")]),
         ),
         (
+            "rest-media-delete-logo-kept-mod",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Options(&[
+                ("site_logo", "9302"),
+                (
+                    "theme_mods_twentytwentyfive",
+                    r#"a:2:{s:11:"custom_logo";i:9301;s:11:"header_text";i:0;}"#,
+                ),
+            ]),
+        ),
+        (
+            "rest-media-delete-logo-kept-last",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Options(&[
+                ("site_logo", "9302"),
+                (
+                    "theme_mods_twentytwentyfive",
+                    r#"a:1:{s:11:"custom_logo";i:9301;}"#,
+                ),
+            ]),
+        ),
+        (
+            "rest-media-delete-logo-other-mod",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Options(&[
+                ("site_logo", "9301"),
+                (
+                    "theme_mods_twentytwentyfive",
+                    r#"a:2:{s:11:"custom_logo";i:9302;s:11:"header_text";i:0;}"#,
+                ),
+            ]),
+        ),
+        (
+            "rest-media-delete-logo-no-mod",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Options(&[
+                ("site_logo", "9301"),
+                (
+                    "theme_mods_twentytwentyfive",
+                    r#"a:1:{s:11:"header_text";i:0;}"#,
+                ),
+            ]),
+        ),
+        (
             "rest-media-delete-site-icon",
             "DELETE",
             force(id, "true"),

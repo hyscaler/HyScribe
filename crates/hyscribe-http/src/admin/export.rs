@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! `export_wp()`: the posts PHP's SELECT answers, its terms in its own
 //! order and its authors in first-occurrence order, read on a blocking
 //! thread the way the admin's other screens read, the file sent as its

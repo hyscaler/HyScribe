@@ -29,7 +29,7 @@ use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
 use hyscribe_model::PostQuery;
 use hyscribe_model::hooks::{self, Dispatch};
-use hyscribe_phpser::{Key, Value, lookup, remove_query_arg, stripslashes};
+use hyscribe_phpser::{Key, Value, lookup, stripslashes};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
@@ -640,21 +640,64 @@ const SECRET_FIELDS: [&[u8]; 13] = [
     b"confirm_key",
 ];
 
-/// `fields` without the entries named in [`SECRET_FIELDS`].
-fn without_secrets(fields: Value) -> Value {
-    let Value::Array(entries) = fields else {
-        return fields;
+/// The fields the hs-admin forms take a password in: the administrator's own,
+/// asked again before a permission is approved, and a user's new one.
+const ADMIN_PASSWORDS: [&[u8]; 4] = [b"pwd", b"pass1", b"pass2", b"pass1-text"];
+
+/// The passwords no extension reads in the form or the query of the hs-admin
+/// request for `path`. `admin-ajax` takes none for core, and an extension's
+/// own login form posts its fields there.
+pub(crate) fn admin_passwords(path: &str) -> &'static [&'static [u8]] {
+    match path {
+        "/hs-admin/admin-ajax" => &[],
+        _ => &ADMIN_PASSWORDS,
+    }
+}
+
+/// The passwords no extension reads in a REST request for `route`: a user's
+/// or a post's on core's routes, also inside a batch. An extension's own
+/// route takes the fields it declares.
+pub(crate) fn rest_passwords(route: &[u8]) -> &'static [&'static [u8]] {
+    let route = route.trim_ascii_start().to_ascii_lowercase();
+    let core = [&b"/wp/"[..], b"/batch/"];
+    match core.iter().any(|space| route.starts_with(space)) {
+        true => &[b"password"],
+        false => &[],
+    }
+}
+
+/// `value` without the entries named in `names`, at any depth.
+fn without(value: Value, names: &[&[u8]]) -> Value {
+    let Value::Array(entries) = value else {
+        return value;
     };
-    let secret = |key: &Key| match key {
-        Key::String(name) => SECRET_FIELDS.contains(&name.as_slice()),
-        Key::Int(_) => false,
-    };
+    let named = |key: &Key| matches!(key, Key::String(key) if names.contains(&key.as_slice()));
+    let kept = entries.into_iter().filter(|(key, _)| !named(key));
     Value::Array(
-        entries
-            .into_iter()
-            .filter(|(key, _)| !secret(key))
+        kept.map(|(key, value)| (key, without(value, names)))
             .collect(),
     )
+}
+
+/// `held` without the fields `names` in `$_GET`, `$_POST`, `$_REQUEST`, the
+/// request's address and its referer.
+pub(crate) fn withhold(held: &mut Superglobals, names: &[&[u8]]) {
+    for fields in [&mut held.get, &mut held.post, &mut held.request] {
+        *fields = without(std::mem::take(fields), names);
+    }
+    let addresses = held
+        .server
+        .iter_mut()
+        .filter(|(name, _)| name == "REQUEST_URI" || name == "HTTP_REFERER");
+    for (_, address) in addresses {
+        let path = address.iter().take_while(|&&byte| byte != b'?').count();
+        let query = address.get(path + 1..).unwrap_or_default();
+        let sent = hyscribe_phpser::parse_str(query);
+        // The whole query goes, as a name can be sent in many encodings.
+        if without(sent.clone(), names) != sent {
+            address.truncate(path);
+        }
+    }
 }
 
 /// [`hold_superglobals`] of a login screen's request, for the hooks of its
@@ -670,15 +713,7 @@ pub(crate) fn hold_login_superglobals(
         return;
     };
     let (mut held, uploads) = superglobals(site, read, asked);
-    for fields in [&mut held.get, &mut held.post, &mut held.request] {
-        *fields = without_secrets(std::mem::take(fields));
-    }
-    let clean = |(name, value): &mut (String, Vec<u8>)| {
-        if name == "REQUEST_URI" || name == "HTTP_REFERER" {
-            *value = remove_query_arg(&SECRET_FIELDS, &*value);
-        }
-    };
-    held.server.iter_mut().for_each(clean);
+    withhold(&mut held, &SECRET_FIELDS);
     running.superglobals.set((held, uploads));
 }
 

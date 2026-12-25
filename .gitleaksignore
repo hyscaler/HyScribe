@@ -164,3 +164,8 @@ c342b68ad97cf75a3266563058a96799853d790a:crates/hyscribe-admin/tests/golden/lost
 # Reviewed 2026-12-16: Shared Key signatures the Azure tests expect, of a made-up account and a made-up key; a signature gives no key.
 9c12e6953c3e4911f58e3a787e46ebb32580eac3:crates/hyscribe-storage/src/azure/tests.rs:generic-api-key:73
 9c12e6953c3e4911f58e3a787e46ebb32580eac3:crates/hyscribe-storage/src/azure/tests.rs:generic-api-key:100
+# Reviewed 2026-12-25: OAuth signatures of a made-up key (ck_ and forty ones) as PHP answered them, and a
+# temporary file's name in the test extension.
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:3
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:19
+f28b49ebe7243d6a605b74e0d55e336cb8f04db3:crates/hyscribe-ext/guest/src/lib.rs:generic-api-key:2315

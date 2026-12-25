@@ -650,6 +650,13 @@ async fn only_who_may_switch_themes_switches_them() {
     let response = send(&site, "POST", uri, &cookies, form).await;
     assert_eq!(response.status().as_u16(), 501);
     assert_eq!(stylesheet().await, was);
+    // Nor does a link whose action is `activate` only once it is cleaned.
+    for action in ["activate%20", "activate%3Cb%3E"] {
+        let uri = format!("/hs-admin/themes?action={action}&stylesheet=twentytwentyfour");
+        let response = send(&site, "GET", &uri, &cookies, None).await;
+        assert_eq!(response.status().as_u16(), 501, "{action}");
+        assert_eq!(stylesheet().await, was);
+    }
     let response = ask(&nonce).await;
     assert_eq!(
         location(&response),

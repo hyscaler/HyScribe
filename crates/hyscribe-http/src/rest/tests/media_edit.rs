@@ -363,6 +363,8 @@ async fn seed(id: u64, [title, caption, content, alt]: &[Vec<u8>; 4]) {
             .await
             .unwrap();
     }
+    // Written past the site, whose rows are held for every site of this process.
+    hyscribe_db::cache::flush(&super::writes::saves());
 }
 
 #[tokio::test(flavor = "multi_thread")]

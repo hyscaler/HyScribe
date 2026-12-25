@@ -495,6 +495,8 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
         false => &asked.body[..],
     };
     if let Some(running) = &site.running {
+        let passwords = crate::extensions::rest_passwords(&asked.route);
+        crate::extensions::withhold(&mut superglobals.0, passwords);
         running.superglobals.set(superglobals);
     }
     if let Some(ended) = rest

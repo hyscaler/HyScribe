@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The tags over arguments the pages of `reference/theme-tags` do not give,
+//! against PHP's answers in `tests/golden/tag-arguments.tsv`
+//! (`reference/theme-tags/arguments-golden.php`).
+
+use hyscribe_model::TermQuery;
+use hyscribe_phpser::json_decode;
+
+use super::*;
+
+/// The golden's lines of `kind`: the input and PHP's answer.
+fn golden(kind: &str) -> Vec<(Value, Value)> {
+    let lines = include_str!("../../../tests/golden/tag-arguments.tsv").lines();
+    let decoded = |json: &str| json_decode(json.as_bytes()).unwrap();
+    lines
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            (fields.next() == Some(kind)).then(|| {
+                (
+                    decoded(fields.next().unwrap()),
+                    decoded(fields.next().unwrap()),
+                )
+            })
+        })
+        .collect()
+}
+
+/// A site with options, three categories, of which one is empty, the
+/// posts 1 (in two of them) and 2 (in one), and an image.
+#[derive(Default)]
+struct Few {
+    structure: Vec<u8>,
+    types: Vec<crate::types::PostType>,
+}
+
+impl Site for Few {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        (name == "permalink_structure").then(|| self.structure.clone())
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        b"http://example.test".to_vec()
+    }
+
+    fn post_types(&self) -> &[crate::types::PostType] {
+        &self.types
+    }
+
+    fn post(&self, id: u64) -> Option<Post> {
+        let (kind, status) = match id {
+            1 | 2 => ("post", "publish"),
+            5 => ("attachment", "inherit"),
+            _ => return None,
+        };
+        Some(Post {
+            status: status.into(),
+            mime_type: "image/jpeg".into(),
+            ..post(id, kind)
+        })
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, post: u64, key: &str) -> Option<Vec<u8>> {
+        match (post, key) {
+            (1, "_thumbnail_id") => Some(b"5".to_vec()),
+            (5, "_wp_attached_file") => Some(b"i.jpg".to_vec()),
+            (5, "_wp_attachment_metadata") => Some(b"a:4:{s:5:\"width\";i:1500;s:6:\"height\";i:1000;s:4:\"file\";s:5:\"i.jpg\";s:5:\"sizes\";a:1:{s:9:\"thumbnail\";a:4:{s:4:\"file\";s:13:\"i-150x150.jpg\";s:5:\"width\";i:150;s:6:\"height\";i:150;s:9:\"mime-type\";s:10:\"image/jpeg\";}}}".to_vec()),
+            _ => None,
+        }
+    }
+
+    fn query(&self, _: &PostQuery) -> Vec<Post> {
+        Vec::new()
+    }
+
+    fn taxonomy_terms(&self, taxonomy: &str) -> Vec<Term> {
+        let named = [(2, "Aaa empty", 0), (1, "Uncategorized", 1), (3, "Zed", 1)];
+        let terms = named.map(|(id, name, count)| Term {
+            count,
+            ..term(id, name)
+        });
+        terms
+            .into_iter()
+            .filter(|_| taxonomy == "category")
+            .collect()
+    }
+
+    fn term_query(&self, query: &TermQuery) -> Vec<Term> {
+        let mut terms = self.taxonomy_terms(&query.taxonomy);
+        terms.retain(|term| {
+            let of = |object: &u64| term.id == 1 || (term.id == 3 && *object == 1);
+            (query.include.is_empty() || query.include.contains(&term.id))
+                && !query.exclude.contains(&term.id)
+                && (query.objects.is_empty() || query.objects.iter().any(of))
+        });
+        terms
+    }
+}
+
+/// `tag` on `site`'s page of `request`, the first post set up.
+fn on_few<R>(site: &Few, request: &Request, tag: impl FnOnce(&mut Classic, &Scope<'_>) -> R) -> R {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site,
+        request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| false,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    let mut page = classic();
+    page.the_post();
+    tag(&mut page, &scope)
+}
+
+fn single() -> Request {
+    Request {
+        uri: b"/?p=1".to_vec(),
+        posts: Few::default().post(1).into_iter().collect(),
+        singular: true,
+        ..Request::default()
+    }
+}
+
+/// An image size given as a width and a height picks the stored image for
+/// them, as `get_the_post_thumbnail( 1, array( 100, 100 ) )` does.
+#[test]
+fn a_thumbnail_takes_a_width_and_a_height() {
+    let request = single();
+    let sides = |sides: &[Value]| array_of(sides.to_vec());
+    let hundred = sides(&[Value::Int(100), text("100")]);
+    let image = |name: &str, args: &[Value]| {
+        on_few(&Few::default(), &request, |page, scope| {
+            page.get(scope, name, args)
+        })
+        .map(|image| String::from_utf8(image.to_php_string()).unwrap())
+    };
+    let shown = image("get_the_post_thumbnail", &[Value::Int(1), hundred.clone()]).unwrap();
+    let start = "<img width=\"100\" height=\"100\" src=\"";
+    assert!(shown.starts_with(start), "{shown}");
+    assert!(
+        shown.contains("/i-150x150.jpg\" class=\"attachment-100x100 size-100x100 wp-post-image\""),
+        "{shown}"
+    );
+    let printed = on_few(&Few::default(), &request, |page, scope| {
+        page.print(
+            scope,
+            ("the_post_thumbnail", std::slice::from_ref(&hundred)),
+        )
+    });
+    assert_eq!(String::from_utf8(printed.unwrap()).unwrap(), shown);
+    let url = image("get_the_post_thumbnail_url", &[Value::Int(1), hundred]).unwrap();
+    assert!(url.ends_with("/i-150x150.jpg"), "{url}");
+    let object = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: Vec::new(),
+    };
+    for refused in [sides(&[]), sides(&[Value::Int(1)]), object] {
+        for name in ["get_the_post_thumbnail", "get_the_post_thumbnail_url"] {
+            let answer = image(name, &[Value::Int(1), refused.clone()]);
+            assert_eq!(answer, Err(Unserved), "{name} {refused:?}");
+        }
+    }
+}

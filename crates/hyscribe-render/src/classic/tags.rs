@@ -15,7 +15,7 @@ use super::inline_script::inline_script_tag;
 use super::navigation::paginate_links_tag;
 use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
-use crate::attachment::{ImageOptions, wp_get_attachment_image};
+use crate::attachment::{ImageOptions, Size, attachment_image};
 use crate::core_blocks::comment_list::{self, Callbacks};
 use crate::core_blocks::{
     Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
@@ -313,12 +313,11 @@ impl Classic {
             ("the_posts_pagination", 0 | 1) => self.posts_pagination(scope, args.first())?,
             ("the_post_navigation", 0 | 1) => self.post_navigation(scope, args.first())?,
             ("the_post_thumbnail", 0..=2) => {
-                let size = args
-                    .first()
-                    .map_or(b"post-thumbnail".to_vec(), Value::to_php_string);
+                let default = Value::String(b"post-thumbnail".to_vec());
+                let size = args.first().cloned().unwrap_or(default);
                 let attr = args.get(1).cloned().unwrap_or(Value::String(Vec::new()));
                 let post = self.needs_post(request)?;
-                self.post_thumbnail(scope, post, &String::from_utf8_lossy(&size), &attr)?
+                self.post_thumbnail(scope, post, size, &attr)?
             }
             ("comments_template", 0) => {
                 self.comments_template(scope)?;
@@ -810,7 +809,7 @@ impl Classic {
         &self,
         scope: &Scope<'_>,
         post: &Post,
-        size: &str,
+        size: Value,
         attr: &Value,
     ) -> Result<Vec<u8>, Unserved> {
         let given = match attr {
@@ -832,7 +831,7 @@ impl Classic {
             .collect();
         let id = post.id as i64;
         let thumbnail = self.thumbnail_id(scope, post);
-        let size = apply_filters("post_thumbnail_size", size.to_string(), &[&id]);
+        let size = apply_filters("post_thumbnail_size", size, &[&id]);
         let html = if thumbnail == 0 {
             Vec::new()
         } else {
@@ -843,13 +842,30 @@ impl Classic {
                 post_thumbnail: true,
                 ..ImageOptions::default()
             };
-            let image =
-                wp_get_attachment_image(scope.site, &loading, thumbnail, &size, &attrs, &options);
+            let mut name = String::new();
+            let sides = image_size(&size, &mut name)?;
+            let image = attachment_image(scope.site, &loading, thumbnail, sides, &attrs, &options);
             do_action("end_fetch_post_thumbnail_html", &args);
             image
         };
         let args: [&dyn std::any::Any; 4] = [&id, &(thumbnail as i64), &size, attr];
         Ok(apply_filters("post_thumbnail_html", html, &args))
+    }
+}
+
+/// The `$size` of an image: a name, which `name` holds, or an array of a
+/// width and a height.
+pub(super) fn image_size<'a>(size: &Value, name: &'a mut String) -> Result<Size<'a>, Unserved> {
+    match size {
+        Value::Array(sides) => match &sides[..] {
+            [(Key::Int(0), width), (Key::Int(1), height)] => Ok(Size::from_sides(width, height)),
+            _ => Err(Unserved),
+        },
+        Value::Object { .. } => Err(Unserved),
+        text => {
+            *name = String::from_utf8_lossy(&text.to_php_string()).into_owned();
+            Ok(Size::Named(name))
+        }
     }
 }
 

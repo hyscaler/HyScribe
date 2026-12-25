@@ -12,6 +12,8 @@ use super::*;
 use crate::site::PostTypeObject;
 use crate::template::Renderer;
 
+mod arguments;
+
 /// Options, the template of post 2 and an edit link for every post.
 #[derive(Default)]
 struct Fixture {

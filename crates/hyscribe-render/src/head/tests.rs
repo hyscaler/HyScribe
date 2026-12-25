@@ -1732,7 +1732,7 @@ fn extension_styles_print_as_their_tags() {
         printed[tag("a").len()..].starts_with(&tag("b")),
         "{printed}"
     );
-    assert!(printed.contains("<style id='b-inline-css'>"), "{printed}");
+    assert!(printed.contains("<style id=\"b-inline-css\">"), "{printed}");
     assert!(!printed.contains("a{}"), "{printed}");
     assert!(print_extension_styles(&[]).is_empty());
 }

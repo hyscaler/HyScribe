@@ -9,10 +9,11 @@
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw};
 use hyscribe_model::hooks::apply_filters;
-use hyscribe_phpser::{Key, Value, absint, lookup, php_trim};
+use hyscribe_phpser::{Key, Value, absint, lookup};
 
 use super::{Classic, Scope, Unserved};
 use crate::attachment::attachment_url;
+use crate::formatting::set_url_scheme;
 
 /// `get_theme_support( 'custom-header', $key )`: `false` for a theme that
 /// does not support one, or has no such argument.
@@ -24,29 +25,6 @@ fn feature(scope: &Scope<'_>, key: &str) -> Value {
 
 fn string(text: &[u8]) -> Value {
     Value::String(text.to_vec())
-}
-
-/// `set_url_scheme( $url )` for the request: `http` unless the site is on
-/// HTTPS.
-pub(super) fn set_url_scheme(scope: &Scope<'_>, url: &[u8]) -> Vec<u8> {
-    let scheme: &[u8] = if scope.site.home_url().starts_with(b"https:") {
-        b"https"
-    } else {
-        b"http"
-    };
-    let url = php_trim(url);
-    let url = match url.strip_prefix(b"//") {
-        Some(rest) => [&b"http://"[..], rest].concat(),
-        None => url.to_vec(),
-    };
-    let word = url
-        .iter()
-        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
-        .count();
-    match url.get(word..) {
-        Some(rest) if word > 0 && rest.starts_with(b"://") => [scheme, rest].concat(),
-        _ => url,
-    }
 }
 
 /// A theme mod: `get_theme_mod( $name, $default )`.
@@ -87,7 +65,7 @@ impl Classic {
         let Value::String(url) = apply_filters("get_header_image", url, &[]) else {
             return Ok(Value::Bool(false));
         };
-        Ok(string(&esc_url_raw(&set_url_scheme(scope, &url))))
+        Ok(string(&esc_url_raw(&set_url_scheme(scope.site, &url))))
     }
 
     /// `get_custom_header()` as the properties of its object.
@@ -219,7 +197,7 @@ impl Classic {
             return Ok(Value::Bool(false));
         }
         Ok(string(&esc_url_raw(&set_url_scheme(
-            scope,
+            scope.site,
             &url.to_php_string(),
         ))))
     }

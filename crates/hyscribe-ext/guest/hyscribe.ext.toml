@@ -59,7 +59,7 @@ filters = [
   "the_content", "pre_render_block", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
   "ext_options", "ext_cron", "ext_echo", "ext_meta", "ext_query", "ext_mail",
   "ext_auth", "ext_assets", "ext_interactivity", "script_module_data_ext/live", "ext_fire", "ext_chain", "ext_remove", "ext_current",
-  "ext_bad_json", "ext_error", "ext_stack", "ext_count", "ext_gone", "ext_nest", "ext_form", "ext_widget",
+  "ext_bad_json", "ext_error", "ext_stack", "ext_dive", "ext_refire", "ext_count", "ext_gone", "ext_nest", "ext_form", "ext_widget",
   "get_archives_link", "get_comment_date", "get_comment_time", "attachment_link", "emoji_svg_url",
   "wp_list_categories", "widget_tag_cloud_args", "widget_custom_html_content", "embed_defaults", "wp_resource_hints",
   "wp_get_attachment_metadata", "frontpage_template", "get_the_author_display_name", "get_the_author_description",

@@ -16,7 +16,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 use core::hint::black_box;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use hyscribe_sdk::assets::{self, Asset, AssetKind, ScriptModule};
 use hyscribe_sdk::attachments::{self, Size};
@@ -65,6 +65,8 @@ hyscribe_sdk::callbacks! {
         BadJson => bad_json,
         Refuse => refuse,
         Deep => deep,
+        Dive => dive,
+        Refire => refire,
         Count => count,
         Nest => nest,
         BodyClass => body_class,
@@ -4841,6 +4843,39 @@ fn deep(_: Vec<Value>) -> Answer {
     Ok(Value::Int(recurse(black_box(u64::MAX)) as i64))
 }
 
+/// Fires the action its value names, for the other extensions.
+fn refire(args: Vec<Value>) -> Answer {
+    hooks::fire::<Guest>(&first(&args), &[]);
+    Ok(Value::Null)
+}
+
+/// Recurses as many frames as asked, then fires `ext_dive` for the other
+/// extensions; answers how many ran inside one another, negated.
+fn dive(args: Vec<Value>) -> Answer {
+    // Its own callback runs in the chain it fires too.
+    static DOWN: AtomicBool = AtomicBool::new(false);
+    fn down(frames: i64, whole: i64) -> i64 {
+        if frames > 0 {
+            return black_box(down(black_box(frames - 1), whole));
+        }
+        match hooks::filter::<Guest>("ext_dive", Value::Int(whole), &[]) {
+            Value::Int(ran) if ran < 0 => ran - 1,
+            _ => -1,
+        }
+    }
+    let frames = match args.first() {
+        Some(&Value::Int(frames)) if frames >= 0 => frames,
+        // One before it in this chain went down already.
+        _ => return Ok(args.into_iter().next().unwrap_or(Value::Null)),
+    };
+    if DOWN.swap(true, Ordering::Relaxed) {
+        return Ok(Value::Int(frames));
+    }
+    let ran = down(frames, frames);
+    DOWN.store(false, Ordering::Relaxed);
+    Ok(Value::Int(ran))
+}
+
 fn current(_: Vec<Value>) -> Answer {
     text(format!(
         "{:?} {}",
@@ -8640,6 +8675,8 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("ext_bad_json", Cb::BadJson, 10, 1),
     ("ext_error", Cb::Refuse, 10, 1),
     ("ext_stack", Cb::Deep, 10, 1),
+    ("ext_dive", Cb::Dive, 10, 1),
+    ("ext_refire", Cb::Refire, 10, 1),
     ("ext_count", Cb::Count, 10, 2),
     ("map_meta_cap", Cb::MetaCap, 10, 2),
     ("rest_pre_dispatch", Cb::Answers, 10, 3),

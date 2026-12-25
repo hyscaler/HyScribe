@@ -9,7 +9,16 @@ use std::process::ExitCode;
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Everything runs on a thread of its own, as the extensions a write's
+/// hooks reach need more stack than the first thread is sure to have.
 fn main() -> ExitCode {
+    let thread = std::thread::Builder::new().stack_size(hyscribe::THREAD_STACK);
+    let ran = thread.spawn(run).map(std::thread::JoinHandle::join);
+    let panicked = ExitCode::from(101);
+    ran.ok().and_then(Result::ok).unwrap_or(panicked)
+}
+
+fn run() -> ExitCode {
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .unwrap_or_default();

@@ -77,7 +77,7 @@ The interfaces are in `crates/hyscribe-ext/wit/sdk.wit`, licensed Apache-2.0 OR 
 
 - Epoch interruption, not fuel. A ticker thread advances the engine's epoch every millisecond, and each call into a component is given a deadline in epochs. Fuel counts instructions and costs on every block executed; epochs cost one load and compare at loop headers and function entries, and bound wall clock time, which is what a request needs
 - The defaults: 50 ms a call (50 to 51 ms with the tick), 250 ms an extension a request (the sum of its calls in that request; once spent, the extension runs nothing more in the request, as after a timeout), and 16 MiB of linear memory an instance, refused past it by a resource limiter on each store; tables are capped at 10,000 elements
-- Wasm stack: 512 KiB a call, wasmtime's default, set explicitly so the limits hold it in one place. The stack and the table cap cannot be asked for
+- Wasm stack: 512 KiB a call, wasmtime's default, set explicitly so the limits hold it in one place. The stack and the table cap cannot be asked for. Calls of extensions inside one another take theirs from the one thread, so at most 8 nest on a thread, over all extensions, and the threads that run extensions have the stack for it
 - Calls are synchronous and run where the request already runs its work, on a `spawn_blocking` thread (rendering, REST and the admin already do); without the `async` feature there are no fibers. A deadline bounds how long one thread is held
 
 ### Asking for more: the manifest's `[limits]` and their ceiling

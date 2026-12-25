@@ -20,6 +20,7 @@ use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, 
 
 use crate::calls;
 use crate::clock::Times;
+use crate::depth;
 use crate::extension::{Answered, Args, Done, Previous, Rendered};
 use crate::extension::{BoxEvent, MAX_META_BOXES};
 use crate::faults::{Counted, Kind};
@@ -281,6 +282,8 @@ pub(crate) struct Shared {
     /// Whether the request is a cron event, which an extension granted
     /// `[hooks] background` runs in the background envelope.
     background: AtomicBool,
+    /// Whether a call refused by [`depth::enter`] was reported already.
+    too_deep: AtomicBool,
 }
 
 /// The Help panel of the extension page being loaded: whose it is, its tabs
@@ -413,6 +416,7 @@ impl Request {
             account: Mutex::default(),
             tries: AtomicU32::new(0),
             background: AtomicBool::new(false),
+            too_deep: AtomicBool::new(false),
         }))
     }
 
@@ -1839,6 +1843,15 @@ impl Shared {
         if ledger.stopped || extension.disabled() || removed(&slot, registered) {
             return None;
         }
+        let _entered = match depth::enter() {
+            Ok(entered) => entered,
+            Err(fault) => {
+                if !self.too_deep.swap(true, Ordering::Relaxed) {
+                    self.report(extension, hook, Some(callback), fault);
+                }
+                return None;
+            }
+        };
         let Some(crossing) = lower_all(args) else {
             self.report(
                 extension,
@@ -1945,6 +1958,7 @@ impl Shared {
         if ledger.stopped {
             return Err(Fault::Refused("stopped in this request".into()));
         }
+        let _entered = depth::enter()?;
         let args = [Value::String(file.clone().into_bytes())];
         // A text always crosses.
         let crossing = lower_all(&args).unwrap_or_default();
@@ -1977,6 +1991,7 @@ impl Shared {
         if ledger.stopped {
             return Err(Fault::Refused("stopped in this request".into()));
         }
+        let _entered = depth::enter()?;
         let budget = self.budget(extension, ledger);
         let ran =
             self.run::<(&str,), Rendered>((extension, ext), &mut slot, (budget, export), (file,));
@@ -2082,6 +2097,7 @@ impl Shared {
         let Some(export) = extension.lifecycle(which) else {
             return Ok(());
         };
+        let _entered = depth::enter()?;
         let budget = bounded(extension.limits.call());
         let (mut store, instance) = extension.instantiate(&self.engine, self.live(ext), budget);
         store.data_mut().lifecycle = Some(which);

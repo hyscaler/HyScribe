@@ -5178,6 +5178,7 @@ fn an_action_nobody_hooks_counts_for_did_action() -> Result<(), Fault> {
 
 mod admin;
 mod database;
+mod depth;
 mod main_query;
 mod pages;
 mod theme;

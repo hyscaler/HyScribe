@@ -23,6 +23,8 @@ mod boxes;
 mod calls;
 mod clock;
 pub mod decisions;
+mod depth;
+pub use depth::THREAD_STACK;
 mod extension;
 pub mod faults;
 mod grants;

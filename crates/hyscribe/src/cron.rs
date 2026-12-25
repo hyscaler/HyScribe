@@ -198,10 +198,7 @@ pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<S
     }
     let settings = settings?;
     // An extension's event runs its callbacks on a thread of their own.
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(crate::failed("cannot start the runtime".into()));
+    let runtime = crate::runtime().map_err(crate::failed("cannot start the runtime".into()));
     runtime.and_then(|runtime| {
         runtime.block_on(async {
             let writer = Writer::open(&config.database, config.mode).await;

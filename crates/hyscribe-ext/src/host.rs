@@ -25,7 +25,7 @@ pub const TICK: Duration = Duration::from_millis(1);
 
 /// The Wasm stack of a call, wasmtime's default, set here so the limits
 /// hold it in one place.
-const STACK: usize = 512 << 10;
+pub(crate) const STACK: usize = 512 << 10;
 
 /// The longest a call lasts, its host calls included: a request's own
 /// limit (`REQUEST_TIME_LIMIT`).

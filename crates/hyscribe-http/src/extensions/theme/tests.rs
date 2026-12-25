@@ -4842,3 +4842,84 @@ fn the_theme_support_filter_decides_a_supported_feature() {
     });
     assert_eq!(read, (false, false));
 }
+
+/// Counts the theme JSON filters asked of an extension's dispatch, which
+/// answers them.
+struct JsonAsked {
+    inner: Arc<dyn hyscribe_model::hooks::Dispatch>,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl hyscribe_model::hooks::Dispatch for JsonAsked {
+    fn attached(&self, hook: &str) -> bool {
+        self.inner.attached(hook)
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        self.asked.lock().unwrap().push(hook.to_string());
+        self.inner.filter(hook, value, args)
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        self.inner.action(hook, args);
+    }
+}
+
+/// With an extension on the theme JSON hooks, a classic theme's global
+/// styles ask the theme filter once and the user filter once, as PHP does
+/// (`reference/plugins/trace-golden.sh`, its `classic` rows), on every
+/// request: the cache of the global styles is not used while the hooks are
+/// attached. With none attached the cache serves the second request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_asks_the_theme_json_hooks_as_php_does() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let golden = include_str!("../../../tests/golden/extension-trace.tsv");
+    let php = golden
+        .lines()
+        .find_map(|line| line.strip_prefix("classic\t/\t"))
+        .unwrap();
+    let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+    let php_asked: Vec<&str> = php
+        .match_indices("<!--ext-hk:wp_theme_json_data_")
+        .filter_map(|(at, _)| php.get(at + 11..)?.split(':').next())
+        .collect();
+    assert_eq!(
+        php_asked,
+        ["wp_theme_json_data_theme", "wp_theme_json_data_user"]
+    );
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'traced-more', 'auto')";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let running = crate::extensions::request(&site, false).unwrap();
+    let styles = async || {
+        let (site, running) = (site.clone(), running.clone());
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let dispatch = Arc::new(JsonAsked {
+                inner: crate::extensions::dispatch(&running),
+                asked: std::sync::Mutex::new(Vec::new()),
+            });
+            let seen: Arc<dyn hyscribe_model::hooks::Dispatch> = dispatch.clone();
+            let reads = crate::reads::Reads::new(&site, handle);
+            hyscribe_model::hooks::scoped(&seen, || {
+                crate::classic_global_styles(&site, &reads, &running)
+            });
+            let asked = dispatch.asked.lock().unwrap().clone();
+            asked
+        })
+        .await
+        .unwrap()
+    };
+    for _ in 0..2 {
+        assert_eq!(styles().await, php_asked);
+    }
+}

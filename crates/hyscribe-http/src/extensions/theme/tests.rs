@@ -5965,3 +5965,15 @@ async fn title_tags_print_or_answer_by_display() {
         assert_eq!(answers[5], title.as_bytes(), "{name}");
     }
 }
+
+/// The widgets ask the theme for an html5 kind: only one it added.
+#[test]
+fn html5_kinds_are_the_themes_own() {
+    let theme = Theme::new(false);
+    assert!(!theme.html5_supports("navigation-widgets"));
+    theme.classic();
+    assert!(!theme.html5_supports("navigation-widgets"));
+    theme.answer(&html5(&["navigation-widgets"])).unwrap();
+    assert!(theme.html5_supports("navigation-widgets"));
+    assert!(!theme.html5_supports("script"));
+}

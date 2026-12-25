@@ -4602,9 +4602,6 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
         // active extension's, the caller's own in a further instance of it.
         ("do_shortcode", [content]) => {
             let content = text(content)?;
-            if content.len() > MAX_CONTENT {
-                return Err(SdkError::Invalid("do_shortcode takes at most 8 MiB".into()));
-            }
             let (site, _, _) = state.live()?;
             let expanded = site
                 .context(&ContextCall::DoShortcode(content), &no_posts)

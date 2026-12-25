@@ -155,7 +155,7 @@ pub fn strip_shortcodes(content: &str) -> Result<String, SdkError> {
 /// every active extension's, the caller's own too. A tag of the caller's own
 /// runs in a further instance of it, so state kept in memory is not shared
 /// with the callback that asks; at most four levels of tags deep run, and
-/// a tag past them stays as written. Answers at most 8 MiB.
+/// a tag past them stays as written. The answer is at most 8 MiB.
 pub fn do_shortcode(content: &str) -> Result<String, SdkError> {
     text(context::get("do_shortcode", &[Value::from(content)]))
 }

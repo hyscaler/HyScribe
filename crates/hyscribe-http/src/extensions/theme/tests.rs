@@ -4923,3 +4923,85 @@ async fn a_classic_theme_asks_the_theme_json_hooks_as_php_does() {
         assert_eq!(styles().await, php_asked);
     }
 }
+
+/// The site with the test plugin and theme, the plugin's `ext_hooks` set to
+/// `state` (none when empty) and `stylesheet` active, and the request the
+/// plugin runs.
+async fn site_running(
+    (stylesheet, state): (&str, &str),
+    dir: &std::path::Path,
+) -> (Arc<Site>, crate::extensions::Running) {
+    let hooks = if state.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; INSERT INTO wp_options (option_name, option_value, autoload) \
+            VALUES ('ext_hooks', '{state}', 'auto')"
+        )
+    };
+    let active = format!(
+        "UPDATE wp_options SET option_value = '{stylesheet}' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}}' \
+        WHERE option_name = 'active_plugins'{hooks}"
+    );
+    let db = content_db(&active).await;
+    let plugin = crate::extensions::tests::install(&dir.join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir).await;
+    let running = crate::extensions::request(&site, false).unwrap();
+    (site, running)
+}
+
+/// The block theme's global styles are resolved again only where an
+/// extension has a callback on the theme JSON hooks and the theme loaded is
+/// the active stylesheet's.
+#[tokio::test(flavor = "multi_thread")]
+async fn global_styles_are_resolved_again_where_the_theme_json_hooks_are_attached() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, running) = site_running(("twentytwentyfive", "traced-more"), dir.path()).await;
+    assert!(crate::theme_json_filtered(&running));
+    let again = site.resolved_again(&running).await.unwrap();
+    assert_eq!(again.slug(), site.theme.slug());
+    // Another stylesheet is active than the theme loaded.
+    let other = tempfile::tempdir().unwrap();
+    let (site, running) = site_running(("hyscribe-theme", "traced-more"), other.path()).await;
+    assert!(crate::theme_json_filtered(&running));
+    assert_ne!(site.option("stylesheet"), site.theme.slug());
+    assert!(site.resolved_again(&running).await.is_none());
+    // No callback on either hook.
+    let none = tempfile::tempdir().unwrap();
+    let (site, running) = site_running(("twentytwentyfive", ""), none.path()).await;
+    assert!(!crate::theme_json_filtered(&running));
+    assert!(site.resolved_again(&running).await.is_none());
+}
+
+/// A classic theme's global styles are built once while no extension has a
+/// callback on the theme JSON hooks, and again for each request while one
+/// has, the cache then left empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_s_global_styles_are_cached_unless_the_hooks_are_attached() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    for (state, cached) in [("", true), ("traced-more", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (site, running) = site_running(("hyscribe-theme", state), dir.path()).await;
+        let (site2, running2) = (site.clone(), running.clone());
+        let handle = tokio::runtime::Handle::current();
+        let (first, second) = tokio::task::spawn_blocking(move || {
+            let reads = crate::reads::Reads::new(&site2, handle);
+            let first = crate::classic_global_styles(&site2, &reads, &running2);
+            (
+                first,
+                crate::classic_global_styles(&site2, &reads, &running2),
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(Arc::ptr_eq(&first, &second), cached, "{state}");
+        let stored = site.classic_styled.lock().unwrap().is_some();
+        assert_eq!(stored, cached, "{state}");
+    }
+}

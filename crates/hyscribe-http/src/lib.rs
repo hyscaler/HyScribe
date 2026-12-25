@@ -477,18 +477,21 @@ impl Site {
         Ok(Arc::clone(&styled.2))
     }
 
-    /// The active block theme's global styles resolved again with `dispatch`
-    /// answering the hooks, as core's resolver runs `wp_theme_json_data_theme`
-    /// and `wp_theme_json_data_user` on every request.
-    async fn resolved_again(
-        &self,
-        dispatch: &Arc<dyn hyscribe_model::hooks::Dispatch>,
-    ) -> Arc<Theme> {
+    /// The active block theme's global styles resolved again with the
+    /// extensions of `running` answering the hooks, as core's resolver runs
+    /// `wp_theme_json_data_theme` and `wp_theme_json_data_user` on every
+    /// request: none when no extension has a callback on either, or when the
+    /// theme loaded is not the active stylesheet's.
+    async fn resolved_again(&self, running: &extensions::Running) -> Option<Arc<Theme>> {
+        if !theme_json_filtered(running) || self.option("stylesheet") != self.theme.slug() {
+            return None;
+        }
         let user = self.styled.lock().await.1.clone();
         let slug = self.theme.slug();
-        Arc::new(hyscribe_model::hooks::scoped(dispatch, || {
+        let dispatch = extensions::dispatch(running);
+        Some(Arc::new(hyscribe_model::hooks::scoped(&dispatch, || {
             theme::load(slug, user.as_deref())
-        }))
+        })))
     }
 
     /// The site with the page cache `config` turns on in `cache`/pages/
@@ -1290,13 +1293,8 @@ async fn current(
             // A block theme's global styles are resolved again where an
             // extension has a callback on the theme JSON hooks.
             let filtered = match &running {
-                Some(running)
-                    if theme_json_filtered(running)
-                        && now.option("stylesheet") == now.theme.slug() =>
-                {
-                    Some(now.resolved_again(&extensions::dispatch(running)).await)
-                }
-                _ => None,
+                Some(running) => now.resolved_again(running).await,
+                None => None,
             };
             let mut now = Site {
                 running: running.clone(),

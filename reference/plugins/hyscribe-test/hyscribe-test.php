@@ -316,6 +316,20 @@ function hyscribe_test_screen_types() {
 			'taxonomies'      => array( 'ext_ticket_kind' ),
 		)
 	);
+	// The tickets' meta in REST: a string, a list, an integer with a default,
+	// a protected key, and one not shown.
+	$shown = array( 'show_in_rest' => true );
+	foreach (
+		array(
+			'ext_priority' => array( 'type' => 'string', 'single' => true ) + $shown,
+			'ext_labels'   => array( 'type' => 'string', 'single' => false ) + $shown,
+			'ext_count'    => array( 'type' => 'integer', 'single' => true, 'default' => 3 ) + $shown,
+			'_ext_secret'  => array( 'type' => 'string', 'single' => true ) + $shown,
+			'ext_unshown'  => array( 'type' => 'string', 'single' => true ),
+		) as $key => $args
+	) {
+		register_post_meta( 'ext_ticket', $key, $args );
+	}
 	if ( 'rest' === get_option( 'ext_screens' ) ) {
 		register_post_type(
 			'ext_lease',

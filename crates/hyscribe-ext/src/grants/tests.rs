@@ -1778,6 +1778,14 @@ fn public_files_are_of_the_granted_types_in_the_granted_folders() {
     assert!(on.listed().contains(&said));
 }
 
+/// The bounds of the public files: 4 MiB a file, 256 files and 32 MiB in all.
+#[test]
+fn public_files_are_bounded() {
+    assert_eq!(crate::MAX_PUBLIC_FILE, 4 * 1024 * 1024);
+    assert_eq!(crate::MAX_PUBLIC_FILES, 256);
+    assert_eq!(crate::MAX_PUBLIC_BYTES, 32 * 1024 * 1024);
+}
+
 /// The cookies it sets are its own, spelled in letters, digits, `_` and
 /// `-`, and those scripts read are among them.
 #[test]

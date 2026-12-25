@@ -28,10 +28,14 @@ pub(crate) enum Put {
 }
 
 /// The files and bytes of `granted`'s folders below `dir` that are of the
-/// types written, a plain file each, and the size of `target`'s file there:
-/// at most [`MAX_FILES`] files are looked at in each.
-fn usage(dir: &std::path::Path, granted: &[String], target: &std::path::Path) -> (usize, u64, u64) {
-    let (mut files, mut bytes, mut own) = (0, 0, 0);
+/// types written, a plain file each, and the size of `target`'s file there
+/// if it is one: at most [`MAX_FILES`] files are looked at in each.
+fn usage(
+    dir: &std::path::Path,
+    granted: &[String],
+    target: &std::path::Path,
+) -> (usize, u64, Option<u64>) {
+    let (mut files, mut bytes, mut own) = (0, 0, None);
     for folder in granted {
         let Ok(entries) = std::fs::read_dir(dir.join(folder)) else {
             continue;
@@ -49,7 +53,7 @@ fn usage(dir: &std::path::Path, granted: &[String], target: &std::path::Path) ->
             files += 1;
             bytes += meta.len();
             if entry.path() == target {
-                own = meta.len();
+                own = Some(meta.len());
             }
         }
     }
@@ -75,20 +79,19 @@ impl Uploads {
             && opened.size == bytes.len() as u64
         {
             let mut there = Vec::new();
-            let limit = bytes.len() as u64 + 1;
+            let limit = bytes.len() as u64;
             let read = std::io::Read::take(opened.file, limit).read_to_end(&mut there);
             if read.is_ok() && there == bytes {
                 return Ok(Put::Same);
             }
         }
         let (files, total, own) = usage(local.dir(), granted, &target);
-        let present = usize::from(own > 0 || local.open(&path).is_some());
-        if files - present >= MAX_FILES {
+        if files - usize::from(own.is_some()) >= MAX_FILES {
             return Ok(Put::Full(
                 "the extension keeps as many public files as it may",
             ));
         }
-        if total - own + bytes.len() as u64 > MAX_BYTES {
+        if total - own.unwrap_or(0) + bytes.len() as u64 > MAX_BYTES {
             return Ok(Put::Full(
                 "the extension keeps as many bytes of public files as it may",
             ));

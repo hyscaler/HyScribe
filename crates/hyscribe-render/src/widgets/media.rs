@@ -283,7 +283,21 @@ impl Renderer<'_> {
         } else {
             url
         };
-        let mut text = size.map_or_else(Vec::new, |size| {
+        let text = self.attachment_link_text(attachment, None, size, attr);
+        [b"<a href='", &esc_url(&url)[..], b"'>", &text, b"</a>"].concat()
+    }
+
+    /// What `wp_get_attachment_link()` links: the `text` given, else the
+    /// image; a blank one gives way to the title, then to the file's name.
+    pub(crate) fn attachment_link_text(
+        &self,
+        attachment: &Post,
+        text: Option<Vec<u8>>,
+        size: Option<Size<'_>>,
+        attr: &[(&str, Vec<u8>)],
+    ) -> Vec<u8> {
+        let site = self.context.site;
+        let image = |size| {
             attachment_image(
                 site,
                 &self.context.loading,
@@ -292,7 +306,8 @@ impl Renderer<'_> {
                 attr,
                 &ImageOptions::default(),
             )
-        });
+        };
+        let mut text = text.unwrap_or_else(|| size.map_or_else(Vec::new, image));
         if php_trim(&text).is_empty() {
             text = attachment.title.clone();
         }
@@ -302,7 +317,7 @@ impl Renderer<'_> {
                 .unwrap_or_default();
             text = esc_html(&file_name(&file)).into_bytes();
         }
-        [b"<a href='", &esc_url(&url)[..], b"'>", &text, b"</a>"].concat()
+        text
     }
 }
 

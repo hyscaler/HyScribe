@@ -6,19 +6,15 @@
 //! served as [`Classic::named_post`] says, and an attachment next to
 //! another only where a viewer sees it. The gallery of a post that asks the
 //! visitor for its password is `false`, whereas PHP gives it away.
-//!
-//! Not ported: the SQL filters PHP's `get_children()` passes none of,
-//! the `wp_get_attachment_link` filters of the links (while one is
-//! attached the tag is unserved) and a link text of the adjacent image
-//! links.
 
-use hyscribe_model::hooks::{apply_filters, has_filter};
+use hyscribe_kses::{esc_attr, esc_url};
+use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter};
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Key, Value};
 
 use super::posts::visible;
 use super::{Classic, Scope, Unserved};
-use crate::attachment::{Size, attachment_is_image};
+use crate::attachment::{Size, attachment_is_image, attachment_url};
 use crate::permalinks::{Permalinks, permalink};
 use crate::post::the_title;
 
@@ -67,8 +63,7 @@ impl Classic {
 
     /// `get_adjacent_image_link( $prev, $size, $text )` of the global
     /// post: the link to the image before or after it among the images of
-    /// its parent, by `menu_order` and ID, as a viewer sees them. A link
-    /// text is not ported.
+    /// its parent, by `menu_order` and ID, as a viewer sees them.
     fn image_link(
         &self,
         scope: &Scope<'_>,
@@ -77,16 +72,11 @@ impl Classic {
     ) -> Result<Value, Unserved> {
         let site = scope.site;
         let size = match args.first() {
-            None => b"thumbnail".to_vec(),
+            None => Value::String(b"thumbnail".to_vec()),
             Some(Value::Array(_) | Value::Object { .. }) => return Err(Unserved),
-            Some(size) => size.to_php_string(),
+            Some(size) => size.clone(),
         };
-        if args.get(1).is_some_and(|text| !text.is_empty())
-            || has_filter("wp_get_attachment_link")
-            || has_filter("wp_get_attachment_link_attributes")
-        {
-            return Err(Unserved);
-        }
+        let text = args.get(1).cloned().unwrap_or(Value::Bool(false));
         let post = self.needs_post(scope.request)?;
         let query = PostQuery {
             post_types: vec!["attachment".into()],
@@ -117,28 +107,62 @@ impl Classic {
         let mut id = 0;
         if let Some(image) = next.and_then(|at| images.get(at)) {
             id = image.id;
-            let size = String::from_utf8_lossy(&size).into_owned();
-            let sized = (!size.is_empty() && size != "none").then_some(Size::Named(&size));
-            let alt = vec![("alt", the_title(image))];
-            output = self
-                .renderer(scope, post)
-                .attachment_link(image, sized, true, &alt);
+            output = self.attachment_page_link(scope, (post, image), &size, &text);
         }
         let hook = if previous {
             "previous_image_link"
         } else {
             "next_image_link"
         };
-        let given = Value::String(
-            args.first()
-                .map_or_else(|| b"thumbnail".to_vec(), Value::to_php_string),
-        );
-        let text = Value::Bool(false);
         Ok(Value::String(apply_filters(
             hook,
             output,
-            &[&(id as i64), &given, &text],
+            &[&(id as i64), &size, &text],
         )))
+    }
+
+    /// `wp_get_attachment_link( $image, $size, true, false, $text, $attr )`
+    /// with the image's title as its `alt`, on the page of `post`.
+    fn attachment_page_link(
+        &self,
+        scope: &Scope<'_>,
+        (post, image): (&Post, &Post),
+        size: &Value,
+        text: &Value,
+    ) -> Vec<u8> {
+        if attachment_url(scope.site, image.id).is_none() {
+            return b"Missing Attachment".to_vec();
+        }
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        let named = String::from_utf8_lossy(&size.to_php_string()).into_owned();
+        let sized = (!size.is_empty() && named != "none").then_some(Size::Named(&named));
+        let title = the_title(image);
+        let given = (!text.is_empty()).then(|| text.to_php_string());
+        let renderer = self.renderer(scope, post);
+        let linked = renderer.attachment_link_text(image, given, sized, &[("alt", title.clone())]);
+        let id = image.id as i64;
+        let href = Value::String(renderer.context.permalink(image));
+        let attributes = apply_filters(
+            "wp_get_attachment_link_attributes",
+            Value::Array(vec![(key("href"), href)]),
+            &[&id],
+        );
+        let mut link = b"<a".to_vec();
+        for (name, value) in attributes.as_array().unwrap_or_default() {
+            let (name, value) = (name.to_php_string(), value.to_php_string());
+            let value = match &name[..] {
+                b"href" => esc_url(&value),
+                _ => esc_attr(&value).into_bytes(),
+            };
+            link.extend([b" ", esc_attr(&name).as_bytes(), b"='", &value, b"'"].concat());
+        }
+        link.extend([b">", &linked[..], b"</a>"].concat());
+        let attr = Value::Array(vec![(key("alt"), Value::String(title))]);
+        apply_filters(
+            "wp_get_attachment_link",
+            link,
+            &[&id, size, &true, &false, text, &attr],
+        )
     }
 
     /// `get_post_gallery( $post, true )`: the first gallery of the post's

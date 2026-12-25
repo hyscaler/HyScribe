@@ -1982,7 +1982,7 @@ impl Shelf {
         }
     }
 
-    const POSTS: [(u64, &'static str, &'static str, &'static str, u64); 22] = [
+    const POSTS: [(u64, &'static str, &'static str, &'static str, u64); 26] = [
         (1, "post", "publish", "Hello", 0),
         (2, "post", "draft", "Two", 0),
         (3, "post", "private", "Three", 0),
@@ -2005,6 +2005,10 @@ impl Shelf {
         (20, "post", "publish", "Old", 0),
         (21, "post", "publish", "Open", 0),
         (22, "post", "publish", "Pages", 0),
+        (23, "attachment", "inherit", "Img23", 9),
+        (24, "attachment", "inherit", "Lost", 9),
+        (25, "post", "publish", "Ids", 0),
+        (26, "post", "publish", "Sources", 0),
     ];
 }
 
@@ -2102,8 +2106,14 @@ impl Site for Shelf {
             limit: u32::MAX,
             ..PostQuery::default()
         };
+        let of_page = PostQuery {
+            parents: vec![9],
+            ..images.clone()
+        };
         if *query == images {
             [16, 6, 17].iter().filter_map(|id| self.post(*id)).collect()
+        } else if *query == of_page {
+            [23, 24].iter().filter_map(|id| self.post(*id)).collect()
         } else {
             Vec::new()
         }
@@ -3190,24 +3200,55 @@ fn the_image_links_are_those_of_the_parents_visible_images() {
     assert!(plain.ends_with(b">Img17</a>"), "{plain:?}");
     let empty = link(16, "get_next_image_link", &[text("")]).unwrap();
     assert!(empty.ends_with(b">Img17</a>"), "{empty:?}");
-    // A text and an array size are not ported, nor are the link's filters.
-    assert_eq!(
-        link(16, "get_next_image_link", &[text("thumbnail"), text("Go")]),
-        Err(Unserved)
-    );
+    // A text is linked as given, a blank one gives way to the title.
+    let go = link(
+        16,
+        "get_next_image_link",
+        &[text("medium"), text("<i>Go</i>")],
+    )
+    .unwrap();
+    assert!(go.ends_with(b"'><i>Go</i></a>"), "{go:?}");
+    let blank = link(16, "get_next_image_link", &[text("medium"), text(" ")]).unwrap();
+    assert!(blank.ends_with(b"'>Img17</a>"), "{blank:?}");
+    // An array size is not ported.
     assert_eq!(
         link(16, "get_next_image_link", &[array_of(vec![])]),
         Err(Unserved)
     );
-    for hook in [
-        "wp_get_attachment_link",
-        "wp_get_attachment_link_attributes",
-    ] {
-        let (answer, _) = filtered(vec![(hook, Value::Null)], || {
-            link(16, "get_next_image_link", &[])
-        });
-        assert_eq!(answer, Err(Unserved), "{hook}");
-    }
+    // The filters of the link's attributes, each escaped, and of the link.
+    let attributes = map_of(&[
+        ("href", text("http://x.test/a b?x=1&y=2")),
+        ("data-<x>", text("\"q\"")),
+    ]);
+    let answers = vec![
+        ("wp_get_attachment_link_attributes", attributes),
+        ("wp_get_attachment_link", text("W")),
+    ];
+    let args = [text("none"), text("Go")];
+    let (answer, seen) = filtered(answers.clone(), || link(16, "get_next_image_link", &args));
+    assert_eq!(answer.unwrap(), b"W");
+    assert_eq!(seen[0].1, vec![Value::Int(17)]);
+    let given = vec![
+        Value::Int(17),
+        text("none"),
+        Value::Bool(true),
+        Value::Bool(false),
+        text("Go"),
+        map_of(&[("alt", text("Img17"))]),
+    ];
+    assert_eq!(seen[1].1, given);
+    let (answer, _) = filtered(answers[..1].to_vec(), || {
+        link(16, "get_next_image_link", &args)
+    });
+    let escaped =
+        "<a href='http://x.test/a%20b?x=1&#038;y=2' data-&lt;x&gt;='&quot;q&quot;'>Go</a>";
+    assert_eq!(answer.unwrap(), escaped.as_bytes());
+    let bare = vec![("wp_get_attachment_link_attributes", Value::Null)];
+    let (answer, _) = filtered(bare, || link(16, "get_next_image_link", &args));
+    assert_eq!(answer.unwrap(), b"<a>Go</a>");
+    // An image without an address is missing, whatever its text.
+    let lost = link(23, "get_next_image_link", &args).unwrap();
+    assert_eq!(lost, b"Missing Attachment");
     // The filter of the link is handed the image's ID, the size and text.
     let (filtered_link, seen) = filtered(vec![("next_image_link", text("N"))], || {
         link(16, "get_next_image_link", &[])

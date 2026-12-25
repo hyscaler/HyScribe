@@ -50,9 +50,9 @@ fn the_count_and_the_length_of_messages_are_capped() {
     let many: Vec<(&str, String)> = (0..20).map(|n| ("c", n.to_string())).collect();
     let pairs: Vec<(&str, &str)> = many.iter().map(|(c, m)| (*c, m.as_str())).collect();
     assert_eq!(refusals(&wp_error(&pairs)).len(), MOST_MESSAGES);
-    let long = "é".repeat(MOST_BYTES);
+    let long = format!("a{}", "é".repeat(MOST_BYTES));
     let cut = &refusals(&wp_error(&[("c", &long)]))[0];
-    assert!(cut.len() <= MOST_BYTES);
+    assert_eq!(cut.len(), MOST_BYTES - 1);
     assert!(std::str::from_utf8(cut).is_ok());
 }
 

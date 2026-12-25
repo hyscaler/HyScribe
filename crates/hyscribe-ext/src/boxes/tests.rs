@@ -64,6 +64,23 @@ fn other_screens_are_left_out() {
     assert_eq!(ids(events), ["a"]);
 }
 
+/// A removal on another screen takes down nothing here.
+#[test]
+fn a_removal_on_another_screen_leaves_the_box() {
+    let events = vec![
+        add_event(0, "a", "side", "default"),
+        (
+            0,
+            BoxEvent::Remove {
+                id: "a".into(),
+                screen: "page".into(),
+                context: "side".into(),
+            },
+        ),
+    ];
+    assert_eq!(ids(events), ["a"]);
+}
+
 /// An ID added again in the same place replaces the box where it stood.
 #[test]
 fn an_id_added_again_is_replaced_in_place() {
@@ -124,7 +141,32 @@ fn core_priority_moves_the_default_one() {
         add_event(0, "a", "side", "low"),
         add_event(0, "a", "side", "core"),
     ];
-    assert_eq!(ids(events), ["a"]);
+    let boxes = resolve(events, "post");
+    let seen: Vec<_> = boxes.iter().map(|(_, bx)| bx.priority.as_str()).collect();
+    assert_eq!(seen, ["low"]);
+}
+
+/// An ID added again with another priority only, or another context only,
+/// leaves one box.
+#[test]
+fn an_id_moves_by_priority_or_by_context_alone() {
+    let events = vec![
+        add_event(0, "a", "side", "high"),
+        add_event(0, "a", "side", "low"),
+    ];
+    let boxes = resolve(events, "post");
+    let seen: Vec<_> = boxes
+        .iter()
+        .map(|(_, bx)| (bx.context.as_str(), bx.priority.as_str()))
+        .collect();
+    assert_eq!(seen, [("side", "low")]);
+    let events = vec![
+        add_event(0, "a", "side", "high"),
+        add_event(0, "a", "normal", "high"),
+    ];
+    let boxes = resolve(events, "post");
+    let seen: Vec<_> = boxes.iter().map(|(_, bx)| bx.context.as_str()).collect();
+    assert_eq!(seen, ["normal"]);
 }
 
 /// An extension takes down its own boxes only.

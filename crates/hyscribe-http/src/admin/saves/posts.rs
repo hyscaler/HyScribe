@@ -7,7 +7,6 @@
 use hyscribe_admin::actions::{Asked, action};
 use hyscribe_admin::posts::Answer;
 use hyscribe_admin::revisions::RevisionArgs;
-use hyscribe_auth::caps::TypeCaps;
 use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Meta, PostFields, UserFields, Write};
 use hyscribe_phpser::{Key, Value, absint, add_query_arg, addslashes, lookup, remove_query_arg};

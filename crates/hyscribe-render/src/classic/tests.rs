@@ -1641,8 +1641,13 @@ impl Site for Library {
     fn home_url(&self) -> Vec<u8> {
         b"http://s.test".to_vec()
     }
-    fn post(&self, _: u64) -> Option<Post> {
-        None
+    fn post(&self, id: u64) -> Option<Post> {
+        (id == 5).then(|| Post {
+            id,
+            post_type: "attachment".into(),
+            status: "publish".into(),
+            ..Post::default()
+        })
     }
     fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
         Vec::new()
@@ -1694,6 +1699,7 @@ fn header_tags_read_the_library_and_the_preview() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| Some(support.clone()),
+            default_headers: &[],
             mods: &read,
         };
         let mut page = classic();

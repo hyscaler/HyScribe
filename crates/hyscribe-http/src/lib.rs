@@ -2268,6 +2268,7 @@ fn over<T>(
         Outcome::Feed(page, _) => Some((true, page)),
         _ => None,
     };
+    let _ended = running.theme.ended();
     if let Some((feed, page)) = found {
         let (routed, original) = asked.uri;
         let request = Request {
@@ -2845,6 +2846,7 @@ fn render_page(
         }
         // The extensions' `context` calls answer over the page (SDK 0.6).
         let theme = running.map(|running| &running.theme);
+        let _ended = theme.map(|theme| theme.ended());
         if let Some(theme) = theme {
             theme.print_as(viewer.clone());
             theme.begin_blocks((site, request));

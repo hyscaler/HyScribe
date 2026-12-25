@@ -2305,6 +2305,13 @@ impl Theme {
         lock(&self.0).page = None;
     }
 
+    /// A guard that calls [`Theme::end_request`] when it goes out of scope,
+    /// even while the task unwinds from a panic. Make it before beginning
+    /// the page, so a call that panics still ends the page it began.
+    pub(crate) fn ended(&self) -> Ended<'_> {
+        Ended(self)
+    }
+
     /// Ends a block theme's page: the first database error the extensions'
     /// calls met, which fails the page.
     pub(crate) fn finish(&self) -> Result<(), DbError> {
@@ -2328,6 +2335,18 @@ impl Theme {
         }
         let rendered = rendered.map_err(Failed::Theme)?;
         Ok(hoist(&rendered, &page.enqueued, &page.hole))
+    }
+}
+
+/// Ends the request's page when dropped, so a panic between a page's
+/// beginning and its end does not leave the page holding the site, whose
+/// running extensions hold the theme that holds the page. `end_request`
+/// takes a poisoned lock as it stands, so dropping the guard never panics.
+pub(crate) struct Ended<'a>(&'a Theme);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        self.0.end_request();
     }
 }
 

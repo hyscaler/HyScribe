@@ -7,7 +7,7 @@ Each published release gets one image for `linux/amd64` and `linux/arm64` (Docke
 ## The image
 
 - **Name:** `docker.io/hyscribe/hyscribe` on Docker Hub, and the same image as `ghcr.io/hyscaler/hyscribe` on GitHub Container Registry. Both carry the same digests
-- **Tags:** the version (`0.2.0`), the release line (`0.2`) and `latest`, from the release after v0.1.0 (v0.1.0's binary predates `HYSCRIBE_HOME`, below, so it gets no image). `latest` moves to a release when it is GitHub's latest one, so rebuilding an older release leaves it. A pre-release gets its version tag only
+- **Tags:** the version (`0.2.0`), the release line (`0.2`) and `latest`. v0.1.0 has no image. `latest` moves to a release when it is GitHub's latest one, so rebuilding an older release leaves it. A pre-release gets its version tag only
 - **Architectures:** `linux/amd64` and `linux/arm64` under every tag
 - **Base:** Debian 13's `debian:trixie-slim` (pinned by digest), with Debian's CA certificates added for outbound HTTPS and the mail relay's TLS, and the `nonroot` user. It has Debian's shell and tools, but nothing HyScribe needs besides the binary
 - **User:** `nonroot`, uid and gid 65532. HyScribe refuses to run as root, in a container too

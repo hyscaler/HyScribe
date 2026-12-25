@@ -14,7 +14,7 @@ The HyScribe dashboard. It emulates `wp-admin` as closely as possible ([ADR 0008
 - `/wp-content/...` and `/wp-includes/...` URLs are never redirected or rewritten
 - Same HTML structure, IDs and CSS classes, so WordPress admin CSS, scripts and plugin admin pages work unchanged
 - Capabilities checked on the server for every screen and action, exactly as WordPress does
-- A plugin's post list and menu use its registered `edit_posts`. Its Add New links use `create_posts`, and its private rows and counts use `read_private_posts`. The screens of the post types an extension registers (the list, Trash, Restore, Delete, Empty Trash, the bulk actions, Quick Edit, Bulk Edit and the submenu pages below `edit?post_type=<name>`) resolve the type's capabilities as `map_meta_cap()` does; a type no active extension registers is refused as PHP refuses it. An extension adds meta boxes to the block editor of the types its manifest names under `[admin] meta_boxes` and Help tabs and a sidebar to its own pages ([ADR 0041](adr/0041-meta-boxes-and-help-for-extensions.md)). The block editor, REST items, autosaves and revisions of such a type are not served yet. See [Extensions](EXTENSIONS.md) for the actions hs-admin refuses.
+- A plugin's post list and menu use its registered `edit_posts`. Its Add New links use `create_posts`, and its private rows and counts use `read_private_posts`. The screens of the post types an extension registers (the list, Trash, Restore, Delete, Empty Trash, the bulk actions, Quick Edit, Bulk Edit and the submenu pages below `edit?post_type=<name>`) resolve the type's capabilities as `map_meta_cap()` does; a type no active extension registers is refused as PHP refuses it. An extension adds meta boxes to the block editor of the types its manifest names under `[admin] meta_boxes` and Help tabs and a sidebar to its own pages ([ADR 0041](adr/0041-meta-boxes-and-help-for-extensions.md)). Their REST items, writes, autosaves and revisions are served; the block editor does not open for such a type yet. See [Extensions](EXTENSIONS.md) for the actions hs-admin refuses.
 - Every state-changing action needs a valid nonce
 
 ## URLs
@@ -26,27 +26,11 @@ The HyScribe dashboard. It emulates `wp-admin` as closely as possible ([ADR 0008
 | `/wp-admin/admin.php?page=wpcf7` | `/hs-admin/admin?page=wpcf7` |
 | `/wp-admin/admin-ajax.php` | `/hs-admin/admin-ajax` |
 | `/wp-login.php?action=lostpassword` | `/hs-login?action=lostpassword` (same form) |
-| `/wp-admin/install.php` | `/hs-admin/install` for new sites, same steps as WordPress |
-
-## First screens
-
-In the order they are built, driven by the default install fixture ([TESTING.md](TESTING.md#first-test-target-default-install)):
-
-1. `install` (new site: language, site title, username, password, email, search engine visibility)
-2. `hs-login`
-3. Dashboard (`index.php`) with the default widgets
-4. Posts and Pages lists and the block editor
-5. Media library
-6. Comments
-7. Appearance (themes, editor for block themes)
-8. Plugins (installed ports and missing plugins from the compatibility report)
-9. Users and profile
-10. Settings (General, Writing, Reading, Discussion, Media, Permalinks, Privacy)
-11. Tools
+| `/wp-admin/install.php` | The setup wizard's `/installation`, which also makes a new site ([SETUP_WIZARD.md](SETUP_WIZARD.md)) |
 
 ## Intended differences
 
-Only for security (ADR 0006), the look of the amendment above, screens of features HyScribe does not have, and links to what HyScribe does not serve. Each difference is listed here and shown in the compatibility report.
+Only for security (ADR 0006), the look of the amendment above, screens of features HyScribe does not have, and links to what HyScribe does not serve. Each difference is listed here.
 
 | `wp-admin` feature | hs-admin | Reason |
 | --- | --- | --- |

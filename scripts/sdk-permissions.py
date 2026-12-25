@@ -378,6 +378,12 @@ class Sdk:
             yield name, FUNCTIONS.get(call, "; ".join(words) or "none"), when
 
 
+def open_options():
+    """The options every extension reads, from the host's own list."""
+    grants = (ROOT / "crates/hyscribe-ext/src/grants.rs").read_text()
+    return re.findall(r'"(\w+)"', block(grants, grants.index("const OPEN_OPTIONS") + 30, "[]").split("=")[-1])
+
+
 def page():
     sdk = Sdk(Host())
     out = [
@@ -389,6 +395,7 @@ def page():
         "",
         "- A call the manifest has no key for answers `SdkError::Denied`. An `init` that returns that error refuses the package. A key the administrator refused is withheld instead: a registration is left out and `init` goes on, any other call answers `Denied`",
         "- A key is not always enough: a call that acts for a person also checks what that person may do. The function's own documentation says so",
+        "- [Some options](#options) are read by every extension without a key",
         "- `[capabilities] post_writes` is asked for in a request alone (a REST route, a page, an hs-admin screen), not in `activate`, `upgrade` and the other actions of the Plugins screen, nor in a cron event",
         "- `Only in` names where a call is taken when it is not taken everywhere: `init` for a registration, or an export of the plugin",
         "- With `[init] reads`, `init` may also call `transients::get` and run a `SELECT` on the extension's own tables",
@@ -406,6 +413,9 @@ def page():
         if rows:
             out += ["| Call | Manifest key | Only in |", "| --- | --- | --- |"]
             out += [f"| `{name}` | {need} | {when} |".replace("|  |", "| |") for name, need, when in rows]
+        if module == "options":
+            names = ", ".join(f"`{name}`" for name in open_options())
+            out += ["", f"Read without a key, as every page of a site shows them: {names}."]
     return "\n".join(out) + "\n"
 
 

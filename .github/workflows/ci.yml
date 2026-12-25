@@ -616,6 +616,8 @@ jobs:
             git ls-files "${sdk[@]}" | grep -E '\.(rs|toml|sh)$' \
               | xargs grep -L 'SPDX-License-Identifier: Apache-2.0 OR MIT') || true)
           if [ -n "$missing" ]; then echo "Missing SPDX header:"; echo "$missing"; exit 1; fi
+      - name: The table of each SDK call's permission follows the source
+        run: scripts/sdk-permissions.py --check
       - run: cargo deny check
       - run: cargo audit
       - name: Every dependency audited or exempted (docs/SECURITY_MODEL.md)

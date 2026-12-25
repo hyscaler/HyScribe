@@ -14,9 +14,10 @@
 //! A plugin implements [`Plugin`], numbers its callbacks with
 //! [`callbacks!`] and exports itself with [`plugin!`]:
 //!
-//! ```ignore
-//! #![no_std]
+//! ```
+//! #![cfg_attr(target_arch = "wasm32", no_std)]
 //! extern crate alloc;
+//! use alloc::{format, string::String, vec::Vec};
 //! use hyscribe_sdk::{Plugin, Value, hooks};
 //!
 //! hyscribe_sdk::callbacks! {
@@ -25,7 +26,10 @@
 //!     }
 //! }
 //!
-//! fn content(args: Vec<Value>) -> Result<Value, String> { ... }
+//! fn content(args: Vec<Value>) -> Result<Value, String> {
+//!     let html = args.first().and_then(Value::text).unwrap_or_default();
+//!     Ok(format!("{html}<!-- seen -->").into())
+//! }
 //!
 //! struct Mine;
 //! impl Plugin for Mine {
@@ -38,8 +42,15 @@
 //!         Callback::invoke(callback, args)
 //!     }
 //! }
+//!
+//! #[cfg(target_arch = "wasm32")]
 //! hyscribe_sdk::plugin!(Mine);
+//! # fn main() {}
 //! ```
+//!
+//! `examples/hyscribe-events` is a whole plugin, explained step by step in
+//! docs/extensions/rust/first-plugin.md; docs/extensions/permissions.md
+//! lists the permission each call needs.
 //!
 //! A classic theme takes the SDK with its `theme` feature, implements
 //! [`Theme`] beside [`Plugin`] and exports itself with `theme!`; its

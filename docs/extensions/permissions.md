@@ -6,6 +6,7 @@ Each function of `hyscribe_sdk` stands here with the keys of `hyscribe.ext.toml`
 
 - A call the manifest has no key for answers `SdkError::Denied`. An `init` that returns that error refuses the package. A key the administrator refused is withheld instead: a registration is left out and `init` goes on, any other call answers `Denied`
 - A key is not always enough: a call that acts for a person also checks what that person may do. The function's own documentation says so
+- [Some options](#options) are read by every extension without a key
 - `[capabilities] post_writes` is asked for in a request alone (a REST route, a page, an hs-admin screen), not in `activate`, `upgrade` and the other actions of the Plugins screen, nor in a cron event
 - `Only in` names where a call is taken when it is not taken everywhere: `init` for a registration, or an export of the plugin
 - With `[init] reads`, `init` may also call `transients::get` and run a `SELECT` on the extension's own tables
@@ -281,6 +282,8 @@ No key: `get`, `is`, `add_where`, `set_orderby`.
 | `set` | `[capabilities] options` | |
 | `add` | `[capabilities] options` | |
 | `delete` | `[capabilities] options` | |
+
+Read without a key, as every page of a site shows them: `blogname`, `blogdescription`, `home`, `siteurl`, `html_type`, `timezone_string`, `gmt_offset`, `date_format`, `time_format`, `start_of_week`, `show_avatars`, `blog_charset`, `blog_public`, `WPLANG`, `permalink_structure`, `category_base`, `tag_base`, `posts_per_page`, `posts_per_rss`, `show_on_front`, `page_on_front`, `page_for_posts`, `template`, `stylesheet`.
 
 ## `page`
 

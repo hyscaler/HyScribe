@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# The plugin docs/extensions/rust/first-plugin.md builds. The SDK's tests run
+# its tests natively; the host's build it with guest/build.sh and load it with its
+# manifest.
+[package]
+name = "hyscribe-events"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+workspace = "../../../hyscribe-ext/guest"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hyscribe-sdk = { path = "../.." }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }

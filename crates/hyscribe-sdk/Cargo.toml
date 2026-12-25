@@ -22,6 +22,14 @@ askama = { version = "=0.16.1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 askama = { version = "=0.16.1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+# The plugin docs/extensions/rust/first-plugin.md builds, its tests run here.
+[[example]]
+name = "hyscribe_events"
+path = "examples/hyscribe-events/src/lib.rs"
+crate-type = ["cdylib"]
+test = true
 
 # Only a component uses the bindings: built for wasm32-wasip2, they import
 # the SDK's interfaces and nothing from WASI.

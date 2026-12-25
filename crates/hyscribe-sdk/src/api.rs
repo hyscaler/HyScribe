@@ -1002,7 +1002,8 @@ pub mod superglobals {
     use crate::sys::superglobals as wit;
 
     /// `wp_unslash( $_SERVER[ $name ] )` for the client's address, user agent
-    /// and referer and the site's own host and `HTTPS`, behind `[request] client`.
+    /// and referer and the site's own host and `HTTPS`, behind `[request] client`,
+    /// and for `REQUEST_URI`, which needs no permission.
     pub fn server(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
         wit::server(name)
     }

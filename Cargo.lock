@@ -1353,6 +1353,7 @@ version = "0.2.9"
 dependencies = [
  "askama",
  "dlmalloc",
+ "serde_json",
  "wit-bindgen",
 ]
 

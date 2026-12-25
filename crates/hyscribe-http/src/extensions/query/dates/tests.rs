@@ -49,6 +49,13 @@ fn a_clause_of_units() {
 }
 
 #[test]
+fn clauses_are_bounded() {
+    let hours = |n: usize| asked(&format!("[{}]", vec![r#"{"hour":1}"#; n].join(",")));
+    assert_eq!(hours(8).unwrap().time.len(), 8);
+    assert_eq!(hours(9), None);
+}
+
+#[test]
 fn clauses_are_all_met() {
     let two = asked(r#"[{"year":2024},{"year":2024,"month":3},{"hour":4},{"hour":5}]"#).unwrap();
     assert_eq!(

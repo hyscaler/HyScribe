@@ -1108,6 +1108,17 @@ impl hyscribe_model::hooks::Dispatch for Request {
         })
     }
 
+    fn died(&self) -> Option<(String, String, u16)> {
+        let mut slot = lock(&self.0.answer);
+        match slot.take() {
+            Some(Answer::Died(message, title, status)) => Some((message, title, status)),
+            other => {
+                *slot = other;
+                None
+            }
+        }
+    }
+
     fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
         let &(ext, n) = self.0.extensions.widget_names.get(id_base)?;
         let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled());

@@ -3548,6 +3548,10 @@ const AJAX: &str = "wp_ajax_";
 /// on which `wp_die()` and `wp_safe_redirect()` end the request (SDK 0.8).
 const LOAD: &str = "load-";
 
+/// The action a comment's form is checked on, where `wp_die()` refuses the
+/// comment with a status of 400 or more (SDK 0.10).
+pub(crate) const COMMENT_CHECK: &str = "pre_comment_on_post";
+
 /// The action an admin screen enqueues its scripts on.
 const ENQUEUE: &str = "admin_enqueue_scripts";
 
@@ -4040,12 +4044,18 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
 }
 
 /// `wp_die( $message, $title, array( 'response' => $status ) )` in an
-/// admin page's `load-{$page_hook}` (SDK 0.8): its page, the message markup.
+/// admin page's `load-{$page_hook}` (SDK 0.8): its page, the message markup;
+/// and in `pre_comment_on_post` (SDK 0.10): the comment's refusal.
 fn wp_die(state: &State, (message, title, status): (String, String, u16)) -> Result<(), SdkError> {
     if !(100..600).contains(&status) {
         return Err(SdkError::Invalid("a status from 100 to 599".into()));
     }
-    let (_, shared, _) = answering(state, &[LOAD])?;
+    let (_, shared, _) = answering(state, &[LOAD, COMMENT_CHECK])?;
+    if status < 400 && shared.current().as_deref() == Some(COMMENT_CHECK) {
+        return Err(SdkError::Invalid(
+            "a comment is refused with a status from 400 to 599".into(),
+        ));
+    }
     answer_request(&shared, Reply::Died(message, title, status))
 }
 

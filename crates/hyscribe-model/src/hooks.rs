@@ -118,6 +118,12 @@ pub trait Dispatch: Send + Sync {
     fn theme_callback(&self, _number: u32, _hook: &str, _args: &[Value]) -> Option<Value> {
         None
     }
+    /// What an extension's `wp_die()` in the callbacks just run ended the
+    /// request with (SDK 0.8): its message, title and status, taken, none
+    /// when none did.
+    fn died(&self) -> Option<(String, String, u16)> {
+        None
+    }
     /// The widget an extension registered with `register_widget()` as
     /// `id_base`, the last registered of a base: none for any other.
     fn widget_type(&self, _id_base: &str) -> Option<ExtWidget> {
@@ -506,6 +512,12 @@ pub fn render_widget(id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {
 /// taxonomy IDs `tt_ids`: whether it ran.
 pub fn term_count(taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
     current().is_some_and(|dispatch| dispatch.term_count(taxonomy, callback, tt_ids))
+}
+
+/// The `wp_die()` an extension's callback ended the request with, taken:
+/// its message, title and status.
+pub fn died() -> Option<(String, String, u16)> {
+    current().and_then(|dispatch| dispatch.died())
 }
 
 /// `has_filter( $hook )` of the extensions' callbacks.

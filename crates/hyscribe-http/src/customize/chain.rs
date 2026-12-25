@@ -75,8 +75,14 @@ impl<'a> Site<'a> {
             Some((setting, &*running.request))
         });
         if let Some((setting, request)) = registered {
-            let stored = ["theme_mod", "option"].contains(&setting.kind().as_str());
-            return if stored && !id.contains('[') {
+            let kind = setting.kind();
+            // An option is the extension's own, as its manifest lists it.
+            let own = kind != "option"
+                || request.owns_option(setting.slug(), id.split('[').next().unwrap_or_default());
+            let stored = ["theme_mod", "option"].contains(&kind.as_str());
+            return if !own {
+                Lookup::Missing
+            } else if stored && !id.contains('[') {
                 Lookup::Known(Setting::Theme(setting, request))
             } else {
                 Lookup::Unported("a setting of a theme stored other than as a mod or an option")

@@ -50,7 +50,7 @@ $cz_theme = function ( $wp_customize ) {
 		20,
 		2
 	);
-	$wp_customize->add_setting( 'hyscribe_plain', array( 'type' => 'option', 'capability' => 'manage_options' ) );
+	$wp_customize->add_setting( 'ext_note', array( 'type' => 'option', 'default' => 'none' ) );
 };
 
 // The answer with what depends on the run masked.
@@ -102,7 +102,7 @@ $cz_save = function ( $name, $uuid, $fields, $user = 1 ) use ( $cz_theme, $cz_ma
 	remove_filter( 'wp_doing_ajax', '__return_true' );
 	unset( $GLOBALS['wp_customize'] );
 	// The settings' callbacks are attached to hooks that outlive the manager: a second save in one process would run them twice.
-	foreach ( array( 'hyscribe_text', 'hyscribe_plain' ) as $id ) {
+	foreach ( array( 'hyscribe_text' ) as $id ) {
 		foreach ( array( 'customize_validate_', 'customize_sanitize_', 'customize_sanitize_js_' ) as $hook ) {
 			remove_all_filters( $hook . $id );
 		}
@@ -174,7 +174,7 @@ return array(
 	),
 	'customize-site-icon'             => $cz_case( 'customize-site-icon', 5, array( 'site_icon' => array( 'value' => '7' ) ) ),
 	'customize-theme-setting'         => $cz_case( 'customize-theme-setting', 6, array( 'hyscribe_text' => array( 'value' => 'x' ) ) ),
-	'customize-theme-option'          => $cz_case( 'customize-theme-option', 7, array( 'hyscribe_plain' => array( 'value' => 'y' ) ) ),
+	'customize-theme-option'          => $cz_case( 'customize-theme-option', 7, array( 'ext_note' => array( 'value' => 'y' ) ) ),
 	'customize-customized-field'      => $cz_case( 'customize-customized-field', 8, null, array( 'customized' => wp_json_encode( array( 'blogname' => 'From customized', 'hyscribe_text' => 'z' ) ) ) ),
 	'customize-invalid-value'         => $cz_case( 'customize-invalid-value', 9, array( 'hyscribe_text' => array( 'value' => 'bad' ), 'blogname' => array( 'value' => 'Kept out' ) ), array(), 1, true ),
 	'customize-unrecognized'          => $cz_case( 'customize-unrecognized', 10, array( 'no_such_setting' => array( 'value' => 'x' ) ), array(), 1, true ),

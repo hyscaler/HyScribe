@@ -195,6 +195,8 @@ async fn a_changeset_is_read_for_a_save() {
     let (read, autosaves, locks) = rolled_back(async |w, ctx| {
         let id = insert(w, ctx, "draft", (UUID, b"", b"{\"a\":1}")).await?;
         let read = stored(w, id).await?;
+        assert_eq!(read.0, ctx.user);
+        let read = (read.1, read.2);
         let mut autosaves = vec![has_autosaves(w, id).await?];
         let mut revision = row(w, id).await;
         revision.post_type = "revision".into();

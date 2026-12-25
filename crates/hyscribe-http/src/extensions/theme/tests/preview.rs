@@ -585,8 +585,11 @@ async fn an_extension_s_option_is_previewed_for_the_page_only() {
         "{page}"
     );
     assert!(page.contains("v[\"ext_note\"] = \"opt\";"), "{page}");
-    // Not granted to the theme: `hyscribe_plain` is HyScribe's own name.
-    assert!(page.contains("v[\"hyscribe_plain\"] = \"\";"), "{page}");
+    // A theme mod is the theme's own, whatever its name.
+    assert!(
+        page.contains("v[\"hyscribe_plain\"] = \"core-ish\";"),
+        "{page}"
+    );
     // `blogname` is core's setting, and the page reads it as stored.
     assert!(page.contains("title=\"Mine &raquo; Feed\""), "{page}");
     assert!(world.stored("ext_note").await.is_empty());

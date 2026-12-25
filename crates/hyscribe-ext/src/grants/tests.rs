@@ -114,6 +114,21 @@ fn sensitive_hooks_by_name_and_by_option() {
     assert!(!grants.is_sensitive("the_content"));
 }
 
+#[test]
+fn the_hooks_that_change_what_the_customizer_stores_are_sensitive() {
+    let grants = grants();
+    assert!(grants.is_sensitive("customize_changeset_save_data"));
+    for id in ["blogname", "page_on_front", "custom_css[twentytwentyfive]"] {
+        assert!(
+            grants.is_sensitive(&format!("customize_sanitize_{id}")),
+            "{id}"
+        );
+    }
+    assert!(!grants.is_sensitive("customize_sanitize_my_color"));
+    assert!(!grants.is_sensitive("customize_sanitize_js_blogname"));
+    assert!(!grants.is_sensitive("customize_validate_blogname"));
+}
+
 /// The hooks that can answer a REST request before its checks or change a
 /// save or an upload after them, and those whose answer decides a check,
 /// need the sensitive grant: named as a plain filter or action they refuse

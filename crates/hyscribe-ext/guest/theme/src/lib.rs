@@ -226,13 +226,11 @@ fn register(_: Vec<Value>) -> Answer {
     )
     .map_err(why)?;
     customize::add(CustomizeKind::Setting, "hyscribe_plain", "{}", &[]).map_err(why)?;
-    customize::add(
-        CustomizeKind::Setting,
-        "hyscribe_plain",
-        r#"{"type":"option","capability":"manage_options","default":null}"#,
-        &[],
-    )
-    .map_err(why)?;
+    // An option the manifest does not name is refused.
+    let own = r#"{"type":"option","capability":"manage_options","default":null}"#;
+    if customize::add(CustomizeKind::Setting, "default_role", own, &[]).is_ok() {
+        return Err("an option of WordPress's was registered".into());
+    }
     customize::add(
         CustomizeKind::Setting,
         "ext_note",

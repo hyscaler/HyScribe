@@ -951,6 +951,7 @@ pub(crate) const API_KEYS_WORDS: &str =
 const SENSITIVE: &[&str] = &[
     "after_password_reset",
     "authenticate",
+    "customize_changeset_save_data",
     "determine_current_user",
     "heartbeat_received",
     "login_head",
@@ -1007,6 +1008,35 @@ const PREFIXED: [(&str, bool); 4] = [
     ("option_", true),
     ("pre_update_option_", true),
     ("rest_pre_insert_", false),
+];
+
+/// The ids of the Customizer settings core stores, whose
+/// `customize_sanitize_{id}` filters answer what is stored.
+const CUSTOMIZER_CORE: [&str; 24] = [
+    "active_theme",
+    "blogname",
+    "blogdescription",
+    "header_text",
+    "site_icon",
+    "custom_logo",
+    "header_textcolor",
+    "background_color",
+    "header_video",
+    "external_header_video",
+    "header_image",
+    "header_image_data",
+    "background_image",
+    "background_image_thumb",
+    "background_preset",
+    "background_position_x",
+    "background_position_y",
+    "background_size",
+    "background_repeat",
+    "background_attachment",
+    "show_on_front",
+    "page_on_front",
+    "page_for_posts",
+    "custom_css",
 ];
 
 /// The nonce actions `[rest] nonce_action` never names: core's REST nonce,
@@ -1179,6 +1209,9 @@ impl Grants {
     /// Whether `hook` needs the sensitive grant for this extension.
     pub fn is_sensitive(&self, hook: &str) -> bool {
         SENSITIVE.contains(&hook)
+            || hook
+                .strip_prefix("customize_sanitize_")
+                .is_some_and(|id| CUSTOMIZER_CORE.iter().any(|core| id.starts_with(core)))
             || PREFIXED.iter().any(|(prefix, own)| {
                 hook.strip_prefix(prefix)
                     .is_some_and(|name| !(*own && self.option_granted(name)))

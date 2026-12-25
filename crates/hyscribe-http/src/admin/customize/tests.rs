@@ -72,6 +72,8 @@ struct Fake {
     unported: bool,
     /// The Additional CSS post's content, none where its post is not ported.
     css: Option<&'static str>,
+    /// Whether the extension owns no option.
+    no_options: bool,
 }
 
 impl Fake {
@@ -95,6 +97,7 @@ impl Fake {
             library: false,
             unported: false,
             css: Some(""),
+            no_options: false,
         }
     }
 
@@ -210,6 +213,10 @@ impl Env for Fake {
             self.library && model.get_str("url").is_some_and(|own| text_of(own) == url)
         });
         found.map_or(0, |(id, _)| id.parse().unwrap())
+    }
+
+    fn owns_option(&self, _: &Entry) -> bool {
+        !self.no_options
     }
 
     fn can(&self, capability: &str) -> bool {
@@ -1545,4 +1552,15 @@ fn the_previewed_site_answers_as_the_site_does() {
         preview: super::preview::Preview::default(),
     };
     assert!(previewed.has_pages());
+}
+
+/// A setting stored as an option the extension does not own leaves the
+/// theme's pane out, rather than showing or storing the option.
+#[test]
+fn an_option_the_extension_does_not_own_is_left_out() {
+    let rows: [Row; 1] = [(Setting, "default_role", r#"{"type":"option"}"#, &[])];
+    let mut site = with(registry(&rows));
+    assert!(script(&site).is_some());
+    site.no_options = true;
+    assert!(script(&site).is_none());
 }

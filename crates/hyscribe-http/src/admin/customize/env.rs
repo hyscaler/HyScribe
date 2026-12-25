@@ -52,6 +52,9 @@ pub(crate) trait Env: Reads {
     fn uploaded_headers(&self) -> Vec<(u64, Value)>;
     /// What the theme registered of `kind` (ADR 0037, stage 2).
     fn registered(&self, kind: CustomizeKind) -> Vec<Entry>;
+    /// Whether the extension that registered `entry` owns the option named
+    /// by its id, as its manifest lists it.
+    fn owns_option(&self, entry: &Entry) -> bool;
     /// An entry's callback of `role`, run with `args`: its answer, none
     /// where it has none or did not answer.
     fn call(&self, entry: &Entry, role: &str, args: &[Value]) -> Option<Value>;
@@ -527,6 +530,12 @@ impl Env for Admin<'_> {
             .running
             .as_ref()
             .map_or_else(Vec::new, |running| running.theme.customize_entries(kind))
+    }
+
+    fn owns_option(&self, entry: &Entry) -> bool {
+        let running = self.site.running.as_ref();
+        let base = entry.id.split('[').next().unwrap_or_default();
+        running.is_some_and(|running| running.request.owns_option(entry.slug(), base))
     }
 
     fn call(&self, entry: &Entry, role: &str, args: &[Value]) -> Option<Value> {

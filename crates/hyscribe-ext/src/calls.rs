@@ -4648,7 +4648,20 @@ fn customize(
     )?;
     within(MAX_ARGS, "a customizer entry's arguments", &[&args])?;
     listed(callbacks.len(), "a customizer entry's callbacks")?;
-    let call = ThemeCall::Customize(kind, id, json(&args)?, callbacks);
+    let args = json(&args)?;
+    // A setting stored as an option is the extension's own option, as its
+    // manifest names it; never a core or secret one.
+    if kind == CustomizeKind::Setting
+        && args.get_str("type").and_then(Value::as_bytes) == Some(b"option".as_slice())
+    {
+        let base = id.split('[').next().unwrap_or_default();
+        if !state.grants.owns_option(base) {
+            return Err(denied(format!(
+                "option {base} is not one of the extension's own options"
+            )));
+        }
+    }
+    let call = ThemeCall::Customize(kind, id, args, callbacks);
     sited_theme(state, call).map(drop)
 }
 

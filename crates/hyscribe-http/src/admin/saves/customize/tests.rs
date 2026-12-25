@@ -223,10 +223,7 @@ async fn every_save_is_php_s() {
             "theme-setting",
             publishing(6, &one("hyscribe_text", "x"), &[]),
         ),
-        (
-            "theme-option",
-            publishing(7, &one("hyscribe_plain", "y"), &[]),
-        ),
+        ("theme-option", publishing(7, &one("ext_note", "y"), &[])),
         (
             "customized-field",
             publishing(
@@ -684,7 +681,7 @@ async fn a_changeset_that_exists_is_not_saved_again() {
         changeset(60, "publish", 1),
         changeset(61, "trash", 1),
         changeset(62, "future", 1),
-        changeset(63, "draft", 1),
+        changeset(63, "draft", DESIGNER),
         changeset(64, "draft", 1),
         changeset(65, "private", 1),
     );
@@ -744,30 +741,25 @@ async fn a_changeset_that_is_not_settings_is_left_out() {
     }
 }
 
-/// A draft left by another user is the saver's to go on from: the settings
-/// they change are theirs, the changeset stays its author's, and a lock
-/// nobody holds is taken.
+/// A changeset of another user is neither saved to nor published, which
+/// PHP lets whoever may customize do (ADR 0037).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_draft_is_gone_on_from_by_another_user() {
+async fn a_changeset_of_another_user_is_left_alone() {
     let _saves = SAVES.lock().await;
     let rig = Rig::new(&changeset(95, "draft", 1)).await;
     let mut conn = connect(&rig.db).await;
     let data = r#"{"hyscribe_text":{"value":"x"}}"#;
-    let sent = rig
-        .send(&mut conn, DESIGNER, &saving(95, Some("draft"), data, &[]))
-        .await;
-    assert!(sent.is_ok(), "{sent:?}");
-    let row = "SELECT post_author, post_content FROM wp_posts WHERE post_name = ?";
-    let (author, content): (u64, String) = sqlx::query_as(row)
+    for status in [Some("draft"), Some("publish"), None] {
+        let post = saving(95, status, data, &[]);
+        assert!(unported(rig.send(&mut conn, DESIGNER, &post).await));
+    }
+    let row = "SELECT post_status, post_content FROM wp_posts WHERE post_name = ?";
+    let (status, content): (String, String) = sqlx::query_as(row)
         .bind(uuid(95))
         .fetch_one(&mut conn)
         .await
         .unwrap();
-    assert_eq!(author, 1);
-    assert!(content.contains(r#""user_id": 900"#), "{content}");
-    let lock = "SELECT meta_value FROM wp_postmeta WHERE meta_key = '_edit_lock'";
-    let lock: String = sqlx::query_scalar(lock).fetch_one(&mut conn).await.unwrap();
-    assert!(lock.ends_with(":900"), "{lock}");
+    assert_eq!((status.as_str(), content.as_str()), ("draft", "{}"));
 }
 
 /// A changeset that exists is filtered with its place and what it held.
@@ -1048,7 +1040,7 @@ async fn stored(db: &Database, name: &str) -> Option<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_filtered_changeset_is_published_as_it_stands() {
     let _saves = SAVES.lock().await;
-    let rig = Rig::new("").await;
+    let rig = Rig::open("", true).await;
     let entry = |kind: &str, value: &str, user: Value| {
         pairs(vec![
             ("value", word(value)),
@@ -1063,7 +1055,7 @@ async fn a_filtered_changeset_is_published_as_it_stands() {
         ("hyscribe-theme::", entry("theme_mod", "x", Value::Null)),
         ("other::hyscribe_text", entry("theme_mod", "x", Value::Null)),
         ("unknown", entry("option", "x", Value::Null)),
-        ("hyscribe_plain", entry("option", "p", Value::Int(900))),
+        ("default_role", entry("option", "p", Value::Int(900))),
         ("hyscribe_text", entry("option", "bad", Value::Null)),
         ("hyscribe_broken", entry("theme_mod", "x", Value::Null)),
         (
@@ -1078,7 +1070,7 @@ async fn a_filtered_changeset_is_published_as_it_stands() {
     let sent = within(Some(dispatch), rig.send(&mut conn, 1, &post)).await;
     assert!(sent.is_ok(), "{sent:?}");
     assert_eq!(stored(&rig.db, "blogname").await.unwrap(), "Via filter");
-    assert_eq!(stored(&rig.db, "hyscribe_plain").await, None);
+    assert_eq!(stored(&rig.db, "default_role").await.unwrap(), "subscriber");
     assert_eq!(stored(&rig.db, "hyscribe_text").await, None);
     let mods = stored(&rig.db, "theme_mods_hyscribe-theme").await.unwrap();
     assert_eq!(mods, r#"a:1:{s:13:"hyscribe_text";s:9:"good51020";}"#);
@@ -1350,18 +1342,23 @@ async fn a_title_is_filtered_unless_its_saver_may_add_unfiltered_html() {
     }
 }
 
-/// A changeset published by a user who cannot add unfiltered HTML saves
-/// Additional CSS as the user who saved it, with that user's rights.
+/// A setting of a changeset is published as the user recorded as saving it,
+/// with that user's rights; one with no user as the user who publishes.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_css_is_published_as_the_user_who_saved_it() {
+async fn a_setting_is_published_as_the_user_who_saved_it() {
     let _saves = SAVES.lock().await;
-    let rig = Rig::open("", true).await;
+    let css = r#"{"value":"a { top: 0; }<script>x","user_id":1}"#;
+    let own = r#"{"value":"Taken","type":"option"}"#;
+    let data = format!(r#"{{"custom_css[hyscribe-theme]":{css},"blogname":{own}}}"#);
+    let held = format!(
+        "{}UPDATE wp_posts SET post_content = '{data}' WHERE post_name = '{}';",
+        changeset(105, "draft", AUTHOR),
+        uuid(105)
+    );
+    let rig = Rig::open(&held, true).await;
     let mut conn = connect(&rig.db).await;
-    let data = r#"{"custom_css[hyscribe-theme]":{"value":"a { top: 0; }<script>x"}}"#;
-    let draft = saving(105, Some("draft"), data, &[]);
-    rig.send(&mut conn, 1, &draft).await.unwrap();
-    let unlock = "DELETE FROM wp_postmeta WHERE meta_key = '_edit_lock'";
-    sqlx::query(unlock).execute(&mut conn).await.unwrap();
+    let name = "SELECT option_value FROM wp_options WHERE option_name = 'blogname'";
+    let before: String = sqlx::query_scalar(name).fetch_one(&mut conn).await.unwrap();
     let publish = saving(105, Some("publish"), "", &[]);
     let sent = rig.send(&mut conn, AUTHOR, &publish).await;
     assert!(sent.is_ok(), "{sent:?}");
@@ -1369,6 +1366,8 @@ async fn the_css_is_published_as_the_user_who_saved_it() {
     let (author, content): (u64, String) = sqlx::query_as(row).fetch_one(&mut conn).await.unwrap();
     assert_eq!(author, 1);
     assert_eq!(content, "a { top: 0; }<script>x");
+    let after: String = sqlx::query_scalar(name).fetch_one(&mut conn).await.unwrap();
+    assert_eq!(after, before);
 }
 
 /// A theme mod of a changeset that names no setting of the theme is left

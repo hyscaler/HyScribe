@@ -63,7 +63,7 @@ customize-removed-setting	{"success":true,"data":{"setting_validities":{"blogdes
 customize-second-publish	{"success":false,"data":{"message":"The previous set of changes has already been published. Please try saving your current set of changes again.","code":"changeset_already_published","next_changeset_uuid":"%uuid%"}}
 customize-second-publish-first	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
 customize-site-icon	{"success":true,"data":{"setting_validities":{"site_icon":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
-customize-theme-option	{"success":true,"data":{"setting_validities":{"hyscribe_plain":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-theme-option	{"success":true,"data":{"setting_validities":{"ext_note":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
 customize-theme-setting	{"success":true,"data":{"setting_validities":{"hyscribe_text":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
 customize-titled	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
 customize-unauthorized	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"blogname":{"unauthorized":{"message":"Unauthorized to modify setting due to capability.","data":null}},"hyscribe_text":true}}}

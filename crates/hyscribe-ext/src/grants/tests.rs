@@ -2825,3 +2825,38 @@ fn redirect_hosts_are_names_or_patterns() {
         .unwrap();
     assert_eq!(shown, &["pay.example.com"]);
 }
+
+/// A name Windows reads as a device or a stream, or trims, is no file's own
+/// name there.
+#[test]
+fn names_windows_would_misread_are_not_portable() {
+    for name in [
+        "CON",
+        "con.jpg",
+        "Nul",
+        "prn",
+        "AUX .txt",
+        "COM1.png",
+        "lpt9",
+        "COM\u{b9}",
+        "conin$",
+        "CONOUT$",
+        "a:b.jpg",
+        "a.jpg.",
+        "a.jpg ",
+    ] {
+        assert!(!portable(name), "{name:?}");
+    }
+    for name in [
+        "CONSOLE.jpg",
+        "COM10.png",
+        "com",
+        "comx",
+        "icon.png",
+        "a.b.jpg",
+        "null.jpg",
+        ".htaccess",
+    ] {
+        assert!(portable(name), "{name:?}");
+    }
+}

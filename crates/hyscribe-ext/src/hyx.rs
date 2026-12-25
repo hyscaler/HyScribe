@@ -229,7 +229,8 @@ impl Entry {
         Ok(entry)
     }
 
-    /// A relative path under one of the top level names a package allows.
+    /// A relative path under one of the top level names a package allows,
+    /// each step a name every system keeps as a file's own.
     fn named(name: &str) -> bool {
         let (path, folder) = match name.strip_suffix('/') {
             Some(path) => (path, true),
@@ -239,6 +240,7 @@ impl Entry {
         let nested = path.contains('/') || folder;
         name.len() <= MAX_NAME
             && crate::grants::relative(path)
+            && path.split('/').all(crate::grants::portable)
             && !path.chars().any(char::is_control)
             && if nested {
                 TOP_FOLDERS.contains(&top)

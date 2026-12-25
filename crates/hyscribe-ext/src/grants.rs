@@ -2874,6 +2874,30 @@ pub fn relative(path: &str) -> bool {
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
 }
 
+/// Whether Windows keeps `name` as a file's own name: no drive or stream
+/// colon, no trailing dot or space (which it drops), and no device name
+/// (`CON`, `NUL`, `COM1`, `LPT1` and so on, with an extension too).
+pub fn portable(name: &str) -> bool {
+    const DEVICES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_uppercase();
+    // Windows reads the superscript digits 1 to 3 as digits here.
+    let digit = |n: &str| {
+        let mut digits = n.chars();
+        let one = digits
+            .next()
+            .is_some_and(|c| c.is_ascii_digit() || "¹²³".contains(c));
+        one && digits.next().is_none()
+    };
+    let numbered = ["COM", "LPT"]
+        .iter()
+        .any(|device| stem.strip_prefix(device).is_some_and(digit));
+    !name.contains(':')
+        && !name.ends_with(['.', ' '])
+        && !DEVICES.contains(&stem.as_str())
+        && !numbered
+}
+
 /// Whether `folder` is one the host keeps private, under any letter case a
 /// case-insensitive file system treats as the same name.
 pub fn reserved(folder: &str) -> bool {

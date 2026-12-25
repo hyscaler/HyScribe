@@ -622,9 +622,11 @@ pub fn replaced_folder(file: &str) -> Option<&str> {
     (slug(folder) && slug(stem)).then_some(folder)
 }
 
-/// A WordPress slug as HyScribe names a folder after it.
+/// A WordPress slug as HyScribe names a folder after it, never one Windows
+/// reads as a device.
 pub fn slug(text: &str) -> bool {
     (1..=100).contains(&text.len())
+        && crate::grants::portable(text)
         && text
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')

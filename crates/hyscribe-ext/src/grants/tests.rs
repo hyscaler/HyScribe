@@ -119,6 +119,65 @@ fn sensitive_hooks_by_name_and_by_option() {
     assert!(!grants.is_sensitive("the_content"));
 }
 
+/// The sensitive hooks of HyScribe 0.2.8, by name and by prefix.
+const SENSITIVE_IN_0_2_8: [&str; 37] = [
+    "after_password_reset",
+    "authenticate",
+    "determine_current_user",
+    "lostpassword_errors",
+    "lostpassword_user_data",
+    "map_meta_cap",
+    "password_reset",
+    "password_reset_expiration",
+    "post_password_required",
+    "pre_wp_mail",
+    "registration_errors",
+    "rest_allow_anonymous_comments",
+    "rest_authentication_errors",
+    "rest_dispatch_request",
+    "rest_endpoints",
+    "rest_post_dispatch",
+    "rest_pre_dispatch",
+    "rest_pre_echo_response",
+    "rest_pre_serve_request",
+    "rest_request_after_callbacks",
+    "rest_request_before_callbacks",
+    "retrieve_password_key",
+    "upload_mimes",
+    "user_has_cap",
+    "user_request_key_expiration",
+    "wp_handle_upload",
+    "wp_insert_post_data",
+    "wp_kses_allowed_html",
+    "wp_kses_force_legacy_parser",
+    "wp_mail",
+    "wp_mail_charset",
+    "wp_mail_content_type",
+    "wp_mail_failed",
+    "wp_mail_from",
+    "wp_mail_from_name",
+    "wp_mail_succeeded",
+    "wp_set_password",
+];
+const PREFIXED_IN_0_2_8: [&str; 4] = [
+    "pre_option_",
+    "option_",
+    "pre_update_option_",
+    "rest_pre_insert_",
+];
+
+/// What moves to the sensitive hooks is what 0.2.8 took as plain, no more
+/// and no less.
+#[test]
+fn hooks_made_sensitive_are_those_0_2_8_took_as_plain() {
+    let made = &set(SENSITIVE) - &set(&SENSITIVE_IN_0_2_8);
+    assert_eq!(&set(&MADE_SENSITIVE_9) | &set(&MADE_SENSITIVE_10), made);
+    assert!(set(&MADE_SENSITIVE_9).is_disjoint(&set(&MADE_SENSITIVE_10)));
+    let prefixes = set(&PREFIXED.map(|(prefix, _)| prefix));
+    let made = &prefixes - &set(&PREFIXED_IN_0_2_8);
+    assert_eq!(set(&PREFIXES_MADE_SENSITIVE), made);
+}
+
 /// The hooks that can answer a REST request before its checks or change a
 /// save or an upload after them, and those whose answer decides a check,
 /// need the sensitive grant: named as a plain filter or action they refuse
@@ -142,6 +201,9 @@ fn hooks_around_the_checks_are_sensitive() {
         "rest_pre_insert_wp_template",
         "rest_pre_insert_ext_item",
         "rest_pre_insert_wpcf7",
+        // Who saves a group of settings: the site's, or a plugin's.
+        "option_page_capability_general",
+        "option_page_capability_wpcf7",
         "registration_errors",
         // Where a new account's password link is sent.
         "user_registration_email",
@@ -174,6 +236,8 @@ fn hooks_around_the_checks_are_sensitive() {
         "authenticate",
         // Hs-admin's screens give it core's own scripts' tags.
         "script_loader_tag",
+        // Its answer is printed on a login screen as markup.
+        "user_request_action_confirmed_message",
     ];
     for hook in around {
         let mut named = grants();
@@ -1207,8 +1271,6 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
         "wp_capabilit\u{ed}es",
         "wp_\u{ff43}apabilities",
         "wp_capabilities ",
-        "w\\p_capabiliti\\es",
-        "\\wp_capabilitie\\s",
         "sess\u{ad}ion_tokens",
         "_application_passw\u{f6}rds",
     ] {
@@ -1217,6 +1279,9 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
             prefixes.user_meta(key),
             Err(format!("user meta {key} {why}"))
         );
+    }
+    for key in ["w\\p_capabiliti\\es", "\\wp_capabilitie\\s"] {
+        assert!(prefixes.user_meta(key).is_err(), "{key}");
     }
     assert_eq!(prefixes.user_meta("w a"), Ok(()));
     let profile = Err("[users] profiles is not in the manifest".to_string());
@@ -1230,8 +1295,12 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
         assert!(prefixes.option(name).is_err(), "{name:?}");
     }
     assert_eq!(prefixes.option("acme_a b"), Ok(()));
-    let slash = Err("meta key _form\\s holds a backslash".to_string());
-    assert_eq!(prefixes.meta("_form\\s"), slash);
+    let slash = |key: &str| {
+        Err(format!(
+            "meta key {key:?} has a backslash or a control character"
+        ))
+    };
+    assert_eq!(prefixes.meta("_form\\s"), slash("_form\\s"));
     assert_eq!(prefixes.meta("_form\u{e9}"), Ok(()));
     for list in 0..3 {
         let mut slashed = Grants::default();
@@ -1243,8 +1312,7 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
         .into_iter()
         .nth(list)
         .map(|keys| keys.insert("\\*".into()));
-        let refused = Err("meta key \\* holds a backslash".to_string());
-        assert_eq!(slashed.check(), refused);
+        assert_eq!(slashed.check(), slash("\\*"));
     }
 }
 
@@ -1302,7 +1370,7 @@ fn users_are_written_as_granted() {
 #[test]
 fn accounts_are_made_as_granted() {
     let named = |creates: &[&str]| Grants {
-        roles: set(&["customer", "manage_options", "level_7"]),
+        roles: set(&["customer"]),
         user_creates: set(creates),
         ..Grants::default()
     };
@@ -1320,10 +1388,12 @@ fn accounts_are_made_as_granted() {
         assert_eq!(named(&[role]).check(), Err(why), "{role}");
     }
     for role in ["manage_options", "level_7"] {
+        let mut named = named(&[role]);
+        named.roles.insert(role.into());
         let why = format!(
-            "{role} is WordPress's own capability: no account is created with a role of its name"
+            "{role} is WordPress's own capability, which its role's users would hold: [roles] names its own"
         );
-        assert_eq!(named(&[role]).check(), Err(why), "{role}");
+        assert_eq!(named.check(), Err(why), "{role}");
     }
     let own = |field: &str| Grants {
         own_writes: set(&[field]),

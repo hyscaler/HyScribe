@@ -1096,15 +1096,51 @@ const SENSITIVE: &[&str] = &[
     "wp_set_password",
 ];
 
+/// The hooks made sensitive with an SDK, by name: an extension of an
+/// earlier one may name them as plain, as its HyScribe took them
+/// ([`Grants::made_sensitive`]).
+const MADE_SENSITIVE: [(&str, &[&str]); 2] =
+    [("0.9", &MADE_SENSITIVE_9), ("0.10", &MADE_SENSITIVE_10)];
+const MADE_SENSITIVE_10: [&str; 12] = [
+    "login_enqueue_scripts",
+    "login_form",
+    "login_form_bottom",
+    "login_form_middle",
+    "login_form_top",
+    "lostpassword_form",
+    "lostpassword_post",
+    "pre_comment_approved",
+    "pre_comment_on_post",
+    "register_form",
+    "script_loader_tag",
+    "wp_check_filetype_and_ext",
+];
+const MADE_SENSITIVE_9: [&str; 9] = [
+    "heartbeat_received",
+    "login_footer",
+    "login_head",
+    "preprocess_comment",
+    "random_password",
+    "set_auth_cookie",
+    "set_logged_in_cookie",
+    "user_registration_email",
+    "user_request_action_confirmed_message",
+];
+/// The prefixes made sensitive with SDK 0.9.
+const PREFIXES_MADE_SENSITIVE: [&str; 2] = ["option_page_capability_", "sanitize_option_"];
+
 /// Sensitive hooks by prefix, and whether a name after it in the
-/// extension's own options grant is not: the option filters, and
-/// `rest_pre_insert_{$post_type}`, which changes a save after its checks.
-const PREFIXED: [(&str, bool); 5] = [
+/// extension's own options grant is not: the option filters,
+/// `rest_pre_insert_{$post_type}`, which changes a save after its checks, and
+/// `option_page_capability_{$option_page}`, which decides who saves a group
+/// of settings, core's among them.
+const PREFIXED: [(&str, bool); 6] = [
     ("pre_option_", true),
     ("option_", true),
     ("pre_update_option_", true),
     ("sanitize_option_", true),
     ("rest_pre_insert_", false),
+    ("option_page_capability_", false),
 ];
 
 /// The nonce actions `[rest] nonce_action` never names: core's REST nonce,
@@ -1282,6 +1318,33 @@ impl Grants {
                 hook.strip_prefix(prefix)
                     .is_some_and(|name| !(*own && self.option_granted(name)))
             })
+    }
+
+    /// Moves the plain hooks made sensitive after SDK `sdk` to the
+    /// sensitive ones, and answers them: its manifest would otherwise be
+    /// refused once HyScribe is updated.
+    pub(crate) fn made_sensitive(&mut self, sdk: &str) -> BTreeSet<String> {
+        let since = crate::manifest::since;
+        let later = |hook: &str| {
+            let mut made = MADE_SENSITIVE
+                .iter()
+                .filter(|(first, _)| !since(sdk, first));
+            made.any(|(_, names)| names.contains(&hook))
+        };
+        let prefixes = PREFIXES_MADE_SENSITIVE
+            .iter()
+            .filter(|_| !since(sdk, "0.9"));
+        let plain = self.actions.iter().chain(&self.filters);
+        let made = plain.filter(|hook| {
+            let hook = hook.as_str();
+            let prefixed = prefixes.clone().any(|p| hook.starts_with(p));
+            (later(hook) || prefixed) && self.is_sensitive(hook)
+        });
+        let made: BTreeSet<String> = made.cloned().collect();
+        self.actions.retain(|hook| !made.contains(hook));
+        self.filters.retain(|hook| !made.contains(hook));
+        self.sensitive.extend(made.iter().cloned());
+        made
     }
 
     /// What it asks for, as the Plugins screen lists it before activation:
@@ -2037,18 +2100,11 @@ impl Grants {
     }
 
     /// The roles it creates accounts with, its own or a subscriber's, and
-    /// the fields of their account a user changes. A role is also a
-    /// capability of its user (`WP_User::get_role_caps()`), so one named as a
-    /// capability of WordPress's would give it.
+    /// the fields of their account a user changes.
     fn check_accounts(&self) -> Result<(), String> {
         if let Some(role) = self.unowned_role() {
             return Err(format!(
                 "{role} is not a role [users] create gives: it names one of [roles] names, or subscriber"
-            ));
-        }
-        if let Some(role) = self.user_creates.iter().find(|role| core_capability(role)) {
-            return Err(format!(
-                "{role} is WordPress's own capability: no account is created with a role of its name"
             ));
         }
         if let Some(field) = self

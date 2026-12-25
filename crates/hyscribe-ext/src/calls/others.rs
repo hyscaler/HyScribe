@@ -212,9 +212,6 @@ fn meta(state: &State, site: &dyn Site, entries: &[(Key, Value)]) -> Result<(), 
         plain_key(&key).map_err(denied)?;
         if key == "_thumbnail_id" {
             featured(site, value)?;
-        } else if key.contains('\\') {
-            // The write drops it, so another key than this one is written.
-            return Err(denied(format!("meta key {key} holds a backslash")));
         } else if protected(&key) || secret_user_meta(&key) {
             if never(&key) || secret_user_meta(&key) || !plain_name(&key) {
                 return Err(denied(format!("{key} is WordPress's own meta")));

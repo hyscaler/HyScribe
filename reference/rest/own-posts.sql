@@ -11,7 +11,7 @@ INSERT INTO `wp_posts` VALUES (9801,702,'2026-10-28 10:00:00','2026-10-28 10:00:
 INSERT INTO `wp_terms` VALUES (9801,'Bug','bug',0);
 INSERT INTO `wp_term_taxonomy` VALUES (9801,9801,'ext_ticket_kind','',0,1);
 INSERT INTO `wp_term_relationships` VALUES (9801,9801,0);
-INSERT INTO `wp_postmeta` VALUES (9801,9801,'ext_other','high'),(9802,9801,'_private','x');
+INSERT INTO `wp_postmeta` VALUES (9801,9801,'ext_other','high'),(9802,9801,'_private','x'),(9803,9801,'ext_priority','high'),(9804,9801,'ext_labels','a'),(9805,9801,'ext_labels','b'),(9806,9801,'ext_count','7'),(9807,9801,'_ext_secret','s'),(9808,9801,'ext_unshown','u'),(9809,9805,'ext_priority','low');
 INSERT INTO `wp_comments` VALUES (9801,9801,'Visitor','visitor@example.test','','127.0.0.1','2026-10-28 10:05:00','2026-10-28 10:05:00','On a ticket.',0,'1','','comment',0,0),(9802,9802,'Visitor','visitor@example.test','','127.0.0.1','2026-10-28 11:05:00','2026-10-28 11:05:00','On a draft.',0,'1','','comment',0,0),(9806,9806,'Visitor','visitor@example.test','','127.0.0.1','2026-10-28 15:05:00','2026-10-28 15:05:00','On a hidden type.',0,'1','','comment',0,0);
 -- cleanup
 DELETE FROM wp_comments WHERE comment_ID BETWEEN 9801 AND 9899;

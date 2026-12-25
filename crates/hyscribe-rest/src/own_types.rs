@@ -17,6 +17,8 @@ pub(crate) struct Catalog {
     /// `read_post` and `delete_post` (`$post_type_meta_caps`), which need a
     /// post to be checked and so are refused without one.
     meta_caps: Vec<String>,
+    /// The post meta keys extensions registered.
+    pub(crate) metas: Vec<crate::RegisteredMeta>,
 }
 
 struct Associated {
@@ -95,6 +97,7 @@ impl Catalog {
             })
             .collect();
         Catalog {
+            metas: site.registered_meta(),
             types,
             taxonomies,
             meta_caps,

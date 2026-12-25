@@ -645,6 +645,16 @@ impl Request {
         replacing(running.flat_map(|e| e.taxonomies().iter().cloned()))
     }
 
+    /// The post meta keys the request's extensions registered, but a
+    /// disabled one's, in load order.
+    pub fn post_meta_keys(&self) -> Vec<crate::MetaKey> {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        running
+            .flat_map(|e| e.meta().iter().cloned())
+            .filter(|key| key.kind == crate::ObjectKind::Post)
+            .collect()
+    }
+
     /// The image sizes the request's extensions added, but a disabled
     /// one's, in load order.
     pub fn image_sizes(&self) -> Vec<AddedSize> {

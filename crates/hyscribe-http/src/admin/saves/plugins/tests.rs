@@ -3267,6 +3267,15 @@ async fn an_extension_s_unread_tickets_are_refused_over_the_real_site() {
             assert_eq!(status, 200, "administrator {target}: {body}");
         }
     }
+    // The meta the extension registered for its type, as PHP shows it,
+    // to a visitor of a published ticket and in edit context.
+    let meta = r#""meta":{"ext_priority":"high","ext_labels":["a","b"],"ext_count":7,"_ext_secret":"s","footnotes":""}"#;
+    for (cookies, nonce, query) in [("", "", ""), (admin.as_str(), admin_nonce.as_str(), "&context=edit")] {
+        let target = format!("/?rest_route=/wp/v2/ext-tickets/9801{query}");
+        let (status, body) = ask(&target, cookies, nonce).await;
+        assert_eq!(status, 200, "{target}");
+        assert!(body.contains(meta), "{body}");
+    }
     let target = "/?rest_route=/wp/v2/comments&post=9802";
     let (status, body) = ask(target, &author, &author_nonce).await;
     assert_eq!(status, 403, "{body}");

@@ -1421,8 +1421,51 @@ fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracl
         .push((1, "wp_capabilities".into(), encode(&Value::Array(caps))));
     Oracle {
         registered,
+        metas: own_meta(),
         ..Oracle::over(Box::leak(Box::new(content)), pretty)
     }
+}
+
+/// The post meta of `reference/rest/own-posts.php`.
+fn own_meta() -> Vec<crate::RegisteredMeta> {
+    let meta = |subtype: &str, key: &str, args: &str| crate::RegisteredMeta {
+        subtype: subtype.into(),
+        key: key.into(),
+        args: json(args),
+    };
+    let shown = r#""show_in_rest":true"#;
+    vec![
+        meta(
+            "ext_ticket",
+            "ext_priority",
+            &format!(r#"{{"type":"string","single":true,{shown}}}"#),
+        ),
+        meta(
+            "ext_note",
+            "ext_priority",
+            &format!(r#"{{"type":"string","single":true,{shown}}}"#),
+        ),
+        meta(
+            "ext_ticket",
+            "ext_labels",
+            &format!(r#"{{"type":"string","single":false,{shown}}}"#),
+        ),
+        meta(
+            "ext_ticket",
+            "ext_count",
+            &format!(r#"{{"type":"integer","single":true,"default":3,{shown}}}"#),
+        ),
+        meta(
+            "ext_ticket",
+            "_ext_secret",
+            &format!(r#"{{"type":"string","single":true,{shown}}}"#),
+        ),
+        meta(
+            "ext_ticket",
+            "ext_unshown",
+            r#"{"type":"string","single":true}"#,
+        ),
+    ]
 }
 
 /// The post types of `reference/rest/own-posts.php` on `wp/v2/<rest_base>`

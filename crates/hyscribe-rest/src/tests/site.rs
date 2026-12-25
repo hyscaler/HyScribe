@@ -112,12 +112,19 @@ struct Data {
     options: HashMap<String, Vec<u8>>,
     posts: Vec<Post>,
     meta: HashMap<(u64, Vec<u8>), Vec<u8>>,
+    /// Every value of a key, in stored order.
+    meta_all: HashMap<(u64, Vec<u8>), Vec<Vec<u8>>>,
     terms: HashMap<(u64, Vec<u8>), Vec<Term>>,
 }
 
 fn data(dump: &'static Dump) -> Data {
     let mut meta = HashMap::new();
+    let mut meta_all: HashMap<(u64, Vec<u8>), Vec<Vec<u8>>> = HashMap::new();
     for row in dump.table("wp_postmeta") {
+        meta_all
+            .entry((number(&row[1]), text(&row[2])))
+            .or_default()
+            .push(text(&row[3]));
         meta.entry((number(&row[1]), text(&row[2])))
             .or_insert_with(|| text(&row[3]));
     }
@@ -157,6 +164,7 @@ fn data(dump: &'static Dump) -> Data {
         options: options(dump),
         posts: posts(dump).collect(),
         meta,
+        meta_all,
         terms,
     }
 }
@@ -412,6 +420,11 @@ impl Site for Fixture {
         }
         let key = (post_id, key.as_bytes().to_vec());
         self.data().meta.get(&key).cloned()
+    }
+
+    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Vec<u8>> {
+        let key = (post_id, key.as_bytes().to_vec());
+        self.data().meta_all.get(&key).cloned().unwrap_or_default()
     }
 
     fn query(&self, query: &PostQuery) -> Vec<Post> {

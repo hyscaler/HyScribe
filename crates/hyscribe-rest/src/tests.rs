@@ -50,6 +50,8 @@ pub(crate) struct Oracle {
     plugins: Option<&'static dyn Plugins>,
     /// The active extensions' post types and taxonomies, if any.
     registered: Vec<Registered>,
+    /// The post meta keys they registered.
+    metas: Vec<crate::RegisteredMeta>,
     /// How many times the registrations were read.
     registered_reads: std::sync::atomic::AtomicUsize,
 }
@@ -72,6 +74,7 @@ impl Oracle {
             salts: true,
             plugins: None,
             registered: Vec::new(),
+            metas: Vec::new(),
             registered_reads: Default::default(),
         }
     }
@@ -165,6 +168,9 @@ impl Site for Oracle {
         self.registered_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.registered.clone()
+    }
+    fn registered_meta(&self) -> Vec<crate::RegisteredMeta> {
+        self.metas.clone()
     }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         if self.fixture.pretty && name == "permalink_structure" {

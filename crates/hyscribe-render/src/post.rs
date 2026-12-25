@@ -177,8 +177,8 @@ pub(crate) fn post_class_asking(
     classes.push(format!("type-{}", post.post_type).into_bytes());
     classes.push(format!("status-{}", post.status).into_bytes());
     let own = site.post_types().iter();
-    let formats = own.filter(|own| own.name == post.post_type);
-    if post.post_type == "post" || formats.last().is_some_and(|own| own.formats) {
+    let mut formats = own.filter(|own| own.name == post.post_type);
+    if post.post_type == "post" || formats.next_back().is_some_and(|own| own.formats) {
         classes.push([b"format-", &post_format(site, id)[..]].concat());
     }
     if password_required {

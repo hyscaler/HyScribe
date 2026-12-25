@@ -124,7 +124,14 @@ fn sensitive_hooks_by_name_and_by_option() {
 fn the_hooks_that_change_what_the_customizer_stores_are_sensitive() {
     let grants = grants();
     assert!(grants.is_sensitive("customize_changeset_save_data"));
-    for id in ["blogname", "page_on_front", "custom_css[twentytwentyfive]"] {
+    for id in [
+        "blogname",
+        "page_on_front",
+        "custom_css[twentytwentyfive]",
+        "nav_menu[3]",
+        "nav_menu_item[-1]",
+        "nav_menu_locations[primary]",
+    ] {
         assert!(
             grants.is_sensitive(&format!("customize_sanitize_{id}")),
             "{id}"

@@ -122,6 +122,23 @@ pub async fn set_theme_mod(
     Ok(())
 }
 
+/// `remove_theme_mod( $name )` of the active theme `stylesheet`: nothing
+/// where the mod is not set, the theme's option deleted where none is left.
+pub async fn remove_theme_mod(
+    write: &mut Write<'_>,
+    (stylesheet, theme_name): (&str, &str),
+    name: &str,
+) -> Result<(), Error> {
+    let mut mods = theme_mods(write, stylesheet, theme_name).await?;
+    let set = entry(&mods, name).is_some_and(|value| *value != Value::Null);
+    if !set {
+        return Ok(());
+    }
+    mods.retain(|(known, _)| *known != key(name));
+    write_theme_mods(write, (stylesheet, theme_name), &mods).await?;
+    Ok(())
+}
+
 /// What `set_theme_mod()` and `remove_theme_mod()` write for the active
 /// theme `stylesheet`, named `name`: `mods`, what `get_theme_mods()` gave
 /// with the change made, or with none left, `remove_theme_mods()`'s

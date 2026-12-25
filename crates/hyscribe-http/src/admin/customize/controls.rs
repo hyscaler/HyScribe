@@ -69,14 +69,18 @@ impl Field<'_> {
         if self.description.is_empty() {
             String::new()
         } else {
-            format!(" aria-describedby=\"_customize-description-{}\" ", self.id)
+            format!(
+                " aria-describedby=\"_customize-description-{}\" ",
+                attr(self.id)
+            )
         }
     }
 
     fn description_span(&self) -> String {
         format!(
             "<span id=\"_customize-description-{}\" class=\"description customize-control-description\">{}</span>\n",
-            self.id, self.description
+            attr(self.id),
+            self.description
         )
     }
 
@@ -220,7 +224,7 @@ pub(super) fn radio(field: &Field, choices: &[(&str, &str)]) -> String {
             t7 = tabs(7),
             described = field.describedby(),
             value = attr(value),
-            name = field.id,
+            name = attr(field.id),
             link = field.link(),
             label = html(label),
         ));
@@ -259,7 +263,7 @@ pub(super) fn select(field: &Field, choices: &[(&str, &str)]) -> String {
 /// A `wp_dropdown_pages()` control: `dropdown` is the `<select>` it
 /// printed, or empty where there is no page.
 pub(super) fn dropdown_pages(field: &Field, dropdown: &str, allow_addition: bool) -> String {
-    let name = format!("_customize-dropdown-pages-{}", field.id);
+    let name = format!("_customize-dropdown-pages-{}", attr(field.id));
     let mut select = if dropdown.is_empty() {
         format!(
             "<select id=\"{name}\" name=\"{name}\"><option value=\"0\">&mdash; Select &mdash;</option></select>"
@@ -299,7 +303,7 @@ pub(super) fn dropdown_pages(field: &Field, dropdown: &str, allow_addition: bool
             tabs(6),
             tabs(5),
             tabs(4),
-            id = field.id,
+            id = attr(field.id),
         ));
     } else {
         // The template's two skipped lines leave their indentation.

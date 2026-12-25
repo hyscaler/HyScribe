@@ -3506,10 +3506,24 @@ fn a_setting_stored_as_an_option_is_the_extension_s_own() {
         (CustomizeKind::Setting, id.to_string(), args, Vec::new())
     };
     state.grants = Arc::new(crate::Grants {
-        options: ["ext_note".to_string(), "default_role".to_string()].into(),
+        options: [
+            "ext_note".to_string(),
+            "default_role".to_string(),
+            "mailserver_]pass".to_string(),
+            "auth_]key".to_string(),
+        ]
+        .into(),
         ..crate::Grants::default()
     });
-    for id in ["default_role", "mailserver_pass", "other_note", "other[a]"] {
+    // A `]` the registry drops from the id does not hide the option's name.
+    for id in [
+        "default_role",
+        "mailserver_pass",
+        "mailserver_]pass",
+        "auth_]key",
+        "other_note",
+        "other[a]",
+    ] {
         let refused = customize(state, option(id));
         assert!(matches!(refused, Err(SdkError::Denied(_))), "{id}");
     }

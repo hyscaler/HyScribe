@@ -90,9 +90,10 @@ pub(crate) trait Acting: ActionSite {
     fn running(&self) -> Option<&crate::extensions::Running> {
         None
     }
-    /// `current_theme_supports( $feature )`.
-    fn theme_supports(&self, _: &str) -> bool {
-        false
+    /// `get_theme_support( $feature )[0]` of the running theme with its
+    /// defaults, false where not supported.
+    fn theme_support_args(&self, _: &str) -> Value {
+        Value::Bool(false)
     }
     /// The capability constants of the configuration.
     fn constants(&self) -> Constants;
@@ -183,8 +184,8 @@ impl Acting for Admin<'_> {
     fn running(&self) -> Option<&crate::extensions::Running> {
         self.site.running.as_ref()
     }
-    fn theme_supports(&self, feature: &str) -> bool {
-        hyscribe_admin::widgets::WidgetsSite::supports(self, feature)
+    fn theme_support_args(&self, feature: &str) -> Value {
+        crate::admin::customize::env::support_args_of(self.site.running.as_ref(), feature)
     }
     fn form_renders(&self) -> bool {
         self.form_shown

@@ -1564,3 +1564,26 @@ fn an_option_the_extension_does_not_own_is_left_out() {
     site.no_options = true;
     assert!(script(&site).is_none());
 }
+
+/// A control's id is escaped where a theme's text enters its markup.
+#[test]
+fn a_control_s_id_is_escaped_in_its_markup() {
+    use super::controls::{Attrs, Field, dropdown_pages, radio};
+    let attrs = Attrs::default();
+    let field = Field {
+        id: "x\"><b>",
+        kind: "radio",
+        label: "L",
+        description: "d",
+        value: "",
+        link: "x",
+        attrs: &attrs,
+    };
+    for markup in [
+        radio(&field, &[("a", "A")]),
+        dropdown_pages(&field, "", true),
+    ] {
+        assert!(!markup.contains("x\"><b>"), "{markup}");
+        assert!(markup.contains("x&quot;&gt;&lt;b&gt;"), "{markup}");
+    }
+}

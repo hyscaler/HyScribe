@@ -13,7 +13,7 @@ use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value};
 
 use super::menus::{self, Menus};
-use super::settings::{self, Core, Problem, Reads, Sanitized};
+use super::settings::{self, Core, Problem, Reads, Sanitized, Update};
 use crate::extensions::Running;
 use crate::extensions::customize::Setting as ThemeSetting;
 
@@ -155,6 +155,14 @@ impl Setting<'_> {
         }
     }
 
+    /// What the setting's `update()` does with a value.
+    pub(crate) fn update(&self) -> Update {
+        match self {
+            Setting::Core(core) => core.update,
+            Setting::Menus(_) | Setting::Theme(..) => Update::Store,
+        }
+    }
+
     /// `$setting->capability`.
     pub(crate) fn capability(&self) -> String {
         match self {
@@ -262,6 +270,14 @@ impl Setting<'_> {
                     Setting::Core(core) => core.validate(site.reads, value),
                     _ => Vec::new(),
                 };
+                // `WP_Customize_Custom_CSS_Setting::validate()` returns its own
+                // errors before the parent's filters run.
+                if self.kind() == "custom_css" && !own.is_empty() {
+                    return own
+                        .into_iter()
+                        .map(|(code, text)| (code.to_string(), text))
+                        .collect();
+                }
                 let list = |texts: Vec<String>| {
                     let items = texts.into_iter().zip(0..);
                     let items =

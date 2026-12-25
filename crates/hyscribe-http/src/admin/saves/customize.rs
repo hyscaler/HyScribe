@@ -19,14 +19,15 @@ use hyscribe_write::caps::Caps;
 use hyscribe_write::posts::Context;
 use hyscribe_write::posts::changeset;
 use hyscribe_write::posts::custom_css::update_custom_css;
-use hyscribe_write::themes::set_theme_mod;
+use hyscribe_write::themes::{remove_theme_mod, set_theme_mod};
 
 use super::dashboard::context;
 use super::posts::unfiltered_html;
 use super::{Acting, Ajax, Saving, Stop, read, text};
+use crate::admin::customize::env::{support_in, supports_in};
 use crate::customize::chain::{Lookup, Setting, Site};
 use crate::customize::menus::Menus;
-use crate::customize::settings::{Attachment, Problem, Reads, Sanitized};
+use crate::customize::settings::{Attachment, Problem, Reads, Sanitized, Update};
 
 mod menus;
 
@@ -49,14 +50,14 @@ impl Reads for Reading<'_> {
     fn option(&self, _: &str) -> Value {
         Value::Bool(false)
     }
-    /// A feature with no arguments: those of a custom header or background
-    /// are asked of themes that never support them.
+    /// `current_theme_supports( ...$args )`, a feature alone or with a key
+    /// of its arguments, as the header's text and video are.
     fn supports(&self, args: &[&str]) -> bool {
-        matches!(args, [feature] if self.0.theme_supports(feature))
+        supports_in(&|feature| self.0.theme_support_args(feature), args)
     }
-    /// Only a custom header's or background's arguments are asked.
-    fn support(&self, _: &str, _: &str) -> Value {
-        Value::Bool(false)
+    /// `get_theme_support( $feature, $key )`.
+    fn support(&self, feature: &str, key: &str) -> Value {
+        support_in(&|feature| self.0.theme_support_args(feature), feature, key)
     }
     /// Only the default of a custom header reads them.
     fn directory_uris(&self) -> (String, String) {
@@ -694,7 +695,12 @@ fn to_store(
     if !setting.validate(chain, &saved.id, &saved.value).is_empty() {
         return Ok(None);
     }
-    let kind = setting.kind();
+    // What `update()` does with the value is decided here, where its kind is.
+    let kind = match setting.update() {
+        Update::Nothing => "nothing".to_string(),
+        Update::RemoveMod => "remove_mod".to_string(),
+        Update::Store | Update::HeaderImage => setting.kind(),
+    };
     Ok(match setting.sanitize(chain, &saved.id, &saved.value) {
         Sanitized::Value(css) if kind == "custom_css" && !matches!(css, Value::String(_)) => {
             return Err(Error::Unported("Additional CSS that is not text"));
@@ -744,6 +750,9 @@ async fn publish<'a>(
         }
         match kind.as_str() {
             "option" => changeset::store_option(write, &id, value).await?,
+            // `WP_Customize_Filter_Setting::update()` stores nothing.
+            "nothing" => {}
+            "remove_mod" => remove_theme_mod(write, theme, &id).await?,
             "custom_css" => {
                 // `edit_css` is `unfiltered_html`, as that user has it.
                 let ctx = Context {

@@ -733,6 +733,7 @@ fn theme_settings(
             "option" => request.owns_option(setting.slug(), &base),
             _ => false,
         };
+        let kind_is_not_option = kind != "option";
         prepared.push(Prepared {
             id: setting.key().to_string(),
             kind,
@@ -742,7 +743,8 @@ fn theme_settings(
             invalid,
             posted: given.is_some(),
             default: setting.default_value(),
-            allowed: can && supported,
+            // An option the theme does not own is neither read nor shown.
+            allowed: can && supported && (applies || kind_is_not_option),
         });
     }
 }

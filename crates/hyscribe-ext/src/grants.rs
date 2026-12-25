@@ -997,6 +997,7 @@ const SENSITIVE: &[&str] = &[
     "preprocess_comment",
     "register_form",
     "script_loader_tag",
+    "update_custom_css_data",
     "registration_errors",
     "rest_allow_anonymous_comments",
     "rest_authentication_errors",
@@ -1032,7 +1033,8 @@ const SENSITIVE: &[&str] = &[
 /// Sensitive hooks by prefix, and whether a name after it in the
 /// extension's own options grant is not: the option filters, and
 /// `rest_pre_insert_{$post_type}`, which changes a save after its checks.
-const PREFIXED: [(&str, bool); 4] = [
+const PREFIXED: [(&str, bool); 5] = [
+    ("sanitize_option_", true),
     ("pre_option_", true),
     ("option_", true),
     ("pre_update_option_", true),

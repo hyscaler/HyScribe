@@ -833,12 +833,14 @@ fn appearance_leaves_out_the_screens_answered_501() {
         titles(Look::Classic(false)),
         ["Themes ", "Fonts", "Customize"]
     );
-    // A user that says nothing of widgets has no Widgets screen.
+    // A user that says nothing of the theme or of `customize_register` has
+    // neither the Widgets screen nor links to the Customizer.
     let mut menu = Registry::default();
-    let caps = Caps(&["switch_themes", "edit_theme_options"], 0, None);
-    menu.appearance(&caps, Look::Classic(false), "");
+    let caps = &["switch_themes", "edit_theme_options", "customize"];
+    menu.appearance(&Caps(caps, 0, None), Look::Block, "");
     let sub = menu.submenu.get("themes.php");
-    assert!(sub.iter().all(|s| s.title != "Widgets"));
+    let titles: Vec<&str> = sub.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Themes ", "Editor", "Fonts"]);
 }
 
 /// A user with these post types of the extensions.

@@ -282,3 +282,7 @@ Without the password, a session can open the confirmation page and cancel it, an
 ### Deleting a theme
 
 The Themes screen prints a Delete link in an installed theme's overlay and `themes.php?action=delete&stylesheet=<slug>` with PHP's `delete-theme_<slug>` nonce, checked first, then the `delete_themes` capability, which the switch maps to itself plus `administrator`. A GET shows a confirmation that asks for the password; a POST with the right one runs `hyscribe_ext::installed::delete_theme`, which removes the theme's folder and kept packages under the install's lock, and answers PHP's `themes.php?deleted=true`. A theme built into the binary, one the site does not have, the active theme and the parent of an active child are never deleted: the last two answer PHP's `delete-active-child=true` notice, with the options `stylesheet` and `template` read again from the database just before the removal. No theme has an `uninstall`, so nothing of the database is written. The Ajax action `delete-theme`, which the overlay's JavaScript sends with no password, answers an error that links to the confirmation page.
+
+## Amendment: stricter revocations, freshness and names (2026-12-25)
+
+- **One failure stops no other.** An installed extension whose `origin.txt` cannot be written no longer ends the marking of revoked extensions: the rest are marked, then the command fails and names what it could not mark and what it did.

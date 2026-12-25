@@ -126,3 +126,28 @@ fn needs_the_index_for_a_revoked_version() {
     let refused = refused.unwrap_err();
     assert!(refused.starts_with("cannot mark a revoked: "), "{refused}");
 }
+
+/// One that cannot be marked does not leave the others running.
+#[cfg(unix)]
+#[test]
+fn one_that_cannot_be_marked_stops_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, themes) = (dir.path().join("plugins"), dir.path().join("themes"));
+    let signed = format!("signed {} {HASH}\n", Key(11).id());
+    plugin(&plugins, "a", Some(signed.clone()));
+    plugin(&plugins, "b", Some(signed.clone()));
+    theme(&themes, "t", signed);
+    let mode = |folder: &Path, mode| {
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(&plugins.join("a"), 0o555);
+    let run = || revoke((&plugins, &themes), &keys(), None, NOW).unwrap_err();
+    let failed = run();
+    mode(&plugins.join("a"), 0o755);
+    let key = format!("its signing key {} was revoked", Key(11).id());
+    assert!(failed.starts_with("cannot mark a revoked: "), "{failed}");
+    let done = format!("; revoked b: {key}; revoked t: {key}");
+    assert!(failed.ends_with(&done), "{failed}");
+    assert_eq!(origin_of(&plugins, "a").revoked, None);
+    assert!(origin_of(&plugins, "b").revoked.is_some());
+}

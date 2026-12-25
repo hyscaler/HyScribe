@@ -628,7 +628,7 @@ The administrator's REST nonce is in `wpApiSettings` on any hs-admin page, and a
 
 ### Install from the browser
 
-With `EXTENSION_BROWSER_INSTALL=on` in `.env` (off by default), Plugins, Add Plugin, Upload Plugin takes a `.hyx` and its `.minisig`. The next page shows who signed it and what it asks for, and installs once the administrator confirms with their password. A browser install never takes an unsigned package. It never installs over a plugin that is already there, so updates and deletes stay on the command line.
+With `EXTENSION_BROWSER_INSTALL=on` in `.env` (off by default), Plugins, Add Plugin, Upload Plugin takes a `.hyx` and its `.minisig`. The next page shows who signed it and what it asks for, and installs once the administrator confirms with their password. A browser install never takes an unsigned package. A later version signed by the same key replaces the installed plugin, after a page that compares the two; themes are updated the same way from Update Theme on the Themes screen. An older or equal version, another signer, or a new required permission of a running plugin is refused there and stays on the command line.
 
 ### What signing means for you
 

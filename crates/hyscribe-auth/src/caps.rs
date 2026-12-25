@@ -13,7 +13,7 @@ use hyscribe_phpser::{Key, Maybe, Value, isset, json_decode, lookup, maybe_unser
 const REGISTRY: &[u8] = include_bytes!("../../../wordpress/wp-includes/capabilities.json");
 
 /// The capabilities that would change code or files on the server.
-const FILE_MODS: [&str; 16] = [
+const FILE_MODS: [&str; 17] = [
     "edit_files",
     "edit_plugins",
     "edit_themes",
@@ -23,6 +23,7 @@ const FILE_MODS: [&str; 16] = [
     "install_plugins",
     "upload_plugins",
     "update_themes",
+    "update_extension_themes",
     "delete_themes",
     "install_themes",
     "upload_themes",
@@ -500,9 +501,11 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
         "install_plugins" | "upload_plugins" => Some("install_plugins"),
         "delete_plugins" => Some("delete_plugins"),
         "delete_themes" => Some("delete_themes"),
-        // HyScribe's own: updating an extension from hs-admin, which
-        // `update_plugins` (the Updates screens) never stands for.
+        // HyScribe's own: updating an extension or a theme from hs-admin,
+        // which `update_plugins` and `update_themes` (the Updates screens)
+        // never stand for.
         "update_extensions" => Some("install_plugins"),
+        "update_extension_themes" => Some("update_themes"),
         _ => None,
     };
     if let Some(primitive) = browser.filter(|_| data.constant("EXTENSION_BROWSER_INSTALL")) {

@@ -441,6 +441,19 @@ pub struct Waiting {
     pub sha256: String,
 }
 
+/// An extension as `do_overwrite()` compares two: the name, the version and
+/// the author, empty where its headers have none.
+pub type Compared = [String; 3];
+
+/// A package waiting to replace the installed extension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replacing {
+    /// The package, as its confirmation shows it.
+    pub waiting: Waiting,
+    /// The installed extension and the uploaded one.
+    pub versions: (Compared, Compared),
+}
+
 /// Which `update.php` page: the upload's, of the file uploaded, or a
 /// registry plugin's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -451,6 +464,20 @@ pub enum Came<'a> {
     Registry,
     /// `upgrade-plugin`.
     Update,
+    /// `upload-theme`, with the name of the file sent.
+    UploadTheme(&'a str),
+    /// `upgrade-theme`.
+    UpdateTheme,
+}
+
+impl Came<'_> {
+    /// `theme` or `plugin`, as the page's strings and addresses name it.
+    fn kind(self) -> &'static str {
+        match self {
+            Came::UploadTheme(_) | Came::UpdateTheme => "theme",
+            _ => "plugin",
+        }
+    }
 }
 
 /// A registry update offered, as the page that asks for the password shows it.
@@ -478,6 +505,10 @@ pub enum Said<'a> {
     Asking(&'a Asking),
     /// Updated, with what the command says of it.
     Updated(&'a str),
+    /// Verified, waiting for the password to replace what is installed.
+    Replacing(&'a Replacing),
+    /// The form that takes a theme's package.
+    Choose,
 }
 
 /// An `update.php` page around what it says, as PHP's installer skin prints
@@ -508,7 +539,25 @@ pub fn update(
             "Update Plugin",
             format!("Updating Plugin: {}", esc_html(heading.as_bytes())),
         ),
+        Came::UploadTheme(file) => (
+            "Upload Theme",
+            format!(
+                "Installing theme from uploaded file: {}",
+                esc_html(file.as_bytes())
+            ),
+        ),
+        Came::UpdateTheme if heading.is_empty() => ("Update Theme", "Update Theme".into()),
+        Came::UpdateTheme => (
+            "Update Theme",
+            format!("Updating Theme: {}", esc_html(heading.as_bytes())),
+        ),
     };
+    let kind = came.kind();
+    let (named, list) = match kind {
+        "theme" => ("Theme", BarSite::admin_url(site, "themes.php")),
+        _ => ("Plugin", BarSite::admin_url(site, "plugins.php")),
+    };
+    let list = text(&esc_url(list.as_bytes()));
     let back = BarSite::admin_url(site, "plugin-install.php");
     let back = format!(
         "<a href=\"{}\">Go to Plugin Installer</a>",
@@ -523,10 +572,9 @@ pub fn update(
                 text(&urlencode(file.as_bytes())),
             )
         }
-        Said::Stopped(why) if came == Came::Update => format!(
-            "<p>{}</p>\n<p>Plugin update failed.</p>\n<p><a href=\"{}\">Go to Plugins page</a></p>\n",
+        Said::Stopped(why) if came == Came::Update || kind == "theme" => format!(
+            "<p>{}</p>\n<p>{named} update failed.</p>\n<p><a href=\"{list}\">Go to {named}s page</a></p>\n",
             esc_html(why.as_bytes()),
-            text(&esc_url(BarSite::admin_url(site, "plugins.php").as_bytes()))
         ),
         Said::Stopped(why) => format!(
             "<p>{}</p>\n<p>Plugin installation failed.</p>\n<p>{back}</p>\n",
@@ -538,16 +586,23 @@ pub fn update(
                 .lines()
                 .map(|line| format!("<p>{}</p>\n", esc_html(line.as_bytes())))
                 .collect();
-            let list = BarSite::admin_url(site, "plugins.php");
             format!(
-                "{lines}<p>Plugin updated successfully.</p>\n<p><a href=\"{}\" target=\"_parent\">Go to Plugins page</a></p>\n",
-                text(&esc_url(list.as_bytes()))
+                "{lines}<p>{named} updated successfully.</p>\n<p><a href=\"{list}\" target=\"_parent\">Go to {named}s page</a></p>\n",
             )
         }
+        Said::Replacing(replacing) => replacement(site, kind, replacing),
+        Said::Choose => theme_form(site, request.uri),
     };
     let content = format!("<div class=\"wrap\"><h1>{h1}</h1>{body}</div>");
     let page = Page {
-        screen: screen("update.php"),
+        screen: match kind {
+            "theme" => Screen {
+                parent_file: Some("themes.php"),
+                submenu_file: Some("themes.php"),
+                ..screen("update.php")
+            },
+            _ => screen("update.php"),
+        },
         id: "update",
         title,
         help: &[],
@@ -583,7 +638,7 @@ fn asking_form(site: &dyn PostsSite, asking: &Asking) -> String {
     );
     let cancel = BarSite::admin_url(site, "plugins.php");
     format!(
-        "<p>{} {} is installed; {} is available from the plugin registry.</p>\n<p>The package is fetched and checked against the registry&#8217;s keys as an install checks it, and never replaces a newer version. A permission it asks for that is not approved stays withheld until it is decided on the plugin&#8217;s Permissions screen; an update that would stop the plugin for want of a new required one is refused here and stays on the command line.</p>\n<form method=\"post\" action=\"{}\">\n<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"{nonce}\" />\n<p><label for=\"pass\">Confirm with your password</label><br />\n<input type=\"password\" name=\"pwd\" id=\"pass\" class=\"regular-text\" autocomplete=\"current-password\" spellcheck=\"false\" required=\"required\" /></p>\n<p><input type=\"submit\" name=\"upgrade-plugin-submit\" id=\"upgrade-plugin-submit\" class=\"button button-primary\" value=\"Update Now\" /> <a href=\"{}\" class=\"button\">Cancel</a></p>\n</form>\n",
+        "<p>{} {} is installed; {} is available from the plugin registry.</p>\n<p>The package is fetched and checked against the registry&#8217;s keys as an install checks it, and never replaces a newer version. A permission it asks for that is not approved stays withheld until it is decided on the plugin&#8217;s Permissions screen; an update that would stop the plugin for want of a new required one is refused here and stays on the command line.</p>\n<form method=\"post\" action=\"{}\">\n<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"{nonce}\" />\n{PASSWORD}<p><input type=\"submit\" name=\"upgrade-plugin-submit\" id=\"upgrade-plugin-submit\" class=\"button button-primary\" value=\"Update Now\" /> <a href=\"{}\" class=\"button\">Cancel</a></p>\n</form>\n",
         esc_html(asking.name.as_bytes()),
         esc_html(asking.versions.0.as_bytes()),
         esc_html(asking.versions.1.as_bytes()),
@@ -592,24 +647,85 @@ fn asking_form(site: &dyn PostsSite, asking: &Asking) -> String {
     )
 }
 
+/// The form that takes a theme's package and its signature.
+fn theme_form(site: &dyn PostsSite, uri: &str) -> String {
+    let action = BarSite::admin_url(site, "update.php?action=upload-theme");
+    format!(
+        "<p class=\"install-help\">If you have a newer package (.hyx) of an installed theme and its signature (.hyx.minisig), you may update the theme by uploading both here. The package must be signed by who signed the installed one: the plugin registry, or the same key this site trusts.</p>\n<form method=\"post\" enctype=\"multipart/form-data\" class=\"wp-upload-form\" action=\"{}\">\n{}<label class=\"screen-reader-text\" for=\"themezip\">Theme package</label>\n<input type=\"file\" id=\"themezip\" name=\"themezip\" accept=\".hyx\" />\n<label class=\"screen-reader-text\" for=\"themesig\">Theme package signature</label>\n<input type=\"file\" id=\"themesig\" name=\"themesig\" accept=\".minisig\" />\n<input type=\"submit\" name=\"install-theme-submit\" id=\"install-theme-submit\" class=\"button\" value=\"Upload\" />\n</form>\n",
+        text(&esc_url(action.as_bytes())),
+        wp_nonce_field(site, "theme-upload", "_wpnonce", uri),
+    )
+}
+
+/// The skins' `do_overwrite()`: the installed extension beside the uploaded
+/// one, then, for PHP's link, the form that replaces it with the password.
+fn replacement(site: &dyn PostsSite, kind: &str, replacing: &Replacing) -> String {
+    let (named, installed) = match kind {
+        "theme" => ("Theme", "Installed"),
+        _ => ("Plugin", "Current"),
+    };
+    let (old, new) = &replacing.versions;
+    let labels = [&format!("{named} name"), "Version", "Author"];
+    let shown = |value: &str| match value {
+        "" => "-".to_string(),
+        value => esc_html(value.as_bytes()),
+    };
+    let rows: String = labels
+        .iter()
+        .zip(old.iter().zip(new))
+        .map(|(label, (old, new))| {
+            let class = match *label != "Version" && old != new {
+                true => " class=\"warning\"",
+                false => "",
+            };
+            format!(
+                "<tr><td class=\"name-label\">{label}</td><td>{}</td><td{class}>{}</td></tr>",
+                shown(old),
+                shown(new)
+            )
+        })
+        .collect();
+    let url = |action: String| text(&esc_url(BarSite::admin_url(site, &action).as_bytes()));
+    let waiting = &replacing.waiting;
+    format!(
+        "<h2 class=\"update-from-upload-heading\">This {kind} is already installed.</h2><table class=\"update-from-upload-comparison\"><tbody><tr><th></th><th>{installed}</th><th>Uploaded</th></tr>{rows}</tbody></table><p class=\"update-from-upload-notice\">You are updating a {kind}. Be sure to <a href=\"https://developer.wordpress.org/advanced-administration/security/backup/\">back up your database and files</a> first.</p>\n<p>{} {}.</p>\n{}<form method=\"post\" action=\"{}\">\n<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"{}\" /><input type=\"hidden\" name=\"package\" value=\"{}\" />\n{PASSWORD}<p class=\"update-from-upload-actions\"><input type=\"submit\" name=\"overwrite-{kind}-submit\" id=\"overwrite-{kind}-submit\" class=\"button button-primary\" value=\"Replace {} with uploaded\" /> <a class=\"button\" href=\"{}\">Cancel and go back</a></p>\n</form>\n",
+        esc_html(waiting.name.as_bytes()),
+        esc_html(waiting.signed.as_bytes()),
+        asked_for(waiting),
+        url(format!("update.php?action=overwrite-{kind}")),
+        site.nonce(&format!("overwrite-{kind}")),
+        esc_attr(waiting.sha256.as_bytes()),
+        installed.to_lowercase(),
+        url(format!(
+            "update.php?action=upload-{kind}-cancel-overwrite&_wpnonce={}",
+            site.nonce(&format!("{kind}-upload-cancel-overwrite"))
+        )),
+    )
+}
+
+/// The field a confirmation takes the user's password in.
+const PASSWORD: &str = "<p><label for=\"pass\">Confirm with your password</label><br />\n<input type=\"password\" name=\"pwd\" id=\"pass\" class=\"regular-text\" autocomplete=\"current-password\" spellcheck=\"false\" required=\"required\" /></p>\n";
+
+/// What a waiting package asks for, never empty: at least its limits.
+fn asked_for(waiting: &Waiting) -> String {
+    let lines = waiting.asks.iter();
+    let lines = lines.map(|line| format!("<li>{}</li>\n", esc_html(line.as_bytes())));
+    format!(
+        "<p>It asks for:</p>\n<ul class=\"ul-disc\">\n{}</ul>\n",
+        lines.collect::<String>()
+    )
+}
+
 /// HyScribe's step before the install: what the package is and asks for,
 /// and the form that installs it with the user's password.
 fn confirmation(site: &dyn PostsSite, waiting: &Waiting) -> String {
-    // Never empty: a package always asks for its limits.
-    let asks = format!(
-        "<p>It asks for:</p>\n<ul class=\"ul-disc\">\n{}</ul>\n",
-        waiting
-            .asks
-            .iter()
-            .map(|line| format!("<li>{}</li>\n", esc_html(line.as_bytes())))
-            .collect::<String>()
-    );
+    let asks = asked_for(waiting);
     let action = BarSite::admin_url(site, "update.php?action=install-confirm");
     let cancel = BarSite::admin_url(site, "update.php?action=install-cancel");
     let nonce = site.nonce("install-cancel");
     let cancel = add_query_arg(&[(b"_wpnonce", Some(nonce.as_bytes()))], cancel.as_bytes());
     format!(
-        "<p>{} {}.</p>\n{asks}<p>Activating it on the Plugins screen approves what it asks for; until then it does not run.</p>\n<form method=\"post\" action=\"{}\">\n<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"{}\" /><input type=\"hidden\" name=\"package\" value=\"{}\" />\n<p><label for=\"pass\">Confirm with your password</label><br />\n<input type=\"password\" name=\"pwd\" id=\"pass\" class=\"regular-text\" autocomplete=\"current-password\" spellcheck=\"false\" required=\"required\" /></p>\n<p><input type=\"submit\" name=\"install-plugin-submit\" id=\"install-plugin-submit\" class=\"button button-primary\" value=\"Install Now\" /> <a href=\"{}\" class=\"button\">Cancel</a></p>\n</form>\n",
+        "<p>{} {}.</p>\n{asks}<p>Activating it on the Plugins screen approves what it asks for; until then it does not run.</p>\n<form method=\"post\" action=\"{}\">\n<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"{}\" /><input type=\"hidden\" name=\"package\" value=\"{}\" />\n{PASSWORD}<p><input type=\"submit\" name=\"install-plugin-submit\" id=\"install-plugin-submit\" class=\"button button-primary\" value=\"Install Now\" /> <a href=\"{}\" class=\"button\">Cancel</a></p>\n</form>\n",
         esc_html(waiting.name.as_bytes()),
         esc_html(waiting.signed.as_bytes()),
         text(&esc_url(action.as_bytes())),

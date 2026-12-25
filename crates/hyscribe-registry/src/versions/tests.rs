@@ -156,3 +156,28 @@ fn this_binary_s_own_version_keeps_its_numbers_before_a_pre_release_label() {
     assert_eq!(own("not.a.version"), [0, 0, 0]);
     assert_eq!(release("0.2.0-rc.1"), None);
 }
+
+#[test]
+fn only_a_later_dotted_number_is_newer() {
+    for (new, old) in [
+        ("0.2.0", "0.1.0"),
+        ("0.10.0", "0.9.9"),
+        ("1.0", "0.9.9"),
+        ("1.0.1", "1.0"),
+        ("18446744073709551615.0", "2.0"),
+    ] {
+        assert!(newer(new, old), "{new} {old}");
+        assert!(!newer(old, new), "{old} {new}");
+    }
+    for (new, old) in [
+        ("0.1.0", "0.1.0"),
+        ("0.2.0-rc.1", "0.1.0"),
+        ("0.2.0", "0.1.0-rc.1"),
+        ("+1.0", "0.1"),
+        ("1..0", "0.1"),
+        ("", "0.1"),
+        ("18446744073709551616", "1"),
+    ] {
+        assert!(!newer(new, old), "{new} {old}");
+    }
+}

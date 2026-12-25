@@ -1731,3 +1731,68 @@ fn an_account_is_stale_where_its_tables_changed_or_it_stopped() {
         ["hyscribe-test"]
     );
 }
+
+/// A package replaces only the installed extension of its id and kind, as
+/// `allowed` judges the two, and a refusal or a component that does not load
+/// leaves the old one whole.
+#[test]
+fn a_package_replaces_only_what_it_is_allowed_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    let plugins = dir.path().join("plugins");
+    let yes: &dyn Fn(&Installed, &Hyx) -> Result<(), String> = &|_, _| Ok(());
+    let newer = |text: &str| text.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+    let over = |kind, bytes: &[u8], allowed| {
+        let folder = match kind {
+            Kind::Plugin => &plugins,
+            Kind::Theme => &themes,
+        };
+        install_over((folder, &packages), bytes, Vouch::Unsigned, kind, allowed)
+    };
+    let (plugin, theme) = (package(&newer(MANIFEST)), theme_package(&newer(THEME)));
+    assert_eq!(
+        over(Kind::Plugin, &plugin, yes).unwrap_err(),
+        "hyscribe-test is not installed"
+    );
+    assert_eq!(
+        over(Kind::Theme, &theme, yes).unwrap_err(),
+        "hyscribe-theme is not installed"
+    );
+    assert!(!plugins.join("hyscribe-test").exists() && !themes.join("hyscribe-theme").exists());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let old = theme_package(THEME);
+    install_theme((&themes, &packages), &old, Vouch::Unsigned, &[]).unwrap();
+    assert_eq!(over(Kind::Plugin, &theme, yes).unwrap_err(), THEME_PACKAGE);
+    assert_eq!(over(Kind::Theme, &plugin, yes).unwrap_err(), PLUGIN_PACKAGE);
+
+    let version = |folder: &Path, id, kind| read(folder, id, kind).unwrap().manifest.version;
+    let no: &dyn Fn(&Installed, &Hyx) -> Result<(), String> = &|old, new| {
+        Err(format!(
+            "{} over {}",
+            new.manifest.version, old.manifest.version
+        ))
+    };
+    let broken = zip(&[
+        (manifest::FILE, newer(THEME).as_bytes(), false),
+        (COMPONENT, b"\0asm", false),
+    ]);
+    for (bytes, allowed) in [(&theme, no), (&broken, yes)] {
+        over(Kind::Theme, bytes, allowed).unwrap_err();
+        assert_eq!(version(&themes, "hyscribe-theme", Kind::Theme), "0.1.0");
+        let component = fs::read(themes.join("hyscribe-theme").join(COMPONENT));
+        assert_eq!(component.unwrap(), theme_component());
+        assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
+    }
+    assert_eq!(
+        over(Kind::Plugin, &plugin, no).unwrap_err(),
+        "0.2.0 over 0.1.0"
+    );
+    assert_eq!(version(&plugins, "hyscribe-test", Kind::Plugin), "0.1.0");
+
+    over(Kind::Plugin, &plugin, yes).unwrap();
+    over(Kind::Theme, &theme, yes).unwrap();
+    assert_eq!(version(&plugins, "hyscribe-test", Kind::Plugin), "0.2.0");
+    assert_eq!(version(&themes, "hyscribe-theme", Kind::Theme), "0.2.0");
+    let kept = packages.join(THEME_PACKAGES);
+    assert!(kept.join("hyscribe-theme-0.2.0.hyx").is_file());
+}

@@ -372,16 +372,36 @@ impl Test {
         (name, bytes): (&str, &[u8]),
         signature: Option<&str>,
     ) -> (StatusCode, String) {
-        let nonce = self.nonce("plugin-upload").await;
+        self.upload_as("plugin", (name, bytes), signature).await
+    }
+
+    /// The upload of a package of `kind` (`plugin` or `theme`).
+    async fn upload_as(
+        &self,
+        kind: &str,
+        (name, bytes): (&str, &[u8]),
+        signature: Option<&str>,
+    ) -> (StatusCode, String) {
+        let nonce = self.nonce(&format!("{kind}-upload")).await;
+        let (zip, sig) = (format!("{kind}zip"), format!("{kind}sig"));
         let mut fields: Vec<(&str, Option<&str>, &[u8])> = vec![
             ("_wpnonce", None, nonce.as_bytes()),
-            ("pluginzip", Some(name), bytes),
+            (&zip, Some(name), bytes),
         ];
         if let Some(signature) = signature {
-            fields.push(("pluginsig", Some("a.hyx.minisig"), signature.as_bytes()));
+            fields.push((&sig, Some("a.hyx.minisig"), signature.as_bytes()));
         }
-        self.post("/hs-admin/update?action=upload-plugin", &fields)
+        self.post(&format!("/hs-admin/update?action=upload-{kind}"), &fields)
             .await
+    }
+
+    /// The replacement of what is installed by the package with `sha256`.
+    async fn overwrite(&self, kind: &str, sha256: &str, password: &str) -> (StatusCode, String) {
+        let nonce = self.nonce(&format!("overwrite-{kind}")).await;
+        let body = format!("_wpnonce={nonce}&package={sha256}&pwd={password}");
+        let form = "application/x-www-form-urlencoded";
+        let uri = format!("/hs-admin/update?action=overwrite-{kind}");
+        self.post_body(&uri, form, body.into_bytes()).await
     }
 
     /// The confirmation of the package with `sha256` by `password`, with
@@ -698,9 +718,9 @@ async fn an_upload_installs_once_confirmed() {
     );
     let origin = std::fs::read_to_string(test.home().join("plugins/hyscribe-test/origin.txt"));
     assert!(origin.unwrap().starts_with("trusted "));
-    // Never over a plugin already there.
+    // The same version again replaces nothing.
     let (_, page) = upload().await;
-    let there = "<p>hyscribe-test is already installed; it is updated or deleted on the server";
+    let there = "<p>hyscribe-test 0.1.0 is installed and 0.1.0 is not newer; an older version is installed only on the server</p>";
     assert!(page.contains(there), "{page}");
 }
 
@@ -1495,8 +1515,12 @@ fn install_from_registry(test: &Test) {
 
 /// The version the installed test extension's manifest says.
 fn version_installed(test: &Test) -> String {
-    let manifest =
-        std::fs::read_to_string(test.home().join("plugins/hyscribe-test/hyscribe.ext.toml"));
+    version_of(test, "plugins/hyscribe-test")
+}
+
+/// The version the manifest in `folder` says.
+fn version_of(test: &Test, folder: &str) -> String {
+    let manifest = std::fs::read_to_string(test.home().join(folder).join("hyscribe.ext.toml"));
     let manifest = manifest.unwrap();
     let line = manifest
         .lines()
@@ -1988,4 +2012,392 @@ async fn granted_rows(config: &hyscribe_config::Database, sql: &str) -> i64 {
     let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
     let count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql.to_string()));
     count.fetch_one(&mut conn).await.unwrap()
+}
+
+/// The test theme's package at `version`, with `style`, signed by key 7.
+fn theme_at(version: &str, style: &str) -> (Vec<u8>, String) {
+    let manifest = include_str!("../../../../hyscribe-ext/guest/theme/hyscribe.ext.toml")
+        .replace("version = \"0.1.0\"", &format!("version = \"{version}\""));
+    let bytes = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest.as_bytes(), true),
+        ("extension.wasm", guest::theme(), true),
+        ("public/", b"", false),
+        ("public/style.css", style.as_bytes(), false),
+    ]);
+    let signature = signed(&bytes, 7, version).replace("hyscribe-test", "hyscribe-theme");
+    // The comment is signed, so it is made again for the theme's id.
+    let claim = signature
+        .lines()
+        .find_map(|line| line.strip_prefix("trusted comment: "));
+    let signature = Key(7).sign(&bytes, claim.unwrap());
+    (bytes, signature)
+}
+
+/// Installs a package signed by the trusted key 7, as the commands do.
+fn install_trusted(test: &Test, kind: hyscribe_ext::manifest::Kind, package: &(Vec<u8>, String)) {
+    use hyscribe_ext::installed;
+    let key = PublicKey::parse(&Key(7).public()).unwrap();
+    let signer = hyscribe_ext::origin::Signer::Trusted;
+    let vouch = installed::Vouch::Signed(signer, &key, package.1.as_bytes());
+    let home = test.home();
+    let packages = home.join("packages");
+    match kind {
+        hyscribe_ext::manifest::Kind::Plugin => {
+            installed::install((&home.join("plugins"), &packages), &package.0, vouch)
+        }
+        hyscribe_ext::manifest::Kind::Theme => {
+            installed::install_theme((&home.join("themes"), &packages), &package.0, vouch, &[])
+        }
+    }
+    .unwrap();
+}
+
+/// The part of `page` between two marks.
+fn between<'a>(page: &'a str, from: &str, to: &str) -> &'a str {
+    let (_, rest) = page.split_once(from).unwrap();
+    rest.split_once(to).unwrap().0
+}
+
+/// A plugin's newer package shows PHP's comparison, asks for the password
+/// and replaces the installed one; its cancel removes what waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_replaces_a_plugin_once_confirmed() {
+    let test = Test::new(ON).await;
+    let old = package();
+    let signature = signed(&old, 7, "0.1.0");
+    install_trusted(
+        &test,
+        hyscribe_ext::manifest::Kind::Plugin,
+        &(old, signature),
+    );
+    let bytes = package_at("0.2.0", false);
+    let signature = signed(&bytes, 7, "0.2.0");
+    let upload = || test.upload(("hyscribe-test.hyx", &bytes), Some(&signature));
+    let (status, page) = upload().await;
+    assert_eq!(status, StatusCode::OK);
+    let request = "POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/forms-0.4.0.zip";
+    let (_, php) = golden("x30over", request, "administrator");
+    let marks = (
+        "<h2 class=\"update-from-upload-heading\">",
+        "<tr><td class=\"name-label\">Plugin name",
+    );
+    assert_eq!(
+        between(&page, marks.0, marks.1),
+        between(&php, marks.0, marks.1)
+    );
+    let marks = ("<p class=\"update-from-upload-notice\">", "</p>");
+    assert_eq!(
+        between(&page, marks.0, marks.1),
+        between(&php, marks.0, marks.1)
+    );
+    for part in [
+        "<h1>Installing plugin from uploaded file: hyscribe-test.hyx</h1>",
+        "<tr><td class=\"name-label\">Plugin name</td><td>HyScribe Test</td><td>HyScribe Test</td></tr>",
+        "<tr><td class=\"name-label\">Version</td><td>0.1.0</td><td>0.2.0</td></tr>",
+        "<tr><td class=\"name-label\">Author</td><td>HyScribe</td><td>HyScribe</td></tr></tbody></table>",
+        "<p>hyscribe-test 0.2.0 is uploaded, signed by key ",
+        "<p>It asks for:</p>",
+        "name=\"pwd\" id=\"pass\"",
+        "value=\"Replace current with uploaded\"",
+        "action=upload-plugin-cancel-overwrite&#038;_wpnonce=",
+    ] {
+        assert!(page.contains(part), "{part}\n{page}");
+    }
+    assert_eq!(version_installed(&test), "0.1.0");
+    let sha = package_of(&page);
+
+    // The new plugin's confirmation does not replace.
+    let (_, page) = test.confirm(&sha, PASSWORD, None).await;
+    assert!(
+        page.contains("<p>hyscribe-test is already installed; "),
+        "{page}"
+    );
+    assert_eq!(version_installed(&test), "0.1.0");
+
+    upload().await;
+    let nonce = test.nonce("plugin-upload-cancel-overwrite").await;
+    let uri = format!("/hs-admin/update?action=upload-plugin-cancel-overwrite&_wpnonce={nonce}");
+    let response = send(&test.site, "GET", &uri, &test.cookies, None).await;
+    let to = location(response).await;
+    assert_eq!(to, "http://127.0.0.1:8081/hs-admin/plugin-install");
+    let (_, page) = test.overwrite("plugin", &sha, PASSWORD).await;
+    let gone = "<p>no package waits to be installed: upload it or choose it again</p>\n<p>Plugin update failed.</p>";
+    assert!(page.contains(gone), "{page}");
+
+    // A wrong password drops what waits.
+    for password in ["wrong", ""] {
+        upload().await;
+        let (_, page) = test.overwrite("plugin", &sha, password).await;
+        let said = "<p>the password is not yours: nothing was updated, upload the package again</p>\n<p>Plugin update failed.</p>";
+        assert!(page.contains(said), "{page}");
+        let (_, page) = test.overwrite("plugin", &sha, PASSWORD).await;
+        assert!(page.contains(gone), "{page}");
+    }
+    assert_eq!(version_installed(&test), "0.1.0");
+
+    upload().await;
+    let (status, page) = test.overwrite("plugin", &sha, PASSWORD).await;
+    assert_eq!(status, StatusCode::OK);
+    let request = "update.php?action=upload-plugin&package=%package%&overwrite=update-plugin&_wpnonce=%nonce:plugin-upload%";
+    let (_, php) = golden("x30over", request, "administrator");
+    let done = "<p>Updating the plugin&#8230;</p>\n<p>Removing the current plugin&#8230;</p>\n<p>Plugin updated successfully.</p>";
+    assert!(php.contains(done), "{php}");
+    assert!(page.contains(done), "{page}");
+    assert!(
+        page.contains("<h1>Updating Plugin: hyscribe-test 0.2.0</h1>"),
+        "{page}"
+    );
+    assert_eq!(version_installed(&test), "0.2.0");
+}
+
+/// A theme's newer package, from the Themes screen's link to the page after:
+/// PHP's comparison, the password, and the kept pages dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_replaces_a_theme_once_confirmed() {
+    use hyscribe_ext::manifest::Kind;
+    let test = Test::new(ON).await;
+    let (_, screen) = test.get("/hs-admin/themes").await;
+    assert!(!screen.contains("upgrade-theme"), "{screen}");
+    let style = "/*\nTheme Name: HyScribe Theme\n*/";
+    install_trusted(&test, Kind::Theme, &theme_at("0.1.0", style));
+    let site = Arc::try_unwrap(test.site).ok().unwrap();
+    let config = hyscribe_config::PageCache {
+        on: true,
+        ttl: 60,
+        max_size: 1 << 20,
+        cdn_ttl: None,
+    };
+    let kept = test.dir.path().join("cache");
+    let site = site.with_page_cache_in(&kept, config).unwrap();
+    let test = Test {
+        site: Arc::new(site),
+        ..test
+    };
+    let (_, screen) = test.get("/hs-admin/themes").await;
+    let (_, link) = screen
+        .split_once("update?action=upgrade-theme&#038;_wpnonce=")
+        .unwrap();
+    let (nonce, rest) = link.split_once('"').unwrap();
+    assert!(
+        rest.starts_with(" class=\"page-title-action\">Update Theme</a>"),
+        "{rest}"
+    );
+    let (status, form) = test
+        .get(&format!(
+            "/hs-admin/update?action=upgrade-theme&_wpnonce={nonce}"
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    for part in [
+        "<title>Update Theme &lsaquo;",
+        "<h1>Update Theme</h1>",
+        "update?action=upload-theme\">",
+        "name=\"themezip\"",
+        "name=\"themesig\"",
+    ] {
+        assert!(form.contains(part), "{part}\n{form}");
+    }
+
+    let new = style.replace("*/", "Author: <b>Us</b>\n*/");
+    let (bytes, signature) = theme_at("0.2.0", &new);
+    let upload = || test.upload_as("theme", ("t.hyx", &bytes), Some(&signature));
+    let (status, page) = upload().await;
+    assert_eq!(status, StatusCode::OK);
+    let request = "POST update.php?action=upload-theme _wpnonce=%nonce:theme-upload% themezip=@%work%/theme-0.2.0.zip";
+    let (_, php) = golden("x30over", request, "administrator");
+    let marks = (
+        "<h2 class=\"update-from-upload-heading\">",
+        "<tr><td class=\"name-label\">Version",
+    );
+    assert_eq!(
+        between(&page, marks.0, marks.1),
+        between(&php, marks.0, marks.1)
+    );
+    let marks = ("<p class=\"update-from-upload-notice\">", "</p>");
+    assert_eq!(
+        between(&page, marks.0, marks.1),
+        between(&php, marks.0, marks.1)
+    );
+    for part in [
+        "<title>Upload Theme &lsaquo;",
+        "<h1>Installing theme from uploaded file: t.hyx</h1>",
+        "<td>0.1.0</td><td>0.2.0</td>",
+        "<tr><td class=\"name-label\">Author</td><td>-</td><td class=\"warning\">&lt;b&gt;Us&lt;/b&gt;</td></tr>",
+        "value=\"Replace installed with uploaded\"",
+        "wp-menu-open menu-top menu-icon-appearance",
+    ] {
+        assert!(page.contains(part), "{part}\n{page}");
+    }
+    let sha = package_of(&page);
+    let nonce = test.nonce("theme-upload-cancel-overwrite").await;
+    let uri = format!("/hs-admin/update?action=upload-theme-cancel-overwrite&_wpnonce={nonce}");
+    let response = send(&test.site, "GET", &uri, &test.cookies, None).await;
+    let to = location(response).await;
+    assert_eq!(to, "http://127.0.0.1:8081/hs-admin/themes");
+    let (_, page) = test.overwrite("theme", &sha, PASSWORD).await;
+    let failed = "again</p>\n<p>Theme update failed.</p>\n<p><a href=\"http://127.0.0.1:8081/hs-admin/themes\">Go to Themes page</a></p>";
+    assert!(page.contains(failed), "{page}");
+    upload().await;
+    let (_, page) = test.overwrite("theme", &sha, "wrong").await;
+    assert!(page.contains("<p>Theme update failed.</p>"), "{page}");
+    assert_eq!(version_of(&test, "themes/hyscribe-theme"), "0.1.0");
+
+    // The parent stays the one the site switched to.
+    let (other, by) = theme_at("0.2.0", &style.replace("*/", "Template: other\n*/"));
+    let (_, page) = test.upload_as("theme", ("t.hyx", &other), Some(&by)).await;
+    let said = "<p>hyscribe-theme 0.2.0 has another parent theme, so it is installed only on the server</p>";
+    assert!(page.contains(said), "{page}");
+
+    upload().await;
+    std::fs::write(kept.join("pages/kept"), "a page of 0.1.0").unwrap();
+    let (status, page) = test.overwrite("theme", &sha, PASSWORD).await;
+    assert_eq!(status, StatusCode::OK);
+    let request = "update.php?action=upload-theme&package=%package%&overwrite=update-theme&_wpnonce=%nonce:theme-upload%";
+    let (_, php) = golden("x30over", request, "administrator");
+    let done = "<p>Updating the theme&#8230;</p>\n<p>Removing the old version of the theme&#8230;</p>\n<p>Theme updated successfully.</p>";
+    assert!(php.contains(done), "{php}");
+    assert!(page.contains(done), "{page}");
+    assert!(
+        page.contains("target=\"_parent\">Go to Themes page</a>"),
+        "{page}"
+    );
+    assert_eq!(version_of(&test, "themes/hyscribe-theme"), "0.2.0");
+    assert!(!kept.join("pages/kept").exists(), "the kept pages go");
+    assert!(test.files().iter().all(|file| !file.contains(".staged-")));
+}
+
+/// Each action that updates asks for its own nonce and capability where it
+/// acts: PHP's refusals, and nothing staged or replaced.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replacement_is_refused_without_its_nonce_or_capability() {
+    use hyscribe_ext::manifest::Kind;
+    let (bytes, signature) = theme_at("0.2.0", "/*\nTheme Name: T\n*/");
+    let form = "application/x-www-form-urlencoded";
+    let actions = [
+        (
+            "overwrite-plugin",
+            true,
+            "Sorry, you are not allowed to update plugins for this site.",
+        ),
+        (
+            "overwrite-theme",
+            true,
+            "Sorry, you are not allowed to update themes for this site.",
+        ),
+        (
+            "upgrade-theme",
+            false,
+            "Sorry, you are not allowed to update themes for this site.",
+        ),
+        (
+            "upload-plugin-cancel-overwrite",
+            false,
+            "Sorry, you are not allowed to install plugins on this site.",
+        ),
+        (
+            "upload-theme-cancel-overwrite",
+            false,
+            "Sorry, you are not allowed to install themes on this site.",
+        ),
+    ];
+    let nonces = [
+        "overwrite-plugin",
+        "overwrite-theme",
+        "upgrade-theme",
+        "plugin-upload-cancel-overwrite",
+        "theme-upload-cancel-overwrite",
+    ];
+    for on in [true, false] {
+        let test = Test::new(Setup { on, ..ON }).await;
+        install_trusted(
+            &test,
+            Kind::Theme,
+            &theme_at("0.1.0", "/*\nTheme Name: T\n*/"),
+        );
+        if on {
+            let (_, page) = test
+                .upload_as("theme", ("t.hyx", &bytes), Some(&signature))
+                .await;
+            assert!(page.contains("Replace installed with uploaded"), "{page}");
+        }
+        let staged = test.files();
+        let ask = async |action: &str, post: bool, nonce: &str| {
+            let uri = format!("/hs-admin/update?action={action}");
+            if !post {
+                return test.get(&format!("{uri}&_wpnonce={nonce}")).await;
+            }
+            let body = format!("_wpnonce={nonce}&package={}&pwd={PASSWORD}", sha256(&bytes));
+            test.post_body(&uri, form, body.into_bytes()).await
+        };
+        for (n, (action, post, denied)) in actions.into_iter().enumerate() {
+            if on {
+                // Another action's nonce, and none.
+                let other = test.nonce(nonces[(n + 1) % nonces.len()]).await;
+                for nonce in [other.as_str(), ""] {
+                    let (status, page) = ask(action, post, nonce).await;
+                    assert_eq!(status, StatusCode::FORBIDDEN, "{action}");
+                    assert!(
+                        page.contains("The link you followed has expired."),
+                        "{page}"
+                    );
+                }
+            } else {
+                let nonce = test.nonce(nonces[n]).await;
+                let (status, page) = ask(action, post, &nonce).await;
+                assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{action}");
+                assert!(page.contains(denied), "{action}\n{page}");
+            }
+            // The other method is none of the action's.
+            let nonce = test.nonce(nonces[n]).await;
+            let (status, _) = ask(action, !post, &nonce).await;
+            assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{action}");
+        }
+        assert_eq!(test.files(), staged);
+        assert_eq!(version_of(&test, "themes/hyscribe-theme"), "0.1.0");
+        let (status, page) = match on {
+            true => {
+                let fields: [(&str, Option<&str>, &[u8]); 1] =
+                    [("themezip", Some("t.hyx"), &bytes)];
+                test.post("/hs-admin/update?action=upload-theme", &fields)
+                    .await
+            }
+            false => {
+                test.upload_as("theme", ("t.hyx", &bytes), Some(&signature))
+                    .await
+            }
+        };
+        let (request, role) = match on {
+            true => (
+                "POST update.php?action=upload-theme themezip=@%work%/theme-0.2.0.zip",
+                "administrator",
+            ),
+            false => (
+                "POST update.php?action=upload-theme _wpnonce=%nonce:theme-upload% themezip=@%work%/theme-0.2.0.zip",
+                "editor",
+            ),
+        };
+        let (php_status, php) = golden("x30over", request, role);
+        assert_eq!((status.as_str(), page), (php_status.as_str(), php));
+        if !on {
+            continue;
+        }
+        let request = "POST update.php?action=upload-theme _wpnonce=%nonce:theme-upload% themezip=@%work%/hyscribe-forms.hyx";
+        let (php_status, php) = golden("x30over", request, "administrator");
+        let php = php.replace("Only .zip archives", "Only .hyx packages");
+        let (status, page) = test
+            .upload_as("theme", ("t.zip", &bytes), Some(&signature))
+            .await;
+        assert_eq!((status.as_str(), page), (php_status.as_str(), php));
+        // A theme's upload never installs a new one, nor a plugin.
+        std::fs::remove_dir_all(test.home().join("themes/hyscribe-theme")).unwrap();
+        let (_, page) = test
+            .upload_as("theme", ("t.hyx", &bytes), Some(&signature))
+            .await;
+        assert!(
+            page.contains("<p>hyscribe-theme is not installed: "),
+            "{page}"
+        );
+        assert!(page.contains("<p>Theme update failed.</p>"), "{page}");
+        assert!(!test.home().join("themes/hyscribe-theme").exists());
+    }
 }

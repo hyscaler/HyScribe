@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: An upload replaces an installed plugin or theme
+
+- With `EXTENSION_BROWSER_INSTALL=on`, a signed package of something already installed gets WordPress's "This plugin is already installed" comparison (and the theme's), then replaces it once the administrator confirms with their password. The Themes screen links to the form that takes a theme's package
+- Stricter than WordPress: only a later version, only from who signed the installed one, never one that would stop what runs or that names another parent theme (ADR 0024's 2026-12-25 amendment)
+- A replacement and a registry update made from the browser drop the page cache
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

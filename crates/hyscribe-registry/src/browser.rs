@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Browser installs (ADR 0024's 2026-12-09 amendment): a verified package
-//! waits as `packages/.staged-<user>.hyx` until a second request installs it.
+//! Browser installs (ADR 0024's 2026-12-09 amendment) and replacements by an
+//! uploaded package (2026-12-25): a verified package waits as
+//! `packages/.staged-<user>.hyx` until a second request puts it in place.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use hyscribe_ext::hyx::{Hyx, MAX_TOTAL};
-use hyscribe_ext::installed::{self, Vouch, read_at_most};
+use hyscribe_ext::installed::{self, Installed, Vouch, read_at_most};
 use hyscribe_ext::manifest::{self, Kind, Manifest};
-use hyscribe_ext::origin::Signer;
+use hyscribe_ext::origin::{self, Signer};
 use hyscribe_ext::signature::{self, MAX_BYTES, PublicKey, Signature};
 
 use crate::index::Index;
-use crate::install::{Site, asks, fetched};
+use crate::install::{Site, asks, fetched, stops};
 use crate::remote::Remote;
-use crate::{kept, local};
+use crate::{kept, local, versions};
 
 /// How long a staged package waits for its confirmation, in seconds.
 pub const STAGED_FOR: u64 = 3600;
@@ -57,7 +58,15 @@ pub struct Staged {
     pub sha256: String,
     /// What it asks for, as lines.
     pub asks: Vec<String>,
+    /// The installed extension it would replace, if any.
+    pub over: Option<Installed>,
+    /// Its `public/style.css`, a theme's headers.
+    pub style: Vec<u8>,
 }
+
+/// What the site asks of a package that replaces an installed extension,
+/// beyond [`replaceable`].
+pub type Check<'a> = &'a dyn Fn(&Installed, &Hyx) -> Result<(), String>;
 
 /// The plugins of the kept `index` with a version for an SDK this binary
 /// links, in its order: id, the newest such SDK, and its version.
@@ -75,23 +84,30 @@ pub fn listed(index: &Index) -> Vec<(&str, &str, &str)> {
     offered.collect()
 }
 
-/// Verifies an upload as `hyscribe plugin install <file>` does, against a
-/// current key list, and stages it in place of what `user` staged before,
-/// which a refusal also removes.
+/// Verifies an upload of `kind` as `hyscribe plugin install <file>` does,
+/// against a current key list, and stages it in place of what `user` staged
+/// before, which a refusal also removes. A plugin may be new; a theme only
+/// replaces, as [`replaceable`] and `check` allow.
 pub async fn stage_upload(
     remote: Option<&Remote<'_>>,
     site: &Site<'_>,
     trusted: &[PublicKey],
     user: u64,
     (bytes, file): (&[u8], &[u8]),
+    (kind, check): (Kind, Check<'_>),
 ) -> Result<Staged, String> {
     discard(site.home, user);
     current(remote, site, trusted, file).await?;
     let (signer, key, claim) =
         local::vouched(site.home, (trusted, site.roots), (bytes, file), site.now)?;
-    let manifest = Hyx::read(bytes)?.manifest;
-    if manifest.kind != Kind::Plugin {
-        return Err(installed::THEME_PACKAGE.into());
+    let hyx = Hyx::read(bytes)?;
+    let manifest = &hyx.manifest;
+    if manifest.kind != kind {
+        let wrong = match kind {
+            Kind::Plugin => installed::THEME_PACKAGE,
+            Kind::Theme => installed::PLUGIN_PACKAGE,
+        };
+        return Err(wrong.into());
     }
     if (&claim.id, &claim.version, &claim.sdk) != (&manifest.id, &manifest.version, &manifest.sdk) {
         return Err(format!(
@@ -99,14 +115,29 @@ pub async fn stage_upload(
             claim.id, claim.version, claim.sdk
         ));
     }
-    stage(
+    let over = installed::read(&folder(site.home, kind), &manifest.id, kind);
+    match (&over, kind) {
+        (Some(old), _) => {
+            replaceable(old, manifest, (signer, &key.id()))?;
+            check(old, &hyx)?;
+        }
+        (None, Kind::Plugin) => absent(site.home, &manifest.id)?,
+        (None, Kind::Theme) => {
+            return Err(format!(
+                "{} is not installed: an upload here only updates a theme, and a new one is installed on the server with `hyscribe theme install <file>`",
+                manifest.id
+            ));
+        }
+    }
+    let staged = stage(
         site,
         user,
         Source::Upload,
         (bytes, file),
         (signer, &key),
-        manifest,
-    )
+        hyx,
+    )?;
+    Ok(Staged { over, ..staged })
 }
 
 /// Fetches and verifies `name` as `hyscribe plugin install <name>` does, and
@@ -127,7 +158,7 @@ pub async fn stage_registry(
         Source::Registry,
         (&got.bytes, &got.file),
         signed,
-        got.manifest,
+        Hyx::read(&got.bytes)?,
     )
 }
 
@@ -143,18 +174,129 @@ pub async fn install_staged(
 ) -> Result<Manifest, String> {
     let packages = site.home.join("packages");
     let path = staged(&packages, user);
-    let done = staged_install(remote, site, trusted, &path, sha256).await;
+    let verified = verified(remote, site, trusted, &path, sha256).await;
     remove(&packages, user);
-    done
+    let verified = verified?;
+    absent(site.home, &Hyx::read(&verified.bytes)?.manifest.id)?;
+    let plugins = site.home.join("plugins");
+    installed::install_new((&plugins, &packages), &verified.bytes, verified.vouch())
 }
 
-async fn staged_install(
+/// Puts `user`'s staged upload in place of the installed extension, verified
+/// and judged again under the folder's lock; the staged files always go.
+pub async fn replace_staged(
+    remote: Option<&Remote<'_>>,
+    site: &Site<'_>,
+    trusted: &[PublicKey],
+    (user, sha256): (u64, &str),
+    (kind, check): (Kind, Check<'_>),
+) -> Result<Manifest, String> {
+    let packages = site.home.join("packages");
+    let path = staged(&packages, user);
+    let verified = verified(remote, site, trusted, &path, sha256).await;
+    remove(&packages, user);
+    let verified = verified?;
+    if verified.from != Source::Upload {
+        return Err("only an uploaded package replaces what is installed".into());
+    }
+    let key = verified.key.id();
+    let allowed = |old: &Installed, new: &Hyx| {
+        replaceable(old, &new.manifest, (verified.signer, &key))?;
+        check(old, new)
+    };
+    installed::install_over(
+        (&folder(site.home, kind), &packages),
+        &verified.bytes,
+        verified.vouch(),
+        kind,
+        &allowed,
+    )
+}
+
+/// `plugins/` or `themes/` of `home`.
+fn folder(home: &Path, kind: Kind) -> PathBuf {
+    home.join(match kind {
+        Kind::Plugin => "plugins",
+        Kind::Theme => "themes",
+    })
+}
+
+/// Why the package of `new`, signed by `signer`'s `key`, may not replace
+/// `old` from the browser (ADR 0024's 2026-12-25 amendment).
+fn replaceable(
+    old: &Installed,
+    new: &Manifest,
+    (signer, key): (Signer, &str),
+) -> Result<(), String> {
+    let (id, version) = (&new.id, &old.manifest.version);
+    let same = match origin::read(&old.folder)?.and_then(|origin| origin.signer) {
+        Some((Signer::Trusted, by)) => signer == Signer::Trusted && by == key,
+        Some((Signer::Registry | Signer::Signed, _)) => signer != Signer::Trusted,
+        None => false,
+    };
+    if !same {
+        return Err(format!(
+            "the {id} installed was not signed by who signed this package, so it is replaced only on the server"
+        ));
+    }
+    if !versions::newer(&new.version, version) {
+        return Err(format!(
+            "{id} {version} is installed and {} is not newer; an older version is installed only on the server",
+            new.version
+        ));
+    }
+    if new.replaces != old.manifest.replaces {
+        return Err(format!(
+            "{id} {} stands in for another plugin file, so it is installed only on the server",
+            new.version
+        ));
+    }
+    let stops = match new.kind {
+        Kind::Plugin => stops(old, new),
+        // A theme is approved whole, so any difference stops it.
+        Kind::Theme => {
+            let settled = &old.manifest;
+            let same = (&new.grants, &new.limits, &new.requires)
+                == (&settled.grants, &settled.limits, &settled.requires);
+            let differs = old.approved && !same;
+            Vec::from_iter(differs.then(|| "permissions other than those approved".into()))
+        }
+    };
+    if !stops.is_empty() {
+        return Err(format!(
+            "{id} {} would stop, as it requires {}; it is installed only on the server",
+            new.version,
+            stops.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// A staged package read back and verified again.
+struct Verified {
+    from: Source,
+    bytes: Vec<u8>,
+    /// Its signature file.
+    file: Vec<u8>,
+    signer: Signer,
+    key: PublicKey,
+}
+
+impl Verified {
+    fn vouch(&self) -> Vouch<'_> {
+        Vouch::Signed(self.signer, &self.key, &self.file)
+    }
+}
+
+/// The package staged at `path`, in time, whose SHA-256 is `sha256`, verified
+/// again against a current key list.
+async fn verified(
     remote: Option<&Remote<'_>>,
     site: &Site<'_>,
     trusted: &[PublicKey],
     path: &Path,
     sha256: &str,
-) -> Result<Manifest, String> {
+) -> Result<Verified, String> {
     let read = |suffix: &str, max: u64| {
         let bytes = read_at_most(&with(path, suffix), max).ok();
         bytes.filter(|bytes| bytes.len() as u64 <= max)
@@ -181,11 +323,13 @@ async fn staged_install(
         (Source::Registry, Signer::Signed) => Signer::Registry,
         (Source::Registry, _) => return Err("the registry did not sign it".into()),
     };
-    let manifest = Hyx::read(&bytes)?.manifest;
-    absent(site.home, &manifest.id)?;
-    let plugins = site.home.join("plugins");
-    let vouch = Vouch::Signed(signer, &key, &file);
-    installed::install_new((&plugins, &site.home.join("packages")), &bytes, vouch)
+    Ok(Verified {
+        from: from.0,
+        bytes,
+        file,
+        signer,
+        key,
+    })
 }
 
 /// Before a registry key's signature `file` vouches for an upload, the key
@@ -243,9 +387,8 @@ fn stage(
     from: Source,
     (bytes, file): (&[u8], &[u8]),
     (signer, key): (Signer, &PublicKey),
-    manifest: Manifest,
+    hyx: Hyx,
 ) -> Result<Staged, String> {
-    absent(site.home, &manifest.id)?;
     let packages = site.home.join("packages");
     expire(&packages, site.now);
     let path = staged(&packages, user);
@@ -259,8 +402,10 @@ fn stage(
         return Err(format!("cannot write {}: {e}", packages.display()));
     }
     Ok(Staged {
-        asks: asks(&manifest),
-        manifest,
+        asks: asks(&hyx.manifest),
+        style: hyx.file("public/style.css").unwrap_or_default().to_vec(),
+        over: None,
+        manifest: hyx.manifest,
         from,
         signer,
         key: key.id(),
@@ -268,8 +413,8 @@ fn stage(
     })
 }
 
-/// Refuses an id a plugin's folder already has: the browser installs, it
-/// never updates or replaces.
+/// Refuses an id a plugin's folder already has, for an install, which never
+/// replaces.
 fn absent(home: &Path, id: &str) -> Result<(), String> {
     if !manifest::slug(id) {
         return Err(format!("{id} is not a plugin's name"));

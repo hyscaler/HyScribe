@@ -93,11 +93,23 @@ impl Versions {
 
 /// A HyScribe release number, three decimal numbers: `0.1.0`.
 pub fn release(text: &str) -> Option<[u64; 3]> {
+    numbers(text)?.try_into().ok()
+}
+
+/// Decimal numbers between dots; none for anything else.
+fn numbers(text: &str) -> Option<Vec<u64>> {
     let numbers = text.split('.').map(|n| {
         let digits = n.bytes().all(|b| b.is_ascii_digit());
         n.parse().ok().filter(|_| digits)
     });
-    numbers.collect::<Option<Vec<u64>>>()?.try_into().ok()
+    numbers.collect()
+}
+
+/// Whether the version `new` comes after `old`, both dotted numbers. One with
+/// anything else in it (`1.0-beta`) is never newer.
+pub fn newer(new: &str, old: &str) -> bool {
+    let both = numbers(new).zip(numbers(old));
+    both.is_some_and(|(new, old)| new > old)
 }
 
 /// This binary's own version as a release number: the numbers before a

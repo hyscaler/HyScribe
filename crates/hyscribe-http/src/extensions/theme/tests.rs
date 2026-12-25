@@ -4747,6 +4747,75 @@ fn a_remote_script_is_registered_only_for_the_page_its_host_is_approved_for() {
     assert_eq!(front.asset_call(&is), Ok(Value::Bool(true)));
 }
 
+/// `reference/editor-style/golden.sh`.
+const EDITOR_STYLE: &str = include_str!("../../../tests/golden/editor-style.tsv");
+
+/// Copies the folder `from` into `to`.
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        match entry.file_type().unwrap().is_dir() {
+            true => copy_folder(&entry.path(), &target),
+            false => drop(std::fs::copy(entry.path(), target).unwrap()),
+        }
+    }
+}
+
+/// The stylesheets of `add_editor_style()` reach the block editor as
+/// `get_block_editor_theme_styles()` gives them: files of the theme or its
+/// parent that exist, in order, with the theme's support `editor-styles`
+/// and none from another site.
+#[tokio::test(flavor = "multi_thread")]
+async fn editor_styles_are_the_theme_s_files_as_php_gives_them() {
+    let themes = tempfile::tempdir().unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = source.join("../../reference/editor-style/themes");
+    for slug in ["hs-editor", "hs-editor-child"] {
+        copy_folder(&source.join(slug), &themes.path().join(slug).join("public"));
+    }
+    let mut cases = 0;
+    for stylesheet in ["hs-editor", "hs-editor-child"] {
+        let options = format!("template=hs-editor&stylesheet={stylesheet}");
+        let site = site_on(&hyscribe_testkit::fixture_database(), &options).await;
+        let folder = themes.path().to_path_buf();
+        cases += tokio::task::spawn_blocking(move || {
+            let mut cases = 0;
+            for line in EDITOR_STYLE.lines() {
+                let fields: Vec<&str> = line.split('\t').collect();
+                let &[name, sheet, _, supports, styles, php] = fields.as_slice() else {
+                    panic!("{line}");
+                };
+                if sheet != site.option("stylesheet") {
+                    continue;
+                }
+                let theme = Theme::default();
+                theme.for_site(&site);
+                theme.in_folders(&folder, &folder);
+                if supports == "1" {
+                    theme.support("editor-styles");
+                }
+                let files = styles.split(',').filter(|file| !file.is_empty());
+                let files: Vec<String> = files.map(String::from).collect();
+                theme.answer(&ThemeCall::EditorStyle(files)).unwrap();
+                let made: Vec<String> = theme
+                    .editor_styles("%site%")
+                    .iter()
+                    .map(|(css, base)| format!("{}@{base}", hyscribe_phpser::bin2hex(css)))
+                    .collect();
+                assert_eq!(made.join(";"), php, "{name}");
+                cases += 1;
+            }
+            cases
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(cases, 8);
+    assert!(Theme::default().editor_styles("%site%").is_empty());
+}
+
 /// A page's style helpers answer as PHP does: a style of an extension is
 /// deregistered once, a handle no one registered is refused, and a
 /// `wp_style_is()` status that WordPress has none for is not served; the

@@ -129,6 +129,9 @@ impl Site for Empty {
     fn register_asset(&self, _: &str, _: &Asset) -> Result<(), String> {
         Err("read only".into())
     }
+    fn register_remote_asset(&self, _: &str, _: &Asset, _: bool, _: bool) -> Result<(), String> {
+        Err("read only".into())
+    }
     fn enqueue(&self, _: AssetKind, _: &str) -> Result<(), String> {
         Err("read only".into())
     }

@@ -123,3 +123,32 @@ fn image_dimensions_are_the_registered_sizes() {
     assert_eq!(thumbnail.get_str("height"), Some(&Value::Int(5)));
     assert_eq!(thumbnail.get_str("crop"), Some(&Value::Bool(true)));
 }
+
+/// The stylesheets an extension theme's `add_editor_style()` named are the
+/// editor's `theme` styles, each with its base URL and not marked global,
+/// among the bundled theme's own.
+#[test]
+fn an_extension_theme_s_editor_styles_join_the_settings() {
+    let styles = |role: &'static str| {
+        let settings = styles(&crate::tests::Role(role));
+        settings.as_array().unwrap_or_default().to_vec()
+    };
+    let plain = styles("default:administrator");
+    let mut given = styles("estyle:administrator");
+    let at = given
+        .iter()
+        .position(|(_, style)| {
+            style
+                .get_str("css")
+                .is_some_and(|css| css.to_php_string() == b".x{}")
+        })
+        .unwrap();
+    let (_, added) = given.remove(at);
+    assert_eq!(added.get_str("css").unwrap().to_php_string(), b".x{}");
+    let base = added.get_str("baseURL").unwrap().to_php_string();
+    assert_eq!(base, b"http://wp.test/e.css");
+    let kind = added.get_str("__unstableType").unwrap().to_php_string();
+    assert_eq!(kind, b"theme");
+    assert_eq!(added.get_str("isGlobalStyles"), Some(&Value::Bool(false)));
+    assert_eq!(given.len(), plain.len());
+}

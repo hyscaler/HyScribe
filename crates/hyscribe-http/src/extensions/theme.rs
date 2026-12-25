@@ -282,6 +282,8 @@ struct State {
     admin: bool,
     /// `add_theme_support()`'s features, in the order added.
     supports: Vec<String>,
+    /// `$editor_styles`: the files `add_editor_style()` named, in order.
+    editor_styles: Vec<String>,
     /// The active theme's stylesheet and template, whose packages are
     /// served under `themes/`.
     themes: [String; 2],
@@ -467,6 +469,30 @@ impl Theme {
         let mut state = lock(&self.0);
         state.plugins = Some(plugins.to_path_buf());
         state.folder = Some(themes.to_path_buf());
+    }
+
+    /// `get_block_editor_theme_styles()` of the files `add_editor_style()`
+    /// named, where the theme supports `editor-styles`: each file of the
+    /// theme or its parent that exists, with its contents and its address
+    /// under `site_url`. An address of another site is not fetched, so it
+    /// adds none.
+    pub(crate) fn editor_styles(&self, site_url: &str) -> Vec<(Vec<u8>, String)> {
+        let state = lock(&self.0);
+        let Some(root) = state.folder.as_ref() else {
+            return Vec::new();
+        };
+        let supported = state.supports.iter().any(|known| known == "editor-styles");
+        let styles = state.editor_styles.iter().filter(|_| supported);
+        let found = styles.filter_map(|style| {
+            let path = asset_path(&state, &state.themes[0], style);
+            let (_, rest) = path.split_once('/')?;
+            let (slug, file) = rest.split_once('/')?;
+            let at = root.join(slug).join("public").join(file);
+            let limit = hyscribe_ext::MAX_PUBLIC_FILE as u64;
+            let css = hyscribe_ext::installed::read_at_most(&at, limit).ok()?;
+            Some((css, format!("{site_url}/wp-content/{path}")))
+        });
+        found.collect()
     }
 
     /// The `posts_per_page` option as the request's site stores it.
@@ -793,8 +819,9 @@ impl Theme {
             ThemeCall::ThumbnailSize(width, height, crop) => {
                 self.image_size("post-thumbnail", (*width, *height), crop)
             }
-            ThemeCall::EditorStyle(_) => {
+            ThemeCall::EditorStyle(files) => {
                 self.support("editor-style");
+                lock(&self.0).editor_styles.extend(files.iter().cloned());
                 Ok(Value::Null)
             }
             ThemeCall::ContentWidth(width) => {

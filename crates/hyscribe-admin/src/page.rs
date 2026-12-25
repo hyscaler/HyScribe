@@ -148,6 +148,11 @@ pub trait PageSite: BarSite + Urls {
     /// What the extensions' `admin_enqueue_scripts` callbacks registered
     /// and enqueued, added to `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
+    /// The stylesheets an extension theme's `add_editor_style()` named that
+    /// the block editor loads, each the CSS and the address it is served at.
+    fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
+        Vec::new()
+    }
     /// What an extension's `wp_enqueue_media()` (SDK 0.9) adds: the data of
     /// the media scripts it enqueued, set on `assets`, and the media
     /// templates the footer prints; empty when none called it.

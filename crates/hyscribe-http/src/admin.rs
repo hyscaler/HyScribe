@@ -818,6 +818,11 @@ impl PageSite for Admin<'_> {
     fn entity_modules(&self) -> Vec<String> {
         crate::rest::entity_modules(self.reads, self.user.id)
     }
+    fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
+        let url = self.reads.site_url();
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.theme.editor_styles(&url))
+    }
     fn extension_assets(&self, assets: &mut hyscribe_admin::assets::Assets, styles: bool) {
         if let Some(running) = &self.site.running {
             running.theme.admin_assets(assets, styles);

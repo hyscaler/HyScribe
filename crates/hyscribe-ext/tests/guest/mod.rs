@@ -235,6 +235,9 @@ impl Site for Quiet {
     fn register_asset(&self, _: &str, _: &Asset) -> Result<(), String> {
         Ok(())
     }
+    fn register_remote_asset(&self, _: &str, _: &Asset, _: bool, _: bool) -> Result<(), String> {
+        Ok(())
+    }
     fn enqueue(&self, _: AssetKind, _: &str) -> Result<(), String> {
         Ok(())
     }

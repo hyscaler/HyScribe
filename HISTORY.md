@@ -4,6 +4,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-25: Block assets and block hooks for extensions
 
+- The files an extension theme's `add_editor_style()` names, with the theme's `editor-styles` support, are the block editor's theme styles as `get_block_editor_theme_styles()` gives them, the theme's before its parent's (`reference/editor-style/golden.sh`).
 - An extension may load scripts and styles of another site over https from the hosts of `[assets] remote_hosts` (hs-admin: `remote_admin_hosts`, an item of its own), each an unchecked item the administrator approves, with the URL read as a redirect location is and an unapproved one refused at the call (ADR 0040, Proposed).
 - A block type from an extension's `block.json` registers its `file:` styles, scripts and modules under the handles PHP generates and enqueues them where the block renders, dropping them when the block prints nothing; small block styles are inlined up to 40000 bytes, smallest first. A script's `.asset.php` is code and is not read, so a file has no dependencies of its own.
 - `wp_print_styles( $handles )` prints an extension's styles where a template calls it, once each, as PHP does (`reference/inline-styles/print-golden.php`).

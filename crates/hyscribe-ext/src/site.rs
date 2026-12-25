@@ -620,13 +620,11 @@ pub trait Site: Send + Sync {
     /// where the context asking is not approved.
     fn register_remote_asset(
         &self,
-        _slug: &str,
-        _asset: &Asset,
-        _front: bool,
-        _admin: bool,
-    ) -> Result<(), String> {
-        Err("scripts and styles of another site are not served here".into())
-    }
+        slug: &str,
+        asset: &Asset,
+        front: bool,
+        admin: bool,
+    ) -> Result<(), String>;
     /// `wp_enqueue_script( $handle )` or `wp_enqueue_style( $handle )`.
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String>;
     /// `wp_add_inline_script()` or `wp_add_inline_style()`.

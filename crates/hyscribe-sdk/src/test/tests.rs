@@ -1938,6 +1938,7 @@ fn a_plugin_reads_the_page_and_escapes() {
             text("a"),
         ),
         ("strip_shortcodes[Text(\"[gallery]a\")]", text("a")),
+        ("do_shortcode[Text(\"[ext]a[/ext]\")]", text("<b>a</b>")),
         ("get_the_excerpt[Int(5)]", text("Five")),
         ("wp_hash[Text(\"d\")]", text("0123")),
         ("wp_hash[Text(\"d\"), Text(\"own\")]", text("4567")),
@@ -1978,6 +1979,8 @@ fn a_plugin_reads_the_page_and_escapes() {
     let stripped = format::wp_strip_all_tags("<b>a</b>", true);
     assert_eq!(stripped, Ok("a".into()));
     assert_eq!(format::strip_shortcodes("[gallery]a"), Ok("a".into()));
+    let expanded = format::do_shortcode("[ext]a[/ext]");
+    assert_eq!(expanded, Ok("<b>a</b>".into()));
     assert_eq!(format::get_the_excerpt(5), Ok("Five".into()));
     let far = SdkError::Invalid(format!("no post {}", u64::MAX));
     assert_eq!(format::get_the_excerpt(u64::MAX), Err(far));

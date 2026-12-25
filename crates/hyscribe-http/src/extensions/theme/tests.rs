@@ -5815,7 +5815,7 @@ async fn sidebars_and_meta_follow_their_arguments() {
     assert!(shown.contains("archives-dropdown-2") && shown.ends_with("</li>\n</div>"));
     assert_eq!(
         answers[10..17],
-        ["", "", &unserved, &unserved, &unserved, "", &unserved]
+        ["", "", "", &unserved, &unserved, "", &unserved]
     );
     assert_eq!(answers[17], "Ok(Null)");
     assert_eq!(answers[18..], vec![unserved.clone(); answers.len() - 18]);
@@ -7383,6 +7383,18 @@ async fn title_tags_print_or_answer_by_display() {
         assert_eq!(answers[4], unserved, "{name}");
         assert_eq!(answers[5], title.as_bytes(), "{name}");
     }
+}
+
+/// The widgets ask the theme for an html5 kind: only one it added.
+#[test]
+fn html5_kinds_are_the_themes_own() {
+    let theme = Theme::new(false);
+    assert!(!theme.html5_supports("navigation-widgets"));
+    theme.classic();
+    assert!(!theme.html5_supports("navigation-widgets"));
+    theme.answer(&html5(&["navigation-widgets"])).unwrap();
+    assert!(theme.html5_supports("navigation-widgets"));
+    assert!(!theme.html5_supports("script"));
 }
 
 /// `is_admin_bar_showing()` answers for the page's viewer: shown to a user

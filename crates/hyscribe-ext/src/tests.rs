@@ -44,6 +44,10 @@ pub(crate) struct TestSite {
     served: Mutex<Option<Opened>>,
     /// Its account calls fail.
     failing: AtomicBool,
+    /// The request whose shortcodes `do_shortcode()` expands, one for each
+    /// word of the content, and what each answered.
+    nest: Mutex<Option<std::sync::Weak<crate::request::Shared>>>,
+    nested: Mutex<Vec<bool>>,
 }
 
 fn text(s: &str) -> Value {
@@ -760,6 +764,32 @@ impl Site for TestSite {
                 let content = String::from_utf8_lossy(content);
                 fails(&content)?;
                 text(&format!("{content} {}", tags.join(",")))
+            }
+            ContextCall::DoShortcode(content) => {
+                let content = String::from_utf8_lossy(content);
+                fails(&content)?;
+                let Some(shared) = held(&self.nest).as_ref().and_then(std::sync::Weak::upgrade)
+                else {
+                    return Ok(text(&format!("done {content}")));
+                };
+                let request = Request(shared);
+                let words: Vec<&str> = content.split_whitespace().collect();
+                let mut answers = Vec::new();
+                for (at, word) in words.iter().enumerate() {
+                    // `nest` takes the words after it as its own content.
+                    let inner = match *word {
+                        "nest" => text(&words.get(at + 1..).unwrap_or_default().join(" ")),
+                        _ => Value::Null,
+                    };
+                    let asked = [(Key::String((*word).into()), text("40"))];
+                    let atts = Value::Array(asked.into_iter().collect());
+                    answers.push(request.shortcode("ext", atts, inner));
+                    if *word == "nest" {
+                        break;
+                    }
+                }
+                held(&self.nested).extend(answers.iter().map(Option::is_some));
+                text(&format!("{} done", answers.len()))
             }
             ContextCall::Hash(data, scheme) => {
                 text(&format!("{} under {scheme}", String::from_utf8_lossy(data)))
@@ -2494,6 +2524,22 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         Some(text(r#"<b class="ext-code">{"id":5}|"inner"|"ext"</b>"#))
     );
     assert_eq!(request.shortcode("gallery", Value::Null, Value::Null), None);
+    // Its content handed to the site's `do_shortcode()`, or an error that
+    // leaves the tag as written.
+    let nest = Value::Array(vec![(Key::String("nest".into()), Value::Int(1))]);
+    assert_eq!(
+        request.shortcode("ext", nest.clone(), text("[ext]")),
+        Some(text("<u>done [ext]</u>"))
+    );
+    assert_eq!(
+        request.shortcode("ext", nest.clone(), Value::Null),
+        Some(text("<u>done </u>"))
+    );
+    let large = Value::String(vec![b'a'; (8 << 20) + 1]);
+    let other = loaded.request(&TestSite::new());
+    assert_eq!(other.shortcode("ext", nest.clone(), text("fail")), None);
+    assert_eq!(other.shortcode("ext", nest, large), None);
+    assert!(!other.reports().is_empty());
     assert_eq!(
         request.block(0, 0, [Value::Null, text("c"), Value::Bool(false)]),
         Some(text(r#"<div>[Null, Text("c"), Bool(false)]</div>"#))
@@ -2950,9 +2996,9 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     Ok(())
 }
 
-/// `wp_loaded`, `wp` and `shutdown` reach the extension with the request's
-/// query vars: it may redirect on the first two, answer no body on any, and
-/// answer nothing on the last.
+/// `wp_loaded`, `rest_api_init`, `wp` and `shutdown` reach the extension with
+/// the request's query vars: it may redirect on `wp_loaded` and `wp`, answer
+/// no body on any, and answer nothing on the last.
 #[test]
 fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
@@ -2967,7 +3013,7 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into(), false);
     // Not asked for: nothing is logged and nothing answered.
     request.set_query_vars(BTreeMap::new());
-    for hook in ["wp_loaded", "wp", "shutdown"] {
+    for hook in ["wp_loaded", "rest_api_init", "wp", "shutdown"] {
         request.action_between(hook, &[], all);
         assert_eq!(request.answer(), None, "{hook}");
     }
@@ -2984,10 +3030,15 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     request.action("wp", &[]);
     assert_eq!(request.answer(), Some(away));
     asked("1");
+    request.action("rest_api_init", &[]);
+    assert_eq!(request.answer(), None);
+    let log = site.option("ext_life");
+    assert_eq!(log, Some(text("rest_api_init 0,2,2,0,0,3,0,1\n")));
+    asked("1");
     request.action("shutdown", &[]);
     assert_eq!(request.answer(), None);
     let log = site.option("ext_life");
-    assert_eq!(log, Some(text("shutdown 0,2,0,0,3,0,2\n")));
+    assert_eq!(log, Some(text("shutdown 0,2,2,0,0,3,0,2\n")));
     // A body answers on neither, and a redirect on the first two only.
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let body = denied("parse_request or template_redirect or wp_ajax_* or load-*");
@@ -5702,5 +5753,114 @@ fn an_activation_edits_images_through_the_site() -> Result<(), Fault> {
         again.contains("the request edits no more images"),
         "{again}"
     );
+    Ok(())
+}
+
+/// The request's nested shortcodes: `site`'s `do_shortcode()` runs the words
+/// of its content as `[ext]` tags of the request, a `nest` word taking the
+/// words after it as the content it expands.
+fn nesting(site: &Arc<TestSite>, request: &Request) {
+    *held(&site.nest) = Some(Arc::downgrade(&request.0));
+}
+
+fn nest_atts() -> Value {
+    Value::Array(vec![(Key::String("nest".into()), Value::Int(1))])
+}
+
+/// Levels of `do_shortcode()` in a callback run each in an instance of
+/// their own, three past the first, and a fourth finds none.
+#[test]
+fn nested_shortcodes_stop_at_the_fourth_level() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    nesting(&site, &request);
+    assert_eq!(request.0.nested_made(), 0);
+    let answer = request.shortcode("ext", nest_atts(), text("nest nest nest plain"));
+    assert_eq!(answer, Some(text("<u>1 done</u>")));
+    // Innermost first: no instance is left for the fourth level's tag.
+    assert_eq!(*held(&site.nested), [false, true, true, true]);
+    held(&site.nested).clear();
+    let answer = request.shortcode("ext", nest_atts(), text("nest nest plain"));
+    assert_eq!(answer, Some(text("<u>1 done</u>")));
+    assert_eq!(*held(&site.nested), [true, true, true]);
+    assert_eq!(request.0.nested_made(), 3);
+    assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
+/// A page whose shortcodes never nest makes no further instance.
+#[test]
+fn no_further_instance_is_made_without_nesting() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    for _ in 0..5 {
+        assert!(request.shortcode("ext", Value::Null, text("x")).is_some());
+    }
+    assert_eq!(request.0.nested_made(), 0);
+    Ok(())
+}
+
+/// All levels spend the one ledger: tags fanned out over three levels run
+/// as many times as the same tags one after another, and the request's
+/// budget ends them, the extension answering all the same.
+#[test]
+fn nested_shortcodes_spend_the_requests_budget_together() -> Result<(), Fault> {
+    let limits = Limits {
+        call_ms: 20,
+        request_ms: 60,
+        ..Limits::default()
+    };
+    let flat = load_stepping(1, 1, limits)?;
+    let request = flat.request(&TestSite::new());
+    let one_level = (0..200)
+        .take_while(|_| request.shortcode("ext", Value::Null, text("x")).is_some())
+        .count();
+    assert!(one_level > 0 && one_level < 200, "{one_level}");
+    let flat_faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+    assert_eq!(flat_faults, [Fault::Timeout]);
+    let fanned = load_stepping(1, 1, limits)?;
+    let site = TestSite::new();
+    let request = fanned.request(&site);
+    nesting(&site, &request);
+    let level = "plain ".repeat(20) + "nest ";
+    let content = format!("{level}{level}{level}{level}plain");
+    let answer = request.shortcode("ext", nest_atts(), text(&content));
+    assert!(answer.is_some());
+    let ran = held(&site.nested).iter().filter(|ok| **ok).count();
+    // The outer call and every nested one: the same total as one level, give
+    // or take the first call of each further instance.
+    let calls = ran + 1;
+    assert!(
+        calls.abs_diff(one_level) <= 5,
+        "{calls} against {one_level}"
+    );
+    assert!(held(&site.nested).len() > ran);
+    // One timeout, counted once, for the three levels together.
+    let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+    assert_eq!(faults, [Fault::Timeout]);
+    let counted = fanned.record(0).map(|record| record.faults().len());
+    assert_eq!(counted, Some(1));
+    assert_eq!(request.shortcode("ext", Value::Null, text("x")), None);
+    Ok(())
+}
+
+/// A further instance has the memory limit of its own: past it the call
+/// faults in that instance, once, and the extension's answer stands.
+#[test]
+fn a_nested_fault_counts_once() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    nesting(&site, &request);
+    let answer = request.shortcode("ext", nest_atts(), text("grow"));
+    assert_eq!(answer, Some(text("<u>1 done</u>")));
+    assert_eq!(*held(&site.nested), [false]);
+    let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+    assert_eq!(faults, [Fault::Memory]);
+    let counted = loaded.record(0).map(|record| record.faults().to_vec());
+    let at = counted.as_ref().and_then(|faults| faults.first());
+    assert_eq!(counted.as_ref().map(Vec::len), Some(1));
+    assert_eq!(at.map(|counted| counted.kind), Some(Kind::Memory));
     Ok(())
 }

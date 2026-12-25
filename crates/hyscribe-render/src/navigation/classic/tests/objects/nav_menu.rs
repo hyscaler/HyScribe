@@ -10,21 +10,27 @@ use crate::navigation::classic::{NavMenu, NavMenuArgs, Printed, wp_nav_menu};
 
 const GOLDEN: &str = include_str!("../../../../../tests/golden/nav-menu.tsv");
 
-fn json(text: &str) -> Value {
+pub(super) fn json(text: &str) -> Value {
     json_decode(text.as_bytes()).unwrap()
 }
 
-fn text(value: &Value) -> String {
+pub(super) fn text(value: &Value) -> String {
     String::from_utf8(value.to_php_string()).unwrap()
 }
 
 /// The default install with the golden's menus, items and options.
 fn golden_site() -> Menus {
+    golden_site_of(GOLDEN)
+}
+
+/// The same over the menus of another golden, which also lists the pages
+/// it made as `post` lines.
+pub(super) fn golden_site_of(golden: &str) -> Menus {
     let mut site = site("Unused");
     site.terms.clear();
     site.options.clear();
     site.post_mut(3).status = "publish".into();
-    for line in GOLDEN.lines() {
+    for line in golden.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         match fields[0] {
             "menu" => site.menu(
@@ -64,6 +70,19 @@ fn golden_site() -> Menus {
                     .for_each(|term| term.count += 1);
                 site.entries.push(Entry { menu, post, meta });
             }
+            "post" => {
+                let fields = json(fields[1]);
+                let field = |at: usize| &fields.as_array().unwrap()[at].1;
+                let (title, name, kind) = (text(field(1)), text(field(2)), text(field(3)));
+                site.posts
+                    .retain(|post| post.id != field(0).to_int() as u64);
+                site.posts.push(post(
+                    field(0).to_int() as u64,
+                    (&title, &name, &kind),
+                    &text(field(4)),
+                    field(5).to_int() as u64,
+                ));
+            }
             "option" => {
                 let name: &'static str = fields[1].to_string().leak();
                 let value = json(fields[2]);
@@ -84,7 +103,7 @@ fn args_of(json_args: &str) -> NavMenuArgs {
     NavMenuArgs::parse(&json(json_args))
 }
 
-fn request_of(page: &str) -> Request {
+pub(super) fn request_of(page: &str) -> Request {
     match page.split_once(':') {
         Some(("post", id)) => singular(id.parse().unwrap(), &format!("/?p={id}")),
         Some(("page", id)) => singular(id.parse().unwrap(), &format!("/?page_id={id}")),
@@ -92,7 +111,7 @@ fn request_of(page: &str) -> Request {
     }
 }
 
-fn hex(text: &str) -> Vec<u8> {
+pub(super) fn hex(text: &str) -> Vec<u8> {
     (0..text.len())
         .step_by(2)
         .map(|at| u8::from_str_radix(text.get(at..at + 2).unwrap(), 16).unwrap())

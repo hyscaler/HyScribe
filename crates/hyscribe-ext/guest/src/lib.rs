@@ -251,6 +251,7 @@ hyscribe_sdk::callbacks! {
         BulkBox => bulk_box,
         LifeLoaded => life_loaded,
         LifeWp => life_wp,
+        LifeRest => life_rest,
         LifeShutdown => life_shutdown,
         LifeShutdown0 => life_shutdown0,
         Users => users_round,
@@ -4836,12 +4837,30 @@ fn shortcode(args: Vec<Value>) -> Answer {
     if atts.contains("\"ctx\":") {
         return shortcode_context().map_err(why);
     }
+    // `[ext grow=<MiB>]`: grows its memory by that much.
+    if let Some(mib) = atts.split("\"grow\":\"").nth(1).and_then(|rest| rest.split('"').next()) {
+        let mib = Value::Int(mib.parse().unwrap_or_default());
+        return grow(vec![mib]);
+    }
+    // `[ext nest]...[/ext]`: its content expanded by the host, `[ext]` in it too.
+    if atts.contains("\"nest\":") {
+        let inner = format::do_shortcode(&content_text(args.get(1)));
+        return inner.map(|inner| Value::Text(format!("<u>{inner}</u>"))).map_err(why);
+    }
     // `[ext img="<id>"]`: an attachment's image, made where it runs.
     let image = atts.split("\"img\":\"").nth(1).and_then(|rest| rest.split('"').next());
     if let Some(id) = image.and_then(|id| id.parse().ok()) {
         return attachments::image(id, Size::Named("full"), &[]).map(Value::Text).map_err(why);
     }
     text(format!("<b class=\"ext-code\">{atts}|{content}|{tag}</b>"))
+}
+
+/// The text of a shortcode's content argument, empty when it has none.
+fn content_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Text(text)) => text.clone(),
+        _ => String::new(),
+    }
 }
 
 /// `[ext ctx]`: what a shortcode reads of where it renders, as contact
@@ -6889,11 +6908,12 @@ fn front_hooks() -> Result<(), SdkError> {
     hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)?;
     hooks::on_action("wp_loaded", Cb::LifeLoaded, 10, 0)?;
     hooks::on_action("wp", Cb::LifeWp, 10, 0)?;
+    hooks::on_action("rest_api_init", Cb::LifeRest, 10, 0)?;
     hooks::on_action("shutdown", Cb::LifeShutdown, 10, 0)?;
     hooks::on_action("shutdown", Cb::LifeShutdown0, 0, 0)
 }
 
-/// `wp_loaded`, `wp` and `shutdown` while the query var `ext_life` is set
+/// `wp_loaded`, `rest_api_init`, `wp` and `shutdown` while the query var `ext_life` is set
 /// (`$_GET` in PHP): the hooks fired so far are counted into the option
 /// `ext_life`, a line for each hook it hears; `loaded` or `wp` as its value
 /// ends the request there with a redirect, and `answers` logs what an
@@ -6923,6 +6943,7 @@ fn life(hook: &str) -> Answer {
     let names = [
         "init",
         "wp_loaded",
+        "rest_api_init",
         "parse_request",
         "send_headers",
         "wp",
@@ -6988,6 +7009,10 @@ fn life_loaded(_: Vec<Value>) -> Answer {
 
 fn life_wp(_: Vec<Value>) -> Answer {
     life("wp")
+}
+
+fn life_rest(_: Vec<Value>) -> Answer {
+    life("rest_api_init")
 }
 
 /// `shutdown` at priority 0, as WooCommerce sends its cart cookies from it:

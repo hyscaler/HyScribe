@@ -454,6 +454,9 @@ pub enum ContextCall {
     /// `strip_shortcodes( $content )` over core's tags and these, the
     /// active extensions' own.
     StripShortcodes(Vec<u8>, Vec<String>),
+    /// `do_shortcode( $content )` over core's tags and every active
+    /// extension's, as a visitor's request renders it.
+    DoShortcode(Vec<u8>),
     /// `wp_hash( $data, $scheme )` with a scheme of the extension's own,
     /// which its manifest grants.
     Hash(Vec<u8>, String),

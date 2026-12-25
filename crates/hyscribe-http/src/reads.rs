@@ -436,6 +436,15 @@ impl RenderSite for Reads<'_> {
         self.admin
     }
 
+    fn can_manage_options(&self) -> bool {
+        self.viewer_can("manage_options", 0)
+    }
+
+    fn html5_supports(&self, kind: &str) -> bool {
+        let running = self.site.running.as_ref();
+        running.is_some_and(|running| running.theme.html5_supports(kind))
+    }
+
     fn viewer(&self) -> hyscribe_model::Viewer {
         let seen = |viewer: &crate::viewer::Viewer| viewer.seen.clone();
         let seen = self.viewer.as_deref().map(seen).unwrap_or_default();

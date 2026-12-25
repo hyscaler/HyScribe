@@ -223,6 +223,10 @@ pub(crate) struct Shared {
     /// Each extension's instance for its `update_count_callback`, which
     /// runs while the extension's own is in the host call that counts.
     counters: Vec<Mutex<Instance>>,
+    /// Each extension's further instances for a shortcode that
+    /// `do_shortcode()` runs while its own is in the host call that expands:
+    /// one for each level of nesting past the first.
+    nested: Vec<Vec<Mutex<Instance>>>,
     /// The count callback running: its extension, taxonomy and the term
     /// taxonomy IDs it was handed, which are all it may count.
     counting: Mutex<Option<Counting>>,
@@ -362,6 +366,10 @@ pub struct Included {
 /// term taxonomy IDs it was handed.
 pub(crate) type Counting = (usize, String, Vec<u64>);
 
+/// How many instances of an extension run its shortcodes inside one another,
+/// past the first: the levels of `do_shortcode()` in a shortcode's callback.
+const NESTED_SHORTCODES: usize = 3;
+
 /// The active extensions in one request.
 pub struct Request(pub(crate) Arc<Shared>);
 
@@ -377,6 +385,7 @@ impl Request {
             slots: each(),
             renders: each(),
             counters: each(),
+            nested: (0..NESTED_SHORTCODES).map(|_| each()).collect(),
             counting: Mutex::default(),
             ledgers: extensions.list.iter().map(|_| Mutex::default()).collect(),
             edits: Mutex::default(),
@@ -535,8 +544,7 @@ impl Request {
                 .map(|&(_, callback)| (ext, callback))
         })?;
         let args = [atts, content, Value::String(tag.into())];
-        self.0
-            .call(ext, callback, tag, &args, Registered::Shortcode(tag))
+        self.0.call_shortcode((ext, callback), tag, &args)
     }
 
     /// The shortcode tags of the extensions that are not disabled, in load
@@ -1779,20 +1787,51 @@ impl Shared {
         args: &[Value],
         registered: Registered<'_>,
     ) -> Option<Value> {
-        self.call_in(&self.slots, (ext, callback), hook, args, registered)
+        self.call_in(&[&self.slots], (ext, callback), hook, args, registered)
+    }
+
+    /// The further instances made so far.
+    #[cfg(test)]
+    pub(crate) fn nested_made(&self) -> usize {
+        let made = self.nested.iter().flatten();
+        made.filter(|slot| lock(slot).is_some()).count()
+    }
+
+    /// [`Shared::call`] of a shortcode's callback, which runs in a further
+    /// instance of the extension when its own is running, so that
+    /// `do_shortcode()` in a callback expands the extension's own tags too.
+    /// None past [`NESTED_SHORTCODES`] levels: the tag stays as written.
+    fn call_shortcode(
+        &self,
+        (ext, callback): (usize, u32),
+        tag: &str,
+        args: &[Value],
+    ) -> Option<Value> {
+        let nested = self.nested.iter().map(Vec::as_slice);
+        let pools: Vec<&[Mutex<Instance>]> =
+            std::iter::once(&self.slots[..]).chain(nested).collect();
+        self.call_in(
+            &pools,
+            (ext, callback),
+            tag,
+            args,
+            Registered::Shortcode(tag),
+        )
     }
 
     /// [`Shared::call`] in the instance `slots` keeps for the extension.
     fn call_in(
         &self,
-        slots: &[Mutex<Instance>],
+        pools: &[&[Mutex<Instance>]],
         (ext, callback): (usize, u32),
         hook: &str,
         args: &[Value],
         registered: Registered<'_>,
     ) -> Option<Value> {
         // A slot held is the extension running: it is never entered twice.
-        let slot = slots.get(ext).and_then(|slot| slot.try_lock().ok());
+        let slot = pools
+            .iter()
+            .find_map(|slots| slots.get(ext)?.try_lock().ok());
         let (Some(extension), Some(mut slot)) = (self.extensions.list.get(ext), slot) else {
             return None;
         };
@@ -1864,7 +1903,7 @@ impl Shared {
         let args = [Value::Array(ids.collect()), taxonomy_object];
         let outer = lock(&self.counting).replace((ext, taxonomy.to_string(), tt_ids.to_vec()));
         let answer = self.call_in(
-            &self.counters,
+            &[&self.counters],
             (ext, hook.callback),
             callback,
             &args,

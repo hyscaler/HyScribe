@@ -48,7 +48,7 @@ remove() {
     DELETE FROM wp_terms WHERE term_id IN (961, 962, 963); DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id IN (961, 962, 963);
     DELETE FROM wp_term_relationships WHERE term_taxonomy_id IN (961, 962, 963) OR object_id IN (964, 965); DELETE FROM wp_options WHERE option_id IN (961, 962);
     DELETE FROM wp_users WHERE ID BETWEEN 750 AND 752; DELETE FROM wp_usermeta WHERE umeta_id BETWEEN 750 AND 761;
-    DELETE FROM wp_posts WHERE ID BETWEEN 750 AND 757; DELETE FROM wp_posts WHERE ID = 965 OR ID BETWEEN 970 AND 974 OR ID BETWEEN 980 AND 983; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 985 AND 990; DELETE FROM wp_comments WHERE comment_ID = 963; UPDATE wp_term_taxonomy SET description = '' WHERE term_taxonomy_id = 1;" | sql
+    DELETE FROM wp_posts WHERE ID BETWEEN 750 AND 757; DELETE FROM wp_posts WHERE ID = 965 OR ID BETWEEN 970 AND 974 OR ID BETWEEN 980 AND 983; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 985 AND 990; UPDATE wp_options SET option_value = '0' WHERE option_name = 'wp_attachment_pages_enabled'; DELETE FROM wp_comments WHERE comment_ID = 963; UPDATE wp_term_taxonomy SET description = '' WHERE term_taxonomy_id = 1;" | sql
 }
 cleanup() {
   rm -f "$HEADERS" "$BODY"

@@ -29,6 +29,30 @@ use crate::template::Renderer;
 use crate::title::archive_title;
 
 /// The post types whose edit screen is `post.php`.
+/// `get_attachment_template()` finds a file in the theme for the attachment
+/// page asked: the template loader then takes `prepend_attachment()` off
+/// `the_content`.
+fn has_attachment_template(scope: &Scope<'_>) -> bool {
+    let request = scope.request;
+    if !request.attachment {
+        return false;
+    }
+    let Some(post) = scope.site.post(request.queried_object_id) else {
+        return (scope.has_template)("attachment.php");
+    };
+    let (kind, subtype) = post
+        .mime_type
+        .split_once('/')
+        .unwrap_or((&post.mime_type, ""));
+    let mut files = Vec::new();
+    if !subtype.is_empty() {
+        files.push(format!("{kind}-{subtype}.php"));
+        files.push(format!("{subtype}.php"));
+    }
+    files.extend([format!("{kind}.php"), "attachment.php".to_string()]);
+    files.iter().any(|file| (scope.has_template)(file))
+}
+
 const EDITED: [&str; 3] = ["post", "page", "attachment"];
 
 impl Classic {
@@ -72,7 +96,9 @@ impl Classic {
         renderer.context.loading = self.loop_loading();
         renderer.autop_restored = self.autop_restored;
         renderer.unique_id = self.unique_id;
+        renderer.gallery_instances = self.gallery_instances;
         renderer.without_theme_json = !scope.theme_json;
+        renderer.attachment_template = has_attachment_template(scope);
         renderer
     }
 
@@ -148,6 +174,7 @@ impl Classic {
     pub(super) fn kept(&mut self, renderer: &Renderer<'_>) {
         self.autop_restored = renderer.autop_restored;
         self.unique_id = renderer.unique_id;
+        self.gallery_instances = renderer.gallery_instances;
         // Only the core blocks' own: the loaded block theme's `-theme`
         // handles and its blocks' stylesheets are not a classic theme's.
         let core = crate::theme::core_style_handles();

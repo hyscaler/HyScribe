@@ -2105,7 +2105,10 @@ fn the_date_tags_run_their_filters() {
         hyscribe_model::hooks::scoped(&dispatch, || {
             on_shelf(|page, scope| page.get(scope, tag, &[text("Y")])).unwrap()
         });
-        assert_eq!(*spy.0.lock().unwrap(), hooks, "{tag}");
+        // Not the theme data's filters, which the theme's load runs.
+        let mut fired = spy.0.lock().unwrap().clone();
+        fired.retain(|hook| !hook.starts_with("wp_theme_json_data_"));
+        assert_eq!(fired, hooks, "{tag}");
     }
 }
 
@@ -2908,4 +2911,35 @@ fn the_thumbnail_url_is_filtered_with_the_post_as_its_id() {
     });
     assert_eq!((answer.unwrap(), seen.len()), (Value::Bool(false), 0));
     assert_eq!(url(&[Value::Int(1), array_of(vec![])]), Err(Unserved));
+}
+
+#[test]
+fn a_theme_with_an_attachment_template_has_no_prepended_image() {
+    let content = |has: &dyn Fn(&str) -> bool, queried: u64| {
+        on_posts(
+            &[16],
+            &|request| {
+                request.attachment = true;
+                request.queried_object_id = queried;
+            },
+            |page, scope| {
+                let scope = Scope {
+                    has_template: has,
+                    ..*scope
+                };
+                let printed = page.print(&scope, ("the_content", &[]));
+                String::from_utf8_lossy(&printed.unwrap()).into_owned()
+            },
+        )
+    };
+    let prepended = |text: &str| text.contains("<p class=\"attachment\">");
+    assert!(prepended(&content(&|_| false, 16)));
+    // Any file of the hierarchy: the type and subtype, the subtype, the type
+    // or `attachment.php`, but not a template of another kind.
+    for file in ["image-png.php", "png.php", "image.php", "attachment.php"] {
+        assert!(!prepended(&content(&|name| name == file, 16)), "{file}");
+    }
+    assert!(prepended(&content(&|name| name == "video.php", 16)));
+    // An attachment not found still has the attachment template.
+    assert!(!prepended(&content(&|name| name == "attachment.php", 99)));
 }

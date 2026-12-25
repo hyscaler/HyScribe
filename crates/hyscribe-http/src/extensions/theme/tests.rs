@@ -2340,6 +2340,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         for user in [1, 750] {
             viewers.push(crate::viewer::of_user(&site, user).await);
         }
+        let image_template = fields[0].contains("template=twentytwentyone");
         let got = tokio::task::spawn_blocking(move || {
             let theme = Theme::default();
             theme.classic();
@@ -2352,6 +2353,14 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
                 assert!(theme.answer(call).is_ok());
             }
             let mut files = hello_files();
+            // Twenty Twenty-One's template for image attachments.
+            if image_template {
+                files.push(TemplateFile {
+                    file: "image.php".into(),
+                    name: None,
+                    post_types: Vec::new(),
+                });
+            }
             if replay.searchform {
                 files.push(TemplateFile {
                     file: "searchform.php".into(),
@@ -2418,7 +2427,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         assert_eq!(expected.len(), got.len(), "{path}");
         pages += 1;
     }
-    assert_eq!(pages, 154);
+    assert_eq!(pages, 158);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

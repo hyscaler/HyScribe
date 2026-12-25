@@ -22,3 +22,5 @@ INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES
   (988, 982, '_wp_attachment_metadata', 'a:5:{s:5:"width";i:600;s:6:"height";i:400;s:4:"file";s:14:"2026/11/g2.png";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:14:"g2-150x150.png";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:9:"image/png";}}s:10:"image_meta";a:0:{}}'),
   (989, 983, '_wp_attached_file', '2026/11/g3.png'),
   (990, 983, '_wp_attachment_metadata', 'a:5:{s:5:"width";i:600;s:6:"height";i:400;s:4:"file";s:14:"2026/11/g3.png";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:14:"g3-150x150.png";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:9:"image/png";}}s:10:"image_meta";a:0:{}}');
+-- The attachment pages, which a default install redirects to the file.
+UPDATE wp_options SET option_value = '1' WHERE option_name = 'wp_attachment_pages_enabled';

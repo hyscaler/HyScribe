@@ -205,7 +205,11 @@ impl Renderer<'_> {
                 let content = unless(off("shortcode_unautop"), content, |text| {
                     shortcode_unautop(&text, &registered)
                 });
-                let content = match self.attachment.clone() {
+                let content = match self
+                    .attachment
+                    .clone()
+                    .filter(|_| !self.attachment_template)
+                {
                     Some(post) => {
                         let prepended = match self.video_attachment(&post) {
                             Some(player) => [player, b"\n".to_vec()].concat(),

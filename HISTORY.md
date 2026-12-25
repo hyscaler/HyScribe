@@ -5,7 +5,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Posts, terms and attachments for classic themes
 
 - A classic theme can read the post next to another (`get_adjacent_post`, `get_previous_post`, `get_next_post`, and the `$excluded_terms` of the post links and the post navigation, a list of at most 100 IDs bound in the query), a post's terms (`get_the_category`, `wp_get_object_terms`, `wp_get_post_terms`, `wp_get_post_categories`), `get_the_content` with its arguments, `get_post_field` of `post_author` and an excerpt that asks for no password, `wp_link_pages` with every argument, `get_trackback_url`, `wp_attachment_is_image`, the links to the images beside an attachment and `get_post_gallery`. Each goes through the rule of which post a visitor sees, and a post that asks for a password hands the theme no content or excerpt. `get_the_post_thumbnail_url` runs the `wp_get_attachment_image_src` and `post_thumbnail_url` filters, the post handed as its ID.
-- Recorded in `reference/theme-tags` for Hello Elementor and Twenty Twenty-One over PHP 7.2; the adjacent image links and the gallery shortcode are checked by unit tests only.
+- `get_the_category` also carries the compatibility aliases of `_make_cat_compat()` (`cat_ID`, `cat_name`, `category_count`, `category_description`, `category_nicename`, `category_parent`) that many classic themes read. A theme that has a template for the attachment page (Twenty Twenty-One's `image.php`) has `prepend_attachment()` off `the_content`, as the template loader does, and a gallery counts `gallery-N` over the whole page.
+- Recorded in `reference/theme-tags` for Hello Elementor and Twenty Twenty-One over PHP 7.2, the adjacent image links on the attachment pages of a post with three images and the gallery shortcode and block of that post included (`media.sql`, `media.list`).
 
 ## 2026-12-24: Template tags of a given post for classic themes
 

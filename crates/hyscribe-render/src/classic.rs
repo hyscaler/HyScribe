@@ -100,6 +100,9 @@ pub struct Classic {
     comments: Option<crate::core_blocks::Thread>,
     /// The last number `wp_unique_id()` gave out, in the page's blocks too.
     unique_id: u64,
+    /// The galleries the page has made, numbered `gallery-N` as PHP's
+    /// static counter does.
+    gallery_instances: u64,
     /// Whether the template has called `wp_body_open()`.
     body_opened: bool,
     /// The core blocks' styles the content enqueued, in order.
@@ -120,6 +123,7 @@ impl Classic {
             autop_restored: false,
             comments: None,
             unique_id: 0,
+            gallery_instances: 0,
             body_opened: false,
             block_styles: Vec::new(),
         }

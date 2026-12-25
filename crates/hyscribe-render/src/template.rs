@@ -270,6 +270,9 @@ pub(crate) struct Renderer<'a> {
     pub(crate) autop_restored: bool,
     /// The theme has no `theme.json`: a classic theme without one.
     pub(crate) without_theme_json: bool,
+    /// The theme has a template for the attachment page, so the template
+    /// loader took `prepend_attachment()` off `the_content`.
+    pub(crate) attachment_template: bool,
     /// The image block's lightbox filter is added: the last image that
     /// rendered had the lightbox on.
     pub(crate) lightbox: bool,
@@ -361,6 +364,7 @@ impl<'a> Renderer<'a> {
             shortcode_depth: 0,
             autop_restored: false,
             without_theme_json: false,
+            attachment_template: false,
             lightbox: false,
             gallery: None,
             ext_types: HashMap::new(),

@@ -2574,6 +2574,11 @@ fn a_host_pattern_matches_one_label() {
         "*.sub.github.io",
         "*.x.herokuapp.com",
         "*.github.io",
+        "*.b-cdn.net",
+        "*.azurestaticapps.net",
+        "*.project.supabase.co",
+        "*.uk.com",
+        "*.eu.org",
         "*.",
         "*.-a.example.com",
     ] {

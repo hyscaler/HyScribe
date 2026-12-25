@@ -24,6 +24,31 @@ use libfuzzer_sys::fuzz_target;
 struct Empty;
 
 impl Site for Empty {
+    fn user_holds(&self, _: u64, _: &str) -> bool {
+        false
+    }
+    fn set_comment_status(&self, _: u64, _: &str) -> Result<bool, hyscribe_ext::Unkept> {
+        Err(hyscribe_ext::Unkept::Failed("read only".into()))
+    }
+    fn put_public(
+        &self,
+        _: (&str, &str),
+        _: &[u8],
+        _: &[String],
+    ) -> Result<bool, hyscribe_ext::Unkept> {
+        Err(hyscribe_ext::Unkept::Failed("read only".into()))
+    }
+    fn delete_public(&self, _: &str, _: &str) -> Result<bool, hyscribe_ext::Unkept> {
+        Err(hyscribe_ext::Unkept::Failed("read only".into()))
+    }
+    fn sideload(
+        &self,
+        _: &str,
+        _: &str,
+        _: Vec<u8>,
+    ) -> Result<Result<hyscribe_ext::Stored, String>, hyscribe_ext::Unkept> {
+        Err(hyscribe_ext::Unkept::Failed("read only".into()))
+    }
     fn now(&self) -> u64 {
         0
     }

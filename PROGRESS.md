@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**Bounds on what a theme's numbers cost (2026-12-25).** `paginate_links()` and the page number blocks visit only the numbers they print, so a huge total costs nothing, and a call for more links than a page can hold is refused.
+
 **A theme's comment callbacks (2026-12-25).** `wp_list_comments()` with a theme's `callback` and `end-callback` (given by the number of an extension callback) runs them for each comment the visitor sees, as `Walker_Comment` does: the comment, PHP's parsed arguments and the depth go in, what the callback prints is taken and the item closed as PHP closes it, the comment tags answer for the comment being printed (no address, IP or agent leaves the host), and a callback that faults leaves core's markup for the rest of the list. Recorded against PHP in `reference/comment-callback` (ordered and unordered lists, `div` style, an end callback, nested replies, a pingback, a trackback, a held comment of the visitor's own, paged and reversed lists).
 
 **A theme's Customizer registrations (2026-12-24).** The host can fire `customize_register` and keep what a theme's callbacks add through the SDK's `customize` interface (panels, sections, settings, controls and partials, in the order PHP keeps them, a setting's id as `WP_Customize_Setting` rebuilds it), with each setting's type, capability, transport and default and its `sanitize()` and `validate()` over the `customize_sanitize_{id}` and `customize_validate_{id}` filters with the setting's own callback at priority 10 (ADR 0037). No Customizer screen or preview is served yet: every Customizer request still answers 501.

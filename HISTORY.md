@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Bounds on page links
+
+- `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call. `number_format_i18n()` takes at most 500 decimals
+
 ## 2026-12-25: A theme's comment callbacks
 
 - `wp_list_comments()` with a `callback` or `end-callback` of the theme's is served. The theme gives the callback's number in the arguments, and the host runs it per comment in the theme's own instance, bounded by the extension's request time, with a comment that holds only what the comment tags show, PHP's parsed arguments and the depth. The comment is the current one for the comment tags during the call and the previous one is put back after; a fault falls back to core's markup for the rest of the list. Recorded against PHP in `reference/comment-callback` and checked on MariaDB and MySQL.

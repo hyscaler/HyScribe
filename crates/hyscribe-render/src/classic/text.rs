@@ -47,6 +47,9 @@ pub fn text_tag(name: &str, args: &[Value]) -> Option<Result<Value, Unserved>> {
         }
         ("number_format_i18n", [number] | [number, _]) => {
             let decimals = args.get(1).map_or(0, |d| d.to_int().unsigned_abs());
+            if decimals > MAX_DECIMALS {
+                return Some(Err(Unserved));
+            }
             integer(number).map(|number| {
                 let mut formatted = number_format(number);
                 if decimals > 0 {
@@ -63,6 +66,9 @@ pub fn text_tag(name: &str, args: &[Value]) -> Option<Result<Value, Unserved>> {
     };
     Some(answer)
 }
+
+/// The zeros `number_format_i18n()` prints after a whole number at most.
+const MAX_DECIMALS: u64 = 500;
 
 /// The whole number a value is, for `number_format()`; a float, or text that
 /// is not a whole number, is not served.

@@ -2381,7 +2381,7 @@ fn theme_install() {
         done.out.contains("\nIt asks for:\n  Actions: ")
             && done
                 .out
-                .contains("\n  Filters: ext_theme, ext_theme_head\n"),
+                .contains("\n  Filters: customize_sanitize_hyscribe_text, customize_validate_hyscribe_text, ext_theme, ext_theme_head\n"),
         "{}",
         done.out
     );

@@ -1790,6 +1790,16 @@ impl hyscribe_ext::Site for Live {
         self.2.register_asset(slug, asset)
     }
 
+    fn register_remote_asset(
+        &self,
+        slug: &str,
+        asset: &Asset,
+        front: bool,
+        admin: bool,
+    ) -> Result<(), String> {
+        self.2.register_remote_asset(slug, asset, front, admin)
+    }
+
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         self.2.enqueue(kind, handle)
     }

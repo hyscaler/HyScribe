@@ -1128,8 +1128,9 @@ impl Style {
                 .iter()
                 .any(|scheme| src.starts_with(scheme));
             let base = if absolute { "" } else { base };
+            let separator = if src.contains('?') { '&' } else { '?' };
             let href = format!(
-                "{base}{src}?ver={}",
+                "{base}{src}{separator}ver={}",
                 String::from_utf8_lossy(&hyscribe_phpser::rawurlencode(version.as_bytes()))
             );
             out.extend(

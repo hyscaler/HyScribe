@@ -3253,6 +3253,49 @@ fn blocks_and_templates_are_capped() {
     );
 }
 
+/// A source of another site reaches the site only where the manifest names
+/// its host, with the kinds of page it is approved for; anything else is
+/// refused before the site hears of it.
+#[test]
+fn a_remote_asset_reaches_the_site_only_from_an_approved_host() {
+    let grants = crate::Grants {
+        remote_hosts: strings(["cdn.example.com"]),
+        remote_admin_hosts: strings(["admin.example.com"]),
+        ..crate::Grants::default()
+    };
+    let site = crate::tests::TestSite::new();
+    let (mut store, _request, _) = live_over(grants, site.clone());
+    let state = store.data_mut();
+    let asset = |src: &str| Asset {
+        kind: AssetKind::Style,
+        handle: "remote".into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    for src in [
+        "https://cdn.example.com/a.css",
+        "https://admin.example.com/a.css",
+    ] {
+        assert_eq!(register_asset(state, asset(src)), Ok(()));
+    }
+    for src in [
+        "https://other.example.com/a.css",
+        "https://cdn.example.com@evil.test/a.css",
+        "http://cdn.example.com/a.css",
+    ] {
+        assert!(register_asset(state, asset(src)).is_err(), "{src}");
+    }
+    assert_eq!(
+        site.logged(),
+        [
+            "remote ext true false https://cdn.example.com/a.css",
+            "remote ext false true https://admin.example.com/a.css",
+        ]
+    );
+}
+
 /// What the site holds for an extension (assets, a theme's setup) is
 /// counted over all its calls, and a call past the cap is refused, not
 /// answered by the site.

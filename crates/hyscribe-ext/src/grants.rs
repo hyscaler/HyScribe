@@ -91,6 +91,13 @@ pub struct Grants {
     /// names or `*.` patterns of [`host_pattern`], over HTTPS only (SDK
     /// 0.9, ADR 0034).
     pub redirect_hosts: BTreeSet<String>,
+    /// `[assets] remote_hosts`: the sites whose scripts and styles it may
+    /// load on its visitors' pages, exact names or `*.` patterns, over
+    /// HTTPS only (SDK 0.10, ADR 0040).
+    pub remote_hosts: BTreeSet<String>,
+    /// `[assets] remote_admin_hosts`: the same for hs-admin's screens, an
+    /// item of its own as such code runs with an administrator's session.
+    pub remote_admin_hosts: BTreeSet<String>,
     /// `[hooks] schedules`: the cron recurrences it adds to
     /// `wp_get_schedules()`, each `<name>=<seconds>` (SDK 0.9).
     pub schedules: BTreeSet<String>,
@@ -1259,6 +1266,26 @@ impl Grants {
                     .collect(),
             ),
             (
+                "Loads scripts and styles of other sites on its pages",
+                self.remote_hosts
+                    .iter()
+                    .map(|host| match host_pattern(host) {
+                        Some(domain) => format!("{host} (any one label under {domain})"),
+                        None => host.clone(),
+                    })
+                    .collect(),
+            ),
+            (
+                "Loads scripts and styles of other sites in hs-admin",
+                self.remote_admin_hosts
+                    .iter()
+                    .map(|host| match host_pattern(host) {
+                        Some(domain) => format!("{host} (any one label under {domain})"),
+                        None => host.clone(),
+                    })
+                    .collect(),
+            ),
+            (
                 "Sends requests to hosts the site names",
                 self.dynamic_hosts
                     .then(|| DYNAMIC_HOSTS.to_string())
@@ -1502,6 +1529,12 @@ impl Grants {
         {
             return Err(format!(
                 "[http] redirect_hosts {entry} is not a host name of two labels or more or a * pattern of a domain"
+            ));
+        }
+        let remote = self.remote_hosts.iter().chain(&self.remote_admin_hosts);
+        if let Some(entry) = remote.clone().find(|entry| !redirect_entry(entry)) {
+            return Err(format!(
+                "[assets] remote_hosts {entry} is not a host name of two labels or more or a * pattern of a domain"
             ));
         }
         let named = self.actions.iter().chain(&self.filters);
@@ -2071,6 +2104,32 @@ impl Grants {
                 .redirect_hosts
                 .iter()
                 .any(|granted| host_matches(granted, &host))
+    }
+
+    /// Whether `src`, the source of a script or style, is a file of another
+    /// site the extension may load: `https://` and a host of `[assets]
+    /// remote_hosts` (`remote_admin_hosts` on an hs-admin screen), read as
+    /// [`Grants::redirects_to`] reads a location, so a space, a control
+    /// character, a backslash, a quote or angle bracket, a byte past ASCII,
+    /// user information, a port, a fragment or an address in place of a name
+    /// refuses it whole. The path and query are not looked at, as only the
+    /// host decides whose code it is.
+    pub fn loads_from(&self, src: &str, admin: bool) -> bool {
+        let Some(rest) = src.strip_prefix("https://") else {
+            return false;
+        };
+        let plain = src.bytes().all(|b| {
+            (0x21..0x7f).contains(&b)
+                && !matches!(b, b'\\' | b'"' | b'\'' | b'<' | b'>' | b'`' | b'#')
+        });
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = authority.to_ascii_lowercase();
+        let granted = if admin {
+            &self.remote_admin_hosts
+        } else {
+            &self.remote_hosts
+        };
+        plain && redirect_name(&host) && granted.iter().any(|entry| host_matches(entry, &host))
     }
 
     /// The post type `name`, to register or read.

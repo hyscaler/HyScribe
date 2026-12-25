@@ -614,6 +614,19 @@ pub trait Site: Send + Sync {
     /// `wp_register_script()` or `wp_register_style()` for the extension
     /// `slug`, its `src` a path inside the package's `public/`.
     fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String>;
+    /// [`Site::register_asset`] of a file of another site, its `src` an
+    /// `https://` URL the manifest's `[assets] remote_hosts` approved for a
+    /// page of the site (`front`) or an hs-admin screen (`admin`); refused
+    /// where the context asking is not approved.
+    fn register_remote_asset(
+        &self,
+        _slug: &str,
+        _asset: &Asset,
+        _front: bool,
+        _admin: bool,
+    ) -> Result<(), String> {
+        Err("scripts and styles of another site are not served here".into())
+    }
     /// `wp_enqueue_script( $handle )` or `wp_enqueue_style( $handle )`.
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String>;
     /// `wp_add_inline_script()` or `wp_add_inline_style()`.

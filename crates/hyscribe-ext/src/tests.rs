@@ -517,6 +517,18 @@ impl Site for TestSite {
         Ok(())
     }
 
+    fn register_remote_asset(
+        &self,
+        slug: &str,
+        asset: &Asset,
+        front: bool,
+        admin: bool,
+    ) -> Result<(), String> {
+        fails(&asset.handle)?;
+        self.note(format!("remote {slug} {front} {admin} {}", asset.src));
+        Ok(())
+    }
+
     fn script_module(&self, slug: &str, module: &hyscribe_ext::ScriptModule) -> Result<(), String> {
         fails(&module.id)?;
         self.note(format!("module {slug} {module:?}"));

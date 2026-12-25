@@ -5,7 +5,8 @@
 // calls it, calls one after another, as
 // crates/hyscribe-http/tests/golden/style-print.tsv:
 //   case<TAB>registered<TAB>calls<TAB>hex(printed of each call, joined by 0x1f)
-// `registered` is `handle=dep,dep` joined by `;`, `calls` the handle lists
+// `registered` is `handle=dep,dep` or, for a style of another site,
+// `handle=dep,dep=https://...` joined by `;`, `calls` the handle lists
 // of each call joined by `;` (a plain handle is passed as a string). Only reads. Run in the PHP container
 // over a fresh db.sh up:
 //   docker exec -i hyscribe-default-install-php php /dev/stdin < reference/inline-styles/print-golden.php > crates/hyscribe-http/tests/golden/style-print.tsv
@@ -18,14 +19,17 @@ $cases = array(
 	'twice'        => array( 'a=;b=a', 'b;b' ),
 	'partial'      => array( 'a=;b=a', 'a;b' ),
 	'unregistered' => array( 'a=', 'nobody;a' ),
+	'remote'       => array( 'a==https://cdn.example.com/a.css', 'a' ),
+	'remote-query' => array( 'a==https://cdn.example.com/a.css?x=1&y=2;b=a', 'b' ),
 );
 foreach ( $cases as $name => list( $registered, $calls ) ) {
 	global $wp_styles;
 	$wp_styles = new WP_Styles();
 	foreach ( explode( ';', $registered ) as $item ) {
-		list( $handle, $deps ) = explode( '=', $item, 2 );
-		$deps = '' === $deps ? array() : explode( ',', $deps );
-		wp_register_style( $handle, content_url( "plugins/hyscribe-test/$handle.css" ), $deps, '1.0' );
+		$parts = explode( '=', $item, 3 );
+		$deps  = '' === $parts[1] ? array() : explode( ',', $parts[1] );
+		$src   = $parts[2] ?? content_url( "plugins/hyscribe-test/{$parts[0]}.css" );
+		wp_register_style( $parts[0], $src, $deps, '1.0' );
 	}
 	$printed = array();
 	foreach ( explode( ';', $calls ) as $call ) {

@@ -68,8 +68,8 @@ fn asset_path(state: &State, slug: &str, src: &str) -> String {
 
 /// The address of `src` for `asset_path()`, none for a handle without one.
 fn asset_url(state: &State, slug: &str, src: &str) -> String {
-    if src.is_empty() {
-        return String::new();
+    if src.is_empty() || src.starts_with("https://") {
+        return src.into();
     }
     format!("/wp-content/{}", asset_path(state, slug, src))
 }
@@ -1036,6 +1036,22 @@ impl Theme {
         Ok(Value::String(printed))
     }
 
+    /// [`Theme::register_asset`] of a file of another site, where the page
+    /// being served is of the kind the manifest approved its host for.
+    pub(crate) fn register_remote_asset(
+        &self,
+        slug: &str,
+        asset: &Asset,
+        front: bool,
+        admin: bool,
+    ) -> Result<(), String> {
+        let approved = if lock(&self.0).admin { admin } else { front };
+        if !approved {
+            return Err("its host is not approved for this kind of page".into());
+        }
+        self.register_asset(slug, asset)
+    }
+
     /// `wp_register_style()` of the extension `slug`, or
     /// `wp_register_script()` with `in_footer`.
     pub(crate) fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
@@ -1992,7 +2008,10 @@ fn style_links(state: &State, page: &Page, handle: &str) -> Result<Vec<Link>, St
         Link {
             css: style_css(state, &path, &asset.handle),
             after: after.map(|(_, css)| css.clone()).collect(),
-            href: format!("{siteurl}/wp-content/{path}"),
+            href: match asset.src.starts_with("https://") {
+                true => asset.src.clone(),
+                false => format!("{siteurl}/wp-content/{path}"),
+            },
             handle: asset.handle,
             version: asset.version,
             // `wp_register_style()`'s default.

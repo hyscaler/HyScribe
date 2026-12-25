@@ -564,6 +564,8 @@ pub fn grants() -> Grants {
         hosts: names("api.test redirect.test"),
         dynamic_hosts: true,
         redirect_hosts: names("pay.example.com *.auth.example.org"),
+        remote_hosts: names(""),
+        remote_admin_hosts: names(""),
         schedules: names("ext_week=604800 ext_minute=60"),
         background: true,
         client: true,

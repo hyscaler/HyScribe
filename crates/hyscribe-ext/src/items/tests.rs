@@ -235,6 +235,8 @@ fn marked() -> Grants {
         hosts: one(),
         dynamic_hosts: true,
         redirect_hosts: one(),
+        remote_hosts: one(),
+        remote_admin_hosts: one(),
         schedules: one(),
         background: true,
         client: true,
@@ -752,6 +754,38 @@ fn every_item_is_described() {
     assert!(cautious("http.redirect_hosts:pay.example.com", &|_, _| {
         false
     }));
+}
+
+/// The items of `[assets]` say that code of another site runs on the
+/// pages, and that its owner learns who visits; they are shown unchecked.
+#[test]
+fn remote_asset_hosts_say_whose_code_runs_where() {
+    let manifest = full(true);
+    let said = |item: &str| described(&manifest, item).unwrap();
+    let (heading, words) = said("assets.remote_hosts:cdn.example.com");
+    assert_eq!(
+        heading,
+        "Loads scripts and styles of other sites on its pages"
+    );
+    assert!(words.contains("cdn.example.com"), "{words}");
+    assert!(words.contains("on every visitor's pages"), "{words}");
+    assert!(words.contains("is told who visits"), "{words}");
+    let (_, words) = said("assets.remote_hosts:*.widgets.example.org");
+    assert!(
+        words.contains(
+            "any one label under widgets.example.org, the owners of that domain included"
+        ),
+        "{words}"
+    );
+    let (heading, words) = said("assets.remote_admin_hosts:cdn.example.com");
+    assert_eq!(
+        heading,
+        "Loads scripts and styles of other sites in hs-admin"
+    );
+    assert!(words.contains("an administrator's session"), "{words}");
+    for key in ["assets.remote_hosts", "assets.remote_admin_hosts"] {
+        assert!(cautious(&format!("{key}:cdn.example.com"), &|_, _| false));
+    }
 }
 
 /// The items shown unchecked until decided (ADR 0032's defaults): a copy

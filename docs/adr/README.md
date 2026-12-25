@@ -37,6 +37,7 @@ One file per decision, numbered, never renumbered. Status is one of: Proposed, A
 | [0032](0032-capability-assignment.md) | Capability assignment for extensions | Accepted (2026-12-15) |
 | [0033](0033-main-query-hooks.md) | The main query's hooks for extensions, through typed clauses | Proposed (2026-12-15) |
 | [0034](0034-host-patterns-redirects-and-comment-filters.md) | Host patterns, redirect hosts and the comment filters of extensions | Proposed |
+| [0040](0040-scripts-and-styles-of-other-sites.md) | Scripts and styles of other sites | Proposed |
 
 ## Template
 

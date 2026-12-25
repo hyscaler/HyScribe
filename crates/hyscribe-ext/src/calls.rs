@@ -4162,6 +4162,24 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
         &given.map(String::as_str).collect::<Vec<_>>(),
     )?;
     listed(asset.deps.len(), "an asset's dependencies")?;
+    if asset.src.starts_with("https://") {
+        let (front, admin) = (
+            state.grants.loads_from(&asset.src, false),
+            state.grants.loads_from(&asset.src, true),
+        );
+        if !(front || admin) {
+            return Err(SdkError::Invalid(format!(
+                "{} is not on a host of the manifest's [assets] remote_hosts or remote_admin_hosts",
+                asset.src
+            )));
+        }
+        return sited(state, || {
+            state
+                .site()?
+                .register_remote_asset(&state.slug, &asset, front, admin)
+                .map_err(failed)
+        });
+    }
     if !asset.src.is_empty() && !relative(&asset.src) {
         return Err(SdkError::Invalid(format!(
             "{} is not a file inside public/",

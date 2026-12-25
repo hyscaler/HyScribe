@@ -2889,17 +2889,23 @@ async fn wp_print_styles_with_handles_prints_as_php_prints_them() {
             let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
             let theme = Theme::default();
             for item in registered.split(';') {
-                let (handle, deps) = item.split_once('=').unwrap();
+                let mut parts = item.splitn(3, '=');
+                let (handle, deps) = (parts.next().unwrap(), parts.next().unwrap());
                 let deps = deps.split(',').filter(|dep| !dep.is_empty());
                 let style = Asset {
                     kind: AssetKind::Style,
                     handle: handle.into(),
-                    src: format!("{handle}.css"),
+                    src: parts.next().map_or(format!("{handle}.css"), String::from),
                     deps: deps.map(String::from).collect(),
                     version: Some("1.0".into()),
                     placement: "all".into(),
                 };
-                theme.register_asset("hyscribe-test", &style).unwrap();
+                if style.src.starts_with("https://") {
+                    let remote = theme.register_remote_asset("hyscribe-test", &style, true, false);
+                    remote.unwrap();
+                } else {
+                    theme.register_asset("hyscribe-test", &style).unwrap();
+                }
             }
             theme.begin((&site, &request), &[], (&untitled(), None));
             let mut printed = Vec::new();
@@ -2926,7 +2932,7 @@ async fn wp_print_styles_with_handles_prints_as_php_prints_them() {
             assert_eq!(printed.join("\u{1f}"), php, "{name}");
             cases += 1;
         }
-        assert_eq!(cases, 5);
+        assert_eq!(cases, 7);
         // The head leaves a printed style out, and nothing is printed for no
         // handles.
         let theme = Theme::default();
@@ -4672,6 +4678,73 @@ fn admin_script_data_is_replayed_apart_from_the_module_dependencies() {
     theme.admin_assets(&mut assets, false);
     let printed = String::from_utf8(assets.print_footer_scripts(&Plain)).unwrap();
     assert!(printed.contains(" defer"), "{printed}");
+}
+
+/// A script of another site is registered where its host is approved for
+/// the kind of page asked, printed with the address as given (and `ver`
+/// joined as `add_query_arg()` joins it), and refused where it is not.
+#[test]
+fn a_remote_script_is_registered_only_for_the_page_its_host_is_approved_for() {
+    struct Plain;
+    impl hyscribe_admin::assets::Urls for Plain {
+        fn site_url(&self) -> String {
+            "http://wp.test".into()
+        }
+        fn admin_url(&self, path: &str) -> String {
+            format!("http://wp.test/hs-admin/{path}")
+        }
+        fn fill(&self, text: &str) -> String {
+            text.into()
+        }
+    }
+    let script = |handle: &str, src: &str| Asset {
+        kind: AssetKind::Script,
+        handle: handle.into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: Some("1.0".into()),
+        placement: "true".into(),
+    };
+    let admin = Theme::new(true);
+    let one = script("far", "https://cdn.example.com/a.js?x=1&y=2");
+    let refused = Err("its host is not approved for this kind of page".to_string());
+    assert_eq!(
+        admin.register_remote_asset("plug", &one, true, false),
+        refused
+    );
+    assert_eq!(
+        admin.register_remote_asset("plug", &one, true, true),
+        Ok(())
+    );
+    admin.enqueue(AssetKind::Script, "far").unwrap();
+    let mut assets = Assets::new();
+    admin.admin_assets(&mut assets, false);
+    let printed = String::from_utf8(assets.print_footer_scripts(&Plain)).unwrap();
+    assert!(
+        printed.contains("src=\"https://cdn.example.com/a.js?x=1&#038;y=2&#038;ver=1.0\""),
+        "{printed}"
+    );
+    let front = Theme::default();
+    assert_eq!(
+        front.register_remote_asset("plug", &one, false, true),
+        refused
+    );
+    assert_eq!(
+        front.register_remote_asset("plug", &one, true, false),
+        Ok(())
+    );
+    let is = AssetCall::Is(AssetKind::Script, "far".into(), "registered".into());
+    assert_eq!(front.asset_call(&is), Ok(Value::Bool(true)));
+    let style = Asset {
+        kind: AssetKind::Style,
+        ..script("farstyle", "https://cdn.example.com/a.css")
+    };
+    assert_eq!(
+        front.register_remote_asset("plug", &style, true, false),
+        Ok(())
+    );
+    let is = AssetCall::Is(AssetKind::Style, "farstyle".into(), "registered".into());
+    assert_eq!(front.asset_call(&is), Ok(Value::Bool(true)));
 }
 
 /// A page's style helpers answer as PHP does: a style of an extension is

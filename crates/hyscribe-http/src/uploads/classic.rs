@@ -124,10 +124,15 @@ impl Uploads {
             if beside && (dst_w == 0 || dst_h == 0) {
                 return Some(Err(Stopped::Unported));
             }
-            // The request names the size made: it is held to the image
-            // limits before anything of it is allocated.
+            // The request names the size made: it, and the picture between
+            // the two passes that make it, are held to the image limits
+            // before anything of them is allocated.
             let to = (side(dst_w, width), side(dst_h, height));
-            if (dst_w, dst_h) != (0, 0) && !limits.allows_turned(to, from) {
+            let cut = match beside {
+                true => to,
+                false => (width.min(from.0 - x), height.min(from.1 - y)),
+            };
+            if (dst_w, dst_h) != (0, 0) && !limits.allows_scaled(to, cut, from) {
                 return None;
             }
             if beside {

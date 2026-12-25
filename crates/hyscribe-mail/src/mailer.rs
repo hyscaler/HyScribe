@@ -453,8 +453,15 @@ fn domain(to: &[u8]) -> String {
 /// The relay's task: each message in turn, at most `limits.per_window` in
 /// a window; one whose waiting caller has given up is dropped. A waiting
 /// caller tells the hooks of the outcome itself; for any other the hooks
-/// of the request that mailed it are told here, on a blocking thread.
+/// of the request that mailed it are told by a task of their own, in order,
+/// so a slow callback, or one that mails, never holds the relay's queue.
 async fn work(mut jobs: mpsc::Receiver<Job>, relay: Relay, limits: Limits) {
+    let (outcomes, mut waiting) = mpsc::unbounded_channel::<(Told, Result<(), String>)>();
+    tokio::spawn(async move {
+        while let Some((told, outcome)) = waiting.recv().await {
+            let _ = tokio::task::spawn_blocking(move || told(outcome)).await;
+        }
+    });
     let mut recent: VecDeque<Instant> = VecDeque::new();
     while let Some(job) = jobs.recv().await {
         if recent.len() >= limits.per_window
@@ -479,8 +486,7 @@ async fn work(mut jobs: mpsc::Receiver<Job>, relay: Relay, limits: Limits) {
         }
         let outcome = outcome.map(|_| ());
         if let Some(told) = job.told {
-            let sent = outcome.clone();
-            let _ = tokio::task::spawn_blocking(move || told(sent)).await;
+            let _ = outcomes.send((told, outcome.clone()));
         }
         if let Some(done) = job.done {
             let _ = done.send(outcome);

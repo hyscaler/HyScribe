@@ -226,6 +226,15 @@ fn a_crop_s_size_is_held_to_the_image_limits() {
         let size = hyscribe_image::header::getimagesize(&cropped.bytes).unwrap();
         assert_eq!((size.width, size.height), made, "{rect:?}");
     }
+    // Small at both ends, too large between the two passes that scale it.
+    let memory = uploads.limits.memory;
+    let pixels = u64::from(width) * u64::from(height);
+    uploads.limits.memory = pixels * 45;
+    let strip = [0, 0, 1, height, width * 5, 1];
+    assert!(uploads.cropped(&option, file, strip).unwrap().is_none());
+    let short = [0, 0, 1, 1, width * 5, 1];
+    assert!(uploads.cropped(&option, file, short).unwrap().is_some());
+    uploads.limits.memory = memory;
     uploads.limits.width = 19;
     let over = uploads.cropped(&option, file, [0, 0, 10, 10, 20, 10]);
     assert!(over.unwrap().is_none());

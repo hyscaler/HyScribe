@@ -21,6 +21,23 @@ pub struct SearchColumn {
     update: &'static str,
 }
 
+impl SearchColumn {
+    /// Whether `value` fits the column's type. The session has no strict
+    /// mode, as WordPress's has none, so a longer value would be cut short.
+    pub fn holds(&self, value: &[u8]) -> bool {
+        let characters = || String::from_utf8_lossy(value).chars().count();
+        match self.column {
+            "post_title" | "post_excerpt" | "to_ping" | "pinged" | "comment_content" => {
+                value.len() <= 65_535
+            }
+            "guid" | "link_url" | "link_image" => characters() <= 255,
+            "comment_author_url" => characters() <= 200,
+            "user_url" => characters() <= 100,
+            _ => true,
+        }
+    }
+}
+
 macro_rules! column {
     ($table:expr, $name:literal, $key:literal, $column:literal, $identity:literal) => {
         SearchColumn {

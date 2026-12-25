@@ -342,14 +342,18 @@ impl Info {
         let nibbles = self.compression == RLE4;
         let (mut x, mut file_row, mut at) = (0usize, 0usize, 0usize);
         let mut put = |x: usize, file_row: usize, index: u8| {
-            if x < width
-                && file_row < height
-                && let Some(to) = indexes.get_mut((height - 1 - file_row) * width + x)
-            {
+            if let Some(to) = indexes.get_mut((height - 1 - file_row) * width + x) {
                 *to = index;
             }
         };
+        // Only the pixels a run has in its row are made: two bytes of a file
+        // may name 255 past the edge.
+        let within = |n: usize, x: usize| n.min(width.saturating_sub(x));
         while let Some(&[count, value]) = data.get(at..).and_then(<[u8]>::first_chunk::<2>) {
+            // Nothing after the last row is of the image.
+            if file_row >= height {
+                break;
+            }
             at += 2;
             let n = usize::from(count);
             let literal = |run: &[u8], i: usize| match nibbles {
@@ -374,13 +378,13 @@ impl Info {
                     let n = usize::from(absolute);
                     let bytes = if nibbles { n.div_ceil(2) } else { n };
                     let run = data.get(at..).unwrap_or_default();
-                    for i in 0..n {
+                    for i in 0..within(n, x) {
                         put(x + i, file_row, literal(run, i));
                     }
                     (x, at) = (x + n, at + bytes + bytes % 2);
                 }
                 _ => {
-                    for i in 0..n {
+                    for i in 0..within(n, x) {
                         let index = match nibbles {
                             true => value >> (4 * (1 - i % 2)) & 15,
                             false => value,

@@ -34,7 +34,7 @@ struct Found {
     rows: u64,
     replaced: u64,
     /// The rows whose value holds the old text where it cannot be rewritten
-    /// safely, so it was left as it is.
+    /// safely, or would not fit its column, so it was left as it is.
     skipped: Vec<u64>,
 }
 
@@ -60,7 +60,8 @@ pub(crate) fn run(config: &Config, args: &Args) -> Result<String, String> {
         };
         let mut found = Vec::new();
         for column in columns {
-            found.push((column, scan(&writer, column, &replacer, args.apply).await?));
+            let scanned = scan(&writer, column, &replacer, args.apply).await;
+            found.push((column, scanned.map_err(|err| stopped(err, args.apply))?));
         }
         Ok::<_, String>(found)
     });
@@ -68,6 +69,17 @@ pub(crate) fn run(config: &Config, args: &Args) -> Result<String, String> {
         hyscribe_db::cache::flush(&config.database);
     }
     found.map(|found| report(prefix, args, &found))
+}
+
+/// Why a run stopped, and that an applied one left the site half moved.
+fn stopped(err: String, apply: bool) -> String {
+    match apply {
+        true => format!(
+            "{err}\nThe run stopped part way: the rows it had written stay written. Restore the \
+             dump, or run the command again if the new text does not hold the old one"
+        ),
+        false => err,
+    }
 }
 
 /// The columns the arguments name: every one of the core tables, but those
@@ -125,6 +137,7 @@ async fn scan(
             match replacer.rewrite(&stored) {
                 Rewrite::Unchanged => {}
                 Rewrite::Skipped => found.skipped.push(id),
+                Rewrite::Changed { value, .. } if !column.holds(&value) => found.skipped.push(id),
                 Rewrite::Changed { value, replaced } => {
                     found.rows += 1;
                     found.replaced += replaced;

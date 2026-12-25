@@ -44,6 +44,24 @@ fn names_uploads_as_wordpress_does() {
     }
 }
 
+/// The sizes of a BMP with a version 3 header are JPEGs, which would replace
+/// the sizes of another picture's JPEG of the same name.
+#[test]
+fn numbers_a_bmp_past_the_sizes_of_a_jpeg() {
+    let named = |name: &str, files: &[&str]| {
+        let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
+        wp_unique_filename(name.as_bytes(), &files, false)
+    };
+    let sized = ["photo.jpg", "photo-150x150.jpg", "photo-1-300x200.jpg"];
+    assert_eq!(named("photo.bmp", &sized), "photo-2.bmp");
+    assert_eq!(named("photo.BMP", &sized), "photo-2.bmp");
+    let scaled = ["photo.jpg", "photo-scaled.jpg"];
+    assert_eq!(named("photo.bmp", &scaled), "photo-1.bmp");
+    // A JPEG alone is not in the way, nor its sizes of another type's.
+    assert_eq!(named("photo.bmp", &["photo.jpg"]), "photo.bmp");
+    assert_eq!(named("photo.png", &sized), "photo.png");
+}
+
 #[test]
 fn checks_types_as_wordpress_does() {
     let php = |v: &str| v.trim_matches('\'').to_string();

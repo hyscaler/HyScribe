@@ -25,6 +25,9 @@ const UNITS: [(&str, u64, u64); 7] = [
     ("week", 1, 52),
 ];
 
+/// The most clauses served: each adds conditions to the statement.
+const MAX_CLAUSES: usize = 8;
+
 /// Adds the conditions of `asked` to `query`; `None` when it is not served.
 /// `start_of_week` is the `start_of_week` option, which a week's mode takes.
 pub(super) fn date_query(
@@ -51,7 +54,7 @@ pub(super) fn date_query(
         }
         let any = lookup(entries, "relation")
             .is_some_and(|relation| relation.to_php_string().eq_ignore_ascii_case(b"or"));
-        if any && clauses.len() > 1 {
+        if clauses.len() > MAX_CLAUSES || any && clauses.len() > 1 {
             return None;
         }
         clauses

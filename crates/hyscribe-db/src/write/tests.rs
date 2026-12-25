@@ -2784,6 +2784,41 @@ async fn the_upgrade_statements_read_and_write_the_options() {
     assert!(write.has_links().await.unwrap());
 }
 
+/// `holds()` says of every searched column what its type keeps: the largest
+/// value it lets through reads back whole, and one more is cut.
+#[tokio::test]
+async fn a_searched_column_holds_what_its_type_keeps() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let types = "SELECT CAST(column_type AS CHAR) FROM information_schema.columns \
+                 WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?";
+    for column in SEARCH_COLUMNS {
+        let kind: String = sqlx::query_scalar(types)
+            .bind(format!("wp_{}", column.table.name()))
+            .bind(column.column)
+            .fetch_one(write.tx.conn())
+            .await
+            .unwrap();
+        let most = match kind.as_str() {
+            "longtext" => {
+                assert!(column.holds(&[b'a'; 70_000]), "{}", column.column);
+                continue;
+            }
+            "text" => 65_535,
+            kind => {
+                let size = kind.strip_prefix("varchar(").unwrap();
+                let most = size.strip_suffix(')').unwrap().parse().unwrap();
+                // Characters, not bytes.
+                assert!(column.holds("\u{e9}".repeat(most).as_bytes()));
+                most
+            }
+        };
+        assert!(column.holds(&vec![b'a'; most]), "{}", column.column);
+        assert!(!column.holds(&vec![b'a'; most + 1]), "{}", column.column);
+    }
+}
+
 /// The statements of `hyscribe search-replace`: every column's read runs,
 /// the pattern matches literally, rows come in ID order after a given one,
 /// and a write reads back, all rolled back.

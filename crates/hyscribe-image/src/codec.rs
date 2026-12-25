@@ -15,7 +15,7 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
 use crate::header::ImageType;
-use crate::pixels::Pixels;
+use crate::pixels::{Pixels, between};
 
 /// The limits an image is held to (ADR 0015), the `.env` keys of the same
 /// names; the defaults are the oracle's ImageMagick policy.
@@ -91,6 +91,13 @@ impl Limits {
                 .checked_mul(WORKING)
                 .and_then(|bytes| bytes.checked_add(held))
                 .is_some_and(|bytes| bytes <= self.memory)
+    }
+
+    /// Whether what a crop leaves of an image `from`, of size `cut`, may be
+    /// scaled to `to`: that size and the one between the two passes of the
+    /// resize are each held to the limits.
+    pub fn allows_scaled(&self, to: (u32, u32), cut: (u32, u32), from: (u32, u32)) -> bool {
+        self.allows_turned(to, from) && self.allows_turned(between(cut, to), from)
     }
 }
 

@@ -3755,6 +3755,22 @@ fn search_replace_moves_the_addresses_of_a_site() {
         "{}",
         unreachable.err
     );
+    // An address that would not fit its column is left whole, not cut short.
+    saves_with(&["UPDATE wp_users SET user_url = 'http://old.test/me' WHERE ID = 1".into()]);
+    let long = format!("https://{}.test", "n".repeat(90));
+    let cut = search(&[old, &long, "--apply", "--tables", "users"], &primary);
+    assert!(
+        cut.out
+            .contains("wp_users.user_url: 0 rows, 0 replacements\n  1 values"),
+        "{}{}",
+        cut.out,
+        cut.err
+    );
+    assert_eq!(
+        saves_scalar("SELECT user_url FROM wp_users WHERE ID = 1").unwrap(),
+        "http://old.test/me"
+    );
+    saves_with(&[meta.into()]);
     // A statement that fails stops the run with the column's name.
     let trigger = "CREATE TRIGGER hs_refuse_meta BEFORE UPDATE ON wp_postmeta FOR EACH ROW \
                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'";
@@ -3770,11 +3786,12 @@ fn search_replace_moves_the_addresses_of_a_site() {
         .block_on(hyscribe_testkit::writes::run_sql(&db, trigger.into()))
         .unwrap();
     let failed = search(
-        &["https://new.test", "http://again.test", "--apply"],
+        &[old, "http://again.test", "--apply", "--tables", "postmeta"],
         &primary,
     );
     assert!(
-        failed.err.starts_with("error: meta_value: "),
+        failed.err.starts_with("error: meta_value: ")
+            && failed.err.contains("The run stopped part way"),
         "{}",
         failed.err
     );
@@ -3783,7 +3800,8 @@ fn search_replace_moves_the_addresses_of_a_site() {
     ]);
     let refused = search(&[old, new], &primary);
     assert!(
-        refused.err.starts_with("error: post_content: "),
+        refused.err.starts_with("error: post_content: ")
+            && !refused.err.contains("stopped part way"),
         "{}",
         refused.err
     );

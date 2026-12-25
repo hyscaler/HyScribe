@@ -375,7 +375,14 @@ pub fn wp_unique_filename(filename: &[u8], files: &[String], unfiltered_html: bo
     // within PHP's bound of the folder's file count.
     // A sanitized name never starts with a dot: it is never only `$ext`.
     if !ext.is_empty() {
-        while existing_copy(&filename, files) {
+        // An old BMP's sizes are JPEGs: unlike PHP, it is numbered past a
+        // JPEG's sizes, so an upload never replaces another picture's.
+        let jpeg = |name: &str| format!("{}.jpg", name.strip_suffix(&lc_ext).unwrap_or(name));
+        let copied = |name: &str| {
+            existing_copy(name, files)
+                || mime == Some("image/bmp") && existing_copy(&jpeg(name), files)
+        };
+        while copied(&filename) {
             filename = bump(&filename, number, &lc_ext);
             number = Some(number.unwrap_or(0) + 1);
         }

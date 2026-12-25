@@ -91,10 +91,10 @@ To keep PHP plugins' events and the update checks running, call PHP's `wp-cron.p
 
 - It makes no backup. Dump the database first (see above)
 - Without `--apply` it only reads: it prints the rows and replacements per column and writes nothing. Run it first, then run it again with `--apply`
-- PHP serialized values are unpacked, replaced in every string and packed again with the right lengths, also those nested in serialized strings; array keys are not replaced. The address is replaced in its JSON escaped form (`http:\/\/example.com`) too. A serialized value that does not decode, or holds the address where it cannot be rewritten safely, is left as it is and counted, with its row IDs, in the report
+- PHP serialized values are unpacked, replaced in every string and packed again with the right lengths, also those nested in serialized strings; array keys are not replaced. The address is replaced in its JSON escaped form (`http:\/\/example.com`) too. A serialized value that does not decode, or holds the address where it cannot be rewritten safely, or would not fit its column once rewritten (a user's website keeps 100 characters), is left as it is and counted, with its row IDs, in the report
 - The match is exact, upper and lower case apart, as `wp search-replace`'s is
 - `guid` is left alone, as WordPress says it should be; `--include-guid` replaces in it too. Email addresses, names, slugs and passwords are never searched
 - `--tables posts,postmeta` limits the run to some core tables (with or without the prefix) and `--skip-columns meta_value` leaves columns out. Only the core tables are searched: a table of a plugin, or of PHP WordPress's own plugins, is refused by name
-- It writes in transactions of 500 rows, so a stop in the middle leaves the rows written so far replaced and the rest as they were; running it again finishes the work
+- It writes in transactions of 500 rows, so a stop in the middle leaves the rows written so far replaced and the rest as they were, and the command says so. Running it again finishes the work, unless the new address holds the old one (`http://a.test` to `http://a.test/blog`): the rows already written would be replaced twice, so restore the dump first
 - Primary mode only: in shadow mode it refuses, as it would write. It empties the running service's object cache and page cache, as `cache flush` does
 - Run it from the command line as the site's user, never as root. Neither a request nor an extension can start it

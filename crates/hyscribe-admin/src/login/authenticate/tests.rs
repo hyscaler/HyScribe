@@ -239,17 +239,22 @@ fn an_extension_s_refusal_ends_an_accepted_sign_in() {
     assert!(fired.is_empty(), "{fired:?}");
 }
 
-/// Where core refuses, its own errors stay, whatever an extension says,
-/// and the failure counts as before.
+/// The refusal is what shows whatever core decided, so a right password
+/// looks like a wrong one and an unknown user; core's failure counts as
+/// before.
 #[test]
-fn a_refusal_by_core_stays_a_refusal() {
+fn a_refusal_shows_the_same_whatever_core_decided() {
     for priority in [10, 30, 100] {
         let (outcome, fired, _) = hooked(vec![(priority, refuses("No."))], (b"admin", b"wrong"));
-        assert_eq!(outcome, Err(vec!["incorrect_password"]), "{priority}");
+        assert_eq!(outcome, Err(vec!["extension_check"]), "{priority}");
         assert_eq!(fired, ["wp_login_failed admin [\"incorrect_password\"]"]);
     }
-    let (outcome, _, _) = hooked(vec![(30, refuses("No."))], (b"nobody", b"wrong"));
-    assert_eq!(outcome, Err(vec!["invalid_username"]));
+    let (outcome, fired, _) = hooked(vec![(30, refuses("No."))], (b"nobody", b"wrong"));
+    assert_eq!(outcome, Err(vec!["extension_check"]));
+    assert_eq!(fired, ["wp_login_failed nobody [\"invalid_username\"]"]);
+    let (right, fired, _) = hooked(vec![(30, refuses("No."))], (b"admin", PASSWORD));
+    assert_eq!(right, Err(vec!["extension_check"]));
+    assert!(fired.is_empty());
 }
 
 /// A user, a user ID or anything but an error never signs anyone in or

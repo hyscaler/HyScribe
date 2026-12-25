@@ -2,7 +2,7 @@
 
 //! `wp_authenticate()`: the `authenticate` filter with core's callbacks,
 //! which a site adds to or replaces, and the extensions' among them, then
-//! `wp_login_failed`. An extension only refuses: what core decides stays,
+//! `wp_login_failed`. An extension only refuses: it never signs anyone in,
 //! and an extension's answer that is not an error changes nothing.
 
 use std::cell::RefCell;
@@ -253,9 +253,10 @@ pub(super) fn core<'a>(site: &'a dyn Site, session: &'a Session, secure: bool) -
 }
 
 /// `wp_authenticate()` over `filters`, firing `wp_login_failed` for a
-/// failure other than a blank field. An extension's refusal ends a login
-/// core accepted, which then counts for no one: no `wp_login`, no failure
-/// and no trust for the address; where core refused, its errors stay.
+/// failure other than a blank field. An extension's refusal is what the
+/// screen shows whatever core decided. It ends a login core accepted, which
+/// then counts for no one: no `wp_login`, no failure and no trust for the
+/// address; where core refused, core's failure counts as before.
 pub(super) fn wp_authenticate(
     site: &dyn Site,
     filters: &Authenticate,
@@ -264,21 +265,29 @@ pub(super) fn wp_authenticate(
 ) -> Result<Account, Vec<Notice>> {
     let username = sanitize_user(username);
     let (core, refused) = filters.apply(&username, php_trim(password));
-    let errors = match (core, refused.is_empty()) {
+    // What the screen shows instead of what failed, when an extension refused.
+    let (failure, instead) = match (core, refused.is_empty()) {
         (Authenticated::User(account), true) => return Ok(account),
         (Authenticated::User(_), false) => return Err(refusal(refused)),
-        (Authenticated::Undecided, false) => refusal(refused),
-        (Authenticated::Undecided, true) => vec![error(
-            "authentication_failed",
-            "<strong>Error:</strong> Invalid username, email address or incorrect password.".into(),
-        )],
-        (Authenticated::Error(errors), _) => errors,
+        (Authenticated::Undecided, true) => {
+            let failed = error(
+                "authentication_failed",
+                "<strong>Error:</strong> Invalid username, email address or incorrect password."
+                    .into(),
+            );
+            (vec![failed], None)
+        }
+        (Authenticated::Undecided, false) => (refusal(refused), None),
+        // The screen shows the refusal whatever core decided, so it never
+        // tells a right password from a wrong one; core's failure counts.
+        (Authenticated::Error(errors), true) => (errors, None),
+        (Authenticated::Error(errors), false) => (errors, Some(refusal(refused))),
     };
-    let code = errors.first().map(|e| e.code);
+    let code = failure.first().map(|e| e.code);
     if !matches!(code, Some("empty_username" | "empty_password")) {
-        site.wp_login_failed(&username, &errors);
+        site.wp_login_failed(&username, &failure);
     }
-    Err(errors)
+    Err(instead.unwrap_or(failure))
 }
 
 #[cfg(test)]

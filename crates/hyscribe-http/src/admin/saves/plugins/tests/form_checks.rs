@@ -276,6 +276,41 @@ async fn a_refusal_by_an_extension_leaves_the_limits_as_they_were() {
     assert!(error_of(&page).contains("is incorrect"), "{page}");
 }
 
+/// A refused check shows the same whatever core decided: a right password,
+/// a wrong one and an unknown user get the same page apart from the typed
+/// name, with the same status and cookies, so a bot learns nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_shows_the_same_for_a_right_wrong_and_unknown_login() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins, config) = checking(dir.path()).await;
+    hooks(&config, "checks-first").await;
+    let mut seen = Vec::new();
+    for (login, password) in [
+        ("admin", "reference-only-password"),
+        ("admin", "wrong"),
+        ("nobody", "wrong"),
+    ] {
+        let body = format!("log={login}&pwd={password}&testcookie=1");
+        let response = posted(&site, "/hs-login", TEST_COOKIE, body).await;
+        let status = response.status().as_u16();
+        let mut cookies: Vec<String> = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_string())
+            .collect();
+        cookies.sort();
+        let page = page_of(response)
+            .await
+            .replace(&format!("value=\"{login}\""), "value=\"%login%\"");
+        seen.push((status, cookies, page));
+    }
+    assert!(seen[0].2.contains("The check is missing."), "{}", seen[0].2);
+    assert_eq!(seen[0], seen[1]);
+    assert_eq!(seen[0], seen[2]);
+}
+
 /// What an extension reads of the login and lost password requests, and of
 /// the address and referer: the fields it needs, never a password, a login
 /// or a key, by any name.
@@ -290,6 +325,9 @@ async fn a_check_reads_its_field_and_never_a_password() {
     let (_, _, page) = signed_in(&site, body).await;
     let seen = error_of(&page);
     assert!(seen.contains("ext_check"), "{page}");
+    // No other superglobal carries the fields: the raw body, the query
+    // string and the cookies are not readable.
+    assert!(seen.contains("body=none query=none cookie=none"), "{seen}");
     for secret in [
         "reference-only-password",
         "s3cret",

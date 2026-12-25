@@ -213,6 +213,7 @@ hyscribe_sdk::callbacks! {
         CheckMiddle => check_middle,
         CheckBottom => check_bottom,
         CheckLogin => check_login,
+        CheckFirst => check_first,
         CheckLost => check_lost,
         CheckComment => check_comment,
         CheckLow => check_low,
@@ -865,6 +866,23 @@ fn check_login(args: Vec<Value>) -> Answer {
     }
 }
 
+/// `authenticate` at 30 as a check should be written: it refuses before it
+/// looks at the user it is handed, so its answer never depends on core's.
+fn check_first(args: Vec<Value>) -> Answer {
+    let given = args.first().cloned().unwrap_or(Value::Null);
+    let username = args.get(1).and_then(Value::text).unwrap_or_default();
+    match check_refusal()? {
+        Some(reason) if !username.is_empty() => {
+            let error = format!("<strong>Error:</strong> {reason}");
+            Ok(Value::Json(format!(
+                "{{\"errors\":{{\"ext_check\":[{}]}},\"error_data\":[]}}",
+                json::string(&error)
+            )))
+        }
+        _ => Ok(given),
+    }
+}
+
 /// `lostpassword_errors`: adds the refusal to the errors core found.
 fn check_lost(args: Vec<Value>) -> Answer {
     let given = args.first().cloned().unwrap_or(Value::Null);
@@ -894,8 +912,15 @@ fn check_read(args: Vec<Value>) -> Answer {
     let (username, password) = (args.get(1), args.get(2));
     let referer = superglobals::server("HTTP_REFERER").map_err(why)?;
     let referer = String::from_utf8_lossy(&referer.unwrap_or_default()).into_owned();
+    let absent = |name: &str| superglobals::server(name).ok().flatten().is_none();
+    let cookie = superglobals::cookie("pwd").ok().flatten().is_none();
+    let none = |ok: bool| if ok { "none" } else { "some" };
+    let (body, query) = (absent("HTTP_RAW_POST_DATA"), absent("QUERY_STRING"));
     let seen = format!(
-        "post={} get={} request={} referer={referer} args={username:?} {password:?}",
+        "body={} query={} cookie={} post={} get={} request={} referer={referer} args={username:?} {password:?}",
+        none(body),
+        none(query),
+        none(cookie),
         superglobals::post().map_err(why)?,
         superglobals::get().map_err(why)?,
         superglobals::request().map_err(why)?,
@@ -9482,6 +9507,9 @@ impl Plugin for Guest {
         }
         match switched().as_deref() {
             Some("checks-fault") => hooks::on_filter("authenticate", Cb::Trap, 30, 3).map_err(why)?,
+            Some("checks-first") => {
+                hooks::on_filter("authenticate", Cb::CheckFirst, 30, 3).map_err(why)?;
+            }
             Some("checks-low") => hooks::on_action("pre_comment_on_post", Cb::CheckLow, 10, 1).map_err(why)?,
             Some("checks-read") => {
                 hooks::on_filter("authenticate", Cb::CheckRead, 30, 3).map_err(why)?;

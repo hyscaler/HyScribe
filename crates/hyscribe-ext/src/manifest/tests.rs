@@ -246,6 +246,18 @@ fn refuses_what_the_format_does_not_allow() {
             "subscriber is WordPress's own role: [roles] names its own",
         ),
         (
+            "[roles]\nnames = ['Administrator']\n",
+            "Administrator is WordPress's own role",
+        ),
+        (
+            "[roles]\nnames = ['ext', 'manage_options']\n",
+            "manage_options is WordPress's own capability, which its role's users would hold",
+        ),
+        (
+            "[roles]\nnames = ['Level_10']\n",
+            "Level_10 is WordPress's own capability, which its role's users would hold",
+        ),
+        (
             "[roles]\neditable = 'yes'\n",
             "[roles] editable must be true or false",
         ),

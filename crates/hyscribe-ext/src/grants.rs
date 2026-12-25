@@ -1781,10 +1781,20 @@ impl Grants {
         if let Some(role) = self
             .roles
             .iter()
-            .find(|role| CORE_ROLES.contains(&role.as_str()))
+            .find(|role| CORE_ROLES.contains(&role.to_ascii_lowercase().as_str()))
         {
             return Err(format!(
                 "{role} is WordPress's own role: [roles] names its own"
+            ));
+        }
+        // A user holds the name of each of their roles as a capability too.
+        if let Some(role) = self
+            .roles
+            .iter()
+            .find(|role| core_capability(&role.to_ascii_lowercase()))
+        {
+            return Err(format!(
+                "{role} is WordPress's own capability, which its role's users would hold: [roles] names its own"
             ));
         }
         if self.capabilities.contains("*") {

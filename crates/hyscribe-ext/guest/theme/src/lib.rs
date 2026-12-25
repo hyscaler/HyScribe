@@ -38,6 +38,13 @@ hyscribe_sdk::callbacks! {
         Notes => notes,
         Broken => broken,
         Listed => listed,
+        Text => text,
+        Title => title,
+        Silent => silent,
+        Dynamic => dynamic,
+        Filtered => filtered,
+        Described => described,
+        Counted => counted,
     }
 }
 
@@ -183,7 +190,22 @@ fn setup(_: Vec<Value>) -> Answer {
             theme::add_support(feature, &[]).map_err(why)?;
         }
     }
+    // The features of `reference/customize-refresh/refresh.php`.
+    if refreshing(false)? {
+        let header = Value::Json(r#"{"video":true,"width":1000,"height":250}"#.into());
+        theme::add_support("custom-logo", &[]).map_err(why)?;
+        theme::add_support("custom-header", &[header]).map_err(why)?;
+        theme::add_support("custom-background", &[]).map_err(why)?;
+    }
     Ok(Value::Null)
+}
+
+/// Whether the site asks for the partials of `reference/customize-refresh`,
+/// and `own` for one of the theme's in place of core's logo.
+fn refreshing(own: bool) -> Result<bool, String> {
+    let note = options::get("ext_note").map_err(|e| format!("{e:?}"))?;
+    let note = note.as_ref().and_then(Value::text);
+    Ok(note == Some("refresh-own") || !own && note == Some("refresh"))
 }
 
 /// `widgets_init`: a footer sidebar, as Twenty Twenty-One registers it.
@@ -281,7 +303,125 @@ fn register(_: Vec<Value>) -> Answer {
     customize::add(CustomizeKind::Partial, "hyscribe_text", "{}", &[]).map_err(why)?;
     customize::add(CustomizeKind::Section, "hyscribe_gone", "{}", &[]).map_err(why)?;
     customize::remove(CustomizeKind::Section, "hyscribe_gone");
+    if refreshing(false)? {
+        partials()?;
+    }
     Ok(Value::Null)
+}
+
+/// The partials of `reference/customize-refresh/refresh.php`.
+fn partials() -> Result<(), String> {
+    let added: [(&str, &str, Option<Cb>); 6] = [
+        (
+            "hyscribe_mod",
+            r#"{"selector":".hyscribe-text","settings":["hyscribe_text"],"container_inclusive":true,"fallback_refresh":false}"#,
+            Some(Cb::Text),
+        ),
+        (
+            "hyscribe_title",
+            r#"{"selector":".site-title","settings":"blogname","type":"hyscribe"}"#,
+            Some(Cb::Title),
+        ),
+        ("hyscribe_silent", r#"{"settings":["blogname"]}"#, Some(Cb::Silent)),
+        (
+            "hyscribe_capped",
+            r#"{"settings":["blogname"],"capability":"hyscribe_nobody"}"#,
+            Some(Cb::Title),
+        ),
+        (
+            "hyscribe_missing",
+            r#"{"settings":["blogname","hyscribe_none"],"primary_setting":"hyscribe_none"}"#,
+            Some(Cb::Title),
+        ),
+        ("hyscribe_gone", r#"{"settings":["blogname"]}"#, None),
+    ];
+    for (id, args, callback) in added {
+        let callback = callback.map(|callback| ("render_callback", u32::from(callback)));
+        let callbacks: Vec<_> = callback.into_iter().collect();
+        customize::add(CustomizeKind::Partial, id, args, &callbacks)
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    customize::remove(CustomizeKind::Partial, "hyscribe_gone");
+    if refreshing(true)? {
+        let failing = [("render_callback", u32::from(Cb::Broken))];
+        customize::add(CustomizeKind::Partial, "custom_logo", "{}", &failing)
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    // A setting whose callback answers null, which is no value to keep.
+    let nothing = [("sanitize_callback", u32::from(Cb::Silent))];
+    customize::add(CustomizeKind::Setting, "hyscribe_null", "{}", &nothing)
+        .map_err(|e| format!("{e:?}"))
+}
+
+/// An argument as the JSON it crosses as.
+fn json(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Json(json)) => json.clone(),
+        Some(Value::Text(text)) => format!("\"{text}\""),
+        Some(Value::Bool(on)) => format!("{on}"),
+        _ => "null".into(),
+    }
+}
+
+/// The `id` of the partial a callback is handed.
+fn partial_id(args: &[Value], at: usize) -> String {
+    let partial = json(args.get(at));
+    let id = partial.split_once("\"id\":\"").map(|(_, rest)| rest);
+    id.and_then(|rest| rest.split('"').next()).unwrap_or_default().into()
+}
+
+/// The `render_callback` of `hyscribe_mod`: the mod, the partial and its container.
+fn text(args: Vec<Value>) -> Answer {
+    let held = theme::get_mod("hyscribe_text", None).map_err(|e| format!("{e:?}"))?;
+    let held = held.as_ref().and_then(Value::text).unwrap_or_default();
+    let (id, context) = (partial_id(&args, 0), json(args.get(1)));
+    Ok(Value::Text(format!("<p>{held}|{id}|{context}</p>")))
+}
+
+/// The `render_callback` of `hyscribe_title`.
+fn title(_: Vec<Value>) -> Answer {
+    let name = [Value::Text("name".into()), Value::Text("display".into())];
+    template::get("get_bloginfo", &name).map_err(|e| format!("{e:?}"))
+}
+
+/// A `render_callback` that prints nothing.
+fn silent(_: Vec<Value>) -> Answer {
+    Ok(Value::Null)
+}
+
+/// `customize_dynamic_partial_args`: the partial that is not registered.
+fn dynamic(args: Vec<Value>) -> Answer {
+    if args.get(1).and_then(Value::text) == Some("hyscribe_dynamic") {
+        return Ok(Value::Json(r#"{"settings":["blogname"]}"#.into()));
+    }
+    Ok(args.into_iter().next().unwrap_or(Value::Null))
+}
+
+/// `customize_partial_render`: a mark after the one partial's markup.
+fn filtered(args: Vec<Value>) -> Answer {
+    if partial_id(&args, 1) == "hyscribe_mod" {
+        return marked(&args, "<!--filtered-->");
+    }
+    Ok(args.into_iter().next().unwrap_or(Value::Null))
+}
+
+/// `customize_partial_render_hyscribe_dynamic`: what the filter is handed.
+fn described(args: Vec<Value>) -> Answer {
+    let (rendered, id) = (json(args.first()), partial_id(&args, 1));
+    let context = json(args.get(2));
+    Ok(Value::Text(format!("[{rendered},\"{id}\",{context}]")))
+}
+
+/// `customize_render_partials_response`: the partials asked for, counted.
+fn counted(args: Vec<Value>) -> Answer {
+    let response = json(args.first());
+    let asked = json(args.get(2));
+    let ids = ["custom_logo", "custom_header", "hyscribe_", "nope"];
+    let count: usize = ids.iter().map(|id| asked.matches(&format!("\"{id}")).count()).sum();
+    // A list names its partials by number.
+    let count = if asked.starts_with("[[") { 1 } else { count };
+    let body = response.strip_suffix('}').unwrap_or(&response);
+    Ok(Value::Json(format!("{body},\"hyscribe\":{count}}}")))
 }
 
 /// What a callback of the `customize_sanitize_hyscribe_text` chain answers:
@@ -388,6 +528,11 @@ impl Plugin for TestTheme {
         hooks::on_filter("customize_sanitize_hyscribe_text", Cb::Before, 5, 2).map_err(why)?;
         hooks::on_filter("customize_sanitize_hyscribe_text", Cb::After, 20, 2).map_err(why)?;
         hooks::on_filter("customize_validate_hyscribe_text", Cb::Notes, 20, 3).map_err(why)?;
+        hooks::on_filter("customize_dynamic_partial_args", Cb::Dynamic, 10, 2).map_err(why)?;
+        hooks::on_filter("customize_partial_render", Cb::Filtered, 10, 3).map_err(why)?;
+        hooks::on_filter("customize_partial_render_hyscribe_dynamic", Cb::Described, 10, 3)
+            .map_err(why)?;
+        hooks::on_filter("customize_render_partials_response", Cb::Counted, 10, 3).map_err(why)?;
         theme::templates(&[
             file("index.php", None, &[]),
             file("single.php", None, &[]),
@@ -430,9 +575,24 @@ impl Plugin for TestTheme {
     }
 }
 
+/// A page of the theme with its logo and header between marks.
+fn refreshed() -> Result<Vec<u8>, String> {
+    let print = |tag: &str| template::print(tag, &[]).map_err(|e| format!("{e:?}"));
+    let mut page = b"<head>\n".to_vec();
+    page.extend(print("wp_head")?);
+    page.extend_from_slice(b"</head>\n<body><!--hs-->");
+    page.extend(print("the_custom_logo")?);
+    page.extend(print("the_custom_header_markup")?);
+    page.extend_from_slice(b"<!--/hs-->\n");
+    page.extend(print("wp_footer")?);
+    page.extend_from_slice(b"</body>");
+    Ok(page)
+}
+
 impl Theme for TestTheme {
     fn render(file: &str) -> Result<Vec<u8>, String> {
         match file {
+            "index.php" | "front-page.php" if refreshing(false).unwrap_or(false) => refreshed(),
             // The head and footer come from the host, whose hooks reach
             // this theme's callbacks in its other instance.
             "index.php" => {

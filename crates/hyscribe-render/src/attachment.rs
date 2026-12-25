@@ -341,7 +341,7 @@ pub(crate) fn uploads_url(site: &dyn Site) -> Vec<u8> {
 }
 
 /// The site's options, as `upload_baseurl()` reads them.
-fn site_options(site: &dyn Site) -> impl Fn(&str) -> Vec<u8> {
+pub(crate) fn site_options(site: &dyn Site) -> impl Fn(&str) -> Vec<u8> {
     |name| site.option(name).unwrap_or_default()
 }
 

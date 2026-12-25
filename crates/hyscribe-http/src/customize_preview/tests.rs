@@ -61,11 +61,11 @@ fn what_an_update_stores_is_laid() {
         "page_on_front",
         "header_textcolor",
         "header_image",
+        "header_image_data",
         "background_image",
     ] {
         assert!(previewable(core(id)), "{id}");
     }
     assert!(!previewable(core("active_theme")));
-    assert!(!previewable(core("header_image_data")));
     assert!(previewable(settings::core("custom_css[t]", "t").unwrap()));
 }

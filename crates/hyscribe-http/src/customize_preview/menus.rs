@@ -10,7 +10,7 @@ use hyscribe_render::site::PreviewedItem;
 
 use crate::customize::chain::{Lookup, Setting, Site};
 use crate::customize::menus::{Menus, field};
-use crate::customize::settings::Sanitized;
+use crate::customize::settings::{Problem, Sanitized};
 
 /// The changes, in the order the request carries them.
 #[derive(Debug, Default)]
@@ -21,7 +21,7 @@ pub(crate) struct Previewed {
     pub(crate) items: Vec<PreviewedItem>,
     /// What the frame is shown of each setting.
     pub(super) shown: Vec<(String, Value)>,
-    pub(super) validities: Vec<(String, Vec<String>)>,
+    pub(super) validities: Vec<(String, Vec<Problem>)>,
 }
 
 impl Previewed {
@@ -39,9 +39,8 @@ impl Previewed {
                 _ => continue,
             };
             let problems = setting.problems(chain, id, given);
-            let messages = problems.iter().map(|(_, message)| message.clone());
-            previewed.validities.push((id.clone(), messages.collect()));
             let clean = problems.is_empty();
+            previewed.validities.push((id.clone(), problems));
             let clean = clean.then(|| setting.sanitize(chain, id, given));
             let Some(Sanitized::Value(value)) = clean else {
                 continue;

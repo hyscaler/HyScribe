@@ -111,6 +111,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `update-widget` checks its nonce and `edit_theme_options`, runs the class's `update()` over the stored instance and answers the instance signed with its form; a signed instance sent back is checked like a saved one
 - `/hs-admin/customize` prints the Widgets panel for a classic theme without the block widgets editor, before core's sections as PHP numbers them. PHP's first view of the panel stores the previewed settings of a class whose option was empty; HyScribe stores nothing on a view
 - An Ajax action that no check names is refused now, where it used to be handed on: `update-widget` without the Customizer's parameters reached its handler unchecked. It answers 400 (PHP dies there for a logged in user), and the handler checks the nonce and the capability itself
+## 2026-12-25: Selective refresh in the Customizer's preview
+
+- The frame refreshes the custom logo, the custom header and a theme's own partials without reloading, checked against PHP's recorded answers. Decided against PHP: partials render only with a verified nonce and never for another author's changeset, and one request is bounded (100 partials, 200 containers, 4 MiB)
+- `header_video`, `external_header_video` and `header_image_data` are previewed, a header image of the media library prints its alternative text, `srcset` and `sizes`, and a header video prints its script and settings, on the site as in the preview
 
 ## 2026-12-25: The Customizer's preview
 

@@ -1628,6 +1628,150 @@ fn login_and_logout_tags_follow_the_viewer() {
     assert_eq!(scope_is(&member), Ok(true));
 }
 
+/// A site with a header photo and video in its library, previewed or not.
+struct Library {
+    preview: bool,
+    meta: &'static [u8],
+}
+
+impl Site for Library {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        (name == "siteurl").then(|| b"http://s.test".to_vec())
+    }
+    fn home_url(&self) -> Vec<u8> {
+        b"http://s.test".to_vec()
+    }
+    fn post(&self, _: u64) -> Option<Post> {
+        None
+    }
+    fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+        Vec::new()
+    }
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        match (id, key) {
+            (5, "_wp_attachment_image_alt") => Some(b"A \"b\"".to_vec()),
+            (5, "_wp_attachment_metadata") => Some(self.meta.to_vec()),
+            _ => None,
+        }
+    }
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<Post> {
+        Vec::new()
+    }
+    fn customize_preview(&self) -> bool {
+        self.preview
+    }
+}
+
+const PHOTO: &[u8] = br#"a:4:{s:5:"width";i:900;s:6:"height";i:600;s:4:"file";s:5:"a.jpg";s:5:"sizes";a:1:{s:6:"medium";a:4:{s:4:"file";s:13:"a-300x200.jpg";s:5:"width";i:300;s:6:"height";i:200;s:9:"mime-type";s:10:"image/jpeg";}}}"#;
+
+/// The header of a site with a media library, on the front page or not: the
+/// photo's own text and sizes, the video's settings and, in the Customizer's
+/// preview, the containers with nothing in them.
+#[test]
+fn header_tags_read_the_library_and_the_preview() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let run = |site: &Library, mods: &[(&str, Value)], name: &str| {
+        let request = Request::default();
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        let support = vec![
+            (key("video"), Value::Bool(true)),
+            (key("video-active-callback"), text("")),
+            (key("width"), Value::Int(900)),
+            (key("height"), Value::Int(600)),
+        ];
+        let read = |name: &str, default: Value| {
+            let held = mods.iter().find(|(known, _)| *known == name);
+            Ok(held.map_or(default, |(_, value)| value.clone()))
+        };
+        let scope = Scope {
+            theme: &theme,
+            site,
+            request: &request,
+            supports: &|_| true,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+            header: &|| Some(support.clone()),
+            mods: &read,
+        };
+        let mut page = classic();
+        if name == "is_customize_preview" {
+            return page.is(&scope, name, &[]).map(Value::Bool);
+        }
+        page.get(&scope, name, &[])
+    };
+    let library = |preview, meta| Library { preview, meta };
+    let (stored, previewed) = (library(false, PHOTO), library(true, PHOTO));
+    let photo = |id: i64| {
+        let data = [
+            (Key::String(b"attachment_id".to_vec()), Value::Int(id)),
+            (Key::String(b"width".to_vec()), Value::Int(900)),
+        ];
+        [
+            (
+                "header_image",
+                text("http://s.test/wp-content/uploads/a.jpg"),
+            ),
+            ("header_image_data", Value::Array(data.to_vec())),
+        ]
+    };
+    let image = |srcset: &str, alt: &str| {
+        format!(
+            "<img src=\"http://s.test/wp-content/uploads/a.jpg\" width=\"900\" height=\"600\" alt=\"{alt}\"{srcset} decoding=\"async\" fetchpriority=\"high\" />"
+        )
+    };
+    let sizes = " srcset=\"http://s.test/wp-content/uploads/a.jpg 900w, http://s.test/wp-content/uploads/a-300x200.jpg 300w\" sizes=\"(max-width: 900px) 100vw, 900px\"";
+    let tag = "get_header_image_tag";
+    let quoted = "A &quot;b&quot;";
+    assert_eq!(
+        run(&stored, &photo(5), tag),
+        Ok(text(&image(sizes, quoted)))
+    );
+    // No sizes, no metadata that reads, and no attachment.
+    for meta in [&b"a:1:{s:4:\"file\";s:5:\"a.jpg\";}"[..], b"a:broken"] {
+        let site = library(false, meta);
+        assert_eq!(run(&site, &photo(5), tag), Ok(text(&image("", quoted))));
+    }
+    assert_eq!(run(&stored, &photo(0), tag), Ok(text(&image("", ""))));
+    assert_eq!(run(&stored, &photo(6), tag), Ok(text(&image("", ""))));
+
+    let empty = "<div id=\"wp-custom-header\" class=\"wp-custom-header\"></div>";
+    let markup = "get_custom_header_markup";
+    assert_eq!(run(&stored, &[], markup), Ok(text("")));
+    assert_eq!(run(&previewed, &[], markup), Ok(text(empty)));
+    let video = |url: &str| [("external_header_video", text(url))];
+    let movie = video("http://s.test/v.mp4");
+    assert_eq!(run(&stored, &movie, markup), Ok(text(empty)));
+    let settings = |site: &Library, mods: &[(&str, Value)]| {
+        let settings = run(site, mods, "get_header_video_settings").unwrap();
+        let json = hyscribe_phpser::json_encode_localized(&settings).unwrap();
+        String::from_utf8(json).unwrap()
+    };
+    assert_eq!(
+        settings(&stored, &movie),
+        r#"{"mimeType":"video/mp4","posterUrl":false,"videoUrl":"http://s.test/v.mp4","width":900,"height":600,"minWidth":900,"minHeight":500,"l10n":{"pause":"Pause","play":"Play","pauseSpeak":"Video is paused.","playSpeak":"Video is playing."}}"#
+    );
+    let youtube = settings(&stored, &video("https://youtu.be/x"));
+    assert!(youtube.starts_with(r#"{"mimeType":"video/x-youtube","#));
+    let none = settings(&stored, &[]);
+    assert!(none.starts_with(r#"{"mimeType":"","posterUrl":false,"videoUrl":false,"#));
+
+    let logo = "get_custom_logo";
+    assert_eq!(run(&stored, &[], logo), Ok(text("")));
+    assert_eq!(
+        run(&previewed, &[], logo),
+        Ok(text(
+            "<a href=\"http://s.test/\" class=\"custom-logo-link\" style=\"display:none;\"><img class=\"custom-logo\" alt=\"\" /></a>"
+        ))
+    );
+    for (site, answer) in [(&stored, false), (&previewed, true)] {
+        let asked = run(site, &[], "is_customize_preview");
+        assert_eq!(asked, Ok(Value::Bool(answer)));
+    }
+}
+
 /// A custom header's tags over the support and mods given: what is not
 /// served says so, and the video and its callback follow the support.
 #[test]

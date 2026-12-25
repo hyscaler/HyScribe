@@ -12,6 +12,8 @@ use super::*;
 use crate::admin::tests::{nonce_of, oracle_install, page_of, salted};
 use crate::tests::classic::site_on;
 
+mod refresh;
+
 const UUID: &str = "11111111-2222-4333-8444-555555555555";
 const ACTIVE: &str = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
     WHERE option_name IN ('template', 'stylesheet');";
@@ -52,8 +54,13 @@ async fn world_over(sql: &str, unfiltered: bool) -> World {
 /// The default install as it is, Twenty Twenty-Five active; the administrator
 /// may edit CSS as in PHP's run.
 async fn block_world() -> World {
+    block_world_over("").await
+}
+
+/// The same over `sql`.
+async fn block_world_over(sql: &str) -> World {
     let users = include_str!("../../../../../../reference/rest/users.sql");
-    let db = content_db(users).await;
+    let db = content_db(&format!("{users}{sql}")).await;
     let dir = tempfile::tempdir().unwrap();
     let site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
     let mut site = salted(site).with_install(oracle_install());
@@ -347,21 +354,23 @@ async fn each_value_is_validated_sanitized_and_bounded() {
     assert!(!shown(&page), "{page}");
 }
 
+/// The SQL of a changeset's post.
+fn post(id: u32, uuid: &str, author: u32, content: &str, status: &str) -> String {
+    format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, \
+         pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, \
+         menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, {author}, \
+         '2026-11-01 10:00:00', '2026-11-01 10:00:00', '{content}', '', '', '{status}', 'closed', \
+         'closed', '', '{uuid}', '', '', '2026-11-01 10:00:00', '2026-11-01 10:00:00', '', 0, '', 0, \
+         'customize_changeset', '', 0);"
+    )
+}
+
 /// A changeset's values apply to the user who wrote it, for this theme.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changeset_is_previewed_for_its_author_alone() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let post = |id: u32, uuid: &str, author: u32, content: &str, status: &str| {
-        format!(
-            "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
-             post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, \
-             pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, \
-             menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, {author}, \
-             '2026-11-01 10:00:00', '2026-11-01 10:00:00', '{content}', '', '', '{status}', 'closed', \
-             'closed', '', '{uuid}', '', '', '2026-11-01 10:00:00', '2026-11-01 10:00:00', '', 0, '', 0, \
-             'customize_changeset', '', 0);"
-        )
-    };
     let mine = r#"{"hyscribe-theme::hyscribe_text":{"value":"mine","type":"theme_mod"}}"#;
     let foreign = r#"{"other::hyscribe_text":{"value":"foreign","type":"theme_mod"}}"#;
     let extra = [

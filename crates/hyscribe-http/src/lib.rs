@@ -103,6 +103,7 @@ pub struct BrowserInstall {
 #[doc(hidden)]
 pub mod fuzzing {
     pub use crate::comment_post::{address as forwarded_address, read_form};
+    pub use crate::customize_preview::partials::asked_partials;
     pub use crate::customize_preview::{changeset_values, posted_values};
     pub use crate::files::http_date;
     pub use crate::login::cookies;
@@ -1967,8 +1968,15 @@ async fn page(
             page.request.commenter = comment_post::commenter(&site, &headers);
             (page.request.postpass, page.request.referer) =
                 login::postpass_request(&site, &headers);
-            let mut rendered =
-                render(&site, requested(*page, &original, &uri), viewer.clone()).await;
+            let page = requested(*page, &original, &uri);
+            let partials = viewer.as_ref().filter(|_| previewed).and_then(|viewer| {
+                let asked = (&page.request, &page.title);
+                customize_preview::partials::answer(&site, asked, viewer)
+            });
+            if let Some(partials) = partials {
+                return partials;
+            }
+            let mut rendered = render(&site, page, viewer.clone()).await;
             if previewed {
                 rendered.document = customize_preview::dress(&site, rendered.document);
             }

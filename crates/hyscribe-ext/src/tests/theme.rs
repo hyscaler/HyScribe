@@ -15,6 +15,10 @@ fn theme_grants() -> Grants {
             "ext_theme_head",
             "customize_sanitize_hyscribe_text",
             "customize_validate_hyscribe_text",
+            "customize_dynamic_partial_args",
+            "customize_partial_render",
+            "customize_partial_render_hyscribe_dynamic",
+            "customize_render_partials_response",
         ]
         .map(String::from)
         .into(),

@@ -257,6 +257,65 @@ fn a_refusal_shows_the_same_whatever_core_decided() {
     assert!(fired.is_empty());
 }
 
+/// A refusal at `wp_authenticate_user` ends a sign in before the password is
+/// checked: the same for a right and a wrong one, counted for no one, the
+/// hook handed no password. Any other answer changes nothing.
+#[test]
+fn a_user_is_held_before_its_password_is_checked() {
+    let run = |answers: &[(&str, Value)], (name, password): (&[u8], &[u8])| {
+        let oracle = Oracle::default();
+        let filters = core(&oracle, &Session::None, false);
+        let ask = || outcome(wp_authenticate(&oracle, &filters, name, password));
+        let (outcome, hooks) = hyscribe_testkit::hooks::recorded(answers, ask);
+        (outcome, oracle.fired.borrow().clone(), hooks)
+    };
+    let name = Value::String(b"admin".to_vec());
+    let user = wp_user(1, Some(b"admin"));
+    let refuses = [("wp_authenticate_user", wp_error(&[("ext", "Held.")]))];
+    let held = Value::String(Vec::new());
+    for password in [PASSWORD, b"wrong"] {
+        let (outcome, counted, hooks) = run(&refuses, (b"admin", password));
+        assert_eq!(outcome, Err(vec!["extension_check"]));
+        assert!(counted.is_empty(), "{counted:?}");
+        let asked = hooks
+            .iter()
+            .find(|(hook, ..)| hook == "wp_authenticate_user");
+        assert_eq!(asked.unwrap().1, user);
+        assert_eq!(asked.unwrap().2, [held.clone()]);
+        let (hook, _, told) = hooks.last().unwrap();
+        assert_eq!(hook, "wp_login_failed");
+        let shown = wp_error(&[("extension_check", "Held.")]);
+        assert_eq!(told, &[name.clone(), shown]);
+    }
+    for answer in [Value::Null, Value::Bool(false), wp_user(2, Some(b"other"))] {
+        let answers = [("wp_authenticate_user", answer)];
+        let (outcome, ..) = run(&answers, (b"admin", PASSWORD));
+        assert_eq!(outcome, Ok((1, b"admin".to_vec())));
+        let (outcome, ..) = run(&answers, (b"admin", b"wrong"));
+        assert_eq!(outcome, Err(vec!["incorrect_password"]));
+    }
+    // A blank field is no failure, and no user is looked up for it.
+    let (_, _, hooks) = run(&refuses, (b"admin", b""));
+    assert!(hooks.is_empty(), "{hooks:?}");
+}
+
+/// `wp_login_failed` is told an extension's refusal of a user core let in,
+/// which counts for no one.
+#[test]
+fn a_refused_sign_in_fires_wp_login_failed_for_extensions() {
+    let answers = [("authenticate", wp_error(&[("ext", "No.")]))];
+    let oracle = Oracle::default();
+    let filters = core(&oracle, &Session::None, false);
+    let (_, hooks) = hyscribe_testkit::hooks::recorded(&answers, || {
+        outcome(wp_authenticate(&oracle, &filters, b"admin", PASSWORD))
+    });
+    let failed = hooks.iter().filter(|(hook, ..)| hook == "wp_login_failed");
+    let shown = wp_error(&[("extension_check", "No.")]);
+    let told: Vec<_> = failed.map(|(_, _, args)| args[1].clone()).collect();
+    assert_eq!(told, [shown]);
+    assert!(oracle.fired.borrow().is_empty());
+}
+
 /// A user, a user ID or anything but an error never signs anyone in or
 /// replaces core's outcome.
 #[test]

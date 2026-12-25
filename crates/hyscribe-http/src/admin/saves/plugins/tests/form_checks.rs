@@ -152,8 +152,14 @@ fn location(value: &str) -> String {
 async fn a_check_in_the_forms_is_php_s() {
     let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
-    let (site, _plugins, _config) = checking(dir.path()).await;
+    let (site, _plugins, config) = checking(dir.path()).await;
     let cookie = "hyscribe_test_cookie=WP%20Cookie%20check";
+    let admin_key = "UPDATE wp_users SET user_activation_key = \
+        '4102444800:$generic$Yu79T6tn6ak4fFir9NQwWuuq_AgGQlEIAtzovkd_' WHERE ID = 1";
+    let reset = format!(
+        "hyscribe-resetpass-{}=admin%3Afreshkey0123456789AB",
+        hyscribe_auth::md5(b"http://127.0.0.1:8081")
+    );
     let mut seen = 0;
     for line in GOLDEN.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
@@ -168,10 +174,16 @@ async fn a_check_in_the_forms_is_php_s() {
             php_page,
         ] = fields.try_into().unwrap();
         let uri = path.replace("/wp-login.php", "/hs-login");
-        let cookies = if name.starts_with("login-") {
-            cookie
-        } else {
-            ""
+        if name == "held-reset" {
+            hooks(&config, "checks-user").await;
+            hyscribe_testkit::writes::run_sql(&config, admin_key.into())
+                .await
+                .unwrap();
+        }
+        let cookies = match name {
+            name if name.starts_with("held-reset") => reset.as_str(),
+            name if path.contains("lostpassword") || name.starts_with("comment-") => "",
+            _ => cookie,
         };
         let response = match method {
             "GET" => live(&site, &uri, cookies).await,
@@ -198,7 +210,7 @@ async fn a_check_in_the_forms_is_php_s() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 27);
+    assert_eq!(seen, 41);
 }
 
 const TEST_COOKIE: &str = "hyscribe_test_cookie=WP%20Cookie%20check";

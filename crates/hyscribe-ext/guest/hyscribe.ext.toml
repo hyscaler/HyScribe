@@ -91,7 +91,7 @@ filters = [
 shortcodes = ["ext", "ext_gone"]
 schedules = ["ext_week=604800", "ext_minute=60"]
 background = true
-sensitive = ["login_head", "login_footer", "map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment", "wp_mail", "pre_wp_mail", "wp_mail_from", "wp_mail_from_name", "wp_mail_content_type", "wp_mail_charset", "wp_mail_succeeded", "wp_mail_failed", "script_loader_tag", "login_enqueue_scripts", "register_form", "login_form", "login_form_top", "login_form_middle", "login_form_bottom", "lostpassword_form", "lostpassword_errors", "authenticate", "pre_comment_on_post"]
+sensitive = ["login_head", "login_footer", "map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment", "wp_mail", "pre_wp_mail", "wp_mail_from", "wp_mail_from_name", "wp_mail_content_type", "wp_mail_charset", "wp_mail_succeeded", "wp_mail_failed", "script_loader_tag", "login_enqueue_scripts", "register_form", "login_form", "login_form_top", "login_form_middle", "login_form_bottom", "lostpassword_form", "lostpassword_errors", "authenticate", "pre_comment_on_post", "wp_authenticate_user", "wp_login_failed", "login_errors", "resetpass_form"]
 
 [widgets]
 registers = ["ext_widget", "ext_w1", "ext_w2", "ext_w3", "ext_w4", "ext_w5", "ext_w6", "ext_w7", "ext_w8", "ext_w9", "ext_w10", "ext_w11", "ext_w12", "ext_w13", "ext_w14", "ext_w15", "ext_w16"]

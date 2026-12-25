@@ -2895,6 +2895,49 @@ add_action(
 	}
 );
 
+// The hooks inside core's own check of a sign in, and those of the login
+// screen's errors and reset form, in the checks-user state.
+$hyscribe_test_held = function () {
+	return 'checks-user' === get_option( 'ext_hooks' );
+};
+$hyscribe_test_failed = '';
+
+add_filter(
+	'wp_authenticate_user',
+	function ( $user ) use ( $hyscribe_test_held, $hyscribe_test_check_error ) {
+		$why = $hyscribe_test_check_error();
+		if ( ! $hyscribe_test_held() || is_wp_error( $user ) || '' === $why ) {
+			return $user;
+		}
+		return new WP_Error( 'extension_check', $why . ' ' . $user->ID . ' ' . $user->user_login );
+	}
+);
+
+add_action(
+	'wp_login_failed',
+	function ( $username, $error ) use ( &$hyscribe_test_failed ) {
+		$hyscribe_test_failed = '<span class="ext-failed">' . esc_html( $username ) . ' ' . implode( ' ', $error->get_error_codes() ) . '</span>';
+	},
+	10,
+	2
+);
+
+add_filter(
+	'login_errors',
+	function ( $errors ) use ( $hyscribe_test_held, &$hyscribe_test_failed ) {
+		return $hyscribe_test_held() ? $errors . $hyscribe_test_failed . '<script>ext</script>' : $errors;
+	}
+);
+
+add_action(
+	'resetpass_form',
+	function ( $user ) use ( $hyscribe_test_held ) {
+		if ( $hyscribe_test_held() ) {
+			echo '<!--ext-resetpass_form ' . $user->ID . ' ' . $user->user_login . '-->';
+		}
+	}
+);
+
 // The embed shortcode fetches nothing.
 add_filter(
 	'pre_http_request',

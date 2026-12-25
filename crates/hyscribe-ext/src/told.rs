@@ -28,11 +28,16 @@ const USER_WRITES: [&str; 4] = [
 
 /// The hooks of a form's check that hand a user, whose `user_login` an
 /// extension reads under `[users] logins` only.
-const CHECKS: [&str; 3] = [
+const CHECKS: [&str; 4] = [
     "lostpassword_errors",
     "lostpassword_post",
     "lostpassword_user_data",
+    "resetpass_form",
 ];
+
+/// A failed sign in's hook: the username as typed, which a password typed
+/// in the wrong field is, then the errors, whose messages repeat it.
+const LOGIN_FAILED: &str = "wp_login_failed";
 
 /// `args` of `hook` as the extension holding `grants` is given them: a login
 /// under `[users] logins`, a profile's columns under `profiles`, and user
@@ -101,6 +106,29 @@ fn with_password(given: &Value, answer: &mut Value) {
     }
 }
 
+/// Which argument of a check of a sign in is the password.
+fn password_at(hook: &str) -> Option<usize> {
+    match hook {
+        "authenticate" => Some(2),
+        "wp_authenticate_user" => Some(1),
+        _ => None,
+    }
+}
+
+/// `value` with every text in it empty: a `WP_Error` keeps its codes.
+fn without_texts(value: &Value) -> Value {
+    match value {
+        Value::Array(entries) => {
+            let kept = entries
+                .iter()
+                .map(|(key, value)| (key.clone(), without_texts(value)));
+            Value::Array(kept.collect())
+        }
+        Value::String(_) => Value::String(Vec::new()),
+        other => other.clone(),
+    }
+}
+
 /// What the grants of users and comments leave of `args`.
 fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<Cow<'a, [Value]>> {
     if let Some(name) = hyscribe_model::hooks::saved_option(hook, args) {
@@ -111,12 +139,12 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
         let args = args.iter().map(|arg| user(grants, arg.clone(), false));
         return Some(Cow::Owned(args.collect()));
     }
-    if hook == "authenticate" {
+    if let Some(password) = password_at(hook) {
         // The user core decided on, the username as typed and never the
         // password, whatever the host gave.
         let given = args.iter().zip(0_usize..).map(|(arg, at)| match (at, arg) {
             (0, Value::Object { .. }) => user(grants, arg.clone(), false),
-            (2, _) => Value::String(Vec::new()),
+            (at, _) if at == password => Value::String(Vec::new()),
             _ => arg.clone(),
         });
         return Some(Cow::Owned(given.collect()));
@@ -127,6 +155,9 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
             _ => arg.clone(),
         });
         return Some(Cow::Owned(given.collect()));
+    }
+    if hook == LOGIN_FAILED && grants.users(true).is_err() {
+        return Some(Cow::Owned(args.iter().map(without_texts).collect()));
     }
     if LOGIN_FIRST.contains(&hook) {
         // The login, then the address, which no grant reads.

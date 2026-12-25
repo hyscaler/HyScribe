@@ -217,6 +217,10 @@ hyscribe_sdk::callbacks! {
         CheckBottom => check_bottom,
         CheckLogin => check_login,
         CheckFirst => check_first,
+        HeldUser => held_user,
+        HeldFailed => held_failed,
+        HeldErrors => held_errors,
+        HeldReset => held_reset,
         CheckLost => check_lost,
         CheckComment => check_comment,
         CheckLow => check_low,
@@ -726,13 +730,26 @@ static NOTED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize:
 fn note(args: &[Value]) {
     let hook = hooks::current().unwrap_or_default();
     let shown: Vec<String> = args.iter().map(|arg| json_of(Some(arg))).collect();
-    let comment = format!("<!--ext-hk:{hook}:{}-->", shown.join("|"));
-    for byte in comment.bytes() {
+    keep_note(&format!("<!--ext-hk:{hook}:{}-->", shown.join("|")));
+}
+
+fn keep_note(note: &str) {
+    for byte in note.bytes() {
         let at = NOTED.fetch_add(1, Ordering::Relaxed);
         if let Some(slot) = NOTES.get(at) {
             slot.store(byte, Ordering::Relaxed);
         }
     }
+}
+
+/// The notes kept so far, which are then forgotten.
+fn taken_notes() -> String {
+    let count = NOTED.swap(0, Ordering::Relaxed).min(NOTES_SIZE);
+    let bytes: Vec<u8> = NOTES[..count]
+        .iter()
+        .map(|byte| byte.load(Ordering::Relaxed))
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// A filter of `traced-more` that notes its arguments and answers its value.
@@ -798,14 +815,9 @@ fn with_styles_css(data: &str, mark: &str) -> String {
 
 /// `wp_footer` at 98: the notes of the hooks the page ran.
 fn notes_flush(_: Vec<Value>) -> Answer {
-    let count = NOTED.swap(0, Ordering::Relaxed).min(NOTES_SIZE);
-    let bytes: Vec<u8> = NOTES[..count]
-        .iter()
-        .map(|byte| byte.load(Ordering::Relaxed))
-        .collect();
     // By hook, each hook's own notes in the order they came, as the PHP
     // plugin prints them.
-    let all = String::from_utf8_lossy(&bytes).into_owned();
+    let all = taken_notes();
     let mut notes: Vec<&str> = all.split_inclusive("-->").collect();
     let hook = |note: &&str| note.split(':').nth(1).unwrap_or_default().to_string();
     notes.sort_by_key(hook);
@@ -868,6 +880,61 @@ fn check_login(args: Vec<Value>) -> Answer {
         }
         None => Ok(given),
     }
+}
+
+/// A user's ID and login, as the PHP plugin prints them.
+fn who(user: Option<&Value>) -> String {
+    let Some(Value::Json(user)) = user else {
+        return String::new();
+    };
+    let id = json_field(user, "ID").unwrap_or_default();
+    let data = json_field(user, "data").unwrap_or_default();
+    format!("{id} {}", json_field(&data, "user_login").unwrap_or_default())
+}
+
+/// `wp_authenticate_user` in the `checks-user` state: the same check, before
+/// core looks at the password, which it says if it was handed one.
+fn held_user(args: Vec<Value>) -> Answer {
+    let given = args.first().cloned().unwrap_or(Value::Null);
+    let password = args.get(1).and_then(Value::text).unwrap_or("none");
+    match check_refusal()? {
+        Some(reason) => {
+            let error = json::string(&format!("{reason} {}{password}", who(Some(&given))));
+            Ok(Value::Json(format!(
+                "{{\"errors\":{{\"ext_check\":[{error}]}},\"error_data\":[]}}"
+            )))
+        }
+        None => Ok(given),
+    }
+}
+
+/// `wp_login_failed`: the name and the codes of its error, for the screen.
+fn held_failed(args: Vec<Value>) -> Answer {
+    let name = args.first().and_then(Value::text).unwrap_or_default();
+    let errors = match args.get(1) {
+        Some(Value::Json(error)) => json_field(error, "errors").unwrap_or_default(),
+        _ => String::new(),
+    };
+    let mut codes = Vec::new();
+    let mut rest = errors.trim_start_matches('{');
+    while let Some((code, after)) = rest.strip_prefix('"').and_then(|rest| rest.split_once("\":")) {
+        codes.push(code.to_string());
+        rest = after.split_once("],").map_or("", |(_, next)| next);
+    }
+    let name = esc_html(name);
+    keep_note(&format!("<span class=\"ext-failed\">{name} {}</span>", codes.join(" ")));
+    Ok(Value::Null)
+}
+
+/// `login_errors`: what failed, then a script core takes out.
+fn held_errors(args: Vec<Value>) -> Answer {
+    let more = format!("{}<script>ext</script>", taken_notes());
+    appended(args.into_iter().next().unwrap_or(Value::Null), &more)
+}
+
+/// `resetpass_form`: a mark naming the user whose password is reset.
+fn held_reset(args: Vec<Value>) -> Answer {
+    text(format!("<!--ext-resetpass_form {}-->", who(args.first())))
 }
 
 /// `authenticate` at 30 as a check should be written: it refuses before it
@@ -9608,6 +9675,12 @@ impl Plugin for Guest {
             hooks::on_action("pre_comment_on_post", Cb::CheckComment, 10, 1).map_err(why)?;
         }
         match switched().as_deref() {
+            Some("checks-user") => {
+                hooks::on_filter("wp_authenticate_user", Cb::HeldUser, 10, 2).map_err(why)?;
+                hooks::on_action("wp_login_failed", Cb::HeldFailed, 10, 2).map_err(why)?;
+                hooks::on_filter("login_errors", Cb::HeldErrors, 10, 1).map_err(why)?;
+                hooks::on_action("resetpass_form", Cb::HeldReset, 10, 1).map_err(why)?;
+            }
             Some("checks-fault") => hooks::on_filter("authenticate", Cb::Trap, 30, 3).map_err(why)?,
             Some("checks-first") => {
                 hooks::on_filter("authenticate", Cb::CheckFirst, 30, 3).map_err(why)?;

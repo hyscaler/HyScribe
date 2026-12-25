@@ -323,6 +323,36 @@ fn wp_user_of(id: i64, login: &[u8]) -> Value {
     hyscribe_model::form_errors::wp_user(id as u64, Some(login))
 }
 
+/// `wp_authenticate_user` is never told the password, nor a login without
+/// its grant; `wp_login_failed` is told the name as typed and the messages
+/// that repeat it with `[users] logins` alone, and the codes always.
+#[test]
+fn a_sign_in_s_hooks_are_told_by_grant() {
+    let failed = [
+        text("s3cret"),
+        hyscribe_model::form_errors::wp_error(&[("incorrect_password", "for s3cret")]),
+    ];
+    for logins in [false, true] {
+        let grants = grants(true, logins, &[]);
+        let args = [wp_user_of(1, b"admin"), text("secret")];
+        let user = told(&grants, "wp_authenticate_user", &args).unwrap();
+        assert_eq!(json(&user[0]).contains("admin"), logins);
+        assert_eq!(user[1], text(""));
+        let seen = told(&grants, "wp_login_failed", &failed).unwrap();
+        assert_eq!(seen[0] == failed[0], logins);
+        let error = json(&seen[1]);
+        assert_eq!(error.contains("s3cret"), logins, "{error}");
+        assert!(error.contains("incorrect_password"), "{error}");
+    }
+    let odd = told(
+        &grants(false, false, &[]),
+        "wp_login_failed",
+        &[Value::Int(1)],
+    )
+    .unwrap();
+    assert_eq!(*odd, [Value::Int(1)]);
+}
+
 /// The lost password hooks are handed a user without a login unless
 /// `[users] logins`, and errors and booleans as they are.
 #[test]
@@ -333,6 +363,7 @@ fn the_lost_password_hooks_are_told_a_user_by_grant() {
         "lostpassword_post",
         "lostpassword_errors",
         "lostpassword_user_data",
+        "resetpass_form",
     ] {
         let without = told(&grants(false, false, &[]), hook, &args).unwrap();
         assert_eq!(without[0], errors);

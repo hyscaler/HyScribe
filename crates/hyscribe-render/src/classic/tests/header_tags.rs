@@ -391,3 +391,48 @@ fn the_header_tags_answer_as_php_does_in_each_state() {
         }
     }
 }
+
+/// The header handed to the image tag's filter carries the image shown as its
+/// URL, as `get_header_image_tag()` sets it.
+#[test]
+fn the_image_tag_filter_gets_the_header_with_the_image_shown() {
+    let site = Fixture::default();
+    let request = Request::default();
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let (support, mods) = state("custom");
+    let header = move || support.clone();
+    let read = |name: &str, default: Value| {
+        Ok(mods
+            .iter()
+            .find(|(own, _)| *own == name)
+            .map_or(default, |(_, value)| value.clone()))
+    };
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: false,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &header,
+        mods: &read,
+    };
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+        classic().get(&scope, "get_header_image_tag", &[])
+    });
+    let own: Vec<_> = fired
+        .iter()
+        .filter(|call| call.0 == "get_header_image_tag_attributes")
+        .collect();
+    assert_eq!(own.len(), 1);
+    // The object's properties, as `{:?}` shows them: the URL is the image
+    // shown, and the thumbnail is left as it was.
+    let shown = format!("{:?}", own[0].2);
+    let pair = |name: &str, value: &str| format!("({:?}, {:?})", text(name), text(value));
+    let image = "http://cdn.example.org/a%20b.jpg?x=1&y=2";
+    assert!(shown.contains(&pair("url", image)), "{shown}");
+    assert!(shown.contains(&pair("thumbnail_url", "")), "{shown}");
+}

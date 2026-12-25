@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**A visitor's orderby and order (2026-12-25).** The home, category, date, author and search lists sort by the public query vars `orderby` and `order` as `WP_Query` reads them (known names only, lists, arrays, `order` alone); an author archive takes them too.
+
 **Page links under index.php permalinks (2026-12-25).** `paginate_links()`, `the_posts_pagination()` and `paginate_comments_links()` of a classic theme are served on a site whose permalinks start with `/index.php/`, as PHP prints them (home, category, search, date archive, paged comments; a query string is kept).
 
 **Bounds on what a theme's numbers cost (2026-12-25).** `paginate_links()` and the page number blocks visit only the numbers they print, so a huge total costs nothing, and a call for more links than a page can hold is refused. The page list filters are handed a page with a password without its content and excerpt.

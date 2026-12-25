@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: A visitor's orderby and order
+
+- The public query vars `orderby` and `order` sort the main query of the home, category, date, author and search lists as `WP_Query` reads them: only the names `parse_orderby()` allows reach the SQL, a list of them sorts in the order sent (each once, at most 16), `orderby[title]=asc` takes a direction per key, and `order=asc` alone sorts the date order the other way. An author archive takes both vars, which it answered 404 with. A sorted list is never kept by the page cache. Recorded against PHP in `reference/theme-tags/ordering.list`. Left different: `orderby=none` and an `orderby` array with no allowed key (PHP leaves the database's order, which its plan chooses), and `RAND(n)` (the sequence follows the rows the plan scans), and `/index.php?paged=1`, which PHP serves where HyScribe redirects.
+
 ## 2026-12-25: Page links under index.php permalinks
 
 - A classic theme's `paginate_links()`, `the_posts_pagination()` and `paginate_comments_links()` are served on a site whose permalinks start with `/index.php/`, as PHP prints them: past the first page the numbers go through `index.php/` unless the first page's address has it already, the first page of the home is the bare home URL, and the request's query is kept on each link. Recorded against PHP on the home, a category, a search, a date archive and paged comments with `/index.php/%postname%/` and `/index.php/%year%/%monthnum%/%postname%/` (`reference/theme-tags/paging.list`).

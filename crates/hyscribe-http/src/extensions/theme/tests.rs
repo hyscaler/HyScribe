@@ -8612,13 +8612,12 @@ async fn a_panicking_request_frees_the_site_its_page_held() {
     let weak = Arc::downgrade(&site);
     tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
-        let ended = theme.ended();
-        theme.begin_request((&site, &request), None);
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ended = theme.ended();
+            theme.begin_request((&site, &request), None);
             panic!("a call of the page fails the request")
         }));
         assert!(caught.is_err());
-        drop(ended);
         drop(site);
         assert!(weak.upgrade().is_none());
     })

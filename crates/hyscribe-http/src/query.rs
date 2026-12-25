@@ -401,6 +401,14 @@ impl TaxQuery {
             filters.push(filter(ids, clause.operator == Operator::NotIn));
         }
         // A taxonomy's first clause, and in it the term the archive is of.
+        // `category_name=a+a+a`: a term asked for again asks the database for
+        // nothing more.
+        let mut asked: Vec<TermFilter> = Vec::new();
+        for filter in filters {
+            if !asked.contains(&filter) {
+                asked.push(filter);
+            }
+        }
         let first = |name: Option<&str>| {
             self.clauses
                 .iter()
@@ -446,7 +454,7 @@ impl TaxQuery {
         .filter_map(|(kind, is)| is.then_some(kind))
         .collect();
         Resolved {
-            filters,
+            filters: asked,
             archive,
             kinds,
             author_exists: false,

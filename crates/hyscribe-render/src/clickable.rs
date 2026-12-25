@@ -247,8 +247,15 @@ impl Links {
             let prefix = text.get(at + 1..at + 5).unwrap_or_default();
             let starts = (is_pcre_space(lead) || lead == b'>')
                 && (prefix.eq_ignore_ascii_case(b"www.") || prefix.eq_ignore_ascii_case(b"ftp."));
-            let end = at + 5 + run(text, at + 5, is_char);
-            if !starts || end == at + 5 {
+            // Only an address is read to its end, as each byte comes by here.
+            let end = at
+                + 5
+                + if starts {
+                    run(text, at + 5, is_char)
+                } else {
+                    0
+                };
+            if end == at + 5 {
                 out.push(lead);
                 at += 1;
                 continue;

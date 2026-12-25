@@ -13,6 +13,8 @@
 //! Not ported: a shortcode inside an HTML attribute (`do_shortcodes_in_html_tags()`
 //! parses attributes with `wp_kses_hair_parse()`): it is left as written.
 
+use std::collections::HashMap;
+
 use hyscribe_phpser::{Key, Value};
 
 use crate::autop::html_elements;
@@ -386,9 +388,9 @@ fn unwrapped_in_paragraph<'a>(scanner: &Scanner<'a>, open: usize) -> Option<(&'a
 /// ones by their lower case name and the others by position. Text that is
 /// not UTF-8 gives none, as `preg_replace()` with `/u` fails on it.
 pub fn shortcode_parse_atts(text: &[u8]) -> Vec<(Key, Value)> {
-    let mut atts: Vec<(Key, Value)> = Vec::new();
+    let mut atts = Atts::default();
     let Ok(text) = std::str::from_utf8(text) else {
-        return atts;
+        return atts.entries;
     };
     let text = replace_spaces(text);
     let mut at = 0;
@@ -403,17 +405,17 @@ pub fn shortcode_parse_atts(text: &[u8]) -> Vec<(Key, Value)> {
                 // `! empty( $m[1] )`: the name `0` is empty too.
                 if !(name.is_empty() || name == b"0") {
                     let key = Key::from_php_string(name.to_ascii_lowercase());
-                    set(&mut atts, key, decode(value));
+                    atts.set(key, decode(value));
                 }
             }
             Token::Positional(value) => {
                 if !value.is_empty() {
-                    push(&mut atts, decode(value));
+                    atts.push(decode(value));
                 }
             }
         }
     }
-    for (_, value) in &mut atts {
+    for (_, value) in &mut atts.entries {
         if let Value::String(text) = value
             && text.contains(&b'<')
             && !balanced_angle_brackets(text)
@@ -421,7 +423,7 @@ pub fn shortcode_parse_atts(text: &[u8]) -> Vec<(Key, Value)> {
             text.clear();
         }
     }
-    atts
+    atts.entries
 }
 
 /// `preg_replace( "/[\x{00a0}\x{200b}]+/u", ' ', $text )`.
@@ -519,25 +521,35 @@ fn attribute_at(text: &[u8], at: usize) -> Option<(Token<'_>, usize)> {
     Some((Token::Positional(word), at + len))
 }
 
-/// `$atts[ $key ] = $value`: in place if the key is there.
-fn set(atts: &mut Vec<(Key, Value)>, key: Key, value: Vec<u8>) {
-    match atts.iter_mut().find(|(known, _)| *known == key) {
-        Some(found) => found.1 = Value::String(value),
-        None => atts.push((key, Value::String(value))),
-    }
+/// The attributes found, each name's place kept so that many stay linear.
+#[derive(Default)]
+struct Atts {
+    entries: Vec<(Key, Value)>,
+    at: HashMap<Key, usize>,
+    /// The highest integer key.
+    last: Option<i64>,
 }
 
-/// `$atts[] = $value`: under the next free integer key.
-fn push(atts: &mut Vec<(Key, Value)>, value: Vec<u8>) {
-    let next = atts
-        .iter()
-        .filter_map(|(key, _)| match key {
-            Key::Int(n) => Some(*n),
-            Key::String(_) => None,
-        })
-        .max()
-        .map_or(0, |n| n.saturating_add(1));
-    atts.push((Key::Int(next), Value::String(value)));
+impl Atts {
+    /// `$atts[ $key ] = $value`: in place, or added last.
+    fn set(&mut self, key: Key, value: Vec<u8>) {
+        let known = self.at.get(&key).and_then(|&at| self.entries.get_mut(at));
+        if let Some(found) = known {
+            found.1 = Value::String(value);
+            return;
+        }
+        if let Key::Int(n) = key {
+            self.last = self.last.max(Some(n));
+        }
+        self.at.insert(key.clone(), self.entries.len());
+        self.entries.push((key, Value::String(value)));
+    }
+
+    /// `$atts[] = $value`: under the next free integer key.
+    fn push(&mut self, value: Vec<u8>) {
+        let next = self.last.map_or(0, |n| n.saturating_add(1));
+        self.set(Key::Int(next), value);
+    }
 }
 
 /// `1 === preg_match( '/^[^<]*+(?:<[^>]*+>[^<]*+)*+$/', $value )`: every

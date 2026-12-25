@@ -3451,6 +3451,26 @@ fn repeated_categories_count_once() {
     assert_eq!(filters[0].terms, [5, 6]);
 }
 
+/// `category_name=a+a`, which asks for posts in each, asks the database for a
+/// category once, however long the address.
+#[test]
+fn a_category_asked_for_again_filters_once() {
+    let term = |id, slug: &[u8]| Term {
+        id,
+        slug: slug.to_vec(),
+        ..Term::default()
+    };
+    let found = [
+        ("category".to_string(), term(1, b"a")),
+        ("category".to_string(), term(2, b"b")),
+    ];
+    let name = format!("b+{}", "a+".repeat(20_000));
+    let query = HashMap::from([("category_name".to_string(), format!("{name}b"))]);
+    let filters = query::tax_query(&query).resolve(&found, b"").filters;
+    let terms: Vec<&[u64]> = filters.iter().map(|filter| &filter.terms[..]).collect();
+    assert_eq!(terms, [&[2][..], &[1]]);
+}
+
 /// Many tags take linear time to keep each once.
 #[test]
 fn long_tag_lists_count_each_once() {
@@ -6601,4 +6621,24 @@ fn the_frontpage_template_filter_can_turn_the_template_off() {
     });
     assert!(fired.is_empty());
     assert_eq!(super::frontpage_template(all.clone(), |_| true), all);
+}
+
+/// A page, a feed, a REST answer and a classic theme's tags all stop with
+/// their request, and what they made then is no answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn rendering_past_the_time_limit_fails_the_answer() {
+    for (limit, status) in [
+        (Duration::from_secs(30), StatusCode::OK),
+        (Duration::ZERO, StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        let site = Arc::try_unwrap(fixture_site(None).await).ok().unwrap();
+        let site = Arc::new(site.with_time_limit(limit));
+        for path in ["/", "/?feed=rss2", "/?rest_route=/wp/v2/posts"] {
+            // The routes alone, without the 503 of `time_limited`.
+            let app = Router::new().fallback(page).with_state(Arc::clone(&site));
+            let request = Request::get(path).body(Body::empty()).unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status, "{path}");
+        }
+    }
 }

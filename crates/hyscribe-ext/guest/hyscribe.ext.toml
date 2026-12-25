@@ -37,7 +37,7 @@ serve_folders = ["ext_downloads", "ext_uploads"]
 
 [hooks]
 actions = [
-  "ext_action", "ext_event", "parse_request", "template_redirect", "wp_loaded", "wp", "shutdown", "wp_head", "rest_api_init", "save_post_ext_item", "save_post", "add_meta_boxes", "add_meta_boxes_page",
+  "ext_action", "ext_event", "parse_request", "template_redirect", "wp_loaded", "wp", "shutdown", "wp_head", "rest_api_init", "save_post_ext_item", "save_post", "admin_init", "add_meta_boxes", "add_meta_boxes_page",
   "wp_enqueue_scripts", "enqueue_block_assets", "admin_enqueue_scripts", "enqueue_block_editor_assets", "admin_head", "admin_notices", "all_admin_notices",
   "admin_footer", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
   "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_ext_files", "wp_ajax_heartbeat",

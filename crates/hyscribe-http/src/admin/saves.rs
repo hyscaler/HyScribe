@@ -75,9 +75,6 @@ pub(super) type Saving<'a, T = Answer> = Pin<Box<dyn Future<Output = Result<T, S
 pub(crate) trait Acting: ActionSite {
     /// `admin_url( $path )`.
     fn admin_url(&self, path: &str) -> String;
-    /// Notes that the request saves the meta box fields of the editor of
-    /// `post_type`, so only an extension with boxes there reads them.
-    fn saving_meta_boxes(&self, post_type: &str);
     /// `get_comment_link()` of the comment `id`.
     fn comment_url(&self, id: u64) -> String;
     /// `user_can( $user, $cap )`.
@@ -175,11 +172,6 @@ impl Acting for Admin<'_> {
     }
     fn admin_url(&self, path: &str) -> String {
         hyscribe_admin::assets::Urls::admin_url(self, path)
-    }
-    fn saving_meta_boxes(&self, post_type: &str) {
-        if let Some(running) = self.site.running.as_ref() {
-            running.request.saving_meta_boxes(post_type);
-        }
     }
     fn added_image_names(&self) -> Vec<String> {
         let added = self.site.added_image_sizes();
@@ -590,7 +582,7 @@ fn post_row(admin: &Admin, asked: &Asked, id: u64) -> String {
 }
 
 /// An ID as `(int)` casts it, none below 1.
-fn id_of(value: Option<&Value>) -> u64 {
+pub(super) fn id_of(value: Option<&Value>) -> u64 {
     u64::try_from(value.map_or(0, Value::to_int)).unwrap_or_default()
 }
 

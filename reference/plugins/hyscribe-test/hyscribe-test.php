@@ -508,6 +508,14 @@ if ( get_option( 'ext_boxes' ) ) {
 		$nonce = wp_create_nonce( 'ext_box_' . $id );
 		echo '<p>Box ' . $id . ' of post ' . $post->ID . '</p><input type="hidden" name="' . $id . '_nonce" value="' . $nonce . '" /><input type="text" name="' . $id . '" value="' . esc_attr( $kept ) . '" />';
 	}
+	add_action(
+		'admin_init',
+		function () {
+			if ( isset( $_POST['ext_box_side'] ) ) {
+				update_option( 'ext_probe', wp_unslash( $_POST['ext_box_side'] ) );
+			}
+		}
+	);
 	// What its `init` adds, as the hook of its type is the first to run.
 	add_action(
 		'add_meta_boxes',

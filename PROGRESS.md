@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**A meta box form reaches only extensions with a grant for its post type (2026-12-25).** The editor's meta box save withholds its form from every other extension from the first hook of the request, `admin_init` included, by the type of the stored post.
+
 **The capabilities of an extension's post types hold everywhere (2026-12-25).** Every capability check of a request, whoever makes it, knows the post types and taxonomies its extensions registered with their own capabilities: an editor without a type's capabilities neither reads nor changes its drafts, private and trashed posts through hs-admin, REST, the front end or an extension's own calls, and a role with only those capabilities is let in, compared with WordPress for eight users.
 
 **Bounds on what a theme's numbers cost (2026-12-25).** `paginate_links()` and the page number blocks visit only the numbers they print, so a huge total costs nothing, and a call for more links than a page can hold is refused. The page list filters are handed a page with a password without its content and excerpt.

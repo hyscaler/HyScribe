@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The meta box form is withheld from the first hook on
+
+- The editor's `meta-box-loader` save withheld its form from extensions without an `[admin] meta_boxes` grant for the post's type only once the save began, so an `admin_init` callback read it before. The type is now read from the stored post before any hook runs; a form for a post that does not exist reaches no extension. A deliberate difference from PHP, where every plugin reads `$_POST` (ADR 0041, corrected)
+
 ## 2026-12-25: The capabilities of an extension's post types hold everywhere
 
 - Loading a user's capabilities registers the post types of the request's extensions itself, so no caller can leave it out. Before, only hs-admin's screens and saves did, and a check made elsewhere (an extension's `auth::can`, its reads and status changes, the front end's private view) read a type with its own capabilities as one with a post's. Recorded against PHP in `reference/own-caps`

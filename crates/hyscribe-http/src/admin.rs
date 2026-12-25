@@ -3093,6 +3093,23 @@ fn ajax_answer(
     refused(reads.public(), refusal)
 }
 
+/// The type of the post whose meta box fields the request saves, as the
+/// editor's `meta-box-loader` form does: empty when there is no such post,
+/// so that no extension reads the form.
+fn meta_box_save(reads: &LoginReads<'_>, asking: &Asking) -> Option<String> {
+    let query = asking.uri.query().unwrap_or_default();
+    let get = parse_str(query.as_bytes());
+    let saves = asking.post
+        && asking.uri.path() == "/hs-admin/post"
+        && get.get_str("meta-box-loader").is_some();
+    saves.then(|| {
+        let form = asking.form.and_then(Value::as_array).unwrap_or_default();
+        let id = saves::id_of(lookup(form, "post_ID"));
+        let post = reads.reads.wait(reads.site.db.post(id));
+        post.map(|post| post.post_type).unwrap_or_default()
+    })
+}
+
 fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Response {
     let site: &Site = shared;
     let (uri, headers, post) = (asking.uri, asking.headers, asking.post);
@@ -3117,6 +3134,10 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
             Some((files, uploads)) => (files.clone(), uploads.clone()),
             None => (Value::Array(Vec::new()), Vec::new()),
         };
+        // Before the first hook of the request that can read the form.
+        if let Some(post_type) = meta_box_save(&reads, asking) {
+            running.request.saving_meta_boxes(&post_type);
+        }
         let globals = crate::extensions::globals(site, held, (uri, form), files);
         running.superglobals.set((globals, uploads));
     }

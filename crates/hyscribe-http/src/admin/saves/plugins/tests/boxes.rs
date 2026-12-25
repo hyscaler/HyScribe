@@ -370,3 +370,65 @@ async fn the_extension_s_boxes_print_and_save_as_php_s() {
     assert_eq!(statuses, [403, 501, 403, 501]);
     assert!(kept(&config, 1).await.is_empty());
 }
+
+/// The first hook of a meta box save reads its form only where the stored
+/// post is of a type the extension may add boxes to: not for a post of
+/// another type or one that does not exist, whatever the request says.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_form_is_withheld_from_the_first_hook() {
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, post_name, post_modified, post_modified_gmt, post_content_filtered, post_type, to_ping, pinged) VALUES \
+         (984, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 'Other', '', 'publish', 'other', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 'elsewhere', '', '')",
+    )
+    .await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut write = writer.begin().await.unwrap();
+    let on = Value::String(b"on".to_vec());
+    update_option(&mut write, "ext_boxes", &on, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let mut read = Vec::new();
+    for (query, id) in [
+        ("post=1&meta-box-loader=1", "post_ID=1&"),
+        ("post=1&meta-box-loader=1", "post_ID=984&post_type=post&"),
+        ("post=1&meta-box-loader=1", "post_ID=99999&"),
+        ("post=1&meta-box-loader=1", ""),
+        // No meta box form: as any other form of hs-admin.
+        ("post=984", "post_ID=984&"),
+    ] {
+        raw_sql(
+            &config,
+            "DELETE FROM wp_options WHERE option_name = 'ext_probe'",
+        )
+        .await;
+        let uri = format!("/hs-admin/post?{query}&action=edit");
+        let body = format!("{id}action=editpost&ext_box_side=secret");
+        posted(&site, &uri, &cookies, body).await;
+        let kept = "SELECT option_value FROM wp_options WHERE option_name = 'ext_probe'";
+        read.push(!rows_of(&config, kept).await.is_empty());
+    }
+    assert_eq!(read, [true, false, false, false, true]);
+}

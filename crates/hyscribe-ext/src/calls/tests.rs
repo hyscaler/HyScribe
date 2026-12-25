@@ -4199,6 +4199,18 @@ fn a_post_of_another_type_is_written_for_the_person() {
         r#"{"post_type":"post","meta_input":{"_other":"x"}}"#,
         "not in the manifest",
     );
+    // The slashes a write strips hide no key of WordPress's own.
+    for key in [
+        r"\\_edit_lock",
+        r"\\_wp_attached_file",
+        r"wp\\_capabilities",
+        r"a\u0000b",
+    ] {
+        refused(
+            &format!(r#"{{"post_type":"post","meta_input":{{"{key}":"x"}}}}"#),
+            "a backslash or a control character",
+        );
+    }
     // Own author, meta the screen shows and a protected key the manifest names.
     assert_eq!(
         insert(

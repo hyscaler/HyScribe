@@ -14,6 +14,7 @@ use hyscribe_sqlcheck::secret_user_meta;
 
 use super::{OwnType, SdkError, Site, State, denied, failed, own_taxonomy_of, postarr, wrote};
 use crate::extension::Registrations;
+use crate::grants::plain_key;
 use crate::{NewPost, ObjectKind, OtherPost};
 
 /// The statuses a post is inserted with for a person.
@@ -190,6 +191,7 @@ fn meta(state: &State, site: &dyn Site, entries: &[(Key, Value)]) -> Result<(), 
     };
     for (key, value) in given {
         let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        plain_key(&key).map_err(denied)?;
         if key == "_thumbnail_id" {
             featured(site, value)?;
         } else if key.starts_with('_') || secret_user_meta(&key) {

@@ -324,7 +324,7 @@ impl Writing {
 
 /// The ported write of the route `regex`'s endpoint `index`, if any.
 pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
-    let kind = Kind::of(regex);
+    let kind = Kind::of(regex).ok()?;
     let collection = format!("/wp/v2/{}", kind.base());
     let item = format!("{collection}/(?P<id>[\\d]+)");
     let save = Writing {
@@ -620,7 +620,7 @@ pub(crate) fn src_matches(src: &[u8], meta: &Value) -> bool {
 /// says.
 pub(crate) fn status_args(context: &Context, params: &Params, mut args: Vec<Arg>) -> Vec<Arg> {
     let post = set(params, "id")
-        .then(|| get_post(context, params, Kind::of(params.route)).ok())
+        .then(|| get_post(context, params, Kind::of(params.route).ok()?).ok())
         .flatten();
     let own = post.is_some_and(|post| params.get("status") == Some(&text(post.status)));
     if own {
@@ -708,7 +708,7 @@ pub(crate) fn planned_save(
     params: &Params,
     write: fn(Save) -> Write,
 ) -> Result<Plan, RestError> {
-    let kind = Kind::of(params.route);
+    let kind = Kind::of(params.route)?;
     let existing = match params.get("id") {
         Some(_) => Some(get_post(context, params, kind)?),
         None => None,
@@ -1029,7 +1029,7 @@ pub(super) fn check_template(
     }
     let post_type = match &post {
         Some(post) => post.post_type.clone(),
-        None => Kind::of(params.route).name().to_string(),
+        None => Kind::of(params.route)?.name().to_string(),
     };
     let allowed = crate::templates::post_templates(context, post_type.as_bytes())?;
     let args: [&dyn std::any::Any; 2] = [&post, &post_type];
@@ -1092,7 +1092,7 @@ pub(crate) fn as_stored(
 /// `delete_item()` up to its write: `force` deletes, else the post goes
 /// to the trash, which keeps it for `EMPTY_TRASH_DAYS` unless that is 0.
 fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
-    let kind = Kind::of(params.route);
+    let kind = Kind::of(params.route)?;
     // The permission check found the post.
     let post = get_post(context, params, kind).unwrap_or_default();
     let force = params.get("force").is_some_and(|force| !force.is_empty());
@@ -1204,7 +1204,7 @@ fn finish(
             return Err(RestError::status("rest_cannot_delete", message, 500));
         }
     };
-    let kind = Kind::of(params.route);
+    let kind = Kind::of(params.route)?;
     let action = |name: &str, args: &[&dyn std::any::Any]| {
         crate::hooks::do_action(&format!("{name}_{}", kind.name()), args);
     };

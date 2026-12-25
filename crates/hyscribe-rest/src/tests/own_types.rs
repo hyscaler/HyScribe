@@ -1580,36 +1580,6 @@ fn own_posts_answer_as_php() {
     );
 }
 
-/// Embedding the terms of an extension's taxonomy is not ported: PHP's
-/// answer would hold them, so the request answers 501, not a 404 inside.
-#[test]
-fn embedding_own_terms_is_not_ported() {
-    let site = posts_site(
-        vec![
-            taxonomy(
-                "ext_ticket_kind",
-                &["ext_ticket"],
-                r#"{"show_in_rest":true}"#,
-            ),
-            post_type(
-                "ext_ticket",
-                r#"{"public":true,"show_in_rest":true,"taxonomies":["ext_ticket_kind"],"supports":["title"]}"#,
-            ),
-        ],
-        &[],
-        false,
-    );
-    let served = ask(
-        &site,
-        "visitor",
-        "GET",
-        "/?rest_route=/wp/v2/ext_ticket&_embed",
-    );
-    assert_eq!(served.status, 501);
-    let served = ask(&site, "visitor", "GET", "/?rest_route=/wp/v2/ext_ticket");
-    assert_eq!(served.status, 200);
-}
-
 /// A `rest_base` with a slash is the type's, not core posts', and a type
 /// registered under another base answers its own route only.
 #[test]

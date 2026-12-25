@@ -86,7 +86,7 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
                 autosaves,
             ),
             Endpoint {
-                args: [vec![parent()], posts::args::save(Kind::of(regex))].concat(),
+                args: [vec![parent()], posts::args::save(Kind::of(regex).ok()?)].concat(),
                 permission: create_permission,
                 callback: None,
             },
@@ -140,10 +140,11 @@ fn collection_args() -> Vec<Arg> {
 
 /// `get_parent()`: the post of the route's type with the ID `name` gives.
 fn get_parent(context: &Context, params: &Params, name: &str) -> Result<Post, RestError> {
+    let kind = Kind::of(params.route)?;
     let id = params.get(name).map_or(0, Value::to_int);
     let found = context.site.post(id.unsigned_abs());
     found
-        .filter(|post| post.post_type == Kind::of(params.route).name())
+        .filter(|post| post.post_type == kind.name())
         .ok_or_else(|| {
             RestError::status("rest_post_invalid_parent", "Invalid post parent ID.", 404)
         })
@@ -186,7 +187,7 @@ fn create_permission(context: &Context, params: &Params) -> Result<(), RestError
             404,
         ));
     }
-    posts::update_permission(context, params, Kind::of(params.route))
+    posts::update_permission(context, params, Kind::of(params.route)?)
 }
 
 /// `get_revision()`.
@@ -290,7 +291,7 @@ fn revisions(context: &Context, params: &Params) -> Result<Response, RestError> 
     let mut response = list(context, params, &found, None)?;
     let base = format!(
         "/wp/v2/{}/{}/revisions",
-        Kind::of(params.route).base(),
+        Kind::of(params.route)?.base(),
         parent.id
     );
     paginate(
@@ -424,7 +425,7 @@ fn prepare(
     if context.head {
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
-    let kind = Kind::of(params.route);
+    let kind = Kind::of(params.route)?;
     let properties = revision_properties(kind);
     let own_properties = crate::posts::prepare::properties(kind);
     let fields = fields_for_response(params, &properties);
@@ -589,7 +590,7 @@ fn preview_link(context: &Context, kind: Kind, parent: &Post, autosave: bool) ->
 /// The autosave of the route `regex`'s endpoint `index`, if it is the
 /// autosaves' second endpoint of a type whose writes are ported.
 pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
-    let kind = Kind::of(regex);
+    let kind = Kind::of(regex).ok()?;
     let route = format!("/wp/v2/{}/(?P<id>[\\d]+)/autosaves", kind.base());
     if regex != route || index != 1 || !kind.writes() {
         return None;

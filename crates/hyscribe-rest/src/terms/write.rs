@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The categories' and tags' writes (MVP 4.3): `create_item()`,
+//! The writes of categories, tags and the terms of the taxonomies extensions
+//! register: `create_item()`,
 //! `update_item()` and `delete_item()` of `WP_REST_Terms_Controller`. A
 //! request whose checks pass gives the [`Plan`] `hyscribe-http` writes with
 //! `wp_insert_term()`, `wp_update_term()` or `wp_delete_term()`; `meta` is
@@ -9,7 +10,7 @@
 use hyscribe_model::{Term, TermQuery};
 use hyscribe_phpser::Value;
 
-use super::{get_term, hierarchical, items_route_of, prepare, taxonomy};
+use super::{get_term, hierarchical, own_route, prepare, taxonomy, terms_route};
 use crate::Context;
 use crate::posts::write::{Outcome, Plan, Write, Writing, invalid};
 use crate::request::{Arg, Params, Sanitize, arg, force_arg, slug, typed};
@@ -19,7 +20,7 @@ use crate::response::{Response, RestError, int, object, text};
 /// `wp_update_term()`'s arguments where the request gives them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TermSave {
-    /// `category` or `post_tag`.
+    /// `category`, `post_tag` or a taxonomy an extension registered.
     pub taxonomy: &'static str,
     /// The term to update, 0 to create one.
     pub id: u64,
@@ -33,9 +34,6 @@ pub struct TermSave {
     pub parent: Option<u64>,
 }
 
-/// The taxonomies whose writes are ported.
-const WRITTEN: [&str; 2] = ["category", "post_tag"];
-
 /// The ported write of the route `regex`'s endpoint `index`, if any.
 pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
     let items = ["/wp/v2/categories", "/wp/v2/tags"];
@@ -43,18 +41,19 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
         "/wp/v2/categories/(?P<id>[\\d]+)",
         "/wp/v2/tags/(?P<id>[\\d]+)",
     ];
+    let own = own_route(regex);
     let plan = match index {
-        1 if items.contains(&regex) || single.contains(&regex) => plan_save,
-        2 if single.contains(&regex) => plan_delete,
+        1 if items.contains(&regex) || single.contains(&regex) || own.is_some() => plan_save,
+        2 if single.contains(&regex) || own.is_some() => plan_delete,
         _ => return None,
     };
     Some(Writing::plain(plan, finish))
 }
 
-/// `get_endpoint_args_for_item_schema()` of a create or update, for
-/// categories and tags only; `meta` is not ported.
+/// `get_endpoint_args_for_item_schema()` of a create or update, of the
+/// taxonomies whose writes are ported; `meta` is not.
 pub(super) fn save_args(taxonomy: &str, create: bool) -> Vec<Arg> {
-    if !WRITTEN.contains(&taxonomy) {
+    if ["nav_menu", "wp_pattern_category"].contains(&taxonomy) {
         return create
             .then(|| crate::request::required("name"))
             .into_iter()
@@ -193,7 +192,7 @@ fn finish(
     let mut response = prepare(context, params, &term);
     if matches!(plan.write, Write::Term(save) if save.id == 0) {
         response.status = 201;
-        let route = items_route_of(taxonomy(params));
+        let route = terms_route(taxonomy(params));
         response.header("Location", &context.rest_url(&format!("{route}/{id}")));
     }
     Ok(response)

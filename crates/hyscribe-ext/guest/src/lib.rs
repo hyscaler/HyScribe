@@ -6663,6 +6663,19 @@ fn rest_types() -> Result<(), SdkError> {
     )
 }
 
+/// Those types with two more taxonomies of the tickets: a hierarchical one
+/// with capabilities of its own under another base, and one not in REST.
+fn rest_terms() -> Result<(), SdkError> {
+    rest_types()?;
+    let ticket = ["ext_ticket".to_string()];
+    content::register_taxonomy(
+        "ext_label",
+        &ticket,
+        r#"{"hierarchical":true,"show_in_rest":true,"rest_base":"ext-labels","capabilities":{"edit_terms":"edit_others_posts","delete_terms":"manage_options"}}"#,
+    )?;
+    content::register_taxonomy("ext_hidden", &ticket, "{}")
+}
+
 /// The tickets and the taxonomy of their kinds.
 fn ticket_type() -> Result<(), SdkError> {
     content::register_taxonomy(
@@ -9802,6 +9815,7 @@ impl Plugin for Guest {
         }
         match options::get("ext_screens") {
             Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,
+            Ok(Some(Value::Text(state))) if state == "terms" => rest_terms().map_err(why)?,
             Ok(Some(_)) => screen_types().map_err(why)?,
             _ => {}
         }

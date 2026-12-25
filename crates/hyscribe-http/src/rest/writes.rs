@@ -9,6 +9,7 @@
 use std::cell::OnceCell;
 use std::sync::Arc;
 
+use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_db::{DbError, Meta, Write};
 use hyscribe_phpser::Value;
 use hyscribe_phpser::{addslashes, wp_slash};
@@ -35,8 +36,8 @@ use hyscribe_write::posts::{
     wp_unique_post_slug, wp_update_post, wp_update_post_data, wp_update_post_quietly,
 };
 use hyscribe_write::terms::{
-    Deletion, Taxonomy, TermArgs, TermError, TermList, TermRef, wp_delete_term, wp_insert_term,
-    wp_set_object_terms, wp_set_post_terms, wp_update_term,
+    Deletion, Registered, Taxonomy, TaxonomyRef, TermArgs, TermError, TermList, TermRef,
+    wp_delete_term, wp_insert_term, wp_set_object_terms, wp_set_post_terms, wp_update_term,
 };
 use hyscribe_write::users::{UserData, add_role, wp_delete_user, wp_insert_user, wp_update_user};
 use tokio::runtime::Handle;
@@ -94,8 +95,9 @@ fn made(
         return Err(Error::Unported("an attachment without an uploads folder"));
     }
     let own = own_types(site);
-    let done =
-        handle.block_on(async { act(writer.begin().await, plan, (&ctx, &own), &outbox).await })?;
+    let taxonomies = own_taxonomies(site);
+    let acting = (&ctx, &own[..], &taxonomies[..]);
+    let done = handle.block_on(async { act(writer.begin().await, plan, acting, &outbox).await })?;
     // Only once the rows are committed: a file never goes with a row that stays.
     match (done, uploads) {
         (Outcome::Deleted(id, files), Some(uploads)) => {
@@ -180,7 +182,7 @@ pub(super) fn context(site: &Site, plan: &Plan, now: i64) -> Context {
 /// The post types the request's extensions registered, as their posts' writes
 /// take them; one the writes do not take keeps why. A type whose taxonomy
 /// has a default term is not ported, as PHP gives that term to its posts.
-fn own_types(site: &Site) -> Vec<(String, Result<PostType, Error>)> {
+pub(crate) fn own_types(site: &Site) -> Vec<(String, Result<PostType, Error>)> {
     let Some(running) = &site.running else {
         return Vec::new();
     };
@@ -203,16 +205,34 @@ fn own_types(site: &Site) -> Vec<(String, Result<PostType, Error>)> {
         .collect()
 }
 
+/// The taxonomies the request's extensions registered, as the writes of their
+/// terms take them.
+fn own_taxonomies(site: &Site) -> Vec<Registered> {
+    let running = site.running.iter();
+    let taxonomies = running.flat_map(|running| running.request.taxonomies());
+    taxonomies
+        .map(|own| {
+            let screen = TaxonomyScreen::registered(&own.name, &own.object_types, &own.args);
+            crate::admin::saves::terms::taken(&screen)
+        })
+        .collect()
+}
+
 /// A type an extension registered with the statuses core gives any post.
 pub(super) fn taken(own: &hyscribe_ext::OwnType) -> Result<PostType, Error> {
     crate::extensions::write_type(own).map(PostType::with_core_statuses)
 }
 
-/// The posts' context and the extensions' post types a write acts with.
-pub(super) type Acting<'a> = (&'a Context, &'a [(String, Result<PostType, Error>)]);
+/// The posts' context and the extensions' post types and taxonomies a write
+/// acts with.
+pub(super) type Acting<'a> = (
+    &'a Context,
+    &'a [(String, Result<PostType, Error>)],
+    &'a [Registered],
+);
 
 /// The type `name` where an extension registered it.
-fn own_type<'a>((_, own): Acting<'a>, name: &str) -> Result<Option<&'a PostType>, Error> {
+fn own_type<'a>((_, own, _): Acting<'a>, name: &str) -> Result<Option<&'a PostType>, Error> {
     match own.iter().find(|(own, _)| own == name) {
         None => Ok(None),
         Some((_, Ok(own))) => Ok(Some(own)),
@@ -322,9 +342,9 @@ async fn written(
         hyscribe_rest::Write::Upload(_) => Err(Error::Unported("an upload's file")),
         // Its file is edited and written first, by `rest::uploads`.
         hyscribe_rest::Write::Edit(_) => Err(Error::Unported("an image edit's file")),
-        hyscribe_rest::Write::Term(save) => term_saved(write, save).await,
+        hyscribe_rest::Write::Term(save) => term_saved(write, save, acting).await,
         hyscribe_rest::Write::DeleteTerm(taxonomy, id) => {
-            let deleted = wp_delete_term(write, taxonomy_of(taxonomy), *id).await;
+            let deleted = wp_delete_term(write, taxonomy_of(taxonomy, acting)?, *id).await;
             Ok(done(term_kept(deleted)? == Ok(Deletion::Deleted), *id))
         }
         hyscribe_rest::Write::Settings(save) => settings_saved(write, save).await,
@@ -542,11 +562,17 @@ async fn status_changed(
     changed.map(|_| ()).map_err(Error::Db)
 }
 
-/// The taxonomy named `name`, of those whose terms are written.
-fn taxonomy_of(name: &str) -> Taxonomy {
+/// The taxonomy named `name`, of those whose terms are written: core's, or
+/// one an extension of the request registered.
+fn taxonomy_of<'a>(name: &str, (_, _, own): Acting<'a>) -> Result<TaxonomyRef<'a>, Error> {
     match name {
-        "category" => Taxonomy::Category,
-        _ => Taxonomy::PostTag,
+        "category" => Ok(Taxonomy::Category.into()),
+        "post_tag" => Ok(Taxonomy::PostTag.into()),
+        _ => own
+            .iter()
+            .find(|own| own.name == name)
+            .map(TaxonomyRef::Registered)
+            .ok_or(Error::Unported("the terms of this taxonomy")),
     }
 }
 
@@ -568,7 +594,11 @@ fn term_kept<T>(result: Result<T, TermError>) -> Result<Result<T, Outcome>, Erro
 
 /// `create_item()` or `update_item()` of a term from `wp_insert_term()` or
 /// `wp_update_term()` on, its texts slashed as `wp_slash()` gives them.
-async fn term_saved(write: &mut Write<'_>, save: &TermSave) -> Result<Outcome, Error> {
+async fn term_saved(
+    write: &mut Write<'_>,
+    save: &TermSave,
+    acting: Acting<'_>,
+) -> Result<Outcome, Error> {
     let slashed = |text: &Option<Vec<u8>>| text.as_deref().map(addslashes);
     let (name, slug, description) = (
         slashed(&save.name),
@@ -582,7 +612,7 @@ async fn term_saved(write: &mut Write<'_>, save: &TermSave) -> Result<Outcome, E
         parent: save.parent.map(|parent| parent as i64),
         ..TermArgs::default()
     };
-    let taxonomy = taxonomy_of(save.taxonomy);
+    let taxonomy = taxonomy_of(save.taxonomy, acting)?;
     let saved = match save.id {
         0 => wp_insert_term(write, taxonomy, args.name.unwrap_or_default(), &args).await,
         id => wp_update_term(write, taxonomy, id, &args).await,

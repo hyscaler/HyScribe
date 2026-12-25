@@ -330,8 +330,13 @@ async fn the_navigation_fallback_read_writes_the_post_as_php() {
         .await
         .unwrap()
         .unwrap();
-    let outcome =
-        crate::rest::writes::act(writer.begin().await, &pending.plan, (&ctx, &[]), outbox()).await;
+    let outcome = crate::rest::writes::act(
+        writer.begin().await,
+        &pending.plan,
+        (&ctx, &[], &[]),
+        outbox(),
+    )
+    .await;
     assert_eq!(outcome.unwrap(), Outcome::Written(0));
 }
 
@@ -941,8 +946,13 @@ async fn a_media_delete_of_a_gone_attachment_is_refused() {
         .await
         .unwrap()
         .unwrap();
-    let outcome =
-        crate::rest::writes::act(fixture.begin().await, &pending.plan, (&ctx, &[]), outbox()).await;
+    let outcome = crate::rest::writes::act(
+        fixture.begin().await,
+        &pending.plan,
+        (&ctx, &[], &[]),
+        outbox(),
+    )
+    .await;
     assert_eq!(outcome.unwrap(), Outcome::Refused("rest_cannot_delete"));
 }
 
@@ -1257,6 +1267,21 @@ async fn own_post_writes_are_php_s() {
     assert_eq!(answered, (6 * 74, 17));
 }
 
+/// The terms of the taxonomies the test extension registers, read, written and
+/// embedded in its posts, answer as PHP's (`reference/rest/own-terms.list`): the
+/// kinds with core's capabilities, the labels with their own, and a taxonomy
+/// not in REST with no route.
+#[tokio::test(flavor = "multi_thread")]
+async fn own_terms_are_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-terms.tsv");
+    let state = include_str!("../../../../../reference/rest/own-terms.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 96, 0));
+}
+
 /// A ticket of the test extension, 970, which each write of
 /// `reference/writes/actions-rest-own.php` starts from or beside, is written
 /// row for row as PHP writes it, and nothing when a statement fails part way.
@@ -1381,7 +1406,7 @@ async fn own_posts_are_written_as_php_s() {
                 }
             }
             let ctx = crate::rest::writes::context(&site, &plan, now());
-            let outcome = acted_with(conn, &plan, (&ctx, &own)).await;
+            let outcome = acted_with(conn, &plan, (&ctx, &own, &[])).await;
             assert!(matches!(outcome, Outcome::Written(_)), "{golden}");
             Ok(())
         };
@@ -1498,7 +1523,7 @@ async fn acted(
     plan: &Plan,
     ctx: &hyscribe_write::posts::Context,
 ) -> Outcome {
-    acted_with(conn, plan, (ctx, &[])).await
+    acted_with(conn, plan, (ctx, &[], &[])).await
 }
 
 /// [`acted`] with the extensions' post types `acting` holds.
@@ -2599,7 +2624,7 @@ async fn writes_refused_past_their_checks() {
         let mut plan = pending.plan.clone();
         plan.write = write;
         let ctx = crate::rest::writes::context(&site, &plan, now());
-        crate::rest::writes::act(writer.begin().await, &plan, (&ctx, &[]), outbox())
+        crate::rest::writes::act(writer.begin().await, &plan, (&ctx, &[], &[]), outbox())
             .await
             .unwrap()
     };
@@ -2716,7 +2741,7 @@ async fn writes_refused_past_their_checks() {
     plan.write = hyscribe_rest::Write::Settings(Box::new(save));
     let ctx = crate::rest::writes::context(&site, &plan, now());
     let unported =
-        crate::rest::writes::act(writer.begin().await, &plan, (&ctx, &[]), outbox()).await;
+        crate::rest::writes::act(writer.begin().await, &plan, (&ctx, &[], &[]), outbox()).await;
     assert!(matches!(unported, Err(hyscribe_write::Error::Unported(_))));
     fresh().await;
 }
@@ -2765,7 +2790,7 @@ async fn user_updates_are_told_as_php_tells_them() {
             if let Ok(write) = &mut write {
                 write.fail_after(budget);
             }
-            match crate::rest::writes::act(write, &pending.plan, (&ctx, &[]), outbox()).await {
+            match crate::rest::writes::act(write, &pending.plan, (&ctx, &[], &[]), outbox()).await {
                 Err(hyscribe_write::Error::Db(err))
                     if err.to_string().contains("budget is spent") =>
                 {
@@ -2792,8 +2817,13 @@ async fn settings_not_stored_read_as_their_default() {
     let pending = planned(&site, "POST", "/?rest_route=/wp/v2/settings", body).await;
     let ctx = crate::rest::writes::context(&site, &pending.plan, now());
     let writer = site.writer.as_ref().unwrap();
-    let outcome =
-        crate::rest::writes::act(writer.begin().await, &pending.plan, (&ctx, &[]), outbox()).await;
+    let outcome = crate::rest::writes::act(
+        writer.begin().await,
+        &pending.plan,
+        (&ctx, &[], &[]),
+        outbox(),
+    )
+    .await;
     assert_eq!(outcome.unwrap(), Outcome::Cached(Vec::new()));
     fresh().await;
 }
@@ -3673,9 +3703,13 @@ async fn writes_stop_short() {
     let writer = site.writer.as_ref().unwrap();
     for pending in [trash, delete] {
         let ctx = crate::rest::writes::context(&site, &pending.plan, now());
-        let outcome =
-            crate::rest::writes::act(writer.begin().await, &pending.plan, (&ctx, &[]), outbox())
-                .await;
+        let outcome = crate::rest::writes::act(
+            writer.begin().await,
+            &pending.plan,
+            (&ctx, &[], &[]),
+            outbox(),
+        )
+        .await;
         assert_eq!(outcome.unwrap(), Outcome::Refused("rest_cannot_delete"));
     }
     // A database the writer refuses: its version is not supported.

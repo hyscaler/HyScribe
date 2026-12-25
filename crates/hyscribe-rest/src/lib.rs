@@ -1128,6 +1128,12 @@ fn body_method(method: &str) -> bool {
     matches!(method, "POST" | "PUT" | "PATCH" | "DELETE")
 }
 
+/// The route of an extension's post type or taxonomy that `path` is and has
+/// an endpoint for `method`, the types' registered first.
+fn own_match(context: &Context, method: &str, path: &[u8]) -> Option<routes::Matched> {
+    posts::own_match(context, method, path).or_else(|| terms::own_match(method, path))
+}
+
 /// The permission checks of a matched route's endpoints and the endpoint
 /// matched, if the route is ported.
 fn ported(matched: &routes::Matched) -> Option<(Vec<Permission>, Endpoint)> {
@@ -1206,7 +1212,7 @@ pub(crate) fn self_link_with(
 /// when the route is ported, its parameters valid and it allows any.
 fn core_hints(context: &Context, route: &[u8], get: Vec<(Key, Value)>) -> Option<Value> {
     let matched =
-        routes::match_request("GET", route).or_else(|| posts::own_match(context, "GET", route))?;
+        routes::match_request("GET", route).or_else(|| own_match(context, "GET", route))?;
     let (permissions, endpoint) = ported(&matched)?;
     let mut params = Params {
         route: matched.regex,
@@ -1248,12 +1254,13 @@ fn dispatch(
     params.method = method.to_string();
     // The registrations of this request, never a previous one's.
     posts::own_kinds(context);
+    terms::read_own(context);
     if method == "OPTIONS" {
         // `rest_handle_options_request()`: the description of the first
         // route matched, with its URL parameters unchecked.
         let Some(matched) = routes::described(route) else {
-            // The schema of an extension's type is not described.
-            if posts::own_match(context, "GET", route).is_some() {
+            // The schema of an extension's type or taxonomy is not described.
+            if own_match(context, "GET", route).is_some() {
                 return Err(Halt::NotPorted);
             }
             if let Some(described) = plugins::options(context, route, &params) {
@@ -1284,8 +1291,7 @@ fn dispatch(
             &params,
         ));
     }
-    let found =
-        routes::match_request(method, route).or_else(|| posts::own_match(context, method, route));
+    let found = routes::match_request(method, route).or_else(|| own_match(context, method, route));
     let Some(matched) = found else {
         // The extensions' routes, after core's (ADR 0022).
         if let Some(answered) = plugins::dispatch(context, (method, route), (params, refused)) {

@@ -64,10 +64,12 @@ pub(super) fn collection(kind: Kind) -> Vec<Arg> {
         typed("include", IDS),
     ]);
     let mut orderby = r#"["author","date","id","include","modified","parent","relevance","slug","include_slugs","title""#.to_string();
-    if kind == Kind::Page {
+    let own = matches!(kind, Kind::Own(_));
+    let ordered = kind == Kind::Page || own && kind.supports("page-attributes");
+    if ordered {
         args.push(typed("menu_order", r#"{"type":"integer"}"#));
     }
-    if matches!(kind, Kind::Page | Kind::MenuItem) {
+    if ordered || kind == Kind::MenuItem {
         orderby.push_str(r#","menu_order""#);
     }
     let (order, by) = match kind {
@@ -86,7 +88,7 @@ pub(super) fn collection(kind: Kind) -> Vec<Arg> {
             &format!(r#"{{"type":"string","default":"{by}","enum":{orderby}]}}"#),
         ),
     ]);
-    if matches!(kind, Kind::Page | Kind::Attachment) {
+    if matches!(kind, Kind::Page | Kind::Attachment) || own && kind.hierarchical() {
         args.extend([typed("parent", IDS), typed("parent_exclude", IDS)]);
     }
     args.extend([
@@ -122,11 +124,13 @@ pub(super) fn collection(kind: Kind) -> Vec<Arg> {
         args.extend([
             typed("sticky", r#"{"type":"boolean"}"#),
             typed("ignore_sticky", r#"{"type":"boolean","default":true}"#),
-            typed(
-                "format",
-                r#"{"type":"array","uniqueItems":true,"items":{"enum":["standard","aside","chat","gallery","link","image","quote","status","video","audio"],"type":"string"}}"#,
-            ),
         ]);
+    }
+    if kind == Kind::Post || own && kind.supports("post-formats") {
+        args.push(typed(
+            "format",
+            r#"{"type":"array","uniqueItems":true,"items":{"enum":["standard","aside","chat","gallery","link","image","quote","status","video","audio"],"type":"string"}}"#,
+        ));
     }
     args
 }

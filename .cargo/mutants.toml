@@ -66,4 +66,6 @@ exclude_re = [
     "hyscribe-http/src/uploads/store\\.rs:.*replace & with [|^] in Local::open",
     # hyscribe-ext items: the field check is a build-time check, its body only names fields.
     "hyscribe-ext/src/items\\.rs:.*replace every_field",
+    # hyscribe-admin PageSite::extension_editor_styles: the default of no styles is what an empty answer is.
+    "hyscribe-admin/src/page\\.rs:.*replace PageSite::extension_editor_styles -> Vec<\\(Vec<u8>, String\\)> with vec!\\[\\]",
 ]

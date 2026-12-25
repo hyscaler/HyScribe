@@ -563,3 +563,32 @@ fn a_feed_s_link_is_php_s() {
     let refused = super::feed_link(&site, b"http://other.test/", NOW);
     assert_eq!(refused, Err(super::UNREACHABLE.to_vec()));
 }
+
+/// A visitor manages no options and no embedded theme has html5 support of
+/// a kind, as a site that answers nothing has it.
+#[test]
+fn a_plain_site_manages_nothing_and_supports_no_html5_kind() {
+    let site = DefaultInstall { home: Vec::new() };
+    assert!(!site.can_manage_options());
+    assert!(!site.html5_supports("navigation-widgets"));
+}
+
+#[test]
+fn the_link_text_starts_at_its_first_http() {
+    assert_eq!(super::from_http(b"a HTTP://x"), b"HTTP://x");
+    assert_eq!(super::from_http(b"ab0"), b"0");
+    assert_eq!(super::from_http(b"ab1"), b"");
+    assert_eq!(super::from_http(b""), b"");
+}
+
+#[test]
+fn a_rendering_expands_the_shortcodes_of_core() {
+    let theme = twentytwentyfive();
+    let site = DefaultInstall { home: Vec::new() };
+    let request = Request::default();
+    let mut rendering = crate::rest::Rendering::new(&theme, &site, &request);
+    assert_eq!(
+        rendering.do_shortcode(b"a [[caption]] b [none]"),
+        b"a [caption] b [none]"
+    );
+}

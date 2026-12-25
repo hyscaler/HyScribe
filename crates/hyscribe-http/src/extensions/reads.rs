@@ -24,7 +24,7 @@ use hyscribe_render::permalinks::{
 };
 use hyscribe_render::post::the_title;
 use hyscribe_render::site::Site as _;
-use hyscribe_render::term_template::{TermArgs, keyed_terms};
+use hyscribe_render::term_template::{TermArgs, keyed_terms, wp_term};
 use hyscribe_render::types::Taxonomy;
 use tokio::runtime::Handle;
 
@@ -759,19 +759,6 @@ fn post_types(asked: &Value, readable: Readable<'_>) -> Result<Vec<String>, &'st
         true => Ok(types),
         false => Err(UNREADABLE),
     }
-}
-
-/// A term as `WP_Term` holds the fields the host reads.
-fn wp_term(taxonomy: &str, term: &Term) -> Value {
-    object(vec![
-        ("term_id", int(term.id)),
-        ("name", Value::String(term.name.clone())),
-        ("slug", Value::String(term.slug.clone())),
-        ("taxonomy", Value::String(taxonomy.as_bytes().to_vec())),
-        ("description", Value::String(term.description.clone())),
-        ("parent", int(term.parent)),
-        ("count", int(term.count)),
-    ])
 }
 
 /// What an author archive shows of a user: never the address, the

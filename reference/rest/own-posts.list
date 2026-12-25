@@ -33,6 +33,7 @@ GET	/?rest_route=/wp/v2/ext_note&context=edit
 GET	/?rest_route=/wp/v2/ext_note/9805
 GET	/?rest_route=/wp/v2/ext_note/9805&context=edit
 GET	/?rest_route=/wp/v2/ext_note/9805&_embed
+GET	/?rest_route=/wp/v2/ext_fields/9808
 GET	/?rest_route=/wp/v2/ext_hidden
 GET	/?rest_route=/wp/v2/ext_hidden/9806
 GET	/wp-json/wp/v2/ext-tickets/9801?context=edit	pretty

@@ -46,6 +46,14 @@ add_action(
 			)
 		);
 		register_post_type(
+			'ext_fields',
+			array(
+				'public'       => true,
+				'show_in_rest' => true,
+				'supports'     => array( 'title', 'custom-fields' ),
+			)
+		);
+		register_post_type(
 			'ext_hidden',
 			array(
 				'public'       => true,

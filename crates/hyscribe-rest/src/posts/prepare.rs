@@ -550,9 +550,8 @@ fn prepared(
             text(format.unwrap_or_else(|| b"standard".to_vec())),
         );
     }
-    if has("meta") && kind == Kind::Attachment {
-        put("meta", Value::Array(Vec::new()));
-    } else if has("meta") && matches!(kind, Kind::Own(_)) && !footnotes(kind) {
+    let bare = kind == Kind::Attachment || matches!(kind, Kind::Own(_)) && !footnotes(kind);
+    if has("meta") && bare {
         put("meta", Value::Array(Vec::new()));
     } else if has("meta") {
         // The `footnotes` meta is a string, as registered.

@@ -1430,7 +1430,7 @@ fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracl
 fn own_posts_answer_as_php() {
     let golden = include_str!("../../tests/golden/own-posts.tsv");
     let cases = rest_cases(golden);
-    assert_eq!(cases.len(), 6 * 36);
+    assert_eq!(cases.len(), 6 * 37);
     let registered = vec![
         taxonomy(
             "ext_ticket_kind",
@@ -1444,6 +1444,10 @@ fn own_posts_answer_as_php() {
         post_type(
             "ext_note",
             r#"{"public":true,"show_in_rest":true,"supports":["title"]}"#,
+        ),
+        post_type(
+            "ext_fields",
+            r#"{"public":true,"show_in_rest":true,"supports":["title","custom-fields"]}"#,
         ),
         post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#),
     ];

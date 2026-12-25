@@ -1621,6 +1621,8 @@ async fn a_plugin_is_updated_once_confirmed() {
     let newer = Setup { newer: true, ..ON };
     let test = Test::new(newer).await;
     install_from_registry(&test);
+    let found = hyscribe_ext::installed::find(&test.home().join("plugins"), FILE).unwrap();
+    crate::extensions::tests::approve_every(&found);
     let (_, screen) = test.get("/hs-admin/plugins").await;
     let row = "There is a new version of HyScribe Test available. <a href=\"https://hyscribe.com/plugins/hyscribe-test/\"";
     assert!(screen.contains(row), "{screen}");

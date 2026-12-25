@@ -297,7 +297,10 @@ fn row_scopes_follow_the_grants_and_the_reader() -> Result<(), Fault> {
     );
     // `[meta] keys` and `read`, `_ext_*` a prefix.
     assert!(
-        ran[0].contains("[\"_ext\", \"_thumbnail_id\", \"5F657874\""),
+        ran[0].contains(
+            "[\"_ext\", \"_thumbnail_id\", \"ext_count\", \"ext_labels\", \"ext_priority\", \
+             \"ext_unshown\", \"5F657874\""
+        ),
         "{ran:?}"
     );
     assert!(ran[0].contains("\"\\\\_ext\\\\_%\""), "{ran:?}");

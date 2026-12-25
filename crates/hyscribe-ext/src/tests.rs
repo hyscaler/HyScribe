@@ -1731,6 +1731,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
         [
             "add_meta_boxes",
             "add_meta_boxes_page",
+            "admin_init",
             "attachment_link",
             "authenticate",
             "block_type_metadata",

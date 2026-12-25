@@ -99,6 +99,27 @@ impl Site for Few {
         });
         terms
     }
+
+    fn object_terms(&self, query: &TermQuery) -> Vec<TermOfObject> {
+        let terms = self.taxonomy_terms(&query.taxonomy);
+        let mut rows = Vec::new();
+        for object in [1, 2] {
+            if !query.objects.contains(&object) {
+                continue;
+            }
+            for term in &terms {
+                if term.id == 1 || (term.id == 3 && object == 1) {
+                    rows.push(TermOfObject {
+                        taxonomy: query.taxonomy.clone(),
+                        taxonomy_id: term.id,
+                        object,
+                        term: term.clone(),
+                    });
+                }
+            }
+        }
+        rows
+    }
 }
 
 /// `tag` on `site`'s page of `request`, the first post set up.

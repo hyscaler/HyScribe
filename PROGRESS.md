@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**Package updates, revocations and deletions tightened (2026-12-25).** An update drops the decisions on permissions its new version lacks and names the hooks and shortcodes it adds; revocations, the kept registry files, activations and deletions no longer overlap; `hyscribe plugin install <file>` needs the kept index for a registry signature and warns when it puts an older version over a newer one (ADR 0024 and 0032, amended).
+
 **Bounds on what a theme's numbers cost (2026-12-25).** `paginate_links()` and the page number blocks visit only the numbers they print, so a huge total costs nothing, and a call for more links than a page can hold is refused. The page list filters are handed a page with a password without its content and excerpt.
 
 **Checks in the login, lost password and comment forms (2026-12-25).** A CAPTCHA or anti-spam extension prints a field in core's forms and refuses a submission: `login_form`, `lostpassword_form`, the Login/out block's `login_form_top`, `login_form_middle` and `login_form_bottom` print where PHP prints them, `authenticate` callbacks run among core's as refusals only (handed the username and an empty password, a refusal counting for no one in the login limits, a fault failing open), `lostpassword_post` and `lostpassword_errors` cross as the `WP_Error` and `WP_User`, and `pre_comment_on_post` lets an extension refuse a comment with a status from 400. The login screens hold the request's fields for extensions without a password, login or key. Checked against PHP in the test extension's `checks` state for a field shown and a right, a wrong and a missing answer on the three forms.

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Package updates, revocations and deletions tightened
+
+- After a security review: an update drops the decisions on permissions its new version no longer asks for, so one asked for again waits for approval, and a changed nonce action waits too. The update's output names the hooks and shortcodes it adds (ADR 0032)
+- A revocation that cannot be written stops no other, an index that expires more than 8 days ahead is refused, a registry signature needs the kept index, and the registry's files, revocations, activations and deletions take turns with operating system locks (ADR 0024)
+- Package file names and extension ids that Windows reads as devices, or trims, are refused on every platform
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

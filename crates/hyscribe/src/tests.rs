@@ -2019,6 +2019,23 @@ fn plugin_install() {
             .join("packages/hyscribe-test-0.1.0.hyx")
             .is_file()
     );
+    // An older version over a newer one installs, with a warning.
+    let text = std::str::from_utf8(manifest).unwrap();
+    for (version, warned) in [("0.10.0", ""), ("0.9.9-rc1", "0.10.0"), ("0.9.9", "")] {
+        let text = text.replace("version = \"0.1.0\"", &format!("version = \"{version}\""));
+        let other = hyscribe_testkit::hyx::zip(&[
+            ("hyscribe.ext.toml", text.as_bytes(), true),
+            ("extension.wasm", guest::component(), true),
+        ]);
+        std::fs::write(&file, other).unwrap();
+        let output = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());
+        let warning = match warned {
+            "" => String::new(),
+            newer => format!("Warning: {version} is older than {newer}, which it replaced.\n"),
+        };
+        let expected = format!("{warning}Installed HyScribe Test {version} into ");
+        assert!(output.out.starts_with(&expected), "{}", output.out);
+    }
     let root = run_as(
         &["plugin", "install", path],
         HashMap::new(),

@@ -520,7 +520,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         |result: &Result<u64, String>| result.as_ref().is_err_and(|e| e.starts_with("Unported"));
     assert!(unported(&posts[0]) && unported(&posts[1]), "{posts:?}");
     assert!(posts[2].as_ref().is_ok_and(|id| *id > 0), "{posts:?}");
-    assert!(unported(&pretty), "{pretty:?}");
+    assert!(pretty.as_ref().is_ok_and(|id| *id > 0), "{pretty:?}");
     let now = crate::now();
     let int = |answer: &Result<Value, String>| match answer {
         Ok(Value::Int(n)) => *n,

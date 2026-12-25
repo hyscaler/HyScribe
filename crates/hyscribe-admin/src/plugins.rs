@@ -145,7 +145,8 @@ const DELETED_MANY: &str = "The selected plugins have been deleted.";
 /// an action sent back, with its classes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Args {
-    status: String,
+    /// The `plugin_status` view, sanitized as `sanitize_key()`.
+    pub status: String,
     notice: Option<(&'static str, &'static str)>,
     /// The plugin an activation error names, and the reason its redirect
     /// gave with the nonce that vouches for it.

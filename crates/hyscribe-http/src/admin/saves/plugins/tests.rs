@@ -2459,8 +2459,18 @@ async fn uploaded(
     fields: &[(&str, &str)],
 ) -> axum::response::Response {
     let picture = include_bytes!("../../../../../hyscribe-image/tests/corpus/small.jpg");
-    let mut body = b"--BOUNDARY\r\nContent-Disposition: form-data; name=\"async-upload\"; filename=\"small.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".to_vec();
-    body.extend_from_slice(picture);
+    uploaded_file(site, cookies, ("small.jpg", picture), fields).await
+}
+
+/// [`uploaded`] of the file `name` holding `bytes`.
+async fn uploaded_file(
+    site: &std::sync::Arc<crate::Site>,
+    cookies: &str,
+    (name, bytes): (&str, &[u8]),
+    fields: &[(&str, &str)],
+) -> axum::response::Response {
+    let mut body = format!("--BOUNDARY\r\nContent-Disposition: form-data; name=\"async-upload\"; filename=\"{name}\"\r\nContent-Type: image/jpeg\r\n\r\n").into_bytes();
+    body.extend_from_slice(bytes);
     for (key, value) in fields {
         let field = format!(
             "\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}"
@@ -2586,6 +2596,42 @@ async fn a_downloadable_file_goes_where_the_filters_say() {
     assert_eq!(
         files_under(&uploads),
         [format!("{now}small-100x90.jpg"), format!("{now}small.jpg")]
+    );
+    // Its `wp_handle_upload` reads the file: named by its size or refused,
+    // and a name the bytes may not have leaves it as it was.
+    std::fs::remove_dir_all(&uploads).unwrap();
+    std::fs::create_dir_all(&uploads).unwrap();
+    set("ext_hooks", "handled").await;
+    for (name, bytes, says) in [
+        ("notes.txt", &b"Plain notes."[..], "size-12.txt"),
+        ("bad.txt", b"infected notes", "This file is infected."),
+        ("again.txt", b"Other notes.", "size-12-1.txt"),
+    ] {
+        let fields = [
+            ("action", "upload-attachment"),
+            ("name", name),
+            ("_wpnonce", &media),
+        ];
+        let response = uploaded_file(&site, &cookies, (name, bytes), &fields).await;
+        assert_eq!(response.status(), 200, "{name}");
+        let body = crate::admin::tests::page_of(response).await;
+        assert!(body.contains(says), "{name}: {body}");
+    }
+    let fields = [
+        ("action", "upload-attachment"),
+        ("name", "small.jpg"),
+        ("_wpnonce", &media),
+    ];
+    assert_eq!(uploaded(&site, &cookies, &fields).await.status(), 200);
+    assert_eq!(
+        files_under(&uploads),
+        [
+            "size-12-1.txt",
+            "size-12.txt",
+            "small-100x90.jpg",
+            "small.jpg"
+        ]
+        .map(|name| format!("{now}{name}"))
     );
 }
 

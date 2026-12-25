@@ -310,10 +310,10 @@ impl Write<'_> {
     }
 
     /// A column's statement, a core table's with the site's prefix.
-    fn search_sql(&self, sql: &Cow<'static, str>) -> Query {
+    fn search_sql(&self, sql: Cow<'static, str>) -> Query {
         match sql {
             Cow::Borrowed(sql) => self.sql(sql),
-            Cow::Owned(sql) => sqlx::query(sqlx::AssertSqlSafe(sql.clone())),
+            Cow::Owned(sql) => sqlx::query(sqlx::AssertSqlSafe(sql)),
         }
     }
 
@@ -328,7 +328,7 @@ impl Write<'_> {
         after: u64,
         limit: u64,
     ) -> Result<Vec<(u64, Vec<u8>)>, DbError> {
-        let query = self.search_sql(&column.select);
+        let query = self.search_sql(column.select.clone());
         let query = query
             .bind(contains(searches.0))
             .bind(contains(searches.1))
@@ -352,7 +352,7 @@ impl Write<'_> {
         id: u64,
         value: &[u8],
     ) -> Result<u64, DbError> {
-        let query = self.search_sql(&column.update).bind(value).bind(id);
+        let query = self.search_sql(column.update.clone()).bind(value).bind(id);
         match column.core {
             Some(table) => self.change(table, query).await,
             None => {

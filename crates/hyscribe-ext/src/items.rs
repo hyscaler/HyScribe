@@ -107,6 +107,7 @@ const FLAGS: &[(&str, Flag)] = &[
     ("comments.client", |g| &mut g.comment_client),
     ("comments.status", |g| &mut g.comment_status),
     ("uploads.sideload", |g| &mut g.upload_sideload),
+    ("uploads.contents", |g| &mut g.upload_contents),
     ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
     ("roles.editable", |g| &mut g.editable_roles),
     ("capabilities.images", |g| &mut g.images),
@@ -235,6 +236,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("comments.client", "Reads of comments"),
     ("comments.status", "Comment statuses it changes"),
     ("uploads.sideload", "Files it writes from bytes"),
+    ("uploads.contents", "Files it reads as they are uploaded"),
     ("uploads.files", "Files it places in the uploads folder"),
     ("uploads.folders", "Its folders in the uploads folder"),
     ("uploads.handle", "Files it keeps from requests of"),
@@ -311,6 +313,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "comments.client" => crate::grants::COMMENT_CLIENT.into(),
         "comments.status" => crate::grants::COMMENT_STATUS.into(),
         "uploads.sideload" => crate::grants::SIDELOAD.into(),
+        "uploads.contents" => crate::grants::UPLOAD_CONTENTS.into(),
         "init.reads" => "its own transients and tables, as it loads".into(),
         "rest.api_keys" => crate::grants::API_KEYS_WORDS.into(),
         "users.profiles" => {
@@ -422,7 +425,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         "uploads.handle" => name == "visitors",
         "uploads.write" => name == "js",
         "capabilities.mail" | "request.client" | "comments.client" | "comments.status"
-        | "uploads.sideload" | "users.logins" | "database.personal" => true,
+        | "uploads.sideload" | "uploads.contents" | "users.logins" | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
         "rest.api_keys"
@@ -488,6 +491,32 @@ pub fn granted(
         return Err(format!(
             "{item} is required but needs users.profiles, which is not approved"
         ));
+    }
+    // Likewise changing a type's posts and assigning a taxonomy's terms.
+    let asked = &manifest.grants;
+    let needing = [
+        (
+            "capabilities.change_posts",
+            asked.change_posts.difference(&grants.change_posts),
+            "capabilities.other_posts",
+        ),
+        (
+            "taxonomies.assign",
+            asked
+                .assign_taxonomies
+                .difference(&grants.assign_taxonomies),
+            "taxonomies.read",
+        ),
+    ];
+    for (key, lost, needed) in needing {
+        for name in lost {
+            let item = format!("{key}:{name}");
+            if mandatory(manifest).contains(&item) {
+                return Err(format!(
+                    "{item} is required but needs {needed}:{name}, which is not approved"
+                ));
+            }
+        }
     }
     // Likewise `[rest] api_keys` needs the keys table.
     let item = "rest.api_keys";
@@ -596,6 +625,11 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     if grants.reads_users_unseen() {
         grants.database.read.remove("users");
     }
+    // Changing posts goes with their type, assigning terms with reading them.
+    let types = &grants.other_posts;
+    grants.change_posts.retain(|name| types.contains(name));
+    let read = &grants.read_taxonomies;
+    grants.assign_taxonomies.retain(|name| read.contains(name));
     grants.api_keys = grants.checks_api_keys();
     grants
 }
@@ -676,6 +710,7 @@ fn every_field(grants: Grants, tables: Tables) {
         comment_client: _,
         comment_status: _,
         upload_sideload: _,
+        upload_contents: _,
         upload_write: _,
         upload_handle: _,
         set_cookies: _,

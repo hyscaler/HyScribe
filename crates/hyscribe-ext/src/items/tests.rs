@@ -286,6 +286,7 @@ fn marked() -> Grants {
         comment_client: true,
         comment_status: true,
         upload_sideload: true,
+        upload_contents: true,
         upload_write: one(),
         upload_handle: one(),
         set_cookies: one(),
@@ -498,6 +499,38 @@ fn no_withheld_item_leaves_grants_the_checks_refuse() {
         less.remove(item);
         let (grants, _) = granted(&manifest, &less).unwrap();
         assert_eq!(grants.check(), Ok(()), "{item}");
+    }
+}
+
+/// Changing posts goes with their type and assigning terms with reading
+/// them; an extension that requires either does not run without both.
+#[test]
+fn a_change_goes_with_what_it_changes() {
+    let mut manifest = full(false);
+    let grants = &mut manifest.grants;
+    grants.other_posts = set(&["post", "page"]);
+    grants.change_posts = set(&["post", "page"]);
+    grants.read_taxonomies = set(&["brand", "label"]);
+    grants.assign_taxonomies = set(&["brand", "label"]);
+    for (item, needed) in [
+        (
+            "capabilities.change_posts:post",
+            "capabilities.other_posts:post",
+        ),
+        ("taxonomies.assign:brand", "taxonomies.read:brand"),
+    ] {
+        manifest.requires = set(&[]);
+        let mut approved = of(&manifest);
+        approved.remove(needed);
+        let (left, _) = granted(&manifest, &approved).unwrap();
+        assert_eq!(left.check(), Ok(()), "{needed}");
+        let kept = left.change_posts.len() + left.assign_taxonomies.len();
+        assert_eq!(kept, 3, "{needed}");
+        manifest.requires = set(&[item]);
+        let why = format!("{item} is required but needs {needed}, which is not approved");
+        assert_eq!(granted(&manifest, &approved).map(drop), Err(why));
+        approved.insert(needed.into());
+        assert!(granted(&manifest, &approved).is_ok());
     }
 }
 
@@ -760,6 +793,13 @@ fn every_item_is_described() {
         said("uploads.sideload"),
         ("Files it writes from bytes", crate::grants::SIDELOAD.into())
     );
+    assert_eq!(
+        said("uploads.contents"),
+        (
+            "Files it reads as they are uploaded",
+            crate::grants::UPLOAD_CONTENTS.into()
+        )
+    );
     let (heading, words) = said("http.redirect_hosts:*.auth.example.org");
     assert_eq!(heading, "Sends visitors to");
     assert!(
@@ -842,6 +882,7 @@ fn the_cautious_items() {
         "database.write:postmeta",
         "uploads.handle:visitors",
         "uploads.write:js",
+        "uploads.contents",
         "roles.copy_from:administrator",
         "roles.copy_from:shop_admin",
         "rest.own_nonce:ext/store",

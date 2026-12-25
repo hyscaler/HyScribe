@@ -477,6 +477,10 @@ impl Site for Quiet {
     ) -> Result<Result<hyscribe_ext::Stored, String>, hyscribe_ext::Unkept> {
         Ok(Err("Specified file failed upload test.".into()))
     }
+    fn handled_contents(&self, _: u64, _: usize) -> Option<Vec<u8>> {
+        None
+    }
+
     fn put_public(
         &self,
         _: (&str, &str),
@@ -559,7 +563,7 @@ pub fn grants() -> Grants {
         sensitive: names(
             "login_head login_footer map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment \
              wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed script_loader_tag login_enqueue_scripts register_form login_form login_form_top login_form_middle \
-             login_form_bottom lostpassword_form lostpassword_errors authenticate pre_comment_on_post",
+             login_form_bottom lostpassword_form lostpassword_errors authenticate pre_comment_on_post wp_handle_upload",
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
@@ -614,6 +618,7 @@ pub fn grants() -> Grants {
         comment_client: false,
         comment_status: true,
         upload_sideload: true,
+        upload_contents: true,
         upload_write: names("css js json txt csv map"),
         upload_handle: names("users visitors"),
         set_cookies: names("ext_pref ext_c_*"),

@@ -410,14 +410,15 @@ async fn posts_and_pages_change_as_the_type_named() {
     let trash = async |of: (u64, &'static str)| {
         rolled_back(async |w, ctx| wp_remove_core_post(w, ctx, of, Removal::Trash).await).await
     };
-    assert_eq!(update((2, "page")).await, Ok(()));
+    update((2, "page")).await.unwrap();
     let missing = update((999_999, "post")).await;
-    assert_eq!(missing, Err(Error::Refused("invalid_post")));
-    assert_eq!(trash((999_999, "post")).await, Ok(false));
+    assert!(matches!(missing, Err(Error::Refused("invalid_post"))));
+    assert!(!trash((999_999, "post")).await.unwrap());
     for of in [(1, "page"), (2, "post")] {
-        let refused = Error::Refused("invalid_post_type");
-        assert_eq!(update(of).await, Err(refused.clone()), "{of:?}");
-        assert_eq!(trash(of).await, Err(refused), "{of:?}");
+        for refused in [update(of).await, trash(of).await.map(drop)] {
+            let other = matches!(refused, Err(Error::Refused("invalid_post_type")));
+            assert!(other, "{of:?}");
+        }
     }
     assert!(matches!(
         update((1, "ext_item")).await,

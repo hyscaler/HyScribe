@@ -5579,6 +5579,27 @@ add_filter(
 	}
 );
 add_filter(
+	'wp_handle_upload',
+	function ( $upload ) {
+		if ( 'handled' !== get_option( 'ext_hooks' ) ) {
+			return $upload;
+		}
+		$contents = file_get_contents( $upload['file'] );
+		if ( str_starts_with( $contents, 'infected' ) ) {
+			unlink( $upload['file'] );
+			return array( 'error' => 'This file is infected.' );
+		}
+		$name = 'size-' . strlen( $contents ) . '.txt';
+		$file = dirname( $upload['file'] ) . '/' . $name;
+		rename( $upload['file'], $file );
+		return array(
+			'file' => $file,
+			'url'  => dirname( $upload['url'] ) . '/' . $name,
+			'type' => $upload['type'],
+		);
+	}
+);
+add_filter(
 	'wp_unique_filename',
 	function ( $full_filename, $ext, $dir ) use ( $hyscribe_test_downloading ) {
 		if ( ! $hyscribe_test_downloading() || ! strpos( $dir, 'ext_uploads' ) ) {

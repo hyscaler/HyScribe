@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Extensions check uploaded files
+
+- [ADR 0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md) (proposed): `wp_handle_upload` reaches extensions as a sensitive hook that refuses a file or renames it in its folder, the host checking the new name against the file's bytes. `[uploads] contents`, a permission of its own, reads those bytes in the callback, bounded. SVG stays refused
+
 ## 2026-12-25: Search and replace in a plugin's table
 
 - `hyscribe search-replace --tables` takes a plugin's own table by name, never without being named: its text columns are read from the schema, serialized values are rewritten as in the core tables, and a table without a primary key of one integer column, or of an engine that cannot roll back, is refused

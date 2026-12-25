@@ -760,6 +760,7 @@ fn public_files_follow_the_grant_and_the_site() -> Result<(), Fault> {
     let (answered, logged) = asked(Grants {
         upload_write: Default::default(),
         upload_sideload: false,
+        upload_contents: false,
         ..grants()
     })?;
     assert_eq!(answered.matches("Denied").count(), 5, "{answered}");

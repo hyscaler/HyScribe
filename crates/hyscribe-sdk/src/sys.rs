@@ -2521,6 +2521,13 @@ pub mod uploads {
         })
     }
 
+    pub fn read_handled(offset: u64, limit: u32) -> Result<Vec<u8>, SdkError> {
+        live("uploads.read-handled", |state| {
+            let rest = state.handled.iter().skip(offset as usize);
+            rest.take(limit as usize).copied().collect()
+        })
+    }
+
     pub fn delete_file(path: &str) -> Result<bool, SdkError> {
         let call = format!("delete {path}");
         live("uploads.delete-file", |state| {

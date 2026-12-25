@@ -1339,6 +1339,11 @@ impl Site for TestSite {
 
     /// The call kept in the log; `denied.css` is refused, `failed.css`
     /// fails, `same.css` is already as it is.
+    fn handled_contents(&self, offset: u64, limit: usize) -> Option<Vec<u8>> {
+        let size = self.option("ext_handled")?.to_int() as u64;
+        Some(vec![b'a'; limit.min(size.saturating_sub(offset) as usize)])
+    }
+
     fn put_public(
         &self,
         (folder, name): (&str, &str),
@@ -4368,9 +4373,15 @@ fn posts_are_written_in_the_requests_the_grant_names() -> Result<(), Fault> {
         r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#,
         r#"Err(SdkError::Denied("the person acting may not create page posts"))"#,
     );
+    let update = r#"Ok(70) Ok(0) Err(SdkError::Denied("post type post is not in the manifest"))"#;
     for kind in ["rest", "page", "admin"] {
         let (round, shop) = rounds(Some(kind));
-        assert_eq!(round.replace(page.1, page.0), action.0, "{kind}");
+        // Neither does post 1, which nobody signed in may not edit, answer
+        // otherwise than a post that is not there.
+        let round = round
+            .replace(page.1, page.0)
+            .replacen("Ok(70) Ok(0) Ok(0)", update, 1);
+        assert_eq!(round, action.0, "{kind}");
         assert_eq!(shop.replace(page.1, page.0), action.1, "{kind}");
     }
     let refused = rounds(Some("feed"));

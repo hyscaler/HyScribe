@@ -2299,6 +2299,7 @@ pub mod random {
 /// Files placed in the uploads folder, as `[uploads]` grants them.
 pub mod uploads {
     use alloc::string::String;
+    use alloc::vec::Vec;
 
     use super::SdkError;
     use crate::Value;
@@ -2372,6 +2373,14 @@ pub mod uploads {
     /// The file `path` deleted (SDK 0.10): whether a plain file was there.
     pub fn delete_file(path: &str) -> Result<bool, SdkError> {
         wit::delete_file(path)
+    }
+
+    /// At most `limit` bytes from `offset` of the file being uploaded, in a
+    /// callback of `wp_handle_upload` alone (SDK 0.10, `[uploads] contents`),
+    /// as PHP reads its `file`: empty past the end. At most 1 MiB a call and
+    /// 64 MiB of a request; the file itself stays the host's.
+    pub fn read_handled(offset: u64, limit: u32) -> Result<Vec<u8>, SdkError> {
+        wit::read_handled(offset, limit)
     }
 
     /// `media_handle_upload()` of that file attached to the post `post_id`,

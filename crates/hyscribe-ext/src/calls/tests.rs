@@ -1756,6 +1756,45 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
     assert_eq!(media_handle_upload(state, "failed".into(), 0), Err(fault()));
 }
 
+/// A file being uploaded is read where the manifest asks, while its filter
+/// runs, 1 MiB a call and 64 MiB of a request.
+#[test]
+fn a_handled_file_is_read_within_its_bounds() {
+    let grants = |contents: bool| crate::Grants {
+        upload_contents: contents,
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(grants(false));
+    let flag = "reading the files people upload is not in the manifest's [uploads] contents";
+    let refused = read_handled(store.data(), (0, 1));
+    assert_eq!(refused, Err(SdkError::Denied(flag.into())));
+    let site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants(true), site.clone());
+    let state = store.data();
+    let outside = read_handled(state, (0, 1));
+    assert!(matches!(outside, Err(SdkError::Denied(why)) if why.contains("callback of")));
+    site.set_option("ext_handled", "67108865");
+    assert_eq!(
+        read_handled(state, (0, (1 << 20) + 1)),
+        Err(SdkError::Invalid("a read is at most 1 MiB".into()))
+    );
+    assert_eq!(read_handled(state, (67_108_862, 9)).unwrap().len(), 3);
+    assert_eq!(read_handled(state, (70_000_000, 9)), Ok(Vec::new()));
+    assert_eq!(
+        read_handled(state, (0, (1 << 20) - 3)).unwrap().len(),
+        (1 << 20) - 3
+    );
+    for _ in 1..64 {
+        assert_eq!(read_handled(state, (0, 1 << 20)).unwrap().len(), 1 << 20);
+    }
+    let over = "a request reads at most 64 MiB of files being uploaded";
+    assert_eq!(
+        read_handled(state, (0, 1)),
+        Err(SdkError::Invalid(over.into()))
+    );
+    assert_eq!(read_handled(state, (70_000_000, 1)), Ok(Vec::new()));
+}
+
 /// A sideload is for the folders and the flag the manifest names, a name of
 /// 1 to 255 bytes, and at most the bytes a request writes; what the site
 /// answers crosses as it is.

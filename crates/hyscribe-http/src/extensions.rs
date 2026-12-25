@@ -2842,6 +2842,10 @@ impl hyscribe_ext::Site for Live {
         }
     }
 
+    fn handled_contents(&self, offset: u64, limit: usize) -> Option<Vec<u8>> {
+        crate::uploads::handled::contents(offset, limit)
+    }
+
     /// A public file of an extension's own folders, written as the host
     /// writes uploads and never past the bounds of its files and bytes.
     fn put_public(

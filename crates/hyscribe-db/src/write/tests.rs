@@ -2929,7 +2929,7 @@ async fn a_plugin_s_table_is_searched_by_its_schema() {
     for (column, id) in columns.iter().zip([1, 2, 2]) {
         let rows = write.rows_holding(column, old, 0, 10).await.unwrap();
         assert_eq!(rows, [(id, b"http://old.test".to_vec())]);
-        assert_eq!(write.set_column(column, id, b"new").await, Ok(1));
+        assert_eq!(write.set_column(column, id, b"new").await.unwrap(), 1);
         let rows = write.rows_holding(column, ("new", "new"), 0, 10).await;
         assert_eq!(rows.unwrap(), [(id, b"new".to_vec())]);
     }

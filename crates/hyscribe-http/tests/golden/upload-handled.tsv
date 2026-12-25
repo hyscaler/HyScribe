@@ -1,0 +1,4 @@
+default	[{"file":"%dir%/2026/05/Beach-day.jpg","url":"%url%/2026/05/Beach-day.jpg","type":"image/jpeg"},"sideload"]	{"file":"%dir%/2026/05/Beach-day.jpg","url":"%url%/2026/05/Beach-day.jpg","type":"image/jpeg"}	["Beach-day.jpg"]	-
+renamed	[{"file":"%dir%/2026/05/Beach-day.jpg","url":"%url%/2026/05/Beach-day.jpg","type":"image/jpeg"},"sideload"]	{"file":"%dir%/2026/05/sea.jpg","url":"%url%/2026/05/sea.jpg","type":"image/jpeg"}	["sea.jpg"]	-
+other-extension	[{"file":"%dir%/2026/05/Beach-day.jpg","url":"%url%/2026/05/Beach-day.jpg","type":"image/jpeg"},"sideload"]	{"file":"%dir%/2026/05/sea.jpeg","url":"%url%/2026/05/sea.jpeg","type":"image/jpeg"}	["sea.jpeg"]	-
+error	[{"file":"%dir%/2026/05/Beach-day.jpg","url":"%url%/2026/05/Beach-day.jpg","type":"image/jpeg"},"sideload"]	{"error":"This file is infected."}	[]	["upload_error","This file is infected."]

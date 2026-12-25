@@ -278,6 +278,7 @@ impl Manifest {
                 comment_status: comments.flag("status"),
                 upload_handle: uploads.names("handle"),
                 upload_sideload: uploads.flag("sideload"),
+                upload_contents: uploads.flag("contents"),
                 upload_write: uploads.names("write"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
@@ -539,6 +540,9 @@ impl Manifest {
         }
         if self.grants.upload_sideload && !since(&self.sdk, SDK_10) {
             return Err(format!("[uploads] sideload needs SDK {SDK_10} or later"));
+        }
+        if self.grants.upload_contents && !since(&self.sdk, SDK_10) {
+            return Err(format!("[uploads] contents needs SDK {SDK_10} or later"));
         }
         if self.grants.comment_status && !since(&self.sdk, SDK_10) {
             return Err(format!("[comments] status needs SDK {SDK_10} or later"));

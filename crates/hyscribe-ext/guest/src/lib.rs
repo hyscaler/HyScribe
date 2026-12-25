@@ -174,6 +174,7 @@ hyscribe_sdk::callbacks! {
         BasicsRoute => basics_route,
         AdminEnqueue => admin_enqueue,
         UploadDir => upload_dir,
+        HandledUpload => handled_upload,
         UniqueFilename => unique_filename,
         AdminHead => admin_head,
         Load => load_page,
@@ -2236,6 +2237,40 @@ fn upload_dir(args: Vec<Value>) -> Answer {
         ("basedir", &json::string(&basedir)),
         ("baseurl", &json::string(&baseurl)),
         ("error", "false"),
+    ])))
+}
+
+/// `wp_handle_upload` (SDK 0.10): while `ext_hooks` is `handled`, a text file
+/// is refused where its contents say so and otherwise named by its size.
+fn handled_upload(args: Vec<Value>) -> Answer {
+    let given = args.into_iter().next().unwrap_or(Value::Null);
+    let Value::Json(upload) = &given else {
+        return Ok(given);
+    };
+    if switched().as_deref() != Some("handled") {
+        return Ok(given);
+    }
+    let field = |name: &str| json_field(upload, name).unwrap_or_default();
+    let mut contents = Vec::new();
+    loop {
+        let read = uploads::read_handled(contents.len() as u64, 4096).map_err(why)?;
+        if read.is_empty() {
+            break;
+        }
+        contents.extend(read);
+    }
+    if contents.starts_with(b"infected") {
+        let error = json::string("This file is infected.");
+        return Ok(Value::Json(json::object(&[("error", &error)])));
+    }
+    let named = |path: String| {
+        let (folder, _) = path.rsplit_once('/').unwrap_or_default();
+        json::string(&format!("{folder}/size-{}.txt", contents.len()))
+    };
+    Ok(Value::Json(json::object(&[
+        ("file", &named(field("file"))),
+        ("url", &named(field("url"))),
+        ("type", &json::string(&field("type"))),
     ])))
 }
 
@@ -8875,6 +8910,7 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("template_include", Cb::TemplateInclude, 10, 1),
     ("ext_part", Cb::PartRound, 10, 1),
     ("upload_dir", Cb::UploadDir, 10, 1),
+    ("wp_handle_upload", Cb::HandledUpload, 10, 2),
     ("wp_unique_filename", Cb::UniqueFilename, 10, 3),
     ("excerpt_length", Cb::TmplLength, 10, 1),
     ("excerpt_more", Cb::TmplMore, 10, 1),
@@ -9577,8 +9613,10 @@ impl Plugin for Guest {
         random::random_bytes(16).map_err(why)?;
         // A copy whose manifest leaves the catalogue's option out is a
         // duplicator alone, beside the one that registers the types.
-        if matches!(options::get("ext_catalog"), Err(SdkError::Denied(_))) {
-            return hooks::on_action("wp_ajax_ext_duplicate", Cb::AjaxDuplicate, 10, 1).map_err(why);
+        if matches!(options::get("ext_catalog"), Err(SdkError::Denied(_)))
+            && hooks::on_action("wp_ajax_ext_duplicate", Cb::AjaxDuplicate, 10, 1).is_ok()
+        {
+            return Ok(());
         }
         // There are no settings errors before a request.
         let _ = (admin::get_settings_errors(""), admin::settings_errors(""));

@@ -2848,6 +2848,30 @@ fn sideload(
     }
 }
 
+/// The most bytes one `uploads.read-handled` answers.
+const MAX_HANDLED_READ: u32 = 1 << 20;
+
+/// `uploads.read-handled`: at most `limit` bytes from `offset` of the file
+/// `wp_handle_upload` runs over.
+fn read_handled(state: &State, (offset, limit): (u64, u32)) -> Result<Vec<u8>, SdkError> {
+    state.grants.upload_contents().map_err(denied)?;
+    if limit > MAX_HANDLED_READ {
+        return Err(SdkError::Invalid("a read is at most 1 MiB".into()));
+    }
+    let (site, shared, _) = state.live()?;
+    let Some(bytes) = site.handled_contents(offset, limit as usize) else {
+        return Err(denied(
+            "a file being uploaded is read in a callback of wp_handle_upload".into(),
+        ));
+    };
+    if !shared.charge_handled(bytes.len() as u64) {
+        return Err(SdkError::Invalid(
+            "a request reads at most 64 MiB of files being uploaded".into(),
+        ));
+    }
+    Ok(bytes)
+}
+
 /// `files.put-file`: `bytes` written as `path`, a file of a type
 /// `[uploads] write` names right inside one of its folders, for the web to
 /// read, replacing the file there: whether it was written (a file already
@@ -6584,6 +6608,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "uploads", 9, {
             func_wrap "sideload" => |cx: Cx<'_>, args| answer(sideload(cx.data(), args)),
             func_wrap "put-file" => |cx: Cx<'_>, args| answer(put_file(cx.data(), args)),
+            func_wrap "read-handled" => |cx: Cx<'_>, args| answer(read_handled(cx.data(), args)),
             func_wrap "delete-file" => |cx: Cx<'_>, (path,): (String,)| answer(delete_file(cx.data(), &path)),
         }),
         interface!(linker, "content", 9, {

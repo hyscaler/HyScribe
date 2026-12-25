@@ -916,6 +916,9 @@ pub trait Site: Send + Sync {
     /// The file `name` of `folder` deleted if a plain file is there: whether
     /// one was.
     fn delete_public(&self, folder: &str, name: &str) -> Result<bool, Unkept>;
+    /// At most `limit` bytes from `offset` of the file `wp_handle_upload`
+    /// runs over: none outside that filter.
+    fn handled_contents(&self, offset: u64, limit: usize) -> Option<Vec<u8>>;
     /// `wp_handle_sideload()` of `bytes` as the file `name`, kept in `folder`
     /// of the uploads folder (one the manifest grants) as an upload is: the
     /// request's own bounds checked, no user's `unfiltered_html` or

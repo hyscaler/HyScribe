@@ -48,9 +48,8 @@ pub struct Grants {
     /// `[taxonomies] read`: the taxonomies whose terms it reads beyond its
     /// own (SDK 0.6).
     pub read_taxonomies: BTreeSet<String>,
-    /// `[taxonomies] assign`: the taxonomies of other extensions, read too,
-    /// whose terms it gives the posts it writes for the person acting (SDK
-    /// 0.10, ADR 0036).
+    /// `[taxonomies] assign`: the taxonomies of other extensions whose terms
+    /// it gives the posts it writes for the person acting (ADR 0036).
     pub assign_taxonomies: BTreeSet<String>,
     /// Its REST namespaces, such as `contact-form-7/v1`.
     pub rest: BTreeSet<String>,
@@ -85,8 +84,7 @@ pub struct Grants {
     /// `page` or the type of another extension (SDK 0.9, ADR 0036).
     pub other_posts: BTreeSet<String>,
     /// `[capabilities] change_posts`: the types of `other_posts` whose posts
-    /// it also updates, trashes, restores and deletes for the person acting
-    /// (SDK 0.10, ADR 0036).
+    /// it also updates, trashes and deletes for the person acting (ADR 0036).
     pub change_posts: BTreeSet<String>,
     /// `[capabilities] post_writes`: where it writes posts of its own types
     /// outside the Plugins screen's actions and the cron: `rest` (its REST
@@ -233,6 +231,9 @@ pub struct Grants {
     /// `[uploads] sideload`: files made of bytes the extension gives,
     /// kept in its own folders as an upload is (SDK 0.10).
     pub upload_sideload: bool,
+    /// `[uploads] contents`: the bytes of the files people upload, while
+    /// its `wp_handle_upload` callback runs (SDK 0.10).
+    pub upload_contents: bool,
     /// `[uploads] write`: the types of files it writes and deletes in its
     /// own upload folders, for the web to read (SDK 0.10): a name of
     /// [`PUBLIC_TYPES`].
@@ -368,6 +369,7 @@ pub(crate) fn public_words(kind: &str) -> String {
 }
 
 /// What the grant of `[uploads] sideload` says in words.
+pub(crate) const UPLOAD_CONTENTS: &str = "reads the contents of the files people upload, whoever sends them, while wp_handle_upload runs: private photos and documents among them. It cannot change them";
 pub(crate) const SIDELOAD: &str = "writes files of bytes it holds (a download, a generated picture) into its own upload folders, kept only as an upload of that kind would be: by what the bytes are, never a page, a script or a type that runs. In a request, only for a user who may upload files, unless it also keeps the files visitors send";
 
 /// What the grant of `[comments] status` says in words.
@@ -1634,6 +1636,13 @@ impl Grants {
                 "Files it writes from bytes",
                 self.upload_sideload
                     .then(|| SIDELOAD.to_string())
+                    .into_iter()
+                    .collect(),
+            ),
+            (
+                "Files it reads as they are uploaded",
+                self.upload_contents
+                    .then(|| UPLOAD_CONTENTS.to_string())
                     .into_iter()
                     .collect(),
             ),
@@ -2977,6 +2986,13 @@ impl Grants {
     /// The folders `[uploads] folders` names.
     pub(crate) fn upload_folder_names(&self) -> Vec<String> {
         self.upload_folders.iter().cloned().collect()
+    }
+
+    /// The contents of a file being uploaded: `[uploads] contents`.
+    pub(crate) fn upload_contents(&self) -> Result<(), String> {
+        allow(self.upload_contents, || {
+            "reading the files people upload is not in the manifest's [uploads] contents".into()
+        })
     }
 
     /// `wp_handle_sideload()` of bytes into `folder`, one of `[uploads]

@@ -8,6 +8,7 @@ use hyscribe_admin::admin_bar::{Browser, FrontPage, PageTheme, front_bar};
 use hyscribe_admin::assets::Urls;
 use hyscribe_admin::posts::PostsSite;
 use hyscribe_db::DbError;
+use hyscribe_phpser::addslashes;
 use hyscribe_render::site::{Archive, ClassicBar, Request, Taxonomy};
 use tokio::runtime::Handle;
 
@@ -49,8 +50,12 @@ fn on_page(
     let user = reads.reads.wait(site.db.user(viewer.seen.user));
     let admin = Admin::reading(&reads, site, user.unwrap_or_default());
     let edit = edit_item(&admin, request);
+    // `$_SERVER['REQUEST_URI']` as WordPress slashes it, on the site's own
+    // host, whatever the request's says.
+    let url = [site.origin().as_bytes(), &addslashes(&request.uri)].concat();
     let page = FrontPage {
         theme,
+        url: &url,
         edit: edit.as_ref().map(|(title, href)| (*title, href.clone())),
     };
     let (user_agent, mobile_hint) = &viewer.browser;

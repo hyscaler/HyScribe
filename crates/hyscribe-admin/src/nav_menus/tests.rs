@@ -725,18 +725,6 @@ fn unnonced(text: &str) -> String {
     out
 }
 
-/// PHP's page without the link to the Customizer, which hs-admin leaves out.
-fn without_preview(page: &str) -> String {
-    let open = " <a class=\"page-title-action hide-if-no-customize\"";
-    match page.split_once(open) {
-        Some((before, rest)) => {
-            let (_, after) = rest.split_once("</a>").unwrap();
-            format!("{before}{after}")
-        }
-        None => page.to_string(),
-    }
-}
-
 /// Our answer to a read of `cases.list`: the status, the `Location` and the
 /// body, or `None` for a request that writes.
 fn ours(role: &Role, [method, target, body]: [&str; 3]) -> Option<(u16, String, String)> {
@@ -847,7 +835,7 @@ fn the_menus_screen_is_php_s() {
         };
         compared += 1;
         let expected = String::from_utf8(unhex(php[3])).unwrap();
-        let expected = unnonced(&without_preview(&hs_admin_page(&expected)));
+        let expected = unnonced(&hs_admin_page(&expected));
         let page = if status == 302 || status >= 400 {
             String::new()
         } else {

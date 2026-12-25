@@ -144,8 +144,13 @@ impl WidgetsSite for Role {
                 _ => false,
             };
         }
-        let classic = self.variant().starts_with("w84");
+        // The variants of `reference/customize-links/golden.sh`.
+        let headed = ["lnblockhead", "lnhead", "lnoptions"].contains(&self.variant());
+        let classic = self.variant().starts_with("w84")
+            || ["lnclassic", "lnhead", "lnoptions"].contains(&self.variant());
         match feature {
+            "custom-background" => classic || headed,
+            "custom-header" => headed,
             "widgets" => classic,
             "widgets-block-editor" => !classic || self.variant() == "w84block",
             _ => false,

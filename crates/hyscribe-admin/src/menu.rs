@@ -43,6 +43,16 @@ pub trait MenuUser {
     fn classic_menus(&self) -> bool {
         false
     }
+    /// `current_theme_supports( $feature )`, of the features the Customizer
+    /// has a control for.
+    fn theme_supports(&self, _feature: &str) -> bool {
+        false
+    }
+    /// `has_action( 'customize_register' )`, which brings the Customizer's
+    /// links to a block theme's site.
+    fn customizes(&self) -> bool {
+        false
+    }
 }
 
 /// An extension's admin page (SDK 0.4), as `add_menu_page()` or
@@ -115,11 +125,13 @@ struct Item {
     icon: String,
 }
 
-/// A `$submenu` entry: title, capability and slug.
+/// A `$submenu` entry: title, capability, slug and classes.
+#[derive(Clone)]
 struct Sub {
     title: String,
     cap: String,
     slug: String,
+    classes: &'static str,
 }
 
 fn item(title: &str, cap: &str, slug: &str, classes: &str, id: &str, icon: &str) -> Item {
@@ -142,6 +154,15 @@ fn sub(title: &str, cap: &str, slug: &str) -> Sub {
         title: title.into(),
         cap: cap.into(),
         slug: slug.into(),
+        classes: "",
+    }
+}
+
+/// An entry that leads to the Customizer.
+fn customizer(title: &str, cap: &str, slug: &str) -> Sub {
+    Sub {
+        classes: "hide-if-no-customize",
+        ..sub(title, cap, slug)
     }
 }
 
@@ -607,8 +628,9 @@ impl Registry {
         }
     }
 
-    /// The Appearance menu of the active theme's `look`.
-    fn appearance(&mut self, user: &dyn MenuUser, look: Look) {
+    /// The Appearance menu of the active theme's `look`, its links to the
+    /// Customizer returning to `back`, a URL-encoded path.
+    fn appearance(&mut self, user: &dyn MenuUser, look: Look, back: &str) {
         let appearance = if user.can("switch_themes") {
             "switch_themes"
         } else {
@@ -627,31 +649,55 @@ impl Registry {
         ));
         self.submenu
             .add("themes.php", sub("Themes ", appearance, "themes.php"));
-        // `wp_widgets_add_menu()`, at 8 for a classic theme: after Themes,
-        // as the Customizer's link is left out.
+        // A classic theme's site editor and Add Theme answer 501, so hs-admin
+        // leaves out their links.
+        let block = matches!(look, Look::Block);
+        if block {
+            self.submenu.add(
+                "themes.php",
+                sub("Editor", "edit_theme_options", "site-editor.php"),
+            );
+        }
+        let url = |focus: &str| {
+            let url = format!("customize.php?return={back}{focus}");
+            String::from_utf8_lossy(&esc_url(url.as_bytes())).into_owned()
+        };
+        // `wp_widgets_add_menu()` sorts the menu of a theme with widgets, which
+        // puts Customize before Fonts.
+        let customize =
+            (!block || user.customizes()).then(|| customizer("Customize", "customize", &url("")));
+        let sorted = user.theme_supports("widgets");
+        if let Some(entry) = customize.clone().filter(|_| sorted) {
+            self.submenu.add("themes.php", entry);
+        }
         if user.classic_widgets() {
             self.submenu.add(
                 "themes.php",
                 sub("Widgets", "edit_theme_options", "widgets.php"),
             );
         }
-        // The Customizer, a classic theme's site editor and Add Theme answer
-        // 501, so hs-admin leaves out their links.
-        if let Look::Block = look {
-            self.submenu.add(
-                "themes.php",
-                sub("Editor", "edit_theme_options", "site-editor.php"),
-            );
-        }
         self.submenu.add(
             "themes.php",
             sub("Fonts", "edit_theme_options", "font-library.php"),
         );
+        if let Some(entry) = customize.filter(|_| !sorted) {
+            self.submenu.add("themes.php", entry);
+        }
         if user.classic_menus() {
             self.submenu.add(
                 "themes.php",
                 sub("Menus", "edit_theme_options", "nav-menus.php"),
             );
+        }
+        for (title, feature, control) in [
+            ("Header", "custom-header", "header_image"),
+            ("Background", "custom-background", "background_image"),
+        ] {
+            if user.can("customize") && user.theme_supports(feature) {
+                let url = url(&format!("&autofocus%5Bcontrol%5D={control}"));
+                self.submenu
+                    .add("themes.php", customizer(title, appearance, &url));
+            }
         }
     }
 
@@ -796,8 +842,9 @@ impl Registry {
     }
 }
 
-/// `wp-admin/menu.php` for the active theme's `look`.
-fn build(user: &dyn MenuUser, look: Look) -> Menu {
+/// `wp-admin/menu.php` for the active theme's `look`, on the screen at
+/// `back`, a URL-encoded path.
+fn build(user: &dyn MenuUser, look: Look, back: &str) -> Menu {
     let mut registry = Registry::default();
     registry.dashboard(user);
     registry.items.push((4, separator("separator1")));
@@ -807,7 +854,7 @@ fn build(user: &dyn MenuUser, look: Look) -> Menu {
     registry.post_types(user);
     registry.own_post_types(user);
     registry.items.push((59, separator("separator2")));
-    registry.appearance(user, look);
+    registry.appearance(user, look, back);
     registry.plugins();
     registry.users(user);
     registry.tools(user);
@@ -1089,13 +1136,15 @@ pub fn clean_links(html: &str) -> String {
 
 /// `wp_enqueue_command_palette_assets()`'s menu commands: label, hs-admin
 /// URL and name of each menu item the user may reach and its submenu; an
-/// extension's page by `menu_page_url()`, `admin_url` making its URL.
+/// extension's page by `menu_page_url()`, `admin_url` making its URL, and
+/// the Customizer returning to `back`, a URL-encoded path.
 pub fn commands(
     user: &dyn MenuUser,
     look: Look,
+    back: &str,
     admin_url: &dyn Fn(&str) -> String,
 ) -> Vec<(String, String, String)> {
-    let mut menu = build(user, look);
+    let mut menu = build(user, look, back);
     prune(&mut menu, user);
     // Every slug the menu holds without `.php` is an extension's page.
     let url = |slug: &str| {
@@ -1166,9 +1215,10 @@ pub fn esc_link(php_url: &str) -> String {
 }
 
 /// The admin menu, `#adminmenumain`, on `screen` for `user` and the active
-/// theme's `look`; `None` when `user_can_access_admin_page()` turns them away.
-pub fn admin_menu(user: &dyn MenuUser, screen: &Screen, look: Look) -> Option<String> {
-    let mut menu = build(user, look);
+/// theme's `look`, the Customizer returning to `back`, a URL-encoded path;
+/// `None` when `user_can_access_admin_page()` turns them away.
+pub fn admin_menu(user: &dyn MenuUser, screen: &Screen, look: Look, back: &str) -> Option<String> {
+    let mut menu = build(user, look, back);
     prune(&mut menu, user);
     // `user_can_access_admin_page()` runs from `admin.php`, before the
     // screen sets its parent file; one it leaves unset keeps what was found.
@@ -1194,7 +1244,7 @@ pub fn admin_menu(user: &dyn MenuUser, screen: &Screen, look: Look) -> Option<St
 /// under `pagenow`: `get_plugin_page_hook()` under it, then under the page
 /// itself; none when no callback is on either for `user`.
 pub fn plugin_page_hook(user: &dyn MenuUser, pagenow: &str, plugin_page: &str) -> Option<String> {
-    let mut menu = build(user, Look::Block);
+    let mut menu = build(user, Look::Block, "");
     prune(&mut menu, user);
     let screen = Screen {
         pagenow,
@@ -1213,7 +1263,7 @@ pub fn plugin_page_hook(user: &dyn MenuUser, pagenow: &str, plugin_page: &str) -
 /// is registered where `get_admin_page_parent()` finds the screen, or is one
 /// the user lacks the capability for; `admin.php` answers 404 for another.
 pub fn admin_page_exists(user: &dyn MenuUser, screen: &Screen) -> bool {
-    let mut menu = build(user, Look::Block);
+    let mut menu = build(user, Look::Block, "");
     prune(&mut menu, user);
     let Some(plugin_page) = screen.plugin_page else {
         return true;
@@ -1334,6 +1384,9 @@ fn output(menu: &Menu, user: &dyn MenuUser, screen: &Screen, parent_file: &str, 
                 if current {
                     class.push("current");
                     aria = " aria-current=\"page\"";
+                }
+                if !entry.classes.is_empty() {
+                    class.push(entry.classes);
                 }
                 let class = if class.is_empty() {
                     String::new()

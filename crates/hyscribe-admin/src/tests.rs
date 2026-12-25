@@ -940,7 +940,7 @@ impl CapabilityData for Role {
             "u3nocreate" => "create_users",
             "u3nopromote" => "promote_users",
             "a5nooptions" | "g9nooptions" => "edit_theme_options",
-            "a5noswitch" | "g9noswitch" => "switch_themes",
+            "a5noswitch" | "g9noswitch" | "lnoptions" => "switch_themes",
             "j9noupload" => "upload_files",
             "j9nodelete" => "delete_users",
             _ => return Some(format!("a:1:{{s:{}:\"{role}\";b:1;}}", role.len()).into_bytes()),
@@ -1128,6 +1128,12 @@ impl MenuUser for Role {
     }
     fn classic_menus(&self) -> bool {
         crate::nav_menus::supported(self)
+    }
+    fn theme_supports(&self, feature: &str) -> bool {
+        crate::widgets::WidgetsSite::supports(self, feature)
+    }
+    fn customizes(&self) -> bool {
+        self.variant() == "lnhooked"
     }
     fn moderated_comments(&self) -> u64 {
         match self.variant() {

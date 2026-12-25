@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use hyscribe_phpser::Key;
-use hyscribe_testkit::{unbuilt_links, unhex};
+use hyscribe_phpser::remove_query_arg;
+use hyscribe_render::site::ClassicBar;
+use hyscribe_testkit::{hs_admin_page, unbuilt_links, unhex};
 
 use super::*;
-use crate::tests::Role;
+use crate::admin_bar::{FrontPage, PageTheme, front_bar};
+use crate::tests::{BROWSER, Role, SITE};
 
 /// A recorded screen: its globals, and the capabilities its own file asks
 /// for (any of them), before the menu's check.
@@ -166,7 +169,7 @@ fn the_admin_menu_is_php_s() {
         let user = Role(role);
         let (screen, caps) = screen(&user, f[1]);
         let allowed = caps.is_empty() || caps.iter().any(|cap| user.can(cap));
-        let ours = admin_menu(&user, &screen, Look::Block).filter(|_| allowed);
+        let ours = admin_menu(&user, &screen, Look::Block, "").filter(|_| allowed);
         let php = unbuilt_links(&String::from_utf8(unhex(f[3])).unwrap());
         match (f[2], ours) {
             ("403", None) => {}
@@ -253,14 +256,15 @@ fn counts_read_as_php_writes_them() {
         &Caps(caps, 1, Some(r#"{"good":5,"recommended":2,"critical":3}"#)),
         &dashboard(),
         Look::Block,
+        "",
     )
     .unwrap();
     assert!(menu.contains("count-1\"><span class=\"pending-count\" aria-hidden=\"true\">1</span><span class=\"comments-in-moderation-text screen-reader-text\">1 Comment in moderation"));
     assert!(menu.contains("Site Health <span class=\"menu-counter site-health-counter count-3\"><span class=\"count\">3</span></span>"));
-    let menu = admin_menu(&Caps(caps, 123, None), &dashboard(), Look::Block).unwrap();
+    let menu = admin_menu(&Caps(caps, 123, None), &dashboard(), Look::Block, "").unwrap();
     assert!(menu.contains("aria-hidden=\"true\">123</span>"));
     for transient in [None, Some("[]"), Some("not json")] {
-        let menu = admin_menu(&Caps(caps, 1234, transient), &dashboard(), Look::Block).unwrap();
+        let menu = admin_menu(&Caps(caps, 1234, transient), &dashboard(), Look::Block, "").unwrap();
         assert!(menu.contains("aria-hidden=\"true\">1,234</span>"));
         assert!(menu.contains("site-health-counter count-0"));
     }
@@ -277,7 +281,7 @@ fn odd_site_health_counts() {
         (r#"{"good":1}"#, "", "0"),
         (r#"{"critical":"1\"><b>"}"#, "1&quot;&gt;&lt;b&gt;", "1"),
     ] {
-        let menu = admin_menu(&Caps(caps, 0, Some(json)), &dashboard(), Look::Block).unwrap();
+        let menu = admin_menu(&Caps(caps, 0, Some(json)), &dashboard(), Look::Block, "").unwrap();
         let expected =
             format!("site-health-counter count-{class}\"><span class=\"count\">{number}</span>");
         let at = menu.find("site-health-counter").unwrap();
@@ -297,6 +301,7 @@ fn adding_users_without_listing_them() {
         &Caps(&["read", "list_users"], 0, None),
         &dashboard(),
         Look::Block,
+        "",
     )
     .unwrap();
     assert!(menu.contains("All Users</a></li><li><a href='profile'>Profile</a></li>"));
@@ -304,6 +309,7 @@ fn adding_users_without_listing_them() {
         &Caps(&["read", "create_users"], 0, None),
         &dashboard(),
         Look::Block,
+        "",
     )
     .unwrap();
     assert!(menu.contains("<li class=\"wp-first-item\"><a href='profile' class=\"wp-first-item\">Profile</a></li><li><a href='user-new'>Add User</a></li>"));
@@ -313,7 +319,7 @@ fn adding_users_without_listing_them() {
 /// when the parent also lists it.
 #[test]
 fn a_denied_page_under_its_parent() {
-    let mut menu = build(&Caps(&["read", "edit_posts"], 0, None), Look::Block);
+    let mut menu = build(&Caps(&["read", "edit_posts"], 0, None), Look::Block, "");
     menu.submenu_nopriv
         .push(("tools.php".into(), "tools.php".into()));
     let screen = Screen {
@@ -349,7 +355,7 @@ fn screen_of(
 fn the_parent_is_found_as_php_finds_it() {
     let admin = Role("administrator");
     let current = |screen: &Screen| {
-        let menu = admin_menu(&admin, screen, Look::Block).unwrap();
+        let menu = admin_menu(&admin, screen, Look::Block, "").unwrap();
         let at = menu.find("wp-has-current-submenu").unwrap();
         menu.get(at..)
             .unwrap()
@@ -375,6 +381,7 @@ fn the_parent_is_found_as_php_finds_it() {
         &admin,
         &screen_of("edit.php", "", "edit.php?post_type=page"),
         Look::Block,
+        "",
     )
     .unwrap();
     assert!(menu.contains(
@@ -387,7 +394,7 @@ fn the_parent_is_found_as_php_finds_it() {
 #[test]
 fn a_menu_moves_to_its_first_item_the_user_may_reach() {
     let user = Caps(&["read", "import", "export"], 0, None);
-    let menu = admin_menu(&user, &dashboard(), Look::Block).unwrap();
+    let menu = admin_menu(&user, &dashboard(), Look::Block, "").unwrap();
     let tools = menu
         .split("<li")
         .find(|item| item.contains("menu-icon-tools"))
@@ -395,7 +402,7 @@ fn a_menu_moves_to_its_first_item_the_user_may_reach() {
     assert!(tools.contains("<a href='import'"), "{tools}");
     let mut parent = String::new();
     let built = {
-        let mut menu = build(&user, Look::Block);
+        let mut menu = build(&user, Look::Block, "");
         prune(&mut menu, &user);
         menu
     };
@@ -586,7 +593,7 @@ fn extension_pages_take_php_s_places() {
             plugin(None, "read", "ext-h", Some(101)),
         ],
     );
-    let menu = admin_menu(&user, &dashboard(), Look::Block).unwrap();
+    let menu = admin_menu(&user, &dashboard(), Look::Block, "").unwrap();
     let at = |text: &str| menu.find(text).unwrap_or_else(|| panic!("{text}"));
     assert!(at("menu-dashboard") < at("toplevel_page_ext-b"));
     assert!(at("toplevel_page_ext-b") < at("wp-menu-separator"));
@@ -610,6 +617,7 @@ fn extension_pages_take_php_s_places() {
         &user,
         &asked("options-general.php", "ext-first"),
         Look::Block,
+        "",
     );
     assert!(current.unwrap().contains(
         "<li class=\"wp-first-item current\"><a href='options-general?page=ext-first' class=\"wp-first-item current\" aria-current=\"page\">"
@@ -620,17 +628,17 @@ fn extension_pages_take_php_s_places() {
         ("admin.php", "ext-unknown"),
     ] {
         assert!(
-            admin_menu(&user, &asked(pagenow, page), Look::Block).is_none(),
+            admin_menu(&user, &asked(pagenow, page), Look::Block, "").is_none(),
             "{page}"
         );
     }
-    assert!(admin_menu(&user, &asked("admin.php", "ext-b"), Look::Block).is_some());
+    assert!(admin_menu(&user, &asked("admin.php", "ext-b"), Look::Block, "").is_some());
     assert_eq!(
         plugin_page_hook(&user, "options-general.php", "ext-first").as_deref(),
         Some("settings_page_ext-first")
     );
     assert_eq!(plugin_page_hook(&user, "tools.php", "ext-first"), None);
-    let commands = commands(&user, Look::Block, &|path| format!("/x/{path}"));
+    let commands = commands(&user, Look::Block, "", &|path| format!("/x/{path}"));
     let url = |name: &str| {
         let found = commands.iter().find(|(_, _, named)| named == name);
         found.map(|(_, url, _)| url.as_str())
@@ -654,13 +662,13 @@ fn a_page_named_like_a_file_is_an_extension_s() {
             plugin(Some("ext-file.php"), "read", "ext-sub.php", None),
         ],
     );
-    let menu = admin_menu(&user, &dashboard(), Look::Block).unwrap();
+    let menu = admin_menu(&user, &dashboard(), Look::Block, "").unwrap();
     assert!(menu.contains("toplevel_page_ext-file"));
     assert!(menu.contains("<a href='admin?page=ext-file.php' class="));
     assert!(menu.contains("<a href='admin?page=ext-sub.php'>ext-sub.php</a>"));
     assert!(!menu.contains("ext-file?page"));
     let screen = asked("admin.php", "ext-sub.php");
-    let current = admin_menu(&user, &screen, Look::Block).unwrap();
+    let current = admin_menu(&user, &screen, Look::Block, "").unwrap();
     assert_eq!(current.matches("aria-current=\"page\"").count(), 1);
     assert!(
         current
@@ -674,7 +682,7 @@ fn a_page_named_like_a_file_is_an_extension_s() {
         plugin_page_hook(&user, "admin.php", "ext-sub.php").as_deref(),
         Some("ext-file-php_page_ext-sub")
     );
-    let commands = commands(&user, Look::Block, &|path| format!("/x/{path}"));
+    let commands = commands(&user, Look::Block, "", &|path| format!("/x/{path}"));
     let url = |name: &str| {
         let found = commands.iter().find(|(_, _, named)| named == name);
         found.map(|(_, url, _)| url.as_str())
@@ -734,20 +742,101 @@ fn the_menu_image_follows_the_icon() {
     );
 }
 
+/// The Customizer's links in the Appearance menu, in its commands and in the
+/// toolbar of a page, as `reference/customize-links/golden.sh` has PHP print
+/// them for the administrator, an editor and, on the page, a visitor.
+#[test]
+fn the_customizer_s_links_are_php_s() {
+    let part = |page: &str, start: &str, end: &str| {
+        let (_, rest) = page.split_once(start).unwrap_or_default();
+        let (part, _) = rest.split_once(end).unwrap_or_default();
+        part.to_string()
+    };
+    let golden = include_str!("../../tests/golden/customize-links.tsv");
+    let (mut failures, mut shown) = (Vec::new(), 0);
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let php = |at: usize| hs_admin_page(&String::from_utf8(unhex(f[at])).unwrap());
+        if f[1] == "visitor" {
+            assert_eq!(f[3..], ["", "", ""], "{line}");
+            continue;
+        }
+        let user = Role(Box::leak(format!("ln{}:{}", f[0], f[1]).into_boxed_str()));
+        let look = match f[0] {
+            "block" | "hooked" | "blockhead" => Look::Block,
+            _ => Look::Classic(false),
+        };
+        let ours = if let Some(path) = f[2].strip_prefix("/wp-admin/tools.php") {
+            let url = format!("{SITE}/hs-admin/tools{path}");
+            let canonical = remove_query_arg(&crate::page::REMOVABLE, url.as_bytes());
+            let back = crate::page::back(&String::from_utf8(canonical).unwrap(), SITE);
+            let screen = screen_of("tools.php", "", "tools.php");
+            let menu = admin_menu(&user, &screen, look, &back).unwrap();
+            let commands: Vec<String> = commands(&user, look, &back, &|path| path.into())
+                .into_iter()
+                .filter(|(label, _, _)| label.starts_with("Appearance"))
+                .map(|(label, url, name)| {
+                    use crate::page::{json, object, text};
+                    let entry = [("label", label), ("url", url), ("name", name)];
+                    let entry = entry.iter().map(|(key, value)| (*key, text(value)));
+                    json(&object(entry.collect()))
+                })
+                .collect();
+            let menu = part(&menu, "id=\"menu-appearance\">", "</ul></li>");
+            [menu, commands.join(","), String::new()]
+        } else {
+            let bar = ClassicBar::default();
+            let page = FrontPage {
+                theme: match look {
+                    Look::Block => PageTheme::Block("theme//index"),
+                    Look::Classic(_) => PageTheme::Classic(&bar),
+                },
+                edit: None,
+                url: format!("{SITE}{}", f[2]).leak().as_bytes(),
+            };
+            let bar = clean_links(&front_bar(&user, &BROWSER, &page));
+            let node = part(
+                &bar,
+                "<li role='group' id='wp-admin-bar-customize'",
+                "</li>",
+            );
+            [String::new(), String::new(), node]
+        };
+        let php = [
+            part(&php(3), "id=\"menu-appearance\">", "</ul></li>"),
+            php(4),
+            part(
+                &php(5),
+                "<li role='group' id='wp-admin-bar-customize'",
+                "</li>",
+            ),
+        ];
+        shown += php.iter().filter(|part| !part.is_empty()).count();
+        if ours != php {
+            failures.push(format!("{line:.60}\n{ours:#?}\n{php:#?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!((golden.lines().count(), shown), (54, 32));
+}
+
 #[test]
 fn appearance_leaves_out_the_screens_answered_501() {
     let titles = |look| {
         let mut menu = Registry::default();
-        menu.appearance(&Role("administrator"), look);
+        menu.appearance(&Role("administrator"), look, "");
         let sub = menu.submenu.get("themes.php");
         sub.iter().map(|s| s.title.clone()).collect::<Vec<_>>()
     };
     assert_eq!(titles(Look::Block), ["Themes ", "Editor", "Fonts"]);
-    assert_eq!(titles(Look::Classic(false)), ["Themes ", "Fonts"]);
+    assert_eq!(
+        titles(Look::Classic(false)),
+        ["Themes ", "Fonts", "Customize"]
+    );
     // A user that says nothing of widgets has no Widgets screen.
     let mut menu = Registry::default();
     let caps = Caps(&["switch_themes", "edit_theme_options"], 0, None);
-    menu.appearance(&caps, Look::Classic(false));
+    menu.appearance(&caps, Look::Classic(false), "");
     let sub = menu.submenu.get("themes.php");
     assert!(sub.iter().all(|s| s.title != "Widgets"));
 }
@@ -888,18 +977,18 @@ fn a_page_under_a_post_type_s_menu_is_reached_with_the_type() {
             ),
         ],
     );
-    let both = admin_menu(&twin, &screen("ext_ticket", "ext-reports"), Look::Block).unwrap();
+    let both = admin_menu(&twin, &screen("ext_ticket", "ext-reports"), Look::Block, "").unwrap();
     assert_eq!(both.matches("aria-current=\"page\"").count(), 1);
     assert!(both.contains("edit?post_type=ext_lease&#038;page=ext-reports'>"));
-    let menu = admin_menu(&user, &screen("ext_ticket", "ext-reports"), Look::Block).unwrap();
+    let menu = admin_menu(&user, &screen("ext_ticket", "ext-reports"), Look::Block, "").unwrap();
     assert!(!menu.contains("ext-denied"));
     assert!(menu.contains(
         "<li class=\"current\"><a href='edit?post_type=ext_ticket&#038;page=ext-reports' class=\"current\" aria-current=\"page\">"
     ));
-    assert!(admin_menu(&user, &screen("ext_ticket", "ext-denied"), Look::Block).is_none());
+    assert!(admin_menu(&user, &screen("ext_ticket", "ext-denied"), Look::Block, "").is_none());
     // PHP refuses these later, where no callback is on the page's hook.
-    assert!(admin_menu(&user, &screen("ext_lease", "ext-reports"), Look::Block).is_some());
-    assert!(admin_menu(&user, &screen("", "ext-reports"), Look::Block).is_none());
+    assert!(admin_menu(&user, &screen("ext_lease", "ext-reports"), Look::Block, "").is_some());
+    assert!(admin_menu(&user, &screen("", "ext-reports"), Look::Block, "").is_none());
     // `wp_admin_page_exists()`: under the posts menu it is no page; under the
     // type's, or one the user lacks the capability for, it is.
     assert!(admin_page_exists(
@@ -1074,7 +1163,7 @@ fn the_menu_follows_menu_order_only_when_asked() {
     let role = Role("administrator");
     let menu = |answers: &[(&str, Value)]| {
         hyscribe_testkit::hooks::recorded(answers, || {
-            admin_menu(&role, &dashboard(), Look::Block).unwrap()
+            admin_menu(&role, &dashboard(), Look::Block, "").unwrap()
         })
     };
     let ordering = |fired: &[hyscribe_testkit::hooks::Fired]| {

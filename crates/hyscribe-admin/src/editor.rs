@@ -128,7 +128,7 @@ pub fn post_new(site: &dyn PostsSite, query: &str) -> Option<Answer> {
         plugin_page: None,
     };
     // The theme changes the Appearance menu only, not this screen's access.
-    if admin_menu(site, &screen, Look::Block).is_none() {
+    if admin_menu(site, &screen, Look::Block, "").is_none() {
         return Some(Answer::from_page(None));
     }
     let cap = match post_type.as_str() {

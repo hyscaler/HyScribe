@@ -319,10 +319,10 @@ pub fn privacy_copy(php: &str, ours: &str) -> String {
 }
 
 /// `page` without its links to the screens hs-admin answers 501 for and
-/// leaves out: the Customizer, and a classic theme's site editor
-/// (Design or Patterns), in the Appearance menu, its commands, the Themes
-/// screen's buttons, a classic theme's Live Preview, which PHP prints without
-/// its link, the welcome panel, and the Widgets screen's Live Preview.
+/// leaves out: a classic theme's site editor (Design or Patterns), in the
+/// Appearance menu, its commands and the Themes screen's buttons, and the
+/// Live Preview of a classic theme that is not active, which PHP prints
+/// without its link.
 pub fn unbuilt_links(page: &str) -> String {
     let mut page = page.to_string();
     for link in [
@@ -333,21 +333,8 @@ pub fn unbuilt_links(page: &str) -> String {
         page = page.replace(link, "");
     }
     for (start, end) in [
-        (
-            "<li class=\"hide-if-no-customize\"><a href='customize.php",
-            "</a></li>",
-        ),
         (",{\"label\":\"Appearance \\u003E Patterns\",", "}"),
         (",{\"label\":\"Appearance \\u003E Design\",", "}"),
-        (",{\"label\":\"Appearance \\u003E Customize\",", "}"),
-        (
-            "<a class=\"load-customize hide-if-no-customize\" href=\"",
-            ">Open the Customizer</a>",
-        ),
-        (
-            " <a class=\"page-title-action hide-if-no-customize\" href=\"",
-            ">Manage with Live Preview</a>",
-        ),
         (
             "\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"\"",
             ">Live Preview</a>\n",
@@ -888,18 +875,16 @@ mod tests {
 
     #[test]
     fn the_unbuilt_screens_links_are_left_out() {
-        let menu = "<li><a href='themes.php'>Themes </a></li><li><a href='site-editor.php'>Design</a></li><li class=\"hide-if-no-customize\"><a href='customize.php?return=%2Fwp-admin%2Findex.php' class=\"hide-if-no-customize\">Customize</a></li></ul>";
+        let menu = "<li><a href='themes.php'>Themes </a></li><li><a href='site-editor.php'>Design</a></li></ul>";
         assert_eq!(
             hs_admin_page(menu),
             "<li><a href='themes'>Themes </a></li></ul>"
         );
-        let commands = "[{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes.php\"},{\"label\":\"Appearance \\u003E Patterns\",\"url\":\"site-editor.php?p=/pattern\"},{\"label\":\"Appearance \\u003E Customize\",\"url\":\"customize.php\"}]";
+        let commands = "[{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes.php\"},{\"label\":\"Appearance \\u003E Patterns\",\"url\":\"site-editor.php?p=/pattern\"}]";
         assert_eq!(
             hs_admin_page(commands),
             "[{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes\"}]"
         );
-        let welcome = "</p>\n\t<a class=\"load-customize hide-if-no-customize\" href=\"x\">Open the Customizer</a>\n";
-        assert_eq!(hs_admin_page(welcome), "</p>\n\t\n");
         // An Appearance menu left with Themes alone collapses, as does its
         // command; with two items it does not.
         let menu = |classes: &str, items: &str| {
@@ -936,7 +921,7 @@ mod tests {
         let preview = ">Activate</a>\n\n\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"\"\n\t\t\t\t\taria-label=\"Live Preview {{ data.name }}\"\n\t\t\t\t>Live Preview</a>\n\t\t\t\t\t\n";
         assert_eq!(hs_admin_page(preview), ">Activate</a>\n\n\t\t\t\t\t\n");
         // A span that never ends is kept.
-        let open = "<a class=\"load-customize hide-if-no-customize\" href=\"x\">Open";
+        let open = ",{\"label\":\"Appearance \\u003E Design\",\"url\":1";
         assert_eq!(hs_admin_page(open), open);
     }
 

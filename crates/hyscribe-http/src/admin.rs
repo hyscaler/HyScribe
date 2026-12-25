@@ -598,6 +598,13 @@ impl MenuUser for Admin<'_> {
     fn classic_menus(&self) -> bool {
         hyscribe_admin::nav_menus::supported(self)
     }
+    fn theme_supports(&self, feature: &str) -> bool {
+        WidgetsSite::supports(self, feature)
+    }
+    fn customizes(&self) -> bool {
+        let running = self.site.running.as_ref();
+        running.is_some_and(|running| running.request.attached("customize_register"))
+    }
     fn moderated_comments(&self) -> u64 {
         DashboardSite::comment_counts(self).moderated
     }
@@ -674,7 +681,7 @@ fn extension_screen(
         let missing = Answer::Missing("The requested page does not exist.");
         return Some(served(admin, missing));
     }
-    if admin_menu(admin, &asked, Look::Block).is_none() {
+    if admin_menu(admin, &asked, Look::Block, "").is_none() {
         return Some(served(admin, Answer::from_page(None)));
     }
     // A top level page asked under a menu the user may reach, without its

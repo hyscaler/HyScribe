@@ -578,8 +578,9 @@ fn screen(
     counter: &mut usize,
 ) -> Option<String> {
     let nonce = site.nonce("widgets-access");
+    let preview = crate::page::live_preview(site, request, "panel%5D=widgets");
     let mut out = format!(
-        "\n<div class=\"wrap\">\n<h1 class=\"wp-heading-inline\">\nWidgets</h1>\n\n<div class=\"widget-access-link\">\n\t<a id=\"access-on\" href=\"widgets.php?widgets-access=on&_wpnonce={nonce}\">Enable accessibility mode</a><a id=\"access-off\" href=\"widgets.php?widgets-access=off&_wpnonce={nonce}\">Disable accessibility mode</a>\n</div>\n\n<hr class=\"wp-header-end\">\n\n"
+        "\n<div class=\"wrap\">\n<h1 class=\"wp-heading-inline\">\nWidgets</h1>\n\n{preview}<div class=\"widget-access-link\">\n\t<a id=\"access-on\" href=\"widgets.php?widgets-access=on&_wpnonce={nonce}\">Enable accessibility mode</a><a id=\"access-off\" href=\"widgets.php?widgets-access=off&_wpnonce={nonce}\">Disable accessibility mode</a>\n</div>\n\n<hr class=\"wp-header-end\">\n\n"
     );
     let notice = |name: &str, messages: &[&str], class: &str| {
         let at = arg(args, name)

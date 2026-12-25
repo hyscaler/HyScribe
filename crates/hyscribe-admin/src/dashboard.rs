@@ -146,7 +146,6 @@ fn welcome_panel(site: &dyn DashboardSite) -> String {
         String::from_utf8_lossy(&esc_url(BarSite::admin_url(site, path).as_bytes())).into_owned()
     };
     let hyscribe = env!("CARGO_PKG_VERSION");
-    // The Customizer answers 501, so hs-admin leaves out its link.
     let (site_column, look) = if crate::page::has_block_theme(site) {
         (
             format!(
@@ -160,7 +159,11 @@ fn welcome_panel(site: &dyn DashboardSite) -> String {
         )
     } else {
         (
-            "<h3>Start Customizing</h3>\n\t\t\t\t<p>Configure your site&#8217;s logo, header, menus, and more in the Customizer.</p>\n\t\t\t\t\t\t\t\t\t\n\t\t\t\t\t\t\t\t\t\t".into(),
+            // Only a user who may customize is shown the panel.
+            format!(
+                "<h3>Start Customizing</h3>\n\t\t\t\t<p>Configure your site&#8217;s logo, header, menus, and more in the Customizer.</p>\n\t\t\t\t\t\t\t\t\t<a class=\"load-customize hide-if-no-customize\" href=\"{}\">Open the Customizer</a>\n\t\t\t\t\t\t\t\t\t\t",
+                url("customize.php")
+            ),
             "<h3>Discover a new way to build your site.</h3>\n\t\t\t\t<p>There is a new kind of theme, called a block theme, that lets you build the site you&#8217;ve always wanted &#8212; with blocks and styles.</p>\n\t\t\t\t<a href=\"https://wordpress.org/documentation/article/block-themes/\">Learn about block themes</a>\n\t\t\t\t\t\t".into(),
         )
     };

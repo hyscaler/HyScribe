@@ -292,18 +292,6 @@ fn without_extension(page: &str) -> String {
     parts.unwrap_or_else(|| page.to_string())
 }
 
-/// PHP's page without the link to the Customizer, which hs-admin leaves out.
-fn without_preview(page: &str) -> String {
-    let open = " <a class=\"page-title-action hide-if-no-customize\"";
-    match page.split_once(open) {
-        Some((before, rest)) => {
-            let (_, after) = rest.split_once("</a>").unwrap();
-            format!("{before}{after}")
-        }
-        None => page.to_string(),
-    }
-}
-
 /// Where `ours` and `php` part, with what is around it.
 fn difference(ours: &str, php: &str) -> String {
     let at = ours.bytes().zip(php.bytes()).position(|(a, b)| a != b);
@@ -369,8 +357,7 @@ async fn the_menus_screen_is_php_s() {
         let (status, location, page) =
             asked_with(&site, &cookies, (method, uri, body), variant == "m48hook").await;
         let expected = String::from_utf8(unhex(php[3])).unwrap();
-        let expected = without_preview(&hs_admin_page(&expected));
-        let expected = unnonced(&expected);
+        let expected = unnonced(&hs_admin_page(&expected));
         // PHP prints the page it redirects away from.
         let page = match status {
             302 => String::new(),

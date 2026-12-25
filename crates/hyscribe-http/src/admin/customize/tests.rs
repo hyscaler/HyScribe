@@ -1226,6 +1226,7 @@ fn descriptions_and_uploads_change_the_markup() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_admin_answers_the_pane_s_reads() {
     use crate::admin::Admin;
+    use hyscribe_admin::menu::MenuUser;
     use hyscribe_ext::ThemeCall;
     let _saves = crate::admin::tests::SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
@@ -1267,6 +1268,9 @@ async fn the_admin_answers_the_pane_s_reads() {
         assert!(env.has_pages());
         assert!(env.dropdown_pages("n", "2").contains("Sample Page"));
         assert!(env.support_args("custom-header") == Value::Bool(false));
+        // The menu's Customize, Header and Background follow these.
+        assert!(MenuUser::customizes(&admin) && admin.theme_supports("custom-logo"));
+        assert!(!admin.theme_supports("custom-header"));
         assert!(env.supports(&["custom-logo"]) && env.supports(&["custom-logo", "width"]));
         assert!(!env.supports(&["custom-logo", "unlink-homepage-logo"]));
         assert!(!env.supports(&["nothing"]) && !env.supports(&[]));

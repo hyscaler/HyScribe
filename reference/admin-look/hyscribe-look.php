@@ -118,15 +118,14 @@ add_action(
 	},
 	11
 );
-// No links to the screens hs-admin answers 501 for (Add Theme, the Customizer,
-// a classic theme's site editor, its block widgets editor, background and
-// header): the toolbar's nodes and the Appearance submenu's items, which
-// the Themes screen's buttons are made from. The welcome panel's Customizer
-// link is printed whatever the filters say; its goldens leave it out in Rust.
+// No links to the screens hs-admin answers 501 for (Add Theme, a classic
+// theme's site editor, its block widgets editor, and the background and
+// header screens of before the Customizer): the toolbar's nodes and the
+// Appearance submenu's items, which the Themes screen's buttons are made from.
 add_action(
 	'admin_bar_menu',
 	function ( $bar ) {
-		foreach ( array( 'customize', 'widgets', 'background', 'header' ) as $node ) {
+		foreach ( array( 'widgets', 'background', 'header' ) as $node ) {
 			if ( 'widgets' !== $node || wp_use_widgets_block_editor() ) {
 				$bar->remove_node( $node );
 			}
@@ -141,7 +140,7 @@ add_action(
 		foreach ( $submenu['themes.php'] ?? array() as $at => $item ) {
 			$classic_editor = 'site-editor.php' === $item[2] && ! wp_is_block_theme();
 			$block_widgets  = 'widgets.php' === $item[2] && wp_use_widgets_block_editor();
-			if ( $classic_editor || $block_widgets || in_array( $item[2], array( 'site-editor.php?p=/pattern', 'custom-header', 'custom-background' ), true ) || str_starts_with( $item[2], 'customize.php' ) ) {
+			if ( $classic_editor || $block_widgets || in_array( $item[2], array( 'site-editor.php?p=/pattern', 'custom-header', 'custom-background' ), true ) ) {
 				unset( $submenu['themes.php'][ $at ] );
 			}
 		}
@@ -159,12 +158,13 @@ add_action(
 	},
 	999
 );
-// A classic theme's Customize and Live Preview lead to the Customizer.
+// The Live Preview of a classic theme that is not active, which the
+// Customizer answers 501 for.
 add_filter(
 	'wp_prepare_themes_for_js',
 	function ( $themes ) {
 		foreach ( $themes as $slug => $theme ) {
-			if ( ! $theme['blockTheme'] ) {
+			if ( ! $theme['blockTheme'] && ! $theme['active'] ) {
 				$themes[ $slug ]['actions']['customize'] = null;
 			}
 		}

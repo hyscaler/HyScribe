@@ -70,7 +70,7 @@ fn extension_pages_are_php_s() {
             submenu_file: None,
             plugin_page: Some(slug),
         };
-        let reached = admin_menu(&site, &screen, Look::Block).is_some();
+        let reached = admin_menu(&site, &screen, Look::Block, "").is_some();
         assert_eq!(reached, status != "403", "{role} {path}");
         let hook = plugin_page_hook(&site, file, slug);
         assert_eq!(hook.is_some(), status == "200", "{role} {path}");

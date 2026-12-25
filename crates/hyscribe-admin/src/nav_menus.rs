@@ -2,8 +2,8 @@
 
 //! Appearance > Menus, `nav-menus.php`: the menu being edited, the boxes
 //! its items are added from and the locations of the theme's menus, with
-//! what `admin-ajax.php` prints of them. The Customizer's link is left out,
-//! and extensions' post types and taxonomies have no box.
+//! what `admin-ajax.php` prints of them. Extensions' post types and
+//! taxonomies have no box.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url, strip_tags};
 use hyscribe_model::hooks::{do_action_printing, has_action};
@@ -358,9 +358,14 @@ impl View {
         }
         let messages = messages.iter().map(|message| message.html() + "\n");
         let manage = !self.registered.is_empty() && !self.menus.is_empty();
+        let focus = match self.managing {
+            true => "section%5D=menu_locations",
+            false => "panel%5D=nav_menus",
+        };
         let content = fill(
             &sections(SCREEN, &[("manage", manage)]),
             &[
+                ("preview", crate::page::live_preview(site, request, focus)),
                 ("screen", screen_url(site, &[])),
                 ("edit_class", edit.0.into()),
                 ("edit_current", edit.1.into()),

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: hs-admin links to the Customizer
+
+- The links PHP prints are back, now that the screen is served: the Appearance menu's Customize, Header and Background, the command palette's, the toolbar's on the front end, the Themes screen's Customize of the active classic theme, the welcome panel's and the Menus and Widgets screens' Manage with Live Preview. They were left out of hs-admin and, by `reference/admin-look`, of the PHP recordings, whose scripts with a classic theme were run again
+- `customize?theme=<active theme>`, which the Themes screen links, opens the Customizer as PHP does; another theme still answers 501, so its Live Preview is not printed. The toolbar's and the Themes screen's links to the Header and Background screens of before the Customizer stay left out, as those screens are not built
+- The toolbar's link carries the page's address on the site's own host, where PHP takes the host the request names
+
 ## 2026-12-25: The Customizer's preview
 
 - Core's settings are previewed through the table the save uses, each held to its capability and theme supports and sanitized as PHP's preview shows (`sanitize_option()` for the options, the text decoded again for the frame), so the site title, tagline, homepage settings, colors, header and background, menu locations and Additional CSS reach the page. The values apply from the first query, never to a feed, REST, the page cache or a write, so a previewed `page_on_front` chooses the page asked for

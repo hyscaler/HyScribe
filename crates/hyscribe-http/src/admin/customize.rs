@@ -39,10 +39,11 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
         Ok(given) => given,
         Err(()) => return Some(Answer::Died("Invalid changeset UUID")),
     };
-    // A theme to preview, an autosave to restore and the preview's own
-    // names for them are not ported.
-    let named = |key: &str| get.get_str(key).is_some();
-    if named("theme") || named("customize_theme") || get_truthy(&get, "customize_autosaved") {
+    // Another theme to preview and an autosave to restore are not ported.
+    let stylesheet = Env::stylesheet(admin);
+    let theme = get.get_str("theme").or(get.get_str("customize_theme"));
+    let other = theme.is_some_and(|theme| theme.as_bytes() != Some(stylesheet.as_bytes()));
+    if other || get_truthy(&get, "customize_autosaved") {
         return None;
     }
     let (uuid, changeset) = loaded(admin, given);

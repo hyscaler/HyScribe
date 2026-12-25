@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Checks tightened after a security review
+
+- The Plugins and Themes screens' deletions (`EXTENSION_BROWSER_INSTALL`) check their capability and nonce themselves. Before, a request that was also the Screen Options form, or one from a user with `edit_theme_options` and no `switch_themes`, reached the deletion past other checks; the password was still asked, but the user's own was enough. No release had it
+- The Themes screen takes its action from the address alone, as its nonce check does: a body naming `activate` under another action in the address skipped the nonce
+- A meta key with a backslash or a control character is refused in `meta_input`, in every meta call and in the manifest, as a write strips the slashes after the check
+- `uploads::sideload` never uses the acting user's `unfiltered_html` or `unfiltered_upload`, and in a request needs that user's `upload_files` or the approved `uploads.handle:visitors`
+- `preprocess_comment` keeps the commenter's address through the answer of an extension without `[comments] client`
+
 ## 2026-12-25: A theme's comment callbacks
 
 - `wp_list_comments()` with a `callback` or `end-callback` of the theme's is served. The theme gives the callback's number in the arguments, and the host runs it per comment in the theme's own instance, bounded by the extension's request time, with a comment that holds only what the comment tags show, PHP's parsed arguments and the depth. The comment is the current one for the comment tags during the call and the previous one is put back after; a fault falls back to core's markup for the rest of the list. Recorded against PHP in `reference/comment-callback` and checked on MariaDB and MySQL.

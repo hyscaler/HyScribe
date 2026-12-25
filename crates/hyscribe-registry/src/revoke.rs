@@ -26,6 +26,18 @@ pub fn revoke(
     let kinds: [(&Path, List); 2] = [(plugins, installed::list), (themes, installed::themes)];
     for (folder, list) in kinds {
         let due = |found: &Installed| revocation(found, keys, index);
+        if !list(folder).iter().any(|found| due(found).is_some()) {
+            continue;
+        }
+        // Read again under the install's lock, so that a version swapped in
+        // meanwhile is not marked for the one it replaced.
+        let _lock = match installed::lock(folder) {
+            Ok(lock) => lock,
+            Err(e) => {
+                failed.push(format!("cannot lock {}: {e}", folder.display()));
+                continue;
+            }
+        };
         for found in list(folder) {
             let Some((mut origin, reason)) = due(&found) else {
                 continue;

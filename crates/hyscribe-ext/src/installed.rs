@@ -584,9 +584,9 @@ fn install_at(
     Ok(hyx.manifest)
 }
 
-/// Takes the lock of `folder`, which stays held while the file lives: no
-/// link is followed to make it.
-pub(crate) fn lock(folder: &Path) -> std::io::Result<fs::File> {
+/// Takes the lock of `folder`, which stays held while the file lives and
+/// goes with its process: no link is followed to make it.
+pub fn lock(folder: &Path) -> std::io::Result<fs::File> {
     let mut lock = OpenOptions::new();
     #[cfg(unix)]
     {

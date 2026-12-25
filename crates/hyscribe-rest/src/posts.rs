@@ -213,7 +213,12 @@ pub(crate) fn own_kinds(context: &Context) -> Vec<Kind> {
             continue;
         }
         let taxonomies = catalog.rest_taxonomies(&name);
-        found.push(Kind::Own(Own::of(&name, fields, taxonomies)));
+        let own = Own::of(&name, fields, taxonomies);
+        // A route core serves is core's.
+        if crate::routes::methods_of(&own.routes.0).is_some() {
+            continue;
+        }
+        found.push(Kind::Own(own));
     }
     CURRENT.with_borrow_mut(|current| {
         *current = found

@@ -1226,6 +1226,8 @@ fn dispatch(
     resumed: Option<(Pending, Outcome)>,
 ) -> Result<Response, Halt> {
     params.method = method.to_string();
+    // The registrations of this request, never a previous one's.
+    posts::own_kinds(context);
     if method == "OPTIONS" {
         // `rest_handle_options_request()`: the description of the first
         // route matched, with its URL parameters unchecked.

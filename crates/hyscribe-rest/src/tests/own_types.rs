@@ -1633,3 +1633,44 @@ fn a_type_of_another_namespace_is_not_on_wp_v2() {
         assert_eq!(status, 404, "{route}");
     }
 }
+
+/// The types a request reads are its own site's: the next request on the
+/// thread, of a site with other registrations or none, never sees them,
+/// also after a panic, and a type under a route core serves does not take
+/// it over.
+#[test]
+fn a_request_never_sees_the_registrations_of_the_one_before() {
+    let ticket = |base: &str| {
+        let args = format!(
+            r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}","supports":["title"]}}"#
+        );
+        posts_site(vec![post_type("ext_ticket", &args)], &[], false)
+    };
+    let route = |base: &str| format!("/?rest_route=/wp/v2/{base}/9801");
+    let with = ticket("tickets");
+    assert_eq!(get(&with, "visitor", &route("tickets")).0, 200);
+    // A site with none.
+    let none = posts_site(Vec::new(), &[], false);
+    assert_eq!(get(&none, "visitor", &route("tickets")).0, 404);
+    // Another base.
+    let other = ticket("orders");
+    assert_eq!(get(&other, "visitor", &route("tickets")).0, 404);
+    assert_eq!(get(&other, "visitor", &route("orders")).0, 200);
+    // After a panic in the middle of a request.
+    let panicked = std::panic::catch_unwind(|| {
+        let site = ticket("tickets");
+        let _ = ask(&site, "visitor", "GET", &route("tickets"));
+        panic!("a request that fails");
+    });
+    assert!(panicked.is_err());
+    assert_eq!(get(&none, "visitor", &route("tickets")).0, 404);
+    // An early refusal before any route is read.
+    let refused = ask(&with, "visitor", "POST", &route("tickets"));
+    assert_eq!(refused.status, 401);
+    assert_eq!(get(&none, "visitor", &route("tickets")).0, 404);
+    // A type on core's `posts` route leaves core's controller alone.
+    let posts = ticket("posts");
+    let (status, body) = get(&posts, "visitor", "/?rest_route=/wp/v2/posts/1");
+    assert_eq!(status, 200);
+    assert_eq!(body.get_str("type"), Some(&text("post")));
+}

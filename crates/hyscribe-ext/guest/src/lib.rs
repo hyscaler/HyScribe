@@ -924,7 +924,7 @@ fn held_failed(args: Vec<Value>) -> Answer {
         codes.push(code.to_string());
         rest = after.split_once("],").map_or("", |(_, next)| next);
     }
-    let name = esc_html(name);
+    let name = format::esc_html(name);
     keep_note(&format!("<span class=\"ext-failed\">{name} {}</span>", codes.join(" ")));
     Ok(Value::Null)
 }

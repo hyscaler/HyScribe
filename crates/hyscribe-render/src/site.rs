@@ -12,7 +12,7 @@ use hyscribe_phpser::{Key, Value};
 
 pub use crate::embed::OembedCache;
 use crate::head::classic::Link;
-pub use crate::outbound::{EmbedHosts, Get, Hooks, NavMenuItem, Response};
+pub use crate::outbound::{EmbedHosts, Get, Hooks, NavMenuItem, PreviewedItem, Response};
 
 /// What a classic theme decides of its toolbar: whether its template
 /// opened the body with `wp_body_open()` before the toolbar rendered. The
@@ -238,6 +238,11 @@ pub trait Site {
     /// without term data have none.
     fn taxonomy_terms(&self, _taxonomy: &str) -> Vec<Term> {
         vec![]
+    }
+
+    /// The menus' items a Customizer preview changes, in its order.
+    fn previewed_items(&self) -> &[PreviewedItem] {
+        &[]
     }
 
     /// The published posts in each term of `taxonomy`, as `(term ID, post

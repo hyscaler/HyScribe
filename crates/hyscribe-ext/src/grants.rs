@@ -1147,7 +1147,7 @@ const PREFIXED: [(&str, bool); 6] = [
 
 /// The ids of the Customizer settings core stores, whose
 /// `customize_sanitize_{id}` filters answer what is stored.
-const CUSTOMIZER_CORE: [&str; 24] = [
+const CUSTOMIZER_CORE: [&str; 25] = [
     "active_theme",
     "blogname",
     "blogdescription",
@@ -1172,6 +1172,8 @@ const CUSTOMIZER_CORE: [&str; 24] = [
     "page_on_front",
     "page_for_posts",
     "custom_css",
+    // And of nav_menu_item[...], nav_menu_locations[...].
+    "nav_menu",
 ];
 
 /// The nonce actions `[rest] nonce_action` never names: core's REST nonce,

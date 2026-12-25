@@ -172,7 +172,12 @@ fn setup(_: Vec<Value>) -> Answer {
     }
     theme::add_image_size("theme_wide", 1000, 0, &Value::Bool(false)).map_err(why)?;
     // A site that asks for it gets the features of core's own header, background and logo settings.
-    if options::get("ext_note").map_err(why)? == Some(Value::Text("supports".into())) {
+    let note = options::get("ext_note").map_err(why)?;
+    // One that asks for menus gets two locations.
+    if note == Some(Value::Text("menus".into())) {
+        theme::register_nav_menus(&[("primary", "Primary"), ("footer", "Footer")]).map_err(why)?;
+    }
+    if note == Some(Value::Text("supports".into())) {
         theme::register_nav_menus(&[("hyscribe-menu", "Header")]).map_err(why)?;
         for feature in ["custom-background", "custom-header", "custom-logo"] {
             theme::add_support(feature, &[]).map_err(why)?;
@@ -476,6 +481,18 @@ impl Theme for TestTheme {
                 for args in MENUS {
                     let args = [Value::Json(args.into())];
                     page.extend(template::print("wp_nav_menu", &args).map_err(why)?);
+                }
+                // A site that asks for menus gets those at its locations, and
+                // the first, as `reference/customize-preview/menus.php` prints them.
+                if options::get("ext_note").map_err(why)? == Some(Value::Text("menus".into())) {
+                    for location in ["primary", "footer", ""] {
+                        let args = format!(r#"{{"theme_location":"{location}","fallback_cb":false}}"#);
+                        page.extend_from_slice(b"<!--menu-->");
+                        page.extend(
+                            template::print("wp_nav_menu", &[Value::Json(args)]).map_err(why)?,
+                        );
+                        page.extend_from_slice(b"<!--/menu-->");
+                    }
                 }
                 // Asked to by a mod, it sets and removes its mods.
                 if theme::get_mod("oracle_write", None).map_err(why)? == Some(Value::Bool(true)) {

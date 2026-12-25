@@ -406,7 +406,7 @@ fn container_tag(args: &NavMenuArgs, menu: &Term) -> Vec<u8> {
 /// at the top, and one with children gets `menu-item-has-children`.
 fn sorted(mut sorted: Vec<NavMenuItem>) -> Vec<NavMenuItem> {
     for item in &mut sorted {
-        if item.menu_item_parent == item.id.to_string().as_bytes() {
+        if item.menu_item_parent == item.id.cast_signed().to_string().as_bytes() {
             item.menu_item_parent = b"0".to_vec();
         }
     }
@@ -416,7 +416,7 @@ fn sorted(mut sorted: Vec<NavMenuItem>) -> Vec<NavMenuItem> {
         .filter(|parent| !is_empty_string(parent))
         .collect();
     for item in &mut sorted {
-        if parents.contains(&item.id.to_string().into_bytes()) {
+        if parents.contains(&item.id.cast_signed().to_string().into_bytes()) {
             item.classes.push(b"menu-item-has-children".to_vec());
         }
     }
@@ -569,7 +569,7 @@ impl Walker<'_> {
             return;
         }
         self.start_el(item, depth, out);
-        let id = item.db_id.to_string().into_bytes();
+        let id = item.db_id.cast_signed().to_string().into_bytes();
         let deeper = (max_depth == 0 || max_depth > i64::try_from(depth).unwrap_or(i64::MAX) + 1)
             && depth < crate::pages::MAX_TREE_DEPTH;
         let at = children.iter().position(|(key, _)| *key == id);
@@ -610,7 +610,7 @@ impl Walker<'_> {
         let object = own.as_ref().map_or(self.object, |(_, object)| object);
         // The item, the arguments and the depth, as most of its filters take them.
         let given = || vec![item_object(item), object.clone(), at.clone()];
-        let own = format!("menu-item-{}", item.id).into_bytes();
+        let own = format!("menu-item-{}", item.id.cast_signed()).into_bytes();
         let mut classes = Vec::new();
         for (class, n) in item.classes.iter().chain([&own]).zip(0..) {
             classes.push((Key::Int(n), Value::String(class.clone())));

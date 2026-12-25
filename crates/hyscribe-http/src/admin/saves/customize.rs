@@ -5,8 +5,8 @@
 //! pending one or as an auto-draft, or published, over the settings of core
 //! and of the active theme stored as options, theme mods and the
 //! `custom_css` post. What is not ported (a schedule, an autosave, a changeset
-//! another user holds the lock of, the dynamic settings of menus and
-//! widgets) answers 501 before anything is written.
+//! another user holds the lock of, the dynamic settings of widgets) answers
+//! 501 before anything is written.
 
 use hyscribe_admin::actions::Asked;
 use hyscribe_db::Write;
@@ -15,6 +15,7 @@ use hyscribe_phpser::{Key, Value, json_decode, json_encode, json_encode_pretty_s
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_write::Error;
 use hyscribe_write::actions::{apply_filters, do_action, fired};
+use hyscribe_write::caps::Caps;
 use hyscribe_write::posts::Context;
 use hyscribe_write::posts::changeset;
 use hyscribe_write::posts::custom_css::update_custom_css;
@@ -25,7 +26,12 @@ use super::posts::unfiltered_html;
 use super::{Acting, Ajax, Saving, Stop, read, text};
 use crate::admin::customize::env::{support_in, supports_in};
 use crate::customize::chain::{Lookup, Setting, Site};
+use crate::customize::menus::Menus;
 use crate::customize::settings::{Attachment, Problem, Reads, Sanitized, Update};
+
+mod menus;
+
+use menus::Publishing;
 
 /// Keyed entries of an array, in order.
 type Entries = Vec<(Key, Value)>;
@@ -37,7 +43,7 @@ const MAX_SETTINGS: usize = 500;
 const MAX_BYTES: usize = 1 << 20;
 
 /// The site as core's settings read it in a save.
-struct Reading<'a>(&'a dyn Acting);
+struct Reading<'a>(&'a dyn Acting, &'a Context);
 
 impl Reads for Reading<'_> {
     /// Only defaults read options, which a save does not ask for.
@@ -60,6 +66,9 @@ impl Reads for Reading<'_> {
     /// The settings that read an attachment are not ported.
     fn attachment(&self, _: u64) -> Option<Attachment> {
         None
+    }
+    fn context(&self) -> Context {
+        self.1.clone()
     }
 }
 
@@ -508,7 +517,7 @@ pub(super) fn save<'a>(
             })
             .await;
         }
-        let reading = Reading(site);
+        let reading = Reading(site, &ctx);
         let chain = Site {
             reads: &reading,
             running: site.running(),
@@ -589,8 +598,10 @@ pub(super) fn save<'a>(
                 changeset::insert(write, &ctx, status, (&input.uuid, title, &content)).await?
             }
         };
+        let mut published = None;
         if status == Some("publish") {
-            publish(write, &ctx, (site, &chain), (&stylesheet, &theme), &content).await?;
+            let theme = (&*stylesheet, &*theme);
+            published = Some(publish(write, &ctx, (site, &chain), theme, &content).await?);
             changeset::trash(write, &ctx, id).await?;
         }
         if kept.is_none() {
@@ -607,6 +618,9 @@ pub(super) fn save<'a>(
             response.push((key_of(b"next_changeset_uuid"), value_of(&uuid4()?)));
         } else {
             changeset::set_lock(write, &ctx, id).await?;
+        }
+        if let Some(published) = published {
+            published.amend(write, &mut response).await?;
         }
         Ok(send(write, true, response))
     })
@@ -697,30 +711,48 @@ fn to_store(
 }
 
 /// `_wp_customize_publish_changeset()` and `_publish_changeset_values()`
-/// over the JSON the changeset was written as.
-async fn publish(
+/// over the JSON the changeset was written as: what the menus' settings did.
+async fn publish<'a>(
     write: &mut Write<'_>,
     ctx: &Context,
-    (site, chain): (&dyn Acting, &Site<'_>),
-    (stylesheet, theme): (&str, &str),
+    (site, chain): (&'a dyn Acting, &'a Site<'a>),
+    theme: (&'a str, &'a str),
     content: &[u8],
-) -> Result<(), Error> {
-    let settings = saved_settings(content, stylesheet);
+) -> Result<Publishing<'a>, Error> {
+    let settings = saved_settings(content, theme.0);
+    let mut publishing = Publishing::new(write, (site, chain), theme, settings).await?;
     do_action(write, "customize_save", vec![Value::Null]);
-    for saved in settings {
+    let mut at = 0;
+    while let Some(saved) = publishing.settings.get(at) {
+        at += 1;
         // A setting no one is recorded as saving is the publishing user's.
         let user = saved.user.unwrap_or(ctx.user);
-        let Some((kind, value)) = read(|| to_store(site, chain, (&saved, user)))? else {
+        let Some((kind, value)) = read(|| to_store(site, chain, (saved, user)))? else {
             continue;
         };
-        let id = &saved.id;
+        let id = saved.id.clone();
         let base = id.split_once('[').map_or(id.as_str(), |(base, _)| base);
         do_action(write, &format!("customize_save_{base}"), vec![Value::Null]);
+        if let Lookup::Known(Setting::Menus(menus)) = chain.find(&id) {
+            let caps = Caps::load(write, user, None, site.constants()).await?;
+            let ctx = Context {
+                user,
+                can_publish: caps.can_type("publish_posts", "nav_menu_item"),
+                unfiltered_html: caps.can("unfiltered_html", &[]),
+                ..ctx.clone()
+            };
+            match menus {
+                Menus::Location => publishing.store_location(write, &id, value).await?,
+                Menus::Menu(menu) => publishing.menu(write, &ctx, (menu, &value)).await?,
+                Menus::Item(item) => publishing.item(write, &ctx, item, value).await?,
+            }
+            continue;
+        }
         match kind.as_str() {
-            "option" => changeset::store_option(write, id, value).await?,
+            "option" => changeset::store_option(write, &id, value).await?,
             // `WP_Customize_Filter_Setting::update()` stores nothing.
             "nothing" => {}
-            "remove_mod" => remove_theme_mod(write, (stylesheet, theme), id).await?,
+            "remove_mod" => remove_theme_mod(write, theme, &id).await?,
             "custom_css" => {
                 // `edit_css` is `unfiltered_html`, as that user has it.
                 let ctx = Context {
@@ -731,12 +763,13 @@ async fn publish(
                 // `empty( $css )`.
                 let css = value.to_php_string();
                 let css = if css == b"0" { Vec::new() } else { css };
-                update_custom_css(write, &ctx, (stylesheet, theme), &css).await?;
+                update_custom_css(write, &ctx, theme, &css).await?;
             }
-            _ => set_theme_mod(write, (stylesheet, theme), id, value).await?,
+            _ => set_theme_mod(write, theme, &id, value).await?,
         }
     }
-    changeset::saved_after(write).await
+    changeset::saved_after(write).await?;
+    Ok(publishing)
 }
 
 #[cfg(test)]

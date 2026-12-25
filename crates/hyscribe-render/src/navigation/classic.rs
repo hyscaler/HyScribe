@@ -7,12 +7,12 @@
 //! set up as `wp_get_nav_menu_items()` does (`item`) and given the classes
 //! of the page asked for (`context`).
 
-use hyscribe_model::{OrderBy, PostQuery, Term, TermFilter};
+use hyscribe_model::{OrderBy, Post, PostQuery, Term, TermFilter};
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize, stripslashes};
 
 use crate::blocks::{Block, MAX_BLOCK_DEPTH, serialize_blocks};
 use crate::query_loop::query_limit;
-use crate::site::{NavMenuItem, Request, Site};
+use crate::site::{NavMenuItem, PreviewedItem, Request, Site};
 
 mod context;
 mod item;
@@ -85,7 +85,7 @@ fn fallback_menu(site: &dyn Site) -> Option<Term> {
     }
     let slugged = || menus.iter().find(|menu| menu.slug == b"primary");
     // The most recently created: the highest ID.
-    let newest = || menus.iter().max_by_key(|menu| menu.id);
+    let newest = || menus.iter().max_by_key(|menu| menu.id.cast_signed());
     primary_location(site, &all).or_else(|| slugged().or_else(newest).cloned())
 }
 
@@ -130,7 +130,11 @@ pub(crate) fn menu_object(menus: &[Term], menu: &Value) -> Option<Term> {
         return None;
     }
     let name = menu.to_php_string();
-    let id = u64::try_from(menu.to_int()).ok();
+    let id = match menu {
+        // A new menu's in a preview is below zero.
+        Value::Int(id) => Some(id.cast_unsigned()),
+        _ => u64::try_from(menu.to_int()).ok(),
+    };
     let find = |matches: &dyn Fn(&Term) -> bool| menus.iter().find(|menu| matches(menu)).cloned();
     find(&|menu| Some(menu.id) == id)
         .or_else(|| find(&|menu| menu.slug == name))
@@ -170,8 +174,10 @@ pub(crate) fn menu_items(
     site: &dyn Site,
     menu: &Term,
 ) -> Result<Option<Vec<NavMenuItem>>, NotPorted> {
-    // The menu is fetched again by its ID, with the count the database has.
-    let Some(menu) = site.term(menu.id, "nav_menu").filter(|menu| menu.count > 0) else {
+    // The menu is fetched again by its ID, with the count the database has;
+    // a previewed one counts none.
+    let found = site.term(menu.id, "nav_menu");
+    let Some(menu) = found.filter(|menu| menu.count > 0 || site.customize_preview()) else {
         return Ok(None);
     };
     let query = PostQuery {
@@ -187,14 +193,13 @@ pub(crate) fn menu_items(
     };
     let mut items = Vec::new();
     for post in site.query(&query) {
-        match item::setup(site, &post) {
-            Ok(mut item) => {
-                item.post.menu_order = i64::try_from(items.len()).unwrap_or(i64::MAX) + 1;
-                items.push(item);
-            }
-            Err(Skip::Invalid) => {}
-            Err(Skip::NotPorted) => return Err(NotPorted),
-        }
+        let stored = |key: &str| site.post_meta(post.id, key).unwrap_or_default();
+        items.extend(set_up(site, &post, &stored)?);
+    }
+    number(&mut items);
+    let previewed = site.previewed_items();
+    if !previewed.is_empty() {
+        preview(site, menu.id, previewed, &mut items)?;
     }
     let text = |name: &str| Value::String(name.as_bytes().to_vec());
     let args = [
@@ -214,6 +219,61 @@ pub(crate) fn menu_items(
     ))
 }
 
+/// An item set up, none for one the front end leaves out.
+fn set_up(
+    site: &dyn Site,
+    post: &Post,
+    meta: &dyn Fn(&str) -> Vec<u8>,
+) -> Result<Option<NavMenuItem>, NotPorted> {
+    match item::setup(site, post, meta) {
+        Ok(item) => Ok(Some(item)),
+        Err(Skip::Invalid) => Ok(None),
+        Err(Skip::NotPorted) => Err(NotPorted),
+    }
+}
+
+/// Counts the items' `menu_order` from 1.
+fn number(items: &mut [NavMenuItem]) {
+    for (item, order) in items.iter_mut().zip(1..) {
+        item.post.menu_order = order;
+    }
+}
+
+/// `WP_Customize_Nav_Menu_Item_Setting::filter_wp_get_nav_menu_items()` of
+/// each item previewed over those of `menu`, then
+/// `sort_wp_get_nav_menu_items()`.
+fn preview(
+    site: &dyn Site,
+    menu: u64,
+    previewed: &[PreviewedItem],
+    items: &mut Vec<NavMenuItem>,
+) -> Result<(), NotPorted> {
+    for change in previewed {
+        let at = items.iter().position(|item| item.id == change.post.id);
+        let meta = |key: &str| {
+            let mut meta = change.meta.iter();
+            let found = meta.find(|(known, _)| *known == key);
+            found.map(|(_, value)| value.clone()).unwrap_or_default()
+        };
+        let item = match change.menu == Some(menu) {
+            true => set_up(site, &change.post, &meta)?,
+            false => None,
+        };
+        match (at, item) {
+            (Some(at), Some(item)) => {
+                items.splice(at..=at, [item]);
+            }
+            (Some(at), None) => {
+                items.remove(at);
+            }
+            (None, item) => items.extend(item),
+        }
+    }
+    items.sort_by_key(|item| item.post.menu_order);
+    number(items);
+    Ok(())
+}
+
 /// `to_blocks()` of the items under `parent`, serialized; `None` below the
 /// depth blocks nest to.
 fn to_blocks(items: &[NavMenuItem], parent: &[u8], depth: usize) -> Option<Vec<u8>> {
@@ -222,7 +282,11 @@ fn to_blocks(items: &[NavMenuItem], parent: &[u8], depth: usize) -> Option<Vec<u
     }
     let mut out = Vec::new();
     for item in items.iter().filter(|item| item.menu_item_parent == parent) {
-        let children = to_blocks(items, item.id.to_string().as_bytes(), depth + 1)?;
+        let children = to_blocks(
+            items,
+            item.id.cast_signed().to_string().as_bytes(),
+            depth + 1,
+        )?;
         let name = match children.is_empty() {
             true => "core/navigation-link",
             false => "core/navigation-submenu",

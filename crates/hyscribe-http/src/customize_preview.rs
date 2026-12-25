@@ -27,6 +27,7 @@ use hyscribe_phpser::{
     maybe_unserialize, wp_array_set,
 };
 use hyscribe_render::formatting::html_entity_decode_quotes;
+use hyscribe_write::posts::Context;
 use tokio::runtime::Handle;
 
 use crate::admin::customize::env::{directory_uris_of, support_args_of, support_in, supports_in};
@@ -40,10 +41,15 @@ use crate::{Site, now, sending, viewer::Viewer};
 const MAX_SETTINGS: usize = 1000;
 const MAX_JSON: usize = 1 << 20;
 
+pub(crate) mod menus;
+
 /// What the user needs to preview: `customize` maps to this.
 const CAPABILITY: &str = "edit_theme_options";
 
 const ROBOTS: &str = "noindex, nofollow, noarchive";
+
+/// Theme mods by their path in the mods array.
+type Patch = Vec<(Vec<String>, Value)>;
 
 /// The values laid over the options for one request.
 #[derive(Debug)]
@@ -54,17 +60,19 @@ pub(crate) struct Overlay {
     live: AtomicBool,
     chrome: Chrome,
     /// The theme mods the preview changed, by their path in the mods array.
-    patch: Vec<(Vec<String>, Value)>,
+    patch: Patch,
     /// The previewed Additional CSS.
     css: Option<Vec<u8>>,
+    /// The previewed menus and their items.
+    menus: menus::Previewed,
 }
 
 impl Overlay {
     fn new(
         values: HashMap<String, Vec<u8>>,
         chrome: Chrome,
-        patch: Vec<(Vec<String>, Value)>,
-        css: Option<Vec<u8>>,
+        (patch, css): (Patch, Option<Vec<u8>>),
+        menus: menus::Previewed,
     ) -> Self {
         Self {
             values,
@@ -72,7 +80,13 @@ impl Overlay {
             chrome,
             patch,
             css,
+            menus,
         }
+    }
+
+    /// The previewed menus and items, once the values apply.
+    pub(crate) fn menus(&self) -> Option<&menus::Previewed> {
+        self.is_live().then_some(&self.menus)
     }
 
     /// The previewed bytes of the option `name`, once the render began.
@@ -111,8 +125,13 @@ impl Overlay {
     }
 
     #[cfg(test)]
-    pub(crate) fn laid(values: HashMap<String, Vec<u8>>, patch: Vec<(Vec<String>, Value)>) -> Self {
-        Self::new(values, Chrome::default(), patch, None)
+    pub(crate) fn laid(values: HashMap<String, Vec<u8>>, patch: Patch) -> Self {
+        Self::new(
+            values,
+            Chrome::default(),
+            (patch, None),
+            menus::Previewed::default(),
+        )
     }
 
     /// The render begins: the values apply from here on.
@@ -476,12 +495,25 @@ async fn prepare(
     let job = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
         settings(&held, &viewer, handle, (&own, values))
     }));
-    let Ok(prepared) = job.await else {
-        return Ok(Overlay::new(HashMap::new(), chrome, Vec::new(), None));
+    let Ok((prepared, menus)) = job.await else {
+        let none = menus::Previewed::default();
+        return Ok(Overlay::new(
+            HashMap::new(),
+            chrome,
+            (Vec::new(), None),
+            none,
+        ));
     };
     let laid = lay(site, stylesheet, &prepared, &mut chrome);
     chrome.values = laid.shown;
-    Ok(Overlay::new(laid.options, chrome, laid.patch, laid.css))
+    chrome.values.extend(menus.shown.iter().cloned());
+    chrome.validities.extend(menus.validities.iter().cloned());
+    Ok(Overlay::new(
+        laid.options,
+        chrome,
+        (laid.patch, laid.css),
+        menus,
+    ))
 }
 
 fn nonces(site: &Site, viewer: &Viewer, stylesheet: &str) -> Vec<(&'static str, String)> {
@@ -511,6 +543,8 @@ fn nonces(site: &Site, viewer: &Viewer, stylesheet: &str) -> Vec<(&'static str, 
 struct Front<'a> {
     site: &'a Site,
     running: Option<&'a Running>,
+    /// Who previews, for the HTML an item's texts keep.
+    ctx: Context,
 }
 
 impl Front<'_> {
@@ -547,6 +581,10 @@ impl settings::Reads for Front<'_> {
     fn attachment(&self, _: u64) -> Option<settings::Attachment> {
         None
     }
+
+    fn context(&self) -> Context {
+        self.ctx.clone()
+    }
 }
 
 /// Whether a core setting's value is laid over what the page reads: what
@@ -581,13 +619,22 @@ fn settings(
     viewer: &Viewer,
     handle: Handle,
     (stylesheet, values): (&str, Vec<(String, Value)>),
-) -> Vec<Prepared> {
+) -> (Vec<Prepared>, menus::Previewed) {
     let running = site.running.as_ref();
     let mut prepared = Vec::new();
     if let Some(running) = running {
         theme_settings(site, running, viewer, &handle, &values, &mut prepared);
     }
-    let front = Front { site, running };
+    let ctx = Context {
+        user: viewer.seen.user,
+        can_publish: false,
+        home: site.home.clone().into(),
+        upload_host: Vec::new(),
+        unfiltered_html: viewer.can_now(site, handle.clone(), "unfiltered_html", 0),
+        constants: site.constants,
+        now: 0,
+    };
+    let front = Front { site, running, ctx };
     let chain = chain::Site {
         reads: &front,
         running,
@@ -625,14 +672,13 @@ fn settings(
             allowed,
         });
     }
+    let changed = menus::Previewed::new(&chain, &values, viewer.seen.user);
     if let Some(running) = running {
         let can = viewer.can_now(site, handle, CAPABILITY, 0);
         let allowed = can && !running.theme.theme_support("menus").is_empty();
         let locations = running.theme.menus();
         for (id, given) in &values {
-            let location = id
-                .strip_prefix("nav_menu_locations[")
-                .and_then(|rest| rest.strip_suffix(']'));
+            let location = crate::customize::menus::location(id);
             if !location.is_some_and(|name| locations.iter().any(|(known, _)| known == name)) {
                 continue;
             }
@@ -649,7 +695,7 @@ fn settings(
             });
         }
     }
-    prepared
+    (prepared, changed)
 }
 
 /// The settings a theme registered.
@@ -736,7 +782,7 @@ fn kept(value: &Value) -> Vec<u8> {
 struct Laid {
     options: HashMap<String, Vec<u8>>,
     shown: Vec<(String, Value)>,
-    patch: Vec<(Vec<String>, Value)>,
+    patch: Patch,
     css: Option<Vec<u8>>,
 }
 

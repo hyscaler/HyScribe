@@ -12,6 +12,7 @@ use hyscribe_ext::Request;
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value};
 
+use super::menus::{self, Menus};
 use super::settings::{self, Core, Problem, Reads, Sanitized, Update};
 use crate::extensions::Running;
 use crate::extensions::customize::Setting as ThemeSetting;
@@ -36,6 +37,7 @@ pub(crate) struct Site<'a> {
 /// callbacks.
 pub(crate) enum Setting<'a> {
     Core(&'static Core),
+    Menus(Menus),
     Theme(ThemeSetting, &'a Request),
 }
 
@@ -48,18 +50,11 @@ pub(crate) enum Lookup<'a> {
     Unported(&'static str),
 }
 
-/// The ids of settings PHP creates on demand, from the dynamic settings of
-/// the menus and the widgets.
+/// The ids of settings PHP creates on demand that are not ported: those of
+/// the widgets, and the posts made for a menu.
 fn dynamic(id: &str) -> bool {
     id == "nav_menus_created_posts"
-        || [
-            "nav_menu[",
-            "nav_menu_item[",
-            "nav_menu_locations[",
-            "sidebars_widgets[",
-        ]
-        .iter()
-        .any(|prefix| id.starts_with(prefix))
+        || id.starts_with("sidebars_widgets[")
         || id.starts_with("widget_") && id.contains('[')
 }
 
@@ -109,7 +104,7 @@ impl<'a> Site<'a> {
         if dynamic(id) || hooked {
             return Lookup::Unported("a dynamic setting");
         }
-        Lookup::Missing
+        menus::find(id, self.running).unwrap_or(Lookup::Missing)
     }
 
     /// `apply_filters( $hook, $value, ...$args )` over the extensions'
@@ -155,6 +150,7 @@ impl Setting<'_> {
     pub(crate) fn kind(&self) -> String {
         match self {
             Setting::Core(core) => core.kind_name().into(),
+            Setting::Menus(menus) => menus.kind().into(),
             Setting::Theme(setting, _) => setting.kind(),
         }
     }
@@ -163,7 +159,7 @@ impl Setting<'_> {
     pub(crate) fn update(&self) -> Update {
         match self {
             Setting::Core(core) => core.update,
-            Setting::Theme(..) => Update::Store,
+            Setting::Menus(_) | Setting::Theme(..) => Update::Store,
         }
     }
 
@@ -171,6 +167,7 @@ impl Setting<'_> {
     pub(crate) fn capability(&self) -> String {
         match self {
             Setting::Core(core) => core.capability.into(),
+            Setting::Menus(_) => menus::CAPABILITY.into(),
             Setting::Theme(setting, _) => setting.capability(),
         }
     }
@@ -180,6 +177,7 @@ impl Setting<'_> {
     pub(crate) fn supported(&self, site: &Site) -> bool {
         match self {
             Setting::Core(core) => core.supported(site.reads),
+            Setting::Menus(menus) => menus.supported(site.reads),
             Setting::Theme(setting, _) => {
                 let needs = setting.theme_supports();
                 let needs: Vec<&str> = needs.iter().map(String::as_str).collect();
@@ -190,8 +188,25 @@ impl Setting<'_> {
 
     /// `$setting->sanitize( $value )` of the setting `id`.
     pub(crate) fn sanitize(&self, site: &Site, id: &str, value: &Value) -> Sanitized {
+        let hook = format!("customize_sanitize_{id}");
+        let args = [Value::String(id.as_bytes().to_vec())];
         let core = match self {
             Setting::Core(core) => core,
+            Setting::Menus(menus) => {
+                let value = match menus.sanitize(site.reads, value) {
+                    Sanitized::Value(value)
+                        if value != Value::Bool(false) || *menus == Menus::Location =>
+                    {
+                        value
+                    }
+                    done => return done,
+                };
+                let given = (value, args.as_slice());
+                return match site.filtered(&hook, given, |value| menus.callback(value)) {
+                    Value::Null => Sanitized::Null,
+                    value => Sanitized::Value(value),
+                };
+            }
             Setting::Theme(setting, request) => {
                 return match setting.sanitize(request, value.clone()) {
                     Value::Null => Sanitized::Null,
@@ -199,8 +214,6 @@ impl Setting<'_> {
                 };
             }
         };
-        let hook = format!("customize_sanitize_{id}");
-        let args = [Value::String(id.as_bytes().to_vec())];
         let error = RefCell::new(None);
         let answered = site.filtered(&hook, (value.clone(), &args), |value| {
             match core.sanitize(site.reads, &value) {
@@ -250,13 +263,16 @@ impl Setting<'_> {
                     .map(|message| coded(message, &[]))
                     .collect()
             }
-            Setting::Core(core) => {
+            Setting::Core(_) | Setting::Menus(_) => {
                 let hook = format!("customize_validate_{id}");
                 let args = [value.clone(), Value::String(id.as_bytes().to_vec())];
-                let own = core.validate(site.reads, value);
+                let own = match self {
+                    Setting::Core(core) => core.validate(site.reads, value),
+                    _ => Vec::new(),
+                };
                 // `WP_Customize_Custom_CSS_Setting::validate()` returns its own
                 // errors before the parent's filters run.
-                if core.kind_name() == "custom_css" && !own.is_empty() {
+                if self.kind() == "custom_css" && !own.is_empty() {
                     return own
                         .into_iter()
                         .map(|(code, text)| (code.to_string(), text))

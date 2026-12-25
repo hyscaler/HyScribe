@@ -91,6 +91,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Loading a user's capabilities registers the post types of the request's extensions itself, so no caller can leave it out. Before, only hs-admin's screens and saves did, and a check made elsewhere (an extension's `auth::can`, its reads and status changes, the front end's private view) read a type with its own capabilities as one with a post's. Recorded against PHP in `reference/own-caps`
 - A post in the trash is checked by the status it was trashed from, as `map_meta_cap()` checks it, on the front end and in the login's reads too
+## 2026-12-25: Menus in the Customizer's save and preview
+
+- The settings `nav_menu_locations[...]`, `nav_menu[...]` and `nav_menu_item[...]` are saved over the Menus screen's own writes, in the order PHP's nested saves run, and laid over the menus a previewed page prints
+- Decided against PHP: `nav_menu_item[N]` set to `false` deletes a menu item only. PHP deletes any post with that ID, whoever asks, so a user who may edit the theme's options could delete a page they may not
+- Decided against PHP: a preview on a block theme without a navigation post shows the fallback but does not store it. PHP stores the post it makes of the unsaved menu, which every visitor then sees
 
 ## 2026-12-25: The Customizer's preview
 

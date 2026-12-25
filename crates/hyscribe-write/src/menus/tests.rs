@@ -700,3 +700,126 @@ fn absint_locations_normalizes_menu_ids() {
     assert_eq!(absint_locations(&raw), expected);
     assert!(absint_locations(&Value::Null).is_empty());
 }
+
+/// The Customizer's `auto_add` of a menu keeps the menus that are gone, and
+/// writes the option only where it changes.
+#[tokio::test]
+async fn customizer_auto_add_keeps_the_other_menus() {
+    rolled_back(async |write| {
+        let stored = async |write: &mut Write<'_>| {
+            let options = get_option(write, "nav_menu_options").await;
+            options.unwrap()
+        };
+        let listing = |menus: Vec<(Key, Value)>| {
+            Value::Array(vec![
+                (key("other"), Value::Int(9)),
+                (key("auto_add"), Value::Array(menus)),
+            ])
+        };
+        let seed = listing(vec![
+            (key("x"), Value::Int(7)),
+            (Key::Int(4), Value::Int(8)),
+        ]);
+        let saved = update_option(write, "nav_menu_options", &seed, None).await;
+        saved.unwrap();
+        // Neither changes the list, so its keys stay.
+        for (id, on) in [(7, true), (9, false)] {
+            set_auto_add(write, id, on).await.unwrap();
+            assert_eq!(stored(write).await, seed, "{id}");
+        }
+        set_auto_add(write, 9, true).await.unwrap();
+        let numbered = |menus: &[i64]| {
+            let menus = menus.iter().map(|menu| Value::Int(*menu));
+            (0..).map(Key::Int).zip(menus).collect::<Vec<_>>()
+        };
+        assert_eq!(stored(write).await, listing(numbered(&[7, 8, 9])));
+        set_auto_add(write, 8, false).await.unwrap();
+        assert_eq!(stored(write).await, listing(numbered(&[7, 9])));
+
+        // One that lists none yet gets a list, even an empty one.
+        let first = Value::String(b"text".to_vec());
+        for (held, kept) in [
+            (Value::Array(vec![]), vec![]),
+            (Value::Array(vec![(key("auto_add"), Value::Null)]), vec![]),
+            (first.clone(), vec![(Key::Int(0), first)]),
+        ] {
+            let saved = update_option(write, "nav_menu_options", &held, None).await;
+            saved.unwrap();
+            set_auto_add(write, 9, false).await.unwrap();
+            let mut expected = kept;
+            expected.push((key("auto_add"), Value::Array(vec![])));
+            assert_eq!(stored(write).await, Value::Array(expected));
+        }
+        let text = Value::Array(vec![(key("auto_add"), Value::Int(1))]);
+        let saved = update_option(write, "nav_menu_options", &text, None).await;
+        saved.unwrap();
+        let refused = set_auto_add(write, 9, true).await;
+        assert!(matches!(refused, Err(Error::Unported(_))));
+    })
+    .await;
+}
+
+/// A menu the Customizer saves keeps the description and parent it gives,
+/// which its value then shows, and an item it saves as a draft is one.
+#[tokio::test]
+async fn customizer_menus_have_a_description_and_a_parent() {
+    rolled_back(async |write| {
+        let main = add_menu(write, b"Main").await;
+        let about = Some((&br"It\'s about"[..], main.cast_signed()));
+        let side = save_menu(write, 0, b"Side", about).await.unwrap();
+        set_auto_add(write, side.cast_signed(), true).await.unwrap();
+        let shown = |name: &str, description: &str, parent: u64, auto_add: bool| {
+            Value::Array(vec![
+                (key("name"), Value::String(name.into())),
+                (key("description"), Value::String(description.into())),
+                (key("parent"), id_value(parent)),
+                (key("auto_add"), Value::Bool(auto_add)),
+            ])
+        };
+        let side_id = side.cast_signed();
+        let value = customized_menu(write, side_id).await.unwrap();
+        assert_eq!(value, shown("Side", "It's about", main, true));
+        let value = customized_menu(write, main.cast_signed()).await.unwrap();
+        assert_eq!(value, shown("Main", "", 0, false));
+        for gone in [-1, 0, MISSING.cast_signed()] {
+            let value = customized_menu(write, gone).await.unwrap();
+            assert_eq!(value, shown("", "", 0, false), "{gone}");
+        }
+
+        let ctx = admin();
+        let link = custom("Link", "http://example.test/link", 0, true);
+        let id = add_item(write, &ctx, side_id, &link).await;
+        let status = |item: &MenuItem| {
+            let args = item.args(None);
+            args.get_str("menu-item-status").unwrap().to_php_string()
+        };
+        assert_eq!(status(&link), b"publish");
+        let draft = MenuItem {
+            publish: false,
+            draft: true,
+            ..link
+        };
+        let saved = wp_update_nav_menu_item(write, &ctx, (side_id, id.cast_signed()), &draft);
+        assert_eq!(saved.await.unwrap(), id);
+        assert_eq!(post_row(write, id).await.status, "draft");
+        assert_eq!(status(&draft), b"draft");
+    })
+    .await;
+}
+
+/// The filters before a save leave an item's texts as they leave a post's.
+#[test]
+fn item_texts_are_filtered_as_a_post_s_are() {
+    let given = |text: &str| text.as_bytes().to_vec();
+    let texts = (
+        given("It's <b>b</b><script>x</script>"),
+        given("<i>t</i> \\ \"q\""),
+        given("<p>d</p><script>x</script>"),
+    );
+    let clean = (
+        given("It's <b>b</b>"),
+        given("<i>t</i> \\ \"q\""),
+        given("<p>d</p>"),
+    );
+    assert_eq!(save_pre(&admin(), texts), clean);
+}

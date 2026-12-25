@@ -779,6 +779,91 @@ async fn core_previews_are_php_s() {
     );
 }
 
+/// The menus the preview shows for each request of
+/// `reference/customize-preview/menus.list`: those at the theme's locations
+/// and the first with items, `reference/customize-preview/menus-golden.sh`.
+#[tokio::test(flavor = "multi_thread")]
+async fn menu_previews_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let menus = include_str!("../../../../../../reference/writes/customize-menus.sql");
+    // The oracle's: a term's two IDs are the same.
+    let menus = menus
+        .replace("(811, 80", "(801, 80")
+        .replace("(812, 80", "(802, 80");
+    let menus = menus
+        .replace(", 811, 0)", ", 801, 0)")
+        .replace(", 812, 0)", ", 802, 0)");
+    let note = "INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'menus', 'on');";
+    let world = world_over(&format!("{menus}{note}"), true).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let cases = include_str!("../../../../../../reference/customize-preview/menus.list");
+    let golden = include_str!("../../../../tests/golden/customize-preview-menus.tsv");
+    let cases = cases.lines().filter(|line| !line.starts_with('#'));
+    let shown = |page: &str| {
+        let flat = page.replace('\n', "~");
+        let menus = flat.split("<!--menu-->").skip(1);
+        let menus = menus.map(|menu| match menu.split("<!--/menu-->").next().unwrap() {
+            "" => "-".to_string(),
+            menu => menu.to_string(),
+        });
+        menus.collect::<Vec<_>>().join("\t")
+    };
+    let mut stored = String::new();
+    let mut failures = Vec::new();
+    assert_eq!(cases.clone().count(), golden.lines().count());
+    for (case, line) in cases.zip(golden.lines()) {
+        let (name, customized) = case.split_once('\t').unwrap();
+        let response = world.preview_at("x=1", &admin, customized, &nonce).await;
+        let ours = format!("{name}\t{}", shown(&page_of(response).await));
+        if name == "none" {
+            stored = line.to_string();
+        }
+        if ours != line {
+            failures.push(format!("{ours}\n{line}\n"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // Nobody else sees them, and nothing is stored.
+    let page = page_of(world.get("/", "").await).await;
+    assert_eq!(format!("none\t{}", shown(&page)), stored);
+}
+
+/// A block theme's navigation shows the previewed menu where the site has no
+/// navigation post, and the post it would make of it is not stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_previewed_menu_makes_no_navigation_post() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = block_world().await;
+    let writer = hyscribe_db::Writer::open(&world.db, hyscribe_config::Mode::Primary).await;
+    let mut site = (*world.site).clone().with_writer(writer.unwrap());
+    // The oracle's pages decline the fallback this is about.
+    site.hooks = Arc::new(());
+    let world = World {
+        site: Arc::new(site),
+        ..world
+    };
+    let admin = world.login("admin").await;
+    let nonce = nonce_of(&world.site, &admin, 1, "preview-customize_twentytwentyfive").await;
+    let unsaved = r#"{"nav_menu[-5]":{"name":"Unsaved"},"nav_menu_item[-6]":{"type":"custom","title":"Unsaved link","url":"http://example.test/unsaved","nav_menu_term_id":-5}}"#;
+    let label = "<span class=\"wp-block-navigation-item__label\">Unsaved link</span>";
+    let page = page_of(world.preview_at("x=1", &admin, unsaved, &nonce).await).await;
+    assert!(page.contains(label), "{page}");
+    let db = hyscribe_db::Db::connect(&world.db).await.unwrap();
+    let posts = hyscribe_model::PostQuery {
+        post_types: vec!["wp_navigation".into()],
+        limit: 5,
+        ..Default::default()
+    };
+    assert_eq!(db.posts(&posts).await.unwrap(), []);
+    let page = page_of(world.get("/", "").await).await;
+    assert!(!page.contains(label), "{page}");
+    let made = db.posts(&posts).await.unwrap();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].title, b"Main");
+}
+
 /// What PHP answers each request of `reference/customize-preview/cases.list`
 /// with: the status, the preview's headers, the refusal and the value the
 /// page prints, `reference/customize-preview/golden.sh`.

@@ -55,7 +55,9 @@ $cz_theme = function ( $wp_customize ) {
 
 // The answer with what depends on the run masked.
 $cz_mask = function ( $text ) {
-	return preg_replace( '/"next_changeset_uuid":"[0-9a-f-]{36}"/', '"next_changeset_uuid":"%uuid%"', $text );
+	$text = preg_replace( '/"next_changeset_uuid":"[0-9a-f-]{36}"/', '"next_changeset_uuid":"%uuid%"', $text );
+	// A new menu's or item's ID: those of customize-menus.sql and the cases are fixed.
+	return preg_replace( '/"(term_id|post_id)":(?!(?:801|802|900|901|2|800\d|8900),)\d+/', '"$1":%id%', $text );
 };
 
 // admin-ajax.php's customize_save over `$fields`: the answer it printed.

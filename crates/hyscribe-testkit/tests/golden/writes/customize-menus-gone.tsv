@@ -1,0 +1,100 @@
+# The rows PHP WordPress writes for the action customize-menus-gone (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-25 03:07:34 to 2026-12-25 03:07:34 UTC.
+# %wp_posts:1% is 8001.
+# %wp_posts:2% is 8002.
+# %wp_posts:3% is 8003.
+# %wp_posts:4% is 8004.
+# %wp_posts:5% is 8005.
+# %wp_posts:6% is 8013.
+# %wp_postmeta:1% is 463.
+# %wp_postmeta:2% is 464.
+# %wp_postmeta:3% is 465.
+# %wp_postmeta:4% is 466.
+# %wp_postmeta:5% is 467.
+# %wp_postmeta:6% is 468.
+# %wp_postmeta:7% is 469.
+# %wp_postmeta:8% is 470.
+# %wp_postmeta:9% is 471.
+# %wp_postmeta:10% is 472.
+# %wp_postmeta:11% is 473.
+# %wp_postmeta:12% is 474.
+# %wp_postmeta:13% is 475.
+# %wp_postmeta:14% is 476.
+# %wp_postmeta:15% is 477.
+# %wp_postmeta:16% is 478.
+# %wp_postmeta:17% is 479.
+# %wp_postmeta:18% is 480.
+# %wp_postmeta:19% is 481.
+# %wp_postmeta:20% is 482.
+# %wp_postmeta:21% is 483.
+# %wp_postmeta:22% is 484.
+# %wp_postmeta:23% is 485.
+# %wp_postmeta:24% is 486.
+# %wp_postmeta:25% is 487.
+# %wp_postmeta:26% is 488.
+# %wp_postmeta:27% is 489.
+# %wp_postmeta:28% is 490.
+# %wp_postmeta:29% is 491.
+# %wp_postmeta:30% is 492.
+# %wp_postmeta:31% is 493.
+# %wp_postmeta:32% is 494.
+# %wp_postmeta:33% is 495.
+# %wp_postmeta:34% is 496.
+# %wp_postmeta:35% is 497.
+# %wp_postmeta:36% is 498.
+# %wp_postmeta:37% is 499.
+# %wp_postmeta:38% is 500.
+# %wp_postmeta:39% is 501.
+# %wp_postmeta:40% is 502.
+# %wp_postmeta:41% is 503.
+# %wp_postmeta:42% is 504.
+# %wp_terms:1% is 801.
+# %wp_terms:2% is 802.
+# %wp_terms:3% is 803.
+# %wp_term_taxonomy:1% is 811.
+# %wp_term_taxonomy:2% is 812.
+# %wp_term_taxonomy:3% is 813.
+# %wp_options:1% is 289.
+# %wp_options:2% is 290.
+wp_options	fresh_site	~	option_value	1	0
+wp_postmeta	%wp_postmeta:41%	+	meta_id	%wp_postmeta:41%
+wp_postmeta	%wp_postmeta:41%	+	meta_key	_wp_trash_meta_status
+wp_postmeta	%wp_postmeta:41%	+	meta_value	publish
+wp_postmeta	%wp_postmeta:41%	+	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:42%	+	meta_id	%wp_postmeta:42%
+wp_postmeta	%wp_postmeta:42%	+	meta_key	_wp_trash_meta_time
+wp_postmeta	%wp_postmeta:42%	+	meta_value	%unix%
+wp_postmeta	%wp_postmeta:42%	+	post_id	%wp_posts:6%
+wp_posts	%wp_posts:6%	+	ID	%wp_posts:6%
+wp_posts	%wp_posts:6%	+	comment_count	0
+wp_posts	%wp_posts:6%	+	comment_status	closed
+wp_posts	%wp_posts:6%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:6%
+wp_posts	%wp_posts:6%	+	menu_order	0
+wp_posts	%wp_posts:6%	+	ping_status	closed
+wp_posts	%wp_posts:6%	+	pinged	
+wp_posts	%wp_posts:6%	+	post_author	1
+wp_posts	%wp_posts:6%	+	post_content	{\n    "nav_menu[900]": {\n        "value": {\n            "name": "Ghost"\n        },\n        "type": "nav_menu",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    },\n    "nav_menu[901]": {\n        "value": false,\n        "type": "nav_menu",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    }\n}
+wp_posts	%wp_posts:6%	+	post_content_filtered	
+wp_posts	%wp_posts:6%	+	post_date	%now%
+wp_posts	%wp_posts:6%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:6%	+	post_excerpt	
+wp_posts	%wp_posts:6%	+	post_mime_type	
+wp_posts	%wp_posts:6%	+	post_modified	%now%
+wp_posts	%wp_posts:6%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:6%	+	post_name	c0ffee00-0000-4000-8000-000000000210
+wp_posts	%wp_posts:6%	+	post_parent	0
+wp_posts	%wp_posts:6%	+	post_password	
+wp_posts	%wp_posts:6%	+	post_status	trash
+wp_posts	%wp_posts:6%	+	post_title	
+wp_posts	%wp_posts:6%	+	post_type	customize_changeset
+wp_posts	%wp_posts:6%	+	to_ping	
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	count	0
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	description	
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	parent	0
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	taxonomy	nav_menu
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	term_id	%wp_terms:3%
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	term_taxonomy_id	%wp_term_taxonomy:3%
+wp_terms	%wp_terms:3%	+	name	Ghost
+wp_terms	%wp_terms:3%	+	slug	ghost
+wp_terms	%wp_terms:3%	+	term_group	0
+wp_terms	%wp_terms:3%	+	term_id	%wp_terms:3%

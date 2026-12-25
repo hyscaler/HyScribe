@@ -1,0 +1,20 @@
+# name	customized
+# Each case is a POST of the Customizer frame as the administrator with a valid nonce, over the menus of reference/writes/customize-menus.sql.
+none	{}
+rename	{"nav_menu[801]":{"name":"Zed & <b>co</b>"}}
+menu-deleted	{"nav_menu[801]":false}
+menu-refused	{"nav_menu[801]":"text"}
+location	{"nav_menu_locations[primary]":802}
+location-none	{"nav_menu_locations[primary]":0}
+new	{"nav_menu_item[-7]":{"menu_item_parent":-6,"position":2,"classes":"a b!","xfn":"me","target":"_blank","attr_title":"Tip","description":"Said","type":"custom","title":"Child","url":"http://example.test/child","nav_menu_term_id":-5},"nav_menu_item[-6]":{"type":"post_type","object":"page","object_id":2,"title":"Sample Page","nav_menu_term_id":-5,"position":1},"nav_menu_locations[primary]":-5,"nav_menu[-5]":{"name":"Another"}}
+new-empty	{"nav_menu_locations[primary]":-5,"nav_menu[-5]":{"name":"Another"}}
+item-changed	{"nav_menu_item[8002]":{"type":"custom","title":"Changed","url":"http://example.test/changed","nav_menu_term_id":801,"position":5,"menu_item_parent":0,"classes":"x y"}}
+item-moved	{"nav_menu_locations[footer]":802,"nav_menu_item[8002]":{"type":"custom","title":"Moved","url":"http://example.test/moved","nav_menu_term_id":802,"position":0}}
+item-deleted	{"nav_menu_item[8001]":false,"nav_menu_item[8003]":false}
+item-draft	{"nav_menu_item[8004]":{"type":"custom","title":"Draft","url":"http://example.test/draft","nav_menu_term_id":801,"position":4,"status":"draft"}}
+item-invalid	{"nav_menu_item[8004]":{"type":"custom","title":"Out","url":"http://example.test/out","nav_menu_term_id":801,"position":4,"_invalid":true}}
+item-url	{"nav_menu_item[8004]":{"type":"custom","title":"Bad","url":"javascript:alert(1)","nav_menu_term_id":801,"position":4}}
+item-page	{"nav_menu_item[8001]":{"type":"post_type","object":"page","object_id":2,"title":"","url":"http://example.test/ignored","nav_menu_term_id":801,"position":1}}
+item-category	{"nav_menu_item[-1]":{"type":"taxonomy","object":"category","object_id":1,"title":"Sorted","url":"","nav_menu_term_id":802,"position":3},"nav_menu_locations[footer]":802}
+item-markup	{"nav_menu_item[-1]":{"position":9,"classes":["one","two"],"description":"<p>P</p><script>y</script>","attr_title":"<i>t</i>","type":"custom","title":"A <b>link</b> <script>x</script> \\ it's \"q\"","url":"http://example.test/a?b=1&c=2","nav_menu_term_id":801}}
+item-orphan	{"nav_menu_item[-1]":{"type":"custom","title":"Orphan","url":"http://example.test/orphan","nav_menu_term_id":0,"position":1},"nav_menu_item[-2]":{"type":"custom","title":"Lost","url":"http://example.test/lost","nav_menu_term_id":-9,"position":1}}

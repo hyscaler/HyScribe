@@ -54,6 +54,8 @@ The decision, the stages and the preview's security rules below.
 
 ### What stays out
 
+A menu item's setting set to `false` deletes a menu item only: PHP deletes whatever post has the ID, without that post's own capability.
+
 Scheduled changesets, a changeset of another user (PHP lets anyone who may customize go on from and publish it; here only its author does) and its takeover, autosaves and a changeset that holds them, previewing another theme (and `customize_stashed_theme_mods`), the Themes panel, preview links for other people, starter content, `customize_load_themes`, and Customizer controls that load external services. Each answers 501 or is absent, and is listed in docs/operators/not-supported.md when its stage ships.
 
 ### Size of each stage

@@ -19,7 +19,7 @@ use crate::admin::tests::{SAVES, page_of, session_nonce};
 
 /// The install with the test extension, built from `manifest`, active, and
 /// user 1's cookies.
-async fn active(
+pub(super) async fn active(
     dir: &Path,
     manifest: &str,
 ) -> (Arc<Site>, String, tempfile::TempDir, Database, Writer) {
@@ -44,7 +44,7 @@ async fn active(
 }
 
 /// `ext_hooks` set to `state`.
-async fn hooks(writer: &Writer, state: &str) {
+pub(super) async fn hooks(writer: &Writer, state: &str) {
     let mut write = writer.begin().await.unwrap();
     let state = Value::String(state.as_bytes().to_vec());
     update_option(&mut write, "ext_hooks", &state, None)

@@ -202,33 +202,31 @@ async fn preprocess(steps: &mut Steps<'_, '_, DbError>, comment: &mut NewComment
     if !fired(HOOK) {
         return;
     }
-    let data = fired::given(comment, false);
+    let data = fired::given(comment, Vec::new());
     let filter =
         async |w: &mut Write<'_>| Ok::<_, DbError>(apply_filters(w, HOOK, data, Vec::new()));
     fired::preprocessed(comment, &steps.run(filter).await);
 }
 
 /// `apply_filters( 'pre_comment_approved', $approved, $commentdata )`, the
-/// end of `wp_allow_comment()`: `approved` as PHP hands it, `0` and `1` as
-/// numbers, and the comment's data with the commenter's IP address but not
-/// its email address. An answer that is none of the statuses
+/// end of `wp_check_comment_data()`: `approved` as PHP hands it, `0` and `1`
+/// as numbers, and the comment's data with the commenter's IP address but
+/// not its email address, and with `first`, the approval before the fields
+/// were filtered, on the second call. An answer that is none of the statuses
 /// [`fired::status`] reads leaves the status as it was; a `WP_Error` does
 /// not cross to an extension, so none refuses the comment.
 async fn pre_approved(
     steps: &mut Steps<'_, '_, DbError>,
     comment: &NewComment,
     approved: String,
+    first: Option<&str>,
 ) -> String {
     const HOOK: &str = "pre_comment_approved";
     if !fired(HOOK) {
         return approved;
     }
-    let status = match approved.as_str() {
-        "0" => Value::Int(0),
-        "1" => Value::Int(1),
-        other => Value::String(other.as_bytes().to_vec()),
-    };
-    let data = fired::given(comment, true);
+    let status = fired::status_value(&approved);
+    let data = fired::given(comment, fired::added(comment, first));
     let filter =
         async |w: &mut Write<'_>| Ok::<_, DbError>(apply_filters(w, HOOK, status, vec![data]));
     let answer = steps.run(filter).await;
@@ -238,8 +236,9 @@ async fn pre_approved(
 /// `wp_new_comment()` with `$wp_error`, from the point where the request's
 /// IP address and user agent are in `comment`: `preprocess_comment` run
 /// before any of its checks, the parent kept only if it
-/// is approved or held, the approval decided, the fields filtered, then
-/// inserted. A duplicate or a flood is refused and writes nothing.
+/// is approved or held, the approval decided, the fields filtered, the
+/// approval decided again unless it is trash or spam, then inserted. A
+/// duplicate or a flood is refused and writes nothing.
 pub async fn new_comment(
     write: &mut Write<'_>,
     context: Context<'_>,
@@ -283,9 +282,12 @@ pub async fn new_comment(
     .filter(!commenter.unfiltered_html, context.home, balance);
     let approved = match approved.as_str() {
         "trash" | "spam" => approved,
-        _ => allow::check_comment_data(&mut steps, context, &comment, commenter).await,
+        _ => {
+            let first = Some(approved.as_str());
+            allow::check_comment_data(&mut steps, context, &comment, commenter, first).await
+        }
     };
-    comment.approved = Some(pre_approved(&mut steps, &comment, approved).await);
+    comment.approved = Some(approved);
     let id = insert(&mut steps, context, &comment).await;
     if fired("comment_post") {
         let args = fired::comment_post(id, &comment);
@@ -308,7 +310,7 @@ pub async fn allow_and_insert_comment(
         Ok(approved) => approved,
         Err(refused) => return steps.finish(Ok(Err(refused))),
     };
-    comment.approved = Some(pre_approved(&mut steps, &comment, approved).await);
+    comment.approved = Some(approved);
     let id = filtered_insert(&mut steps, context, comment, commenter.unfiltered_html).await;
     steps.finish(Ok(Ok(id)))
 }

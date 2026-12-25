@@ -738,6 +738,31 @@ fn an_extension_s_script_modules_print_in_the_footer() {
     assert!(!without.contains("ext/admin"));
 }
 
+/// The sites a screen's scripts and styles come from are hinted before its
+/// styles, as core's `admin_print_styles` callback of priority 1 does; a
+/// screen of local ones has no hint.
+#[test]
+fn the_sites_of_a_screen_s_assets_are_hinted_before_its_styles() {
+    let queue = |assets: &mut Assets| {
+        assets.register_style("far", "https://css.test/a.css", "1");
+        assets.enqueue_style("far");
+        assets.register_script("far", "https://js.test/a.js", &[], "1");
+        assets.enqueue_script("far");
+    };
+    let extras = Extras {
+        assets: Some(&queue),
+        ..Extras::default()
+    };
+    let help = page(&[], "", "");
+    let html = admin_page_with(&site(), &help, &Browser::default(), &extras).unwrap();
+    let hints = "<link rel='dns-prefetch' href='//js.test' />\n\
+                 <link rel='dns-prefetch' href='//css.test' />\n";
+    let (before, after) = html.split_once(hints).unwrap();
+    assert!(!before.contains("rel='stylesheet'"), "{before}");
+    assert!(after.contains("https://css.test/a.css?ver=1"));
+    assert!(!render(&site(), &help).contains("dns-prefetch"));
+}
+
 /// A module the screen's file enqueued, which an extension enqueued too, is
 /// queued once, so it prints once.
 #[test]

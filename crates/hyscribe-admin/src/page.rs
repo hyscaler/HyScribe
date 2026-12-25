@@ -9,7 +9,7 @@ use hyscribe_phpser::{
     Key, Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, parse_str,
 };
 use hyscribe_render::head::{
-    A11Y_REGIONS, PageModule, admin_script_modules, emoji_detection_script, json_hex_tag,
+    A11Y_REGIONS, PageModule, admin_script_modules, emoji_detection_script, hints, json_hex_tag,
 };
 use hyscribe_render::kses::wp_kses_post;
 use hyscribe_render::post::sanitize_html_class;
@@ -555,6 +555,10 @@ pub(crate) fn page_with_menu(
         &[],
         Vec::new(),
     ));
+    let sources = assets.queued_sources();
+    let sources = sources.iter().map(String::as_str);
+    let hosts = hints::unique_hosts(sources, urls.site_url().as_bytes());
+    out.extend(hints::resource_hints(&hosts, ("admin_print_styles", 1)));
     out.extend(assets.print_admin_styles(urls));
     match look {
         Look::Block => out.extend(site.font_faces(true)),

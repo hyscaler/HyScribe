@@ -34,6 +34,17 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A revocation that cannot be written stops no other, an index that expires more than 8 days ahead is refused, a registry signature needs the kept index, and the registry's files, revocations, activations and deletions take turns with operating system locks (ADR 0024)
 - Package file names and extension ids that Windows reads as devices, or trims, are refused on every platform
 
+## 2026-12-25: Differences from PHP found by reading the joined work
+
+- Deleting an attachment took the theme's `custom_logo` mod for the site's logo even where a Site Logo is stored, so deleting an unused image could remove another file's Site Logo. A stored Site Logo now answers for the mod as in PHP (`_override_custom_logo_theme_mod()`): the logo, the header text and the Site Logo go only with the file the site shows. The case that answered 501 (the logo as the theme's last mod) is served
+- A style an extension enqueues before the page begins (in `init` or `wp_loaded`) is in the style queue from then on: `assets::is` answers `enqueued` for it and what it needs, `assets::dequeue` takes it out with what only it needed, and one enqueued before its registration is queued by it, as `$wp_styles` does. Before, such a style printed whatever was dequeued, and one dequeued on the page left what it needed behind. Printing it holds for every SDK version, as leaving it out was a difference from PHP
+- The other sites queued scripts and styles come from are hinted with `dns-prefetch`, on pages and on hs-admin screens, and given to `wp_resource_hints` as `wp_dependencies_unique_hosts()` gives them. Remote assets (ADR 0040) printed without a hint
+- `pre_comment_approved` runs a second time on the cleaned text of a comment `wp_new_comment()` makes, unless the first answer was spam or trash, and that answer is stored, as in PHP. An extension that decides by the text sees the text that is stored
+- An address change (`hyscribe search-replace`) left a whole serialized value as it was when a string nested in it does not decode, even one that does not hold the old address. Such a string is now kept as it is and the rest of the value rewritten
+- `admin_init` fires once a request: an Ajax answer that reads the rows again fired it twice, and the login screen and the feeds fired it with a site icon to print and took a logged in reader for a visitor from there on
+- Three corrections of the same release reach extensions of every SDK version, SDK 0.9 included, because each corrects a difference from PHP and no call changes its meaning: `init` fires on every request, a REST callback's null answer has an empty body, and a style enqueued before the page prints with it
+- The first page after a theme switch, which follows the switch up, applies an extension's `wp_theme_json_data_theme` and `wp_theme_json_data_user` filters like every page after it
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

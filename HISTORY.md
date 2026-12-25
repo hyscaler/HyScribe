@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Menus in the Customizer's save and preview
+
+- The settings `nav_menu_locations[...]`, `nav_menu[...]` and `nav_menu_item[...]` are saved over the Menus screen's own writes, in the order PHP's nested saves run, and laid over the menus a previewed page prints
+- Decided against PHP: `nav_menu_item[N]` set to `false` deletes a menu item only. PHP deletes any post with that ID, whoever asks, so a user who may edit the theme's options could delete a page they may not
+
 ## 2026-12-25: The Customizer's preview
 
 - Core's settings are previewed through the table the save uses, each held to its capability and theme supports and sanitized as PHP's preview shows (`sanitize_option()` for the options, the text decoded again for the frame), so the site title, tagline, homepage settings, colors, header and background, menu locations and Additional CSS reach the page. The values apply from the first query, never to a feed, REST, the page cache or a write, so a previewed `page_on_front` chooses the page asked for

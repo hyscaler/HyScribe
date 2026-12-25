@@ -482,6 +482,18 @@ impl Theme for TestTheme {
                     let args = [Value::Json(args.into())];
                     page.extend(template::print("wp_nav_menu", &args).map_err(why)?);
                 }
+                // A site that asks for menus gets those at its locations, and
+                // the first, as `reference/customize-preview/menus.php` prints them.
+                if options::get("ext_note").map_err(why)? == Some(Value::Text("menus".into())) {
+                    for location in ["primary", "footer", ""] {
+                        let args = format!(r#"{{"theme_location":"{location}","fallback_cb":false}}"#);
+                        page.extend_from_slice(b"<!--menu-->");
+                        page.extend(
+                            template::print("wp_nav_menu", &[Value::Json(args)]).map_err(why)?,
+                        );
+                        page.extend_from_slice(b"<!--/menu-->");
+                    }
+                }
                 // Asked to by a mod, it sets and removes its mods.
                 if theme::get_mod("oracle_write", None).map_err(why)? == Some(Value::Bool(true)) {
                     let written = (

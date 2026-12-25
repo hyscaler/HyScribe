@@ -88,10 +88,8 @@ fn item_from(value: &Value, originals: &[NavMenuItem]) -> Option<NavMenuItem> {
     };
     let text = |name: &str| get(name).map(Value::to_php_string).unwrap_or_default();
     let flag = |name: &str| get(name).is_some_and(|value| !value.is_empty());
-    let id = u64::try_from(get("ID").map_or(0, Value::to_int)).unwrap_or_default();
-    let db_id = get("db_id").map_or(id, |db_id| {
-        u64::try_from(db_id.to_int()).unwrap_or_default()
-    });
+    let id = get("ID").map_or(0, Value::to_int).cast_unsigned();
+    let db_id = get("db_id").map_or(id, |db_id| db_id.to_int().cast_unsigned());
     let menu_order = get("menu_order").map(Value::to_int);
     let mut post = match originals.iter().find(|item| item.id == id) {
         Some(item) => item.post.clone(),

@@ -214,6 +214,13 @@ struct Primed {
 }
 
 impl Reads<'_> {
+    /// The menus a Customizer preview changes, where `taxonomy` is theirs.
+    fn menus_of(&self, taxonomy: &str) -> Option<&crate::customize_preview::menus::Previewed> {
+        self.site
+            .previewed_menus()
+            .filter(|_| taxonomy == "nav_menu")
+    }
+
     /// `current_user_can( $cap, $id )`, false for a visitor.
     fn viewer_can(&self, cap: &str, id: u64) -> bool {
         let can = |viewer: &crate::viewer::Viewer| {
@@ -591,7 +598,17 @@ impl RenderSite for Reads<'_> {
     }
 
     fn taxonomy_terms(&self, taxonomy: &str) -> Vec<Term> {
-        self.wait(self.site.db.taxonomy_terms(taxonomy))
+        let terms = self.wait(self.site.db.taxonomy_terms(taxonomy));
+        match self.menus_of(taxonomy) {
+            Some(menus) => menus.over(terms),
+            None => terms,
+        }
+    }
+
+    fn previewed_items(&self) -> &[hyscribe_render::site::PreviewedItem] {
+        self.site
+            .previewed_menus()
+            .map_or(&[], |menus| menus.items.as_slice())
     }
 
     fn term_posts(&self, taxonomy: &str) -> Vec<(u64, u64)> {
@@ -645,6 +662,10 @@ impl RenderSite for Reads<'_> {
     }
 
     fn term(&self, id: u64, taxonomy: &str) -> Option<Term> {
+        let previewed = self.menus_of(taxonomy).and_then(|menus| menus.menu(id));
+        if let Some(menu) = previewed {
+            return menu.cloned();
+        }
         self.memo(&self.term, (id, taxonomy.to_string()), || {
             self.wait(self.site.db.term(id, taxonomy))
         })

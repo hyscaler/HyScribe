@@ -895,6 +895,13 @@ impl Site {
         self.overlay.get().and_then(customize_preview::Overlay::css)
     }
 
+    /// The menus and items a preview changes, once the render began.
+    pub(crate) fn previewed_menus(&self) -> Option<&customize_preview::menus::Previewed> {
+        self.overlay
+            .get()
+            .and_then(customize_preview::Overlay::menus)
+    }
+
     /// Whether a preview's values are laid over the options now.
     pub(crate) fn previewed_live(&self) -> bool {
         self.overlay

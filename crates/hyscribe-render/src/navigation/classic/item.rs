@@ -78,9 +78,12 @@ pub(super) enum Skip {
 /// `false` of an archive without one) and its `type_label`.
 type Target = (Vec<u8>, Option<Vec<u8>>, Vec<u8>);
 
-/// `wp_setup_nav_menu_item()` of `post`.
-pub(super) fn setup(site: &dyn Site, post: &Post) -> Result<NavMenuItem, Skip> {
-    let meta = |key: &str| site.post_meta(post.id, key).unwrap_or_default();
+/// `wp_setup_nav_menu_item()` of `post` with its `meta`.
+pub(super) fn setup(
+    site: &dyn Site,
+    post: &Post,
+    meta: &dyn Fn(&str) -> Vec<u8>,
+) -> Result<NavMenuItem, Skip> {
     let kind = meta("_menu_item_type");
     let object = meta("_menu_item_object");
     let object_id = meta("_menu_item_object_id");
@@ -115,7 +118,7 @@ pub(super) fn setup(site: &dyn Site, post: &Post) -> Result<NavMenuItem, Skip> {
         target: meta("_menu_item_target"),
         attr_title: hooks.nav_menu_attr_title(title_format(&post.excerpt)),
         description: hooks.nav_menu_description(title_format(&description)),
-        classes: stored_classes(site, post),
+        classes: stored_classes(meta("_menu_item_classes")),
         xfn: meta("_menu_item_xfn"),
         type_label,
         post: post.clone(),
@@ -190,10 +193,7 @@ fn taxonomy(site: &dyn Site, name: &str, id: i64) -> Result<Target, Skip> {
 }
 
 /// `(array) get_post_meta( $id, '_menu_item_classes', true )`.
-fn stored_classes(site: &dyn Site, post: &Post) -> Vec<Vec<u8>> {
-    let stored = site
-        .post_meta(post.id, "_menu_item_classes")
-        .unwrap_or_default();
+fn stored_classes(stored: Vec<u8>) -> Vec<Vec<u8>> {
     match maybe_unserialize(&stored) {
         Maybe::Value(Value::Array(items)) => items
             .iter()

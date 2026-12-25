@@ -108,6 +108,18 @@ pub struct NavMenuItem {
     pub extra: Vec<(hyscribe_phpser::Key, hyscribe_phpser::Value)>,
 }
 
+/// A menu's item as the Customizer's preview changes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PreviewedItem {
+    /// The menu it is in, none for an item deleted or invalid.
+    pub menu: Option<u64>,
+    /// Its `nav_menu_item` post as it would be saved. A new item's ID is its
+    /// placeholder's, below zero, as unsigned.
+    pub post: Post,
+    /// Its `_menu_item_*` meta by key.
+    pub meta: Vec<(&'static str, Vec<u8>)>,
+}
+
 /// Where embeds may fetch from (`EMBED_ALLOWED_HOSTS`): the
 /// providers of WordPress's list, and further hosts, in lower case, whose
 /// pages may also be discovered.

@@ -779,6 +779,57 @@ async fn core_previews_are_php_s() {
     );
 }
 
+/// The menus the preview shows for each request of
+/// `reference/customize-preview/menus.list`: those at the theme's locations
+/// and the first with items, `reference/customize-preview/menus-golden.sh`.
+#[tokio::test(flavor = "multi_thread")]
+async fn menu_previews_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let menus = include_str!("../../../../../../reference/writes/customize-menus.sql");
+    // The oracle's: a term's two IDs are the same.
+    let menus = menus
+        .replace("(811, 80", "(801, 80")
+        .replace("(812, 80", "(802, 80");
+    let menus = menus
+        .replace(", 811, 0)", ", 801, 0)")
+        .replace(", 812, 0)", ", 802, 0)");
+    let note = "INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'menus', 'on');";
+    let world = world_over(&format!("{menus}{note}"), true).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let cases = include_str!("../../../../../../reference/customize-preview/menus.list");
+    let golden = include_str!("../../../../tests/golden/customize-preview-menus.tsv");
+    let cases = cases.lines().filter(|line| !line.starts_with('#'));
+    let shown = |page: &str| {
+        let flat = page.replace('\n', "~");
+        let menus = flat.split("<!--menu-->").skip(1);
+        let menus = menus.map(|menu| match menu.split("<!--/menu-->").next().unwrap() {
+            "" => "-".to_string(),
+            menu => menu.to_string(),
+        });
+        menus.collect::<Vec<_>>().join("\t")
+    };
+    let mut stored = String::new();
+    let mut failures = Vec::new();
+    assert_eq!(cases.clone().count(), golden.lines().count());
+    for (case, line) in cases.zip(golden.lines()) {
+        let (name, customized) = case.split_once('\t').unwrap();
+        let response = world.preview_at("x=1", &admin, customized, &nonce).await;
+        let ours = format!("{name}\t{}", shown(&page_of(response).await));
+        if name == "none" {
+            stored = line.to_string();
+        }
+        if ours != line {
+            failures.push(format!("{ours}\n{line}\n"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // Nobody else sees them, and nothing is stored.
+    let page = page_of(world.get("/", "").await).await;
+    assert_eq!(format!("none\t{}", shown(&page)), stored);
+}
+
 /// What PHP answers each request of `reference/customize-preview/cases.list`
 /// with: the status, the preview's headers, the refusal and the value the
 /// page prints, `reference/customize-preview/golden.sh`.

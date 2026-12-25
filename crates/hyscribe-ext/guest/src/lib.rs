@@ -288,6 +288,7 @@ hyscribe_sdk::callbacks! {
         Nothing => nothing,
         Gone => gone,
         BoxPrint => box_print,
+        BoxesForm => boxes_form,
         BoxesAdd => boxes_add,
         BoxesAddPage => boxes_add_page,
         BoxesSave => boxes_save,
@@ -9044,6 +9045,15 @@ fn help_round() -> Answer {
     ])
 }
 
+/// `admin_init`: the `ext_box_side` field of the request's form, kept in the
+/// option `ext_probe` where one is posted, as the PHP plugin keeps it.
+fn boxes_form(_: Vec<Value>) -> Answer {
+    if let Some(field) = posted("ext_box_side") {
+        options::set("ext_probe", &Value::Text(field), None).map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
 /// The meta boxes in the `on` state of `ext_boxes` (SDK 0.10): two in each
 /// context of the post editor, those of `init` and those its
 /// `add_meta_boxes` callbacks add.
@@ -9057,6 +9067,7 @@ fn meta_boxes_init() -> Result<(), SdkError> {
     let _ = admin::add_meta_box("ext_box_secret", "Secret", Cb::BoxPrint, &["secret".to_string()], ("side", ""));
     hooks::on_action("add_meta_boxes", Cb::BoxesAdd, 10, 2)?;
     hooks::on_action("add_meta_boxes_page", Cb::BoxesAddPage, 10, 1)?;
+    hooks::on_action("admin_init", Cb::BoxesForm, 10, 0)?;
     hooks::on_action("save_post", Cb::BoxesSave, 10, 3)
 }
 

@@ -81,6 +81,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The registration of a post type an extension makes with `show_in_rest` is carried beside the type enum of the posts controller, so its reads follow the controller's code for posts and pages rather than a copy of it. Replayed goldens recorded from PHP with a stand-in plugin cover a visitor and each role.
 - A request that would embed the terms of an extension's taxonomy answers 501, as that taxonomy's terms route is not served yet.
 
+## 2026-12-25: The meta box form is withheld from the first hook on
+
+- The editor's `meta-box-loader` save withheld its form from extensions without an `[admin] meta_boxes` grant for the post's type only once the save began, so an `admin_init` callback read it before. The type is now read from the stored post before any hook runs; a form for a post that does not exist reaches no extension. A deliberate difference from PHP, where every plugin reads `$_POST` (ADR 0041, corrected)
+
 ## 2026-12-25: The capabilities of an extension's post types hold everywhere
 
 - Loading a user's capabilities registers the post types of the request's extensions itself, so no caller can leave it out. Before, only hs-admin's screens and saves did, and a check made elsewhere (an extension's `auth::can`, its reads and status changes, the front end's private view) read a type with its own capabilities as one with a post's. Recorded against PHP in `reference/own-caps`

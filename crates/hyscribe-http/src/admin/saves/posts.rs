@@ -1228,10 +1228,6 @@ pub(super) fn editpost<'a>(
                 data.set(name, Value::String(b"closed".to_vec()));
             }
         }
-        // Only extensions with boxes on this type read the fields the save hooks see.
-        if loader {
-            site.saving_meta_boxes(&post.post_type);
-        }
         if let Some(message) = edit_post(write, (asked, site), (&post, id), data).await? {
             return Err(Stop::Died(Answer::Died(message)));
         }

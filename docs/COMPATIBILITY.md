@@ -21,7 +21,7 @@ Security comes first ([ADR 0006](adr/0006-security-first.md)). Data compatibilit
 - Hostile input PHP's stack answers with an error, or half done, is answered or refused whole: a REST answer whose `Link` header would hold a control character taken from a query parameter's name is sent without that header, where PHP's web server answers 500 (white space in it collapses to single spaces, as in PHP)
 - Resource limits where PHP has none of its own: block markup nested more than 128 deep, or whose unclosed blocks would copy more than 64 MiB, parses to no blocks; `wp_kses()` drops a comment or declaration whose repeated filtering runs past its depth or work limit (never allowed)
 
-The page head names HyScribe in its generator tag (`<meta name="generator" content="HyScribe <version>" />`) instead of WordPress, and leaves out the RSD tag while XML-RPC is off. The REST API and oEmbed discovery tags and `Link` headers match PHP; the endpoints they point to arrive with the REST API (M5).
+The page head names HyScribe in its generator tag (`<meta name="generator" content="HyScribe <version>" />`) instead of WordPress, and leaves out the RSD tag while XML-RPC is off. The REST API and oEmbed discovery tags and `Link` headers match PHP, and the endpoints they point to are served.
 
 The compatibility report lists each such difference for the site being scanned.
 
@@ -29,9 +29,9 @@ The compatibility report lists each such difference for the site being scanned.
 
 | Area | Requirement |
 | --- | --- |
-| Table prefix | Any `$table_prefix`, including non-default; multisite per-site prefixes (`wp_2_`) |
+| Table prefix | Any `$table_prefix`, including non-default |
 | Core tables | posts, postmeta, users, usermeta, options, terms, term_taxonomy, term_relationships, termmeta, comments, commentmeta, links |
-| Multisite tables | blogs, blogmeta, site, sitemeta, signups, registration_log |
+| Multisite tables | blogs, blogmeta, site, sitemeta, signups, registration_log (a multisite install is refused at start, so they are never read) |
 | Plugin tables | Left untouched unless a port owns them; ports must use the original plugin's schema |
 | Charset | utf8mb4 and legacy utf8/latin1 sites; never re-encode stored data |
 | Serialized values | PHP `serialize` format read and written byte-exactly, including string byte lengths and nested objects (`O:`) preserved as opaque values |
@@ -63,7 +63,7 @@ The compatibility report lists each such difference for the site being scanned.
 | Feeds | RSS2, Atom, RDF, comment feeds, per category/tag/author |
 | Sitemaps | `wp-sitemap.xml` and its sub-sitemaps |
 | REST API | `/wp-json/` discovery and `wp/v2` routes with matching JSON shapes, `_embed`, `_fields`, pagination headers |
-| Other endpoints | `wp-admin/admin-ajax.php`, `xmlrpc.php`, `wp-cron.php`, `robots.txt`, `favicon.ico`; `wp-login.php` and `wp-admin/<screen>.php` redirect (307) to `/hs-login` and `/hs-admin/<screen>` with the query kept (ADR 0008) |
+| Other endpoints | `wp-admin/admin-ajax.php`, `robots.txt`, `favicon.ico` (`xmlrpc.php` and `wp-cron.php` are not served, the service runs the cron jobs); `wp-login.php` and `wp-admin/<screen>.php` redirect (307) to `/hs-login` and `/hs-admin/<screen>` with the query kept (ADR 0008) |
 | Static files | `/wp-content/...` and `/wp-includes/...` URLs stay exactly as they are: never redirected or rewritten |
 
 The redirect of a failed plugin activation carries two parameters more than PHP's `plugins.php?error=true&plugin=...&_error_nonce=...`: `reason`, the extension's fault in words, and `_reason_nonce`, a nonce made for that plugin and reason. The Plugins screen shows the reason, escaped, after PHP's notice only when the nonce verifies; a link without it, or with a changed reason, shows PHP's notice alone.

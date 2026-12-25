@@ -759,6 +759,7 @@ fn a_dispatcher_runs_no_blocks_by_default() {
     assert!(bare.block_type("ext/card").is_none());
     assert!(bare.block_hooks().is_empty());
     assert!(bare.widget_type("ext_widget").is_none());
+    assert!(bare.post_types().is_empty());
     assert!(
         bare.render_widget("ext_widget", [Value::Null, Value::Null])
             .is_none()
@@ -800,6 +801,10 @@ impl Dispatch for Blocks {
         (name == "ext/card").then(|| args[1].clone())
     }
 
+    fn post_types(&self) -> Vec<(String, Value)> {
+        vec![("ext_ticket".into(), Value::Int(1))]
+    }
+
     fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
         (id_base == "ext_widget").then(|| ExtWidget {
             id_base: id_base.into(),
@@ -819,6 +824,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
     assert!(block_type("ext/card").is_none() && block_hooks().is_empty());
     assert!(render_block("ext/card", [Value::Null, Value::Null, Value::Null]).is_none());
     assert!(widget_type("ext_widget").is_none());
+    assert!(post_types().is_empty());
     assert!(render_widget("ext_widget", [Value::Null, Value::Null]).is_none());
     let dispatch: Arc<dyn Dispatch> = Arc::new(Blocks);
     scoped(&dispatch, || {
@@ -841,6 +847,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
             Some("widget_ext".into())
         );
         assert!(widget_type("other").is_none());
+        assert_eq!(post_types(), [("ext_ticket".into(), Value::Int(1))]);
         let both = [Value::Null, Value::Null];
         assert_eq!(
             render_widget("ext_widget", both.clone()),

@@ -488,6 +488,13 @@ fn a_loaded_user_knows_the_request_s_post_types() {
     });
     let args = r#"{"capability_type":["ticket","tickets"],"map_meta_cap":true}"#;
     let request: Arc<dyn Dispatch> = Arc::new(Types(json_decode(args.as_bytes()).unwrap()));
+    // It has no callbacks: only its types count.
+    request.action("init", &[]);
+    assert!(!request.attached("init"));
+    assert_eq!(
+        request.filter("map_meta_cap", Value::Int(1), &[]),
+        Value::Int(1)
+    );
     let id = [Value::Int(9)];
     let own = hyscribe_model::hooks::scoped(&request, || User::load(&data, "wp_", 90_004));
     let unknown = User::load(&data, "wp_", 90_004);

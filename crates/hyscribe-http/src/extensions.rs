@@ -653,13 +653,12 @@ pub(crate) fn withhold(held: &mut Superglobals, names: &[&[u8]]) {
         .iter_mut()
         .filter(|(name, _)| name == "REQUEST_URI" || name == "HTTP_REFERER");
     for (_, address) in addresses {
-        let Some(at) = address.iter().position(|&byte| byte == b'?') else {
-            continue;
-        };
-        let sent = hyscribe_phpser::parse_str(&address[at + 1..]);
+        let path = address.iter().take_while(|&&byte| byte != b'?').count();
+        let query = address.get(path + 1..).unwrap_or_default();
+        let sent = hyscribe_phpser::parse_str(query);
         // The whole query goes, as a name can be sent in many encodings.
         if without(sent.clone(), names) != sent {
-            address.truncate(at);
+            address.truncate(path);
         }
     }
 }

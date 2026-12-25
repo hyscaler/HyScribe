@@ -1592,11 +1592,11 @@ fn query_lists(args: &[(Key, Value)]) -> Result<(), SdkError> {
     })
 }
 
+/// A check of the entries of one list of `tax_query` clauses.
+type ClauseCheck<'a> = &'a mut dyn FnMut(&[(Key, Value)]) -> Result<(), SdkError>;
+
 /// `check` of `clauses` and of each query and clause nested in it.
-fn each_clause(
-    clauses: &Value,
-    check: &mut dyn FnMut(&[(Key, Value)]) -> Result<(), SdkError>,
-) -> Result<(), SdkError> {
+fn each_clause(clauses: &Value, check: ClauseCheck<'_>) -> Result<(), SdkError> {
     let Value::Array(entries) = clauses else {
         return Ok(());
     };

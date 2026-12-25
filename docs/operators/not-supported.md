@@ -52,7 +52,7 @@ Posting a comment works in primary mode, with comment paging on or off, from a U
 - Dashboard
 - Posts and Pages lists, revisions
 - The block editor, for writing and editing posts and pages (`post-new`, `post?action=edit`); its saves go through the REST API
-- The classic (TinyMCE) editor is not served. A plugin that sends a post type to it (`use_block_editor_for_post_type`, `use_block_editor_for_post` or `replace_editor`) makes `post-new` and `post?action=edit` of that type answer 501, and the TinyMCE filters (`mce_buttons`, `tiny_mce_before_init` and the rest) are not applied, as no screen builds that editor. Meta boxes of extensions are not shown in the block editor's meta box area, and an extension's own post type has the list screen but no edit screen
+- The classic (TinyMCE) editor is not served. A plugin that sends a post type to it (`use_block_editor_for_post_type`, `use_block_editor_for_post` or `replace_editor`) makes `post-new` and `post?action=edit` of that type answer 501, and the TinyMCE filters (`mce_buttons`, `tiny_mce_before_init` and the rest) are not applied, as no screen builds that editor. Meta boxes of extensions are not shown in the block editor's meta box area, and the block editor does not open an extension's own post type (`post-new` answers 501 and `post?action=edit` answers 501), though its list, Trash, Restore, Delete, bulk actions, Quick Edit and submenu pages are served as PHP serves them
 - The Site Editor's page, for administrators; its saves of templates, template parts, patterns and global styles go through the REST API (see below)
 - Media Library and Add New Media File, with uploads, attachment edit
 - Comments list, comment edit
@@ -105,7 +105,7 @@ Ported writes: posts and pages (with the block editor's saves and autosaves), te
 - **Arguments:** `after`, `before`, `modified_after`, `modified_before`, `meta`, `wp_pattern_category`, taxonomy queries with `include_children`, `operator=AND` or `tax_relation=OR`, hierarchical term queries
 - **Bodies:** `multipart/form-data`
 - **The index:** `/wp-json/` and the namespace indexes list only the routes HyScribe serves (and those an extension registers), so the routes of the list above are left out of them, and `authentication` stays empty on HTTPS, as the application passwords' authorization screen is not served
-- **Extensions' own types:** `/wp/v2/types` and `/wp/v2/taxonomies` list the post types and taxonomies active extensions register with `show_in_rest`, but their items and terms (`wp/v2/<rest_base>`) are not served
+- **Extensions' own types:** `/wp/v2/types` and `/wp/v2/taxonomies` list the post types and taxonomies active extensions register with `show_in_rest`, but their items, autosaves, revisions and terms (`wp/v2/<rest_base>`) are not served
 - **Other reads:** `author_ip` on comments, block patterns, global styles with background images, dynamic blocks in the block renderer not yet checked against PHP, `url-details` while `HTTP_OUTBOUND` is off, `_fields` on templates, some `_embed` answers
 
 Visitors cannot post comments through the REST API, as in a default WordPress install.

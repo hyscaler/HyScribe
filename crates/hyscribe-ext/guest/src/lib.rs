@@ -81,6 +81,7 @@ hyscribe_sdk::callbacks! {
         Sanitize => sanitize,
         More => more,
         AdminPage => admin_page,
+        ReportsPage => reports_page,
         Answers => answers,
         Editor => editor,
         Closed => closed,
@@ -6312,6 +6313,38 @@ fn endpoints() -> Result<(), SdkError> {
     Ok(())
 }
 
+/// A page under the menu of the tickets.
+fn report_page() -> Result<(), SdkError> {
+    admin::add_submenu_page(
+        "edit.php?post_type=ext_ticket",
+        "HyScribe Test Reports",
+        "Reports",
+        "edit_tickets",
+        "hyscribe-test-reports",
+        Cb::ReportsPage,
+        None,
+    )
+}
+
+/// The post types the admin screens of an extension's own types are shown
+/// for: capabilities of its own, a page's, and a type without a screen.
+fn screen_types() -> Result<(), SdkError> {
+    content::register_taxonomy(
+        "ext_ticket_kind",
+        &["ext_ticket".to_string()],
+        r#"{"labels":{"name":"Kinds","singular_name":"Kind"},"show_in_rest":true,"show_in_menu":false,"show_admin_column":true}"#,
+    )?;
+    content::register_post_type(
+        "ext_ticket",
+        r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#,
+    )?;
+    content::register_post_type(
+        "ext_lease",
+        r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":false,"show_ui":true,"capability_type":"page","hierarchical":true,"supports":["title","page-attributes"],"menu_position":58}"#,
+    )?;
+    content::register_post_type("ext_closed", r#"{"public":true,"show_ui":false}"#)
+}
+
 /// The taxonomies the term screens are shown for: labels, capabilities,
 /// hierarchy and the menus they are under.
 fn term_screens() -> Result<(), SdkError> {
@@ -7002,6 +7035,11 @@ fn admin_page(_: Vec<Value>) -> Answer {
     text(format!(
         "<div class=\"wrap\"><h1>HyScribe Test Admin</h1><p id=\"ext-admin\">{refused}</p></div>"
     ))
+}
+
+/// The page under the tickets' menu.
+fn reports_page(_: Vec<Value>) -> Answer {
+    text("<div class=\"wrap\"><h1>HyScribe Test Reports</h1><p id=\"ext-reports\">ext-reports</p></div>".into())
 }
 
 /// `ext_title`'s sanitize callback: letters, digits and spaces only.
@@ -8145,6 +8183,7 @@ fn in_init() -> String {
         &page("tools.php", "tools.php"),
         &admin::add_menu_page("T", "T", "read|", "ext-x", Cb::TopPage, "", Some(5)),
         &page("ext_x2", "profile.php"),
+        &page("ext_x3", "edit.php?post_type=ext_nope"),
         &page("hyscribe-test", "tools.php"),
         &admin::add_menu_page("T", "T", "", "ext-x", Cb::TopPage, "", Some(5)),
         &admin::add_menu_page("T", "T", "read", "ext-x", Cb::TopPage, "x.svg", None),
@@ -8262,6 +8301,7 @@ Err(SdkError::Invalid("a..b is not a page slug"))
 Err(SdkError::Invalid("tools.php is not a page slug"))
 Err(SdkError::Invalid("a page has a capability"))
 Err(SdkError::Invalid("profile.php is not a menu"))
+Err(SdkError::Invalid("edit.php?post_type=ext_nope is not a menu"))
 Err(SdkError::Invalid("page hyscribe-test is added"))
 Err(SdkError::Invalid("a page has a capability"))
 Err(SdkError::Invalid("an icon is a dashicons class, or none"))
@@ -9225,6 +9265,9 @@ impl Plugin for Guest {
         if screens {
             term_screens().map_err(why)?;
         }
+        if matches!(options::get("ext_screens"), Ok(Some(_))) {
+            screen_types().map_err(why)?;
+        }
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
         // An API client's routes, in a namespace whose keys the host checks.
@@ -9281,6 +9324,9 @@ impl Plugin for Guest {
         let name = "hooked_block_hyscribe-test/hooked";
         hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
         admin_pages().map_err(why)?;
+        if matches!(options::get("ext_screens"), Ok(Some(_))) {
+            report_page().map_err(why)?;
+        }
         if matches!(options::get("ext_admin"), Ok(Some(_))) {
             admin_surfaces().map_err(why)?;
         }

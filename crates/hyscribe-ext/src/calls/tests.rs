@@ -420,6 +420,46 @@ fn a_page_s_icon_is_a_plain_class() {
     assert_eq!(state.registered.pages.len(), 2);
 }
 
+/// A page goes under a core menu, a menu the extension added, or the menu of
+/// a post type it registered, and no other.
+#[test]
+fn a_page_s_parent_is_a_menu() {
+    let mut store = granting(&["ext_ticket".to_string()]);
+    let state = store.data_mut();
+    let page = |slug: &str, parent: Option<&str>| AdminPage {
+        parent: parent.map(String::from),
+        page_title: "P".into(),
+        menu_title: "P".into(),
+        capability: "read".into(),
+        slug: slug.into(),
+        callback: 1,
+        icon: String::new(),
+        position: None,
+    };
+    let own = Some("edit.php?post_type=ext_ticket");
+    let refused = |parent: &str| Err(SdkError::Invalid(format!("{parent} is not a menu")));
+    assert_eq!(
+        add_page(state, page("a", own)),
+        refused("edit.php?post_type=ext_ticket")
+    );
+    assert_eq!(
+        register_post_type(state, ("ext_ticket".into(), "{}".into())),
+        Ok(())
+    );
+    assert_eq!(add_page(state, page("a", own)), Ok(()));
+    assert_eq!(
+        add_page(state, page("b", Some("edit.php?post_type=ext_gone"))),
+        refused("edit.php?post_type=ext_gone")
+    );
+    assert_eq!(add_page(state, page("c", None)), Ok(()));
+    assert_eq!(add_page(state, page("d", Some("c"))), Ok(()));
+    assert_eq!(
+        add_page(state, page("e", Some("edit.php?post_type=page"))),
+        Ok(())
+    );
+    assert_eq!(add_page(state, page("f", Some("a"))), refused("a"));
+}
+
 /// A route is refused at registration unless its namespace is granted,
 /// not empty, without a slash at either end and not core's, its route a
 /// regex REST routes use and its arguments' callbacks the extension's by

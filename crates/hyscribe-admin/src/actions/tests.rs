@@ -18,7 +18,37 @@ struct Oracle {
     mode: Option<&'static str>,
     /// The settings an extension registered.
     settings: &'static [(&'static str, &'static str)],
+    /// The post types of the test extension's `ext_screens` state, over
+    /// `reference/own-types/content.sql`.
+    types: bool,
 }
+
+/// The test extension's `ext_screens` post types, as it registers them.
+const SCREEN_TYPES: [(&str, &str); 3] = [
+    (
+        "ext_ticket",
+        r#"{"labels":{"name":"Tickets","singular_name":"Ticket"},"public":true,"capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor"]}"#,
+    ),
+    (
+        "ext_lease",
+        r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":false,"show_ui":true,"capability_type":"page","hierarchical":true}"#,
+    ),
+    ("ext_closed", r#"{"public":true,"show_ui":false}"#),
+];
+
+/// What the test extension grants holders of `edit_others_posts`.
+const TICKET_CAPS: [&str; 10] = [
+    "edit_tickets",
+    "edit_others_tickets",
+    "delete_tickets",
+    "publish_tickets",
+    "read_private_tickets",
+    "delete_private_tickets",
+    "delete_published_tickets",
+    "delete_others_tickets",
+    "edit_private_tickets",
+    "edit_published_tickets",
+];
 
 fn role(role: &'static str) -> Oracle {
     Oracle {
@@ -26,6 +56,7 @@ fn role(role: &'static str) -> Oracle {
         lock: false,
         mode: Some("list"),
         settings: &[],
+        types: false,
     }
 }
 
@@ -50,10 +81,17 @@ impl CapabilityData for Oracle {
             _ => return None,
         };
         // `role+cap` grants the role and a capability of its own.
-        let caps: Vec<String> = role
+        let mut caps: Vec<String> = role
             .split('+')
             .map(|cap| format!("s:{}:\"{cap}\";b:1;", cap.len()))
             .collect();
+        if self.types && ["administrator", "editor"].contains(&role) {
+            caps.extend(
+                TICKET_CAPS
+                    .iter()
+                    .map(|cap| format!("s:{}:\"{cap}\";b:1;", cap.len())),
+            );
+        }
         (key == "wp_capabilities")
             .then(|| format!("a:{}:{{{}}}", caps.len(), caps.concat()).into_bytes())
     }
@@ -69,12 +107,22 @@ impl CapabilityData for Oracle {
             802 => Some(cap_post(802, 1, "trash", "post")),
             803 => Some(cap_post(803, 1, "publish", "unregistered")),
             804 => Some(cap_post(804, 1, "inherit", "attachment")),
+            951 | 958 if self.types => {
+                let status = if id == 958 { "private" } else { "publish" };
+                Some(cap_post(id, 1, status, "ext_ticket"))
+            }
+            952 if self.types => Some(cap_post(952, 801, "publish", "ext_ticket")),
+            953 if self.types => Some(cap_post(953, 1, "trash", "ext_ticket")),
+            957 if self.types => Some(cap_post(957, 801, "draft", "ext_ticket")),
+            954 if self.types => Some(cap_post(954, 1, "publish", "ext_lease")),
+            955 if self.types => Some(cap_post(955, 1, "publish", "ext_closed")),
+            956 if self.types => Some(cap_post(956, 1, "publish", "ext_gone")),
             _ => None,
         }
     }
     fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
         match (id, key) {
-            (802, "_wp_trash_meta_status") => Some(b"publish".to_vec()),
+            (802 | 953, "_wp_trash_meta_status") => Some(b"publish".to_vec()),
             _ => None,
         }
     }
@@ -101,7 +149,11 @@ impl CapabilityData for Oracle {
 
 impl ActionSite for Oracle {
     fn current_user_can(&self, cap: &str, args: &[Value]) -> bool {
-        Capabilities::load(self, "wp_", 1).has_cap(self, cap, args)
+        let mut user = Capabilities::load(self, "wp_", 1);
+        for own in self.registered_types() {
+            user.register_post_type(&own.name, own.caps.clone());
+        }
+        user.has_cap(self, cap, args)
     }
     fn verify_nonce(&self, nonce: &[u8], action: &str) -> bool {
         nonce == format!("%nonce:{action}%").as_bytes()
@@ -143,6 +195,15 @@ impl ActionSite for Oracle {
     }
     fn user_option(&self, _: &str) -> Option<Vec<u8>> {
         self.mode.map(|mode| mode.as_bytes().to_vec())
+    }
+    fn registered_types(&self) -> Vec<crate::own_types::OwnType> {
+        let types = SCREEN_TYPES.iter().filter(|_| self.types);
+        types
+            .map(|(name, args)| {
+                let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+                crate::own_types::OwnType::registered(name, &args, Vec::new())
+            })
+            .collect()
     }
     fn registered_settings(&self) -> Vec<(String, String)> {
         let settings = self.settings.iter();
@@ -273,13 +334,14 @@ fn is_untested(refusal: &Refusal, status: u16, php: &[u8]) -> bool {
         && php.starts_with(b"{\"success\":true,\"data\":")
 }
 
-/// Every action of `reference/action-checks/golden.sh`, as each role with
-/// each nonce, is refused as PHP refuses it, and answered 501 where PHP
-/// goes on: to its first write, or to an answer that is not ported.
-#[test]
-fn refusals_match_php() {
-    let cases = include_str!("../../../../reference/action-checks/cases.list");
-    let golden = include_str!("../../tests/golden/action-checks.tsv");
+/// Every row of `golden` over the `cases` it was recorded from, on the site
+/// `site` makes of each role: how many were refused as PHP refuses them,
+/// answered as PHP goes on, and answered as Site Health's untested checks,
+/// and what differed.
+fn compared_with_php(
+    (cases, golden): (&str, &str),
+    site: impl Fn(&'static str) -> Oracle,
+) -> ([usize; 3], Vec<String>) {
     let referer = b"http://127.0.0.1:8081/wp-admin/edit.php?paged=2&updated=1";
     let (mut refused, mut accepted, mut untested) = (0, 0, 0);
     let mut failures = Vec::new();
@@ -293,7 +355,17 @@ fn refusals_match_php() {
         let (target, data, flagged) = golden_request(case.unwrap(), variant);
         let referer = flagged.then_some(&referer[..]);
         let what = format!("{who} {name} {variant}");
-        let ours = check(&role(who), &target, data.as_deref(), referer).expect(&what);
+        let who = [
+            "administrator",
+            "editor",
+            "author",
+            "contributor",
+            "subscriber",
+        ]
+        .into_iter()
+        .find(|role| *role == who)
+        .unwrap();
+        let ours = check(&site(who), &target, data.as_deref(), referer).expect(&what);
         // PHP stopped before its first write: 200 and no body.
         let status: u16 = status.parse().unwrap_or(200);
         let php = hyscribe_testkit::unhex(body);
@@ -315,10 +387,37 @@ fn refusals_match_php() {
             )),
         }
     }
+    ([refused, accepted, untested], failures)
+}
+
+/// Every action of `reference/action-checks/golden.sh`, as each role with
+/// each nonce, is refused as PHP refuses it, and answered 501 where PHP
+/// goes on: to its first write, or to an answer that is not ported.
+#[test]
+fn refusals_match_php() {
+    let cases = include_str!("../../../../reference/action-checks/cases.list");
+    let golden = include_str!("../../tests/golden/action-checks.tsv");
+    let ([refused, accepted, untested], failures) = compared_with_php((cases, golden), role);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(refused > 0 && accepted > 0);
     // Each of the four, as the administrator with a valid nonce.
     assert_eq!(untested, UNTESTED.len());
+}
+
+/// The same for the post types an extension registers
+/// (`reference/own-types/golden.sh`): each by its own capabilities, one
+/// without a screen and one nobody registered by what PHP answers.
+#[test]
+fn an_extension_s_types_are_refused_as_php_refuses_them() {
+    let cases = include_str!("../../../../reference/own-types/cases.list");
+    let golden = include_str!("../../tests/golden/own-type-checks.tsv");
+    let own = |name| Oracle {
+        types: true,
+        ..role(name)
+    };
+    let ([refused, accepted, untested], failures) = compared_with_php((cases, golden), own);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(refused > 0 && accepted > 0 && untested == 0);
 }
 
 /// The checks' outcome: none for a request that is not an action, the
@@ -440,10 +539,16 @@ fn what_is_not_ported_goes_on() {
         (
             "edit.php?action=trash&post_type=nope".into(),
             None,
-            Some(501),
+            Some(500),
         ),
         (
             format!("edit.php?action=trash&post_type=post&post[]=1&{bulk}"),
+            None,
+            Some(501),
+        ),
+        // A core type with a screen of its own goes on to the bulk checks.
+        (
+            format!("edit.php?action=trash&post_type=wp_block&post[]=1&{bulk}"),
             None,
             Some(501),
         ),

@@ -153,6 +153,12 @@
  *   (flat, labels of its own, capabilities of its own, for products and
  *   gadgets), `ext_label` (hierarchical, for posts), `ext_private` (not
  *   public) and `ext_hidden` (without a screen)
+ * - while the option `ext_screens` is set, `init` also registers the post
+ *   types the admin screens of an extension's own types are shown for:
+ *   `ext_ticket` (capabilities of its own, which holders of
+ *   `edit_others_posts` are given, revisions, comments, the editor's REST
+ *   items and a taxonomy, `ext_ticket_kind`), `ext_lease` (a page's
+ *   capabilities, no REST items) and `ext_closed` (public, without a screen)
  * - comments of the type `ext_private` are left out of every comment query
  *   and comment feed, as WooCommerce leaves out its order notes (the
  *   manifest's `[comments] private_types`)
@@ -256,6 +262,81 @@ add_action(
 		if ( get_option( 'ext_term_screens' ) ) {
 			hyscribe_test_term_screens();
 		}
+		if ( get_option( 'ext_screens' ) ) {
+			hyscribe_test_screen_types();
+		}
+	}
+);
+
+// Post types for the admin screens of an extension's own types.
+function hyscribe_test_screen_types() {
+	register_taxonomy(
+		'ext_ticket_kind',
+		array( 'ext_ticket' ),
+		array(
+			'labels'            => array(
+				'name'          => 'Kinds',
+				'singular_name' => 'Kind',
+			),
+			'show_in_rest'      => true,
+			'show_in_menu'      => false,
+			'show_admin_column' => true,
+		)
+	);
+	register_post_type(
+		'ext_ticket',
+		array(
+			'labels'          => array(
+				'name'          => 'Tickets',
+				'singular_name' => 'Ticket',
+				'add_new_item'  => 'New ticket',
+				'edit_item'     => 'Edit ticket',
+			),
+			'public'          => true,
+			'show_in_rest'    => true,
+			'rest_base'       => 'ext-tickets',
+			'capability_type' => array( 'ticket', 'tickets' ),
+			'map_meta_cap'    => true,
+			'supports'        => array( 'title', 'editor', 'excerpt', 'author', 'custom-fields', 'revisions', 'comments' ),
+			'menu_position'   => 57,
+			'taxonomies'      => array( 'ext_ticket_kind' ),
+		)
+	);
+	register_post_type(
+		'ext_lease',
+		array(
+			'labels'          => array(
+				'name'          => 'Leases',
+				'singular_name' => 'Lease',
+			),
+			'public'          => false,
+			'show_ui'         => true,
+			'capability_type' => 'page',
+			'hierarchical'    => true,
+			'supports'        => array( 'title', 'page-attributes' ),
+			'menu_position'   => 58,
+		)
+	);
+	register_post_type(
+		'ext_closed',
+		array(
+			'public'  => true,
+			'show_ui' => false,
+		)
+	);
+}
+
+// Holders of `edit_others_posts` hold the capabilities of the tickets.
+add_filter(
+	'user_has_cap',
+	function ( $allcaps ) {
+		if ( ! get_option( 'ext_screens' ) || empty( $allcaps['edit_others_posts'] ) ) {
+			return $allcaps;
+		}
+		foreach ( array( 'edit_tickets', 'edit_others_tickets', 'delete_tickets', 'publish_tickets', 'read_private_tickets', 'delete_private_tickets', 'delete_published_tickets', 'delete_others_tickets', 'edit_private_tickets', 'edit_published_tickets' ) as $cap ) {
+			$allcaps[ $cap ] = true;
+		}
+		return $allcaps;
 	}
 );
 
@@ -2600,6 +2681,19 @@ add_action(
 				echo '<div class="wrap"><h1>HyScribe Test Admin</h1><p id="ext-admin">true</p></div>';
 			}
 		);
+		// While `ext_screens` is set: a page under the menu of the tickets.
+		if ( get_option( 'ext_screens' ) ) {
+			add_submenu_page(
+				'edit.php?post_type=ext_ticket',
+				'HyScribe Test Reports',
+				'Reports',
+				'edit_tickets',
+				'hyscribe-test-reports',
+				function () {
+					echo '<div class="wrap"><h1>HyScribe Test Reports</h1><p id="ext-reports">ext-reports</p></div>';
+				}
+			);
+		}
 		// While `ext_hooks` is `file`: a top level page whose slug is a file
 		// name, with a submenu page, for the capability its user has.
 		if ( 'file' === get_option( 'ext_hooks' ) ) {

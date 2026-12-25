@@ -325,8 +325,8 @@ async fn pretty_links_are_not_ported() {
 }
 
 /// An extension's post is updated, trashed and deleted as its own type
-/// only, with revisions where the type supports them; one with terms of the
-/// type's taxonomies is not ported.
+/// only, with revisions where the type supports them, and its terms of the
+/// type's taxonomies go with it.
 #[tokio::test]
 async fn registered_posts_change_as_their_own_type() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -380,10 +380,17 @@ async fn registered_posts_change_as_their_own_type() {
     // Post 1 has a category, as a post of a type with that taxonomy.
     let post = PostType::registered("post", &args("{}")).unwrap();
     let categorized = post.with_taxonomies(vec![taxonomy("post_tag"), taxonomy("category")]);
+    let named = |name: &[u8]| categorized.taxonomy(name).map(|found| found.name.clone());
+    assert_eq!(named(b"category").as_deref(), Some("category"));
+    assert_eq!(named(b"post_tag").as_deref(), Some("post_tag"));
+    assert_eq!(named(b"ext_gone"), None);
     let termed = rolled_back(async |w, ctx| {
-        wp_remove_registered_post(w, ctx, 1, Removal::Delete(true), &categorized).await
+        let before = w.object_terms(1, "category").await?.len();
+        let deleted = wp_remove_registered_post(w, ctx, 1, Removal::Delete(true), &categorized);
+        let deleted = deleted.await?;
+        Ok((before, deleted, w.object_terms(1, "category").await?.len()))
     });
-    assert!(matches!(termed.await, Err(Error::Unported(_))));
+    assert_eq!(termed.await.unwrap(), (1, true, 0));
     // The trash is an update's only, and other statuses are not ported.
     let trashed = rolled_back(async |w, ctx| {
         let prepared = wp_insert_post_data(w, ctx, item("trash", b"A"), &plain).await?;

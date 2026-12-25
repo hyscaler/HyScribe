@@ -13,6 +13,7 @@ use crate::options::{
 };
 
 use super::{Context, Error, Kind, PostType, Result, fired, hooks, site, update};
+use crate::terms::{Registered, TermRef, wp_remove_object_terms};
 use crate::{actions, cron};
 
 const TRASH_STATUS: &str = "_wp_trash_meta_status";
@@ -295,8 +296,14 @@ pub(crate) async fn delete_term_menu_items(
 }
 
 /// `wp_delete_post( $id, true )` of one post of `kind`, its revisions
-/// deleted where PHP's `wp_delete_post_revision()` deletes them.
-async fn delete_one(write: &mut Write<'_>, ctx: &Context, (id, kind): (u64, Kind)) -> Result<()> {
+/// deleted where PHP's `wp_delete_post_revision()` deletes them, and the
+/// terms of the taxonomies an extension registered for its type.
+async fn delete_one(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, kind): (u64, Kind),
+    own: &[Registered],
+) -> Result<()> {
     let post = super::existing(write, id).await?;
     let hooks = [
         "before_delete_post",
@@ -316,6 +323,11 @@ async fn delete_one(write: &mut Write<'_>, ctx: &Context, (id, kind): (u64, Kind
     delete_post_meta(write, id, TRASH_STATUS).await?;
     delete_post_meta(write, id, TRASH_TIME).await?;
     site::delete_object_terms(write, id, kind.taxonomies()).await?;
+    for taxonomy in own {
+        let terms = write.object_terms(id, &taxonomy.name).await?;
+        let terms: Vec<TermRef<'_>> = terms.iter().map(|&(id, _)| TermRef::Id(id)).collect();
+        wp_remove_object_terms(write, id, &terms, taxonomy).await?;
+    }
     // The children as they were read before they move up, for their actions.
     let mut children = Vec::new();
     if kind.hierarchical() && actions::fired("clean_post_cache") {
@@ -329,7 +341,7 @@ async fn delete_one(write: &mut Write<'_>, ctx: &Context, (id, kind): (u64, Kind
             .await?;
     }
     for revision in write.child_ids(id, "revision").await? {
-        Box::pin(delete_one(write, ctx, (revision, Kind::Revision))).await?;
+        Box::pin(delete_one(write, ctx, (revision, Kind::Revision), &[])).await?;
     }
     write.reparent_posts(id, "attachment", post.parent).await?;
     delete_comments(write, ctx, id).await?;
@@ -394,7 +406,8 @@ pub(super) async fn delete(
     if to_trash && matches!(kind, Kind::Post | Kind::Page) && post.status != "trash" {
         return Box::pin(trash(write, ctx, id, None)).await;
     }
-    delete_one(write, ctx, (id, kind)).await?;
+    let own = registered.map_or(&[][..], PostType::taxonomies);
+    delete_one(write, ctx, (id, kind), own).await?;
     Ok(true)
 }
 

@@ -1992,7 +1992,7 @@ fn ported(
 
 /// A taxonomy the extension registered as its term writes read it, its
 /// `update_count_callback` where it is not core's own.
-fn own_taxonomy_of(taxonomy: &Taxonomy) -> OwnTaxonomy {
+pub(crate) fn own_taxonomy_of(taxonomy: &Taxonomy) -> OwnTaxonomy {
     let args = taxonomy.args.as_array().unwrap_or_default();
     let counter = lookup(args, "update_count_callback").filter(|counter| !counter.is_empty());
     let counter = counter.map(|counter| counter.to_php_string());
@@ -5190,11 +5190,14 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
         .collect();
     within(MAX_TEXT, "a page's titles, slug, icon and parent", &texts)?;
     let registered = room(state, &always, |r| r.pages.len(), MAX_PAGES, "admin pages")?;
+    // A menu the extension added, or the menu of a post type it registered
+    // (`edit.php?post_type=<name>`), as `add_submenu_page()` takes both.
     let own = |parent: &str| {
         let pages = registered.pages.iter();
-        pages
-            .into_iter()
-            .any(|added| added.parent.is_none() && added.slug == parent)
+        let kind = parent.strip_prefix("edit.php?post_type=");
+        let added = |added: &AdminPage| added.parent.is_none() && added.slug == parent;
+        pages.into_iter().any(added)
+            || kind.is_some_and(|kind| registered.post_types.iter().any(|(name, _)| name == kind))
     };
     if let Some(parent) = page
         .parent

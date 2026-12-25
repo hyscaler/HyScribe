@@ -10,6 +10,8 @@ use hyscribe_config::Mode;
 use hyscribe_db::{Connection, Writer};
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
+use hyscribe_write::posts::{wp_insert_post_data, wp_insert_registered_post};
+use hyscribe_write::terms::{TermArgs, TermRef, wp_insert_term, wp_set_object_terms};
 use hyscribe_write::users::{UserData, wp_insert_user};
 
 use super::*;
@@ -233,6 +235,204 @@ async fn bulk_actions_write_as_php() {
     .await;
 }
 
+/// Posts as (ID, type, status) and kind terms as (post ID, name).
+type OwnPosts<'a> = (&'a [(u64, &'a str, &'a str)], &'a [(u64, &'a str)]);
+
+/// The administrator holds what the test extension gives it in its
+/// `ext_screens` state, and the posts `posts` of its types are in: their
+/// type and status (`trash` for one trashed after), by ID, and a term of
+/// `ext_ticket_kind` named for the posts `kinds` names, as
+/// `$posts_admin_own()` makes them.
+async fn own_posts(
+    writer: &Writer,
+    conn: &mut Connection,
+    (posts, kinds): OwnPosts<'_>,
+) -> Result<(), String> {
+    setup(writer, conn, async |w, ctx| {
+        for cap in crate::admin::saves::tests::types::TICKET_CAPS {
+            hyscribe_write::roles::set_cap(w, "administrator", cap, Some(true)).await?;
+        }
+        for &(id, name, status) in posts {
+            let own = crate::admin::saves::tests::types::registered();
+            let kind = own.iter().find(|own| own.name == name).unwrap();
+            let kind = crate::extensions::write_type(kind)?;
+            let post = oracle_post(
+                id,
+                &format!("A {name}"),
+                (if status == "trash" { "publish" } else { status }, name),
+            );
+            let prepared = wp_insert_post_data(w, ctx, post, &kind).await?;
+            wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+            if let Some((_, name)) = kinds.iter().find(|(post, _)| *post == id) {
+                let taxonomy = hyscribe_write::terms::Registered {
+                    name: "ext_ticket_kind".into(),
+                    hierarchical: false,
+                    object_types: vec!["ext_ticket".into()],
+                    default_term: false,
+                    counter: None,
+                };
+                let taxonomy = &taxonomy;
+                let args = TermArgs::default();
+                let term = wp_insert_term(w, taxonomy, name.as_bytes(), &args).await?;
+                let terms = [TermRef::Id(term.term_id)];
+                wp_set_object_terms(w, id, &terms, taxonomy, false).await?;
+            }
+            if status == "trash" {
+                wp_remove_registered_post(w, ctx, id, Removal::Trash, &kind).await?;
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// `post.php`'s trash, restore and delete, `edit.php`'s bulk actions and
+/// Empty Trash of the types an extension registered write PHP's rows.
+#[tokio::test]
+async fn an_extension_s_posts_are_removed_as_php_removes_them() {
+    let _turn = turn().await;
+    let writer = &writer().await;
+    let post_php = async |conn: &mut Connection, query: &str| {
+        let answer = answered(writer, conn, (1, "post", Constants::default()), (query, "")).await?;
+        assert!(matches!(answer, Answer::Redirect(_)), "{query}");
+        Ok(())
+    };
+    let edit = async |conn: &mut Connection, query: &str| {
+        let answer = answered(writer, conn, (1, "edit", Constants::default()), (query, "")).await?;
+        assert!(matches!(answer, Answer::Redirect(_)), "{query}");
+        Ok(())
+    };
+    let ticket = |status| [(970, "ext_ticket", status)];
+    check(
+        "admin-own-post-trash",
+        async |conn| own_posts(writer, conn, (&ticket("publish"), &[])).await,
+        async |conn, ()| post_php(conn, "post=970&action=trash").await,
+    )
+    .await;
+    check(
+        "admin-own-post-untrash",
+        async |conn| own_posts(writer, conn, (&ticket("trash"), &[])).await,
+        async |conn, ()| post_php(conn, "post=970&action=untrash").await,
+    )
+    .await;
+    check(
+        "admin-own-post-delete",
+        async |conn| own_posts(writer, conn, (&ticket("trash"), &[])).await,
+        async |conn, ()| post_php(conn, "post=970&action=delete").await,
+    )
+    .await;
+    check(
+        "admin-own-lease-delete",
+        async |conn| {
+            let leases = [(970, "ext_lease", "trash"), (971, "ext_lease", "publish")];
+            own_posts(writer, conn, (&leases, &[])).await
+        },
+        async |conn, ()| post_php(conn, "post=970&action=delete").await,
+    )
+    .await;
+    check(
+        "admin-own-posts-bulk-trash",
+        async |conn| {
+            let posts = [
+                (970, "ext_ticket", "publish"),
+                (971, "ext_ticket", "draft"),
+                (972, "ext_ticket", "publish"),
+            ];
+            own_posts(writer, conn, (&posts, &[])).await
+        },
+        async |conn, ()| {
+            let query = "post_type=ext_ticket&action=trash&post[]=970&post[]=971&post[]=972";
+            edit(conn, query).await
+        },
+    )
+    .await;
+    check(
+        "admin-own-posts-bulk-undo",
+        async |conn| {
+            let posts = [(970, "ext_ticket", "trash"), (971, "ext_ticket", "trash")];
+            own_posts(writer, conn, (&posts, &[])).await
+        },
+        async |conn, ()| {
+            let query = "post_type=ext_ticket&doaction=undo&action=untrash&ids=970,971";
+            edit(conn, query).await
+        },
+    )
+    .await;
+    check(
+        "admin-own-posts-bulk-delete",
+        async |conn| {
+            let posts = [
+                (970, "ext_ticket", "trash"),
+                (971, "ext_ticket", "publish"),
+                (972, "ext_lease", "publish"),
+            ];
+            own_posts(writer, conn, (&posts, &[])).await
+        },
+        async |conn, ()| {
+            edit(
+                conn,
+                "post_type=ext_ticket&action=delete&post[]=970&post[]=971",
+            )
+            .await
+        },
+    )
+    .await;
+    check(
+        "admin-own-posts-empty-trash",
+        async |conn| {
+            let posts = [
+                (970, "ext_ticket", "trash"),
+                (971, "ext_ticket", "publish"),
+                (972, "ext_lease", "trash"),
+            ];
+            own_posts(writer, conn, (&posts, &[])).await
+        },
+        async |conn, ()| {
+            let query = "post_type=ext_ticket&action=-1&delete_all=Empty+Trash&post_status=trash";
+            edit(conn, query).await
+        },
+    )
+    .await;
+    let bug = [(970, "Bug")];
+    check(
+        "admin-own-posts-bulk-edit",
+        async |conn| {
+            let tickets = [(970, "ext_ticket", "draft"), (971, "ext_ticket", "publish")];
+            own_posts(writer, conn, (&tickets, &[])).await
+        },
+        async |conn, ()| {
+            let query = "post_type=ext_ticket&action=edit&bulk_edit=Update&post[]=970&post[]=971\
+                         &post_author=-1&comment_status=closed&ping_status=&_status=pending";
+            edit(conn, query).await
+        },
+    )
+    .await;
+    check(
+        "admin-own-post-trash-term",
+        async |conn| own_posts(writer, conn, (&ticket("publish"), &bug)).await,
+        async |conn, ()| post_php(conn, "post=970&action=trash").await,
+    )
+    .await;
+    check(
+        "admin-own-post-untrash-term",
+        async |conn| own_posts(writer, conn, (&ticket("trash"), &bug)).await,
+        async |conn, ()| post_php(conn, "post=970&action=untrash").await,
+    )
+    .await;
+    check(
+        "admin-own-post-delete-term",
+        async |conn| own_posts(writer, conn, (&ticket("trash"), &bug)).await,
+        async |conn, ()| post_php(conn, "post=970&action=delete").await,
+    )
+    .await;
+    check(
+        "admin-own-posts-delete-term",
+        async |conn| own_posts(writer, conn, (&ticket("publish"), &bug)).await,
+        async |conn, ()| edit(conn, "post_type=ext_ticket&action=delete&post[]=970").await,
+    )
+    .await;
+}
+
 /// Quick Edit of a post and of a page writes PHP's rows.
 #[tokio::test]
 async fn quick_edit_writes_as_php() {
@@ -301,6 +501,81 @@ async fn quick_edit_writes_as_php() {
         )
         .await;
     }
+}
+
+/// Quick Edit of a ticket, with terms of its taxonomy, and of a lease writes
+/// PHP's rows.
+#[tokio::test]
+async fn quick_edit_of_an_extension_s_posts_writes_as_php() {
+    let _turn = turn().await;
+    let writer = &writer().await;
+    let quick_edit = async |conn: &mut Connection, body: &str| {
+        let answer = answered(
+            writer,
+            conn,
+            (1, "admin-ajax", Constants::default()),
+            ("", body),
+        )
+        .await?;
+        assert_eq!(answer, Answer::Page(String::new()));
+        Ok(())
+    };
+    check(
+        "admin-own-post-inline-save",
+        async |conn| {
+            own_posts(
+                writer,
+                conn,
+                (&[(970, "ext_ticket", "publish")], &[(970, "Bug")]),
+            )
+            .await
+        },
+        async |conn, ()| {
+            let body = "post_title=A+ticket+again&post_name=a-ticket-again&post_author=1\
+                        &post_password=&_status=publish&screen=edit-ext_ticket&post_view=list\
+                        &action=inline-save&post_type=ext_ticket&post_ID=970&post_status=\
+                        &comment_status=open&tax_input[ext_ticket_kind]=Bug,+Crash+,+,";
+            quick_edit(conn, body).await
+        },
+    )
+    .await;
+    check(
+        "admin-own-post-inline-save-list",
+        async |conn| {
+            own_posts(
+                writer,
+                conn,
+                (&[(970, "ext_ticket", "publish")], &[(970, "Bug")]),
+            )
+            .await
+        },
+        async |conn, ()| {
+            let body = "post_title=A+ticket+again&post_name=a-ticket-again&post_author=1\
+                        &post_password=&_status=publish&screen=edit-ext_ticket&post_view=list\
+                        &action=inline-save&post_type=ext_ticket&post_ID=970&post_status=\
+                        &comment_status=open&tax_input[ext_ticket_kind][]=Crash\
+                        &tax_input[ext_ticket_kind][]=&tax_input[ext_ticket_kind][]=Bug";
+            // Another list's form is not one of this type's.
+            let elsewhere = body.replace("edit-ext_ticket", "edit-nope");
+            let asked = (1, "admin-ajax", Constants::default());
+            let refused = answered(writer, conn, asked, ("", &elsewhere)).await;
+            assert!(unported(&refused), "{refused:?}");
+            quick_edit(conn, body).await
+        },
+    )
+    .await;
+    check(
+        "admin-own-lease-inline-save",
+        async |conn| own_posts(writer, conn, (&[(970, "ext_lease", "publish")], &[])).await,
+        async |conn, ()| {
+            let body = "post_title=A+lease+again&post_name=a-lease-again&post_author=1\
+                        &post_password=&_status=draft&screen=edit-ext_lease&post_view=list\
+                        &action=inline-save&post_type=ext_lease&post_ID=970&post_status=\
+                        &post_parent=0&menu_order=2&page_template=default";
+            quick_edit(conn, body).await
+        },
+    )
+    .await;
 }
 
 /// The database the answers are compared on: `wordpress_saves` loaded with

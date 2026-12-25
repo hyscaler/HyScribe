@@ -10,14 +10,15 @@ use crate::list_table::wp_nonce_field;
 use crate::menu::Screen;
 use crate::page::{Page, PageSite, Request, admin_page};
 
-/// The page asked as `page` under `pagenow`, whose hook is `hook`: `title`
+/// The page asked as `page` under `pagenow`, with the post type `typenow` of
+/// the menu it is under if any, whose hook is `hook`: `title`
 /// its page title, `head` what the admin header prints before the page
 /// (`options-head.php`'s notices under Settings), `printed` what its
 /// callback printed; `None` when
 /// `user_can_access_admin_page()` turns the user away.
 pub fn extension_page(
     site: &dyn PageSite,
-    (pagenow, page, hook): (&str, &str, &str),
+    (pagenow, typenow, page, hook): (&str, &str, &str, &str),
     (title, head, printed): (&str, &str, &[u8]),
     request: &Request,
 ) -> Option<String> {
@@ -25,7 +26,7 @@ pub fn extension_page(
     let page = Page {
         screen: Screen {
             pagenow,
-            typenow: "",
+            typenow,
             taxonomy: "",
             parent_file: None,
             submenu_file: None,

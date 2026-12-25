@@ -2738,6 +2738,12 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         .map(|(name, _)| name)
         .collect();
     assert_eq!(kinds, ["ext_item", "ext_note"]);
+    // Each with the taxonomies registered for it.
+    let own = request.own_types();
+    assert_eq!(own.len(), 2);
+    assert_eq!(own[0].name, "ext_item");
+    assert_eq!(own[0].taxonomies[0].name, "ext_kind");
+    assert!(own[1].taxonomies.iter().all(|t| t.name != "ext_kind"));
     assert_eq!(request.taxonomies(), extension.taxonomies());
     assert_eq!(request.taxonomies()[0].name, "ext_kind");
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");

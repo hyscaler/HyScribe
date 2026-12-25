@@ -1,8 +1,10 @@
 # The list screens reference/admin-lists/golden.sh records: the state, then
-# the screen and its query.
+# the screen and its query. The state `screens` is the test extension's
+# `ext_screens` option, with the post types of its own screens.
 plain edit.php?post_type=ext_product
 plain edit.php?post_type=ext_gadget
 plain edit.php?post_type=ext_doc
+plain edit.php?post_type=ext_gone
 lists edit.php?post_type=ext_product
 lists edit.php?post_type=ext_product&post_status=draft
 lists edit.php?post_type=ext_coupon
@@ -10,3 +12,10 @@ lists edit.php?post_type=ext_coupon&post_status=trash
 lists edit.php?post_type=ext_doc
 lists edit.php?post_type=ext_product&orderby=title&order=asc
 lists edit.php?post_type=ext_coupon&untrashed=1&ids=975
+screens edit.php?post_type=ext_ticket
+screens edit.php?post_type=ext_ticket&post_status=trash
+screens edit.php?post_type=ext_lease
+screens edit.php?post_type=ext_closed
+screens edit.php?post_type=ext_ticket&page=hyscribe-test-reports
+screens edit.php?post_type=ext_lease&page=hyscribe-test-reports
+screens edit.php?page=hyscribe-test-reports

@@ -988,9 +988,10 @@ fn meta_input(postarr: &Value) -> Vec<(String, Value)> {
     meta.collect()
 }
 
-/// The post type an extension registered, as the post writes take it.
-fn own_type(own: &OwnType) -> Result<PostType, String> {
-    let post_type = PostType::registered(&own.name, &own.args).map_err(failed)?;
+/// The post type an extension registered, as the post writes take it, or
+/// why they do not take it.
+pub(crate) fn write_type(own: &OwnType) -> Result<PostType, hyscribe_write::Error> {
+    let post_type = PostType::registered(&own.name, &own.args)?;
     let post_type = post_type.with_taxonomies(own.taxonomies.iter().map(registered).collect());
     Ok(post_type.with_statuses(own.statuses.clone()))
 }
@@ -1008,6 +1009,11 @@ fn shown_meta(meta: &[(Vec<u8>, Option<Vec<u8>>)]) -> Value {
             .map(|(at, name)| (Key::Int(at), name))
             .collect(),
     )
+}
+
+/// [`write_type`], its failure as the text the host's calls answer with.
+fn own_type(own: &OwnType) -> Result<PostType, String> {
+    write_type(own).map_err(failed)
 }
 
 /// A failure as the text the host's calls answer with: a database error or

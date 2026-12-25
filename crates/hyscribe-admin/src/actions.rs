@@ -43,6 +43,13 @@ pub trait ActionSite: CapabilityData {
     /// The `customize_changeset` post of `uuid`, as `find_changeset_post_id()`
     /// finds it in any status: its ID and status.
     fn changeset(&self, uuid: &str) -> Option<(u64, String)>;
+    /// The post types the extensions registered, as the admin shows them.
+    fn registered_types(&self) -> Vec<crate::own_types::OwnType>;
+}
+
+/// `post_type_exists( $name )`, core's types and the extensions'.
+pub fn post_type_known(site: &dyn ActionSite, name: &str) -> bool {
+    post_type_exists(name) || site.registered_types().iter().any(|own| own.name == name)
 }
 
 /// The request an action is read from.
@@ -453,21 +460,36 @@ fn no_access() -> Refusal {
     died(403, "Sorry, you are not allowed to access this page.")
 }
 
-/// `edit.php`'s bulk actions on posts and pages.
+/// `edit.php`'s bulk actions on posts, pages and the types extensions
+/// registered: `edit.php` dies for a type that does not exist or has no
+/// screen, and a registered type is checked by its own `edit_posts`.
 fn posts_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     let doaction = asked.current_action(true)?;
-    let post_type = match asked.request("post_type").map(Value::to_php_string) {
-        None => "post",
-        Some(name) if name == b"page" => "page",
-        Some(name) if name == b"post" => "post",
-        Some(_) => return Some(Ok(())),
+    let name = match asked.request("post_type").map(Value::to_php_string) {
+        None => "post".to_string(),
+        Some(name) => String::from_utf8_lossy(&name).into_owned(),
     };
-    let edit = if post_type == "page" {
-        "edit_pages"
-    } else {
-        "edit_posts"
+    let registered = site.registered_types();
+    let own = registered.iter().find(|own| own.name == name);
+    let edit = match (name.as_str(), own) {
+        ("post", _) => "edit_posts".to_string(),
+        ("page", _) => "edit_pages".to_string(),
+        (_, Some(own)) if own.show_ui => own.cap("edit_posts"),
+        // No screen: `edit.php` dies, once the posts menu has let the user in.
+        (_, own) if own.is_some() || !post_type_exists(&name) => {
+            if !site.current_user_can("edit_posts", &[]) {
+                return Some(Err(no_access()));
+            }
+            let message = if own.is_some() {
+                "Sorry, you are not allowed to edit posts in this post type."
+            } else {
+                "Invalid post type."
+            };
+            return Some(Err(died(500, message)));
+        }
+        _ => return Some(Ok(())),
     };
-    Some(posts_bulk(site, asked, &doaction, edit))
+    Some(posts_bulk(site, asked, &doaction, &edit))
 }
 
 /// The status check of `wp_trash_post()` or `wp_untrash_post()`, which
@@ -600,7 +622,7 @@ fn post_action(site: &dyn ActionSite, asked: &Asked, post: bool) -> Option<Check
     let nonce = format!("{}-post_{id}", String::from_utf8_lossy(&action));
     Some(referer(site, asked, &nonce).and_then(|()| {
         let found = found.ok_or_else(|| died(410, gone))?;
-        if !post_type_exists(&found.post_type) {
+        if !post_type_known(site, &found.post_type) {
             return Err(died(400, "Invalid post type."));
         }
         if !can_for(site, "delete_post", id) {

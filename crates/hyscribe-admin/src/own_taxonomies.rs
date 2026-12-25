@@ -127,6 +127,8 @@ pub struct TaxonomyScreen {
     pub show_ui: bool,
     /// `show_in_menu`: an item under the menu of each post type.
     pub show_in_menu: bool,
+    /// `show_in_quick_edit`: a box in Quick Edit, and its terms saved there.
+    pub quick_edit: bool,
     /// `publicly_queryable`: `is_taxonomy_viewable()`.
     pub viewable: bool,
     /// `query_var` as the admin sets it: none when `false`.
@@ -168,6 +170,7 @@ impl TaxonomyScreen {
             hierarchical,
             show_ui,
             show_in_menu: truthy(args, "show_in_menu", show_ui),
+            quick_edit: truthy(args, "show_in_quick_edit", show_ui),
             viewable: truthy(args, "publicly_queryable", public),
             query_var: match given(args, "query_var") {
                 Some(Value::Bool(false)) => None,

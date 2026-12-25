@@ -2178,7 +2178,7 @@ async fn the_extension_s_admin_pages_are_php_s() {
         }
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 10);
+    assert_eq!(seen, 13);
     // The admin hooks (SDK 0.8): its head, notices, footer, assets and
     // the Plugins screen's links, on its page and core's screens.
     let mut write = writer.begin().await.unwrap();
@@ -2337,7 +2337,7 @@ async fn the_extension_s_admin_pages_are_php_s() {
         same(&compared(&php), &compared(&ours), variant);
         seen += 1;
     }
-    assert_eq!(seen, 19);
+    assert_eq!(seen, 22);
     // A page named like a file, shown for either of two capabilities (SDK
     // 0.9, x84file), as the administrator and an editor, and its load
     // action's CSV download (x84export): the two headers, then the body.
@@ -2394,10 +2394,10 @@ async fn the_extension_s_admin_pages_are_php_s() {
     assert_eq!(live(&site, more, &cookies).await.status(), 200);
     let notpage = live(&site, "/hs-admin/admin?path=%2Fhome", &cookies).await;
     assert_eq!(notpage.status(), 501);
-    // Under another menu, its parent is that menu's, whose page it is not:
-    // refused, as `user_can_access_admin_page()` refuses it.
+    // Under another menu, its parent is that menu's, whose page it is not: no
+    // page, as `wp_admin_page_exists()` answers (the golden's x14page row).
     let refused = live(&site, "/hs-admin/tools?page=hyscribe-test", &cookies).await;
-    assert_eq!(refused.status(), 403);
+    assert_eq!(refused.status(), 404);
     // A site in a folder serves the page below it, and still refuses it
     // to the editor.
     let folder = "http://127.0.0.1:8081/blog";

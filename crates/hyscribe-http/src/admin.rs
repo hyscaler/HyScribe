@@ -2954,27 +2954,6 @@ fn action_request<'a>(
     }
 }
 
-/// `admin-ajax.php`'s own actions, which a plugin's hooks never answer.
-const CORE_AJAX: &str = "fetch-list ajax-tag-search imgedit-preview \
-    autocomplete-user dashboard-widgets logged-in rest-nonce oembed-cache delete-comment delete-tag \
-    delete-link delete-meta delete-post trash-post untrash-post delete-page dim-comment add-link-category \
-    add-tag get-tagcloud get-comments replyto-comment edit-comment add-menu-item add-meta add-user \
-    closed-postboxes hidden-columns update-welcome-panel menu-get-metabox wp-link-ajax menu-locations-save \
-    menu-quick-search meta-box-order get-permalink sample-permalink inline-save inline-save-tax find_posts \
-    widgets-order save-widget delete-inactive-widgets set-post-thumbnail date_format time_format \
-    wp-remove-post-lock dismiss-wp-pointer upload-attachment get-attachment query-attachments \
-    save-attachment save-attachment-compat send-link-to-editor send-attachment-to-editor \
-    save-attachment-order media-create-image-subsizes heartbeat get-revision-diffs save-user-color-scheme \
-    update-widget query-themes parse-embed set-attachment-thumbnail parse-media-shortcode \
-    destroy-sessions install-plugin activate-plugin update-plugin crop-image generate-password \
-    save-wporg-username delete-plugin search-plugins search-install-plugins \
-    update-theme delete-theme install-theme get-post-thumbnail-html get-community-events \
-    edit-theme-plugin-file wp-privacy-export-personal-data wp-privacy-erase-personal-data \
-    health-check-site-status-result health-check-get-sizes toggle-auto-updates send-password-reset \
-    image-editor wp-fullscreen-save-post press-this-save-post press-this-add-category \
-    health-check-dotorg-communication health-check-is-in-debug-mode health-check-background-updates \
-    health-check-loopback-requests check_plugin_dependencies";
-
 /// The extensions' `wp_ajax_{$action}`, or `wp_ajax_nopriv_{$action}` for a
 /// visitor, of an action that is not core's (SDK 0.8): what they print,
 /// then `wp_die( '0' )`, unless one answered with `wp_send_json()` or
@@ -2987,10 +2966,7 @@ fn extension_ajax(site: &Site, asked: &Asked, logged_in: bool) -> Option<Respons
         true => format!("wp_ajax_{action}"),
         false => format!("wp_ajax_nopriv_{action}"),
     };
-    let core = CORE_AJAX
-        .split_ascii_whitespace()
-        .any(|core| core == action);
-    if core || !running.request.attached(&hook) {
+    if hyscribe_admin::actions::core_ajax(&action) || !running.request.attached(&hook) {
         return None;
     }
     running.theme.doing_ajax();

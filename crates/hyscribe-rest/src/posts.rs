@@ -2,9 +2,9 @@
 
 //! `WP_REST_Posts_Controller` for posts and pages: `/wp/v2/posts`,
 //! `/wp/v2/pages` and their single items, and for the types whose
-//! controllers extend it. The posts' and pages' writes are planned in
-//! `write`; the other types' answer 501, but their permission checks give
-//! `Allow` and `targetHints`.
+//! controllers extend it. Writes are planned in `write`; those of a type not
+//! ported answer 501, but their permission checks give `Allow` and
+//! `targetHints`.
 
 pub(crate) mod args;
 mod menu_items;
@@ -54,7 +54,12 @@ pub(crate) struct Own {
     base: String,
     /// The route of its items and of one item.
     pub(crate) routes: (String, String),
+    /// The routes of its revisions and autosaves, each with the posts' route
+    /// like it.
+    history: Vec<(&'static str, String)>,
     fields: Value,
+    /// Each REST base of its taxonomies, with the argument leaving terms out.
+    excludes: &'static [(&'static str, &'static str)],
     taxonomies: &'static [(&'static str, &'static str)],
     pub(crate) properties: &'static crate::fields::Properties,
 }
@@ -81,6 +86,21 @@ thread_local! {
     /// the other types is static, theirs is of the registrations at hand.
     static CURRENT: std::cell::RefCell<Vec<&'static Own>> = const { std::cell::RefCell::new(Vec::new()) };
 }
+
+/// The routes of a post type's revisions and autosaves, as the posts' are,
+/// each with what the type supports to have it.
+const HISTORY: [(&str, &str); 4] = [
+    ("revisions", "/wp/v2/posts/(?P<parent>[\\d]+)/revisions"),
+    (
+        "revisions",
+        "/wp/v2/posts/(?P<parent>[\\d]+)/revisions/(?P<id>[\\d]+)",
+    ),
+    ("autosave", "/wp/v2/posts/(?P<id>[\\d]+)/autosaves"),
+    (
+        "autosave",
+        "/wp/v2/posts/(?P<parent>[\\d]+)/autosaves/(?P<id>[\\d]+)",
+    ),
+];
 
 /// The leaked copy of `text`, for names that live as long as the process.
 fn kept(text: &str) -> &'static str {
@@ -152,8 +172,18 @@ impl Own {
         }
         properties.push(("template", shown));
         properties.extend(taxonomies.iter().map(|(_, base)| (*base, shown)));
+        let excludes: Vec<(&'static str, &'static str)> = taxonomies
+            .iter()
+            .map(|(_, base)| (*base, kept(&format!("{base}_exclude"))))
+            .collect();
+        let history = HISTORY.iter().filter(|(feature, _)| supports(feature));
+        let history = history
+            .map(|(_, like)| (*like, like.replacen("/posts/", &format!("/{base}/"), 1)))
+            .collect();
         let own: &'static Own = Box::leak(Box::new(Own {
             name: name.to_string(),
+            history,
+            excludes: Box::leak(excludes.into_boxed_slice()),
             routes: (
                 format!("/wp/v2/{base}"),
                 format!("/wp/v2/{base}/(?P<id>[\\d]+)"),
@@ -179,6 +209,12 @@ pub(crate) fn own_kinds(context: &Context) -> Vec<Kind> {
         let namespace = fields.get_str("rest_namespace");
         let plain = namespace.is_some_and(|namespace| namespace.to_php_string() == b"wp/v2");
         if core || !plain || !matches!(fields, Value::Array(_)) {
+            continue;
+        }
+        // Core's routes come first in PHP, so a type under a core base has none.
+        let base = fields.get_str("rest_base").map(Value::to_php_string);
+        let taken = |kind: &Kind| base.as_deref() == Some(kind.base().as_bytes());
+        if KINDS.iter().any(taken) {
             continue;
         }
         let taxonomies = catalog.rest_taxonomies(&name);
@@ -229,15 +265,20 @@ impl Kind {
         }
     }
 
-    /// The type of a route under `/wp/v2/<base>`.
+    /// The type of the route `route`, by its regex: an extension's type of
+    /// the request's registrations, else core's by the base it is under.
     pub(crate) fn of(route: &str) -> Kind {
+        if let Some((own, _)) = own_route(route) {
+            return own;
+        }
+        if let Some(own) = history_kind(route) {
+            return own;
+        }
         let base = route.trim_start_matches("/wp/v2/").split('/').next();
-        let found = KINDS.into_iter().find(|kind| base == Some(kind.base()));
-        let own = CURRENT.with_borrow(|known| {
-            let found = known.iter().find(|own| base == Some(own.base.as_str()));
-            found.copied()
-        });
-        found.or(own.map(Kind::Own)).unwrap_or(Kind::Post)
+        KINDS
+            .into_iter()
+            .find(|kind| base == Some(kind.base()))
+            .unwrap_or(Kind::Post)
     }
 
     /// The extension's type named `name`, if it registered one.
@@ -265,17 +306,39 @@ impl Kind {
         self.field(&["supports", feature]) == Some(&Value::Bool(true))
     }
 
+    /// `is_post_type_hierarchical()`.
+    pub(crate) fn hierarchical(self) -> bool {
+        self.field(&["hierarchical"]) == Some(&Value::Bool(true))
+    }
+
     /// `is_post_type_viewable()`.
-    fn viewable(self) -> bool {
+    pub(crate) fn viewable(self) -> bool {
         self.field(&["viewable"]) == Some(&Value::Bool(true))
     }
 
-    /// Whether the type's creates, updates and deletes are ported.
+    /// Whether the type's creates, updates and deletes are ported: of an
+    /// extension's type, those without a taxonomy of core's, whose counts and
+    /// default term are written for core's types only.
     pub(crate) fn writes(self) -> bool {
-        matches!(
-            self,
-            Kind::Post | Kind::Page | Kind::Navigation | Kind::Block | Kind::Attachment
-        )
+        match self {
+            Kind::Post | Kind::Page | Kind::Navigation | Kind::Block | Kind::Attachment => true,
+            Kind::MenuItem => false,
+            Kind::Own(own) => !own
+                .taxonomies
+                .iter()
+                .any(|(name, _)| crate::taxonomies::registered(name)),
+        }
+    }
+
+    /// The argument leaving out the terms of the taxonomy `base`.
+    fn exclude(self, base: &str) -> &'static str {
+        match self {
+            Kind::Own(own) => {
+                let named = own.excludes.iter().find(|(of, _)| *of == base);
+                named.map_or("", |(_, exclude)| exclude)
+            }
+            _ => args::exclude_name(base),
+        }
     }
 
     /// The REST taxonomies of the type: their names and REST bases.
@@ -316,12 +379,12 @@ pub(crate) fn own_match(
     let kinds = own_kinds(context);
     kinds.into_iter().find_map(|kind| {
         let Kind::Own(own) = kind else { return None };
-        let (like, regex) = [
+        let items = [
             ("/wp/v2/posts", own.routes.0.as_str()),
             ("/wp/v2/posts/(?P<id>[\\d]+)", own.routes.1.as_str()),
-        ]
-        .into_iter()
-        .find(|(_, regex)| {
+        ];
+        let history = own.history.iter().map(|(like, regex)| (*like, &**regex));
+        let (like, regex) = items.into_iter().chain(history).find(|(_, regex)| {
             hyscribe_phpser::Pattern::caseless(&format!("^{regex}$"))
                 .and_then(|pattern| crate::routes::named(&pattern, path))
                 .is_some()
@@ -336,6 +399,33 @@ pub(crate) fn own_match(
             endpoint,
             params,
         })
+    })
+}
+
+/// The posts' route like the route `regex` of an extension's post type.
+pub(crate) fn like(regex: &str) -> Option<&'static str> {
+    if let Some((_, single)) = own_route(regex) {
+        return Some(match single {
+            true => "/wp/v2/posts/(?P<id>[\\d]+)",
+            false => "/wp/v2/posts",
+        });
+    }
+    CURRENT.with_borrow(|known| {
+        let mut history = known.iter().flat_map(|own| &own.history);
+        history
+            .find(|(_, route)| route == regex)
+            .map(|(like, _)| *like)
+    })
+}
+
+/// The extension's post type whose revisions or autosaves are at the route
+/// `regex`.
+pub(crate) fn history_kind(regex: &str) -> Option<Kind> {
+    CURRENT.with_borrow(|known| {
+        let found = known
+            .iter()
+            .find(|own| own.history.iter().any(|(_, route)| route == regex));
+        found.map(|own| Kind::Own(own))
     })
 }
 
@@ -810,7 +900,7 @@ fn query(
 fn tax_query(params: &Params, kind: Kind) -> Result<Vec<TermFilter>, RestError> {
     let mut filters = Vec::new();
     for (taxonomy, base) in kind.taxonomies() {
-        for (name, exclude) in [(*base, false), (args::exclude_name(base), true)] {
+        for (name, exclude) in [(*base, false), (kind.exclude(base), true)] {
             let Some(limit) = params.get(name).filter(|limit| !limit.is_empty()) else {
                 continue;
             };

@@ -1014,7 +1014,8 @@ pub(super) fn inline_save<'a>(
         let id = id_of(data.get("post_ID"));
         let screen = data.get("screen").and_then(Value::as_bytes);
         let post = existing(write, id).await?;
-        let own = registered(site, &post.post_type)?.is_some();
+        let kind = registered(site, &post.post_type)?;
+        let own = kind.is_some();
         let own_list = format!("edit-{}", post.post_type);
         let listed = matches!(screen, Some(b"edit-post" | b"edit-page"))
             || (own && screen == Some(own_list.as_bytes()));
@@ -1064,8 +1065,14 @@ pub(super) fn inline_save<'a>(
         if data.filled("post_name") && ["draft", "pending"].contains(&post.status.as_str()) {
             let name = data.text("post_name").unwrap_or_default();
             let unique = (id, "publish");
-            let name =
-                wp_unique_post_slug(write, name, unique, &post.post_type, post.parent).await?;
+            let name = wp_unique_post_slug(
+                write,
+                name,
+                unique,
+                (&post.post_type, kind.as_ref()),
+                post.parent,
+            )
+            .await?;
             data.set("post_name", Value::String(name));
         }
         match edit_post(write, (asked, site), (&post, id), data).await? {
@@ -1447,4 +1454,4 @@ async fn bulk_edit_posts(
 }
 
 #[cfg(test)]
-pub(in crate::admin) mod tests;
+pub(crate) mod tests;

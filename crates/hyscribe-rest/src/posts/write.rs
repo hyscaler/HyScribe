@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The posts controller's writes (MVP 4.3) for posts, pages, navigation
-//! menus and synced patterns: `create_item()`, `update_item()` and
+//! menus, synced patterns and the types extensions register: `create_item()`, `update_item()` and
 //! `delete_item()`. A request whose checks pass gives the [`Plan`]
 //! `hyscribe-http` writes in one action, then its answer is made from the
 //! site as the write left it, as PHP prepares the post it has just written.
@@ -76,6 +76,9 @@ pub struct Save {
     pub tags: Option<Vec<u64>>,
     /// After the save: `wp_set_object_terms()` of these pattern categories' IDs.
     pub pattern_categories: Option<Vec<u64>>,
+    /// After the save: `wp_set_object_terms()` of these terms' IDs in the
+    /// taxonomies an extension registered, by name.
+    pub registered_terms: Vec<(&'static str, Vec<u64>)>,
     /// After the terms: the meta `WP_REST_Meta_Fields::update_value()`
     /// updates, each key with its value.
     pub meta: Vec<(&'static str, Value)>,
@@ -714,23 +717,19 @@ pub(crate) fn planned_save(
     if kind == Kind::Attachment {
         checked_parent(context, params)?;
     }
-    // Without a `content` of its own, a type's description and caption are
-    // its content and excerpt (an attachment's).
-    let (content, excerpt) = match field(kind, "content") {
-        false => (raw(params, "description")?, raw(params, "caption")?),
-        true => (
-            raw(params, "content")?,
-            if field(kind, "excerpt") {
-                raw(params, "excerpt")?
-            } else {
-                None
-            },
-        ),
+    let given = |name| match field(kind, name) {
+        true => raw(params, name),
+        false => Ok(None),
+    };
+    // An attachment's description and caption are its content and excerpt.
+    let (content, excerpt) = match kind {
+        Kind::Attachment => (given("description")?, given("caption")?),
+        _ => (given("content")?, given("excerpt")?),
     };
     let mut save = Save {
         id,
         post_type: kind.name().into(),
-        title: raw(params, "title")?,
+        title: given("title")?,
         content,
         excerpt,
         ..Save::default()
@@ -766,16 +765,18 @@ pub(crate) fn planned_save(
         }
         save.alt_text = params.get("alt_text").map(Value::to_php_string);
     }
-    if kind == Kind::Page {
-        if let Some(parent) = params.get("parent").map(Value::to_int) {
-            let found = u64::try_from(parent)
-                .ok()
-                .filter(|&parent| parent == 0 || context.site.post(parent).is_some());
-            let message = "Invalid post parent ID.";
-            save.parent = Some(found.ok_or_else(|| invalid("rest_post_invalid_id", message))?);
-        }
-        save.menu_order = params.get("menu_order").map(Value::to_int);
+    let parent = params.get("parent").filter(|_| field(kind, "parent"));
+    if let Some(parent) = parent.map(Value::to_int) {
+        let found = u64::try_from(parent)
+            .ok()
+            .filter(|&parent| parent == 0 || context.site.post(parent).is_some());
+        let message = "Invalid post parent ID.";
+        save.parent = Some(found.ok_or_else(|| invalid("rest_post_invalid_id", message))?);
     }
+    let order = params
+        .get("menu_order")
+        .filter(|_| field(kind, "menu_order"));
+    save.menu_order = order.map(Value::to_int);
     let status_of = |name| {
         let given = params
             .get(name)
@@ -784,8 +785,8 @@ pub(crate) fn planned_save(
     };
     save.comment_status = status_of("comment_status");
     save.ping_status = status_of("ping_status");
-    if let (Some(post), Some(content), false) = (&existing, &save.content, kind == Kind::Attachment)
-    {
+    let hooked = !matches!(kind, Kind::Attachment | Kind::Own(_));
+    if let (Some(post), Some(content), true) = (&existing, &save.content, hooked) {
         // `update_ignored_hooked_blocks_postmeta()`: its algorithm runs with
         // no block hooked as well, and is handed the stored post with this
         // update merged over it.
@@ -967,6 +968,11 @@ fn after_save(
     if kind == Kind::Block {
         save.pattern_categories = ids("wp_pattern_category", "wp_pattern_category");
     }
+    if let Kind::Own(_) = kind {
+        let given = kind.taxonomies().iter();
+        let given = given.filter_map(|(taxonomy, base)| Some((*taxonomy, ids(base, taxonomy)?)));
+        save.registered_terms = given.collect();
+    }
     save.meta = super::meta::updates(context, params, kind)?;
     // `set_post_thumbnail()` keeps an image `wp_get_attachment_image()`
     // shows and deletes the meta for any other post, as
@@ -984,7 +990,7 @@ fn after_save(
             None => (media == 0).then_some(0),
         };
     }
-    if kind == Kind::Post {
+    if field(kind, "format") {
         // Validated as one of `get_post_format_slugs()`, so never empty.
         save.format = params
             .get("format")

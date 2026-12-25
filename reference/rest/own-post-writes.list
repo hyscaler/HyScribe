@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The writes of the posts of the types an extension registers, and their
+# revisions and autosaves, which reference/rest/golden.sh records as
+# own-post-writes.tsv over own-post-writes.sql: each request sent as every
+# identity, the database put back after each that writes. The writes of a type
+# with core's categories, and a revision's deletion, answer 501.
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"A draft","content":"<!-- wp:paragraph -->\n<p>Drafted</p>\n<!-- /wp:paragraph -->"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Published","status":"publish","excerpt":"Short","slug":"ticket one","comment_status":"closed","ping_status":"open","ext_ticket_kind":[9801,9999],"meta":{"footnotes":"[]"},"date":"2026-01-02T03:04:05"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Listed","ext_ticket_kind":[9802],"status":"draft"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Private","status":"private"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Later","status":"future","date_gmt":"2030-01-01T00:00:00Z"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Waiting","status":"pending","slug":"ticket-one"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Theirs","author":702}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"No one","author":999}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Exists","id":9801}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Odd","status":"bogus","ext_ticket_kind":"x","comment_status":"maybe","menu_order":"y","sticky":true}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"<b>Bold</b> <script>x()</script>","content":"<p onclick=\"y()\">Para</p><script>bad()</script>","password":"secret","template":"nope"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Protected","password":"secret","template":"","featured_media":5,"parent":9801,"menu_order":3,"format":"aside","unknown":1}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"title":"Ticket one, renamed","content":"<!-- wp:paragraph -->\n<p>Changed</p>\n<!-- /wp:paragraph -->"}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"title":"Noted","meta":{"footnotes":null}}
+PUT	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"excerpt":"Now with one","ext_ticket_kind":[9802],"status":"draft"}
+PATCH	/?rest_route=/wp/v2/ext-tickets/9803	json,restore	{"status":"publish"}
+POST	/?rest_route=/wp/v2/ext-tickets/9803	json,restore	{"title":"Renamed draft","slug":"ticket-one"}
+POST	/?rest_route=/wp/v2/ext-tickets/9804	json,restore	{"title":"Renamed"}
+POST	/?rest_route=/wp/v2/ext-tickets/9805	json,restore	{"title":"Still private"}
+POST	/?rest_route=/wp/v2/ext-tickets/9807	json,restore	{"status":"publish","author":702}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"title":"","content":"","excerpt":""}
+POST	/?rest_route=/wp/v2/ext-tickets/9810	json,restore	{"title":"Another type"}
+POST	/?rest_route=/wp/v2/posts/9801	json,restore	{"title":"Not a post"}
+PUT	/?rest_route=/wp/v2/ext-tickets/9801	form,restore	title=By+form&comment_status=closed
+DELETE	/?rest_route=/wp/v2/ext-tickets/9801	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9802	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9801&force=true	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9802&force=true	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9803	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9804	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9805	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9806	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9806&force=1	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9807&force=true	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9999	restore
+DELETE	/?rest_route=/wp/v2/ext-tickets/9810	restore
+POST	/?rest_route=/wp/v2/ext-tickets/9801	override,restore
+GET	/?rest_route=/wp/v2/ext-tickets/9801/revisions	
+GET	/?rest_route=/wp/v2/ext-tickets/9801/revisions&context=edit	
+GET	/?rest_route=/wp/v2/ext-tickets/9801/revisions/9820	
+GET	/?rest_route=/wp/v2/ext-tickets/9801/revisions/9820&context=edit	
+GET	/?rest_route=/wp/v2/ext-tickets/9802/revisions/9820	
+GET	/?rest_route=/wp/v2/ext-tickets/9802/revisions	
+DELETE	/?rest_route=/wp/v2/ext-tickets/9801/revisions/9820&force=true	refused
+GET	/?rest_route=/wp/v2/ext-tickets/9801/autosaves&context=edit	
+GET	/?rest_route=/wp/v2/ext-tickets/9801/autosaves/9821	
+GET	/?rest_route=/wp/v2/ext-tickets/9802/autosaves/9821	
+GET	/?rest_route=/wp/v2/ext-tickets/9805/autosaves	
+POST	/?rest_route=/wp/v2/ext-tickets/9801/autosaves	json,restore	{"title":"Ticket one, edited again","content":"The ticket, edited again."}
+POST	/?rest_route=/wp/v2/ext-tickets/9802/autosaves	json,restore	{"content":"Second, autosaved."}
+POST	/?rest_route=/wp/v2/ext-tickets/9803/autosaves	json,restore	{"title":"Autosaved draft","content":"Its author's."}
+POST	/?rest_route=/wp/v2/ext-tickets/9804/autosaves	json,restore	{"title":"Autosaved draft","content":"Not its author's."}
+POST	/?rest_route=/wp/v2/ext-tickets/9999/autosaves	json,restore	{"title":"Gone"}
+POST	/?rest_route=/wp/v2/ext-leases	json,restore	{"title":"A lease","content":"Text.","parent":9810,"menu_order":4,"status":"publish","format":"aside","featured_media":0,"date":"2026-01-02T03:04:05"}
+POST	/?rest_route=/wp/v2/ext-leases	json,restore	{"title":"Orphan","parent":999}
+POST	/?rest_route=/wp/v2/ext-leases	json,restore	{"title":"","content":"","meta":{"footnotes":"x"}}
+POST	/?rest_route=/wp/v2/ext-leases/9810	json,restore	{"title":"Lease renamed","parent":0,"menu_order":2,"format":"standard"}
+POST	/?rest_route=/wp/v2/ext-leases/9811	json,restore	{"content":"Its child, changed.","parent":0,"slug":"lease-one"}
+POST	/?rest_route=/wp/v2/ext-leases/9811	json,restore	{"status":"private","format":"video"}
+GET	/?rest_route=/wp/v2/ext-leases/9811&context=edit	
+DELETE	/?rest_route=/wp/v2/ext-leases/9810	restore
+DELETE	/?rest_route=/wp/v2/ext-leases/9810&force=true	restore
+GET	/?rest_route=/wp/v2/ext-leases/9810/revisions	
+POST	/?rest_route=/wp/v2/ext-leases/9810/autosaves	json,restore	{"title":"Lease autosaved"}
+GET	/?rest_route=/wp/v2/ext-leases/9810/autosaves	
+POST	/wp-json/wp/v2/ext-tickets	json,restore,pretty	{"title":"Pretty","status":"publish","date":"2026-01-02T03:04:05"}
+POST	/wp-json/wp/v2/ext-leases	json,restore,pretty	{"title":"Pretty child","status":"publish","parent":9811,"date":"2026-01-02T03:04:05"}
+PATCH	/wp-json/wp/v2/ext-tickets/9803	json,restore,pretty	{"status":"publish","slug":"pretty-draft"}
+POST	/wp-json/wp/v2/ext-tickets/9805	json,restore,pretty	{"title":"Pretty private"}
+POST	/?rest_route=/wp/v2/ext_closed	json,restore,refused	{"title":"Categorised"}
+DELETE	/?rest_route=/wp/v2/ext_closed/9815	restore
+GET	/?rest_route=/wp/v2/ext_closed/9815/autosaves	
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/wp/v2/ext-tickets","body":{"title":"In a batch"}},{"path":"/wp/v2/ext-tickets/9801","body":{"title":"Also in it"}}]}

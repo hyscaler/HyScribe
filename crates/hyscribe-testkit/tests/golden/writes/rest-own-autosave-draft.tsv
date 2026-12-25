@@ -1,0 +1,10 @@
+# The rows PHP WordPress writes for the action rest-own-autosave-draft (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-25 03:24:29 to 2026-12-25 03:24:29 UTC.
+# %wp_posts:1% is 970.
+# %wp_terms:1% is 9812.
+# %wp_term_taxonomy:1% is 9812.
+# %wp_options:1% is 145.
+wp_posts	%wp_posts:1%	~	guid	http://127.0.0.1:8081/?post_type=ext_ticket&p=%wp_posts:1%	http://127.0.0.1:8081/?post_type=ext_ticket&#038;p=%wp_posts:1%
+wp_posts	%wp_posts:1%	~	post_content	Its content.	Its content, later.
+wp_posts	%wp_posts:1%	~	post_modified_gmt	0000-00-00 00:00:00	%now%
+wp_posts	%wp_posts:1%	~	post_title	A ext_ticket	Autosaved

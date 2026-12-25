@@ -107,6 +107,8 @@ pub struct PostType {
     pub rewrite: Option<Permastruct>,
     /// `randomable`.
     pub randomable: bool,
+    /// Whether `supports` names `post-formats`.
+    pub formats: bool,
     /// `labels->name`.
     pub label: Vec<u8>,
 }
@@ -288,6 +290,14 @@ impl PostType {
                 permastruct
             }),
             randomable: truthy(args, "randomable", queryable && has_archive.is_some()),
+            formats: given(args, "supports")
+                .and_then(Value::as_array)
+                .is_some_and(|supports| {
+                    supports.iter().any(|(key, value)| match key {
+                        Key::Int(_) => value.as_bytes() == Some(b"post-formats"),
+                        Key::String(key) => key.as_slice() == b"post-formats",
+                    })
+                }),
             label,
         }
     }

@@ -913,6 +913,16 @@ async fn served(
     served_with(database, writer, dir, MANIFEST).await
 }
 
+/// The test extension installed in a folder of its own, all it asks for
+/// approved.
+pub(crate) fn approved() -> tempfile::TempDir {
+    let (plugins, folder) = plugins();
+    std::fs::write(folder.join("hyscribe.ext.toml"), MANIFEST).unwrap();
+    let found = hyscribe_ext::installed::list(plugins.path()).remove(0);
+    crate::extensions::tests::approve_every(&found);
+    plugins
+}
+
 /// [`served`] with the test extension's manifest replaced by `manifest`.
 async fn served_with(
     database: &str,

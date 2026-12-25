@@ -237,7 +237,8 @@ fn int(n: u64) -> Value {
 /// `get_sample_permalink( $post->ID, $post->post_title, '' )`: the link
 /// with the slug left as a token, and the slug made from the title.
 pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<u8>) {
-    let own = matches!(Kind::of_name(context, &post.post_type), Some(Kind::Own(_)));
+    let kind = Kind::of_name(context, &post.post_type);
+    let own = matches!(kind, Some(Kind::Own(_)));
     // The structure of an extension's type ends in `%pagename%` there.
     let token: &[u8] = if post.post_type == "page" || own {
         b"%pagename%"
@@ -301,6 +302,13 @@ pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<
                 .unwrap_or_default(),
         )
     {
+        slug.extend_from_slice(b"-2");
+    }
+    // A number is a page of the parent in a hierarchy, with or without the
+    // pagination base.
+    let number = slug.strip_prefix(b"page").unwrap_or(&slug);
+    let number = !number.is_empty() && number.iter().all(u8::is_ascii_digit);
+    if number && (post.post_type == "page" || kind.is_some_and(Kind::hierarchical)) {
         slug.extend_from_slice(b"-2");
     }
     // The `editable_slug` filter's `urldecode()`.
@@ -645,7 +653,7 @@ fn prepared(
 
 /// Whether `footnotes` is registered as meta of the type: it supports the
 /// editor, custom fields and revisions.
-fn footnotes(kind: Kind) -> bool {
+pub(crate) fn footnotes(kind: Kind) -> bool {
     ["editor", "custom-fields", "revisions"]
         .iter()
         .all(|feature| kind.supports(feature))
@@ -705,12 +713,8 @@ pub(super) fn links(context: &Context, kind: Kind, post: &Post, response: &mut R
             );
         }
     }
-    if kind == Kind::Page && post.parent != 0 {
-        response.add_link_with(
-            "up",
-            rest(&format!("/wp/v2/pages/{}", post.parent)),
-            embeddable(),
-        );
+    if kind.hierarchical() && post.parent != 0 {
+        response.add_link_with("up", rest(&format!("{base}/{}", post.parent)), embeddable());
     }
     let featured =
         meta(context, post.id, "_thumbnail_id").map_or(0, |id| id.to_int().max(0).unsigned_abs());

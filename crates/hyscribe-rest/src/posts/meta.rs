@@ -2,7 +2,8 @@
 
 //! `WP_REST_Meta_Fields::update_value()` of a post's `meta`: the keys core
 //! registers for the types whose writes are ported. Posts and pages have
-//! `footnotes`; synced patterns have it and `wp_pattern_sync_status`. PHP
+//! `footnotes`, as an extension's types that support the editor, custom fields
+//! and revisions do; synced patterns have it and `wp_pattern_sync_status`. PHP
 //! checks and writes the meta after the post is written, so a value it
 //! refuses is not ported: nothing is written and the answer is 501.
 
@@ -25,6 +26,9 @@ pub(super) fn updates(
     let Some(meta) = params.get("meta").and_then(Value::as_array) else {
         return Ok(Vec::new());
     };
+    if matches!(kind, Kind::Own(_)) && !super::prepare::footnotes(kind) {
+        return Ok(Vec::new());
+    }
     let mut updates = Vec::new();
     if kind == Kind::Block {
         match lookup(meta, "wp_pattern_sync_status") {

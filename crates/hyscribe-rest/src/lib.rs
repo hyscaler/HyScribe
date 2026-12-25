@@ -1231,6 +1231,10 @@ fn dispatch(
         // `rest_handle_options_request()`: the description of the first
         // route matched, with its URL parameters unchecked.
         let Some(matched) = routes::described(route) else {
+            // The schema of an extension's type is not described.
+            if posts::own_match(context, "GET", route).is_some() {
+                return Err(Halt::NotPorted);
+            }
             if let Some(described) = plugins::options(context, route, &params) {
                 return described;
             }

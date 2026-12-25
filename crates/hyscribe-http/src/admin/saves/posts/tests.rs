@@ -236,14 +236,14 @@ async fn bulk_actions_write_as_php() {
 }
 
 /// Posts as (ID, type, status) and kind terms as (post ID, name).
-type OwnPosts<'a> = (&'a [(u64, &'a str, &'a str)], &'a [(u64, &'a str)]);
+pub(crate) type OwnPosts<'a> = (&'a [(u64, &'a str, &'a str)], &'a [(u64, &'a str)]);
 
 /// The administrator holds what the test extension gives it in its
 /// `ext_screens` state, and the posts `posts` of its types are in: their
 /// type and status (`trash` for one trashed after), by ID, and a term of
 /// `ext_ticket_kind` named for the posts `kinds` names, as
 /// `$posts_admin_own()` makes them.
-async fn own_posts(
+pub(crate) async fn own_posts(
     writer: &Writer,
     conn: &mut Connection,
     (posts, kinds): OwnPosts<'_>,

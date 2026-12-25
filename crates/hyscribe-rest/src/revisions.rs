@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `WP_REST_Revisions_Controller` and `WP_REST_Autosaves_Controller` of
-//! posts, pages, synced patterns, navigation menus and menu items: their
-//! revisions, autosaves and single ones, and a new autosave of the types
+//! posts, pages, synced patterns, navigation menus, menu items and the types
+//! extensions register: their revisions, autosaves and single ones, and a new autosave of the types
 //! whose writes are ported. Deleting a revision answers 501, but its
 //! permission check gives `Allow`.
 
@@ -14,7 +14,7 @@ use hyscribe_render::rest::Rendering;
 
 use crate::fields::{Properties, fields_for_response, filter_by_context, is_field_included};
 use crate::posts::args::id;
-use crate::posts::prepare::{UNSET, embeds_own, properties, rfc3339};
+use crate::posts::prepare::{UNSET, embeds_own, footnotes, properties, rfc3339};
 use crate::posts::write::{Outcome, Plan, Write, Writing, planned_save, status_args};
 use crate::posts::{self, Kind, ids, render_request};
 use crate::request::{Arg, Params, Sanitize, arg, typed};
@@ -54,8 +54,11 @@ const UNFILTERED_PARTS: &Properties = &[
 
 /// The endpoints of the route `regex`, if one of these.
 pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
-    let route = ["posts", "pages", "blocks", "navigation", "menu-items"]
-        .iter()
+    let core = ["posts", "pages", "blocks", "navigation", "menu-items"];
+    let own = posts::history_kind(regex).map(Kind::base);
+    let route = core
+        .into_iter()
+        .chain(own)
         .find_map(|base| regex.strip_prefix(&format!("/wp/v2/{base}/")))?;
     let get = |args, permission, callback| Endpoint {
         args,
@@ -545,21 +548,26 @@ fn revision_properties(kind: Kind) -> Vec<(&'static str, &'static [&'static str]
 
 /// `WP_REST_Revision_Meta_Fields::get_value()` (7.2): the meta keys
 /// `wp_post_revision_meta_keys()` names, which core registers for the
-/// `footnotes` of posts, pages and synced patterns alone.
+/// `footnotes` of posts, pages and synced patterns, and of an extension's
+/// types that support them.
 fn meta(context: &Context, kind: Kind, id: u64) -> Value {
-    match kind {
-        Kind::Post | Kind::Page | Kind::Block => object([(
+    let registered = match kind {
+        Kind::Own(_) => footnotes(kind),
+        _ => matches!(kind, Kind::Post | Kind::Page | Kind::Block),
+    };
+    match registered {
+        true => object([(
             "footnotes",
             text(context.site.post_meta(id, "footnotes").unwrap_or_default()),
         )]),
-        _ => Value::Array(Vec::new()),
+        false => Value::Array(Vec::new()),
     }
 }
 
 /// `get_preview_post_link()` of an autosave's parent, or of the post an
 /// autosave updated itself: empty for a type that is not viewable.
 fn preview_link(context: &Context, kind: Kind, parent: &Post, autosave: bool) -> Vec<u8> {
-    if !matches!(kind, Kind::Post | Kind::Page) {
+    if !kind.viewable() {
         return Vec::new();
     }
     let id = parent.id.to_string();

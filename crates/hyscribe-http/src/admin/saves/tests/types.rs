@@ -39,7 +39,7 @@ pub(in crate::admin) fn kind_screen() -> hyscribe_admin::own_taxonomies::Taxonom
 }
 
 /// The shop's types, and the types of the `ext_screens` state.
-pub(in crate::admin) fn registered() -> Vec<OwnType> {
+pub(crate) fn registered() -> Vec<OwnType> {
     vec![
         own(
             "ext_product",

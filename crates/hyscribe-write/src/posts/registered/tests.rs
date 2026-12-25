@@ -87,8 +87,8 @@ fn types_read_as_register_post_type_sets_them() {
         revisions: false,
     };
     assert_eq!(plain.traits, none);
-    assert_eq!(plain.query_var.as_deref(), Some(&b"ext_item"[..]));
-    assert!(plain.rewrite);
+    assert_eq!(plain.link.query_var.as_deref(), Some("ext_item"));
+    assert!(plain.link.rewrite.is_some());
     assert_eq!(traits(r#"{"supports":false,"hierarchical":0}"#), none);
     let all = r#"{"supports":["title","editor","excerpt","comments","revisions"],"hierarchical":"1","query_var":false,"rewrite":false}"#;
     let full = PostType::registered("ext_item", &args(all)).unwrap();
@@ -100,11 +100,11 @@ fn types_read_as_register_post_type_sets_them() {
         revisions: true,
     };
     assert_eq!(full.traits, expected);
-    assert_eq!((full.query_var, full.rewrite), (None, false));
+    assert!(full.link.query_var.is_none() && full.link.rewrite.is_none());
     let keyed = traits(r#"{"supports":{"editor":{"a":1},"x":"title","y":"trackbacks"}}"#);
     assert_eq!((keyed.empty_refused, keyed.trackbacks), (false, true));
     let true_var = PostType::registered("ext_item", &args(r#"{"query_var":true}"#)).unwrap();
-    assert_eq!(true_var.query_var.as_deref(), Some(&b"ext_item"[..]));
+    assert_eq!(true_var.link.query_var.as_deref(), Some("ext_item"));
     for unported in [r#"{"supports":"title"}"#, r#"{"query_var":"x"}"#] {
         let refused = PostType::registered("ext_item", &args(unported));
         assert!(matches!(refused, Err(Error::Unported(_))), "{unported}");
@@ -249,7 +249,10 @@ async fn registered_posts_are_written_as_their_type_says() {
         };
         insert(w, ctx, args, &full).await
     });
-    assert!(matches!(parented.await, Err(Error::Unported(_))));
+    assert_eq!(
+        parented.await.unwrap().1.guid,
+        b"http://127.0.0.1:8081/?ext_item=hello-world/a"
+    );
     // Not hierarchical, a parent leaves the link as it is.
     let flat = rolled_back(async |w, ctx| {
         let args = PostArgs {
@@ -293,10 +296,11 @@ async fn registered_posts_are_written_as_their_type_says() {
     assert_eq!(names(&comments).await, [b"a".to_vec(), b"a-2".to_vec()]);
 }
 
-/// Pretty permalinks give a published post of a type with rewrites a link
-/// not ported; a draft, or a type without rewrites, keeps its plain one.
+/// Pretty permalinks give a published post of a type with rewrites a link of
+/// its slug, and a private one where the user acting may read it; a draft, or a
+/// type without rewrites, keeps its plain one.
 #[tokio::test]
-async fn pretty_links_are_not_ported() {
+async fn pretty_links_follow_the_type_s_rewrite() {
     let _one = ONE_AT_A_TIME.lock().await;
     let rewritten = PostType::registered("ext_item", &args("{}")).unwrap();
     let plain = PostType::registered("ext_item", &args(r#"{"rewrite":false}"#)).unwrap();
@@ -306,8 +310,27 @@ async fn pretty_links_are_not_ported() {
         let prepared = wp_insert_post_data(w, ctx, item(status, b"A"), post_type).await?;
         wp_insert_registered_post(w, ctx, prepared, &[]).await
     };
-    let refused = rolled_back(async |w, ctx| pretty(w, ctx, "publish", &rewritten).await);
-    assert!(matches!(refused.await, Err(Error::Unported(_))));
+    let shown = rolled_back(async |w, ctx| pretty(w, ctx, "publish", &rewritten).await);
+    assert_eq!(
+        shown.await.unwrap().1.guid,
+        b"http://127.0.0.1:8081/ext_item/a/"
+    );
+    let private = PostType::registered("ext_item", &args(r#"{"map_meta_cap":true}"#))
+        .unwrap()
+        .with_core_statuses();
+    for (user, link) in [
+        (1, &b"http://127.0.0.1:8081/ext_item/a/"[..]),
+        (0, b"http://127.0.0.1:8081/?post_type="),
+    ] {
+        let kept = rolled_back(async |w, ctx| {
+            let ctx = Context {
+                user,
+                ..ctx.clone()
+            };
+            pretty(w, &ctx, "private", &private).await
+        });
+        assert!(kept.await.unwrap().1.guid.starts_with(link), "{user}");
+    }
     let draft = rolled_back(async |w, ctx| pretty(w, ctx, "draft", &rewritten).await);
     assert!(
         draft

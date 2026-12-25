@@ -51,7 +51,7 @@ async fn in_place(lock: Option<String>, last: Option<&str>) -> Result<bool> {
                 ..Revisioned::default()
             };
             let change = |args: &mut PostArgs| fields.set(args);
-            let written = wp_create_post_autosave(w, &ctx, id, &fields, &change).await?;
+            let written = wp_create_post_autosave(w, &ctx, id, &fields, &change, None).await?;
             Ok(written == id)
         }
         .await;
@@ -108,7 +108,7 @@ async fn autosaves_are_one_per_user() {
             ..Revisioned::default()
         };
         let change = |args: &mut PostArgs| theirs.set(args);
-        let theirs = wp_create_post_autosave(w, &admin(), id, &theirs, &change).await;
+        let theirs = wp_create_post_autosave(w, &admin(), id, &theirs, &change, None).await;
         let theirs = theirs.unwrap();
         let notes = text(r#"[{"content":"A note","id":"1"}]"#);
         add_metadata(w, Meta::Post, id, "footnotes", &notes, false)
@@ -121,7 +121,7 @@ async fn autosaves_are_one_per_user() {
                 excerpt: None,
             };
             let change = |args: &mut PostArgs| fields.set(args);
-            wp_create_post_autosave(w, &ctx, id, &fields, &change)
+            wp_create_post_autosave(w, &ctx, id, &fields, &change, None)
                 .await
                 .unwrap()
         };
@@ -195,7 +195,7 @@ async fn a_failed_statement_stops_the_autosave() {
             ] {
                 let fields = titled(title);
                 let change = |args: &mut PostArgs| fields.set(args);
-                saved.push(wp_create_post_autosave(w, &ctx, id, &fields, &change).await);
+                saved.push(wp_create_post_autosave(w, &ctx, id, &fields, &change, None).await);
             }
             done = saved.iter().all(Result::is_ok);
             if !done {

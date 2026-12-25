@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Writes of an extension's post types over REST
+
+- The posts of a type an extension registers with `show_in_rest` are created, changed, trashed, deleted and autosaved over REST, and their revisions read, by the controller of posts and pages. Each check follows the type's own `capability_type` and `map_meta_cap`: the goldens recorded from PHP hold an editor with none of the type's capabilities, a user with only those, and an author on their own and others' posts, and are replayed over the whole site with the test extension running.
+- Scheduling such a post answers 501, as cron does not publish an extension's types yet and the post would never appear.
+
 ## 2026-12-25: Reads of an extension's post types
 
 - The registration of a post type an extension makes with `show_in_rest` is carried beside the type enum of the posts controller, so its reads follow the controller's code for posts and pages rather than a copy of it. Replayed goldens recorded from PHP with a stand-in plugin cover a visitor and each role.

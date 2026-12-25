@@ -10,7 +10,7 @@ use crate::mail::tests::{mailed, outbox, php_mails, printed};
 use hyscribe_config::{Database, Mode};
 use hyscribe_db::Writer;
 use hyscribe_render::date::{Zone, stored_unix};
-use hyscribe_rest::{Outcome, Pending, Plan};
+use hyscribe_rest::{Outcome, Pending, Plan, Save};
 use hyscribe_testkit::writes::{check_writes, load_default_install};
 use hyscribe_testkit::{fixture_database, rest_cases};
 use hyscribe_write::terms::Taxonomy::PostTag;
@@ -331,7 +331,7 @@ async fn the_navigation_fallback_read_writes_the_post_as_php() {
         .unwrap()
         .unwrap();
     let outcome =
-        crate::rest::writes::act(writer.begin().await, &pending.plan, &ctx, outbox()).await;
+        crate::rest::writes::act(writer.begin().await, &pending.plan, (&ctx, &[]), outbox()).await;
     assert_eq!(outcome.unwrap(), Outcome::Written(0));
 }
 
@@ -882,7 +882,7 @@ async fn a_media_delete_of_a_gone_attachment_is_refused() {
         .unwrap()
         .unwrap();
     let outcome =
-        crate::rest::writes::act(fixture.begin().await, &pending.plan, &ctx, outbox()).await;
+        crate::rest::writes::act(fixture.begin().await, &pending.plan, (&ctx, &[]), outbox()).await;
     assert_eq!(outcome.unwrap(), Outcome::Refused("rest_cannot_delete"));
 }
 
@@ -1010,7 +1010,7 @@ async fn writes_with(
     state: &str,
     constants: hyscribe_config::Constants,
 ) -> (usize, usize) {
-    answers_from(golden, state, &[], (None, constants)).await
+    answers_from(golden, state, &[], (None, constants, None)).await
 }
 
 /// [`writes_match_php`] over the Theme Test Data when `ttd` is its dump,
@@ -1025,17 +1025,22 @@ async fn answers_match_php(
         golden,
         state,
         unported,
-        (ttd, hyscribe_config::Constants::default()),
+        (ttd, hyscribe_config::Constants::default(), None),
     )
     .await
 }
 
-/// [`answers_match_php`] over a site with `constants`.
+/// [`answers_match_php`] over a site with `constants` and the extensions
+/// installed in `plugins`.
 async fn answers_from(
     golden: &str,
     state: &str,
     unported: &[(&str, &[&str])],
-    (ttd, constants): (Option<&str>, hyscribe_config::Constants),
+    (ttd, constants, plugins): (
+        Option<&str>,
+        hyscribe_config::Constants,
+        Option<&std::path::Path>,
+    ),
 ) -> (usize, usize) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let load = async || match ttd {
@@ -1047,7 +1052,11 @@ async fn answers_from(
     let uploads = tempfile::tempdir().unwrap();
     let site_of = async || {
         let site = uploading(dir.path(), uploads.path()).await;
-        Arc::new(Arc::into_inner(site).unwrap().with_constants(constants))
+        let site = Arc::into_inner(site).unwrap().with_constants(constants);
+        Arc::new(match plugins {
+            Some(plugins) => site.with_extensions(plugins, plugins),
+            None => site,
+        })
     };
     let mut site = site_of().await;
     let mut logins = Vec::new();
@@ -1067,6 +1076,14 @@ async fn answers_from(
     let mut refused = 0;
     for case in &cases {
         let sent = String::from_utf8(case.sent.clone()).unwrap();
+        // The oracle filters the option, which the writes read stored.
+        let pretty = case.flag("pretty");
+        if pretty {
+            let structure = "UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'";
+            let mut conn = saves_conn().await;
+            sqlx::query(structure).execute(&mut conn).await.unwrap();
+            site = site_of().await;
+        }
         let mut request = axum::http::Request::builder()
             .method(case.method.as_str())
             .uri(case.target.as_str())
@@ -1097,7 +1114,15 @@ async fn answers_from(
             }
         }
         let start = now();
-        let response = send(&site, request, &sent).await;
+        let response = match plugins {
+            // The extensions run on the requests of the site served live.
+            Some(_) => {
+                let request = request.body(Body::from(sent.clone())).unwrap();
+                let live = crate::live(Arc::clone(&site));
+                live.oneshot(request).await.unwrap()
+            }
+            None => send(&site, request, &sent).await,
+        };
         let what = format!("{} {} {} {sent}", case.who, case.method, case.target);
         // A body alone, or with the target of the request before it.
         let with_target = format!("{} {sent}", case.target);
@@ -1108,6 +1133,11 @@ async fn answers_from(
         if case.flag("refused") || unported {
             assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{what}");
             refused += 1;
+            // A write rolled back has still used the ID it took.
+            if plugins.is_some() {
+                load().await;
+                site = site_of().await;
+            }
             continue;
         }
         let status = response.status();
@@ -1138,12 +1168,166 @@ async fn answers_from(
         // PHP refuses answers an error once the user is written.
         let meta_refused = sent.contains(r#""meta":"#);
         let caches = case.flag("caches");
-        if (status.is_success() || meta_refused) && !caches {
+        if (status.is_success() || meta_refused || pretty) && !caches {
             load().await;
             site = site_of().await;
         }
     }
     (cases.len(), refused)
+}
+
+/// The writes of the posts of an extension's types, their revisions and
+/// autosaves, answer as PHP's (`reference/rest/own-post-writes.list`) with the
+/// test extension running: the editor holds none of the types' capabilities,
+/// user 703 the tickets' alone, and the author those of their own tickets.
+#[tokio::test(flavor = "multi_thread")]
+async fn own_post_writes_are_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-post-writes.tsv");
+    let state = include_str!("../../../../../reference/rest/own-post-writes.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let later = r#"{"title":"Later","status":"future","date_gmt":"2030-01-01T00:00:00Z"}"#;
+    let closed = "/?rest_route=/wp/v2/ext_closed/9815 ";
+    let unported = [
+        (later, &["administrator", "author", "contributor"][..]),
+        (closed, &["administrator", "editor"][..]),
+    ];
+    let answered = answers_from(golden, state, &unported, over).await;
+    assert_eq!(answered, (6 * 74, 17));
+}
+
+/// A ticket of the test extension, 970, which each write of
+/// `reference/writes/actions-rest-own.php` starts from or beside, is written
+/// row for row as PHP writes it, and nothing when a statement fails part way.
+#[tokio::test(flavor = "multi_thread")]
+async fn own_posts_are_written_as_php_s() {
+    use hyscribe_rest::Write as Planned;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(false, dir.path()).await;
+    let target = "/?rest_route=/wp/v2/posts";
+    let mut pending = planned(&site, "POST", target, r#"{"title":"x"}"#).await;
+    let text = |text: &str| Some(text.as_bytes().to_vec());
+    let save = |id: u64| Save {
+        id,
+        post_type: "ext_ticket".into(),
+        ..Save::default()
+    };
+    let red = || vec![("ext_ticket_kind", vec![2])];
+    let notes = || vec![("footnotes", Value::String(b"[]".to_vec()))];
+    let saved = |save: Save| Planned::Save(Box::new(save));
+    let edited = || Save {
+        title: text("Autosaved"),
+        content: text("Its content, later."),
+        ..save(970)
+    };
+    let writes = [
+        (
+            "rest-own-create",
+            "publish",
+            saved(Save {
+                title: text("A REST ticket"),
+                content: text("Its text."),
+                excerpt: text("Short"),
+                status: Some("publish".into()),
+                comment_status: Some("closed".into()),
+                date: Some(("2026-01-02 03:04:05".into(), "2026-01-02 03:04:05".into())),
+                edit_date: true,
+                registered_terms: red(),
+                meta: notes(),
+                ..save(0)
+            }),
+        ),
+        (
+            "rest-own-create-draft",
+            "publish",
+            saved(Save {
+                title: text("A REST draft"),
+                slug: text("a-ext_ticket"),
+                ..save(0)
+            }),
+        ),
+        (
+            "rest-own-create-private",
+            "publish",
+            saved(Save {
+                title: text("A private ticket"),
+                status: Some("private".into()),
+                ..save(0)
+            }),
+        ),
+        (
+            "rest-own-update",
+            "publish",
+            saved(Save {
+                title: text("Renamed"),
+                registered_terms: vec![("ext_ticket_kind", Vec::new())],
+                ..save(970)
+            }),
+        ),
+        (
+            "rest-own-update-meta",
+            "publish",
+            saved(Save {
+                content: text("Noted."),
+                meta: notes(),
+                ..save(970)
+            }),
+        ),
+        (
+            "rest-own-publish",
+            "draft",
+            saved(Save {
+                status: Some("publish".into()),
+                ..save(970)
+            }),
+        ),
+        ("rest-own-trash", "publish", Planned::Trash(970)),
+        ("rest-own-delete", "publish", Planned::Delete(970)),
+        (
+            "rest-own-autosave",
+            "publish",
+            Planned::Autosave(Box::new(edited())),
+        ),
+        (
+            "rest-own-autosave-draft",
+            "draft",
+            Planned::Autosave(Box::new(edited())),
+        ),
+    ];
+    let writer = Writer::open(&fixture_database(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let types = crate::admin::saves::tests::types::registered();
+    let ticket = types.into_iter().find(|own| own.name == "ext_ticket");
+    let ticket = crate::rest::writes::taken(&ticket.unwrap());
+    let own = [("ext_ticket".to_string(), ticket)];
+    for (golden, status, write) in writes {
+        pending.plan.write = write;
+        let setup = async |conn: &mut hyscribe_db::Connection| {
+            let posts = [(970, "ext_ticket", status)];
+            let kinds = [(970, "Red")];
+            crate::admin::saves::posts::tests::own_posts(&writer, conn, (&posts, &kinds)).await
+        };
+        let action = async |conn: &mut hyscribe_db::Connection, ()| {
+            let mut plan = pending.plan.clone();
+            if let Planned::Save(save) = &mut plan.write {
+                for (_, terms) in save.registered_terms.iter_mut() {
+                    let red = "SELECT term_id FROM wp_terms WHERE name = 'Red'";
+                    let red: u64 = sqlx::query_scalar(red).fetch_one(&mut *conn).await.unwrap();
+                    terms.iter_mut().for_each(|term| *term = red);
+                }
+            }
+            let ctx = crate::rest::writes::context(&site, &plan, now());
+            let outcome = acted_with(conn, &plan, (&ctx, &own)).await;
+            assert!(matches!(outcome, Outcome::Written(_)), "{golden}");
+            Ok(())
+        };
+        let report = check_writes(&fixture_database(), golden, setup, action).await;
+        report.unwrap_or_else(|err| panic!("{golden}: {err}"));
+    }
 }
 
 /// `target` asked of `site` by user 1 with the JSON `body`, from the
@@ -1254,6 +1438,15 @@ async fn acted(
     plan: &Plan,
     ctx: &hyscribe_write::posts::Context,
 ) -> Outcome {
+    acted_with(conn, plan, (ctx, &[])).await
+}
+
+/// [`acted`] with the extensions' post types `acting` holds.
+async fn acted_with(
+    conn: &mut hyscribe_db::Connection,
+    plan: &Plan,
+    acting: crate::rest::writes::Acting<'_>,
+) -> Outcome {
     let fixture = fixture_database();
     let writer = Writer::open(&fixture, Mode::Primary)
         .await
@@ -1265,7 +1458,7 @@ async fn acted(
         if let Ok(write) = &mut write {
             write.fail_after(budget);
         }
-        match crate::rest::writes::act(write, plan, ctx, outbox()).await {
+        match crate::rest::writes::act(write, plan, acting, outbox()).await {
             Err(hyscribe_write::Error::Db(err)) if err.to_string().contains("budget is spent") => {
                 budget += 1;
             }
@@ -2346,7 +2539,7 @@ async fn writes_refused_past_their_checks() {
         let mut plan = pending.plan.clone();
         plan.write = write;
         let ctx = crate::rest::writes::context(&site, &plan, now());
-        crate::rest::writes::act(writer.begin().await, &plan, &ctx, outbox())
+        crate::rest::writes::act(writer.begin().await, &plan, (&ctx, &[]), outbox())
             .await
             .unwrap()
     };
@@ -2462,7 +2655,8 @@ async fn writes_refused_past_their_checks() {
     let mut plan = pending.plan.clone();
     plan.write = hyscribe_rest::Write::Settings(Box::new(save));
     let ctx = crate::rest::writes::context(&site, &plan, now());
-    let unported = crate::rest::writes::act(writer.begin().await, &plan, &ctx, outbox()).await;
+    let unported =
+        crate::rest::writes::act(writer.begin().await, &plan, (&ctx, &[]), outbox()).await;
     assert!(matches!(unported, Err(hyscribe_write::Error::Unported(_))));
     fresh().await;
 }
@@ -2511,7 +2705,7 @@ async fn user_updates_are_told_as_php_tells_them() {
             if let Ok(write) = &mut write {
                 write.fail_after(budget);
             }
-            match crate::rest::writes::act(write, &pending.plan, &ctx, outbox()).await {
+            match crate::rest::writes::act(write, &pending.plan, (&ctx, &[]), outbox()).await {
                 Err(hyscribe_write::Error::Db(err))
                     if err.to_string().contains("budget is spent") =>
                 {
@@ -2539,7 +2733,7 @@ async fn settings_not_stored_read_as_their_default() {
     let ctx = crate::rest::writes::context(&site, &pending.plan, now());
     let writer = site.writer.as_ref().unwrap();
     let outcome =
-        crate::rest::writes::act(writer.begin().await, &pending.plan, &ctx, outbox()).await;
+        crate::rest::writes::act(writer.begin().await, &pending.plan, (&ctx, &[]), outbox()).await;
     assert_eq!(outcome.unwrap(), Outcome::Cached(Vec::new()));
     fresh().await;
 }
@@ -3420,7 +3614,8 @@ async fn writes_stop_short() {
     for pending in [trash, delete] {
         let ctx = crate::rest::writes::context(&site, &pending.plan, now());
         let outcome =
-            crate::rest::writes::act(writer.begin().await, &pending.plan, &ctx, outbox()).await;
+            crate::rest::writes::act(writer.begin().await, &pending.plan, (&ctx, &[]), outbox())
+                .await;
         assert_eq!(outcome.unwrap(), Outcome::Refused("rest_cannot_delete"));
     }
     // A database the writer refuses: its version is not supported.

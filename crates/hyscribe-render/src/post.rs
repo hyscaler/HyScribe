@@ -156,7 +156,8 @@ pub fn post_class(site: &dyn Site, request: Option<&Request>, class: &str, post:
 }
 
 /// [`post_class`] where the post asks for its password if
-/// `password_required`; only `post` has post formats among core types.
+/// `password_required`; only `post` has post formats among core types, an
+/// extension's where it supports them.
 pub(crate) fn post_class_asking(
     site: &dyn Site,
     request: Option<&Request>,
@@ -175,7 +176,9 @@ pub(crate) fn post_class_asking(
     }
     classes.push(format!("type-{}", post.post_type).into_bytes());
     classes.push(format!("status-{}", post.status).into_bytes());
-    if post.post_type == "post" {
+    let own = site.post_types().iter();
+    let formats = own.filter(|own| own.name == post.post_type);
+    if post.post_type == "post" || formats.last().is_some_and(|own| own.formats) {
         classes.push([b"format-", &post_format(site, id)[..]].concat());
     }
     if password_required {

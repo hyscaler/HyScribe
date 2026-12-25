@@ -1045,6 +1045,45 @@ fn the_customizer_s_save_leaves_what_is_not_ported() {
     assert_eq!(checked(&target, nonce), Some(501));
 }
 
+/// A widget's update from the Customizer: its own nonce and capability, for
+/// the active theme, and only where the manager is made.
+#[test]
+fn the_customizer_s_widget_update_is_checked() {
+    let checked = |role_name: &'static str, target: &str, body: &str| {
+        let checked = check(&role(role_name), target, Some(body), None);
+        checked.map(|checked| checked.map_or_else(|refusal| refusal.status, |()| 0))
+    };
+    let post = |who: &'static str, body: &str| {
+        checked(
+            who,
+            "admin-ajax.php",
+            &format!("action=update-widget&{body}"),
+        )
+    };
+    let on = "wp_customize=on&nonce=%nonce:update-widget%";
+    let uuid = "customize_changeset_uuid=11111111-1111-4111-8111-111111111111";
+    assert_eq!(post("administrator", on), Some(0));
+    assert_eq!(post("administrator", &format!("{on}&{uuid}")), Some(0));
+    let empty = format!("{on}&customize_changeset_uuid=");
+    assert_eq!(post("administrator", &empty), Some(0));
+    let by_uuid = format!("{uuid}&nonce=%nonce:update-widget%");
+    assert_eq!(post("administrator", &by_uuid), Some(0));
+    assert_eq!(post("administrator", "wp_customize=on"), Some(403));
+    assert_eq!(
+        post("administrator", &format!("{on}&customize_changeset_uuid=x")),
+        Some(200)
+    );
+    assert_eq!(post("editor", on), Some(200));
+    for unported in [
+        "wp_customize=off&nonce=%nonce:update-widget%",
+        "wp_customize=on&nonce=%nonce:update-widget%&customize_theme=twentytwentyfour",
+    ] {
+        assert_eq!(post("administrator", unported), Some(501), "{unported}");
+    }
+    let target = "admin-ajax.php?action=update-widget";
+    assert_eq!(checked("administrator", target, on), Some(501));
+}
+
 /// The users list's refusals of a role that may list users but not change
 /// them, which no core role is, and of a term that does not exist.
 #[test]
@@ -1738,6 +1777,8 @@ fn widget_saves_are_checked_as_php_checks_them() {
         "order-editor",
         "clear-bad-nonce",
         "clear-editor",
+        "customize-bad-nonce",
+        "customize-editor",
     ];
     assert_eq!(refused, expected);
     let blocks = Oracle {

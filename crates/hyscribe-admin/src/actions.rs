@@ -1385,8 +1385,8 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
         };
     };
     // The Customizer's manager is made for a request that names a changeset
-    // or turns it on, and checks its own nonce first. Only the save is
-    // ported (ADR 0037); the rest of its requests go to no handler.
+    // or turns it on, and checks its own nonce first. Only the save and a
+    // widget's update are ported (ADR 0037); the rest go to no handler.
     if ["wp_customize", "customize_changeset_uuid"]
         .iter()
         .any(|n| asked.request(n).is_some())
@@ -1396,6 +1396,7 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
             ("customize_save", Some(_)) if asked.post("action").is_some() => {
                 customize_save(site, asked)
             }
+            ("update-widget", _) if asked.post("action").is_some() => customize_widget(site, asked),
             _ => Err(not_ported()),
         };
     }
@@ -1429,17 +1430,60 @@ pub fn is_uuid(uuid: &str) -> bool {
         })
 }
 
-/// `wp_ajax_customize_save`, up to the first write: `WP_Customize_Manager`'s
-/// setup (`_wp_customize_include()` and `setup_theme()`), then `save()` and
-/// the start of `save_changeset_post()`. A schedule and an autosave are not
-/// ported and answer 501 (ADR 0037).
-fn customize_save(site: &dyn ActionSite, asked: &Asked) -> Checked {
-    // `$_GET` and `$_POST` merged, the latter winning: the keys of the manager.
-    let key = |name: &str| match asked.request(name) {
+/// `WP_Customize_Manager`'s setup for the changeset `uuid`, if one is named
+/// (`_wp_customize_include()` and `setup_theme()`): whether the user may
+/// customize, and the changeset.
+fn customize_manager(
+    site: &dyn ActionSite,
+    asked: &Asked,
+    uuid: Option<&str>,
+) -> Result<(bool, Option<(u64, String)>), Refusal> {
+    if uuid.is_some_and(|uuid| !is_uuid(uuid)) {
+        return Err(ajax(200, "-1"));
+    }
+    // Another theme than the active one is previewed, which is not ported.
+    let theme = asked.request("customize_theme").map(Value::to_php_string);
+    if theme.is_some_and(|theme| !theme.is_empty() && theme != site.stylesheet().as_bytes()) {
+        return Err(not_ported());
+    }
+    let changeset = uuid.and_then(|uuid| site.changeset(uuid));
+    let customize = site.current_user_can("edit_theme_options", &[]);
+    if !customize && changeset.is_none() {
+        // `wp_die( $this->messenger_channel ? 0 : -1 )`.
+        let channel = manager_key(asked, "customize_messenger_channel");
+        let embedded = !channel.is_empty() && channel != "0";
+        return Err(ajax(200, if embedded { "0" } else { "-1" }));
+    }
+    Ok((customize, changeset))
+}
+
+/// A key of the manager: `$_GET` and `$_POST` merged, the latter winning.
+fn manager_key(asked: &Asked, name: &str) -> String {
+    match asked.request(name) {
         Some(Value::String(bytes)) => sanitize_key(bytes),
         _ => String::new(),
-    };
-    let uuid = key("customize_changeset_uuid");
+    }
+}
+
+/// `WP_Customize_Widgets::wp_ajax_update_widget()`, up to the hooks it fires.
+fn customize_widget(site: &dyn ActionSite, asked: &Asked) -> Checked {
+    let given = asked.request("customize_changeset_uuid");
+    let on = asked.request("wp_customize").and_then(Value::as_bytes) == Some(b"on");
+    if !on && given.is_none() {
+        return Err(not_ported());
+    }
+    let uuid = given.filter(|given| !given.is_empty());
+    let uuid = uuid.map(|_| manager_key(asked, "customize_changeset_uuid"));
+    let (customize, _) = customize_manager(site, asked, uuid.as_deref())?;
+    ajax_referer(site, asked, "update-widget", Some("nonce"))?;
+    allowed(customize)
+}
+
+/// `wp_ajax_customize_save`, up to the first write: the manager's setup,
+/// then `save()` and the start of `save_changeset_post()`. A schedule and an autosave are not
+/// ported and answer 501 (ADR 0037).
+fn customize_save(site: &dyn ActionSite, asked: &Asked) -> Checked {
+    let uuid = manager_key(asked, "customize_changeset_uuid");
     // An empty value is no UUID: the manager makes one, which no save names.
     if uuid.is_empty()
         && asked
@@ -1448,23 +1492,8 @@ fn customize_save(site: &dyn ActionSite, asked: &Asked) -> Checked {
     {
         return Err(not_ported());
     }
-    if !is_uuid(&uuid) {
-        return Err(ajax(200, "-1"));
-    }
+    let (customize, changeset) = customize_manager(site, asked, Some(&uuid))?;
     let stylesheet = site.stylesheet();
-    // Another theme than the active one is previewed, which is not ported.
-    let theme = asked.request("customize_theme").map(Value::to_php_string);
-    if theme.is_some_and(|theme| !theme.is_empty() && theme != stylesheet.as_bytes()) {
-        return Err(not_ported());
-    }
-    let changeset = site.changeset(&uuid);
-    let customize = site.current_user_can("edit_theme_options", &[]);
-    if !customize && changeset.is_none() {
-        // `wp_die( $this->messenger_channel ? 0 : -1 )`.
-        let channel = key("customize_messenger_channel");
-        let embedded = !channel.is_empty() && channel != "0";
-        return Err(ajax(200, if embedded { "0" } else { "-1" }));
-    }
     let nonce = asked.request("nonce");
     if !verified(site, nonce, &format!("save-customize_{stylesheet}")) {
         return Err(json_error(

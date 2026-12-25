@@ -37,7 +37,7 @@ const MAX_SETTINGS: usize = 500;
 const MAX_BYTES: usize = 1 << 20;
 
 /// The site as core's settings read it in a save.
-struct Reading<'a>(&'a dyn Acting);
+pub(super) struct Reading<'a>(pub(super) &'a dyn Acting);
 
 impl Reads for Reading<'_> {
     fn option(&self, name: &str) -> Value {

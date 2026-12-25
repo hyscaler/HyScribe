@@ -124,6 +124,18 @@ fn shown(page: &str) -> &str {
     page.get(..to.unwrap_or(page.len())).unwrap().trim_end()
 }
 
+/// The stage's site with the test theme running, and an administrator's
+/// cookies.
+async fn themed(stage: &Stage, dir: &std::path::Path) -> (Arc<crate::Site>, String) {
+    approved_theme(dir);
+    let (site, cookies) = logged_in(&stage.db.name, dir).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let writer = Writer::open(&stage.db, Mode::Primary).await.unwrap();
+    let site = site.with_writer(writer);
+    let site = site.with_extensions(&dir.join("plugins"), &dir.join("themes"));
+    (Arc::new(site), cookies)
+}
+
 /// Every save of `reference/widgets/saves.list` answers as PHP does and
 /// leaves the widgets' options PHP leaves, byte for byte, and so does the
 /// screen's view.
@@ -132,13 +144,7 @@ async fn every_save_is_php_s() {
     let _saves = SAVES.lock().await;
     let stage = Stage::new().await;
     let dir = tempfile::tempdir().unwrap();
-    approved_theme(dir.path());
-    let (site, cookies) = logged_in(&stage.db.name, dir.path()).await;
-    let site = Arc::try_unwrap(site).ok().unwrap();
-    let writer = Writer::open(&stage.db, Mode::Primary).await.unwrap();
-    let site = site.with_writer(writer);
-    let site =
-        Arc::new(site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes")));
+    let (site, cookies) = themed(&stage, dir.path()).await;
     let mut failures = Vec::new();
     let mut compared = 0;
     for case in CASES.lines().filter(|line| !line.starts_with('#')) {
@@ -198,28 +204,31 @@ async fn every_save_is_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(compared, 96);
+    assert_eq!(compared, 112);
 }
 
 /// What `handler` answers `post` over `state`, once every statement short
 /// of it has failed, each failure rolled back and none kept.
 async fn acted<T: Mailed>(
     stage: &Stage,
+    sent: (&str, &str),
+    handler: Handler<T>,
+) -> Result<T, Error> {
+    let db = hyscribe_db::Db::connect(&stage.db).await.unwrap();
+    let site = crate::Site::load(db, None, None).await.unwrap();
+    acted_on(&Arc::new(site), stage, sent, handler).await
+}
+
+/// [`acted`] on `site`.
+async fn acted_on<T: Mailed>(
+    site: &Arc<crate::Site>,
+    stage: &Stage,
     (state, post): (&str, &str),
     handler: Handler<T>,
 ) -> Result<T, Error> {
     stage.set(state).await;
-    let site = Arc::new(
-        crate::Site::load(
-            hyscribe_db::Db::connect(&stage.db).await.unwrap(),
-            None,
-            None,
-        )
-        .await
-        .unwrap(),
-    );
-    let reads = LoginReads::new(&site, Handle::current(), 0);
-    let admin = admin(&site, &reads);
+    let reads = LoginReads::new(site, Handle::current(), 0);
+    let admin = admin(site, &reads);
     let post = fields(post);
     let asked = asked("/hs-admin/widgets", &[], &post);
     settled(async |budget| {
@@ -411,6 +420,44 @@ async fn a_block_theme_s_screen_takes_no_form() {
     let form = Some("savewidget=1".to_string());
     let answer = live(&site, "/hs-admin/widgets", &cookies, form).await;
     assert_eq!(answer.status(), 501);
+}
+
+/// The Customizer's widget form is answered once every read of it went
+/// through, and what is not ported is left out.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_s_forms_fail_whole() {
+    let _saves = SAVES.lock().await;
+    let stage = Stage::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = themed(&stage, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, false).unwrap();
+    let site = Arc::new(crate::Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let form = "widget-id=archives-2&widget-archives[2][title]=x";
+    let made = acted_on(&site, &stage, ("w84all", form), customize).await;
+    assert!(made.is_ok(), "{:?}", made.err());
+    let unported = |answer: Result<Ajax, Error>| matches!(answer, Err(Error::Unported(_)));
+    // A block theme has no Widgets panel.
+    assert!(unported(acted(&stage, ("w84all", form), customize).await));
+    for (state, post) in [
+        ("-", "widget-id=archives"),
+        ("-", "widget-id=block-2&id_base=block&delete_widget=1"),
+        ("-", "widget-id=archives-x"),
+        ("-", "widget-id=promo-2"),
+        ("-", "widget-id=calendar-9"),
+        ("-", "widget-id=text-2&widget-text[2]=x"),
+        (
+            "saves-odd",
+            "widget-id=text-2&widget-text[2][text]=%3Cb%3Ex%3C%2Fb%3E",
+        ),
+    ] {
+        let answer = acted_on(&site, &stage, (state, post), customize).await;
+        assert!(unported(answer), "{post}");
+    }
 }
 
 /// The class `promo`, which an extension registered.

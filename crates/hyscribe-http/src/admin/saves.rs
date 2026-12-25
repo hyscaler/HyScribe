@@ -433,6 +433,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"get-community-events" => Some(dashboard::community_events),
         b"customize_save" => Some(customize::save),
         b"save-widget" => Some(widgets::save),
+        b"update-widget" => Some(widgets::customize),
         b"widgets-order" => Some(widgets::order),
         b"delete-inactive-widgets" => Some(widgets::delete_inactive),
         _ => None,

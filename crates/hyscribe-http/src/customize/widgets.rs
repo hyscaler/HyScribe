@@ -7,10 +7,10 @@
 //! read back.
 
 use hyscribe_model::hooks;
-use hyscribe_phpser::{Key, Value, base64_decode, base64_encode, hash_equals, unserialize};
-use hyscribe_render::core_widgets;
+use hyscribe_phpser::{Key, Value, base64_decode, base64_encode, encode, hash_equals, unserialize};
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_render::link::host;
+use hyscribe_render::{core_widgets, registered_widgets};
 use hyscribe_rest::{Updating, update_widget};
 
 use super::settings::{Reads, Sanitized};
@@ -22,6 +22,15 @@ pub(crate) enum Widget {
     Sidebar,
     /// An instance of the widget class of this `id_base`.
     Instance(String),
+}
+
+/// The class and the number of the widget setting `id`.
+pub(crate) fn numbered(id: &str) -> Option<(String, String)> {
+    let (base, number) = id
+        .strip_prefix("widget_")?
+        .strip_suffix(']')?
+        .split_once('[')?;
+    Some((base.to_string(), number.to_string()))
 }
 
 /// The widget setting `id` names, or why it is left out; none for the id of
@@ -67,6 +76,78 @@ impl Widget {
             }
         }
     }
+
+    /// The setting's `sanitize_js_callback`, on a site where the core widgets
+    /// `registered` are.
+    pub(crate) fn for_js(&self, reads: &dyn Reads, registered: &[Vec<u8>], value: Value) -> Value {
+        match self {
+            Widget::Sidebar => {
+                let ids = value.as_array().unwrap_or_default().iter();
+                let ids = ids.map(|(_, id)| id.to_php_string());
+                let ids = ids.filter(|id| registered.contains(id) || is_extensions(id));
+                Value::Array((0..).map(Key::Int).zip(ids.map(Value::String)).collect())
+            }
+            Widget::Instance(base) => js_instance(reads, base, value),
+        }
+    }
+}
+
+/// Whether the widget `id` is of a class an extension registered.
+fn is_extensions(id: &[u8]) -> bool {
+    let id = String::from_utf8_lossy(id);
+    let base = id.rsplit_once('-').map(|(base, _)| base);
+    base.is_some_and(|base| hooks::widget_type(base).is_some())
+}
+
+/// `sanitize_widget_js_instance( $value, $id_base )`: the instance
+/// serialized and signed, whole too where the block editor edits it.
+pub(crate) fn js_instance(reads: &dyn Reads, base: &str, value: Value) -> Value {
+    if filled(&value, "is_widget_customizer_js_value").is_some() {
+        return value;
+    }
+    let serialized = encode(&value);
+    let title = value.get_str("title").filter(|title| !title.is_empty());
+    let title = title.cloned().unwrap_or(Value::String(Vec::new()));
+    let text = |text: String| Value::String(text.into_bytes());
+    let mut fields = vec![
+        (
+            "encoded_serialized_instance",
+            text(base64_encode(&serialized)),
+        ),
+        ("title", title),
+        ("is_widget_customizer_js_value", Value::Bool(true)),
+        (
+            "instance_hash_key",
+            text(reads.wp_hash(&serialized).unwrap_or_default()),
+        ),
+    ];
+    if in_rest(reads, base) {
+        let properties = value.as_array().unwrap_or_default().to_vec();
+        let class = b"stdClass".to_vec();
+        fields.push(("raw_instance", Value::Object { class, properties }));
+    }
+    let fields = fields.into_iter();
+    let fields = fields.map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value));
+    Value::Array(fields.collect())
+}
+
+/// The core widgets registered while the instances `posted` are previewed,
+/// their class and number, from the options `option` reads: each stored
+/// instance and each posted one, else the class's first.
+pub(crate) fn registered(
+    option: &dyn Fn(&str) -> Option<Vec<u8>>,
+    posted: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut found = posted.to_vec();
+    for widget in registered_widgets(option).unwrap_or_default() {
+        let number = String::from_utf8_lossy(&widget.number).into_owned();
+        let known = (widget.base.to_string(), number);
+        let first = widget.instance.is_none() && posted.iter().any(|(base, _)| *base == known.0);
+        if !first && !found.contains(&known) {
+            found.push(known);
+        }
+    }
+    found
 }
 
 /// `sanitize_sidebar_widgets( $widget_ids )`.

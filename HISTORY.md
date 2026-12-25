@@ -6,6 +6,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - `customize_save` stores `sidebars_widgets[...]` and `widget_<class>[<number>]` settings with PHP's encoding: an instance is taken when its `wp_hash()` signature matches, compared in constant time, and only then unserialized, by the bounded parser; the raw instance the block editor sends is taken for the core classes
 - Decided against PHP: a raw instance from a user who may not post unfiltered HTML goes through its class's `update()`, so a Custom HTML or Text widget stores no script PHP would let through. An instance that is no array is refused
+- The preview lays the same settings over the options for its one request, and gives the frame each registered widget's instance signed and each sidebar's list, as PHP does
 
 ## 2026-12-25: The Customizer's preview
 

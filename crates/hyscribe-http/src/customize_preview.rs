@@ -23,15 +23,17 @@ use axum::response::Response;
 use hyscribe_ext::CustomizeKind;
 use hyscribe_kses::{esc_html, sanitize_key};
 use hyscribe_phpser::{
-    Key, Maybe, Value, absint, encode, is_serialized, json_decode, json_encode_localized,
-    maybe_unserialize, wp_array_set,
+    Key, Maybe, Value, absint, encode, hash_hmac_md5, is_serialized, json_decode,
+    json_encode_localized, maybe_unserialize, wp_array_set,
 };
+use hyscribe_render::IMAGE_SIZES;
 use hyscribe_render::formatting::html_entity_decode_quotes;
 use tokio::runtime::Handle;
 
 use crate::admin::customize::env::{directory_uris_of, support_args_of, support_in, supports_in};
 use crate::customize::chain;
 use crate::customize::settings::{self, Update};
+use crate::customize::widgets::{self, Widget};
 use crate::extensions::Running;
 use crate::login::LoginReads;
 use crate::{Site, now, sending, viewer::Viewer};
@@ -327,6 +329,8 @@ struct Prepared {
     kind: String,
     /// Core's own setting of this id, which shapes what the frame is shown.
     core: Option<&'static settings::Core>,
+    /// The Widgets panel's setting this is, which shapes it too.
+    widget: Option<Widget>,
     /// Whether the value is laid over what the page reads: a theme mod, or
     /// an option core or the extension owns.
     applies: bool,
@@ -474,12 +478,30 @@ async fn prepare(
     let (held, handle) = (Arc::clone(site), Handle::current());
     let (viewer, own) = (Arc::clone(viewer), stylesheet.to_string());
     let job = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
-        settings(&held, &viewer, handle, (&own, values))
+        let reads = LoginReads::new(&held, handle.clone(), now());
+        let salt = held.salt("auth", |name| {
+            hyscribe_render::site::Site::option(&reads.reads, name)
+        });
+        let front = Front {
+            site: &held,
+            running: held.running.as_ref(),
+            salt: salt.as_deref(),
+            unfiltered: viewer.can_now(&held, handle.clone(), "unfiltered_html", 0),
+        };
+        let prepared = settings((&held, &front), &viewer, handle, (&own, values));
+        (prepared, salt)
     }));
-    let Ok(prepared) = job.await else {
+    let Ok((prepared, salt)) = job.await else {
         return Ok(Overlay::new(HashMap::new(), chrome, Vec::new(), None));
     };
-    let laid = lay(site, stylesheet, &prepared, &mut chrome);
+    let front = Front {
+        site,
+        running: site.running.as_ref(),
+        salt: salt.as_deref(),
+        // Nothing is sanitized from here on.
+        unfiltered: false,
+    };
+    let laid = lay((site, &front), stylesheet, &prepared, &mut chrome);
     chrome.values = laid.shown;
     Ok(Overlay::new(laid.options, chrome, laid.patch, laid.css))
 }
@@ -511,6 +533,10 @@ fn nonces(site: &Site, viewer: &Viewer, stylesheet: &str) -> Vec<(&'static str, 
 struct Front<'a> {
     site: &'a Site,
     running: Option<&'a Running>,
+    /// `wp_salt( 'auth' )`, which signs the widgets' instances.
+    salt: Option<&'a [u8]>,
+    /// Whether the user may post unfiltered HTML.
+    unfiltered: bool,
 }
 
 impl Front<'_> {
@@ -547,6 +573,25 @@ impl settings::Reads for Front<'_> {
     fn attachment(&self, _: u64) -> Option<settings::Attachment> {
         None
     }
+
+    fn classic_theme(&self) -> bool {
+        self.running
+            .is_some_and(|running| running.theme.is_classic())
+    }
+
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        Some(hash_hmac_md5(data, self.salt?))
+    }
+
+    fn unfiltered_html(&self) -> bool {
+        self.unfiltered
+    }
+
+    fn image_sizes(&self) -> Vec<String> {
+        let added = self.site.added_image_sizes().into_iter();
+        let core = IMAGE_SIZES.map(String::from).into_iter();
+        core.chain(added.map(|size| size.name)).collect()
+    }
 }
 
 /// Whether a core setting's value is laid over what the page reads: what
@@ -577,7 +622,7 @@ fn as_option(core: &settings::Core, value: Value) -> Value {
 /// Each registered setting held to its capability and theme support, its
 /// value validated and sanitized by its callbacks: a theme's, then core's.
 fn settings(
-    site: &Arc<Site>,
+    (site, front): (&Arc<Site>, &Front),
     viewer: &Viewer,
     handle: Handle,
     (stylesheet, values): (&str, Vec<(String, Value)>),
@@ -587,9 +632,8 @@ fn settings(
     if let Some(running) = running {
         theme_settings(site, running, viewer, &handle, &values, &mut prepared);
     }
-    let front = Front { site, running };
     let chain = chain::Site {
-        reads: &front,
+        reads: front,
         running,
         stylesheet,
     };
@@ -600,7 +644,7 @@ fn settings(
             continue;
         };
         let replaced = running.is_some_and(|running| running.theme.setting(id).is_some());
-        if replaced || !core.registered(&front) || !previewable(core) {
+        if replaced || !core.registered(front) || !previewable(core) {
             continue;
         }
         let setting = chain::Setting::Core(core);
@@ -617,16 +661,18 @@ fn settings(
             id: id.to_string(),
             kind: core.kind_name().to_string(),
             core: Some(core),
+            widget: None,
             applies: true,
             value: value.filter(|value| allowed && !matches!(value, Value::Array(_))),
             invalid: problems.into_iter().map(|(_, message)| message).collect(),
             posted: given.is_some(),
-            default: core.default_value(&front),
+            default: core.default_value(front),
             allowed,
         });
     }
+    let can = viewer.can_now(site, handle, CAPABILITY, 0);
+    widget_settings((site, &chain), &values, can, &mut prepared);
     if let Some(running) = running {
-        let can = viewer.can_now(site, handle, CAPABILITY, 0);
         let allowed = can && !running.theme.theme_support("menus").is_empty();
         let locations = running.theme.menus();
         for (id, given) in &values {
@@ -640,6 +686,7 @@ fn settings(
                 id: id.clone(),
                 kind: "theme_mod".into(),
                 core: None,
+                widget: None,
                 applies: true,
                 value: allowed.then(|| Value::Int(given.to_int())),
                 invalid: Vec::new(),
@@ -650,6 +697,63 @@ fn settings(
         }
     }
     prepared
+}
+
+/// The settings of the Widgets panel, which a classic theme has: those the
+/// values name, then each registered widget's and each registered sidebar's.
+fn widget_settings(
+    (site, chain): (&Site, &chain::Site),
+    values: &[(String, Value)],
+    allowed: bool,
+    prepared: &mut Vec<Prepared>,
+) {
+    if !chain.reads.classic_theme() {
+        return;
+    }
+    let named = |id: &str| match chain.find(id) {
+        chain::Lookup::Known(chain::Setting::Widget(widget)) => Some(widget),
+        _ => None,
+    };
+    let ids = values.iter().map(|(id, _)| id.clone());
+    let mut ids: Vec<String> = ids.filter(|id| named(id).is_some()).collect();
+    let posted: Vec<_> = ids.iter().filter_map(|id| widgets::numbered(id)).collect();
+    let stored = |name: &str| site.options.get(name).cloned();
+    let registered = widgets::registered(&stored, &posted).into_iter();
+    let registered = registered.map(|(base, number)| format!("widget_{base}[{number}]"));
+    let sidebars = chain.running.map(|running| running.theme.registered().1);
+    let sidebars = sidebars.unwrap_or_default().into_iter();
+    let sidebars = sidebars.map(|sidebar| String::from_utf8_lossy(&sidebar.id).into_owned());
+    let sidebars = std::iter::once("wp_inactive_widgets".to_string()).chain(sidebars);
+    let sidebars = sidebars.map(|sidebar| format!("sidebars_widgets[{sidebar}]"));
+    for id in registered.chain(sidebars) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    for id in ids {
+        let Some(widget) = named(&id) else { continue };
+        let setting = chain::Setting::Widget(widget.clone());
+        let given = values.iter().find(|(known, _)| *known == id);
+        let given = given.map(|(_, value)| value);
+        let problems = given.map_or_else(Vec::new, |value| setting.problems(chain, &id, value));
+        let clean = given.filter(|_| allowed && problems.is_empty());
+        let value = clean.and_then(|value| match setting.sanitize(chain, &id, value) {
+            settings::Sanitized::Value(value) => Some(value),
+            _ => None,
+        });
+        prepared.push(Prepared {
+            id,
+            kind: setting.kind(),
+            core: None,
+            widget: Some(widget),
+            applies: true,
+            value,
+            invalid: problems.into_iter().map(|(_, message)| message).collect(),
+            posted: given.is_some(),
+            default: Value::Array(Vec::new()),
+            allowed,
+        });
+    }
 }
 
 /// The settings a theme registered.
@@ -691,6 +795,7 @@ fn theme_settings(
             id: setting.key().to_string(),
             kind,
             core: None,
+            widget: None,
             applies,
             value: value.filter(|_| can && supported),
             invalid,
@@ -739,7 +844,17 @@ struct Laid {
 }
 
 /// The values to lay over the options, and what each setting shows.
-fn lay(site: &Arc<Site>, stylesheet: &str, prepared: &[Prepared], chrome: &mut Chrome) -> Laid {
+fn lay(
+    (site, front): (&Site, &Front),
+    stylesheet: &str,
+    prepared: &[Prepared],
+    chrome: &mut Chrome,
+) -> Laid {
+    let widgets = prepared.iter().filter(|setting| setting.widget.is_some());
+    let widgets = widgets.filter_map(|setting| widgets::numbered(&setting.id));
+    let widgets: Vec<Vec<u8>> = widgets
+        .map(|(base, number)| format!("{base}-{number}").into_bytes())
+        .collect();
     let running = site.running.as_ref();
     let mut patch = Vec::new();
     let mods_name = format!("theme_mods_{stylesheet}");
@@ -798,9 +913,11 @@ fn lay(site: &Arc<Site>, stylesheet: &str, prepared: &[Prepared], chrome: &mut C
                 .push((setting.id.clone(), setting.invalid.clone()));
         }
         if setting.allowed {
-            let current = setting
-                .core
-                .map_or(current.clone(), |core| core.for_js(current));
+            let current = match (setting.core, &setting.widget) {
+                (Some(core), _) => core.for_js(current),
+                (None, Some(widget)) => widget.for_js(front, &widgets, current),
+                (None, None) => current,
+            };
             shown.push((setting.id.clone(), js_value(current)));
         }
     }

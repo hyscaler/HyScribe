@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use hyscribe_phpser::{encode, json_decode};
+use hyscribe_phpser::json_decode;
 
 use super::super::settings::Attachment;
 use super::*;
@@ -62,6 +62,79 @@ fn signed(serialized: &[u8]) -> String {
     format!(
         r#"{{"is_widget_customizer_js_value":true,"instance_hash_key":"{hash}","encoded_serialized_instance":"{encoded}"}}"#
     )
+}
+
+/// The scripts are given an instance signed, with its title, and whole where
+/// the block editor edits it; an instance already so stays, and a sidebar
+/// lists the widgets that are registered.
+#[test]
+fn the_frame_is_given_signed_instances() {
+    let show = |reads: &Stub, base: &str, value: &str| {
+        let shown = Widget::Instance(base.into()).for_js(reads, &[], json(value));
+        String::from_utf8(hyscribe_phpser::json_encode(&shown).unwrap()).unwrap()
+    };
+    let shown = show(&FILTERED, "text", r#"{"title":"T"}"#);
+    let serialized = b"a:1:{s:5:\"title\";s:1:\"T\";}";
+    let hash = FILTERED.wp_hash(serialized).unwrap();
+    let encoded = base64_encode(serialized);
+    let fields = format!(
+        r#"{{"encoded_serialized_instance":"{encoded}","title":"T","is_widget_customizer_js_value":true,"instance_hash_key":"{hash}""#
+    );
+    assert_eq!(
+        shown,
+        format!(r#"{fields},"raw_instance":{{"title":"T"}}}}"#)
+    );
+    let classic = Stub {
+        blocks: false,
+        ..FILTERED
+    };
+    assert_eq!(
+        show(&classic, "text", r#"{"title":"T"}"#),
+        format!("{fields}}}")
+    );
+    assert!(show(&FILTERED, "text", "[]").ends_with(r#""raw_instance":{}}"#));
+    assert!(show(&classic, "text", r#"{"title":""}"#).contains(r#""title":"","#));
+    let unsalted = Stub {
+        salted: false,
+        ..classic
+    };
+    assert!(show(&unsalted, "text", "[]").contains("instance_hash_key\":\"\""));
+    let sent = r#"{"is_widget_customizer_js_value":true}"#;
+    assert_eq!(show(&FILTERED, "text", sent), sent);
+    let listed = Widget::Sidebar.for_js(
+        &FILTERED,
+        &[b"text-2".to_vec()],
+        json(r#"["gone-2","text-2","gone"]"#),
+    );
+    assert_eq!(listed, json(r#"["text-2"]"#));
+    let none = Widget::Sidebar.for_js(&FILTERED, &[], Value::Null);
+    assert_eq!(none, Value::Array(Vec::new()));
+}
+
+/// Each stored instance is registered, each posted one too, and a class
+/// without either by its first.
+#[test]
+fn the_registered_widgets_take_in_the_posted_ones() {
+    let option = |name: &str| {
+        let stored = match name {
+            "widget_text" => r#"a:2:{i:4;a:0:{}s:12:"_multiwidget";i:1;}"#,
+            _ => r#"a:1:{s:12:"_multiwidget";i:1;}"#,
+        };
+        Some(stored.as_bytes().to_vec())
+    };
+    let pair = |base: &str, number: &str| (base.to_string(), number.to_string());
+    let posted = [pair("text", "4"), pair("text", "9"), pair("search", "7")];
+    let found = registered(&option, &posted);
+    let of = |base: &str| -> Vec<&str> {
+        let found = found.iter().filter(|(known, _)| known == base);
+        found.map(|(_, number)| number.as_str()).collect()
+    };
+    assert_eq!(of("text"), ["4", "9"]);
+    assert_eq!(of("search"), ["7"]);
+    assert_eq!(of("meta"), ["1"]);
+    assert_eq!(registered(&|_| None, &posted), posted);
+    assert_eq!(numbered("widget_text[2]"), Some(pair("text", "2")));
+    assert_eq!(numbered("sidebars_widgets[a]"), None);
 }
 
 /// A sidebar's widgets are a list of IDs of the characters IDs have.

@@ -37,6 +37,7 @@ use crate::lists::{self, Unlisted, UserList};
 use crate::manifest::replaced_folder;
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
+use crate::supports::{self, Change};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
@@ -1279,6 +1280,33 @@ fn register_post_type(state: &mut State, (name, args): (String, String)) -> Resu
     Ok(())
 }
 
+/// `add_post_type_support( $post_type, $feature )` and
+/// `remove_post_type_support()` (SDK 0.10) of a type this extension
+/// registered before in `init`, a type of its own and none of core's. A type
+/// registered again takes its arguments, its features too, as registered.
+fn post_type_support(
+    state: &mut State,
+    (name, feature): (String, String),
+    change: Change,
+) -> Result<(), SdkError> {
+    if !state.admit(|grants| grants.post_type(&name))? {
+        return state.dropped();
+    }
+    named(&feature, "Feature", supports::MOST)?;
+    let registered = state.registering()?;
+    let Some((_, args)) = registered
+        .post_types
+        .iter_mut()
+        .find(|(kept, _)| *kept == name)
+    else {
+        return Err(SdkError::Invalid(format!(
+            "post type {name} is not one this extension registered"
+        )));
+    };
+    *args = supports::changed(args, &feature, change)?;
+    Ok(())
+}
+
 /// The longest label of a post status, in bytes.
 const MAX_LABEL: usize = 200;
 
@@ -1483,7 +1511,9 @@ fn query(state: &State, args: &str) -> Result<Found, SdkError> {
     let entries = args.as_array().unwrap_or_default();
     query_lists(entries)?;
     query_taxonomies(state, entries)?;
-    let mut found = site.query(&args).map_err(failed)?;
+    let (least, most) = STATEMENT_TIME;
+    let time = state.time_left().clamp(least, most);
+    let mut found = site.query(&args, time).map_err(failed)?;
     found
         .posts
         .retain(|post| state.readable(site, &post.post_type).is_ok());
@@ -6218,6 +6248,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "sideload" => |cx: Cx<'_>, args| answer(sideload(cx.data(), args)),
             func_wrap "put-file" => |cx: Cx<'_>, args| answer(put_file(cx.data(), args)),
             func_wrap "delete-file" => |cx: Cx<'_>, (path,): (String,)| answer(delete_file(cx.data(), &path)),
+        }),
+        interface!(linker, "content", 9, {
+            func_wrap "add-post-type-support" => |mut cx: Cx<'_>, args| answer(post_type_support(cx.data_mut(), args, Change::Add)),
+            func_wrap "remove-post-type-support" => |mut cx: Cx<'_>, args| answer(post_type_support(cx.data_mut(), args, Change::Remove)),
         }),
         interface!(linker, "comments", 9, {
             func_wrap "set-status" => |cx: Cx<'_>, args| answer(set_comment_status(cx.data(), args)),

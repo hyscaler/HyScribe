@@ -403,10 +403,16 @@ impl Site for TestSite {
         post_type == "post"
     }
 
-    fn query(&self, args: &Value) -> Result<Found, String> {
+    fn query(&self, args: &Value, time: std::time::Duration) -> Result<Found, String> {
         let failing = args.as_array().and_then(|entries| lookup(entries, "fail"));
         if failing.is_some() {
             return Err(FAIL.into());
+        }
+        let timing = args.as_array().and_then(|entries| lookup(entries, "time"));
+        if timing.is_some() {
+            let least = std::time::Duration::from_millis(1);
+            let most = std::time::Duration::from_millis(500);
+            return Err((least..=most).contains(&time).to_string());
         }
         let posts = vec![post(1, "post"), post(2, "ext_item"), post(3, "secret")];
         Ok(Found {
@@ -1731,7 +1737,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
         (Key::String("public".into()), Value::Bool(true)),
         (Key::String("show_in_menu".into()), Value::Bool(false)),
     ]);
-    let supports = ["title", "editor", "revisions"]
+    // The features are written back, `autosave` which `editor` implies too.
+    let supports = ["title", "editor", "revisions", "autosave"]
         .iter()
         .enumerate()
         .map(|(i, name)| (Key::Int(i as i64), text(name)))
@@ -1887,7 +1894,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         round(&request, "ext_late"),
-        [r#"Err(SdkError::Denied("registered in init only"))"#; 14].join(" ")
+        [r#"Err(SdkError::Denied("registered in init only"))"#; 16].join(" ")
     );
     Ok(())
 }
@@ -2098,6 +2105,7 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         "Ok(([1, 2], 3, 1))",
         "Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Denied("taxonomy secret_tax is not in the manifest's [taxonomies] read"))"#,
+        r#"Err(SdkError::Failed("true"))"#,
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
         "Ok(None)",

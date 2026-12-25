@@ -11,6 +11,9 @@ use super::*;
 
 mod transactions;
 
+/// The time a test's query has.
+const QUERY_TIME: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// The test extension, built from source as `hyscribe-ext`'s tests build it.
 #[allow(dead_code, reason = "only its component is used here")]
 #[path = "../../../hyscribe-ext/tests/guest/mod.rs"]
@@ -1070,9 +1073,15 @@ async fn extension_reads_without_a_writer() {
             Ok(Some(text("ok")))
         );
         let args = hyscribe_phpser::json_decode(br#"{"posts_per_page":1}"#).unwrap();
-        let found = shadow.query(&args).unwrap();
+        let found = shadow.query(&args, QUERY_TIME).unwrap();
         assert_eq!((found.total, found.max_pages), (1, 1));
         assert_eq!(found.posts[0].id, 1);
+        // Past its time a query fails, and never answers no posts.
+        let over = shadow.query(&args, std::time::Duration::ZERO);
+        assert_eq!(
+            over,
+            Err(r#"DbError("the query ran past its time")"#.to_string())
+        );
         assert_eq!(shadow.post(1).unwrap().unwrap().id, 1);
         assert!(shadow.post(999999).unwrap().is_none());
         let grants = hyscribe_ext::Grants {
@@ -1312,9 +1321,15 @@ fn what_is_not_served_yet() {
     // An action's queries run in its transaction, which has gone.
     let gone = Err(GONE.to_string());
     let asked = Value::Array(vec![(Key::String(b"paged".to_vec()), Value::Int(2))]);
-    assert_eq!(live.query(&asked), gone.clone().map(|()| Found::default()));
+    assert_eq!(
+        live.query(&asked, QUERY_TIME),
+        gone.clone().map(|()| Found::default())
+    );
     // `new WP_Query( array() )` queries nothing.
-    assert_eq!(live.query(&Value::Array(Vec::new())), Ok(Found::default()));
+    assert_eq!(
+        live.query(&Value::Array(Vec::new()), QUERY_TIME),
+        Ok(Found::default())
+    );
     assert_eq!(live.post(1), gone.map(|()| None));
     assert_eq!(live.post(0), unserved.clone().map(|()| None));
     let none = Value::Null;
@@ -1705,7 +1720,7 @@ async fn a_query_fails_with_its_statement() {
             None,
             None,
         );
-        let answer = tokio::task::spawn_blocking(move || live.query(&asked));
+        let answer = tokio::task::spawn_blocking(move || live.query(&asked, QUERY_TIME));
         let mut write = writer.begin().await.unwrap();
         if let Some(budget) = budget {
             write.fail_after(budget);

@@ -385,6 +385,22 @@ pub mod content {
             state.post_statuses.push((name.into(), args.into()));
         })
     }
+
+    pub fn add_post_type_support(post_type: &str, feature: &str) -> Result<(), SdkError> {
+        registering("content.add-post-type-support", |state| {
+            state
+                .type_supports
+                .push((post_type.into(), feature.into(), true));
+        })
+    }
+
+    pub fn remove_post_type_support(post_type: &str, feature: &str) -> Result<(), SdkError> {
+        registering("content.remove-post-type-support", |state| {
+            state
+                .type_supports
+                .push((post_type.into(), feature.into(), false));
+        })
+    }
 }
 
 pub mod query {

@@ -4483,3 +4483,61 @@ fn the_terms_and_the_image_of_a_copy_reach_the_site_exactly() {
     let unknown = insert_post(store.data(), r#"{"post_type":"product"}"#);
     assert!(matches!(unknown, Err(SdkError::Invalid(why)) if why.contains("another extension")));
 }
+
+/// `add_post_type_support()` and `remove_post_type_support()` change a type
+/// the extension registered, in `init`: not one of core's, one not yet
+/// registered, a withheld one, a name that is none or too long, nor past
+/// `init`.
+#[test]
+fn post_type_support_is_for_the_extension_s_own_types() {
+    let names: Vec<String> = ["book".to_string()].into();
+    let mut store = granting(&names);
+    let state = store.data_mut();
+    let call = |state: &mut State, name: &str, feature: &str, change| {
+        post_type_support(state, (name.into(), feature.into()), change)
+    };
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    let unregistered = invalid("post type book is not one this extension registered");
+    assert_eq!(call(state, "book", "excerpt", Change::Add), unregistered);
+    assert_eq!(
+        register_post_type(state, ("book".into(), "{}".into())),
+        Ok(())
+    );
+    assert_eq!(call(state, "book", "excerpt", Change::Add), Ok(()));
+    assert_eq!(call(state, "book", "title", Change::Remove), Ok(()));
+    let args = state.registered.post_types[0].1.as_array().unwrap();
+    let kept = json_decode(br#"["editor","autosave","excerpt"]"#).unwrap();
+    assert_eq!(lookup(args, "supports"), Some(&kept));
+    assert_eq!(
+        call(state, "book", "", Change::Add),
+        invalid("Feature names must be between 1 and 40 characters in length.")
+    );
+    let long = "x".repeat(41);
+    assert!(call(state, "book", &long, Change::Add).is_err());
+    assert_eq!(call(state, "book", &"x".repeat(40), Change::Add), Ok(()));
+    assert_eq!(
+        call(state, "book", "autosave", Change::Remove),
+        invalid("autosave is removed from a type that does not support editor")
+    );
+    // Not the type of another, nor core's.
+    let other = call(state, "magazine", "title", Change::Remove);
+    assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
+    let core = call(state, "post", "title", Change::Remove);
+    assert!(matches!(core, Err(SdkError::Denied(_))), "{core:?}");
+    // Past `init` nothing is registered.
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    state.phase = Phase::Live {
+        site,
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    assert_eq!(
+        call(state, "book", "title", Change::Add),
+        Err(SdkError::Denied(IN_INIT.into()))
+    );
+    // A type the site withheld is dropped, its calls answered as made.
+    let mut store = withheld_in_init(crate::Grants::default(), declared());
+    let state = store.data_mut();
+    assert_eq!(call(state, "t", "title", Change::Add), Ok(()));
+    assert!(state.registered.post_types.is_empty());
+}

@@ -201,7 +201,7 @@ impl Site for Quiet {
     fn public_post_type(&self, _: &str) -> bool {
         false
     }
-    fn query(&self, _: &Value) -> Result<Found, String> {
+    fn query(&self, _: &Value, _: std::time::Duration) -> Result<Found, String> {
         Ok(Found::default())
     }
     fn post(&self, _: u64) -> Result<Option<Post>, String> {

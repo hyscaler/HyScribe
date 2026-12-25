@@ -664,6 +664,39 @@ fn term_clauses_are_bounded() {
     assert_eq!(asked(&mixed(&three)), None);
 }
 
+/// The terms of all the clauses together are at most 256, as the statement
+/// holds them all.
+#[test]
+fn terms_of_all_clauses_are_bounded() {
+    let list = |from: usize, n: usize| {
+        let ids: Vec<String> = (from..from + n).map(|id| id.to_string()).collect();
+        format!(r#"{{"taxonomy":"post_tag","terms":[{}]}}"#, ids.join(","))
+    };
+    let both = |first: usize, second: usize| {
+        let (one, two) = (list(10, first), list(1000, second));
+        format!(r#"{{"tax_query":[{one},{two}]}}"#)
+    };
+    let held = |args: &str| {
+        query(args)
+            .terms
+            .iter()
+            .map(|f| f.terms.len())
+            .sum::<usize>()
+    };
+    assert_eq!(held(&both(100, MAX_TERMS - 100)), MAX_TERMS);
+    assert_eq!(asked(&both(100, MAX_TERMS - 99)), None);
+    // A category's children are terms of the statement too.
+    let ids: Vec<String> = (10..10 + MAX_TERMS - 1).map(|id| id.to_string()).collect();
+    let args = |category: u32| {
+        format!(
+            r#"{{"tax_query":[{{"taxonomy":"post_tag","terms":[{}]}},{{"taxonomy":"category","terms":[{category}]}}]}}"#,
+            ids.join(",")
+        )
+    };
+    assert_eq!(held(&args(1)), MAX_TERMS);
+    assert_eq!(asked(&args(2)), None);
+}
+
 /// `p`: a single post, which neither pages nor sticks, and for which a
 /// visitor's statuses are a list's.
 #[test]

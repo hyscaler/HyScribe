@@ -368,8 +368,10 @@ pub(crate) fn public_words(kind: &str) -> String {
     }
 }
 
-/// What the grant of `[uploads] sideload` says in words.
+/// What the grant of `[uploads] contents` says in words.
 pub(crate) const UPLOAD_CONTENTS: &str = "reads the contents of the files people upload, whoever sends them, while wp_handle_upload runs: private photos and documents among them. It cannot change them";
+
+/// What the grant of `[uploads] sideload` says in words.
 pub(crate) const SIDELOAD: &str = "writes files of bytes it holds (a download, a generated picture) into its own upload folders, kept only as an upload of that kind would be: by what the bytes are, never a page, a script or a type that runs. In a request, only for a user who may upload files, unless it also keeps the files visitors send";
 
 /// What the grant of `[comments] status` says in words.

@@ -14,8 +14,8 @@ use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
     Fault, Found, Grants, Host, Incoming, Kept, KeptCall, Limits, Message, NewPost, NotDone,
-    ObjectKind, Opened, Outgoing, OwnType, Package, Post, Removal, Request, SignedOn, Site, Store,
-    Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
+    ObjectKind, Opened, Outgoing, OwnType, Package, Post, Removal, Request, SavedPost, SignedOn,
+    Site, Store, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -244,10 +244,10 @@ impl Site for Empty {
     fn enqueue_media(&self, _: Option<u64>) -> Result<(), String> {
         Err("read only".into())
     }
-    fn update_post(&self, _: &Value, _: &OwnType) -> Result<u64, String> {
+    fn update_post(&self, _: &Value, _: &SavedPost) -> Result<u64, String> {
         Err("read only".into())
     }
-    fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
+    fn remove_post(&self, _: u64, _: (&str, Option<&OwnType>), _: Removal) -> Result<bool, String> {
         Err("read only".into())
     }
     fn untrash_page(&self, _: u64) -> Result<bool, String> {
@@ -337,6 +337,9 @@ impl Site for Empty {
         _: &str,
     ) -> Result<Result<hyscribe_ext::Stored, String>, hyscribe_ext::Unkept> {
         Err(hyscribe_ext::Unkept::Failed("read only".into()))
+    }
+    fn handled_contents(&self, _: u64, _: usize) -> Option<Vec<u8>> {
+        None
     }
     fn media_handle_upload(
         &self,

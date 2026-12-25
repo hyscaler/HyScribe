@@ -4758,8 +4758,10 @@ fn a_post_of_another_type_is_changed_for_the_person() {
         update(r#"{"ID":45,"post_title":"T"}"#),
         "post type page is not in the manifest",
     );
-    // What the person may not edit answers as no post does.
+    // What the person may not edit answers as no post does, even when
+    // `post_type` differs.
     assert_eq!(update(title), Ok(0));
+    assert_eq!(update(r#"{"ID":1,"post_type":"page"}"#), Ok(0));
     assert_eq!(remove_post(state, 1, Removal::Trash), Ok(false));
     assert!(test_site.logged().is_empty());
     test_site.set_caps(&["edit_post"]);

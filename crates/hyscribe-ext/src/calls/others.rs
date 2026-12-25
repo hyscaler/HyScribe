@@ -15,7 +15,7 @@ use hyscribe_sqlcheck::{plain_name, secret_user_meta};
 
 use super::{
     OwnType, SdkError, Shared, Site, State, denied, failed, own_taxonomy_of, ported, postarr,
-    terms_given, wrote,
+    same_type, terms_given, wrote,
 };
 use crate::extension::Registrations;
 use crate::grants::plain_key;
@@ -423,6 +423,7 @@ pub(super) fn update(state: &State, postarr: Value, post: &Post) -> Result<u64, 
     if !may(site, "edit_post", post) {
         return Ok(0);
     }
+    same_type(&postarr, &post.post_type)?;
     if post.status == "trash" {
         return Err(SdkError::Invalid(
             "a post in the trash is restored before it is changed".into(),

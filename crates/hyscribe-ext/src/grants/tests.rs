@@ -989,6 +989,7 @@ fn lists_what_it_asks_for() {
             "Reads of comments",
             "Folders whose files it sends",
             "Files it writes from bytes",
+            "Files it reads as they are uploaded",
             "Public files it writes",
             "Cookies it sets",
             "Cookies it lets scripts read",
@@ -1043,6 +1044,25 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Folders whose files it sends"),
         ["wpcf7_downloads"]
+    );
+    assert_eq!(
+        named(&listed, "Files it writes from bytes"),
+        [crate::grants::SIDELOAD]
+    );
+    assert_eq!(
+        named(&listed, "Files it reads as they are uploaded"),
+        [crate::grants::UPLOAD_CONTENTS]
+    );
+    assert_eq!(
+        named(&listed, "Taxonomies of others whose terms it assigns"),
+        ["product_cat"]
+    );
+    assert_eq!(
+        named(
+            &listed,
+            "Posts of other types it changes and deletes for the person using it"
+        ),
+        ["post"]
     );
     assert_eq!(named(&listed, "Cookies it sets"), ["wpcf7_*"]);
     assert_eq!(

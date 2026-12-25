@@ -3834,6 +3834,21 @@ fn search_replace_moves_the_addresses_of_a_site() {
         "{}",
         refused.err
     );
+    let skipped = search(
+        &[
+            old,
+            new,
+            "--tables",
+            "wp_hs_forms",
+            "--skip-columns",
+            "nope",
+        ],
+        &primary,
+    );
+    assert_eq!(skipped.code, 1);
+    let err = &skipped.err;
+    assert_eq!(err.matches("meta_value").count(), 1, "{err}");
+    assert!(err.contains("settings"), "{err}");
     saves_with(&["DROP TABLE wp_hs_forms, wp_hs_pairs".into()]);
     let unreachable = search(&[old, new], &[("MODE", "primary"), ("DB_PORT", "1")]);
     assert!(
@@ -3893,6 +3908,9 @@ fn search_replace_moves_the_addresses_of_a_site() {
         "{}",
         refused.err
     );
+    let refused = search(&[old, new, "--tables", "wp_hs_forms"], &primary);
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("db_version"), "{}", refused.err);
     let root = run_as(
         &["search-replace", old, new],
         site_env(home),

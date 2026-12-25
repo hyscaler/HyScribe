@@ -2439,7 +2439,13 @@ async fn a_handled_file_keeps_to_what_its_bytes_are() {
         let time = ("2026-05-17 00:00:00", WHO);
         let answers = [("wp_handle_upload", answer)];
         let run = || uploads.handle_in(site, file, time, (false, Some(folder)));
-        let handled = hyscribe_testkit::hooks::recorded(&answers, run).0.unwrap();
+        let (handled, fired) = hyscribe_testkit::hooks::recorded(&answers, run);
+        let (_, _, args) = fired
+            .iter()
+            .find(|(hook, ..)| hook == "wp_handle_upload")
+            .unwrap();
+        assert_eq!(args[0], Value::String(b"upload".to_vec()));
+        let handled = handled.unwrap();
         assert_eq!(handled.mime, "image/jpeg");
         let url = String::from_utf8(handled.url).unwrap();
         assert!(
@@ -2463,6 +2469,21 @@ async fn a_handled_file_keeps_to_what_its_bytes_are() {
     ] {
         assert_eq!(handle(&site, folder, name), kept, "{name}");
     }
+    // A plain text file renamed to another allowed text type takes that type.
+    let answer = Value::Array(vec![(
+        Key::String(b"file".to_vec()),
+        Value::String(format!("{base}/logs/table.csv").into_bytes()),
+    )]);
+    let file = sent("notes.txt", Bytes::from_static(b"Plain notes."));
+    let time = ("2026-05-17 00:00:00", WHO);
+    let (csv, _) = hyscribe_testkit::hooks::recorded(&[("wp_handle_upload", answer)], || {
+        uploads.handle_in(&site, file, time, (false, Some("logs")))
+    });
+    let csv = csv.unwrap();
+    assert_eq!(
+        (csv.file.as_str(), csv.mime.as_str()),
+        ("logs/table.csv", "text/csv")
+    );
     // A file no one can write anew stays as it was written.
     use std::os::unix::fs::PermissionsExt as _;
     let handled = Handled {

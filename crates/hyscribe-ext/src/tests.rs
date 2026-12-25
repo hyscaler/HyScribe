@@ -4373,22 +4373,28 @@ fn posts_are_written_in_the_requests_the_grant_names() -> Result<(), Fault> {
         r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#,
         r#"Err(SdkError::Denied("the person acting may not create page posts"))"#,
     );
+    let untrashed = r#"Err(SdkError::Failed("a page is untrashed in activate and upgrade only"))"#;
     let update = r#"Ok(70) Ok(0) Err(SdkError::Denied("post type post is not in the manifest"))"#;
     for kind in ["rest", "page", "admin"] {
         let (round, shop) = rounds(Some(kind));
-        // Neither does post 1, which nobody signed in may not edit, answer
-        // otherwise than a post that is not there.
+        // Neither does post 1 or page 45, which nobody signed in may edit or
+        // delete, answer otherwise than a post that is not there.
         let round = round
             .replace(page.1, page.0)
             .replacen("Ok(70) Ok(0) Ok(0)", update, 1);
         assert_eq!(round, action.0, "{kind}");
-        assert_eq!(shop.replace(page.1, page.0), action.1, "{kind}");
+        let shop = shop.replace(page.1, page.0);
+        let shop = format!(
+            "{}{untrashed}",
+            shop.strip_suffix("Ok(false)").unwrap_or(&shop)
+        );
+        assert_eq!(shop, action.1, "{kind}");
     }
     let refused = rounds(Some("feed"));
     let denied =
         "posts are not written in a feed request: not in the manifest's [capabilities] post_writes";
     // Each write that reaches the grant is refused: posts, then terms.
-    assert_eq!(refused.0.matches(denied).count(), 12, "{}", refused.0);
+    assert_eq!(refused.0.matches(denied).count(), 13, "{}", refused.0);
     assert!(refused.1.matches(denied).count() >= 16, "{}", refused.1);
     Ok(())
 }

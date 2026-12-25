@@ -2480,6 +2480,16 @@ fn set_count(state: &State, (taxonomy, tt_id, count): (String, u64, u64)) -> Res
     write_counts(state, (&taxonomy, &[tt_id]), set)
 }
 
+/// Refuses a `post_type` in `postarr` that differs from `post_type`.
+fn same_type(postarr: &Value, post_type: &str) -> Result<(), SdkError> {
+    let entries = postarr.as_array().unwrap_or_default();
+    let given = lookup(entries, "post_type").map(Value::to_php_string);
+    if given.is_some_and(|given| given != post_type.as_bytes()) {
+        return Err(SdkError::Invalid("post_type is the post's own".into()));
+    }
+    Ok(())
+}
+
 /// `wp_update_post( $postarr )` of a post of a type the extension registered
 /// and its manifest grants, or of one it changes for the person acting: 0
 /// for no such post.
@@ -2494,14 +2504,11 @@ fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     let Some(post) = site.post(id).map_err(failed)? else {
         return Ok(0);
     };
-    let given = lookup(entries, "post_type").map(Value::to_php_string);
-    if given.is_some_and(|given| given != post.post_type.as_bytes()) {
-        return Err(SdkError::Invalid("post_type is the post's own".into()));
-    }
     if others::changes(state, site.as_ref(), &post) {
         return others::update(state, postarr, &post);
     }
     let own = own_type(state, (&shared, me), &post.post_type)?;
+    same_type(&postarr, &post.post_type)?;
     let postarr = self::postarr(postarr, &["ID"])?;
     served(state, site.as_ref())?;
     meta_input(state, postarr.as_array().unwrap_or_default())?;

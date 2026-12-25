@@ -215,15 +215,20 @@ fn contains(text: &str) -> String {
 }
 
 /// The columns of a table with what the command needs to know of them.
-const LISTED: &str = "SELECT COALESCE(t.ENGINE, '') AS engine, c.COLUMN_NAME AS name, \
-     LOWER(c.DATA_TYPE) AS kind, COALESCE(c.CHARACTER_MAXIMUM_LENGTH, 0) AS characters, \
+const LISTED: &str = "SELECT t.TABLE_NAME AS table_name, COALESCE(t.ENGINE, '') AS engine, \
+     c.COLUMN_NAME AS name, LOWER(c.DATA_TYPE) AS kind, \
+     COALESCE(c.CHARACTER_MAXIMUM_LENGTH, 0) AS characters, \
      COALESCE(c.CHARACTER_OCTET_LENGTH, 0) AS bytes, c.COLUMN_KEY AS keyed, UPPER(c.EXTRA) AS extra \
      FROM information_schema.TABLES AS t JOIN information_schema.COLUMNS AS c \
      ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME \
      WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_NAME = ? ORDER BY c.ORDINAL_POSITION";
 
+/// The integer column types a table's primary key may have.
+const INTEGERS: [&str; 5] = ["tinyint", "smallint", "mediumint", "int", "bigint"];
+
 /// A column as [`LISTED`] tells of it.
 struct Listed {
+    table: String,
     engine: String,
     name: String,
     kind: String,
@@ -259,6 +264,7 @@ impl Write<'_> {
             .map(|row| {
                 let mut c = crate::Columns::new(row);
                 let listed = Listed {
+                    table: c.text("table_name"),
                     engine: c.text("engine"),
                     name: c.text("name"),
                     kind: c.text("kind"),
@@ -275,13 +281,13 @@ impl Write<'_> {
         };
         let keys: Vec<&Listed> = listed.iter().filter(|c| c.keyed == "PRI").collect();
         let key = match keys[..] {
-            [key] if key.kind.ends_with("int") => quoted(&key.name),
+            [key] if INTEGERS.contains(&key.kind.as_str()) => quoted(&key.name),
             _ => return refused("has no primary key of one integer column, so it is not searched"),
         };
         if !first.engine.eq_ignore_ascii_case("InnoDB") {
             return refused("uses an engine that cannot roll back, so it is not written to");
         }
-        let table = quoted(&full);
+        let table = quoted(&first.table);
         let below = format!("SELECT {key} AS id FROM {table} WHERE {key} < 1 LIMIT 1");
         let below = self.rows(sqlx::query(sqlx::AssertSqlSafe(below))).await?;
         if !below.is_empty() {

@@ -70,7 +70,7 @@ fn a_setting_is_found_or_left_out() {
         ("header_video", "unported", "unported"),
         ("custom_css[child]", "known", "known"),
         ("custom_css[other]", "unported", "unported"),
-        ("nav_menus_created_posts", "unported", "unported"),
+        ("nav_menus_created_posts", "known", "known"),
         ("nav_menu[3]", "known", "known"),
         ("nav_menu_item[3]", "known", "known"),
         ("nav_menu_locations[primary]", "missing", "missing"),

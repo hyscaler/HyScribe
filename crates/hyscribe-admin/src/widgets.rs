@@ -25,7 +25,7 @@ use crate::posts::{Answer, PostsSite};
 use crate::text;
 
 mod customize;
-pub use customize::{Customized, Form, Shelf, customized, form_in_customizer};
+pub use customize::{Customized, Form, Shelf, customized, form_in_customizer, registered};
 
 const INACTIVE: &[u8] = b"wp_inactive_widgets";
 /// What `wp_enqueue_media()` and `wp_enqueue_editor()` enqueue once the

@@ -5,22 +5,28 @@
 
 mod controls;
 pub(crate) mod env;
+pub(crate) mod menus;
 mod model;
 mod own;
 mod preview;
 mod widgets;
 
+use hyscribe_admin::actions::{ActionSite, Asked};
 use hyscribe_admin::admin_bar::Browser;
 use hyscribe_admin::customize::{Frame, page};
 use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::nav_menus::customize::{available, found};
 use hyscribe_admin::page::{REMOVABLE, Request};
 use hyscribe_admin::posts::{Answer, PostsSite};
+use hyscribe_kses::sanitize_key;
 use hyscribe_phpser::{Value, parse_str, remove_query_arg};
 use hyscribe_render::date::format_unix;
 
 use self::env::{Changeset, Changesets, Env};
 use self::model::Inputs;
+use self::preview::Preview;
 use super::Admin;
+use crate::customize_preview::{posted_values, put};
 
 /// `wp_die()`'s message for a user who may not edit the changeset opened.
 const NOT_EDITABLE: &str = "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to edit this changeset.</p>";
@@ -138,10 +144,44 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
             .widgets
             .as_ref()
             .map(|(data, templates)| (data.as_str(), templates.as_str())),
+        menus: (&pane.menus, &pane.menu_templates),
         header_templates: pane.header_templates,
         pane: &pane.script,
     };
     Some(Answer::Page(page(admin, browser, &frame)))
+}
+
+/// What `ajax_load_available_items()` or `ajax_search_available_items()`
+/// sends as its success or its error, with the values of the changeset the
+/// request names or adopts and those it posts with the preview's nonce; none
+/// where one of them is of a setting that is not ported.
+pub(super) fn menu_items(
+    admin: &Admin,
+    asked: &Asked,
+    search: bool,
+) -> Option<Result<Value, Value>> {
+    let named = asked.request("customize_changeset_uuid");
+    let named = named.and_then(Value::as_bytes).map(sanitize_key);
+    let (_, changeset) = loaded(admin, named.filter(|uuid| !uuid.is_empty()));
+    let open = |changeset: &Changeset| {
+        changeset.editable && !matches!(changeset.status.as_str(), "publish" | "trash")
+    };
+    let changeset = changeset.filter(open);
+    let mut values = changeset.map(|changeset| changeset.values);
+    let values = values.get_or_insert_default();
+    let nonce = asked.post("nonce").map(Value::to_php_string);
+    let action = format!("preview-customize_{}", Env::stylesheet(admin));
+    if nonce.is_some_and(|nonce| ActionSite::verify_nonce(admin, &nonce, &action)) {
+        let posted = asked.post("customized").map(Value::to_php_string);
+        for value in posted_values(&posted.unwrap_or_default()) {
+            put(values, value);
+        }
+    }
+    let Preview { options, menus, .. } = Preview::of(admin, values)?;
+    let list = if search { found } else { available };
+    Some(menus::previewing(admin, (&options, &menus), |admin| {
+        list(admin, asked, &menus.created)
+    }))
 }
 
 /// Whether a scheduled changeset's time has come, as `customize.php` finds

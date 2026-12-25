@@ -53,11 +53,6 @@ pub(crate) enum Lookup<'a> {
     Unported(&'static str),
 }
 
-/// The ids of settings PHP creates on demand that are not ported.
-fn dynamic(id: &str) -> bool {
-    id == "nav_menus_created_posts"
-}
-
 /// The ids of the settings whose callbacks read an attachment.
 const ATTACHMENTS: [&str; 2] = ["header_video", "header_image_data"];
 
@@ -102,7 +97,7 @@ impl<'a> Site<'a> {
         ]
         .iter()
         .any(|hook| hooks::has_action(hook));
-        if dynamic(id) || hooked {
+        if hooked {
             return Lookup::Unported("a dynamic setting");
         }
         if let Some(widget) = widgets::named(id).filter(|_| self.reads.classic_theme()) {
@@ -167,6 +162,7 @@ impl Setting<'_> {
     pub(crate) fn update(&self) -> Update {
         match self {
             Setting::Core(core) => core.update,
+            Setting::Menus(Menus::Created) => Update::Nothing,
             Setting::Menus(_) | Setting::Widget(_) | Setting::Theme(..) => Update::Store,
         }
     }
@@ -206,14 +202,16 @@ impl Setting<'_> {
             Setting::Menus(menus) => {
                 let value = match menus.sanitize(site.reads, value) {
                     Sanitized::Value(value)
-                        if value != Value::Bool(false) || *menus == Menus::Location =>
+                        if value != Value::Bool(false)
+                            || matches!(menus, Menus::Location | Menus::Created) =>
                     {
                         value
                     }
                     done => return done,
                 };
                 let given = (value, args.as_slice());
-                return match site.filtered(&hook, given, |value| menus.callback(value)) {
+                return match site.filtered(&hook, given, |value| menus.callback(site.reads, value))
+                {
                     Value::Null => Sanitized::Null,
                     value => Sanitized::Value(value),
                 };

@@ -24,6 +24,17 @@ pub(crate) enum Widget {
     Instance(String),
 }
 
+/// `get_setting_id()` of the widget `id`.
+pub(crate) fn setting_id(id: &str) -> String {
+    let numbered = id.rsplit_once('-').filter(|(base, number)| {
+        !base.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+    });
+    match numbered.and_then(|(base, number)| Some((base, number.parse::<i64>().ok()?))) {
+        Some((base, number)) => format!("widget_{base}[{number}]"),
+        None => format!("widget_{id}"),
+    }
+}
+
 /// The class and the number of the widget setting `id`.
 pub(crate) fn numbered(id: &str) -> Option<(String, String)> {
     let (base, number) = id

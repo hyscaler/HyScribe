@@ -100,7 +100,7 @@ pub(super) fn golden_site_of(golden: &str) -> Menus {
 
 /// The arguments of a case, as `wp_parse_args()` leaves them.
 fn args_of(json_args: &str) -> NavMenuArgs {
-    NavMenuArgs::parse(&json(json_args))
+    NavMenuArgs::parse(&site("Unused"), &json(json_args))
 }
 
 pub(super) fn request_of(page: &str) -> Request {

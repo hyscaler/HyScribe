@@ -27,6 +27,8 @@ use crate::admin::tests::{
 };
 use crate::login::LoginReads;
 
+mod menus;
+
 const GOLDEN: &str = include_str!("../../../../tests/golden/widget-saves.tsv");
 const CASES: &str = include_str!("../../../../../../reference/widgets/saves.list");
 const STATES: &str = include_str!("../../../../../../reference/widgets/options.tsv");
@@ -503,7 +505,7 @@ async fn the_customizer_s_form_checks_who_asks() {
 }
 
 /// The class `promo`, which an extension registered.
-struct Promo;
+pub(crate) struct Promo;
 
 impl Dispatch for Promo {
     fn attached(&self, _: &str) -> bool {

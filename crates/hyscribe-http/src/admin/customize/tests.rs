@@ -11,6 +11,7 @@ use hyscribe_admin::customize::Enqueue;
 use hyscribe_phpser::{Key, Value};
 
 use super::env::{Changeset, Env, Fetched, Posted, merged, post_value};
+use super::menus::{Changes, Customized};
 use super::model::{Inputs, pane};
 use crate::customize::settings::{Attachment, Reads};
 use crate::extensions::customize::{Entry, Registry};
@@ -306,6 +307,11 @@ impl Env for Fake {
 
     fn posted(&self, id: &str, value: &Value) -> Posted {
         post_value(self, None, self.theme, (id, value))
+    }
+
+    // The recorded themes register no menu location.
+    fn menus(&self, _: &HashMap<String, Value>, _: &Changes) -> Customized {
+        Customized::default()
     }
 
     fn custom_css(&self, _stylesheet: &str) -> Option<Vec<u8>> {
@@ -1492,7 +1498,7 @@ fn a_changeset_s_values_are_previewed() {
 #[test]
 fn a_changeset_of_settings_that_are_not_ported_is_not_served() {
     let site = variant("c48css");
-    let held = changes(&[("nav_menu[-1]", text("x"))]);
+    let held = changes(&[("nav_menu[01]", text("x"))]);
     assert!(opened(&site, held).is_none());
     // A block theme has no widget settings; a classic one whose panel is not
     // shown has one that cannot be.

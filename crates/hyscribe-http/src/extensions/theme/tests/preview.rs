@@ -12,6 +12,7 @@ use super::*;
 use crate::admin::tests::{nonce_of, oracle_install, page_of, salted};
 use crate::tests::classic::site_on;
 
+mod panels;
 mod refresh;
 
 const UUID: &str = "11111111-2222-4333-8444-555555555555";
@@ -788,6 +789,17 @@ async fn core_previews_are_php_s() {
     );
 }
 
+/// A menu's markup without what selective refresh adds to its container,
+/// which the golden leaves out.
+fn without_refresh(menu: &str) -> String {
+    let Some((tag, rest)) = menu.split_once("  data-customize-partial-id=\"") else {
+        return menu.into();
+    };
+    let (_, rest) = rest.split_once("-placement-context=\"").unwrap();
+    let (_, rest) = rest.split_once('"').unwrap();
+    format!("{tag}{rest}")
+}
+
 /// The menus the preview shows for each request of
 /// `reference/customize-preview/menus.list`: those at the theme's locations
 /// and the first with items, `reference/customize-preview/menus-golden.sh`.
@@ -815,7 +827,7 @@ async fn menu_previews_are_php_s() {
         let menus = flat.split("<!--menu-->").skip(1);
         let menus = menus.map(|menu| match menu.split("<!--/menu-->").next().unwrap() {
             "" => "-".to_string(),
-            menu => menu.to_string(),
+            menu => without_refresh(menu),
         });
         menus.collect::<Vec<_>>().join("\t")
     };
@@ -1055,7 +1067,7 @@ async fn the_frame_is_given_the_manager_s_data() {
         "\"autosaved\":true",
         "\"isBlockTheme\":false",
         "\"channel\":\"ch1\"",
-        "\"activePanels\":{\"hyscribe_panel\":true,\"nav_menus\":true,\"widgets\":true}",
+        "\"activePanels\":{\"hyscribe_panel\":true,\"themes\":true,\"nav_menus\":true,\"widgets\":true}",
         "\"activeSections\":{\"hyscribe_links\":false,\"hyscribe_hidden\":false,\"hyscribe_shown\":true,\"title_tagline\":true,",
         "\"static_front_page\":true,",
         "\"activeControls\":{\"hyscribe_text\":true,\"blogname\":true,",

@@ -1,6 +1,6 @@
 # 0037: The Customizer
 
-- Status: Proposed. Stage 2 (registration) is built; the screen, preview and saves of stages 3 and 4 are not, and every Customizer request still answers 501
+- Status: Proposed. All four stages are built, but for what docs/operators/not-supported.md lists
 - Date: 2026-12-24
 
 ## Context
@@ -78,3 +78,11 @@ Scheduled changesets, a changeset of another user (PHP lets anyone who may custo
 - The nonce is checked where the partials render: PHP renders the stored values without one, HyScribe answers 403 `expected_customize_preview`, as it does for a changeset of another author. The answer is never cached, and one request renders at most 100 partials into 200 containers and 4 MiB; a partial past the last limit answers `false`, for which the frame reloads the page
 - A render callback runs as any callback of its extension, under its grants and limits; one that fails answers `false`
 - The header image's data (`header_image_data`) is previewed as an array, which no other core setting is
+
+## Amendment, 2026-12-25: the Menus panel, active panels and two hooks
+
+- The screen prints the Menus panel of WordPress 7.2 for a theme with menus: its sections, controls, templates and data, after the panels and sections the theme's own `customize_register` callbacks added at the default priority. Its three Ajax actions each check `edit_theme_options` (`customize` for a new page or post, with the type's own capability to publish) and PHP's nonce for that action. The panel's pages and posts are drafts of the changeset: they are published with it, become drafts when it does, and go to the trash with it
+- The preview tells its frame which panels, sections and controls are active, as the script hides what it does not name. Core's own are named whether the theme has them or not
+- A previewed menu carries the arguments it was printed with and their HMAC, and a widget its ID, so that the frame asks for that one part again. Arguments whose HMAC does not match, or a menu call the frame may not repeat, render nothing. A widget's partial renders in its sidebar only when that sidebar lists it, and its setting's capability is checked as any partial's
+- `customize_controls_enqueue_scripts` fires on the Customizer's screen and `customize_preview_init` in its preview, both without PHP's manager, under the extension's own grants. `is_customize_preview()` is true for a classic theme in a preview and nowhere else
+- A widget of an extension keeps its place in a sidebar's setting and is rendered and refreshed in the preview. Its form is not shown in the panel, which leaves it out as it does a widget no class registers

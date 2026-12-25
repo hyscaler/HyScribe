@@ -46,7 +46,7 @@ mod user_edit;
 
 pub(super) use user_edit::destroy_sessions;
 mod users;
-pub(super) mod widgets;
+pub(crate) mod widgets;
 
 /// Why an action keeps nothing it wrote.
 pub(super) enum Stop<T = Answer> {
@@ -82,6 +82,10 @@ pub(crate) trait Acting: ActionSite {
     fn user_can(&self, user: u64, cap: &str) -> bool;
     /// `wp_create_nonce( $action )` for the current user.
     fn create_nonce(&self, action: &str) -> String;
+    /// The UUID of the changeset the Customizer adopts where none is named.
+    fn adopted_changeset(&self) -> Option<String> {
+        None
+    }
     /// The extensions' request and the active theme's state, where the site
     /// has extensions.
     fn running(&self) -> Option<&crate::extensions::Running> {
@@ -184,6 +188,9 @@ pub(super) trait Mailed {
 }
 
 impl Acting for Admin<'_> {
+    fn adopted_changeset(&self) -> Option<String> {
+        crate::admin::customize::env::Changesets::adoptable_changeset(self)
+    }
     fn running(&self) -> Option<&crate::extensions::Running> {
         self.site.running.as_ref()
     }
@@ -433,6 +440,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"dashboard-widgets" => Some(dashboard::primary_widget),
         b"get-community-events" => Some(dashboard::community_events),
         b"customize_save" => Some(customize::save),
+        b"customize-nav-menus-insert-auto-draft" => Some(customize::create_post),
         b"save-widget" => Some(widgets::save),
         b"update-widget" => Some(widgets::customize),
         b"widgets-order" => Some(widgets::order),

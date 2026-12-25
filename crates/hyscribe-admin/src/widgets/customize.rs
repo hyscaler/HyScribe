@@ -3,8 +3,7 @@
 //! What the Customizer shows of the widgets of a classic theme without the
 //! block widgets editor, as `WP_Customize_Widgets` prints it: the forms of
 //! the widgets in each sidebar, the widgets to add and the data its scripts
-//! read. Selective refresh is not offered, so every change reloads the
-//! preview.
+//! read, and what the preview's frame is told of them.
 
 use hyscribe_phpser::{encode, json_decode, wp_array_set};
 use hyscribe_render::head::json_hex_tag;
@@ -133,6 +132,83 @@ fn previewed(
     Some(encode(&value))
 }
 
+/// A widget's ID and its setting's.
+pub type PlacedWidget = (Vec<u8>, String);
+
+/// What the preview's frame is told of the widgets registered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Registered {
+    /// `registeredSidebars`.
+    pub sidebars: Value,
+    /// `registeredWidgets`.
+    pub widgets: Value,
+    /// `selectiveRefreshableWidgets`.
+    pub refreshed: Value,
+    /// The registered widgets each sidebar lists, by the sidebar's ID.
+    pub placed: Vec<(String, Vec<PlacedWidget>)>,
+}
+
+/// The widgets a page of `site` previews, `None` where its theme has none.
+pub fn registered(site: &dyn WidgetsSite) -> Option<Registered> {
+    if !site.supports("widgets") {
+        return None;
+    }
+    let option = |name: &str| site.option(name);
+    for base in hyscribe_render::core_widgets() {
+        let name = format!("widget_{base}");
+        eprintln!("DBG2 {name} {:?}", option(&name).map(|v| String::from_utf8_lossy(&v).into_owned()));
+    }
+    eprintln!("DBG2 sw {:?}", option("sidebars_widgets").map(|v| String::from_utf8_lossy(&v).into_owned()));
+    let registered = registered_widgets(&option)?;
+    let stored = sidebars_widgets(option("sidebars_widgets"))?;
+    let areas = site.sidebars();
+    let placed = areas.iter().map(|sidebar| {
+        let shown = area(sidebar.clone());
+        let ids = listed(list(&stored, &shown.id)).into_iter();
+        let known = ids.filter_map(|(_, id)| {
+            let widget = registered.iter().find(|widget| widget.id == id)?;
+            let setting = format!("widget_{}[{}]", widget.base, setting_number(widget));
+            Some((id, setting))
+        });
+        (text(&sidebar.id), known.collect())
+    });
+    let placed = placed.collect();
+    Some(Registered {
+        sidebars: registered_sidebars(&areas),
+        widgets: registered_json(&registered),
+        refreshed: refreshed(site, &registered),
+        placed,
+    })
+}
+
+/// `get_selective_refreshable_widgets()`: every core class, where the theme
+/// supports it.
+fn refreshed(site: &dyn WidgetsSite, widgets: &[RegisteredWidget]) -> Value {
+    if !site.supports("customize-selective-refresh-widgets") {
+        return Value::Array(Vec::new());
+    }
+    let mut bases: Vec<&'static str> = widgets.iter().map(|widget| widget.base).collect();
+    bases.dedup();
+    let bases = bases.into_iter().map(|base| (base, Value::Bool(true)));
+    crate::page::object(bases.collect())
+}
+
+fn registered_sidebars(areas: &[Sidebar]) -> Value {
+    items(
+        areas
+            .iter()
+            .map(|sidebar| Value::Array(sidebar.args.clone())),
+    )
+}
+
+fn registered_json(widgets: &[RegisteredWidget]) -> Value {
+    let widgets = widgets.iter().map(|widget| {
+        let id = Key::String(widget.id.clone());
+        (id, Value::Array(registration(widget)))
+    });
+    Value::Array(widgets.collect())
+}
+
 /// The widgets of `site` with the values `posted` for their settings, on the
 /// screen at `uri`; `None` where the theme has no classic widgets, or for a
 /// form that is not ported.
@@ -212,29 +288,15 @@ pub fn customized(
     });
     let empty = Value::Array(Vec::new());
     let settings = crate::page::object(vec![
-        (
-            "registeredSidebars",
-            items(areas.iter().map(|s| Value::Array(s.args.clone()))),
-        ),
-        (
-            "registeredWidgets",
-            Value::Array(
-                widgets
-                    .registered
-                    .iter()
-                    .map(|widget| {
-                        (
-                            Key::String(widget.id.clone()),
-                            Value::Array(registration(widget)),
-                        )
-                    })
-                    .collect(),
-            ),
-        ),
+        ("registeredSidebars", registered_sidebars(&areas)),
+        ("registeredWidgets", registered_json(&widgets.registered)),
         ("availableWidgets", items(shown)),
         ("l10n", l10n(areas.len())),
         ("tpl", json_decode(TPL.as_bytes()).unwrap_or_default()),
-        ("selectiveRefreshableWidgets", empty.clone()),
+        (
+            "selectiveRefreshableWidgets",
+            refreshed(site, &widgets.registered),
+        ),
     ]);
     let instances = widgets.registered.iter().map(|widget| {
         let instance = widget.instance.clone().unwrap_or(empty.clone());

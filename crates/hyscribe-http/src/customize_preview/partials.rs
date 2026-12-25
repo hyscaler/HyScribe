@@ -14,11 +14,15 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hyscribe_ext::{CustomizeKind, ThemeCall};
 use hyscribe_model::hooks::{apply_filters_taking_any, do_action};
-use hyscribe_phpser::{Key, Value, json_decode, json_encode, json_encode_localized};
+use hyscribe_phpser::{
+    Key, Value, hash_equals, json_decode, json_encode, json_encode_localized, wp_array_set,
+};
+use hyscribe_render::hash_nav_menu_args;
 use hyscribe_render::site::Request;
 use tokio::runtime::Handle;
 
 use super::{Chrome, MAX_JSON, mark, object, string_key, text, validities};
+use crate::customize::widgets;
 use crate::extensions::Running;
 use crate::reads::Reads;
 use crate::viewer::Viewer;
@@ -48,6 +52,9 @@ enum Render {
     Header,
     /// A callback of an extension, by its number.
     Callback(String, u32),
+    /// `render_nav_menu_partial()` and `render_widget_partial()`.
+    Menu,
+    Widget(Vec<u8>),
     Nothing,
 }
 
@@ -130,7 +137,7 @@ impl Partial {
 
     /// `$partial->render( $context )`: `false` without a callback or where
     /// it does not answer.
-    fn render(&self, running: &Running, context: &Value) -> Value {
+    fn render(&self, (site, running): (&Site, &Running), context: &Value) -> Value {
         let handed = self.handed();
         let rendered = match &self.render {
             Render::Logo => {
@@ -151,6 +158,8 @@ impl Partial {
                     other => other,
                 })
             }
+            Render::Menu => menu(site, running, context),
+            Render::Widget(id) => widget(site, running, (id, context)),
             Render::Nothing => None,
         };
         let mut rendered = rendered.unwrap_or(Value::Bool(false));
@@ -210,7 +219,7 @@ pub(super) fn registered(running: Option<&Running>) -> Vec<Partial> {
 /// Whether each setting of `partial` is one the user may change, which are
 /// the ones the frame is shown the values of.
 pub(super) fn permitted(partial: &Partial, chrome: &Chrome) -> bool {
-    let known = |id: &String| chrome.values.iter().any(|(shown, _)| shown == id);
+    let known = |id: &String| chrome.told.values.iter().any(|(shown, _)| shown == id);
     partial.settings.iter().all(known)
 }
 
@@ -310,7 +319,7 @@ fn handle(
         .map(|(key, _)| {
             let id = string_key(key);
             let held = chrome.partials.iter().find(|partial| partial.id == id);
-            held.cloned().or_else(|| dynamic(&id).filter(may))
+            held.cloned().or_else(|| dynamic(running, &id).filter(may))
         })
         .collect();
     do_action(
@@ -326,7 +335,7 @@ fn handle(
                     if printed > MAX_OUTPUT {
                         return Value::Bool(false);
                     }
-                    let rendered = partial.render(running, context);
+                    let rendered = partial.render((site, running), context);
                     printed += rendered.to_php_string().len();
                     rendered
                 };
@@ -363,7 +372,10 @@ fn handle(
     }
     let hook = "customize_render_partials_response";
     let args = || vec![Value::Null, partials.clone()];
-    let response = apply_filters_taking_any(hook, object(response), args);
+    let mut response = apply_filters_taking_any(hook, object(response), args);
+    let menus = site.overlay.get().and_then(|overlay| overlay.page());
+    let menus = menus.map_or(Value::Null, super::page::Page::menus);
+    wp_array_set(&mut response, &["nav_menu_instance_args"], menus);
     let read = running.map_or(Ok(()), |running| running.theme.finish());
     read.and(begun)?;
     let data = vec![("success", Value::Bool(true)), ("data", response)];
@@ -387,13 +399,84 @@ pub fn asked_partials(json: &[u8]) -> usize {
     asked(json).map_or(0, |asked| asked.len())
 }
 
-/// `add_dynamic_partials()` for the one `id`: what the filter
-/// `customize_dynamic_partial_args` makes of a partial that is not registered.
-fn dynamic(id: &str) -> Option<Partial> {
+/// `add_dynamic_partials()` for the one `id`: core's of a menu or a widget,
+/// or what the filter `customize_dynamic_partial_args` makes of another.
+fn dynamic(running: Option<&Running>, id: &str) -> Option<Partial> {
+    let core = |kind, settings: Vec<String>| {
+        object(vec![
+            ("type", text(kind)),
+            ("container_inclusive", Value::Bool(true)),
+            ("settings", list(&settings)),
+            ("capability", text("edit_theme_options")),
+        ])
+    };
+    let (args, render) = if is_menu(id) {
+        (core("nav_menu_instance", Vec::new()), Render::Menu)
+    } else if let Some(widget) = running.and_then(|running| widget_of(running, id)) {
+        let setting = widgets::setting_id(widget);
+        (
+            core("widget", vec![setting]),
+            Render::Widget(widget.as_bytes().to_vec()),
+        )
+    } else {
+        (Value::Bool(false), Render::Nothing)
+    };
     let hook = "customize_dynamic_partial_args";
-    let args = apply_filters_taking_any(hook, Value::Bool(false), || vec![text(id)]);
+    let args = apply_filters_taking_any(hook, args, || vec![text(id)]);
     let array = matches!(args, Value::Array(_));
-    array.then(|| Partial::new(id, &args, Render::Nothing))
+    array.then(|| Partial::new(id, &args, render))
+}
+
+/// `/^nav_menu_instance\[(?P<hmac>[0-9a-f]{32})\]$/`.
+fn is_menu(id: &str) -> bool {
+    let hmac = id.strip_prefix("nav_menu_instance[");
+    let hmac = hmac.and_then(|rest| rest.strip_suffix(']'));
+    let hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    hmac.is_some_and(|hmac| hmac.len() == 32 && hmac.bytes().all(hex))
+}
+
+/// The widget of `/^widget\[(?P<widget_id>.+)\]$/`, where the theme
+/// refreshes its widgets by themselves.
+fn widget_of<'a>(running: &Running, id: &'a str) -> Option<&'a str> {
+    let widget = id.strip_prefix("widget[")?.strip_suffix(']')?;
+    let supported = running
+        .theme
+        .current_theme_supports("customize-selective-refresh-widgets");
+    (supported && !widget.is_empty()).then_some(widget)
+}
+
+/// `render_nav_menu_partial()`: the menu of the arguments the preview signed.
+fn menu(site: &Site, running: &Running, context: &Value) -> Option<Value> {
+    let mut args = context.as_array()?.to_vec();
+    let hmac = Key::String(b"args_hmac".to_vec());
+    let at = args.iter().position(|(name, _)| *name == hmac)?;
+    let (_, hmac) = args.remove(at);
+    args.sort_by_cached_key(|(name, _)| name.to_php_string());
+    let reads = Reads::new(site, Handle::current());
+    let signed = hash_nav_menu_args(&reads, &args)?;
+    if !hash_equals(signed.as_bytes(), hmac.as_bytes()?) {
+        return None;
+    }
+    let tag = ThemeCall::Print("wp_nav_menu".into(), vec![Value::Array(args)]);
+    running.theme.answer(&tag).ok()
+}
+
+/// `render_widget_partial()`: the widget `id` in the sidebar of its context.
+fn widget(site: &Site, running: &Running, (id, context): (&[u8], &Value)) -> Option<Value> {
+    let sidebar = context.get_str("sidebar_id")?.as_bytes()?.to_vec();
+    let sidebars = running.theme.registered().1;
+    sidebars.iter().find(|known| known.id == sidebar)?;
+    let number = context.get_str("sidebar_instance_number");
+    let page = site.overlay.get()?.page()?;
+    page.refresh(Some((
+        sidebar.clone(),
+        id.to_vec(),
+        number.map(Value::to_int),
+    )));
+    let tag = ThemeCall::Print("dynamic_sidebar".into(), vec![Value::String(sidebar)]);
+    let printed = running.theme.answer(&tag).ok();
+    page.refresh(None);
+    printed
 }
 
 /// The page the callbacks and tags read, begun as when it renders; the

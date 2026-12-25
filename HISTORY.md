@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The Customizer's Menus panel and the refresh of menus and widgets
+
+- The Customizer offers the Menus panel of WordPress 7.2, with its search, its lists of items and its new pages and posts, which follow their changeset (ADR 0037's amendment)
+- The preview names what is active, refreshes a single menu or widget, and fires `customize_preview_init`; the screen fires `customize_controls_enqueue_scripts`
+- Not offered: the Widgets panel over the block widgets editor, the forms of an extension's widgets, and new posts of an extension's type (docs/operators/not-supported.md)
+
 ## 2026-12-25: Bounds and secrets of extension hooks, after a security review
 
 - Extensions that call one another nest at most 8 deep on a thread, and every thread that runs them has the stack for it: before, a few extensions with deep Wasm stacks could overflow a thread's 2 MiB and end the server

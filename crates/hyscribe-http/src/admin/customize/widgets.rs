@@ -83,6 +83,11 @@ fn settings(env: &dyn Env, shown: &Customized, posted: &Posted) -> Vec<(String, 
             ids.push(id);
         }
     }
+    // Every core class can be refreshed by itself, and so can a sidebar.
+    let transport = match env.supports(&["customize-selective-refresh-widgets"]) {
+        true => "postMessage",
+        false => "refresh",
+    };
     let setting = |id: String| {
         let instance = shown.instances.iter().find(|(base, number, _)| {
             id.strip_prefix("widget_") == Some(&format!("{base}[{number}]"))
@@ -100,7 +105,7 @@ fn settings(env: &dyn Env, shown: &Customized, posted: &Posted) -> Vec<(String, 
         };
         let json = object(vec![
             ("value", value),
-            ("transport", s("refresh")),
+            ("transport", s(transport)),
             (
                 "dirty",
                 Value::Bool(posted.iter().any(|(known, _)| *known == id)),
@@ -132,7 +137,7 @@ fn section_json(id: &str, shelf: &Shelf, priority: i64) -> Value {
 
 /// A control over the setting `id`, `inside` its element, with what its
 /// class exports.
-fn control(
+pub(super) fn control(
     (id, kind, section): (&str, &str, &str),
     (priority, instance): (i64, i64),
     (label, active, inside): (&str, bool, &str),

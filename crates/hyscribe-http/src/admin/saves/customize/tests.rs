@@ -18,6 +18,7 @@ use tokio::runtime::Handle;
 
 use super::*;
 use crate::admin::Admin;
+use crate::admin::saves::Handler;
 use crate::admin::saves::tests::{acted, asked, fields};
 use crate::admin::tests::SAVES;
 use crate::extensions::theme::tests::{content_db, with_test_theme};
@@ -89,6 +90,16 @@ impl Rig {
         user: u64,
         post: &[(Key, Value)],
     ) -> Result<Ajax, Error> {
+        self.sent(conn, (save, user), post).await
+    }
+
+    /// [`Rig::send`] to another handler.
+    async fn sent(
+        &self,
+        conn: &mut Connection,
+        (handler, user): (Handler<Ajax>, u64),
+        post: &[(Key, Value)],
+    ) -> Result<Ajax, Error> {
         let reads = LoginReads::new(&self.site, Handle::current(), 0);
         let admin = read(|| {
             let row = reads.reads.wait(self.site.db.user(user)).unwrap();
@@ -100,7 +111,7 @@ impl Rig {
             form: None,
             ..asked("/hs-admin/admin-ajax", &[], post)
         };
-        acted(&self.writer, conn, (save, &admin), &asked).await
+        acted(&self.writer, conn, (handler, &admin), &asked).await
     }
 }
 
@@ -534,6 +545,9 @@ async fn every_draft_save_is_php_s() {
 /// The menus the oracle's cases start from.
 const MENUS: &str = include_str!("../../../../../../reference/writes/customize-menus.sql");
 
+/// The posts made for the menus of a changeset.
+const CREATED: &str = include_str!("../../../../../../reference/writes/customize-created.sql");
+
 /// The test theme registers the locations `primary` and `footer`.
 const LOCATIONS: &str = "INSERT INTO wp_options (option_name, option_value, autoload) \
     VALUES ('ext_note', 'menus', 'on');";
@@ -648,19 +662,45 @@ const MENU_CASES: &[(&str, u32, &str)] = &[
         228,
         r#"{"nav_menu_item[-1]":{"type":"custom","title":"Orphan","url":"http://example.test/orphan","nav_menu_term_id":0,"position":1}}"#,
     ),
+    (
+        "created",
+        231,
+        r#"{"nav_menus_created_posts":[8101,8102,8103,8104,2,999999],"nav_menu_item[-1]":{"type":"post_type","object":"page","object_id":8101,"title":"Sample page","nav_menu_term_id":802,"position":2}}"#,
+    ),
+    (
+        "created-draft",
+        232,
+        r#"{"nav_menus_created_posts":[8101,8103,2,999999]}"#,
+    ),
+    (
+        "created-auto",
+        233,
+        r#"{"nav_menus_created_posts":[8101,8103,2]}"#,
+    ),
+    ("created-trash", 234, "[]"),
 ];
+
+/// A site of its own database whose theme has the recordings' locations.
+async fn menus_rig() -> Rig {
+    let rig = Rig::new(LOCATIONS).await;
+    let running = rig.site.running.clone().unwrap();
+    running.theme.read_from(&Arc::new(rig.site.clone()));
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
+    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    rig
+}
 
 /// The Menus panel's settings saved as PHP saves them: the locations, the
 /// menus and their items, new ones by their placeholder IDs.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_menu_save_is_php_s() {
     let _saves = SAVES.lock().await;
-    let rig = Rig::new(LOCATIONS).await;
-    let running = rig.site.running.clone().unwrap();
-    running.theme.read_from(&Arc::new(rig.site.clone()));
-    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
-    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    let mut rig = menus_rig().await;
     for (name, n, values) in MENU_CASES {
+        let created = name.starts_with("created");
+        if created {
+            rig = menus_rig().await;
+        }
         let case = format!("customize-menus-{name}");
         let values = hyscribe_phpser::json_decode(values.as_bytes()).unwrap();
         let data = values.as_array().unwrap().iter().map(|(id, value)| {
@@ -668,11 +708,18 @@ async fn every_menu_save_is_php_s() {
             (id.clone(), params)
         });
         let data = json_encode(&Value::Array(data.collect())).unwrap();
-        let status = if *name == "draft" { "draft" } else { "publish" };
+        let status = match *name {
+            "draft" | "created-draft" => Some("draft"),
+            "created-auto" => None,
+            _ => Some("publish"),
+        };
         let data = String::from_utf8(data).unwrap();
-        let post = saving(*n, Some(status), &data, &[]);
+        let post = saving(*n, status, &data, &[]);
         let setup = async |conn: &mut Connection| {
             conn.execute(sqlx::raw_sql(MENUS)).await.unwrap();
+            if created {
+                conn.execute(sqlx::raw_sql(CREATED)).await.unwrap();
+            }
             Ok(())
         };
         let action = async |conn: &mut Connection, ()| {
@@ -681,7 +728,47 @@ async fn every_menu_save_is_php_s() {
             assert_eq!(without_ids(&sent), php_answer(&case), "{case}");
             Ok(())
         };
-        let report = check_writes(&rig.db, &case, setup, action).await;
+        // The check of these posts reads what is committed, as an earlier
+        // request left it.
+        let report = match created {
+            true => check_writes_after_kept(&rig.db, &case, setup, action).await,
+            false => check_writes(&rig.db, &case, setup, action).await,
+        };
+        report.unwrap_or_else(|err| panic!("{case}: {err}"));
+    }
+}
+
+/// The posts the panel makes for a changeset's menus.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_made_for_a_menu_is_php_s() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    for (name, n, title) in [
+        ("page", 235, "New & <i>page</i> \\ it's"),
+        ("post", 236, "Post"),
+    ] {
+        let params = object(vec![
+            ("post_type", Value::String(name.into())),
+            ("post_title", Value::String(title.into())),
+        ]);
+        let params = (Key::String(b"params".to_vec()), Value::Array(params));
+        let uuid = field("customize_changeset_uuid", &uuid(n));
+        let post = [uuid, params];
+        let action = async |conn: &mut Connection, ()| {
+            let sent = rig.sent(conn, (create_post, 1), &post).await;
+            let Ok(Ajax::Json(sent)) = sent else {
+                return Err(format!("{:?}", sent.err()));
+            };
+            let query = if name == "page" { "page_id" } else { "p" };
+            let id = sent.split("\"post_id\":").nth(1).unwrap();
+            let id = id.split(',').next().unwrap();
+            let end = format!("\\/?{query}={id}\"}}}}");
+            assert!(sent.starts_with("{\"success\":true,"), "{sent}");
+            assert!(sent.ends_with(&end), "{sent}");
+            Ok(())
+        };
+        let case = format!("customize-menus-insert-{name}");
+        let report = check_writes(&rig.db, &case, async |_| Ok(()), action).await;
         report.unwrap_or_else(|err| panic!("{case}: {err}"));
     }
 }

@@ -1,0 +1,10 @@
+									<# elementId = _.uniqueId( 'customize-nav-menu-control-location-' ); #>
+					<li class="customize-control customize-control-checkbox assigned-menu-location">
+						<span class="customize-inside-control-row">
+							<input id="{{ elementId }}" type="checkbox" data-menu-id="{{ data.menu_id }}" data-location-id="%location%" class="menu-location" />
+							<label for="{{ elementId }}">
+								%name%								<span class="theme-location-set">
+									(Current: <span class="current-menu-location-name-%location%"></span>)								</span>
+							</label>
+						</span>
+					</li>

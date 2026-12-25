@@ -19,7 +19,7 @@ use hyscribe_model::hooks::{
 };
 use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
-use super::{NotPorted, context, located_menu, menu_items, menu_object, menu_objects};
+use super::{NotPorted, context, located_menu, menu_items, menu_object, menu_objects, refresh};
 use crate::formatting::{sprintf, within};
 use crate::permalinks::permalink;
 use crate::post::{title_filters, wp_post_fields};
@@ -106,7 +106,7 @@ impl Default for NavMenuArgs {
 impl NavMenuArgs {
     /// `wp_parse_args( $args, $defaults )`, an unknown `item_spacing` set
     /// back to its default, then `wp_nav_menu_args`.
-    pub fn parse(given: &Value) -> NavMenuArgs {
+    pub fn parse(site: &dyn Site, given: &Value) -> NavMenuArgs {
         let mut array = defaults();
         for (key, value) in given.as_array().unwrap_or_default() {
             match array.iter_mut().find(|(known, _)| known == key) {
@@ -124,7 +124,11 @@ impl NavMenuArgs {
         }
         let filtered =
             apply_filters_among("wp_nav_menu_args", Value::Array(array), &[], Vec::new());
-        NavMenuArgs::read(filtered.as_array().unwrap_or_default().to_vec())
+        let mut array = filtered.as_array().unwrap_or_default().to_vec();
+        if site.previewing().is_some() {
+            refresh::export(site, &mut array);
+        }
+        NavMenuArgs::read(array)
     }
 
     /// The arguments `array` holds.
@@ -348,7 +352,8 @@ fn menu(
         Some(open) => [open, wrapped, [b"</", &args.container[..], b">"].concat()].concat(),
         None => wrapped,
     };
-    Ok(Some(text_filter("wp_nav_menu", markup, &object)))
+    let markup = text_filter("wp_nav_menu", markup, &object);
+    Ok(Some(refresh::marked(markup, &args.array)))
 }
 
 /// `apply_filters( $hook, $text, $args )` of the menu's markup.

@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use hyscribe_admin::assets::Assets;
+use hyscribe_auth::caps::post_type_cap;
 use hyscribe_ext::{AssetKind, CustomizeKind};
 use hyscribe_kses::{esc_html, sanitize_key};
 use hyscribe_phpser::{
@@ -34,6 +35,7 @@ use tokio::runtime::Handle;
 
 use crate::admin::customize::env::{directory_uris_of, support_args_of, support_in, supports_in};
 use crate::customize::chain;
+use crate::customize::menus::{CREATED, Menus};
 use crate::customize::settings::{self, Problem, Update};
 use crate::customize::widgets::{self, Widget};
 use crate::extensions::Running;
@@ -51,12 +53,13 @@ pub(crate) mod menus;
 /// What the user needs to preview: `customize` maps to this.
 const CAPABILITY: &str = "edit_theme_options";
 
+pub(crate) mod page;
 pub(crate) mod partials;
 
 const ROBOTS: &str = "noindex, nofollow, noarchive";
 
 /// Theme mods by their path in the mods array.
-type Patch = Vec<(Vec<String>, Value)>;
+pub(crate) type Patch = Vec<(Vec<String>, Value)>;
 
 /// The values laid over the options for one request.
 #[derive(Debug)]
@@ -72,6 +75,8 @@ pub(crate) struct Overlay {
     css: Option<Vec<u8>>,
     /// The previewed menus and their items.
     menus: menus::Previewed,
+    /// What the page printed, for a page of the front end.
+    page: Option<page::Page>,
 }
 
 impl Overlay {
@@ -88,7 +93,13 @@ impl Overlay {
             patch,
             css,
             menus,
+            page: None,
         }
+    }
+
+    /// The page the frame is told of, once the values apply.
+    pub(crate) fn page(&self) -> Option<&page::Page> {
+        self.page.as_ref().filter(|_| self.is_live())
     }
 
     /// The previewed menus and items, once the values apply.
@@ -131,20 +142,31 @@ impl Overlay {
         }
     }
 
+    /// The changes of a request that prints no page of the front end.
+    pub(crate) fn over(values: HashMap<String, Vec<u8>>, menus: menus::Previewed) -> Self {
+        Self::new(values, Chrome::default(), (Patch::new(), None), menus)
+    }
+
     #[cfg(test)]
     pub(crate) fn laid(values: HashMap<String, Vec<u8>>, patch: Patch) -> Self {
-        Self::new(
-            values,
-            Chrome::default(),
-            (patch, None),
-            menus::Previewed::default(),
-        )
+        let menus = menus::Previewed::default();
+        Self::new(values, Chrome::default(), (patch, None), menus)
     }
 
     /// The render begins: the values apply from here on.
     pub(crate) fn go_live(&self) {
         self.live.store(true, Ordering::Release);
     }
+}
+
+/// The settings' values, and which panels, sections and controls the page
+/// makes active.
+#[derive(Clone, Debug, Default)]
+struct Told {
+    values: Vec<(String, Value)>,
+    panels: Vec<(String, bool)>,
+    sections: Vec<(String, bool)>,
+    controls: Vec<(String, bool)>,
 }
 
 /// What the preview's scripts carry.
@@ -156,10 +178,7 @@ pub(crate) struct Chrome {
     stylesheet: String,
     dirty: Vec<String>,
     validities: Vec<(String, Vec<Problem>)>,
-    values: Vec<(String, Value)>,
-    panels: Vec<(String, bool)>,
-    sections: Vec<(String, bool)>,
-    controls: Vec<(String, bool)>,
+    told: Told,
     nonces: Vec<(&'static str, String)>,
     own: String,
     classic: bool,
@@ -456,7 +475,7 @@ pub fn posted_values(json: &[u8]) -> Vec<(String, Value)> {
         .collect()
 }
 
-fn put(values: &mut Vec<(String, Value)>, (id, value): (String, Value)) {
+pub(crate) fn put(values: &mut Vec<(String, Value)>, (id, value): (String, Value)) {
     match values.iter_mut().find(|(held, _)| *held == id) {
         Some(held) => held.1 = value,
         None => values.push((id, value)),
@@ -508,6 +527,8 @@ async fn prepare(
     let carried = carried(site, asked, viewer, (stylesheet, found)).await?;
     let (values, trusted) = (carried.values, carried.trusted);
     let order: Vec<String> = values.iter().map(|(id, _)| id.clone()).collect();
+    let running = site.running.as_ref();
+    let classic = running.is_some_and(|running| running.theme.is_classic());
     let mut chrome = Chrome {
         uuid: asked.uuid.clone(),
         autosaved: asked.autosaved,
@@ -515,16 +536,10 @@ async fn prepare(
         stylesheet: stylesheet.to_string(),
         dirty: carried.dirty,
         validities: Vec::new(),
-        values: Vec::new(),
-        panels: Vec::new(),
-        sections: Vec::new(),
-        controls: Vec::new(),
-        nonces: nonces(site, viewer, stylesheet),
+        told: Told::default(),
+        nonces: nonces(site, viewer, (stylesheet, classic)),
         own: asked.own.clone(),
-        classic: site
-            .running
-            .as_ref()
-            .is_some_and(|running| running.theme.is_classic()),
+        classic,
         partials: Vec::new(),
         refresh: asked
             .partials
@@ -535,6 +550,7 @@ async fn prepare(
         crate::extensions::customize_register();
     }
     let (held, handle) = (Arc::clone(site), Handle::current());
+    let previewer = viewer;
     let (viewer, own) = (Arc::clone(viewer), stylesheet.to_string());
     let job = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
         let reads = LoginReads::new(&held, handle.clone(), now());
@@ -545,6 +561,7 @@ async fn prepare(
             site: &held,
             running: held.running.as_ref(),
             handle: handle.clone(),
+            viewer: &viewer,
             ctx: Context {
                 user: viewer.seen.user,
                 can_publish: false,
@@ -578,26 +595,30 @@ async fn prepare(
         site,
         running: site.running.as_ref(),
         handle: Handle::current(),
+        viewer: previewer,
         ctx,
         salt: salt.as_deref(),
     };
     let laid = lay((site, &front), stylesheet, &prepared, &mut chrome);
-    chrome.values = laid.shown;
-    chrome.values.extend(menus.shown.iter().cloned());
+    chrome.told.values = laid.shown;
+    chrome.told.values.extend(menus.shown.iter().cloned());
     chrome.validities.extend(menus.validities.iter().cloned());
     partials.retain(|partial| partials::permitted(partial, &chrome));
     chrome.partials = partials;
     let at = |id: &String| order.iter().position(|posted| posted == id);
     chrome.validities.sort_by_key(|(id, _)| at(id));
-    Ok(Overlay::new(
-        laid.options,
-        chrome,
-        (laid.patch, laid.css),
-        menus,
-    ))
+    let page = page::Page::new(chrome.refresh.is_some());
+    let css = (laid.patch, laid.css);
+    let mut overlay = Overlay::new(laid.options, chrome, css, menus);
+    overlay.page = Some(page);
+    Ok(overlay)
 }
 
-fn nonces(site: &Site, viewer: &Viewer, stylesheet: &str) -> Vec<(&'static str, String)> {
+fn nonces(
+    site: &Site,
+    viewer: &Viewer,
+    (stylesheet, classic): (&str, bool),
+) -> Vec<(&'static str, String)> {
     let mut reads = LoginReads::new(site, Handle::current(), now());
     reads.act_as(viewer.seen.user, viewer.token.clone());
     let actions = [
@@ -613,9 +634,12 @@ fn nonces(site: &Site, viewer: &Viewer, stylesheet: &str) -> Vec<(&'static str, 
             "customize_override_changeset_lock".to_string(),
         ),
         ("trash", "trash_customize_changeset".to_string()),
+        ("update-widget", "update-widget".to_string()),
+        ("customize-menus", "customize-menus".to_string()),
     ];
+    let actions = actions.into_iter();
     actions
-        .into_iter()
+        .filter(|(name, _)| classic || *name != "update-widget")
         .map(|(name, action)| (name, reads.guest_nonce(&action, None)))
         .collect()
 }
@@ -625,6 +649,7 @@ struct Front<'a> {
     site: &'a Arc<Site>,
     running: Option<&'a Running>,
     handle: Handle,
+    viewer: &'a Viewer,
     /// Who previews, for the HTML the texts of an item or a widget keep.
     ctx: Context,
     /// `wp_salt( 'auth' )`, which signs the widgets' instances.
@@ -693,6 +718,17 @@ impl settings::Reads for Front<'_> {
 
     fn unfiltered_html(&self) -> bool {
         self.ctx.unfiltered_html
+    }
+
+    fn created_post(&self, id: u64) -> bool {
+        use hyscribe_render::site::Site as _;
+        let post = Reads::new(self.site, self.handle.clone()).post(id);
+        let post = post.filter(|post| matches!(post.status.as_str(), "auto-draft" | "draft"));
+        post.is_some_and(|post| {
+            let can = |cap: &str, id| self.viewer.can_now(self.site, self.handle.clone(), cap, id);
+            let publish = post_type_cap(&post.post_type, "publish_posts");
+            publish.is_some_and(|cap| can(&cap, 0)) && can("edit_post", id)
+        })
     }
 
     fn image_sizes(&self) -> Vec<String> {
@@ -784,6 +820,7 @@ fn settings(
     let can = viewer.can_now(site, handle, CAPABILITY, 0);
     widget_settings((site, &chain), &values, can, &mut prepared);
     let changed = menus::Previewed::new(&chain, &values, viewer.seen.user);
+    prepared.push(created_posts(&chain, &values, can));
     if let Some(running) = running {
         let allowed = can && !running.theme.theme_support("menus").is_empty();
         let locations = running.theme.menus();
@@ -807,6 +844,28 @@ fn settings(
         }
     }
     (prepared, changed)
+}
+
+/// The setting of the posts made for the changeset's menus.
+fn created_posts(chain: &chain::Site, values: &[(String, Value)], allowed: bool) -> Prepared {
+    let setting = chain::Setting::Menus(Menus::Created);
+    let given = values.iter().find(|(id, _)| id == CREATED);
+    let value = given.map(|(_, value)| setting.sanitize(chain, CREATED, value));
+    Prepared {
+        id: CREATED.into(),
+        kind: setting.kind(),
+        core: None,
+        widget: None,
+        applies: true,
+        value: value.and_then(|value| match value {
+            settings::Sanitized::Value(ids) if allowed => Some(ids),
+            _ => None,
+        }),
+        invalid: Vec::new(),
+        posted: given.is_some(),
+        default: Value::Array(Vec::new()),
+        allowed,
+    }
 }
 
 /// The settings of the Widgets panel, which a classic theme has: those the
@@ -1090,7 +1149,7 @@ fn original(
 
 fn chrome_active(running: Option<&Running>, chrome: &mut Chrome) {
     let Some(running) = running else {
-        core_chrome(chrome);
+        core_chrome(&mut chrome.told);
         return;
     };
     let active = |kind| {
@@ -1100,10 +1159,10 @@ fn chrome_active(running: Option<&Running>, chrome: &mut Chrome) {
             .map(|entry| (entry.key().to_string(), entry.active(&running.request)))
             .collect::<Vec<_>>()
     };
-    chrome.panels = active(CustomizeKind::Panel);
-    chrome.sections = active(CustomizeKind::Section);
-    chrome.controls = active(CustomizeKind::Control);
-    core_chrome(chrome);
+    chrome.told.panels = active(CustomizeKind::Panel);
+    chrome.told.sections = active(CustomizeKind::Section);
+    chrome.told.controls = active(CustomizeKind::Control);
+    core_chrome(&mut chrome.told);
 }
 
 /// What core's own panels, sections and controls are said to be in the
@@ -1111,9 +1170,8 @@ fn chrome_active(running: Option<&Running>, chrome: &mut Chrome) {
 /// script deactivates a construct PHP made that these leave out, so every
 /// one core registers is named, active, until its `active_callback` is
 /// answered for the page (the Homepage Settings section, the header video
-/// controls). The Menus and Widgets branches add their own here.
-fn core_chrome(chrome: &mut Chrome) {
-    const PANELS: &[&str] = &["nav_menus", "widgets"];
+/// controls). The Menus and Widgets panels' are [`page::panels`].
+fn core_chrome(told: &mut Told) {
     const SECTIONS: &[&str] = &[
         "title_tagline",
         "colors",
@@ -1121,7 +1179,8 @@ fn core_chrome(chrome: &mut Chrome) {
         "background_image",
         "static_front_page",
         "custom_css",
-        "themes",
+        "installed_themes",
+        "wporg_themes",
     ];
     const CONTROLS: &[&str] = &[
         "blogname",
@@ -1146,16 +1205,20 @@ fn core_chrome(chrome: &mut Chrome) {
         "page_for_posts",
         "custom_css",
     ];
-    let named = |own: &mut Vec<(String, bool)>, core: &[&str]| {
-        for id in core {
-            if !own.iter().any(|(known, _)| known == id) {
-                own.push(((*id).to_string(), true));
-            }
-        }
-    };
-    named(&mut chrome.panels, PANELS);
-    named(&mut chrome.sections, SECTIONS);
-    named(&mut chrome.controls, CONTROLS);
+    name(&mut told.panels, "themes", true);
+    for id in SECTIONS {
+        name(&mut told.sections, id, true);
+    }
+    for id in CONTROLS {
+        name(&mut told.controls, id, true);
+    }
+}
+
+/// Says whether `id` is active, unless a theme's own of that id has.
+fn name(told: &mut Vec<(String, bool)>, id: &str, active: bool) {
+    if !told.iter().any(|(known, _)| known == id) {
+        told.push((id.to_string(), active));
+    }
 }
 
 impl Overlay {
@@ -1217,7 +1280,7 @@ fn validities(chrome: &Chrome) -> Value {
 }
 
 /// `customize_preview_settings()`'s data: the manager's keys for the frame.
-fn settings_json(site: &Site, chrome: &Chrome) -> String {
+fn settings_json(site: &Site, chrome: &Chrome, told: &Told) -> String {
     let home = format!("{}/", site.home);
     let host = home
         .split_once("://")
@@ -1272,9 +1335,9 @@ fn settings_json(site: &Site, chrome: &Chrome) -> String {
             "channel",
             chrome.channel.as_deref().map_or(Value::Null, text),
         ),
-        ("activePanels", pairs(&chrome.panels)),
-        ("activeSections", pairs(&chrome.sections)),
-        ("activeControls", pairs(&chrome.controls)),
+        ("activePanels", pairs(&told.panels)),
+        ("activeSections", pairs(&told.sections)),
+        ("activeControls", pairs(&told.controls)),
         ("settingValidities", validities(chrome)),
         ("nonce", object(nonces)),
         (
@@ -1297,12 +1360,12 @@ fn settings_json(site: &Site, chrome: &Chrome) -> String {
 }
 
 /// `customize_preview_settings()`: the settings and each shown value.
-fn settings_script(site: &Site, chrome: &Chrome) -> String {
+fn settings_script(site: &Site, chrome: &Chrome, told: &Told) -> String {
     let mut script = format!(
         "<script>\n\t\t\tvar _wpCustomizeSettings = {};\n\t\t\t_wpCustomizeSettings.values = {{}};\n\t\t\t(function( v ) {{\n",
-        settings_json(site, chrome),
+        settings_json(site, chrome, told),
     );
-    let lines: Vec<String> = chrome
+    let lines: Vec<String> = told
         .values
         .iter()
         .map(|(id, value)| {
@@ -1344,11 +1407,28 @@ const LOADING_STYLE: &str = "\t\t<style>
 
 /// The scripts of the preview, for the page's own footer to print among
 /// the theme's.
-const SCRIPTS: [&str; 2] = ["customize-preview", "customize-selective-refresh"];
+fn preview_scripts(classic: bool) -> impl Iterator<Item = &'static str> {
+    let core = ["customize-preview", "customize-selective-refresh"].into_iter();
+    let widgets = classic.then_some("customize-preview-widgets");
+    let menus = std::iter::once("customize-preview-nav-menus");
+    core.chain(widgets).chain(menus)
+}
+
+/// `WP_Customize_Widgets::print_preview_css()`.
+const WIDGETS_STYLE: &str = "\t\t<style>
+\t\t.widget-customizer-highlighted-widget {
+\t\t\toutline: none;
+\t\t\t-webkit-box-shadow: 0 0 2px rgba(30, 140, 190, 0.8);
+\t\t\tbox-shadow: 0 0 2px rgba(30, 140, 190, 0.8);
+\t\t\tposition: relative;
+\t\t\tz-index: 1;
+\t\t}
+\t\t</style>
+\t\t";
 
 /// The scripts of the preview `document` has not printed, for a page with
 /// no footer of the theme's.
-fn scripts(site: &Site, document: &str) -> String {
+fn scripts(site: &Site, document: &str, classic: bool) -> String {
     let printed: Vec<String> = document
         .split("<script")
         .skip(1)
@@ -1362,9 +1442,7 @@ fn scripts(site: &Site, document: &str) -> String {
         .filter_map(|(id, _)| Some(id.strip_suffix("-js")?.to_string()))
         .collect();
     let mut assets = Assets::new();
-    SCRIPTS
-        .iter()
-        .for_each(|script| assets.enqueue_script(script));
+    preview_scripts(classic).for_each(|script| assets.enqueue_script(script));
     assets.scripts_done(&printed);
     let urls = LoginReads::new(site, Handle::current(), now());
     let mut html = assets.print_head_scripts(&urls);
@@ -1375,20 +1453,30 @@ fn scripts(site: &Site, document: &str) -> String {
 /// The preview's own markup in a page: `noindex` among the robots, the
 /// loading style and stylesheet in the head, and the scripts and settings
 /// before the body ends.
-pub(crate) fn dress(site: &Site, document: String) -> String {
+pub(crate) fn dress(
+    site: &Site,
+    viewer: &Viewer,
+    document: String,
+) -> Result<String, hyscribe_db::DbError> {
     let Some(overlay) = site.overlay.get() else {
-        return document;
+        return Ok(document);
     };
+    let chrome = overlay.chrome();
+    let mut told = chrome.told.clone();
+    let widgets = tokio::task::block_in_place(|| page::panels(site, viewer, &mut told))?;
     let siteurl = site.option("siteurl");
     let version = VERSION.trim();
+    let style = if chrome.classic { WIDGETS_STYLE } else { "" };
     let head = format!(
-        "<link rel='stylesheet' id='customize-preview-css' href='{siteurl}/wp-includes/css/customize-preview.min.css?ver={version}' media='all' />\n{LOADING_STYLE}"
+        "{style}<link rel='stylesheet' id='customize-preview-css' href='{siteurl}/wp-includes/css/customize-preview.min.css?ver={version}' media='all' />\n{LOADING_STYLE}"
     );
-    let scripts = scripts(site, &document);
+    let scripts = scripts(site, &document, chrome.classic);
     let foot = [
         scripts,
-        settings_script(site, overlay.chrome()),
-        partials::exports(overlay.chrome()),
+        page::menus_script(overlay),
+        settings_script(site, chrome, &told),
+        partials::exports(chrome),
+        widgets,
     ]
     .concat();
     let document = noindex(document);
@@ -1396,9 +1484,9 @@ pub(crate) fn dress(site: &Site, document: String) -> String {
     // A page whose theme prints no closing tag still gets the scripts.
     if !document.contains("</body>") {
         document.push_str(&foot);
-        return document;
+        return Ok(document);
     }
-    insert_before(document, "</body>", &foot)
+    Ok(insert_before(document, "</body>", &foot))
 }
 
 fn insert_before(mut document: String, marker: &str, added: &str) -> String {
@@ -1471,7 +1559,7 @@ pub(crate) fn go_live(site: &Site) {
     }
     if let Some(running) = &site.running {
         running.theme.forget_mods();
-        for script in SCRIPTS {
+        for script in preview_scripts(running.theme.is_classic()) {
             // A script of core's is always queued.
             let _ = running.theme.enqueue(AssetKind::Script, script);
         }

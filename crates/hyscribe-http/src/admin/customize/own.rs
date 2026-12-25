@@ -39,6 +39,16 @@ pub(super) struct Own {
     /// Each setting's id and its `{value, transport, dirty, type}`.
     pub(super) settings: Vec<(String, Value)>,
     pub(super) controls: Vec<Item>,
+    pub(super) last: Last,
+}
+
+/// The number of the last panel, section and control made, those the pane
+/// leaves out among them.
+#[derive(Default)]
+pub(super) struct Last {
+    pub(super) panels: i64,
+    pub(super) sections: i64,
+    pub(super) controls: i64,
 }
 
 /// What core registered first: the highest instance numbers of each class,
@@ -358,10 +368,17 @@ fn control(
 
 /// The theme's registrations, none where something is not ported.
 pub(super) fn collect(env: &dyn Env, core: &Core) -> Option<Own> {
-    let mut own = Own::default();
     let panels = env.registered(CustomizeKind::Panel);
     let sections = env.registered(CustomizeKind::Section);
     let controls = env.registered(CustomizeKind::Control);
+    let mut own = Own {
+        last: Last {
+            panels: core.panels + panels.len() as i64,
+            sections: core.sections + sections.len() as i64,
+            controls: core.controls + controls.len() as i64,
+        },
+        ..Own::default()
+    };
     if panels.iter().any(|entry| entry.id == "themes")
         || sections
             .iter()

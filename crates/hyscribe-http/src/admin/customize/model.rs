@@ -5,6 +5,7 @@
 //! settings and controls over the site's reads, as the pane's script.
 
 use hyscribe_admin::customize::Enqueue;
+use hyscribe_admin::nav_menus::customize::Templates;
 use hyscribe_kses::esc_html;
 use hyscribe_phpser::{Key, Value, wp_array_set};
 use hyscribe_render::formatting::html_entity_decode_quotes;
@@ -12,6 +13,7 @@ use hyscribe_render::head::json_hex_tag;
 
 use super::controls::{self, Attrs, Field};
 use super::env::{Env, Fetched};
+use super::menus;
 use super::own;
 use super::preview::{Preview, Previewed};
 use super::widgets::{self, Panel};
@@ -49,6 +51,10 @@ pub(super) struct Pane {
     /// The Widgets panel's data, as JSON, and the markup of the widgets to
     /// add.
     pub(super) widgets: Option<(String, String)>,
+    /// The Menus panel's data, as JSON, and what its templates are filled
+    /// with.
+    pub(super) menus: String,
+    pub(super) menu_templates: Templates,
     /// Whether the header image templates are printed.
     pub(super) header_templates: bool,
     /// `get_option( 'blogname' )`, as the changeset previews it.
@@ -917,7 +923,7 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
 /// shows something that is not ported.
 pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
     let preview = match &inputs.changeset {
-        Some(changeset) => Preview::of(env, changeset)?,
+        Some(changeset) => Preview::of(env, &changeset.values)?,
         None => Preview::default(),
     };
     let icon_previewed = preview.options.contains_key("site_icon");
@@ -930,19 +936,27 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
     }
     let widgets = customized.as_ref();
     let panel = widgets.map(|shown| widgets::panel(env, shown, &preview.widgets));
+    let menus = env.menus(&preview.options, &preview.menus);
     let previewed = Previewed {
         inner: env,
         preview,
     };
-    let mut pane = shown(&previewed, inputs, panel.unwrap_or_default())?;
+    let mut pane = shown(&previewed, inputs, (panel.unwrap_or_default(), &menus))?;
+    pane.menus = menus.data;
+    pane.menu_templates = menus.templates;
     pane.widgets = customized.map(|shown| (shown.settings, shown.templates));
     pane.title = text(&previewed.option("blogname"));
     pane.icon_previewed = icon_previewed;
     Some(pane)
 }
 
-/// The pane with the Widgets panel's entries, which come before core's.
-fn shown(env: &dyn Env, inputs: &Inputs, first: Panel) -> Option<Pane> {
+/// The pane with the Widgets panel's entries, which come before core's, and
+/// the Menus panel's, which come last.
+fn shown(
+    env: &dyn Env,
+    inputs: &Inputs,
+    (first, menus): (Panel, &menus::Customized),
+) -> Option<Pane> {
     let stylesheet = env.stylesheet();
     let video = env.supports(&["custom-header", "video"]);
     // Installing themes is the WordPress.org section, which is not ported.
@@ -1035,7 +1049,9 @@ fn shown(env: &dyn Env, inputs: &Inputs, first: Panel) -> Option<Pane> {
                 .collect(),
         },
     )?;
+    let menus = menus::panel(env, menus, &own.last);
     settings_json.extend(own.settings);
+    settings_json.extend(menus.settings);
     let mut sorted: Vec<(i64, i64, String, Value)> = Vec::new();
     let mut enqueues: Vec<Enqueue> = Vec::new();
     for (control, core) in &shown {
@@ -1052,6 +1068,7 @@ fn shown(env: &dyn Env, inputs: &Inputs, first: Panel) -> Option<Pane> {
             .controls
             .into_iter()
             .chain(own.controls)
+            .chain(menus.controls)
             .map(|item| (item.priority, item.instance, item.id, item.json)),
     );
     sorted.sort_by_key(|(priority, instance, ..)| (*priority, *instance));
@@ -1079,6 +1096,7 @@ fn shown(env: &dyn Env, inputs: &Inputs, first: Panel) -> Option<Pane> {
     let themes = 1 + first.panels.len();
     let installed = 1 + first.sections.len();
     let placed = first.sections.into_iter().chain(own.sections);
+    let placed = placed.chain(menus.sections);
     let (nested, plain): (Vec<_>, Vec<_>) = placed.partition(|placed| !placed.panel.is_empty());
     top.extend(
         plain
@@ -1119,6 +1137,7 @@ fn shown(env: &dyn Env, inputs: &Inputs, first: Panel) -> Option<Pane> {
             .panels
             .into_iter()
             .chain(own.panels)
+            .chain(menus.panels)
             .map(|item| (item.priority, item.instance, item.id, item.json)),
     );
     panels.sort_by_key(|(priority, instance, ..)| (*priority, *instance));
@@ -1156,6 +1175,8 @@ fn shown(env: &dyn Env, inputs: &Inputs, first: Panel) -> Option<Pane> {
         let nonce = s(&env.nonce("update-widget"));
         wp_array_set(&mut main, &["nonce", "update-widget"], nonce);
     }
+    let nonce = s(&env.nonce("customize-menus"));
+    wp_array_set(&mut main, &["nonce", "customize-menus"], nonce);
     let mut script = format!(
         "<script>\n\t\t\tvar _wpCustomizeSettings = {};\n\t\t\t_wpCustomizeSettings.initialClientTimestamp = _.now();\n\t\t\t_wpCustomizeSettings.controls = {{}};\n\t\t\t_wpCustomizeSettings.settings = {{}};\n\t\t\t(function ( s ){{\n",
         json(&main)
@@ -1174,6 +1195,8 @@ fn shown(env: &dyn Env, inputs: &Inputs, first: Panel) -> Option<Pane> {
         header_templates,
         title: String::new(),
         widgets: None,
+        menus: String::new(),
+        menu_templates: Templates::default(),
         icon_previewed: false,
     })
 }

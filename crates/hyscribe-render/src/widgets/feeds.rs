@@ -290,7 +290,7 @@ impl Renderer<'_> {
             || vec![wp_term(&menu), wrappers(), instance.clone()],
             Vec::new(),
         );
-        let args_of = NavMenuArgs::parse(&given);
+        let args_of = NavMenuArgs::parse(site, &given);
         let echo = args_of
             .array
             .iter()

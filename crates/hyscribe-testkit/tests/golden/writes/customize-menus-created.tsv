@@ -1,0 +1,423 @@
+# The rows PHP WordPress writes for the action customize-menus-created (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-25 05:58:20 to 2026-12-25 05:58:20 UTC.
+# %wp_posts:1% is 8001.
+# %wp_posts:2% is 8002.
+# %wp_posts:3% is 8003.
+# %wp_posts:4% is 8004.
+# %wp_posts:5% is 8005.
+# %wp_posts:6% is 8101.
+# %wp_posts:7% is 8102.
+# %wp_posts:8% is 8103.
+# %wp_posts:9% is 8104.
+# %wp_posts:10% is 8110.
+# %wp_posts:11% is 8111.
+# %wp_posts:12% is 8112.
+# %wp_posts:13% is 8113.
+# %wp_posts:14% is 8114.
+# %wp_posts:15% is 8115.
+# %wp_posts:16% is 8116.
+# %wp_posts:17% is 8117.
+# %wp_postmeta:1% is 3.
+# %wp_postmeta:2% is 4.
+# %wp_postmeta:3% is 5.
+# %wp_postmeta:4% is 6.
+# %wp_postmeta:5% is 7.
+# %wp_postmeta:6% is 8.
+# %wp_postmeta:7% is 9.
+# %wp_postmeta:8% is 10.
+# %wp_postmeta:9% is 11.
+# %wp_postmeta:10% is 12.
+# %wp_postmeta:11% is 13.
+# %wp_postmeta:12% is 14.
+# %wp_postmeta:13% is 15.
+# %wp_postmeta:14% is 16.
+# %wp_postmeta:15% is 17.
+# %wp_postmeta:16% is 18.
+# %wp_postmeta:17% is 19.
+# %wp_postmeta:18% is 20.
+# %wp_postmeta:19% is 21.
+# %wp_postmeta:20% is 22.
+# %wp_postmeta:21% is 23.
+# %wp_postmeta:22% is 24.
+# %wp_postmeta:23% is 25.
+# %wp_postmeta:24% is 26.
+# %wp_postmeta:25% is 27.
+# %wp_postmeta:26% is 28.
+# %wp_postmeta:27% is 29.
+# %wp_postmeta:28% is 30.
+# %wp_postmeta:29% is 31.
+# %wp_postmeta:30% is 32.
+# %wp_postmeta:31% is 33.
+# %wp_postmeta:32% is 34.
+# %wp_postmeta:33% is 35.
+# %wp_postmeta:34% is 36.
+# %wp_postmeta:35% is 37.
+# %wp_postmeta:36% is 38.
+# %wp_postmeta:37% is 39.
+# %wp_postmeta:38% is 40.
+# %wp_postmeta:39% is 41.
+# %wp_postmeta:40% is 42.
+# %wp_postmeta:41% is 43.
+# %wp_postmeta:42% is 44.
+# %wp_postmeta:43% is 45.
+# %wp_postmeta:44% is 46.
+# %wp_postmeta:45% is 47.
+# %wp_postmeta:46% is 48.
+# %wp_postmeta:47% is 49.
+# %wp_postmeta:48% is 50.
+# %wp_postmeta:49% is 51.
+# %wp_postmeta:50% is 52.
+# %wp_postmeta:51% is 53.
+# %wp_postmeta:52% is 54.
+# %wp_postmeta:53% is 55.
+# %wp_postmeta:54% is 56.
+# %wp_postmeta:55% is 57.
+# %wp_postmeta:56% is 58.
+# %wp_postmeta:57% is 59.
+# %wp_postmeta:58% is 60.
+# %wp_postmeta:59% is 61.
+# %wp_postmeta:60% is 62.
+# %wp_postmeta:61% is 63.
+# %wp_postmeta:62% is 64.
+# %wp_postmeta:63% is 65.
+# %wp_postmeta:64% is 66.
+# %wp_postmeta:65% is 67.
+# %wp_postmeta:66% is 68.
+# %wp_postmeta:67% is 69.
+# %wp_postmeta:68% is 70.
+# %wp_postmeta:69% is 71.
+# %wp_postmeta:70% is 72.
+# %wp_postmeta:71% is 73.
+# %wp_postmeta:72% is 74.
+# %wp_postmeta:73% is 75.
+# %wp_terms:1% is 801.
+# %wp_terms:2% is 802.
+# %wp_term_taxonomy:1% is 811.
+# %wp_term_taxonomy:2% is 812.
+# %wp_options:1% is 131.
+# %wp_options:2% is 132.
+# %wp_options:3% is 133.
+wp_options	cron	~	option_value	a:6:{i:1793088496;a:3:{s:32:"recovery_mode_clean_expired_keys";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}s:34:"wp_privacy_delete_old_export_files";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"hourly";s:4:"args";a:0:{}s:8:"interval";i:3600;}}s:41:"wp_privacy_personal_data_cleanup_requests";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}}i:1793092095;a:1:{s:16:"wp_version_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793093895;a:1:{s:17:"wp_update_plugins";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793095695;a:1:{s:16:"wp_update_themes";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793174896;a:1:{s:30:"wp_site_health_scheduled_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"weekly";s:4:"args";a:0:{}s:8:"interval";i:604800;}}}s:7:"version";i:2;}	a:7:{i:1793088496;a:3:{s:32:"recovery_mode_clean_expired_keys";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}s:34:"wp_privacy_delete_old_export_files";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"hourly";s:4:"args";a:0:{}s:8:"interval";i:3600;}}s:41:"wp_privacy_personal_data_cleanup_requests";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}}i:1793092095;a:1:{s:16:"wp_version_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793093895;a:1:{s:17:"wp_update_plugins";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793095695;a:1:{s:16:"wp_update_themes";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793174896;a:1:{s:30:"wp_site_health_scheduled_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"weekly";s:4:"args";a:0:{}s:8:"interval";i:604800;}}}i:%unix%;a:1:{s:8:"do_pings";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:2:{s:8:"schedule";b:0;s:4:"args";a:0:{}}}}s:7:"version";i:2;}
+wp_options	fresh_site	~	option_value	1	0
+wp_options	wp_calendar_block_has_published_posts	+	autoload	auto
+wp_options	wp_calendar_block_has_published_posts	+	option_id	%wp_options:3%
+wp_options	wp_calendar_block_has_published_posts	+	option_name	wp_calendar_block_has_published_posts
+wp_options	wp_calendar_block_has_published_posts	+	option_value	1
+wp_postmeta	%wp_postmeta:41%	-	meta_id	%wp_postmeta:41%
+wp_postmeta	%wp_postmeta:41%	-	meta_key	_customize_draft_post_name
+wp_postmeta	%wp_postmeta:41%	-	meta_value	sample-page
+wp_postmeta	%wp_postmeta:41%	-	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:43%	-	meta_id	%wp_postmeta:43%
+wp_postmeta	%wp_postmeta:43%	-	meta_key	_customize_draft_post_name
+wp_postmeta	%wp_postmeta:43%	-	meta_value	its-new
+wp_postmeta	%wp_postmeta:43%	-	post_id	%wp_posts:7%
+wp_postmeta	%wp_postmeta:45%	+	meta_id	%wp_postmeta:45%
+wp_postmeta	%wp_postmeta:45%	+	meta_key	_menu_item_type
+wp_postmeta	%wp_postmeta:45%	+	meta_value	post_type
+wp_postmeta	%wp_postmeta:45%	+	post_id	%wp_posts:12%
+wp_postmeta	%wp_postmeta:46%	+	meta_id	%wp_postmeta:46%
+wp_postmeta	%wp_postmeta:46%	+	meta_key	_menu_item_menu_item_parent
+wp_postmeta	%wp_postmeta:46%	+	meta_value	0
+wp_postmeta	%wp_postmeta:46%	+	post_id	%wp_posts:12%
+wp_postmeta	%wp_postmeta:47%	+	meta_id	%wp_postmeta:47%
+wp_postmeta	%wp_postmeta:47%	+	meta_key	_menu_item_object_id
+wp_postmeta	%wp_postmeta:47%	+	meta_value	%wp_posts:6%
+wp_postmeta	%wp_postmeta:47%	+	post_id	%wp_posts:12%
+wp_postmeta	%wp_postmeta:48%	+	meta_id	%wp_postmeta:48%
+wp_postmeta	%wp_postmeta:48%	+	meta_key	_menu_item_object
+wp_postmeta	%wp_postmeta:48%	+	meta_value	page
+wp_postmeta	%wp_postmeta:48%	+	post_id	%wp_posts:12%
+wp_postmeta	%wp_postmeta:49%	+	meta_id	%wp_postmeta:49%
+wp_postmeta	%wp_postmeta:49%	+	meta_key	_menu_item_target
+wp_postmeta	%wp_postmeta:49%	+	meta_value	
+wp_postmeta	%wp_postmeta:49%	+	post_id	%wp_posts:12%
+wp_postmeta	%wp_postmeta:50%	+	meta_id	%wp_postmeta:50%
+wp_postmeta	%wp_postmeta:50%	+	meta_key	_menu_item_classes
+wp_postmeta	%wp_postmeta:50%	+	meta_value	a:1:{i:0;s:0:"";}
+wp_postmeta	%wp_postmeta:50%	+	post_id	%wp_posts:12%
+wp_postmeta	%wp_postmeta:51%	+	meta_id	%wp_postmeta:51%
+wp_postmeta	%wp_postmeta:51%	+	meta_key	_menu_item_xfn
+wp_postmeta	%wp_postmeta:51%	+	meta_value	
+wp_postmeta	%wp_postmeta:51%	+	post_id	%wp_posts:12%
+wp_postmeta	%wp_postmeta:52%	+	meta_id	%wp_postmeta:52%
+wp_postmeta	%wp_postmeta:52%	+	meta_key	_menu_item_url
+wp_postmeta	%wp_postmeta:52%	+	meta_value	
+wp_postmeta	%wp_postmeta:52%	+	post_id	%wp_posts:12%
+wp_postmeta	%wp_postmeta:53%	+	meta_id	%wp_postmeta:53%
+wp_postmeta	%wp_postmeta:53%	+	meta_key	_pingme
+wp_postmeta	%wp_postmeta:53%	+	meta_value	1
+wp_postmeta	%wp_postmeta:53%	+	post_id	%wp_posts:7%
+wp_postmeta	%wp_postmeta:54%	+	meta_id	%wp_postmeta:54%
+wp_postmeta	%wp_postmeta:54%	+	meta_key	_encloseme
+wp_postmeta	%wp_postmeta:54%	+	meta_value	1
+wp_postmeta	%wp_postmeta:54%	+	post_id	%wp_posts:7%
+wp_postmeta	%wp_postmeta:55%	+	meta_id	%wp_postmeta:55%
+wp_postmeta	%wp_postmeta:55%	+	meta_key	_wp_old_date
+wp_postmeta	%wp_postmeta:55%	+	meta_value	2026-01-02
+wp_postmeta	%wp_postmeta:55%	+	post_id	%wp_posts:7%
+wp_postmeta	%wp_postmeta:56%	+	meta_id	%wp_postmeta:56%
+wp_postmeta	%wp_postmeta:56%	+	meta_key	_menu_item_type
+wp_postmeta	%wp_postmeta:56%	+	meta_value	post_type
+wp_postmeta	%wp_postmeta:56%	+	post_id	%wp_posts:15%
+wp_postmeta	%wp_postmeta:57%	+	meta_id	%wp_postmeta:57%
+wp_postmeta	%wp_postmeta:57%	+	meta_key	_menu_item_menu_item_parent
+wp_postmeta	%wp_postmeta:57%	+	meta_value	0
+wp_postmeta	%wp_postmeta:57%	+	post_id	%wp_posts:15%
+wp_postmeta	%wp_postmeta:58%	+	meta_id	%wp_postmeta:58%
+wp_postmeta	%wp_postmeta:58%	+	meta_key	_menu_item_object_id
+wp_postmeta	%wp_postmeta:58%	+	meta_value	%wp_posts:8%
+wp_postmeta	%wp_postmeta:58%	+	post_id	%wp_posts:15%
+wp_postmeta	%wp_postmeta:59%	+	meta_id	%wp_postmeta:59%
+wp_postmeta	%wp_postmeta:59%	+	meta_key	_menu_item_object
+wp_postmeta	%wp_postmeta:59%	+	meta_value	page
+wp_postmeta	%wp_postmeta:59%	+	post_id	%wp_posts:15%
+wp_postmeta	%wp_postmeta:60%	+	meta_id	%wp_postmeta:60%
+wp_postmeta	%wp_postmeta:60%	+	meta_key	_menu_item_target
+wp_postmeta	%wp_postmeta:60%	+	meta_value	
+wp_postmeta	%wp_postmeta:60%	+	post_id	%wp_posts:15%
+wp_postmeta	%wp_postmeta:61%	+	meta_id	%wp_postmeta:61%
+wp_postmeta	%wp_postmeta:61%	+	meta_key	_menu_item_classes
+wp_postmeta	%wp_postmeta:61%	+	meta_value	a:1:{i:0;s:0:"";}
+wp_postmeta	%wp_postmeta:61%	+	post_id	%wp_posts:15%
+wp_postmeta	%wp_postmeta:62%	+	meta_id	%wp_postmeta:62%
+wp_postmeta	%wp_postmeta:62%	+	meta_key	_menu_item_xfn
+wp_postmeta	%wp_postmeta:62%	+	meta_value	
+wp_postmeta	%wp_postmeta:62%	+	post_id	%wp_posts:15%
+wp_postmeta	%wp_postmeta:63%	+	meta_id	%wp_postmeta:63%
+wp_postmeta	%wp_postmeta:63%	+	meta_key	_menu_item_url
+wp_postmeta	%wp_postmeta:63%	+	meta_value	
+wp_postmeta	%wp_postmeta:63%	+	post_id	%wp_posts:15%
+wp_postmeta	%wp_postmeta:64%	+	meta_id	%wp_postmeta:64%
+wp_postmeta	%wp_postmeta:64%	+	meta_key	_menu_item_type
+wp_postmeta	%wp_postmeta:64%	+	meta_value	post_type
+wp_postmeta	%wp_postmeta:64%	+	post_id	%wp_posts:17%
+wp_postmeta	%wp_postmeta:65%	+	meta_id	%wp_postmeta:65%
+wp_postmeta	%wp_postmeta:65%	+	meta_key	_menu_item_menu_item_parent
+wp_postmeta	%wp_postmeta:65%	+	meta_value	0
+wp_postmeta	%wp_postmeta:65%	+	post_id	%wp_posts:17%
+wp_postmeta	%wp_postmeta:66%	+	meta_id	%wp_postmeta:66%
+wp_postmeta	%wp_postmeta:66%	+	meta_key	_menu_item_object_id
+wp_postmeta	%wp_postmeta:66%	+	meta_value	%wp_posts:6%
+wp_postmeta	%wp_postmeta:66%	+	post_id	%wp_posts:17%
+wp_postmeta	%wp_postmeta:67%	+	meta_id	%wp_postmeta:67%
+wp_postmeta	%wp_postmeta:67%	+	meta_key	_menu_item_object
+wp_postmeta	%wp_postmeta:67%	+	meta_value	page
+wp_postmeta	%wp_postmeta:67%	+	post_id	%wp_posts:17%
+wp_postmeta	%wp_postmeta:68%	+	meta_id	%wp_postmeta:68%
+wp_postmeta	%wp_postmeta:68%	+	meta_key	_menu_item_target
+wp_postmeta	%wp_postmeta:68%	+	meta_value	
+wp_postmeta	%wp_postmeta:68%	+	post_id	%wp_posts:17%
+wp_postmeta	%wp_postmeta:69%	+	meta_id	%wp_postmeta:69%
+wp_postmeta	%wp_postmeta:69%	+	meta_key	_menu_item_classes
+wp_postmeta	%wp_postmeta:69%	+	meta_value	a:1:{i:0;s:0:"";}
+wp_postmeta	%wp_postmeta:69%	+	post_id	%wp_posts:17%
+wp_postmeta	%wp_postmeta:70%	+	meta_id	%wp_postmeta:70%
+wp_postmeta	%wp_postmeta:70%	+	meta_key	_menu_item_xfn
+wp_postmeta	%wp_postmeta:70%	+	meta_value	
+wp_postmeta	%wp_postmeta:70%	+	post_id	%wp_posts:17%
+wp_postmeta	%wp_postmeta:71%	+	meta_id	%wp_postmeta:71%
+wp_postmeta	%wp_postmeta:71%	+	meta_key	_menu_item_url
+wp_postmeta	%wp_postmeta:71%	+	meta_value	
+wp_postmeta	%wp_postmeta:71%	+	post_id	%wp_posts:17%
+wp_postmeta	%wp_postmeta:72%	+	meta_id	%wp_postmeta:72%
+wp_postmeta	%wp_postmeta:72%	+	meta_key	_wp_trash_meta_status
+wp_postmeta	%wp_postmeta:72%	+	meta_value	publish
+wp_postmeta	%wp_postmeta:72%	+	post_id	%wp_posts:11%
+wp_postmeta	%wp_postmeta:73%	+	meta_id	%wp_postmeta:73%
+wp_postmeta	%wp_postmeta:73%	+	meta_key	_wp_trash_meta_time
+wp_postmeta	%wp_postmeta:73%	+	meta_value	%unix%
+wp_postmeta	%wp_postmeta:73%	+	post_id	%wp_posts:11%
+wp_posts	%wp_posts:11%	+	ID	%wp_posts:11%
+wp_posts	%wp_posts:11%	+	comment_count	0
+wp_posts	%wp_posts:11%	+	comment_status	closed
+wp_posts	%wp_posts:11%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:11%
+wp_posts	%wp_posts:11%	+	menu_order	0
+wp_posts	%wp_posts:11%	+	ping_status	closed
+wp_posts	%wp_posts:11%	+	pinged	
+wp_posts	%wp_posts:11%	+	post_author	1
+wp_posts	%wp_posts:11%	+	post_content	{\n    "nav_menus_created_posts": {\n        "value": [\n            8101,\n            8102,\n            8103,\n            8104,\n            2,\n            999999\n        ],\n        "type": "option",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    },\n    "nav_menu_item[-1]": {\n        "value": {\n            "type": "post_type",\n            "object": "page",\n            "object_id": 8101,\n            "title": "Sample page",\n            "nav_menu_term_id": 802,\n            "position": 2\n        },\n        "type": "nav_menu_item",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    }\n}
+wp_posts	%wp_posts:11%	+	post_content_filtered	
+wp_posts	%wp_posts:11%	+	post_date	%now%
+wp_posts	%wp_posts:11%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:11%	+	post_excerpt	
+wp_posts	%wp_posts:11%	+	post_mime_type	
+wp_posts	%wp_posts:11%	+	post_modified	%now%
+wp_posts	%wp_posts:11%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:11%	+	post_name	c0ffee00-0000-4000-8000-000000000231
+wp_posts	%wp_posts:11%	+	post_parent	0
+wp_posts	%wp_posts:11%	+	post_password	
+wp_posts	%wp_posts:11%	+	post_status	trash
+wp_posts	%wp_posts:11%	+	post_title	
+wp_posts	%wp_posts:11%	+	post_type	customize_changeset
+wp_posts	%wp_posts:11%	+	to_ping	
+wp_posts	%wp_posts:12%	+	ID	%wp_posts:12%
+wp_posts	%wp_posts:12%	+	comment_count	0
+wp_posts	%wp_posts:12%	+	comment_status	closed
+wp_posts	%wp_posts:12%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:12%
+wp_posts	%wp_posts:12%	+	menu_order	5
+wp_posts	%wp_posts:12%	+	ping_status	closed
+wp_posts	%wp_posts:12%	+	pinged	
+wp_posts	%wp_posts:12%	+	post_author	1
+wp_posts	%wp_posts:12%	+	post_content	 
+wp_posts	%wp_posts:12%	+	post_content_filtered	
+wp_posts	%wp_posts:12%	+	post_date	%now%
+wp_posts	%wp_posts:12%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:12%	+	post_excerpt	
+wp_posts	%wp_posts:12%	+	post_mime_type	
+wp_posts	%wp_posts:12%	+	post_modified	%now%
+wp_posts	%wp_posts:12%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:12%	+	post_name	%wp_posts:12%
+wp_posts	%wp_posts:12%	+	post_parent	0
+wp_posts	%wp_posts:12%	+	post_password	
+wp_posts	%wp_posts:12%	+	post_status	publish
+wp_posts	%wp_posts:12%	+	post_title	
+wp_posts	%wp_posts:12%	+	post_type	nav_menu_item
+wp_posts	%wp_posts:12%	+	to_ping	
+wp_posts	%wp_posts:13%	+	ID	%wp_posts:13%
+wp_posts	%wp_posts:13%	+	comment_count	0
+wp_posts	%wp_posts:13%	+	comment_status	closed
+wp_posts	%wp_posts:13%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:13%
+wp_posts	%wp_posts:13%	+	menu_order	0
+wp_posts	%wp_posts:13%	+	ping_status	closed
+wp_posts	%wp_posts:13%	+	pinged	
+wp_posts	%wp_posts:13%	+	post_author	1
+wp_posts	%wp_posts:13%	+	post_content	
+wp_posts	%wp_posts:13%	+	post_content_filtered	
+wp_posts	%wp_posts:13%	+	post_date	%now%
+wp_posts	%wp_posts:13%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:13%	+	post_excerpt	
+wp_posts	%wp_posts:13%	+	post_mime_type	
+wp_posts	%wp_posts:13%	+	post_modified	%now%
+wp_posts	%wp_posts:13%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:13%	+	post_name	%wp_posts:6%-revision-v1
+wp_posts	%wp_posts:13%	+	post_parent	%wp_posts:6%
+wp_posts	%wp_posts:13%	+	post_password	
+wp_posts	%wp_posts:13%	+	post_status	inherit
+wp_posts	%wp_posts:13%	+	post_title	Sample page
+wp_posts	%wp_posts:13%	+	post_type	revision
+wp_posts	%wp_posts:13%	+	to_ping	
+wp_posts	%wp_posts:14%	+	ID	%wp_posts:14%
+wp_posts	%wp_posts:14%	+	comment_count	0
+wp_posts	%wp_posts:14%	+	comment_status	closed
+wp_posts	%wp_posts:14%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:14%
+wp_posts	%wp_posts:14%	+	menu_order	0
+wp_posts	%wp_posts:14%	+	ping_status	closed
+wp_posts	%wp_posts:14%	+	pinged	
+wp_posts	%wp_posts:14%	+	post_author	1
+wp_posts	%wp_posts:14%	+	post_content	
+wp_posts	%wp_posts:14%	+	post_content_filtered	
+wp_posts	%wp_posts:14%	+	post_date	%now%
+wp_posts	%wp_posts:14%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:14%	+	post_excerpt	
+wp_posts	%wp_posts:14%	+	post_mime_type	
+wp_posts	%wp_posts:14%	+	post_modified	%now%
+wp_posts	%wp_posts:14%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:14%	+	post_name	%wp_posts:7%-revision-v1
+wp_posts	%wp_posts:14%	+	post_parent	%wp_posts:7%
+wp_posts	%wp_posts:14%	+	post_password	
+wp_posts	%wp_posts:14%	+	post_status	inherit
+wp_posts	%wp_posts:14%	+	post_title	It's \\ new
+wp_posts	%wp_posts:14%	+	post_type	revision
+wp_posts	%wp_posts:14%	+	to_ping	
+wp_posts	%wp_posts:15%	+	ID	%wp_posts:15%
+wp_posts	%wp_posts:15%	+	comment_count	0
+wp_posts	%wp_posts:15%	+	comment_status	closed
+wp_posts	%wp_posts:15%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:15%
+wp_posts	%wp_posts:15%	+	menu_order	6
+wp_posts	%wp_posts:15%	+	ping_status	closed
+wp_posts	%wp_posts:15%	+	pinged	
+wp_posts	%wp_posts:15%	+	post_author	1
+wp_posts	%wp_posts:15%	+	post_content	 
+wp_posts	%wp_posts:15%	+	post_content_filtered	
+wp_posts	%wp_posts:15%	+	post_date	%now%
+wp_posts	%wp_posts:15%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:15%	+	post_excerpt	
+wp_posts	%wp_posts:15%	+	post_mime_type	
+wp_posts	%wp_posts:15%	+	post_modified	%now%
+wp_posts	%wp_posts:15%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:15%	+	post_name	%wp_posts:15%
+wp_posts	%wp_posts:15%	+	post_parent	0
+wp_posts	%wp_posts:15%	+	post_password	
+wp_posts	%wp_posts:15%	+	post_status	publish
+wp_posts	%wp_posts:15%	+	post_title	
+wp_posts	%wp_posts:15%	+	post_type	nav_menu_item
+wp_posts	%wp_posts:15%	+	to_ping	
+wp_posts	%wp_posts:16%	+	ID	%wp_posts:16%
+wp_posts	%wp_posts:16%	+	comment_count	0
+wp_posts	%wp_posts:16%	+	comment_status	closed
+wp_posts	%wp_posts:16%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:16%
+wp_posts	%wp_posts:16%	+	menu_order	0
+wp_posts	%wp_posts:16%	+	ping_status	closed
+wp_posts	%wp_posts:16%	+	pinged	
+wp_posts	%wp_posts:16%	+	post_author	1
+wp_posts	%wp_posts:16%	+	post_content	
+wp_posts	%wp_posts:16%	+	post_content_filtered	
+wp_posts	%wp_posts:16%	+	post_date	%now%
+wp_posts	%wp_posts:16%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:16%	+	post_excerpt	
+wp_posts	%wp_posts:16%	+	post_mime_type	
+wp_posts	%wp_posts:16%	+	post_modified	%now%
+wp_posts	%wp_posts:16%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:16%	+	post_name	%wp_posts:8%-revision-v1
+wp_posts	%wp_posts:16%	+	post_parent	%wp_posts:8%
+wp_posts	%wp_posts:16%	+	post_password	
+wp_posts	%wp_posts:16%	+	post_status	inherit
+wp_posts	%wp_posts:16%	+	post_title	Drafted
+wp_posts	%wp_posts:16%	+	post_type	revision
+wp_posts	%wp_posts:16%	+	to_ping	
+wp_posts	%wp_posts:17%	+	ID	%wp_posts:17%
+wp_posts	%wp_posts:17%	+	comment_count	0
+wp_posts	%wp_posts:17%	+	comment_status	closed
+wp_posts	%wp_posts:17%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:17%
+wp_posts	%wp_posts:17%	+	menu_order	2
+wp_posts	%wp_posts:17%	+	ping_status	closed
+wp_posts	%wp_posts:17%	+	pinged	
+wp_posts	%wp_posts:17%	+	post_author	1
+wp_posts	%wp_posts:17%	+	post_content	 
+wp_posts	%wp_posts:17%	+	post_content_filtered	
+wp_posts	%wp_posts:17%	+	post_date	%now%
+wp_posts	%wp_posts:17%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:17%	+	post_excerpt	
+wp_posts	%wp_posts:17%	+	post_mime_type	
+wp_posts	%wp_posts:17%	+	post_modified	%now%
+wp_posts	%wp_posts:17%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:17%	+	post_name	%wp_posts:17%
+wp_posts	%wp_posts:17%	+	post_parent	0
+wp_posts	%wp_posts:17%	+	post_password	
+wp_posts	%wp_posts:17%	+	post_status	publish
+wp_posts	%wp_posts:17%	+	post_title	
+wp_posts	%wp_posts:17%	+	post_type	nav_menu_item
+wp_posts	%wp_posts:17%	+	to_ping	
+wp_posts	%wp_posts:6%	~	post_date	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:6%	~	post_date_gmt	0000-00-00 00:00:00	%now%
+wp_posts	%wp_posts:6%	~	post_modified	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:6%	~	post_modified_gmt	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:6%	~	post_name		sample-page-2
+wp_posts	%wp_posts:6%	~	post_status	auto-draft	publish
+wp_posts	%wp_posts:7%	~	post_date	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:7%	~	post_date_gmt	0000-00-00 00:00:00	%now%
+wp_posts	%wp_posts:7%	~	post_modified	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:7%	~	post_modified_gmt	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:7%	~	post_name		its-new
+wp_posts	%wp_posts:7%	~	post_status	auto-draft	publish
+wp_posts	%wp_posts:8%	~	post_date	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:8%	~	post_date_gmt	0000-00-00 00:00:00	%now%
+wp_posts	%wp_posts:8%	~	post_modified	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:8%	~	post_modified_gmt	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:8%	~	post_name		drafted
+wp_posts	%wp_posts:8%	~	post_status	draft	publish
+wp_term_relationships	%wp_posts:12%,%wp_term_taxonomy:1%	+	object_id	%wp_posts:12%
+wp_term_relationships	%wp_posts:12%,%wp_term_taxonomy:1%	+	term_order	0
+wp_term_relationships	%wp_posts:12%,%wp_term_taxonomy:1%	+	term_taxonomy_id	%wp_term_taxonomy:1%
+wp_term_relationships	%wp_posts:15%,%wp_term_taxonomy:1%	+	object_id	%wp_posts:15%
+wp_term_relationships	%wp_posts:15%,%wp_term_taxonomy:1%	+	term_order	0
+wp_term_relationships	%wp_posts:15%,%wp_term_taxonomy:1%	+	term_taxonomy_id	%wp_term_taxonomy:1%
+wp_term_relationships	%wp_posts:17%,%wp_term_taxonomy:2%	+	object_id	%wp_posts:17%
+wp_term_relationships	%wp_posts:17%,%wp_term_taxonomy:2%	+	term_order	0
+wp_term_relationships	%wp_posts:17%,%wp_term_taxonomy:2%	+	term_taxonomy_id	%wp_term_taxonomy:2%
+wp_term_relationships	%wp_posts:7%,1	+	object_id	%wp_posts:7%
+wp_term_relationships	%wp_posts:7%,1	+	term_order	0
+wp_term_relationships	%wp_posts:7%,1	+	term_taxonomy_id	1
+wp_term_taxonomy	%wp_term_taxonomy:1%	~	count	4	6
+wp_term_taxonomy	%wp_term_taxonomy:2%	~	count	1	2
+wp_term_taxonomy	1	~	count	1	2

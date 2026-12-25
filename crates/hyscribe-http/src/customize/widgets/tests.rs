@@ -107,6 +107,16 @@ fn the_frame_is_given_signed_instances() {
         json(r#"["gone-2","text-2","gone"]"#),
     );
     assert_eq!(listed, json(r#"["text-2"]"#));
+    // A numbered widget of a class an extension registers stays.
+    let promo = async {
+        let ids = json(r#"["promo-2","gone-2","promo","text-2"]"#);
+        Widget::Sidebar.for_js(&FILTERED, &[b"text-2".to_vec()], ids)
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let dispatch: std::sync::Arc<dyn hooks::Dispatch> =
+        std::sync::Arc::new(crate::admin::saves::widgets::tests::Promo);
+    let listed = runtime.block_on(hooks::within(Some(dispatch), promo));
+    assert_eq!(listed, json(r#"["promo-2","text-2"]"#));
     let none = Widget::Sidebar.for_js(&FILTERED, &[], Value::Null);
     assert_eq!(none, Value::Array(Vec::new()));
 }

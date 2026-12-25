@@ -325,7 +325,11 @@ impl<'a> Admin<'a> {
 
     /// The user and what they may do, as the admin reads them, without
     /// logging them in for the extensions.
-    fn reading(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
+    pub(crate) fn reading(
+        reads: &'a LoginReads<'a>,
+        site: &'a Site,
+        user: hyscribe_model::User,
+    ) -> Admin<'a> {
         let caps = Capabilities::load(reads, site.db.prefix(), user.id);
         Admin {
             caps,
@@ -1558,6 +1562,22 @@ impl MenusSite for Admin<'_> {
     fn registered_menus(&self) -> Vec<(String, String)> {
         let running = self.site.running.as_ref();
         running.map_or_else(Vec::new, |running| running.theme.menus())
+    }
+    fn previewed_menus(&self, terms: Vec<Term>) -> Vec<Term> {
+        let Some(previewed) = self.site.previewed_menus() else {
+            return terms;
+        };
+        let mut terms = previewed.over(terms);
+        terms.sort_by(|a, b| a.name.cmp(&b.name));
+        terms
+    }
+    fn previewed_items(&self) -> &[hyscribe_render::site::PreviewedItem] {
+        RenderSite::previewed_items(&self.reads.reads)
+    }
+    fn previewed_setting(&self, id: &str) -> Option<Value> {
+        let shown = &self.site.previewed_menus()?.shown;
+        let found = shown.iter().find(|(known, _)| known == id);
+        found.map(|(_, value)| value.clone())
     }
 }
 
@@ -2973,7 +2993,10 @@ const CORE_AJAX: &str = "fetch-list ajax-tag-search imgedit-preview \
     health-check-site-status-result health-check-get-sizes toggle-auto-updates send-password-reset \
     image-editor wp-fullscreen-save-post press-this-save-post press-this-add-category \
     health-check-dotorg-communication health-check-is-in-debug-mode health-check-background-updates \
-    health-check-loopback-requests check_plugin_dependencies";
+    health-check-loopback-requests check_plugin_dependencies customize_save \
+    customize_refresh_nonces customize_load_themes customize_override_changeset_lock \
+    customize_dismiss_autosave_or_lock trash_customize_changeset load-available-menu-items-customizer \
+    search-available-menu-items-customizer customize-nav-menus-insert-auto-draft";
 
 /// The extensions' `wp_ajax_{$action}`, or `wp_ajax_nopriv_{$action}` for a
 /// visitor, of an action that is not core's (SDK 0.8): what they print,

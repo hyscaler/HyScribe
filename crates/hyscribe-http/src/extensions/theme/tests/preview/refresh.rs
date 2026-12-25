@@ -15,7 +15,7 @@ async fn refresh_world(extra: &str) -> World {
     world_over(&format!("{tags}{media}{note}{extra}"), true).await
 }
 
-fn form(customized: &str, partials: Option<&str>, nonce: &str) -> String {
+pub(super) fn form(customized: &str, partials: Option<&str>, nonce: &str) -> String {
     let customized = encoded(customized.as_bytes());
     let partials = partials.map_or_else(String::new, |json| {
         format!("&partials={}", encoded(json.as_bytes()))
@@ -51,8 +51,7 @@ fn kept(page: &str) -> String {
     )
 }
 
-/// Each case answers as PHP recorded it, but for the partials of the menus,
-/// which are the Menus panel's, and a request without a verified nonce,
+/// Each case answers as PHP recorded it, but for a request without a verified nonce,
 /// which PHP renders with the stored values and which is refused here.
 #[tokio::test(flavor = "multi_thread")]
 async fn partials_are_answered_as_php_answers_them() {
@@ -112,16 +111,15 @@ async fn partials_are_answered_as_php_answers_them() {
             (false, false) => body,
         };
         let store = if store { "yes" } else { "no" };
-        let expected = seen[4]
-            .replace(",\"nav_menu_instance_args\":[]", "")
-            .replace(" customize-preview-nav-menus-js", "");
         // PHP's run has a block theme, whose blocks render before the logo and
-        // may take the page's one high priority.
+        // may take the page's one high priority, and which has no widgets.
         let loaded = |body: &str| match page {
-            true => body.replace(" fetchpriority=\"high\"", ""),
+            true => body
+                .replace(" fetchpriority=\"high\"", "")
+                .replace(" customize-preview-widgets-js", ""),
             false => body.to_string(),
         };
-        let (body, expected) = (loaded(&body), loaded(&expected));
+        let (body, expected) = (loaded(&body), loaded(seen[4]));
         let ours = [status.as_str(), &kind, store, &body];
         let mut expected = [seen[1], seen[2], seen[3], &expected];
         if matches!(case[5], "none" | "wrong") {

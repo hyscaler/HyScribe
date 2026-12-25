@@ -1402,8 +1402,8 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
         };
     };
     // The Customizer's manager is made for a request that names a changeset
-    // or turns it on, and checks its own nonce first. Only the save and a
-    // widget's update are ported (ADR 0037); the rest go to no handler.
+    // or turns it on, and checks its own nonce first. Actions with no
+    // arm here are not ported (ADR 0037) and go to no handler.
     if ["wp_customize", "customize_changeset_uuid"]
         .iter()
         .any(|n| asked.request(n).is_some())
@@ -1414,6 +1414,11 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
                 customize_save(site, asked)
             }
             ("update-widget", _) if asked.post("action").is_some() => customize_widget(site, asked),
+            (
+                "load-available-menu-items-customizer" | "search-available-menu-items-customizer",
+                _,
+            ) => customize_menu_items(site, asked),
+            ("customize-nav-menus-insert-auto-draft", _) => customize_insert(site, asked),
             _ => Err(not_ported()),
         };
     }
@@ -1484,6 +1489,14 @@ fn manager_key(asked: &Asked, name: &str) -> String {
 
 /// `WP_Customize_Widgets::wp_ajax_update_widget()`, up to the hooks it fires.
 fn customize_widget(site: &dyn ActionSite, asked: &Asked) -> Checked {
+    let customize = customize_on(site, asked)?;
+    ajax_referer(site, asked, "update-widget", Some("nonce"))?;
+    allowed(customize)
+}
+
+/// The manager of an Ajax request that turns the Customizer on or names a
+/// changeset, and whether the user may customize.
+fn customize_on(site: &dyn ActionSite, asked: &Asked) -> Result<bool, Refusal> {
     let given = asked.request("customize_changeset_uuid");
     let on = asked.request("wp_customize").and_then(Value::as_bytes) == Some(b"on");
     if !on && given.is_none() {
@@ -1491,9 +1504,81 @@ fn customize_widget(site: &dyn ActionSite, asked: &Asked) -> Checked {
     }
     let uuid = given.filter(|given| !given.is_empty());
     let uuid = uuid.map(|_| manager_key(asked, "customize_changeset_uuid"));
-    let (customize, _) = customize_manager(site, asked, uuid.as_deref())?;
-    ajax_referer(site, asked, "update-widget", Some("nonce"))?;
-    allowed(customize)
+    Ok(customize_manager(site, asked, uuid.as_deref())?.0)
+}
+
+/// `ajax_load_available_items()` and `ajax_search_available_items()`, up to
+/// what they read. The panel adds them for a user who may customize.
+fn customize_menu_items(site: &dyn ActionSite, asked: &Asked) -> Checked {
+    if !customize_on(site, asked)? {
+        return Err(ajax(400, "0"));
+    }
+    let action = "customize-menus";
+    ajax_referer(site, asked, action, Some("customize-menus-nonce"))
+}
+
+/// `ajax_insert_auto_draft_post()`, up to its insert.
+fn customize_insert(site: &dyn ActionSite, asked: &Asked) -> Checked {
+    if !customize_on(site, asked)? {
+        return Err(ajax(400, "0"));
+    }
+    let field = Some("customize-menus-nonce");
+    if ajax_referer(site, asked, "customize-menus", field).is_err() {
+        return Err(json_error(400, r#"{"success":false,"data":"bad_nonce"}"#));
+    }
+    let params = asked.post("params").and_then(Value::as_array);
+    let Some(params) = params.filter(|params| !params.is_empty()) else {
+        let missing = r#"{"success":false,"data":"missing_params"}"#;
+        return Err(json_error(400, missing));
+    };
+    let known = [b"post_type".as_slice(), b"post_title"];
+    if !(params.iter()).all(|(key, _)| known.contains(&key.to_php_string().as_slice())) {
+        let illegal = r#"{"success":false,"data":"illegal_params"}"#;
+        return Err(json_error(400, illegal));
+    }
+    let (post_type, title) = created_post(asked);
+    if !post_type_known(site, &post_type) {
+        let missing = r#"{"success":false,"data":"missing_post_type_param"}"#;
+        return Err(json_error(400, missing));
+    }
+    // The panel makes posts and pages alone.
+    let (create, publish, failed) = match post_type.as_str() {
+        "post" => (
+            "edit_posts",
+            "publish_posts",
+            r#"{"success":false,"data":{"message":"Post could not be created: Empty title."}}"#,
+        ),
+        "page" => (
+            "edit_pages",
+            "publish_pages",
+            r#"{"success":false,"data":{"message":"Page could not be created: Empty title."}}"#,
+        ),
+        _ => return Err(not_ported()),
+    };
+    if !site.current_user_can(create, &[]) || !site.current_user_can(publish, &[]) {
+        let refused = r#"{"success":false,"data":"insufficient_post_permissions"}"#;
+        return Err(json_error(403, refused));
+    }
+    match &title[..] {
+        b"" => {
+            let missing = r#"{"success":false,"data":"missing_post_title"}"#;
+            Err(json_error(400, missing))
+        }
+        b"0" => Err(json_error(200, failed)),
+        _ => Ok(()),
+    }
+}
+
+/// The type and the trimmed title `$_POST['params']` gives a new post, an
+/// array read as empty.
+pub fn created_post(asked: &Asked) -> (String, Vec<u8>) {
+    let params = asked.post("params");
+    let given = |name: &str| {
+        let given = params.and_then(|params| params.get_str(name));
+        given.and_then(Value::as_bytes).unwrap_or_default()
+    };
+    let post_type = String::from_utf8_lossy(given("post_type")).into_owned();
+    (post_type, php_trim(given("post_title")).to_vec())
 }
 
 /// `wp_ajax_customize_save`, up to the first write: the manager's setup,

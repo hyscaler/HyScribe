@@ -2,12 +2,16 @@
 
 //! What the Customizer's screen reads of the site.
 
+use std::collections::HashMap;
+
 use hyscribe_admin::admin_bar::BarSite;
 use hyscribe_admin::assets::Urls;
 use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::nav_menus::customize as nav_menus;
 use hyscribe_admin::page::PageSite;
 use hyscribe_admin::posts::PostsSite;
 use hyscribe_admin::widgets::{Customized, customized};
+use hyscribe_auth::caps::post_type_cap;
 use hyscribe_ext::CustomizeKind;
 use hyscribe_kses::{parse_url, str_replace};
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
@@ -16,7 +20,9 @@ use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::site::Site as _;
 
 use super::super::Admin;
+use super::menus::{Changes, previewing};
 use crate::customize::chain::{Lookup, Setting, Site};
+use crate::customize::menus::Menus;
 use crate::customize::settings::{Attachment, Kind as Storage, Reads, Sanitized};
 use crate::extensions::customize::Entry;
 
@@ -88,6 +94,8 @@ pub(crate) trait Env: Reads {
     ) -> Option<Customized> {
         None
     }
+    /// The Menus panel of the site with `options` and `changes` over it.
+    fn menus(&self, options: &HashMap<String, Value>, changes: &Changes) -> nav_menus::Customized;
 }
 
 /// The changesets of the site, which the screen's own request opens.
@@ -131,6 +139,8 @@ pub(crate) enum Store {
     CustomCss,
     /// A setting of the Widgets panel.
     Widget,
+    /// A setting of the Menus panel.
+    Menus(Menus),
 }
 
 /// What `$wp_customize->post_value()` makes of a changeset's value.
@@ -163,7 +173,7 @@ pub(crate) fn post_value(
     };
     let (found, store) = match site.find(id) {
         Lookup::Missing => return Posted::Missing,
-        Lookup::Unported(_) | Lookup::Known(Setting::Menus(_)) => return Posted::Unported,
+        Lookup::Unported(_) => return Posted::Unported,
         Lookup::Known(found) => {
             let store = match &found {
                 Setting::Core(core) => match core.kind {
@@ -172,6 +182,7 @@ pub(crate) fn post_value(
                     Storage::CustomCss => Store::CustomCss,
                 },
                 Setting::Widget(_) => Store::Widget,
+                Setting::Menus(menus) => Store::Menus(*menus),
                 Setting::Theme(..) if found.kind() == "theme_mod" => Store::Mod,
                 _ => Store::Option,
             };
@@ -364,6 +375,16 @@ impl Reads for Admin<'_> {
         MenuUser::can(self, "unfiltered_html")
     }
 
+    fn created_post(&self, id: u64) -> bool {
+        let post = self.reads.reads.post(id);
+        let post = post.filter(|post| matches!(post.status.as_str(), "auto-draft" | "draft"));
+        post.is_some_and(|post| {
+            let publish = post_type_cap(&post.post_type, "publish_posts");
+            publish.is_some_and(|cap| MenuUser::can(self, &cap))
+                && PostsSite::can_post(self, "edit_post", &post)
+        })
+    }
+
     fn image_sizes(&self) -> Vec<String> {
         let added = super::super::saves::Acting::added_image_names(self);
         let core = hyscribe_render::IMAGE_SIZES.map(String::from).into_iter();
@@ -378,6 +399,12 @@ impl Env for Admin<'_> {
         shown: (&str, bool),
     ) -> Option<Customized> {
         customized(self, posted, shown)
+    }
+
+    fn menus(&self, options: &HashMap<String, Value>, changes: &Changes) -> nav_menus::Customized {
+        previewing(self, (options, changes), |admin| {
+            nav_menus::customized(admin, &changes.settings)
+        })
     }
 
     fn attachment_js(&self, value: &Value) -> Fetched {

@@ -29,6 +29,8 @@ fn theme_grants() -> Grants {
             "after_setup_theme",
             "widgets_init",
             "customize_register",
+            "customize_controls_enqueue_scripts",
+            "customize_preview_init",
         ]
         .map(String::from)
         .into(),

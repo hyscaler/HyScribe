@@ -1118,6 +1118,62 @@ fn the_customizer_s_widget_update_is_checked() {
     }
 }
 
+/// The Menus panel's actions: only where the manager is made for a user who
+/// may customize, behind their nonce, a new post behind its type's
+/// permissions too.
+#[test]
+fn the_menus_panel_s_actions_are_checked() {
+    let post = |who: &'static str, body: &str| {
+        let checked = check(&role(who), "admin-ajax.php", Some(body), None);
+        checked.map(|checked| checked.map_or_else(|refusal| refusal.status, |()| 0))
+    };
+    let field = "customize-menus-nonce=%nonce:customize-menus%";
+    let on = format!("wp_customize=on&{field}");
+    for action in [
+        "load-available-menu-items-customizer",
+        "search-available-menu-items-customizer",
+    ] {
+        let post = |who, body: &str| post(who, &format!("action={action}&{body}"));
+        assert_eq!(post("administrator", &on), Some(0), "{action}");
+        assert_eq!(post("administrator", "wp_customize=on"), Some(403));
+        assert_eq!(post("editor", &on), Some(400));
+        assert_eq!(post("subscriber", &on), Some(400));
+        assert_eq!(post("administrator", field), Some(400));
+        let elsewhere = format!("{on}&customize_theme=twentytwentyfour");
+        assert_eq!(post("administrator", &elsewhere), Some(501));
+    }
+    let insert = |who, given: &str| {
+        let action = "action=customize-nav-menus-insert-auto-draft";
+        post(who, &format!("{action}&{on}{given}"))
+    };
+    let page = "&params[post_type]=page&params[post_title]=x";
+    assert_eq!(insert("administrator", page), Some(0));
+    assert_eq!(insert("editor", page), Some(400));
+    // Who may customize but not write gets no post.
+    let designer = "subscriber+edit_theme_options";
+    assert_eq!(insert(designer, page), Some(403));
+    assert_eq!(insert("contributor+edit_theme_options", page), Some(403));
+    let written = "&params[post_type]=post&params[post_title]=x";
+    let contributor = "contributor+edit_theme_options";
+    assert_eq!(insert(contributor, written), Some(403));
+    assert_eq!(insert("author+edit_theme_options", written), Some(0));
+    for (given, status) in [
+        ("&params[post_type]=attachment&params[post_title]=x", 501),
+        ("&params[post_type]=nope&params[post_title]=x", 400),
+        ("&params[post_type]=page&params[post_title]=0", 200),
+        ("&params[post_type]=post&params[post_title]=0", 200),
+        ("&params[post_type]=page&params[post_title]=+", 400),
+        (
+            "&params[post_type]=page&params[post_title]=x&params[x]=1",
+            400,
+        ),
+        ("&params=x", 400),
+        ("", 400),
+    ] {
+        assert_eq!(insert("administrator", given), Some(status), "{given}");
+    }
+}
+
 /// The users list's refusals of a role that may list users but not change
 /// them, which no core role is, and of a term that does not exist.
 #[test]

@@ -6,10 +6,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use hyscribe_admin::nav_menus::customize::Customized;
 use hyscribe_ext::CustomizeKind;
 use hyscribe_phpser::Value;
 
-use super::env::{self, Changeset, Env, Fetched, Store};
+use super::env::{self, Env, Fetched, Store};
+use super::menus::Changes;
+use crate::customize::menus::Menus;
 use crate::customize::settings::{Attachment, Reads};
 use crate::extensions::customize::Entry;
 
@@ -22,6 +25,7 @@ pub(super) struct Preview {
     /// The ids of the settings the changeset holds a value of.
     pub(super) dirty: HashSet<String>,
     pub(super) widgets: Posted,
+    pub(super) menus: Changes,
 }
 
 /// The Widgets panel's settings a changeset holds, in its order, each with
@@ -29,10 +33,11 @@ pub(super) struct Preview {
 pub(super) type Posted = Vec<(String, Option<Value>)>;
 
 impl Preview {
-    /// What `changeset` previews, none where a setting it holds is not ported.
-    pub(super) fn of(env: &dyn Env, changeset: &Changeset) -> Option<Preview> {
+    /// What a changeset's `values` preview, none where a setting it holds is not ported.
+    pub(super) fn of(env: &dyn Env, values: &[(String, Value)]) -> Option<Preview> {
         let mut preview = Preview::default();
-        for (id, saved) in &changeset.values {
+        preview.menus.values = values.to_vec();
+        for (id, saved) in values {
             match env.posted(id, saved) {
                 env::Posted::Missing => {}
                 env::Posted::Unported => return None,
@@ -42,12 +47,25 @@ impl Preview {
                         preview.widgets.push((name, value));
                         continue;
                     }
+                    let settings = &mut preview.menus.settings;
+                    match store {
+                        Store::Menus(Menus::Menu(id)) => settings.push((name.clone(), id, true)),
+                        Store::Menus(Menus::Item(id)) => settings.push((name.clone(), id, false)),
+                        _ => {}
+                    }
                     let Some(value) = value else {
                         continue;
                     };
                     match store {
                         Store::Option => preview.options.insert(name, value),
                         Store::Mod => preview.mods.insert(name, value),
+                        Store::Menus(menus) => {
+                            preview.menus.lay((menus, &name), &value);
+                            match menus {
+                                Menus::Created => preview.options.insert(name, value),
+                                _ => None,
+                            }
+                        }
                         Store::CustomCss | Store::Widget => {
                             preview.css = Some(value.to_php_string());
                             None
@@ -67,6 +85,10 @@ pub(super) struct Previewed<'a> {
 }
 
 impl Reads for Previewed<'_> {
+    fn classic_theme(&self) -> bool {
+        self.inner.classic_theme()
+    }
+
     fn option(&self, name: &str) -> Value {
         match self.preview.options.get(name) {
             Some(value) => value.clone(),
@@ -184,6 +206,10 @@ impl Env for Previewed<'_> {
 
     fn dirty(&self, id: &str) -> bool {
         self.preview.dirty.contains(id)
+    }
+
+    fn menus(&self, options: &HashMap<String, Value>, changes: &Changes) -> Customized {
+        self.inner.menus(options, changes)
     }
 
     fn attachment_js(&self, value: &Value) -> Fetched {

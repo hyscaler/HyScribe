@@ -20,8 +20,8 @@
 # themes' variants answer wp_prepare_attachment_for_js() from.
 # Masks: nonces as %nonce:<action>%, a changeset UUID PHP made as %uuid%, the server's date as %date%, its millisecond clock as 0 and
 # the time of userSettings as %time%.
-# The Menus and Widgets panels are off in every variant (HyScribe does not
-# serve them yet). Run reference/themes/pin.sh twentytwentyone before
+# The Widgets component is off in every variant (widgets-golden.sh records
+# its panel), and no variant has menus (menus-golden.sh does). Run reference/themes/pin.sh twentytwentyone before
 # php.sh up, which must answer as http://127.0.0.1:8081
 # (HYSCRIBE_PHP_HOME) whatever its port; start from a fresh db.sh up and
 # take both down after.
@@ -67,7 +67,7 @@ cs_remove() { sed -n '/^-- cleanup$/,$p' "$ROOT/reference/customize/changesets.s
 media_page=0
 upload_page=0
 attachment_actions=$(for id in 901 902 903 904 905; do printf 'update-post_%s delete-post_%s image_editor-%s ' "$id" "$id" "$id"; done)
-actions="$attachment_actions save-customize_twentytwentyfive preview-customize_twentytwentyfive save-customize_twentytwentyone preview-customize_twentytwentyone switch_themes customize_dismiss_autosave_or_lock customize_override_changeset_lock trash_customize_changeset heartbeat-nonce header-add header-remove wp_rest media-form media-send-to-editor set-attachment-thumbnail background-add"
+actions="$attachment_actions save-customize_twentytwentyfive preview-customize_twentytwentyfive save-customize_twentytwentyone preview-customize_twentytwentyone switch_themes customize_dismiss_autosave_or_lock customize_override_changeset_lock trash_customize_changeset heartbeat-nonce header-add header-remove wp_rest media-form media-send-to-editor set-attachment-thumbnail background-add screen-options-nonce customize-menus"
 # shellcheck disable=SC2086
 "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); foreach ( array_slice( $argv, 1 ) as $action ) { echo wp_create_nonce( $action ), "\t", $action, "\n"; }' \
   $actions > "$NONCES"

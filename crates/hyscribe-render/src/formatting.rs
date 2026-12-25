@@ -379,6 +379,16 @@ pub(crate) fn expand(text: &[u8], name: &[u8], value: &[u8]) -> Option<Vec<u8>> 
     within(bytes, text.len() + value.len()).then(|| crate::template::replace(text, name, value))
 }
 
+/// `markup` with `added` after the name of the tag it starts with
+/// (`#^(<\w+)#`), none where it starts with no tag.
+pub(crate) fn after_tag_name(markup: &[u8], added: &str) -> Option<Vec<u8>> {
+    let name = markup.strip_prefix(b"<")?.iter();
+    let name = name.take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_');
+    let end = 1 + name.count();
+    let (tag, rest) = markup.split_at_checked(end).filter(|_| end > 1)?;
+    Some([tag, added.as_bytes(), rest].concat())
+}
+
 /// `sprintf()` of `%s`, `%n$s` and `%%`; `None` for any other conversion
 /// or a missing argument, which PHP refuses, and where `format` repeats the
 /// arguments past what may be printed.

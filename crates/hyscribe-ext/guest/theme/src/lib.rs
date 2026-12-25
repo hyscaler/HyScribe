@@ -45,6 +45,8 @@ hyscribe_sdk::callbacks! {
         Filtered => filtered,
         Described => described,
         Counted => counted,
+        Pane => pane,
+        Frame => frame,
     }
 }
 
@@ -181,8 +183,11 @@ fn setup(_: Vec<Value>) -> Answer {
     // A site that asks for it gets the features of core's own header, background and logo settings.
     let note = options::get("ext_note").map_err(why)?;
     // One that asks for menus gets two locations.
-    if note == Some(Value::Text("menus".into())) {
+    if in_panels(note.as_ref()) {
         theme::register_nav_menus(&[("primary", "Primary"), ("footer", "Footer")]).map_err(why)?;
+    }
+    if note == Some(Value::Text("panels".into())) {
+        theme::add_support("customize-selective-refresh-widgets", &[]).map_err(why)?;
     }
     if note == Some(Value::Text("supports".into())) {
         theme::register_nav_menus(&[("hyscribe-menu", "Header")]).map_err(why)?;
@@ -198,6 +203,53 @@ fn setup(_: Vec<Value>) -> Answer {
         theme::add_support("custom-background", &[]).map_err(why)?;
     }
     Ok(Value::Null)
+}
+
+/// Whether the option asks for menus: `menus`, or `panels` for widgets that
+/// are refreshed by themselves too.
+fn in_panels(note: Option<&Value>) -> bool {
+    matches!(note.and_then(Value::text), Some("menus" | "panels"))
+}
+
+/// The assets of `reference/customize/hooks.php`, for a site that asks for them.
+fn customizer(name: &str, after: &str, styled: bool) -> Answer {
+    let why = |e: SdkError| format!("{e:?}");
+    if options::get("ext_note").map_err(why)? != Some(Value::Text("customizer".into())) {
+        return Ok(Value::Null);
+    }
+    let handle = format!("hyscribe-{name}");
+    let script = Asset {
+        kind: AssetKind::Script,
+        handle: handle.clone(),
+        src: format!("{name}.js"),
+        deps: [after.into()].into(),
+        version: Some("1.0".into()),
+        placement: "true".into(),
+    };
+    assets::register(&script).map_err(why)?;
+    assets::enqueue(AssetKind::Script, &handle).map_err(why)?;
+    if styled {
+        let style = Asset {
+            kind: AssetKind::Style,
+            src: format!("{name}.css"),
+            deps: Vec::new(),
+            placement: "all".into(),
+            ..script
+        };
+        assets::register(&style).map_err(why)?;
+        assets::enqueue(AssetKind::Style, &handle).map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+/// `customize_controls_enqueue_scripts`.
+fn pane(_: Vec<Value>) -> Answer {
+    customizer("controls", "customize-controls", true)
+}
+
+/// `customize_preview_init`.
+fn frame(_: Vec<Value>) -> Answer {
+    customizer("preview", "customize-preview", false)
 }
 
 /// Whether the site asks for the partials of `reference/customize-refresh`,
@@ -322,7 +374,11 @@ fn partials() -> Result<(), String> {
             r#"{"selector":".site-title","settings":"blogname","type":"hyscribe"}"#,
             Some(Cb::Title),
         ),
-        ("hyscribe_silent", r#"{"settings":["blogname"]}"#, Some(Cb::Silent)),
+        (
+            "hyscribe_silent",
+            r#"{"settings":["blogname"]}"#,
+            Some(Cb::Silent),
+        ),
         (
             "hyscribe_capped",
             r#"{"settings":["blogname"],"capability":"hyscribe_nobody"}"#,
@@ -367,7 +423,9 @@ fn json(value: Option<&Value>) -> String {
 fn partial_id(args: &[Value], at: usize) -> String {
     let partial = json(args.get(at));
     let id = partial.split_once("\"id\":\"").map(|(_, rest)| rest);
-    id.and_then(|rest| rest.split('"').next()).unwrap_or_default().into()
+    id.and_then(|rest| rest.split('"').next())
+        .unwrap_or_default()
+        .into()
 }
 
 /// The `render_callback` of `hyscribe_mod`: the mod, the partial and its container.
@@ -417,7 +475,10 @@ fn counted(args: Vec<Value>) -> Answer {
     let response = json(args.first());
     let asked = json(args.get(2));
     let ids = ["custom_logo", "custom_header", "hyscribe_", "nope"];
-    let count: usize = ids.iter().map(|id| asked.matches(&format!("\"{id}")).count()).sum();
+    let count: usize = ids
+        .iter()
+        .map(|id| asked.matches(&format!("\"{id}")).count())
+        .sum();
     // A list names its partials by number.
     let count = if asked.starts_with("[[") { 1 } else { count };
     let body = response.strip_suffix('}').unwrap_or(&response);
@@ -457,7 +518,9 @@ fn after(args: Vec<Value>) -> Answer {
 fn check(args: Vec<Value>) -> Answer {
     let value = args.get(1).and_then(Value::text);
     let bad = value == Some("bad");
-    Ok(Value::Json(if bad { r#"["Too bad."]"# } else { "[]" }.into()))
+    Ok(Value::Json(
+        if bad { r#"["Too bad."]"# } else { "[]" }.into(),
+    ))
 }
 
 /// A validate filter at priority 20: `worse` adds its own message to those
@@ -479,12 +542,18 @@ fn broken(_: Vec<Value>) -> Answer {
 /// `wp_head`, an action that prints what its callback answers.
 fn meta(_: Vec<Value>) -> Answer {
     let mut printed = String::from("<meta name=\"theme\">\n");
-    if let Some(Value::Text(text)) = theme::get_mod("hyscribe_text", None).map_err(|e| format!("{e:?}"))? {
-        printed.push_str(&format!("<meta name=\"hyscribe-text\" content=\"{text}\">\n"));
+    if let Some(Value::Text(text)) =
+        theme::get_mod("hyscribe_text", None).map_err(|e| format!("{e:?}"))?
+    {
+        printed.push_str(&format!(
+            "<meta name=\"hyscribe-text\" content=\"{text}\">\n"
+        ));
     }
     for (name, tag) in [("hyscribe_gated", "gated"), ("hyscribe_denied", "denied")] {
         if let Some(Value::Text(text)) = theme::get_mod(name, None).map_err(|e| format!("{e:?}"))? {
-            printed.push_str(&format!("<meta name=\"hyscribe-{tag}\" content=\"{text}\">\n"));
+            printed.push_str(&format!(
+                "<meta name=\"hyscribe-{tag}\" content=\"{text}\">\n"
+            ));
         }
     }
     if let Some(Value::Text(text)) = options::get("ext_note").map_err(|e| format!("{e:?}"))? {
@@ -525,13 +594,20 @@ impl Plugin for TestTheme {
         hooks::on_action("after_setup_theme", Cb::Setup, 10, 0).map_err(why)?;
         hooks::on_action("widgets_init", Cb::Widgets, 10, 0).map_err(why)?;
         hooks::on_action("customize_register", Cb::Register, 10, 0).map_err(why)?;
+        hooks::on_action("customize_controls_enqueue_scripts", Cb::Pane, 10, 0).map_err(why)?;
+        hooks::on_action("customize_preview_init", Cb::Frame, 10, 0).map_err(why)?;
         hooks::on_filter("customize_sanitize_hyscribe_text", Cb::Before, 5, 2).map_err(why)?;
         hooks::on_filter("customize_sanitize_hyscribe_text", Cb::After, 20, 2).map_err(why)?;
         hooks::on_filter("customize_validate_hyscribe_text", Cb::Notes, 20, 3).map_err(why)?;
         hooks::on_filter("customize_dynamic_partial_args", Cb::Dynamic, 10, 2).map_err(why)?;
         hooks::on_filter("customize_partial_render", Cb::Filtered, 10, 3).map_err(why)?;
-        hooks::on_filter("customize_partial_render_hyscribe_dynamic", Cb::Described, 10, 3)
-            .map_err(why)?;
+        hooks::on_filter(
+            "customize_partial_render_hyscribe_dynamic",
+            Cb::Described,
+            10,
+            3,
+        )
+        .map_err(why)?;
         hooks::on_filter("customize_render_partials_response", Cb::Counted, 10, 3).map_err(why)?;
         theme::templates(&[
             file("index.php", None, &[]),
@@ -600,6 +676,9 @@ impl Theme for TestTheme {
                 let mut page = b"<head>\n".to_vec();
                 page.extend(template::print("wp_head", &[]).map_err(why)?);
                 page.extend_from_slice(b"</head>\n<main>index</main>\n");
+                if template::is("is_customize_preview", &[]).map_err(why)? {
+                    page.extend_from_slice(b"<!--previewed-->");
+                }
                 page.extend(template::print("wp_footer", &[]).map_err(why)?);
                 Ok(page)
             }
@@ -636,17 +715,20 @@ impl Theme for TestTheme {
                 if template::is("is_active_sidebar", &sidebar).map_err(why)? {
                     page.extend(template::print("dynamic_sidebar", &sidebar).map_err(why)?);
                 }
+                let note = options::get("ext_note").map_err(why)?;
+                let panels = in_panels(note.as_ref());
                 // The menu `Ext Values` where there is one, as
                 // `reference/plugins/menus.php` prints it.
-                for args in MENUS {
+                for args in MENUS.into_iter().filter(|_| !panels) {
                     let args = [Value::Json(args.into())];
                     page.extend(template::print("wp_nav_menu", &args).map_err(why)?);
                 }
                 // A site that asks for menus gets those at its locations, and
                 // the first, as `reference/customize-preview/menus.php` prints them.
-                if options::get("ext_note").map_err(why)? == Some(Value::Text("menus".into())) {
+                if panels {
                     for location in ["primary", "footer", ""] {
-                        let args = format!(r#"{{"theme_location":"{location}","fallback_cb":false}}"#);
+                        let args =
+                            format!(r#"{{"theme_location":"{location}","fallback_cb":false}}"#);
                         page.extend_from_slice(b"<!--menu-->");
                         page.extend(
                             template::print("wp_nav_menu", &[Value::Json(args)]).map_err(why)?,

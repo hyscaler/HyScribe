@@ -1854,6 +1854,9 @@ async fn page(
             customize_preview::Begun::Refused(refused) => return refused,
             customize_preview::Begun::Previewing => {
                 customize_preview::go_live(&site);
+                if site.running.is_some() {
+                    extensions::customize_preview_init();
+                }
                 true
             }
             customize_preview::Begun::Ordinary => false,
@@ -1978,7 +1981,14 @@ async fn page(
             }
             let mut rendered = render(&site, page, viewer.clone()).await;
             if previewed {
-                rendered.document = customize_preview::dress(&site, rendered.document);
+                let document = std::mem::take(&mut rendered.document);
+                let dressed = viewer
+                    .as_ref()
+                    .map(|viewer| customize_preview::dress(&site, viewer, document));
+                match dressed.transpose() {
+                    Ok(dressed) => rendered.document = dressed.unwrap_or_default(),
+                    Err(err) => rendered = database_error(&site, &err),
+                }
             }
             let mut response = html(rendered);
             if embed {

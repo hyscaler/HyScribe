@@ -523,4 +523,4 @@ pub(super) fn delete_inactive<'a>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -136,6 +136,7 @@ impl Site for Fixture {
 
 mod archive_tags;
 mod comment_tags;
+mod header_tags;
 
 fn post(id: u64, post_type: &str) -> Post {
     Post {

@@ -101,9 +101,11 @@ fn sensitive_hooks_by_name_and_by_option() {
     assert!(grants.is_sensitive("option_siteurl"));
     assert!(grants.is_sensitive("pre_option_siteurl"));
     assert!(grants.is_sensitive("pre_update_option_siteurl"));
+    assert!(grants.is_sensitive("sanitize_option_default_role"));
     assert!(!grants.is_sensitive("option_wpcf7"));
     assert!(!grants.is_sensitive("pre_option_wpcf7"));
     assert!(!grants.is_sensitive("pre_update_option_wpcf7"));
+    assert!(!grants.is_sensitive("sanitize_option_wpcf7"));
     assert!(!grants.is_sensitive("update_option_siteurl"));
     assert!(!grants.is_sensitive("the_content"));
 }
@@ -132,6 +134,10 @@ fn hooks_around_the_checks_are_sensitive() {
         "rest_pre_insert_ext_item",
         "rest_pre_insert_wpcf7",
         "registration_errors",
+        // Where a new account's password link is sent.
+        "user_registration_email",
+        // It hands the extension the passwords another one draws.
+        "random_password",
         "lostpassword_errors",
         "lostpassword_user_data",
         "password_reset_expiration",

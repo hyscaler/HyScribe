@@ -14,7 +14,7 @@ use hyscribe_phpser::{Key, Value, add_query_values, parse_str, urlencode_deep};
 use super::tags::{key_name, paged};
 use super::{Classic, Scope, Unserved};
 use crate::core_blocks::number_format;
-use crate::formatting::{html_entity_decode, sprintf};
+use crate::formatting::{html_entity_decode, sprintf, untrailingslashit};
 use crate::permalinks::Permalinks;
 use crate::query_pagination::{MAX_PAGE_LINKS, Step, pagenum, steps};
 use crate::template::replace;
@@ -228,22 +228,26 @@ pub(super) fn paginate_defaults(prev: &str, next: &str) -> Vec<(&'static str, Va
 pub(super) fn main_paging(scope: &Scope<'_>, args: &[(String, Value)]) -> Result<Paging, Unserved> {
     let (site, request) = (scope.site, scope.request);
     let links = Permalinks::of(site);
-    // The format of `index.php` permalinks is not ported.
-    if links.index() {
-        return Err(Unserved);
-    }
     let (mut base, query) = first_page(scope);
     let structure = site.option("permalink_structure").unwrap_or_default();
     let slashed = structure.ends_with(b"/");
-    // `trailingslashit()`.
-    if base.last() != Some(&b'/') {
+    // Without a slash at the end of the structure the first page's address
+    // has none, and the format starts with one.
+    let bare = !structure.is_empty() && !slashed;
+    if bare {
+        base = untrailingslashit(&base).to_vec();
+    } else if base.last() != Some(&b'/') {
         base.push(b'/');
     }
     base.extend_from_slice(b"%_%");
-    let format: &[u8] = match (structure.is_empty(), slashed) {
-        (true, _) => b"?paged=%#%",
-        (false, true) => b"page/%#%/",
-        (false, false) => b"page/%#%",
+    // Past the home page the first page's address has `index.php` already.
+    let through_index = links.index() && !contains(&base, b"index.php");
+    let format: &[u8] = match (structure.is_empty(), slashed, through_index) {
+        (true, _, _) => b"?paged=%#%",
+        (false, true, false) => b"page/%#%/",
+        (false, false, false) => b"/page/%#%",
+        (false, true, true) => b"index.php/page/%#%/",
+        (false, false, true) => b"/index.php/page/%#%",
     };
     own_paging(
         args,
@@ -255,6 +259,11 @@ pub(super) fn main_paging(scope: &Scope<'_>, args: &[(String, Value)]) -> Result
             paged(request).max(1) as i64,
         ),
     )
+}
+
+/// Whether `haystack` holds `needle`, `strpos() !== false`.
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|at| at == needle)
 }
 
 /// The address of the first page of the main query, without its query, and

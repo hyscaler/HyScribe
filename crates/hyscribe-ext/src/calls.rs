@@ -2785,9 +2785,14 @@ fn handle_upload(
 /// The longest name a sideloaded file is given.
 const MAX_SIDELOAD_NAME: usize = 255;
 
+/// Why a sideload is refused to who is acting.
+const NO_UPLOADS: &str = "the person acting may not upload files, and the manifest's [uploads] handle does not name visitors";
+
 /// `wp_handle_sideload()` of `bytes` as the file `name` in `folder`, one of
 /// the manifest's: `file` within the uploads folder, `url` and `type` as
-/// JSON, or the `error` PHP gives. Counted with the request's kept bytes.
+/// JSON, or the `error` PHP gives. Counted with the request's kept bytes. In a
+/// request it takes a user who may upload files, or `[uploads] handle`'s
+/// `visitors`; an action and the cron have no such user to ask.
 fn sideload(
     state: &State,
     (folder, name, bytes): (String, String, Vec<u8>),
@@ -2799,6 +2804,10 @@ fn sideload(
         )));
     }
     let (site, shared, _) = state.live()?;
+    let visitors = state.grants.upload_handlers().is_ok_and(|who| who.visitors);
+    if site.serving().is_some() && !visitors && !site.user_can("upload_files", &[]) {
+        return Err(denied(NO_UPLOADS.into()));
+    }
     if !shared.charge(bytes.len() as u64) {
         return Err(SdkError::Invalid(
             "a request writes at most 16 MiB to kept files".into(),

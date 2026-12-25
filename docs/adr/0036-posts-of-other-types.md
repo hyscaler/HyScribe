@@ -33,7 +33,7 @@ An extension that asks for it may insert, and read the source of, posts of types
 - **Parent**: `post_parent` needs `read_post` of that parent for the person
 - **Terms**: `tax_input` of `category` (term IDs) and `post_tag` (texts) of the type `post`, assignable by whoever may create a post, as that person holds `edit_posts`, the capability that assigns them. Any other taxonomy, or terms on another type, is `invalid`
 - **Text**: the save sanitizes with `kses` unless the person holds `unfiltered_html`, as that person's own save does
-- **Meta**: a key the custom fields screen shows (one not starting with `_`), or a protected key the extension's `[meta] keys` names and that is not WordPress's own bookkeeping (`_wp_*`, `_edit_*`, `_menu_item_*`, `_customize_*`, `_oembed_*`, `_encloseme`, `_pingme`), never user meta secrets. The featured image is `_thumbnail_id`, an image attachment's ID, as `set_post_thumbnail()` takes it
+- **Meta**: a key the custom fields screen shows (one not starting with `_`), or a protected key the extension's `[meta] keys` names and that is not WordPress's own bookkeeping (`_wp_*`, `_edit_*`, `_menu_item_*`, `_customize_*`, `_oembed_*`, `_encloseme`, `_pingme`), never user meta secrets. The featured image is `_thumbnail_id`, an image attachment's ID, as `set_post_thumbnail()` takes it. A key with a backslash or a control character is refused, as the write strips slashes after the check
 - **Hooks**: the write is HyScribe's `wp_insert_post()` (`hyscribe-write`), so `wp_insert_post_data`, `transition_post_status`, `{$status}_{$post_type}`, `save_post_{$post_type}`, `save_post`, `wp_insert_post` and `wp_after_insert_post` fire as for the person's own save
 
 ### Reading the source

@@ -2787,21 +2787,20 @@ impl hyscribe_ext::Site for Live {
 
     /// `wp_handle_sideload()` of bytes an extension holds, as `handle_upload`
     /// keeps a file of the request: the bytes' size against the upload limit,
-    /// the request's bounds and the user's `unfiltered_html` and
-    /// `unfiltered_upload`, the prefilter of a sideload, the real type, a
-    /// sanitized and numbered name.
+    /// the request's bounds, the prefilter of a sideload, the real type, a
+    /// sanitized and numbered name. Whoever is acting, it is held to what a
+    /// user without `unfiltered_html` and `unfiltered_upload` may send: the
+    /// bytes are the extension's, not theirs.
     fn sideload(
         &self,
         folder: &str,
         name: &str,
         bytes: Vec<u8>,
     ) -> Result<Result<hyscribe_ext::Stored, String>, Unkept> {
-        let (site, handle, uploads, _writer) = self.uploading()?;
-        let user = self.current();
-        let can = |cap: &str| user_can((&*site, handle.clone(), crate::now()), user, (cap, &[]));
+        let (site, _, uploads, _writer) = self.uploading()?;
         let who = crate::uploads::Who {
-            unfiltered_html: can("unfiltered_html"),
-            unfiltered_upload: can("unfiltered_upload"),
+            unfiltered_html: false,
+            unfiltered_upload: false,
         };
         self.counted(&site, bytes.len() as u64)?;
         let sent = crate::uploads::Sent::new(

@@ -3194,12 +3194,10 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 let logged_in = cookie(&cookies, &names.logged_in());
                 let installs = name == "update" && site.browser_install.is_some();
-                let deletes = name == "plugins"
-                    && site.browser_install.is_some()
-                    && delete::is_deletion(&asked);
-                let deletes_theme = name == "themes"
-                    && site.browser_install.is_some()
-                    && delete::is_theme_deletion(&asked);
+                let deletion = site
+                    .browser_install
+                    .as_deref()
+                    .zip(delete::asked_for(&admin, name, &asked));
                 let decides = name == "plugin-permissions";
                 let menus = name == "nav-menus";
                 if post && uploads::SCREENS.contains(&name) {
@@ -3207,15 +3205,19 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }
-                match hyscribe_admin::actions::admin(&admin, name, &asked, post) {
+                // A deletion checks for itself, below: past these checks only a
+                // save or a screen may follow.
+                let checked = match deletion {
+                    Some(_) => None,
+                    None => hyscribe_admin::actions::admin(&admin, name, &asked, post),
+                };
+                match checked {
                     Some(Err(refusal)) => return refused(reads.public(), refusal),
-                    // A plugin deletion the site answers itself, below.
-                    Some(Ok(())) if deletes || deletes_theme => {}
                     // The deletion's confirmation page, a screen.
                     Some(Ok(()))
                         if !post
                             && name == "users"
-                            && is_deletion(uri.query().unwrap_or_default()) => {}
+                            && hyscribe_admin::actions::action(name, &asked) == b"delete" => {}
                     Some(Ok(())) => match save(&mut admin, name, &asked) {
                         Saved::Done(saved) => {
                             let renewed = renewed_cookies(&reads, &names, logged_in, https);
@@ -3257,7 +3259,7 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }
-                if let Some(install) = site.browser_install.as_deref().filter(|_| deletes) {
+                if let Some((install, deletion)) = deletion {
                     let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
                     let canonical = String::from_utf8_lossy(&canonical).into_owned();
                     let request = Request {
@@ -3269,23 +3271,11 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     let client = std::str::from_utf8(&asking.ip)
                         .ok()
                         .and_then(|ip| ip.parse().ok());
-                    let answer = delete::plugins(&admin, install, (&asked, post), &request, client);
-                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
-                    return with_cookies(answer, renewed);
-                }
-                if let Some(install) = site.browser_install.as_deref().filter(|_| deletes_theme) {
-                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
-                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
-                    let request = Request {
-                        canonical: &canonical,
-                        origin: &origin,
-                        uri: &requested,
-                        browser: &browser,
+                    let delete = match deletion {
+                        delete::Deletion::Plugins => delete::plugins,
+                        delete::Deletion::Theme => delete::theme,
                     };
-                    let client = std::str::from_utf8(&asking.ip)
-                        .ok()
-                        .and_then(|ip| ip.parse().ok());
-                    let answer = delete::theme(&admin, install, (&asked, post), &request, client);
+                    let answer = delete(&admin, install, (&asked, post), &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }

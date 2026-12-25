@@ -117,26 +117,6 @@ impl Site for Few {
         });
         terms
     }
-
-    fn object_terms(&self, query: &TermQuery) -> Vec<TermOfObject> {
-        let mut objects = query.objects.clone();
-        objects.sort_unstable();
-        objects.dedup();
-        let of = |object: u64| {
-            let query = TermQuery {
-                objects: vec![object],
-                ..query.clone()
-            };
-            let rows = self.term_query(&query).into_iter();
-            rows.map(move |term| TermOfObject {
-                taxonomy: query.taxonomy.clone(),
-                taxonomy_id: term.id,
-                object,
-                term,
-            })
-        };
-        objects.into_iter().flat_map(of).collect()
-    }
 }
 
 /// `tag` on `site`'s page of `request`, the first post set up.

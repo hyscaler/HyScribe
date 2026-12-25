@@ -5,6 +5,7 @@
 //! subsystem shares.
 
 pub mod block_templates;
+pub mod form_errors;
 pub mod hooks;
 pub mod image_sizes;
 pub mod image_steps;

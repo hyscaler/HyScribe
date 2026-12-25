@@ -918,5 +918,14 @@ fn fix_comment_closers(text: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The messages an extension's answer refuses a form with
+/// ([`hyscribe_model::form_errors::refusals`]), each as `wp_kses_data()`
+/// leaves it: markup of a comment's kind, never script.
+pub fn refusal_messages(answer: &Value) -> Vec<String> {
+    let messages = hyscribe_model::form_errors::refusals(answer);
+    let kept = |message: Vec<u8>| String::from_utf8_lossy(&wp_kses_data(&message)).into_owned();
+    messages.into_iter().map(kept).collect()
+}
+
 #[cfg(test)]
 mod tests;

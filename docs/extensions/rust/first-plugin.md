@@ -168,7 +168,7 @@ The next sections show the lines of `register()`, which `init` calls, and the ca
     )?;
 ```
 
-The arguments are those of `register_post_type()`, as JSON. `has_archive` gives the archive, `show_in_rest` the REST route `wp/v2/hs_event`, and hs-admin lists the events with Quick Edit and the Trash. The block editor does not open for a plugin's own type yet, so events are written over REST. The name must be in `post_types` and may not be one of WordPress's own.
+The arguments are those of `register_post_type()`, as JSON. `has_archive` gives the archive, `show_in_rest` the REST route `wp/v2/hs_event`, and hs-admin lists the events with Quick Edit and the Trash. The block editor does not open for a plugin's own type, so events are written over REST. The name must be in `post_types` and may not be one of WordPress's own.
 
 ## 5. Hooks, plain and sensitive
 

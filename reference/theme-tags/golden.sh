@@ -22,6 +22,10 @@
 # then pages in levels (reference/theme-tags/pages.sql),
 # whose requests carry _tags=pages.
 #   reference/theme-tags/golden.sh [slug]   (default hello-elementor)
+# With `more` in place of the slug, records the calls of
+# reference/theme-tags/more.list with their arguments, in the state each of
+# its pages sets up, for Hello Elementor over media.sql and more.sql, into
+# theme-tags-more.tsv (more.php).
 # HYSCRIBE_PHP_HOST names the host the requests ask for (127.0.0.1:8081 on a
 # private port, where PHP answers as its home address says).
 # The theme is active through the options of each request
@@ -30,13 +34,19 @@
 # start from a fresh db.sh up (page views write) and reset it after.
 set -euo pipefail
 
-SLUG="${1:-hello-elementor}"
+RECORD="${1:-hello-elementor}"
+SLUG="$RECORD"
+PLUGIN=tags.php
+if [ "$RECORD" = more ]; then
+  SLUG=hello-elementor
+  PLUGIN=more.php
+fi
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
 BASE="${HYSCRIBE_PHP_BASE:-http://127.0.0.1:${HYSCRIBE_PHP_PORT:-8081}}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-OUT="$ROOT/crates/hyscribe-http/tests/golden/theme-tags-$SLUG.tsv"
+OUT="$ROOT/crates/hyscribe-http/tests/golden/theme-tags-$RECORD.tsv"
 MU=/var/www/html/wp-content/mu-plugins
 HOSTH=()
 [ -z "${HYSCRIBE_PHP_HOST:-}" ] || HOSTH=(-H "Host: $HYSCRIBE_PHP_HOST")
@@ -47,18 +57,20 @@ remove() {
   echo "DELETE FROM wp_posts WHERE ID BETWEEN 961 AND 966; DELETE FROM wp_comments WHERE comment_ID BETWEEN 961 AND 964; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 961 AND 981;
     DELETE FROM wp_terms WHERE term_id IN (961, 962, 963); DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id IN (961, 962, 963);
     DELETE FROM wp_term_relationships WHERE term_taxonomy_id IN (961, 962, 963) OR object_id IN (964, 965); DELETE FROM wp_options WHERE option_id IN (961, 962);
+    DELETE FROM wp_posts WHERE ID BETWEEN 780 AND 787; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 780 AND 784; DELETE FROM wp_terms WHERE term_id BETWEEN 781 AND 784;
+    DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id BETWEEN 791 AND 794; DELETE FROM wp_term_relationships WHERE term_taxonomy_id BETWEEN 791 AND 794;
     DELETE FROM wp_users WHERE ID BETWEEN 750 AND 752; DELETE FROM wp_usermeta WHERE umeta_id BETWEEN 750 AND 761;
     DELETE FROM wp_posts WHERE ID BETWEEN 750 AND 757; DELETE FROM wp_posts WHERE ID = 965 OR ID BETWEEN 970 AND 974 OR ID BETWEEN 980 AND 983; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 985 AND 990; UPDATE wp_options SET option_value = '0' WHERE option_name = 'wp_attachment_pages_enabled'; DELETE FROM wp_comments WHERE comment_ID = 963; UPDATE wp_term_taxonomy SET description = '' WHERE term_taxonomy_id = 1;" | sql
 }
 cleanup() {
   rm -f "$HEADERS" "$BODY"
   remove
-  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-options.php" "$MU/hyscribe-tags.php" "$MU/hyscribe-own.php"
+  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-options.php" "$MU/hyscribe-tags.php" "$MU/hyscribe-own.php" "$MU/hyscribe-more.list"
 }
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$MU"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-options.php" < "$ROOT/reference/pages/options.php"
-"$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-tags.php" < "$ROOT/reference/theme-tags/tags.php"
+"$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-tags.php" < "$ROOT/reference/theme-tags/$PLUGIN"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-own.php" < "$ROOT/reference/themes/own-callbacks.php"
 : > "$OUT"
 record() {
@@ -77,6 +89,17 @@ record() {
     fi
   done < "$list"
 }
+if [ "$RECORD" = more ]; then
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-more.list" < "$ROOT/reference/theme-tags/more.list"
+  sql < "$ROOT/reference/theme-tags/media.sql"
+  sql < "$ROOT/reference/theme-tags/more.sql"
+  PAGES=$(mktemp)
+  awk -F '\t' '$1 == "page" { printf "_case=%d\t%s\n", ++n, $2 }' "$ROOT/reference/theme-tags/more.list" > "$PAGES"
+  record "_tags=more&template=$SLUG&stylesheet=$SLUG" "$PAGES"
+  rm -f "$PAGES"
+  wc -l "$OUT"
+  exit
+fi
 record "template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/pages/default.list"
 sql < "$ROOT/reference/theme-tags/content.sql"
 record "_tags=content&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/pages/default.list"

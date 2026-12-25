@@ -95,6 +95,13 @@ pub struct Grants {
     /// names or `*.` patterns of [`host_pattern`], over HTTPS only (SDK
     /// 0.9, ADR 0034).
     pub redirect_hosts: BTreeSet<String>,
+    /// `[assets] remote_hosts`: the sites whose scripts and styles it may
+    /// load on its visitors' pages, exact names or `*.` patterns, over
+    /// HTTPS only (SDK 0.10, ADR 0040).
+    pub remote_hosts: BTreeSet<String>,
+    /// `[assets] remote_admin_hosts`: the same for hs-admin's screens, an
+    /// item of its own as such code runs with an administrator's session.
+    pub remote_admin_hosts: BTreeSet<String>,
     /// `[hooks] schedules`: the cron recurrences it adds to
     /// `wp_get_schedules()`, each `<name>=<seconds>` (SDK 0.9).
     pub schedules: BTreeSet<String>,
@@ -251,6 +258,9 @@ pub struct Grants {
     /// `[admin] dashboard_widgets`: the ids of the dashboard widgets it adds
     /// (SDK 0.9), never one of core's.
     pub dashboard_widgets: BTreeSet<String>,
+    /// `[admin] meta_boxes`: the post types whose editor shows its meta
+    /// boxes, one item each (SDK 0.10, ADR 0041).
+    pub meta_boxes: BTreeSet<String>,
     /// `[admin] bar_nodes`: the ids of the admin bar items it adds (SDK 0.9),
     /// never one of core's.
     pub bar_nodes: BTreeSet<String>,
@@ -944,6 +954,18 @@ pub(crate) const API_KEYS: &str = "woocommerce_api_keys";
 pub(crate) const API_KEYS_WORDS: &str =
     "WooCommerce REST API keys: their user acts in the wc/ and wc- namespaces";
 
+/// The hooks whose answer decides a check of a form's submission: an
+/// extension's refusal there is refused on the server by `hyscribe plugin
+/// grants <id> --refuse hooks.sensitive:<hook>`, so no manifest may require
+/// one, or an extension that faults could not be turned off from the server.
+pub(crate) const FORM_CHECKS: [&str; 5] = [
+    "authenticate",
+    "lostpassword_errors",
+    "lostpassword_post",
+    "pre_comment_on_post",
+    "registration_errors",
+];
+
 /// The hooks that change who is logged in, what they may do, what is
 /// filtered, or that see passwords, keys or mail; that can answer a REST
 /// request before its checks or replace what they, an upload's or a save's
@@ -953,10 +975,16 @@ const SENSITIVE: &[&str] = &[
     "authenticate",
     "determine_current_user",
     "heartbeat_received",
+    "login_form",
+    "login_form_bottom",
+    "login_form_middle",
+    "login_form_top",
     "login_head",
     "login_enqueue_scripts",
     "login_footer",
     "lostpassword_errors",
+    "lostpassword_form",
+    "lostpassword_post",
     "lostpassword_user_data",
     "map_meta_cap",
     "password_reset",
@@ -964,6 +992,7 @@ const SENSITIVE: &[&str] = &[
     "post_password_required",
     "pre_wp_mail",
     "pre_comment_approved",
+    "pre_comment_on_post",
     "preprocess_comment",
     "register_form",
     "script_loader_tag",
@@ -1302,6 +1331,26 @@ impl Grants {
                     .collect(),
             ),
             (
+                "Loads scripts and styles of other sites on its pages",
+                self.remote_hosts
+                    .iter()
+                    .map(|host| match host_pattern(host) {
+                        Some(domain) => format!("{host} (any one label under {domain})"),
+                        None => host.clone(),
+                    })
+                    .collect(),
+            ),
+            (
+                "Loads scripts and styles of other sites in hs-admin",
+                self.remote_admin_hosts
+                    .iter()
+                    .map(|host| match host_pattern(host) {
+                        Some(domain) => format!("{host} (any one label under {domain})"),
+                        None => host.clone(),
+                    })
+                    .collect(),
+            ),
+            (
                 "Sends requests to hosts the site names",
                 self.dynamic_hosts
                     .then(|| DYNAMIC_HOSTS.to_string())
@@ -1461,6 +1510,10 @@ impl Grants {
                 self.dashboard_widgets.iter().cloned().collect(),
             ),
             (
+                "Meta boxes it adds to the editors of",
+                self.meta_boxes.iter().cloned().collect(),
+            ),
+            (
                 "Admin bar items it adds",
                 self.bar_nodes.iter().cloned().collect(),
             ),
@@ -1545,6 +1598,12 @@ impl Grants {
         {
             return Err(format!(
                 "[http] redirect_hosts {entry} is not a host name of two labels or more or a * pattern of a domain"
+            ));
+        }
+        let remote = self.remote_hosts.iter().chain(&self.remote_admin_hosts);
+        if let Some(entry) = remote.clone().find(|entry| !redirect_entry(entry)) {
+            return Err(format!(
+                "[assets] remote_hosts {entry} is not a host name of two labels or more or a * pattern of a domain"
             ));
         }
         let named = self.actions.iter().chain(&self.filters);
@@ -2171,6 +2230,32 @@ impl Grants {
                 .any(|granted| host_matches(granted, &host))
     }
 
+    /// Whether `src`, the source of a script or style, is a file of another
+    /// site the extension may load: `https://` and a host of `[assets]
+    /// remote_hosts` (`remote_admin_hosts` on an hs-admin screen), read as
+    /// [`Grants::redirects_to`] reads a location, so a space, a control
+    /// character, a backslash, a quote or angle bracket, a byte past ASCII,
+    /// user information, a port, a fragment or an address in place of a name
+    /// refuses it whole. The path and query are not looked at, as only the
+    /// host decides whose code it is.
+    pub fn loads_from(&self, src: &str, admin: bool) -> bool {
+        let Some(rest) = src.strip_prefix("https://") else {
+            return false;
+        };
+        let plain = src.bytes().all(|b| {
+            (0x21..0x7f).contains(&b)
+                && !matches!(b, b'\\' | b'"' | b'\'' | b'<' | b'>' | b'`' | b'#')
+        });
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = authority.to_ascii_lowercase();
+        let granted = if admin {
+            &self.remote_admin_hosts
+        } else {
+            &self.remote_hosts
+        };
+        plain && redirect_name(&host) && granted.iter().any(|entry| host_matches(entry, &host))
+    }
+
     /// The post type `name`, to register or read.
     pub(crate) fn post_type(&self, name: &str) -> Result<(), String> {
         allow(self.post_types.contains(name), || {
@@ -2377,6 +2462,12 @@ impl Grants {
                 ));
             }
         }
+        // A post type's key: lower case letters, digits, `_` and `-`, 20 at most.
+        let type_key =
+            |kind: &&String| !((1..=20).contains(&kind.len()) && kind.bytes().all(known));
+        if let Some(kind) = self.meta_boxes.iter().find(type_key) {
+            return Err(format!("[admin] meta_boxes {kind} is not a post type"));
+        }
         let screen = |name: &&String| !CORE_SETTINGS_SCREENS.contains(&name.as_str());
         match self.core_settings.iter().find(screen) {
             Some(name) => Err(format!(
@@ -2390,6 +2481,13 @@ impl Grants {
     pub(crate) fn dashboard_widget(&self, id: &str) -> Result<(), String> {
         allow(self.dashboard_widgets.contains(id), || {
             format!("dashboard widget {id} is not in the manifest's [admin] dashboard_widgets")
+        })
+    }
+
+    /// The editor of the post type `kind` the manifest adds meta boxes to.
+    pub(crate) fn meta_box(&self, kind: &str) -> Result<(), String> {
+        allow(self.meta_boxes.contains(kind), || {
+            format!("post type {kind} is not in the manifest's [admin] meta_boxes")
         })
     }
 
@@ -2771,7 +2869,7 @@ fn kept(name: &str) -> bool {
 
 /// A path inside a folder: relative, no `..` or `.` step, no empty step,
 /// no backslash, colon or NUL.
-pub(crate) fn relative(path: &str) -> bool {
+pub fn relative(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
 }

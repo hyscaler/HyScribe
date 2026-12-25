@@ -19,7 +19,7 @@ mod strip;
 mod url;
 
 pub use css::safecss_filter_attr;
-pub use entities::{wp_kses_decode_entities, wp_kses_normalize_entities};
+pub use entities::{ENTITY_NAMES, wp_kses_decode_entities, wp_kses_normalize_entities};
 pub use escape::{
     esc_attr, esc_html, esc_textarea, sanitize_html_class, sanitize_key, wp_specialchars,
 };

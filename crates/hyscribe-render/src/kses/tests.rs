@@ -375,3 +375,84 @@ fn the_filter_picks_the_parser() {
         assert_eq!(run(20, falsy.clone(), false), sanitized, "{falsy:?}");
     }
 }
+
+/// `wp_kses_allowed_html()` of each context, the filter's answers, and the
+/// `form` core gives `post` when a filter allows `input` or `select`.
+#[test]
+fn allowed_html_follows_the_context_and_the_filter() {
+    let named = |context: &str| wp_kses_allowed_html(&Value::String(context.as_bytes().to_vec()));
+    let tags = |value: &Value| match value {
+        Value::Array(entries) => entries.len(),
+        _ => usize::MAX,
+    };
+    assert_eq!(tags(&named("data")), 14);
+    assert_eq!(named(""), named("data"));
+    assert_eq!(named("anything"), named("data"));
+    assert_eq!(tags(&named("strip")), 0);
+    assert_eq!(tags(&named("entities")), hyscribe_kses::ENTITY_NAMES.len());
+    assert!(tags(&named("post")) > 50);
+    assert_eq!(wp_kses_allowed_html(&Value::Bool(true)), named("post"));
+    assert_eq!(wp_kses_allowed_html(&Value::Int(0)), named("data"));
+    // A user's description lets a link carry `rel` and `target`.
+    for context in [
+        "user_description",
+        "pre_term_description",
+        "pre_user_description",
+    ] {
+        let Value::Array(entries) = named(context) else {
+            panic!("{context}");
+        };
+        let link = entries.iter().find(|(key, _)| key.to_php_string() == b"a");
+        let Some((_, Value::Array(link))) = link else {
+            panic!("{context}");
+        };
+        let link: Vec<_> = link.iter().map(|(key, _)| key.to_php_string()).collect();
+        assert_eq!(
+            link,
+            [&b"href"[..], b"title", b"rel", b"target"],
+            "{context}"
+        );
+    }
+    // An array is the list itself, and each answer goes through the filter.
+    let explicit = Value::Array(vec![(Key::String("b".into()), Value::Array(Vec::new()))]);
+    let (answered, fired) =
+        hyscribe_testkit::hooks::recorded(&[], || wp_kses_allowed_html(&explicit));
+    assert_eq!(answered, explicit);
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].0, "wp_kses_allowed_html");
+    // A filter that allows `input` without `form` gets core's `form` too.
+    let with_input = Value::Array(vec![(
+        Key::String("input".into()),
+        Value::Array(Vec::new()),
+    )]);
+    let (answered, fired) =
+        hyscribe_testkit::hooks::recorded(&[("wp_kses_allowed_html", with_input.clone())], || {
+            named("post")
+        });
+    // The second pass starts from core's list with `form` added.
+    assert_eq!((answered, fired.len()), (with_input.clone(), 2));
+    let Value::Array(second) = &fired[1].1 else {
+        panic!("{:?}", fired[1]);
+    };
+    assert!(tags(&fired[1].1) > 50);
+    assert_eq!(
+        second.last().map(|(key, _)| key.to_php_string()),
+        Some(b"form".to_vec())
+    );
+    // A filter that already has `form`, or neither, is left as it is.
+    let (answered, fired) =
+        hyscribe_testkit::hooks::recorded(&[("wp_kses_allowed_html", with_input)], || {
+            named("data")
+        });
+    assert_eq!(tags(&answered), 1);
+    assert_eq!(fired.len(), 1);
+    let form = Value::Array(vec![
+        (Key::String("input".into()), Value::Array(Vec::new())),
+        (Key::String("form".into()), Value::Array(Vec::new())),
+    ]);
+    let (answered, fired) =
+        hyscribe_testkit::hooks::recorded(&[("wp_kses_allowed_html", form.clone())], || {
+            named("post")
+        });
+    assert_eq!((answered, fired.len()), (form, 1));
+}

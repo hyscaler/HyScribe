@@ -578,16 +578,27 @@ fn post_action(site: &dyn ActionSite, asked: &Asked, post: bool) -> Option<Check
         body: Body::Page(title, message.into()),
     };
     let (get_id, post_id) = (asked.get("post"), asked.post("post_ID"));
-    if let (Some(get_id), Some(post_id)) = (get_id, post_id)
-        && get_id.to_int() != post_id.to_int()
-    {
-        return Some(Err(mismatch("A post ID mismatch has been detected.")));
-    }
+    let differ =
+        matches!((get_id, post_id), (Some(get), Some(post)) if get.to_int() != post.to_int());
     let id = get_id.or(post_id).map_or(0, Value::to_int);
     let found = u64::try_from(id)
         .ok()
         .filter(|&id| id != 0)
         .and_then(|id| site.post(id));
+    // `WP_Screen::get()` asks `use_block_editor_for_post()` first, which
+    // checks the meta box loader's nonce for a post it is not told to leave
+    // to an extension's editor, before `post.php`'s own checks.
+    if !differ
+        && asked.get("meta-box-loader").is_some()
+        && found.is_some()
+        && !crate::editor::replaced(u64::try_from(id).unwrap_or_default())
+        && let Err(refused) = admin_referer(site, asked, "meta-box-loader", "meta-box-loader-nonce")
+    {
+        return Some(Err(refused));
+    }
+    if differ {
+        return Some(Err(mismatch("A post ID mismatch has been detected.")));
+    }
     let given_type = asked.post("post_type");
     if let (Some(given), Some(found)) = (given_type, &found)
         && given.as_bytes() != Some(found.post_type.as_bytes())

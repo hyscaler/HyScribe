@@ -319,20 +319,31 @@ fn string_key(key: &[u8]) -> Key {
 
 /// `get_pagenum_link( $page )`, escaped, pretty or plain.
 pub(crate) fn pagenum(site: &dyn Site, request: &Request, page: u64) -> Vec<u8> {
+    esc_url(&pagenum_raw(site, request, page))
+}
+
+/// [`pagenum`] before `esc_url()`: `$result` of `get_pagenum_link()`, which
+/// its filter and `sanitize_url()` take.
+pub(crate) fn pagenum_raw(site: &dyn Site, request: &Request, page: u64) -> Vec<u8> {
     let home = site.home_url();
     let structure = site.option("permalink_structure").unwrap_or_default();
     let structure = String::from_utf8_lossy(&structure);
     Permalinks::new(&structure, "", "")
         .pagenum_link(&String::from_utf8_lossy(&home), &request.uri, page)
         .map_or_else(
-            || pagenum_link(request, &home, page),
-            |link| esc_url(link.as_bytes()),
+            || pagenum_link_raw(request, &home, page),
+            String::into_bytes,
         )
 }
 
 /// `get_pagenum_link( $page )` with plain permalinks: the request without
 /// `paged`, on the home URL, with `paged` set past the first page.
 pub(crate) fn pagenum_link(request: &Request, home: &[u8], page: u64) -> Vec<u8> {
+    esc_url(&pagenum_link_raw(request, home, page))
+}
+
+/// [`pagenum_link`] before `esc_url()`.
+fn pagenum_link_raw(request: &Request, home: &[u8], page: u64) -> Vec<u8> {
     let uri = remove_query_arg(&[b"paged"], &request.uri);
     let path = home_path(home);
     let uri = uri
@@ -344,12 +355,11 @@ pub(crate) fn pagenum_link(request: &Request, home: &[u8], page: u64) -> Vec<u8>
     let mut base = home.strip_suffix(b"/").unwrap_or(home).to_vec();
     base.push(b'/');
     base.extend_from_slice(uri.get(start..).unwrap_or_default());
-    let url = if page > 1 {
+    if page > 1 {
         add_query_arg(&[(b"paged", Some(page.to_string().as_bytes()))], &base)
     } else {
         base
-    };
-    esc_url(&url)
+    }
 }
 
 /// The path of the home URL, `parse_url( home_url() )['path'] ?? ''`.

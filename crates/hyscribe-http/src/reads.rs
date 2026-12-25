@@ -341,6 +341,28 @@ impl RenderSite for Reads<'_> {
         theme.map_or_else(Vec::new, Theme::styles)
     }
 
+    fn extension_block_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {
+        let theme = self.extension_theme();
+        theme.map_or_else(Vec::new, Theme::block_styles)
+    }
+
+    fn extension_styles_of(&self, handle: &str) -> Vec<hyscribe_render::head::classic::Link> {
+        let theme = self.extension_theme();
+        theme.map_or_else(Vec::new, |theme| theme.styles_of(handle))
+    }
+
+    fn block_assets_phase(&self, running: bool) {
+        if let Some(theme) = self.extension_theme() {
+            theme.set_block_assets(running);
+        }
+    }
+
+    fn enqueue_extension_assets(&self, styles: &[String], scripts: &[String], modules: &[String]) {
+        if let Some(theme) = self.extension_theme() {
+            theme.enqueue_all((styles, scripts, modules));
+        }
+    }
+
     fn insert_navigation_fallback(&self, title: &[u8], name: &[u8], content: &[u8]) {
         write(self.site, self, Write::Navigation(title, name, content));
     }
@@ -412,6 +434,15 @@ impl RenderSite for Reads<'_> {
 
     fn is_admin(&self) -> bool {
         self.admin
+    }
+
+    fn can_manage_options(&self) -> bool {
+        self.viewer_can("manage_options", 0)
+    }
+
+    fn html5_supports(&self, kind: &str) -> bool {
+        let running = self.site.running.as_ref();
+        running.is_some_and(|running| running.theme.html5_supports(kind))
     }
 
     fn viewer(&self) -> hyscribe_model::Viewer {
@@ -524,9 +555,14 @@ impl RenderSite for Reads<'_> {
         post: &Post,
         previous: bool,
         terms: Option<(&str, &[u64])>,
+        excluded: &[u64],
         statuses: &[StatusFilter],
     ) -> Option<Post> {
-        self.wait(self.site.db.adjacent_post(post, previous, terms, statuses))
+        let found = self
+            .site
+            .db
+            .adjacent_post(post, previous, terms, excluded, statuses);
+        self.wait(found)
     }
 
     fn comments(&self, post_id: u64) -> Vec<Comment> {
@@ -553,6 +589,10 @@ impl RenderSite for Reads<'_> {
 
     fn term_posts(&self, taxonomy: &str) -> Vec<(u64, u64)> {
         self.wait(self.site.db.term_posts(taxonomy))
+    }
+
+    fn multi_author(&self) -> bool {
+        self.wait(self.site.db.multi_author())
     }
 
     fn has_published_posts(&self) -> bool {

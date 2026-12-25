@@ -129,6 +129,8 @@ hyscribe_sdk::callbacks! {
         Superglobals => superglobals_round,
         Form => form_route,
         Scripts => scripts,
+        BlockAssets => block_assets_hook,
+        PreRender => pre_render,
         Block => block,
         CardRender => card,
         BlockContext => block_context,
@@ -206,6 +208,15 @@ hyscribe_sdk::callbacks! {
         NotesFlush => notes_flush,
         LoginScripts => login_scripts,
         RegisterForm => register_form_mark,
+        CheckField => check_field,
+        CheckTop => check_top,
+        CheckMiddle => check_middle,
+        CheckBottom => check_bottom,
+        CheckLogin => check_login,
+        CheckLost => check_lost,
+        CheckComment => check_comment,
+        CheckLow => check_low,
+        CheckRead => check_read,
         FooterNineteen => footer_nineteen,
         FooterTwentyOne => footer_twenty_one,
         ScriptsFive => scripts_five,
@@ -240,6 +251,7 @@ hyscribe_sdk::callbacks! {
         BulkBox => bulk_box,
         LifeLoaded => life_loaded,
         LifeWp => life_wp,
+        LifeRest => life_rest,
         LifeShutdown => life_shutdown,
         LifeShutdown0 => life_shutdown0,
         Users => users_round,
@@ -271,6 +283,10 @@ hyscribe_sdk::callbacks! {
         Keep => keep_round,
         Nothing => nothing,
         Gone => gone,
+        BoxPrint => box_print,
+        BoxesAdd => boxes_add,
+        BoxesAddPage => boxes_add_page,
+        BoxesSave => boxes_save,
     }
 }
 
@@ -793,6 +809,109 @@ fn notes_flush(_: Vec<Value>) -> Answer {
 
 fn login_scripts(_: Vec<Value>) -> Answer {
     text("<!--ext-login_enqueue_scripts-->".into())
+}
+
+/// The field a CAPTCHA extension prints in the login, lost password and
+/// comment forms (the `checks` state).
+fn check_field(_: Vec<Value>) -> Answer {
+    text("<p class=\"ext-check\"><input type=\"text\" name=\"ext_check\" value=\"\" /></p>\n".into())
+}
+
+/// The markup `wp_login_form()` has so far, then a mark.
+fn check_part(args: &[Value], part: &str) -> Answer {
+    text(format!("{}<!--ext-login_form_{part}-->", first(args)))
+}
+
+fn check_top(args: Vec<Value>) -> Answer {
+    check_part(&args, "top")
+}
+
+fn check_middle(args: Vec<Value>) -> Answer {
+    check_part(&args, "middle")
+}
+
+fn check_bottom(args: Vec<Value>) -> Answer {
+    check_part(&args, "bottom")
+}
+
+/// Why the posted `ext_check` is refused: none when it is `ok`.
+fn check_refusal() -> Result<Option<&'static str>, String> {
+    let post = superglobals::post().map_err(why)?;
+    Ok(match json_field(&post, "ext_check").as_deref() {
+        None => Some("The check is missing."),
+        Some("ok") => None,
+        Some(_) => Some("The check failed."),
+    })
+}
+
+/// `authenticate` at 30: refuses a sign in with no right answer, and says
+/// nothing otherwise. It is handed the user core decided on so far.
+fn check_login(args: Vec<Value>) -> Answer {
+    let given = args.first().cloned().unwrap_or(Value::Null);
+    let decided = matches!(&given, Value::Json(json) if json.contains("\"errors\""));
+    let username = args.get(1).and_then(Value::text).unwrap_or_default();
+    if decided || username.is_empty() {
+        return Ok(given);
+    }
+    match check_refusal()? {
+        Some(reason) => {
+            let error = format!("<strong>Error:</strong> {reason}");
+            Ok(Value::Json(format!(
+                "{{\"errors\":{{\"ext_check\":[{}]}},\"error_data\":[]}}",
+                json::string(&error)
+            )))
+        }
+        None => Ok(given),
+    }
+}
+
+/// `lostpassword_errors`: adds the refusal to the errors core found.
+fn check_lost(args: Vec<Value>) -> Answer {
+    let given = args.first().cloned().unwrap_or(Value::Null);
+    match (&given, check_refusal()?) {
+        (Value::Json(json), _) if json.contains("\"errors\":{\"") => Ok(given),
+        (_, Some(reason)) => {
+            let error = format!("<strong>Error:</strong> {reason}");
+            Ok(Value::Json(format!(
+                "{{\"errors\":{{\"ext_check\":[{}]}},\"error_data\":[]}}",
+                json::string(&error)
+            )))
+        }
+        _ => Ok(given),
+    }
+}
+
+/// `pre_comment_on_post` in the `checks-low` state: a refusal with a status
+/// below 400, which the host does not take.
+fn check_low(_: Vec<Value>) -> Answer {
+    admin::wp_die("Too gentle.", "Comment Submission Failure", 200).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `authenticate` and `lostpassword_errors` in the `checks-read` state: an
+/// error whose message is what the extension reads of the request.
+fn check_read(args: Vec<Value>) -> Answer {
+    let (username, password) = (args.get(1), args.get(2));
+    let referer = superglobals::server("HTTP_REFERER").map_err(why)?;
+    let referer = String::from_utf8_lossy(&referer.unwrap_or_default()).into_owned();
+    let seen = format!(
+        "post={} get={} request={} referer={referer} args={username:?} {password:?}",
+        superglobals::post().map_err(why)?,
+        superglobals::get().map_err(why)?,
+        superglobals::request().map_err(why)?,
+    );
+    Ok(Value::Json(format!(
+        "{{\"errors\":{{\"ext_read\":[{}]}},\"error_data\":[]}}",
+        json::string(&seen)
+    )))
+}
+
+/// `pre_comment_on_post`: refuses a comment with no right answer.
+fn check_comment(_: Vec<Value>) -> Answer {
+    if let Some(reason) = check_refusal()? {
+        admin::wp_die(reason, "Comment Submission Failure", 403).map_err(why)?;
+    }
+    Ok(Value::Null)
 }
 
 fn register_form_mark(_: Vec<Value>) -> Answer {
@@ -1630,7 +1749,14 @@ fn body_class(args: Vec<Value>) -> Answer {
                 vec![format!("ext-list-{}", who_lists())]
             } else if matches!(
                 on,
-                "keep" | "keep-folder" | "keep-media" | "keep-parent" | "keep-forged" | "keep-repeat"
+                "keep"
+                    | "keep-folder"
+                    | "keep-media"
+                    | "keep-parent"
+                    | "keep-forged"
+                    | "keep-repeat"
+                    | "keep-sideload"
+                    | "keep-sideload-filtered"
             ) {
                 vec![format!("ext-kept-{}", keep(on))]
             } else {
@@ -1817,6 +1943,76 @@ fn interactivity_round(_: Vec<Value>) -> Answer {
     ])
 }
 
+/// A stylesheet of the `blockassets` state, `version` 1.0.
+fn block_style(handle: &str, src: &str) -> Asset {
+    Asset {
+        kind: AssetKind::Style,
+        handle: handle.into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: Some("1.0".into()),
+        placement: String::new(),
+    }
+}
+
+/// `enqueue_block_assets` while `ext_hooks` is `blockassets`: two
+/// stylesheets, the second small enough to be inlined, and a footer script.
+fn block_assets_hook(_: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("blockassets") {
+        return Ok(Value::Null);
+    }
+    let run = || -> Result<(), SdkError> {
+        let style = AssetKind::Style;
+        assets::register(&block_style("ext-ba-common", "css/ba-common.css"))?;
+        assets::enqueue(style, "ext-ba-common")?;
+        assets::register(&block_style("ext-ba-small", "css/ba-small.css"))?;
+        assets::add_data(style, "ext-ba-small", "path", "css/ba-small.css")?;
+        assets::enqueue(style, "ext-ba-small")?;
+        assets::register(&Asset {
+            kind: AssetKind::Script,
+            handle: "ext-ba".into(),
+            src: "js/ba.js".into(),
+            deps: Vec::new(),
+            version: Some("1.0".into()),
+            placement: "true".into(),
+        })?;
+        assets::enqueue(AssetKind::Script, "ext-ba")
+    };
+    run().map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `wp_enqueue_scripts` while `ext_hooks` is `blockassets`: a stylesheet
+/// that prints after the block assets'.
+fn block_late() -> Result<(), SdkError> {
+    assets::register(&block_style("ext-ba-late", "css/ba-late.css"))?;
+    assets::enqueue(AssetKind::Style, "ext-ba-late")
+}
+
+/// `pre_render_block` while `ext_hooks` is `blockassets`: the block
+/// `hyscribe-test/assets` labelled `replaced` is answered with a line
+/// naming its parent block.
+fn pre_render(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("blockassets") {
+        return Ok(Value::Null);
+    }
+    let block = json_of(args.get(1));
+    let named = member(&block, "blockName").replace("\\/", "/") == "\"hyscribe-test/assets\"";
+    let replaced = member(member(&block, "attrs"), "label") == "\"replaced\"";
+    if !(named && replaced) {
+        return Ok(Value::Null);
+    }
+    let parent = json_of(args.get(2));
+    let parent = member(&parent, "name").replace("\\/", "/");
+    let parent = match parent.trim_matches('"') {
+        "" => "none",
+        name => name,
+    };
+    Ok(Value::Text(format!(
+        "<p class=\"ext-pre\">replaced in {parent}</p>"
+    )))
+}
+
 /// `wp_enqueue_scripts` while `ext_hooks` is `scripts`: the PHP plugin's
 /// scripts, a config printed before one as Elementor prints its own, and
 /// its stylesheets, an RTL one that needs another among them.
@@ -1834,6 +2030,7 @@ fn scripts(_: Vec<Value>) -> Answer {
         Some("interactivity" | "interactivity-visitor") => {
             return seeded().map(|()| Value::Null).map_err(why);
         }
+        Some("blockassets") => return block_late().map(|()| Value::Null).map_err(why),
         _ => return Ok(Value::Null),
     }
     let register = |handle: &str, src: &str, deps: &[&str], version: Option<&str>, footer: bool| {
@@ -2067,6 +2264,7 @@ fn admin_print(markup: String) -> Answer {
 /// `wp_safe_redirect()` while `ext_hooks` asks for one.
 fn load_page(_: Vec<Value>) -> Answer {
     let answered = match switched().as_deref() {
+        Some("help") => return help_round(),
         Some("forms") => return forms_load(),
         Some("files") => return files_load(),
         Some("settings-errors") => return settings_errors_round(),
@@ -4525,6 +4723,15 @@ fn keep(mode: &str) -> String {
                     Err(error) => format!("sdk {error:?}"),
                 }
             }
+            "keep-sideload" | "keep-sideload-filtered" => {
+                let name = file_field(&files, tmp, "name");
+                let bytes = superglobals::uploaded(tmp).unwrap_or_default();
+                match uploads::sideload("ext_uploads", &name, &bytes) {
+                    Ok(Ok(json)) => json,
+                    Ok(Err(error)) => format!("error {error}"),
+                    Err(error) => format!("sdk {error:?}"),
+                }
+            }
             _ => {
                 let folder = if mode == "keep-folder" { "ext_uploads" } else { "" };
                 match uploads::handle_upload(tmp, folder) {
@@ -4536,6 +4743,16 @@ fn keep(mode: &str) -> String {
         })
         .collect();
     masked(&shown.join(" ; ").replace("\\/", "/"), &upload_field("baseurl"))
+}
+
+/// The text of `field` of the file of `files` (`$_FILES` as JSON) whose
+/// `tmp_name` is `tmp`: the last `"field":"` before it.
+fn file_field(files: &str, tmp: &str, field: &str) -> String {
+    let at = files.find(&format!("\"tmp_name\":\"{tmp}\"")).unwrap_or(0);
+    let head = &files[..at];
+    let key = format!("\"{field}\":\"");
+    let start = head.rfind(&key).map_or(0, |at| at + key.len());
+    head[start..].split('"').next().unwrap_or_default().to_string()
 }
 
 /// `ext_uploads`: the files of the request, kept as the mode its argument
@@ -4620,12 +4837,30 @@ fn shortcode(args: Vec<Value>) -> Answer {
     if atts.contains("\"ctx\":") {
         return shortcode_context().map_err(why);
     }
+    // `[ext grow=<MiB>]`: grows its memory by that much.
+    if let Some(mib) = atts.split("\"grow\":\"").nth(1).and_then(|rest| rest.split('"').next()) {
+        let mib = Value::Int(mib.parse().unwrap_or_default());
+        return grow(vec![mib]);
+    }
+    // `[ext nest]...[/ext]`: its content expanded by the host, `[ext]` in it too.
+    if atts.contains("\"nest\":") {
+        let inner = format::do_shortcode(&content_text(args.get(1)));
+        return inner.map(|inner| Value::Text(format!("<u>{inner}</u>"))).map_err(why);
+    }
     // `[ext img="<id>"]`: an attachment's image, made where it runs.
     let image = atts.split("\"img\":\"").nth(1).and_then(|rest| rest.split('"').next());
     if let Some(id) = image.and_then(|id| id.parse().ok()) {
         return attachments::image(id, Size::Named("full"), &[]).map(Value::Text).map_err(why);
     }
     text(format!("<b class=\"ext-code\">{atts}|{content}|{tag}</b>"))
+}
+
+/// The text of a shortcode's content argument, empty when it has none.
+fn content_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Text(text)) => text.clone(),
+        _ => String::new(),
+    }
 }
 
 /// `[ext ctx]`: what a shortcode reads of where it renders, as contact
@@ -6145,6 +6380,8 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &hyscribe_sdk::users::get_user_by_email("a"),
         &reads::taxonomy_exists("category"),
         &reads::taxonomy_exists("nav_menu"),
+        &context::get("is_taxonomy_hierarchical", &[Value::Text("category".into())]),
+        &context::get("is_taxonomy_hierarchical", &[Value::Text("nav_menu".into())]),
         &reads::get_taxonomy("ext_kind"),
         &reads::get_taxonomy("nav_menu"),
         &reads::get_term_by("slug", &Value::Text("a".into()), "category"),
@@ -6671,11 +6908,12 @@ fn front_hooks() -> Result<(), SdkError> {
     hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)?;
     hooks::on_action("wp_loaded", Cb::LifeLoaded, 10, 0)?;
     hooks::on_action("wp", Cb::LifeWp, 10, 0)?;
+    hooks::on_action("rest_api_init", Cb::LifeRest, 10, 0)?;
     hooks::on_action("shutdown", Cb::LifeShutdown, 10, 0)?;
     hooks::on_action("shutdown", Cb::LifeShutdown0, 0, 0)
 }
 
-/// `wp_loaded`, `wp` and `shutdown` while the query var `ext_life` is set
+/// `wp_loaded`, `rest_api_init`, `wp` and `shutdown` while the query var `ext_life` is set
 /// (`$_GET` in PHP): the hooks fired so far are counted into the option
 /// `ext_life`, a line for each hook it hears; `loaded` or `wp` as its value
 /// ends the request there with a redirect, and `answers` logs what an
@@ -6705,6 +6943,7 @@ fn life(hook: &str) -> Answer {
     let names = [
         "init",
         "wp_loaded",
+        "rest_api_init",
         "parse_request",
         "send_headers",
         "wp",
@@ -6770,6 +7009,10 @@ fn life_loaded(_: Vec<Value>) -> Answer {
 
 fn life_wp(_: Vec<Value>) -> Answer {
     life("wp")
+}
+
+fn life_rest(_: Vec<Value>) -> Answer {
+    life("rest_api_init")
 }
 
 /// `shutdown` at priority 0, as WooCommerce sends its cart cookies from it:
@@ -7057,6 +7300,8 @@ fn late(_: Vec<Value>) -> Answer {
         &hooks::on_filter("the_content", Cb::Content, 10, 1),
         &content::register_post_type("ext_item", "{}"),
         &content::register_taxonomy("ext_kind", &["ext_item".into()], "{}"),
+        &content::add_post_type_support("ext_item", "excerpt"),
+        &content::remove_post_type_support("ext_item", "title"),
         &meta::register(ObjectKind::Post, "ext_item", "_ext", "{}"),
         &rest::route("ext/v1", "/late", &["GET"], Cb::Route, Cb::Permission, "{}"),
         &shortcodes::register("ext", Cb::Shortcode),
@@ -7914,6 +8159,7 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(
             r#"{"tax_query":[{"taxonomy":"secret_tax","terms":[1]},"x"]}"#,
         )),
+        &ids(raw_query::posts(r#"{"time":1}"#)),
         &post(1),
         &post(3),
         &post(9),
@@ -8659,6 +8905,114 @@ fn admin_surfaces() -> Result<(), SdkError> {
     hooks::on_action("load-options-permalink.php", Cb::PermalinkSave, 10, 0)
 }
 
+/// The help tabs and sidebar of its page in the `help` state of `ext_hooks`
+/// (SDK 0.10), then what each call answers in `ext_ran`: the tabs out of
+/// order, one replacing another, one with an id to sanitise, one with no
+/// title, and one past the size a tab holds.
+fn help_round() -> Answer {
+    let tab = |id: &str, title: &str, text: &str, priority: i32| {
+        admin::add_help_tab(id, title, &format!("<p>{text}</p>"), priority)
+    };
+    let sidebar = "<p><strong>For more information:</strong></p><p>Ext sidebar</p>";
+    ran(&[
+        &tab("ext-late", "Late <b>Tab</b>", "Late", 20),
+        &tab("ext-overview", "Overview", "First overview", 10),
+        &tab("ext-early", "Early", "Early", 5),
+        &tab("ext overview!", "Stripped id", "Stripped", 1),
+        &tab("ext-overview", "Overview", "Second overview", 10),
+        &tab("ext-untitled", "", "Untitled", 1),
+        &tab("ext-same", "Same priority", "Same", 20),
+        &admin::set_help_sidebar("<p>Replaced</p>"),
+        &admin::set_help_sidebar(sidebar),
+        &admin::add_help_tab("ext-large", "Large", &"x".repeat((64 << 10) + 1), 10),
+    ])
+}
+
+/// The meta boxes in the `on` state of `ext_boxes` (SDK 0.10): two in each
+/// context of the post editor, those of `init` and those its
+/// `add_meta_boxes` callbacks add.
+fn meta_boxes_init() -> Result<(), SdkError> {
+    let posts = ["post".to_string()];
+    let both = ["post".to_string(), "page".to_string()];
+    admin::add_meta_box("ext_box_side", "Ext <em>Side</em> Box", Cb::BoxPrint, &posts, ("side", "high"))?;
+    admin::add_meta_box("ext_box_normal", "Ext Normal Box", Cb::BoxPrint, &both, ("normal", ""))?;
+    // A box whose id core has, and one nobody granted.
+    let _ = admin::add_meta_box("submitdiv", "Core", Cb::BoxPrint, &both, ("side", ""));
+    let _ = admin::add_meta_box("ext_box_secret", "Secret", Cb::BoxPrint, &["secret".to_string()], ("side", ""));
+    hooks::on_action("add_meta_boxes", Cb::BoxesAdd, 10, 2)?;
+    hooks::on_action("add_meta_boxes_page", Cb::BoxesAddPage, 10, 1)?;
+    hooks::on_action("save_post", Cb::BoxesSave, 10, 3)
+}
+
+/// `add_meta_boxes`: a box in the advanced context for both editors, and one
+/// that is taken down again, which only its own can be.
+fn boxes_add(args: Vec<Value>) -> Answer {
+    let both = ["post".to_string(), "page".to_string()];
+    admin::add_meta_box("ext_box_late", "Ext Late Box", Cb::BoxPrint, &both, ("advanced", "low")).map_err(why)?;
+    admin::add_meta_box("ext_box_adv", "Ext Advanced Box", Cb::BoxPrint, &both, ("advanced", "default")).map_err(why)?;
+    admin::add_meta_box("ext_box_gone", "Gone", Cb::BoxPrint, &both, ("normal", "")).map_err(why)?;
+    admin::remove_meta_box("ext_box_gone", &both, "normal").map_err(why)?;
+    // Core's own cannot be taken down, and the hook is not a place to add to a screen it is not.
+    let _ = admin::remove_meta_box("submitdiv", &both, "side");
+    let kind = args.first().and_then(Value::text).unwrap_or_default();
+    admin::add_meta_box("ext_box_normal_core", "Ext Core Box", Cb::BoxPrint, &[kind.to_string()], ("normal", "core")).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `add_meta_boxes_page`: a second box for the side of a page's editor.
+fn boxes_add_page(_: Vec<Value>) -> Answer {
+    let pages = ["page".to_string()];
+    admin::add_meta_box("ext_box_page_side", "Ext Page Box", Cb::BoxPrint, &pages, ("side", "low")).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// What a box prints: a text field, the saved value, and its own nonce.
+fn box_print(args: Vec<Value>) -> Answer {
+    let post = match args.first() {
+        Some(Value::Int(id)) => u64::try_from(*id).unwrap_or_default(),
+        _ => 0,
+    };
+    let id = args.get(1).and_then(Value::text).unwrap_or_default();
+    if id == "ext_box_adv" && matches!(options::get("ext_boxes"), Ok(Some(Value::Text(mode))) if mode == "fault") {
+        return Err("this box fails".into());
+    }
+    let key = format!("_{id}");
+    let kept = match meta::get(ObjectKind::Post, post, &key).map(|values| values.into_iter().next()) {
+        Ok(Some(Value::Text(kept))) => kept,
+        _ => String::new(),
+    };
+    let nonce = auth::create_nonce(&format!("ext_box_{id}"));
+    let value = format::esc_attr(&kept);
+    text(format!(
+        "<p>Box {id} of post {post}</p><input type=\"hidden\" name=\"{id}_nonce\" value=\"{nonce}\" /><input type=\"text\" name=\"{id}\" value=\"{value}\" />"
+    ))
+}
+
+/// `save_post`: each box's field, kept in the post's meta when its nonce
+/// and the user's capability check out, as the PHP plugin keeps them.
+fn boxes_save(args: Vec<Value>) -> Answer {
+    let id = match args.first() {
+        Some(Value::Int(id)) => u64::try_from(*id).unwrap_or_default(),
+        _ => 0,
+    };
+    let revision = matches!(args.get(1), Some(Value::Json(post)) if post.contains(r#""post_type":"revision""#));
+    if revision || !auth::can("edit_post", &[Value::Int(i64::try_from(id).unwrap_or_default())]) {
+        return Ok(Value::Null);
+    }
+    let post = superglobals::post().map_err(why)?;
+    for name in ["ext_box_side", "ext_box_normal", "ext_box_late", "ext_box_adv", "ext_box_normal_core", "ext_box_page_side"] {
+        let (Some(nonce), Some(value)) = (json_field(&post, &format!("{name}_nonce")), json_field(&post, name)) else {
+            continue;
+        };
+        if auth::verify_nonce(&nonce, &format!("ext_box_{name}")) != 0 {
+            // Post meta takes slashed data, as `$_POST` is in PHP.
+            let slashed = value.replace('\\', "\\\\").replace('\'', "\\'").replace('"', "\\\"");
+            meta::update(ObjectKind::Post, id, &format!("_{name}"), &Value::Text(slashed), None).map_err(why)?;
+        }
+    }
+    Ok(Value::Null)
+}
+
 /// The `file` state's pages: one named like a file (SDK 0.9), shown to
 /// those with either capability, whose load action answers an export as a
 /// download.
@@ -9111,6 +9465,30 @@ impl Plugin for Guest {
             hooks::on_action("login_enqueue_scripts", Cb::LoginScripts, 10, 0).map_err(why)?;
             hooks::on_action("register_form", Cb::RegisterForm, 10, 0).map_err(why)?;
         }
+        if switched().as_deref() == Some("checks") {
+            for hook in ["login_form", "lostpassword_form", "comment_form"] {
+                hooks::on_action(hook, Cb::CheckField, 10, 0).map_err(why)?;
+            }
+            for (hook, callback) in [
+                ("login_form_top", Cb::CheckTop),
+                ("login_form_middle", Cb::CheckMiddle),
+                ("login_form_bottom", Cb::CheckBottom),
+            ] {
+                hooks::on_filter(hook, callback, 10, 2).map_err(why)?;
+            }
+            hooks::on_filter("authenticate", Cb::CheckLogin, 30, 3).map_err(why)?;
+            hooks::on_filter("lostpassword_errors", Cb::CheckLost, 10, 2).map_err(why)?;
+            hooks::on_action("pre_comment_on_post", Cb::CheckComment, 10, 1).map_err(why)?;
+        }
+        match switched().as_deref() {
+            Some("checks-fault") => hooks::on_filter("authenticate", Cb::Trap, 30, 3).map_err(why)?,
+            Some("checks-low") => hooks::on_action("pre_comment_on_post", Cb::CheckLow, 10, 1).map_err(why)?,
+            Some("checks-read") => {
+                hooks::on_filter("authenticate", Cb::CheckRead, 30, 3).map_err(why)?;
+                hooks::on_filter("lostpassword_errors", Cb::CheckRead, 10, 2).map_err(why)?;
+            }
+            _ => {}
+        }
         if switched().as_deref() == Some("scripts-tagged") {
             hooks::on_filter("script_loader_tag", Cb::Traced, 10, 3).map_err(why)?;
         }
@@ -9133,6 +9511,8 @@ impl Plugin for Guest {
         hooks::on_action("save_post_ext_item", Cb::Saved, 10, 3).map_err(why)?;
         hooks::on_action("comment_post", Cb::ReviewRating, 1, 1).map_err(why)?;
         hooks::on_action("wp_enqueue_scripts", Cb::Scripts, 10, 0).map_err(why)?;
+        hooks::on_action("enqueue_block_assets", Cb::BlockAssets, 10, 0).map_err(why)?;
+        hooks::on_filter("pre_render_block", Cb::PreRender, 10, 3).map_err(why)?;
         for (hook, callback) in [
             ("admin_enqueue_scripts", Cb::AdminEnqueue),
             ("enqueue_block_editor_assets", Cb::EditorEnqueue),
@@ -9231,6 +9611,9 @@ impl Plugin for Guest {
             content::register_post_type("ext_item", item).map_err(why)?;
             let note = r#"{"supports":["title","editor","revisions"]}"#;
             content::register_post_type("ext_note", note).map_err(why)?;
+            // A feature added and taken off again leaves the type as it was.
+            content::add_post_type_support("ext_note", "excerpt").map_err(why)?;
+            content::remove_post_type_support("ext_note", "excerpt").map_err(why)?;
         }
         // The post type an option names, as CPT UI registers its stored types.
         if let Ok(Some(Value::Text(stored))) = options::get("ext_types") {
@@ -9319,6 +9702,7 @@ impl Plugin for Guest {
         blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/single", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/live", Some(Cb::Live.into())).map_err(why)?;
+        blocks::register("blocks/assets", None).map_err(why)?;
         hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
         hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
         let name = "hooked_block_hyscribe-test/hooked";
@@ -9332,6 +9716,9 @@ impl Plugin for Guest {
         }
         if switched().as_deref() == Some("file") {
             file_pages().map_err(why)?;
+        }
+        if matches!(options::get("ext_boxes"), Ok(Some(_))) {
+            meta_boxes_init().map_err(why)?;
         }
         let answered = in_init();
         if answered == IN_INIT {

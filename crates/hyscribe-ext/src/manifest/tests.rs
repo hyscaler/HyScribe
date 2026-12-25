@@ -944,6 +944,45 @@ fn redirect_hosts_need_sdk_0_10() {
     assert!(refused(&bad).contains("redirect_hosts localhost"));
 }
 
+/// `[assets] remote_hosts` and `remote_admin_hosts` (SDK 0.10): scripts and
+/// styles of other sites, each for its kind of page, refused for an earlier
+/// SDK and for a host that is no name.
+#[test]
+fn remote_asset_hosts_need_sdk_0_10() {
+    let text = "[assets]\nremote_hosts = ['cdn.example.com']\nremote_admin_hosts = ['*.admin.example.org']\n";
+    let on = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    let manifest = Manifest::parse(on.as_bytes()).unwrap();
+    assert!(
+        manifest
+            .grants
+            .loads_from("https://cdn.example.com/a.js", false)
+    );
+    assert!(
+        !manifest
+            .grants
+            .loads_from("https://cdn.example.com/a.js", true)
+    );
+    assert!(
+        manifest
+            .grants
+            .loads_from("https://x.admin.example.org/a.js", true)
+    );
+    for key in ["remote_hosts", "remote_admin_hosts"] {
+        let early = plugin(&format!("[assets]\n{key} = ['cdn.example.com']\n"))
+            .replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+        assert_eq!(
+            refused(&early),
+            "[assets] remote_hosts needs SDK 0.10 or later"
+        );
+    }
+    let bad = plugin("[assets]\nremote_hosts = ['localhost']\n")
+        .replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    assert!(refused(&bad).contains("remote_hosts localhost"));
+    let unknown =
+        plugin("[assets]\nhosts = ['a.example.com']\n").replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    assert!(!refused(&unknown).is_empty());
+}
+
 /// `[comments] client` (SDK 0.10) asks for the commenter's IP address in the
 /// comment filters; an earlier SDK refuses it, and `pre_comment_approved`
 /// is a sensitive hook, named under `[hooks] sensitive` only.
@@ -990,4 +1029,23 @@ fn comment_status_and_sideload_need_sdk_0_10() {
         let manifest = Manifest::parse(off.as_bytes()).unwrap();
         assert!(!manifest.grants.comment_status && !manifest.grants.upload_sideload);
     }
+}
+
+/// A form's check can always be turned off from the server, so no manifest
+/// requires the hook that decides one.
+#[test]
+fn a_form_check_is_never_required() {
+    for hook in crate::grants::FORM_CHECKS {
+        let text =
+            format!("requires = ['hooks.sensitive:{hook}']\n[hooks]\nsensitive = ['{hook}']\n");
+        let text = plugin(&text).replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+        let why = format!(
+            "[extension] requires hooks.sensitive:{hook}, which the server must always be able to refuse"
+        );
+        assert_eq!(refused(&text), why, "{hook}");
+    }
+    let text =
+        plugin("requires = ['hooks.sensitive:login_head']\n[hooks]\nsensitive = ['login_head']\n");
+    let text = text.replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert!(Manifest::parse(text.as_bytes()).is_ok());
 }

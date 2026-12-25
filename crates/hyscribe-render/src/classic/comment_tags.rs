@@ -245,7 +245,7 @@ impl Classic {
         let more = text(2, more_default);
         let none = text(4, span(b"Comments Off"));
         let class = args.get(3).map(Value::to_php_string).unwrap_or_default();
-        let is = |name: &str| self.is_post(site, request, name, &[]);
+        let is = |name: &str| self.is_post(scope, name, &[]);
         if number == 0 && !is("comments_open")? && !is("pings_open")? {
             let class = match class.is_empty() {
                 true => Vec::new(),

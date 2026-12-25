@@ -5,7 +5,8 @@
 //! `wp-login.php`, which HyScribe redirects to `/hs-login`.
 
 use hyscribe_kses::esc_url;
-use hyscribe_phpser::{add_query_arg, urlencode};
+use hyscribe_model::hooks::apply_filters;
+use hyscribe_phpser::{Key, Value, add_query_arg, urlencode};
 
 use super::{Block, Context};
 use crate::permalinks::home_path;
@@ -54,21 +55,63 @@ pub(super) fn loginout(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     .into_bytes()
 }
 
+/// The arguments `wp_login_form( array( 'echo' => false ) )` hands the
+/// filters of its parts: its defaults and the current URL as the redirect.
+fn login_args(redirect: &[u8]) -> Value {
+    let text = |value: &str| Value::String(value.as_bytes().to_vec());
+    let entries = [
+        ("echo", Value::Bool(false)),
+        ("redirect", Value::String(redirect.to_vec())),
+        ("form_id", text("loginform")),
+        ("label_username", text("Username or Email Address")),
+        ("label_password", text("Password")),
+        ("label_remember", text("Remember Me")),
+        ("label_log_in", text("Log In")),
+        ("id_username", text("user_login")),
+        ("id_password", text("user_pass")),
+        ("id_remember", text("rememberme")),
+        ("id_submit", text("wp-submit")),
+        ("remember", Value::Bool(true)),
+        ("value_username", text("")),
+        ("value_remember", Value::Bool(false)),
+        ("required_username", Value::Bool(false)),
+        ("required_password", Value::Bool(false)),
+    ];
+    let entries = entries
+        .into_iter()
+        .map(|(name, value)| (Key::String(name.into()), value))
+        .collect();
+    Value::Array(entries)
+}
+
+/// `apply_filters( $hook, '', $args )` of a part of the login form: what an
+/// extension's callbacks answer, printed as it is.
+fn part(hook: &str, args: &Value) -> String {
+    let content = apply_filters(hook, Vec::<u8>::new(), &[args]);
+    String::from_utf8_lossy(&content).into_owned()
+}
+
 /// `wp_login_form()` with its defaults, the submit button given the block
 /// theme's button classes.
 fn login_form(login: &[u8], redirect: &[u8]) -> String {
     let action = String::from_utf8_lossy(&esc_url(login)).into_owned();
+    let args = login_args(redirect);
+    let (top, middle, bottom) = (
+        part("login_form_top", &args),
+        part("login_form_middle", &args),
+        part("login_form_bottom", &args),
+    );
     let redirect = String::from_utf8_lossy(&esc_url(redirect)).into_owned();
     format!(
-        "<form name=\"loginform\" id=\"loginform\" action=\"{action}\" method=\"post\">\
+        "<form name=\"loginform\" id=\"loginform\" action=\"{action}\" method=\"post\">{top}\
          <p class=\"login-username\">\n\t\t\t\t<label for=\"user_login\">Username or Email Address</label>\n\t\t\t\t\
          <input type=\"text\" name=\"log\" id=\"user_login\" autocomplete=\"username\" class=\"input\" value=\"\" size=\"20\" />\n\t\t\t</p>\
          <p class=\"login-password\">\n\t\t\t\t<label for=\"user_pass\">Password</label>\n\t\t\t\t\
-         <input type=\"password\" name=\"pwd\" id=\"user_pass\" autocomplete=\"current-password\" spellcheck=\"false\" class=\"input\" value=\"\" size=\"20\" />\n\t\t\t</p>\
+         <input type=\"password\" name=\"pwd\" id=\"user_pass\" autocomplete=\"current-password\" spellcheck=\"false\" class=\"input\" value=\"\" size=\"20\" />\n\t\t\t</p>{middle}\
          <p class=\"login-remember\"><label><input name=\"rememberme\" type=\"checkbox\" id=\"rememberme\" value=\"forever\" /> Remember Me</label></p>\
          <p class=\"login-submit\">\n\t\t\t\t\
          <input type=\"submit\" name=\"wp-submit\" id=\"wp-submit\" class=\"button button-primary wp-block-button__link wp-element-button\" value=\"Log In\" />\n\t\t\t\t\
-         <input type=\"hidden\" name=\"redirect_to\" value=\"{redirect}\" />\n\t\t\t</p></form>"
+         <input type=\"hidden\" name=\"redirect_to\" value=\"{redirect}\" />\n\t\t\t</p>{bottom}</form>"
     )
 }
 

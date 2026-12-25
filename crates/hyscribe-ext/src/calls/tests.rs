@@ -3293,6 +3293,49 @@ fn blocks_and_templates_are_capped() {
     );
 }
 
+/// A source of another site reaches the site only where the manifest names
+/// its host, with the kinds of page it is approved for; anything else is
+/// refused before the site hears of it.
+#[test]
+fn a_remote_asset_reaches_the_site_only_from_an_approved_host() {
+    let grants = crate::Grants {
+        remote_hosts: strings(["cdn.example.com"]),
+        remote_admin_hosts: strings(["admin.example.com"]),
+        ..crate::Grants::default()
+    };
+    let site = crate::tests::TestSite::new();
+    let (mut store, _request, _) = live_over(grants, site.clone());
+    let state = store.data_mut();
+    let asset = |src: &str| Asset {
+        kind: AssetKind::Style,
+        handle: "remote".into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    for src in [
+        "https://cdn.example.com/a.css",
+        "https://admin.example.com/a.css",
+    ] {
+        assert_eq!(register_asset(state, asset(src)), Ok(()));
+    }
+    for src in [
+        "https://other.example.com/a.css",
+        "https://cdn.example.com@evil.test/a.css",
+        "http://cdn.example.com/a.css",
+    ] {
+        assert!(register_asset(state, asset(src)).is_err(), "{src}");
+    }
+    assert_eq!(
+        site.logged(),
+        [
+            "remote ext true false https://cdn.example.com/a.css",
+            "remote ext false true https://admin.example.com/a.css",
+        ]
+    );
+}
+
 /// What the site holds for an extension (assets, a theme's setup) is
 /// counted over all its calls, and a call past the cap is refused, not
 /// answered by the site.
@@ -4522,4 +4565,317 @@ fn the_terms_and_the_image_of_a_copy_reach_the_site_exactly() {
     let (store, _request, _site) = live_over(grants, site);
     let unknown = insert_post(store.data(), r#"{"post_type":"product"}"#);
     assert!(matches!(unknown, Err(SdkError::Invalid(why)) if why.contains("another extension")));
+}
+
+/// A store in `init` granted `post` and `page` meta boxes, of a manifest
+/// declaring `gone` too.
+fn box_store() -> wasmtime::Store<State> {
+    let grants = crate::Grants {
+        meta_boxes: strings(["post", "page"]),
+        ..crate::Grants::default()
+    };
+    let declared = crate::Grants {
+        meta_boxes: strings(["post", "page", "gone"]),
+        ..crate::Grants::default()
+    };
+    withheld_in_init(grants, declared)
+}
+
+type Box10 = (String, String, u32, Vec<String>, String, String);
+
+/// The arguments of `add-meta-box`.
+fn meta_box(id: &str, screens: &[&str], context: &str, priority: &str) -> Box10 {
+    let screens = screens.iter().map(|name| (*name).to_string()).collect();
+    (
+        id.into(),
+        "T".into(),
+        3,
+        screens,
+        context.into(),
+        priority.into(),
+    )
+}
+
+/// A meta box is registered as given, an empty context and priority as
+/// `add_meta_box()`'s defaults; each post type becomes a box of its own, one
+/// the site withheld is dropped and one undeclared is denied.
+#[test]
+fn meta_boxes_are_registered_per_post_type() {
+    let mut store = box_store();
+    let state = store.data_mut();
+    let both = meta_box("a", &["post", "page", "post"], "", "");
+    assert_eq!(add_meta_box(state, both), Ok(()));
+    let events = &state.registered.meta_box_events;
+    let seen: Vec<_> = events
+        .iter()
+        .map(|event| match event {
+            BoxEvent::Add(added) => (
+                added.id.as_str(),
+                added.screen.as_str(),
+                added.context.as_str(),
+                added.priority.as_str(),
+            ),
+            BoxEvent::Remove { .. } => ("", "", "", ""),
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("a", "post", "advanced", "default"),
+            ("a", "page", "advanced", "default")
+        ]
+    );
+    // Withheld: answered as made, nothing registered.
+    let withheld = meta_box("b", &["gone"], "side", "high");
+    assert_eq!(add_meta_box(state, withheld), Ok(()));
+    assert_eq!(state.registered.meta_box_events.len(), 2);
+    let undeclared = meta_box("b", &["other"], "side", "high");
+    assert_eq!(
+        add_meta_box(state, undeclared),
+        Err(SdkError::Denied(
+            "post type other is not in the manifest's [admin] meta_boxes".into()
+        ))
+    );
+}
+
+/// A box has a plain ID that is none of core's, a title, a context and a
+/// priority `add_meta_box()` takes, and one to eight post types.
+#[test]
+fn a_bad_meta_box_is_refused() {
+    let mut store = box_store();
+    let state = store.data_mut();
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    let id = "a meta box has an id of letters, digits, _ and -, and none of core's";
+    for bad in [
+        "",
+        "a b",
+        "submitdiv",
+        "postcustom",
+        "tagsdiv-ext",
+        "revisionsdiv",
+    ] {
+        let refused = add_meta_box(state, meta_box(bad, &["post"], "", ""));
+        assert_eq!(refused, invalid(id), "{bad}");
+    }
+    let mut untitled = meta_box("a", &["post"], "", "");
+    untitled.1 = String::new();
+    let why = "a meta box has a title of at most 1024 bytes";
+    assert_eq!(add_meta_box(state, untitled), invalid(why));
+    let mut long = meta_box("a", &["post"], "", "");
+    long.1 = "t".repeat(1025);
+    assert_eq!(add_meta_box(state, long), invalid(why));
+    let mut kept = meta_box("a", &["post"], "", "");
+    kept.1 = "t".repeat(1024);
+    assert_eq!(add_meta_box(state, kept), Ok(()));
+    assert_eq!(
+        add_meta_box(state, meta_box("b", &["post"], "bottom", "")),
+        invalid("a meta box's context is normal, side or advanced")
+    );
+    assert_eq!(
+        add_meta_box(state, meta_box("b", &["post"], "", "first")),
+        invalid("a meta box's priority is high, core, default or low")
+    );
+    let screens = "a meta box is on one to eight post types";
+    for bad in [&[][..], &["Post"], &["a/b"], &[""], &["p"; 9]] {
+        let refused = add_meta_box(state, meta_box("b", bad, "", ""));
+        assert_eq!(refused, invalid(screens), "{bad:?}");
+    }
+    let long = "p".repeat(21);
+    let refused = add_meta_box(state, meta_box("b", &[&long], "", ""));
+    assert_eq!(refused, invalid(screens));
+}
+
+/// An extension adds at most 16 boxes, counted by ID: the same ID on more
+/// post types or added again is one.
+#[test]
+fn meta_boxes_are_counted_by_id() {
+    let mut store = box_store();
+    let state = store.data_mut();
+    for n in 0..16 {
+        let added = add_meta_box(state, meta_box(&format!("b{n}"), &["post", "page"], "", ""));
+        assert_eq!(added, Ok(()), "{n}");
+    }
+    assert_eq!(
+        add_meta_box(state, meta_box("b3", &["post"], "side", "")),
+        Ok(())
+    );
+    assert_eq!(
+        add_meta_box(state, meta_box("b16", &["post"], "", "")),
+        Err(SdkError::Invalid(
+            "an extension adds at most 16 meta boxes".into()
+        ))
+    );
+}
+
+/// `remove-meta-box` is recorded for each post type, with a plain ID and a
+/// context core knows, and counts no box.
+#[test]
+fn meta_boxes_are_removed_by_id_and_context() {
+    let mut store = box_store();
+    let state = store.data_mut();
+    let screens = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let removed = remove_meta_box(
+        state,
+        ("a".into(), screens(&["post", "page"]), "side".into()),
+    );
+    assert_eq!(removed, Ok(()));
+    let [
+        BoxEvent::Remove {
+            screen, context, ..
+        },
+        BoxEvent::Remove { screen: page, .. },
+    ] = &state.registered.meta_box_events[..]
+    else {
+        panic!("{:?}", state.registered.meta_box_events.len());
+    };
+    assert_eq!(
+        (screen.as_str(), context.as_str(), page.as_str()),
+        ("post", "side", "page")
+    );
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        remove_meta_box(state, ("a b".into(), screens(&["post"]), "side".into())),
+        invalid("a meta box has an id and a context of normal, side or advanced")
+    );
+    assert_eq!(
+        remove_meta_box(state, ("a".into(), screens(&["post"]), "".into())),
+        invalid("a meta box has an id and a context of normal, side or advanced")
+    );
+    assert_eq!(
+        remove_meta_box(state, ("a".into(), Vec::new(), "side".into())),
+        invalid("a meta box is on one to eight post types")
+    );
+}
+
+/// Meta boxes are added in `init` or while the editor's `add_meta_boxes`
+/// callbacks run, and in no other request.
+#[test]
+fn meta_boxes_are_refused_outside_their_hooks() {
+    let grants = crate::Grants {
+        meta_boxes: strings(["post"]),
+        ..crate::Grants::default()
+    };
+    let (mut store, _request, _site) = live_store(grants);
+    let state = store.data_mut();
+    let denied = Err(SdkError::Denied(
+        "added in init, or on add_meta_boxes or add_meta_boxes_{$post_type}".into(),
+    ));
+    assert_eq!(
+        add_meta_box(state, meta_box("a", &["post"], "", "")),
+        denied
+    );
+    let screens = vec!["post".to_string()];
+    assert_eq!(
+        remove_meta_box(state, ("a".into(), screens, "side".into())),
+        denied
+    );
+}
+
+/// A Help tab or sidebar is set in the load action of the extension's own
+/// page only, never in `init`.
+#[test]
+fn help_is_refused_outside_a_load_action() {
+    let (mut store, _request, _site) = live_store(crate::Grants::default());
+    let state = store.data_mut();
+    let denied = Err(SdkError::Denied("answered on load-* only".into()));
+    let tab = ("a".to_string(), "T".to_string(), "C".to_string(), 10);
+    assert_eq!(add_help_tab(state, tab), denied);
+    assert_eq!(set_help(state, None, Some("S".into())), denied);
+    // A tab PHP drops is dropped before the hook is asked.
+    let nameless = (String::new(), "T".to_string(), "C".to_string(), 10);
+    assert_eq!(add_help_tab(state, nameless), denied);
+    let long = ("a".to_string(), "T".repeat(1025), "C".to_string(), 10);
+    assert_eq!(
+        add_help_tab(state, long),
+        Err(SdkError::Invalid(
+            "a help tab's title is at most 1024 bytes".into()
+        ))
+    );
+}
+
+/// The fields of a save of the editor's meta boxes reach an extension with
+/// boxes on the type only; every other read, and every other request, sees
+/// them as posted.
+#[test]
+fn a_meta_box_save_is_read_by_the_extension_with_boxes_there() {
+    let site = crate::tests::TestSite::new();
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let posted = Value::Array(vec![(key("f"), Value::String(b"v".to_vec()))]);
+    *crate::tests::held(&site.superglobals) = Arc::new(crate::site::Superglobals {
+        post: posted,
+        ..Default::default()
+    });
+    let granted = crate::Grants {
+        meta_boxes: strings(["post"]),
+        ..crate::Grants::default()
+    };
+    let (store, request, _site) = live_over(granted, site.clone());
+    let read = |state: &State| superglobal(state, Global::Post);
+    assert_eq!(read(store.data()), Ok("{\"f\":\"v\"}".into()));
+    request.saving_meta_boxes("post");
+    assert_eq!(read(store.data()), Ok("{\"f\":\"v\"}".into()));
+    request.saving_meta_boxes("page");
+    assert_eq!(read(store.data()), Ok("[]".into()));
+    let (store, request, _site) = live_over(crate::Grants::default(), site);
+    request.saving_meta_boxes("post");
+    assert_eq!(read(store.data()), Ok("[]".into()));
+    assert_eq!(superglobal(store.data(), Global::Files), Ok("[]".into()));
+}
+
+/// `add_post_type_support()` and `remove_post_type_support()` change a type
+/// the extension registered, in `init`: not one of core's, one not yet
+/// registered, a withheld one, a name that is none or too long, nor past
+/// `init`.
+#[test]
+fn post_type_support_is_for_the_extension_s_own_types() {
+    let names: Vec<String> = ["book".to_string()].into();
+    let mut store = granting(&names);
+    let state = store.data_mut();
+    let call = |state: &mut State, name: &str, feature: &str, change| {
+        post_type_support(state, (name.into(), feature.into()), change)
+    };
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    let unregistered = invalid("post type book is not one this extension registered");
+    assert_eq!(call(state, "book", "excerpt", Change::Add), unregistered);
+    assert_eq!(
+        register_post_type(state, ("book".into(), "{}".into())),
+        Ok(())
+    );
+    assert_eq!(call(state, "book", "excerpt", Change::Add), Ok(()));
+    assert_eq!(call(state, "book", "title", Change::Remove), Ok(()));
+    let args = state.registered.post_types[0].1.as_array().unwrap();
+    let kept = json_decode(br#"["editor","autosave","excerpt"]"#).unwrap();
+    assert_eq!(lookup(args, "supports"), Some(&kept));
+    assert_eq!(
+        call(state, "book", "", Change::Add),
+        invalid("Feature names must be between 1 and 40 characters in length.")
+    );
+    let long = "x".repeat(41);
+    assert!(call(state, "book", &long, Change::Add).is_err());
+    assert_eq!(call(state, "book", &"x".repeat(40), Change::Add), Ok(()));
+    assert_eq!(
+        call(state, "book", "autosave", Change::Remove),
+        invalid("autosave is removed from a type that does not support editor")
+    );
+    // Not the type of another, nor core's.
+    let other = call(state, "magazine", "title", Change::Remove);
+    assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
+    let core = call(state, "post", "title", Change::Remove);
+    assert!(matches!(core, Err(SdkError::Denied(_))), "{core:?}");
+    // Past `init` nothing is registered.
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    state.phase = Phase::Live {
+        site,
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    assert_eq!(
+        call(state, "book", "title", Change::Add),
+        Err(SdkError::Denied(IN_INIT.into()))
+    );
+    // A type the site withheld is dropped, its calls answered as made.
+    let mut store = withheld_in_init(crate::Grants::default(), declared());
+    let state = store.data_mut();
+    assert_eq!(call(state, "t", "title", Change::Add), Ok(()));
+    assert!(state.registered.post_types.is_empty());
 }

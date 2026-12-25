@@ -4,8 +4,9 @@
 
 use crate::php::{replace_each, rest, run, starts_with_ci, value};
 
-/// `$allowedentitynames`: the named references WordPress keeps.
-const ENTITY_NAMES: [&str; 253] = [
+/// `$allowedentitynames`: the named references WordPress keeps, in the
+/// order core lists them.
+pub const ENTITY_NAMES: [&str; 253] = [
     "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect", "uml", "copy", "ordf",
     "laquo", "not", "shy", "reg", "macr", "deg", "plusmn", "acute", "micro", "para", "middot",
     "cedil", "ordm", "raquo", "iquest", "Agrave", "Aacute", "Acirc", "Atilde", "Auml", "Aring",

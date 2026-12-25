@@ -138,11 +138,9 @@ pub const NOT_SERVED: &str = "not served by this host yet";
 /// The calls the running host does not serve yet, by interface and function
 /// as the WIT names them, which a fresh [`Host`] refuses with [`NOT_SERVED`]
 /// as that host does.
-pub const UNSERVED: [&str; 4] = [
+pub const UNSERVED: [&str; 2] = [
     "theme-setup.register-block-style",
     "theme-setup.register-block-pattern",
-    "customize.add",
-    "customize.remove",
 ];
 
 /// An HTTP answer: status, headers and body.
@@ -185,6 +183,9 @@ pub struct State {
     pub taxonomies: Vec<(String, Vec<String>, String)>,
     /// `register_post_status()`: name and arguments.
     pub post_statuses: Vec<(String, String)>,
+    /// `add_post_type_support()` (`true`) and `remove_post_type_support()`
+    /// (`false`): post type, feature and which.
+    pub type_supports: Vec<(String, String, bool)>,
     /// The posts `get_post()` and the loop read.
     pub posts: Vec<Post>,
     /// What every query answers.
@@ -344,6 +345,14 @@ pub struct State {
     pub dashboard_widgets: Vec<Widget>,
     /// `add_node()`s of the admin bar (SDK 0.9).
     pub bar_nodes: Vec<BarNode>,
+    /// `add_meta_box()`s, in `init` or in a request (SDK 0.10).
+    pub meta_boxes: Vec<MetaBox>,
+    /// `remove_meta_box()`s: the ID, the post types and the context.
+    pub removed_meta_boxes: Vec<(String, Vec<String>, String)>,
+    /// `add_help_tab()`s of the page being loaded (SDK 0.10).
+    pub help_tabs: Vec<HelpTab>,
+    /// `set_help_sidebar()`'s markup, if called.
+    pub help_sidebar: Option<String>,
     /// What `do_settings_sections( $page )` prints, by page, in the host's
     /// pieces; `settings_fields( $group )` answers `printed`'s
     /// `settings_fields[<group>]`.
@@ -522,6 +531,36 @@ pub struct Widget {
     pub context: String,
     /// `$priority`.
     pub priority: String,
+}
+
+/// `add_meta_box()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetaBox {
+    /// `$id`.
+    pub id: String,
+    /// `$title`.
+    pub title: String,
+    /// `$callback`.
+    pub callback: u32,
+    /// The post types, `$screen`.
+    pub screens: Vec<String>,
+    /// `$context`.
+    pub context: String,
+    /// `$priority`.
+    pub priority: String,
+}
+
+/// `WP_Screen::add_help_tab()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HelpTab {
+    /// `id`.
+    pub id: String,
+    /// `title`.
+    pub title: String,
+    /// `content`.
+    pub content: String,
+    /// `priority`.
+    pub priority: i32,
 }
 
 /// `WP_Admin_Bar::add_node()`.

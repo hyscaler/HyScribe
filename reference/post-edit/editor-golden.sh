@@ -17,6 +17,10 @@
 # theme's global styles post): start from a fresh db.sh up and php.sh up,
 # and take both down after. A case ending in -tt4 or -tt3 is recorded with Twenty
 # Twenty-Four or Twenty Twenty-Three active (reference/admin-menu/as-role.php).
+# A case ending in -boxes or -boxesorder is recorded with the meta boxes of the
+# plugin the test extension stands in for (reference/plugins/hyscribe-test, a
+# must-use plugin for those cases, its `ext_boxes` option set by cookie), the
+# second with the user's box order and closed boxes (SDK 0.10).
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
@@ -27,7 +31,7 @@ OUT="$ROOT/crates/hyscribe-admin/tests/golden/post-editor.tsv"
 TMP=$(mktemp -d)
 cleanup() {
   rm -rf "$TMP"
-  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php"
+  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-boxes.php" "$MU/hyscribe-test"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
@@ -38,7 +42,7 @@ CHROME='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) C
 : > "$OUT"
 record() {
   local case=$1 target=$2 role=$3 agent=$4 variant=${5:-}
-  status=$(curl -s -o "$TMP/page" -w '%{http_code}' -A "$agent" -b "hyscribe_role=$role; hyscribe_variant=$variant" "$BASE/wp-admin/$target")
+  status=$(curl -s -H "Host: ${HYSCRIBE_PHP_HOST:-127.0.0.1:8081}" -o "$TMP/page" -w '%{http_code}' -A "$agent" -b "hyscribe_role=$role; hyscribe_variant=$variant${BOXES:+; hyscribe_boxes=$BOXES}" "$BASE/wp-admin/$target")
   [ "$status" = 200 ] || { echo "PHP answered $status for $target as $role" >&2; exit 1; }
   [ -z "${RAW:-}" ] || cp "$TMP/page" "$RAW/$case.html"
   id=$(grep -oP "initializeEditor\( 'editor', \"[a-z]+\", \K[0-9]+" "$TMP/page")
@@ -47,7 +51,9 @@ record() {
     "lock-post_$id" "update-post_$id" meta-box-loader meta-box-order closedpostboxes samplepermalink \
     toggle-custom-fields install-plugin_classic-editor wp_rest heartbeat-nonce log-out media-form \
     media-send-to-editor set-attachment-thumbnail internal-linking \
-    screen-options-nonce "image_editor-$id" "set_post_thumbnail-$id" > "$TMP/nonces"
+    screen-options-nonce "image_editor-$id" "set_post_thumbnail-$id" \
+    ext_box_ext_box_side ext_box_ext_box_normal ext_box_ext_box_late ext_box_ext_box_adv \
+    ext_box_ext_box_normal_core ext_box_ext_box_page_side > "$TMP/nonces"
   php "$ROOT/reference/post-edit/editor-parts.php" "$TMP/page" "$TMP/nonces" "$case" ${RAW:+"$RAW"} >> "$OUT"
 }
 for role in administrator editor author contributor; do
@@ -67,4 +73,20 @@ for variant in tt4 tt3; do
   record "new-post-administrator-$variant" post-new.php administrator "$DESKTOP" "$variant"
   record "edit-post-administrator-$variant" 'post.php?post=1&action=edit' administrator "$DESKTOP" "$variant"
 done
+# The plugin's meta boxes, its `ext_boxes` option answered from a cookie.
+"$DOCKER" exec "$NAME" mkdir -p "$MU/hyscribe-test"
+"$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-test/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
+printf '<?php\ndefine( "DISABLE_WP_CRON", true );\nadd_filter( "pre_option_ext_boxes", fn() => $_COOKIE["hyscribe_boxes"] ?? false );\nrequire __DIR__ . "/hyscribe-test/hyscribe-test.php";\n' |
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-boxes.php"
+# Apache's opcache looks for a changed file every two seconds.
+sleep 3
+BOXES=on
+record new-post-administrator-boxes post-new.php administrator "$DESKTOP"
+record edit-post-author-boxes 'post.php?post=1&action=edit' author "$DESKTOP"
+record edit-post-administrator-boxes 'post.php?post=1&action=edit' administrator "$DESKTOP"
+record new-page-editor-boxes 'post-new.php?post_type=page' editor "$DESKTOP"
+record edit-page-administrator-boxes 'post.php?post=2&action=edit' administrator "$DESKTOP"
+BOXES=order
+record edit-post-administrator-boxesorder 'post.php?post=1&action=edit' administrator "$DESKTOP"
+record edit-page-editor-boxesorder 'post.php?post=2&action=edit' editor "$DESKTOP"
 wc -l "$OUT"

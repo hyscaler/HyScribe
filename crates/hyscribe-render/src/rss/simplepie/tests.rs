@@ -241,3 +241,12 @@ fn reads_feed_links_and_authors() {
     assert_eq!(item.link(), Some(b"http://f.test/one".to_vec()));
     assert_eq!(item.author().and_then(|a| a.name), Some(b"Only".to_vec()));
 }
+
+#[test]
+fn reads_the_feed_s_own_title_and_description() {
+    let rss = br#"<rss version="2.0"><channel><title>T &amp; U</title><description>About it</description></channel></rss>"#;
+    let data = Value::Array(parse(rss).unwrap());
+    let feed = Feed { data: &data };
+    assert_eq!(feed.title(), Some(b"T &amp; U".to_vec()));
+    assert_eq!(feed.description(), Some(b"About it".to_vec()));
+}

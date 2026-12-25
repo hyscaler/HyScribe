@@ -8,6 +8,7 @@ use hyscribe_phpser::{Key, Value};
 use hyscribe_render::template_types::PART_AREAS;
 use hyscribe_render::theme::Theme;
 
+use super::boxes::{Placed, available_script, sortables};
 use super::settings::Settings;
 use crate::admin_bar::{BarSite, Browser};
 use crate::list_table::wp_referer_field;
@@ -190,9 +191,9 @@ pub(crate) fn block_scripts(theme: &Theme) -> &[String; 3] {
 /// The inline scripts the page adds after registered scripts', by handle.
 pub fn scripts_after(
     theme: &Theme,
-    settings: &Value,
-    edits: &Value,
+    (settings, edits): (&Value, &Value),
     post: &Post,
+    placed: &[Placed],
 ) -> Vec<(&'static str, String)> {
     vec![
         ("wp-blocks", block_scripts(theme).join("\n")),
@@ -210,15 +211,12 @@ pub fn scripts_after(
                 json(edits)
             ),
         ),
-        // `the_block_editor_meta_boxes()`: no meta boxes, and its nonces'
-        // refresh.
-        ("wp-edit-post", META_BOXES.into()),
+        // `the_block_editor_meta_boxes()`: the meta boxes of each location,
+        // and its nonces' refresh.
+        ("wp-edit-post", available_script(placed)),
         ("heartbeat", NONCES.into()),
     ]
 }
-
-/// The meta boxes of each location, none.
-const META_BOXES: &str = "window._wpLoadBlockEditor.then( function() {\n\t\twp.data.dispatch( 'core/edit-post' ).setAvailableMetaBoxesPerLocation( {\"side\":[],\"normal\":[],\"advanced\":[]} );\n\t} );";
 
 /// The meta box loader's nonces, refreshed with the heartbeat.
 const NONCES: &str = "( function( $ ) {\n\t\tvar check, timeout;\n\n\t\tfunction schedule() {\n\t\t\tcheck = false;\n\t\t\twindow.clearTimeout( timeout );\n\t\t\ttimeout = window.setTimeout( function() { check = true; }, 300000 );\n\t\t}\n\n\t\t$( document ).on( 'heartbeat-send.wp-refresh-nonces', function( e, data ) {\n\t\t\tvar post_id, $authCheck = $( '#wp-auth-check-wrap' );\n\n\t\t\tif ( check || ( $authCheck.length && ! $authCheck.hasClass( 'hidden' ) ) ) {\n\t\t\t\tif ( ( post_id = $( '#post_ID' ).val() ) && $( '#_wpnonce' ).val() ) {\n\t\t\t\t\tdata['wp-refresh-metabox-loader-nonces'] = {\n\t\t\t\t\t\tpost_id: post_id\n\t\t\t\t\t};\n\t\t\t\t}\n\t\t\t}\n\t\t}).on( 'heartbeat-tick.wp-refresh-nonces', function( e, data ) {\n\t\t\tvar nonces = data['wp-refresh-metabox-loader-nonces'];\n\n\t\t\tif ( nonces ) {\n\t\t\t\tif ( nonces.replace ) {\n\t\t\t\t\tif ( nonces.replace.metabox_loader_nonce && window._wpMetaBoxUrl && wp.url ) {\n\t\t\t\t\t\twindow._wpMetaBoxUrl= wp.url.addQueryArgs( window._wpMetaBoxUrl, { 'meta-box-loader-nonce': nonces.replace.metabox_loader_nonce } );\n\t\t\t\t\t}\n\n\t\t\t\t\tif ( nonces.replace._wpnonce ) {\n\t\t\t\t\t\t$( '#_wpnonce' ).val( nonces.replace._wpnonce );\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}).ready( function() {\n\t\t\tschedule();\n\t\t});\n\t} )( jQuery );";
@@ -238,7 +236,7 @@ pub fn initial_edits(post: &Post) -> Value {
 
 /// The page's `block-editor` markup, with the meta boxes area of a post
 /// with no meta boxes, for a request without a referer.
-pub fn body(site: &dyn PostsSite, editing: &Editing) -> String {
+pub fn body(site: &dyn PostsSite, editing: &Editing, placed: &[Placed]) -> String {
     let post = editing.post;
     let new = post.status == "auto-draft";
     let kind = if post.post_type == "page" {
@@ -261,8 +259,9 @@ pub fn body(site: &dyn PostsSite, editing: &Editing) -> String {
         _ => "<input type=\"hidden\" name=\"_wp_original_http_referer\" value=\"\" />",
     };
     let location = |name: &str| {
+        let boxes = sortables(placed, name);
         format!(
-            "\t\t\t<form class=\"metabox-location-{name}\" onsubmit=\"return false;\">\n\t\t\t<div id=\"poststuff\" class=\"sidebar-open\">\n\t\t\t\t<div id=\"postbox-container-2\" class=\"postbox-container\">\n\t\t\t\t\t<div id=\"{name}-sortables\" class=\"meta-box-sortables\"></div>\t\t\t\t</div>\n\t\t\t</div>\n\t\t</form>\n"
+            "\t\t\t<form class=\"metabox-location-{name}\" onsubmit=\"return false;\">\n\t\t\t<div id=\"poststuff\" class=\"sidebar-open\">\n\t\t\t\t<div id=\"postbox-container-2\" class=\"postbox-container\">\n\t\t\t\t\t<div id=\"{name}-sortables\" class=\"meta-box-sortables\">{boxes}</div>\t\t\t\t</div>\n\t\t\t</div>\n\t\t</form>\n"
         )
     };
     format!(

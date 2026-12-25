@@ -5,17 +5,22 @@
 
 use hyscribe_db::{DbError, PostFields, Write};
 use hyscribe_kses::strip_tags;
+use hyscribe_model::hooks::{died, do_action};
 use hyscribe_phpser::{Value, absint, is_empty_string, php_trim};
 use hyscribe_render::comments_open_at;
 use hyscribe_render::formatting::is_email;
+use hyscribe_render::kses::wp_kses_data;
 use hyscribe_write::comments::{Commenter, Context, NewComment, Refused, new_comment};
 
 /// Why a comment is not saved: `wp_die()` with a status and message, or a
 /// plain `exit` for an error without a status.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Failure {
     Silent,
     Died(u16, &'static str),
+    /// An extension's `wp_die()` on `pre_comment_on_post`: a status of 400
+    /// or more and a message that passed `wp_kses_data()`.
+    Refused(u16, String),
 }
 
 /// The fields of `wp_unslash( $_POST )` the submission reads.
@@ -134,6 +139,13 @@ pub(super) async fn submit(
     }
     if hyscribe_auth::postpass::post_password_required(&post.password, poster.postpass) {
         return Ok(Err(Failure::Silent));
+    }
+    // `do_action( 'pre_comment_on_post', $comment_post_id )`, where an
+    // extension's check may refuse before the form's other fields are read.
+    do_action("pre_comment_on_post", &[&fields.post_id]);
+    if let Some((message, _title, status)) = died() {
+        let message = String::from_utf8_lossy(&wp_kses_data(message.as_bytes())).into_owned();
+        return Ok(Err(Failure::Refused(status, message)));
     }
     let set = async |write: &mut Write<'_>, name| {
         let value = write.option_value(name).await?;

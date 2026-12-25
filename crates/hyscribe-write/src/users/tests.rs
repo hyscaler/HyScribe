@@ -1313,7 +1313,7 @@ async fn a_reset_key_of_a_listed_login_is_a_refusal() {
             .unwrap_err();
         let message = "Sorry, that username is not allowed.";
         assert_eq!(
-            (refusal.code, refusal.message),
+            (refusal.code, refusal.message.as_str()),
             ("invalid_username", message)
         );
         let (_, row) = write.user(id).await.unwrap().unwrap();

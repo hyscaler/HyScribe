@@ -13,6 +13,7 @@ fn link(handle: &str) -> Link {
         version: None,
         media: "all".into(),
         after: Vec::new(),
+        css: None,
     }
 }
 

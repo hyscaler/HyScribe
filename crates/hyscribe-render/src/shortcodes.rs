@@ -14,9 +14,10 @@ mod media;
 mod playlist;
 
 use hyscribe_kses::{esc_attr, sanitize_html_class};
-use hyscribe_model::hooks;
+use hyscribe_model::{Post, hooks};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
+use crate::blocks::{Block, parse_blocks};
 use crate::formatting::{CORE_SHORTCODE_TAGS, find};
 use crate::global::{Global, publishing};
 use crate::kses::wp_kses_post;
@@ -89,6 +90,53 @@ impl Renderer<'_> {
     /// `do_shortcode( $content )`.
     pub(crate) fn do_shortcode(&mut self, content: &[u8]) -> Vec<u8> {
         self.run_shortcodes(content, None)
+    }
+
+    /// `get_post_galleries( $post, true )`: the markup of each `[gallery]`
+    /// shortcode of the post's content, with the post as its `id` where it
+    /// names none, then of each gallery block, in the order of the blocks,
+    /// those nested in other blocks after the top level ones.
+    pub(crate) fn post_galleries(&mut self, post: &Post) -> Vec<Vec<u8>> {
+        let content = &post.content;
+        if find(content, 0, b"[gallery").is_none() && find(content, 0, b"wp:gallery").is_none() {
+            return Vec::new();
+        }
+        let mut galleries = Vec::new();
+        let registered = Tags::now();
+        let tags = tags_in(&registered.all(), content);
+        replace_shortcodes(content, &tags, &mut |found| {
+            if found.tag == b"gallery" {
+                let mut atts = found.atts.to_vec();
+                if given(&shortcode_parse_atts(found.atts), "id").is_none() {
+                    atts.extend(format!(" id=\"{}\"", post.id).into_bytes());
+                }
+                let shortcode = Shortcode {
+                    atts: &atts,
+                    ..*found
+                };
+                galleries.push(self.do_shortcode_tag(&shortcode, &registered, false));
+            }
+            found.whole.to_vec()
+        });
+        let mut blocks: std::collections::VecDeque<Block> = parse_blocks(content).into();
+        while let Some(block) = blocks.pop_front() {
+            match block.name.as_deref() {
+                None => {}
+                Some("core/gallery") if block.inner_blocks.is_empty() => {
+                    galleries.push(block.inner_html);
+                }
+                Some("core/gallery") => {
+                    let inner: Vec<&[u8]> = block
+                        .inner_blocks
+                        .iter()
+                        .map(|b| &b.inner_html[..])
+                        .collect();
+                    galleries.push([b"<figure>", &inner.join(&b' ')[..], b"</figure>"].concat());
+                }
+                Some(_) => blocks.extend(block.inner_blocks),
+            }
+        }
+        galleries
     }
 
     /// `WP_Embed::run_shortcode( $content )`: `[embed]` alone.

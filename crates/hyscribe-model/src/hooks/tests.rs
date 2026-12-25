@@ -1078,3 +1078,30 @@ fn a_comment_list_callback_is_answered_only_by_a_dispatcher_with_a_theme() {
         assert_eq!(theme_callback(1, "wp_list_comments", &args), None);
     });
 }
+
+/// What an extension's `wp_die()` ended the request with is handed over by
+/// a dispatcher that kept it, and is none without one or for any other.
+#[test]
+fn a_refusal_is_taken_from_a_dispatcher_that_kept_it() {
+    struct Died;
+    impl Dispatch for Died {
+        fn attached(&self, _: &str) -> bool {
+            true
+        }
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+        fn died(&self) -> Option<(String, String, u16)> {
+            Some(("No.".into(), "Title".into(), 403))
+        }
+    }
+    assert_eq!(died(), None);
+    let plain: Arc<dyn Dispatch> = Arc::new(Counting(Mutex::new(Vec::new())));
+    assert_eq!(scoped(&plain, died), None);
+    let kept: Arc<dyn Dispatch> = Arc::new(Died);
+    assert_eq!(
+        scoped(&kept, died),
+        Some(("No.".into(), "Title".into(), 403))
+    );
+}

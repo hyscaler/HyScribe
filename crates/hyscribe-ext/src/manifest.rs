@@ -177,6 +177,7 @@ impl Manifest {
         let mut transients = taken("transients");
         let mut roles = taken("roles");
         let mut http = taken("http");
+        let mut assets = taken("assets");
         let mut request = taken("request");
         let mut users = taken("users");
         let mut database = taken("database");
@@ -253,6 +254,8 @@ impl Manifest {
                 hosts: http.names("hosts"),
                 dynamic_hosts: http.flag("dynamic"),
                 redirect_hosts: http.names("redirect_hosts"),
+                remote_hosts: assets.names("remote_hosts"),
+                remote_admin_hosts: assets.names("remote_admin_hosts"),
                 schedules: hooks.names("schedules"),
                 background: hooks.flag("background"),
                 client: request.flag("client"),
@@ -274,6 +277,7 @@ impl Manifest {
                 read_headers: headers.names("read"),
                 send_headers: headers.names("send"),
                 dashboard_widgets: admin.names("dashboard_widgets"),
+                meta_boxes: admin.names("meta_boxes"),
                 bar_nodes: admin.names("bar_nodes"),
                 core_settings: admin.names("core_settings"),
                 read_options: options.names("read"),
@@ -331,6 +335,7 @@ impl Manifest {
             transients,
             roles,
             http,
+            assets,
             request,
             users,
             database,
@@ -478,6 +483,7 @@ impl Manifest {
                 HANDLE_UPLOADS,
             ),
             ("[uploads] write", &self.grants.upload_write, SDK_10),
+            ("[admin] meta_boxes", &self.grants.meta_boxes, SDK_10),
         ];
         let early = keys
             .iter()
@@ -535,6 +541,12 @@ impl Manifest {
         if self.grants.hosts.iter().any(|host| host.contains('*')) && !since(&self.sdk, SDK_10) {
             return Err(format!("[http] hosts with * need SDK {SDK_10} or later"));
         }
+        let remote = &self.grants.remote_hosts;
+        if !(remote.is_empty() && self.grants.remote_admin_hosts.is_empty())
+            && !since(&self.sdk, SDK_10)
+        {
+            return Err(format!("[assets] remote_hosts needs SDK {SDK_10} or later"));
+        }
         if !self.grants.redirect_hosts.is_empty() && !since(&self.sdk, SDK_10) {
             return Err(format!("[http] redirect_hosts needs SDK {SDK_10} or later"));
         }
@@ -569,6 +581,15 @@ impl Manifest {
         if let Some(item) = self.requires.difference(&crate::items::of(self)).next() {
             return Err(format!(
                 "[extension] requires {item}, which this manifest does not ask for"
+            ));
+        }
+        let checks = crate::grants::FORM_CHECKS.iter();
+        if let Some(hook) = checks
+            .map(|hook| format!("hooks.sensitive:{hook}"))
+            .find(|item| self.requires.contains(item))
+        {
+            return Err(format!(
+                "[extension] requires {hook}, which the server must always be able to refuse"
             ));
         }
         if self.replaces.is_some() && matches!(self.license.as_str(), "GPL-2.0-only" | "GPL-2.0") {

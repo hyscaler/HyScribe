@@ -134,3 +134,29 @@ fn a_bucket_keeps_no_public_file() {
     );
     assert!(uploads.delete_public(("assets", "a.css")).is_err());
 }
+
+/// Other files, however many and however listed, do not hide the public
+/// ones from the count, and a folder too full to count refuses the write.
+#[test]
+fn other_files_do_not_hide_the_public_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let put = |at: (&str, &str)| uploads.put_public(at, b"a", &granted()).unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    for n in 0..MAX_FILES + 50 {
+        std::fs::write(dir.path().join(format!("assets/a{n:04}.jpg")), b"x").unwrap();
+    }
+    for n in 0..MAX_FILES {
+        let name = format!("z{n}.css");
+        assert_eq!(put(("assets", &name)), Put::Written);
+    }
+    let full = Put::Full("the extension keeps as many public files as it may");
+    assert_eq!(put(("assets", "over.css")), full);
+    // Past the entries the count looks through.
+    for n in 0..MAX_ENTRIES {
+        std::fs::write(dir.path().join(format!("assets/b{n:05}.png")), b"x").unwrap();
+    }
+    let many = Put::Full("a folder holds too many files to count");
+    let changed = uploads.put_public(("assets", "z0.css"), b"b", &granted());
+    assert_eq!(changed.unwrap(), many);
+}

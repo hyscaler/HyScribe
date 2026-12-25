@@ -15,9 +15,13 @@ pub(crate) fn get(url: &[u8], limit: Option<usize>) -> Result<Response, Vec<u8>>
     let refused = || b"A valid URL was not provided.".to_vec();
     let mut url = String::from_utf8_lossy(url).into_owned();
     for _ in 0..=5 {
-        let rest = url
-            .strip_prefix("http://pages.test:8080")
-            .ok_or_else(refused)?;
+        // The scheme and host read in any case.
+        let site = "http://pages.test:8080";
+        let named = url
+            .get(..site.len())
+            .filter(|n| n.eq_ignore_ascii_case(site));
+        let rest = named.and_then(|_| url.get(site.len()..));
+        let rest = rest.ok_or_else(refused)?;
         let path = if rest.is_empty() { "/" } else { rest };
         let address = hyscribe_testkit::pages::page_server().ok_or_else(refused)?;
         let mut stream = TcpStream::connect(address).map_err(|_| refused())?;

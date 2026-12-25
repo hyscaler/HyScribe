@@ -51,6 +51,11 @@ fn extension_pages_are_php_s() {
         let [variant, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
             panic!("{line}");
         };
+        // A page asked under another menu (404) and one under a post type's
+        // menu are `hyscribe-http`'s to replay.
+        if status == "404" || path.contains("&post_type=") {
+            continue;
+        }
         let site = Role(Box::leak(format!("{variant}:{role}").into_boxed_str()));
         let (file, query) = path.split_once('?').unwrap();
         let slug = query.strip_prefix("page=").unwrap();
@@ -80,11 +85,67 @@ fn extension_pages_are_php_s() {
         };
         let printed = printed(&site, slug, &uri);
         let titles = (title, "", printed.as_bytes());
-        let ours = extension_page(&site, (file, "", slug, &hook), titles, &request).unwrap();
+        let ours = extension_page(
+            &site,
+            (file, "", slug, &hook),
+            titles,
+            (&[], ""),
+            &request,
+        )
+        .unwrap();
         let php = hs_admin_page(&String::from_utf8(unhex(page)).unwrap());
         if ours != php {
             failures.push(format!("{role} {path}: {}", first_difference(&php, &ours)));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The Help tabs and sidebar the extension's load action sets (SDK 0.10),
+/// in the order and markup PHP's `WP_Screen` prints them.
+#[test]
+fn extension_help_is_php_s() {
+    let tabs = [
+        ("extoverview", "Stripped id", "<p>Stripped</p>"),
+        ("ext-early", "Early", "<p>Early</p>"),
+        ("ext-overview", "Overview", "<p>Second overview</p>"),
+        ("ext-late", "Late <b>Tab</b>", "<p>Late</p>"),
+        ("ext-same", "Same priority", "<p>Same</p>"),
+    ]
+    .map(|(id, title, content)| crate::page::HelpTab { id, title, content });
+    let sidebar = "<p><strong>For more information:</strong></p><p>Ext sidebar</p>";
+    let mut seen = 0;
+    for line in GOLDEN.lines().filter(|line| line.starts_with("x49help\t")) {
+        let [variant, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        assert_eq!(status, "200");
+        let site = Role(Box::leak(format!("{variant}:{role}").into_boxed_str()));
+        let (file, query) = path.split_once('?').unwrap();
+        let slug = query.strip_prefix("page=").unwrap();
+        let uri = format!("/hs-admin/{}?{query}", file.trim_end_matches(".php"));
+        let canonical = format!("{SITE}{uri}");
+        let request = request(&canonical, &uri, &BROWSER);
+        let hook = plugin_page_hook(&site, file, slug).unwrap();
+        let printed = printed(&site, slug, &uri);
+        let titles = ("HyScribe Test", "", printed.as_bytes());
+        let ours = extension_page(
+            &site,
+            (file, "", slug, &hook),
+            titles,
+            (&tabs, sidebar),
+            &request,
+        );
+        let php = hs_admin_page(&String::from_utf8(unhex(page)).unwrap());
+        // The panel and its link; the admin hooks' footer is `hyscribe-http`'s to replay.
+        let panel = |page: &str| {
+            let from = page.find("<div id=\"screen-meta\"").unwrap();
+            let to = page.find("<div class=\"wrap\">").unwrap();
+            page.get(from..to).unwrap().to_string()
+        };
+        let (php, ours) = (panel(&php), panel(&ours.unwrap()));
+        assert!(ours == php, "{role}: {}", first_difference(&php, &ours));
+        seen += 1;
+    }
+    assert_eq!(seen, 2);
 }

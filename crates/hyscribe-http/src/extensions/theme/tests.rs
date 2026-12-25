@@ -490,6 +490,15 @@ fn interface_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>
             at("get_the_date:w3c"),
             get("get_the_date", &["Y-m-d\\TH:i:sP"])
         );
+        // An empty format is the site's `date_format`.
+        for (name, format) in [
+            ("empty", text("")),
+            ("false", Value::Bool(false)),
+            ("null", Value::Null),
+        ] {
+            let call = ThemeCall::Get("get_the_date".into(), vec![format]);
+            put!(at(&format!("get_the_date:{name}")), call);
+        }
         put!(at("get_the_author"), get("get_the_author", &[]));
         let fields = [
             "description",
@@ -562,6 +571,7 @@ fn interface_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>
             call("the_post_navigation", vec![same])
         );
     }
+    post_arg_tags(theme, out);
     for location in setup.locations.iter().chain(&["nope"]) {
         let has = is("has_nav_menu", vec![text(location)]);
         put!(format!("has_nav_menu:{location}"), has);
@@ -771,6 +781,22 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     );
     put!("single_term_title:print", print("single_term_title", &[]));
     put!("term_description", get("term_description", &[]));
+    for term in [
+        int(1),
+        int(2),
+        int(3),
+        int(999),
+        int(0),
+        int(-1),
+        text("1"),
+        text("abc"),
+    ] {
+        let at = format!(
+            "term_description:{}",
+            String::from_utf8_lossy(&term.to_php_string())
+        );
+        ser!(at, call("term_description", vec![term]));
+    }
     put!("get_year_link", call("get_year_link", vec![int(2026)]));
     put!(
         "get_month_link",
@@ -784,6 +810,14 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
         let at = format!("get_pagenum_link:{page}");
         put!(at, call("get_pagenum_link", vec![int(page)]));
     }
+    for page in [1, 2, 5, 0, -3] {
+        let at = format!("get_pagenum_link:{page}:raw");
+        put!(
+            at,
+            call("get_pagenum_link", vec![int(page), Value::Bool(false)])
+        );
+    }
+    put!("get_pagenum_link:0", call("get_pagenum_link", vec![int(0)]));
     ser!(
         "get_previous_posts_link",
         get("get_previous_posts_link", &[])
@@ -1344,6 +1378,25 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
         text("12"),
         Value::Bool(true),
     ];
+    let float = |float: f64| Value::Float(hyscribe_phpser::Float::from_f64(float));
+    let numbers = [
+        numbers.to_vec(),
+        vec![
+            float(1234.5),
+            float(0.5),
+            float(2.5),
+            float(1.005),
+            float(-1234.567),
+            text("1.5"),
+            float(999.999),
+            float(-0.001),
+            float(1.0e20),
+            text("1e3"),
+            float(7.0),
+            float(0.125),
+        ],
+    ]
+    .concat();
     for (at, number) in numbers.into_iter().enumerate() {
         put!(
             format!("number_format_i18n:{at}"),
@@ -1354,6 +1407,32 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
             call("number_format_i18n", vec![number, int(2)])
         );
     }
+    let contexts = [
+        text(""),
+        text("post"),
+        text("data"),
+        text("strip"),
+        text("entities"),
+        text("user_description"),
+        text("pre_term_description"),
+        text("pre_user_description"),
+        text("nope"),
+        Value::Bool(true),
+        int(0),
+        array(&[
+            ("b", Value::Array(Vec::new())),
+            ("a", array(&[("href", Value::Bool(true))])),
+        ]),
+    ];
+    // The lists are long: the hash of each, as `serialize()` writes it.
+    let hash = |args: Vec<Value>| {
+        let answer = serialized_answer(theme, call("wp_kses_allowed_html", args));
+        hyscribe_phpser::md5(&answer).into_bytes()
+    };
+    for (at, context) in contexts.into_iter().enumerate() {
+        out.push((format!("wp_kses_allowed_html:{at}"), hash(vec![context])));
+    }
+    out.push(("wp_kses_allowed_html:none".into(), hash(vec![])));
 }
 
 /// `get_search_form( $args )`, a theme's own `searchform.php` rendered as
@@ -1395,6 +1474,662 @@ fn told_answer_text(answer: Result<Value, String>) -> Vec<u8> {
         Ok(Value::String(text)) => text,
         other => format!("{other:?}").into_bytes(),
     }
+}
+
+/// The tags that take a post, as `tags.php` records them last over the
+/// loop's posts: the loop's own, post 1, an attachment and a post that is
+/// not there.
+fn post_arg_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    macro_rules! put {
+        ($name:expr, $call:expr $(,)?) => {
+            out.push(($name, told(theme, $call)))
+        };
+    }
+    // `var_export()`: a string is quoted, false is `false`.
+    let export = |call: ThemeCall| match theme.answer(&call) {
+        Ok(Value::String(value)) => [&b"'"[..], &value, b"'"].concat(),
+        _ => b"false".to_vec(),
+    };
+    let joined = |call: ThemeCall| match theme.answer(&call) {
+        Ok(Value::Array(classes)) => {
+            let classes: Vec<Vec<u8>> = classes.iter().map(|(_, c)| c.to_php_string()).collect();
+            classes.join(&b' ')
+        }
+        other => format!("{other:?}").into_bytes(),
+    };
+    while theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+        theme.answer(&ThemeCall::ThePost).unwrap();
+        let id = String::from_utf8(told(theme, get("get_the_ID", &[]))).unwrap();
+        let at = |name: &str| format!("post:{id}:{name}");
+        let is = |name: &str, args: &[&str]| {
+            let args = args.iter().map(|arg| text(arg)).collect();
+            ThemeCall::Conditional(name.into(), args)
+        };
+        put!(at("the_ID"), print("the_ID", &[]));
+        put!(at("get_the_title:1"), get("get_the_title", &["1"]));
+        put!(at("get_the_title:gone"), get("get_the_title", &["99999"]));
+        put!(at("get_permalink:1"), get("get_permalink", &["1"]));
+        put!(at("get_the_permalink"), get("get_the_permalink", &[]));
+        let gone = export(get("get_permalink", &["99999"]));
+        out.push((at("get_permalink:gone"), gone));
+        put!(at("get_the_time"), get("get_the_time", &[]));
+        put!(at("get_the_time:U"), get("get_the_time", &["U"]));
+        let modified = get("get_the_modified_time", &["G", "1"]);
+        put!(at("get_the_modified_time:G"), modified);
+        put!(at("get_the_time:g"), get("get_the_time", &["g:i a"]));
+        put!(at("get_the_time:1"), get("get_the_time", &["Y", "1"]));
+        put!(at("the_time"), print("the_time", &["H:i"]));
+        put!(
+            at("get_the_modified_date"),
+            get("get_the_modified_date", &[])
+        );
+        let dated = get("get_the_modified_date", &["Y-m-d", "1"]);
+        put!(at("get_the_modified_date:1"), dated);
+        put!(
+            at("get_the_modified_time"),
+            get("get_the_modified_time", &[])
+        );
+        let shown = print("the_modified_date", &["j M", "<b>", "</b>"]);
+        put!(at("the_modified_date"), shown);
+        put!(
+            at("the_modified_time"),
+            print("the_modified_time", &["H:i"])
+        );
+        put!(at("get_the_date:1"), get("get_the_date", &["F j, Y", "1"]));
+        let gone = export(get("get_the_date", &["Y", "99999"]));
+        out.push((at("get_the_date:gone"), gone));
+        put!(at("has_post_thumbnail:1"), is("has_post_thumbnail", &["1"]));
+        put!(at("has_post_thumbnail:2"), is("has_post_thumbnail", &["2"]));
+        put!(
+            at("get_post_thumbnail_id:1"),
+            get("get_post_thumbnail_id", &["1"])
+        );
+        let large = get("get_the_post_thumbnail", &["1", "large"]);
+        put!(at("get_the_post_thumbnail:1"), large);
+        let class = array(&[("class", text("a b"))]);
+        let attr = vec![text("1"), text("thumbnail"), class];
+        let attr = ThemeCall::Get("get_the_post_thumbnail".into(), attr);
+        put!(at("get_the_post_thumbnail:attr"), attr);
+        let url = export(get("get_the_post_thumbnail_url", &["1", "large"]));
+        out.push((at("get_the_post_thumbnail_url:1"), url));
+        let own = vec![Value::Null, text("medium")];
+        let url = export(ThemeCall::Get("get_the_post_thumbnail_url".into(), own));
+        out.push((at("get_the_post_thumbnail_url"), url));
+        let caption = get("get_the_post_thumbnail_caption", &["1"]);
+        put!(at("get_the_post_thumbnail_caption:1"), caption);
+        out.push((at("get_post_class"), joined(get("get_post_class", &[]))));
+        let given = joined(get("get_post_class", &["x  y", "1"]));
+        out.push((at("get_post_class:given"), given));
+        let classes = Value::Array(vec![(Key::Int(0), text("x\"")), (Key::Int(1), text("y"))]);
+        let gone = ThemeCall::Get("get_post_class".into(), vec![classes, text("99999")]);
+        out.push((at("get_post_class:gone"), joined(gone)));
+        put!(at("pings_open:1"), is("pings_open", &["1"]));
+        put!(at("has_excerpt"), is("has_excerpt", &[]));
+        put!(at("has_excerpt:1"), is("has_excerpt", &["1"]));
+        put!(at("is_sticky"), is("is_sticky", &[]));
+        put!(at("is_sticky:1"), is("is_sticky", &["1"]));
+        let mime = export(get("get_post_mime_type", &[]));
+        out.push((at("get_post_mime_type"), mime));
+        let mime = export(get("get_post_mime_type", &["961"]));
+        out.push((at("get_post_mime_type:961"), mime));
+        let format = export(get("get_post_format", &[]));
+        out.push((at("get_post_format"), format));
+        let slug = export(get("get_page_template_slug", &[]));
+        out.push((at("get_page_template_slug"), slug));
+        let slug = export(get("get_page_template_slug", &["2"]));
+        out.push((at("get_page_template_slug:2"), slug));
+        put!(at("previous_post_link"), print("previous_post_link", &[]));
+        put!(at("next_post_link"), print("next_post_link", &[]));
+        let previous = print(
+            "previous_post_link",
+            &["<span>%link</span>", "%title (%date)", "1"],
+        );
+        put!(at("previous_post_link:args"), previous);
+        let next = print(
+            "next_post_link",
+            &["%link", "Next: %title", "1", "", "post_tag"],
+        );
+        put!(at("next_post_link:args"), next);
+        put!(
+            at("get_previous_post_link"),
+            get("get_previous_post_link", &[])
+        );
+        put!(at("get_next_post_link"), get("get_next_post_link", &[]));
+        adjacent_tags(theme, &at, out);
+        data_tags(theme, &at, out);
+    }
+}
+
+/// `var_export()` of a scalar, which `tags.php`'s `$shape` writes the
+/// fields of a post with.
+fn export(value: &Value) -> Vec<u8> {
+    match value {
+        Value::Null => b"NULL".to_vec(),
+        Value::Bool(flag) => flag.to_string().into_bytes(),
+        Value::Int(number) => number.to_string().into_bytes(),
+        Value::String(text) => {
+            let text = text.iter().flat_map(|&b| match b {
+                b'\'' | b'\\' => vec![b'\\', b],
+                b => vec![b],
+            });
+            [&b"'"[..], &text.collect::<Vec<u8>>(), b"'"].concat()
+        }
+        other => format!("{other:?}").into_bytes(),
+    }
+}
+
+/// A post a theme is handed, as `tags.php`'s `$shape` writes it; `null` and
+/// the empty string as `var_export()` does.
+fn shape(answer: Result<Value, String>) -> Vec<u8> {
+    let Ok(Value::Object { properties, .. }) = answer else {
+        return answer
+            .as_ref()
+            .map_or_else(|failed| format!("failed: {failed}").into_bytes(), export);
+    };
+    let order = [
+        "ID",
+        "post_author",
+        "post_date",
+        "post_date_gmt",
+        "post_title",
+        "post_status",
+        "comment_status",
+        "ping_status",
+        "post_name",
+        "post_modified",
+        "post_modified_gmt",
+        "post_parent",
+        "guid",
+        "menu_order",
+        "post_type",
+        "post_mime_type",
+        "comment_count",
+        "filter",
+        "post_password",
+        "post_content",
+        "post_excerpt",
+        "password_required",
+    ];
+    let lines: Vec<Vec<u8>> = order
+        .iter()
+        .map(|name| {
+            let found = properties.iter().find(|(key, _)| key_is(key, name));
+            let value = found.map_or(b"missing".to_vec(), |(_, value)| export(value));
+            [name.as_bytes(), b"=", &value].concat()
+        })
+        .collect();
+    // Nothing but the fields `tags.php` records.
+    assert_eq!(properties.len(), order.len());
+    lines.join(&b'\n')
+}
+
+fn key_is(key: &Key, name: &str) -> bool {
+    matches!(key, Key::String(own) if own == name.as_bytes())
+}
+
+/// The posts next to the loop's post, `get_adjacent_post()` and its kin.
+fn adjacent_tags(theme: &Theme, at: &dyn Fn(&str) -> String, out: &mut Vec<(String, Vec<u8>)>) {
+    let call = |name: &str, args: Vec<Value>| ThemeCall::Get(name.into(), args);
+    let flag = Value::Bool;
+    let ids = |ids: &[i64]| {
+        let ids = ids.iter().enumerate();
+        Value::Array(
+            ids.map(|(at, id)| (Key::Int(at as i64), Value::Int(*id)))
+                .collect(),
+        )
+    };
+    let empty = || text("");
+    let cases = [
+        ("get_adjacent_post", call("get_adjacent_post", vec![])),
+        (
+            "get_adjacent_post:next",
+            call("get_adjacent_post", vec![flag(false), empty(), flag(false)]),
+        ),
+        (
+            "get_adjacent_post:same",
+            call("get_adjacent_post", vec![flag(true)]),
+        ),
+        (
+            "get_adjacent_post:tag",
+            call(
+                "get_adjacent_post",
+                vec![flag(true), empty(), flag(false), text("post_tag")],
+            ),
+        ),
+        (
+            "get_adjacent_post:out",
+            call(
+                "get_adjacent_post",
+                vec![flag(false), text("1"), flag(false)],
+            ),
+        ),
+        (
+            "get_adjacent_post:tagout",
+            call(
+                "get_adjacent_post",
+                vec![flag(false), ids(&[963]), flag(true)],
+            ),
+        ),
+        (
+            "get_adjacent_post:two",
+            call(
+                "get_adjacent_post",
+                vec![flag(false), text("963,1"), flag(false)],
+            ),
+        ),
+        (
+            "get_adjacent_post:and",
+            call(
+                "get_adjacent_post",
+                vec![flag(false), text("1 and 963"), flag(true)],
+            ),
+        ),
+        (
+            "get_adjacent_post:sameout",
+            call("get_adjacent_post", vec![flag(true), text("1"), flag(true)]),
+        ),
+        (
+            "get_adjacent_post:nope",
+            call(
+                "get_adjacent_post",
+                vec![flag(false), empty(), flag(true), text("nope")],
+            ),
+        ),
+        ("get_previous_post", call("get_previous_post", vec![])),
+        (
+            "get_previous_post:same",
+            call("get_previous_post", vec![flag(true)]),
+        ),
+        (
+            "get_next_post:out",
+            call("get_next_post", vec![flag(false), text("963")]),
+        ),
+        (
+            "get_next_post:tag",
+            call(
+                "get_next_post",
+                vec![flag(true), ids(&[1]), text("post_tag")],
+            ),
+        ),
+    ];
+    for (name, call) in cases {
+        out.push((at(name), shape(theme.answer(&call))));
+    }
+    let links = [
+        (
+            "previous_post_link:out",
+            print_call(
+                "previous_post_link",
+                vec![text("%link"), text("%title"), flag(false), text("963")],
+            ),
+        ),
+        (
+            "next_post_link:out",
+            print_call(
+                "next_post_link",
+                vec![text("%link"), text("%title"), flag(false), ids(&[1])],
+            ),
+        ),
+        (
+            "next_post_link:nope",
+            print_call(
+                "next_post_link",
+                vec![
+                    text("%link"),
+                    text("%title"),
+                    flag(false),
+                    empty(),
+                    text("nope"),
+                ],
+            ),
+        ),
+        (
+            "the_post_navigation:out",
+            print_call(
+                "the_post_navigation",
+                vec![array(&[("excluded_terms", text("963"))])],
+            ),
+        ),
+        (
+            "the_post_navigation:sameout",
+            print_call(
+                "the_post_navigation",
+                vec![array(&[
+                    ("in_same_term", flag(true)),
+                    ("excluded_terms", ids(&[1])),
+                ])],
+            ),
+        ),
+    ];
+    for (name, call) in links {
+        out.push((at(name), told(theme, call)));
+    }
+}
+
+/// A value as `$show()` of `tags.php` writes it: a term as its fields, an
+/// array by its keys, the rest as `var_export()`.
+fn show(value: &Value) -> Vec<u8> {
+    let Value::Array(items) = value else {
+        return export(value);
+    };
+    let field = |name: &str| items.iter().find(|(key, _)| key_is(key, name));
+    if field("term_id").is_some() {
+        let mut names = vec![
+            "term_id",
+            "name",
+            "slug",
+            "taxonomy",
+            "description",
+            "parent",
+            "count",
+        ];
+        // The old names `get_the_category()` adds.
+        if field("cat_ID").is_some() {
+            let old = ["cat_ID", "category_count", "category_description"];
+            names.extend(old.into_iter().chain([
+                "cat_name",
+                "category_nicename",
+                "category_parent",
+            ]));
+        }
+        let parts: Vec<Vec<u8>> = names
+            .iter()
+            .map(|name| field(name).map_or_else(Vec::new, |(_, v)| v.to_php_string()))
+            .collect();
+        return [&b"term("[..], &parts.join(&b'|'), b")"].concat();
+    }
+    let parts: Vec<Vec<u8>> = items
+        .iter()
+        .map(|(key, item)| {
+            let key = match key {
+                Key::Int(number) => Value::Int(*number),
+                Key::String(name) => Value::String(name.clone()),
+            };
+            [export(&key), b"=>".to_vec(), show(item)].concat()
+        })
+        .collect();
+    [&b"["[..], &parts.join(&b','), b"]"].concat()
+}
+
+/// The tags that read a post's terms, content, fields, trackback address,
+/// attachment type and gallery, in the order `tags.php` records them.
+fn data_tags(theme: &Theme, at: &dyn Fn(&str) -> String, out: &mut Vec<(String, Vec<u8>)>) {
+    let id = Value::Int(
+        String::from_utf8(told(theme, get("get_the_ID", &[])))
+            .unwrap()
+            .parse()
+            .unwrap(),
+    );
+    let call = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
+    let int = Value::Int;
+    let fields = |fields: &str| array(&[("fields", text(fields))]);
+    let shown = |out: &mut Vec<(String, Vec<u8>)>, name: &str, answer: Result<Value, String>| {
+        let shown = answer.map_or_else(
+            |failed| format!("failed: {failed}").into_bytes(),
+            |v| show(&v),
+        );
+        out.push((at(name), shown));
+    };
+    let told_as = |out: &mut Vec<(String, Vec<u8>)>, name: &str, call: ThemeCall| {
+        out.push((at(name), told(theme, call)));
+    };
+    shown(out, "get_the_category", call("get_the_category", vec![]));
+    shown(
+        out,
+        "get_the_category:1",
+        call("get_the_category", vec![int(1)]),
+    );
+    shown(
+        out,
+        "get_the_category:gone",
+        call("get_the_category", vec![int(99999)]),
+    );
+    shown(
+        out,
+        "get_the_category:private",
+        call("get_the_category", vec![int(966)]),
+    );
+    shown(
+        out,
+        "wp_get_post_terms",
+        call("wp_get_post_terms", vec![id.clone()]),
+    );
+    let terms = |post: Value, taxonomy: &str, args: Option<Value>| {
+        let mut all = vec![post, text(taxonomy)];
+        all.extend(args);
+        call("wp_get_post_terms", all)
+    };
+    shown(out, "wp_get_post_terms:1", terms(int(1), "post_tag", None));
+    shown(
+        out,
+        "wp_get_post_terms:category",
+        terms(id.clone(), "category", None),
+    );
+    shown(
+        out,
+        "wp_get_post_terms:format",
+        terms(id.clone(), "post_format", None),
+    );
+    shown(
+        out,
+        "wp_get_post_terms:zero",
+        terms(int(0), "category", None),
+    );
+    for name in [
+        "all", "ids", "names", "slugs", "id=>name", "id=>slug", "count",
+    ] {
+        shown(
+            out,
+            &format!("wp_get_post_terms:{name}"),
+            terms(int(1), "post_tag", Some(fields(name))),
+        );
+        let categories = call("wp_get_post_categories", vec![id.clone(), fields(name)]);
+        shown(out, &format!("wp_get_post_categories:{name}"), categories);
+    }
+    let ordered = array(&[("orderby", text("term_id")), ("order", text("DESC"))]);
+    shown(
+        out,
+        "wp_get_post_terms:order",
+        terms(id.clone(), "category", Some(ordered)),
+    );
+    let slugs = array(&[("orderby", text("slug")), ("order", text("asc"))]);
+    shown(
+        out,
+        "wp_get_post_terms:slug",
+        terms(int(1), "post_tag", Some(slugs)),
+    );
+    shown(
+        out,
+        "wp_get_post_categories",
+        call("wp_get_post_categories", vec![]),
+    );
+    shown(
+        out,
+        "wp_get_post_categories:1",
+        call("wp_get_post_categories", vec![int(1)]),
+    );
+    let object = |ids: Value, taxonomy: Value, args: Option<Value>| {
+        let mut all = vec![ids, taxonomy];
+        all.extend(args);
+        call("wp_get_object_terms", all)
+    };
+    let list = |ids: &[Value]| {
+        Value::Array(
+            ids.iter()
+                .cloned()
+                .enumerate()
+                .map(|(at, id)| (Key::Int(at as i64), id))
+                .collect(),
+        )
+    };
+    shown(
+        out,
+        "wp_get_object_terms",
+        object(id.clone(), text("post_tag"), None),
+    );
+    let two = object(
+        list(&[id.clone(), int(1)]),
+        text("category"),
+        Some(fields("ids")),
+    );
+    shown(out, "wp_get_object_terms:two", two);
+    let as_text = Value::String(id.to_php_string());
+    let by_string = object(as_text, list(&[text("category")]), Some(fields("names")));
+    shown(out, "wp_get_object_terms:string", by_string);
+    let private = object(
+        list(&[int(966), int(1)]),
+        text("post_tag"),
+        Some(fields("ids")),
+    );
+    shown(out, "wp_get_object_terms:private", private);
+    shown(
+        out,
+        "wp_get_object_terms:none",
+        object(list(&[]), text("post_tag"), None),
+    );
+    let content = |args: Vec<Value>| ThemeCall::Get("get_the_content".into(), args);
+    told_as(out, "get_the_content", content(vec![]));
+    told_as(
+        out,
+        "get_the_content:text",
+        content(vec![text("Read <b>more</b>")]),
+    );
+    told_as(out, "get_the_content:empty", content(vec![text("")]));
+    told_as(
+        out,
+        "get_the_content:strip",
+        content(vec![Value::Null, Value::Bool(true)]),
+    );
+    told_as(
+        out,
+        "get_the_content:post",
+        content(vec![Value::Null, Value::Bool(false), int(1)]),
+    );
+    told_as(
+        out,
+        "get_the_content:gone",
+        content(vec![Value::Null, Value::Bool(false), int(99999)]),
+    );
+    told_as(
+        out,
+        "get_the_content:private",
+        content(vec![Value::Null, Value::Bool(false), int(966)]),
+    );
+    let field = |args: Vec<Value>| ThemeCall::Get("get_post_field".into(), args);
+    told_as(
+        out,
+        "get_post_field:post_author",
+        field(vec![text("post_author")]),
+    );
+    told_as(
+        out,
+        "get_post_field:post_author:1",
+        field(vec![text("post_author"), int(1)]),
+    );
+    told_as(
+        out,
+        "get_post_field:post_excerpt",
+        field(vec![text("post_excerpt")]),
+    );
+    told_as(
+        out,
+        "get_post_field:post_excerpt:protected",
+        field(vec![text("post_excerpt"), int(965)]),
+    );
+    told_as(
+        out,
+        "get_post_field:post_excerpt:raw",
+        field(vec![text("post_excerpt"), int(1), text("raw")]),
+    );
+    told_as(
+        out,
+        "get_post_field:post_excerpt:gone",
+        field(vec![text("post_excerpt"), int(99999)]),
+    );
+    let pages = |args: Value| ThemeCall::Get("wp_link_pages".into(), vec![args]);
+    let quiet = array(&[("echo", int(0))]);
+    told_as(out, "wp_link_pages:get", pages(quiet.clone()));
+    let styled = array(&[
+        ("echo", int(0)),
+        ("before", text("<nav>")),
+        ("after", text("</nav>")),
+        ("link_before", text("<i>")),
+        ("link_after", text("</i>")),
+        ("aria_current", text("step")),
+        ("separator", text(" | ")),
+        ("pagelink", text("Page %")),
+    ]);
+    told_as(out, "wp_link_pages:args", pages(styled));
+    let next = array(&[
+        ("echo", int(0)),
+        ("next_or_number", text("next")),
+        ("nextpagelink", text("On")),
+        ("previouspagelink", text("Back")),
+    ]);
+    told_as(out, "wp_link_pages:next", pages(next));
+    told_as(
+        out,
+        "wp_link_pages:query",
+        pages(text("echo=0&before=<b>&after=</b>")),
+    );
+    told_as(
+        out,
+        "wp_link_pages:quiet",
+        print_call("wp_link_pages", vec![quiet]),
+    );
+    let shown_args = array(&[("before", text("<nav>")), ("after", text("</nav>"))]);
+    told_as(
+        out,
+        "wp_link_pages:echo",
+        print_call("wp_link_pages", vec![shown_args]),
+    );
+    told_as(out, "get_trackback_url", get("get_trackback_url", &[]));
+    let image = |args: Vec<Value>| ThemeCall::Get("wp_attachment_is_image".into(), args);
+    told_as(out, "wp_attachment_is_image", image(vec![]));
+    told_as(out, "wp_attachment_is_image:1", image(vec![int(1)]));
+    told_as(
+        out,
+        "get_previous_image_link",
+        get("get_previous_image_link", &[]),
+    );
+    told_as(out, "get_next_image_link", get("get_next_image_link", &[]));
+    let medium = get("get_previous_image_link", &["medium"]);
+    told_as(out, "get_previous_image_link:medium", medium);
+    told_as(
+        out,
+        "get_next_image_link:none",
+        get("get_next_image_link", &["none"]),
+    );
+    told_as(
+        out,
+        "previous_image_link",
+        print("previous_image_link", &[]),
+    );
+    told_as(
+        out,
+        "next_image_link",
+        print("next_image_link", &["thumbnail"]),
+    );
+    shown(out, "get_post_gallery", call("get_post_gallery", vec![]));
+    shown(
+        out,
+        "get_post_gallery:1",
+        call("get_post_gallery", vec![int(1)]),
+    );
+    shown(
+        out,
+        "get_post_gallery:gone",
+        call("get_post_gallery", vec![int(99999)]),
+    );
+    shown(
+        out,
+        "get_the_post_thumbnail_url",
+        call("get_the_post_thumbnail_url", vec![]),
+    );
+}
+
+fn print_call(name: &str, args: Vec<Value>) -> ThemeCall {
+    ThemeCall::Print(name.into(), args)
 }
 
 /// The edit links `tags.php` records as a user, for each post.
@@ -1595,6 +2330,12 @@ fn header_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     }
 }
 
+/// `is_multi_author()`, which `tags.php` records before the header tags.
+fn out_multi(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    let multi = ThemeCall::Conditional("is_multi_author".into(), Vec::new());
+    out.push(("is_multi_author".into(), told(theme, multi)));
+}
+
 fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
     match answer {
         Ok(Value::Bool(false)) => b"false".to_vec(),
@@ -1649,6 +2390,11 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
                         "../../../../../reference/theme-tags/pages.sql"
                     ))
                     .await
+                } else if fields[0].starts_with("_tags=media") {
+                    content_db(include_str!(
+                        "../../../../../reference/theme-tags/media.sql"
+                    ))
+                    .await
                 } else if fields[0].starts_with("_tags=protected") {
                     content_db(include_str!(
                         "../../../../../reference/theme-tags/protected.sql"
@@ -1678,6 +2424,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         for user in [1, 750] {
             viewers.push(crate::viewer::of_user(&site, user).await);
         }
+        let image_template = fields[0].contains("template=twentytwentyone");
         let got = tokio::task::spawn_blocking(move || {
             let theme = Theme::default();
             theme.classic();
@@ -1690,6 +2437,14 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
                 assert!(theme.answer(call).is_ok());
             }
             let mut files = hello_files();
+            // Twenty Twenty-One's template for image attachments.
+            if image_template {
+                files.push(TemplateFile {
+                    file: "image.php".into(),
+                    name: None,
+                    post_types: Vec::new(),
+                });
+            }
             if replay.searchform {
                 files.push(TemplateFile {
                     file: "searchform.php".into(),
@@ -1703,6 +2458,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             // the page's other images used the first image's priority.
             let mut last = Vec::new();
             mod_tags(&theme, &mut last);
+            out_multi(&theme, &mut last);
             header_tags(&theme, &mut last);
             assert!(theme.end(Ok(Vec::new())).is_ok());
             // The edit links, as each user.
@@ -1756,7 +2512,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         assert_eq!(expected.len(), got.len(), "{path}");
         pages += 1;
     }
-    assert_eq!(pages, 154);
+    assert_eq!(pages, 158);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -3065,6 +3821,33 @@ fn header_support_merges_as_core_does() {
     assert_eq!(get("header-text"), Some(Value::Bool(true)));
     assert_eq!(get("video-active-callback"), Some(text("is_front_page")));
     assert_eq!(get("__jit"), None);
+    // A header with a height and no width is flexible in the width only,
+    // and one that says so is left as it is.
+    let sized = Theme::default();
+    let call = ThemeCall::AddSupport(
+        "custom-header".into(),
+        vec![array(&[("height", Value::Int(200))])],
+    );
+    sized.answer(&call).unwrap();
+    let args = lock(&sized.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("flex-width"), Some(Value::Bool(true)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(false)));
+    let flexible = Theme::default();
+    let call = ThemeCall::AddSupport(
+        "custom-header".into(),
+        vec![array(&[
+            ("width", Value::Int(5)),
+            ("flex-width", Value::Bool(true)),
+            ("flex-height", Value::Bool(true)),
+        ])],
+    );
+    flexible.answer(&call).unwrap();
+    let args = lock(&flexible.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("flex-width"), Some(Value::Bool(true)));
+    assert_eq!(get("height"), Some(Value::Int(0)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(true)));
 }
 
 /// The archive and category tags refuse what they do not port, and give the
@@ -4789,6 +5572,95 @@ async fn inline_styles_print_as_php_prints_them() {
     .unwrap();
 }
 
+/// `wp_print_styles( $handles )` as PHP prints it, calls one after another,
+/// `reference/inline-styles/print-golden.php`.
+const PRINT: &str = include_str!("../../../tests/golden/style-print.tsv");
+
+/// A template's `wp_print_styles( $handles )` prints the styles it names and
+/// what they need once, where it is called, and the head does not print
+/// them again.
+#[tokio::test(flavor = "multi_thread")]
+async fn wp_print_styles_with_handles_prints_as_php_prints_them() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let mut cases = 0;
+        for line in PRINT.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let &[name, registered, calls, php] = fields.as_slice() else {
+                panic!("{line}");
+            };
+            let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+            let theme = Theme::default();
+            for item in registered.split(';') {
+                let mut parts = item.splitn(3, '=');
+                let (handle, deps) = (parts.next().unwrap(), parts.next().unwrap());
+                let deps = deps.split(',').filter(|dep| !dep.is_empty());
+                let style = Asset {
+                    kind: AssetKind::Style,
+                    handle: handle.into(),
+                    src: parts.next().map_or(format!("{handle}.css"), String::from),
+                    deps: deps.map(String::from).collect(),
+                    version: Some("1.0".into()),
+                    placement: "all".into(),
+                };
+                if style.src.starts_with("https://") {
+                    let remote = theme.register_remote_asset("hyscribe-test", &style, true, false);
+                    remote.unwrap();
+                } else {
+                    theme.register_asset("hyscribe-test", &style).unwrap();
+                }
+            }
+            theme.begin((&site, &request), &[], (&untitled(), None));
+            let mut printed = Vec::new();
+            for call in calls.split(';') {
+                let list: Vec<&str> = call.split(',').collect();
+                let arg = match list.as_slice() {
+                    [one] => Value::String(one.as_bytes().to_vec()),
+                    many => Value::Array(
+                        many.iter()
+                            .zip(0..)
+                            .map(|(handle, i)| {
+                                (Key::Int(i), Value::String(handle.as_bytes().to_vec()))
+                            })
+                            .collect(),
+                    ),
+                };
+                let Ok(Value::String(text)) =
+                    theme.answer(&ThemeCall::Print("wp_print_styles".into(), vec![arg]))
+                else {
+                    panic!("{name}");
+                };
+                printed.push(String::from_utf8(text).unwrap());
+            }
+            assert_eq!(printed.join("\u{1f}"), php, "{name}");
+            cases += 1;
+        }
+        assert_eq!(cases, 7);
+        // The head leaves a printed style out, and nothing is printed for no
+        // handles.
+        let theme = Theme::default();
+        let style = Asset {
+            kind: AssetKind::Style,
+            handle: "a".into(),
+            src: "a.css".into(),
+            deps: Vec::new(),
+            version: None,
+            placement: "all".into(),
+        };
+        theme.register_asset("hyscribe-test", &style).unwrap();
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        theme.enqueue(AssetKind::Style, "a").unwrap();
+        let print = ThemeCall::Print("wp_print_styles".into(), vec![text("a")]);
+        assert!(matches!(theme.answer(&print), Ok(Value::String(t)) if !t.is_empty()));
+        theme.enqueue(AssetKind::Style, "a").unwrap();
+        assert!(theme.styles().is_empty());
+        let none = ThemeCall::Print("wp_print_styles".into(), Vec::new());
+        assert_eq!(theme.answer(&none), Err(UNSERVED.to_string()));
+    })
+    .await
+    .unwrap();
+}
+
 /// PHP's stylesheets for a medium, and with `rtl` and `suffix` data on a
 /// left to right site, `reference/inline-styles/media-golden.php`.
 const MEDIA: &str = include_str!("../../../tests/golden/style-media.tsv");
@@ -5135,21 +6007,28 @@ async fn the_description_s_tags_answer() {
         let excerpt = Ok(Value::String(request.posts[0].excerpt.clone()));
         let field = |name: &str, id: i64| vec![text(name), Value::Int(id)];
         assert_eq!(print("get_post_field", field("post_excerpt", 1)), excerpt);
-        assert_eq!(print("get_post_field", field("post_excerpt", 2)), unserved);
-        assert_eq!(print("get_post_field", field("post_title", 1)), unserved);
+        // The excerpt of another post a visitor sees, none for one gone.
         assert_eq!(
-            print("get_post_field", vec![text("post_excerpt")]),
-            unserved
+            print("get_post_field", field("post_excerpt", 2)),
+            Ok(text(""))
         );
+        let gone = field("post_excerpt", 99999);
+        assert_eq!(print("get_post_field", gone), Ok(text("")));
+        assert_eq!(print("get_post_field", field("post_title", 1)), unserved);
+        let context = vec![text("post_excerpt"), Value::Int(1), text("edit")];
+        assert_eq!(print("get_post_field", context), unserved);
+        assert_eq!(print("get_post_field", vec![text("post_excerpt")]), excerpt);
         let stripped = print("wp_strip_all_tags", vec![text(" <b>a</b>\n")]);
         assert_eq!(stripped, Ok(text("a")));
         assert_eq!(print("wp_strip_all_tags", Vec::new()), unserved);
-        // On a page that shows no post on its own, no post's field.
+        // On a page that shows no post on its own, a post's field is served
+        // by its ID, as a visitor sees the post.
         theme.begin((&home_site, &home), &[], (&untitled(), None));
         let first = home.posts[0].id as i64;
+        let excerpt = Ok(Value::String(home.posts[0].excerpt.clone()));
         assert_eq!(
             print("get_post_field", field("post_excerpt", first)),
-            unserved
+            excerpt
         );
     })
     .await
@@ -5336,6 +6215,7 @@ async fn tags_refuse_what_is_not_ported() {
         )
     };
     let raw = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
+    let list = Value::Array(vec![(Key::Int(0), text("x"))]);
     let answers = on_page(
         &site,
         "/?cat=1",
@@ -5344,7 +6224,7 @@ async fn tags_refuse_what_is_not_ported() {
             supports("attachment"),
             supports("thing"),
             conditional("post_type_supports", Vec::new()),
-            conditional("has_post_thumbnail", vec![Value::Int(1)]),
+            conditional("has_post_thumbnail", vec![list.clone()]),
             print("the_archive_description", &[]),
             print("post_class", &[]),
             raw(
@@ -5558,7 +6438,6 @@ async fn sidebars_and_meta_follow_their_arguments() {
         ThemeCall::ThePost,
         ThemeCall::Conditional("is_active_sidebar".into(), Vec::new()),
         ThemeCall::Conditional("has_nav_menu".into(), Vec::new()),
-        get("get_the_date", &["U"]),
         get("wp_unique_id", &["a", "b"]),
         get("get_the_tag_list", &["", ", ", "", "x"]),
         get("get_the_category_list", &[", ", "", "x"]),
@@ -5578,10 +6457,6 @@ async fn sidebars_and_meta_follow_their_arguments() {
             vec![text("large"), Value::Array(vec![(Key::Int(0), text("x"))])],
         ),
         raw("the_post_thumbnail", vec![text("large"), Value::Int(3)]),
-        raw(
-            "the_post_navigation",
-            vec![array(&[("excluded_terms", text("3"))])],
-        ),
         raw("the_post_navigation", vec![array(&[("nope", text("3"))])]),
         raw("the_post_navigation", vec![Value::Int(1)]),
     ];
@@ -5614,7 +6489,7 @@ async fn sidebars_and_meta_follow_their_arguments() {
     assert!(shown.contains("archives-dropdown-2") && shown.ends_with("</li>\n</div>"));
     assert_eq!(
         answers[10..17],
-        ["", "", &unserved, &unserved, &unserved, "", &unserved]
+        ["", "", "", &unserved, &unserved, "", &unserved]
     );
     assert_eq!(answers[17], "Ok(Null)");
     assert_eq!(answers[18..], vec![unserved.clone(); answers.len() - 18]);
@@ -6239,6 +7114,7 @@ fn theme_supports_follow_the_setup() {
         CORE_SUPPORTS,
         ["core-block-patterns", "widgets-block-editor"]
     );
+    // `block-templates` follows a `theme.json`, which a page's head tells.
     assert_eq!(supports(&theme, &["block-templates"]), unserved);
     let list = |items: &[&str]| {
         let items = items.iter().enumerate();
@@ -6279,8 +7155,11 @@ fn theme_supports_follow_the_setup() {
     add("custom-header", Vec::new());
     add("custom-background", Vec::new());
     assert_eq!(supports(&theme, &["custom-header"]), yes);
-    assert_eq!(supports(&theme, &["custom-header", "uploads"]), unserved);
-    assert_eq!(supports(&theme, &["custom-header-uploads"]), unserved);
+    // The header's arguments, over the defaults core adds.
+    assert_eq!(supports(&theme, &["custom-header", "uploads"]), yes);
+    assert_eq!(supports(&theme, &["custom-header-uploads"]), yes);
+    assert_eq!(supports(&theme, &["custom-header", "video"]), no);
+    assert_eq!(supports(&theme, &["custom-header", "nope"]), no);
     assert_eq!(
         supports(&theme, &["custom-background", "default-color"]),
         unserved
@@ -6302,6 +7181,40 @@ fn theme_supports_follow_the_setup() {
     assert_eq!(supports(&theme, &["html5", "gallery"]), no);
     assert_eq!(supports(&theme, &["post-formats", "aside"]), no);
     assert_eq!(supports(&theme, &["align-wide"]), no);
+}
+
+/// `current_theme_supports( 'block-templates' )` under a classic theme:
+/// true when it added the feature or has a `theme.json`, as core's
+/// `wp_enable_block_templates()` decides, and false otherwise.
+#[tokio::test(flavor = "multi_thread")]
+async fn block_templates_follow_a_classic_theme_s_json() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let answer = |json: Option<&'static [u8]>, added: bool| {
+            let probe = Theme::default();
+            let support = |feature: &str| probe.theme_support(feature);
+            let global =
+                hyscribe_render::theme::classic_global_styles((json, None), None, &support);
+            let theme = Theme::default();
+            theme.classic();
+            if added {
+                let call = ThemeCall::AddSupport("block-templates".into(), Vec::new());
+                theme.answer(&call).unwrap();
+            }
+            theme.begin(
+                (&site, &request),
+                &[],
+                (&untitled(), Some(Arc::new(global))),
+            );
+            supports(&theme, &["block-templates"])
+        };
+        let (yes, no) = (Ok(Value::Bool(true)), Ok(Value::Bool(false)));
+        assert_eq!(answer(None, false), no);
+        assert_eq!(answer(Some(br#"{"version":3}"#), false), yes);
+        assert_eq!(answer(None, true), yes);
+    })
+    .await
+    .unwrap();
 }
 
 /// `remove_theme_support()` of a classic theme: a feature it added, with
@@ -6573,6 +7486,142 @@ fn admin_script_data_is_replayed_apart_from_the_module_dependencies() {
     assert!(printed.contains(" defer"), "{printed}");
 }
 
+/// A script of another site is registered where its host is approved for
+/// the kind of page asked, printed with the address as given (and `ver`
+/// joined as `add_query_arg()` joins it), and refused where it is not.
+#[test]
+fn a_remote_script_is_registered_only_for_the_page_its_host_is_approved_for() {
+    struct Plain;
+    impl hyscribe_admin::assets::Urls for Plain {
+        fn site_url(&self) -> String {
+            "http://wp.test".into()
+        }
+        fn admin_url(&self, path: &str) -> String {
+            format!("http://wp.test/hs-admin/{path}")
+        }
+        fn fill(&self, text: &str) -> String {
+            text.into()
+        }
+    }
+    let script = |handle: &str, src: &str| Asset {
+        kind: AssetKind::Script,
+        handle: handle.into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: Some("1.0".into()),
+        placement: "true".into(),
+    };
+    let admin = Theme::new(true);
+    let one = script("far", "https://cdn.example.com/a.js?x=1&y=2");
+    let refused = Err("its host is not approved for this kind of page".to_string());
+    assert_eq!(
+        admin.register_remote_asset("plug", &one, true, false),
+        refused
+    );
+    assert_eq!(
+        admin.register_remote_asset("plug", &one, true, true),
+        Ok(())
+    );
+    admin.enqueue(AssetKind::Script, "far").unwrap();
+    let mut assets = Assets::new();
+    admin.admin_assets(&mut assets, false);
+    let printed = String::from_utf8(assets.print_footer_scripts(&Plain)).unwrap();
+    assert!(
+        printed.contains("src=\"https://cdn.example.com/a.js?x=1&#038;y=2&#038;ver=1.0\""),
+        "{printed}"
+    );
+    let front = Theme::default();
+    assert_eq!(
+        front.register_remote_asset("plug", &one, false, true),
+        refused
+    );
+    assert_eq!(
+        front.register_remote_asset("plug", &one, true, false),
+        Ok(())
+    );
+    let is = AssetCall::Is(AssetKind::Script, "far".into(), "registered".into());
+    assert_eq!(front.asset_call(&is), Ok(Value::Bool(true)));
+    let style = Asset {
+        kind: AssetKind::Style,
+        ..script("farstyle", "https://cdn.example.com/a.css")
+    };
+    assert_eq!(
+        front.register_remote_asset("plug", &style, true, false),
+        Ok(())
+    );
+    let is = AssetCall::Is(AssetKind::Style, "farstyle".into(), "registered".into());
+    assert_eq!(front.asset_call(&is), Ok(Value::Bool(true)));
+}
+
+/// `reference/editor-style/golden.sh`.
+const EDITOR_STYLE: &str = include_str!("../../../tests/golden/editor-style.tsv");
+
+/// Copies the folder `from` into `to`.
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        match entry.file_type().unwrap().is_dir() {
+            true => copy_folder(&entry.path(), &target),
+            false => drop(std::fs::copy(entry.path(), target).unwrap()),
+        }
+    }
+}
+
+/// The stylesheets of `add_editor_style()` reach the block editor as
+/// `get_block_editor_theme_styles()` gives them: files of the theme or its
+/// parent that exist, in order, with the theme's support `editor-styles`
+/// and none from another site.
+#[tokio::test(flavor = "multi_thread")]
+async fn editor_styles_are_the_theme_s_files_as_php_gives_them() {
+    let themes = tempfile::tempdir().unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = source.join("../../reference/editor-style/themes");
+    for slug in ["hs-editor", "hs-editor-child"] {
+        copy_folder(&source.join(slug), &themes.path().join(slug).join("public"));
+    }
+    let mut cases = 0;
+    for stylesheet in ["hs-editor", "hs-editor-child"] {
+        let options = format!("template=hs-editor&stylesheet={stylesheet}");
+        let site = site_on(&hyscribe_testkit::fixture_database(), &options).await;
+        let folder = themes.path().to_path_buf();
+        cases += tokio::task::spawn_blocking(move || {
+            let mut cases = 0;
+            for line in EDITOR_STYLE.lines() {
+                let fields: Vec<&str> = line.split('\t').collect();
+                let &[name, sheet, _, supports, styles, php] = fields.as_slice() else {
+                    panic!("{line}");
+                };
+                if sheet != site.option("stylesheet") {
+                    continue;
+                }
+                let theme = Theme::default();
+                theme.for_site(&site);
+                theme.in_folders(&folder, &folder);
+                if supports == "1" {
+                    theme.support("editor-styles");
+                }
+                let files = styles.split(',').filter(|file| !file.is_empty());
+                let files: Vec<String> = files.map(String::from).collect();
+                theme.answer(&ThemeCall::EditorStyle(files)).unwrap();
+                let made: Vec<String> = theme
+                    .editor_styles("%site%")
+                    .iter()
+                    .map(|(css, base)| format!("{}@{base}", hyscribe_phpser::bin2hex(css)))
+                    .collect();
+                assert_eq!(made.join(";"), php, "{name}");
+                cases += 1;
+            }
+            cases
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(cases, 8);
+    assert!(Theme::default().editor_styles("%site%").is_empty());
+}
+
 /// A page's style helpers answer as PHP does: a style of an extension is
 /// deregistered once, a handle no one registered is refused, and a
 /// `wp_style_is()` status that WordPress has none for is not served; the
@@ -6662,7 +7711,7 @@ async fn a_child_theme_links_its_parent_s_files_under_the_parent() {
     tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
         theme.for_site(&site);
-        theme.in_folder(folder.path());
+        theme.in_folders(folder.path(), folder.path());
         theme.begin((&site, &request), &[], (&untitled(), None));
         let style = |handle: &str, src: &str| Asset {
             kind: AssetKind::Style,
@@ -6692,6 +7741,118 @@ async fn a_child_theme_links_its_parent_s_files_under_the_parent() {
                 format!("{base}/plugins/a-plugin/css/child.css"),
             ]
         );
+    })
+    .await
+    .unwrap();
+}
+
+/// A style's `path` data makes its contents readable for inlining, within
+/// its package's `public/` and the inline limit; the styles of
+/// `enqueue_block_assets` are kept apart and `styles_of` resolves one handle.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_style_s_path_data_gives_its_contents_and_block_styles_are_kept_apart() {
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let public = folder.path().join("a-plugin/public/css");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("small.css"), "a{}").unwrap();
+    std::fs::write(public.join("binary.css"), [0xff, 0xfe]).unwrap();
+    let big = vec![b'a'; hyscribe_render::head::INLINE_LIMIT + 1];
+    std::fs::write(public.join("big.css"), big).unwrap();
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.for_site(&site);
+        theme.in_folders(folder.path(), folder.path());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let style = |handle: &str, src: &str| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: src.into(),
+            deps: Vec::new(),
+            version: None,
+            placement: String::new(),
+        };
+        let handles = ["small", "binary", "big", "missing", "plain"];
+        for handle in handles {
+            let src = format!("css/{handle}.css");
+            theme
+                .register_asset("a-plugin", &style(handle, &src))
+                .unwrap();
+        }
+        let path =
+            |handle: &str, file: &str| theme.add_data(AssetKind::Style, handle, ("path", file));
+        assert_eq!(path("nobody", "css/small.css"), Ok(false));
+        assert!(path("small", "../x.css").is_err());
+        for handle in &handles[..4] {
+            assert_eq!(path(handle, &format!("css/{handle}.css")), Ok(true));
+        }
+        theme.set_block_assets(true);
+        theme.enqueue(AssetKind::Style, "small").unwrap();
+        theme.enqueue(AssetKind::Style, "small").unwrap();
+        theme
+            .add_inline(AssetKind::Style, "small", ("b{}", false))
+            .unwrap();
+        theme.set_block_assets(false);
+        theme.enqueue(AssetKind::Style, "plain").unwrap();
+        let kept = theme.block_styles();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].css.as_deref(), Some("a{}"));
+        assert_eq!(kept[0].after, ["b{}"]);
+        let outside: Vec<_> = theme.styles().into_iter().map(|link| link.handle).collect();
+        assert_eq!(outside, ["plain"]);
+        for handle in &handles[1..] {
+            let links = theme.styles_of(handle);
+            assert_eq!(links.len(), 1, "{handle}");
+            assert_eq!(links[0].css, None, "{handle}");
+        }
+        theme.enqueue_all((&["big".into()], &["nobody".into()], &["nobody".into()]));
+        assert!(theme.styles_of("nobody").is_empty());
+        let links = theme.styles_of("small");
+        assert_eq!(links[0].css.as_deref(), Some("a{}"));
+    })
+    .await
+    .unwrap();
+}
+
+/// A theme's style is read from the themes folder and a plugin's from the
+/// plugins folder, and an hs-admin screen takes no `path` data.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_style_s_path_is_read_from_its_own_folder() {
+    let options = "template=hello-elementor&stylesheet=hello-child";
+    let site = site_on(&hyscribe_testkit::fixture_database(), options).await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let (plugins, themes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for (root, text) in [(&plugins, "p{}"), (&themes, "t{}")] {
+        for slug in ["a-plugin", "hello-child"] {
+            let public = root.path().join(slug).join("public/css");
+            std::fs::create_dir_all(&public).unwrap();
+            std::fs::write(public.join("x.css"), text).unwrap();
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.for_site(&site);
+        theme.in_folders(plugins.path(), themes.path());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        for (slug, handle, css) in [("a-plugin", "p", "p{}"), ("hello-child", "t", "t{}")] {
+            let asset = Asset {
+                kind: AssetKind::Style,
+                handle: handle.into(),
+                src: "css/x.css".into(),
+                deps: Vec::new(),
+                version: None,
+                placement: String::new(),
+            };
+            theme.register_asset(slug, &asset).unwrap();
+            let data = theme.add_data(AssetKind::Style, handle, ("path", "css/x.css"));
+            assert_eq!(data, Ok(true));
+            let links = theme.styles_of(handle);
+            assert_eq!(links[0].css.as_deref(), Some(css));
+        }
+        let admin = Theme::new(true);
+        let data = admin.add_data(AssetKind::Style, "p", ("path", "css/x.css"));
+        assert!(data.is_err());
     })
     .await
     .unwrap();
@@ -6896,6 +8057,18 @@ async fn title_tags_print_or_answer_by_display() {
         assert_eq!(answers[4], unserved, "{name}");
         assert_eq!(answers[5], title.as_bytes(), "{name}");
     }
+}
+
+/// The widgets ask the theme for an html5 kind: only one it added.
+#[test]
+fn html5_kinds_are_the_themes_own() {
+    let theme = Theme::new(false);
+    assert!(!theme.html5_supports("navigation-widgets"));
+    theme.classic();
+    assert!(!theme.html5_supports("navigation-widgets"));
+    theme.answer(&html5(&["navigation-widgets"])).unwrap();
+    assert!(theme.html5_supports("navigation-widgets"));
+    assert!(!theme.html5_supports("script"));
 }
 
 /// `is_admin_bar_showing()` answers for the page's viewer: shown to a user

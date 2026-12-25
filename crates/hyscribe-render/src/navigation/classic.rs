@@ -19,6 +19,7 @@ mod item;
 mod menu_objects;
 mod nav_menu;
 
+pub(crate) use nav_menu::wp_term;
 pub use nav_menu::{
     NavMenu, NavMenuArgs, Printed, nav_menu_item_fields, privacy_policy_url, wp_nav_menu,
 };
@@ -114,6 +115,17 @@ pub(crate) fn has_location(site: &dyn Site, location: &[u8]) -> bool {
 
 /// `wp_get_nav_menu_object( $menu )` among `menus`: by ID, slug or name.
 pub(crate) fn menu_object(menus: &[Term], menu: &Value) -> Option<Term> {
+    // A `WP_Term` is the menu as it is; its ID finds the menu here.
+    if let Value::Object { properties, .. } = menu {
+        let term_id = properties
+            .iter()
+            .find(|(name, _)| name.to_php_string() == b"term_id");
+        let id = term_id.map(|(_, id)| id.to_int());
+        return menus
+            .iter()
+            .find(|menu| id == Some(menu.id.cast_signed()))
+            .cloned();
+    }
     if menu.is_empty() {
         return None;
     }

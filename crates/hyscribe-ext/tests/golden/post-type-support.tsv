@@ -1,0 +1,21 @@
+default	-		autosave=1,editor=1,title=1
+add	-	+excerpt	autosave=1,editor=1,excerpt=1,title=1
+add-twice	-	+excerpt,+excerpt,+thumbnail	autosave=1,editor=1,excerpt=1,thumbnail=1,title=1
+remove	-	-title	autosave=1,editor=1
+remove-absent	-	-comments	autosave=1,editor=1,title=1
+remove-editor	-	-editor	autosave=1,title=1
+remove-all	-	-editor,-autosave,-title	
+false-add	false	+title	title=1
+false-remove	false	-title	
+empty-add	[]	+thumbnail	autosave=1,editor=1,thumbnail=1,title=1
+list-add	["title","excerpt"]	+comments,-title	comments=1,excerpt=1
+list-autosave-editor	["title"]	+autosave,+editor	autosave=1,editor=1,title=1
+list-remove-autosave	["title"]	-autosave	title=1
+editor-again	["title","editor","autosave"]	-editor,+editor	autosave=1,editor=1,title=1
+args-kept	{"editor":{"notes":true},"title":true}	+excerpt	1=1,autosave=1,editor=args,excerpt=1
+args-replaced	{"editor":{"notes":true},"title":true}	+editor	1=1,autosave=1,editor=1
+args-removed	{"editor":{"notes":true},"title":true}	-editor,+comments	1=1,autosave=1,comments=1
+string	"title"	+excerpt	excerpt=1
+refused-editor-add	["title"]	+editor	editor=1,title=1
+refused-autosave-drop	["title","editor"]	-autosave	editor=1,title=1
+refused-default-drop	-	-autosave	editor=1,title=1

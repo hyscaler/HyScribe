@@ -4,7 +4,7 @@
 //! pages the document will need: the other sites its scripts and styles come
 //! from, as the extensions' `wp_resource_hints` filter leaves them.
 
-use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_parse_url};
+use hyscribe_kses::{Parts, esc_attr, esc_url, esc_url_protocols, wp_parse_url};
 use hyscribe_model::hooks::{apply_filters, core_removed, has_filter};
 use hyscribe_phpser::{Key, Value};
 
@@ -84,16 +84,15 @@ fn unique(relation: &str, urls: Atts) -> Vec<Atts> {
             continue;
         }
         if relation == "preconnect" || relation == "dns-prefetch" {
-            let Some(parsed) = wp_parse_url(&url) else {
+            let Some(Parts {
+                host: Some(host),
+                scheme,
+                ..
+            }) = wp_parse_url(&url)
+            else {
                 continue;
             };
-            let Some(host) = parsed.host.filter(|host| !host.is_empty()) else {
-                continue;
-            };
-            url = match parsed
-                .scheme
-                .filter(|scheme| relation == "preconnect" && !scheme.is_empty())
-            {
+            url = match scheme.filter(|_| relation == "preconnect") {
                 Some(scheme) => [&scheme[..], b"://", &host].concat(),
                 None => [&b"//"[..], &host].concat(),
             };

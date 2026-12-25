@@ -2,9 +2,10 @@
 
 //! The site owner's decisions on the grant items of a plugin or theme
 //! (ADR 0032), kept in its folder's `grants.txt`: each item approved or
-//! refused, when, and by whom. An item of the manifest with no decision is pending, and pending
-//! is withheld as refused is. Read strictly: a file that does not read
-//! counts as every item refused. Written whole, under the install lock.
+//! refused, when, and by whom. An item of the manifest with no decision is
+//! pending, and pending is withheld as refused is. Read strictly: a file
+//! that does not read counts as every item refused. Written whole, under
+//! the install lock.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -32,8 +33,7 @@ pub const PAGES: &str = "templates.pages:";
 pub const MAX_BYTES: u64 = 64 << 10;
 
 /// Why a save is refused when the manifest changed since the form showed it.
-pub const STALE: &str =
-    "the plugin was updated since its permissions were shown: look at them again";
+pub const STALE: &str = "an update came in since these permissions were shown: look at them again";
 
 /// An owner's decision on one item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,11 +113,15 @@ impl Decisions {
         let mut lines = text.split('\n');
         (lines.next() == Some(HEADER)).then_some(())?;
         let package = lines.next()?.strip_prefix("package ")?;
-        let [id, version, sha256, file] = package.split(' ').collect::<Vec<_>>()[..] else {
-            return None;
+        let (id, version, sha256, file) = match package.split(' ').collect::<Vec<_>>()[..] {
+            [id, version, sha256, file] => (id, version, sha256, Some(file)),
+            // A theme stands in for no plugin file.
+            [id, version, sha256] => (id, version, sha256, None),
+            _ => return None,
         };
         let named = manifest::slug(id) && manifest::version(version) && sha256_hex(sha256);
-        (named && manifest::replaced_folder(file).is_some()).then_some(())?;
+        (named && file.is_none_or(|file| manifest::replaced_folder(file).is_some()))
+            .then_some(())?;
         let mut items = BTreeMap::new();
         let mut pages = BTreeMap::new();
         let mut undecided = BTreeSet::new();
@@ -162,7 +166,12 @@ impl Decisions {
         let open = |item: &String| !items.contains_key(item);
         undecided.iter().all(open).then_some(())?;
         let package = (id.to_owned(), version.to_owned(), sha256.to_owned());
-        let package = (package.0, package.1, package.2, file.to_owned());
+        let package = (
+            package.0,
+            package.1,
+            package.2,
+            file.unwrap_or_default().to_owned(),
+        );
         Some(Decisions {
             package,
             items,
@@ -174,7 +183,11 @@ impl Decisions {
     /// The file as it is written.
     pub fn text(&self) -> String {
         let (id, version, sha256, file) = &self.package;
-        let mut text = format!("{HEADER}\npackage {id} {version} {sha256} {file}\n");
+        let mut text = format!("{HEADER}\npackage {id} {version} {sha256}");
+        if !file.is_empty() {
+            let _ = write!(text, " {file}");
+        }
+        text.push('\n');
         for (item, decided) in &self.items {
             let word = decided.decision.word();
             let _ = writeln!(text, "{word} {item} {} {}", decided.at, decided.user);

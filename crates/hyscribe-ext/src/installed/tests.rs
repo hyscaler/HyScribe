@@ -1159,8 +1159,8 @@ fn installs_a_theme_like_a_plugin() {
     let installed = super::themes(&themes);
     assert_eq!(installed.len(), 1);
     approve(&installed[0]).unwrap();
-    // An update keeps the approval file and the fault record, and a theme
-    // asking for more than was approved is not approved.
+    // An update keeps the approval, written down as decisions, and the
+    // fault record; the hook it adds waits.
     faults::write(&folder, &crate::faults::Record::default()).unwrap();
     let more = THEME
         .replace("version = \"0.1.0\"", "version = \"0.2.0\"")
@@ -1177,8 +1177,13 @@ fn installs_a_theme_like_a_plugin() {
     .unwrap();
     let updated = &super::themes(&themes)[0];
     assert_eq!(updated.manifest.version, "0.2.0");
-    assert!(!updated.approved && updated.disabled);
-    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
+    assert!(updated.approved && updated.disabled);
+    assert!(!folder.join(APPROVED).exists());
+    assert!(folder.join(decisions::FILE).is_file() && folder.join(faults::FILE).is_file());
+    let (states, _) = decisions::states(updated);
+    assert_eq!(states["hooks"], decisions::State::Approved);
+    let extra = "hooks.added:wp_footer_extra";
+    assert_eq!(states[extra], decisions::State::Pending);
     // `--unsigned` says so in the origin, and takes the kept signature off.
     install_theme((&themes, &packages), &bytes, Vouch::Unsigned, &built_in).unwrap();
     assert_eq!(
@@ -1448,16 +1453,17 @@ fn an_interrupted_swap_keeps_the_approval() {
         fs::rename(folder.join(name), staging.join(name)).unwrap();
     }
     install("0.2.0").unwrap();
-    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
+    let kept = || folder.join(decisions::FILE).is_file() && folder.join(faults::FILE).is_file();
+    assert!(kept() && super::themes(&themes)[0].approved);
     assert!(!staging.exists() && !old.exists());
     // Stopped after the folder went aside, before the new one was in.
     fs::create_dir(&staging).unwrap();
-    for name in [APPROVED, faults::FILE] {
+    for name in [decisions::FILE, faults::FILE] {
         fs::rename(folder.join(name), staging.join(name)).unwrap();
     }
     fs::rename(&folder, &old).unwrap();
     install("0.3.0").unwrap();
-    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
+    assert!(kept() && super::themes(&themes)[0].approved);
     assert_eq!(super::themes(&themes)[0].manifest.version, "0.3.0");
     assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
 }

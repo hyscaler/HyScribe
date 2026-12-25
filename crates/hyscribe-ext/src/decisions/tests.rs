@@ -86,6 +86,13 @@ fn the_file_reads_back_as_written() {
     );
     assert_eq!(Decisions::parse(text.as_bytes()), Some(decisions.clone()));
     assert_eq!(decisions.approved(), set(&["capabilities.mail", "hooks"]));
+    // A theme's names no plugin file.
+    let mut theme = decisions;
+    theme.package.3 = String::new();
+    let text = theme.text();
+    let package = format!("package hyscribe-test 0.1.0 {SHA}\n");
+    assert!(text.contains(&package), "{text}");
+    assert_eq!(Decisions::parse(text.as_bytes()), Some(theme));
 }
 
 /// Every departure from the format makes the whole file unreadable.
@@ -118,7 +125,6 @@ fn anything_else_does_not_read() {
         good.replace("approve hooks 3 2", "approve hooks 3 x"),
         good.replace(&format!("0.1.0 {SHA} {PLUGIN_FILE}"), ""),
         good.replace(&format!("{SHA} {PLUGIN_FILE}"), ""),
-        good.replace(&format!(" {PLUGIN_FILE}"), ""),
         good.replace("approve hooks 3 2", "approve hooks 3 2 1"),
         good.replace("approve hooks 3 2", "approve  hooks 3 2"),
         good.replace("approve hooks 3 2", "approve hooks 3 2\r"),

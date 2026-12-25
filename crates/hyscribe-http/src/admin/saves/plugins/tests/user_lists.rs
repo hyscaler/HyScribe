@@ -230,7 +230,17 @@ async fn no_cache_keeps_an_answer_made_from_a_list() {
     assert_eq!(headers[header::CACHE_CONTROL], own);
     assert_eq!(held(), 0);
     hooks(&config, "headers").await;
-    let (_, headers, _) = asked_with(&site, "GET", "/", &[]).await;
-    assert!(headers.contains_key("cdn-cache-control"));
-    assert_eq!(held(), 1);
+    // A write of another test to the shared database empties the cache, so
+    // the page is asked for again until it stays.
+    let mut kept = 0;
+    for _ in 0..20 {
+        let (_, headers, _) = asked_with(&site, "GET", "/", &[]).await;
+        assert!(headers.contains_key("cdn-cache-control"));
+        kept = held();
+        if kept == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert_eq!(kept, 1);
 }

@@ -243,8 +243,8 @@ fn the_comment_page_tags_answer_as_php_does() {
             posts: vec![hello],
             post: Some(1),
             singular: true,
-            vars: query(&uri[2..]),
-            get: query(&uri[2..]),
+            vars: query(uri.trim_start_matches("/?")),
+            get: query(uri.trim_start_matches("/?")),
             ..Request::default()
         };
         let theme = crate::theme::load("twentytwentyfive", None);
@@ -266,7 +266,7 @@ fn the_comment_page_tags_answer_as_php_does() {
         page.print(&scope, ("comments_template", &[])).unwrap();
         for (kind, tag, args, shown) in tags {
             let answer = match kind {
-                'P' => page.print(&scope, (tag, &args)).map(|bytes| bytes),
+                'P' => page.print(&scope, (tag, &args)),
                 'G' => page
                     .get(&scope, tag, &args)
                     .map(|value| value.to_php_string()),

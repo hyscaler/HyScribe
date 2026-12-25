@@ -291,7 +291,9 @@ fn key(name: &str) -> Key {
 
 /// What the theme's `add_theme_support( 'custom-header' )` and the theme mods
 /// of each state are.
-fn state(name: &str) -> (Option<Vec<(Key, Value)>>, Vec<(&'static str, Value)>) {
+type Support = Option<Vec<(Key, Value)>>;
+
+fn state(name: &str) -> (Support, Vec<(&'static str, Value)>) {
     let support = vec![
         (key("default-image"), text("http://example.org/h.jpg")),
         (key("width"), Value::Int(1000)),
@@ -374,7 +376,7 @@ fn the_header_tags_answer_as_php_does_in_each_state() {
         }
         for (kind, tag, shown) in tags {
             let answer = match kind {
-                'P' => page.print(&scope, (tag, &[])).map(|bytes| bytes),
+                'P' => page.print(&scope, (tag, &[])),
                 'B' => page.get(&scope, tag, &[]).map(|value| match value {
                     Value::Bool(true) => b"true".to_vec(),
                     Value::Bool(false) => b"false".to_vec(),

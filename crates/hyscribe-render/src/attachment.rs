@@ -610,16 +610,6 @@ fn dimensions(image: &Value) -> (i64, i64) {
     (get("width"), get("height"))
 }
 
-/// `image_constrain_size_for_editor()` of a named size in the `display`
-/// context.
-pub fn image_constrain_size_for_editor(
-    site: &dyn Site,
-    (width, height): (i64, i64),
-    size: &str,
-) -> (i64, i64) {
-    constrain_for_editor(site, (width, height), Size::Named(size), false)
-}
-
 /// `image_constrain_size_for_editor()` in the `edit` context, which also
 /// narrows a size a theme or an extension added to the content width.
 pub fn image_constrain_size_for_edit(

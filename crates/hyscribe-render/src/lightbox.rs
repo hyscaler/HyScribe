@@ -15,6 +15,7 @@ use hyscribe_phpser::{Key, Value, isset, json_encode, lookup};
 use crate::attachment::{self, Size};
 use crate::blocks::Block;
 use crate::core_blocks::{merged, prepared};
+use crate::pages::named;
 use crate::template::Renderer;
 
 /// The module the lightbox enqueues.
@@ -76,14 +77,6 @@ fn attribute_value(attribute: Option<Attribute>) -> Value {
         Some(Attribute::True) => Value::Bool(true),
         None => Value::Null,
     }
-}
-
-/// An array from names and values.
-fn map(entries: Vec<(&str, Value)>) -> Vec<(Key, Value)> {
-    entries
-        .into_iter()
-        .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value))
-        .collect()
 }
 
 /// `block_core_image_get_lightbox_settings()`: the block's own `lightbox`
@@ -179,7 +172,7 @@ impl Renderer<'_> {
         let text = |text: &str| Value::String(text.as_bytes().to_vec());
         self.assets.interactivity_config(
             "core/image",
-            map(vec![
+            named(vec![
                 ("defaultAriaLabel", text("Enlarged image")),
                 ("closeButtonText", text("Close")),
                 ("prevButtonText", text("Previous")),
@@ -221,7 +214,7 @@ impl Renderer<'_> {
             .filter(|scale| isset(Some(scale)))
             .cloned()
             .unwrap_or(Value::Bool(false));
-        let metadata = map(vec![
+        let metadata = named(vec![
             ("uploadedSrc", uploaded_src),
             ("lightboxSrcset", srcset),
             ("figureClassNames", figure_class_names),
@@ -250,10 +243,10 @@ impl Renderer<'_> {
         ]);
         let one = vec![(Key::String(image_id.clone()), Value::Array(metadata))];
         self.assets
-            .interactivity_state("core/image", map(vec![("metadata", Value::Array(one))]));
+            .interactivity_state("core/image", named(vec![("metadata", Value::Array(one))]));
         tags.add_class(b"wp-lightbox-container");
         tags.set_attribute(b"data-wp-interactive", b"core/image");
-        let context = Value::Array(map(vec![("imageId", Value::String(image_id.clone()))]));
+        let context = Value::Array(named(vec![("imageId", Value::String(image_id.clone()))]));
         tags.set_attribute(
             b"data-wp-context",
             &json_encode(&context).unwrap_or_default(),
@@ -289,7 +282,10 @@ impl Renderer<'_> {
         let mut tags = TagProcessor::new(&html);
         tags.next_tag(None, None);
         tags.set_attribute(b"data-wp-interactive", b"core/gallery");
-        let context = Value::Array(map(vec![("galleryId", Value::String(gallery_id.to_vec()))]));
+        let context = Value::Array(named(vec![(
+            "galleryId",
+            Value::String(gallery_id.to_vec()),
+        )]));
         tags.set_attribute(
             b"data-wp-context",
             &json_encode(&context).unwrap_or_default(),
@@ -324,7 +320,7 @@ impl Renderer<'_> {
                 ]
                 .concat()
             };
-            let entry = map(vec![
+            let entry = named(vec![
                 ("customAriaLabel", Value::String(aria)),
                 (
                     "triggerButtonAriaLabel",
@@ -334,7 +330,7 @@ impl Renderer<'_> {
             ]);
             let one = vec![(Key::String(key), Value::Array(entry))];
             self.assets
-                .interactivity_state("core/image", map(vec![("metadata", Value::Array(one))]));
+                .interactivity_state("core/image", named(vec![("metadata", Value::Array(one))]));
             index += 1;
         }
         tags.get_updated_html().to_vec()

@@ -1015,7 +1015,8 @@ fn directed(mut robots: Value, when: bool, directives: &[(&str, Value)]) -> Valu
     robots
 }
 
-fn set<K: PartialEq, V>(entries: &mut Vec<(K, V)>, key: K, value: V) {
+/// `$array[ $key ] = $value`: a key keeps the place it first had.
+pub(crate) fn set<K: PartialEq, V>(entries: &mut Vec<(K, V)>, key: K, value: V) {
     match entries.iter_mut().find(|(k, _)| *k == key) {
         Some(entry) => entry.1 = value,
         None => entries.push((key, value)),

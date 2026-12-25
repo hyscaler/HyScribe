@@ -57,7 +57,7 @@ fn named(mode: &Value, wanted: &[u8]) -> bool {
     matches!(mode, Value::String(name) if name == wanted)
 }
 
-/// The key of `value` of the custom header's data, an object or array.
+/// The entries of the custom header's data, an object or array.
 fn data_entries(value: Value) -> Vec<(Key, Value)> {
     match value {
         Value::Array(entries)

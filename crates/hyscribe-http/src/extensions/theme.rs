@@ -34,7 +34,7 @@ use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
 use tokio::runtime::Handle;
 
-use super::customize::{Registry, Setting};
+use super::customize::{Entry, Registry, Setting};
 use super::url_posts::{self, Named};
 use super::{UNSERVED, attachments, helpers, lock, reads, site_info, urls};
 use crate::Site;
@@ -328,6 +328,9 @@ struct State {
     /// The theme's mods as `get_theme_mods()` read them, once read, and as
     /// the request has changed them.
     mods: Option<Mods>,
+    /// The mods as stored and written, while a preview lays its values over
+    /// the ones read: what a write starts from.
+    stored_mods: Option<Mods>,
     /// The active theme when it is an embedded block theme.
     embedded: Option<Embedded>,
     /// Whether the active theme is an extension, whose setup adds its features.
@@ -457,6 +460,11 @@ impl Theme {
     /// The `posts_per_page` option as the request's site stores it.
     pub(crate) fn posts_per_page(&self) -> Vec<u8> {
         lock(&self.0).posts_per_page.clone()
+    }
+
+    /// Whether the active theme is an extension, a classic theme.
+    pub(crate) fn is_classic(&self) -> bool {
+        lock(&self.0).classic
     }
 
     /// The active theme is an extension.
@@ -863,16 +871,46 @@ impl Theme {
         &self,
         answer: &mut dyn FnMut(&Mods, &Reads<'_>) -> Result<T, Unserved>,
     ) -> Result<T, String> {
+        self.mods_through(false, answer)
+    }
+
+    /// [`Theme::with_mods`] over the mods as stored when `stored`: what a
+    /// write builds on never holds the values a preview lays over the page.
+    fn mods_through<T>(
+        &self,
+        stored: bool,
+        answer: &mut dyn FnMut(&Mods, &Reads<'_>) -> Result<T, Unserved>,
+    ) -> Result<T, String> {
         let (site, handle) = self.mods_site()?;
+        let apart = stored && site.previewed_live();
+        let site = if apart {
+            Arc::new(site.without_preview())
+        } else {
+            site
+        };
         tokio::task::block_in_place(|| {
             let reads = Reads::new(&site, handle);
-            let answered = match self.held(&site, &reads) {
+            let read = match apart {
+                true => self.held_stored(&site, &reads),
+                false => self.held(&site, &reads),
+            };
+            let answered = match read {
                 Some(mods) => answer(&mods, &reads),
                 None => Err(Unserved),
             };
             reads.finish().map_err(super::failed)?;
             answered.map_err(|Unserved| UNSERVED.to_string())
         })
+    }
+
+    /// [`Theme::held`] of the mods as stored, over a site without the preview.
+    fn held_stored(&self, site: &Site, reads: &Reads<'_>) -> Option<Mods> {
+        if let Some(mods) = lock(&self.0).stored_mods.clone() {
+            return Some(mods);
+        }
+        let theme = (site.option("template"), site.option("stylesheet"));
+        let read = Mods::read(reads, (&theme.0, &theme.1)).ok()?;
+        Some(lock(&self.0).stored_mods.get_or_insert(read).clone())
     }
 
     /// `$wp_customize->add_*()` of the theme `slug`.
@@ -891,6 +929,27 @@ impl Theme {
         lock(&self.0).customizer.remove(kind, id)
     }
 
+    /// The registered entries of `kind`.
+    pub(crate) fn customized(&self, kind: CustomizeKind) -> Vec<Setting> {
+        lock(&self.0).customizer.of(kind)
+    }
+
+    /// The value a Customizer preview lays over the option `name` for this
+    /// request, as `get_option()` answers it.
+    pub(crate) fn previewed_option(&self, name: &str) -> Option<Value> {
+        let site = self.site()?;
+        let laid = site.previewed(name)?;
+        Some(match hyscribe_phpser::maybe_unserialize(laid) {
+            hyscribe_phpser::Maybe::Value(value) => value,
+            _ => Value::String(laid.to_vec()),
+        })
+    }
+
+    /// What the theme registered of `kind`, in the order kept.
+    pub(crate) fn customize_entries(&self, kind: CustomizeKind) -> Vec<Entry> {
+        lock(&self.0).customizer.entries(kind)
+    }
+
     /// `$wp_customize->get_setting( $id )`.
     pub(crate) fn setting(&self, id: &str) -> Option<Setting> {
         lock(&self.0).customizer.setting(id)
@@ -907,7 +966,7 @@ impl Theme {
             .supports
             .iter()
             .any(|known| known == "custom-logo");
-        let changed = self.with_mods(&mut |mods, reads| {
+        let changed = self.mods_through(true, &mut |mods, reads| {
             let entries = match call {
                 ThemeCall::SetMod(name, value) => Some(mods.set(name, value.clone())?),
                 ThemeCall::RemoveMod(name) => mods.remove(name, logo)?,
@@ -930,8 +989,19 @@ impl Theme {
         };
         let (stylesheet, name) = (lossy(&stylesheet), lossy(&name));
         let written = write(&stylesheet, &name, &entries)?;
+        let previewed = self.site().and_then(|site| site.previewed_mods(&entries));
         mods.written(entries);
-        lock(&self.0).mods = Some(mods);
+        let mut state = lock(&self.0);
+        match previewed {
+            Some(shown) => {
+                let mut view = mods.clone();
+                view.written(shown);
+                state.mods = Some(view);
+                state.stored_mods = Some(mods);
+            }
+            None => state.mods = Some(mods),
+        }
+        drop(state);
         Ok(Value::Bool(
             written || matches!(call, ThemeCall::RemoveMod(_)),
         ))

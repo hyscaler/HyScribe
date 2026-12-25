@@ -135,6 +135,16 @@ fn the_transport_is_what_the_theme_leaves() {
         core_callback,
     )]);
     assert_eq!(setting("background_size").transport(&site), "postMessage");
+    assert_eq!(setting("background_color").transport(&site), "postMessage");
+    // The thumbnail is stored and never previewed, and has no default.
+    assert_eq!(
+        setting("background_image_thumb").transport(&site),
+        "refresh"
+    );
+    assert_eq!(
+        setting("background_image_thumb").default_value(&site),
+        text("")
+    );
     let own = Site::with(vec![(
         "custom-background",
         "wp-head-callback",

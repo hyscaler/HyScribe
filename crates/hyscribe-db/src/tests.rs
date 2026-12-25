@@ -809,6 +809,7 @@ async fn every_query() -> Vec<DbError> {
         db.users_meta("wp_capabilities").await.unwrap_err(),
         db.attached_files(b"2026/11/a.jpg").await.unwrap_err(),
         db.post_authors("post").await.unwrap_err(),
+        db.custom_headers("twentytwentyone").await.unwrap_err(),
         db.owns_content(1).await.unwrap_err(),
         db.posts_of_type("page").await.unwrap_err(),
         db.theme_posts("wp_template", "twentytwentyfive")
@@ -3371,4 +3372,28 @@ async fn db_knows_the_configured_addresses() {
     assert_eq!(configured.configured("home"), Some("http://h.test"));
     assert_eq!(configured.configured("siteurl"), None);
     assert_eq!(db.configured("home"), None);
+}
+
+/// The attachments marked a custom header of a theme are found for that
+/// theme only; the rows added are deleted after.
+#[tokio::test]
+async fn custom_headers_belong_to_their_theme() {
+    let db = fixture().await;
+    let writer = crate::statement::tests::writer().await;
+    assert!(db.custom_headers("headerless").await.unwrap().is_empty());
+    sqlx::raw_sql(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
+         (990001, '_wp_attachment_is_custom_header', 'headerless'), \
+         (990002, '_wp_attachment_is_custom_header', 'headerless'), \
+         (990003, '_wp_attachment_is_custom_header', 'other')",
+    )
+    .execute(&writer.pool)
+    .await
+    .unwrap();
+    let found = db.custom_headers("headerless").await.unwrap();
+    sqlx::raw_sql("DELETE FROM wp_postmeta WHERE post_id IN (990001, 990002, 990003)")
+        .execute(&writer.pool)
+        .await
+        .unwrap();
+    assert_eq!(found, [990_002, 990_001]);
 }

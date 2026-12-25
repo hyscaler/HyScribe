@@ -1314,6 +1314,9 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn get_option(&self, name: &str) -> Result<Option<Value>, String> {
+        if let Some(previewed) = self.2.previewed_option(name) {
+            return Ok(Some(previewed));
+        }
         let name = name.to_string();
         self.read(Box::new(move |mut read| {
             Box::pin(async move { read.get_option(&name).await })

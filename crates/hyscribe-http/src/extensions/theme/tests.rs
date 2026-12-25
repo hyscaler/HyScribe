@@ -2275,6 +2275,18 @@ async fn twenty_twenty_one_s_head_and_footer_print_as_php() {
     heads_print_as_php(golden, (None, &TT1_SUPPORTS), None, 68).await;
 }
 
+/// A classic theme's Additional CSS prints in a style tag at the end of the
+/// head, as PHP prints it (`reference/custom-css/classic-golden.sh`), over
+/// the `custom_css` posts of `reference/pages/custom-css.sql`: found by the
+/// theme mod, stale, `-1`, none by the lookup, text that would close the
+/// tag, comment openers and quotes, a draft, `0` and whitespace.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_s_additional_css_prints_as_php() {
+    let golden = include_str!("../../../tests/golden/classic-css-twentytwentyone.tsv");
+    let content = include_str!("../../../../../reference/pages/custom-css.sql");
+    heads_over(golden, content, (None, &TT1_SUPPORTS), (None, 20)).await;
+}
+
 /// What the test extension's plugin does in `wp_enqueue_scripts` while its
 /// `ext_hooks` is `modules`: script modules registered and enqueued, and a
 /// classic script naming some of them.
@@ -2646,7 +2658,7 @@ async fn heads_over(
         let site = match sites.get(fields[0]) {
             Some(site) => site.clone(),
             None => {
-                let config = if ["_head=content", "_blocks=1"]
+                let config = if ["_head=content", "_blocks=1", "_css=1"]
                     .iter()
                     .any(|own| fields[0].starts_with(own))
                 {
@@ -4799,12 +4811,22 @@ async fn a_theme_s_customizer_registrations_are_collected() {
     fired.await;
     let ids = |kind| lock(&running.theme.0).customizer.ids(kind);
     assert_eq!(ids(Panel), ["hyscribe_panel"]);
-    assert_eq!(ids(Section), ["hyscribe_links"]);
+    assert_eq!(
+        ids(Section),
+        ["hyscribe_links", "hyscribe_hidden", "hyscribe_shown"]
+    );
     assert_eq!(ids(Control), ["hyscribe_text"]);
     assert_eq!(ids(Partial), ["hyscribe_text"]);
     assert_eq!(
         ids(Setting),
-        ["hyscribe_text", "hyscribe_broken", "hyscribe_plain"]
+        [
+            "hyscribe_text",
+            "hyscribe_broken",
+            "hyscribe_plain",
+            "ext_note",
+            "hyscribe_gated",
+            "hyscribe_denied"
+        ]
     );
     let text = running.theme.setting("hyscribe_text").unwrap();
     assert_eq!(text.kind(), "theme_mod");
@@ -4839,3 +4861,5 @@ async fn a_theme_s_customizer_registrations_are_collected() {
     // `remove_*()` answered for an entry that was not there.
     assert!(!running.theme.customize_remove(Section, "hyscribe_gone"));
 }
+
+mod preview;

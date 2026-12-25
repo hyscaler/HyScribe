@@ -1864,6 +1864,25 @@ impl Db {
             .collect()
     }
 
+    /// The attachments `get_uploaded_header_images()` finds: each one marked
+    /// a custom header of the theme `stylesheet`.
+    pub async fn custom_headers(&self, stylesheet: &str) -> Result<Vec<u64>, DbError> {
+        let mut sql = Sql::new(
+            "SELECT post_id FROM {prefix}postmeta \
+             WHERE meta_key = '_wp_attachment_is_custom_header' AND meta_value = ? \
+             ORDER BY post_id DESC",
+        );
+        sql.bind(Bind::Text(stylesheet.to_string()));
+        let rows = self.all(sql).await?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let id = c.integer::<u64>("post_id");
+                c.finish(id)
+            })
+            .collect()
+    }
+
     /// `count_many_users_posts( $ids )`: each author's published posts, and
     /// private ones too when `all_private`, or else `me`'s own.
     pub async fn user_post_counts(

@@ -19,7 +19,7 @@ use core::hint::black_box;
 use hyscribe_sdk::assets::{self, Asset, AssetKind};
 use hyscribe_sdk::customize::{self, CustomizeKind};
 use hyscribe_sdk::theme::{self, TemplateFile};
-use hyscribe_sdk::{Plugin, SdkError, Theme, Value, hooks, template};
+use hyscribe_sdk::{Plugin, SdkError, Theme, Value, hooks, options, template};
 
 hyscribe_sdk::callbacks! {
     enum Cb {
@@ -170,6 +170,13 @@ fn setup(_: Vec<Value>) -> Answer {
         theme::add_support("automatic-feed-links", &[]).map_err(why)?;
     }
     theme::add_image_size("theme_wide", 1000, 0, &Value::Bool(false)).map_err(why)?;
+    theme::register_nav_menus(&[("hyscribe-menu", "Header")]).map_err(why)?;
+    // A site that asks for it gets the features of core's own header, background and logo settings.
+    if options::get("ext_note").map_err(why)? == Some(Value::Text("supports".into())) {
+        for feature in ["custom-background", "custom-header", "custom-logo"] {
+            theme::add_support(feature, &[]).map_err(why)?;
+        }
+    }
     Ok(Value::Null)
 }
 
@@ -222,6 +229,41 @@ fn register(_: Vec<Value>) -> Answer {
         "hyscribe_plain",
         r#"{"type":"option","capability":"manage_options","default":null}"#,
         &[],
+    )
+    .map_err(why)?;
+    customize::add(
+        CustomizeKind::Setting,
+        "ext_note",
+        r#"{"type":"option","default":"none"}"#,
+        &[],
+    )
+    .map_err(why)?;
+    customize::add(
+        CustomizeKind::Setting,
+        "hyscribe_gated",
+        r#"{"theme_supports":"hyscribe-missing","default":"g"}"#,
+        &[],
+    )
+    .map_err(why)?;
+    customize::add(
+        CustomizeKind::Setting,
+        "hyscribe_denied",
+        r#"{"capability":"hyscribe_nobody","default":"d"}"#,
+        &[],
+    )
+    .map_err(why)?;
+    customize::add(
+        CustomizeKind::Section,
+        "hyscribe_hidden",
+        "{}",
+        &[("active_callback", number(Cb::Broken))],
+    )
+    .map_err(why)?;
+    customize::add(
+        CustomizeKind::Section,
+        "hyscribe_shown",
+        "{}",
+        &[("active_callback", number(Cb::Sanitize))],
     )
     .map_err(why)?;
     customize::add(
@@ -285,7 +327,19 @@ fn broken(_: Vec<Value>) -> Answer {
 
 /// `wp_head`, an action that prints what its callback answers.
 fn meta(_: Vec<Value>) -> Answer {
-    Ok(Value::Text("<meta name=\"theme\">\n".into()))
+    let mut printed = String::from("<meta name=\"theme\">\n");
+    if let Some(Value::Text(text)) = theme::get_mod("hyscribe_text", None).map_err(|e| format!("{e:?}"))? {
+        printed.push_str(&format!("<meta name=\"hyscribe-text\" content=\"{text}\">\n"));
+    }
+    for (name, tag) in [("hyscribe_gated", "gated"), ("hyscribe_denied", "denied")] {
+        if let Some(Value::Text(text)) = theme::get_mod(name, None).map_err(|e| format!("{e:?}"))? {
+            printed.push_str(&format!("<meta name=\"hyscribe-{tag}\" content=\"{text}\">\n"));
+        }
+    }
+    if let Some(Value::Text(text)) = options::get("ext_note").map_err(|e| format!("{e:?}"))? {
+        printed.push_str(&format!("<meta name=\"ext-note\" content=\"{text}\">\n"));
+    }
+    Ok(Value::Text(printed))
 }
 
 /// The arguments of the three menus `front-page.php` prints.

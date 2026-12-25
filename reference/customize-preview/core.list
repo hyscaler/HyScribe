@@ -1,0 +1,17 @@
+# name	query	customized
+# Each case is a POST of the Customizer frame as the administrator with a valid nonce. A theme the oracle runs is Twenty Twenty-Five, a block theme, so the Additional CSS is in the global styles.
+blogname	page_id=2	{"blogname":"Mine"}
+tagline	page_id=2	{"blogdescription":"Tag"}
+front-page	x=1	{"show_on_front":"page","page_on_front":"2"}
+posts-page	x=1	{"show_on_front":"page","page_for_posts":"2"}
+front-page-missing	x=1	{"show_on_front":"page","page_on_front":"99999"}
+front-posts	x=1	{"show_on_front":"posts","page_on_front":"2"}
+css	page_id=2	{"custom_css[twentytwentyfive]":"p{color:red}"}
+css-empty	page_id=2	{"custom_css[twentytwentyfive]":""}
+css-milestone	page_id=2	{"custom_css[twentytwentyfive]":"/*BEGIN_CUSTOMIZER_CUSTOM_CSS*/a{}/*END_CUSTOMIZER_CUSTOM_CSS*/"}
+css-spaces	page_id=2	{"custom_css[twentytwentyfive]":"  b{}  "}
+blogname-markup	page_id=2	{"blogname":"<b>M</b> & \"co\""}
+front-page-text	x=1	{"show_on_front":"page","page_on_front":"abc"}
+front-page-negative	x=1	{"show_on_front":"page","page_on_front":"-3"}
+show-on-front-junk	x=1	{"show_on_front":"junk"}
+unknown	page_id=2	{"nope":"x"}

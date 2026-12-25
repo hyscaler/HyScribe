@@ -1703,6 +1703,13 @@ impl Grants {
         self.option(name)
     }
 
+    /// Whether `[capabilities] options` names the option `name` of the
+    /// extension's own: never a core or secret option, which only the exact
+    /// name approved by an administrator reaches for a write.
+    pub fn owns_option(&self, name: &str) -> bool {
+        named(&self.options, name) && !secret_option(name) && !core_option(name)
+    }
+
     /// The option `name`, to read or write.
     pub(crate) fn option(&self, name: &str) -> Result<(), String> {
         allow(self.option_granted(name), || {
@@ -1716,8 +1723,7 @@ impl Grants {
     /// of WordPress's or HyScribe's own, whatever the manifest says.
     fn option_granted(&self, name: &str) -> bool {
         // The exact name alone is what lets a manifest name a core option.
-        self.options.contains(name)
-            || named(&self.options, name) && !secret_option(name) && !core_option(name)
+        self.options.contains(name) || self.owns_option(name)
     }
 
     /// Writing the meta key `key`, by name or by a prefix ending in `*`.

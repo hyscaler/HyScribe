@@ -530,6 +530,7 @@ async fn a_failed_read_is_the_database_error_page() {
         hooks: Arc::new(()),
         page_cache: None,
         cdn_ttl: None,
+        overlay: Arc::default(),
         waits: Arc::default(),
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });

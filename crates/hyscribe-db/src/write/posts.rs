@@ -118,6 +118,16 @@ impl Write<'_> {
         Ok(self.count(query).await? > 0)
     }
 
+    /// `wp_get_custom_css_post()`'s query: the ID of the newest `custom_css`
+    /// post of any status named `name`.
+    pub async fn custom_css_post_id(&mut self, name: &[u8]) -> Result<Option<u64>, DbError> {
+        let query = self.sql(
+            "SELECT ID FROM {prefix}posts WHERE post_name = ? AND post_type = 'custom_css' \
+             ORDER BY post_date DESC LIMIT 1",
+        );
+        Ok(self.ids(query.bind(name)).await?.first().copied())
+    }
+
     /// `wp_filter_wp_template_unique_post_slug()`'s query: whether another
     /// published or private post of `post_type` in the `wp_theme` term
     /// named `theme` has the name.
@@ -187,16 +197,6 @@ impl Write<'_> {
         let query =
             self.sql("SELECT ID FROM {prefix}posts WHERE post_type = ? AND post_status = ?");
         self.ids(query.bind(post_type).bind(status)).await
-    }
-
-    /// `wp_get_custom_css_post()`'s query: the `custom_css` posts of any
-    /// status named `name`, newest first.
-    pub async fn custom_css_post_ids(&mut self, name: &[u8]) -> Result<Vec<u64>, DbError> {
-        let query = self.sql(
-            "SELECT ID FROM {prefix}posts WHERE post_type = 'custom_css' AND post_name = ? \
-             ORDER BY post_date DESC",
-        );
-        self.ids(query.bind(name)).await
     }
 
     /// `block_core_calendar_update_has_published_posts()`'s query.

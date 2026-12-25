@@ -28,6 +28,10 @@ if ( empty( $hyscribe_options['_fallback'] ) ) {
 }
 foreach ( $hyscribe_options as $hyscribe_name => $hyscribe_value ) {
 	if ( '_' !== $hyscribe_name[0] ) {
+		// Theme mods are an array, as `get_theme_mods()` reads them.
+		if ( str_starts_with( $hyscribe_name, 'theme_mods_' ) ) {
+			$hyscribe_value = unserialize( $hyscribe_value );
+		}
 		add_filter( "pre_option_$hyscribe_name", fn() => $hyscribe_value );
 	}
 }

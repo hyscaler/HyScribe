@@ -146,6 +146,10 @@ pub struct Manifest {
     /// lists, feeds, counts and REST answers leave out while the plugin is
     /// active (SDK 0.9). A restriction, not a grant, so no item.
     pub private_types: BTreeSet<String>,
+    /// The hooks a manifest names as plain that were made
+    /// sensitive after its SDK: moved to `grants.sensitive`, and never
+    /// approved by an approval of the whole manifest.
+    pub made_sensitive: BTreeSet<String>,
     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
     /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
     /// `[request]`, `[users]`, `[database]`, `[constants]` and `[comments]`.
@@ -222,6 +226,7 @@ impl Manifest {
             plugin_uri: extension.optional("plugin_uri", shown).unwrap_or_default(),
             requires: extension.names("requires"),
             private_types: comments.names("private_types"),
+            made_sensitive: BTreeSet::new(),
             grants: Grants {
                 options: capabilities.names("options"),
                 post_types: capabilities.names("post_types"),
@@ -352,6 +357,7 @@ impl Manifest {
         ] {
             keys.done()?;
         }
+        manifest.made_sensitive = manifest.grants.made_sensitive(&manifest.sdk);
         manifest.check()?;
         manifest.grants.plugin_file = manifest.replaces.clone();
         Ok(manifest)

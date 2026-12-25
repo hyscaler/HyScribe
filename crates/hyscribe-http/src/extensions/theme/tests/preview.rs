@@ -921,9 +921,11 @@ async fn the_frame_is_given_the_manager_s_data() {
         "\"autosaved\":true",
         "\"isBlockTheme\":false",
         "\"channel\":\"ch1\"",
-        "\"activePanels\":{\"hyscribe_panel\":true}",
-        "\"activeSections\":{\"hyscribe_links\":false,\"hyscribe_hidden\":false,\"hyscribe_shown\":true}",
-        "\"activeControls\":{\"hyscribe_text\":true}",
+        "\"activePanels\":{\"hyscribe_panel\":true,\"nav_menus\":true,\"widgets\":true}",
+        "\"activeSections\":{\"hyscribe_links\":false,\"hyscribe_hidden\":false,\"hyscribe_shown\":true,\"title_tagline\":true,",
+        "\"static_front_page\":true,",
+        "\"activeControls\":{\"hyscribe_text\":true,\"blogname\":true,",
+        "\"header_video\":true,",
     ] {
         assert!(json.contains(expected), "{expected} in {json}");
     }

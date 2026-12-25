@@ -861,6 +861,7 @@ fn original(
 
 fn chrome_active(running: Option<&Running>, chrome: &mut Chrome) {
     let Some(running) = running else {
+        core_chrome(chrome);
         return;
     };
     let active = |kind| {
@@ -873,6 +874,59 @@ fn chrome_active(running: Option<&Running>, chrome: &mut Chrome) {
     chrome.panels = active(CustomizeKind::Panel);
     chrome.sections = active(CustomizeKind::Section);
     chrome.controls = active(CustomizeKind::Control);
+    core_chrome(chrome);
+}
+
+/// What core's own panels, sections and controls are said to be in the
+/// preview's `activePanels`, `activeSections` and `activeControls`. The
+/// script deactivates a construct PHP made that these leave out, so every
+/// one core registers is named, active, until its `active_callback` is
+/// answered for the page (the Homepage Settings section, the header video
+/// controls). The Menus and Widgets branches add their own here.
+fn core_chrome(chrome: &mut Chrome) {
+    const PANELS: &[&str] = &["nav_menus", "widgets"];
+    const SECTIONS: &[&str] = &[
+        "title_tagline",
+        "colors",
+        "header_image",
+        "background_image",
+        "static_front_page",
+        "custom_css",
+        "themes",
+    ];
+    const CONTROLS: &[&str] = &[
+        "blogname",
+        "blogdescription",
+        "header_text",
+        "site_icon",
+        "custom_logo",
+        "display_header_text",
+        "header_textcolor",
+        "background_color",
+        "header_video",
+        "external_header_video",
+        "header_image",
+        "background_image",
+        "background_preset",
+        "background_position",
+        "background_size",
+        "background_repeat",
+        "background_attachment",
+        "show_on_front",
+        "page_on_front",
+        "page_for_posts",
+        "custom_css",
+    ];
+    let named = |own: &mut Vec<(String, bool)>, core: &[&str]| {
+        for id in core {
+            if !own.iter().any(|(known, _)| known == id) {
+                own.push(((*id).to_string(), true));
+            }
+        }
+    };
+    named(&mut chrome.panels, PANELS);
+    named(&mut chrome.sections, SECTIONS);
+    named(&mut chrome.controls, CONTROLS);
 }
 
 impl Overlay {

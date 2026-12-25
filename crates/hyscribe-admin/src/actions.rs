@@ -1844,7 +1844,14 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
                 Err(site_health_error())
             }
         }
-        _ => Ok(()),
+        // Without the Customizer's manager, which checks it, there is no such
+        // action; PHP dies calling the manager it lacks.
+        "update-widget" => Err(ajax(400, "0")),
+        // Open to every logged in user, or checked by what answers them.
+        "heartbeat" | "rest-nonce" | "generate-password" | "dashboard-widgets"
+        | "query-attachments" | "get-attachment" | "delete-theme" => Ok(()),
+        // An action no arm checks is refused, never handed on.
+        _ => Err(not_ported()),
     }
 }
 

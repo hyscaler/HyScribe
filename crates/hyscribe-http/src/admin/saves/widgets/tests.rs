@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::http::header;
+use hyscribe_admin::page::PageSite;
 use hyscribe_config::{Database, Mode};
 use hyscribe_db::Writer;
 use hyscribe_model::hooks::{Dispatch, within};
@@ -229,7 +230,8 @@ async fn acted_on<T: Mailed>(
     stage.set(state).await;
     let reads = LoginReads::new(site, Handle::current(), 0);
     let admin = admin(site, &reads);
-    let post = fields(post);
+    let nonce = read(|| PageSite::nonce(&admin, "update-widget"));
+    let post = fields(&post.replace("%nonce%", &nonce));
     let asked = asked("/hs-admin/widgets", &[], &post);
     settled(async |budget| {
         let mut write = stage.writer.begin().await;
@@ -430,6 +432,11 @@ async fn the_customizer_s_forms_fail_whole() {
     let stage = Stage::new().await;
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = themed(&stage, dir.path()).await;
+    let form = "nonce=%nonce%&widget-id=archives-2&widget-archives[2][title]=x";
+    let unported = |answer: Result<Ajax, Error>| matches!(answer, Err(Error::Unported(_)));
+    // Without its classic theme running the site has no Widgets panel.
+    let answer = acted_on(&site, &stage, ("w84all", form), customize).await;
+    assert!(unported(answer));
     let site = Arc::try_unwrap(site).ok().unwrap();
     let running = crate::extensions::request(&site, false).unwrap();
     let site = Arc::new(crate::Site {
@@ -437,12 +444,8 @@ async fn the_customizer_s_forms_fail_whole() {
         ..site
     });
     running.theme.read_from(&site);
-    let form = "widget-id=archives-2&widget-archives[2][title]=x";
     let made = acted_on(&site, &stage, ("w84all", form), customize).await;
     assert!(made.is_ok(), "{:?}", made.err());
-    let unported = |answer: Result<Ajax, Error>| matches!(answer, Err(Error::Unported(_)));
-    // A block theme has no Widgets panel.
-    assert!(unported(acted(&stage, ("w84all", form), customize).await));
     for (state, post) in [
         ("-", "widget-id=archives"),
         ("-", "widget-id=block-2&id_base=block&delete_widget=1"),
@@ -455,9 +458,48 @@ async fn the_customizer_s_forms_fail_whole() {
             "widget-id=text-2&widget-text[2][text]=%3Cb%3Ex%3C%2Fb%3E",
         ),
     ] {
-        let answer = acted_on(&site, &stage, (state, post), customize).await;
+        let post = format!("nonce=%nonce%&{post}");
+        let answer = acted_on(&site, &stage, (state, &post), customize).await;
         assert!(unported(answer), "{post}");
     }
+}
+
+/// The Customizer's widget action does nothing for a request without the
+/// Customizer (PHP dies calling the manager it lacks), and its handler asks
+/// for the nonce and the capability itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_s_form_checks_who_asks() {
+    let _saves = SAVES.lock().await;
+    let stage = Stage::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = themed(&stage, dir.path()).await;
+    let demoted = "UPDATE wp_usermeta SET meta_value = 'a:1:{s:10:\"subscriber\";b:1;}' \
+        WHERE user_id = 1 AND meta_key = 'wp_capabilities'";
+    let nonce = session_nonce(&site, &cookies, "update-widget").await;
+    let form = "nonce=%nonce%&widget-id=archives-2&widget-archives[2][title]=x";
+    let refused =
+        |answer: Result<Ajax, Error>| matches!(answer, Ok(Ajax::Text(said)) if said == "-1");
+    let unsigned = form.replace("%nonce%", "x");
+    let answer = acted_on(&site, &stage, ("w84all", &unsigned), customize).await;
+    assert!(refused(answer));
+    for (who, cookies) in [
+        ("administrator", cookies.as_str()),
+        ("visitor", ""),
+        ("subscriber", cookies.as_str()),
+    ] {
+        if who == "subscriber" {
+            run_sql(&stage.db, demoted.into()).await.unwrap();
+            hyscribe_db::cache::flush(&stage.db);
+        }
+        for signed in ["", &format!("&nonce={nonce}")] {
+            let body = format!("action=update-widget&widget-id=text-2{signed}");
+            let answer = live(&site, "/hs-admin/admin-ajax", cookies, Some(body)).await;
+            assert_eq!(answer.status(), 400, "{who}");
+            assert_eq!(page_of(answer).await, "0", "{who}");
+        }
+    }
+    let answer = acted_on(&site, &stage, ("w84all", form), customize).await;
+    assert!(refused(answer));
 }
 
 /// The class `promo`, which an extension registered.

@@ -1082,6 +1082,11 @@ fn the_customizer_s_widget_update_is_checked() {
     }
     let target = "admin-ajax.php?action=update-widget";
     assert_eq!(checked("administrator", target, on), Some(501));
+    // Without the Customizer there is no such action, nonce or not.
+    for who in ["administrator", "subscriber"] {
+        let bare = "nonce=%nonce:update-widget%&widget-id=text-2";
+        assert_eq!(post(who, bare), Some(400), "{who}");
+    }
 }
 
 /// The users list's refusals of a role that may list users but not change

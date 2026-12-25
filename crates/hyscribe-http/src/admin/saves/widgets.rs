@@ -385,6 +385,15 @@ pub(super) fn customize<'a>(
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
         let error = |code: &str| format!("{{\"success\":false,\"data\":\"{code}\"}}");
+        let nonce = asked.request("nonce").and_then(Value::as_bytes);
+        let nonce = nonce.unwrap_or_default();
+        let may = read(|| {
+            site.verify_nonce(nonce, "update-widget")
+                && site.current_user_can("edit_theme_options", &[])
+        });
+        if !may {
+            return Ok(Ajax::Text("-1".into()));
+        }
         let reading = super::customize::Reading(site);
         if !reading.classic_theme() {
             return Err(Error::Unported("a widget of a block theme").into());

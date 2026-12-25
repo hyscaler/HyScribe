@@ -3,6 +3,7 @@
 //! The plugin of docs/extensions/rust/first-plugin.md: the guide quotes its
 //! files, and it loads with what its manifest asks for and with nothing less.
 
+use std::error::Error;
 use std::process::Command;
 
 use hyscribe_ext::{Extension, Fault, Host, Limits, Manifest, Package};
@@ -32,16 +33,17 @@ fn the_guide_quotes_the_plugin() {
     assert!(manifest.iter().any(|block| MANIFEST.ends_with(block)));
 }
 
-fn load(host: &Host, manifest: &Manifest) -> Result<Extension, Fault> {
+type Loaded = Result<Extension, Fault>;
+
+fn load(host: &Host, manifest: &Manifest) -> Result<Loaded, Box<dyn Error>> {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/guest/build.sh");
-    let built = Command::new("sh").arg(script).arg("events").output();
-    let built = built.expect("run guest/build.sh");
+    let built = Command::new("sh").arg(script).arg("events").output()?;
     let said = String::from_utf8_lossy(&built.stderr);
     assert!(built.status.success(), "{said}");
     let path = String::from_utf8_lossy(&built.stdout);
-    let wasm = std::fs::read(path.trim()).expect("read the component");
-    let folder = tempfile::tempdir().expect("a folder");
-    host.load(Package {
+    let wasm = std::fs::read(path.trim())?;
+    let folder = tempfile::tempdir()?;
+    Ok(host.load(Package {
         kind: manifest.kind,
         sdk: "0.10",
         slug: &manifest.id,
@@ -49,17 +51,17 @@ fn load(host: &Host, manifest: &Manifest) -> Result<Extension, Fault> {
         grants: manifest.grants.clone(),
         limits: Limits::default(),
         folder: folder.path(),
-    })
+    }))
 }
 
 #[test]
-fn it_loads_with_its_manifest_and_not_without_a_key() -> Result<(), Fault> {
+fn it_loads_with_its_manifest_and_not_without_a_key() -> Result<(), Box<dyn Error>> {
     let host = Host::new()?;
-    let manifest = Manifest::parse(MANIFEST.as_bytes()).expect("the manifest");
-    assert!(!load(&host, &manifest)?.disabled());
+    let manifest = Manifest::parse(MANIFEST.as_bytes())?;
+    assert!(!load(&host, &manifest)??.disabled());
     let mut plain = manifest;
     plain.grants.sensitive.clear();
-    let refused = load(&host, &plain).err();
+    let refused = load(&host, &plain)?.err();
     assert!(matches!(refused, Some(Fault::Refused(why)) if why.contains("wp_mail_from_name")));
     Ok(())
 }

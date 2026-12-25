@@ -1467,6 +1467,36 @@ fn an_interrupted_swap_keeps_the_approval() {
     assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
 }
 
+/// A swap cut short after any number of records moved never leaves a plugin
+/// its faults disabled approved without its fault record, and neither does
+/// putting them back.
+#[test]
+fn a_swap_cut_short_keeps_a_disabled_plugin_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let folder = plugins.join("hyscribe-test");
+    approve_every(&list(&plugins)[0]);
+    fs::write(folder.join(APPROVED), MANIFEST).unwrap();
+    mark_upgraded(&folder, "0.1.0").unwrap();
+    fs::write(folder.join(faults::FILE), b"left\n").unwrap();
+    let staging = plugins.join(".hyscribe-test.new");
+    fs::create_dir(&staging).unwrap();
+    let stopped = || {
+        let found = &list(&plugins)[0];
+        assert!(!found.approved || found.disabled);
+    };
+    for name in RECORDS {
+        stopped();
+        fs::rename(folder.join(name), staging.join(name)).unwrap();
+    }
+    for name in RECORDS.iter().rev() {
+        stopped();
+        fs::rename(staging.join(name), folder.join(name)).unwrap();
+    }
+    stopped();
+}
+
 /// A swap that fails changes nothing: the old folder, its records and no
 /// staging folder are left.
 #[test]

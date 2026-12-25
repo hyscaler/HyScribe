@@ -122,6 +122,11 @@ fn refuses_names_a_package_may_not_hold() {
         crate::decisions::FILE,
         "public/a\u{7}",
         "/",
+        // Devices and names Windows trims, on every system.
+        "public/aux.js",
+        "public/com1/a.js",
+        "public/a.js.",
+        "public/a /b.js",
     ] {
         let error = refused(&package(&[(name, b"x", false)]));
         assert!(

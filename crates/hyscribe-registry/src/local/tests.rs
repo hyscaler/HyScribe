@@ -77,4 +77,11 @@ async fn trusted_keys_then_the_kept_registry() {
     let other = Key(11).sign(b"another file", &claim(&bytes));
     let expected = format!("its signature does not verify with key {}", Key(11).id());
     assert_eq!(check(other.as_bytes(), &[]).unwrap_err(), expected);
+    // Without the index nothing says whether it is revoked.
+    std::fs::remove_file(home.join("registry/index.json")).unwrap();
+    let unknown = check(&by(11), &[]).unwrap_err();
+    assert!(
+        unknown.starts_with("no index is kept in registry/"),
+        "{unknown}"
+    );
 }

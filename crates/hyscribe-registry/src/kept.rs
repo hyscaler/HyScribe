@@ -9,7 +9,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use hyscribe_ext::faults::seconds;
-use hyscribe_ext::installed::{private_dir, read_at_most, replace};
+use hyscribe_ext::installed::{lock, private_dir, read_at_most, replace};
 use hyscribe_ext::signature::{MAX_BYTES as MAX_SIGNATURE, PublicKey};
 
 use crate::index::{self, Index};
@@ -60,26 +60,34 @@ fn state(folder: &Path) -> Result<State, String> {
 }
 
 /// Keeps `serial` as the highest accepted, by `set`, unless one is higher;
-/// only checks it when not `keeping`.
+/// only checks it when not `keeping`. It is checked again under the folder's
+/// lock before it is written, as another process may have kept a higher one.
 fn raise(
     folder: &Path,
     serial: u64,
     set: fn(&mut State) -> &mut u64,
     keeping: bool,
 ) -> Result<(), String> {
-    let mut state = state(folder)?;
-    let kept = set(&mut state);
-    if serial < *kept {
-        return Err(format!(
-            "it is older than one already accepted (serial {serial} < {kept})"
-        ));
-    }
-    if serial > *kept && keeping {
+    let raised = || {
+        let before = state(folder)?;
+        let mut after = before;
+        let kept = set(&mut after);
+        if serial < *kept {
+            return Err(format!(
+                "it is older than one already accepted (serial {serial} < {kept})"
+            ));
+        }
         *kept = serial;
-        let written = replace(&folder.join("state"), state.text().as_bytes());
-        written.map_err(|e| format!("registry/state cannot be written: {e}"))?;
+        Ok((after != before).then_some(after))
+    };
+    if raised()?.is_none() || !keeping {
+        return Ok(());
     }
-    Ok(())
+    let unwritten = |e| format!("registry/state cannot be written: {e}");
+    let _lock = lock(folder).map_err(unwritten)?;
+    raised()?.map_or(Ok(()), |state| {
+        replace(&folder.join("state"), state.text().as_bytes()).map_err(unwritten)
+    })
 }
 
 /// The kept key list, verified against `roots` at `now`: none when there
@@ -161,7 +169,11 @@ pub struct Verified<'a> {
 /// Keeps a verified key list and index in place of the kept ones, unless
 /// either goes back; `state` is written after them and `checked` last, so a
 /// failure leaves nothing that reads as accepted, or as fetched, but was not.
+/// The folder's lock is held from the check to the last file.
 pub fn keep(folder: &Path, verified: &Verified<'_>) -> Result<(), String> {
+    let unwritten = |e| format!("registry/ cannot be written: {e}");
+    let locked = private_dir(folder).and_then(|()| lock(folder));
+    let _lock = locked.map_err(unwritten)?;
     let kept = state(folder)?;
     let serials = verified.serials;
     if serials.keys < kept.keys || serials.index < kept.index {
@@ -180,16 +192,14 @@ pub fn keep(folder: &Path, verified: &Verified<'_>) -> Result<(), String> {
     files.push(("index.json.minisig".into(), Some(verified.index.1)));
     files.push(("state".into(), Some(state.as_bytes())));
     files.push(("checked".into(), Some(checked.as_bytes())));
-    let written = private_dir(folder).and_then(|()| {
-        files.iter().try_for_each(|(name, bytes)| match bytes {
-            Some(bytes) => replace(&folder.join(name), bytes),
-            None => match fs::remove_file(folder.join(name)) {
-                Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            },
-        })
+    let written = files.iter().try_for_each(|(name, bytes)| match bytes {
+        Some(bytes) => replace(&folder.join(name), bytes),
+        None => match fs::remove_file(folder.join(name)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
     });
-    written.map_err(|e| format!("registry/ cannot be written: {e}"))
+    written.map_err(unwritten)
 }
 
 /// The second the kept key list and index were last fetched from the

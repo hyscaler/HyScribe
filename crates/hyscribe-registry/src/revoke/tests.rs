@@ -126,3 +126,56 @@ fn needs_the_index_for_a_revoked_version() {
     let refused = refused.unwrap_err();
     assert!(refused.starts_with("cannot mark a revoked: "), "{refused}");
 }
+
+/// One that cannot be marked does not leave the others running.
+#[cfg(unix)]
+#[test]
+fn one_that_cannot_be_marked_stops_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, themes) = (dir.path().join("plugins"), dir.path().join("themes"));
+    let signed = format!("signed {} {HASH}\n", Key(11).id());
+    plugin(&plugins, "a", Some(signed.clone()));
+    plugin(&plugins, "b", Some(signed.clone()));
+    theme(&themes, "t", signed);
+    let mode = |folder: &Path, mode| {
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(&plugins.join("a"), 0o555);
+    let run = || revoke((&plugins, &themes), &keys(), None, NOW).unwrap_err();
+    let failed = run();
+    mode(&plugins.join("a"), 0o755);
+    let key = format!("its signing key {} was revoked", Key(11).id());
+    assert!(failed.starts_with("cannot mark a revoked: "), "{failed}");
+    let done = format!("; revoked b: {key}; revoked t: {key}");
+    assert!(failed.ends_with(&done), "{failed}");
+    assert_eq!(origin_of(&plugins, "a").revoked, None);
+    assert!(origin_of(&plugins, "b").revoked.is_some());
+    // A folder it cannot lock is named, too.
+    let locked = plugins.join(".install.lock");
+    fs::remove_file(&locked).unwrap();
+    fs::create_dir(&locked).unwrap();
+    let failed = run();
+    assert!(failed.starts_with("cannot lock "), "{failed}");
+}
+
+/// A version swapped in while the revocation waits for the install's lock
+/// is not marked for the one it replaced.
+#[test]
+fn a_version_swapped_in_meanwhile_is_not_marked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, themes) = (dir.path().join("plugins"), dir.path().join("themes"));
+    let ten = Key(10).id();
+    plugin(&plugins, "a", Some(format!("signed {ten} {HASH}\n")));
+    let swapped = format!("signed {ten} {}\n", HASH.replace('0', "1"));
+    let lock = installed::lock(&plugins).unwrap();
+    std::thread::scope(|scope| {
+        let run = || revoke((&plugins, &themes), &keys(), Some(&index()), NOW);
+        let waiting = scope.spawn(run);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        plugin(&plugins, "a", Some(swapped.clone()));
+        drop(lock);
+        assert_eq!(waiting.join().unwrap(), Ok(vec![]));
+    });
+    let left = fs::read_to_string(plugins.join("a").join(origin::FILE)).unwrap();
+    assert_eq!(left, swapped);
+}

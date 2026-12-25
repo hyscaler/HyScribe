@@ -27,6 +27,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - User meta, options, post meta and post types are checked under the spelling the database uses: a name with a backslash, a space at an end or characters outside printable ASCII is refused for user meta and for options under a prefix, and names of WordPress's own are matched without case. The writes of user meta check the name again beside the grant
 - `sanitize_option_{$option}` of an option the extension does not own, `user_registration_email` and `random_password` need the sensitive grant. An extension that lists one as a plain filter is refused until its manifest names it under `[hooks] sensitive`
 - `[roles] names` refuses the names of WordPress's capabilities, as a user holds the name of each role as a capability too
+## 2026-12-25: Package updates, revocations and deletions tightened
+
+- After a security review: an update drops the decisions on permissions its new version no longer asks for, so one asked for again waits for approval, and a changed nonce action waits too. The update's output names the hooks and shortcodes it adds (ADR 0032)
+- A revocation that cannot be written stops no other, an index that expires more than 8 days ahead is refused, a registry signature needs the kept index, and the registry's files, revocations, activations and deletions take turns with operating system locks (ADR 0024)
+- Package file names and extension ids that Windows reads as devices, or trims, are refused on every platform
 
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 

@@ -129,6 +129,10 @@ fn refuses_what_the_format_does_not_allow() {
             "[extension]\nkind = 'plugin'\nid = 'Demo'\n",
             "id must be a slug",
         ),
+        (
+            "[extension]\nkind = 'plugin'\nid = 'nul'\n",
+            "id must be a slug",
+        ),
         ("[extension]\nkind = 'plugin'\n", "id must be a slug"),
         (
             "[extension]\nkind = 'plugin'\nid = 'd'\n",

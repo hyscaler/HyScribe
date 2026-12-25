@@ -115,6 +115,9 @@ fn package_at(version: &str, fewer: bool) -> Vec<u8> {
         let own = "own = [\"ext_log\", \"ext_lookup\"]";
         manifest = manifest.replace(own, "own = [\"ext_log\"]");
     }
+    if version != "0.1.0" {
+        manifest = manifest.replace("shortcodes = [", "shortcodes = [\"ext_new\", ");
+    }
     hyscribe_testkit::hyx::zip(&[
         ("hyscribe.ext.toml", manifest.as_bytes(), true),
         ("extension.wasm", guest::component(), true),
@@ -1467,6 +1470,66 @@ async fn a_plugin_activated_meanwhile_is_not_deleted() {
     assert!(test.home().join("plugins/hyscribe-test").exists());
 }
 
+/// An activation and a deletion of one plugin wait for each other: the
+/// deletion that waited looks at `active_plugins` after the activation and
+/// leaves the plugin alone, the activation that waited finds the plugin gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_and_a_deletion_take_turns() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let test = deleting(installed, true, false).await;
+    let plugins = test.home().join("plugins");
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let wait = std::time::Duration::from_millis(500);
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let set_active = |value: String| {
+        let option = format!(
+            "UPDATE wp_options SET option_value = '{value}' WHERE option_name = 'active_plugins'"
+        );
+        hyscribe_testkit::writes::run_sql(&db, option)
+    };
+
+    let lock = hyscribe_ext::installed::lock_activation(&plugins).unwrap();
+    let activated = async {
+        tokio::time::sleep(wait).await;
+        let value = format!("a:1:{{i:0;s:{}:\"{FILE}\";}}", FILE.len());
+        set_active(value).await.unwrap();
+        drop(lock);
+    };
+    let (answer, ()) = tokio::join!(test.delete_form(one, PASSWORD), activated);
+    let page = page_of(answer).await;
+    assert!(page.contains("hyscribe-test is active: deactivate it first"));
+    assert!(plugins.join("hyscribe-test").exists());
+
+    set_active("a:0:{}".into()).await.unwrap();
+    let nonce = test.nonce(&format!("activate-plugin_{FILE}")).await;
+    let activate = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&_wpnonce={nonce}"
+    );
+    let lock = hyscribe_ext::installed::lock_activation(&plugins).unwrap();
+    let deleted = async {
+        tokio::time::sleep(wait).await;
+        std::fs::remove_dir_all(plugins.join("hyscribe-test")).unwrap();
+        drop(lock);
+    };
+    tokio::join!(test.get(&activate), deleted);
+    let site = &test.site;
+    let active = super::super::delete::active_now(site).await;
+    assert_eq!(active, Ok(vec![]));
+
+    // An activation that cannot take its turn writes nothing.
+    std::fs::remove_file(plugins.join(".activation.lock")).unwrap();
+    std::fs::create_dir(plugins.join(".activation.lock")).unwrap();
+    let (status, _) = test.get(&activate).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
 /// The test theme package, a classic theme, in `home`'s themes folder.
 fn install_theme(home: &std::path::Path) {
     let folder = home.join("themes/hyscribe-theme");
@@ -1589,7 +1652,8 @@ async fn a_plugin_is_updated_once_confirmed() {
     assert_eq!(status, StatusCode::OK);
     for part in [
         "<p>Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key ",
-        "<p>It asks for nothing new.</p>",
+        "<p>It asks for no new permission.</p>",
+        "<p>It adds the shortcodes ext_new.</p>",
         "<p>Plugin updated successfully.</p>",
     ] {
         assert!(page.contains(part), "{part}\n{page}");

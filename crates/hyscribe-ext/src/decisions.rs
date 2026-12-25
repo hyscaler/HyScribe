@@ -487,7 +487,9 @@ fn record(
 /// The items whose decisions an update from `old` to `new` drops, so
 /// they wait for approval again: `limits` when the limits change, and each
 /// item `new` makes mandatory that `old` did not, which the owner approved
-/// as one they could later refuse. With no `old` manifest, all of those.
+/// as one they could later refuse, and the `rest.own_nonce` items when the
+/// nonce's action, which their approval names, changes. With no `old`
+/// manifest, all of those.
 pub fn renewed(old: Option<&Manifest>, new: &Manifest) -> BTreeSet<String> {
     let mut renewed = match old {
         Some(old) => &new.requires - &old.requires,
@@ -496,25 +498,67 @@ pub fn renewed(old: Option<&Manifest>, new: &Manifest) -> BTreeSet<String> {
     if old.is_none_or(|old| old.limits != new.limits) {
         renewed.insert(items::LIMITS.to_owned());
     }
+    if old.is_none_or(|old| old.grants.nonce_action != new.grants.nonce_action) {
+        let namespaces = new.grants.own_nonce.iter();
+        renewed.extend(namespaces.map(|namespace| format!("rest.own_nonce:{namespace}")));
+    }
     renewed
 }
 
 /// What an update keeps of the decisions carried into `staging`, its new
-/// folder before the swap: those of [`renewed`] items are dropped.
+/// folder before the swap: those of [`renewed`] items and of items `new`
+/// lacks are dropped, so an item a later version asks for again waits for
+/// approval. A plugin's `approved.ext.toml` is written as decisions here, as
+/// a later update could no longer tell what this one dropped.
 pub(crate) fn carry(staging: &Path, old: Option<&Manifest>, new: &Manifest) -> std::io::Result<()> {
-    let Ok(Some(mut decisions)) = read(staging) else {
-        return Ok(());
+    let (mut decisions, copied) = match (read(staging), old) {
+        (Ok(Some(decisions)), _) => (decisions, false),
+        (Ok(None), Some(old)) if new.kind == Kind::Plugin => match copied(staging, old) {
+            Some(decisions) => (decisions, true),
+            None => return Ok(()),
+        },
+        _ => return Ok(()),
     };
     let before = decisions.items.len();
     let renewed = renewed(old, new);
-    decisions.items.retain(|item, _| !renewed.contains(item));
+    // A host the old manifest listed is not one the owner named.
+    let lacked = &old.map(items::of).unwrap_or_default() - &items::of(new);
+    decisions.items.retain(|item, _| {
+        !renewed.contains(item) && !lacked.contains(item) && items::allows(new, item)
+    });
     decisions
         .pages
         .retain(|item, _| decisions.items.contains_key(item));
-    if decisions.items.len() == before {
+    if !copied && decisions.items.len() == before {
         return Ok(());
     }
-    installed::replace(&staging.join(FILE), decisions.text().as_bytes())
+    installed::replace(&staging.join(FILE), decisions.text().as_bytes())?;
+    installed::gone(fs::remove_file(staging.join(APPROVED)))
+}
+
+/// The decisions `approved.ext.toml` in `folder` stands for while `manifest`
+/// is installed, read as [`approved`] reads it, under the copy's own package.
+fn copied(folder: &Path, manifest: &Manifest) -> Option<Decisions> {
+    let bytes = installed::read_at_most(&folder.join(APPROVED), manifest::MAX_BYTES).ok()?;
+    let copy = Manifest::parse(&bytes).ok()?;
+    let mut items = &items::of(&copy) - &renewed(Some(&copy), manifest);
+    items.retain(|item| items::allows(manifest, item));
+    let decided = Decided {
+        decision: Decision::Approve,
+        at: now(),
+        user: 0,
+    };
+    let pages = items.iter().filter(|item| item.starts_with(PAGES));
+    Some(Decisions {
+        package: (
+            copy.id,
+            copy.version,
+            signature::sha256(&bytes),
+            copy.replaces.unwrap_or_default(),
+        ),
+        pages: pages.map(|item| (item.clone(), 0)).collect(),
+        items: items.into_iter().map(|item| (item, decided)).collect(),
+    })
 }
 
 /// The items `installed` would run with once `new` replaced its manifest:

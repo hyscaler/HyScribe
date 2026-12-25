@@ -254,6 +254,8 @@ impl One<'_> {
         let vouch = Vouch::Signed(Signer::Registry, key, file);
         let packages = self.site.home.join("packages");
         let new = installed.as_ref().map(|old| new_items(old, manifest));
+        let added = installed.as_ref().map(|old| added(&old.manifest, manifest));
+        let added = added.unwrap_or_default();
         installed::install((&plugins, &packages), bytes, vouch)?;
         let mut text = format!(
             "Installed {} {} into plugins/{name}/ from the registry, signed by its key {}, standing in for {}.\n",
@@ -268,7 +270,10 @@ impl One<'_> {
                 text.push_str(&item_lines(manifest, &items::of(manifest)));
                 text.push_str("It runs once its permissions are decided and it is activated from the Plugins screen.\n");
             }
-            Some(new) if new.is_empty() => text.push_str("It asks for nothing new.\n"),
+            Some(new) if new.is_empty() && added.is_empty() => {
+                text.push_str("It asks for nothing new.\n");
+            }
+            Some(new) if new.is_empty() => text.push_str("It asks for no new permission.\n"),
             Some(new) => {
                 text.push_str(&format!(
                     "It asks for {} new permission(s), withheld until decided with `hyscribe plugin grants {name}` or on its Permissions screen:\n",
@@ -277,6 +282,7 @@ impl One<'_> {
                 text.push_str(&item_lines(manifest, new));
             }
         }
+        text.push_str(&added);
         Ok(text)
     }
 
@@ -449,6 +455,27 @@ fn choose<'v>(
 fn new_items(old: &Installed, new: &Manifest) -> BTreeSet<String> {
     let settled = &items::of(&old.manifest) - &decisions::renewed(Some(&old.manifest), new);
     &items::of(new) - &settled
+}
+
+/// The hooks and shortcodes `new` has and `old` had not, a line each kind:
+/// the one item `hooks` holds them all, so no new item says they grew.
+fn added(old: &Manifest, new: &Manifest) -> String {
+    let (old, new) = (&old.grants, &new.grants);
+    let more = [
+        (
+            "hooks",
+            &(&new.actions | &new.filters) - &(&old.actions | &old.filters),
+        ),
+        ("shortcodes", &new.shortcodes - &old.shortcodes),
+    ];
+    let mut text = String::new();
+    for (kind, names) in more {
+        if !names.is_empty() {
+            let names: Vec<String> = names.into_iter().collect();
+            text.push_str(&format!("It adds the {kind} {}.\n", names.join(", ")));
+        }
+    }
+    text
 }
 
 /// The items `listed` of `manifest`, a line each: its name, its heading and

@@ -308,3 +308,34 @@ fn a_checked_time_reads_only_as_written() {
     fs::create_dir(path.join("checked")).unwrap();
     assert_eq!(checked(path), None);
 }
+
+/// A process that waited for another's write checks again before its own,
+/// so neither the serials nor the files go back.
+#[test]
+fn a_slower_writer_does_not_go_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    keep_keys(path, 3);
+    let list = keys(path, &test_roots(), NOW).unwrap().unwrap();
+    keep_index(path, 5);
+    let verified = Verified {
+        keys: (b"keys", &[]),
+        index: (b"index", b"signature"),
+        serials: State { keys: 3, index: 5 },
+        checked: NOW,
+    };
+    let lock = lock(path).unwrap();
+    std::thread::scope(|scope| {
+        let raising = scope.spawn(|| index(path, &list, NOW));
+        let keeping = scope.spawn(|| keep(path, &verified));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        replace(&path.join("state"), b"keys 3\nindex 6\n").unwrap();
+        drop(lock);
+        let back = "registry/index.json: it is older than one already accepted (serial 5 < 6)";
+        assert_eq!(raising.join().unwrap(), Err(back.into()));
+        let refused = keeping.join().unwrap().unwrap_err();
+        assert!(refused.contains("index 5 < 6"), "{refused}");
+    });
+    assert_eq!(kept_state(path), "keys 3\nindex 6\n");
+    assert_ne!(fs::read(path.join("index.json")).unwrap(), b"index");
+}

@@ -2019,6 +2019,23 @@ fn plugin_install() {
             .join("packages/hyscribe-test-0.1.0.hyx")
             .is_file()
     );
+    // An older version over a newer one installs, with a warning.
+    let text = std::str::from_utf8(manifest).unwrap();
+    for (version, warned) in [("0.10.0", ""), ("0.9.9-rc1", "0.10.0"), ("0.9.9", "")] {
+        let text = text.replace("version = \"0.1.0\"", &format!("version = \"{version}\""));
+        let other = hyscribe_testkit::hyx::zip(&[
+            ("hyscribe.ext.toml", text.as_bytes(), true),
+            ("extension.wasm", guest::component(), true),
+        ]);
+        std::fs::write(&file, other).unwrap();
+        let output = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());
+        let warning = match warned {
+            "" => String::new(),
+            newer => format!("Warning: {version} is older than {newer}, which it replaced.\n"),
+        };
+        let expected = format!("{warning}Installed HyScribe Test {version} into ");
+        assert!(output.out.starts_with(&expected), "{}", output.out);
+    }
     let root = run_as(
         &["plugin", "install", path],
         HashMap::new(),
@@ -2164,6 +2181,25 @@ fn plugin_install_signatures() {
         )
         .unwrap();
     }
+    let without = install(&[], false);
+    assert!(
+        without.starts_with("error: no index is kept in registry/"),
+        "{without}"
+    );
+    let index = |serial: u32, revoked: &str| {
+        format!(
+            r#"{{"serial":{serial},"expires":{},"extensions":[],"revoked":[{revoked}]}}"#,
+            now + 1_000
+        )
+    };
+    let comment = |serial: u32| format!("hyscribe-index serial={serial} expires={}", now + 1_000);
+    let first = index(1, "");
+    std::fs::write(registry.join("index.json"), &first).unwrap();
+    std::fs::write(
+        registry.join("index.json.minisig"),
+        Key(11).sign(first.as_bytes(), &comment(1)),
+    )
+    .unwrap();
     let signed = install(&[], false);
     let by = format!("signed by the registry's key {}", Key(10).id());
     assert!(signed.contains(&by), "{signed}");
@@ -2182,12 +2218,11 @@ fn plugin_install_signatures() {
         format!("error: its signature's trusted comment names no package{tail}")
     );
     // The index revokes the version: the installed plugin, and the install.
-    let index = format!(
-        r#"{{"serial":1,"expires":{},"extensions":[],"revoked":[{{"id":"hyscribe-test","version":"0.1.0","sha256":"{sha}","reason":"CVE-1"}}]}}"#,
-        now + 1_000
+    let index = index(
+        2,
+        &format!(r#"{{"id":"hyscribe-test","version":"0.1.0","sha256":"{sha}","reason":"CVE-1"}}"#),
     );
     std::fs::write(registry.join("index.json"), &index).unwrap();
-    let comment = format!("hyscribe-index serial=1 expires={}", now + 1_000);
     std::fs::write(registry.join("index.json.minisig"), "x").unwrap();
     sign(10, &claim);
     let bad_index = install(&[], false);
@@ -2195,7 +2230,7 @@ fn plugin_install_signatures() {
     assert!(bad_index.starts_with(expected), "{bad_index}");
     std::fs::write(
         registry.join("index.json.minisig"),
-        Key(11).sign(index.as_bytes(), &comment),
+        Key(11).sign(index.as_bytes(), &comment(2)),
     )
     .unwrap();
     let plugin = home.join("plugins/hyscribe-test");

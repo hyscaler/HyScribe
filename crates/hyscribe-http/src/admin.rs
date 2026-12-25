@@ -2801,6 +2801,17 @@ fn save(admin: &mut Admin, screen: &str, asked: &Asked) -> Saved {
         let user = if user == 0 { asked.user } else { user };
         admin.form_shown = hyscribe_admin::profile::form_renders(admin, user);
     }
+    // Held until the activation is committed, so that no deletion uninstalls
+    // the plugin meanwhile.
+    let runtime = admin.site.extensions.as_deref();
+    let activating = runtime.filter(|_| screen == "plugins" && action == b"activate");
+    let locked = activating
+        .map(|runtime| hyscribe_ext::installed::lock_activation(runtime.plugins()))
+        .transpose();
+    let _held = match locked {
+        Ok(held) => held,
+        Err(why) => return Saved::Done(crate::html(crate::database_error(admin.site, &why))),
+    };
     let act = |admin: &Admin| {
         let begun = async { saves::act(writer.begin().await, handler, asked, admin).await };
         Handle::current().block_on(begun)

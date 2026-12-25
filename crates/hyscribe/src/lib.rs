@@ -626,11 +626,23 @@ fn install_plugin(
 ) -> Result<String, String> {
     let (bytes, signer, how) = read_vouched(home, env, file, unsigned)?;
     let folders = (home.join("plugins"), home.join("packages"));
+    let before = hyscribe_ext::installed::list(&folders.0);
     let manifest =
         hyscribe_ext::installed::install((&folders.0, &folders.1), &bytes, vouch_of(&signer))?;
     let asked = hyscribe_ext::items::of(&manifest);
+    let before = before
+        .into_iter()
+        .find(|found| found.manifest.id == manifest.id);
+    let newer = before.map(|found| found.manifest.version);
+    let newer = newer.filter(|version| numbers(version) > numbers(&manifest.version));
+    let warning = newer.map_or(String::new(), |version| {
+        format!(
+            "Warning: {} is older than {version}, which it replaced.\n",
+            manifest.version
+        )
+    });
     Ok(format!(
-        "Installed {} {} into plugins/{}/, standing in for {}, {how}.\nIt asks for:\n{}Decide its permissions with `hyscribe plugin grants {}` or on its Permissions screen, and activate it from the Plugins screen.\n",
+        "{warning}Installed {} {} into plugins/{}/, standing in for {}, {how}.\nIt asks for:\n{}Decide its permissions with `hyscribe plugin grants {}` or on its Permissions screen, and activate it from the Plugins screen.\n",
         manifest.name,
         manifest.version,
         manifest.id,
@@ -638,6 +650,19 @@ fn install_plugin(
         hyscribe_registry::install::item_lines(&manifest, &asked),
         manifest.id,
     ))
+}
+
+/// The dotted numbers a version starts with, without trailing zeros, so
+/// that two versions compare by them; a suffix such as `-rc1` is not compared.
+fn numbers(version: &str) -> Vec<u64> {
+    let end = version.find(|c: char| !c.is_ascii_digit() && c != '.');
+    let release = version.split_at(end.unwrap_or(version.len())).0;
+    let parts = release.split('.').map(|part| part.parse().unwrap_or(0));
+    let mut numbers: Vec<u64> = parts.collect();
+    while numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    numbers
 }
 
 /// What `hyscribe plugin grants` asks to decide.
@@ -816,6 +841,9 @@ fn delete_plugin(
     keep_data: bool,
 ) -> Result<String, String> {
     let folders = (home.join("plugins"), home.join("packages"));
+    // No activation comes between the look at `active_plugins`, the
+    // uninstall and the removal.
+    let _held = hyscribe_ext::installed::lock_activation(&folders.0)?;
     let installed = hyscribe_ext::installed::list(&folders.0);
     let installed = installed.into_iter().find(|found| found.manifest.id == id);
     let schema = |found: &&hyscribe_ext::installed::Installed| {

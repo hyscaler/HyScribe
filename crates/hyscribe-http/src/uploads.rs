@@ -488,23 +488,8 @@ fn portable(_name: &str) -> bool {
     true
 }
 
-/// A file name Windows keeps as one: no drive or stream colon, no trailing
-/// dot or space (which Windows drops), and no device name (`CON`, `NUL`,
-/// `COM1`, `LPT1` and so on, with an extension too).
 #[cfg(windows)]
-fn portable(name: &str) -> bool {
-    const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
-    let stem = name.split('.').next().unwrap_or_default().trim_end();
-    let stem = stem.to_ascii_uppercase();
-    let numbered = ["COM", "LPT"].iter().any(|device| {
-        stem.strip_prefix(device)
-            .is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()))
-    });
-    !name.contains(':')
-        && !name.ends_with(['.', ' '])
-        && !DEVICES.contains(&stem.as_str())
-        && !numbered
-}
+use hyscribe_ext::portable;
 
 /// `file`, an attachment's path in the database, as a path.
 #[cfg(unix)]

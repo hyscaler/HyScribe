@@ -28,6 +28,9 @@ pub const APPROVED: &str = "approved.ext.toml";
 /// plugins and swaps its own in; no slug, so never a plugin.
 pub const LOCK: &str = ".install.lock";
 
+/// The file of `plugins/` that [`lock_activation`] locks.
+const ACTIVATION_LOCK: &str = ".activation.lock";
+
 /// Why a theme's package is refused by `hyscribe plugin install`.
 pub const THEME_PACKAGE: &str = "a theme package: install it with hyscribe theme install";
 
@@ -38,9 +41,10 @@ pub const PLUGIN_PACKAGE: &str = "a plugin package: install it with hyscribe plu
 /// plugin and a theme of the same id each keep their own.
 pub const THEME_PACKAGES: &str = "themes";
 
-/// The records a swap carries from the old folder to the new one: the fault
-/// record, the approval, the decisions and the version `upgrade` last ran for.
-const RECORDS: [&str; 4] = [faults::FILE, APPROVED, decisions::FILE, UPGRADED];
+/// The records a swap carries from the old folder to the new one, in the
+/// order they move: the approval and the decisions first and the fault record
+/// last, so a swap cut short leaves no plugin its faults disabled running.
+const RECORDS: [&str; 4] = [APPROVED, decisions::FILE, UPGRADED, faults::FILE];
 
 /// The version whose `upgrade` export ran last (SDK 0.7, ADR 0025), beside
 /// the manifest; a package cannot hold a file of this name.
@@ -583,9 +587,14 @@ fn install_at(
     Ok(hyx.manifest)
 }
 
-/// Takes the lock of `folder`, which stays held while the file lives: no
-/// link is followed to make it.
-pub(crate) fn lock(folder: &Path) -> std::io::Result<fs::File> {
+/// Takes the lock of `folder`, which stays held while the file lives and
+/// goes with its process: no link is followed to make it.
+pub fn lock(folder: &Path) -> std::io::Result<fs::File> {
+    locked(folder, LOCK)
+}
+
+/// [`lock`], of the file `name`.
+fn locked(folder: &Path, name: &str) -> std::io::Result<fs::File> {
     let mut lock = OpenOptions::new();
     #[cfg(unix)]
     {
@@ -595,14 +604,28 @@ pub(crate) fn lock(folder: &Path) -> std::io::Result<fs::File> {
     lock.create(true)
         .truncate(false)
         .write(true)
-        .open(folder.join(LOCK))
+        .open(folder.join(name))
         .and_then(|file| file.lock().map(|()| file))
+}
+
+/// What an activation holds until `active_plugins` is committed, and a
+/// deletion from its look at that option to the removal, so that no
+/// `uninstall` runs for a plugin activated meanwhile. Taken before the
+/// database is written and before the install's lock, which both take while
+/// they hold it; none where the folder is not there to lock.
+pub fn lock_activation(plugins: &Path) -> Result<Option<fs::File>, String> {
+    if_there(plugins, locked(plugins, ACTIVATION_LOCK))
 }
 
 /// What a delete holds while it checks and removes: the lock of the install,
 /// none where the folder is not there to lock.
 fn lock_to_delete(folder: &Path) -> Result<Option<fs::File>, String> {
-    match lock(folder) {
+    if_there(folder, lock(folder))
+}
+
+/// The lock taken in `folder`, none where the folder is not there.
+fn if_there(folder: &Path, locked: std::io::Result<fs::File>) -> Result<Option<fs::File>, String> {
+    match locked {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         locked => locked
             .map(Some)
@@ -612,8 +635,8 @@ fn lock_to_delete(folder: &Path) -> Result<Option<fs::File>, String> {
 
 /// Puts back what a swap interrupted: the folder it renamed to `old` where
 /// none stands, and each record it had moved into `staging` where the folder
-/// lacks it, so that nothing an approval or a fault record held is lost with
-/// the staging folder.
+/// lacks it, the fault record first, so that nothing an approval or a fault
+/// record held is lost with the staging folder.
 fn recover(folder: &Path, staging: &Path, old: &Path) -> std::io::Result<()> {
     let present = |path: &Path| fs::symlink_metadata(path).is_ok();
     let restore = |from: &Path, to: &Path| {
@@ -625,7 +648,7 @@ fn recover(folder: &Path, staging: &Path, old: &Path) -> std::io::Result<()> {
     };
     restore(old, folder).and_then(|()| {
         let back = |name: &&str| restore(&staging.join(name), &folder.join(name));
-        RECORDS.iter().try_for_each(back)
+        RECORDS.iter().rev().try_for_each(back)
     })
 }
 

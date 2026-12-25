@@ -194,6 +194,8 @@ async fn delete_one(admin: &Admin<'_>, install: &BrowserInstall, file: &str) -> 
         hyscribe_ext::installed::find(runtime.plugins(), file).ok_or("it is not installed")?;
     let id = found.manifest.id.clone();
     let folders = (install.home.join("plugins"), install.home.join("packages"));
+    // No activation comes between this look, the uninstall and the removal.
+    let _held = hyscribe_ext::installed::lock_activation(&folders.0)?;
     // Read now, not when the request began: an activation since then counts.
     let active = active_now(site).await?;
     if hyscribe_ext::installed::names_plugin(&folders.0, &id, &active) {

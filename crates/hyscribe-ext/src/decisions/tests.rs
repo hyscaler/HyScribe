@@ -548,14 +548,29 @@ fn an_update_renews_changed_limits_and_newly_required_items() {
     assert_eq!(renewed(Some(&old), &limited), set(&["limits"]));
     assert_eq!(
         renewed(None, &requiring),
-        set(&["hooks", "limits", "request.client"])
+        set(&[
+            "hooks",
+            "limits",
+            "request.client",
+            "rest.own_nonce:ext/store"
+        ])
+    );
+    // Its nonce's action is part of what was approved.
+    let action = "nonce_action = \"ext_store\"";
+    assert!(MANIFEST.contains(action));
+    let other = MANIFEST.replace(action, "nonce_action = \"ext_other\"");
+    let other = Manifest::parse(other.as_bytes()).unwrap();
+    assert_eq!(
+        renewed(Some(&old), &other),
+        set(&["rest.own_nonce:ext/store"])
     );
 }
 
 #[test]
 fn a_swap_carries_what_an_update_keeps() {
     let (dir, staging) = plugin(MANIFEST);
-    let old = Manifest::parse(MANIFEST.as_bytes()).unwrap();
+    let old = format!("{MANIFEST}\n[limits]\ncall_ms = 200\n");
+    let old = Manifest::parse(old.as_bytes()).unwrap();
     // Nothing to carry, or a file that does not read, is left as it is.
     assert!(carry(&staging, None, &old).is_ok());
     fs::write(staging.join(FILE), "x").unwrap();
@@ -594,6 +609,69 @@ fn a_swap_carries_what_an_update_keeps() {
     fs::create_dir(&readonly).unwrap();
     fs::create_dir(readonly.join("in")).unwrap();
     assert!(carry(&staging, Some(&old), &new).is_err());
+}
+
+/// An item one update drops and a later one asks for again waits for
+/// approval, a host the owner named under `[http] dynamic` too.
+#[test]
+fn an_item_dropped_and_asked_for_again_is_pending() {
+    let hosts = "hosts = [\"api.test\", \"redirect.test\"]";
+    let one = "hosts = [\"redirect.test\"]";
+    assert!(MANIFEST.contains(hosts) && MANIFEST.contains("dynamic = true"));
+    let full = Manifest::parse(MANIFEST.as_bytes()).unwrap();
+    let naming = MANIFEST.replace(hosts, one);
+    let fewer = naming.replace("dynamic = true", "dynamic = false");
+    let naming = Manifest::parse(naming.as_bytes()).unwrap();
+    let fewer = Manifest::parse(fewer.as_bytes()).unwrap();
+    let (dir, folder) = plugin(MANIFEST);
+    let named = "http.hosts:named.test";
+    let approve = set(&["http.hosts:api.test", "http.hosts:redirect.test", named]);
+    let none = BTreeSet::new();
+    decide(dir.path(), "hyscribe-test", asked(&approve, &none)).unwrap();
+    assert_eq!(approved(&found(dir.path())), Ok(Some(approve)));
+    // The host the owner named stays while the manifest lets them name one.
+    carry(&folder, Some(&full), &naming).unwrap();
+    let kept = set(&["http.hosts:redirect.test", named]);
+    assert_eq!(approved(&found(dir.path())), Ok(Some(kept)));
+    carry(&folder, Some(&naming), &fewer).unwrap();
+    carry(&folder, Some(&fewer), &full).unwrap();
+    let kept = set(&["http.hosts:redirect.test"]);
+    assert_eq!(approved(&found(dir.path())), Ok(Some(kept)));
+    let (states, _) = states(&found(dir.path()));
+    assert_eq!(states["http.hosts:api.test"], State::Pending);
+}
+
+/// The same for a plugin an earlier version approved whole: the first
+/// update writes its copy down as decisions, under the file the copy names.
+#[test]
+fn a_whole_approval_loses_what_an_update_drops() {
+    let hosts = "hosts = [\"api.test\", \"redirect.test\"]";
+    let full = Manifest::parse(MANIFEST.as_bytes()).unwrap();
+    let fewer = MANIFEST.replace(hosts, "hosts = [\"redirect.test\"]");
+    let fewer = fewer.replace("dynamic = true", "dynamic = false");
+    let fewer = Manifest::parse(fewer.as_bytes()).unwrap();
+    let (dir, folder) = plugin(MANIFEST);
+    fs::write(folder.join(APPROVED), MANIFEST).unwrap();
+    let mut left = items::of(&full);
+    left.retain(|item| items::allows(&fewer, item));
+    carry(&folder, Some(&full), &fewer).unwrap();
+    assert!(!folder.join(APPROVED).exists());
+    let written = read(&folder).unwrap().unwrap();
+    assert_eq!(written.approved(), left);
+    assert_eq!(written.package.3, PLUGIN_FILE);
+    assert_eq!(written.pages[PAGE_ITEM], 0);
+    carry(&folder, Some(&fewer), &full).unwrap();
+    assert_eq!(approved(&found(dir.path())), Ok(Some(left)));
+    // A copy that does not read is no approval, and stays.
+    fs::remove_file(folder.join(FILE)).unwrap();
+    fs::write(folder.join(APPROVED), "[x]").unwrap();
+    carry(&folder, Some(&full), &fewer).unwrap();
+    assert!(folder.join(APPROVED).exists() && !folder.join(FILE).exists());
+    // A theme's whole approval is left as it is.
+    let theme = Manifest::parse(include_bytes!("../../guest/theme/hyscribe.ext.toml")).unwrap();
+    fs::write(folder.join(APPROVED), MANIFEST).unwrap();
+    carry(&folder, Some(&theme), &theme).unwrap();
+    assert!(folder.join(APPROVED).exists() && !folder.join(FILE).exists());
 }
 
 #[test]

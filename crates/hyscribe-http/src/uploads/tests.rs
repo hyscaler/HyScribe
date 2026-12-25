@@ -934,6 +934,74 @@ async fn sizes_are_made_on_the_pool_and_written_beside_the_upload() {
     assert!(dir.path().join("flat-150x150.jpg").is_file());
 }
 
+/// No extension reads a password typed into core's own forms, in any
+/// superglobal, while its own Ajax action and route read their fields.
+#[tokio::test(flavor = "multi_thread")]
+async fn core_s_passwords_reach_no_extension() {
+    use crate::extensions::{admin_passwords, rest_passwords, superglobals, withhold};
+    use hyscribe_phpser::Value;
+    let site = site_with(&[]).await;
+    let mut headers = HeaderMap::new();
+    let form = HeaderValue::from_static("application/x-www-form-urlencoded");
+    headers.insert(header::CONTENT_TYPE, form);
+    let referer = HeaderValue::from_static("http://127.0.0.1:8081/?a=b%20c&pw%64=s3cret");
+    headers.insert(header::REFERER, referer);
+    let body = "pwd=s3cret&pass1=s3cret&pass2=s3cret&pass1-text=s3cret&password=s3cret&log=ann\
+                &requests[0][body][password]=s3cret&requests[0][path]=/x&n=1";
+    let body = axum::body::Bytes::from_static(body.as_bytes());
+    let read = |names: &[&[u8]], uri: &str| {
+        let mut held = superglobals(&site, (&headers, &body, None), (uri, true)).0;
+        withhold(&mut held, names);
+        held
+    };
+    let named = |held: &Value, name: &str| held.get_str(name).is_some();
+    let server = |held: &hyscribe_ext::Superglobals, name: &str| {
+        let found = held.server.iter().find(|(key, _)| key == name);
+        String::from_utf8(found.unwrap().1.clone()).unwrap()
+    };
+    let screen = read(
+        admin_passwords("/hs-admin/plugin-permissions"),
+        "/hs-admin/x?pass1=s3cret&a=1",
+    );
+    for held in [&screen.post, &screen.request, &screen.get] {
+        for name in ["pwd", "pass1", "pass2", "pass1-text"] {
+            assert!(!named(held, name), "{name}");
+        }
+    }
+    // A screen of the extension's own may name its field `password`.
+    assert!(named(&screen.post, "password") && named(&screen.request, "log"));
+    assert!(named(&screen.get, "a"));
+    assert_eq!(server(&screen, "REQUEST_URI"), "/hs-admin/x");
+    assert_eq!(server(&screen, "HTTP_REFERER"), "http://127.0.0.1:8081/");
+    for route in ["/wp/v2/users", "/WP/v2/users/1", "/batch/v1"] {
+        let held = read(rest_passwords(route.as_bytes()), "/x?password=s3cret");
+        for fields in [&held.post, &held.request, &held.get] {
+            assert!(!named(fields, "password"), "{route}");
+        }
+        let batched = |name| {
+            held.post
+                .get_path(&["requests"])
+                .unwrap()
+                .as_array()
+                .unwrap()[0]
+                .1
+                .get_path(name)
+                .is_some()
+        };
+        assert!(!batched(&["body", "password"]) && batched(&["path"]));
+        assert_eq!(server(&held, "REQUEST_URI"), "/x");
+    }
+    // An extension's own Ajax action and route, whose address stays as sent.
+    for names in [
+        admin_passwords("/hs-admin/admin-ajax"),
+        rest_passwords(b"/shop/v1/login"),
+    ] {
+        let held = read(names, "/x?a=b%20c");
+        assert!(named(&held.post, "pwd") && named(&held.post, "password"));
+        assert_eq!(server(&held, "REQUEST_URI"), "/x?a=b%20c");
+    }
+}
+
 /// The superglobals hold a POST's form only, as PHP's `$_POST` does, no
 /// client address when there is none, and the site's own host and `HTTPS`.
 #[tokio::test(flavor = "multi_thread")]

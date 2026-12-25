@@ -603,6 +603,67 @@ pub(crate) fn hold_superglobals(
     }
 }
 
+/// The fields the hs-admin forms take a password in: the administrator's own,
+/// asked again before a permission is approved, and a user's new one.
+const ADMIN_PASSWORDS: [&[u8]; 4] = [b"pwd", b"pass1", b"pass2", b"pass1-text"];
+
+/// The passwords no extension reads in the form or the query of the hs-admin
+/// request for `path`. `admin-ajax` takes none for core, and an extension's
+/// own login form posts its fields there.
+pub(crate) fn admin_passwords(path: &str) -> &'static [&'static [u8]] {
+    match path {
+        "/hs-admin/admin-ajax" => &[],
+        _ => &ADMIN_PASSWORDS,
+    }
+}
+
+/// The passwords no extension reads in a REST request for `route`: a user's
+/// or a post's on core's routes, also inside a batch. An extension's own
+/// route takes the fields it declares.
+pub(crate) fn rest_passwords(route: &[u8]) -> &'static [&'static [u8]] {
+    let route = route.trim_ascii_start().to_ascii_lowercase();
+    let core = [&b"/wp/"[..], b"/batch/"];
+    match core.iter().any(|space| route.starts_with(space)) {
+        true => &[b"password"],
+        false => &[],
+    }
+}
+
+/// `value` without the entries named in `names`, at any depth.
+fn without(value: Value, names: &[&[u8]]) -> Value {
+    let Value::Array(entries) = value else {
+        return value;
+    };
+    let named = |key: &Key| matches!(key, Key::String(key) if names.contains(&key.as_slice()));
+    let kept = entries.into_iter().filter(|(key, _)| !named(key));
+    Value::Array(
+        kept.map(|(key, value)| (key, without(value, names)))
+            .collect(),
+    )
+}
+
+/// `held` without the fields `names` in `$_GET`, `$_POST`, `$_REQUEST`, the
+/// request's address and its referer.
+pub(crate) fn withhold(held: &mut Superglobals, names: &[&[u8]]) {
+    for fields in [&mut held.get, &mut held.post, &mut held.request] {
+        *fields = without(std::mem::take(fields), names);
+    }
+    let addresses = held
+        .server
+        .iter_mut()
+        .filter(|(name, _)| name == "REQUEST_URI" || name == "HTTP_REFERER");
+    for (_, address) in addresses {
+        let Some(at) = address.iter().position(|&byte| byte == b'?') else {
+            continue;
+        };
+        let sent = hyscribe_phpser::parse_str(&address[at + 1..]);
+        // The whole query goes, as a name can be sent in many encodings.
+        if without(sent.clone(), names) != sent {
+            address.truncate(at);
+        }
+    }
+}
+
 /// The superglobals of a request from `remote` to `uri`, its path and
 /// query, whose form is `post`.
 pub(crate) fn globals(

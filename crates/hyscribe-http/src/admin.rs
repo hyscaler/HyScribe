@@ -3010,7 +3010,9 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
             Some((files, uploads)) => (files.clone(), uploads.clone()),
             None => (Value::Array(Vec::new()), Vec::new()),
         };
-        let globals = crate::extensions::globals(site, held, (uri, form), files);
+        let mut globals = crate::extensions::globals(site, held, (uri, form), files);
+        let passwords = crate::extensions::admin_passwords(asking.uri.path());
+        crate::extensions::withhold(&mut globals, passwords);
         running.superglobals.set((globals, uploads));
     }
     if upgrade::is(uri.path()) {

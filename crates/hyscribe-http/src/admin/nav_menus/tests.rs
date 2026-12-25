@@ -522,6 +522,33 @@ async fn an_extension_s_fields_reach_its_callbacks() {
     }
 }
 
+/// The password an hs-admin form or core's REST route takes is in no
+/// superglobal while the request's extensions run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_form_s_password_is_withheld() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = site(dir.path(), ["m48two", "content", "administrator"]).await;
+    let held = |name: &str| {
+        let post = site.running.as_ref().unwrap().superglobals.post();
+        post.get_str(name).is_some()
+    };
+    let sent = || "pwd=s3cret&password=s3cret&kept=1".to_string();
+    for (path, pwd) in [
+        ("/hs-admin/plugin-permissions", false),
+        ("/hs-admin/admin-ajax", true),
+    ] {
+        asked(&site, &cookies, ("POST", path.to_string(), sent())).await;
+        assert_eq!((held("kept"), held("pwd")), (true, pwd), "{path}");
+    }
+    let form = Some((
+        "application/x-www-form-urlencoded",
+        "password=s3cret&kept=1",
+    ));
+    send(&site, "POST", "/?rest_route=/wp/v2/users", &cookies, form).await;
+    assert_eq!((held("kept"), held("password")), (true, false));
+}
+
 /// Text that is not UTF-8 is not saved, and a table gone before the view's
 /// writes, or before its reads, says so.
 #[tokio::test(flavor = "multi_thread")]

@@ -4472,6 +4472,35 @@ fn the_terms_of_a_copy_are_bounded() {
     assert!(matches!(denied, Err(SdkError::Denied(_))));
 }
 
+/// A post with a password is read to copy it under `[database] personal`
+/// alone, as a copy without it would show what it protects.
+#[test]
+fn a_protected_post_is_not_read_to_copy_without_the_grant() {
+    let grants = |personal| crate::Grants {
+        other_posts: strings(["post"]),
+        database: crate::Tables {
+            personal,
+            ..crate::Tables::default()
+        },
+        ..crate::Grants::default()
+    };
+    let read = |personal, password: &str| {
+        let site = crate::tests::TestSite::new();
+        site.set_option("ext_copied_password", password);
+        let (mut store, _request, _site) = live_over(grants(personal), site);
+        let args = vec![Value::Int(1)];
+        let read = context_get(store.data_mut(), "get_post".into(), args);
+        read.map(|post| post.get_str("post_password").cloned())
+    };
+    let password = |text: &str| Ok(Some(Value::String(text.into())));
+    assert!(matches!(
+        read(false, "secret"),
+        Err(SdkError::Denied(why)) if why.contains("[database] personal")
+    ));
+    assert_eq!(read(true, "secret"), password("secret"));
+    assert_eq!(read(false, ""), password(""));
+}
+
 /// What reaches the site of a copy is exact: the IDs of its categories and
 /// featured image, its tags, and what the person's registered type names.
 #[test]

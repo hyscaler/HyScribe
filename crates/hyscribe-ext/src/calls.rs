@@ -4913,6 +4913,7 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
             let site = state.site()?;
             read_grants(state, &name, &args)?;
             let copying = matches!(name.as_str(), "get_post" | "get_post_custom_keys");
+            let post = name == "get_post";
             let readable = |post_type: &str| match copying {
                 true => others::readable(state, post_type),
                 false => state.readable(site, post_type).is_ok(),
@@ -4920,6 +4921,13 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
             let listing = matches!(name.as_str(), "get_taxonomies" | "get_object_taxonomies");
             let call = ContextCall::Get(name, args);
             let answer = site.context(&call, &readable).map_err(failed)?;
+            // Refused, not left out: a copy without the password would show
+            // what it protects.
+            let password = answer.get_str("post_password");
+            if post && !state.grants.database.personal && password.is_some_and(|p| !p.is_empty()) {
+                let why = "a post with a password needs [database] personal";
+                return Err(denied(why.into()));
+            }
             Ok(match listing {
                 true => readable_taxonomies(state, answer),
                 false => answer,

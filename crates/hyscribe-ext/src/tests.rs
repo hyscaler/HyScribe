@@ -716,6 +716,10 @@ impl Site for TestSite {
                 Value::Bool(name == "is_home" && !readable("post"))
             }
             ContextCall::Get(name, _) if name == "is_plugin_inactive" => Value::String(vec![0xff]),
+            ContextCall::Get(name, _) if name == "get_post" => {
+                let password = self.option("ext_copied_password").unwrap_or_default();
+                Value::Array(vec![(Key::String("post_password".into()), password)])
+            }
             // A token's HMAC, as hex.
             ContextCall::Get(name, _) if name == "hmac_sha256_salt" => text(&"0a".repeat(32)),
             ContextCall::Get(name, _) if name == "get_the_excerpt" => {

@@ -104,7 +104,7 @@ pub struct GlobalStyles {
 #[derive(Debug, Default)]
 struct Memo {
     /// The stylesheet without block styles, then the global custom CSS.
-    inline_base: std::sync::OnceLock<String>,
+    inline_base: std::sync::OnceLock<(String, String)>,
     block_css: std::sync::OnceLock<Vec<(String, String)>>,
 }
 
@@ -409,24 +409,35 @@ impl GlobalStyles {
     /// `wp_enqueue_global_styles()` builds it for a block theme that loads
     /// block assets on demand: the stylesheet without block styles, the
     /// global custom CSS, then the styles of each block for which `on_page`
-    /// is true (blocks outside `core/` always). Customizer CSS is not
-    /// included.
+    /// is true (blocks outside `core/` always). The site's Additional CSS is
+    /// not included, see [`GlobalStyles::inline_css_with`].
     pub fn inline_css(&self, on_page: &dyn Fn(&str) -> bool) -> String {
-        let stylesheet = self.memo.inline_base.get_or_init(|| {
-            let mut stylesheet = self.main_stylesheet(false);
+        self.inline_css_with(on_page, "")
+    }
+
+    /// [`GlobalStyles::inline_css`] with the site's Additional CSS,
+    /// `trim( wp_get_custom_css() )`, which a block theme's
+    /// `wp_enqueue_global_styles()` puts on a line of its own between the
+    /// stylesheet and the global custom CSS.
+    pub fn inline_css_with(&self, on_page: &dyn Fn(&str) -> bool, additional: &str) -> String {
+        let (main, custom) = self.memo.inline_base.get_or_init(|| {
             let custom = Types {
                 variables: false,
                 styles: false,
                 presets: false,
                 custom_css: true,
             };
-            stylesheet.push_str(&self.tree().stylesheet(
-                custom,
-                &STYLESHEET_ORIGINS,
-                Options::default(),
-            ));
-            stylesheet
+            let custom = self
+                .tree()
+                .stylesheet(custom, &STYLESHEET_ORIGINS, Options::default());
+            (self.main_stylesheet(false), custom)
         });
+        // PHP's `if ( $custom_css )` is false for "0", which it appends as it is.
+        let added = match additional {
+            "" | "0" => additional.to_owned(),
+            _ => format!("\n{additional}"),
+        };
+        let stylesheet = [main.as_str(), &added, custom].concat();
         if stylesheet.is_empty() {
             return String::new();
         }

@@ -128,6 +128,28 @@ fn source(tag: &[u8]) -> &[u8] {
     src.split(|b| *b == b'?').next().unwrap_or_default()
 }
 
+/// What `wp_filter_content_tags( $content, 'template' )` reads of a template's
+/// whole output, whose images the post content's own pass already made: for
+/// each image of an attachment, the metadata that adds its size where it has
+/// none and its `srcset` where it has none, which the extensions' filter on
+/// `wp_get_attachment_metadata` hears.
+pub(crate) fn read_metadata(site: &dyn Site, content: &[u8]) {
+    if !hyscribe_model::hooks::has_filter("wp_get_attachment_metadata") {
+        return;
+    }
+    for (tag, is_image) in tags(content) {
+        let Some(id) = image_id(tag).map(NonZeroU64::get).filter(|_| is_image) else {
+            continue;
+        };
+        if find(tag, 0, b" width=").is_none() && find(tag, 0, b" height=").is_none() {
+            metadata(site, id);
+        }
+        if find(tag, 0, b" srcset=").is_none() {
+            metadata(site, id);
+        }
+    }
+}
+
 fn image(site: &dyn Site, loading: &Loading, tag: &[u8], filter: Filter) -> Vec<u8> {
     let mut image = tag.to_vec();
     if let Some(id) = image_id(tag).map(NonZeroU64::get) {

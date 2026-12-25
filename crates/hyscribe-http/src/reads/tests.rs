@@ -104,3 +104,37 @@ async fn a_query_primes_its_posts_meta_and_terms() {
     .await
     .unwrap();
 }
+
+/// The Additional CSS post is the one the theme's mod names while it is
+/// there, none when the mod says so without asking the database, else the
+/// newest `custom_css` post named for the theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_additional_css_post_follows_the_mod() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let mut site = Site::load(db, None, None).await.unwrap();
+    let mods = |id: &str| format!("a:1:{{s:18:\"custom_css_post_id\";i:{id};}}").into_bytes();
+    let options = Arc::make_mut(&mut site.options);
+    options.insert("theme_mods_one".into(), mods("1"));
+    options.insert("theme_mods_none".into(), mods("-1"));
+    let site = Arc::new(site);
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = Reads::new(&site, handle);
+        let waits = || site.waits.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(!RenderSite::custom_css_post(&reads, "one").is_empty());
+        let before = waits();
+        assert!(RenderSite::custom_css_post(&reads, "none").is_empty());
+        assert_eq!(waits(), before);
+        assert!(RenderSite::custom_css_post(&reads, "unset").is_empty());
+        assert!(waits() > before);
+        let query = custom_css_query("Twenty Twenty-Five");
+        assert_eq!(query.post_types, ["custom_css"]);
+        assert_eq!(query.names, ["twenty-twenty-five"]);
+        assert_eq!(query.limit, 1);
+        let statuses: Vec<&str> = query.statuses.iter().map(|s| s.status.as_str()).collect();
+        assert_eq!(statuses.len(), 8);
+        assert!(statuses.contains(&"trash") && statuses.contains(&"auto-draft"));
+    })
+    .await
+    .unwrap();
+}

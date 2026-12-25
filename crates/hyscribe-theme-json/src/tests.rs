@@ -320,6 +320,8 @@ fn empty_sources() {
     );
     assert_eq!(styles.styles(), &Value::Null);
     assert_eq!(styles.inline_css(&|_| true), "");
+    // The Additional CSS alone is a sheet.
+    assert_eq!(styles.inline_css_with(&|_| true, "x{}"), "\nx{}");
     assert_eq!(styles.block_css(), []);
     let empty = GlobalStyles {
         data: php::array(),
@@ -505,4 +507,32 @@ fn viewport_media_queries_follow_the_settings() {
             ),
         ]
     );
+}
+
+/// The site's Additional CSS goes on a line of its own between the
+/// stylesheet and the global custom CSS, and makes a sheet of its own where
+/// there is none.
+#[test]
+fn additional_css_goes_before_the_global_custom_css() {
+    let fixture = fixture();
+    let user =
+        br#"{"version":3,"isGlobalStylesUserThemeJSON":true,"styles":{"css":"p{color:red}"}}"#;
+    let sources = Sources {
+        user: Some(user),
+        ..fixture.sources()
+    };
+    let styles = GlobalStyles::resolve(&sources);
+    let none = styles.inline_css(&|_| false);
+    let with = styles.inline_css_with(&|_| false, "a{b:c}");
+    let (main, custom) = none.rsplit_once("p{color:red}").unwrap();
+    assert!(custom.is_empty());
+    assert_eq!(with, format!("{main}\na{{b:c}}p{{color:red}}"));
+    let bare = GlobalStyles::resolve(&fixture.sources());
+    assert_eq!(
+        bare.inline_css_with(&|_| false, "a{b:c}").lines().last(),
+        Some("a{b:c}")
+    );
+    // PHP's `if ( $custom_css )` is false for "0": appended without a line.
+    let zero = bare.inline_css_with(&|_| false, "0");
+    assert_eq!(zero, format!("{}0", bare.inline_css(&|_| false)));
 }

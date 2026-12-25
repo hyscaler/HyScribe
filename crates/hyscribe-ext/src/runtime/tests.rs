@@ -2,10 +2,12 @@
 
 use std::path::PathBuf;
 
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Key, Value};
 
 use super::*;
+use crate::Answer;
 use crate::faults;
+use crate::site::Superglobals;
 use crate::tests::{TestSite, Waiting, component};
 
 const MANIFEST: &[u8] = include_bytes!("../../guest/hyscribe.ext.toml");
@@ -1269,6 +1271,72 @@ fn the_admin_surfaces_follow_ext_admin() {
     on.set_option("ext_admin", "large");
     assert!(request.widget(0, "ext_widget").is_empty());
     assert!(request.reports().is_empty());
+}
+
+/// A page named like a file, shown to those with either of its two
+/// capabilities (SDK 0.9), answers an export from its load action with a
+/// download: `respond` is allowed there, as on the front end.
+#[test]
+fn a_file_named_page_answers_its_export_from_the_load_action() {
+    let (_dir, _, runtime) = installed();
+    approve(&runtime);
+    let active = files(&[FILE]);
+    let none = runtime.request(&active, None, site()).0.unwrap();
+    assert!(
+        none.pages()
+            .iter()
+            .all(|(_, page)| !page.slug.ends_with(".php"))
+    );
+    let on = TestSite::new();
+    on.set_option("ext_hooks", "file");
+    let site: Arc<dyn Site> = on.clone();
+    let (request, reports) = runtime.request(&active, None, site);
+    let request = request.unwrap();
+    assert_eq!(reports, Vec::new());
+    let pages: Vec<_> = request
+        .pages()
+        .into_iter()
+        .map(|(_, page)| (page.parent, page.capability, page.slug))
+        .filter(|(_, _, slug)| slug.ends_with(".php"))
+        .collect();
+    let parent = Some("hyscribe-test-file.php".to_string());
+    let sub = "hyscribe-test-file-sub.php".to_string();
+    assert_eq!(
+        pages,
+        [
+            (
+                None,
+                "hyscribe_none|manage_options".to_string(),
+                "hyscribe-test-file.php".to_string()
+            ),
+            (parent, "manage_options".to_string(), sub),
+        ]
+    );
+    let load = "load-toplevel_page_hyscribe-test-file";
+    request.action(load, &[]);
+    assert_eq!(request.answer(), None);
+    let get = Value::Array(vec![(Key::String(b"ext_export".to_vec()), text("1"))]);
+    *crate::tests::held(&on.superglobals) = Arc::new(Superglobals {
+        get,
+        ..Superglobals::default()
+    });
+    request.action(load, &[]);
+    let headers = [
+        ("Content-Type", "text/csv; charset=UTF-8"),
+        ("Content-Disposition", "attachment; filename=\"ext.csv\""),
+    ];
+    let headers = headers.map(|(name, value)| (name.to_string(), value.to_string()));
+    assert_eq!(
+        request.answer(),
+        Some(Answer::Sent(
+            200,
+            headers.to_vec(),
+            b"id,name\n1,Ext\n".to_vec()
+        ))
+    );
+    let page =
+        "<div class=\"wrap\"><h1>HyScribe Test File</h1><p id=\"ext-file\">ext-file</p></div>";
+    assert_eq!(request.page(0, "hyscribe-test-file.php"), page.as_bytes());
 }
 
 /// Each item of the admin surfaces refused alone leaves the others and the

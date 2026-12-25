@@ -306,3 +306,75 @@ fn an_excerpt_asked_for_inside_an_excerpt_is_empty() {
     };
     assert_eq!(renderer.get_the_excerpt(&given), b"Given");
 }
+
+/// `excerpt_length` and `excerpt_more` of an extension cut and end the
+/// excerpt a post has none of; a null ending is `&hellip;`, as
+/// `wp_trim_words()` has it; a post's own excerpt is neither cut nor ended.
+#[test]
+fn an_extension_sets_the_length_and_the_ending() {
+    use hyscribe_phpser::Value;
+
+    let theme = twentytwentyfive();
+    let base = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let post = Post {
+        content: b"One two three four five six".to_vec(),
+        excerpt: Vec::new(),
+        password: Vec::new(),
+        ..base.post(1).unwrap()
+    };
+    let site = WithPost { base, post };
+    let excerpt = |answers: &[(&str, Value)]| {
+        let (made, _) = hyscribe_testkit::hooks::recorded(answers, || {
+            crate::excerpt::the_excerpt(&theme, &site, &site.post)
+        });
+        String::from_utf8(made).unwrap()
+    };
+    let length = ("excerpt_length", Value::String(b"3 words".to_vec()));
+    let more = ("excerpt_more", Value::String(b" ext".to_vec()));
+    assert_eq!(excerpt(&[]), "One two three four five six");
+    assert_eq!(
+        excerpt(std::slice::from_ref(&length)),
+        "One two three [&hellip;]"
+    );
+    // The ending is added where words are cut off only.
+    assert_eq!(
+        excerpt(std::slice::from_ref(&more)),
+        "One two three four five six"
+    );
+    assert_eq!(excerpt(&[length, more]), "One two three ext");
+    assert_eq!(
+        excerpt(&[
+            ("excerpt_more", Value::Null),
+            ("excerpt_length", Value::Int(2))
+        ]),
+        "One two&hellip;"
+    );
+}
+
+/// The REST API's `excerpt_length`, which WordPress adds to the filter after
+/// the extensions are loaded, cuts the excerpt a post has none of, and the
+/// excerpt is wrapped in a paragraph by `the_excerpt`'s filters.
+#[test]
+fn the_filtered_excerpt_takes_the_requests_length() {
+    let theme = twentytwentyfive();
+    let base = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let post = Post {
+        content: b"One two three four five six".to_vec(),
+        excerpt: Vec::new(),
+        password: Vec::new(),
+        ..base.post(1).unwrap()
+    };
+    let site = WithPost { base, post };
+    let request = Request::default();
+    let excerpt = |length: Option<i64>| {
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        renderer.context.post_id = Some(site.post.id);
+        String::from_utf8(renderer.the_excerpt_filtered(&site.post, length)).unwrap()
+    };
+    assert_eq!(excerpt(None), "<p>One two three four five six</p>\n");
+    assert_eq!(excerpt(Some(2)), "<p>One two [&hellip;]</p>\n");
+}

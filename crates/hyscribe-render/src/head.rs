@@ -28,6 +28,7 @@ mod block_styles;
 pub mod classic;
 mod embed;
 pub(crate) mod footer;
+mod hints;
 pub use footer::A11Y_REGIONS;
 mod title;
 
@@ -188,6 +189,7 @@ pub fn wp_head(
         site,
         request,
         context: &renderer.context,
+        additional: Default::default(),
     };
     let charset = site.option("blog_charset").unwrap_or_default();
     let mut out = [&b"<head>\n\t<meta charset=\""[..], &charset, b"\" />\n\t"].concat();
@@ -200,7 +202,9 @@ pub fn wp_head(
             b"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n".to_vec()
         }),
         Core::at(1, || {
-            do_action_printing("wp_enqueue_scripts", &[], Vec::new())
+            let printed = do_action_printing("wp_enqueue_scripts", &[], Vec::new());
+            head.additional_css();
+            printed
         }),
         Core::at(1, || head.robots()),
     ];
@@ -214,6 +218,7 @@ pub fn wp_head(
     };
     core.extend([
         Core::late(1, || title_tag(title, "_block_template_render_title_tag")),
+        Core::at(2, hints::resource_hints),
         Core::at(2, || head.feed_links()),
         Core::at(3, || head.feed_links_extra()),
         Core::at(4, || head.oembed_links()),
@@ -236,11 +241,6 @@ pub fn wp_head(
             modules.head()
         }),
         Core::at(50, || head.font_faces()),
-        // `wp_custom_css_cb()`: a `custom_css` post's styles are not ported.
-        Core::at(101, || {
-            site.custom_css_post_lookup(theme.slug);
-            Vec::new()
-        }),
     ]);
     out.extend(do_action_printing("wp_head", &[], core));
     out.extend_from_slice(b"</head>");
@@ -262,6 +262,42 @@ fn title_tag(title: &DocumentTitle, function: &str) -> Vec<u8> {
     [&b"<title>"[..], &title.get(), b"</title>\n"].concat()
 }
 
+/// `wp_get_custom_css()`: the site's Additional CSS, the `custom_css` post of
+/// the theme `stylesheet`, looked up as `wp_get_custom_css_post()` looks it
+/// up, with its home URL made HTTPS where `wp_replace_insecure_home_url()`
+/// does, then through the extensions' `wp_get_custom_css` filter.
+pub(crate) fn wp_get_custom_css(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
+    site.custom_css_post_lookup(stylesheet);
+    let css = site.custom_css_post(stylesheet);
+    let mut css = crate::content::replace_insecure_home_url(site, &css);
+    if hyscribe_model::hooks::has_filter("wp_get_custom_css") {
+        let name = Value::String(stylesheet.as_bytes().to_vec());
+        css = hyscribe_model::hooks::apply_filters("wp_get_custom_css", css, &[&name]);
+    }
+    css
+}
+
+/// `wp_custom_css_cb()` of a classic theme, on `wp_head` at 101: the
+/// Additional CSS in a style tag. A block theme's goes into its global
+/// styles instead (`wp_enqueue_global_styles()` takes this callback off).
+/// The text is set as the HTML API sets a style element's: `</style` escaped.
+pub(crate) fn wp_custom_css_cb(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
+    if removed("wp_custom_css_cb", 101) {
+        return Vec::new();
+    }
+    let css = wp_get_custom_css(site, stylesheet);
+    // PHP's `! $styles`: empty and "0" are false.
+    if css.is_empty() || css == b"0" {
+        return Vec::new();
+    }
+    [
+        &b"<style id=\"wp-custom-css\">\n"[..],
+        &style_text(&css),
+        b"\n</style>\n",
+    ]
+    .concat()
+}
+
 /// `wp_generator()`, with HyScribe's name and version.
 fn generator() -> Vec<u8> {
     let version = env!("CARGO_PKG_VERSION");
@@ -281,9 +317,18 @@ struct Head<'a> {
     site: &'a dyn Site,
     request: &'a Request,
     context: &'a crate::core_blocks::Context<'a>,
+    /// What `wp_get_custom_css()` answered, asked once.
+    additional: std::cell::OnceCell<Vec<u8>>,
 }
 
 impl Head<'_> {
+    /// The site's Additional CSS, which a block theme's
+    /// `wp_enqueue_global_styles()` asks for on `wp_enqueue_scripts`.
+    fn additional_css(&self) -> &[u8] {
+        self.additional
+            .get_or_init(|| wp_get_custom_css(self.site, self.theme.slug))
+    }
+
     fn option(&self, name: &str) -> Vec<u8> {
         self.site.option(name).unwrap_or_default()
     }
@@ -493,7 +538,11 @@ impl Head<'_> {
             let handle = format!("wp-block-{}", name.trim_start_matches("core/"));
             queue.iter().any(|style| style.handle == handle)
         };
-        let global = self.theme.global.inline_css(&on_page);
+        // A block theme's `wp_enqueue_global_styles()` puts the Additional
+        // CSS, trimmed, before the global styles' own custom CSS.
+        let additional = String::from_utf8_lossy(self.additional_css());
+        let additional = additional.trim_matches([' ', '\n', '\r', '\t', '\x0b', '\0']);
+        let global = self.theme.global.inline_css_with(&on_page, additional);
         let library = Style::file("wp-block-library", COMMON_SRC, COMMON_CSS, None);
         let mut global = Style::inline("global-styles", &global);
         if !assets.global_presets.is_empty() {
@@ -1050,9 +1099,12 @@ impl Style {
         }
     }
 
-    /// An extension's stylesheet, with the code added after it.
+    /// An extension's stylesheet, with the code added after it; one with no
+    /// address is only that code.
     fn extension(link: &Link) -> Style {
+        let src = (!link.href.is_empty()).then(|| link.href.clone());
         Style {
+            src,
             after: link.after.clone(),
             media: link.media.clone(),
             ..Style::link(&link.handle, &link.href, link.version.as_deref())

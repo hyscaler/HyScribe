@@ -93,7 +93,9 @@ impl CapabilityData for Oracle {
         }
     }
     fn constant(&self, name: &str) -> bool {
+        // `role+browser` is a site with `EXTENSION_BROWSER_INSTALL`.
         name == "DISALLOW_UNFILTERED_HTML"
+            || (name == "EXTENSION_BROWSER_INSTALL" && self.role.ends_with("+browser"))
     }
 }
 
@@ -106,6 +108,17 @@ impl ActionSite for Oracle {
     }
     fn classic_widgets_screen(&self) -> bool {
         self.mode.is_some()
+    }
+    fn stylesheet(&self) -> String {
+        "twentytwentyfive".into()
+    }
+    fn changeset(&self, uuid: &str) -> Option<(u64, String)> {
+        match uuid {
+            "22222222-2222-4222-8222-222222222222" => Some((811, "draft".into())),
+            "33333333-3333-4333-8333-333333333333" => Some((812, "publish".into())),
+            "44444444-4444-4444-8444-444444444444" => Some((813, "trash".into())),
+            _ => None,
+        }
     }
     fn validate_redirect(&self, location: &[u8]) -> Vec<u8> {
         let local = location.starts_with(b"http://127.0.0.1:8081/");
@@ -179,6 +192,25 @@ fn check(
     admin(site, screen, &asked, body.is_some())
 }
 
+/// Whether `deletes` finds the request at `target` one it names.
+fn names(deletes: fn(&Asked) -> bool, target: &str) -> bool {
+    let query = target.split_once('?').map_or("", |(_, query)| query);
+    let get = fields(query);
+    let asked = Asked {
+        get: &get,
+        post: &[],
+        referer: None,
+        uri: b"",
+        home: HOME,
+        user: 1,
+        now: 0,
+        ip: b"",
+        agent: b"",
+        form: None,
+    };
+    deletes(&asked)
+}
+
 /// What PHP sends for `refusal`, on the default install, which is public.
 fn sent(refusal: &Refusal) -> Vec<u8> {
     match &refusal.body {
@@ -221,6 +253,9 @@ fn golden_request(case: &str, variant: &str) -> (String, Option<String>, bool) {
     }
     (target, data, fields.len() > 6)
 }
+
+/// How PHP's answer to a save of a published changeset starts.
+const PUBLISHED: &[u8] = b"{\"success\":false,\"data\":{\"message\":\"The previous set of changes has already been published";
 
 /// The Site Health checks that run a test HyScribe does not have: with a valid
 /// nonce, PHP answers the test's result, and HyScribe `wp_send_json_error()`.
@@ -269,6 +304,11 @@ fn refusals_match_php() {
                 untested += 1;
             }
             Ok(()) if !is_refusal(status, &php) => accepted += 1,
+            // PHP refuses a published changeset with the UUID of the next
+            // one, drawn at random: the save answers it, past these checks.
+            Ok(()) if name == "customize-save-published" && php.starts_with(PUBLISHED) => {
+                accepted += 1;
+            }
             ours => failures.push(format!(
                 "{what}: {ours:?}\n  php: {status} {}",
                 String::from_utf8_lossy(&php)
@@ -613,7 +653,7 @@ fn what_is_not_ported_goes_on() {
         (
             "themes.php?action=delete&stylesheet=twentytwentyfive".into(),
             None,
-            Some(501),
+            Some(403),
         ),
         (
             format!("themes.php?action=activate&{}", nonce("switch-theme_")),
@@ -713,6 +753,39 @@ fn only_who_may_switch_themes_acts_on_them() {
         nonce("switch-theme_twentytwentythree")
     );
     assert_eq!(outcome(&admin, &other, None), Some(403));
+}
+
+/// `themes.php?action=delete` checks its nonce, then `delete_themes`, which
+/// the browser switch grants to administrators; who may only edit options is
+/// shown the screen.
+#[test]
+fn deleting_a_theme_checks_the_nonce_then_the_capability() {
+    let target = "themes.php?action=delete&stylesheet=hyscribe-classic-fixture";
+    let nonced = format!(
+        "{target}&{}",
+        nonce("delete-theme_hyscribe-classic-fixture")
+    );
+    let on = role("administrator+browser");
+    assert_eq!(outcome(&on, target, None), Some(403));
+    assert_eq!(outcome(&on, &nonced, None), Some(501));
+    let other = format!("{target}&{}", nonce("delete-theme_x"));
+    assert_eq!(outcome(&on, &other, None), Some(403));
+    // Without the switch the capability is never granted.
+    let refusal = check(&role("administrator"), &nonced, None, None);
+    let Some(Err(refusal)) = refusal else {
+        panic!("not refused");
+    };
+    assert_eq!(refusal.status, 403);
+    let body = sent(&refusal);
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains("Sorry, you are not allowed to delete this item."),
+        "{body}"
+    );
+    let options = role("editor+edit_theme_options+browser");
+    assert_eq!(outcome(&options, &nonced, None), None);
+    assert!(names(deletes_theme, &nonced));
+    assert!(!names(deletes_theme, "themes.php?action=activate"));
 }
 
 /// `wp_get_referer()` prefers `_wp_http_referer`, and gives nothing for the
@@ -822,6 +895,49 @@ fn no_branch_skips_a_write_s_checks() {
     let array = format!("users.php?changeit=1&new_role[]=editor&users[]=801&{users}");
     assert!(!passed(&admin, &array, None));
     assert_eq!(outcome(&admin, &array, None), Some(501));
+}
+
+/// What the Customizer's save leaves to a later port answers 501 as it did
+/// before, and what it decides alone is decided as PHP decides it (the
+/// recorded cases are in `refusals_match_php`).
+#[test]
+fn the_customizer_s_save_leaves_what_is_not_ported() {
+    let admin = role("administrator");
+    let new = "customize_changeset_uuid=11111111-1111-4111-8111-111111111111";
+    let nonce = "nonce=%nonce:save-customize_twentytwentyfive%";
+    let checked = |target: &str, body: &str| {
+        let checked = check(&admin, target, Some(body), None);
+        checked.map(|checked| checked.map_or_else(|refusal| refusal.status, |()| 0))
+    };
+    let post = |extra: &str| {
+        let body = format!("action=customize_save&{new}&{nonce}{extra}");
+        checked("admin-ajax.php", &body)
+    };
+    // Past every check: the handler's, which is none yet.
+    assert_eq!(post(""), Some(0));
+    assert_eq!(post("&customize_theme=twentytwentyfive"), Some(0));
+    assert_eq!(post("&customize_changeset_autosave=0"), Some(0));
+    for extra in [
+        "&customize_theme=twentytwentyfour",
+        "&customize_changeset_autosave=1",
+        "&customize_changeset_date=2999-01-01+00:00:00",
+    ] {
+        assert_eq!(post(extra), Some(501), "{extra}");
+    }
+    let body = |uuid: &str| format!("action=customize_save&{uuid}&{nonce}");
+    let uuid = "customize_changeset_uuid=44444444-4444-4444-8444-444444444444";
+    assert_eq!(checked("admin-ajax.php", &body(uuid)), Some(501));
+    assert_eq!(
+        checked("admin-ajax.php", &body("customize_changeset_uuid=")),
+        Some(501)
+    );
+    assert_eq!(
+        checked("admin-ajax.php", &body("customize_changeset_uuid[]=x")),
+        Some(200)
+    );
+    // The action is a `$_GET` one: the manager is made, but nothing is posted.
+    let target = format!("admin-ajax.php?action=customize_save&{new}");
+    assert_eq!(checked(&target, nonce), Some(501));
 }
 
 /// The users list's refusals of a role that may list users but not change
@@ -1307,6 +1423,16 @@ fn plugin_actions() {
         nonce("bulk-plugins")
     );
     assert_eq!(outcome(&admin, &delete, None), Some(500));
+    // With the switch, the list's nonce lets the deletion on to the site.
+    let on = role("administrator+browser");
+    assert_eq!(outcome(&on, &delete, None), Some(501));
+    let bare = format!("plugins.php?action=delete-selected&checked[]={file}");
+    assert_eq!(outcome(&on, &bare, None), Some(403));
+    assert!(names(deletes_plugins, &delete));
+    assert!(!names(
+        deletes_plugins,
+        &bare.replace("delete-selected", "activate")
+    ));
     let clear = Some("clear-recent-list=Clear+List&action=-1");
     assert_eq!(outcome(&admin, "plugins.php", clear), Some(501));
     assert_eq!(

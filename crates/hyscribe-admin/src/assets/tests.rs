@@ -592,3 +592,40 @@ fn wp_data_persists_for_the_viewer() {
     assets.set_current_user(9);
     assert!(after(&assets)[0].contains("var userId = 7;"));
 }
+
+/// A script's tag, with its inline scripts around it, goes through the
+/// `script_loader_tag` filter of the extensions once the page asks for it:
+/// handed the tag, the handle and the source URL, never for an alias
+/// that has no source.
+#[test]
+fn the_script_loader_tag_filter_is_applied_to_a_tag_with_a_source() {
+    let answer = [("script_loader_tag", Value::String(b"<TAG>".to_vec()))];
+    let print = |filtered: bool| {
+        let mut assets = Assets::new();
+        if filtered {
+            assets.filter_tags();
+        }
+        assets.register_script("ext-one", "/x/one.js", &[], "1");
+        assets.add_inline_script("ext-one", "after", "go();");
+        assets.register_script("ext-alias", "", &["ext-one".to_string()], "");
+        assets.enqueue_script("ext-alias");
+        hyscribe_testkit::hooks::recorded(&answer, || {
+            String::from_utf8(assets.print_head_scripts(&Oracle::default())).unwrap()
+        })
+    };
+    let (plain, fired) = print(false);
+    assert!(
+        plain.contains("one.js?ver=1") && plain.contains("go();"),
+        "{plain}"
+    );
+    assert!(fired.is_empty());
+    let (marked, fired) = print(true);
+    assert_eq!(marked, "<TAG>");
+    let [(hook, _, args)] = &fired[..] else {
+        panic!("{fired:?}");
+    };
+    assert_eq!(hook, "script_loader_tag");
+    let text = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
+    assert_eq!(text(&args[0]), "ext-one");
+    assert!(text(&args[1]).ends_with("/x/one.js?ver=1"), "{args:?}");
+}

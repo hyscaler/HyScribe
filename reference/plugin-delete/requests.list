@@ -1,0 +1,12 @@
+# variant	request	role (see golden.sh)
+x30del	plugins.php	administrator
+x30del	plugins.php?deleted=1	administrator
+x30del	plugins.php?error=true&main=true	administrator
+x30del	plugins.php?action=delete-selected&checked[]=hyscribe-test/hyscribe-test.php&_wpnonce=%nonce:bulk-plugins%	administrator
+x30del	plugins.php?action=delete-selected&checked[]=hyscribe-test/hyscribe-test.php&_wpnonce=0123456789	administrator
+x30del	plugins.php?action=delete-selected&checked[]=hyscribe-test/hyscribe-test.php&_wpnonce=%nonce:bulk-plugins%	editor
+x30del	themes.php	administrator
+x30del	themes.php?deleted=true	administrator
+x30del	themes.php?delete-active-child=true	administrator
+x30del	themes.php?action=delete&stylesheet=twentytwentyfive&_wpnonce=0123456789	administrator
+x30del	themes.php?action=delete&stylesheet=twentytwentyfive&_wpnonce=%nonce:delete-theme_twentytwentyfive%	editor

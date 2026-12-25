@@ -88,6 +88,30 @@ pub enum NewPost {
     Own(OwnType, Vec<(OwnTaxonomy, Value)>),
     /// A page, under `[capabilities] core_posts`.
     Page,
+    /// A post of a type the extension did not register, under
+    /// `[capabilities] other_posts`, for the person acting.
+    Other(OtherPost),
+}
+
+/// A post of a type the extension did not register, as the person acting
+/// may write it: the host has checked what that person may do, and the
+/// save sanitizes as their own would.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OtherPost {
+    /// `post`, `page` or the type of another extension.
+    pub post_type: String,
+    /// The type's shape where another extension registered it; none for
+    /// `post` and `page`.
+    pub registered: Option<OwnType>,
+    /// Whether the person may publish posts of the type, as the save keeps
+    /// the slug of a pending post only for them.
+    pub publish: bool,
+    /// `post_category`: the term IDs of `tax_input`'s `category`, which the
+    /// person may assign; none for no list.
+    pub category: Option<Vec<u64>>,
+    /// The terms of `tax_input`'s `post_tag` as a comma separated text,
+    /// slashed; none for no list.
+    pub tags: Option<Vec<u8>>,
 }
 
 /// A `terms` call, its taxonomy the extension's and its arguments checked:
@@ -452,6 +476,11 @@ impl PartialEq for Opened {
 
 impl Eq for Opened {}
 
+/// The most entries a list of a query variable holds (`post__in`,
+/// `author__in`, the terms of a `tax_query` clause and the rest), and the
+/// most clauses of a `tax_query`.
+pub const MAX_QUERY_LIST: usize = 256;
+
 /// The site a request runs on. Each call's grant is checked before it is
 /// made; errors answer `sdk-error.failed`.
 pub trait Site: Send + Sync {
@@ -584,6 +613,9 @@ pub trait Site: Send + Sync {
     fn mail(&self, message: &Message) -> Result<bool, String>;
     /// `get_current_user_id()`.
     fn current_user(&self) -> u64;
+    /// Whether the user `user` holds the capability `capability`, as
+    /// `user_can( $user, $capability )` answers: false for no such user.
+    fn user_holds(&self, user: u64, capability: &str) -> bool;
     /// `current_user_can( $capability, ...$args )`: the user's own
     /// capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool;

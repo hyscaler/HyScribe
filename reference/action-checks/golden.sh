@@ -14,6 +14,8 @@
 # compared before and after. Then
 # reference/rest/golden.sh records reference/rest/writes.list with the same
 # plugin. Needs a fresh db.sh up and php.sh up; take both down after.
+# HYSCRIBE_CHECKS_ONLY=<regex of case names> records just those cases, in
+# place of their rows, and leaves the REST list alone.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
@@ -37,7 +39,8 @@ trap cleanup EXIT
 "$DOCKER" exec -i "$NAME" sh -c "mkdir -p $MU && cat > $MU/hyscribe-stop.php" < "$HERE/stop.php"
 
 # The REST API's writes, as each role logged in.
-"$ROOT/reference/rest/golden.sh" "$ROOT/reference/rest/writes.list"
+ONLY="${HYSCRIBE_CHECKS_ONLY:-}"
+[ -n "$ONLY" ] || "$ROOT/reference/rest/golden.sh" "$ROOT/reference/rest/writes.list"
 
 sed '/^-- cleanup$/,$d' "$HERE/content.sql" | sql
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-as-role.php" < "$ROOT/reference/admin-menu/as-role.php"
@@ -53,6 +56,8 @@ ACTIONS=$(grep -v '^#' "$HERE/cases.list" | cut -f5 | sort -u)
     echo $action, "\t", $own, "\t", wp_create_nonce( $action ), "\n";
   }' $ACTIONS > "$TMP/nonces"
 before=$(checksums)
+KEPT="$OUT"
+if [ -n "$ONLY" ]; then OUT="$TMP/rows"; fi
 : > "$OUT"
 for role in administrator editor author contributor subscriber; do
   while IFS=$'\t' read -r case method target body action field flags; do
@@ -85,8 +90,13 @@ for role in administrator editor author contributor subscriber; do
       fi
       printf '%s\t%s\t%s\t%s\t%s\n' "$role" "$case" "$variant" "$status" "$(xxd -p < "$TMP/body" | tr -d '\n')" >> "$OUT"
     done
-  done < <(grep -v '^#' "$HERE/cases.list")
+  done < <(grep -v '^#' "$HERE/cases.list" | grep -E "^(${ONLY:-.*})	")
 done
+if [ -n "$ONLY" ]; then
+  grep -vE "^[^	]+	(${ONLY})	" "$KEPT" > "$TMP/kept" || true
+  cat "$TMP/kept" "$OUT" > "$KEPT"
+  OUT="$KEPT"
+fi
 after=$(checksums)
 [ "$before" = "$after" ] || { echo "an action wrote to the database" >&2; diff <(echo "$before") <(echo "$after") >&2; exit 1; }
 wc -l "$OUT"

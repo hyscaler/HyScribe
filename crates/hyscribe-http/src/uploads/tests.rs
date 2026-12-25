@@ -962,6 +962,21 @@ async fn superglobals_hold_a_post_s_form_only() {
     assert_eq!(posted.server, own);
     assert_eq!(posted.get.get_str("b"), Some(&Value::String(b"2".to_vec())));
     headers.insert(header::HOST, HeaderValue::from_static("evil.test"));
+    // What the client accepts, a header sent twice joined by a comma.
+    headers.append(header::ACCEPT, HeaderValue::from_static("text/html"));
+    headers.append(header::ACCEPT, HeaderValue::from_static("*/*;q=0.8"));
+    headers.insert(
+        header::ACCEPT_LANGUAGE,
+        HeaderValue::from_static("fr-FR,fr;q=0.9"),
+    );
+    let accepted = crate::extensions::superglobals(&site, (&headers, &body, None), ("/", true)).0;
+    let accept = [
+        named("HTTP_ACCEPT", "text/html, */*;q=0.8"),
+        named("HTTP_ACCEPT_LANGUAGE", "fr-FR,fr;q=0.9"),
+    ];
+    assert_eq!(accepted.server.get(1..3), Some(&accept[..]));
+    headers.remove(header::ACCEPT);
+    headers.remove(header::ACCEPT_LANGUAGE);
     let mut secure = site_with(&[("siteurl", b"HTTPS://example.com/wp")]).await;
     secure.home = "https://example.com/blog".into();
     let server = crate::extensions::superglobals(&secure, (&headers, &body, None), ("/", true)).0;
@@ -1675,6 +1690,72 @@ async fn a_scaled_original_that_cannot_be_put_stops_the_upload() {
     assert_eq!(failed, Refused::Failed("a size was not written".into()));
     // Nothing is taken back: the original is what the row names.
     assert!(store.objects().contains_key("site/uploads/2026/11/big.jpg"));
+}
+
+/// A folder whose third write fails, as a disk that fills does.
+struct Filling {
+    inner: Arc<Local>,
+    puts: std::sync::atomic::AtomicU32,
+}
+
+impl Store for Filling {
+    fn names(&self, subdir: &str) -> Result<Vec<String>, Fault> {
+        self.inner.names(subdir)
+    }
+
+    fn put(&self, subdir: &str, name: &str, bytes: &[u8], replace: bool) -> Result<(), Fault> {
+        match self.puts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            2 => Err(Fault::File),
+            _ => self.inner.put(subdir, name, bytes, replace),
+        }
+    }
+
+    fn size(&self, file: &[u8]) -> Option<Option<u64>> {
+        self.inner.size(file)
+    }
+
+    fn delete(&self, files: &[(Vec<u8>, Vec<u8>)]) {
+        self.inner.delete(files);
+    }
+
+    fn remove(&self, file: &str) {
+        self.inner.remove(file);
+    }
+
+    fn read(&self, file: &str, limit: u64) -> Option<Vec<u8>> {
+        self.inner.read(file, limit)
+    }
+
+    fn basedir(&self) -> Vec<u8> {
+        self.inner.basedir()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sizes_written_before_one_that_fails_are_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = Arc::new(Local::new(dir.path().into()));
+    let store = Arc::new(Filling {
+        inner: Arc::clone(&local),
+        puts: std::sync::atomic::AtomicU32::new(0),
+    });
+    let uploads = Uploads::kept(
+        Place::Folder(local),
+        Arc::clone(&store) as Arc<dyn Store>,
+        3 << 20,
+        ImageLimits::default(),
+    );
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads
+        .handle(&site, sent("big.jpg", corpus("big.jpg")), time, false)
+        .unwrap();
+    store.puts.store(0, std::sync::atomic::Ordering::SeqCst);
+    let month = dir.path().join("2026/11");
+    let before = std::fs::read_dir(&month).unwrap().count();
+    let failed = uploads.generate(&site, &handled, 5).unwrap_err();
+    assert_eq!(failed, Refused::Failed("a size was not written".into()));
+    assert_eq!(std::fs::read_dir(&month).unwrap().count(), before);
 }
 
 /// A bucket that counts the bytes it hands out.

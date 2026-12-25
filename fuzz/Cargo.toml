@@ -44,6 +44,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "phpser_replace"
+path = "fuzz_targets/phpser_replace.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "phpser_is_serialized"
 path = "fuzz_targets/phpser_is_serialized.rs"
 test = false
@@ -363,6 +370,13 @@ bench = false
 [[bin]]
 name = "image_iptc"
 path = "fuzz_targets/image_iptc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_bmp"
+path = "fuzz_targets/image_bmp.rs"
 test = false
 doc = false
 bench = false

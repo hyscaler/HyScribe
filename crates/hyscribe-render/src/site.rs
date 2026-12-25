@@ -274,6 +274,17 @@ pub trait Site {
         false
     }
 
+    /// The active theme's `$content_width`, 0 for none.
+    fn content_width(&self) -> i64 {
+        0
+    }
+
+    /// `wp_is_block_theme()`: whether the active theme has block templates.
+    /// A classic theme, one of an extension, has none.
+    fn block_theme(&self) -> bool {
+        true
+    }
+
     /// Whether the RSS block may fetch from `host`, in lower case: whether
     /// `RSS_ALLOWED_HOSTS` names it. None may by default.
     fn feed_allowed(&self, _host: &[u8]) -> bool {
@@ -332,6 +343,13 @@ pub trait Site {
     /// which keeps `custom_css_post_id` -1 in its mods for none, written in
     /// primary mode only: what a classic head's `wp_custom_css_cb` writes.
     fn custom_css_post_lookup(&self, _stylesheet: &str) {}
+
+    /// The content of the `custom_css` post `wp_get_custom_css_post()` finds
+    /// for the active theme `stylesheet`, its Additional CSS; empty for none,
+    /// as by default.
+    fn custom_css_post(&self, _stylesheet: &str) -> Vec<u8> {
+        Vec::new()
+    }
 
     /// The block templates the extensions registered with
     /// `register_block_template()`, in the order registered, shared so the
@@ -506,6 +524,10 @@ pub struct LoggedIn {
     pub login: Vec<u8>,
     /// `wp_create_nonce( 'log-out' )`.
     pub logout_nonce: String,
+    /// `admin_url()`, which `wp_register()` links to.
+    pub admin: Vec<u8>,
+    /// `current_user_can( 'read' )`.
+    pub read: bool,
     /// `wp_create_nonce( "unfiltered-html-comment_$post_id" )`, for a user
     /// who may post unfiltered HTML.
     pub unfiltered_html: Option<String>,

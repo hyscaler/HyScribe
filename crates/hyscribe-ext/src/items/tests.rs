@@ -66,6 +66,8 @@ fn every_grant_is_an_item() {
         "roles.copy_from:author",
         "roles.editable",
         "capabilities.core_posts:page",
+        "capabilities.other_posts:post",
+        "capabilities.other_posts:page",
         "capabilities.post_writes:rest",
         "http.hosts:api.test",
         "http.dynamic-hosts",
@@ -231,6 +233,7 @@ fn marked() -> Grants {
         copy_from: one(),
         editable_roles: true,
         core_posts: one(),
+        other_posts: one(),
         post_writes: one(),
         hosts: one(),
         dynamic_hosts: true,
@@ -781,6 +784,7 @@ fn the_cautious_items() {
         "capabilities.mail",
         "request.client",
         "rest.api_keys",
+        "capabilities.other_posts:product",
         "users.logins",
         "users.queries",
         "users.write:nickname",
@@ -923,4 +927,16 @@ fn the_new_items_are_described_and_cautious() {
     assert!(cautious("http.hosts:hooks.example", &holds));
     assert!(!cautious("hooks.schedules:ext_minute=60", &holds));
     assert!(!cautious("hooks.background", &holds));
+}
+
+/// An approved other post type is worded for the Permissions screen.
+#[test]
+fn an_other_post_type_is_described() {
+    let (heading, words) = described(&full(false), "capabilities.other_posts:product").unwrap();
+    assert_eq!(
+        heading,
+        "Posts of other types it creates for the person using it"
+    );
+    assert!(words.starts_with("product: reads the product posts the person using it may edit"));
+    assert!(words.contains("never for a visitor or in the background"));
 }

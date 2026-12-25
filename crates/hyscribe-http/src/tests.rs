@@ -5088,6 +5088,53 @@ async fn pages_of_options_stored_with_autoload_off_match_php() {
     assert_eq!(golden.lines().count(), 17);
 }
 
+/// The pages of `reference/pages/custom-css.list` over the `custom_css`
+/// posts of `reference/pages/custom-css.sql`: a block theme's Additional
+/// CSS goes into its global styles, after the theme's and before their own
+/// custom CSS, and no `wp-custom-css` tag is printed; a post named for the
+/// theme, a theme mod naming a post, `-1` for none, a stale ID, text that
+/// would close the style tag, comment openers and quotes, `0` and
+/// whitespace, and the feed and search pages, in
+/// `wordpress_saves`.
+#[tokio::test(flavor = "multi_thread")]
+async fn additional_css_pages_match_php() {
+    use sqlx::Connection;
+    let _saves = admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let css = include_str!("../../../reference/pages/custom-css.sql");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(css))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    saves_changed();
+    let golden = include_str!("../tests/golden/pages-custom-css.tsv");
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
+    assert_eq!(golden.lines().count(), 18);
+    // The embed page prints no Additional CSS (its random IDs keep it out of
+    // the golden), nor does a login screen.
+    let named =
+        "theme_mods_twentytwentyfive=a%3A1%3A%7Bs%3A18%3A%22custom_css_post_id%22%3Bi%3A7401%3B%7D";
+    let site = Arc::new(site_with_options(hyscribe_testkit::saves::name(), named).await);
+    for path in ["/?p=1&embed=true", "/wp-login.php"] {
+        let reply = answer_with(router(site.clone()), "GET", path, "").await;
+        assert!(!reply.body.contains(".a > .b"), "{path}");
+        assert!(!reply.body.contains("wp-custom-css"), "{path}");
+    }
+}
+
 /// The pages of `reference/pages/rendered.list` over the posts of
 /// `reference/rest/rendered.sql`: the players, playlists and their scripts,
 /// `[embed]` and the URLs of media, and their feeds, in `wordpress_saves`.
@@ -5366,6 +5413,7 @@ async fn term_template_matches_php() {
                         .iter()
                         .map(|(_, id)| id.to_int().unsigned_abs())
                         .collect(),
+                    ..TermArgs::default()
                 };
                 let ids: Vec<String> = get_terms(&reads, &args)
                     .iter()
@@ -5885,7 +5933,14 @@ pub(crate) fn saves_changed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn pages_keep_to_their_query_budgets() {
     use std::sync::atomic::Ordering::Relaxed;
-    let site = oracle_site().await;
+    // The theme mods keep `custom_css_post_id` -1 once a page looked up the
+    // Additional CSS and found none, as PHP keeps it: the pages cost no
+    // query for it after the first.
+    let unlooked = oracle_site().await;
+    let mut site = oracle_site().await;
+    let mods = b"a:1:{s:18:\"custom_css_post_id\";i:-1;}".to_vec();
+    let options = Arc::make_mut(&mut Arc::get_mut(&mut site).unwrap().options);
+    options.insert("theme_mods_twentytwentyfive".into(), mods);
     for (uri, budget) in [
         ("/", 15),
         ("/?p=1", 20),
@@ -5899,6 +5954,11 @@ async fn pages_keep_to_their_query_budgets() {
         let waited = site.waits.load(Relaxed);
         assert!(waited <= budget, "{uri}: {waited} queries, budget {budget}");
     }
+    // Until then it costs the one query PHP makes, for the newest post named
+    // for the theme.
+    unlooked.waits.store(0, Relaxed);
+    assert_eq!(request(&unlooked, "GET", "/").await.status, StatusCode::OK);
+    assert_eq!(unlooked.waits.load(Relaxed), 16);
 }
 
 /// Through every layer: a `501` without a body or a type of its own becomes
@@ -6437,4 +6497,33 @@ fn a_pretty_link_drops_the_argument_that_asked_by_id() {
         let kept = post_location(&plain, &post, Some(&asked));
         assert_eq!(kept, format!("{plain}&x=2"), "{post_type}");
     }
+}
+
+/// `frontpage_template` is handed the front page file the theme has, the
+/// type and the hierarchy; an empty answer drops `front-page` from the
+/// candidates, any other keeps it, and without it nothing is asked.
+#[test]
+fn the_frontpage_template_filter_can_turn_the_template_off() {
+    let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let all = names(&["front-page", "home", "index"]);
+    let answer = |value: hyscribe_phpser::Value, has: bool| {
+        hyscribe_testkit::hooks::recorded(&[("frontpage_template", value)], || {
+            super::frontpage_template(all.clone(), |_| has)
+        })
+    };
+    let text = |t: &str| hyscribe_phpser::Value::String(t.as_bytes().to_vec());
+    let (kept, fired) = answer(text("front-page.php"), true);
+    assert_eq!(kept, all);
+    assert_eq!(fired[0].1, text("front-page.php"));
+    assert_eq!(fired[0].2[0], text("frontpage"));
+    let (off, _) = answer(text(""), true);
+    assert_eq!(off, names(&["home", "index"]));
+    let (none, fired) = answer(text("x"), false);
+    assert_eq!(none, all);
+    assert_eq!(fired[0].1, text(""));
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[("frontpage_template", text(""))], || {
+        super::frontpage_template(names(&["home", "index"]), |_| true)
+    });
+    assert!(fired.is_empty());
+    assert_eq!(super::frontpage_template(all.clone(), |_| true), all);
 }

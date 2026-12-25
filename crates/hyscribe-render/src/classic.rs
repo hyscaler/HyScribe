@@ -15,21 +15,30 @@ use crate::core_blocks::{custom_logo, logo};
 use crate::link::rest_url;
 use crate::media::Loading;
 use crate::navigation::{NavMenu, NavMenuArgs, Printed, has_location, wp_nav_menu};
+use crate::pages::wp_page_menu;
 use crate::permalinks::Permalinks;
 use crate::post::{body_classes, page_template_slug};
 use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
+use crate::template::Renderer;
 use crate::theme::Theme;
 
+mod archives;
+mod comment_tags;
+mod header;
 mod inline_script;
+mod menus;
 mod mods;
 mod navigation;
 mod search_form;
+mod session;
 mod sidebars;
 mod tags;
+mod text;
 
 pub use mods::Mods;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
+pub use text::{TEXT_TAGS, text_tag};
 
 /// A tag this host does not serve, or arguments it does not port.
 #[derive(Debug, PartialEq, Eq)]
@@ -58,6 +67,11 @@ pub struct Scope<'a> {
     /// Whether the theme supports a custom background that is not its
     /// default, which `body_class()` shows; not served without the mods.
     pub custom_background: &'a dyn Fn() -> Result<bool, Unserved>,
+    /// `get_theme_support( 'custom-header' )`'s first array, merged with the
+    /// defaults core adds; none when the theme has no custom header.
+    pub header: &'a dyn Fn() -> Option<Vec<(Key, Value)>>,
+    /// `get_theme_mod( $name, $default )`.
+    pub mods: &'a dyn Fn(&str, Value) -> Result<Value, Unserved>,
 }
 
 /// A classic theme's page: the main loop's place and what the page has
@@ -163,6 +177,7 @@ impl Classic {
         let date = Dates::of(request);
         let given = args.first();
         let answer = match name {
+            "is_user_logged_in" => site.logged_in(0).is_some(),
             "is_home" => request.home,
             "is_front_page" => request.front_page,
             // A singular query that found no post is singular still, with no
@@ -215,6 +230,13 @@ impl Classic {
             "is_page_template" => kind.is_some() && page_template(site, request, args.first()),
             "in_the_loop" => self.in_the_loop,
             "has_custom_logo" => logo(site, &self.theme.1).is_some(),
+            "has_header_image"
+            | "has_header_video"
+            | "has_custom_header"
+            | "is_header_video_active" => match self.header_get(scope, name, args) {
+                Some(Ok(Value::Bool(answer))) => answer,
+                _ => return Err(Unserved),
+            },
             // On an author's archive, naming an author is not ported.
             "is_author" => match request.archive {
                 Some(Archive::Author(..)) if args.first().is_some_and(|a| !a.is_empty()) => {
@@ -225,6 +247,8 @@ impl Classic {
             },
             // The front end, in English.
             "is_rtl" => false,
+            // The Customizer is not served: nothing is a preview of it.
+            "is_customize_preview" => false,
             "has_nav_menu" => match args {
                 [location] => {
                     let location = location.to_php_string();
@@ -232,6 +256,10 @@ impl Classic {
                     let has = registered && has_location(site, &location);
                     apply_filters("has_nav_menu", has, &[&location])
                 }
+                _ => return Err(Unserved),
+            },
+            "is_nav_menu" => match args {
+                [menu] => archives::is_nav_menu(site, menu),
                 _ => return Err(Unserved),
             },
             "is_active_sidebar" => match args {
@@ -310,6 +338,12 @@ impl Classic {
                 match wp_nav_menu(site, request, &args, &mut self.printed) {
                     NavMenu::Printed(markup) => Ok(Value::String(markup)),
                     NavMenu::False => Ok(Value::Bool(false)),
+                    NavMenu::PageMenu(array) => {
+                        let context = Renderer::new(scope.theme, site, request).context;
+                        wp_page_menu(&context, &array)
+                            .map(Value::String)
+                            .ok_or(Unserved)
+                    }
                     NavMenu::NotPorted => Err(Unserved),
                 }
             }

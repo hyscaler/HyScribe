@@ -7,9 +7,10 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use hyscribe_kses::{
-    ALLOWED_PROTOCOLS, Parts, esc_attr, esc_html, esc_url, parse_url, safecss_filter_attr,
-    sanitize_key, url_query, wp_kses_bad_protocol, wp_kses_decode_entities, wp_kses_no_null,
-    wp_kses_normalize_entities, wp_parse_url, wp_specialchars, wp_strip_all_tags,
+    ALLOWED_PROTOCOLS, Parts, esc_attr, esc_html, esc_url, esc_url_raw, esc_url_raw_protocols,
+    parse_url, safecss_filter_attr, sanitize_key, url_query, wp_kses_bad_protocol,
+    wp_kses_decode_entities, wp_kses_no_null, wp_kses_normalize_entities, wp_parse_url,
+    wp_specialchars, wp_strip_all_tags,
 };
 use hyscribe_testkit::unhex;
 
@@ -98,6 +99,18 @@ fn bad_protocol_matches() {
 #[test]
 fn esc_url_matches() {
     check(include_str!("golden/esc-url.tsv"), 1312, esc_url);
+}
+
+#[test]
+fn esc_url_raw_matches() {
+    check(include_str!("golden/esc-url-raw.tsv"), 1312, esc_url_raw);
+}
+
+#[test]
+fn esc_url_raw_over_protocols_matches() {
+    check(include_str!("golden/esc-url-raw-ftp.tsv"), 1312, |url| {
+        esc_url_raw_protocols(url, &["ftp", "https"])
+    });
 }
 
 #[test]

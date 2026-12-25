@@ -5,7 +5,7 @@ use hyscribe_testkit::unhex;
 use sha2::{Digest, Sha256};
 
 use super::*;
-use crate::fixture::{ThemeTestData, attachment, meta, site};
+use crate::fixture::{Fake, ThemeTestData, attachment, meta, site};
 
 /// The icon of the file's type, by extension, then by MIME type.
 #[test]
@@ -198,12 +198,12 @@ fn downsizes_files_that_are_not_images() {
 #[test]
 fn constrains_dimensions() {
     assert_eq!(
-        constrain_for_editor(&site(vec![]), 1000, 1000, Size::Named("thumbnail")),
+        constrain_for_editor(&site(vec![]), (1000, 1000), Size::Named("thumbnail"), false),
         (96, 96)
     );
     let unlimited = site(vec![("medium_size_w", "0"), ("medium_size_h", "0")]);
     assert_eq!(
-        constrain_for_editor(&unlimited, 500, 400, Size::Named("medium")),
+        constrain_for_editor(&unlimited, (500, 400), Size::Named("medium"), false),
         (500, 400)
     );
     // One pixel short of the limit rounds up to it.
@@ -503,6 +503,60 @@ fn sizes_are_constrained_for_the_editor() {
     assert_eq!(constrained("full"), (2000, 1000));
 }
 
+/// A theme's `$content_width` narrows the `medium_large` and `large` sizes
+/// to the smaller of it and the option, and leaves `medium` and a content
+/// width of 0 alone.
+#[test]
+fn the_content_width_narrows_the_larger_sizes() {
+    let mut site = site(vec![
+        ("medium_size_w", "300"),
+        ("medium_size_h", "300"),
+        ("medium_large_size_w", "768"),
+        ("medium_large_size_h", "0"),
+        ("large_size_w", "1024"),
+        ("large_size_h", "1024"),
+    ]);
+    let constrained = |site: &Fake, size| image_constrain_size_for_editor(site, (3000, 2000), size);
+    assert_eq!(constrained(&site, "large"), (1024, 683));
+    site.content_width = 200;
+    assert_eq!(constrained(&site, "medium"), (300, 200));
+    assert_eq!(constrained(&site, "medium_large"), (200, 133));
+    assert_eq!(constrained(&site, "large"), (200, 133));
+    site.content_width = 2000;
+    assert_eq!(constrained(&site, "large"), (1024, 683));
+    site.content_width = 1024;
+    assert_eq!(constrained(&site, "large"), (1024, 683));
+    site.content_width = 1025;
+    assert_eq!(constrained(&site, "large"), (1024, 683));
+}
+
+/// A size a theme or an extension added is narrowed to the content width in
+/// the `edit` context only, and by no more than its own width.
+#[test]
+fn the_content_width_narrows_an_added_size_for_the_editor_only() {
+    use hyscribe_model::image_sizes::AddedSize;
+    let mut site = site(vec![]);
+    site.sizes = vec![AddedSize {
+        name: "wide".into(),
+        width: 1200,
+        height: 0,
+        crop: Value::Bool(false),
+    }];
+    let both = |site: &Fake| {
+        (
+            image_constrain_size_for_editor(site, (3000, 2000), "wide"),
+            image_constrain_size_for_edit(site, (3000, 2000), "wide"),
+        )
+    };
+    assert_eq!(both(&site), ((1200, 800), (1200, 800)));
+    site.content_width = 600;
+    assert_eq!(both(&site), ((1200, 800), (600, 400)));
+    site.content_width = 1200;
+    assert_eq!(both(&site), ((1200, 800), (1200, 800)));
+    site.content_width = 2000;
+    assert_eq!(both(&site), ((1200, 800), (1200, 800)));
+}
+
 /// A size a theme or an extension added constrains an image by its own
 /// width and height, and a name core registers keeps core's.
 #[test]
@@ -555,7 +609,7 @@ fn an_extension_s_image_tag_is_the_default_tag() {
         (20, "_wp_attachment_metadata", meta(stored)),
     ];
     let attr = [("class", b"mine".to_vec())];
-    let tag = attachment_image_tag(&site, 20, Size::Named("medium"), &attr);
+    let tag = attachment_image_tag(&site, 20, Size::Named("medium"), &attr, false);
     let html = String::from_utf8(tag.clone()).unwrap();
     assert!(
         html.starts_with("<img width=\"300\" height=\"150\" src="),
@@ -571,4 +625,87 @@ fn an_extension_s_image_tag_is_the_default_tag() {
         &ImageOptions::default(),
     );
     assert_eq!(tag, same);
+    // Inside `the_content` it has no `loading` or `decoding`: the filter's
+    // pass over the content counts the image and adds them.
+    let inside = attachment_image_tag(&site, 20, Size::Named("medium"), &attr, true);
+    let inside = String::from_utf8(inside).unwrap();
+    assert!(html.contains("loading=\"lazy\""), "{html}");
+    assert!(html.contains("decoding=\"async\""), "{html}");
+    assert!(
+        !inside.contains("loading=") && !inside.contains("decoding="),
+        "{inside}"
+    );
+}
+
+/// `get_attachment_link()` goes through the `attachment_link` filter of the
+/// extensions, handed the link and the attachment's ID, and only then.
+#[test]
+fn the_attachment_link_filter_is_handed_the_link_and_the_id() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let post = Post {
+        id: 9,
+        post_type: "attachment".into(),
+        status: "inherit".into(),
+        ..Post::default()
+    };
+    let link = attachment_link(&site, &post, false, &|_| false);
+    assert_eq!(link, b"http://127.0.0.1:8081/?attachment_id=9");
+    let (other, calls) = Recorder::answering(&["the_title"], "!");
+    assert_eq!(
+        scoped(&other, || attachment_link(&site, &post, false, &|_| false)),
+        link
+    );
+    assert!(calls.lock().unwrap().is_empty());
+    let (extension, calls) = Recorder::answering(&["attachment_link"], "#ext");
+    let filtered = scoped(&extension, || {
+        attachment_link(&site, &post, true, &|_| false)
+    });
+    assert_eq!(filtered, b"http://127.0.0.1:8081/?attachment_id=9#ext");
+    let calls = calls.lock().unwrap();
+    let (hook, args) = &calls[0];
+    assert_eq!(hook, "attachment_link");
+    assert_eq!(args, &[Value::String(link), Value::Int(9)]);
+}
+
+/// `wp_get_attachment_metadata` is handed the stored array and the ID, and
+/// what it answers is read: not an array is none, a `sizes` that is not an
+/// array is empty. No filter, or an empty stored value, leaves it as stored.
+#[test]
+fn the_metadata_filter_changes_what_is_read() {
+    let mut site = site(vec![]);
+    site.meta = vec![
+        (
+            10,
+            "_wp_attachment_metadata",
+            meta(r#"{"width":1,"sizes":{"a":{}}}"#),
+        ),
+        (11, "_wp_attachment_metadata", meta(r#"[]"#)),
+    ];
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let stored = metadata(&site, 10).unwrap();
+    assert_eq!(stored.get(&key("width")), Some(&Value::Int(1)));
+    let wide = Value::Array(vec![
+        (key("width"), Value::Int(9)),
+        (key("sizes"), Value::Int(3)),
+    ]);
+    let (changed, fired) =
+        hyscribe_testkit::hooks::recorded(&[("wp_get_attachment_metadata", wide)], || {
+            (metadata(&site, 10), metadata(&site, 11))
+        });
+    let (changed, empty) = changed;
+    let changed = changed.unwrap();
+    assert_eq!(changed.get(&key("width")), Some(&Value::Int(9)));
+    assert_eq!(changed.get(&key("sizes")), Some(&Value::Array(Vec::new())));
+    assert!(empty.is_some());
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].2, vec![Value::Int(10)]);
+    let (none, _) = hyscribe_testkit::hooks::recorded(
+        &[("wp_get_attachment_metadata", Value::Bool(false))],
+        || metadata(&site, 10),
+    );
+    assert_eq!(none, None);
 }

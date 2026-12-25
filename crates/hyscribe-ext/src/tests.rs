@@ -19,7 +19,7 @@ use crate::host::State;
 #[path = "../tests/guest/mod.rs"]
 mod guest;
 use guest::callback;
-pub(crate) use guest::{component, grants, theme as theme_component};
+pub(crate) use guest::{addon, addon_grants, component, grants, theme as theme_component};
 
 /// A site in memory, failing where a name asks it to, and logging what
 /// the extension did that leaves no other trace.
@@ -423,6 +423,7 @@ impl Site for TestSite {
             3 => Ok(Some(post(3, "secret"))),
             7 | 70 | 71 => Ok(Some(post(id, "ext_item"))),
             45 => Ok(Some(post(45, "page"))),
+            49 => Ok(Some(post(49, "attachment"))),
             72 => Ok(Some(post(72, "ext_item_named_too_long"))),
             41..=44 => Ok(Some(post(id, "post"))),
             _ => Ok(None),
@@ -469,6 +470,11 @@ impl Site for TestSite {
 
     fn current_user(&self) -> u64 {
         self.user.load(Ordering::Relaxed)
+    }
+
+    /// Another user holds what `set_caps` gave the current one, as user 3 does.
+    fn user_holds(&self, user: u64, capability: &str) -> bool {
+        user == 3 && self.user_can(capability, &[])
     }
 
     /// `edit_posts` and any capabilities set by [`TestSite::set_caps`],
@@ -789,6 +795,7 @@ impl Site for TestSite {
                 ));
             }
             NewPost::Page => self.note(format!("insert page {postarr}")),
+            NewPost::Other(other) => self.note(format!("insert {postarr} as {other:?}")),
         }
         Ok(7)
     }
@@ -922,7 +929,7 @@ impl Site for TestSite {
     /// The request kind the option `ext_serving` names.
     fn serving(&self) -> Option<&'static str> {
         let kind = self.option("ext_serving").map(|kind| kind.to_php_string());
-        ["rest", "page", "admin"]
+        ["rest", "page", "admin", "feed"]
             .into_iter()
             .find(|name| kind.as_deref() == Some(name.as_bytes()))
     }
@@ -1665,21 +1672,44 @@ fn registers_in_init_only() -> Result<(), Fault> {
     assert_eq!(
         left,
         [
+            "attachment_link",
             "block_type_metadata",
             "block_type_metadata_settings",
+            "embed_defaults",
+            "emoji_svg_url",
             "ext_gone",
+            "frontpage_template",
+            "get_archives_link",
+            "get_comment_date",
+            "get_comment_time",
+            "get_the_author_description",
+            "get_the_author_display_name",
+            "get_the_author_user_description",
             "load-options-permalink.php",
+            "load-toplevel_page_hyscribe-test-file",
+            "login_enqueue_scripts",
             "pre_wp_mail",
             "publish_page",
             "publish_post",
+            "register_form",
             "sanitize_option_ext_title",
+            "script_loader_tag",
+            "widget_custom_html_content",
+            "widget_tag_cloud_args",
+            "wp_get_attachment_metadata",
+            "wp_get_custom_css",
+            "wp_list_categories",
             "wp_mail",
             "wp_mail_charset",
             "wp_mail_content_type",
             "wp_mail_failed",
             "wp_mail_from",
             "wp_mail_from_name",
-            "wp_mail_succeeded"
+            "wp_mail_succeeded",
+            "wp_print_footer_scripts",
+            "wp_resource_hints",
+            "wp_theme_json_data_theme",
+            "wp_theme_json_data_user"
         ]
     );
     let seen: Vec<&Hook> = extension
@@ -1787,6 +1817,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/context",
             "/ext/v1/basics/(?P<part>[a-z]+)",
             "/ext/v1/user-meta/(?P<id>\\d+)",
+            "/ext/v1/nothing",
+            "/ext/v1/gone",
             "/ext/store/whoami",
             "/ext/store/tokens",
             "/ext/store/nonce",
@@ -1939,6 +1971,7 @@ fn the_context_reaches_the_site_and_escapes() -> Result<(), Fault> {
         r#"Ok(Text("wp_hash(d,auth)")) Ok(Text("wp_hash(d,1)"))"#,
         r#"Ok(false) Ok(false) Ok("determine_locale()") Ok(false)"#,
         r#"Ok(Some("restore_previous_locale()"))"#,
+        r#"Ok("http://a%20b&c") Err(SdkError::Denied("esc_url is not a context read an extension may make"))"#,
     ];
     assert_eq!(round(&request, "ext_context"), expected.join(" "));
     let asked = held(&site.log).clone();
@@ -2057,6 +2090,14 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         unserved,
         unserved,
         "Ok(([1, 2], 3, 1))",
+        "Ok(([1, 2], 3, 1))",
+        r#"Err(SdkError::Invalid("post__in is at most 256 entries"))"#,
+        r#"Err(SdkError::Invalid("the terms of a tax_query clause is at most 256 entries"))"#,
+        r#"Err(SdkError::Invalid("tax_query is at most 256 entries"))"#,
+        "Ok(([1, 2], 3, 1))",
+        "Ok(([1, 2], 3, 1))",
+        "Ok(([1, 2], 3, 1))",
+        r#"Err(SdkError::Denied("taxonomy secret_tax is not in the manifest's [taxonomies] read"))"#,
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
         "Ok(None)",
@@ -2230,6 +2271,94 @@ fn a_run_of_other_extensions_is_one_step() -> Result<(), Fault> {
     Ok(())
 }
 
+/// The test extension as the parent plugin, and the test add-on after it if
+/// `with_addon`: two components, each its own extension with its own grants.
+fn load_parent(with_addon: bool) -> Result<Loaded, Fault> {
+    let host = Host::new()?;
+    let mut list = Vec::new();
+    let mut folders = Vec::new();
+    let parts = [
+        ("ext", component(), grants()),
+        ("addon", addon(), addon_grants()),
+    ];
+    for (slug, wasm, grants) in parts.into_iter().take(1 + usize::from(with_addon)) {
+        let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+        list.push(Arc::new(host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug,
+            wasm,
+            grants,
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?));
+        folders.push(folder);
+    }
+    let extensions = Arc::new(Extensions::new(list));
+    Ok(Loaded {
+        host,
+        extensions,
+        folders,
+    })
+}
+
+/// ADR 0035: an add-on gives its parent a form tag and a widget through the
+/// hooks that already cross between extensions, a filter named after the
+/// component, with text and JSON as its values. The parent asks whether
+/// anyone answers for a name, and each side runs under its own grants.
+#[test]
+fn an_add_on_extends_its_parent_through_hooks() -> Result<(), Fault> {
+    let alone = load_parent(false)?;
+    let request = alone.request(&TestSite::new());
+    assert_eq!(
+        request.filter("ext_form", text("stars"), &[]),
+        text("<!-- no tag stars -->")
+    );
+    assert_eq!(request.filter("ext_widget", text("banner"), &[]), text(""));
+
+    let loaded = load_parent(true)?;
+    let request = loaded.request(&TestSite::new());
+    let tag = concat!(
+        r#"<span class="stars" data-name="stars" "#,
+        r#"data-options="{&quot;value&quot;:&quot;3&quot;}">*****</span>"#
+    );
+    assert_eq!(
+        request.filter("ext_form", text("stars other"), &[]),
+        text(&format!("{tag}<!-- no tag other -->"))
+    );
+    // The add-on's controls are added to the parent's own list, and its
+    // markup is made from the settings the parent handed over.
+    let controls = concat!(
+        r#"[{"name":"width","type":"number","default":100},"#,
+        r#"{"name":"title","type":"text","default":"Welcome"}]"#
+    );
+    let banner = concat!(
+        r#"<div class="banner" data-settings="{&quot;title&quot;:&quot;Hi &lt;b&gt;&quot;,"#,
+        r#"&quot;width&quot;:100}"></div>"#
+    );
+    assert_eq!(
+        request.filter("ext_widget", text("banner"), &[]),
+        text(&format!("{controls} {banner}"))
+    );
+    assert_eq!(request.reports(), Vec::new());
+
+    // A fault in the add-on leaves the parent's page whole: what it had
+    // answered stays, it answers nothing more in this request, and the
+    // report names the add-on and the hook it faulted on.
+    assert_eq!(
+        request.filter("ext_form", text("stars boom stars"), &[]),
+        text(tag)
+    );
+    let reports = request.reports();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!(reports[0].extension, "addon");
+    assert_eq!(reports[0].hook, "ext_form_tag_render_boom");
+    // The next request runs it again.
+    let next = loaded.request(&TestSite::new());
+    assert_eq!(next.filter("ext_form", text("stars"), &[]), text(tag));
+    Ok(())
+}
+
 #[test]
 fn removes_its_own_callbacks_for_the_request() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
@@ -2348,7 +2477,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 24);
+    assert_eq!(routes.len(), 26);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);
@@ -2617,7 +2746,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         init,
         init,
         init,
-        &denied("parse_request or template_redirect or wp_ajax_*"),
+        &denied("parse_request or template_redirect or wp_ajax_* or load-*"),
         &denied("wp_loaded or parse_request or wp or template_redirect or load-*"),
         &denied("template_redirect"),
         &denied("load-*"),
@@ -2817,10 +2946,10 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     request.action("shutdown", &[]);
     assert_eq!(request.answer(), None);
     let log = site.option("ext_life");
-    assert_eq!(log, Some(text("shutdown 2,0,0,3,0,2\n")));
+    assert_eq!(log, Some(text("shutdown 0,2,0,0,3,0,2\n")));
     // A body answers on neither, and a redirect on the first two only.
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
-    let body = denied("parse_request or template_redirect or wp_ajax_*");
+    let body = denied("parse_request or template_redirect or wp_ajax_* or load-*");
     let moved = denied("wp_loaded or parse_request or wp or template_redirect or load-*");
     let expected = [
         ("wp_loaded", body.as_str(), "Ok(())"),
@@ -4024,7 +4153,7 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
         invalid("post_title is a string or a number"),
         invalid("meta_input is an object"),
         invalid("post_type is a string"),
-        denied("post type post is not in the manifest"),
+        denied("post type nav_menu_item is not in the manifest"),
         invalid("$postarr is an object"),
         invalid("not JSON"),
         r#"Err(SdkError::Failed("the database went away"))"#.into(),
@@ -4092,13 +4221,22 @@ fn posts_are_written_in_the_requests_the_grant_names() -> Result<(), Fault> {
         (round(&request, "ext_posts"), shop)
     };
     let action = rounds(None);
-    for kind in ["rest", "page"] {
-        assert_eq!(rounds(Some(kind)), action, "{kind}");
+    // A page insert in a request is the person's own (ADR 0036): with nobody
+    // signed in it is refused as that, not as an activation's alone.
+    let page = (
+        r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#,
+        r#"Err(SdkError::Denied("the person acting may not create page posts"))"#,
+    );
+    for kind in ["rest", "page", "admin"] {
+        let (round, shop) = rounds(Some(kind));
+        assert_eq!(round.replace(page.1, page.0), action.0, "{kind}");
+        assert_eq!(shop.replace(page.1, page.0), action.1, "{kind}");
     }
-    let refused = rounds(Some("admin"));
-    let denied = "posts are not written in a admin request: not in the manifest's [capabilities] post_writes";
+    let refused = rounds(Some("feed"));
+    let denied =
+        "posts are not written in a feed request: not in the manifest's [capabilities] post_writes";
     // Each write that reaches the grant is refused: posts, then terms.
-    assert_eq!(refused.0.matches(denied).count(), 11, "{}", refused.0);
+    assert_eq!(refused.0.matches(denied).count(), 12, "{}", refused.0);
     assert!(refused.1.matches(denied).count() >= 16, "{}", refused.1);
     Ok(())
 }
@@ -4238,6 +4376,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         server: vec![
             ("REMOTE_ADDR".into(), b"127.0.0.1".to_vec()),
             ("HTTP_REFERER".into(), b"http://a.test/x".to_vec()),
+            ("HTTP_ACCEPT_LANGUAGE".into(), b"de-DE".to_vec()),
             ("HTTP_HOST".into(), b"a.test:8080".to_vec()),
         ],
         get: Value::Array(vec![(key("g"), text("1"))]),
@@ -4260,6 +4399,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         bytes("127.0.0.1"),
         "Ok(None)".into(),
         bytes("http://a.test/x"),
+        bytes("de-DE"),
         r#"Err(SdkError::Invalid("$_SERVER['SERVER_PROTOCOL'] is not served"))"#.into(),
         r#"Ok("{\"a\":\"it's\"}")"#.into(),
         r#"Ok("{\"f\":{\"name\":\"a.txt\",\"tmp_name\":\"hyscribe-upload-1\"}}")"#.into(),
@@ -4313,14 +4453,14 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     });
     let failed = r#"Err(SdkError::Failed("not UTF-8, which cannot cross"))"#;
     let expected = format!(
-        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None) Ok(\"null\") Ok(\"null\") Ok(None) Ok(None) {} {} Ok(Bool(false)) Ok(Bool(false)) Ok(Bool(false)) {} {} {}",
-        expected[3],
-        expected[6],
-        expected[15],
+        "Ok(None) Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None) Ok(\"null\") Ok(\"null\") Ok(None) Ok(None) {} {} Ok(Bool(false)) Ok(Bool(false)) Ok(Bool(false)) {} {} {}",
+        expected[4],
+        expected[7],
         expected[16],
-        expected[18],
+        expected[17],
         expected[19],
-        expected[20]
+        expected[20],
+        expected[21]
     );
     assert_eq!(round(&request, "ext_superglobals"), expected);
     *held(&site.superglobals) = Arc::new(Superglobals {
@@ -4542,6 +4682,7 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
         denied,
         denied,
         denied,
+        denied,
         invalid,
         r#"Ok("[]")"#,
         r#"Ok("[]")"#,
@@ -4717,6 +4858,8 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         r#"Ok("get_the_author_meta(display_name,1)")"#,
         r#"Ok("get_the_author_meta(user_nicename,1)")"#,
         r#"Ok("get_the_author_meta(user_url,1)")"#,
+        r#"Ok("get_the_author_meta(user_registered,1)")"#,
+        r#"Ok("get_the_author_meta(registered,1)")"#,
     ];
     let lists = [
         r#"Ok("get_author_posts_url(1)")"#,
@@ -4812,7 +4955,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     };
     without_profiles.database.read.remove("users");
     let expected = joined(vec![
-        vec![no_profiles.clone(); 10],
+        vec![no_profiles.clone(); 12],
         vec![unlisted("")],
         vec![no_profiles.clone(); 2],
         own_meta.to_vec(),

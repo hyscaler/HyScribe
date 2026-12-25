@@ -499,6 +499,7 @@ pub(crate) fn page_with_menu(
     let urls: &dyn Urls = site;
     let scheme = scheme(&site.admin_color().unwrap_or_default());
     let mut assets = Assets::new();
+    assets.filter_tags();
     // Only a theme without a `theme.json` gets the classic layout styles.
     if matches!(look, Look::Classic(false)) {
         assets.style_needs("wp-edit-blocks", "wp-editor-classic-layout-styles");

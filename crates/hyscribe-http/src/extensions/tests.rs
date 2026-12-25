@@ -411,6 +411,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             online.remove_post(id, &own, Removal::Untrash),
             online.remove_post(id, &own, Removal::Delete(true)),
             online.remove_post(id, &own, Removal::Trash),
+            online.untrash_page(999_999),
         ];
         let options = [
             online
@@ -489,7 +490,15 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let refused = Err("Refused(\"invalid_post\")".to_string());
     assert_eq!(
         edits,
-        [Ok(true), refused, Ok(true), Ok(true), Ok(true), Ok(false)]
+        [
+            Ok(true),
+            refused,
+            Ok(true),
+            Ok(true),
+            Ok(true),
+            Ok(false),
+            Ok(false)
+        ]
     );
     assert_eq!(
         options,
@@ -966,7 +975,18 @@ async fn extension_reads_without_a_writer() {
     missing.log_in(999999, false);
     let unknown = reading(missing, None, None).await;
     unknown.2.read_from(&site);
+    let visitor = reading(Viewer::default(), None, None).await;
+    visitor.2.read_from(&site);
     asked(&primary, move |live| {
+        // A post to copy is read for a signed in person alone, by its ID.
+        for (live, id) in [(&visitor, 1), (&shadow, 0), (&shadow, -4), (&shadow, 1)] {
+            let got = context_get(live, "get_post", &[Value::Int(id)]);
+            assert_eq!(got, Ok(Value::Null), "{id}");
+            let keys = context_get(live, "get_post_custom_keys", &[Value::Int(id)]);
+            assert_eq!(keys, Ok(Value::Null), "{id}");
+        }
+        let text_id = context_get(&shadow, "get_post", &[text("1")]);
+        assert_eq!(text_id, Err(UNSERVED.into()));
         let value = listed(&[text("a"), Value::Int(2)]);
         let set = |name: &str, value| live.update_option(name, value, Some(false)).unwrap();
         assert!(set("ext_option", value.clone()));
@@ -1348,7 +1368,7 @@ fn what_is_not_served_yet() {
     };
     assert_eq!(live.register_asset("ext", &asset), Ok(()));
     let no_page = Err("no page is being rendered".to_string());
-    assert_eq!(live.enqueue(AssetKind::Style, "h"), no_page);
+    assert_eq!(live.enqueue(AssetKind::Style, "h"), Ok(()));
     let module = hyscribe_ext::ScriptModule {
         id: "ext/h".into(),
         src: String::new(),
@@ -1609,14 +1629,14 @@ fn admin_requests_are_hs_admin_s_and_wp_admin_s_php_files() {
     }
 }
 
-/// A request fires `after_setup_theme`, then `widgets_init`, once its
-/// extensions are loaded.
+/// A request fires `after_setup_theme`, then `widgets_init` and `init`, once
+/// its extensions are loaded.
 #[tokio::test(flavor = "multi_thread")]
 async fn after_setup_theme_fires_for_the_extensions() {
     let theme = theme::Theme::default();
     let ((), fired) = hyscribe_testkit::hooks::recorded(&[], || after_setup_theme(&theme));
     let hooks: Vec<&str> = fired.iter().map(|(hook, _, _)| hook.as_str()).collect();
-    assert_eq!(hooks, ["after_setup_theme", "widgets_init"]);
+    assert_eq!(hooks, ["after_setup_theme", "widgets_init", "init"]);
 }
 
 /// `wp_mail()`'s lists joined as it splits its text arguments; a
@@ -2939,6 +2959,42 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
     hyscribe_testkit::writes::check_writes(&fixture_database(), "cron-extension", setup, action)
         .await
         .unwrap();
+}
+
+/// `wp-cron.php` loads WordPress before it runs an event: an extension's
+/// callback on `init` has run once when its event's callback does, and a
+/// request an event makes has no `init` for an extension that hooks none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cron_event_runs_after_init() {
+    use hyscribe_write::cron::Extensions;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let writer = Writer::open(&config, Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let mut write = writer.begin().await.unwrap();
+    let active = listed(&[text(FILE)]);
+    update_option(&mut write, "active_plugins", &active, None)
+        .await
+        .unwrap();
+    update_option(&mut write, "ext_hooks", &text("init"), None)
+        .await
+        .unwrap();
+    let given = (hyscribe_config::Constants::default(), None, None);
+    let cron = cron_extensions(&mut write, runtime, given).await.unwrap();
+    cron.fire(&mut write, "ext_event", Vec::new())
+        .await
+        .unwrap();
+    let ran = write.option_value("ext_ran").await.unwrap();
+    assert_eq!(ran.as_deref(), Some(&b"init 1"[..]));
 }
 
 /// In an action without a site, `wp_upload_dir()` is the uploads folder

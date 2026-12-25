@@ -51,6 +51,8 @@ hyscribe_sdk::callbacks! {
         Auth => auth_round,
         Assets => assets_round,
         Fire => fire_round,
+        ParentForm => parent_form,
+        ParentWidget => parent_widget,
         LinkOne => link_one,
         LinkTwo => link_two,
         Remove => remove_round,
@@ -93,6 +95,18 @@ hyscribe_sdk::callbacks! {
         LateFront => late_front,
         RewriteRound => rewrite_round,
         HeadZero => head_zero,
+        TmplLength => template_length,
+        TmplMore => template_more,
+        TmplMoreLink => template_more_link,
+        TmplCalendar => template_calendar,
+        TmplTitle => template_title,
+        TmplPrefix => template_prefix,
+        BodyOpen => body_open,
+        FootMark => foot_mark,
+        LoginHead => login_head,
+        LoginFoot => login_foot,
+        InitSeen => init_seen,
+        AjaxHooks => ajax_hooks,
         HeadOne => head_one,
         HeadTen => head_ten,
         PreTitle => pre_title,
@@ -183,6 +197,18 @@ hyscribe_sdk::callbacks! {
         MetaCap => meta_cap,
         Event => event,
         MailHook => mail_hook,
+        Traced => traced,
+        Noted => noted,
+        NotedHints => noted_hints,
+        NotedCss => noted_css,
+        NotedJson => noted_json,
+        NotesFlush => notes_flush,
+        LoginScripts => login_scripts,
+        RegisterForm => register_form_mark,
+        FooterNineteen => footer_nineteen,
+        FooterTwentyOne => footer_twenty_one,
+        ScriptsFive => scripts_five,
+        ScriptsEleven => scripts_eleven,
         Catalog => catalog_query,
         CatalogWhere => catalog_where,
         CatalogJoin => catalog_join,
@@ -229,6 +255,8 @@ hyscribe_sdk::callbacks! {
         PermalinkSection => permalink_section,
         PermalinkField => permalink_field,
         PermalinkSave => permalink_save,
+        FilePage => file_page,
+        FileLoad => file_load,
         Interactivity => interactivity_round,
         ModuleData => module_data,
         Live => live,
@@ -238,7 +266,10 @@ hyscribe_sdk::callbacks! {
         AjaxFiles => ajax_files,
         Accounts => accounts_round,
         AjaxAccount => ajax_account,
+        AjaxDuplicate => ajax_duplicate,
         Keep => keep_round,
+        Nothing => nothing,
+        Gone => gone,
     }
 }
 
@@ -505,6 +536,7 @@ fn event(args: Vec<Value>) -> Answer {
         Some(mode) if mode.starts_with("mail-hooks") => event_mail_hooks(None),
         Some(mode) if mode.starts_with("mail-subject") => event_mail_hooks(Some(mode)),
         Some("userlist") => Value::Text(who_lists().into()),
+        Some("init") => Value::Text(format!("init {}", hooks::did_action("init"))),
         _ => ran,
     };
     options::set("ext_ran", &ran, None).map_err(why)?;
@@ -605,6 +637,167 @@ fn subject_state(arg: &Value) -> Option<&'static str> {
         .copied()
 }
 
+/// The arguments after a filter's value, as the PHP plugin's `traced` marks
+/// show them: a text as it is, a number, `true` or `false`.
+fn shown_args(args: &[Value]) -> String {
+    let each = |arg: &Value| match arg {
+        Value::Text(text) => text.clone(),
+        Value::Int(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    };
+    let shown: Vec<String> = args.iter().skip(1).map(each).collect();
+    shown.join(",")
+}
+
+/// A filter of core's output while `ext_hooks` is `traced`, `traced-footer` or
+/// `scripts-tagged`: its value with a mark of its arguments after it (an
+/// archive link's a comment, a comment's date and time a bracket, an
+/// attachment's link a fragment, the SVG emoji's URL one, and a script tag
+/// of the extension's own a comment).
+fn traced(args: Vec<Value>) -> Answer {
+    let shown = shown_args(&args);
+    let mark = match hooks::current().unwrap_or_default().as_str() {
+        "get_archives_link" => format!("<!--ext-arch:{shown}-->"),
+        "get_comment_date" => format!("[cd:{shown}]"),
+        "get_comment_time" => format!("[ct:{shown}]"),
+        "emoji_svg_url" => "#ext".to_string(),
+        "script_loader_tag" => match args.get(1) {
+            Some(Value::Text(handle)) if handle.starts_with("ext-") => {
+                format!("<!--ext-tag:{}-->", shown.replace(',', "|"))
+            }
+            _ => String::new(),
+        },
+        _ => format!("#ext:{shown}"),
+    };
+    appended(args.into_iter().next().unwrap_or(Value::Null), &mark)
+}
+
+/// `wp_footer` at 19 and 21, and `wp_print_footer_scripts` at 5 and 11, while
+/// `ext_hooks` is `traced-footer`: a mark of where the action runs.
+fn footer_nineteen(_: Vec<Value>) -> Answer {
+    text("<!--ext-wp_footer:19-->".into())
+}
+
+fn footer_twenty_one(_: Vec<Value>) -> Answer {
+    text("<!--ext-wp_footer:21-->".into())
+}
+
+fn scripts_five(_: Vec<Value>) -> Answer {
+    text("<!--ext-wp_print_footer_scripts:5-->".into())
+}
+
+fn scripts_eleven(_: Vec<Value>) -> Answer {
+    text("<!--ext-wp_print_footer_scripts:11-->".into())
+}
+
+/// What the hooks of `traced-more` were handed, as the comments the PHP
+/// plugin prints at the end of the page: bytes and their count, in atomics
+/// since the guest keeps no other state (a request runs on one thread).
+const NOTES_SIZE: usize = 65536;
+static NOTES: [core::sync::atomic::AtomicU8; NOTES_SIZE] =
+    [const { core::sync::atomic::AtomicU8::new(0) }; NOTES_SIZE];
+static NOTED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// A comment noting the hook running and the JSON of its arguments, as the
+/// PHP plugin's `traced-more` notes them, kept for the end of the page.
+fn note(args: &[Value]) {
+    let hook = hooks::current().unwrap_or_default();
+    let shown: Vec<String> = args.iter().map(|arg| json_of(Some(arg))).collect();
+    let comment = format!("<!--ext-hk:{hook}:{}-->", shown.join("|"));
+    for byte in comment.bytes() {
+        let at = NOTED.fetch_add(1, Ordering::Relaxed);
+        if let Some(slot) = NOTES.get(at) {
+            slot.store(byte, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A filter of `traced-more` that notes its arguments and answers its value.
+fn noted(args: Vec<Value>) -> Answer {
+    note(&args);
+    Ok(args.into_iter().next().unwrap_or(Value::Null))
+}
+
+/// `wp_resource_hints` after the note: a hint of its own for `preconnect`.
+fn noted_hints(args: Vec<Value>) -> Answer {
+    let own = r#"{"href":"https:\/\/cdn.test\/","crossorigin":"anonymous"}"#;
+    match (args.first(), args.get(1)) {
+        (Some(Value::Json(urls)), Some(Value::Text(relation))) if relation == "preconnect" => {
+            let urls = urls.trim_end_matches(']');
+            let comma = if urls.ends_with('[') { "" } else { "," };
+            Ok(Value::Json(format!("{urls}{comma}{own}]")))
+        }
+        _ => Ok(args.into_iter().next().unwrap_or(Value::Null)),
+    }
+}
+
+/// `wp_get_custom_css`: noted, with a comment naming the stylesheet after it.
+fn noted_css(args: Vec<Value>) -> Answer {
+    note(&args);
+    let named = first(&args[1..]);
+    appended(
+        args.into_iter().next().unwrap_or(Value::Null),
+        &format!("/*ext-css:{named}*/"),
+    )
+}
+
+/// The theme's and the user's theme JSON data, with a comment added to the
+/// `styles.css` the PHP plugin adds it to.
+fn noted_json(args: Vec<Value>) -> Answer {
+    note(&[]);
+    let mark = if hooks::current().as_deref() == Some("wp_theme_json_data_user") {
+        "extu"
+    } else {
+        "extt"
+    };
+    match args.first() {
+        Some(Value::Json(data)) => Ok(Value::Json(with_styles_css(data, mark))),
+        _ => Ok(args.into_iter().next().unwrap_or(Value::Null)),
+    }
+}
+
+/// Theme JSON data with `/*mark*/` at the end of its top level `styles.css`.
+fn with_styles_css(data: &str, mark: &str) -> String {
+    let css = format!("\"css\":\"/*{mark}*/\"");
+    match data.find("\"styles\":{") {
+        Some(at) => {
+            let open = at + "\"styles\":{".len();
+            let comma = if data[open..].starts_with('}') { "" } else { "," };
+            format!("{}{css}{comma}{}", &data[..open], &data[open..])
+        }
+        None => {
+            let body = data.trim_end().trim_end_matches('}');
+            let comma = if body.trim_end().ends_with('{') { "" } else { "," };
+            format!("{body}{comma}\"styles\":{{{css}}}}}")
+        }
+    }
+}
+
+/// `wp_footer` at 98: the notes of the hooks the page ran.
+fn notes_flush(_: Vec<Value>) -> Answer {
+    let count = NOTED.swap(0, Ordering::Relaxed).min(NOTES_SIZE);
+    let bytes: Vec<u8> = NOTES[..count]
+        .iter()
+        .map(|byte| byte.load(Ordering::Relaxed))
+        .collect();
+    // By hook, each hook's own notes in the order they came, as the PHP
+    // plugin prints them.
+    let all = String::from_utf8_lossy(&bytes).into_owned();
+    let mut notes: Vec<&str> = all.split_inclusive("-->").collect();
+    let hook = |note: &&str| note.split(':').nth(1).unwrap_or_default().to_string();
+    notes.sort_by_key(hook);
+    text(notes.concat())
+}
+
+fn login_scripts(_: Vec<Value>) -> Answer {
+    text("<!--ext-login_enqueue_scripts-->".into())
+}
+
+fn register_form_mark(_: Vec<Value>) -> Answer {
+    text("<!--ext-register_form-->".into())
+}
+
 /// The `wp_mail` array with `(edited) ` before its subject and a second
 /// recipient added to its `to`, which the hooks are handed as a string.
 fn edited(atts: &str) -> String {
@@ -691,6 +884,49 @@ fn schedule_recurrences() -> Result<(), SdkError> {
     known.sort();
     let kept = if missing.is_ok() { "scheduled" } else { "refused" };
     options::add("ext_locale", &Value::Text(format!("{kept} {}", known.join(" "))), None).map(drop)
+}
+
+/// A parent plugin's form (ADR 0035): each word of the body is a tag, and
+/// the tag's markup is what another extension's filter named after it
+/// answers, as Contact Form 7's add-on answers for a tag it added. A word
+/// no extension answers for is left as a comment. Only text and JSON text
+/// cross, and a callback that faults leaves its tag empty.
+fn parent_form(args: Vec<Value>) -> Answer {
+    let body = first(&args);
+    let mut page = String::new();
+    for name in body.split(' ').filter(|name| !name.is_empty()) {
+        let hook = format!("ext_form_tag_render_{name}");
+        if !hooks::has_filter(&hook) {
+            page.push_str(&format!("<!-- no tag {name} -->"));
+            continue;
+        }
+        let options = json::object(&[("value", &json::string("3"))]);
+        let given = [Value::Text(name.to_string()), Value::Json(options)];
+        let markup = hooks::filter::<Guest>(&hook, Value::Text(String::new()), &given);
+        page.push_str(markup.text().unwrap_or_default());
+    }
+    text(page)
+}
+
+/// A parent plugin's widget (ADR 0035), as Elementor's add-on gives one:
+/// what the widget's controls filter adds to the parent's own list, and
+/// the markup its render filter answers from the settings the parent
+/// chose to hand over.
+fn parent_widget(args: Vec<Value>) -> Answer {
+    let name = first(&args);
+    let render = format!("ext_widget_render_{name}");
+    if !hooks::has_filter(&render) {
+        return text(String::new());
+    }
+    let own = Value::Json(r#"[{"name":"width","type":"number","default":100}]"#.into());
+    let controls = hooks::filter::<Guest>(&format!("ext_widget_controls_{name}"), own, &[]);
+    let settings = Value::Json(r#"{"title":"Hi <b>","width":100}"#.into());
+    let markup = hooks::filter::<Guest>(&render, Value::Text(String::new()), &[Value::Text(name), settings]);
+    let controls = match controls {
+        Value::Json(list) => list,
+        _ => String::new(),
+    };
+    text(format!("{controls} {}", markup.text().unwrap_or_default()))
 }
 
 /// Fires `ext_chain` from inside a chain: run as another extension's step,
@@ -1585,7 +1821,7 @@ fn interactivity_round(_: Vec<Value>) -> Answer {
 /// its stylesheets, an RTL one that needs another among them.
 fn scripts(_: Vec<Value>) -> Answer {
     match switched().as_deref() {
-        Some("scripts") => {}
+        Some("scripts" | "scripts-tagged") => {}
         Some("modules") => return modules().map(|()| Value::Null).map_err(why),
         // Core's packages that carry the viewer's nonce and user.
         Some("apifetch") => {
@@ -1645,6 +1881,9 @@ fn scripts(_: Vec<Value>) -> Answer {
         assets::register(&style("ext-print", "css/print.css", &[], None, "print"))?;
         assets::enqueue(AssetKind::Style, "ext-style")?;
         assets::enqueue(AssetKind::Style, "ext-print")?;
+        assets::register(&style("ext-inline", "", &[], None, ""))?;
+        assets::add_inline(AssetKind::Style, "ext-inline", ".ext-inline{color:red}", false)?;
+        assets::enqueue(AssetKind::Style, "ext-inline")?;
         let url = json::string(&urls::home_url("/", None)?);
         let data =
             format!("{{\"url\":{url},\"n\":3,\"on\":true,\"html\":\"&amp; <b>\",\"list\":[1,2]}}");
@@ -2658,10 +2897,19 @@ fn member<'a>(json: &'a str, name: &str) -> &'a str {
 
 /// The hook's value, or `on` with it and its arguments while `values` is on.
 fn valued(args: Vec<Value>, on: impl FnOnce(Value, &[Value]) -> Answer) -> Answer {
+    valued_when(values_on(), args, on)
+}
+
+/// [`valued`] for any state.
+fn valued_when(
+    asked: bool,
+    args: Vec<Value>,
+    on: impl FnOnce(Value, &[Value]) -> Answer,
+) -> Answer {
     let mut args = args.into_iter();
     let value = args.next().unwrap_or(Value::Null);
     let rest: Vec<Value> = args.collect();
-    if values_on() {
+    if asked {
         on(value, &rest)
     } else {
         Ok(value)
@@ -2671,7 +2919,13 @@ fn valued(args: Vec<Value>, on: impl FnOnce(Value, &[Value]) -> Answer) -> Answe
 fn json_of(value: Option<&Value>) -> String {
     match value {
         Some(Value::Json(json)) => json.clone(),
-        Some(Value::Text(text)) => json::string(text).replace('/', "\\/"),
+        Some(Value::Text(text)) => json::string(text)
+            .replace('/', "\\/")
+            .replace("\\u0008", "\\b")
+            .replace("\\u0009", "\\t")
+            .replace("\\u000a", "\\n")
+            .replace("\\u000c", "\\f")
+            .replace("\\u000d", "\\r"),
         Some(Value::Int(n)) => n.to_string(),
         Some(Value::Bool(b)) => b.to_string(),
         _ => "null".into(),
@@ -2740,6 +2994,8 @@ fn card(args: Vec<Value>) -> Answer {
         ("undecl", raw(context, "hyscribe-test/undeclared")),
         ("keys", members(context).to_string()),
         ("inner", inner.to_string()),
+        ("loop", loop_flag()),
+        ("id", loop_id()),
     ];
     let fields: Vec<String> = fields
         .iter()
@@ -2750,6 +3006,22 @@ fn card(args: Vec<Value>) -> Answer {
         "<i class=\"ext-bc\">{}</i>{content}",
         fields.join(";")
     ))
+}
+
+/// `in_the_loop()` as `var_export()` writes it, or what the host said.
+fn loop_flag() -> String {
+    match context::in_the_loop() {
+        Ok(flag) => flag.to_string(),
+        Err(err) => format!("{err:?}"),
+    }
+}
+
+/// `get_the_ID()` as `var_export()` writes it, or what the host said.
+fn loop_id() -> String {
+    match context::get_the_id() {
+        Ok(id) => id.map_or("false".into(), |id| id.to_string()),
+        Err(err) => format!("{err:?}"),
+    }
 }
 
 /// The number of members of the JSON object `json`.
@@ -3187,6 +3459,99 @@ fn menu_items(args: Vec<Value>) -> Answer {
     })
 }
 
+/// Whether `ext_hooks` is `template`: the hooks of the templates' tags and
+/// of what a page prints around its content mark what they are handed.
+fn template_on() -> bool {
+    switched().as_deref() == Some("template")
+}
+
+/// `excerpt_length`: seven words.
+fn template_length(args: Vec<Value>) -> Answer {
+    valued_when(template_on(), args, |_, _| Ok(Value::Int(7)))
+}
+
+/// `excerpt_more`: a word of its own in place of core's.
+fn template_more(args: Vec<Value>) -> Answer {
+    valued_when(template_on(), args, |_, _| text(" ext-more".into()))
+}
+
+/// `the_content_more_link`: a mark with the link's text.
+fn template_more_link(args: Vec<Value>) -> Answer {
+    valued_when(template_on(), args, |link, rest| {
+        let words = json_of(rest.first());
+        appended(link, &format!("<!--ext-more-link:{words}-->"))
+    })
+}
+
+/// `get_calendar`: a mark with the arguments it was made with.
+fn template_calendar(args: Vec<Value>) -> Answer {
+    valued_when(template_on(), args, |calendar, rest| {
+        let made = json_of(rest.first());
+        appended(calendar, &format!("<!--ext-calendar:{made}-->"))
+    })
+}
+
+/// `get_the_archive_title`: a mark with the title before the prefix and the
+/// prefix.
+fn template_title(args: Vec<Value>) -> Answer {
+    valued_when(template_on(), args, |title, rest| {
+        let (original, prefix) = (json_of(rest.first()), json_of(rest.get(1)));
+        appended(title, &format!("<!--ext-title:{original}|{prefix}-->"))
+    })
+}
+
+/// `get_the_archive_title_prefix`: an exclamation mark after a prefix.
+fn template_prefix(args: Vec<Value>) -> Answer {
+    valued_when(template_on(), args, |prefix, _| match prefix {
+        Value::Text(prefix) if !prefix.is_empty() => text(format!("{prefix}!")),
+        prefix => Ok(prefix),
+    })
+}
+
+/// What a callback prints while `ext_hooks` is `template`.
+fn template_mark(name: &str) -> Answer {
+    if template_on() {
+        text(format!("<!--ext-{name}-->\n"))
+    } else {
+        Ok(Value::Null)
+    }
+}
+
+fn body_open(_: Vec<Value>) -> Answer {
+    template_mark("body-open")
+}
+
+fn foot_mark(_: Vec<Value>) -> Answer {
+    template_mark("footer")
+}
+
+fn login_head(_: Vec<Value>) -> Answer {
+    template_mark("login-head")
+}
+
+fn login_foot(_: Vec<Value>) -> Answer {
+    template_mark("login-footer")
+}
+
+/// `init`: nothing to do, as a plugin that registers in it has done that
+/// before a request.
+fn init_seen(_: Vec<Value>) -> Answer {
+    Ok(Value::Null)
+}
+
+/// `wp_ajax_ext_hooks`: how many times `init` and `admin_init` have run.
+fn ajax_hooks(_: Vec<Value>) -> Answer {
+    let data = hooks_seen();
+    hyscribe_sdk::ajax::wp_send_json_success(Some(&data), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// The JSON of how many times `init` and `admin_init` have run.
+fn hooks_seen() -> String {
+    let (init, admin) = (hooks::did_action("init"), hooks::did_action("admin_init"));
+    format!("{{\"init\":{init},\"admin_init\":{admin}}}")
+}
+
 fn menu(args: Vec<Value>) -> Answer {
     valued(args, |menu, _| appended(menu, "<!--ext-menu-->"))
 }
@@ -3306,6 +3671,14 @@ fn context_classes() -> Vec<String> {
             format::esc_url("ftp://example.com/x", Some(&["ftp"])),
         ),
         (
+            "esc_url_raw",
+            format::esc_url_raw("example.com/a b?x=1&y='2'", None),
+        ),
+        (
+            "esc_url_raw_own",
+            format::esc_url_raw("ftp://example.com/x?a=1&b=2", Some(&["ftp"])),
+        ),
+        (
             "strip",
             format::wp_strip_all_tags("<p>a</p>\n<script>x</script><b>b</b>  c", true),
         ),
@@ -3400,6 +3773,7 @@ fn basics_route(args: Vec<Value>) -> Answer {
         "caps" => basic_caps(),
         "uploads" => basic_uploads(),
         "headers" => return headers_route(),
+        "hooks" => return Ok(Value::Json(hooks_seen())),
         "write" => basic_write(),
         _ => return Ok(rest::error("ext_part", "No such part.", 404)),
     };
@@ -4034,6 +4408,11 @@ fn context_round(_: Vec<Value>) -> Answer {
         &context::determine_locale(),
         &context::switch_to_locale("en_US"),
         &context::restore_previous_locale(),
+        &format::esc_url_raw("a b&c", None),
+        &context::get(
+            "esc_url",
+            &[Value::from("a"), Value::Null, Value::Null],
+        ),
     ])
 }
 
@@ -4043,6 +4422,7 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
         &superglobals::server("REMOTE_ADDR"),
         &superglobals::server("HTTP_USER_AGENT"),
         &superglobals::server("HTTP_REFERER"),
+        &superglobals::server("HTTP_ACCEPT_LANGUAGE"),
         &superglobals::server("SERVER_PROTOCOL"),
         &superglobals::post(),
         &superglobals::files(),
@@ -4239,6 +4619,11 @@ fn shortcode(args: Vec<Value>) -> Answer {
     if atts.contains("\"ctx\":") {
         return shortcode_context().map_err(why);
     }
+    // `[ext img="<id>"]`: an attachment's image, made where it runs.
+    let image = atts.split("\"img\":\"").nth(1).and_then(|rest| rest.split('"').next());
+    if let Some(id) = image.and_then(|id| id.parse().ok()) {
+        return attachments::image(id, Size::Named("full"), &[]).map(Value::Text).map_err(why);
+    }
     text(format!("<b class=\"ext-code\">{atts}|{content}|{tag}</b>"))
 }
 
@@ -4332,6 +4717,17 @@ fn denied(_: Vec<Value>) -> Answer {
 
 fn fail(_: Vec<Value>) -> Answer {
     Ok(rest::error("ext_failed", "It failed.", 409))
+}
+
+/// `/ext/v1/nothing`: answers `null`, which WordPress sends as an empty body.
+fn nothing(_: Vec<Value>) -> Answer {
+    Ok(Value::Null)
+}
+
+/// `/ext/v1/gone`: answers 204 with data, which WordPress sends with no body.
+fn gone(_: Vec<Value>) -> Answer {
+    let data = json::object(&[("kept", &json::string("data"))]);
+    Ok(rest::response(204, &[], &data))
 }
 
 /// A `sanitize_callback`: `strtoupper()`.
@@ -4981,6 +5377,13 @@ fn found_ids(vars: &str) -> Read {
 
 /// The links and reads of the group `ext_reads` names, as the plugin the
 /// extension stands in for answers them over `reference/reads/content.sql`.
+/// `get_terms()` of the categories, empty ones too, at most ten, with the
+/// arguments `more`.
+fn cats(more: &str) -> Result<Value, SdkError> {
+    let args = format!(r#"{{"taxonomy":"category","hide_empty":false,"number":10,{more}}}"#);
+    reads::get_terms(&args)
+}
+
 fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
     let term_link = |id, taxonomy| linked(reads::get_term_link(id, taxonomy));
     let meta = |field, user| read_text(reads::get_the_author_meta(field, user));
@@ -5026,6 +5429,93 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                     "pages_locked",
                     found_ids(r#"{"has_password":1,"post_type":"page"}"#),
                 ),
+                ("in", found_ids(r#"{"post__in":[831,1,832,999]}"#)),
+                (
+                    "in_ordered",
+                    found_ids(r#"{"post__in":[832,1,831],"orderby":"post__in"}"#),
+                ),
+                ("not_in", found_ids(r#"{"post__not_in":[831,1]}"#)),
+                (
+                    "parent",
+                    found_ids(r#"{"post_type":"page","post_parent":834}"#),
+                ),
+                (
+                    "top",
+                    found_ids(r#"{"post_type":"page","post_parent":"0"}"#),
+                ),
+                (
+                    "parent_in",
+                    found_ids(r#"{"post_type":"page","post_parent__in":[834,0]}"#),
+                ),
+                (
+                    "parent_out",
+                    found_ids(r#"{"post_type":"page","post_parent__not_in":[834]}"#),
+                ),
+                ("author_in", found_ids(r#"{"author__in":[801,1]}"#)),
+                ("author_out", found_ids(r#"{"author__not_in":[801]}"#)),
+                (
+                    "names",
+                    found_ids(r#"{"post_name__in":["written","protected","nothing"]}"#),
+                ),
+                ("cat_in", found_ids(r#"{"category__in":[811,812]}"#)),
+                ("cat_out", found_ids(r#"{"category__not_in":[811]}"#)),
+                ("tag_in", found_ids(r#"{"tag__in":[821,822]}"#)),
+                ("tag_out", found_ids(r#"{"tag__not_in":[821]}"#)),
+                (
+                    "tax_children",
+                    found_ids(r#"{"tax_query":[{"taxonomy":"category","terms":[811]}]}"#),
+                ),
+                (
+                    "tax_flat",
+                    found_ids(
+                        r#"{"tax_query":[{"taxonomy":"category","terms":[811],"include_children":false}]}"#,
+                    ),
+                ),
+                (
+                    "tax_both",
+                    found_ids(
+                        r#"{"tax_query":{"relation":"AND","a":{"taxonomy":"category","terms":[812]},"b":{"taxonomy":"post_tag","terms":[821],"operator":"NOT IN"}}}"#,
+                    ),
+                ),
+                ("single", found_ids(r#"{"p":831}"#)),
+                ("single_text", found_ids(r#"{"p":"831"}"#)),
+                ("single_page", found_ids(r#"{"p":834}"#)),
+                ("single_typed", found_ids(r#"{"p":834,"post_type":"page"}"#)),
+                ("single_locked", found_ids(r#"{"p":832}"#)),
+                ("single_private", found_ids(r#"{"p":833}"#)),
+                ("single_asked", found_ids(r#"{"p":833,"post_status":"private"}"#)),
+                ("single_paged", found_ids(r#"{"p":831,"posts_per_page":1,"nopaging":false}"#)),
+                ("single_none", found_ids(r#"{"p":999}"#)),
+                ("single_zero", found_ids(r#"{"p":0}"#)),
+                ("single_minus", found_ids(r#"{"p":-4}"#)),
+                ("single_float", found_ids(r#"{"p":831.9}"#)),
+                ("single_list", found_ids(r#"{"p":[831]}"#)),
+                ("search_words", found_ids(r#"{"post_type":"post","s":"words"}"#)),
+                ("search_locked", found_ids(r#"{"post_type":"post","s":"protected"}"#)),
+                ("search_pages", found_ids(r#"{"post_type":"page","s":"below"}"#)),
+                ("search_one", found_ids(r#"{"post_type":["post","page"],"s":"o"}"#)),
+                ("search_one_asc", found_ids(r#"{"post_type":["post","page"],"s":"o","order":"ASC"}"#)),
+                ("search_title", found_ids(r#"{"post_type":["post","page"],"s":"o","orderby":"title"}"#)),
+                ("search_by_rank", found_ids(r#"{"post_type":["post","page"],"s":"o","orderby":"relevance","order":"ASC"}"#)),
+                ("search_two", found_ids(r#"{"post_type":"post","s":"hello world"}"#)),
+                ("search_left", found_ids(r#"{"post_type":"post","s":"welcome -words"}"#)),
+                ("search_quoted", found_ids(r#"{"post_type":"post","s":"\"hello world\""}"#)),
+                ("search_many", found_ids(r#"{"post_type":["post","page"],"s":"hello world welcome above below"}"#)),
+                ("search_empty", found_ids(r#"{"post_type":"post","s":""}"#)),
+                ("search_zero", found_ids(r#"{"post_type":"post","s":"0"}"#)),
+                ("search_list", found_ids(r#"{"post_type":"post","s":["words"]}"#)),
+                ("search_paged", found_ids(r#"{"post_type":["post","page"],"s":"o","posts_per_page":2,"paged":2}"#)),
+                ("date_month", found_ids(r#"{"post_type":["post","page"],"date_query":{"year":2026,"month":11}}"#)),
+                ("date_day", found_ids(r#"{"date_query":{"year":"2026","month":11,"day":3}}"#)),
+                ("date_hour", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":11}}"#)),
+                ("date_clock", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":10,"minute":0}}"#)),
+                ("date_second", found_ids(r#"{"post_type":["post","page"],"date_query":{"minute":0,"second":0}}"#)),
+                ("date_list", found_ids(r#"{"post_type":["post","page"],"date_query":[{"month":11},{"day":2}]}"#)),
+                ("date_apart", found_ids(r#"{"post_type":["post","page"],"date_query":[{"day":2},{"day":3}]}"#)),
+                ("date_week", found_ids(r#"{"post_type":["post","page"],"date_query":{"week":45}}"#)),
+                ("date_zero", found_ids(r#"{"date_query":{"year":0}}"#)),
+                ("date_leap", found_ids(r#"{"date_query":{"month":2,"day":29}}"#)),
+                ("date_none", found_ids(r#"{"date_query":{"year":2025}}"#)),
             ]
         }
         "users" => {
@@ -5038,6 +5528,11 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("writer_url", meta("user_url", 801)),
                 ("login", meta("user_login", 801)),
                 ("reader_name", meta("display_name", 802)),
+                ("joined", meta("user_registered", 1)),
+                ("writer_since", meta("user_registered", 801)),
+                ("short_since", meta("registered", 801)),
+                ("reader_since", meta("user_registered", 802)),
+                ("no_since", meta("user_registered", 999)),
                 ("no_user", meta("display_name", 999)),
                 ("posts", counted(reads::count_user_posts(1, &["post"]))),
                 (
@@ -5132,6 +5627,67 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                     r#"{"taxonomy":"category","parent":0,"hide_empty":false,"number":10,"fields":"ids"}"#,
                 ),
             ),
+            ("search", cats(r#""search":"ar""#)),
+            ("search_slug", cats(r#""search":"hil""#)),
+            ("search_like", cats(r#""search":"%""#)),
+            ("search_none", cats(r#""search":"zzz""#)),
+            ("search_zero", cats(r#""search":"0""#)),
+            ("search_empty", cats(r#""search":"""#)),
+            ("slug", cats(r#""slug":"child""#)),
+            ("slug_case", cats(r#""slug":"Child ""#)),
+            ("slugs", cats(r#""slug":["Parent","child","nope"]"#)),
+            ("slug_none", cats(r#""slug":"!!!""#)),
+            ("slug_empty", cats(r#""slug":[]"#)),
+            ("name", cats(r#""name":"Child""#)),
+            ("name_case", cats(r#""name":"PARENT""#)),
+            ("names", cats(r#""name":["parent","EMPTY","nope"]"#)),
+            (
+                "name_tag",
+                reads::get_terms(
+                    r#"{"taxonomy":"post_tag","hide_empty":false,"number":10,"name":"Alpha"}"#,
+                ),
+            ),
+            (
+                "name_other",
+                reads::get_terms(
+                    r#"{"taxonomy":"post_tag","hide_empty":false,"number":10,"name":"Child"}"#,
+                ),
+            ),
+            ("name_slug", cats(r#""name":"Child","slug":"parent""#)),
+            ("child_of", cats(r#""child_of":811,"fields":"ids""#)),
+            (
+                "child_of_used",
+                reads::get_terms(
+                    r#"{"taxonomy":"category","number":10,"child_of":811,"fields":"ids"}"#,
+                ),
+            ),
+            ("child_of_leaf", cats(r#""child_of":812,"fields":"ids""#)),
+            ("child_of_none", cats(r#""child_of":999,"fields":"ids""#)),
+            ("child_of_neg", cats(r#""child_of":-811,"fields":"ids""#)),
+            (
+                "child_of_tag",
+                reads::get_terms(
+                    r#"{"taxonomy":"post_tag","hide_empty":false,"number":10,"child_of":821,"fields":"ids"}"#,
+                ),
+            ),
+            ("child_of_all", cats(r#""child_of":811"#)),
+            (
+                "child_of_search",
+                cats(r#""child_of":811,"search":"chi","fields":"ids""#),
+            ),
+            (
+                "child_of_miss",
+                cats(r#""child_of":811,"search":"zzz","fields":"ids""#),
+            ),
+            (
+                "child_of_parent",
+                cats(r#""child_of":811,"parent":0,"fields":"ids""#),
+            ),
+            ("children_of", reads::get_term_children(811, "category")),
+            ("children_leaf", reads::get_term_children(812, "category")),
+            ("children_none", reads::get_term_children(999, "category")),
+            ("children_zero", reads::get_term_children(0, "category")),
+            ("children_tag", reads::get_term_children(821, "post_tag")),
         ],
         // The taxonomies the manifest reads (`category` and `post_tag`),
         // and any user's capabilities, as `reference/plugins/hyscribe-test`
@@ -5183,6 +5739,36 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             ));
             lines
         }
+        // The post types the manifest reads, as the plugin prints them.
+        "types" => {
+            let names = |args: &str| reads::get_post_types(args, "names");
+            let objects = |args: &str| reads::get_post_types(args, "objects");
+            vec![
+                ("all", names("{}")),
+                ("public", names(r#"{"public":true}"#)),
+                ("hierarchical", names(r#"{"hierarchical":true}"#)),
+                ("builtin", names(r#"{"_builtin":true,"public":true}"#)),
+                ("own", names(r#"{"_builtin":false}"#)),
+                ("searchable", names(r#"{"exclude_from_search":false}"#)),
+                ("queryable", names(r#"{"publicly_queryable":true,"_builtin":false}"#)),
+                ("objects", objects(r#"{"_builtin":true}"#)),
+                ("own_objects", objects(r#"{"_builtin":false}"#)),
+                ("post", reads::get_post_type_object("post")),
+                ("page", reads::get_post_type_object("page")),
+                ("attachment", reads::get_post_type_object("attachment")),
+                ("product", reads::get_post_type_object("ext_product")),
+                ("gadget", reads::get_post_type_object("ext_gadget")),
+                ("doc", reads::get_post_type_object("ext_doc")),
+                ("item", reads::get_post_type_object("ext_item")),
+                ("note", reads::get_post_type_object("ext_note")),
+                ("none_match", names(r#"{"public":false,"hierarchical":true}"#)),
+            ]
+        }
+        // What the manifest does not let it read, as nothing: no type shows.
+        "types-private" => vec![
+            ("nav", reads::get_post_type_object("nav_menu_item")),
+            ("none", reads::get_post_type_object("nope")),
+        ],
         // What the manifest does not let it read: PHP answers all of these.
         "taxonomies-private" => vec![
             ("exists", reads::taxonomy_exists("nav_menu").map(boolean)),
@@ -5296,6 +5882,10 @@ fn lookups_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("excerpt", field("post_excerpt")),
                 ("name", field("post_name")),
                 ("mime_type", field("post_mime_type")),
+                ("date", field("post_date")),
+                ("date_gmt", field("post_date_gmt")),
+                ("modified", field("post_modified")),
+                ("modified_gmt", field("post_modified_gmt")),
             ]
         }
         "balance" => BALANCED
@@ -5536,6 +6126,8 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_the_author_meta("display_name", 1),
         &reads::get_the_author_meta("user_nicename", 1),
         &reads::get_the_author_meta("user_url", 1),
+        &reads::get_the_author_meta("user_registered", 1),
+        &reads::get_the_author_meta("registered", 1),
         &reads::get_the_author_meta("user_login", 1),
         &reads::get_the_author_meta("user_pass", 1),
         &context::get("get_the_author_meta", &[]),
@@ -6078,6 +6670,7 @@ fn life(hook: &str) -> Answer {
         return Ok(Value::Null);
     }
     let names = [
+        "init",
         "wp_loaded",
         "parse_request",
         "send_headers",
@@ -6617,7 +7210,7 @@ fn posts_round(_: Vec<Value>) -> Answer {
         &posts::insert(r#"{"post_type":"ext_item","post_title":["A"]}"#),
         &posts::insert(r#"{"post_type":"ext_item","meta_input":"x"}"#),
         &posts::insert(r#"{"post_type":1}"#),
-        &posts::insert("{}"),
+        &posts::insert(r#"{"post_type":"nav_menu_item"}"#),
         &posts::insert("1"),
         &posts::insert("{"),
         &posts::insert(r#"{"post_type":"ext_item","post_title":"fail"}"#),
@@ -6768,6 +7361,229 @@ fn ajax_account(_: Vec<Value>) -> Answer {
             _ => "nobody".into(),
         },
     };
+    let data = json::object(&[("answer", &json::string(&answer))]);
+    hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// A JSON value, as far as the host's answers need it.
+enum Json {
+    Null,
+    Num(i64),
+    Str(String),
+    List(Vec<Json>),
+    Object(Vec<(String, Json)>),
+}
+
+impl Json {
+    fn field(&self, name: &str) -> Option<&Json> {
+        match self {
+            Json::Object(fields) => fields.iter().find(|(key, _)| key == name).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// The text, or a number as text; empty for anything else.
+    fn text(&self) -> String {
+        match self {
+            Json::Str(text) => text.clone(),
+            Json::Num(n) => n.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    fn items(&self) -> &[Json] {
+        match self {
+            Json::List(items) => items,
+            _ => &[],
+        }
+    }
+}
+
+/// The JSON `text` holds, at most eight levels deep.
+fn parse_json(text: &str) -> Option<Json> {
+    fn value(b: &[u8], at: &mut usize, depth: u8) -> Option<Json> {
+        if depth > 8 {
+            return None;
+        }
+        match *b.get(*at)? {
+            b'n' => {
+                *at += 4;
+                Some(Json::Null)
+            }
+            b't' | b'f' => None,
+            b'"' => string(b, at).map(Json::Str),
+            b'[' => {
+                *at += 1;
+                let mut items = Vec::new();
+                while *b.get(*at)? != b']' {
+                    items.push(value(b, at, depth + 1)?);
+                    if *b.get(*at)? == b',' {
+                        *at += 1;
+                    }
+                }
+                *at += 1;
+                Some(Json::List(items))
+            }
+            b'{' => {
+                *at += 1;
+                let mut fields = Vec::new();
+                while *b.get(*at)? != b'}' {
+                    let key = string(b, at)?;
+                    if *b.get(*at)? != b':' {
+                        return None;
+                    }
+                    *at += 1;
+                    fields.push((key, value(b, at, depth + 1)?));
+                    if *b.get(*at)? == b',' {
+                        *at += 1;
+                    }
+                }
+                *at += 1;
+                Some(Json::Object(fields))
+            }
+            _ => {
+                let start = *at;
+                while b.get(*at).is_some_and(|c| c.is_ascii_digit() || *c == b'-') {
+                    *at += 1;
+                }
+                core::str::from_utf8(&b[start..*at]).ok()?.parse().ok().map(Json::Num)
+            }
+        }
+    }
+    fn string(b: &[u8], at: &mut usize) -> Option<String> {
+        *at += 1;
+        let mut units: Vec<u16> = Vec::new();
+        let mut out = String::new();
+        let flush = |units: &mut Vec<u16>, out: &mut String| {
+            out.extend(char::decode_utf16(units.drain(..)).map(|c| c.unwrap_or('\u{fffd}')));
+        };
+        loop {
+            let c = *b.get(*at)?;
+            *at += 1;
+            match c {
+                b'"' => {
+                    flush(&mut units, &mut out);
+                    return Some(out);
+                }
+                b'\\' => {
+                    let e = *b.get(*at)?;
+                    *at += 1;
+                    if e == b'u' {
+                        let hex = core::str::from_utf8(b.get(*at..*at + 4)?).ok()?;
+                        units.push(u16::from_str_radix(hex, 16).ok()?);
+                        *at += 4;
+                        continue;
+                    }
+                    flush(&mut units, &mut out);
+                    out.push(match e {
+                        b'n' => '\n',
+                        b'r' => '\r',
+                        b't' => '\t',
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
+                        other => char::from(other),
+                    });
+                }
+                _ => {
+                    flush(&mut units, &mut out);
+                    let start = *at - 1;
+                    let mut end = *at;
+                    while b.get(end).is_some_and(|c| !matches!(c, b'"' | b'\\')) {
+                        end += 1;
+                    }
+                    out.push_str(core::str::from_utf8(&b[start..end]).ok()?);
+                    *at = end;
+                }
+            }
+        }
+    }
+    let mut at = 0;
+    value(text.as_bytes(), &mut at, 0)
+}
+
+/// `wp_slash()` of a text, as `$postarr` crosses.
+fn slashed(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if matches!(c, '\\' | '\'' | '"') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// What a duplicate action answers for the post `id`: the copy a duplicator
+/// makes of a post the person may edit, as the PHP plugin makes it.
+fn duplicate(id: u64, status: &str, author: Option<u64>) -> Result<String, SdkError> {
+    let source = context::get("get_post", &[Value::Int(id as i64)])?;
+    let Value::Json(source) = source else {
+        return Ok("none".into());
+    };
+    let source = parse_json(&source).ok_or(SdkError::Failed("the post".into()))?;
+    let field = |name: &str| source.field(name).map(Json::text).unwrap_or_default();
+    let post_type = field("post_type");
+    let mut meta_input: Vec<(String, String)> = Vec::new();
+    if let Value::Json(keys) = context::get("get_post_custom_keys", &[Value::Int(id as i64)])? {
+        for key in parse_json(&keys).iter().flat_map(|keys| keys.items()) {
+            let key = key.text();
+            let first = meta::get(ObjectKind::Post, id, &key)?.into_iter().next();
+            let first = match first {
+                Some(Value::Text(text)) => text,
+                Some(Value::Int(n)) => n.to_string(),
+                _ => continue,
+            };
+            meta_input.push((key, first));
+        }
+    }
+    let thumbnail = meta::get(ObjectKind::Post, id, "_thumbnail_id")?;
+    if let Some(Value::Text(thumbnail)) = thumbnail.into_iter().next() {
+        meta_input.push(("_thumbnail_id".into(), thumbnail));
+    }
+    let text = |name: &str, value: &str| format!("\"{name}\":{}", json::string(&slashed(value)));
+    let mut parts = vec![
+        text("post_type", &post_type),
+        text("post_title", &field("post_title")),
+        text("post_content", &field("post_content")),
+        text("post_excerpt", &field("post_excerpt")),
+        text("post_status", status),
+        text("comment_status", &field("comment_status")),
+        text("ping_status", &field("ping_status")),
+        format!("\"post_parent\":{}", int(&field("post_parent"))),
+        format!("\"menu_order\":{}", field("menu_order").parse::<i64>().unwrap_or(0)),
+    ];
+    if let Some(author) = author {
+        parts.push(format!("\"post_author\":{author}"));
+    }
+    let meta: Vec<String> = meta_input.iter().map(|(k, v)| format!("{}:{}", json::string(k), json::string(&slashed(v)))).collect();
+    parts.push(format!("\"meta_input\":{{{}}}", meta.join(",")));
+    if post_type == "post" {
+        let terms = |taxonomy: &str, field: &str| -> Result<Vec<String>, SdkError> {
+            let found = context::get("get_the_terms", &[Value::Int(id as i64), Value::Text(taxonomy.into())])?;
+            let Value::Json(found) = found else { return Ok(Vec::new()) };
+            let found = parse_json(&found);
+            Ok(found.iter().flat_map(|terms| terms.items()).map(|term| term.field(field).map(Json::text).unwrap_or_default()).collect())
+        };
+        let categories = terms("category", "term_id")?.join(",");
+        let tags: Vec<String> = terms("post_tag", "name")?.iter().map(|tag| json::string(&slashed(tag))).collect();
+        parts.push(format!("\"tax_input\":{{\"category\":[{categories}],\"post_tag\":[{}]}}", tags.join(",")));
+    }
+    let postarr = format!("{{{}}}", parts.join(","));
+    match posts::insert(&postarr) {
+        Ok(_) => Ok("done".into()),
+        Err(SdkError::Denied(_)) => Ok("denied".into()),
+        Err(other) => Err(other),
+    }
+}
+
+/// `wp_ajax_ext_duplicate`: a duplicator's copy of a post, `id`, in the
+/// `status` posted and, with `author`, for that user.
+fn ajax_duplicate(_: Vec<Value>) -> Answer {
+    let id = int(&posted("id").unwrap_or_default());
+    let status = posted("status").unwrap_or("draft".into());
+    let author = posted("author").map(|author| int(&author));
+    let answer = duplicate(id, &status, author).map_err(why)?;
     let data = json::object(&[("answer", &json::string(&answer))]);
     hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
     Ok(Value::Null)
@@ -7030,6 +7846,36 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(r#"{"post_status":["publish","ext_closed"]}"#)),
         &ids(raw_query::posts(r#"{"post_status":"publish,ext_hold"}"#)),
         &ids(raw_query::posts(r#"{"post_status":"publish"}"#)),
+        &ids(raw_query::posts(
+            r#"{"post__in":[1,2],"author__in":[1],"tax_query":[{"taxonomy":"category","terms":[1]}]}"#,
+        )),
+        &ids(raw_query::posts(&format!(
+            r#"{{"post__in":[{}1]}}"#,
+            "1,".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{{"taxonomy":"category","terms":[{}1]}}]}}"#,
+            "1,".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{}[]]}}"#,
+            "[],".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"post__in":[{}1]}}"#,
+            "1,".repeat(255)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{{"taxonomy":"category","terms":[{}1]}}]}}"#,
+            "1,".repeat(255)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{}[]]}}"#,
+            "[],".repeat(255)
+        ))),
+        &ids(raw_query::posts(
+            r#"{"tax_query":[{"taxonomy":"secret_tax","terms":[1]},"x"]}"#,
+        )),
         &post(1),
         &post(3),
         &post(9),
@@ -7294,6 +8140,10 @@ fn in_init() -> String {
         &hooks::on_filter("user_has_cap", Cb::Echo, 10, 1),
         &hooks::on_action("the_content", Cb::Echo, 10, 1),
         &page("Bad Slug", "tools.php"),
+        &page("a/b", "tools.php"),
+        &page("a..b", "tools.php"),
+        &page("tools.php", "tools.php"),
+        &admin::add_menu_page("T", "T", "read|", "ext-x", Cb::TopPage, "", Some(5)),
         &page("ext_x2", "profile.php"),
         &page("hyscribe-test", "tools.php"),
         &admin::add_menu_page("T", "T", "", "ext-x", Cb::TopPage, "", Some(5)),
@@ -7407,6 +8257,10 @@ Err(SdkError::Invalid("../x is not a folder inside the package"))
 Err(SdkError::Denied("user_has_cap is not in the manifest"))
 Err(SdkError::Denied("the_content is not in the manifest"))
 Err(SdkError::Invalid("Bad Slug is not a page slug"))
+Err(SdkError::Invalid("a/b is not a page slug"))
+Err(SdkError::Invalid("a..b is not a page slug"))
+Err(SdkError::Invalid("tools.php is not a page slug"))
+Err(SdkError::Invalid("a page has a capability"))
 Err(SdkError::Invalid("profile.php is not a menu"))
 Err(SdkError::Invalid("page hyscribe-test is added"))
 Err(SdkError::Invalid("a page has a capability"))
@@ -7466,6 +8320,8 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("ext_interactivity", Cb::Interactivity, 10, 1),
     ("script_module_data_ext/live", Cb::ModuleData, 10, 1),
     ("ext_fire", Cb::Fire, 10, 1),
+    ("ext_form", Cb::ParentForm, 10, 1),
+    ("ext_widget", Cb::ParentWidget, 10, 1),
     ("ext_chain", Cb::LinkOne, 10, 1),
     ("ext_chain", Cb::LinkTwo, 20, 1),
     ("ext_remove", Cb::Remove, 10, 1),
@@ -7550,6 +8406,12 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("ext_part", Cb::PartRound, 10, 1),
     ("upload_dir", Cb::UploadDir, 10, 1),
     ("wp_unique_filename", Cb::UniqueFilename, 10, 3),
+    ("excerpt_length", Cb::TmplLength, 10, 1),
+    ("excerpt_more", Cb::TmplMore, 10, 1),
+    ("the_content_more_link", Cb::TmplMoreLink, 10, 2),
+    ("get_calendar", Cb::TmplCalendar, 10, 2),
+    ("get_the_archive_title", Cb::TmplTitle, 10, 3),
+    ("get_the_archive_title_prefix", Cb::TmplPrefix, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.
@@ -7599,6 +8461,8 @@ fn routes() -> Result<(), SdkError> {
             Cb::UserMetaRoute,
             "{}",
         ),
+        ("/nothing", &["GET"], open, Cb::Nothing, "{}"),
+        ("/gone", &["GET"], open, Cb::Gone, "{}"),
     ];
     for &(path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;
@@ -7753,6 +8617,35 @@ fn admin_surfaces() -> Result<(), SdkError> {
     let tag = "{\"name\":\"ext_permalink_tag\",\"label_for\":\"ext_permalink_tag\"}";
     admin::add_settings_field("ext_permalink_tag", "Ext tag", Cb::PermalinkField, page, id, tag)?;
     hooks::on_action("load-options-permalink.php", Cb::PermalinkSave, 10, 0)
+}
+
+/// The `file` state's pages: one named like a file (SDK 0.9), shown to
+/// those with either capability, whose load action answers an export as a
+/// download.
+fn file_pages() -> Result<(), SdkError> {
+    let file = "hyscribe-test-file.php";
+    let title = "HyScribe Test File";
+    admin::add_menu_page(title, title, "hyscribe_none|manage_options", file, Cb::FilePage, "", None)?;
+    admin::add_submenu_page(file, title, "File Tools", "manage_options", "hyscribe-test-file-sub.php", Cb::SubPage, None)?;
+    hooks::on_action("load-toplevel_page_hyscribe-test-file", Cb::FileLoad, 10, 0)
+}
+
+fn file_page(_: Vec<Value>) -> Answer {
+    text("<div class=\"wrap\"><h1>HyScribe Test File</h1><p id=\"ext-file\">ext-file</p></div>".into())
+}
+
+/// `load-toplevel_page_hyscribe-test-file`: `ext_export` in the query is
+/// answered with a CSV download, as a plugin's export is from `init`.
+fn file_load(_: Vec<Value>) -> Answer {
+    let get = superglobals::get().map_err(why)?;
+    if posted_in(&get, "ext_export").is_some() {
+        let headers = [
+            ("Content-Type", "text/csv; charset=UTF-8"),
+            ("Content-Disposition", "attachment; filename=\"ext.csv\""),
+        ];
+        rewrite::respond(200, &headers, b"id,name\n1,Ext\n").map_err(why)?;
+    }
+    Ok(Value::Null)
 }
 
 fn admin_pages() -> Result<(), SdkError> {
@@ -8100,6 +8993,17 @@ impl Plugin for Guest {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;
+        for (hook, callback) in [
+            ("init", Cb::InitSeen),
+            ("wp_body_open", Cb::BodyOpen),
+            ("wp_footer", Cb::FootMark),
+            ("login_head", Cb::LoginHead),
+            ("login_footer", Cb::LoginFoot),
+            ("wp_ajax_ext_hooks", Cb::AjaxHooks),
+            ("wp_ajax_nopriv_ext_hooks", Cb::AjaxHooks),
+        ] {
+            hooks::on_action(hook, callback, 10, 0).map_err(why)?;
+        }
         hooks::on_action("ext_tally_count", Cb::Tally, 10, 2).map_err(why)?;
         hooks::on_action("ext_tally_set", Cb::TallySet, 10, 2).map_err(why)?;
         let held = r#"{"label":"Held","public":false,"exclude_from_search":true,"show_in_admin_all_list":false,"show_in_admin_status_list":false,"label_count":["Held (%s)","Held (%s)"]}"#;
@@ -8121,6 +9025,54 @@ impl Plugin for Guest {
             for hook in ["wp_mail_succeeded", "wp_mail_failed"] {
                 hooks::on_action(hook, Cb::MailHook, 10, 99).map_err(why)?;
             }
+        }
+        if switched().as_deref() == Some("traced") {
+            for (hook, accepted) in [
+                ("get_archives_link", 7),
+                ("get_comment_date", 3),
+                ("get_comment_time", 5),
+                ("attachment_link", 2),
+            ] {
+                hooks::on_filter(hook, Cb::Traced, 10, accepted).map_err(why)?;
+            }
+        }
+        if switched().as_deref() == Some("traced-footer") {
+            hooks::on_filter("emoji_svg_url", Cb::Traced, 10, 1).map_err(why)?;
+            for (hook, callback, priority) in [
+                ("wp_footer", Cb::FooterNineteen, 19),
+                ("wp_footer", Cb::FooterTwentyOne, 21),
+                ("wp_print_footer_scripts", Cb::ScriptsFive, 5),
+                ("wp_print_footer_scripts", Cb::ScriptsEleven, 11),
+            ] {
+                hooks::on_action(hook, callback, priority, 0).map_err(why)?;
+            }
+        }
+        if switched().as_deref() == Some("traced-more") {
+            for (hook, accepted) in [
+                ("wp_list_categories", 2),
+                ("widget_tag_cloud_args", 2),
+                ("widget_custom_html_content", 3),
+                ("embed_defaults", 2),
+                ("wp_resource_hints", 2),
+                ("wp_get_attachment_metadata", 2),
+                ("frontpage_template", 3),
+                ("get_the_author_display_name", 3),
+                ("get_the_author_description", 3),
+                ("get_the_author_user_description", 3),
+            ] {
+                hooks::on_filter(hook, Cb::Noted, 10, accepted).map_err(why)?;
+            }
+            hooks::on_filter("wp_resource_hints", Cb::NotedHints, 11, 2).map_err(why)?;
+            hooks::on_filter("wp_get_custom_css", Cb::NotedCss, 10, 2).map_err(why)?;
+            for hook in ["wp_theme_json_data_theme", "wp_theme_json_data_user"] {
+                hooks::on_filter(hook, Cb::NotedJson, 10, 1).map_err(why)?;
+            }
+            hooks::on_action("wp_footer", Cb::NotesFlush, 98, 0).map_err(why)?;
+            hooks::on_action("login_enqueue_scripts", Cb::LoginScripts, 10, 0).map_err(why)?;
+            hooks::on_action("register_form", Cb::RegisterForm, 10, 0).map_err(why)?;
+        }
+        if switched().as_deref() == Some("scripts-tagged") {
+            hooks::on_filter("script_loader_tag", Cb::Traced, 10, 3).map_err(why)?;
         }
         for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {
             hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;
@@ -8219,6 +9171,8 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_cookie", Cb::AjaxCookie),
             ("wp_ajax_ext_account", Cb::AjaxAccount),
             ("wp_ajax_nopriv_ext_account", Cb::AjaxAccount),
+            ("wp_ajax_ext_duplicate", Cb::AjaxDuplicate),
+            ("wp_ajax_nopriv_ext_duplicate", Cb::AjaxDuplicate),
             ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
             ("wp_ajax_heartbeat", Cb::AjaxDie),
@@ -8329,6 +9283,9 @@ impl Plugin for Guest {
         admin_pages().map_err(why)?;
         if matches!(options::get("ext_admin"), Ok(Some(_))) {
             admin_surfaces().map_err(why)?;
+        }
+        if switched().as_deref() == Some("file") {
+            file_pages().map_err(why)?;
         }
         let answered = in_init();
         if answered == IN_INIT {

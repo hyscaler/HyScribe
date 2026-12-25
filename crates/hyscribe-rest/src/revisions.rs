@@ -488,7 +488,7 @@ fn prepare(
             if revision.excerpt.is_empty() {
                 Vec::new()
             } else {
-                rendering.the_excerpt(revision, 55)
+                rendering.the_excerpt(revision, None)
             }
         });
         put("excerpt", parts(&revision.excerpt, rendered));

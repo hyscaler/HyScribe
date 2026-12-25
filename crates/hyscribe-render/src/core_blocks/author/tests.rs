@@ -203,3 +203,67 @@ fn a_hidden_avatar_counts_as_a_page_image() {
     assert!(!page(2).contains("loading='lazy'"));
     assert!(page(3).contains("loading='lazy'"));
 }
+
+/// `get_the_author_{$field}` is applied to the name, biography and bio the
+/// author blocks print, handed the author's ID twice as a string.
+#[test]
+fn the_author_filters_are_applied() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+    use hyscribe_phpser::Value;
+
+    let theme = twentytwentyfive();
+    let site = Described {
+        site: DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        description: b"Bio".to_vec(),
+    };
+    let request = Request {
+        post: Some(1),
+        ..Request::default()
+    };
+    let context = Renderer::new(&theme, &site, &request).context;
+    let show = |name: &str, attrs: &[u8]| {
+        let markup = format!(
+            "<!-- wp:{} {} /-->",
+            name.trim_start_matches("core/"),
+            String::from_utf8_lossy(attrs)
+        );
+        let block = &parse_blocks(markup.as_bytes())[0];
+        let attrs = block.attrs.as_deref().unwrap_or_default();
+        String::from_utf8(render(&context, name, attrs, b"").unwrap()).unwrap()
+    };
+    let (extension, calls) = Recorder::answering(
+        &[
+            "get_the_author_display_name",
+            "get_the_author_description",
+            "get_the_author_user_description",
+        ],
+        "<!--m-->",
+    );
+    let (name, biography, both) = scoped(&extension, || {
+        (
+            show("core/post-author-name", b"{}"),
+            show("core/post-author-biography", b"{}"),
+            show("core/post-author", br#"{"showBio":true}"#),
+        )
+    });
+    assert!(name.contains("<!--m--></div>"), "{name}");
+    assert!(biography.contains("Bio<!--m--></div>"), "{biography}");
+    assert!(both.contains("Bio<!--m--></p>"), "{both}");
+    assert!(!show("core/post-author-name", b"{}").contains("<!--m-->"));
+    let calls = calls.lock().unwrap();
+    let hooks: Vec<&str> = calls.iter().map(|(hook, _)| hook.as_str()).collect();
+    assert_eq!(
+        hooks,
+        [
+            "get_the_author_display_name",
+            "get_the_author_description",
+            "get_the_author_display_name",
+            "get_the_author_user_description",
+        ]
+    );
+    let id = Value::String(b"1".to_vec());
+    assert_eq!(calls[0].1[1..], [id.clone(), id]);
+}

@@ -11,7 +11,7 @@ use hyscribe_image::classic::{Edit, Failure};
 use hyscribe_image::edit::Stopped;
 use hyscribe_image::history;
 use hyscribe_image::subsizes::{Crop, SubSize, registered_image_subsizes};
-use hyscribe_phpser::{Key, Value, absint, json_encode, stripslashes};
+use hyscribe_phpser::{Key, Value, absint, json_encode, stripslashes, wp_array_set};
 use hyscribe_write::Error;
 use hyscribe_write::options::{get_metadata, update_metadata};
 use hyscribe_write::posts::PostArgs;
@@ -71,22 +71,23 @@ fn set(entries: &mut Vec<(Key, Value)>, name: &str, value: Value) {
 /// original's.
 fn inherit_image_meta(meta: &mut Value, original: &[(Key, Value)]) {
     let old = isset(original, "image_meta").and_then(Value::as_array);
-    let Value::Array(entries) = meta else { return };
-    let new = entries
-        .iter_mut()
-        .find(|(entry, _)| *entry == key("image_meta"));
-    let (Some(old), Some((_, Value::Array(new)))) = (old, new) else {
-        return;
-    };
-    for (name, value) in old {
-        let kept = new.iter().find(|(found, _)| found == name);
-        if kept.is_none_or(|(_, kept)| kept.is_empty()) && !value.is_empty() {
-            match new.iter_mut().find(|(found, _)| found == name) {
-                Some((_, slot)) => *slot = value.clone(),
-                None => new.push((name.clone(), value.clone())),
-            }
-        }
-    }
+    let old = old.unwrap_or_default();
+    let merged = meta
+        .get_str("image_meta")
+        .and_then(Value::as_array)
+        .map(|new| {
+            let inherit = |(name, slot): &(Key, Value)| {
+                let kept = old.iter().find(|(found, _)| found == name);
+                let value = kept.map(|(_, value)| value).filter(|_| slot.is_empty());
+                (name.clone(), value.unwrap_or(slot).clone())
+            };
+            new.iter().map(inherit).collect()
+        });
+    wp_array_set(
+        meta,
+        &["image_meta"],
+        Value::Array(merged.unwrap_or_default()),
+    );
 }
 
 /// `get_post_meta( $id, $name, true )` as an array: none for any other value.
@@ -264,6 +265,11 @@ fn suffix_number(now: i64) -> i64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.subsec_nanos());
+    suffix_of(now, nanos)
+}
+
+/// `$now` and a number from 100 to 999 made of `nanos`, as digits.
+fn suffix_of(now: i64, nanos: u32) -> i64 {
     now.saturating_mul(1000) + i64::from(nanos % 900 + 100)
 }
 
@@ -597,22 +603,21 @@ pub(super) fn crop_image<'a>(
             uploads.delete_written(&cropped.file);
             return Ok(Ajax::SiteIcon(id));
         }
-        let parent = write
-            .post(id)
-            .await?
-            .ok_or(Error::Unported("a post gone since its checks"))?;
+        // The checks found the post, so a title is there to read.
+        let title = write.post(id).await?.map(|post| post.title);
+        let title = title.unwrap_or_default();
         let ctx = super::media::attachments_context(write, asked, site).await?;
         let parent_name = file.rsplit('/').next().unwrap_or(&file);
         let base = cropped.file.rsplit('/').next().unwrap_or(&cropped.file);
-        let sanitized = hyscribe_image::upload::sanitize_file_name(&parent.title, false);
+        let sanitized = hyscribe_image::upload::sanitize_file_name(&title, false);
         let stem = parent_name
             .rsplit_once('.')
             .map_or(parent_name, |(stem, _)| stem);
-        let own_title = !hyscribe_phpser::php_trim(&parent.title).is_empty()
+        let own_title = !hyscribe_phpser::php_trim(&title).is_empty()
             && parent_name != sanitized
             && stem != sanitized;
         let title = if own_title {
-            parent.title.clone()
+            title
         } else {
             base.as_bytes().to_vec()
         };
@@ -647,10 +652,11 @@ pub(super) fn crop_image<'a>(
                 .files
                 .iter()
                 .map(|saved| {
-                    format!(
-                        "{folder}/{}",
-                        saved.path.rsplit('/').next().unwrap_or_default()
-                    )
+                    let name = saved.path.rsplit('/').next().unwrap_or_default();
+                    match folder.is_empty() {
+                        true => name.to_string(),
+                        false => format!("{folder}/{name}"),
+                    }
                 })
                 .collect(),
         );

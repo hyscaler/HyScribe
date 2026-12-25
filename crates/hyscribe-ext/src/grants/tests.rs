@@ -31,6 +31,7 @@ fn grants() -> Grants {
         copy_from: set(&["editor"]),
         editable_roles: true,
         core_posts: set(&["page"]),
+        other_posts: set(&["post", "page"]),
         post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
         dynamic_hosts: true,
@@ -148,6 +149,11 @@ fn hooks_around_the_checks_are_sensitive() {
         "heartbeat_received",
         "login_head",
         "login_footer",
+        // The login and registration screens take an extension's markup.
+        "login_enqueue_scripts",
+        "register_form",
+        // Hs-admin's screens give it core's own scripts' tags.
+        "script_loader_tag",
     ];
     for hook in around {
         let mut named = grants();
@@ -837,6 +843,7 @@ fn lists_what_it_asks_for() {
             "Roles it copies",
             "Reads of roles",
             "WordPress posts it creates, or restores from the trash, on activation and upgrade",
+            "Posts of other types it creates for the person using it",
             "Requests it writes its posts in",
             "Sends requests to",
             "Sends visitors to",
@@ -2476,6 +2483,42 @@ fn the_recurrences_a_manifest_adds_are_bounded() {
             "[hooks] schedules names more than {MAX_SCHEDULES} recurrences"
         ))
     );
+}
+
+/// `[capabilities] other_posts` names each type, never a wildcard, a type
+/// that holds files or settings, an own type or more than 16.
+#[test]
+fn other_posts_are_named_one_by_one() {
+    let mut grants = grants();
+    for name in ["*", "", "Post", "a b", "aaaaaaaaaaaaaaaaaaaaaa"] {
+        grants.other_posts = set(&[name]);
+        let why = grants.check().unwrap_err();
+        assert!(why.contains("is not a post type's name"), "{name}: {why}");
+    }
+    for name in ["attachment", "wp_template", "user_request", "nav_menu_item"] {
+        grants.other_posts = set(&[name]);
+        let why = grants.check().unwrap_err();
+        assert!(
+            why.contains("no extension inserts for a person"),
+            "{name}: {why}"
+        );
+    }
+    grants.post_types = set(&["ext_item"]);
+    grants.other_posts = set(&["ext_item"]);
+    assert!(
+        grants
+            .check()
+            .unwrap_err()
+            .contains("a post type of its own")
+    );
+    grants.other_posts = (0..17).map(|n| format!("type{n}")).collect();
+    assert!(grants.check().unwrap_err().contains("at most 16"));
+    grants.other_posts = set(&["post", "page", "product"]);
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(grants.other_post("product"), Ok(()));
+    assert!(grants.other_post("event").is_err());
+    assert!(grants.reads_others());
+    assert!(!crate::Grants::default().reads_others());
 }
 
 /// A pattern covers exactly one label under its domain, whatever the case,

@@ -81,6 +81,16 @@ fn nothing_to_save_no_metadata_and_no_image_are_errors() {
     let done = run(&empty).unwrap();
     assert!(!done.scaled);
     assert_eq!((done.full.width, done.full.height), (400, 300));
+    // A history PHP's editor would make differently is not made here.
+    let crop = Change::Crop {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 10.0,
+        r: Some(1.0),
+    };
+    let flat = job(&bytes, Edit::History(vec![crop]), &none);
+    assert_eq!(run(&flat), Err(Failure::Stopped(Stopped::Unported)));
     let text = job(b"not an image", Edit::History(Vec::new()), &none);
     assert_eq!(run(&text), Err(Failure::Stopped(Stopped::Unported)));
     let small = Limits {

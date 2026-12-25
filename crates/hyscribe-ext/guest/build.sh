@@ -1,13 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-# Builds the test extension, or the test theme, from source (ADR 0022, 0023)
+# Builds the test extension, the test theme or the test add-on, from source (ADR 0022, 0023)
 # and prints the path of the .wasm; the host's tests run it, and nothing
 # built is committed. Needs the wasm32-wasip2 target: rustup target add wasm32-wasip2
-#   build.sh [theme]   (into ext-guest under CARGO_TARGET_DIR or target/)
+#   build.sh [theme|addon]   (into ext-guest under CARGO_TARGET_DIR or target/)
 set -eu
 cd "$(dirname "$0")"
 package=hyscribe_ext_guest
 if [ "${1:-}" = theme ]; then package=hyscribe_ext_theme; fi
+if [ "${1:-}" = addon ]; then package=hyscribe_ext_addon; fi
 # Git for Windows's shell gives the folder as Windows names it with -W, so
 # the tests can open the path printed.
 here=$(pwd -W 2> /dev/null || pwd)

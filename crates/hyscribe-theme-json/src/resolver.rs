@@ -295,6 +295,16 @@ pub(crate) fn theme_data(
     blocks.register_styles(&styles);
     let data = sources.theme.map_or_else(latest, decode);
     let mut theme = theme_json::new(inject(data, &variations), Origin::Theme, blocks);
+    // `get_theme_data()` runs the filter for the templates' information and
+    // again for the template parts' areas, each over the theme's own data.
+    let first = filtered(
+        theme.clone(),
+        "wp_theme_json_data_theme",
+        Origin::Theme,
+        blocks,
+    );
+    filtered(theme, "wp_theme_json_data_theme", Origin::Theme, blocks);
+    theme = first;
     // A child theme's `theme.json` is merged into its parent's.
     if let Some(parent) = sources.parent_theme {
         let mut merged = theme_json::new(decode(parent), Origin::Theme, blocks);
@@ -321,7 +331,24 @@ pub(crate) fn user_data(content: Option<&[u8]>, blocks: &Blocks) -> Value {
         }
         _ => php::array(),
     };
-    theme_json::new(config, Origin::Custom, blocks)
+    let user = theme_json::new(config, Origin::Custom, blocks);
+    filtered(user, "wp_theme_json_data_user", Origin::Custom, blocks)
+}
+
+/// `apply_filters( $hook, new WP_Theme_JSON_Data( $data, $origin ) )`: the
+/// extensions' callbacks are handed the data as an array, what
+/// `get_data()` gives, and answer the data to use, which becomes a
+/// `WP_Theme_JSON` of the same origin, as `update_with()` makes one. An
+/// answer that is not an array leaves the data as it was.
+fn filtered(data: Value, hook: &str, origin: Origin, blocks: &Blocks) -> Value {
+    if !hyscribe_model::hooks::has_filter(hook) {
+        return data;
+    }
+    let answer = hyscribe_model::hooks::apply_filters_taking_any(hook, data.clone(), Vec::new);
+    match answer {
+        Value::Array(_) => theme_json::new(answer, origin, blocks),
+        _ => data,
+    }
 }
 
 /// `get_merged_data()`, and the block metadata it ends with.

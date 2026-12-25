@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, Weak};
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
 use hyscribe_ext::{
-    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, Part, ScriptModule, Store,
-    TemplateFile, ThemeCall, Unread, locate,
+    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, CustomizeKind, Part, ScriptModule,
+    Store, TemplateFile, ThemeCall, Unread, locate,
 };
 use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
@@ -34,6 +34,7 @@ use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
 use tokio::runtime::Handle;
 
+use super::customize::{Registry, Setting};
 use super::url_posts::{self, Named};
 use super::{UNSERVED, attachments, helpers, lock, reads, site_info, urls};
 use crate::Site;
@@ -249,6 +250,71 @@ impl State {
         }
     }
 
+    /// `get_theme_support( 'custom-header' )`'s first array, once core's
+    /// `_custom_header_background_just_in_time()` has added the defaults:
+    /// the first value a theme gave an argument wins. None for a theme
+    /// that has no custom header.
+    fn header_support(&self) -> Option<Vec<(Key, Value)>> {
+        if !self.supports.iter().any(|known| known == "custom-header") {
+            return None;
+        }
+        let key = |name: &str| Key::from_php_string(name.as_bytes().to_vec());
+        let mut args: Vec<(Key, Value)> = Vec::new();
+        let added = self
+            .support_args
+            .iter()
+            .filter(|(feature, _)| feature == "custom-header");
+        for (_, given) in added {
+            for (name, value) in given.first().and_then(Value::as_array).unwrap_or_default() {
+                if *name != key("__jit") && !args.iter().any(|(known, _)| known == name) {
+                    args.push((name.clone(), value.clone()));
+                }
+            }
+        }
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        let defaults = [
+            ("default-image", text("")),
+            ("random-default", Value::Bool(false)),
+            ("width", Value::Int(0)),
+            ("height", Value::Int(0)),
+            ("flex-height", Value::Bool(false)),
+            ("flex-width", Value::Bool(false)),
+            ("default-text-color", text("")),
+            ("header-text", Value::Bool(true)),
+            ("uploads", Value::Bool(true)),
+            ("wp-head-callback", text("")),
+            ("admin-head-callback", text("")),
+            ("admin-preview-callback", text("")),
+            ("video", Value::Bool(false)),
+            ("video-active-callback", text("is_front_page")),
+        ];
+        for (name, value) in defaults {
+            if !args.iter().any(|(known, _)| *known == key(name)) {
+                args.push((key(name), value));
+            }
+        }
+        let set = |args: &mut Vec<(Key, Value)>, name: &str, value: Value| match args
+            .iter_mut()
+            .find(|(known, _)| *known == key(name))
+        {
+            Some((_, held)) => *held = value,
+            None => args.push((key(name), value)),
+        };
+        let empty = |args: &[(Key, Value)], name: &str| {
+            hyscribe_phpser::lookup(args, name).is_none_or(Value::is_empty)
+        };
+        if !empty(&args, "default-image") {
+            set(&mut args, "random-default", Value::Bool(false));
+        }
+        if empty(&args, "width") && empty(&args, "flex-width") {
+            set(&mut args, "flex-width", Value::Bool(true));
+        }
+        if empty(&args, "height") && empty(&args, "flex-height") {
+            set(&mut args, "flex-height", Value::Bool(true));
+        }
+        Some(args)
+    }
+
     /// `get_theme_support( 'custom-background', $key )`: the first value
     /// the theme gave the argument, `''` for one not given, as the defaults
     /// core adds after the theme's setup leave it.
@@ -339,6 +405,12 @@ struct State {
     admin_assets: Vec<AdminAsset>,
     /// `wp_enqueue_media()`'s post, once an extension called it on a screen.
     media: Option<Option<u64>>,
+    /// What the theme's `customize_register` callbacks added (ADR 0037).
+    customizer: Registry,
+    /// `$content_width`, as the theme's setup set it.
+    content_width: Option<u32>,
+    /// The styles enqueued before the page that prints them began.
+    early: Vec<String>,
 }
 
 /// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
@@ -461,6 +533,17 @@ impl Theme {
         lock(&self.0).classic = true;
     }
 
+    /// The `$content_width` the theme set, 0 for none.
+    pub(crate) fn content_width(&self) -> i64 {
+        lock(&self.0).content_width.map_or(0, i64::from)
+    }
+
+    /// Whether the active theme is an extension, `wp_is_block_theme()`'s
+    /// opposite.
+    pub(crate) fn is_classic(&self) -> bool {
+        lock(&self.0).classic
+    }
+
     /// The request's query has `_locale=user`.
     pub(crate) fn ask_user_locale(&self) {
         lock(&self.0).user_locale = true;
@@ -472,7 +555,10 @@ impl Theme {
     }
 
     /// `current_theme_supports( $feature, ...$args )`, its
-    /// `current_theme_supports-{$feature}` filter not fired.
+    /// `current_theme_supports-{$feature}` filter fired as PHP fires it: for
+    /// a supported feature asked with no arguments, or any but the features
+    /// PHP answers by their arguments, handed the arguments and what the
+    /// theme added the feature with.
     fn supports(&self, args: &[Value]) -> Result<Value, String> {
         let (feature, kind) = match args {
             [feature] => (lossy(&feature.to_php_string()), None),
@@ -490,7 +576,53 @@ impl Theme {
             (None, true) => state.classic_supports(feature, kind.as_deref()),
             (None, false) => None,
         };
+        drop(state);
+        let asked = kind
+            .as_deref()
+            .map(|kind| Value::String(kind.as_bytes().to_vec()));
+        let answer = answer.map(|answer| {
+            let by_arguments = ["post-thumbnails", "html5", "post-formats"]
+                .into_iter()
+                .chain(["custom-logo", "custom-header", "custom-background"])
+                .any(|known| known == feature);
+            let filtered = answer && (asked.is_none() || !by_arguments);
+            if filtered {
+                self.filtered_support(feature, asked.into_iter().collect())
+            } else {
+                answer
+            }
+        });
         answer.map(Value::Bool).ok_or(UNSERVED.into())
+    }
+
+    /// The answer of `current_theme_supports( $feature )` for a feature the
+    /// theme supports: true, through the extensions'
+    /// `current_theme_supports-{$feature}` filter handed the arguments asked
+    /// and the feature as `add_theme_support()` stored it.
+    fn filtered_support(&self, feature: &str, args: Vec<Value>) -> bool {
+        let hook = format!("current_theme_supports-{feature}");
+        if !hyscribe_model::hooks::has_filter(&hook) {
+            return true;
+        }
+        let stored = self.theme_support(feature);
+        let args = Value::Array(
+            args.into_iter()
+                .enumerate()
+                .map(|(at, arg)| (Key::Int(at as i64), arg))
+                .collect(),
+        );
+        let answer =
+            hyscribe_model::hooks::apply_filters_taking_any(&hook, Value::Bool(true), || {
+                vec![args, stored]
+            });
+        !answer.is_empty()
+    }
+
+    /// `current_theme_supports( $feature )`: what [`Theme::theme_support`]
+    /// says, through the extensions' filter.
+    pub(crate) fn current_theme_supports(&self, feature: &str) -> bool {
+        self.theme_support(feature) != Value::Bool(false)
+            && self.filtered_support(feature, Vec::new())
     }
 
     /// The request's links and reads (SDK 0.6) come from `site`.
@@ -754,9 +886,10 @@ impl Theme {
     }
 
     /// The active theme's `call`, answered from the request's state. The
-    /// menu locations, editor styles and content width are taken as PHP
-    /// takes them, adding the features PHP adds; what reads them (the
-    /// Menus screen, the block editor, embeds) follows with its port.
+    /// menu locations and editor styles are taken as PHP takes them, adding
+    /// the features PHP adds; what reads them (the Menus screen, the block
+    /// editor) follows with its port. The content width narrows the larger
+    /// image sizes.
     pub(crate) fn answer(&self, call: &ThemeCall) -> Result<Value, String> {
         let page = lock(&self.0).page.clone();
         let printing = matches!(call, ThemeCall::Print(..) | ThemeCall::Part(..));
@@ -779,7 +912,10 @@ impl Theme {
                 self.support("editor-style");
                 Ok(Value::Null)
             }
-            ThemeCall::ContentWidth(_) => Ok(Value::Null),
+            ThemeCall::ContentWidth(width) => {
+                lock(&self.0).content_width = Some(*width);
+                Ok(Value::Null)
+            }
             ThemeCall::GetMod(name, default) => self.with_mods(&mut |mods, reads| {
                 let default = default.clone().unwrap_or(Value::Bool(false));
                 mods.get(reads, name, default)
@@ -872,6 +1008,28 @@ impl Theme {
         })
     }
 
+    /// `$wp_customize->add_*()` of the theme `slug`.
+    pub(crate) fn customize_add(
+        &self,
+        slug: &str,
+        (kind, id, args, callbacks): (CustomizeKind, &str, &Value, &[(String, u32)]),
+    ) -> Result<Value, String> {
+        let mut state = lock(&self.0);
+        let added = state.customizer.add(slug, (kind, id, args, callbacks));
+        added.map(|()| Value::Null)
+    }
+
+    /// `$wp_customize->remove_*()`: whether an entry was kept.
+    pub(crate) fn customize_remove(&self, kind: CustomizeKind, id: &str) -> bool {
+        lock(&self.0).customizer.remove(kind, id)
+    }
+
+    /// `$wp_customize->get_setting( $id )`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn setting(&self, id: &str) -> Option<Setting> {
+        lock(&self.0).customizer.setting(id)
+    }
+
     /// `set_theme_mod()` or `remove_theme_mod()` of `call`, `write` writing
     /// the mods PHP writes; the request's mods are what was written.
     pub(crate) fn write_mod(
@@ -944,12 +1102,17 @@ impl Theme {
         &self,
         tag: &dyn Fn(&mut Classic, &Scope<'_>) -> Result<Value, Unserved>,
     ) -> Result<Value, String> {
-        let (supports, menus, sidebars, defaults) = {
+        let (supports, menus, sidebars, (defaults, header)) = {
             let state = lock(&self.0);
             let registered = (state.locations(), state.sidebars.clone());
             let defaults =
                 ["default-color", "default-image"].map(|key| state.background_default(key));
-            (state.supports.clone(), registered.0, registered.1, defaults)
+            (
+                state.supports.clone(),
+                registered.0,
+                registered.1,
+                (defaults, state.header_support()),
+            )
         };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         self.on_page(&|classic, reads, shared| {
@@ -972,6 +1135,11 @@ impl Theme {
                 theme_json: shared.head.as_ref().is_some_and(|(g, _)| !g.base_layout()),
                 has_template: &has_template,
                 custom_background: &background,
+                header: &|| header.clone(),
+                mods: &|name, default| {
+                    let mods = self.held(&shared.site, reads).ok_or(Unserved)?;
+                    mods.get(reads, name, default)
+                },
             };
             tag(classic, &scope)
         })
@@ -982,11 +1150,36 @@ impl Theme {
     fn printed(&self, head: bool) -> Result<Value, String> {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
         let (global, title) = page.head.clone().ok_or(UNSERVED)?;
-        let supports = lock(&self.0).supports.clone();
+        let (supports, background) = {
+            let state = lock(&self.0);
+            let keys = [
+                "default-color",
+                "default-image",
+                "default-position-x",
+                "default-position-y",
+                "default-size",
+                "default-repeat",
+                "default-attachment",
+            ];
+            let callback = state.background_default("wp-head-callback");
+            // A theme's own `wp-head-callback` is not run: its style prints nothing.
+            let own = !matches!(&callback, Value::String(name) if name.is_empty() || name == b"_custom_background_cb");
+            let defaults = keys.map(|key| state.background_default(key));
+            (state.supports.clone(), (defaults, own))
+        };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         let mut reads = Reads::new(&page.site, page.handle.clone());
         reads.read_page_as(page.viewer.clone());
         reads.with_theme(self);
+        let background = match head && supported("custom-background") {
+            false => Ok(Vec::new()),
+            true if background.1 => Ok(Vec::new()),
+            true => self
+                .held(&page.site, &reads)
+                .ok_or(Unserved)
+                .and_then(|mods| mods.background_style(&reads, background.0))
+                .map_err(|Unserved| UNSERVED.to_string()),
+        }?;
         let stylesheet = page.site.option("stylesheet");
         let content_styles = lock(&page.progress).classic.block_styles().to_vec();
         let classic = ClassicPage {
@@ -1001,6 +1194,7 @@ impl Theme {
             hole: &page.hole,
             body_opened: lock(&page.progress).classic.body_opened(),
             content_styles: &content_styles,
+            background: &background,
         };
         let printed = if head {
             classic.wp_head()
@@ -1055,7 +1249,10 @@ impl Theme {
 
     /// `wp_enqueue_style()` of a style an extension registered, the styles
     /// it needs before it, or `wp_enqueue_script()`; as in PHP, a handle no
-    /// one registered prints nothing.
+    /// one registered prints nothing. Before the page that prints them
+    /// begins (`template_redirect`, where themes and plugins enqueue too) a
+    /// script is queued as it is on the page, a style is kept and queued
+    /// when the page begins.
     pub(crate) fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         let mut state = lock(&self.0);
         if state.admin {
@@ -1064,31 +1261,17 @@ impl Theme {
                 .push(AdminAsset::Enqueue(kind, handle.into()));
             return Ok(());
         }
-        let page = state.page.clone().filter(|page| !page.request_only);
-        let page = page.ok_or(NO_PAGE)?;
         if kind == AssetKind::Script {
             state.scripts.enqueue_script(handle);
             return Ok(());
         }
-        let chain = style_chain(&state.assets, handle)?;
-        let siteurl = page.site.option("siteurl");
-        let links: Vec<Link> = chain
-            .into_iter()
-            .map(|(slug, asset)| {
-                let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
-                let path = asset_path(&state, &slug, &asset.src);
-                Link {
-                    after: after.map(|(_, css)| css.clone()).collect(),
-                    href: format!("{siteurl}/wp-content/{path}"),
-                    handle: asset.handle,
-                    version: asset.version,
-                    // `wp_register_style()`'s default.
-                    media: Some(asset.placement)
-                        .filter(|m| !m.is_empty())
-                        .unwrap_or("all".into()),
-                }
-            })
-            .collect();
+        let page = state.page.clone().filter(|page| !page.request_only);
+        let Some(page) = page else {
+            style_chain(&state.assets, handle)?;
+            state.early.push(handle.into());
+            return Ok(());
+        };
+        let links = style_links(&state, &page, handle)?;
         drop(state);
         let mut enqueued = lock(&page.enqueued);
         links
@@ -1300,6 +1483,7 @@ impl Theme {
         }
         let mut state = lock(&self.0);
         let scripts = &mut state.scripts;
+        scripts.filter_tags();
         scripts.set_current_user(user);
         scripts.scripts_done(printed);
         if footer {
@@ -1480,6 +1664,27 @@ impl Theme {
                 Ok(Value::Bool(crate::login::is_ssl(&site)))
             }
             ContextCall::Conditional(name, args)
+                if args.is_empty() && name == "is_admin_bar_showing" =>
+            {
+                Ok(Value::Bool(self.admin_bar_showing()))
+            }
+            ContextCall::Get(name, args)
+                if args.is_empty() && name == "get_registered_nav_menus" =>
+            {
+                let menus = lock(&self.0).menus.clone();
+                let location = |(slug, description): (String, String)| {
+                    (
+                        Key::from_php_string(slug.into_bytes()),
+                        Value::String(description.into_bytes()),
+                    )
+                };
+                Ok(Value::Array(menus.into_iter().map(location).collect()))
+            }
+            ContextCall::Get(name, args) if args.is_empty() && name == "content_width" => {
+                let width = lock(&self.0).content_width;
+                Ok(width.map_or(Value::Null, |width| Value::Int(width.into())))
+            }
+            ContextCall::Conditional(name, args)
                 if args.is_empty() && REQUEST.contains(&name.as_str()) =>
             {
                 let state = lock(&self.0);
@@ -1513,6 +1718,25 @@ impl Theme {
             ContextCall::Get(name, args) => self.site_value(name, args, readable),
             ContextCall::Conditional(..) | ContextCall::Hash(..) => Err(UNSERVED.into()),
         }
+    }
+
+    /// `is_admin_bar_showing()`: never in an Ajax request or an embed, always
+    /// on an hs-admin screen, else when the page's viewer is logged in and
+    /// shows the toolbar, through the `show_admin_bar` filter. A visitor
+    /// never sees it.
+    fn admin_bar_showing(&self) -> bool {
+        let state = lock(&self.0);
+        if state.ajax {
+            return false;
+        }
+        let page = state.page.as_ref();
+        if page.is_some_and(|page| page.request.embed) {
+            return false;
+        }
+        state.admin
+            || page
+                .and_then(|page| page.viewer.as_ref())
+                .is_some_and(|viewer| viewer.toolbar)
     }
 
     /// `in_the_loop()` or `get_the_ID()` where a rendering has the global
@@ -1658,8 +1882,7 @@ impl Theme {
             classic: Classic::new((&theme.0, &theme.1)),
             error: None,
         };
-        let mut state = lock(&self.0);
-        state.page = Some(Arc::new(Page {
+        let page = Arc::new(Page {
             site: site.clone(),
             request: request.clone(),
             files: files.to_vec(),
@@ -1671,7 +1894,20 @@ impl Theme {
             blocks: Mutex::new(false),
             viewer,
             request_only,
-        }));
+        });
+        let mut state = lock(&self.0);
+        state.page = Some(page.clone());
+        // The styles enqueued before the page, queued as it begins.
+        if !request_only {
+            let early = std::mem::take(&mut state.early);
+            let links = early
+                .iter()
+                .filter_map(|handle| style_links(&state, &page, handle).ok());
+            let mut enqueued = lock(&page.enqueued);
+            links
+                .flatten()
+                .for_each(|link| enqueued.enqueue_style(link));
+        }
     }
 
     /// Starts a block theme's page `request` of `site`, its template
@@ -1810,6 +2046,32 @@ impl Theme {
     pub(crate) fn menus(&self) -> Vec<(String, String)> {
         lock(&self.0).menus.clone()
     }
+}
+
+/// The links of the style `handle` and the styles it needs, as `page`
+/// prints them.
+fn style_links(state: &State, page: &Page, handle: &str) -> Result<Vec<Link>, String> {
+    let chain = style_chain(&state.assets, handle)?;
+    let siteurl = page.site.option("siteurl");
+    let link = |(slug, asset): (String, Asset)| {
+        let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
+        let path = asset_path(state, &slug, &asset.src);
+        Link {
+            after: after.map(|(_, css)| css.clone()).collect(),
+            // A style with no `src` is only its inline code.
+            href: match asset.src.is_empty() {
+                true => String::new(),
+                false => format!("{siteurl}/wp-content/{path}"),
+            },
+            handle: asset.handle,
+            version: asset.version,
+            // `wp_register_style()`'s default.
+            media: Some(asset.placement)
+                .filter(|m| !m.is_empty())
+                .unwrap_or("all".into()),
+        }
+    };
+    Ok(chain.into_iter().map(link).collect())
 }
 
 /// The styles `handle` brings to the queue, each with the slug of its

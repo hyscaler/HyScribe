@@ -241,7 +241,15 @@ impl RenderSite for Reads<'_> {
 
     fn theme_supports(&self, feature: &str) -> bool {
         let running = self.site.running.as_ref();
-        running.is_some_and(|running| running.theme.theme_support(feature) != Value::Bool(false))
+        running.is_some_and(|running| running.theme.current_theme_supports(feature))
+    }
+
+    fn content_width(&self) -> i64 {
+        self.extension_theme().map_or(0, Theme::content_width)
+    }
+
+    fn block_theme(&self) -> bool {
+        !self.extension_theme().is_some_and(Theme::is_classic)
     }
 
     fn oembed_cache(&self) -> Option<&hyscribe_render::site::OembedCache> {
@@ -354,6 +362,29 @@ impl RenderSite for Reads<'_> {
         if let (false, Some(name)) = (kept, name.or(embedded)) {
             write(self.site, self, Write::CustomCss(stylesheet, &name));
         }
+    }
+
+    /// `wp_get_custom_css_post()` of the active theme: the post its theme
+    /// mod `custom_css_post_id` names while it is there, else the newest
+    /// `custom_css` post of any status named for the theme, unless the mod
+    /// says there is none.
+    fn custom_css_post(&self, stylesheet: &str) -> Vec<u8> {
+        let mods = self.option(&format!("theme_mods_{stylesheet}"));
+        let mods = mods.and_then(|mods| hyscribe_phpser::unserialize(&mods));
+        let id = mods
+            .as_ref()
+            .and_then(|mods| mods.get_str("custom_css_post_id"));
+        let id = id.map_or(0, Value::to_int);
+        // No post has the ID 0, and a negative one converts to none.
+        if let Some(post) = u64::try_from(id).ok().and_then(|id| self.post(id)) {
+            return post.content;
+        }
+        if id == -1 {
+            return Vec::new();
+        }
+        let query = custom_css_query(stylesheet);
+        let found = self.query(&query).into_iter().next();
+        found.map(|post| post.content).unwrap_or_default()
     }
 
     fn wp_hash(&self, data: &[u8]) -> Option<String> {
@@ -570,6 +601,35 @@ impl RenderSite for Reads<'_> {
         self.memo(&self.term, (id, taxonomy.to_string()), || {
             self.wait(self.site.db.term(id, taxonomy))
         })
+    }
+}
+
+/// `wp_get_custom_css_post()`'s query: the newest `custom_css` post of any
+/// status named for the theme.
+fn custom_css_query(stylesheet: &str) -> PostQuery {
+    // `get_post_stati()`.
+    let statuses = [
+        "publish",
+        "future",
+        "draft",
+        "pending",
+        "private",
+        "trash",
+        "auto-draft",
+        "inherit",
+    ];
+    let name = hyscribe_render::formatting::sanitize_title(stylesheet.as_bytes());
+    PostQuery {
+        post_types: vec!["custom_css".into()],
+        statuses: statuses
+            .map(|status| StatusFilter {
+                status: status.into(),
+                ..Default::default()
+            })
+            .into(),
+        names: vec![String::from_utf8_lossy(&name).into_owned()],
+        limit: 1,
+        ..Default::default()
     }
 }
 

@@ -1817,7 +1817,7 @@ pub mod context {
         is_author, is_search, is_404, is_paged, is_rtl, in_the_loop, is_feed, is_ssl,
         is_attachment, is_date, is_day, is_month, is_year, is_time, is_embed, is_preview,
         is_privacy_policy, is_tax, is_page_template, is_admin, is_blog_admin, is_network_admin,
-        is_multisite, wp_doing_ajax, wp_doing_cron, is_user_logged_in,
+        is_multisite, wp_doing_ajax, wp_doing_cron, is_user_logged_in, is_admin_bar_showing,
     }
 
     /// `current_theme_supports( $feature, ...$args )`.
@@ -1856,6 +1856,20 @@ pub mod context {
     /// a user; `Value::Null` for none.
     pub fn get_queried_object() -> Result<Value, SdkError> {
         get("get_queried_object", &[])
+    }
+
+    /// `$content_width` as the active theme set it with
+    /// `theme::set_content_width`: none
+    /// where it set none.
+    pub fn content_width() -> Result<Option<u32>, SdkError> {
+        let width = get("content_width", &[])?;
+        Ok(width.int().and_then(|width| u32::try_from(width).ok()))
+    }
+
+    /// `get_registered_nav_menus()`: the theme's menu locations and their
+    /// descriptions, as a JSON object.
+    pub fn get_registered_nav_menus() -> Result<Value, SdkError> {
+        get("get_registered_nav_menus", &[])
     }
 
     /// `get_the_ID()`: none for `false`, with no post.

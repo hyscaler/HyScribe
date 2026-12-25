@@ -70,6 +70,12 @@ impl ActionSite for Unfiltered {
     fn user_option(&self, _: &str) -> Option<Vec<u8>> {
         unreachable!()
     }
+    fn stylesheet(&self) -> String {
+        unreachable!()
+    }
+    fn changeset(&self, _: &str) -> Option<(u64, String)> {
+        unreachable!()
+    }
     fn classic_widgets_screen(&self) -> bool {
         unreachable!()
     }
@@ -152,4 +158,14 @@ impl Acting for Unfiltered {
     fn outbox(&self) -> &crate::mail::Outbox {
         crate::mail::tests::outbox()
     }
+}
+
+/// A site that keeps no files lets the files an action names go.
+#[test]
+fn a_site_without_uploads_notes_no_written_files() {
+    let site = Unfiltered {
+        authors: false,
+        denied: &[],
+    };
+    site.written(vec!["2026/12/cropped-photo.jpg".into()]);
 }

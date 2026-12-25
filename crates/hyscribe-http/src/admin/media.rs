@@ -22,7 +22,7 @@ use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Maybe, Value, absint, json_encode, maybe_unserialize, wp_basename};
 use hyscribe_render::attachment::{
     attachment_link, attachment_url, constrain_dimensions, icon_name,
-    image_constrain_size_for_editor, image_downsize, metadata,
+    image_constrain_size_for_edit, image_downsize, metadata,
 };
 use hyscribe_render::date::{Zone, format, stored_unix};
 use hyscribe_render::formatting::html_entity_decode;
@@ -39,7 +39,7 @@ pub(super) fn read(admin: &Admin, asked: &Asked) -> Option<Response> {
     let answer = match action.unwrap_or_default() {
         b"query-attachments" => query_attachments(admin, asked),
         b"get-attachment" => get_attachment(admin, asked),
-        b"image-editor" if !edits(asked) => image_editor_panel(admin, asked),
+        b"image-editor" if !edits(asked) => Some(image_editor_panel(admin, asked)),
         b"imgedit-preview" => imgedit_preview(admin, asked),
         _ => return None,
     };
@@ -61,17 +61,16 @@ fn cache_buster(nanos: u32) -> u32 {
     nanos % 99_999 + 1
 }
 
-/// `wp_image_editor( $id, $note )` printed: its HTML, or `None` for an
-/// attachment that is not there and `Some(Err)` where it `die()`s with its
-/// message.
+/// `wp_image_editor( $id, $note )` printed: its HTML, or the message it
+/// `die()`s with, which an attachment that is not there gets too. Every
+/// caller has checked the attachment, so that case is never asked.
 pub(super) fn printed_editor(
     admin: &Admin,
     id: u64,
     note: Option<Note<'_>>,
-) -> Option<Result<String, &'static str>> {
-    admin
-        .full_post(id)
-        .map(|post| editor_of(admin, id, &post, note))
+) -> Result<String, &'static str> {
+    let post = admin.full_post(id);
+    post.map_or(Err(NO_IMAGE), |post| editor_of(admin, id, &post, note))
 }
 
 /// The thumbnail the editor's settings show, where a filter turns them on
@@ -142,15 +141,15 @@ fn editor_of(
 }
 
 /// `wp_ajax_image_editor()` with no change to make: the panel.
-fn image_editor_panel(admin: &Admin, asked: &Asked) -> Option<Response> {
+fn image_editor_panel(admin: &Admin, asked: &Asked) -> Response {
     let id = asked.post("postid").map_or(0, Value::to_int).unsigned_abs();
-    Some(match printed_editor(admin, id, None)? {
+    match printed_editor(admin, id, None) {
         Ok(html) => {
             let data = object(vec![("message", Value::Bool(false)), ("html", text(html))]);
             json(success(data).unwrap_or_default())
         }
         Err(message) => ajax_text(StatusCode::OK, HTML, message.into()),
-    })
+    }
 }
 
 /// `wp_ajax_imgedit_preview()`, past its checks: the image with the
@@ -551,7 +550,7 @@ fn image_fields(
         };
         let side = |key| size.get_str(key).map_or(0, Value::to_int);
         let (width, height) =
-            image_constrain_size_for_editor(reads, (side("width"), side("height")), name);
+            image_constrain_size_for_edit(reads, (side("width"), side("height")), name);
         let (width, height) = (Value::Int(width), Value::Int(height));
         let entry = object(vec![
             ("height", height.clone()),

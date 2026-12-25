@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# The test add-on: a second small extension that extends the test extension
+# through hooks, as Contact Form 7's and Elementor's add-ons extend their
+# parents (ADR 0035); built from source by ../build.sh addon, outside the
+# host's workspace, for wasm32-wasip2.
+[package]
+name = "hyscribe-ext-addon"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hyscribe-sdk = { path = "../../../hyscribe-sdk" }

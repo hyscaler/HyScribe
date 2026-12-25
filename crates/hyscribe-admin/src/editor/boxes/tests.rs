@@ -89,15 +89,21 @@ fn boxes_print_in_priority_order() {
     );
 }
 
-/// A box whose callback failed is left out of the markup and the script;
-/// no extension box leaves the script's lists empty.
+/// A box whose callback failed stays in the markup and the script with an
+/// empty body, as PHP lists it; no extension box leaves the script's lists
+/// empty.
 #[test]
-fn a_failed_box_is_left_out() {
+fn a_failed_box_keeps_an_empty_body() {
     let post = Post {
         id: 1,
         post_type: "post".into(),
         ..Post::default()
     };
+    let placed = place(&Role("e5boxesgone:administrator"), &post);
+    let gone = placed.iter().find(|b| b.id == "ext_box_gone").unwrap();
+    assert!(gone.inside.is_empty());
+    assert!(available_script(&placed).contains(r#"{"id":"ext_box_gone","title":"Ext Gone Box"}"#));
+    assert!(sortables(&placed, "side").contains(r#"id="ext_box_gone""#));
     assert!(place(&Role("administrator"), &post).is_empty());
     let none = available_script(&[]);
     assert!(none.contains(r#"{"side":[],"normal":[],"advanced":[]}"#));

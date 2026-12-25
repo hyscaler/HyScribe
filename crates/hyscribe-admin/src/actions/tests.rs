@@ -920,6 +920,35 @@ fn referers() {
     assert!(!link(target, Some(b"0")));
 }
 
+/// The block editor's `meta-box-loader` request is checked for its own
+/// nonce before `post.php`'s checks, for a post that exists and a request
+/// whose IDs agree; a mismatch is the checks' own.
+#[test]
+fn the_meta_box_loader_nonce_comes_first() {
+    let admin = role("administrator");
+    let update = nonce("update-post_1");
+    let status = |target: String, body: &str| outcome(&admin, &target, Some(body));
+    let base = "post.php?post=1&action=edit&meta-box-loader=1";
+    let body = format!("action=editpost&post_ID=1&{update}");
+    assert_eq!(
+        status(format!("{base}&meta-box-loader-nonce=bad"), &body),
+        Some(403)
+    );
+    assert_eq!(status(base.into(), &body), Some(403));
+    let good = format!("{base}&meta-box-loader-nonce=%nonce:meta-box-loader%");
+    assert_eq!(status(good, &body), Some(501));
+    // A post that is not there, and a mismatch, are the checks' own.
+    let form = "action=editpost&post_ID=99999";
+    let missing = status(
+        "post.php?post=99999&action=edit&meta-box-loader=1".into(),
+        form,
+    );
+    let plain = status("post.php?post=99999&action=edit".into(), form);
+    assert_eq!(missing, plain);
+    let differ = format!("{base}&meta-box-loader-nonce=bad");
+    assert_eq!(status(differ, "action=editpost&post_ID=2"), Some(400));
+}
+
 /// `admin-ajax.php` before the actions: the action given, and the user.
 #[test]
 fn ajax_shell() {

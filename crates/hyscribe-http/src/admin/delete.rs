@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use hyscribe_admin::actions::{self, Asked};
 use hyscribe_admin::admin_bar::BarSite;
+use hyscribe_admin::login::Site as LoginSite;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::{PageSite, Request};
 use hyscribe_admin::plugin_delete::{Confirm, ThemeConfirm, confirmation, theme_confirmation};
@@ -20,7 +21,7 @@ use hyscribe_kses::esc_html;
 use hyscribe_phpser::{Key, Value, json_encode, urlencode};
 use tokio::runtime::Handle;
 
-use super::{Admin, JSON, ajax_text, died, install::password_matches, served};
+use super::{Admin, JSON, ajax_text, died, install::password_matches, refused, served};
 use crate::BrowserInstall;
 
 /// The views `plugins.php` lets a request name.
@@ -74,10 +75,31 @@ fn referer(asked: &Asked, header: Option<&str>, origin: &str) -> Option<String> 
     given.or_else(|| header.map(String::from)).filter(own)
 }
 
-/// Deleting the plugins checked: the confirmation first, then, on its form
-/// with the user's password, each extension's `uninstall` and removal. The
-/// plugins that are active, not installed or named by a path that climbs
-/// are left out, as PHP leaves them out or sends the user back.
+/// A deletion the site answers itself while the switch is on.
+#[derive(Clone, Copy)]
+pub(super) enum Deletion {
+    Plugins,
+    Theme,
+}
+
+/// The deletion the request asks the screen `name` for, if it is one. A user
+/// who may not switch themes is shown the Themes screen, whatever the action.
+pub(super) fn asked_for(admin: &Admin, name: &str, asked: &Asked) -> Option<Deletion> {
+    match name {
+        "plugins" if actions::deletes_plugins(asked) => Some(Deletion::Plugins),
+        "themes" if actions::deletes_theme(asked) && admin.can("switch_themes") => {
+            Some(Deletion::Theme)
+        }
+        _ => None,
+    }
+}
+
+/// Deleting the plugins checked. Nothing before checks the user's right to it
+/// or the list's nonce, so both are checked here, then the confirmation comes
+/// first and, on its form with the user's password, each extension's
+/// `uninstall` and removal. The plugins that are active, not installed or named
+/// by a path that climbs are left out, as PHP leaves them out or sends the user
+/// back.
 pub(super) fn plugins(
     admin: &Admin,
     install: &BrowserInstall,
@@ -85,6 +107,9 @@ pub(super) fn plugins(
     request: &Request,
     client: Option<IpAddr>,
 ) -> Response {
+    if let Err(refusal) = actions::plugins_deletion(admin, asked) {
+        return refused(admin.reads.public(), refusal);
+    }
     let back = |query: &str| {
         let listed = listed(asked);
         let url = admin.admin_url(&format!("plugins.php?{query}{listed}"));
@@ -211,15 +236,11 @@ pub(super) async fn active_now(site: &crate::Site) -> Result<Vec<String>, String
     }
 }
 
-/// Whether the request is `plugins.php`'s deletion, which the site answers
-/// itself while the switch is on.
-pub(super) fn is_deletion(asked: &Asked) -> bool {
-    actions::deletes_plugins(asked)
-}
-
-/// What `themes.php?action=delete` answers where PHP would delete at once:
-/// the confirmation, then, on its form with the user's password, the removal
-/// of the installed theme, never the active one or its parent.
+/// What `themes.php?action=delete` answers where PHP would delete at once.
+/// Nothing before checks the theme's nonce or the user's right to it, so both
+/// are checked here, then the confirmation comes and, on its form with the
+/// user's password, the removal of the installed theme, never the active one or
+/// its parent.
 pub(super) fn theme(
     admin: &Admin,
     install: &BrowserInstall,
@@ -227,6 +248,9 @@ pub(super) fn theme(
     request: &Request,
     client: Option<IpAddr>,
 ) -> Response {
+    if let Err(refusal) = actions::theme_deletion(admin, asked) {
+        return refused(admin.reads.public(), refusal);
+    }
     let slug = asked.get("stylesheet").map(Value::to_php_string);
     let slug = String::from_utf8_lossy(&slug.unwrap_or_default()).into_owned();
     let themes = admin.site.installed_themes();
@@ -320,9 +344,4 @@ pub(super) fn theme_ajax(admin: &Admin, asked: &Asked) -> Response {
         (key("data"), data),
     ]);
     ajax_text(StatusCode::OK, JSON, json_encode(&body).unwrap_or_default())
-}
-
-/// Whether the request is `themes.php`'s deletion of a theme.
-pub(super) fn is_theme_deletion(asked: &Asked) -> bool {
-    actions::deletes_theme(asked)
 }

@@ -644,6 +644,12 @@ async fn only_who_may_switch_themes_switches_them() {
         );
         assert_eq!(stylesheet().await, was, "{nonce}");
     }
+    // A body naming the action the address does not skips no check.
+    let uri = "/hs-admin/themes?action=x&stylesheet=twentytwentyfour";
+    let form = Some(("application/x-www-form-urlencoded", "action=activate"));
+    let response = send(&site, "POST", uri, &cookies, form).await;
+    assert_eq!(response.status().as_u16(), 501);
+    assert_eq!(stylesheet().await, was);
     let response = ask(&nonce).await;
     assert_eq!(
         location(&response),

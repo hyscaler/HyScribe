@@ -74,6 +74,20 @@ pub(crate) fn items_route(name: &str) -> Option<String> {
     post_type(name).map(own_items_route)
 }
 
+/// [`items_route`] of a post type of the request's registrations: core's
+/// or an extension's shown in REST.
+pub(crate) fn items_route_of(context: &Context, name: &str) -> Option<String> {
+    let catalog = context.catalog();
+    let found = catalog
+        .types
+        .iter()
+        .find(|(key, _)| key.to_php_string() == name.as_bytes());
+    match found {
+        Some((_, fields @ Value::Array(_))) => Some(own_items_route(fields)),
+        _ => None,
+    }
+}
+
 /// The `edit_posts` capability of a post type shown in REST.
 fn edit_cap(fields: &Value) -> Option<String> {
     let cap = fields.get_path(&["capabilities", "edit_posts"])?;

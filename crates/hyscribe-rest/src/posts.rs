@@ -49,6 +49,7 @@ const KINDS: [Kind; 6] = [
 /// A post type an extension registered, as `/wp/v2/types` shows it. One is
 /// made for each distinct registration and kept for the process, as the
 /// routes of the other types are static.
+#[derive(Debug, PartialEq)]
 pub(crate) struct Own {
     name: String,
     base: String,
@@ -62,18 +63,6 @@ pub(crate) struct Own {
     excludes: &'static [(&'static str, &'static str)],
     taxonomies: &'static [(&'static str, &'static str)],
     pub(crate) properties: &'static crate::fields::Properties,
-}
-
-impl std::fmt::Debug for Own {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.name)
-    }
-}
-
-impl PartialEq for Own {
-    fn eq(&self, other: &Own) -> bool {
-        self.name == other.name
-    }
 }
 
 impl Eq for Own {}
@@ -110,7 +99,11 @@ fn kept(text: &str) -> &'static str {
 impl Own {
     /// The post type `name` with the fields `/wp/v2/types` shows, and its
     /// taxonomies shown in REST as (name, REST base).
-    fn of(name: &str, fields: &Value, taxonomies: Vec<(String, String)>) -> &'static Own {
+    pub(crate) fn of(
+        name: &str,
+        fields: &Value,
+        taxonomies: Vec<(String, String)>,
+    ) -> &'static Own {
         let mut known = OWN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -149,7 +142,6 @@ impl Own {
             ("password", &["edit"]),
             ("permalink_template", &["edit"]),
             ("generated_slug", &["edit"]),
-            ("class_list", shown),
         ];
         for (feature, property, contexts) in [
             ("title", "title", all),
@@ -171,6 +163,9 @@ impl Own {
             properties.push(("parent", all));
         }
         properties.push(("template", shown));
+        if fields.get_str("viewable") == Some(&Value::Bool(true)) {
+            properties.push(("class_list", shown));
+        }
         properties.extend(taxonomies.iter().map(|(_, base)| (*base, shown)));
         let excludes: Vec<(&'static str, &'static str)> = taxonomies
             .iter()

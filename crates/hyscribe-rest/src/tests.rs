@@ -87,15 +87,21 @@ const ROLES: [(&str, u64); 5] = [
 
 impl CapabilityData for Oracle {
     fn own_taxonomy_caps(&self, taxonomy: &str) -> Option<hyscribe_auth::caps::OwnCaps> {
-        let known = self
-            .registered
-            .iter()
-            .any(|item| matches!(item, Registered::Taxonomy { name, .. } if name == taxonomy));
-        known.then(|| hyscribe_auth::caps::OwnCaps {
-            manage_terms: "manage_categories".into(),
-            edit_terms: "manage_categories".into(),
-            delete_terms: "manage_categories".into(),
-            assign_terms: "edit_posts".into(),
+        let args = self.registered.iter().find_map(|item| match item {
+            Registered::Taxonomy { name, args, .. } if name == taxonomy => Some(args),
+            _ => None,
+        })?;
+        let cap = |name: &str, default: &str| {
+            args.get_path(&["capabilities", name])
+                .map_or(default.into(), |cap| {
+                    String::from_utf8_lossy(&cap.to_php_string()).into_owned()
+                })
+        };
+        Some(hyscribe_auth::caps::OwnCaps {
+            manage_terms: cap("manage_terms", "manage_categories"),
+            edit_terms: cap("edit_terms", "manage_categories"),
+            delete_terms: cap("delete_terms", "manage_categories"),
+            assign_terms: cap("assign_terms", "edit_posts"),
         })
     }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
@@ -283,7 +289,17 @@ impl Site for Oracle {
     /// under `/%postname%/`.
     fn comment_link(&self, comment: &Comment) -> String {
         let post = Site::post(self, comment.post_id);
+        let own = |post: &Post| {
+            site::OWN_TYPES
+                .get()
+                .iter()
+                .any(|kind| kind.name == post.post_type)
+        };
         let link = post.map_or(String::new(), |post| {
+            if own(&post) {
+                let link = hyscribe_render::permalinks::permalink(&self.fixture, &post);
+                return String::from_utf8_lossy(&link).into_owned();
+            }
             match (self.fixture.pretty, post.post_type.as_str()) {
                 (true, _) => format!("{SITE}/{}/", String::from_utf8_lossy(&post.name)),
                 (false, "page") => format!("{SITE}/?page_id={}", post.id),

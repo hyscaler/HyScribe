@@ -39,3 +39,16 @@ GET	/?rest_route=/wp/v2/ext_hidden/9806
 GET	/wp-json/wp/v2/ext-tickets/9801?context=edit	pretty
 GET	/wp-json/wp/v2/ext-tickets/9802?context=edit	pretty
 GET	/wp-json/wp/v2/ext_note/9805?context=edit	pretty
+GET	/?rest_route=/wp/v2/ext-tickets&_embed=author
+GET	/?rest_route=/wp/v2/ext-tickets/9801&_embed=author,replies
+GET	/?rest_route=/wp/v2/ext_private/9809
+GET	/?rest_route=/wp/v2/comments&post=9801
+GET	/?rest_route=/wp/v2/comments&post=9802
+GET	/?rest_route=/wp/v2/comments&post=9806
+GET	/?rest_route=/wp/v2/comments/9801
+GET	/?rest_route=/wp/v2/comments/9802
+GET	/?rest_route=/wp/v2/comments/9806
+GET	/?rest_route=/wp/v2/users/702
+GET	/?rest_route=/wp/v2/posts/1&context=edit
+GET	/wp-json/wp/v2/posts/1?context=edit	pretty
+GET	/wp-json/wp/v2/pages/2?context=edit	pretty

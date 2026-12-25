@@ -14,7 +14,7 @@ use crate::request::{Arg, Params, Sanitize, arg, collection_args, string_arg, ty
 use crate::response::{Response, RestError, int, list, object, paginate, text};
 use crate::schema::{Checked, parse_date, parse_list, prepare_value};
 use crate::terms::ids;
-use crate::types::{context_arg, items_route};
+use crate::types::context_arg;
 use crate::users::{avatar_urls, rfc3339};
 use crate::{Context, Endpoint};
 
@@ -924,7 +924,12 @@ fn links(context: &Context, response: &mut Response, comment: &Comment) {
         .then(|| context.site.post(comment.post_id))
         .flatten();
     if let Some((post, route)) = post
-        .and_then(|post| Some((items_route(&post.post_type)?, post)))
+        .and_then(|post| {
+            Some((
+                crate::types::items_route_of(context, &post.post_type)?,
+                post,
+            ))
+        })
         .map(|(route, post)| (post, route))
     {
         let up = context.rest_url(&format!("{route}/{}", post.id));

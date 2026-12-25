@@ -3,7 +3,7 @@
 //! `current_user_can()` inside an action, over what it reads through the
 //! action's `Write`, so it sees the action's own writes.
 
-use hyscribe_auth::caps::{CapPost, CapabilityData, TypeCaps, User};
+use hyscribe_auth::caps::{CapPost, CapabilityData, User};
 use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Meta, Write};
 use hyscribe_phpser::Value;
@@ -20,9 +20,6 @@ pub struct Caps {
     /// The post and its trashed status, if loaded.
     post: Option<(CapPost, Option<Vec<u8>>)>,
     constants: Constants,
-    /// The post types extensions registered, which `map_meta_cap()` reads
-    /// as it does core's.
-    types: Vec<(String, TypeCaps)>,
 }
 
 impl Caps {
@@ -73,25 +70,11 @@ impl Caps {
             capabilities,
             post: loaded,
             constants,
-            types: Vec::new(),
         })
     }
 
-    /// The same checks with the post types extensions registered, each with
-    /// its capabilities.
-    #[must_use]
-    pub fn with_types(mut self, types: Vec<(String, TypeCaps)>) -> Caps {
-        self.types = types;
-        self
-    }
-
-    /// The user, with the registered post types.
     fn current(&self) -> User {
-        let mut user = User::load(self, &self.prefix, self.user);
-        for (name, caps) in &self.types {
-            user.register_post_type(name, caps.clone());
-        }
-        user
+        User::load(self, &self.prefix, self.user)
     }
 
     /// `current_user_can( $cap, ...$args )`.

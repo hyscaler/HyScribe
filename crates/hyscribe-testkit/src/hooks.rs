@@ -99,6 +99,39 @@ pub fn recorded_printing<R>(
     (ran, recorder.fired())
 }
 
+/// A name and its registration's arguments.
+pub type Named = (String, Value);
+
+/// The post types and taxonomies a request's extensions registered, with
+/// no callback on any hook.
+struct Registered(Vec<Named>, Vec<Named>);
+
+impl Dispatch for Registered {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn post_types(&self) -> Vec<Named> {
+        self.0.clone()
+    }
+
+    fn taxonomies(&self) -> Vec<Named> {
+        self.1.clone()
+    }
+}
+
+/// The dispatcher of a request whose extensions registered `post_types` and
+/// `taxonomies`, which every capability check within it reads.
+pub fn registered(post_types: Vec<Named>, taxonomies: Vec<Named>) -> Arc<dyn Dispatch> {
+    Arc::new(Registered(post_types, taxonomies))
+}
+
 #[cfg(test)]
 mod tests {
     use hyscribe_model::hooks::{apply_filters, do_action};
@@ -123,6 +156,21 @@ mod tests {
             ("shown".to_string(), Value::Null, vec![Value::Int(7)])
         );
         assert_eq!(fired.len(), 2);
+    }
+
+    #[test]
+    fn registrations_are_the_thread_s() {
+        let types = vec![("ext_ticket".to_string(), Value::Int(1))];
+        let taxonomies = vec![("ext_kind".to_string(), Value::Int(2))];
+        let request = registered(types.clone(), taxonomies.clone());
+        scoped(&request, || {
+            assert_eq!(hyscribe_model::hooks::post_types(), types);
+            assert_eq!(hyscribe_model::hooks::taxonomies(), taxonomies);
+            do_action("act", &[]);
+            assert_eq!(apply_filters("kept", 3_i64, &[]), 3);
+        });
+        request.action("act", &[]);
+        assert_eq!(request.filter("kept", Value::Int(3), &[]), Value::Int(3));
     }
 
     #[test]

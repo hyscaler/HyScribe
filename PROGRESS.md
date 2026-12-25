@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**The capabilities of an extension's post types hold everywhere (2026-12-25).** Every capability check of a request, whoever makes it, knows the post types and taxonomies its extensions registered with their own capabilities: an editor without a type's capabilities neither reads nor changes its drafts, private and trashed posts through hs-admin, REST, the front end or an extension's own calls, and a role with only those capabilities is let in, compared with WordPress for eight users.
+
 **Bounds on what a theme's numbers cost (2026-12-25).** `paginate_links()` and the page number blocks visit only the numbers they print, so a huge total costs nothing, and a call for more links than a page can hold is refused. The page list filters are handed a page with a password without its content and excerpt.
 
 **Checks in the login, lost password and comment forms (2026-12-25).** A CAPTCHA or anti-spam extension prints a field in core's forms and refuses a submission: `login_form`, `lostpassword_form`, the Login/out block's `login_form_top`, `login_form_middle` and `login_form_bottom` print where PHP prints them, `authenticate` callbacks run among core's as refusals only (handed the username and an empty password, a refusal counting for no one in the login limits, a fault failing open), `lostpassword_post` and `lostpassword_errors` cross as the `WP_Error` and `WP_User`, and `pre_comment_on_post` lets an extension refuse a comment with a status from 400. The login screens hold the request's fields for extensions without a password, login or key. Checked against PHP in the test extension's `checks` state for a field shown and a right, a wrong and a missing answer on the three forms.

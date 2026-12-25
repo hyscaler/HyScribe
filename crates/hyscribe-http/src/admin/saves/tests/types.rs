@@ -62,6 +62,13 @@ pub(in crate::admin) fn registered() -> Vec<OwnType> {
     ]
 }
 
+/// The dispatcher of a request whose extension registered them, which the
+/// capability checks read.
+pub(in crate::admin) fn request() -> std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> {
+    let own = registered().into_iter().map(|own| (own.name, own.args));
+    hyscribe_testkit::hooks::registered(own.collect(), Vec::new())
+}
+
 /// The same as the admin shows them.
 pub(in crate::admin) fn shown() -> Vec<hyscribe_admin::own_types::OwnType> {
     registered()

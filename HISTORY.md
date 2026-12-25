@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The capabilities of an extension's post types hold everywhere
+
+- Loading a user's capabilities registers the post types of the request's extensions itself, so no caller can leave it out. Before, only hs-admin's screens and saves did, and a check made elsewhere (an extension's `auth::can`, its reads and status changes, the front end's private view) read a type with its own capabilities as one with a post's. Recorded against PHP in `reference/own-caps`
+- A post in the trash is checked by the status it was trashed from, as `map_meta_cap()` checks it, on the front end and in the login's reads too
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

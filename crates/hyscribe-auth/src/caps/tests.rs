@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use hyscribe_model::hooks::scoped;
 use hyscribe_phpser::Value;
+use hyscribe_testkit::hooks::registered;
 use hyscribe_testkit::unhex;
 
 use super::*;
@@ -81,14 +83,14 @@ struct Fixture {
     comments: Vec<(u64, u64)>,
     terms: Vec<(u64, String)>,
     constants: Vec<String>,
-    own: Option<(String, OwnCaps)>,
+}
+
+/// A name and its arguments as JSON, decoded.
+fn named(name: &str, args: &str) -> Vec<(String, Value)> {
+    vec![(name.into(), json_decode(args.as_bytes()).unwrap())]
 }
 
 impl CapabilityData for Fixture {
-    fn own_taxonomy_caps(&self, taxonomy: &str) -> Option<OwnCaps> {
-        let (name, caps) = self.own.as_ref()?;
-        (name == taxonomy).then(|| caps.clone())
-    }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         let found = self.options.iter().rev().find(|(n, _)| n == name);
         found.map(|(_, value)| value.clone())
@@ -442,45 +444,76 @@ fn filter_grants_come_from_others_or_the_user() {
 #[test]
 fn an_extension_s_taxonomy_maps_its_term_capabilities() {
     let mut data = fixture();
-    let own = |edit: &str, delete: &str| OwnCaps {
-        manage_terms: "manage_categories".into(),
-        edit_terms: edit.into(),
-        delete_terms: delete.into(),
-        assign_terms: "edit_posts".into(),
-    };
-    data.own = Some(("ext_brand".into(), own("manage_categories", "ext_nobody")));
     data.terms = vec![(5000, "ext_brand".into()), (5001, "ext_unknown".into())];
     let admin = User::load(&data, "wp_", 1);
-    let term = |id| [Value::Int(id)];
-    assert!(admin.has_cap(&data, "edit_term", &term(5000)));
-    assert!(!admin.has_cap(&data, "delete_term", &term(5000)));
-    assert!(admin.has_cap(&data, "assign_term", &term(5000)));
-    assert!(!admin.has_cap(&data, "edit_term", &term(5001)));
+    let may = |data: &Fixture, caps: &str, cap: &str, id| {
+        let args = format!(r#"{{"capabilities":{caps}}}"#);
+        let request = registered(Vec::new(), named("ext_brand", &args));
+        scoped(&request, || admin.has_cap(data, cap, &[Value::Int(id)]))
+    };
+    let own = r#"{"delete_terms":"ext_nobody","assign_terms":null}"#;
+    assert!(may(&data, own, "edit_term", 5000));
+    assert!(!may(&data, own, "delete_term", 5000));
+    assert!(may(&data, own, "assign_term", 5000));
+    assert!(!may(&data, own, "edit_term", 5001));
+    assert!(!admin.has_cap(&data, "edit_term", &[Value::Int(5000)]));
     data.options
         .push(("default_ext_brand".into(), b"5000".to_vec()));
-    data.own = Some((
-        "ext_brand".into(),
-        own("manage_categories", "manage_categories"),
-    ));
-    assert!(!admin.has_cap(&data, "delete_term", &term(5000)));
+    assert!(!may(&data, "{}", "delete_term", 5000));
     data.options.clear();
-    assert!(admin.has_cap(&data, "delete_term", &term(5000)));
-    assert_eq!(
-        taxonomy_cap_of(&data, "ext_brand", "edit_terms").as_deref(),
-        Some("manage_categories")
-    );
-    assert_eq!(
-        taxonomy_cap_of(&data, "category", "manage_terms").as_deref(),
-        Some("manage_categories")
-    );
-    assert_eq!(taxonomy_cap_of(&data, "ext_unknown", "edit_terms"), None);
-    assert_eq!(own("a", "b").get("bogus"), "");
-    assert_eq!(own("a", "b").get("manage_terms"), "manage_categories");
-    assert_eq!(own("a", "b").get("delete_terms"), "b");
+    assert!(may(&data, "{}", "delete_term", 5000));
     for cap in ["edit_term", "delete_term", "assign_term"] {
-        data.own = Some(("ext_brand".into(), own(cap, "manage_categories")));
-        assert!(!admin.has_cap(&data, "edit_term", &term(5000)));
+        let own = format!(r#"{{"edit_terms":"{cap}"}}"#);
+        assert!(!may(&data, &own, "edit_term", 5000));
     }
+}
+
+/// `WP_Taxonomy::set_props()`'s capabilities, the ones given over the rest.
+#[test]
+fn a_taxonomy_s_capabilities_are_the_given_and_core_s() {
+    let args = r#"{"capabilities":{"manage_terms":"a","delete_terms":"b"}}"#;
+    scoped(&registered(Vec::new(), named("ext_brand", args)), || {
+        for (name, cap) in [
+            ("manage_terms", "a"),
+            ("edit_terms", "manage_categories"),
+            ("delete_terms", "b"),
+            ("assign_terms", "edit_posts"),
+            ("bogus", ""),
+        ] {
+            assert_eq!(taxonomy_cap_of("ext_brand", name).as_deref(), Some(cap));
+        }
+        let core = taxonomy_cap_of("category", "manage_terms");
+        assert_eq!(core.as_deref(), Some("manage_categories"));
+        assert_eq!(taxonomy_cap_of("ext_unknown", "edit_terms"), None);
+    });
+    assert_eq!(taxonomy_cap_of("ext_brand", "edit_terms"), None);
+}
+
+/// A user loaded in a request knows the post types its extensions
+/// registered; without them a post of the type falls to core's capability.
+#[test]
+fn a_loaded_user_knows_the_request_s_post_types() {
+    let mut data = fixture();
+    let held = br#"a:2:{s:17:"edit_others_posts";b:1;s:12:"edit_tickets";b:1;}"#;
+    data.users.push((90_004, held.to_vec()));
+    data.posts.push(CapPost {
+        id: 9,
+        author: 1,
+        status: "draft".into(),
+        post_type: "ext_ticket".into(),
+        parent: 0,
+    });
+    let args = r#"{"capability_type":["ticket","tickets"],"map_meta_cap":true}"#;
+    let request = registered(named("ext_ticket", args), Vec::new());
+    let id = [Value::Int(9)];
+    let own = scoped(&request, || User::load(&data, "wp_", 90_004));
+    let unknown = User::load(&data, "wp_", 90_004);
+    for cap in ["edit_post", "read_post", "delete_post"] {
+        assert!(!own.has_cap(&data, cap, &id), "{cap}");
+        assert!(unknown.has_cap(&data, cap, &id), "{cap}");
+    }
+    let edit = own.type_cap("ext_ticket", "edit_posts");
+    assert_eq!(edit.as_deref(), Some("edit_tickets"));
 }
 
 #[test]

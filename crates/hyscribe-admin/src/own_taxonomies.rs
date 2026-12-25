@@ -4,6 +4,7 @@
 //! `WP_Taxonomy::set_props()` and `get_taxonomy_labels()`, with the
 //! capabilities and the menu they give a screen.
 
+use hyscribe_auth::caps::OwnCaps;
 use hyscribe_phpser::{Key, Value, is_empty_string, lookup, urlencode};
 
 use crate::text;
@@ -154,16 +155,11 @@ pub struct TaxonomyScreen {
 impl TaxonomyScreen {
     /// `register_taxonomy( $name, $object_types, $args )` in the admin.
     pub fn registered(name: &str, object_types: &[String], args: &Value) -> TaxonomyScreen {
+        let caps = OwnCaps::registered(args);
         let args = args.as_array().unwrap_or_default();
         let hierarchical = truthy(args, "hierarchical", false);
         let public = truthy(args, "public", true);
         let show_ui = truthy(args, "show_ui", public);
-        let caps = given(args, "capabilities")
-            .and_then(Value::as_array)
-            .unwrap_or_default();
-        let cap = |key: &str, default: &str| {
-            given(caps, key).map_or_else(|| default.into(), |cap| text(&cap.to_php_string()))
-        };
         TaxonomyScreen {
             name: name.into(),
             object_types: object_types.to_vec(),
@@ -179,10 +175,10 @@ impl TaxonomyScreen {
                     &value.to_php_string(),
                 ))),
             },
-            manage_terms: cap("manage_terms", "manage_categories"),
-            edit_terms: cap("edit_terms", "manage_categories"),
-            delete_terms: cap("delete_terms", "manage_categories"),
-            assign_terms: cap("assign_terms", "edit_posts"),
+            manage_terms: caps.manage_terms,
+            edit_terms: caps.edit_terms,
+            delete_terms: caps.delete_terms,
+            assign_terms: caps.assign_terms,
             default_term: truthy(args, "default_term", false),
             counter: given(args, "update_count_callback")
                 .filter(|callback| !callback.is_empty())

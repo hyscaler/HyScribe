@@ -195,21 +195,14 @@ fn registered(site: &dyn Acting, name: &str) -> Result<Option<PostType>, Error> 
     own.map(crate::extensions::write_type).transpose()
 }
 
-/// What `current_user_can()` reads in the action, with the post types the
-/// extensions registered and their capabilities, and the post `post` if
+/// What `current_user_can()` reads in the action, and the post `post` if
 /// there is one.
 pub(super) async fn load_caps(
     write: &mut Write<'_>,
     (asked, site): (&Asked<'_>, &dyn Acting),
     post: Option<u64>,
 ) -> Result<Caps, DbError> {
-    let types = site.registered_post_types();
-    let types = types
-        .iter()
-        .map(|own| (own.name.clone(), TypeCaps::registered(&own.args)))
-        .collect();
-    let caps = Caps::load(write, asked.user, post, site.constants()).await?;
-    Ok(caps.with_types(types))
+    Caps::load(write, asked.user, post, site.constants()).await
 }
 
 /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post

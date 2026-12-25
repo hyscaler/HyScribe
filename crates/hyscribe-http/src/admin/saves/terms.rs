@@ -400,7 +400,7 @@ pub(super) fn ajax_delete_tag<'a>(
         let name = String::from_utf8_lossy(&name);
         let own = acting.registered_taxonomies();
         // `get_term()` fails for a taxonomy not registered, or a term not in it.
-        let registered = taxonomy_cap_of(acting, &name, "delete_terms").is_some();
+        let registered = taxonomy_cap_of(&name, "delete_terms").is_some();
         let taxonomy = match registered {
             true => Some(written(name.as_bytes(), &own, None)?.0),
             false => None,

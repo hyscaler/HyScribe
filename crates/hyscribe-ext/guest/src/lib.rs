@@ -281,6 +281,7 @@ hyscribe_sdk::callbacks! {
         Accounts => accounts_round,
         AjaxAccount => ajax_account,
         AjaxDuplicate => ajax_duplicate,
+        AjaxMay => ajax_may,
         Keep => keep_round,
         Nothing => nothing,
         Gone => gone,
@@ -7897,6 +7898,27 @@ fn ajax_duplicate(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// `wp_ajax_ext_may`: what the person may do with the post `id`, whether the
+/// host reads it to them, and whether they may hold its comment of that ID.
+fn ajax_may(_: Vec<Value>) -> Answer {
+    let id = int(&posted("id").unwrap_or_default());
+    let post = [Value::Int(id as i64)];
+    let mut may = Vec::new();
+    for cap in ["edit_post", "read_post", "delete_post"] {
+        may.push((cap, auth::can(cap, &post)));
+    }
+    let read = context::get("get_post", &post).map_err(why)?;
+    may.push(("get_post", matches!(read, Value::Json(_))));
+    may.push(("set_status", match comments::set_status(id, "hold") {
+        Ok(_) => true,
+        Err(SdkError::Denied(_)) => false,
+        Err(other) => return Err(why(other)),
+    }));
+    let may: Vec<(&str, &str)> = may.iter().map(|&(name, may)| (name, if may { "true" } else { "false" })).collect();
+    hyscribe_sdk::ajax::wp_send_json(&json::object(&may), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
 /// The posts activation writes and edits while `ext_hooks` is `edits`, as
 /// the PHP plugin does: revisions, slugs, the trash and deletes.
 fn edit_posts() -> Result<(), SdkError> {
@@ -9621,6 +9643,8 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_account", Cb::AjaxAccount),
             ("wp_ajax_ext_duplicate", Cb::AjaxDuplicate),
             ("wp_ajax_nopriv_ext_duplicate", Cb::AjaxDuplicate),
+            ("wp_ajax_ext_may", Cb::AjaxMay),
+            ("wp_ajax_nopriv_ext_may", Cb::AjaxMay),
             ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
             ("wp_ajax_heartbeat", Cb::AjaxDie),

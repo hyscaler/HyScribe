@@ -6287,6 +6287,25 @@ $hyscribe_test_duplicate_ajax = function () {
 add_action( 'wp_ajax_ext_duplicate', $hyscribe_test_duplicate_ajax );
 add_action( 'wp_ajax_nopriv_ext_duplicate', $hyscribe_test_duplicate_ajax );
 
+// The Ajax action ext_may: what the person may do with a post and with the
+// comment of the same ID, a post read only where they may edit it, as the
+// host reads it to the extension.
+$hyscribe_test_may_ajax = function () {
+	$id  = absint( $_POST['id'] ?? 0 );
+	$may = array();
+	foreach ( array( 'edit_post', 'read_post', 'delete_post' ) as $cap ) {
+		$may[ $cap ] = current_user_can( $cap, $id );
+	}
+	$may['get_post']   = current_user_can( 'edit_post', $id );
+	$may['set_status'] = current_user_can( 'edit_comment', $id );
+	if ( $may['set_status'] ) {
+		wp_set_comment_status( $id, 'hold' );
+	}
+	wp_send_json( $may );
+};
+add_action( 'wp_ajax_ext_may', $hyscribe_test_may_ajax );
+add_action( 'wp_ajax_nopriv_ext_may', $hyscribe_test_may_ajax );
+
 function hyscribe_test_duplicate( $id, $status, $author ) {
 	$source = get_post( $id );
 	// A post the person may not edit answers as no post does.

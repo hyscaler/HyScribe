@@ -5931,6 +5931,7 @@ mod duplicates;
 mod form_checks;
 mod headers;
 mod lists;
+mod own_caps;
 mod terms;
 
 /// The Users screen's hooks and the `illegal_user_logins` filter of the test

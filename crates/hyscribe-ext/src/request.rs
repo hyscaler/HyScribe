@@ -1177,6 +1177,15 @@ impl hyscribe_model::hooks::Dispatch for Request {
         Request::action(self, hook, args);
     }
 
+    fn post_types(&self) -> Vec<(String, Value)> {
+        Request::post_types(self)
+    }
+
+    fn taxonomies(&self) -> Vec<(String, Value)> {
+        let own = Request::taxonomies(self).into_iter();
+        own.map(|own| (own.name, own.args)).collect()
+    }
+
     fn counted(&self, hook: &str, args: &[Value]) {
         self.0.count_action(hook, args);
     }

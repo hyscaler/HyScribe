@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
-use hyscribe_ext::CustomizeKind;
+use hyscribe_admin::assets::Assets;
+use hyscribe_ext::{AssetKind, CustomizeKind};
 use hyscribe_kses::{esc_html, sanitize_key};
 use hyscribe_phpser::{
     Key, Maybe, Value, absint, encode, is_serialized, json_decode, json_encode_localized,
@@ -31,10 +32,12 @@ use tokio::runtime::Handle;
 
 use crate::admin::customize::env::{directory_uris_of, support_args_of, support_in, supports_in};
 use crate::customize::chain;
-use crate::customize::settings::{self, Update};
+use crate::customize::settings::{self, Problem, Update};
 use crate::extensions::Running;
 use crate::login::LoginReads;
+use crate::reads::Reads;
 use crate::{Site, now, sending, viewer::Viewer};
+use partials::{Partial, Refresh};
 
 /// The settings one request previews, and the bytes of JSON it reads them from.
 const MAX_SETTINGS: usize = 1000;
@@ -42,6 +45,8 @@ const MAX_JSON: usize = 1 << 20;
 
 /// What the user needs to preview: `customize` maps to this.
 const CAPABILITY: &str = "edit_theme_options";
+
+pub(crate) mod partials;
 
 const ROBOTS: &str = "noindex, nofollow, noarchive";
 
@@ -129,7 +134,7 @@ pub(crate) struct Chrome {
     channel: Option<String>,
     stylesheet: String,
     dirty: Vec<String>,
-    validities: Vec<(String, Vec<String>)>,
+    validities: Vec<(String, Vec<Problem>)>,
     values: Vec<(String, Value)>,
     panels: Vec<(String, bool)>,
     sections: Vec<(String, bool)>,
@@ -137,6 +142,10 @@ pub(crate) struct Chrome {
     nonces: Vec<(&'static str, String)>,
     own: String,
     classic: bool,
+    /// The partials the user may refresh.
+    partials: Vec<Partial>,
+    /// Set for a request that asks for partials instead of the page.
+    refresh: Option<Refresh>,
 }
 
 /// What a request's manager keys say.
@@ -149,6 +158,8 @@ pub(crate) struct Asked {
     nonce: Option<Vec<u8>>,
     /// The request's path and query without the manager's keys.
     own: String,
+    /// The `partials` field of a form that asks for partials.
+    partials: Option<Option<Vec<u8>>>,
 }
 
 impl Asked {
@@ -167,6 +178,8 @@ impl Asked {
         };
         let raw = given("customize_changeset_uuid")?;
         let channel = given("customize_messenger_channel").map(|channel| sanitize_key(&channel));
+        let refresh = form.get_str("wp_customize_render_partials");
+        let refresh = refresh.is_some_and(|asked| post && !asked.is_empty());
         let theme = given("customize_theme").or_else(|| given("theme"));
         Some(Asked {
             uuid: sanitize_key(&raw),
@@ -178,6 +191,7 @@ impl Asked {
                 .then(|| posted("nonce").or_else(|| posted("customize_preview_nonce")))
                 .flatten(),
             own: own_url(uri),
+            partials: refresh.then(|| posted("partials")),
         })
     }
 }
@@ -311,6 +325,9 @@ fn frame_error(site: &Site, channel: &str, error: i64) -> String {
     )
 }
 
+/// The code of a problem that has none of its own.
+const INVALID: &str = "invalid_value";
+
 const VERSION: &str = include_str!("../../../wordpress/VERSION");
 
 fn text(text: &str) -> Value {
@@ -332,8 +349,8 @@ struct Prepared {
     applies: bool,
     /// The sanitized value of a valid posted one.
     value: Option<Value>,
-    /// The messages of the validation of a posted value.
-    invalid: Vec<String>,
+    /// What the validation of a posted value found.
+    invalid: Vec<Problem>,
     posted: bool,
     /// What the setting's own default is.
     default: Value,
@@ -341,18 +358,29 @@ struct Prepared {
     allowed: bool,
 }
 
-/// The values the request carries: the user's own changeset's, then the
-/// posted ones over them.
+/// What the request carries.
+struct Carried {
+    /// The user's own changeset's values, then the posted ones over them.
+    values: Vec<(String, Value)>,
+    /// The ids posted.
+    dirty: Vec<String>,
+    /// Whether its partials may render: the nonce is the user's, and the
+    /// changeset it names, if any, is too.
+    trusted: bool,
+}
+
 async fn carried(
     site: &Arc<Site>,
     asked: &Asked,
     viewer: &Arc<Viewer>,
     (stylesheet, found): (&str, Option<(u64, String)>),
-) -> Result<(Vec<(String, Value)>, Vec<String>), hyscribe_db::DbError> {
+) -> Result<Carried, hyscribe_db::DbError> {
     let mut values: Vec<(String, Value)> = Vec::new();
+    let mut foreign = false;
     if let Some((id, _)) = found.filter(|(_, status)| status != "trash") {
         let post = site.db.post(id).await?;
         let mine = post.filter(|post| post.author == viewer.seen.user);
+        foreign = mine.is_none();
         for entry in mine
             .map(|post| changeset_values(&post.content, stylesheet))
             .unwrap_or_default()
@@ -361,13 +389,18 @@ async fn carried(
         }
     }
     let mut dirty = Vec::new();
-    if verified(site, asked, viewer, stylesheet).await {
+    let verified = verified(site, asked, viewer, stylesheet).await;
+    if verified {
         for (id, value) in posted_values(asked.customized.as_deref().unwrap_or_default()) {
             dirty.push(id.clone());
             put(&mut values, (id, value));
         }
     }
-    Ok((values, dirty))
+    Ok(Carried {
+        values,
+        dirty,
+        trusted: verified && !foreign,
+    })
 }
 
 /// The values a changeset's JSON holds for this theme, at most
@@ -421,10 +454,10 @@ fn changeset_entry(id: &str, params: &Value, stylesheet: &str) -> Option<(String
     (!setting.is_empty() && owner == stylesheet).then(|| (setting.to_string(), value))
 }
 
-/// Whether the posted `customized` may be used: the form was posted, and its
-/// nonce is the user's for previewing or saving this theme.
+/// Whether what the form posts may be used: its nonce is the user's for
+/// previewing or saving this theme.
 async fn verified(site: &Arc<Site>, asked: &Asked, viewer: &Arc<Viewer>, stylesheet: &str) -> bool {
-    let Some(nonce) = asked.nonce.clone().filter(|_| asked.customized.is_some()) else {
+    let Some(nonce) = asked.nonce.clone() else {
         return false;
     };
     let (site, handle, now) = (Arc::clone(site), Handle::current(), now());
@@ -449,13 +482,15 @@ async fn prepare(
     viewer: &Arc<Viewer>,
     (stylesheet, found): (&str, Option<(u64, String)>),
 ) -> Result<Overlay, hyscribe_db::DbError> {
-    let (values, dirty) = carried(site, asked, viewer, (stylesheet, found)).await?;
+    let carried = carried(site, asked, viewer, (stylesheet, found)).await?;
+    let (values, trusted) = (carried.values, carried.trusted);
+    let order: Vec<String> = values.iter().map(|(id, _)| id.clone()).collect();
     let mut chrome = Chrome {
         uuid: asked.uuid.clone(),
         autosaved: asked.autosaved,
         channel: asked.channel.clone(),
         stylesheet: stylesheet.to_string(),
-        dirty,
+        dirty: carried.dirty,
         validities: Vec::new(),
         values: Vec::new(),
         panels: Vec::new(),
@@ -467,6 +502,11 @@ async fn prepare(
             .running
             .as_ref()
             .is_some_and(|running| running.theme.is_classic()),
+        partials: Vec::new(),
+        refresh: asked
+            .partials
+            .clone()
+            .map(|partials| Refresh { partials, trusted }),
     };
     if site.running.is_some() {
         crate::extensions::customize_register();
@@ -474,13 +514,23 @@ async fn prepare(
     let (held, handle) = (Arc::clone(site), Handle::current());
     let (viewer, own) = (Arc::clone(viewer), stylesheet.to_string());
     let job = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
-        settings(&held, &viewer, handle, (&own, values))
+        let prepared = settings(&held, &viewer, handle.clone(), (&own, values));
+        let mut partials = partials::registered(held.running.as_ref());
+        partials.retain(|partial| {
+            let capability = partial.capability.as_deref();
+            capability.is_none_or(|name| viewer.can_now(&held, handle.clone(), name, 0))
+        });
+        (prepared, partials)
     }));
-    let Ok(prepared) = job.await else {
+    let Ok((prepared, mut partials)) = job.await else {
         return Ok(Overlay::new(HashMap::new(), chrome, Vec::new(), None));
     };
     let laid = lay(site, stylesheet, &prepared, &mut chrome);
     chrome.values = laid.shown;
+    partials.retain(|partial| partials::permitted(partial, &chrome));
+    chrome.partials = partials;
+    let at = |id: &String| order.iter().position(|posted| posted == id);
+    chrome.validities.sort_by_key(|(id, _)| at(id));
     Ok(Overlay::new(laid.options, chrome, laid.patch, laid.css))
 }
 
@@ -509,8 +559,9 @@ fn nonces(site: &Site, viewer: &Viewer, stylesheet: &str) -> Vec<(&'static str, 
 
 /// What core's settings read of the site while a preview checks them.
 struct Front<'a> {
-    site: &'a Site,
+    site: &'a Arc<Site>,
     running: Option<&'a Running>,
+    handle: Handle,
 }
 
 impl Front<'_> {
@@ -544,8 +595,20 @@ impl settings::Reads for Front<'_> {
         )
     }
 
-    fn attachment(&self, _: u64) -> Option<settings::Attachment> {
-        None
+    fn attachment(&self, id: u64) -> Option<settings::Attachment> {
+        use hyscribe_render::site::Site as _;
+        let reads = Reads::new(self.site, self.handle.clone());
+        let post = reads
+            .post(id)
+            .filter(|post| post.post_type == "attachment")?;
+        let file = reads.post_meta(id, "_wp_attached_file").unwrap_or_default();
+        let size = self.site.uploads.as_ref();
+        let size = size.and_then(|uploads| uploads.file_size(&file).flatten());
+        Some(settings::Attachment {
+            mime: post.mime_type,
+            file: String::from_utf8_lossy(&file).into_owned(),
+            size: size.unwrap_or(0),
+        })
     }
 }
 
@@ -553,7 +616,7 @@ impl settings::Reads for Front<'_> {
 /// `update()` stores or removes, and the header image, which `update()`
 /// leaves to its data.
 fn previewable(core: &settings::Core) -> bool {
-    core.id == "header_image" || matches!(core.update, Update::Store | Update::RemoveMod)
+    core.id == "header_image" || core.update != Update::Nothing
 }
 
 /// What `sanitize_option()` makes of a previewed option, as PHP's preview
@@ -587,7 +650,11 @@ fn settings(
     if let Some(running) = running {
         theme_settings(site, running, viewer, &handle, &values, &mut prepared);
     }
-    let front = Front { site, running };
+    let front = Front {
+        site,
+        running,
+        handle: handle.clone(),
+    };
     let chain = chain::Site {
         reads: &front,
         running,
@@ -618,9 +685,12 @@ fn settings(
             kind: core.kind_name().to_string(),
             core: Some(core),
             applies: true,
-            value: value.filter(|value| allowed && !matches!(value, Value::Array(_))),
-            invalid: problems.into_iter().map(|(_, message)| message).collect(),
-            posted: given.is_some(),
+            value: value.filter(|value| {
+                let array = matches!(value, Value::Array(_));
+                allowed && (!array || core.update == Update::HeaderImage)
+            }),
+            invalid: problems,
+            posted: given.is_some_and(|value| *value != Value::Null),
             default: core.default_value(&front),
             allowed,
         });
@@ -673,13 +743,15 @@ fn theme_settings(
             .iter()
             .find(|(id, _)| id == setting.key())
             .map(|(_, value)| value);
-        let invalid = given
-            .map(|value| setting.validate(request, value))
-            .unwrap_or_default();
+        let coded = |message: String| (INVALID.to_string(), message);
+        let invalid = given.map_or_else(Vec::new, |value| setting.validate(request, value));
+        let mut invalid: Vec<Problem> = invalid.into_iter().map(coded).collect();
         let clean = given.filter(|_| invalid.is_empty());
-        let value = clean
-            .map(|value| setting.sanitize(request, value.clone()))
-            .filter(|value| *value != Value::Null);
+        let value = clean.map(|value| setting.sanitize(request, value.clone()));
+        if value == Some(Value::Null) {
+            invalid.push(coded("Invalid value.".into()));
+        }
+        let value = value.filter(|value| *value != Value::Null);
         let kind = setting.kind();
         let (base, _) = split(setting.key());
         let applies = match kind.as_str() {
@@ -695,7 +767,7 @@ fn theme_settings(
             applies,
             value: value.filter(|_| can && supported),
             invalid,
-            posted: given.is_some(),
+            posted: given.is_some_and(|value| *value != Value::Null),
             default: setting.default_value(),
             // An option the theme does not own is neither read nor shown.
             allowed: can && supported && (applies || kind_is_not_option),
@@ -901,6 +973,38 @@ fn object(entries: Vec<(&str, Value)>) -> Value {
     )
 }
 
+/// What each posted value's validation found, as
+/// `prepare_setting_validity_for_js()` gives it: `true` for a valid one, else
+/// the messages of each code.
+fn validities(chrome: &Chrome) -> Value {
+    let notes = |problems: &[Problem]| {
+        let mut codes: Vec<(Key, Vec<&str>)> = Vec::new();
+        for (code, message) in problems {
+            let code = Key::String(code.clone().into_bytes());
+            match codes.iter_mut().find(|(held, _)| *held == code) {
+                Some((_, messages)) => messages.push(message),
+                None => codes.push((code, vec![message])),
+            }
+        }
+        let note = |messages: Vec<&str>| {
+            object(vec![
+                ("message", text(&messages.join(" "))),
+                ("data", Value::Null),
+            ])
+        };
+        let codes = codes.into_iter();
+        Value::Array(codes.map(|(code, said)| (code, note(said))).collect())
+    };
+    let validities = chrome.validities.iter().map(|(id, problems)| {
+        let validity = match problems.is_empty() {
+            true => Value::Bool(true),
+            false => notes(problems),
+        };
+        (Key::String(id.clone().into_bytes()), validity)
+    });
+    Value::Array(validities.collect())
+}
+
 /// `customize_preview_settings()`'s data: the manager's keys for the frame.
 fn settings_json(site: &Site, chrome: &Chrome) -> String {
     let home = format!("{}/", site.home);
@@ -908,21 +1012,6 @@ fn settings_json(site: &Site, chrome: &Chrome) -> String {
         .split_once("://")
         .map_or(home.as_str(), |(_, rest)| rest);
     let host = host.split('/').next().unwrap_or_default();
-    let validity = |(id, messages): &(String, Vec<String>)| {
-        let notes = messages.iter().map(|message| {
-            let note = object(vec![("message", text(message))]);
-            (Key::String(b"invalid".to_vec()), note)
-        });
-        let valid = Value::Array(notes.take(1).collect());
-        (
-            Key::String(id.clone().into_bytes()),
-            if messages.is_empty() {
-                Value::Bool(true)
-            } else {
-                valid
-            },
-        )
-    };
     let nonces = chrome
         .nonces
         .iter()
@@ -975,10 +1064,7 @@ fn settings_json(site: &Site, chrome: &Chrome) -> String {
         ("activePanels", pairs(&chrome.panels)),
         ("activeSections", pairs(&chrome.sections)),
         ("activeControls", pairs(&chrome.controls)),
-        (
-            "settingValidities",
-            Value::Array(chrome.validities.iter().map(validity).collect()),
-        ),
+        ("settingValidities", validities(chrome)),
         ("nonce", object(nonces)),
         (
             "l10n",
@@ -1045,6 +1131,36 @@ const LOADING_STYLE: &str = "\t\t<style>
 \t\t</style>
 ";
 
+/// The scripts of the preview, for the page's own footer to print among
+/// the theme's.
+const SCRIPTS: [&str; 2] = ["customize-preview", "customize-selective-refresh"];
+
+/// The scripts of the preview `document` has not printed, for a page with
+/// no footer of the theme's.
+fn scripts(site: &Site, document: &str) -> String {
+    let printed: Vec<String> = document
+        .split("<script")
+        .skip(1)
+        .filter_map(|tag| {
+            tag.split('>')
+                .next()?
+                .split_once("id=\"")?
+                .1
+                .split_once('"')
+        })
+        .filter_map(|(id, _)| Some(id.strip_suffix("-js")?.to_string()))
+        .collect();
+    let mut assets = Assets::new();
+    SCRIPTS
+        .iter()
+        .for_each(|script| assets.enqueue_script(script));
+    assets.scripts_done(&printed);
+    let urls = LoginReads::new(site, Handle::current(), now());
+    let mut html = assets.print_head_scripts(&urls);
+    html.extend(assets.print_footer_scripts(&urls));
+    String::from_utf8_lossy(&html).into_owned()
+}
+
 /// The preview's own markup in a page: `noindex` among the robots, the
 /// loading style and stylesheet in the head, and the scripts and settings
 /// before the body ends.
@@ -1057,18 +1173,13 @@ pub(crate) fn dress(site: &Site, document: String) -> String {
     let head = format!(
         "<link rel='stylesheet' id='customize-preview-css' href='{siteurl}/wp-includes/css/customize-preview.min.css?ver={version}' media='all' />\n{LOADING_STYLE}"
     );
-    let scripts = format!(
-        concat!(
-            "<script id=\"jquery-core-js\" src=\"{u}/wp-includes/js/jquery/jquery.min.js?ver=3.7.1\"></script>\n",
-            "<script id=\"jquery-migrate-js\" src=\"{u}/wp-includes/js/jquery/jquery-migrate.min.js?ver=3.6.0\"></script>\n",
-            "<script id=\"underscore-js\" src=\"{u}/wp-includes/js/underscore.min.js?ver=1.13.8\"></script>\n",
-            "<script id=\"customize-base-js\" src=\"{u}/wp-includes/js/customize-base.min.js?ver={v}\"></script>\n",
-            "<script id=\"customize-preview-js\" src=\"{u}/wp-includes/js/customize-preview.min.js?ver={v}\"></script>\n",
-        ),
-        u = siteurl,
-        v = version,
-    );
-    let foot = format!("{scripts}{}", settings_script(site, overlay.chrome()));
+    let scripts = scripts(site, &document);
+    let foot = [
+        scripts,
+        settings_script(site, overlay.chrome()),
+        partials::exports(overlay.chrome()),
+    ]
+    .concat();
     let document = noindex(document);
     let mut document = insert_before(document, "</head>", &head);
     // A page whose theme prints no closing tag still gets the scripts.
@@ -1149,6 +1260,10 @@ pub(crate) fn go_live(site: &Site) {
     }
     if let Some(running) = &site.running {
         running.theme.forget_mods();
+        for script in SCRIPTS {
+            // A script of core's is always queued.
+            let _ = running.theme.enqueue(AssetKind::Script, script);
+        }
     }
 }
 

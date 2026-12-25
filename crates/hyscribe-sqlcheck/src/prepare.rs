@@ -33,6 +33,14 @@ pub(crate) enum Fill {
     Number(String),
 }
 
+impl Fill {
+    fn len(&self) -> usize {
+        match self {
+            Fill::Text(text) | Fill::Number(text) => text.len(),
+        }
+    }
+}
+
 impl Prepared {
     /// A query given without `prepare`.
     pub fn raw(sql: &str) -> Result<Prepared, Refused> {
@@ -51,13 +59,7 @@ impl Prepared {
 
     /// The bytes of the text and of the values together.
     pub(crate) fn sizes(&self) -> (usize, usize) {
-        let values = self
-            .fills
-            .iter()
-            .map(|fill| match fill {
-                Fill::Text(text) | Fill::Number(text) => text.len(),
-            })
-            .sum();
+        let values = self.fills.iter().map(Fill::len).sum();
         (self.text.len(), values)
     }
 }
@@ -318,6 +320,7 @@ fn simple_placeholder(query: &[u8], at: usize) -> Option<(Option<usize>, u8, usi
 fn vsprintf(query: &[u8], args: &[Escaped]) -> Result<Prepared, Refused> {
     let mut text = Vec::with_capacity(query.len());
     let mut fills = Vec::new();
+    let mut size = 0;
     let mut next_arg = 0;
     let mut i = 0;
     while let Some(&byte) = query.get(i) {
@@ -344,7 +347,13 @@ fn vsprintf(query: &[u8], args: &[Escaped]) -> Result<Prepared, Refused> {
             Some((args.get(index)?, kind))
         });
         let (arg, kind) = conversion.ok_or_else(|| invalid("a conversion has no argument"))?;
-        fills.push(fill(arg, kind)?);
+        let value = fill(arg, kind)?;
+        // A query may name one argument again and again.
+        size += value.len();
+        if size > MAX_VALUES {
+            return Err(invalid("the query or its arguments are too long"));
+        }
+        fills.push(value);
         let mut marker = [0; 4];
         text.extend_from_slice(MARKER.encode_utf8(&mut marker).as_bytes());
     }
@@ -484,6 +493,22 @@ mod tests {
         assert_eq!(
             prepare("SELECT %s", &[Value::Array(Vec::new())]).map(|p| p.fills),
             Ok(vec![Fill::Text(String::new())])
+        );
+    }
+
+    /// The values a query names again and again take no more than those of a
+    /// query may.
+    #[test]
+    fn a_value_named_again_counts_again() {
+        let named = |times: usize| {
+            let mut args = vec![Value::Null; times];
+            args[0] = Value::String(vec![b'x'; 1 << 20]);
+            prepare(&"%1$s ".repeat(times), &args).map(|prepared| prepared.sizes().1)
+        };
+        assert_eq!(named(16), Ok(MAX_VALUES));
+        assert_eq!(
+            named(17),
+            Err(invalid("the query or its arguments are too long"))
         );
     }
 

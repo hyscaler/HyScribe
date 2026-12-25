@@ -336,6 +336,12 @@ impl RenderSite for Reads<'_> {
         running.map_or_else(Vec::new, |running| running.request.block_template_parts())
     }
 
+    fn extension_hosts(&self) -> Vec<Vec<u8>> {
+        let home = self.option("home").unwrap_or_default();
+        let theme = self.extension_theme();
+        theme.map_or_else(Vec::new, |theme| theme.hosts(&home))
+    }
+
     fn extension_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {
         let theme = self.extension_theme();
         theme.map_or_else(Vec::new, Theme::styles)

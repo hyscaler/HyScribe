@@ -1850,6 +1850,19 @@ impl Theme {
             .unwrap_or_default()
     }
 
+    /// The other sites the scripts and styles in the queues come from, for
+    /// the site at `home`.
+    pub(crate) fn hosts(&self, home: &[u8]) -> Vec<Vec<u8>> {
+        let state = lock(&self.0);
+        let registered = registered_styles(&state.assets);
+        let queued = state.style_queue.iter();
+        let styles = queued.filter_map(|handle| registered.get(&handle[..]));
+        let styles = styles.map(|(_, asset)| &asset.src[..]);
+        let scripts = state.scripts.queued_sources();
+        let scripts = scripts.iter().map(String::as_str);
+        hyscribe_render::head::hints::unique_hosts(scripts.chain(styles), home)
+    }
+
     /// An extension's `context` call (SDK 0.6) on the page being rendered,
     /// a post read only of a type `readable` accepts: the conditional tags
     /// and values as the theme's tags answer them, and the functions that

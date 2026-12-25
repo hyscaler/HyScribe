@@ -629,6 +629,13 @@ impl Assets {
         found
     }
 
+    /// `$src` of each script in the queue that has one, then of each style.
+    pub fn queued_sources(&self) -> Vec<String> {
+        let kinds = [&self.scripts, &self.styles].into_iter();
+        let items = kinds.flat_map(|kind| kind.queue.iter().filter_map(|h| kind.item(h)));
+        items.filter_map(|item| item.src.clone()).collect()
+    }
+
     /// `print_admin_styles()`, and `print_late_styles()` after it.
     pub fn print_admin_styles(&mut self, urls: &dyn Urls) -> Vec<u8> {
         let mut out = Vec::new();

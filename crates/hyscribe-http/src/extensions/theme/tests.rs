@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use hyscribe_config::Database;
+use hyscribe_render::head::hints::resource_hints;
 use hyscribe_write::themes::write_theme_mods;
 use sqlx::{Connection, Executor};
 
@@ -8219,7 +8220,8 @@ fn queued_as(theme: &Theme, calls: &str) {
 }
 
 /// `wp_style_is()` and `wp_dequeue_style()` see a style enqueued before the
-/// page as one enqueued on it, and what a queued style needs is enqueued.
+/// page as one enqueued on it, what a queued style needs is enqueued, and
+/// the other sites of what is queued are hinted.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_style_queue_answers_before_a_page_as_on_it() {
     let (site, request) = hello_page("/").await;
@@ -8227,7 +8229,7 @@ async fn the_style_queue_answers_before_a_page_as_on_it() {
         let mut cases = 0;
         for line in QUEUE.lines() {
             let fields: Vec<&str> = line.split('\t').collect();
-            let &[name, calls, enqueued, ..] = fields.as_slice() else {
+            let &[name, calls, enqueued, hints, screen] = fields.as_slice() else {
                 panic!("{line}");
             };
             for on_page in [false, true] {
@@ -8254,6 +8256,19 @@ async fn the_style_queue_answers_before_a_page_as_on_it() {
                         assert_eq!(is, Ok(Value::Bool(php == "1")), "{name} {handle} {on_page}");
                     }
                 }
+                // The same hints on a page and on an admin screen, whose
+                // styles PHP prints after them.
+                let hosts = theme.hosts(b"http://127.0.0.1");
+                let printed = resource_hints(&hosts, ("wp_head", 2));
+                let printed = String::from_utf8(printed).unwrap();
+                let php = |hex| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+                assert_eq!(printed, php(hints), "{name} {on_page}");
+                assert!(php(screen).starts_with(&printed), "{name}");
+                assert_eq!(
+                    php(screen).matches("dns-prefetch").count(),
+                    printed.matches("dns-prefetch").count(),
+                    "{name}"
+                );
             }
             cases += 1;
         }

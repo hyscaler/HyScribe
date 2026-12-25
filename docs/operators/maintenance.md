@@ -61,7 +61,7 @@ hyscribe/hyscribe service start
 
 4. Read the log (`./hyscribe service log`) for the new version and any `writes refused:` or `cron:` line
 
-HyScribe never alters WordPress tables on start, so there is no migration to run, and rolling back is extracting the old archive the same way. A version below v0.2.5 cannot use the plugin registry: v0.2.5 changed the registry's key list to a single root key, so the older binary does not verify it. Install plugins from local signed files there, and keep `registry/` out of the way (it is safe to delete) until you are back on v0.2.5 or later.
+HyScribe never alters WordPress tables on start, so there is no migration to run, and rolling back is extracting the old archive the same way. Below v0.2.9, a plugin whose permissions were decided on v0.2.9 or later does not run until its approval is back: with the service stopped, put back the `hyscribe/plugins/` folder of a backup made before the update, or deactivate and activate the plugin on the old version, which approves everything it asks for. Its settings and data stay in both cases. A version below v0.2.5 cannot use the plugin registry: v0.2.5 changed the registry's key list to a single root key, so the older binary does not verify it. Install plugins from local signed files there, and keep `registry/` out of the way (it is safe to delete) until you are back on v0.2.5 or later.
 
 A built in `hyscribe update` command does not exist yet.
 

@@ -546,12 +546,6 @@ impl Theme {
         lock(&self.0).content_width.map_or(0, i64::from)
     }
 
-    /// Whether the active theme is an extension, `wp_is_block_theme()`'s
-    /// opposite.
-    pub(crate) fn is_classic(&self) -> bool {
-        lock(&self.0).classic
-    }
-
     /// The request's query has `_locale=user`.
     pub(crate) fn ask_user_locale(&self) {
         lock(&self.0).user_locale = true;

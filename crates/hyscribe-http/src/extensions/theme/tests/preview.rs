@@ -830,6 +830,40 @@ async fn menu_previews_are_php_s() {
     assert_eq!(format!("none\t{}", shown(&page)), stored);
 }
 
+/// A block theme's navigation shows the previewed menu where the site has no
+/// navigation post, and the post it would make of it is not stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_previewed_menu_makes_no_navigation_post() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = block_world().await;
+    let writer = hyscribe_db::Writer::open(&world.db, hyscribe_config::Mode::Primary).await;
+    let mut site = (*world.site).clone().with_writer(writer.unwrap());
+    // The oracle's pages decline the fallback this is about.
+    site.hooks = Arc::new(());
+    let world = World {
+        site: Arc::new(site),
+        ..world
+    };
+    let admin = world.login("admin").await;
+    let nonce = nonce_of(&world.site, &admin, 1, "preview-customize_twentytwentyfive").await;
+    let unsaved = r#"{"nav_menu[-5]":{"name":"Unsaved"},"nav_menu_item[-6]":{"type":"custom","title":"Unsaved link","url":"http://example.test/unsaved","nav_menu_term_id":-5}}"#;
+    let label = "<span class=\"wp-block-navigation-item__label\">Unsaved link</span>";
+    let page = page_of(world.preview_at("x=1", &admin, unsaved, &nonce).await).await;
+    assert!(page.contains(label), "{page}");
+    let db = hyscribe_db::Db::connect(&world.db).await.unwrap();
+    let posts = hyscribe_model::PostQuery {
+        post_types: vec!["wp_navigation".into()],
+        limit: 5,
+        ..Default::default()
+    };
+    assert_eq!(db.posts(&posts).await.unwrap(), []);
+    let page = page_of(world.get("/", "").await).await;
+    assert!(!page.contains(label), "{page}");
+    let made = db.posts(&posts).await.unwrap();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].title, b"Main");
+}
+
 /// What PHP answers each request of `reference/customize-preview/cases.list`
 /// with: the status, the preview's headers, the refusal and the value the
 /// page prints, `reference/customize-preview/golden.sh`.

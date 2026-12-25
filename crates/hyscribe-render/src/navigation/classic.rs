@@ -85,7 +85,7 @@ fn fallback_menu(site: &dyn Site) -> Option<Term> {
     }
     let slugged = || menus.iter().find(|menu| menu.slug == b"primary");
     // The most recently created: the highest ID.
-    let newest = || menus.iter().max_by_key(|menu| menu.id);
+    let newest = || menus.iter().max_by_key(|menu| menu.id.cast_signed());
     primary_location(site, &all).or_else(|| slugged().or_else(newest).cloned())
 }
 

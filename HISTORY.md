@@ -6,6 +6,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - The settings `nav_menu_locations[...]`, `nav_menu[...]` and `nav_menu_item[...]` are saved over the Menus screen's own writes, in the order PHP's nested saves run, and laid over the menus a previewed page prints
 - Decided against PHP: `nav_menu_item[N]` set to `false` deletes a menu item only. PHP deletes any post with that ID, whoever asks, so a user who may edit the theme's options could delete a page they may not
+- Decided against PHP: a preview on a block theme without a navigation post shows the fallback but does not store it. PHP stores the post it makes of the unsaved menu, which every visitor then sees
 
 ## 2026-12-25: The Customizer's preview
 

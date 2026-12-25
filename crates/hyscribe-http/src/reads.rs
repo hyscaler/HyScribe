@@ -371,7 +371,10 @@ impl RenderSite for Reads<'_> {
     }
 
     fn insert_navigation_fallback(&self, title: &[u8], name: &[u8], content: &[u8]) {
-        write(self.site, self, Write::Navigation(title, name, content));
+        // A previewed menu's would store what is not saved.
+        if !self.site.previewed_live() {
+            write(self.site, self, Write::Navigation(title, name, content));
+        }
     }
 
     /// Written once: not when the mods keep -1, and not without a name for

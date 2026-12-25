@@ -1336,3 +1336,34 @@ async fn unattached_switch_actions_are_counted_once() {
     let counted = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
     assert_eq!(counted, ["switch_theme", "after_switch_theme"]);
 }
+
+/// `remove_theme_mod()` drops the one mod, leaves the others, does nothing
+/// for a mod that is not set, and deletes the theme's option when none is
+/// left.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_mod_is_removed_as_php_removes_it() {
+    rolled_back(async |write| {
+        let mods = async |write: &mut Write<'_>| {
+            get_option(write, "theme_mods_twentytwentyfive")
+                .await
+                .unwrap()
+        };
+        delete_option(write, "theme_mods_twentytwentyfive")
+            .await
+            .unwrap();
+        remove_theme_mod(write, FIVE, "ghost").await.unwrap();
+        assert_eq!(mods(write).await, Value::Bool(false));
+        set_theme_mod(write, FIVE, "keep", Value::Int(1))
+            .await
+            .unwrap();
+        set_theme_mod(write, FIVE, "drop", Value::Int(2))
+            .await
+            .unwrap();
+        remove_theme_mod(write, FIVE, "drop").await.unwrap();
+        let kept = Value::Array(vec![(key("keep"), Value::Int(1))]);
+        assert_eq!(mods(write).await, kept);
+        remove_theme_mod(write, FIVE, "keep").await.unwrap();
+        assert_eq!(mods(write).await, Value::Bool(false));
+    })
+    .await;
+}

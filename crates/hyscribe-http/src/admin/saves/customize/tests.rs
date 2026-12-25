@@ -972,8 +972,8 @@ async fn core_settings_read_the_site_as_a_save_does() {
     });
     let reading = Reading(&admin);
     assert_eq!(reading.option("blogname"), Value::Bool(false));
-    assert_eq!(reading.supports(&["x"]), admin.theme_supports("x"));
-    assert!(!Acting::theme_supports(&admin, "custom-units"));
+    assert!(!reading.supports(&["x"]));
+    assert!(!reading.supports(&["custom-units"]));
     let units = hyscribe_ext::ThemeCall::AddSupport("custom-units".into(), Vec::new());
     rig.site
         .running
@@ -982,9 +982,7 @@ async fn core_settings_read_the_site_as_a_save_does() {
         .theme
         .answer(&units)
         .unwrap();
-    assert!(admin.theme_supports("custom-units"));
     assert!(reading.supports(&["custom-units"]));
-    assert!(Acting::theme_supports(&admin, "custom-units"));
     assert!(!reading.supports(&["custom-header", "video"]));
     assert_eq!(
         reading.support("custom-header", "width"),
@@ -995,7 +993,7 @@ async fn core_settings_read_the_site_as_a_save_does() {
     // A site with no extensions runs none and supports nothing.
     let bare = crate::admin::saves::tests::unread::Unread::default();
     assert!(Acting::running(&bare).is_none());
-    assert!(!Acting::theme_supports(&bare, "custom-logo"));
+    assert_eq!(bare.theme_support_args("custom-logo"), Value::Bool(false));
 }
 
 fn word(text: &str) -> Value {
@@ -1116,6 +1114,24 @@ async fn the_data_overrides_customized() {
     assert!(rig.send(&mut conn, 1, &post).await.is_ok());
     assert_eq!(stored(&rig.db, "blogname").await.unwrap(), "Data");
     assert_eq!(stored(&rig.db, "blogdescription").await.unwrap(), "Tagline");
+}
+
+/// A setting whose `update()` stores nothing leaves no theme mod behind, and
+/// a publish still stores its siblings.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_that_updates_nothing_stores_nothing() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"blogname":{"value":"Kept"},"active_theme":{"value":"twentytwentyone"}}"#;
+    assert!(
+        rig.send(&mut conn, 1, &publishing(85, data, &[]))
+            .await
+            .is_ok()
+    );
+    assert_eq!(stored(&rig.db, "blogname").await.unwrap(), "Kept");
+    let mods = stored(&rig.db, "theme_mods_hyscribe-theme").await;
+    assert!(!mods.unwrap_or_default().contains("active_theme"));
 }
 
 /// A site with no extensions saves core's settings alone.

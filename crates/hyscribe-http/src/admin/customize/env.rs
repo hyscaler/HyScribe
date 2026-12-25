@@ -454,7 +454,8 @@ impl Env for Admin<'_> {
             return String::new();
         }
         let options = hyscribe_admin::posts::page_options(&pages, selected);
-        hyscribe_admin::settings::pages_dropdown(name, &options)
+        let name = hyscribe_kses::esc_attr(name.as_bytes());
+        hyscribe_admin::settings::pages_dropdown(&name, &options)
     }
 
     fn has_pages(&self) -> bool {

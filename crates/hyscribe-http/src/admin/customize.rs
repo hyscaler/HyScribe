@@ -192,7 +192,10 @@ pub(super) fn lock_target(admin: &Admin, get: &Value) -> Option<u64> {
         return None;
     }
     let given = requested(get).ok()?;
-    loaded(admin, given).1.map(|changeset| changeset.id)
+    loaded(admin, given)
+        .1
+        .filter(|changeset| changeset.editable)
+        .map(|changeset| changeset.id)
 }
 
 /// `get_bloginfo( 'name', 'display' )` of an option's text.

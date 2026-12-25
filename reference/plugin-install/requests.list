@@ -30,3 +30,12 @@ x30on	POST update.php?action=upload-plugin pluginzip=@%work%/hyscribe-forms.zip	
 x30on	POST update.php?action=upload-plugin pluginzip=@%work%/hyscribe-forms.zip	administrator
 x30on	POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/hyscribe-forms.hyx	administrator
 x30on	POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/hyscribe-forms.zip	administrator
+x30over	POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/forms-0.2.0.zip	administrator
+x30over	POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/forms-0.4.0.zip	administrator
+x30over	update.php?action=upload-plugin&package=%package%&overwrite=update-plugin&_wpnonce=%nonce:plugin-upload%	administrator
+x30over	POST update.php?action=upload-theme _wpnonce=%nonce:theme-upload% themezip=@%work%/theme-0.0.9.zip	administrator
+x30over	POST update.php?action=upload-theme _wpnonce=%nonce:theme-upload% themezip=@%work%/theme-0.2.0.zip	administrator
+x30over	update.php?action=upload-theme&package=%package%&overwrite=update-theme&_wpnonce=%nonce:theme-upload%	administrator
+x30over	POST update.php?action=upload-theme themezip=@%work%/theme-0.2.0.zip	administrator
+x30over	POST update.php?action=upload-theme _wpnonce=%nonce:theme-upload% themezip=@%work%/theme-0.2.0.zip	editor
+x30over	POST update.php?action=upload-theme _wpnonce=%nonce:theme-upload% themezip=@%work%/hyscribe-forms.hyx	administrator

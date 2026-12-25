@@ -325,14 +325,7 @@ impl One<'_> {
                 chosen.version
             ));
         }
-        // A running plugin that the update would stop: a mandatory item of
-        // the new version its decisions do not keep approved (ADR 0032).
-        let running = installed.filter(|installed| installed.approved);
-        let kept = running.map(|installed| decisions::kept_through(installed, &manifest));
-        let stops: Vec<String> = kept.map_or_else(Vec::new, |kept| {
-            let mandatory = items::mandatory(&manifest);
-            mandatory.difference(&kept).cloned().collect()
-        });
+        let stops = installed.map_or_else(Vec::new, |installed| stops(installed, &manifest));
         if !stops.is_empty() && !allow.new_grants {
             return Err(format!(
                 "{name} {} requires {}, not approved, so it would stop; --allow-new-grants installs it, and it runs again once they are approved",
@@ -347,6 +340,17 @@ impl One<'_> {
             manifest,
         })
     }
+}
+
+/// What would stop the running plugin `installed` once `new` replaced it: the
+/// mandatory items of `new` its decisions do not keep approved (ADR 0032).
+/// Nothing stops one that does not run.
+pub(crate) fn stops(installed: &Installed, new: &Manifest) -> Vec<String> {
+    if !installed.approved {
+        return Vec::new();
+    }
+    let kept = decisions::kept_through(installed, new);
+    items::mandatory(new).difference(&kept).cloned().collect()
 }
 
 /// A package downloaded from the registry and verified, not yet installed.

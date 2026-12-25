@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use hyscribe_ext::origin;
+use hyscribe_ext::{decisions, origin};
 use hyscribe_testkit::minisign::{Key, key_list, sign_keys};
 use hyscribe_testkit::registry::Served;
 
@@ -62,7 +62,15 @@ impl Test {
     async fn upload_signed(&self, user: u64, bytes: &[u8], file: &[u8]) -> Result<Staged, String> {
         let remote = self.reach.then(|| self.remote());
         let site = self.site();
-        stage_upload(remote.as_ref(), &site, &self.trusted, user, (bytes, file)).await
+        stage_upload(
+            remote.as_ref(),
+            &site,
+            &self.trusted,
+            user,
+            (bytes, file),
+            (Kind::Plugin, &any),
+        )
+        .await
     }
 
     async fn install(&self, user: u64, sha256: &str) -> Result<Manifest, String> {
@@ -85,6 +93,11 @@ impl Test {
         let folder = self.home().join("plugins/hyscribe-test");
         origin::read(&folder).unwrap().unwrap().text()
     }
+}
+
+/// A check that refuses nothing.
+fn any(_: &Installed, _: &Hyx) -> Result<(), String> {
+    Ok(())
 }
 
 fn claim(bytes: &[u8], version: &str) -> String {
@@ -157,9 +170,9 @@ async fn an_upload_is_staged_then_installed() {
             .is_file()
     );
     let again = test.upload(2, &bytes, 7).await.unwrap_err();
-    assert!(
-        again.starts_with("hyscribe-test is already installed;"),
-        "{again}"
+    assert_eq!(
+        again,
+        "hyscribe-test 0.1.0 is installed and 0.1.0 is not newer; an older version is installed only on the server"
     );
 }
 
@@ -528,4 +541,338 @@ fn the_index_lists_plugins_for_a_linked_sdk() {
         listed(&index),
         [("both", newest, "0.2.0"), ("old", oldest, "0.1.0")]
     );
+}
+
+/// The test theme's package at `version`, its manifest changed by `edit`.
+fn theme(version: &str, edit: (&str, &str)) -> Vec<u8> {
+    let manifest = include_str!("../../../hyscribe-ext/guest/theme/hyscribe.ext.toml")
+        .replace("version = \"0.1.0\"", &format!("version = \"{version}\""))
+        .replace(edit.0, edit.1);
+    hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest.as_bytes(), true),
+        ("extension.wasm", crate::tests::guest::theme(), true),
+        ("public/", b"", false),
+        ("public/style.css", b"/*\nTheme Name: T\n*/", false),
+    ])
+}
+
+/// No change of a manifest.
+const SAME: (&str, &str) = ("\0", "");
+
+impl Test {
+    /// Stages `bytes` of `kind` at `version`, signed by key `seed`.
+    async fn stage_over(
+        &self,
+        kind: Kind,
+        (bytes, version, seed): (&[u8], &str, u8),
+        check: Check<'_>,
+    ) -> Result<Staged, String> {
+        let id = match kind {
+            Kind::Plugin => "hyscribe-test",
+            Kind::Theme => "hyscribe-theme",
+        };
+        let claim = claim(bytes, version).replace("hyscribe-test", id);
+        let file = Key(seed).sign(bytes, &claim);
+        let remote = self.reach.then(|| self.remote());
+        let sent = (bytes, file.as_bytes());
+        let site = self.site();
+        let choice = (kind, check);
+        stage_upload(remote.as_ref(), &site, &self.trusted, 1, sent, choice).await
+    }
+
+    async fn replace(
+        &self,
+        kind: Kind,
+        sha256: &str,
+        check: Check<'_>,
+    ) -> Result<Manifest, String> {
+        let remote = self.reach.then(|| self.remote());
+        let site = self.site();
+        let choice = (kind, check);
+        replace_staged(remote.as_ref(), &site, &self.trusted, (1, sha256), choice).await
+    }
+
+    /// Installs `bytes` of `kind` as the commands do.
+    fn put(&self, kind: Kind, bytes: &[u8], vouch: Vouch<'_>) {
+        let folder = folder(self.home(), kind);
+        let packages = self.home().join("packages");
+        let folders = (folder.as_path(), packages.as_path());
+        match kind {
+            Kind::Plugin => installed::install(folders, bytes, vouch),
+            Kind::Theme => installed::install_theme(folders, bytes, vouch, &[]),
+        }
+        .unwrap();
+    }
+
+    /// The extension of `kind` installed.
+    fn there(&self, kind: Kind) -> Installed {
+        let id = match kind {
+            Kind::Plugin => "hyscribe-test",
+            Kind::Theme => "hyscribe-theme",
+        };
+        installed::read(&folder(self.home(), kind), id, kind).unwrap()
+    }
+}
+
+/// A newer upload by the same signer waits beside what it replaces, then
+/// replaces it with its SHA-256, decisions kept, for a plugin and a theme.
+#[tokio::test]
+async fn an_upload_replaces_what_is_installed() {
+    let test = Test::new().await;
+    for (kind, old, new) in [
+        (Kind::Plugin, package("0.1.0", ""), package("0.2.0", "")),
+        (Kind::Theme, theme("0.1.0", SAME), theme("0.2.0", SAME)),
+    ] {
+        let id = match kind {
+            Kind::Plugin => "hyscribe-test",
+            Kind::Theme => "hyscribe-theme",
+        };
+        let signature = |seed: u8| {
+            let claim = claim(&old, "0.1.0").replace("hyscribe-test", id);
+            Key(seed).sign(&old, &claim)
+        };
+        let keys = [7, 11].map(|seed| PublicKey::parse(&Key(seed).public()).unwrap());
+        // By the same trusted key, or by the registry's keys for either way
+        // the registry signed it.
+        for (signer, key, seed) in [
+            (Signer::Trusted, &keys[0], 7),
+            (Signer::Registry, &keys[1], 11),
+            (Signer::Signed, &keys[1], 11),
+        ] {
+            let file = signature(seed);
+            test.put(kind, &old, Vouch::Signed(signer, key, file.as_bytes()));
+            match kind {
+                Kind::Plugin => approve(&test.there(kind)),
+                Kind::Theme => installed::approve(&test.there(kind)).unwrap(),
+            }
+            let sent = (new.as_slice(), "0.2.0", seed);
+            let staged = test.stage_over(kind, sent, &any).await.unwrap();
+            assert_eq!(staged.over.unwrap().manifest.version, "0.1.0");
+            let style: &[u8] = match kind {
+                Kind::Plugin => b"",
+                Kind::Theme => b"/*\nTheme Name: T\n*/",
+            };
+            assert_eq!(staged.style, style);
+            assert_eq!(test.there(kind).manifest.version, "0.1.0");
+            let done = test.replace(kind, &staged.sha256, &any).await.unwrap();
+            assert_eq!((done.id.as_str(), done.version.as_str()), (id, "0.2.0"));
+            let there = test.there(kind);
+            assert!(there.approved, "{id} runs on");
+            assert_eq!(there.manifest.version, "0.2.0");
+            let origin = origin::read(&there.folder).unwrap().unwrap().text();
+            assert!(origin.contains(&staged.sha256), "{origin}");
+            assert!(test.staged().is_empty());
+            let again = test.replace(kind, &staged.sha256, &any).await.unwrap_err();
+            assert!(again.starts_with("no package waits"), "{again}");
+            fs::remove_dir_all(&there.folder).unwrap();
+        }
+    }
+}
+
+/// Every decision of `installed` approved.
+fn approve(installed: &Installed) {
+    let every = hyscribe_ext::items::of(&installed.manifest);
+    let asked = decisions::Asked {
+        approve: &every,
+        refuse: &Default::default(),
+        seen: None,
+        user: 0,
+        at: decisions::now(),
+    };
+    let plugins = installed.folder.parent().unwrap();
+    decisions::decide(plugins, &installed.manifest.id, asked).unwrap();
+}
+
+/// Another signer, an unsigned install, a version not newer, another plugin
+/// file and permissions that would stop what runs: each refused when staged,
+/// and again when it changed while the package waited.
+#[tokio::test]
+async fn a_replacement_is_refused_before_and_after_it_waits() {
+    let mut test = Test::new().await;
+    let trusted = PublicKey::parse(&Key(8).public()).unwrap();
+    test.trusted.push(trusted.clone());
+    let key = PublicKey::parse(&Key(7).public()).unwrap();
+    let (old, new) = (package("0.1.0", ""), package("0.2.0", ""));
+    let file = Key(7).sign(&old, &claim(&old, "0.1.0"));
+    let ours = Vouch::Signed(Signer::Trusted, &key, file.as_bytes());
+    let not_theirs = "the hyscribe-test installed was not signed by who signed this package, so it is replaced only on the server";
+
+    // Staged over a good install, which then changes.
+    test.put(Kind::Plugin, &old, ours);
+    let sent = (new.as_slice(), "0.2.0", 7);
+    let staged = test.stage_over(Kind::Plugin, sent, &any).await.unwrap();
+    test.put(Kind::Plugin, &old, Vouch::Unsigned);
+    let refused = test.replace(Kind::Plugin, &staged.sha256, &any).await;
+    assert_eq!(refused.unwrap_err(), not_theirs);
+    assert!(test.staged().is_empty());
+    assert_eq!(test.there(Kind::Plugin).manifest.version, "0.1.0");
+    let refused = test.stage_over(Kind::Plugin, sent, &any).await;
+    assert_eq!(refused.unwrap_err(), not_theirs);
+    let origin = test.home().join("plugins/hyscribe-test/origin.txt");
+    fs::write(&origin, "x").unwrap();
+    assert!(test.stage_over(Kind::Plugin, sent, &any).await.is_err());
+    fs::remove_file(&origin).unwrap();
+    let refused = test.stage_over(Kind::Plugin, sent, &any).await;
+    assert_eq!(refused.unwrap_err(), not_theirs);
+
+    // Another trusted key, or the registry's, over a trusted key's.
+    let file = Key(7).sign(&old, &claim(&old, "0.1.0"));
+    test.put(
+        Kind::Plugin,
+        &old,
+        Vouch::Signed(Signer::Trusted, &key, file.as_bytes()),
+    );
+    for seed in [8, 11] {
+        let sent = (new.as_slice(), "0.2.0", seed);
+        let refused = test.stage_over(Kind::Plugin, sent, &any).await;
+        assert_eq!(refused.unwrap_err(), not_theirs, "{seed}");
+    }
+    // A key that vouches as the registry's is no trusted key of its id.
+    let there = test.there(Kind::Plugin);
+    let refused = replaceable(&there, &there.manifest, (Signer::Signed, &key.id()));
+    assert_eq!(refused.unwrap_err(), not_theirs);
+    // A trusted key's over the registry's.
+    let file = Key(11).sign(&old, &claim(&old, "0.1.0"));
+    let registry = PublicKey::parse(&Key(11).public()).unwrap();
+    test.put(
+        Kind::Plugin,
+        &old,
+        Vouch::Signed(Signer::Registry, &registry, file.as_bytes()),
+    );
+    let refused = test.stage_over(Kind::Plugin, sent, &any).await;
+    assert_eq!(refused.unwrap_err(), not_theirs);
+
+    // Older, and another plugin file.
+    let file = Key(7).sign(&new, &claim(&new, "0.2.0"));
+    test.put(
+        Kind::Plugin,
+        &new,
+        Vouch::Signed(Signer::Trusted, &key, file.as_bytes()),
+    );
+    let refused = test
+        .stage_over(Kind::Plugin, (&old, "0.1.0", 7), &any)
+        .await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "hyscribe-test 0.2.0 is installed and 0.1.0 is not newer; an older version is installed only on the server"
+    );
+    let there = test.there(Kind::Plugin);
+    let mut moved = there.manifest.clone();
+    moved.version = "0.3.0".into();
+    moved.replaces = Some("other/other.php".into());
+    let refused = replaceable(&there, &moved, (Signer::Trusted, &key.id()));
+    assert_eq!(
+        refused.unwrap_err(),
+        "hyscribe-test 0.3.0 stands in for another plugin file, so it is installed only on the server"
+    );
+}
+
+/// What would stop a running plugin or theme is refused; one that does not
+/// run is replaced, its permissions decided when it is approved.
+#[tokio::test]
+async fn a_replacement_does_not_stop_what_runs() {
+    let test = Test::new().await;
+    let key = PublicKey::parse(&Key(7).public()).unwrap();
+    let old = package("0.1.0", "");
+    let file = Key(7).sign(&old, &claim(&old, "0.1.0"));
+    let ours = Vouch::Signed(Signer::Trusted, &key, file.as_bytes());
+    test.put(Kind::Plugin, &old, ours);
+    let more = package("0.2.0", "other_option!");
+    let sent = (more.as_slice(), "0.2.0", 7);
+    test.stage_over(Kind::Plugin, sent, &any).await.unwrap();
+    approve(&test.there(Kind::Plugin));
+    let sha = signature::sha256(&more);
+    let refused = test.replace(Kind::Plugin, &sha, &any);
+    assert_eq!(
+        refused.await.unwrap_err(),
+        "hyscribe-test 0.2.0 would stop, as it requires capabilities.options:other_option; it is installed only on the server"
+    );
+    // One more it can do without is no reason to stop.
+    let more = package("0.2.0", "other_option");
+    let sent = (more.as_slice(), "0.2.0", 7);
+    test.stage_over(Kind::Plugin, sent, &any).await.unwrap();
+
+    let old = theme("0.1.0", SAME);
+    let claimed = claim(&old, "0.1.0").replace("hyscribe-test", "hyscribe-theme");
+    let file = Key(7).sign(&old, &claimed);
+    let ours = Vouch::Signed(Signer::Trusted, &key, file.as_bytes());
+    test.put(Kind::Theme, &old, ours);
+    let more = theme(
+        "0.2.0",
+        ("\"wp_footer\"", "\"wp_footer\", \"wp_body_open\""),
+    );
+    let sent = (more.as_slice(), "0.2.0", 7);
+    test.stage_over(Kind::Theme, sent, &any).await.unwrap();
+    installed::approve(&test.there(Kind::Theme)).unwrap();
+    let sha = signature::sha256(&more);
+    let refused = test.replace(Kind::Theme, &sha, &any);
+    assert_eq!(
+        refused.await.unwrap_err(),
+        "hyscribe-theme 0.2.0 would stop, as it requires permissions other than those approved; it is installed only on the server"
+    );
+    assert_eq!(test.there(Kind::Theme).manifest.version, "0.1.0");
+}
+
+/// A theme that is not there is not installed, the kinds are not mixed, the
+/// site's own check is asked twice, a registry package that waits replaces
+/// nothing, and neither does a new package or one with another SHA-256.
+#[tokio::test]
+async fn a_replacement_replaces_only_its_own_kind() {
+    let test = Test::new().await;
+    let new = theme("0.2.0", SAME);
+    let sent = (new.as_slice(), "0.2.0", 7);
+    let refused = test.stage_over(Kind::Theme, sent, &any).await.unwrap_err();
+    assert!(
+        refused.starts_with("hyscribe-theme is not installed: "),
+        "{refused}"
+    );
+    let plugin = package("0.2.0", "");
+    let refused = test
+        .stage_over(Kind::Theme, (&plugin, "0.2.0", 7), &any)
+        .await;
+    assert_eq!(refused.unwrap_err(), installed::PLUGIN_PACKAGE);
+
+    let key = PublicKey::parse(&Key(7).public()).unwrap();
+    let old = theme("0.1.0", SAME);
+    let claimed = claim(&old, "0.1.0").replace("hyscribe-test", "hyscribe-theme");
+    let file = Key(7).sign(&old, &claimed);
+    let ours = Vouch::Signed(Signer::Trusted, &key, file.as_bytes());
+    test.put(Kind::Theme, &old, ours);
+    let no: Check<'_> = &|old, new| {
+        let (old, new) = (&old.manifest.version, &new.manifest.version);
+        Err(format!("{new} not over {old}"))
+    };
+    let refused = test.stage_over(Kind::Theme, sent, no).await;
+    assert_eq!(refused.unwrap_err(), "0.2.0 not over 0.1.0");
+    assert!(test.staged().is_empty());
+    let sha = signature::sha256(&new);
+    test.stage_over(Kind::Theme, sent, &any).await.unwrap();
+    let refused = test.replace(Kind::Theme, &sha, no).await;
+    assert_eq!(refused.unwrap_err(), "0.2.0 not over 0.1.0");
+    test.stage_over(Kind::Theme, sent, &any).await.unwrap();
+    let refused = test.replace(Kind::Plugin, &sha, &any).await;
+    assert_eq!(refused.unwrap_err(), installed::THEME_PACKAGE);
+    test.stage_over(Kind::Theme, sent, &any).await.unwrap();
+    let refused = test.replace(Kind::Theme, &"0".repeat(64), &any).await;
+    assert!(
+        refused
+            .unwrap_err()
+            .starts_with("the package waiting is not"),
+    );
+    assert_eq!(test.there(Kind::Theme).manifest.version, "0.1.0");
+
+    let staged = test.upload(1, &package("0.1.0", ""), 7).await.unwrap();
+    assert!(staged.over.is_none());
+    let refused = test.replace(Kind::Plugin, &staged.sha256, &any).await;
+    assert_eq!(refused.unwrap_err(), "hyscribe-test is not installed");
+    let remote = test.remote();
+    let site = test.site();
+    let staged = stage_registry(&remote, &site, 1, "hyscribe-test").await;
+    let sha = staged.unwrap().sha256;
+    let refused = test.replace(Kind::Plugin, &sha, &any);
+    assert_eq!(
+        refused.await.unwrap_err(),
+        "only an uploaded package replaces what is installed"
+    );
+    assert!(test.staged().is_empty());
 }

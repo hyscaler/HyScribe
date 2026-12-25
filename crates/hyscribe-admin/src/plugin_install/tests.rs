@@ -548,3 +548,130 @@ fn the_update_pages_say_what_is_offered_and_done() {
     assert!(stopped.contains("<p>no &lt;way&gt;</p>\n<p>Plugin update failed.</p>"));
     assert!(!stopped.contains("Plugin installation failed."));
 }
+
+/// A package over an installed plugin or theme gets PHP's comparison, and
+/// each page of a theme is under Themes, as PHP's.
+#[test]
+fn a_package_over_an_installed_one_is_compared_as_php_does() {
+    let path = "/hs-admin/update";
+    let canonical = format!("{SITE}{path}");
+    let request = request(&canonical, path, &BROWSER);
+    let page = |came, heading: &str, said: &Said| {
+        let role = Role("x30on:administrator");
+        let Answer::Page(page) = update(&role, &request, (came, heading), said) else {
+            panic!("not a page");
+        };
+        page
+    };
+    let texts = |values: [&str; 3]| values.map(str::to_string);
+    let replacing = |old: [&str; 3], new: [&str; 3]| Replacing {
+        waiting: Waiting {
+            name: "ours 0.4.0".into(),
+            signed: "is uploaded, signed by us".into(),
+            asks: vec!["Options: <a>".into()],
+            sha256: "ab".into(),
+        },
+        versions: (texts(old), texts(new)),
+    };
+    let part = |page: &str, from: &str, to: &str| {
+        let (_, rest) = page.split_once(from).unwrap();
+        format!("{from}{}", rest.split_once(to).unwrap().0)
+    };
+    // PHP's rows after the author name what a PHP package requires.
+    let author = "<tr><td class=\"name-label\">Author</td>";
+    let heading = "<h2 class=\"update-from-upload-heading\">";
+    for (kind, came, zip, row, parent) in [
+        (
+            "plugin",
+            Came::Upload("forms-0.4.0.zip"),
+            "pluginzip=@%work%/forms-0.4.0.zip",
+            "Plugin",
+            "menu-plugins",
+        ),
+        (
+            "theme",
+            Came::UploadTheme("theme-0.2.0.zip"),
+            "themezip=@%work%/theme-0.2.0.zip",
+            "Theme",
+            "menu-appearance",
+        ),
+    ] {
+        let recorded =
+            format!("POST update.php?action=upload-{kind} _wpnonce=%nonce:{kind}-upload% {zip}");
+        let php = golden("x30over", &recorded, "administrator");
+        let table = part(&php, heading, author);
+        let cells: Vec<&str> = table.split("<td>").skip(1).collect();
+        let cell = |at: usize| cells[at].split("</td>").next().unwrap();
+        let over = replacing([cell(0), cell(2), ""], [cell(1), cell(3), "Us <b>"]);
+        let ours = page(came, "", &Said::Replacing(&over));
+        assert_eq!(part(&ours, heading, author), table);
+        assert_eq!(
+            part(&ours, "<title>", "</title>"),
+            part(&php, "<title>", "</title>")
+        );
+        assert_eq!(part(&ours, "<h1>", "</h1>"), part(&php, "<h1>", "</h1>"));
+        let notice = "<p class=\"update-from-upload-notice\">";
+        assert_eq!(part(&ours, notice, "</p>"), part(&php, notice, "</p>"));
+        let menu = |page: &str| {
+            let (before, _) = page.split_once(&format!("id=\"{parent}\">")).unwrap();
+            before.rsplit_once("<li class=\"").unwrap().1.to_string()
+        };
+        assert!(menu(&ours).contains("wp-menu-open"), "{kind}");
+        assert_eq!(menu(&ours), menu(&php));
+        for part in [
+            "<td>-</td><td class=\"warning\">Us &lt;b&gt;</td></tr></tbody></table>",
+            "<li>Options: &lt;a&gt;</li>",
+            &format!("update?action=overwrite-{kind}\">"),
+            &format!("value=\"%nonce:overwrite-{kind}%\""),
+            &format!("_wpnonce=%nonce:{kind}-upload-cancel-overwrite%"),
+            "name=\"package\" value=\"ab\"",
+        ] {
+            assert!(ours.contains(part), "{part}\n{ours}");
+        }
+        // The same name and author, and another version, is no warning.
+        let same = replacing(["A", "1", "Us"], ["A", "2", "Us"]);
+        assert!(!page(came, "", &Said::Replacing(&same)).contains("class=\"warning\""));
+        let other = replacing(["A", "1", "Us"], ["B", "2", "Us"]);
+        assert!(
+            page(came, "", &Said::Replacing(&other)).contains("<td class=\"warning\">B</td></tr>")
+        );
+        let came = match kind {
+            "theme" => Came::UpdateTheme,
+            _ => Came::Update,
+        };
+        let done = page(came, "ours 0.4.0", &Said::Updated("a\nb"));
+        let link = format!("hs-admin/{kind}s\" target=\"_parent\">Go to {row}s page</a>");
+        for part in [
+            &format!("<title>Update {row} &lsaquo;"),
+            &format!("<h1>Updating {row}: ours 0.4.0</h1><p>a</p>\n<p>b</p>\n"),
+            &format!("<p>{row} updated successfully.</p>\n"),
+            &link,
+        ] {
+            assert!(done.contains(part.as_str()), "{part}\n{done}");
+        }
+    }
+    let form = page(Came::UpdateTheme, "", &Said::Choose);
+    for part in [
+        "<h1>Update Theme</h1><p class=\"install-help\">",
+        "update?action=upload-theme\">",
+        "value=\"%nonce:theme-upload%\"",
+        "name=\"themezip\" accept=\".hyx\"",
+        "name=\"themesig\" accept=\".minisig\"",
+    ] {
+        assert!(form.contains(part), "{part}\n{form}");
+    }
+    assert!(form.contains("aria-current=\"page\">Themes"), "{form}");
+    let waiting = replacing(["", "", ""], ["", "", ""]).waiting;
+    let confirm = page(Came::Upload("a.hyx"), "", &Said::Waiting(&waiting));
+    for part in [
+        "<p>ours 0.4.0 is uploaded, signed by us.</p>",
+        "<li>Options: &lt;a&gt;</li>",
+        "update?action=install-confirm\">",
+        "name=\"pwd\" id=\"pass\"",
+    ] {
+        assert!(confirm.contains(part), "{part}\n{confirm}");
+    }
+    let stopped = page(Came::UploadTheme("a.hyx"), "", &Said::Stopped("why"));
+    let failed = "<p>why</p>\n<p>Theme update failed.</p>\n<p><a href=\"http://127.0.0.1:8081/hs-admin/themes\">Go to Themes page</a></p>";
+    assert!(stopped.contains(failed), "{stopped}");
+}

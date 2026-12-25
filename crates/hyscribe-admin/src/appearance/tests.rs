@@ -232,9 +232,15 @@ fn an_installed_theme_carries_its_delete_link_with_the_switch() {
     let built_in = on.split("\"id\":\"twentytwentyfive\"").nth(1).unwrap();
     let built_in = built_in.split("\"id\":").next().unwrap();
     assert!(built_in.contains("\"delete\":null,"), "{built_in}");
+    // The form that updates one, where PHP links to Add Themes.
+    let update = "\t</h1>\n\t<a href=\"http://127.0.0.1:8081/hs-admin/update?action=upgrade-theme&#038;_wpnonce=%nonce:upgrade-theme%\" class=\"page-title-action\">Update Theme</a>\n";
+    assert!(on.contains(update), "{on}");
     // Not offered without the switch.
     let off = page("x36child:administrator");
-    assert!(!off.contains("action=delete"));
+    assert!(!off.contains("action=delete") && !off.contains("upgrade-theme"));
+    // Nor without a theme that was installed.
+    let none = page("x30on:administrator");
+    assert!(!none.contains("upgrade-theme"), "{none}");
 }
 
 /// `deleted` and `delete-active-child` have PHP's notices, after the

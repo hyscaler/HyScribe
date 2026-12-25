@@ -185,7 +185,7 @@ pub fn theme(themes: &Path, stylesheet: &str, template: &str) -> Option<Installe
 }
 
 /// The extension of `kind` in `folder/<id>/`, if one is installed there.
-pub(crate) fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
+pub fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
     if !manifest::slug(id) {
         return None;
     }
@@ -358,7 +358,7 @@ pub fn install(
         vouch,
         Kind::Plugin,
         THEME_PACKAGE,
-        &|manifest, plugins| overlaps(manifest, plugins),
+        &|hyx, plugins| overlaps(&hyx.manifest, plugins),
         false,
     )
 }
@@ -377,8 +377,38 @@ pub fn install_new(
         vouch,
         Kind::Plugin,
         THEME_PACKAGE,
-        &|manifest, plugins| overlaps(manifest, plugins),
+        &|hyx, plugins| overlaps(&hyx.manifest, plugins),
         true,
+    )
+}
+
+/// A package put in place of the installed extension of its id and `kind`.
+/// `allowed` judges the two once the install holds the folder's lock, so what
+/// it saw is what is replaced; a refusal or a failure leaves the old files.
+pub fn install_over(
+    (folder, packages): (&Path, &Path),
+    bytes: &[u8],
+    vouch: Vouch<'_>,
+    kind: Kind,
+    allowed: &dyn Fn(&Installed, &Hyx) -> Result<(), String>,
+) -> Result<Manifest, String> {
+    let (packages, wrong_kind) = match kind {
+        Kind::Plugin => (packages.to_path_buf(), THEME_PACKAGE),
+        Kind::Theme => (theme_packages(packages)?, PLUGIN_PACKAGE),
+    };
+    install_at(
+        (folder, &packages),
+        bytes,
+        vouch,
+        kind,
+        wrong_kind,
+        &|hyx, folder| {
+            let id = &hyx.manifest.id;
+            let old = read(folder, id, kind).ok_or_else(|| format!("{id} is not installed"))?;
+            allowed(&old, hyx)?;
+            overlaps(&hyx.manifest, folder)
+        },
+        false,
     )
 }
 
@@ -455,7 +485,8 @@ pub fn install_theme(
         vouch,
         Kind::Theme,
         PLUGIN_PACKAGE,
-        &|manifest, themes| {
+        &|hyx, themes| {
+            let manifest = &hyx.manifest;
             if built_in.contains(&manifest.id.as_str()) {
                 return Err(format!(
                     "{} is a theme built into the binary: a theme package does not take its id",
@@ -498,7 +529,7 @@ fn install_at(
     vouch: Vouch<'_>,
     want: Kind,
     wrong_kind: &'static str,
-    beside: &dyn Fn(&Manifest, &Path) -> Result<(), String>,
+    beside: &dyn Fn(&Hyx, &Path) -> Result<(), String>,
     must_be_new: bool,
 ) -> Result<Manifest, String> {
     let claim = match vouch {
@@ -540,7 +571,7 @@ fn install_at(
     if must_be_new && folder.join(id).exists() {
         return Err(format!("{id} is already installed"));
     }
-    beside(manifest, folder)?;
+    beside(&hyx, folder)?;
     let package = Package {
         kind: manifest.kind,
         sdk: &manifest.sdk,

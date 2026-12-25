@@ -168,4 +168,22 @@ c342b68ad97cf75a3266563058a96799853d790a:crates/hyscribe-admin/tests/golden/lost
 # temporary file's name in the test extension.
 aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:3
 aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:19
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:4
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:5
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:6
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:7
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:8
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:10
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:11
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:12
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:13
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:14
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:15
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:16
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:17
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:18
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:20
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:21
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:22
+aa85c967a44640456d8fbd7f80b857940bac30b7:crates/hyscribe-http/tests/golden/clients.tsv:generic-api-key:32
 f28b49ebe7243d6a605b74e0d55e336cb8f04db3:crates/hyscribe-ext/guest/src/lib.rs:generic-api-key:2315

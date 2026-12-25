@@ -91,6 +91,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Loading a user's capabilities registers the post types of the request's extensions itself, so no caller can leave it out. Before, only hs-admin's screens and saves did, and a check made elsewhere (an extension's `auth::can`, its reads and status changes, the front end's private view) read a type with its own capabilities as one with a post's. Recorded against PHP in `reference/own-caps`
 - A post in the trash is checked by the status it was trashed from, as `map_meta_cap()` checks it, on the front end and in the login's reads too
+
 ## 2026-12-25: Menus in the Customizer's save and preview
 
 - The settings `nav_menu_locations[...]`, `nav_menu[...]` and `nav_menu_item[...]` are saved over the Menus screen's own writes, in the order PHP's nested saves run, and laid over the menus a previewed page prints
@@ -364,6 +365,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A plugin of SDK 0.1 to 0.8 that names a hook this release made sensitive as a plain one (`login_head` or `login_footer`, for example) stays installed and active: the hook becomes a permission of its own that waits for approval on its Permissions screen, also where an earlier release approved the plugin whole, and the plugin runs without that hook until then. A theme runs without such a hook until a version names it under `[hooks] sensitive`. SDK 0.9 manifests must name them there
 - Security fix: a crafted link or form could switch the theme without the activation's nonce when an administrator opened it. The Themes screen's action is now read as its checks read it
 - Security fixes: an extension granted post meta could write any user's meta, a role copy could take every capability of the source role, an options grant could reach a user's own meta keys, an unlisted context read needed no grant, a role copy skipped the per capability check, and the anonymous widget routes told a visitor how the site stores its widgets; browser installs check a key list fetched in the last day, and an attachment's files cannot be steered out of the uploads
+- Security fix: a query of an extension that named one value again and again could take terabytes of memory and end the process. Each repeat now counts against the 16 MiB a query's values may take
+- Security fix: where an extension registered a post type with capabilities of its own, checks outside hs-admin read it as one with a post's, so an editor without those capabilities could read and change its drafts, private and trashed posts through the extension's calls and the front end, and a role with only those capabilities was refused
 - Includes v0.2.8's fix and Wasmtime 50.0.5
 - Docs checked against the code before the release: `docs/operators/not-supported.md` no longer lists the abilities and icons routes as unserved and now lists Menus and Widgets, and `docs/EXTENSIONS.md` names SDK 0.9 and drops the limits that were lifted
 

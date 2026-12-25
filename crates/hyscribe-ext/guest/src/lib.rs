@@ -196,6 +196,7 @@ hyscribe_sdk::callbacks! {
         AjaxPing => ajax_ping,
         AjaxRefuse => ajax_refuse,
         AjaxEcho => ajax_echo,
+        AjaxMay => ajax_may,
         AjaxNonce => ajax_nonce,
         AjaxDie => ajax_die,
         Lookups => lookups_round,
@@ -2813,6 +2814,18 @@ fn ajax_refuse(_: Vec<Value>) -> Answer {
     let login = urls::wp_login_url("", false).map_err(why)?;
     let data = json::object(&[("login", &json::string(&login).replace('/', "\\/"))]);
     hyscribe_sdk::ajax::wp_send_json_error(Some(&data), Some(401)).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `wp_ajax_ext_may`: what the person may do with the post `id`.
+fn ajax_may(_: Vec<Value>) -> Answer {
+    let id = int(&posted("id").unwrap_or_default());
+    let post = [Value::Int(id as i64)];
+    let may = ["edit_post", "read_post", "delete_post"].map(|cap| {
+        let may = if auth::can(cap, &post) { "true" } else { "false" };
+        (cap, may)
+    });
+    hyscribe_sdk::ajax::wp_send_json(&json::object(&may), None).map_err(why)?;
     Ok(Value::Null)
 }
 
@@ -9714,6 +9727,8 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_ping", Cb::AjaxRefuse),
             ("wp_ajax_ext_echo", Cb::AjaxEcho),
             ("wp_ajax_nopriv_ext_echo", Cb::AjaxEcho),
+            ("wp_ajax_ext_may", Cb::AjaxMay),
+            ("wp_ajax_nopriv_ext_may", Cb::AjaxMay),
             ("wp_ajax_ext_nonce", Cb::AjaxNonce),
             ("wp_ajax_ext_die", Cb::AjaxDie),
             ("wp_ajax_ext_files", Cb::AjaxFiles),
@@ -9746,6 +9761,11 @@ impl Plugin for Guest {
             // A feature added and taken off again leaves the type as it was.
             content::add_post_type_support("ext_note", "excerpt").map_err(why)?;
             content::remove_post_type_support("ext_note", "excerpt").map_err(why)?;
+        }
+        // A type with capabilities of its own.
+        if switched().as_deref() == Some("tickets") {
+            let ticket = r#"{"public":true,"capability_type":["ticket","tickets"],"map_meta_cap":true}"#;
+            content::register_post_type("ext_ticket", ticket).map_err(why)?;
         }
         // The post type an option names, as CPT UI registers its stored types.
         if let Ok(Some(Value::Text(stored))) = options::get("ext_types") {

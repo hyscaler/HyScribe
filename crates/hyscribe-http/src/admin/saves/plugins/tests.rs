@@ -6079,6 +6079,7 @@ mod terms;
 mod users;
 
 mod keeps;
+mod own_caps;
 mod user_lists;
 /// The test extension's post types and taxonomies are served as PHP serves
 /// the plugin's, under three permalink structures (`reference/catalog/golden.sh`).

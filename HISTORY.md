@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Search and replace in a plugin's table
+
+- `hyscribe search-replace --tables` takes a plugin's own table by name, never without being named: its text columns are read from the schema, serialized values are rewritten as in the core tables, and a table without a primary key of one integer column, or of an engine that cannot roll back, is refused
+
 ## 2026-12-25: Extensions change posts of other types
 
 - [ADR 0036](docs/adr/0036-posts-of-other-types.md) (proposed) gains two permissions of SDK 0.10, each approved by name and apart from copying: `[capabilities] change_posts` updates, trashes, restores and deletes posts of a type for the person using the extension, and `[taxonomies] assign` gives a post the terms of another extension's taxonomies. A post that person may not edit answers as one that is not there. Checked against PHP for each role

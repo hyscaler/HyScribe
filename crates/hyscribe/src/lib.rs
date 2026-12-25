@@ -101,8 +101,8 @@ enum Command {
         /// Write the changes; without it nothing is written.
         #[arg(long)]
         apply: bool,
-        /// Only these core tables, with or without the prefix, comma
-        /// separated.
+        /// Only these tables, with or without the prefix, comma separated:
+        /// core ones, or a plugin's, which is searched only when named here.
         #[arg(long, value_delimiter = ',')]
         tables: Vec<String>,
         /// Leave these columns alone, comma separated.

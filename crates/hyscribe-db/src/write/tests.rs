@@ -2796,8 +2796,8 @@ async fn a_searched_column_holds_what_its_type_keeps() {
                  WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?";
     for column in SEARCH_COLUMNS {
         let kind: String = sqlx::query_scalar(types)
-            .bind(format!("wp_{}", column.table.name()))
-            .bind(column.column)
+            .bind(format!("wp_{}", column.table))
+            .bind(column.column.as_ref())
             .fetch_one(write.tx.conn())
             .await
             .unwrap();
@@ -2877,6 +2877,84 @@ async fn the_search_replace_statements_read_and_write_each_column() {
     assert_eq!(rows[0].1, b"50%_|x");
     let many = write.rows_holding(title, literal("a"), 0, 1).await.unwrap();
     assert_eq!(many.len(), 1);
+}
+
+/// A plugin's table is read by the names the database lists, whatever they
+/// hold, and one that cannot be gone through row by row is refused.
+#[tokio::test]
+async fn a_plugin_s_table_is_searched_by_its_schema() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&config).await;
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    let run = async |sql: &str| {
+        let sql = sqlx::AssertSqlSafe(sql.to_string());
+        sqlx::raw_sql(sql).execute(&writer.pool).await.unwrap();
+    };
+    let dropped = "DROP TABLE IF EXISTS wp_hs_own, wp_hs_pair, wp_hs_word, wp_hs_flat, wp_hs_below";
+    run("DROP VIEW IF EXISTS wp_hs_view").await;
+    run(dropped).await;
+    for sql in [
+        "CREATE TABLE wp_hs_own (`id``s` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, \
+         `a ``note` VARCHAR(20), small TINYTEXT, body MEDIUMTEXT, code CHAR(20), raw BLOB, \
+         n INT, shout VARCHAR(40) GENERATED ALWAYS AS (UPPER(small)) STORED) \
+         ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "INSERT INTO wp_hs_own (`a ``note`, small, body) VALUES \
+         ('http://old.test', 'none', NULL), ('x', 'http://old.test', 'http://old.test')",
+        "CREATE TABLE wp_hs_pair (a INT NOT NULL, b INT NOT NULL, c TEXT, PRIMARY KEY (a, b))",
+        "CREATE TABLE wp_hs_word (a VARCHAR(20) NOT NULL PRIMARY KEY, c TEXT)",
+        "CREATE TABLE wp_hs_flat (a INT NOT NULL PRIMARY KEY, c TEXT) ENGINE=MyISAM",
+        "CREATE TABLE wp_hs_below (a INT NOT NULL PRIMARY KEY, c TEXT)",
+        "INSERT INTO wp_hs_below VALUES (0, 'http://old.test'), (1, 'http://old.test')",
+        "CREATE VIEW wp_hs_view AS SELECT small FROM wp_hs_own",
+    ] {
+        run(sql).await;
+    }
+    let mut write = writer.begin().await.unwrap();
+    let columns = write.plugin_columns("hs_own").await.unwrap();
+    let names: Vec<&str> = columns.iter().map(|c| c.column.as_ref()).collect();
+    assert_eq!(names, ["a `note", "small", "body"]);
+    for (column, most) in columns.iter().zip([20, 255, 16_777_215]) {
+        assert!(!column.identity);
+        assert_eq!(column.table, "hs_own");
+        assert!(column.holds(&vec![b'a'; most]), "{most}");
+        assert!(!column.holds(&vec![b'a'; most + 1]), "{most}");
+    }
+    assert!(columns[0].holds("\u{e9}".repeat(20).as_bytes()));
+    assert!(!columns[1].holds("\u{e9}".repeat(200).as_bytes()));
+    let old = ("http://old.test", "http://old.test");
+    for (column, id) in columns.iter().zip([1, 2, 2]) {
+        let rows = write.rows_holding(column, old, 0, 10).await.unwrap();
+        assert_eq!(rows, [(id, b"http://old.test".to_vec())]);
+        assert_eq!(write.set_column(column, id, b"new").await, Ok(1));
+        let rows = write.rows_holding(column, ("new", "new"), 0, 10).await;
+        assert_eq!(rows.unwrap(), [(id, b"new".to_vec())]);
+    }
+    for (name, why) in [
+        ("hs_none", "is not a table of this site"),
+        ("hs_pair", "has no primary key of one integer column"),
+        ("hs_word", "has no primary key of one integer column"),
+        ("hs_view", "has no primary key of one integer column"),
+        ("hs_flat", "uses an engine that cannot roll back"),
+        ("hs_below", "has a row whose key is below 1"),
+    ] {
+        let refused = write.plugin_columns(name).await.unwrap_err();
+        assert!(
+            refused.0.starts_with(&format!("wp_{name} {why}")),
+            "{refused}"
+        );
+    }
+    drop(write);
+    for left in 0..2 {
+        let mut write = writer.begin().await.unwrap();
+        write.fail_after(left);
+        assert!(write.plugin_columns("hs_own").await.is_err(), "{left}");
+    }
+    run("DROP VIEW wp_hs_view").await;
+    run(dropped).await;
 }
 
 /// Comments of every type and status, as `reference/comment-types/golden.sh`

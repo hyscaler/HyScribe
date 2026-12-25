@@ -154,15 +154,15 @@ impl Dispatch for Parts {
 fn parts(html: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (at, _) in html.match_indices('<') {
-        let rest = &html[at..];
+        let rest = html.get(at..).unwrap();
         if rest.starts_with("<!--ext-") {
-            found.push(rest[..rest.find("-->").unwrap() + 3].to_string());
+            found.push(rest.split_inclusive("-->").next().unwrap().to_string());
         } else if rest.starts_with("<form") {
             found.push("form".into());
         } else if rest.starts_with("</form>") {
             found.push("/form".into());
         } else if rest.starts_with("<input") {
-            let tag = &rest[..rest.find('>').unwrap()];
+            let tag = rest.split('>').next().unwrap();
             let name = tag.split_once(" name=\"").unwrap().1;
             found.push(format!("input:{}", name.split('"').next().unwrap()));
         }

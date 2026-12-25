@@ -167,7 +167,7 @@ fn boxed(callback: impl Fn(&Value) -> Value + Send + Sync + 'static) -> Answerer
 /// what each is given and keeping what it saw.
 struct Hooked {
     callbacks: Vec<(i32, Answerer)>,
-    seen: std::sync::Mutex<Vec<(i32, Value, Vec<Value>)>>,
+    seen: std::sync::Mutex<Seen>,
 }
 
 impl hyscribe_model::hooks::Dispatch for Hooked {
@@ -200,16 +200,18 @@ impl hyscribe_model::hooks::Dispatch for Hooked {
     }
 }
 
+/// The user who signed in, or the codes of the errors.
+type Outcome = Result<(u64, Vec<u8>), Vec<&'static str>>;
+
+/// What a callback was handed: its priority, `$user` and the arguments.
+type Seen = Vec<(i32, Value, Vec<Value>)>;
+
 /// `wp_authenticate()` with `callbacks` among core's: the outcome, the
 /// hooks fired and what the callbacks were handed.
 fn hooked(
     callbacks: Vec<(i32, Answerer)>,
     (name, password): (&[u8], &[u8]),
-) -> (
-    Result<(u64, Vec<u8>), Vec<&'static str>>,
-    Vec<String>,
-    Vec<(i32, Value, Vec<Value>)>,
-) {
+) -> (Outcome, Vec<String>, Seen) {
     let oracle = Oracle::default();
     let filters = core(&oracle, &Session::None, false);
     let dispatch = std::sync::Arc::new(Hooked {

@@ -73,7 +73,7 @@ fn cut(message: &[u8]) -> Vec<u8> {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    text.as_bytes()[..end].to_vec()
+    text.as_bytes().get(..end).unwrap_or_default().to_vec()
 }
 
 /// The messages an answer refuses with, when it is an error: those of its

@@ -186,22 +186,19 @@ async fn a_check_in_the_forms_is_php_s() {
         let page = page_of(response).await;
         assert_eq!(ours, status, "{name}: {page}");
         assert_eq!(location(&moved), php_location, "{name}");
-        let php_tokens = String::from_utf8(hex(php_tokens)).unwrap();
+        let php_tokens = String::from_utf8(hyscribe_testkit::unhex(php_tokens)).unwrap();
         let php_tokens = php_tokens.replace("wp-login.php", "hs-login");
         assert_eq!(tokens(&page), php_tokens, "{name}");
         if !php_page.is_empty() {
-            assert_eq!(page, String::from_utf8(hex(php_page)).unwrap(), "{name}");
+            assert_eq!(
+                page,
+                String::from_utf8(hyscribe_testkit::unhex(php_page)).unwrap(),
+                "{name}"
+            );
         }
         seen += 1;
     }
     assert_eq!(seen, 27);
-}
-
-/// The bytes `text` spells in hex.
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len() / 2)
-        .map(|at| u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).unwrap())
-        .collect()
 }
 
 const TEST_COOKIE: &str = "hyscribe_test_cookie=WP%20Cookie%20check";

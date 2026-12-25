@@ -508,6 +508,20 @@ fn a_hook_exempt_by_a_refused_option_is_dropped() {
     assert!(grants.actions.contains("pre_option_ext"));
 }
 
+/// The types of public files are described in words of their own, the
+/// script's warning among them.
+#[test]
+fn public_file_types_are_worded_apart() {
+    let mut manifest = full(true);
+    manifest.grants.upload_write = set(&["css", "js"]);
+    for kind in ["css", "js"] {
+        let item = format!("uploads.write:{kind}");
+        let (heading, words) = described(&manifest, &item).unwrap();
+        assert_eq!(heading, "Public files it writes");
+        assert_eq!(words, crate::grants::public_words(kind));
+    }
+}
+
 /// Every item has a heading and words, worded as the Plugins screen words
 /// its grant; a name that is no item has none.
 #[test]

@@ -158,6 +158,10 @@ fn the_check_filter_may_only_refuse() {
         result(text(""), text("image/jpeg"), Value::Bool(false)),
         result(text("jpg"), text(""), Value::Bool(false)),
         Value::Array(Vec::new()),
+        Value::Array(vec![(
+            Key::String(b"proper_filename".to_vec()),
+            Value::String(b"a.jpg".to_vec()),
+        )]),
     ] {
         let out = filtered(refusing.clone());
         assert_eq!(out.ext_type, None, "{refusing:?}");

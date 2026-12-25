@@ -81,10 +81,10 @@ fn filtered(ctx: &Context, title: &[u8]) -> Vec<u8> {
     }
 }
 
-/// The status and the JSON content of the changeset `id`.
-pub async fn stored(write: &mut Write<'_>, id: u64) -> Result<(String, Vec<u8>)> {
+/// The author, the status and the JSON content of the changeset `id`.
+pub async fn stored(write: &mut Write<'_>, id: u64) -> Result<(u64, String, Vec<u8>)> {
     let post = super::existing(write, id).await?;
-    Ok((post.status, post.content))
+    Ok((post.author, post.status, post.content))
 }
 
 /// Whether the changeset `id` has revisions, which a save deletes or a

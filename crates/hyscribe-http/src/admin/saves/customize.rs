@@ -444,6 +444,10 @@ async fn kept(
     ctx: &Context,
     (id, status): (u64, String),
 ) -> Result<Result<Kept, Ajax>, Error> {
+    let (author, _, _) = changeset::stored(write, id).await?;
+    if author != ctx.user {
+        return Err(Error::Unported("a changeset of another user"));
+    }
     if changeset::locked_by_another(write, ctx, id).await? {
         return Err(Error::Unported("a changeset another user is editing"));
     }
@@ -458,7 +462,7 @@ async fn kept(
     if changeset::has_autosaves(write, id).await? {
         return Err(Error::Unported("a changeset with autosaves"));
     }
-    let (_, content) = changeset::stored(write, id).await?;
+    let (_, _, content) = changeset::stored(write, id).await?;
     match json_decode(&content) {
         Some(Value::Array(data)) => Ok(Ok(Kept { id, status, data })),
         _ => Err(Error::Unported("a changeset PHP cannot read as settings")),
@@ -662,17 +666,14 @@ fn saved_settings(content: &[u8], stylesheet: &str) -> Vec<Saved> {
 fn to_store(
     site: &dyn Acting,
     chain: &Site<'_>,
-    saved: &Saved,
+    (saved, user): (&Saved, u64),
 ) -> Result<Option<(String, Value)>, Error> {
     let setting = match chain.find(&saved.id) {
         Lookup::Known(setting) => setting,
         Lookup::Missing => return Ok(None),
         Lookup::Unported(why) => return Err(Error::Unported(why)),
     };
-    let allowed = saved
-        .user
-        .is_none_or(|user| site.user_can(user, &setting.capability()));
-    if !allowed || !setting.supported(chain) {
+    if !site.user_can(user, &setting.capability()) || !setting.supported(chain) {
         return Ok(None);
     }
     // `post_value()` validates and sanitizes the value again.
@@ -701,7 +702,9 @@ async fn publish(
     let settings = saved_settings(content, stylesheet);
     do_action(write, "customize_save", vec![Value::Null]);
     for saved in settings {
-        let Some((kind, value)) = read(|| to_store(site, chain, &saved))? else {
+        // A setting no one is recorded as saving is the publishing user's.
+        let user = saved.user.unwrap_or(ctx.user);
+        let Some((kind, value)) = read(|| to_store(site, chain, (&saved, user)))? else {
             continue;
         };
         let id = &saved.id;
@@ -710,10 +713,10 @@ async fn publish(
         match kind.as_str() {
             "option" => changeset::store_option(write, id, value).await?,
             "custom_css" => {
-                // `edit_css` is `unfiltered_html`, which the saving user has.
+                // `edit_css` is `unfiltered_html`, as that user has it.
                 let ctx = Context {
-                    user: saved.user.unwrap_or(ctx.user),
-                    unfiltered_html: true,
+                    user,
+                    unfiltered_html: unfiltered_html(write, user, site.constants()).await?,
                     ..ctx.clone()
                 };
                 // `empty( $css )`.

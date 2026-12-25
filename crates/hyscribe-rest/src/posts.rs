@@ -73,7 +73,14 @@ impl PartialEq for Own {
 
 impl Eq for Own {}
 
+/// Every registration made so far, so each is leaked once.
 static OWN: std::sync::Mutex<Vec<&'static Own>> = std::sync::Mutex::new(Vec::new());
+
+thread_local! {
+    /// The types the request this thread serves reads: the route table of
+    /// the other types is static, theirs is of the registrations at hand.
+    static CURRENT: std::cell::RefCell<Vec<&'static Own>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// The leaked copy of `text`, for names that live as long as the process.
 fn kept(text: &str) -> &'static str {
@@ -87,8 +94,10 @@ impl Own {
         let mut known = OWN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let found = known.iter().find(|own| own.name == name);
-        if let Some(own) = found.filter(|own| own.fields == *fields) {
+        let found = known
+            .iter()
+            .find(|own| own.name == name && own.fields == *fields);
+        if let Some(own) = found {
             return own;
         }
         let base = String::from_utf8_lossy(
@@ -154,7 +163,6 @@ impl Own {
             taxonomies: Box::leak(taxonomies.into_boxed_slice()),
             properties: Box::leak(properties.into_boxed_slice()),
         }));
-        known.retain(|old| old.name != name);
         known.push(own);
         own
     }
@@ -176,6 +184,15 @@ pub(crate) fn own_kinds(context: &Context) -> Vec<Kind> {
         let taxonomies = catalog.rest_taxonomies(&name);
         found.push(Kind::Own(Own::of(&name, fields, taxonomies)));
     }
+    CURRENT.with_borrow_mut(|current| {
+        *current = found
+            .iter()
+            .filter_map(|kind| match kind {
+                Kind::Own(own) => Some(*own),
+                _ => None,
+            })
+            .collect();
+    });
     found
 }
 
@@ -216,13 +233,11 @@ impl Kind {
     pub(crate) fn of(route: &str) -> Kind {
         let base = route.trim_start_matches("/wp/v2/").split('/').next();
         let found = KINDS.into_iter().find(|kind| base == Some(kind.base()));
-        let known = OWN
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let own = known.iter().find(|own| base == Some(own.base.as_str()));
-        found
-            .or(own.map(|own| Kind::Own(own)))
-            .unwrap_or(Kind::Post)
+        let own = CURRENT.with_borrow(|known| {
+            let found = known.iter().find(|own| base == Some(own.base.as_str()));
+            found.copied()
+        });
+        found.or(own.map(Kind::Own)).unwrap_or(Kind::Post)
     }
 
     /// The extension's type named `name`, if it registered one.
@@ -327,12 +342,11 @@ pub(crate) fn own_match(
 /// The extension's post type whose route is `regex`, and whether it is the
 /// route of one item.
 fn own_route(regex: &str) -> Option<(Kind, bool)> {
-    let known = OWN
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    known.iter().find_map(|own| {
-        let single = regex == own.routes.1;
-        (single || regex == own.routes.0).then_some((Kind::Own(own), single))
+    CURRENT.with_borrow(|known| {
+        known.iter().find_map(|own| {
+            let single = regex == own.routes.1;
+            (single || regex == own.routes.0).then_some((Kind::Own(own), single))
+        })
     })
 }
 

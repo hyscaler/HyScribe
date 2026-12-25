@@ -4288,6 +4288,11 @@ fn context_round(_: Vec<Value>) -> Answer {
         &context::determine_locale(),
         &context::switch_to_locale("en_US"),
         &context::restore_previous_locale(),
+        &format::esc_url_raw("a b&c", None),
+        &context::get(
+            "esc_url",
+            &[Value::from("a"), Value::Null, Value::Null],
+        ),
     ])
 }
 
@@ -7735,6 +7740,18 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(&format!(
             r#"{{"tax_query":[{}[]]}}"#,
             "[],".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"post__in":[{}1]}}"#,
+            "1,".repeat(255)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{{"taxonomy":"category","terms":[{}1]}}]}}"#,
+            "1,".repeat(255)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{}[]]}}"#,
+            "[],".repeat(255)
         ))),
         &ids(raw_query::posts(
             r#"{"tax_query":[{"taxonomy":"secret_tax","terms":[1]},"x"]}"#,

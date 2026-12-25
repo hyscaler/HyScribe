@@ -891,3 +891,29 @@ async fn post_types_are_discovered() {
         assert_eq!(told(&theme, name, args), unserved(), "{name} {args}");
     }
 }
+
+/// `get_post_field()` of the four date fields reads that field's own
+/// column.
+#[tokio::test(flavor = "multi_thread")]
+async fn post_dates_are_field_reads() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = crate::extensions::tests::reads_content().await;
+    crate::tests::private_views::execute(
+        &db,
+        "UPDATE wp_posts SET post_date_gmt = '2026-11-02 09:09:09', post_modified = '2026-11-05 11:11:11', \
+         post_modified_gmt = '2026-11-05 12:12:12' WHERE ID = 831",
+    )
+    .await;
+    let site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
+    let site = Arc::new(site);
+    let theme = Theme::default();
+    theme.read_from(&site);
+    let said = |field: &str| told(&theme, "get_post_field", &format!("[\"{field}\", 831]"));
+    assert_eq!(said("post_date"), Ok("\"2026-11-02 10:00:00\"".into()));
+    assert_eq!(said("post_date_gmt"), Ok("\"2026-11-02 09:09:09\"".into()));
+    assert_eq!(said("post_modified"), Ok("\"2026-11-05 11:11:11\"".into()));
+    assert_eq!(
+        said("post_modified_gmt"),
+        Ok("\"2026-11-05 12:12:12\"".into())
+    );
+}

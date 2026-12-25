@@ -2181,6 +2181,13 @@ fn too_many_page_links_are_refused() {
         assert_eq!(show(20, &[(name, long.clone())]), Ok(21), "{name}");
         assert_eq!(show(100, &[(name, long.clone())]), Err(Unserved), "{name}");
     }
+    // What is around a number adds up.
+    let some = text(&"x".repeat(4000));
+    let around = [
+        ("before_page_number", some.clone()),
+        ("after_page_number", some),
+    ];
+    assert_eq!(show(2, &around), Ok(3));
     let filled = |bytes: usize| {
         let before = text(&"x".repeat(bytes));
         show(16, &[("base", text("x")), ("before_page_number", before)])

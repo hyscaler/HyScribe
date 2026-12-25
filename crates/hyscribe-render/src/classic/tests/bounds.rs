@@ -117,6 +117,7 @@ fn answered(name: &str, args: &[Value], sidebar: &[(&str, Value)]) -> Result<usi
         "dynamic_sidebar" => page
             .dynamic_sidebar(&scope, &args[0])
             .map(|html| html.len()),
+        "the_tags" => page.print(&scope, (name, args)).map(|html| html.len()),
         _ => page
             .get(&scope, name, args)
             .map(|answer| answer.to_php_string().len()),
@@ -226,6 +227,9 @@ fn what_is_around_each_entry_is_printed_within_a_bound() {
     let tags = |bytes| tagged("get_the_tag_list", &[text(""), x(bytes)]);
     assert!(tags(limit / 3).is_ok_and(|all| all > 5 * MIB));
     assert_eq!(tags(limit / 3 + 1), Err(Unserved));
+    let printed = |bytes| tagged("the_tags", &[text(""), x(bytes)]);
+    assert!(printed(limit / 3).is_ok_and(|all| all > 5 * MIB));
+    assert_eq!(printed(limit / 3 + 1), Err(Unserved));
     let categories = |bytes| tagged("get_the_category_list", &[x(bytes)]);
     assert!(categories(limit / 3).is_ok_and(|all| all > 5 * MIB));
     assert_eq!(categories(limit / 3 + 1), Err(Unserved));

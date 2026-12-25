@@ -1565,9 +1565,19 @@ impl Theme {
             (AssetKind::Style, "rtl" | "suffix") => {
                 Ok(state.assets.iter().any(|(_, a)| a.handle == handle))
             }
-            (AssetKind::Style, "path") if !state.admin => {
+            (AssetKind::Style, "path") if !state.admin || state.block_assets => {
                 if !hyscribe_ext::relative(value) {
                     return Err(format!("{value} is not a file inside public/"));
+                }
+                if state.admin {
+                    // The block editor links every stylesheet, as its canvas does.
+                    return Ok(state.admin_assets.iter().any(|call| {
+                        matches!(
+                            call,
+                            AdminAsset::Register(_, asset)
+                                if asset.kind == AssetKind::Style && asset.handle == handle
+                        )
+                    }));
                 }
                 if !state.assets.iter().any(|(_, a)| a.handle == handle) {
                     return Ok(false);
@@ -1576,14 +1586,6 @@ impl Theme {
                 state.style_paths.push((handle.into(), value.into()));
                 Ok(true)
             }
-            // hs-admin links every stylesheet, as the editor's canvas does.
-            (AssetKind::Style, "path") => Ok(state.admin_assets.iter().any(|call| {
-                matches!(
-                    call,
-                    AdminAsset::Register(_, asset)
-                        if asset.kind == AssetKind::Style && asset.handle == handle
-                )
-            })),
             _ => Err(UNSERVED.into()),
         }
     }

@@ -771,6 +771,27 @@ impl Site for TestSite {
             {
                 Value::Bool(true)
             }
+            ContextCall::Get(name, args)
+                if matches!(name.as_str(), "get_the_author_meta" | "the_author_meta")
+                    && held(&self.nest).is_some() =>
+            {
+                let shared = held(&self.nest).as_ref().and_then(std::sync::Weak::upgrade);
+                let request = Request(shared.unwrap());
+                assert_eq!(request.filter("ext_chain", text("y"), &[]), text("y"));
+                let field = args.first().map(Value::to_php_string).unwrap_or_default();
+                let field = String::from_utf8_lossy(&field);
+                let id = args.get(1).cloned().unwrap_or(Value::Int(0));
+                let get_hook = format!("get_the_author_{field}");
+                let pair = [id.clone(), id.clone()];
+                let value = request.filter(&get_hook, text("bio"), &pair);
+                match name.as_str() {
+                    "the_author_meta" => {
+                        let hook = format!("the_author_{field}");
+                        request.filter(&hook, value, &[id])
+                    }
+                    _ => value,
+                }
+            }
             ContextCall::Get(name, args) => {
                 fails(name)?;
                 if args
@@ -1763,7 +1784,6 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "get_archives_link",
             "get_comment_date",
             "get_comment_time",
-            "get_the_author_description",
             "get_the_author_display_name",
             "get_the_author_user_description",
             "load-options-permalink.php",
@@ -5136,7 +5156,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     };
     without_profiles.database.read.remove("users");
     let expected = joined(vec![
-        vec![no_profiles.clone(); 12],
+        vec![no_profiles.clone(); 13],
         vec![unlisted("")],
         vec![no_profiles.clone(); 2],
         own_meta.to_vec(),
@@ -5973,5 +5993,42 @@ fn a_nested_fault_counts_once() -> Result<(), Fault> {
     let at = counted.as_ref().and_then(|faults| faults.first());
     assert_eq!(counted.as_ref().map(Vec::len), Some(1));
     assert_eq!(at.map(|counted| counted.kind), Some(Kind::Memory));
+    Ok(())
+}
+
+/// `get_the_author_{$field}` and `the_author_{$field}` run in a further
+/// instance when an extension reads an author's field inside its own
+/// callback, while other filters still skip the running extension.
+#[test]
+fn author_field_filters_run_while_the_extension_runs() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    nesting(&site, &request);
+    let mut vars = BTreeMap::new();
+    vars.insert("ext_reads".into(), "authors".into());
+    request.set_query_vars(vars);
+    let outside = request.filter(
+        "get_the_author_description",
+        text("bio"),
+        &[Value::Int(801), Value::Int(801)],
+    );
+    assert_eq!(outside, text("bio[get_the_author_description:801,801]"));
+    assert_eq!(request.0.nested_made(), 0);
+    request.action("template_redirect", &[]);
+    assert_eq!(request.0.nested_made(), 1);
+    let Some(Answer::Sent(200, _, body)) = request.answer() else {
+        panic!("expected reads_front response");
+    };
+    let body = String::from_utf8(body).unwrap();
+    assert!(
+        body.contains("bio=bio[get_the_author_description:801,801][the_author_description:801]\n"),
+        "{body}"
+    );
+    assert!(
+        body.contains("got=bio[get_the_author_description:801,801]\n"),
+        "{body}"
+    );
+    assert_eq!(request.reports(), Vec::new());
     Ok(())
 }

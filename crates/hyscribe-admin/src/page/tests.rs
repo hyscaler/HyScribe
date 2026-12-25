@@ -25,6 +25,8 @@ struct Fake {
     media: &'static str,
     /// How many times `enqueue_block_types()` ran.
     block_types: std::cell::Cell<usize>,
+    /// The `block_assets_phase()` calls made on the screen.
+    block_assets: std::cell::RefCell<Vec<bool>>,
 }
 
 impl MenuUser for Fake {
@@ -117,6 +119,9 @@ impl PageSite for Fake {
     }
     fn enqueue_block_types(&self) {
         self.block_types.set(self.block_types.get() + 1);
+    }
+    fn block_assets_phase(&self, running: bool) {
+        self.block_assets.borrow_mut().push(running);
     }
     fn entity_modules(&self) -> Vec<String> {
         Vec::new()
@@ -416,6 +421,7 @@ fn the_block_editors_fire_their_assets_action_first() {
         hyscribe_testkit::hooks::recorded(&[], || render(&plain_site, &page(&[], "", "")));
     assert_eq!(order(&plain), ["admin_enqueue_scripts"]);
     assert_eq!(plain_site.block_types.get(), 0);
+    assert!(plain_site.block_assets.borrow().is_empty());
     let editor = Extras {
         block_editor: true,
         ..Extras::default()
@@ -438,6 +444,7 @@ fn the_block_editors_fire_their_assets_action_first() {
         ]
     );
     assert_eq!(editor_site.block_types.get(), 1);
+    assert_eq!(*editor_site.block_assets.borrow(), [true, false]);
     assert!(editor_site.canvas_assets(&mut Assets::new()).is_empty());
     let given = fired
         .iter()

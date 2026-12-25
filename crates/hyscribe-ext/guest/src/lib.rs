@@ -890,9 +890,9 @@ fn who(user: Option<&Value>) -> String {
     let Some(Value::Json(user)) = user else {
         return String::new();
     };
-    let id = json_field(user, "ID").unwrap_or_default();
-    let data = json_field(user, "data").unwrap_or_default();
-    format!("{id} {}", json_field(&data, "user_login").unwrap_or_default())
+    let id = member(user, "ID").trim_matches('"');
+    let data = member(user, "data");
+    format!("{id} {}", json_field(data, "user_login").unwrap_or_default())
 }
 
 /// `wp_authenticate_user` in the `checks-user` state: the same check, before
@@ -915,8 +915,8 @@ fn held_user(args: Vec<Value>) -> Answer {
 fn held_failed(args: Vec<Value>) -> Answer {
     let name = args.first().and_then(Value::text).unwrap_or_default();
     let errors = match args.get(1) {
-        Some(Value::Json(error)) => json_field(error, "errors").unwrap_or_default(),
-        _ => String::new(),
+        Some(Value::Json(error)) => member(error, "errors"),
+        _ => "",
     };
     let mut codes = Vec::new();
     let mut rest = errors.trim_start_matches('{');

@@ -130,7 +130,7 @@ fn shown(page: &str) -> &str {
 #[tokio::test(flavor = "multi_thread")]
 async fn every_save_is_php_s() {
     let plugins = tempfile::tempdir().unwrap();
-    saves_are_php_s((CASES, GOLDEN), plugins.path(), 100).await;
+    saves_are_php_s((CASES, GOLDEN), (plugins.path(), None), 100).await;
 }
 
 /// The widget of the test extension on the screen, in its form without
@@ -140,14 +140,30 @@ async fn an_extension_s_widget_is_saved_as_php_saves_it() {
     let golden = include_str!("../../../../tests/golden/widget-saves-own.tsv");
     let cases = include_str!("../../../../../../reference/widgets/own.list");
     let plugins = crate::admin::saves::plugins::tests::approved();
-    saves_are_php_s((cases, golden), plugins.path(), 13).await;
+    let active = Some("hyscribe-test/hyscribe-test.php");
+    saves_are_php_s((cases, golden), (plugins.path(), active), 13).await;
 }
 
 /// The `cases` of an administrator, `count` of them, over the site with the
-/// extensions of `plugins`, against `golden`.
-async fn saves_are_php_s((cases, golden): (&str, &str), plugins: &std::path::Path, count: usize) {
+/// extensions of `plugins` (activating `active` when given), against
+/// `golden`.
+async fn saves_are_php_s(
+    (cases, golden): (&str, &str),
+    (plugins, active): (&std::path::Path, Option<&str>),
+    count: usize,
+) {
     let _saves = SAVES.lock().await;
     let stage = Stage::new().await;
+    if let Some(plugin) = active {
+        let item = (Key::Int(0), Value::String(plugin.as_bytes().to_vec()));
+        let value = hyscribe_phpser::bin2hex(&encode(&Value::Array(vec![item])));
+        let sql = format!(
+            "UPDATE wp_options SET option_value = UNHEX('{value}') \
+             WHERE option_name = 'active_plugins'"
+        );
+        run_sql(&stage.db, sql).await.unwrap();
+        hyscribe_db::cache::flush(&stage.db);
+    }
     let dir = tempfile::tempdir().unwrap();
     approved_theme(dir.path());
     let (site, cookies) = logged_in(&stage.db.name, dir.path()).await;

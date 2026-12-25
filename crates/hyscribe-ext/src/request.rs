@@ -561,7 +561,8 @@ impl Request {
                 .map(|&(_, callback)| (ext, callback))
         })?;
         let args = [atts, content, Value::String(tag.into())];
-        self.0.call_shortcode((ext, callback), tag, &args)
+        let target = Registered::Shortcode(tag);
+        self.0.call_nested((ext, callback), tag, &args, target)
     }
 
     /// The shortcode tags of the extensions that are not disabled, in load
@@ -1439,13 +1440,13 @@ impl Shared {
             };
             let accepted = told.len().min(registered.accepted_args as usize);
             let given = told.get(..accepted).unwrap_or_default();
-            let answer = self.call(
-                ext,
-                registered.callback,
-                hook,
-                given,
-                Registered::Hook(registered),
-            );
+            let call = (ext, registered.callback);
+            let target = Registered::Hook(registered);
+            let answer = if author_field_filter(hook) {
+                self.call_nested(call, hook, given, target)
+            } else {
+                self.call(ext, registered.callback, hook, given, target)
+            };
             let replaces = match fired {
                 Fired::Filter if hook == MAP_META_CAP => core_caps(answer.as_ref()),
                 Fired::Filter if hook == UPLOAD_DIR || hook == UNIQUE_FILENAME => {
@@ -1912,26 +1913,22 @@ impl Shared {
         made.filter(|slot| lock(slot).is_some()).count()
     }
 
-    /// [`Shared::call`] of a shortcode's callback, which runs in a further
-    /// instance of the extension when its own is running, so that
-    /// `do_shortcode()` in a callback expands the extension's own tags too.
-    /// None past [`NESTED_SHORTCODES`] levels: the tag stays as written.
-    fn call_shortcode(
+    /// [`Shared::call`] in a further instance of the extension when its own
+    /// is running, up to [`NESTED_SHORTCODES`] levels: for `do_shortcode()`
+    /// and the author field filters (`get_the_author_{$field}`,
+    /// `the_author_{$field}`) that `get_the_author_meta()` and
+    /// `the_author_meta()` fire while a callback is running.
+    fn call_nested(
         &self,
         (ext, callback): (usize, u32),
-        tag: &str,
+        hook: &str,
         args: &[Value],
+        registered: Registered<'_>,
     ) -> Option<Value> {
         let nested = self.nested.iter().map(Vec::as_slice);
         let pools: Vec<&[Mutex<Instance>]> =
             std::iter::once(&self.slots[..]).chain(nested).collect();
-        self.call_in(
-            &pools,
-            (ext, callback),
-            tag,
-            args,
-            Registered::Shortcode(tag),
-        )
+        self.call_in(&pools, (ext, callback), hook, args, registered)
     }
 
     /// [`Shared::call`] in the instance `slots` keeps for the extension.
@@ -2280,6 +2277,13 @@ fn core_caps(answer: Option<&Value>) -> bool {
     };
     let items = answer.and_then(Value::as_array);
     items.is_some_and(|items| items.iter().all(|(_, cap)| core(cap)))
+}
+
+/// Whether `hook` is a `get_the_author_{$field}` or `the_author_{$field}`
+/// filter, which `get_the_author_meta()` and `the_author_meta()` fire while
+/// an extension's callback is running.
+fn author_field_filter(hook: &str) -> bool {
+    hook.starts_with("get_the_author_") || hook.starts_with("the_author_")
 }
 
 /// Whether the extension removed this callback in the request.

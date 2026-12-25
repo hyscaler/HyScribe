@@ -7658,7 +7658,9 @@ fn admin_script_data_is_replayed_apart_from_the_module_dependencies() {
 
 /// The editor's canvas starts with the screen's registered assets and an
 /// empty queue, and closing it puts the screen's queue and media back;
-/// adding a style's `path` on an admin screen checks registered styles alone.
+/// adding a style's `path` on an admin screen is taken only during
+/// `enqueue_block_assets`, inside `public/`, and checks registered styles
+/// alone.
 #[test]
 fn canvas_keeps_registered_assets_and_restores_the_screen_s_queue() {
     let theme = Theme::new(true);
@@ -7678,18 +7680,15 @@ fn canvas_keeps_registered_assets_and_restores_the_screen_s_queue() {
         .unwrap();
     theme.enqueue(AssetKind::Style, "kept-style").unwrap();
     theme.enqueue_media(Some(7)).unwrap();
-    assert_eq!(
-        theme.add_data(AssetKind::Style, "kept-style", ("path", "a.css")),
-        Ok(true)
-    );
-    assert_eq!(
-        theme.add_data(AssetKind::Style, "kept-script", ("path", "a.css")),
-        Ok(false)
-    );
-    assert_eq!(
-        theme.add_data(AssetKind::Style, "missing", ("path", "a.css")),
-        Ok(false)
-    );
+    let path = |handle, file| theme.add_data(AssetKind::Style, handle, ("path", file));
+    assert!(path("kept-style", "a.css").is_err());
+    theme.set_block_assets(true);
+    assert!(path("kept-style", "../a.css").is_err());
+    assert_eq!(path("kept-style", "a.css"), Ok(true));
+    assert_eq!(path("kept-script", "a.css"), Ok(false));
+    assert_eq!(path("missing", "a.css"), Ok(false));
+    theme.set_block_assets(false);
+    assert!(path("kept-style", "a.css").is_err());
     let page = theme.open_canvas();
     assert_eq!(theme.media(), None);
     theme

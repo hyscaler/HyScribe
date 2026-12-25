@@ -5287,6 +5287,9 @@ async fn a_block_s_assets_and_the_block_hooks_reach_page_views() {
             "hyscribe-test-assets-style-css",
             "hyscribe-test-data-",
         ];
+        if line.contains("ResolvedAssets") {
+            return false;
+        }
         ids.iter()
             .any(|id| line.contains(&format!("id='{id}")) || line.contains(&format!("id=\"{id}")))
     };

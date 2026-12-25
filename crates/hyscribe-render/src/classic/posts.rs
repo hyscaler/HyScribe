@@ -576,13 +576,8 @@ impl Classic {
             return Ok(Vec::new());
         }
         let taxonomy = same.then_some(&taxonomy[..]);
-        Ok(adjacent_post_link(
-            context,
-            &format,
-            &link,
-            previous,
-            (taxonomy, &excluded),
-        ))
+        let excluded = (taxonomy, &excluded[..]);
+        adjacent_post_link(context, &format, &link, previous, excluded).ok_or(Unserved)
     }
 
     /// `get_the_date( $format, $post )` and its kin: `get_post_time()` in the

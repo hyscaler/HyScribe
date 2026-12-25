@@ -11,7 +11,7 @@ use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_phpser::{Key, Value};
 
 use super::{Classic, Scope, Unserved};
-use crate::formatting::{sanitize_title, sprintf};
+use crate::formatting::{sanitize_title, sprintf, within};
 use crate::site::Site;
 use crate::widgets::{Args, Placed, sidebars_widgets};
 
@@ -179,6 +179,9 @@ impl Classic {
                 Placed::Shown(widget) => {
                     out.extend(widget);
                     did_one = true;
+                    if !within(out.len(), 0) {
+                        return Err(Unserved);
+                    }
                 }
                 Placed::NotPorted => return Err(Unserved),
             }

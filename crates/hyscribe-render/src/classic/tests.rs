@@ -12,6 +12,8 @@ use super::*;
 use crate::site::PostTypeObject;
 use crate::template::Renderer;
 
+mod bounds;
+
 /// Options, the template of post 2 and an edit link for every post.
 #[derive(Default)]
 struct Fixture {
@@ -1907,7 +1909,7 @@ fn too_many_page_links_are_refused() {
         let before = text(&"x".repeat(bytes));
         show(16, &[("base", text("x")), ("before_page_number", before)])
     };
-    assert_eq!(filled((8 << 20) / 16 - 1), Ok(17));
+    assert_eq!(filled((8 << 20) / 16 - 100), Ok(17));
     assert_eq!(filled((8 << 20) / 16), Err(Unserved));
     let places = text(&"%_%".repeat(1024));
     let format = |length: usize| ("format", text(&"y".repeat(length)));

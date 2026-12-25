@@ -17,7 +17,7 @@ use crate::blocks::Block;
 use crate::classic::Unserved;
 use crate::content_tags::wp_filter_content_tags;
 use crate::core_blocks::prepared;
-use crate::formatting::{capital_p_dangit, contains, wptexturize};
+use crate::formatting::{capital_p_dangit, contains, within, wptexturize};
 use crate::global::publishing;
 use crate::post::{the_title, wp_post};
 use crate::shortcode::shortcode_unautop;
@@ -404,7 +404,8 @@ const LINK_PAGES_DEFAULTS: [(&str, &str); 10] = [
 /// whether it is echoed (`echo`). `given` is `$args`: an array, a query
 /// string or none; the arguments pass through `wp_link_pages_args`, each link
 /// through `wp_link_pages_link` and the markup through `wp_link_pages`.
-/// An answer of the first that is no array is not ported.
+/// An answer of the first that is no array is not ported, and neither are more
+/// bytes of links than a page may hold.
 pub(crate) fn wp_link_pages(
     renderer: &Renderer<'_>,
     post: &Post,
@@ -481,6 +482,9 @@ pub(crate) fn wp_link_pages(
                 arg("separator")
             });
             output.extend(linked(link, i));
+            if !within(output.len(), 0) {
+                return Err(Unserved);
+            }
         }
         output.extend_from_slice(&after);
     } else if count > 1 && more {

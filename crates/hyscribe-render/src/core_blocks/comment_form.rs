@@ -11,8 +11,8 @@ use hyscribe_model::{Comment, Post};
 use hyscribe_phpser::{Key, Value, is_empty_string, remove_query_arg, urlencode};
 
 use super::{Block, Context, align_link_classes, comment_author, comments_open, wp_login_url};
+use crate::formatting::{expand, within};
 use crate::site::LoggedIn;
-use crate::template::replace;
 
 const REQUIRED: &str = " <span class=\"required\">*</span>";
 
@@ -54,11 +54,9 @@ pub(super) fn post_comments_form(context: &Context<'_>, block_: &Block<'_>) -> V
     }
     let classes = align_link_classes(block_, vec![b"comment-respond".to_vec()]);
     let wrapper = block_.wrapper(context, &classes);
-    replace(
-        &open_comment_form(context, post.as_ref(), &block()),
-        b"class=\"comment-respond\"",
-        wrapper.as_bytes(),
-    )
+    let form = open_comment_form(context, post.as_ref(), &block());
+    // An extension's texts in the form may name the class as well.
+    expand(&form, b"class=\"comment-respond\"", wrapper.as_bytes()).unwrap_or(form)
 }
 
 /// `comment_form()` of the legacy comments template.
@@ -115,8 +113,10 @@ fn arg(args: &[(Key, Value)], name: &str) -> String {
     })
 }
 
-/// `sprintf()` of `%s`, `%N$s` and `%%`.
+/// `sprintf()` of `%s`, `%N$s` and `%%`; `template` as it is where it repeats
+/// the values past what may be printed.
 fn sprintf(template: &str, values: &[&str]) -> String {
+    let given = template.len() + values.iter().map(|value| value.len()).sum::<usize>();
     let mut out = String::new();
     let mut next = 0;
     let mut chars = template.chars().peekable();
@@ -137,7 +137,11 @@ fn sprintf(template: &str, values: &[&str]) -> String {
                     next += 1;
                     next
                 });
-                out.push_str(values.get(at.wrapping_sub(1)).copied().unwrap_or_default());
+                let value = values.get(at.wrapping_sub(1)).copied().unwrap_or_default();
+                if !within(out.len() + value.len(), given) {
+                    return template.to_string();
+                }
+                out.push_str(value);
             }
             (Some('%'), _) if spec.is_empty() => {
                 chars.next();

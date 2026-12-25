@@ -355,9 +355,35 @@ pub(crate) fn find(s: &[u8], from: usize, literal: &[u8]) -> Option<usize> {
     None
 }
 
+/// The bytes a text may take once it names a value, or is printed, more often
+/// than once.
+const MAX_EXPANDED: usize = 8 << 20;
+
+/// Whether `bytes` made of texts of `given` bytes are few enough to print: a
+/// text that repeats nothing is no longer than what it was made of.
+pub(crate) fn within(bytes: usize, given: usize) -> bool {
+    bytes <= MAX_EXPANDED.max(given)
+}
+
+/// Whether `bytes` given once may be printed for each of `count` entries.
+pub(crate) fn repeats(count: usize, bytes: usize) -> bool {
+    within(count.saturating_mul(bytes), bytes)
+}
+
+/// `str_replace( $name, $value, $text )` of a placeholder that `text` may
+/// name as often as it likes; `None` where the values would take too much.
+/// `name` does not overlap itself.
+pub(crate) fn expand(text: &[u8], name: &[u8], value: &[u8]) -> Option<Vec<u8>> {
+    let named = text.windows(name.len()).filter(|at| *at == name).count();
+    let bytes = named.saturating_mul(value.len());
+    within(bytes, text.len() + value.len()).then(|| crate::template::replace(text, name, value))
+}
+
 /// `sprintf()` of `%s`, `%n$s` and `%%`; `None` for any other conversion
-/// or a missing argument, which PHP refuses.
+/// or a missing argument, which PHP refuses, and where `format` repeats the
+/// arguments past what may be printed.
 pub(crate) fn sprintf(format: &[u8], args: &[&[u8]]) -> Option<Vec<u8>> {
+    let given = format.len() + args.iter().map(|arg| arg.len()).sum::<usize>();
     let mut out = Vec::new();
     let mut next = 0;
     let mut rest = format;
@@ -385,7 +411,11 @@ pub(crate) fn sprintf(format: &[u8], args: &[&[u8]]) -> Option<Vec<u8>> {
             (n.checked_sub(1)?, after.strip_prefix(b"$")?)
         };
         rest = after.strip_prefix(b"s")?;
-        out.extend_from_slice(args.get(index)?);
+        let arg = args.get(index)?;
+        if !within(out.len() + arg.len(), given) {
+            return None;
+        }
+        out.extend_from_slice(arg);
     }
 }
 

@@ -786,7 +786,10 @@ fn remote_asset_hosts_say_whose_code_runs_where() {
         "Loads scripts and styles of other sites on its pages"
     );
     assert!(words.contains("cdn.example.com"), "{words}");
-    assert!(words.contains("on every visitor's pages"), "{words}");
+    // Such code shares its origin with hs-admin, and other markup is free.
+    let who = "can act as a signed in one, an administrator included";
+    assert!(words.contains(who), "{words}");
+    assert!(words.contains("not held to this list"), "{words}");
     assert!(words.contains("is told who visits"), "{words}");
     let (_, words) = said("assets.remote_hosts:*.widgets.example.org");
     assert!(

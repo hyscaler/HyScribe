@@ -429,7 +429,14 @@ impl Site for TestSite {
     fn post(&self, id: u64) -> Result<Option<Post>, String> {
         match id {
             99 => Err(FAIL.into()),
-            1 => Ok(Some(post(1, "post"))),
+            1 => Ok(Some(Post {
+                status: self
+                    .option("ext_status")
+                    .map_or_else(String::new, |status| {
+                        String::from_utf8(status.to_php_string()).unwrap()
+                    }),
+                ..post(1, "post")
+            })),
             3 => Ok(Some(post(3, "secret"))),
             7 | 70 | 71 => Ok(Some(post(id, "ext_item"))),
             45 => Ok(Some(post(45, "page"))),
@@ -953,20 +960,30 @@ impl Site for TestSite {
         Ok(true)
     }
 
-    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
+    fn update_post(&self, postarr: &Value, post: &SavedPost) -> Result<u64, String> {
         let title = postarr.get_str("post_title").map(Value::to_php_string);
         fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
         let postarr = String::from_utf8(hyscribe_phpser::json_encode(postarr).unwrap()).unwrap();
-        let kinds: Vec<_> = own.taxonomies.iter().map(|kind| &kind.name).collect();
-        self.note(format!("update {postarr} of {} {kinds:?}", own.name));
+        match &post.registered {
+            Some(own) => {
+                let kinds: Vec<_> = own.taxonomies.iter().map(|kind| &kind.name).collect();
+                self.note(format!("update {postarr} of {} {kinds:?}", own.name));
+            }
+            None => self.note(format!("update {postarr} as {post:?}")),
+        }
         Ok(70)
     }
 
-    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String> {
+    fn remove_post(
+        &self,
+        id: u64,
+        (name, _): (&str, Option<&OwnType>),
+        removal: Removal,
+    ) -> Result<bool, String> {
         if id == 71 {
             return Err(FAIL.into());
         }
-        self.note(format!("{removal:?} {id} of {}", own.name));
+        self.note(format!("{removal:?} {id} of {name}"));
         Ok(true)
     }
 

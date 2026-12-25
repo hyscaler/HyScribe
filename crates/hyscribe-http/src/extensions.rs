@@ -23,7 +23,7 @@ use hyscribe_ext::sql::{
 use hyscribe_ext::{
     Asset, AssetKind, Begun, Caps, DateCall, Found, Grants, Incoming, Kept, KeptCall, Message,
     NewPost, NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Post, Removal, Report, Request,
-    SignedOn, Superglobals, TermCall, Termed, Unkept, Unmade, UploadAsk,
+    SavedPost, SignedOn, Superglobals, TermCall, Termed, Unkept, Unmade, UploadAsk,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -45,7 +45,8 @@ use hyscribe_write::options::{
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment,
     wp_insert_core_post_data, wp_insert_page_data, wp_insert_post_data, wp_insert_registered_post,
-    wp_remove_registered_post, wp_untrash_page, wp_update_post_data,
+    wp_remove_core_post, wp_remove_registered_post, wp_untrash_page, wp_update_core_post_data,
+    wp_update_post_data,
 };
 use hyscribe_write::roles::{
     add_role, add_role_from, editable_roles, remove_role, set_cap, sync_role,
@@ -937,6 +938,23 @@ fn given(postarr: &Value, args: &mut PostArgs) {
     if let Some(author) = lookup(entries, "post_author") {
         args.author = Some(author.to_int().unsigned_abs());
     }
+}
+
+/// The terms `other` gives a post. `tax_input` replaces the default category
+/// the save gives, an empty list too, as PHP's `wp_set_post_terms()` does.
+fn assigned(other: &SavedPost, args: &mut PostArgs) {
+    if let Some(ids) = &other.category {
+        let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
+        let ids = ids.join(",").into_bytes();
+        args.tax_input.push((Taxonomy::Category, ids));
+    }
+    if let Some(tags) = &other.tags {
+        args.tax_input.push((Taxonomy::PostTag, tags.clone()));
+    }
+    let terms = other.terms.iter();
+    args.registered_terms = terms
+        .map(|(own, given)| (registered(own), given.clone()))
+        .collect();
 }
 
 /// A taxonomy of the extension's as the term writes take it.
@@ -2185,16 +2203,7 @@ impl hyscribe_ext::Site for Live {
             NewPost::Other(other) => {
                 publish = other.publish;
                 args.post_type.clone_from(&other.post_type);
-                // `tax_input` replaces the default category the save gives, an
-                // empty list too, as PHP's `wp_set_post_terms()` does.
-                if let Some(ids) = &other.category {
-                    let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
-                    let ids = ids.join(",").into_bytes();
-                    args.tax_input.push((Taxonomy::Category, ids));
-                }
-                if let Some(tags) = &other.tags {
-                    args.tax_input.push((Taxonomy::PostTag, tags.clone()));
-                }
+                assigned(other, &mut args);
                 other.registered.as_ref().map(own_type).transpose()?
             }
         };
@@ -2222,17 +2231,27 @@ impl hyscribe_ext::Site for Live {
     }
 
     /// Served where `insert_post` is; the save's actions are the write's own.
-    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
+    fn update_post(&self, postarr: &Value, post: &SavedPost) -> Result<u64, String> {
         let posting = self.posting()?;
-        let post_type = own_type(own)?;
+        let post_type = post.registered.as_ref().map(own_type).transpose()?;
+        let saved = post.clone();
         let id = lookup(postarr.as_array().unwrap_or_default(), "ID").map_or(0, Value::to_int);
         let (meta, changes) = (meta_input(postarr), postarr.clone());
         let (ctx, mut prepared) = self.ask(Box::new(move |write| {
             Box::pin(async move {
-                let ctx = posting.context(write, false).await?;
-                let change = |args: &mut PostArgs| given(&changes, args);
+                let ctx = posting.context(write, saved.publish).await?;
+                let change = |args: &mut PostArgs| {
+                    given(&changes, args);
+                    assigned(&saved, args);
+                };
                 let id = id.cast_unsigned();
-                let prepared = wp_update_post_data(write, &ctx, id, &change, &post_type).await?;
+                let prepared = match &post_type {
+                    Some(own) => wp_update_post_data(write, &ctx, id, &change, own).await?,
+                    None => {
+                        let post = (id, saved.post_type.as_str());
+                        wp_update_core_post_data(write, &ctx, post, &change).await?
+                    }
+                };
                 Ok::<_, hyscribe_write::Error>((ctx, prepared))
             })
         }))?;
@@ -2247,9 +2266,15 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String> {
+    fn remove_post(
+        &self,
+        id: u64,
+        (name, registered): (&str, Option<&OwnType>),
+        removal: Removal,
+    ) -> Result<bool, String> {
         let posting = self.posting()?;
-        let post_type = own_type(own)?;
+        let post_type = registered.map(own_type).transpose()?;
+        let name = name.to_string();
         let removal = match removal {
             Removal::Trash => Removed::Trash,
             Removal::Untrash => Removed::Untrash,
@@ -2258,7 +2283,10 @@ impl hyscribe_ext::Site for Live {
         self.ask(Box::new(move |write| {
             Box::pin(async move {
                 let ctx = posting.context(write, false).await?;
-                wp_remove_registered_post(write, &ctx, id, removal, &post_type).await
+                match &post_type {
+                    Some(own) => wp_remove_registered_post(write, &ctx, id, removal, own).await,
+                    None => wp_remove_core_post(write, &ctx, (id, &name), removal).await,
+                }
             })
         }))
     }

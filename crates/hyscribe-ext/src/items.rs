@@ -56,6 +56,7 @@ const LISTS: &[(&str, List)] = &[
     ("meta.read", |g| &mut g.read_meta),
     ("taxonomies.read", |g| &mut g.read_taxonomies),
     ("taxonomies.write", |g| &mut g.taxonomies),
+    ("taxonomies.assign", |g| &mut g.assign_taxonomies),
     ("rest.namespaces", |g| &mut g.rest),
     ("rest.own_nonce", |g| &mut g.own_nonce),
     ("capabilities.guest_nonces", |g| &mut g.guest_nonces),
@@ -67,6 +68,7 @@ const LISTS: &[(&str, List)] = &[
     ("roles.copy_from", |g| &mut g.copy_from),
     ("capabilities.core_posts", |g| &mut g.core_posts),
     ("capabilities.other_posts", |g| &mut g.other_posts),
+    ("capabilities.change_posts", |g| &mut g.change_posts),
     ("capabilities.post_writes", |g| &mut g.post_writes),
     ("http.hosts", |g| &mut g.hosts),
     ("http.redirect_hosts", |g| &mut g.redirect_hosts),
@@ -175,6 +177,10 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("meta.read", "Meta keys it reads"),
     ("taxonomies.write", "Taxonomies it registers"),
     ("taxonomies.read", "Taxonomies it reads"),
+    (
+        "taxonomies.assign",
+        "Taxonomies of others whose terms it assigns",
+    ),
     ("rest.namespaces", "REST namespaces"),
     ("rest.own_nonce", crate::grants::OWN_NONCE),
     ("capabilities.mail", "Mail"),
@@ -197,6 +203,10 @@ pub const HEADINGS: &[(&str, &str)] = &[
     (
         "capabilities.other_posts",
         "Posts of other types it creates for the person using it",
+    ),
+    (
+        "capabilities.change_posts",
+        "Posts of other types it changes and deletes for the person using it",
     ),
     (
         "capabilities.post_writes",
@@ -321,6 +331,8 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.log_out" => crate::grants::LOG_OUT.into(),
         "users.capabilities" => "what any user may do".into(),
         "capabilities.other_posts" => crate::grants::other_posts_words(name),
+        "capabilities.change_posts" => crate::grants::change_posts_words(name),
+        "taxonomies.assign" => crate::grants::assign_words(name),
         "capabilities.salt_hmac" => crate::grants::SALT_HMAC.into(),
         "rest.own_nonce" => {
             let action = manifest.grants.nonce_action.as_deref().unwrap_or_default();
@@ -413,7 +425,10 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         | "uploads.sideload" | "users.logins" | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
-        "rest.api_keys" | "capabilities.other_posts" => true,
+        "rest.api_keys"
+        | "capabilities.other_posts"
+        | "capabilities.change_posts"
+        | "taxonomies.assign" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -602,6 +617,7 @@ fn every_field(grants: Grants, tables: Tables) {
         post_types: _,
         taxonomies: _,
         read_taxonomies: _,
+        assign_taxonomies: _,
         rest: _,
         mail: _,
         images: _,
@@ -615,6 +631,7 @@ fn every_field(grants: Grants, tables: Tables) {
         editable_roles: _,
         core_posts: _,
         other_posts: _,
+        change_posts: _,
         post_writes: _,
         hosts: _,
         dynamic_hosts: _,

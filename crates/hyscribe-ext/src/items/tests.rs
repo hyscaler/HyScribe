@@ -221,6 +221,7 @@ fn marked() -> Grants {
         post_types: one(),
         taxonomies: one(),
         read_taxonomies: one(),
+        assign_taxonomies: one(),
         rest: one(),
         mail: true,
         images: true,
@@ -234,6 +235,7 @@ fn marked() -> Grants {
         editable_roles: true,
         core_posts: one(),
         other_posts: one(),
+        change_posts: one(),
         post_writes: one(),
         hosts: one(),
         dynamic_hosts: true,
@@ -823,6 +825,8 @@ fn the_cautious_items() {
         "request.client",
         "rest.api_keys",
         "capabilities.other_posts:product",
+        "capabilities.change_posts:product",
+        "taxonomies.assign:product_cat",
         "users.logins",
         "users.queries",
         "users.write:nickname",
@@ -977,4 +981,13 @@ fn an_other_post_type_is_described() {
     );
     assert!(words.starts_with("product: reads the product posts the person using it may edit"));
     assert!(words.contains("never for a visitor or in the background"));
+    let (heading, words) = described(&full(false), "capabilities.change_posts:product").unwrap();
+    assert_eq!(
+        heading,
+        "Posts of other types it changes and deletes for the person using it"
+    );
+    assert!(words.starts_with("product: updates, trashes, restores and deletes for good"));
+    let (heading, words) = described(&full(false), "taxonomies.assign:product_cat").unwrap();
+    assert_eq!(heading, "Taxonomies of others whose terms it assigns");
+    assert!(words.starts_with("product_cat: gives its terms to the posts it writes"));
 }

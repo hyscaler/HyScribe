@@ -321,7 +321,7 @@ impl Site for Quiet {
     fn update_user_option(&self, _: &str, _: Value, _: bool) -> Result<bool, String> {
         Ok(false)
     }
-    fn update_post(&self, _: &Value, _: &OwnType) -> Result<u64, String> {
+    fn update_post(&self, _: &Value, _: &hyscribe_ext::SavedPost) -> Result<u64, String> {
         Ok(0)
     }
     fn edits_user(&self, _: u64) -> Option<bool> {
@@ -358,7 +358,7 @@ impl Site for Quiet {
     fn log_out(&self) -> Result<bool, NotDone> {
         Ok(false)
     }
-    fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
+    fn remove_post(&self, _: u64, _: (&str, Option<&OwnType>), _: Removal) -> Result<bool, String> {
         Ok(false)
     }
     fn untrash_page(&self, _: u64) -> Result<bool, String> {
@@ -572,11 +572,13 @@ pub fn grants() -> Grants {
         ),
         core_posts: names("page"),
         other_posts: names("post page"),
+        change_posts: names("post page"),
         post_writes: names("rest page admin"),
         taxonomies: names(
             "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd ext_brand ext_label ext_private ext_hidden ext_tally ext_tally_set ext_ticket_kind",
         ),
         read_taxonomies: names("category post_tag"),
+        assign_taxonomies: names(""),
         rest: names("ext/v1 ext/store ext-batch/v1"),
         api_keys: false,
         mail: true,

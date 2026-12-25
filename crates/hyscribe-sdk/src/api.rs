@@ -1990,14 +1990,18 @@ pub mod posts {
 
     /// `wp_insert_post( $postarr )` of a new post of a type the plugin
     /// registered and its manifest grants, `$postarr` as JSON and slashed,
-    /// as PHP takes it: the post's ID.
+    /// as PHP takes it: the post's ID. Also one of a type named in
+    /// `[capabilities] other_posts`, as far as the person using the plugin
+    /// could create it.
     pub fn insert(postarr: &str) -> Result<u64, SdkError> {
         wit::insert(postarr)
     }
 
     /// `wp_update_post( $postarr )` of a post of a type the plugin
     /// registered, `$postarr` as JSON and slashed with its `ID`: the post's
-    /// ID, 0 for no such post.
+    /// ID, 0 for no such post. This and the calls below also take a post of
+    /// a type named in `[capabilities] change_posts` (SDK 0.10) for the
+    /// person using the plugin; one they may not edit answers as no post.
     pub fn update(postarr: &str) -> Result<u64, SdkError> {
         writes::update(postarr)
     }

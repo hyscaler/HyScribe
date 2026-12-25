@@ -361,25 +361,32 @@ async fn a_visitor_s_interactivity_state_is_never_kept() {
 /// name neither `X-Ext-Page` nor `Nonce`: active in the order `first`
 /// says, the one with the grants first or last.
 async fn beside(plugins: &Path, config: &Database, first: bool) {
+    let manifest = MANIFEST
+        .replace("\"X-Ext-Page\", ", "")
+        .replace("\"Nonce\", ", "");
+    second(plugins, config, (&manifest, !first)).await;
+}
+
+/// The test extension a second time beside the first, as `manifest` has it
+/// but for its names, active before the first or after it.
+pub(super) async fn second(plugins: &Path, config: &Database, (manifest, before): (&str, bool)) {
     let folder = plugins.join("hyscribe-second");
     std::fs::create_dir_all(&folder).unwrap();
-    let manifest = MANIFEST
+    let manifest = manifest
         .replace("id = \"hyscribe-test\"", "id = \"hyscribe-second\"")
         .replace(
             &format!("replaces = \"{FILE}\""),
             &format!("replaces = \"{SECOND}\""),
-        )
-        .replace("\"X-Ext-Page\", ", "")
-        .replace("\"Nonce\", ", "");
+        );
     std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
     let component = plugins.join("hyscribe-test/extension.wasm");
     std::fs::copy(component, folder.join("extension.wasm")).unwrap();
     let found = hyscribe_ext::installed::find(plugins, SECOND).unwrap();
     hyscribe_ext::installed::approve(&found).unwrap();
-    let order = if first {
-        [FILE, SECOND]
-    } else {
+    let order = if before {
         [SECOND, FILE]
+    } else {
+        [FILE, SECOND]
     };
     let writer = Writer::open(config, Mode::Primary).await.unwrap().unwrap();
     let mut write = writer.begin().await.unwrap();

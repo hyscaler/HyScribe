@@ -126,17 +126,25 @@ impl PostType {
         ["draft", "pending", "publish", "future"].contains(&status)
             || self.statuses.iter().any(|s| s == status)
     }
+}
 
-    /// Whether post `id` is there to write, refused when it is of another
-    /// type.
-    async fn owns(&self, write: &mut Write<'_>, id: u64) -> Result<bool> {
-        let Some(post) = write.post(id).await? else {
-            return Ok(false);
-        };
-        if post.post_type != self.name {
-            return Err(Error::Refused("invalid_post_type"));
-        }
-        Ok(true)
+/// Whether post `id` is there to write, refused when it is not of the type
+/// `name`.
+async fn is_of(write: &mut Write<'_>, id: u64, name: &str) -> Result<bool> {
+    let Some(post) = write.post(id).await? else {
+        return Ok(false);
+    };
+    if post.post_type != name {
+        return Err(Error::Refused("invalid_post_type"));
+    }
+    Ok(true)
+}
+
+/// Refuses a type other than `post` and `page`.
+fn core(name: &str) -> Result<()> {
+    match name {
+        "post" | "page" => Ok(()),
+        _ => Err(Error::Unported("a type other than post and page")),
     }
 }
 
@@ -310,9 +318,7 @@ pub async fn wp_insert_core_post_data(
     ctx: &Context,
     args: PostArgs,
 ) -> Result<Prepared> {
-    if !["post", "page"].contains(&args.post_type.as_str()) {
-        return Err(Error::Unported("a type other than post and page"));
-    }
+    core(&args.post_type)?;
     prepare(write, ctx, args, None, None).await
 }
 
@@ -325,11 +331,27 @@ pub async fn wp_update_post_data(
     change: &dyn Fn(&mut PostArgs),
     post_type: &PostType,
 ) -> Result<Prepared> {
-    if !post_type.owns(write, id).await? {
+    if !is_of(write, id, &post_type.name).await? {
         return Err(Error::Refused("invalid_post"));
     }
     let args = update_args(write, ctx, id, change).await?;
     prepare(write, ctx, args, None, Some(post_type)).await
+}
+
+/// `wp_update_post( $postarr )` of post `id`, a post or a page as `name`
+/// says, for the user acting, up to its `wp_insert_post_data` filter.
+pub async fn wp_update_core_post_data(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, name): (u64, &str),
+    change: &dyn Fn(&mut PostArgs),
+) -> Result<Prepared> {
+    core(name)?;
+    if !is_of(write, id, name).await? {
+        return Err(Error::Refused("invalid_post"));
+    }
+    let args = update_args(write, ctx, id, change).await?;
+    prepare(write, ctx, args, None, None).await
 }
 
 /// The rest of [`wp_insert_post_data`]'s insert or [`wp_update_post_data`]'s
@@ -372,10 +394,34 @@ pub async fn wp_remove_registered_post(
     removal: Removal,
     post_type: &PostType,
 ) -> Result<bool> {
-    if !post_type.owns(write, id).await? {
+    if !is_of(write, id, &post_type.name).await? {
         return Ok(false);
     }
-    let post_type = Some(post_type);
+    removed(write, ctx, id, removal, Some(post_type)).await
+}
+
+/// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post `id`,
+/// a post or a page as `name` says: false for no such post.
+pub async fn wp_remove_core_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, name): (u64, &str),
+    removal: Removal,
+) -> Result<bool> {
+    core(name)?;
+    if !is_of(write, id, name).await? {
+        return Ok(false);
+    }
+    removed(write, ctx, id, removal, None).await
+}
+
+async fn removed(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    removal: Removal,
+    post_type: Option<&PostType>,
+) -> Result<bool> {
     match removal {
         Removal::Trash => trash::trash(write, ctx, id, post_type).await,
         Removal::Untrash => trash::untrash(write, ctx, (id, false), post_type).await,

@@ -34,6 +34,18 @@ pub(crate) fn install(plugins: &Path) -> std::path::PathBuf {
     folder
 }
 
+/// An update of a post of the extension's own type `own`.
+fn saved(own: &OwnType) -> SavedPost {
+    SavedPost {
+        post_type: own.name.clone(),
+        registered: Some(own.clone()),
+        publish: true,
+        category: None,
+        tags: None,
+        terms: Vec::new(),
+    }
+}
+
 /// The page `found`'s `ext_shop_page` item is approved for, as the
 /// Permissions screen binds the page its option holds.
 pub(crate) fn approve_page(found: &hyscribe_ext::installed::Installed, page: u64) {
@@ -406,14 +418,14 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         let terms = term_writes(&online, id);
         let change = json(&format!(r#"{{"ID":{id},"post_title":"C"}}"#));
         let edits = [
-            online.update_post(&change, &own).map(|_| true),
+            online.update_post(&change, &saved(&own)).map(|_| true),
             online
-                .update_post(&json(r#"{"ID":999999}"#), &own)
+                .update_post(&json(r#"{"ID":999999}"#), &saved(&own))
                 .map(|_| true),
-            online.remove_post(id, &own, Removal::Trash),
-            online.remove_post(id, &own, Removal::Untrash),
-            online.remove_post(id, &own, Removal::Delete(true)),
-            online.remove_post(id, &own, Removal::Trash),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Trash),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Untrash),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Delete(true)),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Trash),
             online.untrash_page(999_999),
         ];
         let options = [
@@ -624,9 +636,9 @@ async fn a_request_writes_its_posts_as_its_user() {
         let own = own.clone();
         move |live| {
             (
-                live.update_post(&change, &own),
-                live.remove_post(id, &own, Removal::Trash),
-                live.remove_post(id, &own, Removal::Delete(true)),
+                live.update_post(&change, &saved(&own)),
+                live.remove_post(id, ("ext_item", Some(&own)), Removal::Trash),
+                live.remove_post(id, ("ext_item", Some(&own)), Removal::Delete(true)),
             )
         }
     })
@@ -1355,8 +1367,11 @@ fn what_is_not_served_yet() {
         taxonomies: Vec::new(),
         statuses: Vec::new(),
     };
-    assert_eq!(live.update_post(&none, &own), unserved.clone().map(|()| 0));
-    let removed = live.remove_post(1, &own, Removal::Trash);
+    assert_eq!(
+        live.update_post(&none, &saved(&own)),
+        unserved.clone().map(|()| 0)
+    );
+    let removed = live.remove_post(1, ("ext_item", Some(&own)), Removal::Trash);
     assert_eq!(removed, unserved.clone().map(|()| false));
     assert_eq!(live.untrash_page(1), unserved.clone().map(|()| false));
     let message = Message {
@@ -2851,8 +2866,8 @@ async fn a_post_type_the_writes_do_not_port_fails_its_writes() {
     let failed = asked(&live, move |live| {
         let none = Value::Null;
         (
-            live.update_post(&none, &own),
-            live.remove_post(1, &own, Removal::Trash),
+            live.update_post(&none, &saved(&own)),
+            live.remove_post(1, ("ext_item", Some(&own)), Removal::Trash),
         )
     })
     .await;

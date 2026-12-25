@@ -37,7 +37,7 @@ One file per decision, numbered, never renumbered. Status is one of: Proposed, A
 | [0032](0032-capability-assignment.md) | Capability assignment for extensions | Accepted (2026-12-15) |
 | [0033](0033-main-query-hooks.md) | The main query's hooks for extensions, through typed clauses | Proposed (2026-12-15) |
 | [0034](0034-host-patterns-redirects-and-comment-filters.md) | Host patterns, redirect hosts and the comment filters of extensions | Proposed |
-| [0035](0035-extensions-extending-extensions.md) | Extensions that extend extensions, through the hooks that cross | Proposed (2026-12-24) |
+| [0035](0035-extensions-extending-extensions.md) | Extensions that extend extensions, through the hooks that cross | Proposed (2026-12-24, amended 2026-12-25) |
 | [0036](0036-posts-of-other-types.md) | Posts of other types, written for the person using an extension | Proposed (2026-12-24) |
 | [0037](0037-customizer.md) | The Customizer: registration, screen, preview and saves | Proposed (stage 2, registration, is built) |
 | [0040](0040-scripts-and-styles-of-other-sites.md) | Scripts and styles of other sites | Proposed |

@@ -4450,7 +4450,7 @@ fn a_post_of_another_type_is_written_for_the_person() {
     );
     refused(r#"{"post_type":"post","post_author":4}"#, "author");
     let notes = test_site.logged();
-    assert!(notes.iter().any(|note| note.contains("OtherPost {")));
+    assert!(notes.iter().any(|note| note.contains("SavedPost {")));
     assert!(notes.iter().any(|note| note.contains("publish: true")));
 }
 
@@ -4511,12 +4511,15 @@ fn a_type_of_another_extension_is_found() {
         .push(("on_hold".into(), Value::Array(Vec::new())));
     let empty = Registrations::default();
     let both = [&empty, &other];
-    assert_eq!(others::registered_in(both.into_iter(), "post"), Ok(None));
-    assert_eq!(others::registered_in(both.into_iter(), "page"), Ok(None));
-    let found = others::registered_in(both.into_iter(), "product")
+    for core in ["post", "page"] {
+        let found = others::registered_in(both.into_iter(), core).unwrap();
+        assert!(found.is_none(), "{core}");
+    }
+    let (found, by) = others::registered_in(both.into_iter(), "product")
         .unwrap()
         .unwrap();
     assert_eq!(found.name, "product");
+    assert_eq!(by.post_types.len(), 1);
     let brands: Vec<&str> = found.taxonomies.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(brands, ["brand"]);
     assert_eq!(found.statuses, ["on_hold"]);
@@ -4540,6 +4543,7 @@ fn a_post_of_a_registered_type_is_written_for_the_person() {
     let state = store.data();
     test_site.set_option("ext_serving", "rest");
     test_site.set_user(2);
+    let by = crate::extension::Registrations::default();
     let own = || crate::OwnType {
         name: "product".into(),
         args: Value::Array(Vec::new()),
@@ -4548,7 +4552,7 @@ fn a_post_of_a_registered_type_is_written_for_the_person() {
     };
     let insert = |postarr: &str| {
         let postarr = json(postarr).unwrap();
-        others::insert_for(state, site.as_ref(), Some(own()), postarr, "product")
+        others::insert_for(state, site.as_ref(), Some((own(), &by)), postarr, "product")
     };
     test_site.set_caps(&["create_posts", "edit_posts"]);
     assert_eq!(insert(r#"{"post_type":"product","post_title":"A"}"#), Ok(7));
@@ -4580,6 +4584,212 @@ fn a_post_of_a_registered_type_is_written_for_the_person() {
         matches!(&in_action, Err(SdkError::Denied(why)) if why.contains("not in an action")),
         "{in_action:?}"
     );
+}
+
+/// The terms of a post of another extension's type: of the taxonomies that
+/// extension registered for it, each named to be read and assigned, where
+/// the person may assign them.
+#[test]
+fn the_terms_of_another_extension_are_assigned_where_named() {
+    use crate::extension::{Registrations, Taxonomy};
+    let taxonomy = |name: &str, of: &str, args: &str| Taxonomy {
+        name: name.into(),
+        object_types: vec![of.into()],
+        args: json(args).unwrap(),
+    };
+    let mut by = Registrations::default();
+    for name in ["product", "review"] {
+        let args = Value::Array(Vec::new());
+        by.post_types.push((name.into(), args));
+    }
+    by.taxonomies = vec![
+        taxonomy("brand", "product", r#"{"hierarchical":true}"#),
+        taxonomy(
+            "label",
+            "product",
+            r#"{"capabilities":{"assign_terms":"label_it"}}"#,
+        ),
+        taxonomy("odd", "product", r#"{"default_term":"none"}"#),
+        taxonomy("unread", "product", "{}"),
+        taxonomy("unnamed", "product", "{}"),
+        taxonomy("score", "review", "{}"),
+    ];
+    let grants = crate::Grants {
+        other_posts: strings(["product"]),
+        post_writes: strings(["rest"]),
+        read_taxonomies: strings(["brand", "label", "odd", "unnamed", "score"]),
+        assign_taxonomies: strings(["brand", "label", "odd", "unread", "score"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, site) = live_over(grants, test_site.clone());
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(2);
+    let insert = |tax_input: &str| {
+        let own = crate::OwnType {
+            name: "product".into(),
+            args: Value::Array(Vec::new()),
+            taxonomies: Vec::new(),
+            statuses: Vec::new(),
+        };
+        let postarr = json(&format!(
+            r#"{{"post_type":"product","tax_input":{tax_input}}}"#
+        ))
+        .unwrap();
+        let of = Some((own, &by));
+        others::insert_for(store.data(), site.as_ref(), of, postarr, "product")
+    };
+    let sent = |tax_input: &str| {
+        assert_eq!(insert(tax_input), Ok(7), "{tax_input}");
+        let note = test_site.logged().pop().unwrap();
+        note.split(" terms: ").last().unwrap().to_string()
+    };
+    let note = sent(r#"{"brand":[3,0,4],"label":"a, b"}"#);
+    assert!(
+        note.contains("brand") && note.contains("hierarchical: true"),
+        "{note}"
+    );
+    assert!(
+        note.contains("Int(3)") && !note.contains("Int(0), Int(0)"),
+        "{note}"
+    );
+    assert!(
+        !note.contains("label"),
+        "not assignable by the person: {note}"
+    );
+    test_site.set_caps(&["label_it"]);
+    assert!(sent(r#"{"label":"a, b"}"#).contains("label"));
+    let refused = |tax_input: &str| insert(tax_input).unwrap_err();
+    for name in ["score", "none", "category"] {
+        let why = refused(&format!(r#"{{"{name}":[1]}}"#));
+        assert_eq!(
+            why,
+            SdkError::Invalid(format!("tax_input {name} is not served"))
+        );
+    }
+    for (name, list) in [("unread", "read"), ("unnamed", "assign")] {
+        let why = refused(&format!(r#"{{"{name}":[1]}}"#));
+        assert!(
+            matches!(&why, SdkError::Denied(why) if why.contains(&format!("[taxonomies] {list}"))),
+            "{name}: {why:?}"
+        );
+    }
+    assert!(matches!(refused(r#"{"odd":[1]}"#), SdkError::Failed(_)));
+    assert!(matches!(
+        refused(r#"{"brand":[[1]]}"#),
+        SdkError::Invalid(_)
+    ));
+    let list = |most: usize| format!(r#"{{"brand":[{}]}}"#, vec!["1"; most].join(","));
+    assert!(matches!(refused(&list(101)), SdkError::Invalid(why) if why.contains("at most 100")));
+    assert_eq!(insert(&list(100)), Ok(7));
+}
+
+/// A post of another type is changed for a signed in person in a request,
+/// only where its type is named to be changed and that person could change it.
+#[test]
+fn a_post_of_another_type_is_changed_for_the_person() {
+    let grants = |change: &[&str]| crate::Grants {
+        other_posts: strings(["post", "page", "secret"]),
+        change_posts: strings_of(change),
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants(&["post", "secret"]), test_site.clone());
+    let state = store.data();
+    let update = |postarr: &str| update_post(state, postarr);
+    let denied = |found: Result<u64, SdkError>, why: &str| {
+        assert!(
+            matches!(&found, Err(SdkError::Denied(said)) if said.contains(why)),
+            "{found:?}"
+        );
+    };
+    let title = r#"{"ID":1,"post_title":"T"}"#;
+    // In an action, and of a type that is not named, it is none of its own.
+    denied(update(title), "post type post is not in the manifest");
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(0);
+    denied(update(title), "no one is signed in");
+    assert!(matches!(
+        remove_post(state, 1, Removal::Trash),
+        Err(SdkError::Denied(_))
+    ));
+    test_site.set_user(2);
+    denied(
+        update(r#"{"ID":45,"post_title":"T"}"#),
+        "post type page is not in the manifest",
+    );
+    // What the person may not edit answers as no post does.
+    assert_eq!(update(title), Ok(0));
+    assert_eq!(remove_post(state, 1, Removal::Trash), Ok(false));
+    assert!(test_site.logged().is_empty());
+    test_site.set_caps(&["edit_post"]);
+    assert_eq!(update(title), Ok(70));
+    let note = test_site.logged().pop().unwrap();
+    assert!(
+        note.contains(r#"update {"ID":1,"post_title":"T"} as SavedPost"#),
+        "{note}"
+    );
+    assert!(note.contains("publish: false"), "{note}");
+    for lifted in [
+        r#""post_status":"publish""#,
+        r#""post_password":null"#,
+        r#""post_date":null"#,
+    ] {
+        denied(
+            update(&format!(r#"{{"ID":1,{lifted}}}"#)),
+            "may not publish",
+        );
+    }
+    assert!(matches!(
+        update(r#"{"ID":1,"post_type":"page"}"#),
+        Err(SdkError::Invalid(why)) if why.contains("the post's own")
+    ));
+    assert_eq!(
+        update(r#"{"ID":1,"post_type":"post","tax_input":{"category":[3]}}"#),
+        Ok(70)
+    );
+    assert!(
+        test_site
+            .logged()
+            .pop()
+            .unwrap()
+            .contains("category: Some([3])")
+    );
+    // A post in the trash is restored first.
+    test_site.set_option("ext_status", "trash");
+    assert!(matches!(update(title), Err(SdkError::Invalid(why)) if why.contains("in the trash")));
+    // The status a post has is not a change of it.
+    test_site.set_option("ext_status", "publish");
+    assert_eq!(update(r#"{"ID":1,"post_status":"publish"}"#), Ok(70));
+    test_site.set_option("ext_status", "odd");
+    assert_eq!(update(r#"{"ID":1,"post_status":"odd"}"#), Ok(70));
+    // They may edit it, so the refusal tells them nothing new.
+    let removed = remove_post(state, 1, Removal::Trash);
+    assert!(matches!(&removed, Err(SdkError::Denied(why)) if why.contains("may not delete")));
+    test_site.set_caps(&["delete_post"]);
+    for removal in [Removal::Trash, Removal::Untrash, Removal::Delete(true)] {
+        assert_eq!(remove_post(state, 1, removal), Ok(true));
+        assert_eq!(
+            test_site.logged().pop().unwrap(),
+            format!("{removal:?} 1 of post")
+        );
+    }
+    // A type no active extension registers is not a type to write.
+    assert!(matches!(
+        remove_post(state, 3, Removal::Trash),
+        Err(SdkError::Invalid(_))
+    ));
+    test_site.set_caps(&["edit_post"]);
+    assert!(matches!(update(r#"{"ID":3}"#), Err(SdkError::Invalid(_))));
+    // A page is restored for the person too, outside an activation.
+    let site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants(&["page"]), site.clone());
+    site.set_option("ext_serving", "rest");
+    site.set_user(2);
+    site.set_caps(&["delete_post"]);
+    assert_eq!(remove_post(store.data(), 45, Removal::Untrash), Ok(true));
+    assert_eq!(site.logged(), ["Untrash 45 of page"]);
 }
 
 /// The terms, authors and meta of a copy are bounded, and a source's reads

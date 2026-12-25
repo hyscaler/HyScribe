@@ -7935,16 +7935,21 @@ fn duplicate(id: u64, status: &str, author: Option<u64>) -> Result<String, SdkEr
     }
     let meta: Vec<String> = meta_input.iter().map(|(k, v)| format!("{}:{}", json::string(k), json::string(&slashed(v)))).collect();
     parts.push(format!("\"meta_input\":{{{}}}", meta.join(",")));
-    if post_type == "post" {
+    let taxonomies = match post_type.as_str() {
+        "post" => Some(("category", "post_tag")),
+        "ext_product" => Some(("ext_product_cat", "ext_product_tag")),
+        _ => None,
+    };
+    if let Some((category, tag)) = taxonomies {
         let terms = |taxonomy: &str, field: &str| -> Result<Vec<String>, SdkError> {
             let found = context::get("get_the_terms", &[Value::Int(id as i64), Value::Text(taxonomy.into())])?;
             let Value::Json(found) = found else { return Ok(Vec::new()) };
             let found = parse_json(&found);
             Ok(found.iter().flat_map(|terms| terms.items()).map(|term| term.field(field).map(Json::text).unwrap_or_default()).collect())
         };
-        let categories = terms("category", "term_id")?.join(",");
-        let tags: Vec<String> = terms("post_tag", "name")?.iter().map(|tag| json::string(&slashed(tag))).collect();
-        parts.push(format!("\"tax_input\":{{\"category\":[{categories}],\"post_tag\":[{}]}}", tags.join(",")));
+        let categories = terms(category, "term_id")?.join(",");
+        let tags: Vec<String> = terms(tag, "name")?.iter().map(|tag| json::string(&slashed(tag))).collect();
+        parts.push(format!("\"tax_input\":{{\"{category}\":[{categories}],\"{tag}\":[{}]}}", tags.join(",")));
     }
     let postarr = format!("{{{}}}", parts.join(","));
     match posts::insert(&postarr) {
@@ -7954,13 +7959,75 @@ fn duplicate(id: u64, status: &str, author: Option<u64>) -> Result<String, SdkEr
     }
 }
 
+/// What the fields posted change of the post `id`, as the PHP plugin
+/// changes it: `post_type` says which taxonomies `cats` and `tags` name.
+fn changed(id: u64) -> Result<u64, SdkError> {
+    let mut parts = vec![format!("\"ID\":{id}")];
+    for (field, key) in [
+        ("title", "post_title"),
+        ("content", "post_content"),
+        ("status", "post_status"),
+        ("password", "post_password"),
+        ("date", "post_date"),
+    ] {
+        if let Some(value) = posted(field) {
+            parts.push(format!("\"{key}\":{}", json::string(&slashed(&value))));
+        }
+    }
+    for (field, key) in [("author", "post_author"), ("parent", "post_parent")] {
+        if let Some(value) = posted(field) {
+            parts.push(format!("\"{key}\":{}", int(&value)));
+        }
+    }
+    if let Some(color) = posted("color") {
+        parts.push(format!("\"meta_input\":{{\"color\":{}}}", json::string(&slashed(&color))));
+    }
+    let product = posted("product").is_some();
+    let (category, tag) = if product { ("ext_product_cat", "ext_product_tag") } else { ("category", "post_tag") };
+    let mut terms = Vec::new();
+    if let Some(cats) = posted("cats") {
+        terms.push(format!("\"{category}\":[{cats}]"));
+    }
+    if let Some(tags) = posted("tags") {
+        terms.push(format!("\"{tag}\":{}", json::string(&slashed(&tags))));
+    }
+    if !terms.is_empty() {
+        parts.push(format!("\"tax_input\":{{{}}}", terms.join(",")));
+    }
+    posts::update(&format!("{{{}}}", parts.join(",")))
+}
+
+/// What the `op` posted does of the post `id`: its update, trash, untrash
+/// or delete for the person using the plugin.
+fn change(id: u64, op: &str) -> Result<String, SdkError> {
+    let done = match op {
+        "trash" => posts::trash(id),
+        "untrash" => posts::untrash(id),
+        "delete" => posts::delete(id, false),
+        "destroy" => posts::delete(id, true),
+        _ => changed(id).map(|id| id != 0),
+    };
+    match done {
+        Ok(true) => Ok("done".into()),
+        Ok(false) => Ok("none".into()),
+        Err(SdkError::Denied(_)) => Ok("denied".into()),
+        Err(SdkError::Invalid(_)) => Ok("invalid".into()),
+        Err(other) => Err(other),
+    }
+}
+
 /// `wp_ajax_ext_duplicate`: a duplicator's copy of a post, `id`, in the
-/// `status` posted and, with `author`, for that user.
+/// `status` posted and, with `author`, for that user; with `op`, a change of
+/// the post itself.
 fn ajax_duplicate(_: Vec<Value>) -> Answer {
     let id = int(&posted("id").unwrap_or_default());
     let status = posted("status").unwrap_or("draft".into());
     let author = posted("author").map(|author| int(&author));
-    let answer = duplicate(id, &status, author).map_err(why)?;
+    let answer = match posted("op") {
+        Some(op) => change(id, &op),
+        None => duplicate(id, &status, author),
+    };
+    let answer = answer.map_err(why)?;
     let data = json::object(&[("answer", &json::string(&answer))]);
     hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
     Ok(Value::Null)
@@ -9508,6 +9575,11 @@ impl Plugin for Guest {
     fn init() -> Result<(), String> {
         // As a runtime seeds its hashes before anything else runs.
         random::random_bytes(16).map_err(why)?;
+        // A copy whose manifest leaves the catalogue's option out is a
+        // duplicator alone, beside the one that registers the types.
+        if matches!(options::get("ext_catalog"), Err(SdkError::Denied(_))) {
+            return hooks::on_action("wp_ajax_ext_duplicate", Cb::AjaxDuplicate, 10, 1).map_err(why);
+        }
         // There are no settings errors before a request.
         let _ = (admin::get_settings_errors(""), admin::settings_errors(""));
         for &(hook, callback, priority, accepted) in FILTERS {

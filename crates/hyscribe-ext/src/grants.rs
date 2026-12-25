@@ -48,6 +48,10 @@ pub struct Grants {
     /// `[taxonomies] read`: the taxonomies whose terms it reads beyond its
     /// own (SDK 0.6).
     pub read_taxonomies: BTreeSet<String>,
+    /// `[taxonomies] assign`: the taxonomies of other extensions, read too,
+    /// whose terms it gives the posts it writes for the person acting (SDK
+    /// 0.10, ADR 0036).
+    pub assign_taxonomies: BTreeSet<String>,
     /// Its REST namespaces, such as `contact-form-7/v1`.
     pub rest: BTreeSet<String>,
     /// `wp_mail()`.
@@ -80,6 +84,10 @@ pub struct Grants {
     /// each named, whose posts it inserts for the person acting, `post`,
     /// `page` or the type of another extension (SDK 0.9, ADR 0036).
     pub other_posts: BTreeSet<String>,
+    /// `[capabilities] change_posts`: the types of `other_posts` whose posts
+    /// it also updates, trashes, restores and deletes for the person acting
+    /// (SDK 0.10, ADR 0036).
+    pub change_posts: BTreeSet<String>,
     /// `[capabilities] post_writes`: where it writes posts of its own types
     /// outside the Plugins screen's actions and the cron: `rest` (its REST
     /// routes), `page` (page views, Ajax and form posts) and `admin` (its
@@ -997,6 +1005,38 @@ pub(crate) fn other_posts_words(post_type: &str) -> String {
     )
 }
 
+/// What an approved `[capabilities] change_posts` type lets the extension
+/// do, in words for the Permissions screen.
+pub(crate) fn change_posts_words(post_type: &str) -> String {
+    format!(
+        "{post_type}: updates, trashes, restores and deletes for good the {post_type} posts the person using it may edit or delete, in any request they make; never for a visitor or in the background"
+    )
+}
+
+/// What an approved `[taxonomies] assign` taxonomy lets the extension do,
+/// in words for the Permissions screen.
+pub(crate) fn assign_words(taxonomy: &str) -> String {
+    format!(
+        "{taxonomy}: gives its terms to the posts it writes for the person using it, where that person may assign them, and creates a tag that is not there yet, as the editor does"
+    )
+}
+
+/// The taxonomies `[taxonomies] assign` never names: categories and tags
+/// come with `other_posts`, the rest hold menus, themes and formats.
+const ASSIGN_REFUSED: [&str; 8] = [
+    "category",
+    "post_tag",
+    "post_format",
+    "nav_menu",
+    "link_category",
+    "wp_theme",
+    "wp_template_part_area",
+    "wp_pattern_category",
+];
+
+/// The most taxonomies `[taxonomies] assign` names.
+const MOST_ASSIGNED: usize = 32;
+
 /// The most post types `[capabilities] other_posts` names.
 const MOST_OTHER_POSTS: usize = 16;
 
@@ -1436,6 +1476,10 @@ impl Grants {
                 "Taxonomies it reads",
                 self.read_taxonomies.iter().cloned().collect(),
             ),
+            (
+                "Taxonomies of others whose terms it assigns",
+                self.assign_taxonomies.iter().cloned().collect(),
+            ),
             ("REST namespaces", self.rest.iter().cloned().collect()),
             ("Actions", self.actions.iter().cloned().collect()),
             ("Filters", self.filters.iter().cloned().collect()),
@@ -1476,6 +1520,10 @@ impl Grants {
             (
                 "Posts of other types it creates for the person using it",
                 self.other_posts.iter().cloned().collect(),
+            ),
+            (
+                "Posts of other types it changes and deletes for the person using it",
+                self.change_posts.iter().cloned().collect(),
             ),
             (
                 "Requests it writes its posts in",
@@ -1994,6 +2042,7 @@ impl Grants {
             ));
         }
         self.check_other_posts()?;
+        self.check_assigned()?;
         if let Some(name) = self
             .post_writes
             .iter()
@@ -2125,16 +2174,44 @@ impl Grants {
                 "[capabilities] other_posts {name} is a post type no extension inserts for a person: it holds files, menus, templates, settings or requests"
             ));
         }
-        match self
+        if let Some(name) = self
             .other_posts
             .iter()
             .find(|name| self.post_types.contains(*name))
         {
-            Some(name) => Err(format!(
+            return Err(format!(
                 "[capabilities] other_posts {name} is a post type of its own: it is named in [capabilities] post_types"
+            ));
+        }
+        match self.change_posts.difference(&self.other_posts).next() {
+            Some(name) => Err(format!(
+                "[capabilities] change_posts {name} is not named in [capabilities] other_posts"
             )),
             None => Ok(()),
         }
+    }
+
+    /// `[taxonomies] assign`: taxonomies of other extensions, each also in
+    /// `[taxonomies] read`, never its own or one of [`ASSIGN_REFUSED`].
+    fn check_assigned(&self) -> Result<(), String> {
+        if self.assign_taxonomies.len() > MOST_ASSIGNED {
+            return Err(format!(
+                "[taxonomies] assign names at most {MOST_ASSIGNED} taxonomies"
+            ));
+        }
+        for name in &self.assign_taxonomies {
+            let why = if ASSIGN_REFUSED.contains(&name.as_str()) {
+                "is WordPress's own"
+            } else if self.taxonomies.contains(name) {
+                "is a taxonomy of its own: it is named in [taxonomies] write"
+            } else if !self.read_taxonomies.contains(name) {
+                "is not named in [taxonomies] read"
+            } else {
+                continue;
+            };
+            return Err(format!("[taxonomies] assign {name} {why}"));
+        }
+        Ok(())
     }
 
     /// The roles it creates accounts with, its own or a subscriber's, and
@@ -2375,6 +2452,24 @@ impl Grants {
     pub(crate) fn other_post(&self, name: &str) -> Result<(), String> {
         allow(self.other_posts.contains(name), || {
             format!("post type {name} is not in the manifest's [capabilities] other_posts")
+        })
+    }
+
+    /// A post of the type `name`, which it did not register, changed or
+    /// deleted for the person acting: the site approved both items.
+    pub(crate) fn change_post(&self, name: &str) -> Result<(), String> {
+        self.other_post(name)?;
+        allow(self.change_posts.contains(name), || {
+            format!("post type {name} is not in the manifest's [capabilities] change_posts")
+        })
+    }
+
+    /// The terms of the taxonomy `name` of another extension given to a
+    /// post: the site approved both reading and assigning them.
+    pub(crate) fn assign_taxonomy(&self, name: &str) -> Result<(), String> {
+        self.read_taxonomy(name)?;
+        allow(self.assign_taxonomies.contains(name), || {
+            format!("taxonomy {name} is not in the manifest's [taxonomies] assign")
         })
     }
 

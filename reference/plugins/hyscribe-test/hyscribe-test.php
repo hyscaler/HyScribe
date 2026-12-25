@@ -6324,7 +6324,11 @@ add_action( 'wp_ajax_nopriv_ext_account', $hyscribe_test_account_ajax );
 // The Ajax action ext_duplicate: what a duplicator does of a post for the
 // person using it, with the checks the host makes for the extension.
 $hyscribe_test_duplicate_ajax = function () {
-	$answer = hyscribe_test_duplicate( absint( $_POST['id'] ?? 0 ), $_POST['status'] ?? 'draft', isset( $_POST['author'] ) ? absint( $_POST['author'] ) : null );
+	$id = absint( $_POST['id'] ?? 0 );
+	if ( isset( $_POST['op'] ) ) {
+		wp_send_json( array( 'answer' => hyscribe_test_change( $id, $_POST['op'] ) ) );
+	}
+	$answer = hyscribe_test_duplicate( $id, $_POST['status'] ?? 'draft', isset( $_POST['author'] ) ? absint( $_POST['author'] ) : null );
 	wp_send_json( array( 'answer' => $answer ) );
 };
 add_action( 'wp_ajax_ext_duplicate', $hyscribe_test_duplicate_ajax );
@@ -6352,7 +6356,7 @@ add_action( 'wp_ajax_nopriv_ext_may', $hyscribe_test_may_ajax );
 function hyscribe_test_duplicate( $id, $status, $author ) {
 	$source = get_post( $id );
 	// A post the person may not edit answers as no post does.
-	if ( ! $source || ! in_array( $source->post_type, array( 'post', 'page' ), true ) || ! current_user_can( 'edit_post', $id ) ) {
+	if ( ! $source || ! in_array( $source->post_type, array( 'post', 'page', 'ext_product' ), true ) || ! current_user_can( 'edit_post', $id ) ) {
 		return 'none';
 	}
 	$type = get_post_type_object( $source->post_type );
@@ -6400,9 +6404,99 @@ function hyscribe_test_duplicate( $id, $status, $author ) {
 			'category' => wp_get_post_categories( $id ),
 			'post_tag' => wp_get_post_tags( $id, array( 'fields' => 'names' ) ),
 		);
+	} elseif ( 'ext_product' === $source->post_type ) {
+		$arr['tax_input'] = array(
+			'ext_product_cat' => wp_get_object_terms( $id, 'ext_product_cat', array( 'fields' => 'ids' ) ),
+			'ext_product_tag' => wp_get_object_terms( $id, 'ext_product_tag', array( 'fields' => 'names' ) ),
+		);
 	}
 	$new = wp_insert_post( wp_slash( $arr ), true );
 	return is_wp_error( $new ) ? implode( ',', $new->get_error_codes() ) : 'done';
+}
+
+// A post changed for the person using the plugin, with the checks the host
+// makes for the extension: what that person may not edit answers as no post
+// does.
+function hyscribe_test_change( $id, $op ) {
+	$post = get_post( $id );
+	if ( ! $post ) {
+		return 'none';
+	}
+	if ( ! is_user_logged_in() || ! in_array( $post->post_type, array( 'post', 'page', 'ext_product' ), true ) ) {
+		return 'denied';
+	}
+	$edits = current_user_can( 'edit_post', $id );
+	if ( 'update' !== $op ) {
+		if ( ! current_user_can( 'delete_post', $id ) ) {
+			return $edits ? 'denied' : 'none';
+		}
+		switch ( $op ) {
+			case 'trash':
+				$done = wp_trash_post( $id );
+				break;
+			case 'untrash':
+				$done = wp_untrash_post( $id );
+				break;
+			default:
+				$done = wp_delete_post( $id, 'destroy' === $op );
+		}
+		return $done ? 'done' : 'none';
+	}
+	if ( ! $edits ) {
+		return 'none';
+	}
+	if ( 'trash' === $post->post_status ) {
+		return 'invalid';
+	}
+	$type    = get_post_type_object( $post->post_type );
+	$publish = current_user_can( $type->cap->publish_posts );
+	$status  = $_POST['status'] ?? $post->post_status;
+	if ( $status !== $post->post_status && in_array( $status, array( 'publish', 'future', 'private' ), true ) && ! $publish ) {
+		return 'denied';
+	}
+	if ( ( isset( $_POST['date'] ) || isset( $_POST['password'] ) ) && ! $publish ) {
+		return 'denied';
+	}
+	if ( isset( $_POST['author'] ) && get_current_user_id() !== absint( $_POST['author'] ) ) {
+		if ( ! current_user_can( $type->cap->edit_others_posts ) || ! user_can( absint( $_POST['author'] ), $type->cap->edit_posts ) ) {
+			return 'denied';
+		}
+	}
+	if ( ! empty( $_POST['parent'] ) && ! current_user_can( 'read_post', absint( $_POST['parent'] ) ) ) {
+		return 'denied';
+	}
+	$arr = array( 'ID' => $id );
+	foreach ( array(
+		'title'    => 'post_title',
+		'content'  => 'post_content',
+		'status'   => 'post_status',
+		'password' => 'post_password',
+		'date'     => 'post_date',
+	) as $field => $key ) {
+		if ( isset( $_POST[ $field ] ) ) {
+			$arr[ $key ] = $_POST[ $field ];
+		}
+	}
+	foreach ( array(
+		'author' => 'post_author',
+		'parent' => 'post_parent',
+	) as $field => $key ) {
+		if ( isset( $_POST[ $field ] ) ) {
+			$arr[ $key ] = absint( $_POST[ $field ] );
+		}
+	}
+	if ( isset( $_POST['color'] ) ) {
+		$arr['meta_input'] = array( 'color' => $_POST['color'] );
+	}
+	$product = isset( $_POST['product'] );
+	if ( isset( $_POST['cats'] ) ) {
+		$arr['tax_input'][ $product ? 'ext_product_cat' : 'category' ] = wp_parse_id_list( $_POST['cats'] );
+	}
+	if ( isset( $_POST['tags'] ) ) {
+		$arr['tax_input'][ $product ? 'ext_product_tag' : 'post_tag' ] = $_POST['tags'];
+	}
+	$updated = wp_update_post( $arr, true );
+	return is_wp_error( $updated ) ? implode( ',', $updated->get_error_codes() ) : 'done';
 }
 
 // The save actions of posts, terms, users, comments, meta and options, with

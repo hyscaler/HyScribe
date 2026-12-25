@@ -18,7 +18,8 @@ fn grants() -> Grants {
         read_meta: set(&["_form", "_thumbnail_id"]),
         post_types: set(&["wpcf7_contact_form"]),
         taxonomies: set(&["wpcf7_kind"]),
-        read_taxonomies: set(&["category"]),
+        read_taxonomies: set(&["category", "product_cat"]),
+        assign_taxonomies: set(&["product_cat"]),
         rest: set(&["contact-form-7/v1"]),
         mail: true,
         images: true,
@@ -32,6 +33,7 @@ fn grants() -> Grants {
         editable_roles: true,
         core_posts: set(&["page"]),
         other_posts: set(&["post", "page"]),
+        change_posts: set(&["post"]),
         post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
         dynamic_hosts: true,
@@ -2713,8 +2715,72 @@ fn other_posts_are_named_one_by_one() {
     assert_eq!(grants.check(), Ok(()));
     assert_eq!(grants.other_post("product"), Ok(()));
     assert!(grants.other_post("event").is_err());
+    grants.change_posts = set(&["post", "event"]);
+    assert_eq!(
+        grants.check().unwrap_err(),
+        "[capabilities] change_posts event is not named in [capabilities] other_posts"
+    );
+    grants.change_posts = set(&["post"]);
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(grants.change_post("post"), Ok(()));
+    assert!(
+        grants
+            .change_post("page")
+            .unwrap_err()
+            .contains("change_posts")
+    );
+    // The site withheld the type itself.
+    grants.other_posts = set(&["page"]);
+    assert!(
+        grants
+            .change_post("post")
+            .unwrap_err()
+            .contains("other_posts")
+    );
     assert!(grants.reads_others());
     assert!(!crate::Grants::default().reads_others());
+}
+
+/// `[taxonomies] assign` names taxonomies of other extensions that it reads,
+/// never WordPress's own or its own, at most 32.
+#[test]
+fn the_taxonomies_it_assigns_are_others_it_reads() {
+    let mut grants = grants();
+    let mut why = |name: &str, own: bool| {
+        grants.assign_taxonomies = set(&[name]);
+        grants.taxonomies = if own { set(&[name]) } else { set(&[]) };
+        grants.check().unwrap_err()
+    };
+    for name in ["category", "post_tag", "nav_menu", "wp_theme"] {
+        assert!(why(name, false).ends_with("is WordPress's own"), "{name}");
+    }
+    assert!(why("product_cat", true).contains("[taxonomies] write"));
+    assert!(why("product_tag", false).ends_with("is not named in [taxonomies] read"));
+    let named = |most: usize| {
+        (0..most)
+            .map(|n| format!("tax{n}"))
+            .collect::<BTreeSet<_>>()
+    };
+    grants.taxonomies = set(&[]);
+    grants.read_taxonomies = named(33);
+    grants.assign_taxonomies = named(33);
+    assert!(grants.check().unwrap_err().contains("at most 32"));
+    grants.assign_taxonomies = named(32);
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(grants.assign_taxonomy("tax31"), Ok(()));
+    assert!(
+        grants
+            .assign_taxonomy("tax32")
+            .unwrap_err()
+            .contains("assign")
+    );
+    grants.read_taxonomies = set(&[]);
+    assert!(
+        grants
+            .assign_taxonomy("tax31")
+            .unwrap_err()
+            .contains("read")
+    );
 }
 
 /// A pattern covers exactly one label under its domain, whatever the case,

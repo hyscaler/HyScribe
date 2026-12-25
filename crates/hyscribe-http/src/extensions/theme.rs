@@ -69,8 +69,8 @@ fn asset_path(state: &State, slug: &str, src: &str) -> String {
 
 /// The address of `src` for `asset_path()`, none for a handle without one.
 fn asset_url(state: &State, slug: &str, src: &str) -> String {
-    if src.is_empty() {
-        return String::new();
+    if src.is_empty() || src.starts_with("https://") {
+        return src.into();
     }
     format!("/wp-content/{}", asset_path(state, slug, src))
 }
@@ -348,11 +348,19 @@ struct State {
     admin: bool,
     /// `add_theme_support()`'s features, in the order added.
     supports: Vec<String>,
+    /// `$editor_styles`: the files `add_editor_style()` named, in order.
+    editor_styles: Vec<String>,
     /// The active theme's stylesheet and template, whose packages are
     /// served under `themes/`.
     themes: [String; 2],
     /// The folder of the installed themes' packages.
     folder: Option<std::path::PathBuf>,
+    /// The folder of the installed plugins' packages.
+    plugins: Option<std::path::PathBuf>,
+    /// `wp_style_add_data( 'path' )`: each style's file inside `public/`.
+    style_paths: Vec<(String, String)>,
+    /// Whether the extensions' callbacks on `enqueue_block_assets` run.
+    block_assets: bool,
     /// Whether the site's language is English, `WPLANG` empty or `en_US`.
     english: bool,
     /// The `posts_per_page` option as stored, which a main query's page
@@ -454,6 +462,12 @@ struct Page {
     /// `wp_get_document_title()`, which its head prints; none without one.
     head: Option<(Arc<GlobalStyles>, DocumentTitle)>,
     enqueued: Mutex<Enqueued>,
+    /// The styles enqueued on `enqueue_block_assets`, which print after the
+    /// block library's.
+    block_assets: Mutex<Vec<Link>>,
+    /// The styles `wp_print_styles( $handles )` printed, which the head
+    /// does not print again.
+    printed: Mutex<Vec<String>>,
     /// Where the head leaves the global styles, unique to the page.
     hole: String,
     /// Whether a block theme's template is rendering.
@@ -518,9 +532,35 @@ impl Theme {
         lock(&self.0).mods = None;
     }
 
-    /// The folder the themes' packages are installed in.
-    pub(crate) fn in_folder(&self, folder: &std::path::Path) {
-        lock(&self.0).folder = Some(folder.to_path_buf());
+    /// The folders the plugins' and the themes' packages are installed in.
+    pub(crate) fn in_folders(&self, plugins: &std::path::Path, themes: &std::path::Path) {
+        let mut state = lock(&self.0);
+        state.plugins = Some(plugins.to_path_buf());
+        state.folder = Some(themes.to_path_buf());
+    }
+
+    /// `get_block_editor_theme_styles()` of the files `add_editor_style()`
+    /// named, where the theme supports `editor-styles`: each file of the
+    /// theme or its parent that exists, with its contents and its address
+    /// under `site_url`. An address of another site is not fetched, so it
+    /// adds none.
+    pub(crate) fn editor_styles(&self, site_url: &str) -> Vec<(Vec<u8>, String)> {
+        let state = lock(&self.0);
+        let Some(root) = state.folder.as_ref() else {
+            return Vec::new();
+        };
+        let supported = state.supports.iter().any(|known| known == "editor-styles");
+        let styles = state.editor_styles.iter().filter(|_| supported);
+        let found = styles.filter_map(|style| {
+            let path = asset_path(&state, &state.themes[0], style);
+            let (_, rest) = path.split_once('/')?;
+            let (slug, file) = rest.split_once('/')?;
+            let at = root.join(slug).join("public").join(file);
+            let limit = hyscribe_ext::MAX_PUBLIC_FILE as u64;
+            let css = hyscribe_ext::installed::read_at_most(&at, limit).ok()?;
+            Some((css, format!("{site_url}/wp-content/{path}")))
+        });
+        found.collect()
     }
 
     /// The `posts_per_page` option as the request's site stores it.
@@ -908,8 +948,9 @@ impl Theme {
             ThemeCall::ThumbnailSize(width, height, crop) => {
                 self.image_size("post-thumbnail", (*width, *height), crop)
             }
-            ThemeCall::EditorStyle(_) => {
+            ThemeCall::EditorStyle(files) => {
                 self.support("editor-style");
+                lock(&self.0).editor_styles.extend(files.iter().cloned());
                 Ok(Value::Null)
             }
             ThemeCall::ContentWidth(width) => {
@@ -956,6 +997,7 @@ impl Theme {
             ThemeCall::Print(name, args) if args.is_empty() && name == "wp_footer" => {
                 self.printed(false)
             }
+            ThemeCall::Print(name, args) if name == "wp_print_styles" => self.print_styles(args),
             ThemeCall::Print(name, args) => {
                 self.tag(&|classic, scope| classic.print(scope, (name, args)).map(Value::String))
             }
@@ -1208,6 +1250,22 @@ impl Theme {
         Ok(Value::String(printed))
     }
 
+    /// [`Theme::register_asset`] of a file of another site, where the page
+    /// being served is of the kind the manifest approved its host for.
+    pub(crate) fn register_remote_asset(
+        &self,
+        slug: &str,
+        asset: &Asset,
+        front: bool,
+        admin: bool,
+    ) -> Result<(), String> {
+        let approved = if lock(&self.0).admin { admin } else { front };
+        if !approved {
+            return Err("its host is not approved for this kind of page".into());
+        }
+        self.register_asset(slug, asset)
+    }
+
     /// `wp_register_style()` of the extension `slug`, or
     /// `wp_register_script()` with `in_footer`.
     pub(crate) fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
@@ -1271,8 +1329,19 @@ impl Theme {
             state.early.push(handle.into());
             return Ok(());
         };
-        let links = style_links(&state, &page, handle)?;
+        let mut links = style_links(&state, &page, handle)?;
+        let block_assets = state.block_assets;
         drop(state);
+        links.retain(|link| !lock(&page.printed).contains(&link.handle));
+        if block_assets {
+            let mut held = lock(&page.block_assets);
+            for link in links {
+                if held.iter().all(|known| known.handle != link.handle) {
+                    held.push(link);
+                }
+            }
+            return Ok(());
+        }
         let mut enqueued = lock(&page.enqueued);
         links
             .into_iter()
@@ -1311,6 +1380,17 @@ impl Theme {
             }
             (AssetKind::Style, "rtl" | "suffix") => {
                 Ok(state.assets.iter().any(|(_, a)| a.handle == handle))
+            }
+            (AssetKind::Style, "path") if !state.admin => {
+                if !hyscribe_ext::relative(value) {
+                    return Err(format!("{value} is not a file inside public/"));
+                }
+                if !state.assets.iter().any(|(_, a)| a.handle == handle) {
+                    return Ok(false);
+                }
+                state.style_paths.retain(|(known, _)| known != handle);
+                state.style_paths.push((handle.into(), value.into()));
+                Ok(true)
             }
             _ => Err(UNSERVED.into()),
         }
@@ -1624,6 +1704,84 @@ impl Theme {
         }
     }
 
+    /// `wp_print_styles( $handles )`: the tags of the extension styles it
+    /// names and what they need, each once, printed where it is called and
+    /// not again by the head. With no handles it is not served, as it
+    /// would print the queue.
+    fn print_styles(&self, args: &[Value]) -> Result<Value, String> {
+        let handles: Vec<String> = match args {
+            [Value::Array(list)] => list
+                .iter()
+                .filter_map(|(_, handle)| handle.as_bytes())
+                .map(|handle| String::from_utf8_lossy(handle).into_owned())
+                .collect(),
+            [handle @ Value::String(_)] => {
+                vec![String::from_utf8_lossy(&handle.to_php_string()).into_owned()]
+            }
+            _ => return Err(UNSERVED.into()),
+        };
+        let state = lock(&self.0);
+        let page = state.page.clone().ok_or(NO_PAGE)?;
+        let mut links = Vec::new();
+        for handle in &handles {
+            for link in style_links(&state, &page, handle).unwrap_or_default() {
+                let new = !lock(&page.printed).contains(&link.handle);
+                if new {
+                    lock(&page.printed).push(link.handle.clone());
+                    links.push(link);
+                }
+            }
+        }
+        drop(state);
+        let mut enqueued = lock(&page.enqueued);
+        links
+            .iter()
+            .for_each(|link| enqueued.dequeue_style(&link.handle));
+        Ok(Value::String(
+            hyscribe_render::head::print_extension_styles(&links),
+        ))
+    }
+
+    /// The stylesheets the extensions enqueued on `enqueue_block_assets`.
+    pub(crate) fn block_styles(&self) -> Vec<Link> {
+        let page = lock(&self.0).page.clone();
+        page.map(|page| lock(&page.block_assets).clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether the callbacks on `enqueue_block_assets` are running.
+    pub(crate) fn set_block_assets(&self, running: bool) {
+        lock(&self.0).block_assets = running;
+    }
+
+    /// The links of the style `handle` an extension registered and the
+    /// styles it needs, none for any other.
+    pub(crate) fn styles_of(&self, handle: &str) -> Vec<Link> {
+        let state = lock(&self.0);
+        let Some(page) = state.page.clone() else {
+            return Vec::new();
+        };
+        style_links(&state, &page, handle).unwrap_or_default()
+    }
+
+    /// `wp_enqueue_style()`, `wp_enqueue_script()` and
+    /// `wp_enqueue_script_module()` of what the blocks that rendered
+    /// brought.
+    pub(crate) fn enqueue_all(
+        &self,
+        (styles, scripts, modules): (&[String], &[String], &[String]),
+    ) {
+        for handle in styles {
+            drop(self.enqueue(AssetKind::Style, handle));
+        }
+        for handle in scripts {
+            drop(self.enqueue(AssetKind::Script, handle));
+        }
+        for id in modules {
+            drop(self.enqueue_module(id));
+        }
+    }
+
     /// The stylesheets the extensions enqueued on the page, in order.
     pub(crate) fn styles(&self) -> Vec<Link> {
         let page = lock(&self.0).page.clone();
@@ -1840,6 +1998,10 @@ impl Theme {
         };
         if let Some((page, css)) = page {
             lock(&page.enqueued).add_inline_style(handle, &css);
+            let mut held = lock(&page.block_assets);
+            for link in held.iter_mut().filter(|link| link.handle == handle) {
+                link.after.push(css.clone());
+            }
         }
         Ok(())
     }
@@ -1890,6 +2052,8 @@ impl Theme {
             progress: Mutex::new(progress),
             head,
             enqueued: Mutex::default(),
+            block_assets: Mutex::default(),
+            printed: Mutex::default(),
             hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
             blocks: Mutex::new(false),
             viewer,
@@ -2057,11 +2221,13 @@ fn style_links(state: &State, page: &Page, handle: &str) -> Result<Vec<Link>, St
         let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
         let path = asset_path(state, &slug, &asset.src);
         Link {
+            css: style_css(state, &path, &asset.handle),
             after: after.map(|(_, css)| css.clone()).collect(),
             // A style with no `src` is only its inline code.
-            href: match asset.src.is_empty() {
-                true => String::new(),
-                false => format!("{siteurl}/wp-content/{path}"),
+            href: match (asset.src.is_empty(), asset.src.starts_with("https://")) {
+                (true, _) => String::new(),
+                (false, true) => asset.src.clone(),
+                (false, false) => format!("{siteurl}/wp-content/{path}"),
             },
             handle: asset.handle,
             version: asset.version,
@@ -2072,6 +2238,28 @@ fn style_links(state: &State, page: &Page, handle: &str) -> Result<Vec<Link>, St
         }
     };
     Ok(chain.into_iter().map(link).collect())
+}
+
+/// The contents of the file `wp_style_add_data( 'path' )` named for a
+/// style, when it is small enough to be inlined: `path` is the style's
+/// place under `/wp-content/`.
+fn style_css(state: &State, path: &str, handle: &str) -> Option<String> {
+    let (_, file) = state
+        .style_paths
+        .iter()
+        .find(|(known, _)| known == handle)?;
+    let (kind, rest) = path.split_once('/')?;
+    let (slug, _) = rest.split_once('/')?;
+    let root = match kind {
+        "themes" => state.folder.as_ref()?,
+        _ => state.plugins.as_ref()?,
+    };
+    let at = root.join(slug).join("public").join(file);
+    let limit = hyscribe_render::head::INLINE_LIMIT as u64;
+    let bytes = hyscribe_ext::installed::read_at_most(&at, limit).ok()?;
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|css| css.len() as u64 <= limit)
 }
 
 /// The styles `handle` brings to the queue, each with the slug of its

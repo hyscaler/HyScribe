@@ -406,6 +406,34 @@ pub trait Site {
         Vec::new()
     }
 
+    /// The stylesheets a block's registered handle brings to the queue,
+    /// the styles it needs first; none for a handle no extension
+    /// registered.
+    fn extension_styles_of(&self, _handle: &str) -> Vec<Link> {
+        Vec::new()
+    }
+
+    /// The stylesheets the extensions enqueued on `enqueue_block_assets`
+    /// of a block theme's page, in order; none by default.
+    fn extension_block_styles(&self) -> Vec<Link> {
+        Vec::new()
+    }
+
+    /// Whether the extensions' callbacks on `enqueue_block_assets` are
+    /// running, which puts the styles they enqueue in their own place.
+    fn block_assets_phase(&self, _running: bool) {}
+
+    /// `wp_enqueue_style()`, `wp_enqueue_script()` and
+    /// `wp_enqueue_script_module()` of the handles and ids that the
+    /// extensions' blocks brought as they rendered.
+    fn enqueue_extension_assets(
+        &self,
+        _styles: &[String],
+        _scripts: &[String],
+        _modules: &[String],
+    ) {
+    }
+
     /// The filters the embeds and the RSS block run, under WordPress's
     /// names; none attached by default.
     fn hooks(&self) -> &dyn Hooks {

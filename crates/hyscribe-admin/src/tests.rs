@@ -1241,6 +1241,13 @@ impl Urls for Role {
 }
 
 impl PageSite for Role {
+    /// The theme of the variant `estyle` names a stylesheet.
+    fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
+        match self.variant() {
+            "estyle" => vec![(b".x{}".to_vec(), "http://wp.test/e.css".into())],
+            _ => Vec::new(),
+        }
+    }
     fn extension_modules(&self) -> (Vec<hyscribe_render::head::PageModule>, Vec<String>) {
         (Vec::new(), Vec::new())
     }

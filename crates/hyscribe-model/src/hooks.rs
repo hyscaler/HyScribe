@@ -106,6 +106,11 @@ pub trait Dispatch: Send + Sync {
     fn block_hooks(&self) -> Vec<(String, String, String)> {
         Vec::new()
     }
+    /// The handles and module ids an extension's block type enqueues when
+    /// it renders, registered by the first ask: none for any other block.
+    fn block_assets(&self, _name: &str) -> Option<BlockAssets> {
+        None
+    }
     /// `( $block->render_callback )( $attributes, $content, $block )` of an
     /// extension's block: its answer, `None` when its callback was not run
     /// or did not answer.
@@ -151,6 +156,19 @@ pub struct ExtBlock {
     pub metadata: Value,
     /// Whether it has a render callback.
     pub dynamic: bool,
+}
+
+/// What a block type enqueues when it renders: `style_handles` and
+/// `view_style_handles`, `script_handles` and `view_script_handles`, and
+/// `view_script_module_ids`, each in order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockAssets {
+    /// The styles.
+    pub styles: Vec<String>,
+    /// The scripts.
+    pub scripts: Vec<String>,
+    /// The script modules.
+    pub modules: Vec<String>,
 }
 
 /// A callback core adds to an action that prints, at its priority, before
@@ -465,6 +483,12 @@ pub fn has_dispatch() -> bool {
 /// The block type an extension registered as `name`.
 pub fn block_type(name: &str) -> Option<ExtBlock> {
     current().and_then(|dispatch| dispatch.block_type(name))
+}
+
+/// What an extension's block type `name` enqueues, as
+/// [`Dispatch::block_assets`] says.
+pub fn block_assets(name: &str) -> Option<BlockAssets> {
+    current().and_then(|dispatch| dispatch.block_assets(name))
 }
 
 /// Whether any extension's block hooks name a block: the hooked blocks

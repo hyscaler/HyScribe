@@ -177,6 +177,7 @@ impl Manifest {
         let mut transients = taken("transients");
         let mut roles = taken("roles");
         let mut http = taken("http");
+        let mut assets = taken("assets");
         let mut request = taken("request");
         let mut users = taken("users");
         let mut database = taken("database");
@@ -253,6 +254,8 @@ impl Manifest {
                 hosts: http.names("hosts"),
                 dynamic_hosts: http.flag("dynamic"),
                 redirect_hosts: http.names("redirect_hosts"),
+                remote_hosts: assets.names("remote_hosts"),
+                remote_admin_hosts: assets.names("remote_admin_hosts"),
                 schedules: hooks.names("schedules"),
                 background: hooks.flag("background"),
                 client: request.flag("client"),
@@ -331,6 +334,7 @@ impl Manifest {
             transients,
             roles,
             http,
+            assets,
             request,
             users,
             database,
@@ -534,6 +538,12 @@ impl Manifest {
         }
         if self.grants.hosts.iter().any(|host| host.contains('*')) && !since(&self.sdk, SDK_10) {
             return Err(format!("[http] hosts with * need SDK {SDK_10} or later"));
+        }
+        let remote = &self.grants.remote_hosts;
+        if !(remote.is_empty() && self.grants.remote_admin_hosts.is_empty())
+            && !since(&self.sdk, SDK_10)
+        {
+            return Err(format!("[assets] remote_hosts needs SDK {SDK_10} or later"));
         }
         if !self.grants.redirect_hosts.is_empty() && !since(&self.sdk, SDK_10) {
             return Err(format!("[http] redirect_hosts needs SDK {SDK_10} or later"));

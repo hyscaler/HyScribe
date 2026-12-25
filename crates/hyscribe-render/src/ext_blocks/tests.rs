@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use hyscribe_model::hooks::{Dispatch, ExtBlock, scoped};
+use hyscribe_model::hooks::{BlockAssets, Dispatch, ExtBlock, scoped};
 use hyscribe_model::{Post, PostQuery, Term};
 use hyscribe_phpser::{Key, Value, json_decode};
 
@@ -10,7 +10,7 @@ use crate::blocks::Block;
 use crate::site::{Request, Site};
 
 use super::{MAX_BLOCK_ARG, crossing, heavy, weight};
-use crate::template::render_content;
+use crate::template::{Renderer, render_content};
 use crate::theme::twentytwentyfive;
 
 /// A site with two posts, and the second of them in every query.
@@ -82,6 +82,10 @@ struct Ext {
     settings: u8,
     /// A card is hooked last in a synced pattern.
     hooks: bool,
+    /// `pre_render_block` answers for a card labelled `pre`, and `enqueue`
+    /// has the cards enqueue assets.
+    pre: bool,
+    enqueue: bool,
 }
 
 fn card(name: &str, extra: &str) -> Option<ExtBlock> {
@@ -109,6 +113,7 @@ impl Dispatch for Ext {
     fn attached(&self, hook: &str) -> bool {
         match hook {
             "render_block_context" => self.filters_context,
+            "pre_render_block" => self.pre,
             "block_type_metadata" | "block_type_metadata_settings" => self.settings > 0,
             _ => false,
         }
@@ -133,6 +138,7 @@ impl Dispatch for Ext {
                 Value::Array(settings)
             }
             "render_block_context" => self.context(value, args),
+            "pre_render_block" => self.pre_render(value, args),
             _ => value,
         }
     }
@@ -154,6 +160,15 @@ impl Dispatch for Ext {
             }
             _ => None,
         }
+    }
+
+    fn block_assets(&self, name: &str) -> Option<BlockAssets> {
+        let list = |items: &[&str]| items.iter().map(ToString::to_string).collect();
+        (self.enqueue && matches!(name, "ext/card" | "ext/plain")).then(|| BlockAssets {
+            styles: list(&["card-style", "card-view-style"]),
+            scripts: list(&["card-script"]),
+            modules: list(&["card-module"]),
+        })
     }
 
     fn block_hooks(&self) -> Vec<(String, String, String)> {
@@ -196,6 +211,19 @@ impl Dispatch for Ext {
 }
 
 impl Ext {
+    /// `pre_render_block`: a card labelled `pre` is answered with its
+    /// parent's name, the others are left to render.
+    fn pre_render(&self, value: Value, args: &[Value]) -> Value {
+        let label = args[0].get_path(&["attrs", "label"]);
+        if label.map(Value::to_php_string).as_deref() != Some(b"pre") {
+            return value;
+        }
+        let parent = args[1].get_str("name").map(Value::to_php_string);
+        let parent =
+            String::from_utf8_lossy(&parent.unwrap_or_else(|| b"none".to_vec())).into_owned();
+        text(&format!("<i>pre {parent}</i>"))
+    }
+
     /// What a card's label has the `render_block_context` filter do.
     fn context(&self, value: Value, args: &[Value]) -> Value {
         let parsed = args.first();
@@ -520,4 +548,89 @@ fn an_interactive_block_s_directives_read_the_seeded_state() {
     );
     let unknown = render(Ext::default(), "<!-- wp:ext/none /-->");
     assert!(!unknown.contains("Seeded"), "{unknown}");
+}
+
+/// The assets of `markup` rendered with `dispatch`: styles, the extension's
+/// scripts and modules.
+fn enqueued(dispatch: Ext, markup: &str) -> (String, [Vec<String>; 3]) {
+    let theme = twentytwentyfive();
+    let request = Request {
+        post: Some(1),
+        ..Request::default()
+    };
+    let dispatch: Arc<dyn Dispatch> = Arc::new(dispatch);
+    scoped(&dispatch, || {
+        let mut renderer = Renderer::new(&theme, &Posts, &request);
+        let html = String::from_utf8(renderer.render(markup.as_bytes())).unwrap_or_default();
+        let assets = &renderer.assets;
+        let ours = |list: &[String]| list.to_vec();
+        (
+            html,
+            [
+                ours(&assets.styles),
+                ours(&assets.ext_scripts),
+                ours(&assets.modules),
+            ],
+        )
+    })
+}
+
+const BLOCK_ASSETS: Ext = Ext {
+    filters_context: false,
+    settings: 0,
+    hooks: false,
+    pre: false,
+    enqueue: true,
+};
+
+/// A block type's styles, scripts and modules are enqueued where a block of
+/// it renders, and not where there is none.
+#[test]
+fn a_block_enqueues_its_assets_where_it_renders() {
+    let (html, [styles, scripts, modules]) = enqueued(BLOCK_ASSETS, NESTED);
+    assert!(html.contains("<u>A</u>"), "{html}");
+    assert_eq!(styles, ["card-style", "card-view-style"]);
+    assert_eq!(scripts, ["card-script"]);
+    assert_eq!(modules, ["card-module"]);
+    let none =
+        r#"<!-- wp:core/paragraph --><p>x</p><!-- /wp:core/paragraph --><!-- wp:ext/live /-->"#;
+    let (_, [styles, scripts, modules]) = enqueued(BLOCK_ASSETS, none);
+    assert!(!styles.iter().any(|handle| handle.starts_with("card-")));
+    assert!(scripts.is_empty() && modules.is_empty());
+    let (_, [styles, ..]) = enqueued(Ext::default(), NESTED);
+    assert!(!styles.iter().any(|handle| handle.starts_with("card-")));
+}
+
+/// A block that prints nothing takes back what it enqueued, the extension's
+/// scripts included.
+#[test]
+fn a_block_that_renders_nothing_enqueues_nothing() {
+    let (html, [styles, scripts, modules]) = enqueued(BLOCK_ASSETS, "<!-- wp:ext/plain /-->");
+    assert!(html.is_empty(), "{html}");
+    assert!(styles.is_empty() && scripts.is_empty() && modules.is_empty());
+}
+
+/// `pre_render_block` answers for a block, its inner blocks and its assets,
+/// and is told the parent.
+#[test]
+fn pre_render_block_stands_in_for_a_block() {
+    let on = Ext {
+        pre: true,
+        enqueue: true,
+        ..Ext::default()
+    };
+    let markup = r#"<!-- wp:ext/card {"label":"pre"} --><!-- wp:ext/card {"label":"B"} /--><!-- /wp:ext/card -->"#;
+    let (html, [styles, ..]) = enqueued(on, markup);
+    assert_eq!(html, "<i>pre none</i>");
+    assert!(styles.is_empty());
+    let nested = r#"<!-- wp:ext/card {"label":"A"} --><!-- wp:ext/card {"label":"pre"} /--><!-- /wp:ext/card -->"#;
+    let on = Ext {
+        pre: true,
+        ..Ext::default()
+    };
+    let html = render(on, nested);
+    assert!(html.contains("<i>pre ext/card</i>"), "{html}");
+    assert!(html.contains("<u>A</u>"), "{html}");
+    let off = render(Ext::default(), nested);
+    assert!(!off.contains("pre ext/card"), "{off}");
 }

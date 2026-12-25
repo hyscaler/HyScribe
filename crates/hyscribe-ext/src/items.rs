@@ -70,6 +70,8 @@ const LISTS: &[(&str, List)] = &[
     ("capabilities.post_writes", |g| &mut g.post_writes),
     ("http.hosts", |g| &mut g.hosts),
     ("http.redirect_hosts", |g| &mut g.redirect_hosts),
+    ("assets.remote_hosts", |g| &mut g.remote_hosts),
+    ("assets.remote_admin_hosts", |g| &mut g.remote_admin_hosts),
     ("hooks.schedules", |g| &mut g.schedules),
     ("request.cookies", |g| &mut g.cookies),
     ("request.set_cookies", |g| &mut g.set_cookies),
@@ -201,6 +203,14 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ),
     ("http.hosts", "Sends requests to"),
     ("http.redirect_hosts", "Sends visitors to"),
+    (
+        "assets.remote_hosts",
+        "Loads scripts and styles of other sites on its pages",
+    ),
+    (
+        "assets.remote_admin_hosts",
+        "Loads scripts and styles of other sites in hs-admin",
+    ),
     (DYNAMIC_HOSTS, "Sends requests to hosts the site names"),
     ("hooks.schedules", "Cron recurrences it adds"),
     ("hooks.background", "Runs its cron events in the background"),
@@ -325,6 +335,12 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             ),
             None => format!("https pages of {name}, where it redirects a visitor"),
         },
+        "assets.remote_hosts" => remote_words(name, "on every visitor's pages", "visitors"),
+        "assets.remote_admin_hosts" => remote_words(
+            name,
+            "in hs-admin, where it runs with an administrator's session and can act as the administrator",
+            "administrators",
+        ),
         "http.hosts" => match crate::grants::host_pattern(name) {
             Some(domain) => format!(
                 "any one label under {domain}: every host of the form <label>.{domain}, the owners of that domain included"
@@ -376,6 +392,8 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         "hooks.sensitive"
         | HOSTS
         | "http.redirect_hosts"
+        | "assets.remote_hosts"
+        | "assets.remote_admin_hosts"
         | DYNAMIC_HOSTS
         | "templates.pages"
         | "rest.own_nonce" => true,
@@ -592,6 +610,8 @@ fn every_field(grants: Grants, tables: Tables) {
         hosts: _,
         dynamic_hosts: _,
         redirect_hosts: _,
+        remote_hosts: _,
+        remote_admin_hosts: _,
         schedules: _,
         background: _,
         client: _,
@@ -661,3 +681,18 @@ fn asks_limits(manifest: &Manifest) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// What an item of `[assets] remote_hosts` says: code of another site
+/// runs `where_` and that site learns who loads it.
+fn remote_words(name: &str, where_: &str, who: &str) -> String {
+    let (what, owners) = match crate::grants::host_pattern(name) {
+        Some(domain) => (
+            format!("any one label under {domain}"),
+            ", the owners of that domain included",
+        ),
+        None => (name.to_string(), ""),
+    };
+    format!(
+        "loads scripts and styles of {what}{owners} {where_}: that code is not this extension's and can change at any time, and that site is told who visits and which page they are on, as {who} load it"
+    )
+}

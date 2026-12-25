@@ -259,6 +259,9 @@ impl Site for Quiet {
     fn register_asset(&self, _: &str, _: &Asset) -> Result<(), String> {
         Ok(())
     }
+    fn register_remote_asset(&self, _: &str, _: &Asset, _: bool, _: bool) -> Result<(), String> {
+        Ok(())
+    }
     fn enqueue(&self, _: AssetKind, _: &str) -> Result<(), String> {
         Ok(())
     }
@@ -514,7 +517,7 @@ pub fn names(names: &str) -> std::collections::BTreeSet<String> {
 pub fn grants() -> Grants {
     Grants {
         filters: names(
-            "the_content ext_trap ext_loop ext_grow ext_late ext_order ext_options ext_cron ext_echo \
+            "the_content pre_render_block ext_trap ext_loop ext_grow ext_late ext_order ext_options ext_cron ext_echo \
              ext_meta ext_query ext_mail ext_auth ext_assets ext_interactivity script_module_data_ext/live ext_fire ext_chain ext_remove ext_current \
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest ext_form ext_widget body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
@@ -539,7 +542,7 @@ pub fn grants() -> Grants {
              excerpt_length excerpt_more the_content_more_link get_calendar get_the_archive_title get_the_archive_title_prefix",
         ),
         actions: names(
-            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts ext_tally_count ext_tally_set publish_post publish_page \
+            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts enqueue_block_assets ext_tally_count ext_tally_set publish_post publish_page \
              admin_enqueue_scripts enqueue_block_editor_assets admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php load-toplevel_page_hyscribe-test-file \
@@ -593,6 +596,8 @@ pub fn grants() -> Grants {
         hosts: names("api.test redirect.test"),
         dynamic_hosts: true,
         redirect_hosts: names("pay.example.com *.auth.example.org"),
+        remote_hosts: names(""),
+        remote_admin_hosts: names(""),
         schedules: names("ext_week=604800 ext_minute=60"),
         background: true,
         client: true,

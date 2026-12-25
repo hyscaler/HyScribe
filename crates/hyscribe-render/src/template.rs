@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use hyscribe_html::{Attribute, TagProcessor};
 use hyscribe_kses::{esc_html, esc_url};
-use hyscribe_model::hooks::{CoreFilter, apply_filters_among_with};
+use hyscribe_model::hooks::{self, CoreFilter, apply_filters_among_with};
 use hyscribe_phpser::{Key, Value, is_empty_string, lookup, php_trim};
 
 use crate::bindings::{computed_attributes, replace_html};
@@ -19,6 +19,7 @@ use crate::content_tags::filter_content_tags;
 use crate::core_blocks::{self, Context, prepared};
 use crate::elements::elements_class;
 use crate::excerpt::visible;
+use crate::ext_blocks::parent_entry;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_smilies, wptexturize};
 use crate::head::Assets;
 use crate::interactivity::process_directives_with;
@@ -295,6 +296,8 @@ pub(crate) struct Renderer<'a> {
     /// The names of the blocks being rendered, kept only while an
     /// extension filters `render_block_context`.
     pub(crate) block_parents: Vec<(String, Vec<(Key, Value)>)>,
+    /// The same for `pre_render_block`, kept while an extension filters it.
+    pub(crate) pre_parents: Vec<(String, Vec<(Key, Value)>)>,
     /// The context `render_block_context` answered for the block about to
     /// render.
     pub(crate) filtered: Option<Vec<(Key, Value)>>,
@@ -371,6 +374,7 @@ impl<'a> Renderer<'a> {
             hidden: Vec::new(),
             context_filter: None,
             block_parents: Vec::new(),
+            pre_parents: Vec::new(),
             filtered: None,
         }
     }
@@ -419,12 +423,14 @@ impl Renderer<'_> {
     pub(crate) fn render(&mut self, markup: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         let parents = std::mem::take(&mut self.block_parents);
+        let pre = std::mem::take(&mut self.pre_parents);
         let root = self.root_from.replace(self.provided.len());
         for block in parse_blocks(markup) {
             out.extend(self.block(&block));
         }
         self.root_from = root;
         self.block_parents = parents;
+        self.pre_parents = pre;
         out
     }
 
@@ -433,9 +439,17 @@ impl Renderer<'_> {
         if self.depth == MAX_RENDER_DEPTH {
             return Vec::new();
         }
+        let watched = hooks::has_filter("pre_render_block");
+        if watched {
+            if let Some(html) = self.pre_rendered(block) {
+                return html;
+            }
+            self.pre_parents.push(parent_entry(block));
+        }
         self.depth += 1;
         let styles = self.assets.styles.len();
         let scripts = self.assets.scripts.len();
+        let ext_scripts = self.assets.ext_scripts.len();
         let modules = self.assets.modules.len();
         // The global post and loop an extension's callbacks read as the block
         // renders: those of the item of a query loop its inner blocks are in.
@@ -446,11 +460,15 @@ impl Renderer<'_> {
                 self.render_block(block)
             }
         });
+        if watched {
+            self.pre_parents.pop();
+        }
         // A block that renders nothing dequeues what it and its inner
         // blocks enqueued.
         if php_trim(&html).is_empty() {
             self.assets.styles.truncate(styles);
             self.assets.scripts.truncate(scripts);
+            self.assets.ext_scripts.truncate(ext_scripts);
             self.assets.modules.truncate(modules);
         }
         self.depth -= 1;
@@ -613,6 +631,9 @@ impl Renderer<'_> {
                 self.assets.enqueue_style("wp-block-buttons");
                 self.assets.enqueue_style("wp-block-button");
             }
+        }
+        if let Some(name) = block.name.as_deref().filter(|n| !n.starts_with("core/")) {
+            self.enqueue_ext_assets(name);
         }
         let types = block.name.as_deref().and_then(block_type);
         for id in types.map_or(&[][..], |t| &t.view_script_modules) {

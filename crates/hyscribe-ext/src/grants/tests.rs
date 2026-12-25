@@ -36,6 +36,8 @@ fn grants() -> Grants {
         hosts: set(&["www.google.com"]),
         dynamic_hosts: true,
         redirect_hosts: set(&["pay.example.com"]),
+        remote_hosts: set(&["cdn.example.com"]),
+        remote_admin_hosts: set(&["admin.example.com"]),
         schedules: set(&["wpcf7_minute=60"]),
         background: true,
         client: true,
@@ -847,6 +849,8 @@ fn lists_what_it_asks_for() {
             "Requests it writes its posts in",
             "Sends requests to",
             "Sends visitors to",
+            "Loads scripts and styles of other sites on its pages",
+            "Loads scripts and styles of other sites in hs-admin",
             "Sends requests to hosts the site names",
             "Cron recurrences it adds",
             "Runs its cron events in the background",
@@ -2661,6 +2665,96 @@ fn a_redirect_goes_to_an_approved_https_host_only() {
         assert!(!grants.redirects_to(no), "{no:?}");
     }
     assert!(!Grants::default().redirects_to("https://pay.example.com/"));
+}
+
+/// A script or style of another site is loaded over `https://` from an
+/// approved host only, for the kind of page its host is approved for, read
+/// as a redirect location is, and nothing that could leave the attribute it
+/// is printed in.
+#[test]
+fn a_remote_source_is_https_from_an_approved_host_of_the_kind_of_page() {
+    let grants = Grants {
+        remote_hosts: set(&["cdn.example.com", "*.widgets.example.org"]),
+        remote_admin_hosts: set(&["admin.example.com"]),
+        ..Grants::default()
+    };
+    for yes in [
+        "https://cdn.example.com/app.js",
+        "https://CDN.example.com/app.js?v=1&b=2",
+        "https://eu.widgets.example.org/a/b.css",
+        "https://cdn.example.com",
+    ] {
+        assert!(grants.loads_from(yes, false), "{yes}");
+        assert!(!grants.loads_from(yes, true), "{yes}");
+    }
+    assert!(grants.loads_from("https://admin.example.com/a.js", true));
+    assert!(!grants.loads_from("https://admin.example.com/a.js", false));
+    for no in [
+        "",
+        "/app.js",
+        "//cdn.example.com/app.js",
+        "http://cdn.example.com/app.js",
+        "HTTPS://cdn.example.com/app.js",
+        "https://other.example.com/app.js",
+        "https://cdn.example.com.evil.test/app.js",
+        "https://evil.test?cdn.example.com",
+        "https://user@cdn.example.com/app.js",
+        "https://cdn.example.com@evil.test/app.js",
+        "https://cdn.example.com\\.evil.test/app.js",
+        "https://cdn.example.com:8443/app.js",
+        "https://cdn.example.com /app.js",
+        "https://cdn.example.com/a\"b.js",
+        "https://cdn.example.com/a'b.js",
+        "https://cdn.example.com/a<b.js",
+        "https://cdn.example.com/a>b.js",
+        "https://cdn.example.com/a`b.js",
+        "https://cdn.example.com/app.js#frag",
+        "https://cdn.example.com/\u{e9}.js",
+        "https://cdn.example.com/\0.js",
+        "https://127.0.0.1/app.js",
+        "https://[::1]/app.js",
+        "https://widgets.example.org/app.js",
+        "https://a.b.widgets.example.org/app.js",
+    ] {
+        assert!(!grants.loads_from(no, false), "{no:?}");
+        assert!(!grants.loads_from(no, true), "{no:?}");
+    }
+    assert!(!Grants::default().loads_from("https://cdn.example.com/a.js", false));
+}
+
+/// `[assets] remote_hosts` and `remote_admin_hosts` name hosts as
+/// `redirect_hosts` does.
+#[test]
+fn remote_hosts_are_names_or_patterns() {
+    for key in ["remote_hosts", "remote_admin_hosts"] {
+        let with = |entry: &str| {
+            let hosts = set(&[entry]);
+            match key {
+                "remote_hosts" => Grants {
+                    remote_hosts: hosts,
+                    ..Grants::default()
+                },
+                _ => Grants {
+                    remote_admin_hosts: hosts,
+                    ..Grants::default()
+                },
+            }
+        };
+        for yes in ["cdn.example.com", "*.widgets.example.org"] {
+            assert_eq!(with(yes).check(), Ok(()), "{yes}");
+        }
+        for no in [
+            "localhost",
+            "127.0.0.1",
+            "*.com",
+            "Cdn.example.com",
+            "a.test:80",
+            "",
+        ] {
+            let why = with(no).check().expect_err(no);
+            assert!(why.contains("[assets] remote_hosts"), "{no}: {why}");
+        }
+    }
 }
 
 /// `[http] redirect_hosts` names hosts of two labels or more, no address,

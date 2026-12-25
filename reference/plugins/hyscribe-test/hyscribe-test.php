@@ -61,6 +61,9 @@
  *   with dependencies, fetch priorities and versions, a classic script
  *   naming some in `module_dependencies`, and enqueues them and one of
  *   core's (SDK 0.9)
+ * - while it is `blockassets`, a block type from a `block.json` that names
+ *   its files, `enqueue_block_assets`, `wp_enqueue_scripts` and
+ *   `pre_render_block` callbacks (block assets)
  * - `ext_ctx=names` prints what the conditional tags naming a post or a
  *   term answer, a line each
  * - the shortcode `[ext]` prints its attributes, content and tag as JSON
@@ -1941,6 +1944,53 @@ add_action(
 		wp_add_inline_script( 'ext-app', 'var extIs = "' . implode( '', array_map( 'intval', $is ) ) . '";' );
 	}
 );
+
+// While `ext_hooks` is `blockassets`: a block type whose files `block.json`
+// names, a stylesheet and a script of `enqueue_block_assets` (the stylesheet
+// small enough to inline, as `wp_maybe_inline_styles()` does), one of
+// `wp_enqueue_scripts`, and `pre_render_block` answering for a block.
+if ( 'blockassets' === get_option( 'ext_hooks' ) ) {
+	$hyscribe_test_register_assets = function () {
+		register_block_type( __DIR__ . '/blocks/assets' );
+	};
+	if ( did_action( 'init' ) ) {
+		$hyscribe_test_register_assets();
+	} else {
+		add_action( 'init', $hyscribe_test_register_assets );
+	}
+	add_filter(
+		'pre_render_block',
+		function ( $pre, $parsed_block, $parent_block ) {
+			$replaced = 'hyscribe-test/assets' === $parsed_block['blockName'] && 'replaced' === ( $parsed_block['attrs']['label'] ?? '' );
+			if ( ! $replaced ) {
+				return $pre;
+			}
+			return '<p class="ext-pre">replaced in ' . ( $parent_block ? $parent_block->name : 'none' ) . '</p>';
+		},
+		10,
+		3
+	);
+	add_action(
+		'enqueue_block_assets',
+		function () {
+			$css = plugins_url( 'css/', __FILE__ );
+			wp_register_style( 'ext-ba-common', $css . 'ba-common.css', array(), '1.0' );
+			wp_enqueue_style( 'ext-ba-common' );
+			wp_register_style( 'ext-ba-small', $css . 'ba-small.css', array(), '1.0' );
+			wp_style_add_data( 'ext-ba-small', 'path', __DIR__ . '/css/ba-small.css' );
+			wp_enqueue_style( 'ext-ba-small' );
+			wp_register_script( 'ext-ba', plugins_url( 'js/ba.js', __FILE__ ), array(), '1.0', array( 'in_footer' => true ) );
+			wp_enqueue_script( 'ext-ba' );
+		}
+	);
+	add_action(
+		'wp_enqueue_scripts',
+		function () {
+			wp_register_style( 'ext-ba-late', plugins_url( 'css/ba-late.css', __FILE__ ), array(), '1.0' );
+			wp_enqueue_style( 'ext-ba-late' );
+		}
+	);
+}
 
 // `[ext]`: its attributes, content and tag as JSON; with `ctx`, the
 // global post and loop where it renders, and the request's URI.

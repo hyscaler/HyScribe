@@ -18,6 +18,7 @@
 //! part of the request; three such faults within ten minutes disable it,
 //! recorded in its folder's `faults.txt`.
 
+mod block_assets;
 mod calls;
 mod clock;
 pub mod decisions;
@@ -52,7 +53,7 @@ pub use extension::{
 };
 pub use grants::{
     Grants, MAX_PENDING_EVENTS, MAX_PUBLIC_BYTES, MAX_PUBLIC_FILE, MAX_PUBLIC_FILES, PUBLIC_TYPES,
-    ROLE_CEILING, host_pattern, kept_name, reserved,
+    ROLE_CEILING, host_pattern, kept_name, relative, reserved,
 };
 /// Whether `args` of a post type or taxonomy hold only slugs a registration
 /// takes (the fuzz target's way to the check).

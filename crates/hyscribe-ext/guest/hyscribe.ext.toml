@@ -38,7 +38,7 @@ serve_folders = ["ext_downloads", "ext_uploads"]
 [hooks]
 actions = [
   "ext_action", "ext_event", "parse_request", "template_redirect", "wp_loaded", "wp", "shutdown", "wp_head", "save_post_ext_item",
-  "wp_enqueue_scripts", "admin_enqueue_scripts", "enqueue_block_editor_assets", "admin_head", "admin_notices", "all_admin_notices",
+  "wp_enqueue_scripts", "enqueue_block_assets", "admin_enqueue_scripts", "enqueue_block_editor_assets", "admin_head", "admin_notices", "all_admin_notices",
   "admin_footer", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
   "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_ext_files", "wp_ajax_heartbeat",
   "load-toplevel_page_hyscribe-test-top", "load-options-permalink.php", "load-toplevel_page_hyscribe-test-file",
@@ -56,7 +56,7 @@ actions = [
   "wp_ajax_ext_hooks", "wp_ajax_nopriv_ext_hooks",
 ]
 filters = [
-  "the_content", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
+  "the_content", "pre_render_block", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
   "ext_options", "ext_cron", "ext_echo", "ext_meta", "ext_query", "ext_mail",
   "ext_auth", "ext_assets", "ext_interactivity", "script_module_data_ext/live", "ext_fire", "ext_chain", "ext_remove", "ext_current",
   "ext_bad_json", "ext_error", "ext_stack", "ext_count", "ext_gone", "ext_nest", "ext_form", "ext_widget",

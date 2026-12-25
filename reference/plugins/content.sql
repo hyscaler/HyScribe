@@ -6,12 +6,13 @@
 -- nested in text and among tags of no one's, a text attachment whose
 -- description holds it, with the file size its metadata keeps, and a post
 -- and a page whose shortcode prints where it runs, and a post whose
--- shortcode prints two attachments' images among its own.
+-- shortcode prints two attachments' images among its own. The first post's
+-- first shortcode expands its content with do_shortcode(), its own tags too.
 INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status,
   comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt,
   post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES
   (7401, 1, '2026-10-01 10:00:00', '2026-10-01 10:00:00',
-    'Before [ext id="5" name=\'Ann\' /] after "quotes".\n\n[ext]Inner "words" here[/ext]\n\n[ext 7 x=1 /]\n\nEscaped [[ext]] and [ext_gone] and [unknown a="b"].',
+    '[ext nest=1]Out [ext id="2" /] and [ext nest=1][ext nest=1]deep[/ext][/ext]\n\nBefore [ext id="5" name=\'Ann\' /] after "quotes".\n\n[ext]Inner "words" here[/ext]\n\n[ext 7 x=1 /]\n\nEscaped [[ext]] and [ext_gone] and [unknown a="b"].',
     'Shortcodes', '', 'publish', 'closed', 'closed', '', 'shortcodes', '', '', '2026-10-01 10:00:00',
     '2026-10-01 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=7401', 0, 'post', '', 0),
   (7402, 1, '2026-10-02 10:00:00', '2026-10-02 10:00:00',

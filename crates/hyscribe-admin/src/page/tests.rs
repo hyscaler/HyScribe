@@ -101,6 +101,15 @@ impl Urls for Fake {
 }
 
 impl PageSite for Fake {
+    /// An extension's `ext_ticket` edited by who edits pages, with the block
+    /// editor, and its `ext_note`, with none.
+    fn own_editor(&self, kind: &str) -> Option<(String, bool)> {
+        match kind {
+            "ext_ticket" => Some(("edit_pages".into(), true)),
+            "ext_note" => Some(("edit_pages".into(), false)),
+            _ => None,
+        }
+    }
     fn extension_media(&self, _: &mut Assets, _: &Browser) -> String {
         self.media.into()
     }
@@ -224,6 +233,12 @@ fn page<'a>(help: &'a [HelpTab<'a>], sidebar: &'a str, typenow: &'a str) -> Page
 
 fn render(site: &Fake, page: &Page) -> String {
     admin_page(site, page, &Browser::default()).unwrap()
+}
+
+/// A site with no extension theme gives the block editor no styles of one.
+#[test]
+fn no_extension_theme_adds_no_editor_styles() {
+    assert!(site().extension_editor_styles().is_empty());
 }
 
 #[test]
@@ -641,6 +656,17 @@ fn the_editor_is_prefetched_from_its_entrances() {
     // Other screens, and post types with no editor entrance here, none.
     assert!(!screen(&admin, "tools.php", "").contains("rel='prefetch'"));
     assert!(!screen(&admin, "edit.php", "product").contains("rel='prefetch'"));
+    // A site with no extensions has no such types.
+    assert_eq!(Role("administrator").own_editor("ext_ticket"), None);
+    // An extension's type with a block editor, for who holds its capability.
+    let own = screen(&admin, "edit.php", "ext_ticket");
+    assert!(own.contains("rel='prefetch'"));
+    assert!(!screen(&admin, "edit.php", "ext_note").contains("rel='prefetch'"));
+    let contributor = Fake {
+        role: "contributor",
+        ..site()
+    };
+    assert!(!screen(&contributor, "edit.php", "ext_ticket").contains("rel='prefetch'"));
     // A subscriber cannot edit posts, nor a contributor pages.
     let subscriber = Fake {
         role: "subscriber",

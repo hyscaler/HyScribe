@@ -68,8 +68,17 @@ const SKIP_LINK_CSS: &str =
     include_str!("../../../wordpress/wp-includes/css/wp-block-template-skip-link.min.css");
 const SCRIPT_MODULES: &[u8] = include_bytes!("../../../wordpress/wp-includes/script-modules.json");
 
-/// `styles_inline_size_limit`: how many bytes of stylesheets are inlined.
-const INLINE_LIMIT: usize = 40_000;
+/// `wp_print_styles( $handles )` of extensions' stylesheets: each one's tag
+/// and the code added to it, never inlined.
+pub fn print_extension_styles(links: &[classic::Link]) -> Vec<u8> {
+    links
+        .iter()
+        .flat_map(|link| Style::extension(link).print(""))
+        .collect()
+}
+
+/// `styles_inline_size_limit`, the default: how many bytes of stylesheets are inlined.
+pub const INLINE_LIMIT: usize = 40_000;
 
 const EMOJI_CSS: &str = "
 \timg.wp-smiley, img.emoji {
@@ -99,6 +108,8 @@ pub struct Assets {
     pub(crate) custom_css: Vec<String>,
     /// Script handles, in the order they were enqueued.
     pub(crate) scripts: Vec<String>,
+    /// The handles of the extensions' scripts that blocks enqueued.
+    pub(crate) ext_scripts: Vec<String>,
     /// The Interactivity API's server state, by store namespace.
     pub(crate) state: Vec<(Key, Value)>,
     /// The Interactivity API's configuration, by store namespace.
@@ -130,6 +141,11 @@ impl Assets {
     /// `wp_enqueue_script( $handle )`.
     pub(crate) fn enqueue_script(&mut self, handle: &str) {
         enqueue(&mut self.scripts, handle);
+    }
+
+    /// `wp_enqueue_script( $handle )` of an extension's script.
+    pub(crate) fn enqueue_ext_script(&mut self, handle: &str) {
+        enqueue(&mut self.ext_scripts, handle);
     }
 
     /// `wp_enqueue_script_module( $id )`.
@@ -202,7 +218,16 @@ pub fn wp_head(
             b"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n".to_vec()
         }),
         Core::at(1, || {
-            let printed = do_action_printing("wp_enqueue_scripts", &[], Vec::new());
+            site.enqueue_extension_assets(&[], &assets.ext_scripts, &[]);
+            // `wp_common_block_scripts_and_styles()`, which core added
+            // before the extensions' callbacks.
+            let block_assets = Core::at(10, || {
+                site.block_assets_phase(true);
+                let printed = do_action_printing("enqueue_block_assets", &[], Vec::new());
+                site.block_assets_phase(false);
+                printed
+            });
+            let printed = do_action_printing("wp_enqueue_scripts", &[], vec![block_assets]);
             head.additional_css();
             printed
         }),
@@ -530,6 +555,15 @@ impl Head<'_> {
                 .styles
                 .iter()
                 .find(|style| style.handle == *handle);
+            let links = if own.is_none() {
+                self.site.extension_styles_of(handle)
+            } else {
+                Vec::new()
+            };
+            if !links.is_empty() {
+                queue.extend(links.iter().map(Style::extension));
+                continue;
+            }
             let mut style = match own {
                 Some(own) => self.own_style(own, &siteurl),
                 None => block_style(handle, &siteurl),
@@ -562,8 +596,14 @@ impl Head<'_> {
             global.after.push(assets.global_presets.clone());
         }
         let emoji = Style::inline("wp-emoji-styles", EMOJI_CSS);
+        // What the extensions enqueued on `enqueue_block_assets`, which
+        // `wp_common_block_scripts_and_styles()` fires after the library's.
+        let block_assets = self.site.extension_block_styles();
+        let block_assets = block_assets.iter().map(Style::extension);
         if assets.variations.is_empty() && assets.custom_css.is_empty() {
-            queue.extend([emoji, library, global]);
+            queue.extend([emoji, library]);
+            queue.extend(block_assets);
+            queue.push(global);
         } else {
             // The variation styles and the custom CSS, enqueued before emoji
             // styles, print after what they depend on.
@@ -580,6 +620,7 @@ impl Head<'_> {
                 }
             }
             queue.push(emoji);
+            queue.extend(block_assets);
         }
         queue.push(Style::inline(
             "core-block-supports",
@@ -1075,7 +1116,7 @@ struct Style {
     /// The stylesheet URL, `None` once inlined or for inline-only styles.
     src: Option<String>,
     /// The stylesheet's contents, its `path` data.
-    css: Option<&'static str>,
+    css: Option<std::borrow::Cow<'static, str>>,
     /// `ver`; `None` for the WordPress version.
     version: Option<String>,
     /// The `after` inline styles.
@@ -1091,7 +1132,7 @@ impl Style {
         Style {
             handle: handle.to_owned(),
             src: Some(src.to_owned()),
-            css: Some(css),
+            css: Some(std::borrow::Cow::Borrowed(css)),
             version: version.map(str::to_owned),
             after: Vec::new(),
             inlined_src: None,
@@ -1120,6 +1161,7 @@ impl Style {
             src,
             after: link.after.clone(),
             media: link.media.clone(),
+            css: link.css.clone().map(std::borrow::Cow::Owned),
             ..Style::link(&link.handle, &link.href, link.version.as_deref())
         }
     }
@@ -1151,8 +1193,9 @@ impl Style {
                 .iter()
                 .any(|scheme| src.starts_with(scheme));
             let base = if absolute { "" } else { base };
+            let separator = if src.contains('?') { '&' } else { '?' };
             let href = format!(
-                "{base}{src}?ver={}",
+                "{base}{src}{separator}ver={}",
                 String::from_utf8_lossy(&hyscribe_phpser::rawurlencode(version.as_bytes()))
             );
             out.extend(
@@ -1221,17 +1264,17 @@ fn inline_styles(queue: &mut [Style]) {
         // A stylesheet with contents has a source until it is inlined.
         .filter(|style| style.css.is_some())
         .collect();
-    candidates.sort_by_key(|style| style.css.map_or(0, str::len));
+    candidates.sort_by_key(|style| style.css.as_deref().map_or(0, str::len));
     let mut total = 0;
     for style in candidates {
-        let size = style.css.map_or(0, str::len);
+        let size = style.css.as_deref().map_or(0, str::len);
         if total + size > INLINE_LIMIT {
             break;
         }
         let src = style.src.take().unwrap_or_default();
         style.after.insert(
             0,
-            normalize_relative_css_links(style.css.unwrap_or_default(), &src),
+            normalize_relative_css_links(style.css.as_deref().unwrap_or_default(), &src),
         );
         style.inlined_src = Some(src);
         total += size;

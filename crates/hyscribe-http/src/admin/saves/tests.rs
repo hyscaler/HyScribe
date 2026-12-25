@@ -17,6 +17,7 @@ use crate::login::LoginReads;
 use crate::tests::oracle_site;
 
 mod comments;
+pub(in crate::admin) mod types;
 pub(super) mod unfiltered;
 pub(in crate::admin) mod unread;
 

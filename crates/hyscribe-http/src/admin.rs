@@ -542,6 +542,9 @@ impl ActionSite for Admin<'_> {
     fn changeset(&self, uuid: &str) -> Option<(u64, String)> {
         self.reads.reads.wait(self.site.db.changeset(uuid))
     }
+    fn registered_types(&self) -> Vec<OwnType> {
+        MenuUser::own_types(self)
+    }
     fn registered_settings(&self) -> Vec<(String, String)> {
         let running = self.site.running.as_ref();
         let settings = running.map(|running| running.request.settings());
@@ -645,29 +648,47 @@ fn extension_screen(
     request: &Request,
 ) -> Option<Response> {
     use hyscribe_admin::extension_page::{extension_page, settings_fields};
-    use hyscribe_admin::menu::{Look, Screen, admin_menu, plugin_page_hook};
+    use hyscribe_admin::menu::{Look, Screen, admin_menu, admin_page_exists, plugin_page_hook};
     let slug = page_argument(screen, query)?;
     let running = admin.site.running.as_ref()?;
     let pages = running.request.pages();
     let (ext, page) = pages.into_iter().find(|(_, page)| page.slug == slug)?;
     let pagenow = format!("{screen}.php");
+    // `admin.php` sets `$typenow` from a `post_type` that exists, as under
+    // the menu of an extension's post type; any other page is found by its
+    // slug alone.
+    let get = hyscribe_phpser::parse_str(query.as_bytes());
+    let kind = get.get_str("post_type").and_then(Value::as_bytes);
+    let kind = kind.and_then(|kind| std::str::from_utf8(kind).ok());
+    let typenow = kind.filter(|kind| hyscribe_admin::actions::post_type_known(admin, kind));
     let asked = Screen {
         pagenow: &pagenow,
-        typenow: "",
+        typenow: typenow.unwrap_or_default(),
         taxonomy: "",
         parent_file: None,
         submenu_file: None,
         plugin_page: Some(&slug),
     };
+    // `wp_admin_page_exists()`, before the access check.
+    if !admin_page_exists(admin, &asked) {
+        let missing = Answer::Missing("The requested page does not exist.");
+        return Some(served(admin, missing));
+    }
     if admin_menu(admin, &asked, Look::Block).is_none() {
         return Some(served(admin, Answer::from_page(None)));
     }
     // A top level page asked under a menu the user may reach, without its
     // capability: no callback is on its hook.
-    let Some(hook) = plugin_page_hook(admin, &pagenow, &slug) else {
+    // `$the_parent`: the file, with the type under the menu of a post type.
+    let the_parent = match typenow {
+        Some(kind) => format!("{pagenow}?post_type={kind}"),
+        None => pagenow.clone(),
+    };
+    let Some(hook) = plugin_page_hook(admin, &the_parent, &slug) else {
         let message = format!("Cannot load {slug}.");
         return Some(died(admin, StatusCode::INTERNAL_SERVER_ERROR, &message));
     };
+    running.request.loading_page(ext);
     if let Some(answered) = loaded(admin, &running.request, &hook) {
         return Some(answered);
     }
@@ -688,7 +709,23 @@ fn extension_screen(
         _ => String::new(),
     };
     let titles = (page.page_title.as_str(), head.as_str(), printed.as_slice());
-    let page = extension_page(admin, (&pagenow, &slug, &hook), titles, request);
+    let (tabs, sidebar) = running.request.help();
+    let tabs: Vec<hyscribe_admin::page::HelpTab> = tabs
+        .iter()
+        .map(|tab| hyscribe_admin::page::HelpTab {
+            id: &tab.id,
+            title: &tab.title,
+            content: &tab.content,
+        })
+        .collect();
+    let help = (tabs.as_slice(), sidebar.as_str());
+    let page = extension_page(
+        admin,
+        (&pagenow, typenow.unwrap_or_default(), &slug, &hook),
+        titles,
+        help,
+        request,
+    );
     Some(served(admin, Answer::from_page(page)))
 }
 
@@ -826,12 +863,24 @@ impl Urls for Admin<'_> {
 }
 
 impl PageSite for Admin<'_> {
+    fn own_editor(&self, kind: &str) -> Option<(String, bool)> {
+        let own = MenuUser::own_types(self);
+        let own = own.iter().find(|own| own.name == kind)?;
+        let block =
+            own.block_editor() && hyscribe_admin::editor::use_block_editor_for_post_type(kind);
+        Some((own.cap("edit_posts"), block))
+    }
     fn plugin_files(&self) -> Vec<String> {
         let (installed, _) = self.site.installed_plugins(self.reads.now);
         installed.into_iter().map(|plugin| plugin.file).collect()
     }
     fn entity_modules(&self) -> Vec<String> {
         crate::rest::entity_modules(self.reads, self.user.id)
+    }
+    fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
+        let url = self.reads.site_url();
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.theme.editor_styles(&url))
     }
     fn extension_assets(&self, assets: &mut hyscribe_admin::assets::Assets, styles: bool) {
         if let Some(running) = &self.site.running {
@@ -1023,6 +1072,30 @@ impl DashboardSite for Admin<'_> {
 }
 
 impl PostsSite for Admin<'_> {
+    /// The boxes the extensions' `add_meta_boxes` callbacks leave for the
+    /// editor of `post`.
+    fn extension_boxes(&self, post: &Post) -> Vec<hyscribe_admin::posts::ExtBox> {
+        let Some(running) = self.site.running.as_ref() else {
+            return Vec::new();
+        };
+        let object = hyscribe_render::post::wp_post(post);
+        let boxes =
+            tokio::task::block_in_place(|| running.request.meta_boxes(&post.post_type, &object));
+        boxes
+            .into_iter()
+            .map(|added| hyscribe_admin::posts::ExtBox {
+                id: added.id,
+                title: added.title,
+                context: added.context,
+                priority: added.priority,
+            })
+            .collect()
+    }
+    fn extension_box(&self, post: &Post, id: &str) -> Option<String> {
+        let running = self.site.running.as_ref()?;
+        let printed = tokio::task::block_in_place(|| running.request.meta_box(id, post.id))?;
+        Some(String::from_utf8_lossy(&printed).into_owned())
+    }
     fn can_post(&self, cap: &str, post: &Post) -> bool {
         self.can_for(cap, post.id)
     }
@@ -2583,10 +2656,10 @@ fn screen(
             )?;
             term_edit(admin, &args, &request)
         }
-        "/hs-admin/edit" => {
-            let args = list_args(admin, &raw)?;
-            edit(admin, &args, &canonical, origin, request_uri, browser)?
-        }
+        "/hs-admin/edit" => match list_args(admin, &raw) {
+            Some(args) => edit(admin, &args, &canonical, origin, request_uri, browser)?,
+            None => unlisted(admin, query)?,
+        },
         _ => return None,
     };
     let mut response = served(admin, answer);
@@ -2597,6 +2670,26 @@ fn screen(
         );
     }
     Some(response)
+}
+
+/// What `edit.php` answers for a post type that no extension registered or
+/// that has no screen: it dies. `None` for a type that has a list, whose
+/// arguments are not ported.
+fn unlisted(admin: &Admin, query: &str) -> Option<Answer> {
+    let fields = parse_str(query.as_bytes());
+    let name = fields.get_str("post_type").and_then(Value::as_bytes)?;
+    let name = String::from_utf8_lossy(name);
+    if admin
+        .own_types()
+        .iter()
+        .any(|own| own.name == name && !own.show_ui)
+    {
+        return Some(Answer::Died(
+            "Sorry, you are not allowed to edit posts in this post type.",
+        ));
+    }
+    (!hyscribe_admin::actions::post_type_known(admin, &name))
+        .then_some(Answer::Died("Invalid post type."))
 }
 
 /// The screen of the three that WordPress 7.2 may isolate, if `screen` is

@@ -1386,3 +1386,146 @@ fn a_withheld_admin_surface_is_left_out() {
         assert_eq!((widgets, nodes, printed > 0), expected, "{item}");
     }
 }
+
+/// A request of the test extension with `ext_boxes` and `ext_hooks` as given.
+fn boxed(boxes: &str, hooks: &str) -> (tempfile::TempDir, Runtime, Arc<TestSite>) {
+    let (dir, _, runtime) = installed();
+    approve(&runtime);
+    let site = TestSite::new();
+    if !boxes.is_empty() {
+        site.set_option("ext_boxes", boxes);
+    }
+    if !hooks.is_empty() {
+        site.set_option("ext_hooks", hooks);
+    }
+    (dir, runtime, site)
+}
+
+/// The boxes of the editor of a post type, as `(id, context, priority)`.
+fn placed(request: &Request, kind: &str) -> Vec<(String, String, String)> {
+    let post = Value::Array(Vec::new());
+    let boxes = request.meta_boxes(kind, &post);
+    boxes
+        .into_iter()
+        .map(|found| (found.id, found.context, found.priority))
+        .collect()
+}
+
+/// The meta boxes of the `ext_boxes` state (SDK 0.10): those of `init`, those
+/// the `add_meta_boxes` callbacks add, one added and taken down again, one
+/// of core's ID and one of a type nobody granted left out, and a box of the
+/// page type from the hook of its own.
+#[test]
+fn the_meta_boxes_follow_ext_boxes() {
+    let (_dir, runtime, site) = boxed("on", "");
+    let none = runtime.request(&files(&[FILE]), None, TestSite::new()).0;
+    assert!(placed(&none.unwrap(), "post").is_empty());
+    let on: Arc<dyn Site> = site;
+    let (request, reports) = runtime.request(&files(&[FILE]), None, on);
+    assert_eq!(reports, Vec::new());
+    let request = request.unwrap();
+    let boxes = |kind| {
+        placed(&request, kind)
+            .into_iter()
+            .map(|(id, context, priority)| format!("{id} {context} {priority}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        boxes("post"),
+        [
+            "ext_box_side side high",
+            "ext_box_normal normal default",
+            "ext_box_late advanced low",
+            "ext_box_adv advanced default",
+            "ext_box_normal_core normal core",
+        ]
+    );
+    assert_eq!(
+        boxes("page"),
+        [
+            "ext_box_normal normal default",
+            "ext_box_late advanced low",
+            "ext_box_adv advanced default",
+            "ext_box_normal_core normal core",
+            "ext_box_page_side side low",
+        ]
+    );
+    // A type no box is added to has none of the extension's.
+    assert!(boxes("ext_item").iter().all(|found| found.contains("core")));
+    placed(&request, "post");
+    let printed = String::from_utf8(request.meta_box("ext_box_side", 7).unwrap()).unwrap();
+    assert!(printed.starts_with("<p>Box ext_box_side of post 7</p><input type=\"hidden\" name=\"ext_box_side_nonce\" value=\""));
+    assert!(printed.ends_with("<input type=\"text\" name=\"ext_box_side\" value=\"\" />"));
+    assert_eq!(request.meta_box("ext_box_gone", 7), None);
+    assert_eq!(request.meta_box("submitdiv", 7), None);
+}
+
+/// A box whose callback fails or prints more than a box may is left out, the
+/// others stay.
+#[test]
+fn a_failing_meta_box_is_left_out() {
+    let (_dir, runtime, site) = boxed("fault", "");
+    let on: Arc<dyn Site> = site;
+    let request = runtime.request(&files(&[FILE]), None, on).0.unwrap();
+    placed(&request, "post");
+    assert_eq!(request.meta_box("ext_box_adv", 3), None);
+    assert!(request.meta_box("ext_box_side", 3).is_some());
+    let reports = request.reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].hook, "ext_box_adv");
+}
+
+/// The Help tabs and sidebar of the `help` state (SDK 0.10): in the order
+/// WordPress sorts them, one replacing another of its ID, an ID cleaned as
+/// `sanitize_html_class()` does, a tab with no title dropped, one too long
+/// refused, and none outside the page's own load action.
+#[test]
+fn the_help_panel_follows_the_load_action() {
+    let (_dir, runtime, site) = boxed("", "help");
+    let on: Arc<dyn Site> = site.clone();
+    let request = runtime.request(&files(&[FILE]), None, on).0.unwrap();
+    let load = "load-toplevel_page_hyscribe-test-top";
+    request.action(load, &[]);
+    let (tabs, sidebar) = request.help();
+    assert!(tabs.is_empty() && sidebar.is_empty());
+    request.loading_page(0);
+    request.action(load, &[]);
+    let (tabs, sidebar) = request.help();
+    let seen: Vec<_> = tabs
+        .iter()
+        .map(|tab| {
+            (
+                tab.id.as_str(),
+                tab.title.as_str(),
+                tab.content.as_str(),
+                tab.priority,
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("extoverview", "Stripped id", "<p>Stripped</p>", 1),
+            ("ext-early", "Early", "<p>Early</p>", 5),
+            ("ext-overview", "Overview", "<p>Second overview</p>", 10),
+            ("ext-late", "Late <b>Tab</b>", "<p>Late</p>", 20),
+            ("ext-same", "Same priority", "<p>Same</p>", 20),
+        ]
+    );
+    assert_eq!(
+        sidebar,
+        "<p><strong>For more information:</strong></p><p>Ext sidebar</p>"
+    );
+    // The call that follows the last tab answers each as it did: the
+    // oversized tab is refused.
+    let Some(Value::String(ran)) = site.option("ext_ran") else {
+        panic!("{:?}", site.option("ext_ran"));
+    };
+    let ran = String::from_utf8(ran).unwrap();
+    let refused = "Err(SdkError::Invalid(\"help is at most 64 KiB of markup\"))|";
+    assert!(ran.ends_with(refused), "{ran}");
+    // Another extension's page leaves the panel as it was.
+    request.loading_page(5);
+    request.action(load, &[]);
+    assert!(request.help().0.is_empty());
+}

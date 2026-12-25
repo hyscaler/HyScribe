@@ -3,7 +3,7 @@
 //! `current_user_can()` inside an action, over what it reads through the
 //! action's `Write`, so it sees the action's own writes.
 
-use hyscribe_auth::caps::{CapPost, CapabilityData, User};
+use hyscribe_auth::caps::{CapPost, CapabilityData, TypeCaps, User};
 use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Meta, Write};
 use hyscribe_phpser::Value;
@@ -20,6 +20,9 @@ pub struct Caps {
     /// The post and its trashed status, if loaded.
     post: Option<(CapPost, Option<Vec<u8>>)>,
     constants: Constants,
+    /// The post types extensions registered, which `map_meta_cap()` reads
+    /// as it does core's.
+    types: Vec<(String, TypeCaps)>,
 }
 
 impl Caps {
@@ -70,21 +73,38 @@ impl Caps {
             capabilities,
             post: loaded,
             constants,
+            types: Vec::new(),
         })
+    }
+
+    /// The same checks with the post types extensions registered, each with
+    /// its capabilities.
+    #[must_use]
+    pub fn with_types(mut self, types: Vec<(String, TypeCaps)>) -> Caps {
+        self.types = types;
+        self
+    }
+
+    /// The user, with the registered post types.
+    fn current(&self) -> User {
+        let mut user = User::load(self, &self.prefix, self.user);
+        for (name, caps) in &self.types {
+            user.register_post_type(name, caps.clone());
+        }
+        user
     }
 
     /// `current_user_can( $cap, ...$args )`.
     pub fn can(&self, cap: &str, args: &[Value]) -> bool {
-        User::load(self, &self.prefix, self.user).has_cap(self, cap, args)
+        self.current().has_cap(self, cap, args)
     }
 
-    /// The capability `name` of posts of `post_type`, as `$ptype->cap` names it.
+    /// The capability `name` (`edit_posts`, `publish_posts` and so on) of
+    /// posts of `post_type`, as `$ptype->cap` names it.
     pub fn can_type(&self, name: &str, post_type: &str) -> bool {
-        let cap = match post_type {
-            "page" => name.replace("posts", "pages"),
-            _ => name.to_string(),
-        };
-        self.can(&cap, &[])
+        let user = self.current();
+        let cap = user.type_cap(post_type, name);
+        user.has_cap(self, &cap.unwrap_or_else(|| name.to_string()), &[])
     }
 }
 

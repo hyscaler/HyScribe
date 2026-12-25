@@ -82,6 +82,9 @@ impl ActionSite for Unfiltered {
     fn registered_settings(&self) -> Vec<(String, String)> {
         unreachable!()
     }
+    fn registered_types(&self) -> Vec<hyscribe_admin::own_types::OwnType> {
+        Vec::new()
+    }
 }
 
 impl Acting for Unfiltered {
@@ -100,6 +103,9 @@ impl Acting for Unfiltered {
     fn admin_url(&self, path: &str) -> String {
         format!("{}/hs-admin/{path}", super::SITE)
     }
+    fn saving_meta_boxes(&self, _: &str) {
+        unreachable!()
+    }
     fn comment_url(&self, _: u64) -> String {
         unreachable!()
     }
@@ -112,7 +118,7 @@ impl Acting for Unfiltered {
     fn added_image_names(&self) -> Vec<String> {
         Vec::new()
     }
-    fn own_post_types(&self) -> Vec<String> {
+    fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType> {
         Vec::new()
     }
     fn constants(&self) -> hyscribe_config::Constants {

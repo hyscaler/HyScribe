@@ -9,7 +9,7 @@ use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Maybe, Value, lookup, maybe_unserialize};
 
 use super::Unserved;
-use crate::formatting::sprintf;
+use crate::formatting::{set_url_scheme, sprintf};
 use crate::site::Site;
 
 /// A theme's mods as `get_theme_mods()` reads them.
@@ -140,7 +140,7 @@ impl Mods {
     ) -> Result<Vec<u8>, Unserved> {
         let [color_default, image_default, x, y, size, repeat, attachment] = defaults;
         let image = self.get(site, "background_image", image_default)?;
-        let image = scheme_of(site, image.to_php_string());
+        let image = set_url_scheme(site, &image.to_php_string());
         let color = self.get(site, "background_color", color_default.clone())?;
         let color = match color == color_default || color.is_empty() {
             true => Vec::new(),
@@ -211,28 +211,6 @@ impl Mods {
         printed.extend_from_slice(style.trim_ascii());
         printed.extend_from_slice(b" }\n</style>\n");
         Ok(printed)
-    }
-}
-
-/// `set_url_scheme( $url )` with no scheme: the request's own, the home URL's
-/// here, replaces any scheme of the trimmed URL, and a `//` one gains it.
-fn scheme_of(site: &dyn Site, url: Vec<u8>) -> Vec<u8> {
-    let scheme: &[u8] = match site.home_url().starts_with(b"https://") {
-        true => b"https",
-        false => b"http",
-    };
-    let trimmed = hyscribe_phpser::php_trim(&url);
-    let url = match trimmed.starts_with(b"//") {
-        true => [&b"http:"[..], trimmed].concat(),
-        false => trimmed.to_vec(),
-    };
-    let word = url
-        .iter()
-        .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
-        .count();
-    match url.get(word..).and_then(|rest| rest.strip_prefix(b"://")) {
-        Some(rest) if word > 0 => [scheme, b"://", rest].concat(),
-        _ => url,
     }
 }
 

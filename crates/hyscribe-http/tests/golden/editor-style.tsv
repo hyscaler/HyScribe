@@ -1,0 +1,8 @@
+plain	hs-editor	hs-editor	1	editor-style.css	2e706172656e742d656469746f72207b20636f6c6f723a20233132333435363b207d0a@%site%/wp-content/themes/hs-editor/editor-style.css
+two	hs-editor	hs-editor	1	editor-style.css,css/more.css	2e706172656e742d656469746f72207b20636f6c6f723a20233132333435363b207d0a@%site%/wp-content/themes/hs-editor/editor-style.css;2e6d6f7265207b206d617267696e3a2030207d0a@%site%/wp-content/themes/hs-editor/css/more.css
+missing	hs-editor	hs-editor	1	nope.css,editor-style.css	2e706172656e742d656469746f72207b20636f6c6f723a20233132333435363b207d0a@%site%/wp-content/themes/hs-editor/editor-style.css
+no-support	hs-editor	hs-editor	0	editor-style.css	
+child-own	hs-editor-child	hs-editor	1	css/shared.css	2e6368696c642d736861726564207b20636f6c6f723a207265643b207d0a@%site%/wp-content/themes/hs-editor-child/css/shared.css
+child-parent	hs-editor-child	hs-editor	1	editor-style.css,css/more.css	2e706172656e742d656469746f72207b20636f6c6f723a20233132333435363b207d0a@%site%/wp-content/themes/hs-editor/editor-style.css;2e6d6f7265207b206d617267696e3a2030207d0a@%site%/wp-content/themes/hs-editor/css/more.css
+remote	hs-editor	hs-editor	1	https://example.invalid/x.css,editor-style.css	2e706172656e742d656469746f72207b20636f6c6f723a20233132333435363b207d0a@%site%/wp-content/themes/hs-editor/editor-style.css
+none	hs-editor	hs-editor	1		

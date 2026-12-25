@@ -1370,6 +1370,96 @@ impl Site for Modular {
     }
 }
 
+/// A site whose extensions have one style a block brings, one of
+/// `enqueue_block_assets`, and a record of the calls made for them.
+struct Blocky(Options, std::sync::Mutex<Vec<String>>);
+
+fn small_link(handle: &str, css: &str) -> classic::Link {
+    classic::Link {
+        handle: handle.into(),
+        href: format!("http://127.0.0.1:8081/wp-content/plugins/x/{handle}.css"),
+        version: Some("1.0".into()),
+        media: "all".into(),
+        after: Vec::new(),
+        css: Some(css.into()),
+    }
+}
+
+impl Site for Blocky {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.0.post(id)
+    }
+    fn post_terms(&self, id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.0.post_terms(id, taxonomy)
+    }
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        self.0.post_meta(id, key)
+    }
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        self.0.query(query)
+    }
+    fn extension_styles_of(&self, handle: &str) -> Vec<classic::Link> {
+        match handle {
+            "blk-style" => vec![small_link("blk-style", "b{}")],
+            _ => Vec::new(),
+        }
+    }
+    fn extension_block_styles(&self) -> Vec<classic::Link> {
+        vec![small_link("blk-common", "c{}")]
+    }
+    fn block_assets_phase(&self, running: bool) {
+        self.1.lock().unwrap().push(format!("phase {running}"));
+    }
+    fn enqueue_extension_assets(&self, styles: &[String], scripts: &[String], modules: &[String]) {
+        let call = format!("enqueue {styles:?} {scripts:?} {modules:?}");
+        self.1.lock().unwrap().push(call);
+    }
+}
+
+/// The styles and scripts blocks of extensions bring and what runs on
+/// `enqueue_block_assets` join the head: scripts are enqueued before the
+/// page's `wp_enqueue_scripts`, the phase is announced around the block
+/// assets, which print after the block library's, and small ones inline.
+#[test]
+fn extension_block_assets_join_the_head() {
+    let site = Blocky(oracle_site(), Default::default());
+    let theme = crate::theme::twentytwentyfive();
+    let request = site.0.base.request("p=1");
+    let mut assets = Assets::default();
+    assets.enqueue_style("blk-style");
+    assets.enqueue_ext_script("blk-script");
+    let head = wp_head(
+        &theme,
+        &site,
+        &request,
+        &assets,
+        &DocumentTitle::of_site("T"),
+    );
+    let head = String::from_utf8(head).unwrap();
+    let at = |needle: &str| {
+        head.find(needle)
+            .unwrap_or_else(|| panic!("{needle}\n{head}"))
+    };
+    assert!(at("id=\"blk-style-inline-css\"") < at("id=\"wp-block-library-inline-css\""));
+    assert!(at("id=\"wp-block-library-inline-css\"") < at("id=\"blk-common-inline-css\""));
+    assert!(at("id=\"blk-common-inline-css\"") < at("id=\"global-styles-inline-css\""));
+    assert!(head.contains("b{}") && head.contains("c{}"));
+    assert_eq!(
+        *site.1.lock().unwrap(),
+        [
+            "enqueue [] [\"blk-script\"] []".to_string(),
+            "phase true".to_string(),
+            "phase false".to_string()
+        ]
+    );
+}
+
 fn extension_module(id: &str, src: &str, in_footer: bool) -> crate::site::ScriptModule {
     crate::site::ScriptModule {
         id: id.into(),

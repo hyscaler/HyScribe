@@ -84,6 +84,9 @@ impl ActionSite for Open {
     fn registered_settings(&self) -> Vec<(String, String)> {
         vec![("hello_settings".into(), "hello_greeting".into())]
     }
+    fn registered_types(&self) -> Vec<hyscribe_admin::own_types::OwnType> {
+        Vec::new()
+    }
 }
 
 const SCREENS: [&str; 12] = [

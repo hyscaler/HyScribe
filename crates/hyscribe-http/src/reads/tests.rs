@@ -138,3 +138,25 @@ async fn the_additional_css_post_follows_the_mod() {
     .await
     .unwrap();
 }
+
+/// Only a viewer who may manage options does, and a request with no theme
+/// running supports no html5 kind.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_widgets_ask_who_manages_options_and_what_html5_the_theme_has() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let site = Arc::new(Site::load(db, None, None).await.unwrap());
+    let admin = crate::viewer::of_user(&site, 1).await;
+    assert!(admin.is_some());
+    let site = Arc::into_inner(site).unwrap();
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = Reads::new(&site, handle.clone());
+        assert!(!RenderSite::can_manage_options(&reads));
+        reads.read_as(admin);
+        assert!(RenderSite::can_manage_options(&reads));
+        assert!(!RenderSite::html5_supports(&reads, "navigation-widgets"));
+        assert!(reads.finish().is_ok());
+    })
+    .await
+    .unwrap();
+}

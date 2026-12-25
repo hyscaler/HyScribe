@@ -395,7 +395,7 @@ With no menu assigned, `fallback_cb: false` prints nothing and `nav` is `None`. 
 
 ### 9. Theme mods and the Customizer
 
-The SDK has `theme::get_mod`, `set_mod` and `remove_mod`, and a `customize` module (`customize::add( kind, id, args_json, callbacks )` for panels, sections, settings, controls and partials). The SDK's test host answers them, so a test can pass. The running host does not serve them yet: it answers `SdkError::Failed("not served by this host yet")`, and the Customizer screen answers 501. Until they are served, keep a theme's settings in options its manifest grants, as the sample does, and set them with the Settings API of a plugin, the REST API or the database. [Limits and what is not served](#limits-and-what-is-not-served) lists what else is open.
+The SDK has `theme::get_mod`, `set_mod` and `remove_mod`, and a `customize` module (`customize::add( kind, id, args_json, callbacks )` for panels, sections, settings, controls and partials). The SDK's test host answers them, so a test can pass. The running host serves `customize::add` and `customize::remove` (ADR 0037), but the Customizer screen answers 501, so keep a theme's settings in options its manifest grants, as the sample does, and set them with the Settings API of a plugin, the REST API or the database. [Limits and what is not served](#limits-and-what-is-not-served) lists what else is open.
 
 Theme mods that WordPress itself writes for a classic theme, such as `nav_menu_locations`, are in `theme_mods_<stylesheet>`, and the host reads them for `wp_nav_menu()`.
 
@@ -634,7 +634,7 @@ impl Theme for Child {
 | Image sizes | `theme::add_image_size`, `set_post_thumbnail_size` | Used by uploads, the REST media routes and the media screen |
 | Block styles and patterns | `theme::register_block_style`, `register_block_pattern` | Not served yet: `SdkError::Failed("not served by this host yet")` |
 | Theme mods | `theme::get_mod`, `set_mod`, `remove_mod` | Not served yet, as above |
-| Customizer | `customize::add`, `customize::remove` | Not served yet (`remove` answers false); the Customizer screen answers 501 |
+| Customizer | `customize::add`, `customize::remove` | Served: the host fires `customize_register` on the Customizer's own requests (ADR 0037); the Customizer screen answers 501 |
 
 The test host refuses the calls that are not served yet as the running host does, so a test of code that needs one fails as the page would.
 
@@ -783,7 +783,7 @@ The command removes the theme's folder and its kept packages under `packages/the
 - Time: one call 50 ms and one request's calls 250 ms of the theme's own CPU time, by default; the manifest's `[limits]` can raise `call_ms` to 500 and `request_ms` to 2,000. Time spent in host calls (`the_content` of ten posts) is the host's, not the theme's. A call that overruns is a timeout, which counts towards disabling the theme
 - Memory: 16 MiB for an instance, up to 64 with `memory_mib`
 - A theme gets two instances per request: one runs `render`, the other answers the hooks the templates fire. State shared between a template and a callback goes through the host (options, the loop), not through memory of the instance
-- Not served by the running host: `get_theme_mod`, `set_theme_mod` and `remove_theme_mod`; `add_image_size` and `set_post_thumbnail_size`; `remove_theme_support`; `register_block_style` and `register_block_pattern` from Rust; the Customizer (`customize::add`, and the screen, which answers 501); a custom `Walker`; `register_widget()` classes. Each answers `Failed("not served by this host yet")` and logs it
+- Not served by the running host: `get_theme_mod`, `set_theme_mod` and `remove_theme_mod`; `add_image_size` and `set_post_thumbnail_size`; `remove_theme_support`; `register_block_style` and `register_block_pattern` from Rust; the Customizer screen, which answers 501; a custom `Walker`; `register_widget()` classes. Each answers `Failed("not served by this host yet")` and logs it
 - Not covered by the guide's themes: comments, archive titles and pagination, and a `theme.json` for a classic theme
 - A block theme of your own needs a build of HyScribe, and a package without a component cannot be loaded
 - Appearance > Menus, Widgets and the Customizer answer 501 (a classic theme's menus are assigned in the database, see above)

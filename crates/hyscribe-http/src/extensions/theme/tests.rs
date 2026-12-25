@@ -490,6 +490,15 @@ fn interface_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>
             at("get_the_date:w3c"),
             get("get_the_date", &["Y-m-d\\TH:i:sP"])
         );
+        // An empty format is the site's `date_format`.
+        for (name, format) in [
+            ("empty", text("")),
+            ("false", Value::Bool(false)),
+            ("null", Value::Null),
+        ] {
+            let call = ThemeCall::Get("get_the_date".into(), vec![format]);
+            put!(at(&format!("get_the_date:{name}")), call);
+        }
         put!(at("get_the_author"), get("get_the_author", &[]));
         let fields = [
             "description",
@@ -771,6 +780,22 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     );
     put!("single_term_title:print", print("single_term_title", &[]));
     put!("term_description", get("term_description", &[]));
+    for term in [
+        int(1),
+        int(2),
+        int(3),
+        int(999),
+        int(0),
+        int(-1),
+        text("1"),
+        text("abc"),
+    ] {
+        let at = format!(
+            "term_description:{}",
+            String::from_utf8_lossy(&term.to_php_string())
+        );
+        ser!(at, call("term_description", vec![term]));
+    }
     put!("get_year_link", call("get_year_link", vec![int(2026)]));
     put!(
         "get_month_link",
@@ -784,6 +809,14 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
         let at = format!("get_pagenum_link:{page}");
         put!(at, call("get_pagenum_link", vec![int(page)]));
     }
+    for page in [1, 2, 5, 0, -3] {
+        let at = format!("get_pagenum_link:{page}:raw");
+        put!(
+            at,
+            call("get_pagenum_link", vec![int(page), Value::Bool(false)])
+        );
+    }
+    put!("get_pagenum_link:0", call("get_pagenum_link", vec![int(0)]));
     ser!(
         "get_previous_posts_link",
         get("get_previous_posts_link", &[])
@@ -1344,6 +1377,25 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
         text("12"),
         Value::Bool(true),
     ];
+    let float = |float: f64| Value::Float(hyscribe_phpser::Float::from_f64(float));
+    let numbers = [
+        numbers.to_vec(),
+        vec![
+            float(1234.5),
+            float(0.5),
+            float(2.5),
+            float(1.005),
+            float(-1234.567),
+            text("1.5"),
+            float(999.999),
+            float(-0.001),
+            float(1.0e20),
+            text("1e3"),
+            float(7.0),
+            float(0.125),
+        ],
+    ]
+    .concat();
     for (at, number) in numbers.into_iter().enumerate() {
         put!(
             format!("number_format_i18n:{at}"),
@@ -1354,6 +1406,32 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
             call("number_format_i18n", vec![number, int(2)])
         );
     }
+    let contexts = [
+        text(""),
+        text("post"),
+        text("data"),
+        text("strip"),
+        text("entities"),
+        text("user_description"),
+        text("pre_term_description"),
+        text("pre_user_description"),
+        text("nope"),
+        Value::Bool(true),
+        int(0),
+        array(&[
+            ("b", Value::Array(Vec::new())),
+            ("a", array(&[("href", Value::Bool(true))])),
+        ]),
+    ];
+    // The lists are long: the hash of each, as `serialize()` writes it.
+    let hash = |args: Vec<Value>| {
+        let answer = serialized_answer(theme, call("wp_kses_allowed_html", args));
+        hyscribe_phpser::md5(&answer).into_bytes()
+    };
+    for (at, context) in contexts.into_iter().enumerate() {
+        out.push((format!("wp_kses_allowed_html:{at}"), hash(vec![context])));
+    }
+    out.push(("wp_kses_allowed_html:none".into(), hash(vec![])));
 }
 
 /// `get_search_form( $args )`, a theme's own `searchform.php` rendered as
@@ -1595,6 +1673,12 @@ fn header_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     }
 }
 
+/// `is_multi_author()`, which `tags.php` records before the header tags.
+fn out_multi(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    let multi = ThemeCall::Conditional("is_multi_author".into(), Vec::new());
+    out.push(("is_multi_author".into(), told(theme, multi)));
+}
+
 fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
     match answer {
         Ok(Value::Bool(false)) => b"false".to_vec(),
@@ -1703,6 +1787,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             // the page's other images used the first image's priority.
             let mut last = Vec::new();
             mod_tags(&theme, &mut last);
+            out_multi(&theme, &mut last);
             header_tags(&theme, &mut last);
             assert!(theme.end(Ok(Vec::new())).is_ok());
             // The edit links, as each user.
@@ -3065,6 +3150,33 @@ fn header_support_merges_as_core_does() {
     assert_eq!(get("header-text"), Some(Value::Bool(true)));
     assert_eq!(get("video-active-callback"), Some(text("is_front_page")));
     assert_eq!(get("__jit"), None);
+    // A header with a height and no width is flexible in the width only,
+    // and one that says so is left as it is.
+    let sized = Theme::default();
+    let call = ThemeCall::AddSupport(
+        "custom-header".into(),
+        vec![array(&[("height", Value::Int(200))])],
+    );
+    sized.answer(&call).unwrap();
+    let args = lock(&sized.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("flex-width"), Some(Value::Bool(true)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(false)));
+    let flexible = Theme::default();
+    let call = ThemeCall::AddSupport(
+        "custom-header".into(),
+        vec![array(&[
+            ("width", Value::Int(5)),
+            ("flex-width", Value::Bool(true)),
+            ("flex-height", Value::Bool(true)),
+        ])],
+    );
+    flexible.answer(&call).unwrap();
+    let args = lock(&flexible.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("flex-width"), Some(Value::Bool(true)));
+    assert_eq!(get("height"), Some(Value::Int(0)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(true)));
 }
 
 /// The archive and category tags refuse what they do not port, and give the
@@ -4792,6 +4904,95 @@ async fn inline_styles_print_as_php_prints_them() {
     .unwrap();
 }
 
+/// `wp_print_styles( $handles )` as PHP prints it, calls one after another,
+/// `reference/inline-styles/print-golden.php`.
+const PRINT: &str = include_str!("../../../tests/golden/style-print.tsv");
+
+/// A template's `wp_print_styles( $handles )` prints the styles it names and
+/// what they need once, where it is called, and the head does not print
+/// them again.
+#[tokio::test(flavor = "multi_thread")]
+async fn wp_print_styles_with_handles_prints_as_php_prints_them() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let mut cases = 0;
+        for line in PRINT.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let &[name, registered, calls, php] = fields.as_slice() else {
+                panic!("{line}");
+            };
+            let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+            let theme = Theme::default();
+            for item in registered.split(';') {
+                let mut parts = item.splitn(3, '=');
+                let (handle, deps) = (parts.next().unwrap(), parts.next().unwrap());
+                let deps = deps.split(',').filter(|dep| !dep.is_empty());
+                let style = Asset {
+                    kind: AssetKind::Style,
+                    handle: handle.into(),
+                    src: parts.next().map_or(format!("{handle}.css"), String::from),
+                    deps: deps.map(String::from).collect(),
+                    version: Some("1.0".into()),
+                    placement: "all".into(),
+                };
+                if style.src.starts_with("https://") {
+                    let remote = theme.register_remote_asset("hyscribe-test", &style, true, false);
+                    remote.unwrap();
+                } else {
+                    theme.register_asset("hyscribe-test", &style).unwrap();
+                }
+            }
+            theme.begin((&site, &request), &[], (&untitled(), None));
+            let mut printed = Vec::new();
+            for call in calls.split(';') {
+                let list: Vec<&str> = call.split(',').collect();
+                let arg = match list.as_slice() {
+                    [one] => Value::String(one.as_bytes().to_vec()),
+                    many => Value::Array(
+                        many.iter()
+                            .zip(0..)
+                            .map(|(handle, i)| {
+                                (Key::Int(i), Value::String(handle.as_bytes().to_vec()))
+                            })
+                            .collect(),
+                    ),
+                };
+                let Ok(Value::String(text)) =
+                    theme.answer(&ThemeCall::Print("wp_print_styles".into(), vec![arg]))
+                else {
+                    panic!("{name}");
+                };
+                printed.push(String::from_utf8(text).unwrap());
+            }
+            assert_eq!(printed.join("\u{1f}"), php, "{name}");
+            cases += 1;
+        }
+        assert_eq!(cases, 7);
+        // The head leaves a printed style out, and nothing is printed for no
+        // handles.
+        let theme = Theme::default();
+        let style = Asset {
+            kind: AssetKind::Style,
+            handle: "a".into(),
+            src: "a.css".into(),
+            deps: Vec::new(),
+            version: None,
+            placement: "all".into(),
+        };
+        theme.register_asset("hyscribe-test", &style).unwrap();
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        theme.enqueue(AssetKind::Style, "a").unwrap();
+        let print = ThemeCall::Print("wp_print_styles".into(), vec![text("a")]);
+        assert!(matches!(theme.answer(&print), Ok(Value::String(t)) if !t.is_empty()));
+        theme.enqueue(AssetKind::Style, "a").unwrap();
+        assert!(theme.styles().is_empty());
+        let none = ThemeCall::Print("wp_print_styles".into(), Vec::new());
+        assert_eq!(theme.answer(&none), Err(UNSERVED.to_string()));
+    })
+    .await
+    .unwrap();
+}
+
 /// PHP's stylesheets for a medium, and with `rtl` and `suffix` data on a
 /// left to right site, `reference/inline-styles/media-golden.php`.
 const MEDIA: &str = include_str!("../../../tests/golden/style-media.tsv");
@@ -5617,7 +5818,7 @@ async fn sidebars_and_meta_follow_their_arguments() {
     assert!(shown.contains("archives-dropdown-2") && shown.ends_with("</li>\n</div>"));
     assert_eq!(
         answers[10..17],
-        ["", "", &unserved, &unserved, &unserved, "", &unserved]
+        ["", "", "", &unserved, &unserved, "", &unserved]
     );
     assert_eq!(answers[17], "Ok(Null)");
     assert_eq!(answers[18..], vec![unserved.clone(); answers.len() - 18]);
@@ -6242,6 +6443,7 @@ fn theme_supports_follow_the_setup() {
         CORE_SUPPORTS,
         ["core-block-patterns", "widgets-block-editor"]
     );
+    // `block-templates` follows a `theme.json`, which a page's head tells.
     assert_eq!(supports(&theme, &["block-templates"]), unserved);
     let list = |items: &[&str]| {
         let items = items.iter().enumerate();
@@ -6282,8 +6484,11 @@ fn theme_supports_follow_the_setup() {
     add("custom-header", Vec::new());
     add("custom-background", Vec::new());
     assert_eq!(supports(&theme, &["custom-header"]), yes);
-    assert_eq!(supports(&theme, &["custom-header", "uploads"]), unserved);
-    assert_eq!(supports(&theme, &["custom-header-uploads"]), unserved);
+    // The header's arguments, over the defaults core adds.
+    assert_eq!(supports(&theme, &["custom-header", "uploads"]), yes);
+    assert_eq!(supports(&theme, &["custom-header-uploads"]), yes);
+    assert_eq!(supports(&theme, &["custom-header", "video"]), no);
+    assert_eq!(supports(&theme, &["custom-header", "nope"]), no);
     assert_eq!(
         supports(&theme, &["custom-background", "default-color"]),
         unserved
@@ -6305,6 +6510,40 @@ fn theme_supports_follow_the_setup() {
     assert_eq!(supports(&theme, &["html5", "gallery"]), no);
     assert_eq!(supports(&theme, &["post-formats", "aside"]), no);
     assert_eq!(supports(&theme, &["align-wide"]), no);
+}
+
+/// `current_theme_supports( 'block-templates' )` under a classic theme:
+/// true when it added the feature or has a `theme.json`, as core's
+/// `wp_enable_block_templates()` decides, and false otherwise.
+#[tokio::test(flavor = "multi_thread")]
+async fn block_templates_follow_a_classic_theme_s_json() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let answer = |json: Option<&'static [u8]>, added: bool| {
+            let probe = Theme::default();
+            let support = |feature: &str| probe.theme_support(feature);
+            let global =
+                hyscribe_render::theme::classic_global_styles((json, None), None, &support);
+            let theme = Theme::default();
+            theme.classic();
+            if added {
+                let call = ThemeCall::AddSupport("block-templates".into(), Vec::new());
+                theme.answer(&call).unwrap();
+            }
+            theme.begin(
+                (&site, &request),
+                &[],
+                (&untitled(), Some(Arc::new(global))),
+            );
+            supports(&theme, &["block-templates"])
+        };
+        let (yes, no) = (Ok(Value::Bool(true)), Ok(Value::Bool(false)));
+        assert_eq!(answer(None, false), no);
+        assert_eq!(answer(Some(br#"{"version":3}"#), false), yes);
+        assert_eq!(answer(None, true), yes);
+    })
+    .await
+    .unwrap();
 }
 
 /// `remove_theme_support()` of a classic theme: a feature it added, with
@@ -6576,6 +6815,142 @@ fn admin_script_data_is_replayed_apart_from_the_module_dependencies() {
     assert!(printed.contains(" defer"), "{printed}");
 }
 
+/// A script of another site is registered where its host is approved for
+/// the kind of page asked, printed with the address as given (and `ver`
+/// joined as `add_query_arg()` joins it), and refused where it is not.
+#[test]
+fn a_remote_script_is_registered_only_for_the_page_its_host_is_approved_for() {
+    struct Plain;
+    impl hyscribe_admin::assets::Urls for Plain {
+        fn site_url(&self) -> String {
+            "http://wp.test".into()
+        }
+        fn admin_url(&self, path: &str) -> String {
+            format!("http://wp.test/hs-admin/{path}")
+        }
+        fn fill(&self, text: &str) -> String {
+            text.into()
+        }
+    }
+    let script = |handle: &str, src: &str| Asset {
+        kind: AssetKind::Script,
+        handle: handle.into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: Some("1.0".into()),
+        placement: "true".into(),
+    };
+    let admin = Theme::new(true);
+    let one = script("far", "https://cdn.example.com/a.js?x=1&y=2");
+    let refused = Err("its host is not approved for this kind of page".to_string());
+    assert_eq!(
+        admin.register_remote_asset("plug", &one, true, false),
+        refused
+    );
+    assert_eq!(
+        admin.register_remote_asset("plug", &one, true, true),
+        Ok(())
+    );
+    admin.enqueue(AssetKind::Script, "far").unwrap();
+    let mut assets = Assets::new();
+    admin.admin_assets(&mut assets, false);
+    let printed = String::from_utf8(assets.print_footer_scripts(&Plain)).unwrap();
+    assert!(
+        printed.contains("src=\"https://cdn.example.com/a.js?x=1&#038;y=2&#038;ver=1.0\""),
+        "{printed}"
+    );
+    let front = Theme::default();
+    assert_eq!(
+        front.register_remote_asset("plug", &one, false, true),
+        refused
+    );
+    assert_eq!(
+        front.register_remote_asset("plug", &one, true, false),
+        Ok(())
+    );
+    let is = AssetCall::Is(AssetKind::Script, "far".into(), "registered".into());
+    assert_eq!(front.asset_call(&is), Ok(Value::Bool(true)));
+    let style = Asset {
+        kind: AssetKind::Style,
+        ..script("farstyle", "https://cdn.example.com/a.css")
+    };
+    assert_eq!(
+        front.register_remote_asset("plug", &style, true, false),
+        Ok(())
+    );
+    let is = AssetCall::Is(AssetKind::Style, "farstyle".into(), "registered".into());
+    assert_eq!(front.asset_call(&is), Ok(Value::Bool(true)));
+}
+
+/// `reference/editor-style/golden.sh`.
+const EDITOR_STYLE: &str = include_str!("../../../tests/golden/editor-style.tsv");
+
+/// Copies the folder `from` into `to`.
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        match entry.file_type().unwrap().is_dir() {
+            true => copy_folder(&entry.path(), &target),
+            false => drop(std::fs::copy(entry.path(), target).unwrap()),
+        }
+    }
+}
+
+/// The stylesheets of `add_editor_style()` reach the block editor as
+/// `get_block_editor_theme_styles()` gives them: files of the theme or its
+/// parent that exist, in order, with the theme's support `editor-styles`
+/// and none from another site.
+#[tokio::test(flavor = "multi_thread")]
+async fn editor_styles_are_the_theme_s_files_as_php_gives_them() {
+    let themes = tempfile::tempdir().unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = source.join("../../reference/editor-style/themes");
+    for slug in ["hs-editor", "hs-editor-child"] {
+        copy_folder(&source.join(slug), &themes.path().join(slug).join("public"));
+    }
+    let mut cases = 0;
+    for stylesheet in ["hs-editor", "hs-editor-child"] {
+        let options = format!("template=hs-editor&stylesheet={stylesheet}");
+        let site = site_on(&hyscribe_testkit::fixture_database(), &options).await;
+        let folder = themes.path().to_path_buf();
+        cases += tokio::task::spawn_blocking(move || {
+            let mut cases = 0;
+            for line in EDITOR_STYLE.lines() {
+                let fields: Vec<&str> = line.split('\t').collect();
+                let &[name, sheet, _, supports, styles, php] = fields.as_slice() else {
+                    panic!("{line}");
+                };
+                if sheet != site.option("stylesheet") {
+                    continue;
+                }
+                let theme = Theme::default();
+                theme.for_site(&site);
+                theme.in_folders(&folder, &folder);
+                if supports == "1" {
+                    theme.support("editor-styles");
+                }
+                let files = styles.split(',').filter(|file| !file.is_empty());
+                let files: Vec<String> = files.map(String::from).collect();
+                theme.answer(&ThemeCall::EditorStyle(files)).unwrap();
+                let made: Vec<String> = theme
+                    .editor_styles("%site%")
+                    .iter()
+                    .map(|(css, base)| format!("{}@{base}", hyscribe_phpser::bin2hex(css)))
+                    .collect();
+                assert_eq!(made.join(";"), php, "{name}");
+                cases += 1;
+            }
+            cases
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(cases, 8);
+    assert!(Theme::default().editor_styles("%site%").is_empty());
+}
+
 /// A page's style helpers answer as PHP does: a style of an extension is
 /// deregistered once, a handle no one registered is refused, and a
 /// `wp_style_is()` status that WordPress has none for is not served; the
@@ -6665,7 +7040,7 @@ async fn a_child_theme_links_its_parent_s_files_under_the_parent() {
     tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
         theme.for_site(&site);
-        theme.in_folder(folder.path());
+        theme.in_folders(folder.path(), folder.path());
         theme.begin((&site, &request), &[], (&untitled(), None));
         let style = |handle: &str, src: &str| Asset {
             kind: AssetKind::Style,
@@ -6695,6 +7070,118 @@ async fn a_child_theme_links_its_parent_s_files_under_the_parent() {
                 format!("{base}/plugins/a-plugin/css/child.css"),
             ]
         );
+    })
+    .await
+    .unwrap();
+}
+
+/// A style's `path` data makes its contents readable for inlining, within
+/// its package's `public/` and the inline limit; the styles of
+/// `enqueue_block_assets` are kept apart and `styles_of` resolves one handle.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_style_s_path_data_gives_its_contents_and_block_styles_are_kept_apart() {
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let public = folder.path().join("a-plugin/public/css");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("small.css"), "a{}").unwrap();
+    std::fs::write(public.join("binary.css"), [0xff, 0xfe]).unwrap();
+    let big = vec![b'a'; hyscribe_render::head::INLINE_LIMIT + 1];
+    std::fs::write(public.join("big.css"), big).unwrap();
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.for_site(&site);
+        theme.in_folders(folder.path(), folder.path());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let style = |handle: &str, src: &str| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: src.into(),
+            deps: Vec::new(),
+            version: None,
+            placement: String::new(),
+        };
+        let handles = ["small", "binary", "big", "missing", "plain"];
+        for handle in handles {
+            let src = format!("css/{handle}.css");
+            theme
+                .register_asset("a-plugin", &style(handle, &src))
+                .unwrap();
+        }
+        let path =
+            |handle: &str, file: &str| theme.add_data(AssetKind::Style, handle, ("path", file));
+        assert_eq!(path("nobody", "css/small.css"), Ok(false));
+        assert!(path("small", "../x.css").is_err());
+        for handle in &handles[..4] {
+            assert_eq!(path(handle, &format!("css/{handle}.css")), Ok(true));
+        }
+        theme.set_block_assets(true);
+        theme.enqueue(AssetKind::Style, "small").unwrap();
+        theme.enqueue(AssetKind::Style, "small").unwrap();
+        theme
+            .add_inline(AssetKind::Style, "small", ("b{}", false))
+            .unwrap();
+        theme.set_block_assets(false);
+        theme.enqueue(AssetKind::Style, "plain").unwrap();
+        let kept = theme.block_styles();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].css.as_deref(), Some("a{}"));
+        assert_eq!(kept[0].after, ["b{}"]);
+        let outside: Vec<_> = theme.styles().into_iter().map(|link| link.handle).collect();
+        assert_eq!(outside, ["plain"]);
+        for handle in &handles[1..] {
+            let links = theme.styles_of(handle);
+            assert_eq!(links.len(), 1, "{handle}");
+            assert_eq!(links[0].css, None, "{handle}");
+        }
+        theme.enqueue_all((&["big".into()], &["nobody".into()], &["nobody".into()]));
+        assert!(theme.styles_of("nobody").is_empty());
+        let links = theme.styles_of("small");
+        assert_eq!(links[0].css.as_deref(), Some("a{}"));
+    })
+    .await
+    .unwrap();
+}
+
+/// A theme's style is read from the themes folder and a plugin's from the
+/// plugins folder, and an hs-admin screen takes no `path` data.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_style_s_path_is_read_from_its_own_folder() {
+    let options = "template=hello-elementor&stylesheet=hello-child";
+    let site = site_on(&hyscribe_testkit::fixture_database(), options).await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let (plugins, themes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for (root, text) in [(&plugins, "p{}"), (&themes, "t{}")] {
+        for slug in ["a-plugin", "hello-child"] {
+            let public = root.path().join(slug).join("public/css");
+            std::fs::create_dir_all(&public).unwrap();
+            std::fs::write(public.join("x.css"), text).unwrap();
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.for_site(&site);
+        theme.in_folders(plugins.path(), themes.path());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        for (slug, handle, css) in [("a-plugin", "p", "p{}"), ("hello-child", "t", "t{}")] {
+            let asset = Asset {
+                kind: AssetKind::Style,
+                handle: handle.into(),
+                src: "css/x.css".into(),
+                deps: Vec::new(),
+                version: None,
+                placement: String::new(),
+            };
+            theme.register_asset(slug, &asset).unwrap();
+            let data = theme.add_data(AssetKind::Style, handle, ("path", "css/x.css"));
+            assert_eq!(data, Ok(true));
+            let links = theme.styles_of(handle);
+            assert_eq!(links[0].css.as_deref(), Some(css));
+        }
+        let admin = Theme::new(true);
+        let data = admin.add_data(AssetKind::Style, "p", ("path", "css/x.css"));
+        assert!(data.is_err());
     })
     .await
     .unwrap();
@@ -6911,6 +7398,18 @@ async fn title_tags_print_or_answer_by_display() {
         assert_eq!(answers[4], unserved, "{name}");
         assert_eq!(answers[5], title.as_bytes(), "{name}");
     }
+}
+
+/// The widgets ask the theme for an html5 kind: only one it added.
+#[test]
+fn html5_kinds_are_the_themes_own() {
+    let theme = Theme::new(false);
+    assert!(!theme.html5_supports("navigation-widgets"));
+    theme.classic();
+    assert!(!theme.html5_supports("navigation-widgets"));
+    theme.answer(&html5(&["navigation-widgets"])).unwrap();
+    assert!(theme.html5_supports("navigation-widgets"));
+    assert!(!theme.html5_supports("script"));
 }
 
 /// `is_admin_bar_showing()` answers for the page's viewer: shown to a user

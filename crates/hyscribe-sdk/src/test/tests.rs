@@ -154,6 +154,8 @@ fn registers_in_init_only() {
     assert_eq!(content::register_post_type("book", "{}"), denied);
     assert_eq!(content::register_taxonomy("genre", &[], "{}"), denied);
     assert_eq!(content::register_post_status("hold", "{}"), denied);
+    assert_eq!(content::add_post_type_support("book", "excerpt"), denied);
+    assert_eq!(content::remove_post_type_support("book", "title"), denied);
     assert_eq!(meta::register(ObjectKind::Post, "post", "_k", "{}"), denied);
     let route = rest::route("demo/v1", "/x", &["GET"], Cb::Append, Cb::Count, "{}");
     assert_eq!(route, denied);
@@ -168,6 +170,8 @@ fn registers_in_init_only() {
     let types = ["book".to_string()];
     assert_eq!(content::register_taxonomy("genre", &types, "{}"), Ok(()));
     assert_eq!(content::register_post_status("hold", "{}"), Ok(()));
+    assert_eq!(content::add_post_type_support("book", "excerpt"), Ok(()));
+    assert_eq!(content::remove_post_type_support("book", "title"), Ok(()));
     assert_eq!(meta::register(ObjectKind::User, "", "_k", "{}"), Ok(()));
     assert_eq!(
         rest::route(
@@ -201,6 +205,9 @@ fn registers_in_init_only() {
             [("genre".into(), vec!["book".into()], "{}".into())]
         );
         assert_eq!(state.post_statuses, [("hold".into(), "{}".into())]);
+        let supports = [("book", "excerpt", true), ("book", "title", false)];
+        let supports = supports.map(|(t, f, add)| (t.into(), f.into(), add));
+        assert_eq!(state.type_supports, supports);
         let key = [String::new(), "_k".into(), "{}".into()];
         assert_eq!(state.meta_keys, [(ObjectKind::User, key)]);
         let route = state.routes.first().cloned();
@@ -1209,15 +1216,12 @@ fn the_calls_the_host_does_not_serve_are_refused_as_it_refuses_them() {
     let style = theme::register_block_style("core/button", "{}");
     assert_eq!(style, Err(not_served.clone()));
     let pattern = theme::register_block_pattern("demo/hero", "{}");
-    assert_eq!(pattern, Err(not_served.clone()));
+    assert_eq!(pattern, Err(not_served));
     // The theme's own mods are served.
     assert_eq!(theme::set_mod("color", &text("red")), Ok(true));
     let read = theme::get_mod("color", Some(&text("blue")));
     assert_eq!(read, Ok(Some(text("red"))));
     assert_eq!(theme::remove_mod("color"), Ok(true));
-    let added = customize::add(CustomizeKind::Setting, "links", "{}", &[]);
-    assert_eq!(added, Err(not_served));
-    assert!(!customize::remove(CustomizeKind::Setting, "links"));
     host.state(|state| {
         assert!(state.block_styles.is_empty() && state.block_patterns.is_empty());
         assert!(state.mods.is_empty() && state.customized.is_empty());
@@ -1934,6 +1938,7 @@ fn a_plugin_reads_the_page_and_escapes() {
             text("a"),
         ),
         ("strip_shortcodes[Text(\"[gallery]a\")]", text("a")),
+        ("do_shortcode[Text(\"[ext]a[/ext]\")]", text("<b>a</b>")),
         ("get_the_excerpt[Int(5)]", text("Five")),
         ("wp_hash[Text(\"d\")]", text("0123")),
         ("wp_hash[Text(\"d\"), Text(\"own\")]", text("4567")),
@@ -1974,6 +1979,8 @@ fn a_plugin_reads_the_page_and_escapes() {
     let stripped = format::wp_strip_all_tags("<b>a</b>", true);
     assert_eq!(stripped, Ok("a".into()));
     assert_eq!(format::strip_shortcodes("[gallery]a"), Ok("a".into()));
+    let expanded = format::do_shortcode("[ext]a[/ext]");
+    assert_eq!(expanded, Ok("<b>a</b>".into()));
     assert_eq!(format::get_the_excerpt(5), Ok("Five".into()));
     let far = SdkError::Invalid(format!("no post {}", u64::MAX));
     assert_eq!(format::get_the_excerpt(u64::MAX), Err(far));
@@ -2856,6 +2863,73 @@ fn dashboard_widgets_and_bar_nodes() {
             priority: 31,
         };
         assert_eq!(state.bar_nodes, [node]);
+    });
+}
+
+/// Meta boxes (SDK 0.10) are kept as given in `init` and in a request alike.
+#[test]
+fn meta_boxes_are_kept_in_init_and_in_requests() {
+    let host = host();
+    let posts = ["post".to_string()];
+    for registering in [true, false] {
+        host.state(|state| state.registering = registering);
+        assert_eq!(
+            admin::add_meta_box("b", "B", Cb::Append, &posts, ("side", "high")),
+            Ok(())
+        );
+        assert_eq!(admin::remove_meta_box("b", &posts, "side"), Ok(()));
+    }
+    host.state(|state| {
+        let added = crate::test::MetaBox {
+            id: "b".into(),
+            title: "B".into(),
+            callback: Cb::Append as u32,
+            screens: vec!["post".into()],
+            context: "side".into(),
+            priority: "high".into(),
+        };
+        assert_eq!(state.meta_boxes, [added.clone(), added]);
+        let gone = (
+            "b".to_string(),
+            vec!["post".to_string()],
+            "side".to_string(),
+        );
+        assert_eq!(state.removed_meta_boxes, [gone.clone(), gone]);
+        state.fails.insert("admin.add-meta-box");
+        state.fails.insert("admin.remove-meta-box");
+    });
+    let failed = |call: &str| Err(SdkError::Failed(format!("{call} failed in the test host")));
+    assert_eq!(
+        admin::add_meta_box("c", "C", Cb::Append, &posts, ("", "")),
+        failed("admin.add-meta-box")
+    );
+    assert_eq!(
+        admin::remove_meta_box("c", &posts, "side"),
+        failed("admin.remove-meta-box")
+    );
+    host.state(|state| assert_eq!(state.meta_boxes.len(), 2));
+}
+
+/// Help tabs and the sidebar (SDK 0.10) are kept as given, in a request only.
+#[test]
+fn help_is_kept_in_requests_only() {
+    let host = host();
+    host.state(|state| state.registering = true);
+    let refused = Err(SdkError::Failed("runs in a request, not in init".into()));
+    assert_eq!(admin::add_help_tab("t", "T", "<p>C</p>", 5), refused);
+    assert_eq!(admin::set_help_sidebar("<p>S</p>"), refused);
+    host.state(|state| state.registering = false);
+    assert_eq!(admin::add_help_tab("t", "T", "<p>C</p>", 5), Ok(()));
+    assert_eq!(admin::set_help_sidebar("<p>S</p>"), Ok(()));
+    host.state(|state| {
+        let tab = crate::test::HelpTab {
+            id: "t".into(),
+            title: "T".into(),
+            content: "<p>C</p>".into(),
+            priority: 5,
+        };
+        assert_eq!(state.help_tabs, [tab]);
+        assert_eq!(state.help_sidebar.as_deref(), Some("<p>S</p>"));
     });
 }
 

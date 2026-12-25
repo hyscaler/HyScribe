@@ -8,6 +8,8 @@
 # - in the `lists` state (`ext_hooks`), also its coupons, and the lists as
 #   its hooks change them: columns and cells, sortable and primary columns,
 #   row and bulk actions, views, filters, Quick Edit and Bulk Edit fields
+# - in the `screens` state (`ext_screens`), the lists of the types of its own
+#   screens: tickets, leases and a type without a screen
 # as the administrator, into
 # crates/hyscribe-http/tests/golden/extension-lists.tsv:
 #   state<TAB>path<TAB>status<TAB>hex(page)
@@ -45,7 +47,12 @@ state() {
   sql < "$OPTIONS"
   printf "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';\n" | sql
   printf "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_catalog', '1', 'auto');\n" | sql
-  if [ "$1" != plain ]; then
+  if [ "$1" = screens ]; then
+    printf "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_screens', '1', 'auto');\n" | sql
+    # The tickets' capabilities are the administrator role's, as users of the
+    # type's authors list are found by the role's capabilities.
+    "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; $role = get_role( "administrator" ); foreach ( array( "edit_tickets", "edit_others_tickets", "delete_tickets", "publish_tickets", "read_private_tickets", "delete_private_tickets", "delete_published_tickets", "delete_others_tickets", "edit_private_tickets", "edit_published_tickets" ) as $cap ) { $role->add_cap( $cap ); }'
+  elif [ "$1" != plain ]; then
     printf "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', '%s', 'auto');\n" "$1" | sql
   fi
 }

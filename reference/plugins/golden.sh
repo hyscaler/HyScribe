@@ -22,6 +22,9 @@
 # - the media modal its `admin_enqueue_scripts` enqueues (SDK 0.9) in x31media
 #   and x31mediapost, and its page asked with arguments of its own in x31path,
 #   into the same extension-admin.tsv
+# - the help tabs and the help sidebar its top page's load action sets
+#   (SDK 0.10) in x49help (ext_hooks help), as the administrator and an
+#   editor, into the same extension-admin.tsv
 # - a page named like a file, a capability for either of two, and a load
 #   action that answers a download (x84file and x84export, ext_hooks file),
 #   into the same extension-admin.tsv
@@ -128,6 +131,7 @@ state() {
     x28admin) active="a:1:{i:0;s:31:\"$file\";}" hooks=admin ;;
     x29die | x29die-plain | x29redirect | x29away) active="a:1:{i:0;s:31:\"$file\";}" hooks=${1#x29} ;;
     x84file | x84export) active="a:1:{i:0;s:31:\"$file\";}" hooks=file ;;
+    x49help) active="a:1:{i:0;s:31:\"$file\";}" hooks=help ;;
     x31forms) active="a:1:{i:0;s:31:\"$file\";}" hooks=forms ;;
     x31media) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media ;;
     x31mediapost) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media-post ;;
@@ -214,7 +218,9 @@ for asked in administrator:options-general.php?page=hyscribe-test administrator:
   administrator:admin.php?page=hyscribe-test-sub editor:admin.php?page=hyscribe-test-top \
   editor:admin.php?page=hyscribe-test-sub editor:options-general.php?page=hyscribe-test \
   administrator:admin.php?page=hyscribe-test-admin editor:admin.php?page=hyscribe-test-admin \
-  editor:tools.php?page=hyscribe-test-admin editor:upload.php?page=hyscribe-test-admin; do
+  editor:tools.php?page=hyscribe-test-admin editor:upload.php?page=hyscribe-test-admin \
+  administrator:tools.php?page=hyscribe-test administrator:admin.php?page=hyscribe-test-top\&post_type=page \
+  administrator:admin.php?page=hyscribe-test-top\&post_type=nope; do
   role=${asked%%:*} path=${asked#*:}
   state x14page
   : > "$TMP"
@@ -238,6 +244,14 @@ for variant in x31media x31mediapost; do
   : > "$TMP"
   status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=$variant" "$BASE/wp-admin/admin.php?page=hyscribe-test-top")
   printf '%s\t%s\t%s\t%s\t%s\n' "$variant" admin.php?page=hyscribe-test-top administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+  sql < "$OPTIONS"
+done
+# The help tabs and sidebar its page's load action sets (SDK 0.10, x49help).
+for role in administrator editor; do
+  state x49help
+  : > "$TMP"
+  status=$(curl -s -H "Host: ${HYSCRIBE_PHP_HOST:-127.0.0.1:8081}" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=$role; hyscribe_variant=x49help" "$BASE/wp-admin/admin.php?page=hyscribe-test-top")
+  printf '%s\t%s\t%s\t%s\t%s\n' x49help admin.php?page=hyscribe-test-top "$role" "$status" "$(mask "$TMP")" >> "$ADMIN"
   sql < "$OPTIONS"
 done
 # Its page asked with arguments of its own (x31path), as a React screen's `path`.

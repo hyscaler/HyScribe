@@ -44,6 +44,10 @@ pub(crate) struct TestSite {
     served: Mutex<Option<Opened>>,
     /// Its account calls fail.
     failing: AtomicBool,
+    /// The request whose shortcodes `do_shortcode()` expands, one for each
+    /// word of the content, and what each answered.
+    nest: Mutex<Option<std::sync::Weak<crate::request::Shared>>>,
+    nested: Mutex<Vec<bool>>,
 }
 
 fn text(s: &str) -> Value {
@@ -403,10 +407,16 @@ impl Site for TestSite {
         post_type == "post"
     }
 
-    fn query(&self, args: &Value) -> Result<Found, String> {
+    fn query(&self, args: &Value, time: std::time::Duration) -> Result<Found, String> {
         let failing = args.as_array().and_then(|entries| lookup(entries, "fail"));
         if failing.is_some() {
             return Err(FAIL.into());
+        }
+        let timing = args.as_array().and_then(|entries| lookup(entries, "time"));
+        if timing.is_some() {
+            let least = std::time::Duration::from_millis(1);
+            let most = std::time::Duration::from_millis(500);
+            return Err((least..=most).contains(&time).to_string());
         }
         let posts = vec![post(1, "post"), post(2, "ext_item"), post(3, "secret")];
         Ok(Found {
@@ -520,6 +530,18 @@ impl Site for TestSite {
     fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
         fails(&asset.handle)?;
         self.note(format!("asset {slug} {asset:?}"));
+        Ok(())
+    }
+
+    fn register_remote_asset(
+        &self,
+        slug: &str,
+        asset: &Asset,
+        front: bool,
+        admin: bool,
+    ) -> Result<(), String> {
+        fails(&asset.handle)?;
+        self.note(format!("remote {slug} {front} {admin} {}", asset.src));
         Ok(())
     }
 
@@ -742,6 +764,32 @@ impl Site for TestSite {
                 let content = String::from_utf8_lossy(content);
                 fails(&content)?;
                 text(&format!("{content} {}", tags.join(",")))
+            }
+            ContextCall::DoShortcode(content) => {
+                let content = String::from_utf8_lossy(content);
+                fails(&content)?;
+                let Some(shared) = held(&self.nest).as_ref().and_then(std::sync::Weak::upgrade)
+                else {
+                    return Ok(text(&format!("done {content}")));
+                };
+                let request = Request(shared);
+                let words: Vec<&str> = content.split_whitespace().collect();
+                let mut answers = Vec::new();
+                for (at, word) in words.iter().enumerate() {
+                    // `nest` takes the words after it as its own content.
+                    let inner = match *word {
+                        "nest" => text(&words.get(at + 1..).unwrap_or_default().join(" ")),
+                        _ => Value::Null,
+                    };
+                    let asked = [(Key::String((*word).into()), text("40"))];
+                    let atts = Value::Array(asked.into_iter().collect());
+                    answers.push(request.shortcode("ext", atts, inner));
+                    if *word == "nest" {
+                        break;
+                    }
+                }
+                held(&self.nested).extend(answers.iter().map(Option::is_some));
+                text(&format!("{} done", answers.len()))
             }
             ContextCall::Hash(data, scheme) => {
                 text(&format!("{} under {scheme}", String::from_utf8_lossy(data)))
@@ -1672,7 +1720,10 @@ fn registers_in_init_only() -> Result<(), Fault> {
     assert_eq!(
         left,
         [
+            "add_meta_boxes",
+            "add_meta_boxes_page",
             "attachment_link",
+            "authenticate",
             "block_type_metadata",
             "block_type_metadata_settings",
             "embed_defaults",
@@ -1688,11 +1739,19 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "load-options-permalink.php",
             "load-toplevel_page_hyscribe-test-file",
             "login_enqueue_scripts",
+            "login_form",
+            "login_form_bottom",
+            "login_form_middle",
+            "login_form_top",
+            "lostpassword_errors",
+            "lostpassword_form",
+            "pre_comment_on_post",
             "pre_wp_mail",
             "publish_page",
             "publish_post",
             "register_form",
             "sanitize_option_ext_title",
+            "save_post",
             "script_loader_tag",
             "widget_custom_html_content",
             "widget_tag_cloud_args",
@@ -1731,7 +1790,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
         (Key::String("public".into()), Value::Bool(true)),
         (Key::String("show_in_menu".into()), Value::Bool(false)),
     ]);
-    let supports = ["title", "editor", "revisions"]
+    // The features are written back, `autosave` which `editor` implies too.
+    let supports = ["title", "editor", "revisions", "autosave"]
         .iter()
         .enumerate()
         .map(|(i, name)| (Key::Int(i as i64), text(name)))
@@ -1882,12 +1942,16 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 path: "blocks/live".into(),
                 render: Some(callback("Live"))
             },
+            Block {
+                path: "blocks/assets".into(),
+                render: None
+            },
         ]
     );
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         round(&request, "ext_late"),
-        [r#"Err(SdkError::Denied("registered in init only"))"#; 14].join(" ")
+        [r#"Err(SdkError::Denied("registered in init only"))"#; 16].join(" ")
     );
     Ok(())
 }
@@ -2098,6 +2162,7 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         "Ok(([1, 2], 3, 1))",
         "Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Denied("taxonomy secret_tax is not in the manifest's [taxonomies] read"))"#,
+        r#"Err(SdkError::Failed("true"))"#,
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
         "Ok(None)",
@@ -2459,6 +2524,22 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         Some(text(r#"<b class="ext-code">{"id":5}|"inner"|"ext"</b>"#))
     );
     assert_eq!(request.shortcode("gallery", Value::Null, Value::Null), None);
+    // Its content handed to the site's `do_shortcode()`, or an error that
+    // leaves the tag as written.
+    let nest = Value::Array(vec![(Key::String("nest".into()), Value::Int(1))]);
+    assert_eq!(
+        request.shortcode("ext", nest.clone(), text("[ext]")),
+        Some(text("<u>done [ext]</u>"))
+    );
+    assert_eq!(
+        request.shortcode("ext", nest.clone(), Value::Null),
+        Some(text("<u>done </u>"))
+    );
+    let large = Value::String(vec![b'a'; (8 << 20) + 1]);
+    let other = loaded.request(&TestSite::new());
+    assert_eq!(other.shortcode("ext", nest.clone(), text("fail")), None);
+    assert_eq!(other.shortcode("ext", nest, large), None);
+    assert!(!other.reports().is_empty());
     assert_eq!(
         request.block(0, 0, [Value::Null, text("c"), Value::Bool(false)]),
         Some(text(r#"<div>[Null, Text("c"), Bool(false)]</div>"#))
@@ -2738,6 +2819,12 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         .map(|(name, _)| name)
         .collect();
     assert_eq!(kinds, ["ext_item", "ext_note"]);
+    // Each with the taxonomies registered for it.
+    let own = request.own_types();
+    assert_eq!(own.len(), 2);
+    assert_eq!(own[0].name, "ext_item");
+    assert_eq!(own[0].taxonomies[0].name, "ext_kind");
+    assert!(own[1].taxonomies.iter().all(|t| t.name != "ext_kind"));
     assert_eq!(request.taxonomies(), extension.taxonomies());
     assert_eq!(request.taxonomies()[0].name, "ext_kind");
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
@@ -2749,7 +2836,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         &denied("parse_request or template_redirect or wp_ajax_* or load-*"),
         &denied("wp_loaded or parse_request or wp or template_redirect or load-*"),
         &denied("template_redirect"),
-        &denied("load-*"),
+        &denied("load-* or pre_comment_on_post"),
         r#"Err(SdkError::Invalid("a status from 100 to 599"))"#,
         &denied("admin_enqueue_scripts or load-*"),
         init,
@@ -2909,9 +2996,9 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     Ok(())
 }
 
-/// `wp_loaded`, `wp` and `shutdown` reach the extension with the request's
-/// query vars: it may redirect on the first two, answer no body on any, and
-/// answer nothing on the last.
+/// `wp_loaded`, `rest_api_init`, `wp` and `shutdown` reach the extension with
+/// the request's query vars: it may redirect on `wp_loaded` and `wp`, answer
+/// no body on any, and answer nothing on the last.
 #[test]
 fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
@@ -2926,7 +3013,7 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into(), false);
     // Not asked for: nothing is logged and nothing answered.
     request.set_query_vars(BTreeMap::new());
-    for hook in ["wp_loaded", "wp", "shutdown"] {
+    for hook in ["wp_loaded", "rest_api_init", "wp", "shutdown"] {
         request.action_between(hook, &[], all);
         assert_eq!(request.answer(), None, "{hook}");
     }
@@ -2943,10 +3030,15 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     request.action("wp", &[]);
     assert_eq!(request.answer(), Some(away));
     asked("1");
+    request.action("rest_api_init", &[]);
+    assert_eq!(request.answer(), None);
+    let log = site.option("ext_life");
+    assert_eq!(log, Some(text("rest_api_init 0,2,2,0,0,3,0,1\n")));
+    asked("1");
     request.action("shutdown", &[]);
     assert_eq!(request.answer(), None);
     let log = site.option("ext_life");
-    assert_eq!(log, Some(text("shutdown 0,2,0,0,3,0,2\n")));
+    assert_eq!(log, Some(text("shutdown 0,2,2,0,0,3,0,2\n")));
     // A body answers on neither, and a redirect on the first two only.
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let body = denied("parse_request or template_redirect or wp_ajax_* or load-*");
@@ -4842,6 +4934,8 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let taxonomies = [
         "Ok(true)".to_string(),
         no_nav.clone(),
+        r#"Ok(Text("is_taxonomy_hierarchical(category)"))"#.into(),
+        no_nav.clone(),
         r#"Ok(Text("get_taxonomy(ext_kind)"))"#.into(),
         no_nav.clone(),
         r#"Ok(Text("get_term_by(slug,a,category)"))"#.into(),
@@ -5298,7 +5392,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let hooks = r#"{"core/post-title":"after","core/post-content":"lastChild","hyscribe-test/card":"before","core/x":"sideways","core/y":"firstChild","core/z":"before","core/n":5,"7":"before"}"#;
     let card = format!(
-        r#"{{"name":"hyscribe-test/card","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
+        r#"{{"name":"hyscribe-test/card","version":"2.0","style":"file:./a.css","viewScript":"shared-script","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
     );
     let files = [
         ("blocks/card", card.as_str()),
@@ -5306,6 +5400,9 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
         ("blocks/ctx", "not json"),
         ("blocks/hooked", r#"{"name":"hyscribe-test/card"}"#),
     ];
+    let public = folder.path().join("public/blocks/card");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("a.css"), "a{}").unwrap();
     // A second extension holds the same files: its types are the first's.
     let second = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     for (path, json) in files {
@@ -5337,8 +5434,28 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let extension = Arc::new(load("ext", &folder)?);
     let other = Arc::new(load("other", &second)?);
     let extensions = Arc::new(Extensions::new(vec![extension.clone(), other.clone()]));
-    let site: Arc<dyn Site> = TestSite::new();
+    let test_site = TestSite::new();
+    let site: Arc<dyn Site> = test_site.clone();
     let request = Request::new(&host, &extensions, site);
+    // What the block's `block.json` names is registered once, on the first
+    // ask, and the handles it enqueues are told again from then on.
+    let assets = request.block_assets("hyscribe-test/card").unwrap();
+    assert_eq!(assets.styles, ["hyscribe-test-card-style"]);
+    assert_eq!(assets.scripts, ["shared-script"]);
+    assert!(assets.modules.is_empty());
+    assert_eq!(request.block_assets("hyscribe-test/card"), Some(assets));
+    let logged = test_site.logged();
+    assert_eq!(
+        logged
+            .iter()
+            .filter(|line| line.starts_with("asset ext "))
+            .count(),
+        1
+    );
+    let path = "data Style hyscribe-test-card-style path blocks/card/a.css";
+    assert!(logged.iter().any(|line| line == path), "{logged:?}");
+    // A name no extension has and a disabled extension's have no assets.
+    assert!(request.block_assets("core/paragraph").is_none());
     // A name another folder took, and one that is not a name, are no type.
     assert_eq!(extension.block_types.len(), 1);
     assert_eq!(other.block_types.len(), 1);
@@ -5377,6 +5494,8 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
         .store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(request.block_type("hyscribe-test/card").is_none());
     assert!(request.block_hooks().is_empty());
+    let late = Request::new(&host, &extensions, TestSite::new());
+    assert!(late.block_assets("hyscribe-test/card").is_none());
     Ok(())
 }
 
@@ -5634,5 +5753,114 @@ fn an_activation_edits_images_through_the_site() -> Result<(), Fault> {
         again.contains("the request edits no more images"),
         "{again}"
     );
+    Ok(())
+}
+
+/// The request's nested shortcodes: `site`'s `do_shortcode()` runs the words
+/// of its content as `[ext]` tags of the request, a `nest` word taking the
+/// words after it as the content it expands.
+fn nesting(site: &Arc<TestSite>, request: &Request) {
+    *held(&site.nest) = Some(Arc::downgrade(&request.0));
+}
+
+fn nest_atts() -> Value {
+    Value::Array(vec![(Key::String("nest".into()), Value::Int(1))])
+}
+
+/// Levels of `do_shortcode()` in a callback run each in an instance of
+/// their own, three past the first, and a fourth finds none.
+#[test]
+fn nested_shortcodes_stop_at_the_fourth_level() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    nesting(&site, &request);
+    assert_eq!(request.0.nested_made(), 0);
+    let answer = request.shortcode("ext", nest_atts(), text("nest nest nest plain"));
+    assert_eq!(answer, Some(text("<u>1 done</u>")));
+    // Innermost first: no instance is left for the fourth level's tag.
+    assert_eq!(*held(&site.nested), [false, true, true, true]);
+    held(&site.nested).clear();
+    let answer = request.shortcode("ext", nest_atts(), text("nest nest plain"));
+    assert_eq!(answer, Some(text("<u>1 done</u>")));
+    assert_eq!(*held(&site.nested), [true, true, true]);
+    assert_eq!(request.0.nested_made(), 3);
+    assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
+/// A page whose shortcodes never nest makes no further instance.
+#[test]
+fn no_further_instance_is_made_without_nesting() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    for _ in 0..5 {
+        assert!(request.shortcode("ext", Value::Null, text("x")).is_some());
+    }
+    assert_eq!(request.0.nested_made(), 0);
+    Ok(())
+}
+
+/// All levels spend the one ledger: tags fanned out over three levels run
+/// as many times as the same tags one after another, and the request's
+/// budget ends them, the extension answering all the same.
+#[test]
+fn nested_shortcodes_spend_the_requests_budget_together() -> Result<(), Fault> {
+    let limits = Limits {
+        call_ms: 20,
+        request_ms: 60,
+        ..Limits::default()
+    };
+    let flat = load_stepping(1, 1, limits)?;
+    let request = flat.request(&TestSite::new());
+    let one_level = (0..200)
+        .take_while(|_| request.shortcode("ext", Value::Null, text("x")).is_some())
+        .count();
+    assert!(one_level > 0 && one_level < 200, "{one_level}");
+    let flat_faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+    assert_eq!(flat_faults, [Fault::Timeout]);
+    let fanned = load_stepping(1, 1, limits)?;
+    let site = TestSite::new();
+    let request = fanned.request(&site);
+    nesting(&site, &request);
+    let level = "plain ".repeat(20) + "nest ";
+    let content = format!("{level}{level}{level}{level}plain");
+    let answer = request.shortcode("ext", nest_atts(), text(&content));
+    assert!(answer.is_some());
+    let ran = held(&site.nested).iter().filter(|ok| **ok).count();
+    // The outer call and every nested one: the same total as one level, give
+    // or take the first call of each further instance.
+    let calls = ran + 1;
+    assert!(
+        calls.abs_diff(one_level) <= 5,
+        "{calls} against {one_level}"
+    );
+    assert!(held(&site.nested).len() > ran);
+    // One timeout, counted once, for the three levels together.
+    let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+    assert_eq!(faults, [Fault::Timeout]);
+    let counted = fanned.record(0).map(|record| record.faults().len());
+    assert_eq!(counted, Some(1));
+    assert_eq!(request.shortcode("ext", Value::Null, text("x")), None);
+    Ok(())
+}
+
+/// A further instance has the memory limit of its own: past it the call
+/// faults in that instance, once, and the extension's answer stands.
+#[test]
+fn a_nested_fault_counts_once() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    nesting(&site, &request);
+    let answer = request.shortcode("ext", nest_atts(), text("grow"));
+    assert_eq!(answer, Some(text("<u>1 done</u>")));
+    assert_eq!(*held(&site.nested), [false]);
+    let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+    assert_eq!(faults, [Fault::Memory]);
+    let counted = loaded.record(0).map(|record| record.faults().to_vec());
+    let at = counted.as_ref().and_then(|faults| faults.first());
+    assert_eq!(counted.as_ref().map(Vec::len), Some(1));
+    assert_eq!(at.map(|counted| counted.kind), Some(Kind::Memory));
     Ok(())
 }

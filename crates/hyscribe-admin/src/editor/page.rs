@@ -230,7 +230,8 @@ pub fn editor_page(
     let custom = form::custom_settings(site, editing);
     let settings = settings::get_block_editor_settings(site, custom, settings::Editor::Post(post));
     let edits = form::initial_edits(post);
-    let after = form::scripts_after(site.active_theme(), &settings, &edits, post);
+    let placed = super::boxes::place(site, post);
+    let after = form::scripts_after(site.active_theme(), (&settings, &edits), post, &placed);
     let (templates, media) =
         crate::media::enqueue_media(site, request.browser, Some((post.id, Value::Int(-1))));
     // `wp_heartbeat_set_suspension()`: the editors keep the heartbeat.
@@ -308,7 +309,7 @@ pub fn editor_page(
     };
     // `edit-form-blocks.php` leaves PHP with a line break, and the footer
     // starts with the one that ends the markup.
-    let body = form::body(site, editing);
+    let body = form::body(site, editing, &placed);
     let content = format!("\n{}", body.strip_suffix('\n').unwrap_or(&body));
     // `wp_admin_bar_edit_menu()`: a draft's preview, else the post.
     let link = site.permalink(post);

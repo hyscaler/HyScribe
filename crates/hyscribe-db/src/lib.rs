@@ -2261,6 +2261,16 @@ impl Db {
         c.finish(found)
     }
 
+    /// `is_multi_author()`'s read: whether published posts have more than
+    /// one author.
+    pub async fn multi_author(&self) -> Result<bool, DbError> {
+        let sql = Sql::new(
+            "SELECT DISTINCT post_author FROM {prefix}posts \
+             WHERE post_type = 'post' AND post_status = 'publish' LIMIT 2",
+        );
+        Ok(rows_of(&sql.all(self).await?, "post_author")?.len() > 1)
+    }
+
     /// `get_calendar()`'s reads of the month `month` of `year`, which has
     /// `last_day` days: the published posts' months around it and its days.
     pub async fn calendar_month(

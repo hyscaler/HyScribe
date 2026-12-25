@@ -191,6 +191,18 @@ fn styles(site: &dyn PostsSite) -> Value {
             ("isGlobalStyles", Value::Bool(false)),
         ]));
     }
+    styles.extend(
+        site.extension_editor_styles()
+            .into_iter()
+            .map(|(css, base)| {
+                object(vec![
+                    ("css", Value::String(css)),
+                    ("baseURL", text(&base)),
+                    ("__unstableType", text("theme")),
+                    ("isGlobalStyles", Value::Bool(false)),
+                ])
+            }),
+    );
     styles.extend(duotone_styles(global.settings()));
     list(styles)
 }

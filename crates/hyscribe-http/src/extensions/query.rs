@@ -60,6 +60,10 @@ const SERVED: [&str; 32] = [
 /// the term tables, so the work of a query grows with their number.
 pub(super) const MAX_TERM_CLAUSES: usize = 8;
 
+/// The most terms all the clauses hold together, children of a hierarchical
+/// taxonomy's terms included: each is a value of the statement.
+pub(super) const MAX_TERMS: usize = 256;
+
 /// The statuses core registers, `get_post_stati()`.
 const STATUSES: [&str; 12] = [
     "publish",
@@ -209,7 +213,8 @@ pub(super) fn wp_query(
     query.terms = archive(get("cat"), get("tag_id"), hierarchy)?;
     query.terms.extend(term_lists(entries)?);
     query.terms.extend(tax_query(get("tax_query"), hierarchy)?);
-    if query.terms.len() > MAX_TERM_CLAUSES {
+    let terms: usize = query.terms.iter().map(|filter| filter.terms.len()).sum();
+    if query.terms.len() > MAX_TERM_CLAUSES || terms > MAX_TERMS {
         return None;
     }
     // A category, a tag or another term of its own (`IN`) makes the query an

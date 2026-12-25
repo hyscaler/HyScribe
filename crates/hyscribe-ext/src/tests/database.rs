@@ -1247,5 +1247,16 @@ fn registered_post_statuses_are_known_to_the_request() -> Result<(), Fault> {
     assert!(request.post_status_registered("ext_hold"));
     assert!(request.post_status_registered("ext_closed"));
     assert!(!request.post_status_registered("publish"));
+    // The types' writes read them, and a disabled extension's are left out.
+    let own = request.own_types();
+    assert!(
+        own.iter()
+            .all(|kind| kind.statuses == ["ext_hold", "ext_closed"])
+    );
+    extension
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let off = loaded.request(&TestSite::new()).own_types();
+    assert!(off.iter().all(|kind| kind.statuses.is_empty()));
     Ok(())
 }

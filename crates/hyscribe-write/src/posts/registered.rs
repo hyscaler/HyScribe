@@ -34,7 +34,7 @@ pub struct PostType {
     query_var: Option<Vec<u8>>,
     /// `rewrite` is not `false`.
     rewrite: bool,
-    /// The taxonomies registered for it, whose terms its writes leave unported.
+    /// The taxonomies registered for it.
     taxonomies: Vec<Registered>,
     /// The post statuses the extension registered, besides core's draft,
     /// publish and future, which its posts may have.
@@ -87,6 +87,14 @@ impl PostType {
         &self.taxonomies
     }
 
+    /// The taxonomy `name` registered for it.
+    #[must_use]
+    pub fn taxonomy(&self, name: &[u8]) -> Option<&Registered> {
+        self.taxonomies
+            .iter()
+            .find(|taxonomy| taxonomy.name.as_bytes() == name)
+    }
+
     /// The type with the taxonomies registered for it.
     #[must_use]
     pub fn with_taxonomies(self, taxonomies: Vec<Registered>) -> PostType {
@@ -99,29 +107,21 @@ impl PostType {
         PostType { statuses, ..self }
     }
 
-    /// Whether the type's posts may have `status`: a draft, published or
-    /// scheduled, or one its extension registered.
+    /// Whether the type's posts may have `status`: a draft, pending,
+    /// published or scheduled, or one its extension registered.
     pub(super) fn serves(&self, status: &str) -> bool {
-        ["draft", "publish", "future"].contains(&status)
+        ["draft", "pending", "publish", "future"].contains(&status)
             || self.statuses.iter().any(|s| s == status)
     }
 
     /// Whether post `id` is there to write, refused when it is of another
-    /// type; one with terms of the type's taxonomies is not ported, as
-    /// their counts and relationships would change.
+    /// type.
     async fn owns(&self, write: &mut Write<'_>, id: u64) -> Result<bool> {
         let Some(post) = write.post(id).await? else {
             return Ok(false);
         };
         if post.post_type != self.name {
             return Err(Error::Refused("invalid_post_type"));
-        }
-        for taxonomy in &self.taxonomies {
-            if !write.object_terms(id, &taxonomy.name).await?.is_empty() {
-                return Err(Error::Unported(
-                    "a post with terms of an extension's taxonomy",
-                ));
-            }
         }
         Ok(true)
     }
@@ -343,6 +343,9 @@ pub enum Removal {
     Trash,
     /// `wp_untrash_post()`, to a draft.
     Untrash,
+    /// `wp_untrash_post()` with `wp_untrash_post_set_previous_status()`: to
+    /// the status it was trashed from.
+    UntrashPrevious,
     /// `wp_delete_post( $id, $force_delete )`.
     Delete(bool),
 }
@@ -363,6 +366,7 @@ pub async fn wp_remove_registered_post(
     match removal {
         Removal::Trash => trash::trash(write, ctx, id, post_type).await,
         Removal::Untrash => trash::untrash(write, ctx, (id, false), post_type).await,
+        Removal::UntrashPrevious => trash::untrash(write, ctx, (id, true), post_type).await,
         Removal::Delete(force) => trash::delete(write, ctx, (id, force), post_type).await,
     }
 }

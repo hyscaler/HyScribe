@@ -248,8 +248,8 @@ pub mod meta {
     }
 }
 
-/// `register_post_type()`, `register_taxonomy()` and `register_post_status()`,
-/// in `init`.
+/// `register_post_type()`, `register_taxonomy()`, `register_post_status()` and
+/// the post type features of `add_post_type_support()`, in `init`.
 pub mod content {
     use alloc::string::String;
 
@@ -276,6 +276,22 @@ pub mod content {
     /// `show_in_admin_all_list` and `show_in_admin_status_list`.
     pub fn register_post_status(name: &str, args: &str) -> Result<(), SdkError> {
         wit::register_post_status(name, args)
+    }
+
+    /// `add_post_type_support( $post_type, $feature )` (SDK 0.10) of a type
+    /// this extension registered before, in `init`: its own types, never
+    /// core's. `editor` is added only where `autosave` is supported, as it
+    /// implies it; a type registered again takes its arguments, features
+    /// included.
+    pub fn add_post_type_support(post_type: &str, feature: &str) -> Result<(), SdkError> {
+        wit::add_post_type_support(post_type, feature)
+    }
+
+    /// `remove_post_type_support( $post_type, $feature )` (SDK 0.10), on the
+    /// same terms; `autosave` is removed only where `editor` is not
+    /// supported.
+    pub fn remove_post_type_support(post_type: &str, feature: &str) -> Result<(), SdkError> {
+        wit::remove_post_type_support(post_type, feature)
     }
 }
 
@@ -1462,6 +1478,49 @@ pub mod admin {
         )
     }
 
+    /// `add_meta_box( $id, $title, $callback, $screen, $context, $priority )`
+    /// (SDK 0.10): a box in the editor of each post type in `screens`, each
+    /// one of the manifest's `[admin] meta_boxes`. Added in `init`, or in the
+    /// callback of `add_meta_boxes` or `add_meta_boxes_{$post_type}`, which
+    /// the host fires as the editor's page is made. `context` is `normal`,
+    /// `side` or `advanced` and `priority` `high`, `core`, `default` or `low`,
+    /// each empty for core's default. The callback gets the post's ID and
+    /// the box's ID and answers the markup the box prints, fields included,
+    /// which the editor posts back to the extension's `save_post` callbacks.
+    pub fn add_meta_box(
+        id: &str,
+        title: &str,
+        callback: impl Into<u32>,
+        screens: &[String],
+        (context, priority): (&str, &str),
+    ) -> Result<(), SdkError> {
+        wit::add_meta_box(id, title, callback.into(), screens, context, priority)
+    }
+
+    /// `remove_meta_box( $id, $screen, $context )` (SDK 0.10) of a box the
+    /// extension added.
+    pub fn remove_meta_box(id: &str, screens: &[String], context: &str) -> Result<(), SdkError> {
+        wit::remove_meta_box(id, screens, context)
+    }
+
+    /// `$screen->add_help_tab( array( 'id' => $id, 'title' => $title,
+    /// 'content' => $content, 'priority' => $priority ) )` (SDK 0.10), in the
+    /// `load-{$page_hook}` action of one of the extension's own pages: `title`
+    /// is text and `content` markup. PHP's default priority is 10.
+    pub fn add_help_tab(
+        id: &str,
+        title: &str,
+        content: &str,
+        priority: i32,
+    ) -> Result<(), SdkError> {
+        wit::add_help_tab(id, title, content, priority)
+    }
+
+    /// `$screen->set_help_sidebar( $content )` (SDK 0.10), in the same action.
+    pub fn set_help_sidebar(content: &str) -> Result<(), SdkError> {
+        wit::set_help_sidebar(content)
+    }
+
     /// `$wp_admin_bar->add_node( array( 'id' => $id, 'parent' => $parent,
     /// 'title' => $title, 'href' => $href ) )` as an `admin_bar_menu` callback
     /// of `priority` adds it (SDK 0.9), registered in `init`: an item for
@@ -1483,7 +1542,9 @@ pub mod admin {
 
     /// `wp_die( $message, $title, array( 'response' => $status ) )` in a
     /// `load-{$page_hook}` action of one of its pages (SDK 0.8): core's
-    /// error page, `message` markup, `title` core's when empty.
+    /// error page, `message` markup, `title` core's when empty. In the
+    /// `pre_comment_on_post` action (SDK 0.10) it refuses the comment, with a
+    /// status from 400 to 599, `title` and the back link being core's.
     pub fn wp_die(message: &str, title: &str, status: u16) -> Result<(), SdkError> {
         wit::wp_die(message, title, status)
     }

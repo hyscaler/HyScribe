@@ -74,6 +74,7 @@ impl Classic {
         renderer.context.loading = self.loop_loading();
         renderer.autop_restored = self.autop_restored;
         renderer.unique_id = self.unique_id;
+        renderer.nav_printed = self.printed.clone();
         renderer.without_theme_json = !scope.theme_json;
         renderer
     }
@@ -150,6 +151,7 @@ impl Classic {
     pub(super) fn kept(&mut self, renderer: &Renderer<'_>) {
         self.autop_restored = renderer.autop_restored;
         self.unique_id = renderer.unique_id;
+        self.printed = renderer.nav_printed.clone();
         // Only the core blocks' own: the loaded block theme's `-theme`
         // handles and its blocks' stylesheets are not a classic theme's.
         let core = crate::theme::core_style_handles();
@@ -157,6 +159,20 @@ impl Classic {
             if core.contains(handle) && !self.block_styles.contains(handle) {
                 self.block_styles.push(handle.clone());
             }
+        }
+        // The extensions' blocks enqueue their own as they render.
+        let assets = &renderer.assets;
+        let styles: Vec<String> = (assets.styles.iter())
+            .filter(|handle| !core.contains(handle))
+            .cloned()
+            .collect();
+        let modules: Vec<String> = (assets.modules.iter())
+            .filter(|id| !id.starts_with("@wordpress/"))
+            .cloned()
+            .collect();
+        if !(styles.is_empty() && assets.ext_scripts.is_empty() && modules.is_empty()) {
+            let site = renderer.context.site;
+            site.enqueue_extension_assets(&styles, &assets.ext_scripts, &modules);
         }
     }
 
@@ -634,7 +650,12 @@ impl Classic {
             {
                 self.single_term_title(scope, args)
             }
-            ("term_description", []) => string(self.queried_term_description(request)),
+            ("term_description", [] | [_] | [_, _]) => {
+                match args.first().filter(|id| !id.is_empty()) {
+                    None => string(self.queried_term_description(request)),
+                    Some(id) => string(self.term_description_of(site, id.to_int())),
+                }
+            }
             ("get_the_author_posts_link", []) => string(self.author_posts_link(scope)),
             ("get_the_privacy_policy_link", [] | [_] | [_, _]) => {
                 string(self.privacy_policy_link(scope, args))

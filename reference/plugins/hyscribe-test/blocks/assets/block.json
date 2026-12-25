@@ -1,0 +1,13 @@
+{
+	"apiVersion": 3,
+	"name": "hyscribe-test/assets",
+	"title": "Test block with assets",
+	"category": "widgets",
+	"version": "1.2",
+	"attributes": {
+		"label": { "type": "string", "default": "one" }
+	},
+	"style": [ "file:./style.css", "file:./second.css" ],
+	"viewScript": "file:./view.js",
+	"viewScriptModule": "file:./view.mjs"
+}

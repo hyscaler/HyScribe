@@ -145,9 +145,19 @@ pub trait PageSite: BarSite + Urls {
     /// The bundled theme's font faces as the admin prints them, those of
     /// its `theme.json` only `with_theme`, as its style variations' always.
     fn font_faces(&self, with_theme: bool) -> Vec<u8>;
+    /// The capability to edit posts of `kind`, an extension's post type,
+    /// and whether its editor is the block editor; none for another type.
+    fn own_editor(&self, _kind: &str) -> Option<(String, bool)> {
+        None
+    }
     /// What the extensions' `admin_enqueue_scripts` callbacks registered
     /// and enqueued, added to `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
+    /// The stylesheets an extension theme's `add_editor_style()` named that
+    /// the block editor loads, each the CSS and the address it is served at.
+    fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
+        Vec::new()
+    }
     /// What an extension's `wp_enqueue_media()` (SDK 0.9) adds: the data of
     /// the media scripts it enqueued, set on `assets`, and the media
     /// templates the footer prints; empty when none called it.
@@ -639,18 +649,24 @@ pub(crate) const EDITOR_PREFETCH_STYLES: [&str; 6] = [
 /// and the post lists, for users who edit posts of the type, which prefetch
 /// the block editor's styles for `post-new.php`.
 fn admin_prefetch(site: &dyn PageSite, page: &Page, assets: &Assets) -> Vec<u8> {
-    let post_type = match (page.screen.pagenow, page.screen.typenow) {
-        ("index.php", _) => "post",
-        ("edit.php", "" | "post") => "post",
-        ("edit.php", "page") => "page",
+    // The screen of an extension's page has its own base, neither `edit` nor
+    // `dashboard`.
+    if page.screen.plugin_page.is_some() {
+        return Vec::new();
+    }
+    let (post_type, cap) = match (page.screen.pagenow, page.screen.typenow) {
+        ("index.php", _) => ("post", "edit_posts".to_string()),
+        ("edit.php", "" | "post") => ("post", "edit_posts".to_string()),
+        ("edit.php", "page") => ("page", "edit_pages".to_string()),
+        // An extension's type has its own capability, and only a block
+        // editor has styles to fetch.
+        ("edit.php", kind) => match site.own_editor(kind) {
+            Some((cap, true)) => (kind, cap),
+            _ => return Vec::new(),
+        },
         _ => return Vec::new(),
     };
-    let cap = if post_type == "page" {
-        "edit_pages"
-    } else {
-        "edit_posts"
-    };
-    if !site.can(cap) {
+    if !site.can(&cap) {
         return Vec::new();
     }
     let next = format!(

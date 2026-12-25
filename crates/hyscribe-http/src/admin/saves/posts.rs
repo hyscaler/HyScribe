@@ -7,6 +7,7 @@
 use hyscribe_admin::actions::{Asked, action};
 use hyscribe_admin::posts::Answer;
 use hyscribe_admin::revisions::RevisionArgs;
+use hyscribe_auth::caps::TypeCaps;
 use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Meta, PostFields, UserFields, Write};
 use hyscribe_phpser::{Key, Value, absint, add_query_arg, addslashes, lookup, remove_query_arg};
@@ -14,10 +15,11 @@ use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_write::caps::Caps;
 use hyscribe_write::options::update_metadata;
 use hyscribe_write::posts::{
-    Context, PostArgs, stick_post, unstick_post, wp_checkdate, wp_delete_post,
-    wp_restore_post_revision, wp_trash_post, wp_unique_post_slug, wp_untrash_post, wp_update_post,
+    Context, PostArgs, PostType, Removal, stick_post, unstick_post, wp_checkdate, wp_delete_post,
+    wp_insert_registered_post, wp_remove_registered_post, wp_restore_post_revision, wp_trash_post,
+    wp_unique_post_slug, wp_untrash_post, wp_update_post, wp_update_post_data,
 };
-use hyscribe_write::terms::{Taxonomy, TermList, TermRef, wp_set_post_terms};
+use hyscribe_write::terms::{Registered, Taxonomy, TermList, TermRef, wp_set_post_terms};
 use hyscribe_write::{Error, wp_timezone};
 
 use super::{Acting, Ajax, Saving, Stop, id_of, referer, text};
@@ -185,6 +187,52 @@ async fn existing(write: &mut Write<'_>, id: u64) -> Result<PostFields, Error> {
     post.ok_or(Error::Unported("a post gone since its checks"))
 }
 
+/// The post type `name` where an extension registered it, as the writes
+/// take it.
+fn registered(site: &dyn Acting, name: &str) -> Result<Option<PostType>, Error> {
+    let own = site.registered_post_types();
+    let own = own.iter().find(|own| own.name == name);
+    own.map(crate::extensions::write_type).transpose()
+}
+
+/// What `current_user_can()` reads in the action, with the post types the
+/// extensions registered and their capabilities, and the post `post` if
+/// there is one.
+pub(super) async fn load_caps(
+    write: &mut Write<'_>,
+    (asked, site): (&Asked<'_>, &dyn Acting),
+    post: Option<u64>,
+) -> Result<Caps, DbError> {
+    let types = site.registered_post_types();
+    let types = types
+        .iter()
+        .map(|own| (own.name.clone(), TypeCaps::registered(&own.args)))
+        .collect();
+    let caps = Caps::load(write, asked.user, post, site.constants()).await?;
+    Ok(caps.with_types(types))
+}
+
+/// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post
+/// `id`, whichever type it is of: false for the post that is not there.
+async fn remove(
+    write: &mut Write<'_>,
+    (ctx, site): (&Context, &dyn Acting),
+    (id, removal): (u64, Removal),
+) -> Result<bool, Error> {
+    let Some(post) = write.post(id).await? else {
+        return Ok(false);
+    };
+    if let Some(kind) = registered(site, &post.post_type)? {
+        return wp_remove_registered_post(write, ctx, id, removal, &kind).await;
+    }
+    match removal {
+        Removal::Trash => wp_trash_post(write, ctx, id).await,
+        Removal::Untrash => wp_untrash_post(write, ctx, id, false).await,
+        Removal::UntrashPrevious => wp_untrash_post(write, ctx, id, true).await,
+        Removal::Delete(force) => wp_delete_post(write, ctx, id, force).await,
+    }
+}
+
 /// `post.php`'s action on the post the request names.
 async fn post_php(
     write: &mut Write<'_>,
@@ -205,18 +253,19 @@ async fn post_php(
             site.admin_url("edit.php").as_bytes(),
         ),
     };
-    let caps = Caps::load(write, asked.user, None, site.constants()).await?;
+    let caps = load_caps(write, (asked, site), None).await?;
     let ctx = context(asked, site, (&caps, &post.post_type));
     let id_text = id.to_string();
     let ids = (b"ids".as_slice(), Some(id_text.as_bytes()));
+    let acting = (&ctx, site);
     let (done, failed, args): (bool, _, &QueryArgs) = match action {
         "trash" => (
-            wp_trash_post(write, &ctx, id).await?,
+            remove(write, acting, (id, Removal::Trash)).await?,
             "Error in moving the item to Trash.",
             &[(b"trashed", Some(b"1")), ids],
         ),
         "untrash" => (
-            wp_untrash_post(write, &ctx, id, false).await?,
+            remove(write, acting, (id, Removal::Untrash)).await?,
             "Error in restoring the item from Trash.",
             &[(b"untrashed", Some(b"1")), ids],
         ),
@@ -228,7 +277,7 @@ async fn post_php(
             &[(b"deleted", Some(b"1"))],
         ),
         _ => (
-            wp_delete_post(write, &ctx, id, true).await?,
+            remove(write, acting, (id, Removal::Delete(true))).await?,
             "Error in deleting the item.",
             &[(b"deleted", Some(b"1"))],
         ),
@@ -350,7 +399,7 @@ fn with_counts(names: &[&[u8]], counts: impl IntoIterator<Item = usize>, url: &[
 /// in turn: `sendback` with what was done.
 async fn bulk_write(
     write: &mut Write<'_>,
-    asked: &Asked<'_>,
+    (asked, site): (&Asked<'_>, &dyn Acting),
     (ctx, doaction): (&Context, &[u8]),
     ids: &[Value],
     sendback: &[u8],
@@ -376,7 +425,7 @@ async fn bulk_write(
     let (mut count, mut skipped) = (0, 0);
     for id in ids {
         let post = id.is_numeric().then(|| u64::try_from(id.to_int()).ok());
-        let caps = Caps::load(write, asked.user, post.flatten(), ctx.constants).await?;
+        let caps = load_caps(write, (asked, site), post.flatten()).await?;
         if !caps.can("delete_post", std::slice::from_ref(id)) {
             return Err(Stop::Died(Answer::Died(denied)));
         }
@@ -387,9 +436,12 @@ async fn bulk_write(
                 skipped += 1;
                 continue;
             }
-            b"trash" => wp_trash_post(write, ctx, id).await?,
-            b"untrash" => wp_untrash_post(write, ctx, id, undo).await?,
-            _ => wp_delete_post(write, ctx, id, false).await?,
+            b"trash" => remove(write, (ctx, site), (id, Removal::Trash)).await?,
+            b"untrash" if undo => {
+                remove(write, (ctx, site), (id, Removal::UntrashPrevious)).await?
+            }
+            b"untrash" => remove(write, (ctx, site), (id, Removal::Untrash)).await?,
+            _ => remove(write, (ctx, site), (id, Removal::Delete(false))).await?,
         };
         if !written {
             return Err(Stop::Died(Answer::Died(failed)));
@@ -417,11 +469,19 @@ pub(super) fn bulk<'a>(
 ) -> Saving<'a> {
     Box::pin(async move {
         let post_type = match asked.request("post_type").map(Value::to_php_string) {
-            None => "post",
-            Some(name) if name == b"post" => "post",
-            Some(name) if name == b"page" => "page",
-            Some(_) => return Err(Error::Unported("a list of another post type").into()),
+            None => "post".to_string(),
+            Some(name) => text(&name),
         };
+        let post_type = post_type.as_str();
+        // A list of posts, pages or a type an extension registered with a screen.
+        let listed = ["post", "page"].contains(&post_type)
+            || site
+                .registered_types()
+                .iter()
+                .any(|own| own.show_ui && own.name == post_type);
+        if !listed {
+            return Err(Error::Unported("a list of another post type").into());
+        }
         // Back-compat for viewing comments of an entry.
         for name in ["p", "attachment_id", "page_id"] {
             if let Some(id) = asked.request(name).filter(|id| !id.is_empty()) {
@@ -447,7 +507,7 @@ pub(super) fn bulk<'a>(
         if ids.is_empty() {
             return Ok(Answer::Redirect(text(&sendback)));
         }
-        let caps = Caps::load(write, asked.user, None, site.constants()).await?;
+        let caps = load_caps(write, (asked, site), None).await?;
         match &doaction[..] {
             b"edit" if asked.request("bulk_edit").is_some() => {
                 let done = bulk_edit_posts(write, (asked, site), (&caps, post_type)).await?;
@@ -457,7 +517,7 @@ pub(super) fn bulk<'a>(
             b"trash" | b"untrash" | b"delete" | b"delete_all" => {
                 let ctx = context(asked, site, (&caps, post_type));
                 let acting = (&ctx, &doaction[..]);
-                sendback = bulk_write(write, asked, acting, &ids, &sendback).await?;
+                sendback = bulk_write(write, (asked, site), acting, &ids, &sendback).await?;
             }
             _ => {}
         }
@@ -658,13 +718,17 @@ fn translate(
     Ok(Ok(data))
 }
 
+/// A type an extension registered, and the terms of its taxonomies in
+/// `tax_input`: IDs of a hierarchical one, else the names as sent.
+type Own<'a> = (&'a PostType, Vec<(Registered, Value)>);
+
 /// `wp_update_post( $data )` of the translated data, with its terms of
 /// `tax_input` (category IDs and tag IDs or names, slashed).
 async fn update(
     write: &mut Write<'_>,
     (ctx, id): (&Context, u64),
     data: &Data,
-    terms: &[(Taxonomy, Vec<Value>)],
+    (terms, own): (&[(Taxonomy, Vec<Value>)], Option<Own<'_>>),
     listed: Option<Vec<Vec<u8>>>,
 ) -> Result<(), Error> {
     let field = |name| data.text(name);
@@ -749,7 +813,20 @@ async fn update(
         }
         args.edit_date = edit_date;
     };
-    wp_update_post(write, ctx, id, &change).await?;
+    match own {
+        // A type an extension registered, with the terms of its taxonomies.
+        Some((kind, registered_terms)) => {
+            let change = |args: &mut PostArgs| {
+                change(args);
+                args.registered_terms.clone_from(&registered_terms);
+            };
+            let prepared = wp_update_post_data(write, ctx, id, &change, kind).await?;
+            wp_insert_registered_post(write, ctx, prepared, &[]).await?;
+        }
+        None => {
+            wp_update_post(write, ctx, id, &change).await?;
+        }
+    }
     for (taxonomy, values) in terms {
         // A term ID as text is read as the ID, as `term_exists()` reads it.
         let texts: Vec<Vec<u8>> = values
@@ -793,7 +870,8 @@ async fn edit_post(
     (post, id): (&PostFields, u64),
     mut data: Data,
 ) -> Result<Option<&'static str>, Error> {
-    let caps = Caps::load(write, asked.user, Some(id), site.constants()).await?;
+    let caps = load_caps(write, (asked, site), Some(id)).await?;
+    let own_type = registered(site, &post.post_type)?;
     data.unset("filter");
     data.set(
         "post_type",
@@ -833,12 +911,50 @@ async fn edit_post(
         set_post_format(write, id, format).await?;
     }
     let mut terms = Vec::new();
+    let mut own_terms = Vec::new();
     if let Some(Value::Array(taxonomies)) = data.get("tax_input") {
         for (taxonomy, given) in taxonomies {
-            let taxonomy = match &taxonomy.to_php_string()[..] {
+            let name = taxonomy.to_php_string();
+            let taxonomy = match &name[..] {
                 b"category" => Taxonomy::Category,
                 b"post_tag" => Taxonomy::PostTag,
-                _ => return Err(Error::Unported("a taxonomy but categories and tags")),
+                _ => {
+                    let own = own_type.as_ref().and_then(|kind| kind.taxonomy(&name));
+                    let screen = own.and_then(|own| {
+                        site.registered_taxonomies()
+                            .into_iter()
+                            .find(|screen| screen.name == own.name)
+                    });
+                    let (Some(own), Some(screen)) = (own, screen) else {
+                        return Err(Error::Unported(
+                            "a taxonomy but categories, tags and the type's own",
+                        ));
+                    };
+                    // `current_user_can( $taxonomy->cap->assign_terms )`.
+                    if caps.can(&screen.assign_terms, &[]) {
+                        let terms = match given {
+                            // `array_filter()`, then IDs of a hierarchical taxonomy
+                            // and names of a flat one, as `wp_set_post_terms()` reads.
+                            Value::Array(list) => Value::Array(
+                                list.iter()
+                                    .filter(|(_, term)| !term.is_empty())
+                                    .map(|(key, term)| {
+                                        let term = if screen.hierarchical {
+                                            Value::Int(term.to_int())
+                                        } else {
+                                            term.clone()
+                                        };
+                                        (key.clone(), term)
+                                    })
+                                    .collect(),
+                            ),
+                            Value::String(names) => Value::String(addslashes(names)),
+                            _ => return Err(Error::Unported("terms PHP cannot read")),
+                        };
+                        own_terms.push((own.clone(), terms));
+                    }
+                    continue;
+                }
             };
             let values = match (taxonomy, given) {
                 (Taxonomy::Category, Value::Array(ids)) => {
@@ -862,7 +978,8 @@ async fn edit_post(
     update_post_meta(write, id, "_edit_last", Value::Int(me)).await?;
     let ctx = context(asked, site, (&caps, &post.post_type));
     let listed = site.page_template_slugs(&post.post_type);
-    match update(write, (&ctx, id), &data, &terms, listed).await {
+    let own = own_type.as_ref().map(|kind| (kind, own_terms));
+    match update(write, (&ctx, id), &data, (&terms, own), listed).await {
         // What `wp_update_post()` refuses is left undone, and the rest goes on.
         Err(Error::Refused(_)) => {}
         updated => updated?,
@@ -896,11 +1013,15 @@ pub(super) fn inline_save<'a>(
         sent_by_the_lists(&data)?;
         let id = id_of(data.get("post_ID"));
         let screen = data.get("screen").and_then(Value::as_bytes);
-        if !matches!(screen, Some(b"edit-post" | b"edit-page")) {
+        let post = existing(write, id).await?;
+        let own = registered(site, &post.post_type)?.is_some();
+        let own_list = format!("edit-{}", post.post_type);
+        let listed = matches!(screen, Some(b"edit-post" | b"edit-page"))
+            || (own && screen == Some(own_list.as_bytes()));
+        if !listed {
             return Err(Error::Unported("a list of another post type").into());
         }
-        let post = existing(write, id).await?;
-        if !["post", "page"].contains(&post.post_type.as_str()) {
+        if !own && !["post", "page"].contains(&post.post_type.as_str()) {
             return Err(Error::Unported("a post type other than post and page").into());
         }
         data.set("content", Value::String(post.content.clone()));
@@ -927,7 +1048,16 @@ pub(super) fn inline_save<'a>(
                 b"link_category",
                 b"wp_pattern_category",
             ];
-            taxonomies.retain(|(name, _)| shown.contains(&&name.to_php_string()[..]));
+            let own_shown: Vec<String> = site
+                .registered_taxonomies()
+                .into_iter()
+                .filter(|taxonomy| taxonomy.quick_edit)
+                .map(|taxonomy| taxonomy.name)
+                .collect();
+            taxonomies.retain(|(name, _)| {
+                let name = name.to_php_string();
+                shown.contains(&&name[..]) || own_shown.iter().any(|own| own.as_bytes() == name)
+            });
             data.set("tax_input", Value::Array(taxonomies));
         }
         // wp_unique_post_slug() of a draft's slug, as if it were published.
@@ -1020,8 +1150,27 @@ async fn attachment_status(write: &mut Write<'_>, id: u64) -> Result<String, Err
     }
 }
 
-/// `post.php?action=editpost` of an attachment, as its edit screen sends
-/// it: `edit_post()`, then `redirect_post()` back to the screen.
+/// The fields `edit_post()` reads that are not ported: a request sending one
+/// is refused, as it would be saved otherwise than PHP saves it.
+const UNPORTED_FIELDS: [&str; 12] = [
+    "meta",
+    "deletemeta",
+    "addmeta",
+    "metakeyselect",
+    "metakeyinput",
+    "trackback_url",
+    "saveasdraft",
+    "saveasprivate",
+    "publish",
+    "advanced",
+    "pending",
+    "visibility",
+];
+
+/// `post.php?action=editpost`: an attachment as its edit screen sends it, or
+/// a post or page as the block editor's meta boxes do (the request of
+/// `meta-box-loader`): `edit_post()`, then `redirect_post()` back to the
+/// screen.
 pub(super) fn editpost<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -1029,22 +1178,50 @@ pub(super) fn editpost<'a>(
 ) -> Saving<'a> {
     Box::pin(async move {
         let mut data = Data(asked.post.to_vec());
-        let sent = |name: &Key| {
-            let name = name.to_php_string();
-            name.starts_with(b"id3_") || ATTACHMENT_SENT.iter().any(|sent| sent.as_bytes() == name)
-        };
-        let array = |name: &&str| matches!(data.get(name), Some(Value::Array(_)));
-        if !data.0.iter().all(|(name, _)| sent(name)) || ATTACHMENT_TEXTS.iter().any(array) {
-            return Err(Error::Unported("a field the attachment edit screen does not send").into());
-        }
         let id = id_of(data.get("post_ID"));
         let post = existing(write, id).await?;
-        if post.post_type != "attachment" {
-            return Err(Error::Unported("editing a post other than an attachment").into());
+        let loader = asked.get("meta-box-loader").is_some();
+        match (post.post_type.as_str(), loader) {
+            ("attachment", _) => {
+                let sent = |name: &Key| {
+                    let name = name.to_php_string();
+                    name.starts_with(b"id3_")
+                        || ATTACHMENT_SENT.iter().any(|sent| sent.as_bytes() == name)
+                };
+                let array = |name: &&str| matches!(data.get(name), Some(Value::Array(_)));
+                if !data.0.iter().all(|(name, _)| sent(name)) || ATTACHMENT_TEXTS.iter().any(array)
+                {
+                    return Err(Error::Unported(
+                        "a field the attachment edit screen does not send",
+                    )
+                    .into());
+                }
+            }
+            ("post" | "page", true) => {
+                let sent = data.0.iter().map(|(name, _)| name.to_php_string());
+                let unported = |name: Vec<u8>| {
+                    UNPORTED_FIELDS.iter().any(|field| field.as_bytes() == name)
+                        || name.starts_with(b"_format_")
+                        || name.starts_with(b"id3_")
+                        || name == b"attachments"
+                };
+                if sent.into_iter().any(unported)
+                    || TEXTS
+                        .iter()
+                        .any(|name| matches!(data.get(name), Some(Value::Array(_))))
+                {
+                    return Err(Error::Unported("a field the editor's meta boxes send").into());
+                }
+            }
+            _ => return Err(Error::Unported("editing a post other than an attachment").into()),
         }
         let caps = Caps::load(write, asked.user, Some(id), site.constants()).await?;
         if !caps.can("edit_post", &[Value::Int(id.cast_signed())]) {
-            let message = "Sorry, you are not allowed to edit this post.";
+            let message = if post.post_type == "page" {
+                "Sorry, you are not allowed to edit this page."
+            } else {
+                "Sorry, you are not allowed to edit this post."
+            };
             return Err(Stop::Died(Answer::Died(message)));
         }
         for name in ["comment_status", "ping_status"] {
@@ -1052,14 +1229,22 @@ pub(super) fn editpost<'a>(
                 data.set(name, Value::String(b"closed".to_vec()));
             }
         }
+        // Only extensions with boxes on this type read the fields the save hooks see.
+        if loader {
+            site.saving_meta_boxes(&post.post_type);
+        }
         if let Some(message) = edit_post(write, (asked, site), (&post, id), data).await? {
             return Err(Stop::Died(Answer::Died(message)));
         }
-        // `redirect_post()`: the Update button's message, by the status the attachment has.
+        // `redirect_post()`: the Update button's message, by the status the post has.
         let message = if asked.post("save").is_none() {
             "4"
         } else {
-            match attachment_status(write, id).await?.as_str() {
+            let status = match post.post_type.as_str() {
+                "attachment" => attachment_status(write, id).await?,
+                _ => existing(write, id).await?.status,
+            };
+            match status.as_str() {
                 "pending" => "8",
                 "future" => "9",
                 "draft" => "10",
@@ -1191,13 +1376,16 @@ async fn bulk_edit_posts(
     for &signed in &ids {
         let id = u64::try_from(signed).unwrap_or_default();
         let post = write.post(id).await?;
-        if post
-            .as_ref()
-            .is_some_and(|post| !["post", "page"].contains(&post.post_type.as_str()))
-        {
+        let own_type = match &post {
+            Some(post) => registered(site, &post.post_type)?,
+            None => None,
+        };
+        if post.as_ref().is_some_and(|post| {
+            own_type.is_none() && !["post", "page"].contains(&post.post_type.as_str())
+        }) {
             return Err(Error::Unported("a post type other than post and page"));
         }
-        let caps = Caps::load(write, asked.user, Some(id), site.constants()).await?;
+        let caps = load_caps(write, (asked, site), Some(id)).await?;
         let editable = caps.can("edit_post", &[Value::Int(signed)]);
         let Some(post) = post.filter(|_| editable && !children.contains(&signed)) else {
             skipped += 1;
@@ -1291,7 +1479,8 @@ async fn bulk_edit_posts(
         }
         let ctx = context(asked, site, (&caps, &post.post_type));
         let listed = site.page_template_slugs(&post.post_type);
-        update(write, (&ctx, id), &data, &terms, listed)
+        let own = own_type.as_ref().map(|kind| (kind, Vec::new()));
+        update(write, (&ctx, id), &data, (&terms, own), listed)
             .await
             .map_err(|err| match err {
                 Error::Refused(_) => Error::Unported("a save PHP leaves undone"),

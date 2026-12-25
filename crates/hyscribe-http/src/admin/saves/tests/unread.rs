@@ -89,6 +89,9 @@ impl ActionSite for Unread {
     fn registered_settings(&self) -> Vec<(String, String)> {
         unreachable!()
     }
+    fn registered_types(&self) -> Vec<hyscribe_admin::own_types::OwnType> {
+        super::types::shown()
+    }
 }
 
 impl Acting for Unread {
@@ -100,6 +103,9 @@ impl Acting for Unread {
     }
     fn admin_url(&self, path: &str) -> String {
         format!("{SITE}/hs-admin/{}", hyscribe_admin::menu::link(path))
+    }
+    fn saving_meta_boxes(&self, _: &str) {
+        unreachable!()
     }
     fn comment_url(&self, _: u64) -> String {
         unreachable!()
@@ -113,8 +119,11 @@ impl Acting for Unread {
     fn added_image_names(&self) -> Vec<String> {
         Vec::new()
     }
-    fn own_post_types(&self) -> Vec<String> {
-        vec!["ext_product".into()]
+    fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType> {
+        super::types::registered()
+    }
+    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
+        vec![super::types::kind_screen()]
     }
     fn theme_name(&self) -> String {
         "Twenty Twenty-Five".into()

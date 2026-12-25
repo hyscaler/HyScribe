@@ -427,7 +427,7 @@ impl Feed<'_> {
     }
 
     /// `get_link()`: the feed's first alternate link.
-    pub(super) fn link(&self) -> Option<Vec<u8>> {
+    pub(crate) fn link(&self) -> Option<Vec<u8>> {
         for ns in [ATOM_10, ATOM_03] {
             for (_, link) in self
                 .channel_tags(ns, b"link")
@@ -450,6 +450,46 @@ impl Feed<'_> {
             }
         }
         None
+    }
+
+    /// The first of `sources` the channel has, as the feed's own
+    /// `get_title()` and `get_description()` sanitize it: the namespace, the
+    /// tag and the construct type, which an Atom element states itself.
+    fn channel_text(&self, sources: &[(&[u8], &[u8], Option<u8>)]) -> Option<Vec<u8>> {
+        sources.iter().find_map(|&(ns, tag, kind)| {
+            let element = first(self.channel_tags(ns, tag))?;
+            let kind = kind.unwrap_or_else(|| construct_type(element, ns));
+            // The base only matters to IRIs, which neither is.
+            Some(sanitize(&data(element), kind, b""))
+        })
+    }
+
+    /// `get_title()` of the feed.
+    pub(crate) fn title(&self) -> Option<Vec<u8>> {
+        self.channel_text(&[
+            (ATOM_10, b"title", None),
+            (ATOM_03, b"title", None),
+            (RSS_10, b"title", Some(MAYBE_HTML)),
+            (RSS_090, b"title", Some(MAYBE_HTML)),
+            (RSS_20, b"title", Some(MAYBE_HTML)),
+            (DC_11, b"title", Some(TEXT)),
+            (DC_10, b"title", Some(TEXT)),
+        ])
+    }
+
+    /// `get_description()` of the feed.
+    pub(crate) fn description(&self) -> Option<Vec<u8>> {
+        self.channel_text(&[
+            (ATOM_10, b"subtitle", None),
+            (ATOM_03, b"tagline", None),
+            (RSS_10, b"description", Some(MAYBE_HTML)),
+            (RSS_090, b"description", Some(MAYBE_HTML)),
+            (RSS_20, b"description", Some(HTML)),
+            (DC_11, b"description", Some(TEXT)),
+            (DC_10, b"description", Some(TEXT)),
+            (ITUNES, b"summary", Some(HTML)),
+            (ITUNES, b"subtitle", Some(HTML)),
+        ])
     }
 
     /// `get_authors()` of the feed.

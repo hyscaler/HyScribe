@@ -24,6 +24,14 @@
  *   items `ext-bar` and its child, `ext-bar-late` under the site name on
  *   the front end and `ext-bar-admin` in the admin, and a section with
  *   two fields on the Permalinks screen whose save keeps `ext_permalinks`
+ * - while the option `ext_boxes` is set, meta boxes in the post and page
+ *   editors (`ext_box_side` and `ext_box_normal` the extension's `init`
+ *   adds, `ext_box_late`, `ext_box_adv`, `ext_box_normal_core` and, for
+ *   pages, `ext_box_page_side` its `add_meta_boxes` callbacks add, and
+ *   `ext_box_gone`, which it removes again), whose fields `save_post` keeps
+ *   in the post's meta; in the `order` state the user's box order and closed
+ *   boxes are set; while `ext_hooks` is `help`, its top page has help tabs
+ *   and a help sidebar
  * - while `ext_hooks` is `posts`, activation inserts two `ext_item` posts,
  *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark;
  *   while it is `edits`, activation writes `ext_note` posts and updates,
@@ -61,6 +69,9 @@
  *   with dependencies, fetch priorities and versions, a classic script
  *   naming some in `module_dependencies`, and enqueues them and one of
  *   core's (SDK 0.9)
+ * - while it is `blockassets`, a block type from a `block.json` that names
+ *   its files, `enqueue_block_assets`, `wp_enqueue_scripts` and
+ *   `pre_render_block` callbacks (block assets)
  * - `ext_ctx=names` prints what the conditional tags naming a post or a
  *   term answer, a line each
  * - the shortcode `[ext]` prints its attributes, content and tag as JSON
@@ -153,6 +164,12 @@
  *   (flat, labels of its own, capabilities of its own, for products and
  *   gadgets), `ext_label` (hierarchical, for posts), `ext_private` (not
  *   public) and `ext_hidden` (without a screen)
+ * - while the option `ext_screens` is set, `init` also registers the post
+ *   types the admin screens of an extension's own types are shown for:
+ *   `ext_ticket` (capabilities of its own, which holders of
+ *   `edit_others_posts` are given, revisions, comments, the editor's REST
+ *   items and a taxonomy, `ext_ticket_kind`), `ext_lease` (a page's
+ *   capabilities, no REST items) and `ext_closed` (public, without a screen)
  * - comments of the type `ext_private` are left out of every comment query
  *   and comment feed, as WooCommerce leaves out its order notes (the
  *   manifest's `[comments] private_types`)
@@ -256,6 +273,81 @@ add_action(
 		if ( get_option( 'ext_term_screens' ) ) {
 			hyscribe_test_term_screens();
 		}
+		if ( get_option( 'ext_screens' ) ) {
+			hyscribe_test_screen_types();
+		}
+	}
+);
+
+// Post types for the admin screens of an extension's own types.
+function hyscribe_test_screen_types() {
+	register_taxonomy(
+		'ext_ticket_kind',
+		array( 'ext_ticket' ),
+		array(
+			'labels'            => array(
+				'name'          => 'Kinds',
+				'singular_name' => 'Kind',
+			),
+			'show_in_rest'      => true,
+			'show_in_menu'      => false,
+			'show_admin_column' => true,
+		)
+	);
+	register_post_type(
+		'ext_ticket',
+		array(
+			'labels'          => array(
+				'name'          => 'Tickets',
+				'singular_name' => 'Ticket',
+				'add_new_item'  => 'New ticket',
+				'edit_item'     => 'Edit ticket',
+			),
+			'public'          => true,
+			'show_in_rest'    => true,
+			'rest_base'       => 'ext-tickets',
+			'capability_type' => array( 'ticket', 'tickets' ),
+			'map_meta_cap'    => true,
+			'supports'        => array( 'title', 'editor', 'excerpt', 'author', 'custom-fields', 'revisions', 'comments' ),
+			'menu_position'   => 57,
+			'taxonomies'      => array( 'ext_ticket_kind' ),
+		)
+	);
+	register_post_type(
+		'ext_lease',
+		array(
+			'labels'          => array(
+				'name'          => 'Leases',
+				'singular_name' => 'Lease',
+			),
+			'public'          => false,
+			'show_ui'         => true,
+			'capability_type' => 'page',
+			'hierarchical'    => true,
+			'supports'        => array( 'title', 'page-attributes' ),
+			'menu_position'   => 58,
+		)
+	);
+	register_post_type(
+		'ext_closed',
+		array(
+			'public'  => true,
+			'show_ui' => false,
+		)
+	);
+}
+
+// Holders of `edit_others_posts` hold the capabilities of the tickets.
+add_filter(
+	'user_has_cap',
+	function ( $allcaps ) {
+		if ( ! get_option( 'ext_screens' ) || empty( $allcaps['edit_others_posts'] ) ) {
+			return $allcaps;
+		}
+		foreach ( array( 'edit_tickets', 'edit_others_tickets', 'delete_tickets', 'publish_tickets', 'read_private_tickets', 'delete_private_tickets', 'delete_published_tickets', 'delete_others_tickets', 'edit_private_tickets', 'edit_published_tickets' ) as $cap ) {
+			$allcaps[ $cap ] = true;
+		}
+		return $allcaps;
 	}
 );
 
@@ -402,6 +494,85 @@ if ( get_option( 'ext_admin' ) ) {
 			}
 		}
 	);
+}
+
+// While the option `ext_boxes` is set (SDK 0.10): the meta boxes of the
+// extension's `meta_boxes_init` and `add_meta_boxes` callbacks, in the post
+// and page editors, and the `save_post` that keeps each box's field in the
+// post's meta when its nonce and the user's capability check out. In the
+// `order` state the user's order and closed boxes are set by filter.
+if ( get_option( 'ext_boxes' ) ) {
+	function hyscribe_test_box( $post, $box ) {
+		$id    = $box['id'];
+		$kept  = get_post_meta( $post->ID, '_' . $id, true );
+		$nonce = wp_create_nonce( 'ext_box_' . $id );
+		echo '<p>Box ' . $id . ' of post ' . $post->ID . '</p><input type="hidden" name="' . $id . '_nonce" value="' . $nonce . '" /><input type="text" name="' . $id . '" value="' . esc_attr( $kept ) . '" />';
+	}
+	// What its `init` adds, as the hook of its type is the first to run.
+	add_action(
+		'add_meta_boxes',
+		function ( $type ) {
+			if ( 'post' === $type ) {
+				add_meta_box( 'ext_box_side', 'Ext <em>Side</em> Box', 'hyscribe_test_box', 'post', 'side', 'high' );
+			}
+			if ( in_array( $type, array( 'post', 'page' ), true ) ) {
+				add_meta_box( 'ext_box_normal', 'Ext Normal Box', 'hyscribe_test_box', $type, 'normal', '' );
+			}
+		},
+		5
+	);
+	add_action(
+		'add_meta_boxes',
+		function ( $type ) {
+			add_meta_box( 'ext_box_late', 'Ext Late Box', 'hyscribe_test_box', array( 'post', 'page' ), 'advanced', 'low' );
+			add_meta_box( 'ext_box_adv', 'Ext Advanced Box', 'hyscribe_test_box', array( 'post', 'page' ), 'advanced', 'default' );
+			add_meta_box( 'ext_box_gone', 'Gone', 'hyscribe_test_box', array( 'post', 'page' ), 'normal', '' );
+			remove_meta_box( 'ext_box_gone', array( 'post', 'page' ), 'normal' );
+			add_meta_box( 'ext_box_normal_core', 'Ext Core Box', 'hyscribe_test_box', $type, 'normal', 'core' );
+		}
+	);
+	add_action(
+		'add_meta_boxes_page',
+		function () {
+			add_meta_box( 'ext_box_page_side', 'Ext Page Box', 'hyscribe_test_box', 'page', 'side', 'low' );
+		}
+	);
+	add_action(
+		'save_post',
+		function ( $id, $post ) {
+			if ( 'revision' === $post->post_type || ! current_user_can( 'edit_post', $id ) ) {
+				return;
+			}
+			foreach ( array( 'ext_box_side', 'ext_box_normal', 'ext_box_late', 'ext_box_adv', 'ext_box_normal_core', 'ext_box_page_side' ) as $name ) {
+				if ( isset( $_POST[ $name . '_nonce' ], $_POST[ $name ] ) && wp_verify_nonce( wp_unslash( $_POST[ $name . '_nonce' ] ), 'ext_box_' . $name ) ) {
+					// Post meta takes slashed data, as $_POST is.
+					update_post_meta( $id, '_' . $name, $_POST[ $name ] );
+				}
+			}
+		},
+		10,
+		2
+	);
+	if ( 'order' === get_option( 'ext_boxes' ) ) {
+		foreach ( array( 'post', 'page' ) as $type ) {
+			add_filter(
+				'get_user_option_meta-box-order_' . $type,
+				function () {
+					return array(
+						'side'     => 'ext_box_late,ext_box_side',
+						'normal'   => 'ext_box_adv',
+						'advanced' => 'ext_box_normal,submitdiv,ext_box_normal',
+					);
+				}
+			);
+			add_filter(
+				'get_user_option_closedpostboxes_' . $type,
+				function () {
+					return array( 'ext_box_normal', 'ext_box_adv' );
+				}
+			);
+		}
+	}
 }
 
 // A shop's types: taxonomies first, as WooCommerce registers them.
@@ -1395,8 +1566,8 @@ function hyscribe_test_form() {
 }
 
 // The request's lifecycle hooks, for a request with `ext_life` set: the
-// option `ext_life` gains a line for each of wp_loaded, wp and shutdown it
-// hears, with how many times each hook of the request had fired by then; the
+// option `ext_life` gains a line for each of wp_loaded, rest_api_init, wp and
+// shutdown it hears, with how many times each hook of the request had fired by then; the
 // value `loaded` or `wp` ends the request there with a redirect, as a form
 // handler's does.
 //
@@ -1436,6 +1607,7 @@ function hyscribe_test_send( $where, $flags ) {
 
 foreach ( array(
 	array( 'wp_loaded', 10, 'loaded' ),
+	array( 'rest_api_init', 10, 'rest' ),
 	array( 'wp', 10, 'wp' ),
 	array( 'shutdown', 10, 'shutdown' ),
 	array( 'shutdown', 0, 'shutdown0' ),
@@ -1459,7 +1631,7 @@ foreach ( array(
 			}
 			$hyscribe_test_hook = $hyscribe_test_hook[0];
 			$seen = array();
-			foreach ( array( 'init', 'wp_loaded', 'parse_request', 'send_headers', 'wp', 'template_redirect', 'shutdown' ) as $name ) {
+			foreach ( array( 'init', 'wp_loaded', 'rest_api_init', 'parse_request', 'send_headers', 'wp', 'template_redirect', 'shutdown' ) as $name ) {
 				$seen[] = did_action( $name );
 			}
 			update_option( 'ext_life', get_option( 'ext_life', '' ) . $hyscribe_test_hook . ' ' . implode( ',', $seen ) . "\n", false );
@@ -1677,7 +1849,10 @@ function hyscribe_test_bios() {
 }
 
 // While `ext_hooks` is `keep`, `keep-folder`, `keep-media`, `keep-parent` or
-// `keep-forged`: the files of the request kept in the uploads folder, as the
+// `keep-forged` (or `keep-sideload` and `keep-sideload-filtered`, which
+// sideload each file's bytes into `ext_uploads` with `wp_handle_sideload()`,
+// the second with a prefilter that refuses names starting `bad` and renames
+// those starting `old`): the files of the request kept in the uploads folder, as the
 // extension keeps them through the SDK's `uploads::handle_upload()` and
 // `media_handle_upload()`: `wp_handle_upload()`'s array (its `file` within
 // the uploads folder) as JSON, in the folder `ext_uploads` in `keep-folder`,
@@ -1699,7 +1874,8 @@ function hyscribe_test_keep( $mode ) {
 			'forged-2' => array_merge( $forged, array( 'tmp_name' => 'hyscribe-upload-9' ) ),
 		);
 	}
-	if ( 'keep-folder' === $mode ) {
+	$sideload = in_array( $mode, array( 'keep-sideload', 'keep-sideload-filtered' ), true );
+	if ( 'keep-folder' === $mode || $sideload ) {
 		$move = function ( $dirs ) {
 			$dirs['subdir'] = '/ext_uploads';
 			$dirs['path']   = $dirs['basedir'] . '/ext_uploads';
@@ -1707,6 +1883,19 @@ function hyscribe_test_keep( $mode ) {
 			return $dirs;
 		};
 		add_filter( 'upload_dir', $move );
+	}
+	// `keep-sideload-filtered`: a name starting `bad` is refused and one
+	// starting `old` renamed, as the extension's prefilter does.
+	$prefilter = function ( $file ) {
+		if ( 0 === strpos( $file['name'], 'bad' ) ) {
+			$file['error'] = 'Refused by the prefilter.';
+		} elseif ( 0 === strpos( $file['name'], 'old' ) ) {
+			$file['name'] = 'new-' . $file['name'];
+		}
+		return $file;
+	};
+	if ( 'keep-sideload-filtered' === $mode ) {
+		add_filter( 'wp_handle_sideload_prefilter', $prefilter );
 	}
 	require_once ABSPATH . 'wp-admin/includes/file.php';
 	require_once ABSPATH . 'wp-admin/includes/image.php';
@@ -1728,7 +1917,15 @@ function hyscribe_test_keep( $mode ) {
 			$shown[] = 'media ' . (string) wp_get_attachment_url( $id ) . ' ' . ( false === $meta ? '' : wp_json_encode( $meta, JSON_UNESCAPED_SLASHES ) );
 			continue;
 		}
-		$result = wp_handle_upload( $file, array( 'test_form' => false ) );
+		if ( $sideload ) {
+			// The bytes as the extension holds them, in a file of their own.
+			$tmp = wp_tempnam( $file['name'] );
+			copy( $file['tmp_name'], $tmp );
+			$file['tmp_name'] = $tmp;
+			$result           = wp_handle_sideload( $file, array( 'test_form' => false ) );
+		} else {
+			$result = wp_handle_upload( $file, array( 'test_form' => false ) );
+		}
 		if ( isset( $result['error'] ) ) {
 			$shown[] = 'error ' . $result['error'];
 			continue;
@@ -1739,9 +1936,10 @@ function hyscribe_test_keep( $mode ) {
 	if ( null !== $page ) {
 		$GLOBALS['post'] = $page;
 	}
-	if ( 'keep-folder' === $mode ) {
+	if ( 'keep-folder' === $mode || $sideload ) {
 		remove_filter( 'upload_dir', $move );
 	}
+	remove_filter( 'wp_handle_sideload_prefilter', $prefilter );
 	$text = str_replace( $dir['baseurl'], '%base%', implode( ' ; ', $shown ) );
 	return preg_replace( '#(?<=[/"])[0-9]{4}/[0-9]{2}/#', '%ym%/', $text );
 }
@@ -1752,7 +1950,7 @@ add_filter(
 		if ( 'context' === get_option( 'ext_hooks' ) ) {
 			return array_merge( $classes, $hyscribe_test_context() );
 		}
-		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged' ), true ) ) {
+		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged', 'keep-sideload', 'keep-sideload-filtered' ), true ) ) {
 			$classes[] = 'ext-kept-' . hyscribe_test_keep( get_option( 'ext_hooks' ) );
 			return $classes;
 		}
@@ -1861,6 +2059,53 @@ add_action(
 	}
 );
 
+// While `ext_hooks` is `blockassets`: a block type whose files `block.json`
+// names, a stylesheet and a script of `enqueue_block_assets` (the stylesheet
+// small enough to inline, as `wp_maybe_inline_styles()` does), one of
+// `wp_enqueue_scripts`, and `pre_render_block` answering for a block.
+if ( 'blockassets' === get_option( 'ext_hooks' ) ) {
+	$hyscribe_test_register_assets = function () {
+		register_block_type( __DIR__ . '/blocks/assets' );
+	};
+	if ( did_action( 'init' ) ) {
+		$hyscribe_test_register_assets();
+	} else {
+		add_action( 'init', $hyscribe_test_register_assets );
+	}
+	add_filter(
+		'pre_render_block',
+		function ( $pre, $parsed_block, $parent_block ) {
+			$replaced = 'hyscribe-test/assets' === $parsed_block['blockName'] && 'replaced' === ( $parsed_block['attrs']['label'] ?? '' );
+			if ( ! $replaced ) {
+				return $pre;
+			}
+			return '<p class="ext-pre">replaced in ' . ( $parent_block ? $parent_block->name : 'none' ) . '</p>';
+		},
+		10,
+		3
+	);
+	add_action(
+		'enqueue_block_assets',
+		function () {
+			$css = plugins_url( 'css/', __FILE__ );
+			wp_register_style( 'ext-ba-common', $css . 'ba-common.css', array(), '1.0' );
+			wp_enqueue_style( 'ext-ba-common' );
+			wp_register_style( 'ext-ba-small', $css . 'ba-small.css', array(), '1.0' );
+			wp_style_add_data( 'ext-ba-small', 'path', __DIR__ . '/css/ba-small.css' );
+			wp_enqueue_style( 'ext-ba-small' );
+			wp_register_script( 'ext-ba', plugins_url( 'js/ba.js', __FILE__ ), array(), '1.0', array( 'in_footer' => true ) );
+			wp_enqueue_script( 'ext-ba' );
+		}
+	);
+	add_action(
+		'wp_enqueue_scripts',
+		function () {
+			wp_register_style( 'ext-ba-late', plugins_url( 'css/ba-late.css', __FILE__ ), array(), '1.0' );
+			wp_enqueue_style( 'ext-ba-late' );
+		}
+	);
+}
+
 // `[ext]`: its attributes, content and tag as JSON; with `ctx`, the
 // global post and loop where it renders, and the request's URI.
 add_shortcode(
@@ -1870,6 +2115,10 @@ add_shortcode(
 			$id = get_the_ID();
 			return '<i class="ext-ctx">in_the_loop=' . var_export( in_the_loop(), true ) . ';get_the_ID=' . var_export( $id, true )
 				. ';is_singular=' . var_export( is_singular(), true ) . ';REQUEST_URI=' . esc_html( wp_unslash( $_SERVER['REQUEST_URI'] ) ) . '</i>';
+		}
+		// Its content expanded by `do_shortcode()`, the shortcodes inside it too.
+		if ( isset( $atts['nest'] ) ) {
+			return '<u>' . do_shortcode( $content ) . '</u>';
 		}
 		// An attachment's image, made where the shortcode runs.
 		if ( isset( $atts['img'] ) ) {
@@ -2538,6 +2787,75 @@ add_action(
 	}
 );
 
+// A check of the login, lost password and comment forms: a field the
+// forms print and a refusal of a missing or wrong answer (SDK 0.10).
+$hyscribe_test_checks = function () {
+	return 'checks' === get_option( 'ext_hooks' );
+};
+
+$hyscribe_test_check_error = function () {
+	// phpcs:ignore WordPress.Security.NonceVerification.Missing
+	$answer = isset( $_POST['ext_check'] ) ? wp_unslash( $_POST['ext_check'] ) : null;
+	if ( null === $answer ) {
+		return 'The check is missing.';
+	}
+	return 'ok' === $answer ? '' : 'The check failed.';
+};
+
+foreach ( array( 'login_form', 'lostpassword_form', 'comment_form' ) as $hyscribe_test_hook ) {
+	add_action(
+		$hyscribe_test_hook,
+		function () use ( $hyscribe_test_checks ) {
+			if ( $hyscribe_test_checks() ) {
+				echo '<p class="ext-check"><input type="text" name="ext_check" value="" /></p>' . "\n";
+			}
+		}
+	);
+}
+
+foreach ( array( 'top', 'middle', 'bottom' ) as $hyscribe_test_part ) {
+	add_filter(
+		'login_form_' . $hyscribe_test_part,
+		function ( $content ) use ( $hyscribe_test_checks, $hyscribe_test_part ) {
+			return $hyscribe_test_checks() ? $content . '<!--ext-login_form_' . $hyscribe_test_part . '-->' : $content;
+		}
+	);
+}
+
+add_filter(
+	'authenticate',
+	function ( $user, $username ) use ( $hyscribe_test_checks, $hyscribe_test_check_error ) {
+		if ( ! $hyscribe_test_checks() || is_wp_error( $user ) || '' === $username ) {
+			return $user;
+		}
+		$why = $hyscribe_test_check_error();
+		return '' === $why ? $user : new WP_Error( 'ext_check', '<strong>Error:</strong> ' . $why );
+	},
+	30,
+	2
+);
+
+add_filter(
+	'lostpassword_errors',
+	function ( $errors ) use ( $hyscribe_test_checks, $hyscribe_test_check_error ) {
+		$why = $hyscribe_test_check_error();
+		if ( $hyscribe_test_checks() && '' !== $why && ! $errors->has_errors() ) {
+			$errors->add( 'ext_check', '<strong>Error:</strong> ' . $why );
+		}
+		return $errors;
+	}
+);
+
+add_action(
+	'pre_comment_on_post',
+	function () use ( $hyscribe_test_checks, $hyscribe_test_check_error ) {
+		$why = $hyscribe_test_check_error();
+		if ( $hyscribe_test_checks() && '' !== $why ) {
+			wp_die( $why, 'Comment Submission Failure', array( 'response' => 403, 'back_link' => true ) );
+		}
+	}
+);
+
 // The embed shortcode fetches nothing.
 add_filter(
 	'pre_http_request',
@@ -2600,6 +2918,19 @@ add_action(
 				echo '<div class="wrap"><h1>HyScribe Test Admin</h1><p id="ext-admin">true</p></div>';
 			}
 		);
+		// While `ext_screens` is set: a page under the menu of the tickets.
+		if ( get_option( 'ext_screens' ) ) {
+			add_submenu_page(
+				'edit.php?post_type=ext_ticket',
+				'HyScribe Test Reports',
+				'Reports',
+				'edit_tickets',
+				'hyscribe-test-reports',
+				function () {
+					echo '<div class="wrap"><h1>HyScribe Test Reports</h1><p id="ext-reports">ext-reports</p></div>';
+				}
+			);
+		}
 		// While `ext_hooks` is `file`: a top level page whose slug is a file
 		// name, with a submenu page, for the capability its user has.
 		if ( 'file' === get_option( 'ext_hooks' ) ) {
@@ -2826,9 +3157,37 @@ add_action(
 			case 'files':
 				hyscribe_test_files_load();
 				break;
+			case 'help':
+				hyscribe_test_help_load();
+				break;
 		}
 	}
 );
+
+// Its help tabs and sidebar in the `help` state of `ext_hooks` (SDK 0.10),
+// as the extension's `help_round` adds them.
+function hyscribe_test_help_load() {
+	$screen = get_current_screen();
+	$tab    = function ( $id, $title, $text, $priority ) use ( $screen ) {
+		$screen->add_help_tab(
+			array(
+				'id'       => $id,
+				'title'    => $title,
+				'content'  => "<p>$text</p>",
+				'priority' => $priority,
+			)
+		);
+	};
+	$tab( 'ext-late', 'Late <b>Tab</b>', 'Late', 20 );
+	$tab( 'ext-overview', 'Overview', 'First overview', 10 );
+	$tab( 'ext-early', 'Early', 'Early', 5 );
+	$tab( 'ext overview!', 'Stripped id', 'Stripped', 1 );
+	$tab( 'ext-overview', 'Overview', 'Second overview', 10 );
+	$tab( 'ext-untitled', '', 'Untitled', 1 );
+	$tab( 'ext-same', 'Same priority', 'Same', 20 );
+	$screen->set_help_sidebar( '<p>Replaced</p>' );
+	$screen->set_help_sidebar( '<p><strong>For more information:</strong></p><p>Ext sidebar</p>' );
+}
 
 add_action(
 	'admin_init',

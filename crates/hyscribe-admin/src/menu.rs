@@ -1209,6 +1209,26 @@ pub fn plugin_page_hook(user: &dyn MenuUser, pagenow: &str, plugin_page: &str) -
     hook.or_else(|| menu.plugin_hook(plugin_page, plugin_page))
 }
 
+/// `wp_admin_page_exists()`: whether the extension's page `screen` asks for
+/// is registered where `get_admin_page_parent()` finds the screen, or is one
+/// the user lacks the capability for; `admin.php` answers 404 for another.
+pub fn admin_page_exists(user: &dyn MenuUser, screen: &Screen) -> bool {
+    let mut menu = build(user, Look::Block);
+    prune(&mut menu, user);
+    let Some(plugin_page) = screen.plugin_page else {
+        return true;
+    };
+    let parent = admin_page_parent(&menu, screen, &mut String::new());
+    menu.parent = parent.clone();
+    let hook = menu.hookname(plugin_page, &parent);
+    menu.registered.contains(&hook)
+        || menu.menu_nopriv.iter().any(|slug| slug == plugin_page)
+        || menu
+            .submenu_nopriv
+            .iter()
+            .any(|(_, slug)| slug == plugin_page)
+}
+
 /// `file_exists( $menu_file )` in `wp-admin`: a core screen's file, which an
 /// extension's own top level page named like a file is not.
 fn core_file(menu: &Menu, file: &str) -> bool {
@@ -1303,10 +1323,12 @@ fn output(menu: &Menu, user: &dyn MenuUser, screen: &Screen, parent_file: &str, 
                 let current = match (screen.submenu_file, screen.plugin_page) {
                     (Some(file), _) => file == entry.slug,
                     (None, None) => self_file == entry.slug,
-                    // `$self_type` is never a parent here: no typed screen has a page.
+                    // `$self_type`: the file with the type, under a post type's menu.
                     (None, Some(plugin_page)) => {
+                        let typed = !screen.typenow.is_empty()
+                            && item.slug == format!("{self_file}?post_type={}", screen.typenow);
                         plugin_page == entry.slug
-                            && (item.slug == self_file || !core_file(menu, menu_file))
+                            && (typed || item.slug == self_file || !core_file(menu, menu_file))
                     }
                 };
                 if current {

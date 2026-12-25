@@ -368,6 +368,12 @@ impl User {
             .or_else(|| self.post_types.get(name))
     }
 
+    /// `get_post_type_object( $post_type )->cap->$key`, core's or one
+    /// registered here; `None` for a type not registered.
+    pub fn type_cap(&self, post_type: &str, key: &str) -> Option<String> {
+        self.post_type(post_type).map(|caps| caps.name(key))
+    }
+
     /// `$user->allcaps`.
     pub fn allcaps(&self) -> &[(Key, Value)] {
         &self.allcaps

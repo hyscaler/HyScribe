@@ -18,6 +18,8 @@
 //! part of the request; three such faults within ten minutes disable it,
 //! recorded in its folder's `faults.txt`.
 
+mod block_assets;
+mod boxes;
 mod calls;
 mod clock;
 pub mod decisions;
@@ -42,17 +44,19 @@ mod request;
 mod runtime;
 pub mod signature;
 mod site;
+mod supports;
 mod tables;
 mod told;
 mod value;
 
 pub use extension::{
-    AdminPage, BarNode, Block, DashboardWidget, Endpoint, Extension, Extensions, Hook, MetaKey,
-    Package, PageTemplate, Rewritten, Route, Rule, Setting, Tag, Taxonomy, TemplateFile, Widget,
+    AdminPage, BarNode, Block, DashboardWidget, Endpoint, Extension, Extensions, HelpTab, Hook,
+    MAX_META_BOXES, MetaBox, MetaKey, Package, PageTemplate, Rewritten, Route, Rule, Setting, Tag,
+    Taxonomy, TemplateFile, Widget,
 };
 pub use grants::{
     Grants, MAX_PENDING_EVENTS, MAX_PUBLIC_BYTES, MAX_PUBLIC_FILE, MAX_PUBLIC_FILES, PUBLIC_TYPES,
-    ROLE_CEILING, host_pattern, kept_name, reserved,
+    ROLE_CEILING, host_pattern, kept_name, relative, reserved,
 };
 /// Whether `args` of a post type or taxonomy hold only slugs a registration
 /// takes (the fuzz target's way to the check).

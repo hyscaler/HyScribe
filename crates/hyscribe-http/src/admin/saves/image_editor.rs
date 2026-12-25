@@ -109,14 +109,6 @@ async fn updated(write: &mut Write<'_>, id: u64, name: &str, value: Value) -> Re
     Ok(update_metadata(write, Meta::Post, id, name, &value, &any).await?)
 }
 
-/// `time() . rand( 100, 999 )`.
-fn suffix(now: i64) -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.subsec_nanos());
-    format!("{now}{}", nanos % 900 + 100)
-}
-
 /// `wp_restore_image( $id )`: the message, the rows written.
 async fn restore(
     write: &mut Write<'_>,
@@ -146,7 +138,7 @@ async fn restore(
         return Err(Error::Unported("sizes that are no list"));
     };
     let (dir, basename) = file.rsplit_once('/').unwrap_or(("", file.as_str()));
-    let suffix = suffix(now);
+    let suffix = suffix_number(now).to_string();
     let mut restored = false;
     let original = isset(&backup, "full-orig").cloned();
     if let Some(Value::Array(data)) = original {

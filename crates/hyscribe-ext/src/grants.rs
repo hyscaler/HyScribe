@@ -994,6 +994,7 @@ const SENSITIVE: &[&str] = &[
     "pre_comment_approved",
     "pre_comment_on_post",
     "preprocess_comment",
+    "random_password",
     "register_form",
     "script_loader_tag",
     "registration_errors",
@@ -1012,6 +1013,7 @@ const SENSITIVE: &[&str] = &[
     "set_logged_in_cookie",
     "upload_mimes",
     "user_has_cap",
+    "user_registration_email",
     "user_request_key_expiration",
     "wp_check_filetype_and_ext",
     "wp_handle_upload",
@@ -1031,10 +1033,11 @@ const SENSITIVE: &[&str] = &[
 /// Sensitive hooks by prefix, and whether a name after it in the
 /// extension's own options grant is not: the option filters, and
 /// `rest_pre_insert_{$post_type}`, which changes a save after its checks.
-const PREFIXED: [(&str, bool); 4] = [
+const PREFIXED: [(&str, bool); 5] = [
     ("pre_option_", true),
     ("option_", true),
     ("pre_update_option_", true),
+    ("sanitize_option_", true),
     ("rest_pre_insert_", false),
 ];
 

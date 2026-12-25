@@ -212,6 +212,33 @@ fn categories_are_listed_as_php_reads_the_arguments() {
     }
 }
 
+/// `paginate_links()` starts from the address without a trailing slash where
+/// the permalinks end in none, and goes through `index.php` where they do.
+#[test]
+fn page_links_follow_the_permalinks() {
+    let cases = golden("pages");
+    assert_eq!(cases.len(), 35);
+    for (input, php) in cases {
+        let given = |at: usize| input.as_array().unwrap()[at].1.to_php_string();
+        let uri = given(1);
+        let request = Request {
+            paged: if uri.contains(&b'2') { 2 } else { 0 },
+            max_pages: 3,
+            uri,
+            ..Request::default()
+        };
+        let site = Few {
+            structure: given(0),
+            ..Few::default()
+        };
+        let args = map_of(&[("type", text("array"))]);
+        let links = on_few(&site, &request, |page, scope| {
+            page.get(scope, "paginate_links", &[args])
+        });
+        assert_eq!(links, Ok(php), "{input:?}");
+    }
+}
+
 /// `wp_list_comments()` reads a query string of arguments, as older themes
 /// give it: one it does not port is refused, not dropped.
 #[test]

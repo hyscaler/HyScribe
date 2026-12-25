@@ -399,9 +399,12 @@ impl Numbers {
             Some((first, ..)) => split_url(first),
             None => current_url(request, home),
         };
-        // The first page is `get_pagenum_link()` as it is, its slash or none.
-        let first = path.clone();
-        if path.last() != Some(&b'/') {
+        // Without a slash after the permalinks, the slash is the format's.
+        let bare = matches!(self.pretty, Some((_, false, _)));
+        while path.last() == Some(&b'/') {
+            path.pop();
+        }
+        if !bare {
             path.push(b'/');
         }
         let base = self.base.take().unwrap_or(path);
@@ -428,9 +431,11 @@ impl Numbers {
         page_numbers(total, self.current, mid, |n| {
             let mut link = base.clone();
             match (&self.pretty, n > 1) {
-                (Some(_), false) => link.clone_from(&first),
-                (None, false) => {}
+                (_, false) => {}
                 (Some((url, slash, index)), true) => {
+                    if bare {
+                        link.push(b'/');
+                    }
                     if *index && !crate::formatting::contains(url, b"index.php") {
                         link.extend_from_slice(b"index.php/");
                     }

@@ -1316,6 +1316,7 @@ name = "hyscribe-theme-json"
 version = "0.2.9"
 dependencies = [
  "hyscribe-kses",
+ "hyscribe-model",
  "hyscribe-phpser",
 ]
 

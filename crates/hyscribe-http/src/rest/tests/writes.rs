@@ -1240,22 +1240,7 @@ async fn answers_from(
         let caches = case.flag("caches");
         if (status.is_success() || meta_refused || pretty) && !caches {
             load().await;
-            let old = Arc::downgrade(&site);
             site = site_of().await;
-            eprintln!("TEMPFD holders of the old site {}", old.strong_count());
-            // TEMPFD
-            let mut kinds = std::collections::BTreeMap::new();
-            for fd in std::fs::read_dir("/proc/self/fd").unwrap().flatten() {
-                let to = std::fs::read_link(fd.path()).unwrap_or_default();
-                let to = to
-                    .to_string_lossy()
-                    .split([':', '['])
-                    .next()
-                    .unwrap()
-                    .to_string();
-                *kinds.entry(to).or_insert(0) += 1;
-            }
-            eprintln!("TEMPFD {kinds:?}");
         }
     }
     (cases.len(), refused)

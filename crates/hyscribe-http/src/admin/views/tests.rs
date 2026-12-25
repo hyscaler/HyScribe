@@ -5,6 +5,8 @@ use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
 use hyscribe_write::options::update_option;
 
+use axum::http::header;
+use sqlx::Connection as _;
 use sqlx::Executor as _;
 use tower::ServiceExt as _;
 
@@ -323,7 +325,7 @@ async fn the_editor_of_an_extension_s_type_is_served() {
         .database(&db.name)
         .username(&db.user)
         .password(db.password.expose());
-    let mut conn = sqlx::Connection::connect_with(&options).await.unwrap();
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
     let state = include_str!("../../../../../reference/rest/own-terms.sql");
     let state = state.split("\n-- cleanup\n").next().unwrap();
     sqlx::raw_sql(state).execute(&mut conn).await.unwrap();

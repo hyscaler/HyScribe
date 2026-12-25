@@ -381,8 +381,11 @@ fn cancel_link(context: &Context<'_>, label: &str) -> String {
         &context.request.uri,
     );
     // It reads the global post, not the form's: the loop's current post
-    // while a classic theme's loop runs, else the main query's.
-    let looped = crate::global::global().and_then(|global| global.post);
+    // while a loop runs (a classic theme's or a query block's), else the
+    // main query's.
+    let looped = crate::global::global()
+        .filter(|global| global.in_the_loop)
+        .and_then(|global| global.post);
     let global = looped
         .and_then(|id| context.site.post(id))
         .or_else(|| context.global_post());

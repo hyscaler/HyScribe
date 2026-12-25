@@ -253,7 +253,7 @@ An upload from hs-admin was verified against the key list kept in `registry/` ho
 
 ## Amendment: deleting and updating from hs-admin (2026-12-24)
 
-Status: Proposed. Deleting a plugin, updating a plugin from the registry and deleting a theme are built; updating a theme and updating from a signed upload are proposed here and not built.
+Status: Proposed. Deleting a plugin, updating a plugin from the registry and deleting a theme are built; updating a theme and updating from a signed upload stay out, as the registry carries no theme updates.
 
 The Plugins screen printed no Delete link and no update link, as under WordPress's `DISALLOW_FILE_MODS`, so an administrator who may install from the browser still needed the command line to remove or update an extension (GitHub issue 97). The same switch now covers them, with gates that grow no wider than the install's.
 
@@ -275,7 +275,8 @@ Without the password, a session can open the confirmation page and cancel it, an
 - **Where it is.** An update row shows "update now" in place of HyScribe's sentence about the command, at `update.php?action=upgrade-plugin&plugin=<file>` with PHP's `upgrade-plugin_<file>` nonce, behind the same switch and role. The capability is HyScribe's own `update_extensions`, mapped to `install_plugins` plus `administrator` when the switch is on, so `update_plugins` stays unmapped and core's update screens stay as they are.
 - **What it checks.** The page offers an update only for an installed extension whose files came from the registry, from the key list and index kept on the site, through the command's own `offer`. The confirmation asks for the password, checked as a login checks it, and a POST runs the command's own `update` for that one id: the key list and index fetched fresh, the package verified against the registry's keys, no downgrade, a plugin installed from a local file, unsigned or by a trusted key never touched, and the old files kept until the new ones are in place. Nothing else is read from the request.
 - **Permissions.** An update that asks for a new required permission, which would stop a running plugin as the command stops it, is refused and left to `hyscribe plugin update --allow-new-grants`; any other new permission stays pending until approved on the Permissions screen (ADR 0032), as with the command.
-- **What the browser does not do.** The command also settles the plugin's database accounts after an update; the browser path leaves that to the next `hyscribe plugin update` or service restart. An update from a signed upload is not offered, and a registry update of a theme does not exist (themes install from a package file with `hyscribe theme install`), so updating a theme from the browser is not built.
+- **Database accounts.** After the update the service settles the extension's account as the command does, with the same functions (`granted_tables` and `stale_accounts` of `hyscribe_ext::installed`): where the tables it runs with changed or it does not run, the account is made again for what is approved and active now, or dropped. If that fails the page says so and names `hyscribe plugin update <id>`.
+- **What stays out.** An update from a signed upload is not offered, and a registry update of a theme does not exist (themes install from a package file with `hyscribe theme install`), so updating a theme from the browser is not built (owner decision).
 - **Why the gates hold.** A stolen session without the password can open the page and cancel it. With the password it can install the newest signed version the registry offers of an extension already there, which the operator's own `hyscribe plugin update` would install too, and it cannot widen what the extension is allowed to do.
 
 ### Deleting a theme

@@ -1323,11 +1323,11 @@ async fn a_failed_activation_writes_nothing() {
             matches!(failed, Ok(Answer::Redirect(ref at)) if reasoned(at).is_some_and(|why| why.starts_with("it "))),
             "{failed:?}"
         );
-        let newer = hyscribe_testkit::hyx::importing("0.10.0", "unknown");
+        let newer = hyscribe_testkit::hyx::importing("0.11.0", "unknown");
         std::fs::write(folder.join("extension.wasm"), newer).unwrap();
         let path = Some(dir.path().to_path_buf());
         let newer = answer((&writer, &mut *conn), b"activate", &get, path).await;
-        let why = "it was not loaded: built for SDK 0.10.0, this HyScribe supports up to SDK 0.9";
+        let why = "it was not loaded: built for SDK 0.11.0, this HyScribe supports up to SDK 0.10";
         assert!(
             matches!(&newer, Ok(Answer::Redirect(at)) if reasoned(at).as_deref() == Some(why)),
             "{newer:?}"
@@ -1506,13 +1506,15 @@ const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7306; 
     UPDATE wp_term_taxonomy SET count = count - 1 WHERE term_taxonomy_id = 1";
 
 /// What `reference/plugins/trace-golden.sh` deletes of `trace.sql`.
-const TRACE_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7311 AND 7313; \
+const TRACE_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7311 AND 7315; \
     DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7351 AND 7352; \
-    DELETE FROM wp_comments WHERE comment_ID BETWEEN 7311 AND 7312";
+    DELETE FROM wp_comments WHERE comment_ID BETWEEN 7311 AND 7312; \
+    DELETE FROM wp_users WHERE ID = 7311; DELETE FROM wp_usermeta WHERE umeta_id = 7351";
 
 /// What `reference/plugins/trace-golden.sh` keeps of a page: the plugin's
 /// `<!--ext-...-->` comments, the time elements, the links that have an
-/// `#ext:` fragment and the emoji settings' script, in order.
+/// `#ext:` fragment, the emoji settings' script, the resource hints' links of
+/// the head and the `/*ext...*/` comments of its styles, in order.
 #[allow(clippy::string_slice)]
 fn trace_marks(page: &str) -> String {
     let starts = [
@@ -1520,6 +1522,12 @@ fn trace_marks(page: &str) -> String {
         ("<time ", "</time>", ""),
         ("<a ", ">", "#ext:"),
         ("<script ", "</script>", "wp-emoji-settings"),
+        (
+            "<link rel=",
+            ">",
+            "'dns-prefetch'|'preconnect'|'prefetch'|'prerender'",
+        ),
+        ("/*ext", "*/", ""),
     ];
     let mut found = Vec::new();
     let mut at = 0;
@@ -1535,7 +1543,7 @@ fn trace_marks(page: &str) -> String {
         let tag = &rest[start..];
         let len = tag.find(end).map_or(tag.len(), |len| len + end.len());
         let opening = &tag[..tag.find('>').unwrap_or(tag.len())];
-        if opening.contains(id) {
+        if id.split('|').any(|id| opening.contains(id)) {
             found.push(&tag[..len]);
             at += start + len;
         } else {
@@ -1925,6 +1933,53 @@ async fn the_extension_runs_as_its_hooks_say() {
         }
     }
     assert_eq!(traced, 6);
+    // The lists, widgets, embeds, resource hints, Additional CSS, theme JSON,
+    // attachments and authors, over the front page as the posts' page and as a
+    // static page, and the registration screen with registration open.
+    hooks("traced-more").await;
+    let set = async |name: &str, value: &str| {
+        let mut write = writer.begin().await.unwrap();
+        let value = Value::String(value.as_bytes().to_vec());
+        update_option(&mut write, name, &value, None).await.unwrap();
+        write.commit().await.unwrap();
+    };
+    // The Additional CSS post is looked up again, which an earlier page that
+    // found none (and kept -1) would not do.
+    let mut write = writer.begin().await.unwrap();
+    delete_option(&mut write, "theme_mods_twentytwentyfive")
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    for (kind, options) in [
+        ("more", &[][..]),
+        (
+            "static",
+            &[("show_on_front", "page"), ("page_on_front", "2")][..],
+        ),
+        ("login", &[("users_can_register", "1")][..]),
+    ] {
+        for (name, value) in options {
+            set(name, value).await;
+        }
+        for (path, php) in php_trace(kind) {
+            // The login screen is hs-login's.
+            let ours = path.replace("/wp-login.php", "/hs-login");
+            let page = page_of(live(&site, &ours, "").await).await;
+            // Its admin assets are the ones under /hs-admin/, where PHP's are
+            // under /wp-admin/ (ADR 0008).
+            let marks = trace_marks(&page).replace("/hs-admin/", "/wp-admin/");
+            assert_eq!(marks, php, "traced-more {path}");
+            traced += 1;
+        }
+    }
+    for (name, value) in [
+        ("show_on_front", "posts"),
+        ("page_on_front", "0"),
+        ("users_can_register", "0"),
+    ] {
+        set(name, value).await;
+    }
+    assert_eq!(traced, 12);
     raw_sql(&config, TRACE_GONE).await;
     hooks("trap").await;
     for _ in 0..3 {
@@ -3509,7 +3564,7 @@ async fn the_extension_s_links_and_reads_are_php_s() {
         replayed_reads(&config, (golden, &states), false, &[])
             .await
             .0,
-        14
+        16
     );
 }
 
@@ -3527,10 +3582,10 @@ async fn the_extension_s_catalog_taxonomies_are_php_s() {
         &config,
         (golden, &["catalog"]),
         false,
-        &["taxonomies-private", "capabilities-hidden"],
+        &["taxonomies-private", "capabilities-hidden", "types-private"],
     )
     .await;
-    assert_eq!(seen, 1);
+    assert_eq!(seen, 2);
     // `nav_menu` is no taxonomy the manifest names, and `nope` is none: PHP
     // says the one exists and the other does not, and the host refuses each
     // read of either alike, so no answer shows which taxonomies a site has.
@@ -3553,6 +3608,10 @@ async fn the_extension_s_catalog_taxonomies_are_php_s() {
     // Posts a visitor does not see: PHP lets the administrator edit a draft
     // and read a private post, an extension is told no such post is there.
     assert_eq!(refused[1], "draft=false\nprivate=false\nown_secret=false\n");
+    // Nor does a type's answer: `nav_menu_item` is no type the manifest
+    // names and `nope` is none, which the host refuses alike.
+    let not_named = r#"Err(SdkError::Failed("the post's type is not in the manifest"))"#;
+    assert_eq!(refused[2], format!("nav={not_named}\nnone={not_named}\n"));
 }
 
 /// The post IDs a page lists, by its post template's classes, or a feed's,
@@ -4288,7 +4347,17 @@ async fn the_extension_s_content_reads_are_php_s() {
     assert_eq!(refused[3], format!("content={}\n", denied(866)));
     assert_eq!(refused[4], "file=0\n");
     let unseen = r#"Err(SdkError::Failed("a visitor does not see the post"))"#;
-    let fields = ["title_attribute", "title", "excerpt", "name", "mime_type"];
+    let fields = [
+        "title_attribute",
+        "title",
+        "excerpt",
+        "name",
+        "mime_type",
+        "date",
+        "date_gmt",
+        "modified",
+        "modified_gmt",
+    ];
     let fields: String = fields
         .iter()
         .map(|field| format!("{field}={unseen}\n"))

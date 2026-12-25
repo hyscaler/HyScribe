@@ -39,6 +39,8 @@ fn item(kind: &str, short_ping: bool) -> String {
         avatar: 32,
         ol: false,
         short_ping,
+        div: false,
+        callbacks: None,
     };
     let held = HashSet::new();
     let list = List {
@@ -46,6 +48,7 @@ fn item(kind: &str, short_ping: bool) -> String {
         all: std::slice::from_ref(&comment),
         held: &held,
         link_page: 0,
+        paged: false,
         style: &style,
     };
     list.item(&comment, 0, "pingback even thread-even depth-1")

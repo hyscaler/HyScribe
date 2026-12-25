@@ -131,12 +131,22 @@ pub(crate) fn text(answer: Result<Value, SdkError>) -> Result<String, SdkError> 
 /// `esc_url( $url, $protocols )`, the host's: `None` for the allowed
 /// protocols, `wp_allowed_protocols()`.
 pub fn esc_url(url: &str, protocols: Option<&[&str]>) -> Result<String, SdkError> {
+    escaped("esc_url", url, protocols)
+}
+
+/// `esc_url_raw( $url, $protocols )`, the host's: `esc_url()` for storing,
+/// which leaves `&` and `'` as they are.
+pub fn esc_url_raw(url: &str, protocols: Option<&[&str]>) -> Result<String, SdkError> {
+    escaped("esc_url_raw", url, protocols)
+}
+
+fn escaped(name: &str, url: &str, protocols: Option<&[&str]>) -> Result<String, SdkError> {
     let mut args = Vec::from([Value::from(url)]);
     if let Some(protocols) = protocols {
         let listed: Vec<String> = protocols.iter().map(|p| crate::json::string(p)).collect();
         args.push(Value::Json(format!("[{}]", listed.join(","))));
     }
-    text(context::get("esc_url", &args))
+    text(context::get(name, &args))
 }
 
 /// `wp_strip_all_tags( $text, $remove_breaks )`, the host's.

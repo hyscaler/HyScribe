@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use hyscribe_ext::CustomizeKind::{Control, Panel, Section, Setting};
+
+use super::*;
+
+fn args(pairs: &[(&str, Value)]) -> Value {
+    let pairs = pairs
+        .iter()
+        .map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value.clone()));
+    Value::Array(pairs.collect())
+}
+
+fn text(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
+}
+
+fn add(registry: &mut Registry, kind: CustomizeKind, id: &str, args: &Value) {
+    registry.add("theme", (kind, id, args, &[])).unwrap();
+}
+
+/// An entry of the same kind and id replaces the earlier where it stood, as
+/// an array key does, and the same id of another kind is another entry.
+#[test]
+fn an_entry_added_again_stays_where_it_was() {
+    let mut registry = Registry::default();
+    let none = args(&[]);
+    for id in ["a", "b", "c"] {
+        add(&mut registry, Section, id, &none);
+    }
+    add(&mut registry, Panel, "b", &none);
+    add(
+        &mut registry,
+        Section,
+        "a",
+        &args(&[("default", text("new"))]),
+    );
+    assert_eq!(registry.ids(Section), ["a", "b", "c"]);
+    assert_eq!(registry.ids(Panel), ["b"]);
+    assert!(registry.ids(Control).is_empty());
+}
+
+/// A setting is kept under the id `WP_Customize_Setting` rebuilds from its
+/// base and its keys, and found by that id however it is asked for.
+#[test]
+fn a_setting_is_kept_under_its_rebuilt_id() {
+    let mut registry = Registry::default();
+    let none = args(&[]);
+    for id in ["a[b][c]", "d]", "e[f", "g[]"] {
+        add(&mut registry, Setting, id, &none);
+    }
+    add(&mut registry, Control, "h[i]", &none);
+    assert_eq!(
+        registry.ids(Setting),
+        ["a[b][c]", "d", "e[f]", "g[]"].map(String::from)
+    );
+    assert_eq!(registry.ids(Control), ["h[i]"]);
+    assert!(registry.setting("a[b]]").is_none());
+    assert!(registry.setting("a[b][c]]").is_some());
+    assert!(registry.setting("h[i]").is_none());
+    assert!(registry.remove(Setting, "e[f"));
+    assert!(!registry.remove(Setting, "e[f]"));
+    assert!(registry.remove(Control, "h[i]"));
+    assert!(!registry.remove(Panel, "a"));
+    assert_eq!(registry.ids(Setting).len(), 3);
+}
+
+/// The arguments are an array and the id is not empty; no more than a
+/// thousand entries are kept, though one may still be replaced.
+#[test]
+fn what_cannot_be_kept_is_refused() {
+    let mut registry = Registry::default();
+    let refused = |registry: &mut Registry, id: &str, args: &Value| {
+        registry.add("theme", (Setting, id, args, &[])).unwrap_err()
+    };
+    assert_eq!(
+        refused(&mut registry, "a", &Value::Int(5)),
+        "the arguments of a are not a JSON object"
+    );
+    assert_eq!(
+        refused(&mut registry, "", &args(&[])),
+        "an entry needs an id"
+    );
+    for at in 0..MAX_ENTRIES {
+        add(&mut registry, Setting, &format!("s{at}"), &args(&[]));
+    }
+    assert_eq!(
+        refused(&mut registry, "more", &args(&[])),
+        "a request keeps at most 1000 entries"
+    );
+    add(
+        &mut registry,
+        Setting,
+        "s7",
+        &args(&[("type", text("option"))]),
+    );
+    assert_eq!(registry.ids(Setting).len(), MAX_ENTRIES);
+    assert_eq!(registry.setting("s7").unwrap().kind(), "option");
+}
+
+/// What a setting answers where its arguments leave it out, and where
+/// they give null, which PHP's `isset()` takes for not given.
+#[test]
+fn a_setting_answers_the_defaults_of_php_s_class() {
+    let mut registry = Registry::default();
+    add(&mut registry, Setting, "plain", &args(&[]));
+    add(
+        &mut registry,
+        Setting,
+        "null",
+        &args(&[
+            ("type", Value::Null),
+            ("capability", Value::Null),
+            ("transport", Value::Null),
+            ("default", Value::Null),
+        ]),
+    );
+    add(
+        &mut registry,
+        Setting,
+        "given",
+        &args(&[
+            ("type", text("option")),
+            ("capability", text("manage_options")),
+            ("transport", text("postMessage")),
+            ("default", Value::Int(3)),
+        ]),
+    );
+    for id in ["plain", "null"] {
+        let setting = registry.setting(id).unwrap();
+        assert_eq!(setting.kind(), "theme_mod", "{id}");
+        assert_eq!(setting.capability(), "edit_theme_options", "{id}");
+        assert_eq!(setting.transport(), "refresh", "{id}");
+        assert_eq!(setting.default_value(), text(""), "{id}");
+    }
+    let setting = registry.setting("given").unwrap();
+    assert_eq!(setting.kind(), "option");
+    assert_eq!(setting.capability(), "manage_options");
+    assert_eq!(setting.transport(), "postMessage");
+    assert_eq!(setting.default_value(), Value::Int(3));
+}
+
+/// The last callback of a role is the one kept, as an argument given twice.
+#[test]
+fn the_last_callback_of_a_role_is_the_setting_s() {
+    let mut registry = Registry::default();
+    let callbacks = [
+        ("sanitize_callback", 1),
+        ("sanitize_callback", 2),
+        ("validate_callback", 3),
+    ]
+    .map(|(role, number)| (role.to_string(), number));
+    registry
+        .add("theme", (Setting, "a", &args(&[]), &callbacks))
+        .unwrap();
+    let setting = registry.setting("a").unwrap();
+    assert_eq!(setting.callback("sanitize_callback"), Some(2));
+    assert_eq!(setting.callback("validate_callback"), Some(3));
+    assert_eq!(setting.callback("sanitize_js_callback"), None);
+}
+
+/// Messages are an array's values or a text, and none otherwise.
+#[test]
+fn messages_are_an_array_s_values_or_a_text() {
+    assert_eq!(
+        messages(&args(&[("a", text("x")), ("b", text("y"))])),
+        ["x", "y"]
+    );
+    assert_eq!(messages(&text("z")), ["z"]);
+    for none in [Value::Null, Value::Bool(true), Value::Array(Vec::new())] {
+        assert!(messages(&none).is_empty());
+    }
+}

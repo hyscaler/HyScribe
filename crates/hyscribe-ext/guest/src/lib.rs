@@ -198,6 +198,13 @@ hyscribe_sdk::callbacks! {
         Event => event,
         MailHook => mail_hook,
         Traced => traced,
+        Noted => noted,
+        NotedHints => noted_hints,
+        NotedCss => noted_css,
+        NotedJson => noted_json,
+        NotesFlush => notes_flush,
+        LoginScripts => login_scripts,
+        RegisterForm => register_form_mark,
         FooterNineteen => footer_nineteen,
         FooterTwentyOne => footer_twenty_one,
         ScriptsFive => scripts_five,
@@ -685,6 +692,113 @@ fn scripts_eleven(_: Vec<Value>) -> Answer {
     text("<!--ext-wp_print_footer_scripts:11-->".into())
 }
 
+/// What the hooks of `traced-more` were handed, as the comments the PHP
+/// plugin prints at the end of the page: bytes and their count, in atomics
+/// since the guest keeps no other state (a request runs on one thread).
+const NOTES_SIZE: usize = 65536;
+static NOTES: [core::sync::atomic::AtomicU8; NOTES_SIZE] =
+    [const { core::sync::atomic::AtomicU8::new(0) }; NOTES_SIZE];
+static NOTED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// A comment noting the hook running and the JSON of its arguments, as the
+/// PHP plugin's `traced-more` notes them, kept for the end of the page.
+fn note(args: &[Value]) {
+    let hook = hooks::current().unwrap_or_default();
+    let shown: Vec<String> = args.iter().map(|arg| json_of(Some(arg))).collect();
+    let comment = format!("<!--ext-hk:{hook}:{}-->", shown.join("|"));
+    for byte in comment.bytes() {
+        let at = NOTED.fetch_add(1, Ordering::Relaxed);
+        if let Some(slot) = NOTES.get(at) {
+            slot.store(byte, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A filter of `traced-more` that notes its arguments and answers its value.
+fn noted(args: Vec<Value>) -> Answer {
+    note(&args);
+    Ok(args.into_iter().next().unwrap_or(Value::Null))
+}
+
+/// `wp_resource_hints` after the note: a hint of its own for `preconnect`.
+fn noted_hints(args: Vec<Value>) -> Answer {
+    let own = r#"{"href":"https:\/\/cdn.test\/","crossorigin":"anonymous"}"#;
+    match (args.first(), args.get(1)) {
+        (Some(Value::Json(urls)), Some(Value::Text(relation))) if relation == "preconnect" => {
+            let urls = urls.trim_end_matches(']');
+            let comma = if urls.ends_with('[') { "" } else { "," };
+            Ok(Value::Json(format!("{urls}{comma}{own}]")))
+        }
+        _ => Ok(args.into_iter().next().unwrap_or(Value::Null)),
+    }
+}
+
+/// `wp_get_custom_css`: noted, with a comment naming the stylesheet after it.
+fn noted_css(args: Vec<Value>) -> Answer {
+    note(&args);
+    let named = first(&args[1..]);
+    appended(
+        args.into_iter().next().unwrap_or(Value::Null),
+        &format!("/*ext-css:{named}*/"),
+    )
+}
+
+/// The theme's and the user's theme JSON data, with a comment added to the
+/// `styles.css` the PHP plugin adds it to.
+fn noted_json(args: Vec<Value>) -> Answer {
+    note(&[]);
+    let mark = if hooks::current().as_deref() == Some("wp_theme_json_data_user") {
+        "extu"
+    } else {
+        "extt"
+    };
+    match args.first() {
+        Some(Value::Json(data)) => Ok(Value::Json(with_styles_css(data, mark))),
+        _ => Ok(args.into_iter().next().unwrap_or(Value::Null)),
+    }
+}
+
+/// Theme JSON data with `/*mark*/` at the end of its top level `styles.css`.
+fn with_styles_css(data: &str, mark: &str) -> String {
+    let css = format!("\"css\":\"/*{mark}*/\"");
+    match data.find("\"styles\":{") {
+        Some(at) => {
+            let open = at + "\"styles\":{".len();
+            let comma = if data[open..].starts_with('}') { "" } else { "," };
+            format!("{}{css}{comma}{}", &data[..open], &data[open..])
+        }
+        None => {
+            let body = data.trim_end().trim_end_matches('}');
+            let comma = if body.trim_end().ends_with('{') { "" } else { "," };
+            format!("{body}{comma}\"styles\":{{{css}}}}}")
+        }
+    }
+}
+
+/// `wp_footer` at 98: the notes of the hooks the page ran.
+fn notes_flush(_: Vec<Value>) -> Answer {
+    let count = NOTED.swap(0, Ordering::Relaxed).min(NOTES_SIZE);
+    let bytes: Vec<u8> = NOTES[..count]
+        .iter()
+        .map(|byte| byte.load(Ordering::Relaxed))
+        .collect();
+    // By hook, each hook's own notes in the order they came, as the PHP
+    // plugin prints them.
+    let all = String::from_utf8_lossy(&bytes).into_owned();
+    let mut notes: Vec<&str> = all.split_inclusive("-->").collect();
+    let hook = |note: &&str| note.split(':').nth(1).unwrap_or_default().to_string();
+    notes.sort_by_key(hook);
+    text(notes.concat())
+}
+
+fn login_scripts(_: Vec<Value>) -> Answer {
+    text("<!--ext-login_enqueue_scripts-->".into())
+}
+
+fn register_form_mark(_: Vec<Value>) -> Answer {
+    text("<!--ext-register_form-->".into())
+}
+
 /// The `wp_mail` array with `(edited) ` before its subject and a second
 /// recipient added to its `to`, which the hooks are handed as a string.
 fn edited(atts: &str) -> String {
@@ -856,6 +970,24 @@ fn db_round(args: Vec<Value>) -> Answer {
     let name = match args.first() {
         Some(Value::Text(name)) if name == "shop" => return shop_round(),
         Some(Value::Text(name)) if name == "comments" => return comments_round(),
+        Some(Value::Text(name)) if name == "comment_status" => {
+            return rounds(&[
+                &comments::set_status(3, "spam"),
+                &comments::set_status(3, "hold"),
+                &comments::set_status(4, "approve"),
+                &comments::set_status(5, "trash"),
+                &comments::set_status(3, "later"),
+            ]);
+        }
+        Some(Value::Text(name)) if name == "public_files" => {
+            return rounds(&[
+                &uploads::put_file("ext_uploads/a.css", b"a{}"),
+                &uploads::put_file("ext_uploads/a.html", b"<b>"),
+                &uploads::put_file("elsewhere/a.css", b"a{}"),
+                &uploads::delete_file("ext_uploads/a.css"),
+                &uploads::sideload("ext_uploads", "b.txt", b"b"),
+            ]);
+        }
         Some(Value::Text(name)) if name == "unported" => {
             let input = r#"{"post_type":"ext_item","tax_input":{"ext_odd":["a"]}}"#;
             return rounds(&[&posts::insert(input)]);
@@ -2788,7 +2920,13 @@ fn valued_when(
 fn json_of(value: Option<&Value>) -> String {
     match value {
         Some(Value::Json(json)) => json.clone(),
-        Some(Value::Text(text)) => json::string(text).replace('/', "\\/"),
+        Some(Value::Text(text)) => json::string(text)
+            .replace('/', "\\/")
+            .replace("\\u0008", "\\b")
+            .replace("\\u0009", "\\t")
+            .replace("\\u000a", "\\n")
+            .replace("\\u000c", "\\f")
+            .replace("\\u000d", "\\r"),
         Some(Value::Int(n)) => n.to_string(),
         Some(Value::Bool(b)) => b.to_string(),
         _ => "null".into(),
@@ -2857,6 +2995,8 @@ fn card(args: Vec<Value>) -> Answer {
         ("undecl", raw(context, "hyscribe-test/undeclared")),
         ("keys", members(context).to_string()),
         ("inner", inner.to_string()),
+        ("loop", loop_flag()),
+        ("id", loop_id()),
     ];
     let fields: Vec<String> = fields
         .iter()
@@ -2867,6 +3007,22 @@ fn card(args: Vec<Value>) -> Answer {
         "<i class=\"ext-bc\">{}</i>{content}",
         fields.join(";")
     ))
+}
+
+/// `in_the_loop()` as `var_export()` writes it, or what the host said.
+fn loop_flag() -> String {
+    match context::in_the_loop() {
+        Ok(flag) => flag.to_string(),
+        Err(err) => format!("{err:?}"),
+    }
+}
+
+/// `get_the_ID()` as `var_export()` writes it, or what the host said.
+fn loop_id() -> String {
+    match context::get_the_id() {
+        Ok(id) => id.map_or("false".into(), |id| id.to_string()),
+        Err(err) => format!("{err:?}"),
+    }
 }
 
 /// The number of members of the JSON object `json`.
@@ -3514,6 +3670,14 @@ fn context_classes() -> Vec<String> {
         (
             "esc_url_own",
             format::esc_url("ftp://example.com/x", Some(&["ftp"])),
+        ),
+        (
+            "esc_url_raw",
+            format::esc_url_raw("example.com/a b?x=1&y='2'", None),
+        ),
+        (
+            "esc_url_raw_own",
+            format::esc_url_raw("ftp://example.com/x?a=1&b=2", Some(&["ftp"])),
         ),
         (
             "strip",
@@ -4245,6 +4409,11 @@ fn context_round(_: Vec<Value>) -> Answer {
         &context::determine_locale(),
         &context::switch_to_locale("en_US"),
         &context::restore_previous_locale(),
+        &format::esc_url_raw("a b&c", None),
+        &context::get(
+            "esc_url",
+            &[Value::from("a"), Value::Null, Value::Null],
+        ),
     ])
 }
 
@@ -4254,6 +4423,7 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
         &superglobals::server("REMOTE_ADDR"),
         &superglobals::server("HTTP_USER_AGENT"),
         &superglobals::server("HTTP_REFERER"),
+        &superglobals::server("HTTP_ACCEPT_LANGUAGE"),
         &superglobals::server("SERVER_PROTOCOL"),
         &superglobals::post(),
         &superglobals::files(),
@@ -4845,6 +5015,22 @@ fn int(value: &str) -> u64 {
     })
 }
 
+/// The locations the `redirect-` maps send to: the first two are of the
+/// manifest's `[http] redirect_hosts`, the others are not (a plain `http`
+/// scheme, a port, another host, a space, user information).
+fn redirect_to(map: &str) -> Option<&'static str> {
+    Some(match map {
+        "redirect-pay" => "https://pay.example.com/x?a=1",
+        "redirect-pattern" => "https://x.auth.example.org/p",
+        "redirect-http" => "http://pay.example.com/x",
+        "redirect-port" => "https://pay.example.com:8443/x",
+        "redirect-other" => "https://evil.example.net/x",
+        "redirect-space" => "https://pay.example.com/a b",
+        "redirect-user" => "https://pay.example.com@evil.example.net/x",
+        _ => return None,
+    })
+}
+
 /// `template_redirect` at 1, before `redirect_canonical()`: each map's
 /// answer, as the plugin it stands in for gives it; the 404 page otherwise.
 fn front(_: Vec<Value>) -> Answer {
@@ -4892,6 +5078,9 @@ fn front(_: Vec<Value>) -> Answer {
         }
         "gone" => rewrite::respond(410, &[], b""),
         "away" => rewrite::redirect("http://example.test/away", 302, "WordPress"),
+        _ if redirect_to(&map).is_some() => {
+            rewrite::redirect(redirect_to(&map).unwrap_or_default(), 302, "WordPress")
+        }
         "core" => rewrite::respond(rewrite::PAGE_STATUS, &[], b"core"),
         "keep" => rewrite::respond(200, &[], b"keep"),
         "round" => return front_round(),
@@ -5259,6 +5448,93 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                     "pages_locked",
                     found_ids(r#"{"has_password":1,"post_type":"page"}"#),
                 ),
+                ("in", found_ids(r#"{"post__in":[831,1,832,999]}"#)),
+                (
+                    "in_ordered",
+                    found_ids(r#"{"post__in":[832,1,831],"orderby":"post__in"}"#),
+                ),
+                ("not_in", found_ids(r#"{"post__not_in":[831,1]}"#)),
+                (
+                    "parent",
+                    found_ids(r#"{"post_type":"page","post_parent":834}"#),
+                ),
+                (
+                    "top",
+                    found_ids(r#"{"post_type":"page","post_parent":"0"}"#),
+                ),
+                (
+                    "parent_in",
+                    found_ids(r#"{"post_type":"page","post_parent__in":[834,0]}"#),
+                ),
+                (
+                    "parent_out",
+                    found_ids(r#"{"post_type":"page","post_parent__not_in":[834]}"#),
+                ),
+                ("author_in", found_ids(r#"{"author__in":[801,1]}"#)),
+                ("author_out", found_ids(r#"{"author__not_in":[801]}"#)),
+                (
+                    "names",
+                    found_ids(r#"{"post_name__in":["written","protected","nothing"]}"#),
+                ),
+                ("cat_in", found_ids(r#"{"category__in":[811,812]}"#)),
+                ("cat_out", found_ids(r#"{"category__not_in":[811]}"#)),
+                ("tag_in", found_ids(r#"{"tag__in":[821,822]}"#)),
+                ("tag_out", found_ids(r#"{"tag__not_in":[821]}"#)),
+                (
+                    "tax_children",
+                    found_ids(r#"{"tax_query":[{"taxonomy":"category","terms":[811]}]}"#),
+                ),
+                (
+                    "tax_flat",
+                    found_ids(
+                        r#"{"tax_query":[{"taxonomy":"category","terms":[811],"include_children":false}]}"#,
+                    ),
+                ),
+                (
+                    "tax_both",
+                    found_ids(
+                        r#"{"tax_query":{"relation":"AND","a":{"taxonomy":"category","terms":[812]},"b":{"taxonomy":"post_tag","terms":[821],"operator":"NOT IN"}}}"#,
+                    ),
+                ),
+                ("single", found_ids(r#"{"p":831}"#)),
+                ("single_text", found_ids(r#"{"p":"831"}"#)),
+                ("single_page", found_ids(r#"{"p":834}"#)),
+                ("single_typed", found_ids(r#"{"p":834,"post_type":"page"}"#)),
+                ("single_locked", found_ids(r#"{"p":832}"#)),
+                ("single_private", found_ids(r#"{"p":833}"#)),
+                ("single_asked", found_ids(r#"{"p":833,"post_status":"private"}"#)),
+                ("single_paged", found_ids(r#"{"p":831,"posts_per_page":1,"nopaging":false}"#)),
+                ("single_none", found_ids(r#"{"p":999}"#)),
+                ("single_zero", found_ids(r#"{"p":0}"#)),
+                ("single_minus", found_ids(r#"{"p":-4}"#)),
+                ("single_float", found_ids(r#"{"p":831.9}"#)),
+                ("single_list", found_ids(r#"{"p":[831]}"#)),
+                ("search_words", found_ids(r#"{"post_type":"post","s":"words"}"#)),
+                ("search_locked", found_ids(r#"{"post_type":"post","s":"protected"}"#)),
+                ("search_pages", found_ids(r#"{"post_type":"page","s":"below"}"#)),
+                ("search_one", found_ids(r#"{"post_type":["post","page"],"s":"o"}"#)),
+                ("search_one_asc", found_ids(r#"{"post_type":["post","page"],"s":"o","order":"ASC"}"#)),
+                ("search_title", found_ids(r#"{"post_type":["post","page"],"s":"o","orderby":"title"}"#)),
+                ("search_by_rank", found_ids(r#"{"post_type":["post","page"],"s":"o","orderby":"relevance","order":"ASC"}"#)),
+                ("search_two", found_ids(r#"{"post_type":"post","s":"hello world"}"#)),
+                ("search_left", found_ids(r#"{"post_type":"post","s":"welcome -words"}"#)),
+                ("search_quoted", found_ids(r#"{"post_type":"post","s":"\"hello world\""}"#)),
+                ("search_many", found_ids(r#"{"post_type":["post","page"],"s":"hello world welcome above below"}"#)),
+                ("search_empty", found_ids(r#"{"post_type":"post","s":""}"#)),
+                ("search_zero", found_ids(r#"{"post_type":"post","s":"0"}"#)),
+                ("search_list", found_ids(r#"{"post_type":"post","s":["words"]}"#)),
+                ("search_paged", found_ids(r#"{"post_type":["post","page"],"s":"o","posts_per_page":2,"paged":2}"#)),
+                ("date_month", found_ids(r#"{"post_type":["post","page"],"date_query":{"year":2026,"month":11}}"#)),
+                ("date_day", found_ids(r#"{"date_query":{"year":"2026","month":11,"day":3}}"#)),
+                ("date_hour", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":11}}"#)),
+                ("date_clock", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":10,"minute":0}}"#)),
+                ("date_second", found_ids(r#"{"post_type":["post","page"],"date_query":{"minute":0,"second":0}}"#)),
+                ("date_list", found_ids(r#"{"post_type":["post","page"],"date_query":[{"month":11},{"day":2}]}"#)),
+                ("date_apart", found_ids(r#"{"post_type":["post","page"],"date_query":[{"day":2},{"day":3}]}"#)),
+                ("date_week", found_ids(r#"{"post_type":["post","page"],"date_query":{"week":45}}"#)),
+                ("date_zero", found_ids(r#"{"date_query":{"year":0}}"#)),
+                ("date_leap", found_ids(r#"{"date_query":{"month":2,"day":29}}"#)),
+                ("date_none", found_ids(r#"{"date_query":{"year":2025}}"#)),
             ]
         }
         "users" => {
@@ -5271,6 +5547,11 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("writer_url", meta("user_url", 801)),
                 ("login", meta("user_login", 801)),
                 ("reader_name", meta("display_name", 802)),
+                ("joined", meta("user_registered", 1)),
+                ("writer_since", meta("user_registered", 801)),
+                ("short_since", meta("registered", 801)),
+                ("reader_since", meta("user_registered", 802)),
+                ("no_since", meta("user_registered", 999)),
                 ("no_user", meta("display_name", 999)),
                 ("posts", counted(reads::count_user_posts(1, &["post"]))),
                 (
@@ -5477,6 +5758,36 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             ));
             lines
         }
+        // The post types the manifest reads, as the plugin prints them.
+        "types" => {
+            let names = |args: &str| reads::get_post_types(args, "names");
+            let objects = |args: &str| reads::get_post_types(args, "objects");
+            vec![
+                ("all", names("{}")),
+                ("public", names(r#"{"public":true}"#)),
+                ("hierarchical", names(r#"{"hierarchical":true}"#)),
+                ("builtin", names(r#"{"_builtin":true,"public":true}"#)),
+                ("own", names(r#"{"_builtin":false}"#)),
+                ("searchable", names(r#"{"exclude_from_search":false}"#)),
+                ("queryable", names(r#"{"publicly_queryable":true,"_builtin":false}"#)),
+                ("objects", objects(r#"{"_builtin":true}"#)),
+                ("own_objects", objects(r#"{"_builtin":false}"#)),
+                ("post", reads::get_post_type_object("post")),
+                ("page", reads::get_post_type_object("page")),
+                ("attachment", reads::get_post_type_object("attachment")),
+                ("product", reads::get_post_type_object("ext_product")),
+                ("gadget", reads::get_post_type_object("ext_gadget")),
+                ("doc", reads::get_post_type_object("ext_doc")),
+                ("item", reads::get_post_type_object("ext_item")),
+                ("note", reads::get_post_type_object("ext_note")),
+                ("none_match", names(r#"{"public":false,"hierarchical":true}"#)),
+            ]
+        }
+        // What the manifest does not let it read, as nothing: no type shows.
+        "types-private" => vec![
+            ("nav", reads::get_post_type_object("nav_menu_item")),
+            ("none", reads::get_post_type_object("nope")),
+        ],
         // What the manifest does not let it read: PHP answers all of these.
         "taxonomies-private" => vec![
             ("exists", reads::taxonomy_exists("nav_menu").map(boolean)),
@@ -5590,6 +5901,10 @@ fn lookups_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("excerpt", field("post_excerpt")),
                 ("name", field("post_name")),
                 ("mime_type", field("post_mime_type")),
+                ("date", field("post_date")),
+                ("date_gmt", field("post_date_gmt")),
+                ("modified", field("post_modified")),
+                ("modified_gmt", field("post_modified_gmt")),
             ]
         }
         "balance" => BALANCED
@@ -5830,6 +6145,8 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_the_author_meta("display_name", 1),
         &reads::get_the_author_meta("user_nicename", 1),
         &reads::get_the_author_meta("user_url", 1),
+        &reads::get_the_author_meta("user_registered", 1),
+        &reads::get_the_author_meta("registered", 1),
         &reads::get_the_author_meta("user_login", 1),
         &reads::get_the_author_meta("user_pass", 1),
         &context::get("get_the_author_meta", &[]),
@@ -7554,6 +7871,36 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(r#"{"post_status":["publish","ext_closed"]}"#)),
         &ids(raw_query::posts(r#"{"post_status":"publish,ext_hold"}"#)),
         &ids(raw_query::posts(r#"{"post_status":"publish"}"#)),
+        &ids(raw_query::posts(
+            r#"{"post__in":[1,2],"author__in":[1],"tax_query":[{"taxonomy":"category","terms":[1]}]}"#,
+        )),
+        &ids(raw_query::posts(&format!(
+            r#"{{"post__in":[{}1]}}"#,
+            "1,".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{{"taxonomy":"category","terms":[{}1]}}]}}"#,
+            "1,".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{}[]]}}"#,
+            "[],".repeat(256)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"post__in":[{}1]}}"#,
+            "1,".repeat(255)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{{"taxonomy":"category","terms":[{}1]}}]}}"#,
+            "1,".repeat(255)
+        ))),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[{}[]]}}"#,
+            "[],".repeat(255)
+        ))),
+        &ids(raw_query::posts(
+            r#"{"tax_query":[{"taxonomy":"secret_tax","terms":[1]},"x"]}"#,
+        )),
         &post(1),
         &post(3),
         &post(9),
@@ -8724,6 +9071,30 @@ impl Plugin for Guest {
             ] {
                 hooks::on_action(hook, callback, priority, 0).map_err(why)?;
             }
+        }
+        if switched().as_deref() == Some("traced-more") {
+            for (hook, accepted) in [
+                ("wp_list_categories", 2),
+                ("widget_tag_cloud_args", 2),
+                ("widget_custom_html_content", 3),
+                ("embed_defaults", 2),
+                ("wp_resource_hints", 2),
+                ("wp_get_attachment_metadata", 2),
+                ("frontpage_template", 3),
+                ("get_the_author_display_name", 3),
+                ("get_the_author_description", 3),
+                ("get_the_author_user_description", 3),
+            ] {
+                hooks::on_filter(hook, Cb::Noted, 10, accepted).map_err(why)?;
+            }
+            hooks::on_filter("wp_resource_hints", Cb::NotedHints, 11, 2).map_err(why)?;
+            hooks::on_filter("wp_get_custom_css", Cb::NotedCss, 10, 2).map_err(why)?;
+            for hook in ["wp_theme_json_data_theme", "wp_theme_json_data_user"] {
+                hooks::on_filter(hook, Cb::NotedJson, 10, 1).map_err(why)?;
+            }
+            hooks::on_action("wp_footer", Cb::NotesFlush, 98, 0).map_err(why)?;
+            hooks::on_action("login_enqueue_scripts", Cb::LoginScripts, 10, 0).map_err(why)?;
+            hooks::on_action("register_form", Cb::RegisterForm, 10, 0).map_err(why)?;
         }
         if switched().as_deref() == Some("scripts-tagged") {
             hooks::on_filter("script_loader_tag", Cb::Traced, 10, 3).map_err(why)?;

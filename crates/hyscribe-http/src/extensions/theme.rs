@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, Weak};
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
 use hyscribe_ext::{
-    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, Part, ScriptModule, Store,
-    TemplateFile, ThemeCall, Unread, locate,
+    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, CustomizeKind, Part, ScriptModule,
+    Store, TemplateFile, ThemeCall, Unread, locate,
 };
 use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
@@ -34,6 +34,7 @@ use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
 use tokio::runtime::Handle;
 
+use super::customize::{Registry, Setting};
 use super::url_posts::{self, Named};
 use super::{UNSERVED, attachments, helpers, lock, reads, site_info, urls};
 use crate::Site;
@@ -359,8 +360,6 @@ struct State {
     posts_per_page: Vec<u8>,
     /// The arguments of each `add_theme_support()`, in the order added.
     support_args: Vec<(String, Vec<Value>)>,
-    /// The `$content_width` the theme set.
-    content_width: i64,
     /// The features of [`CORE_SUPPORTS`] `remove_theme_support()` took off.
     removed: Vec<String>,
     /// The styles registered, and by which extension.
@@ -406,6 +405,12 @@ struct State {
     admin_assets: Vec<AdminAsset>,
     /// `wp_enqueue_media()`'s post, once an extension called it on a screen.
     media: Option<Option<u64>>,
+    /// What the theme's `customize_register` callbacks added (ADR 0037).
+    customizer: Registry,
+    /// `$content_width`, as the theme's setup set it.
+    content_width: Option<u32>,
+    /// The styles enqueued before the page that prints them began.
+    early: Vec<String>,
 }
 
 /// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
@@ -530,7 +535,7 @@ impl Theme {
 
     /// The `$content_width` the theme set, 0 for none.
     pub(crate) fn content_width(&self) -> i64 {
-        lock(&self.0).content_width
+        lock(&self.0).content_width.map_or(0, i64::from)
     }
 
     /// Whether the active theme is an extension, `wp_is_block_theme()`'s
@@ -927,7 +932,7 @@ impl Theme {
                 Ok(Value::Null)
             }
             ThemeCall::ContentWidth(width) => {
-                lock(&self.0).content_width = i64::from(*width);
+                lock(&self.0).content_width = Some(*width);
                 Ok(Value::Null)
             }
             ThemeCall::GetMod(name, default) => self.with_mods(&mut |mods, reads| {
@@ -1020,6 +1025,28 @@ impl Theme {
             reads.finish().map_err(super::failed)?;
             answered.map_err(|Unserved| UNSERVED.to_string())
         })
+    }
+
+    /// `$wp_customize->add_*()` of the theme `slug`.
+    pub(crate) fn customize_add(
+        &self,
+        slug: &str,
+        (kind, id, args, callbacks): (CustomizeKind, &str, &Value, &[(String, u32)]),
+    ) -> Result<Value, String> {
+        let mut state = lock(&self.0);
+        let added = state.customizer.add(slug, (kind, id, args, callbacks));
+        added.map(|()| Value::Null)
+    }
+
+    /// `$wp_customize->remove_*()`: whether an entry was kept.
+    pub(crate) fn customize_remove(&self, kind: CustomizeKind, id: &str) -> bool {
+        lock(&self.0).customizer.remove(kind, id)
+    }
+
+    /// `$wp_customize->get_setting( $id )`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn setting(&self, id: &str) -> Option<Setting> {
+        lock(&self.0).customizer.setting(id)
     }
 
     /// `set_theme_mod()` or `remove_theme_mod()` of `call`, `write` writing
@@ -1241,7 +1268,10 @@ impl Theme {
 
     /// `wp_enqueue_style()` of a style an extension registered, the styles
     /// it needs before it, or `wp_enqueue_script()`; as in PHP, a handle no
-    /// one registered prints nothing.
+    /// one registered prints nothing. Before the page that prints them
+    /// begins (`template_redirect`, where themes and plugins enqueue too) a
+    /// script is queued as it is on the page, a style is kept and queued
+    /// when the page begins.
     pub(crate) fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         let mut state = lock(&self.0);
         if state.admin {
@@ -1250,35 +1280,17 @@ impl Theme {
                 .push(AdminAsset::Enqueue(kind, handle.into()));
             return Ok(());
         }
-        let page = state.page.clone().filter(|page| !page.request_only);
-        let page = page.ok_or(NO_PAGE)?;
         if kind == AssetKind::Script {
             state.scripts.enqueue_script(handle);
             return Ok(());
         }
-        let chain = style_chain(&state.assets, handle)?;
-        let siteurl = page.site.option("siteurl");
-        let links: Vec<Link> = chain
-            .into_iter()
-            .map(|(slug, asset)| {
-                let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
-                // A style with no `src` is only its inline code.
-                let href = match asset.src.is_empty() {
-                    true => String::new(),
-                    false => format!("{siteurl}{}", asset_url(&state, &slug, &asset.src)),
-                };
-                Link {
-                    after: after.map(|(_, css)| css.clone()).collect(),
-                    href,
-                    handle: asset.handle,
-                    version: asset.version,
-                    // `wp_register_style()`'s default.
-                    media: Some(asset.placement)
-                        .filter(|m| !m.is_empty())
-                        .unwrap_or("all".into()),
-                }
-            })
-            .collect();
+        let page = state.page.clone().filter(|page| !page.request_only);
+        let Some(page) = page else {
+            style_chain(&state.assets, handle)?;
+            state.early.push(handle.into());
+            return Ok(());
+        };
+        let links = style_links(&state, &page, handle)?;
         drop(state);
         let mut enqueued = lock(&page.enqueued);
         links
@@ -1675,6 +1687,27 @@ impl Theme {
                 Ok(Value::Bool(crate::login::is_ssl(&site)))
             }
             ContextCall::Conditional(name, args)
+                if args.is_empty() && name == "is_admin_bar_showing" =>
+            {
+                Ok(Value::Bool(self.admin_bar_showing()))
+            }
+            ContextCall::Get(name, args)
+                if args.is_empty() && name == "get_registered_nav_menus" =>
+            {
+                let menus = lock(&self.0).menus.clone();
+                let location = |(slug, description): (String, String)| {
+                    (
+                        Key::from_php_string(slug.into_bytes()),
+                        Value::String(description.into_bytes()),
+                    )
+                };
+                Ok(Value::Array(menus.into_iter().map(location).collect()))
+            }
+            ContextCall::Get(name, args) if args.is_empty() && name == "content_width" => {
+                let width = lock(&self.0).content_width;
+                Ok(width.map_or(Value::Null, |width| Value::Int(width.into())))
+            }
+            ContextCall::Conditional(name, args)
                 if args.is_empty() && REQUEST.contains(&name.as_str()) =>
             {
                 let state = lock(&self.0);
@@ -1708,6 +1741,25 @@ impl Theme {
             ContextCall::Get(name, args) => self.site_value(name, args, readable),
             ContextCall::Conditional(..) | ContextCall::Hash(..) => Err(UNSERVED.into()),
         }
+    }
+
+    /// `is_admin_bar_showing()`: never in an Ajax request or an embed, always
+    /// on an hs-admin screen, else when the page's viewer is logged in and
+    /// shows the toolbar, through the `show_admin_bar` filter. A visitor
+    /// never sees it.
+    fn admin_bar_showing(&self) -> bool {
+        let state = lock(&self.0);
+        if state.ajax {
+            return false;
+        }
+        let page = state.page.as_ref();
+        if page.is_some_and(|page| page.request.embed) {
+            return false;
+        }
+        state.admin
+            || page
+                .and_then(|page| page.viewer.as_ref())
+                .is_some_and(|viewer| viewer.toolbar)
     }
 
     /// `in_the_loop()` or `get_the_ID()` where a rendering has the global
@@ -1853,8 +1905,7 @@ impl Theme {
             classic: Classic::new((&theme.0, &theme.1)),
             error: None,
         };
-        let mut state = lock(&self.0);
-        state.page = Some(Arc::new(Page {
+        let page = Arc::new(Page {
             site: site.clone(),
             request: request.clone(),
             files: files.to_vec(),
@@ -1866,7 +1917,20 @@ impl Theme {
             blocks: Mutex::new(false),
             viewer,
             request_only,
-        }));
+        });
+        let mut state = lock(&self.0);
+        state.page = Some(page.clone());
+        // The styles enqueued before the page, queued as it begins.
+        if !request_only {
+            let early = std::mem::take(&mut state.early);
+            let links = early
+                .iter()
+                .filter_map(|handle| style_links(&state, &page, handle).ok());
+            let mut enqueued = lock(&page.enqueued);
+            links
+                .flatten()
+                .for_each(|link| enqueued.enqueue_style(link));
+        }
     }
 
     /// Starts a block theme's page `request` of `site`, its template
@@ -2005,6 +2069,32 @@ impl Theme {
     pub(crate) fn menus(&self) -> Vec<(String, String)> {
         lock(&self.0).menus.clone()
     }
+}
+
+/// The links of the style `handle` and the styles it needs, as `page`
+/// prints them.
+fn style_links(state: &State, page: &Page, handle: &str) -> Result<Vec<Link>, String> {
+    let chain = style_chain(&state.assets, handle)?;
+    let siteurl = page.site.option("siteurl");
+    let link = |(slug, asset): (String, Asset)| {
+        let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
+        let path = asset_path(state, &slug, &asset.src);
+        Link {
+            after: after.map(|(_, css)| css.clone()).collect(),
+            // A style with no `src` is only its inline code.
+            href: match asset.src.is_empty() {
+                true => String::new(),
+                false => format!("{siteurl}/wp-content/{path}"),
+            },
+            handle: asset.handle,
+            version: asset.version,
+            // `wp_register_style()`'s default.
+            media: Some(asset.placement)
+                .filter(|m| !m.is_empty())
+                .unwrap_or("all".into()),
+        }
+    };
+    Ok(chain.into_iter().map(link).collect())
 }
 
 /// The styles `handle` brings to the queue, each with the slug of its

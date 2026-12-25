@@ -101,7 +101,7 @@ fn package() -> Vec<u8> {
 /// `bytes`' signature by key `seed`, for the test extension at `version`.
 fn signed(bytes: &[u8], seed: u8, version: &str) -> String {
     let claim = format!(
-        "hyscribe-package id=hyscribe-test version={version} sdk=0.9 sha256={} signed={}",
+        "hyscribe-package id=hyscribe-test version={version} sdk=0.10 sha256={} signed={}",
         sha256(bytes),
         now() - 60
     );
@@ -109,8 +109,12 @@ fn signed(bytes: &[u8], seed: u8, version: &str) -> String {
 }
 
 /// The test extension's package at `version`.
-fn package_at(version: &str) -> Vec<u8> {
-    let manifest = MANIFEST.replace("version = \"0.1.0\"", &format!("version = \"{version}\""));
+fn package_at(version: &str, fewer: bool) -> Vec<u8> {
+    let mut manifest = MANIFEST.replace("version = \"0.1.0\"", &format!("version = \"{version}\""));
+    if fewer && version != "0.1.0" {
+        let own = "own = [\"ext_log\", \"ext_lookup\"]";
+        manifest = manifest.replace(own, "own = [\"ext_log\"]");
+    }
     hyscribe_testkit::hyx::zip(&[
         ("hyscribe.ext.toml", manifest.as_bytes(), true),
         ("extension.wasm", guest::component(), true),
@@ -139,7 +143,7 @@ impl hyscribe_fetch::Net for Local {
 
 /// A registry listing `hyscribe-forms` 0.3.0 and the test extension at
 /// 0.1.0, which it serves; its key list revokes packages key 13.
-fn registry(newer: bool) -> (Served, hyscribe_fetch::Client) {
+fn registry(newer: bool, fewer: bool) -> (Served, hyscribe_fetch::Client) {
     let served = Served::start().unwrap();
     let now = now();
     let keys = [
@@ -161,12 +165,12 @@ fn registry(newer: bool) -> (Served, hyscribe_fetch::Client) {
     };
     let mut entries = Vec::new();
     for version in versions {
-        let bytes = package_at(version);
+        let bytes = package_at(version, fewer);
         let sha = sha256(&bytes);
         let name = format!("v1/packages/hyscribe-test/hyscribe-test-{version}.hyx");
         served.put(&format!("{name}.minisig"), signed(&bytes, 11, version));
         entries.push(format!(
-            r#"{{"version":"{version}","sdk":"0.9","requires_hyscribe":"0.1.0","replaces":"hyscribe-test/hyscribe-test.php","replaces_versions":">=0.1","size":{},"sha256":"{sha}","released":{now},"page":"extensions/hyscribe-test/","revoked":null}}"#,
+            r#"{{"version":"{version}","sdk":"0.10","requires_hyscribe":"0.1.0","replaces":"hyscribe-test/hyscribe-test.php","replaces_versions":">=0.1","size":{},"sha256":"{sha}","released":{now},"page":"extensions/hyscribe-test/","revoked":null}}"#,
             bytes.len()
         ));
         served.put(&name, bytes);
@@ -219,6 +223,8 @@ struct Setup {
     newer: bool,
     /// The test theme installed beforehand.
     theme: bool,
+    /// Version 0.2.0 asks for one table of its own fewer.
+    fewer: bool,
 }
 
 const ON: Setup = Setup {
@@ -231,6 +237,7 @@ const ON: Setup = Setup {
     installed: false,
     newer: false,
     theme: false,
+    fewer: false,
 };
 
 /// A site logged in as the administrator, set up as asked, in a folder of
@@ -264,7 +271,7 @@ impl Test {
         if setup.theme {
             install_theme(&home);
         }
-        let (served, client) = registry(setup.newer);
+        let (served, client) = registry(setup.newer, setup.fewer);
         let keys = if setup.keys { roots() } else { Vec::new() };
         if setup.kept {
             let remote = hyscribe_registry::remote::Remote::new(&client, BASE).unwrap();
@@ -605,7 +612,7 @@ async fn the_screen_says_why_the_registry_is_not_listed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_incompatible_upload_names_both_sdk_versions() {
     let test = Test::new(ON).await;
-    let wasm = hyscribe_testkit::hyx::importing("0.10.0", "unknown");
+    let wasm = hyscribe_testkit::hyx::importing("0.11.0", "unknown");
     let bytes = hyscribe_testkit::hyx::zip(&[
         ("hyscribe.ext.toml", MANIFEST.as_bytes(), true),
         ("extension.wasm", &wasm, true),
@@ -616,7 +623,7 @@ async fn an_incompatible_upload_names_both_sdk_versions() {
         .await;
     let (_, page) = test.confirm(&package_of(&page), PASSWORD, None).await;
     assert!(
-        page.contains("built for SDK 0.10.0, this HyScribe supports up to SDK 0.9"),
+        page.contains("built for SDK 0.11.0, this HyScribe supports up to SDK 0.10"),
         "{page}"
     );
     assert!(page.contains("Plugin installation failed."));
@@ -1088,7 +1095,7 @@ async fn attacks_install_nothing() {
     let other = signed(&bytes, 7, "0.2.0");
     let (_, page) = upload("hyscribe-test.hyx", &bytes, Some(&other)).await;
     assert!(
-        page.contains("its signature is for hyscribe-test 0.2.0 of SDK 0.9"),
+        page.contains("its signature is for hyscribe-test 0.2.0 of SDK 0.10"),
         "{page}"
     );
     assert!(test.files().is_empty());
@@ -1769,21 +1776,32 @@ async fn the_active_theme_is_not_deleted() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    let set = "UPDATE wp_options SET option_value = 'hyscribe-theme' WHERE option_name IN ('stylesheet', 'template')";
-    hyscribe_testkit::writes::run_sql(&db, set.into())
-        .await
-        .unwrap();
     let themes = Setup { theme: true, ..ON };
+    // The theme as the active one, as its child's parent, and as a child.
+    for (stylesheet, template) in [
+        ("hyscribe-theme", "hyscribe-theme"),
+        ("twentytwentyfive", "hyscribe-theme"),
+        ("hyscribe-theme", "twentytwentyfive"),
+    ] {
+        let set = format!(
+            "UPDATE wp_options SET option_value = '{stylesheet}' WHERE option_name = 'stylesheet'; \
+             UPDATE wp_options SET option_value = '{template}' WHERE option_name = 'template'"
+        );
+        hyscribe_testkit::writes::run_sql(&db, set).await.unwrap();
+        let test = Test::over(&db.name, themes).await;
+        let nonce = test.nonce("delete-theme_hyscribe-theme").await;
+        let uri =
+            format!("/hs-admin/themes?action=delete&stylesheet=hyscribe-theme&_wpnonce={nonce}");
+        let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");
+        let answer = test.post_raw(&uri, body).await;
+        assert_eq!(
+            location(answer).await,
+            "http://127.0.0.1:8081/hs-admin/themes?delete-active-child=true",
+            "{stylesheet} {template}"
+        );
+        assert!(test.home().join("themes/hyscribe-theme").exists());
+    }
     let test = Test::over(&db.name, themes).await;
-    let nonce = test.nonce("delete-theme_hyscribe-theme").await;
-    let uri = format!("/hs-admin/themes?action=delete&stylesheet=hyscribe-theme&_wpnonce={nonce}");
-    let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");
-    let answer = test.post_raw(&uri, body).await;
-    assert_eq!(
-        location(answer).await,
-        "http://127.0.0.1:8081/hs-admin/themes?delete-active-child=true"
-    );
-    assert!(test.home().join("themes/hyscribe-theme").exists());
     let (_, page) = test.get("/hs-admin/themes?delete-active-child=true").await;
     assert!(
         page.contains("You cannot delete a theme while it has an active child theme."),
@@ -1897,4 +1915,77 @@ async fn the_deletion_screens_answer_as_php() {
     }
     let uri = "/hs-admin/themes?action=delete&stylesheet=twentytwentyfive&_wpnonce=0123456789";
     assert_eq!(test.get(uri).await.0, StatusCode::FORBIDDEN);
+}
+
+/// An update settles the extension's database account as the command does
+/// (ADR 0025): kept as it was where the tables it runs with are the same,
+/// made again where the update no longer asks for one it was approved for.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_settles_the_extension_s_account() {
+    let _saves = SAVES.lock().await;
+    for fewer in [false, true] {
+        let root = hyscribe_config::Database {
+            user: "root".into(),
+            password: hyscribe_config::Secret::new("reference-only"),
+            name: hyscribe_testkit::saves::name().into(),
+            ..hyscribe_testkit::fixture_database()
+        };
+        let setup = Setup {
+            newer: true,
+            fewer,
+            ..ON
+        };
+        let test = deleting(setup, false, true).await;
+        install_from_registry(&test);
+        let found = hyscribe_ext::installed::find(&test.home().join("plugins"), FILE).unwrap();
+        crate::extensions::tests::approve_every(&found);
+        let writer = hyscribe_db::Writer::open(&root, hyscribe_config::Mode::Primary).await;
+        let writer = writer.unwrap().unwrap();
+        let accounts = writer.accounts(&root).await.unwrap();
+        let name = accounts.name("hyscribe-test");
+        let site = Arc::try_unwrap(test.site).ok().unwrap();
+        let site = site.with_writer(Some(writer));
+        let (site, unmade) = site.with_accounts(Some(accounts)).await;
+        assert_eq!(unmade, "");
+        let test = Test {
+            site: Arc::new(site),
+            ..test
+        };
+        let on = |table: &str| {
+            let sql = format!(
+                "SELECT COUNT(*) FROM information_schema.TABLE_PRIVILEGES WHERE GRANTEE = '''{name}''@''%''' AND TABLE_NAME = 'wp_{table}'"
+            );
+            let root = root.clone();
+            async move { granted_rows(&root, &sql).await > 0 }
+        };
+        assert!(
+            on("ext_lookup").await && on("ext_log").await,
+            "made at start"
+        );
+        let (_, page) = test.upgrade(FILE, PASSWORD).await;
+        assert!(
+            page.contains("<p>Plugin updated successfully.</p>"),
+            "{page}"
+        );
+        assert!(
+            on("ext_log").await,
+            "the account stays for what is approved"
+        );
+        assert_eq!(on("ext_lookup").await, !fewer, "fewer tables: {fewer}");
+    }
+}
+
+/// The number the one-value query `sql` answers, in the database `config`
+/// names.
+async fn granted_rows(config: &hyscribe_config::Database, sql: &str) -> i64 {
+    use sqlx::Connection as _;
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&config.host)
+        .port(config.port)
+        .database(&config.name)
+        .username(&config.user)
+        .password(config.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql.to_string()));
+    count.fetch_one(&mut conn).await.unwrap()
 }

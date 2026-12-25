@@ -756,6 +756,18 @@ pub(crate) fn reply_link(
         return None;
     }
     let max_depth = Value::String(option("thread_comments_depth")).to_int();
+    reply_link_to(context, comment, (below, depth, max_depth), url)
+}
+
+/// [`reply_link`] for a list that goes `max_depth` deep, as the arguments
+/// of `get_comment_reply_link()` give it.
+pub(crate) fn reply_link_to(
+    context: &Context<'_>,
+    comment: &Comment,
+    (below, depth, max_depth): (&str, usize, i64),
+    url: &dyn Fn() -> Vec<u8>,
+) -> Option<Vec<u8>> {
+    let option = |name| context.site.option(name).unwrap_or_default();
     if max_depth <= i64::try_from(depth).unwrap_or(i64::MAX) {
         return None;
     }
@@ -1971,6 +1983,7 @@ mod breadcrumbs;
 mod button;
 pub(crate) mod calendar;
 mod comment_form;
+pub(crate) mod comment_list;
 mod cover;
 mod featured_image;
 mod heading_list;

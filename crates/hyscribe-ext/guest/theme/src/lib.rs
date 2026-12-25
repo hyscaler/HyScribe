@@ -30,6 +30,14 @@ hyscribe_sdk::callbacks! {
         Late => late,
         Setup => setup,
         Widgets => widgets,
+        Register => register,
+        Before => before,
+        Sanitize => sanitize,
+        After => after,
+        Check => check,
+        Notes => notes,
+        Broken => broken,
+        Listed => listed,
     }
 }
 
@@ -173,6 +181,115 @@ fn widgets(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// `customize_register`: a panel, a section, settings, a control and a
+/// partial, as a theme adds them, with one replaced and one removed.
+fn register(_: Vec<Value>) -> Answer {
+    let why = |e: SdkError| format!("{e:?}");
+    let number = u32::from;
+    let panel = r#"{"title":"Panel"}"#;
+    let section = r#"{"title":"Links","panel":"hyscribe_panel"}"#;
+    let text = r##"{"default":"hello","transport":"postMessage"}"##;
+    customize::add(CustomizeKind::Panel, "hyscribe_panel", panel, &[]).map_err(why)?;
+    customize::add(
+        CustomizeKind::Section,
+        "hyscribe_links",
+        section,
+        &[("active_callback", number(Cb::Check))],
+    )
+    .map_err(why)?;
+    customize::add(
+        CustomizeKind::Setting,
+        "hyscribe_text",
+        text,
+        &[
+            ("sanitize_callback", number(Cb::Sanitize)),
+            ("validate_callback", number(Cb::Check)),
+        ],
+    )
+    .map_err(why)?;
+    customize::add(
+        CustomizeKind::Setting,
+        "hyscribe_broken]",
+        "{}",
+        &[
+            ("sanitize_callback", number(Cb::Broken)),
+            ("validate_callback", number(Cb::Broken)),
+        ],
+    )
+    .map_err(why)?;
+    customize::add(CustomizeKind::Setting, "hyscribe_plain", "{}", &[]).map_err(why)?;
+    customize::add(
+        CustomizeKind::Setting,
+        "hyscribe_plain",
+        r#"{"type":"option","capability":"manage_options","default":null}"#,
+        &[],
+    )
+    .map_err(why)?;
+    customize::add(
+        CustomizeKind::Control,
+        "hyscribe_text",
+        r#"{"section":"hyscribe_links"}"#,
+        &[],
+    )
+    .map_err(why)?;
+    customize::add(CustomizeKind::Partial, "hyscribe_text", "{}", &[]).map_err(why)?;
+    customize::add(CustomizeKind::Section, "hyscribe_gone", "{}", &[]).map_err(why)?;
+    customize::remove(CustomizeKind::Section, "hyscribe_gone");
+    Ok(Value::Null)
+}
+
+/// What a callback of the `customize_sanitize_hyscribe_text` chain answers:
+/// its text with a mark, to show the order they ran in.
+fn marked(args: &[Value], mark: &str) -> Answer {
+    let text = args.first().and_then(Value::text).unwrap_or_default();
+    Ok(Value::Text(format!("{text}{mark}")))
+}
+
+/// A `wp_list_comments()` callback, which the theme hands the host by its
+/// number: what it prints from the comment, the arguments and the depth.
+fn listed(args: Vec<Value>) -> Answer {
+    Ok(Value::Text(rounds(&[&args])))
+}
+
+/// A sanitize filter at priority 5, before the setting's own callback.
+fn before(args: Vec<Value>) -> Answer {
+    marked(&args, "5")
+}
+
+/// The setting's `sanitize_callback`, at priority 10.
+fn sanitize(args: Vec<Value>) -> Answer {
+    marked(&args, "10")
+}
+
+/// A sanitize filter at priority 20, after it.
+fn after(args: Vec<Value>) -> Answer {
+    marked(&args, "20")
+}
+
+/// The setting's `validate_callback`: `bad` is not valid. Also the
+/// section's `active_callback`, which answers the same.
+fn check(args: Vec<Value>) -> Answer {
+    let value = args.get(1).and_then(Value::text);
+    let bad = value == Some("bad");
+    Ok(Value::Json(if bad { r#"["Too bad."]"# } else { "[]" }.into()))
+}
+
+/// A validate filter at priority 20: `worse` adds its own message to those
+/// before it, anything else leaves them.
+fn notes(args: Vec<Value>) -> Answer {
+    let worse = args.get(1).and_then(Value::text) == Some("worse");
+    match args.into_iter().next() {
+        Some(_) if worse => Ok(Value::Json(r#"["Worse."]"#.into())),
+        Some(validity) => Ok(validity),
+        None => Ok(Value::Null),
+    }
+}
+
+/// A callback that fails.
+fn broken(_: Vec<Value>) -> Answer {
+    Err("broken".into())
+}
+
 /// `wp_head`, an action that prints what its callback answers.
 fn meta(_: Vec<Value>) -> Answer {
     Ok(Value::Text("<meta name=\"theme\">\n".into()))
@@ -209,6 +326,10 @@ impl Plugin for TestTheme {
         hooks::on_action("wp_footer", Cb::Late, 10, 0).map_err(why)?;
         hooks::on_action("after_setup_theme", Cb::Setup, 10, 0).map_err(why)?;
         hooks::on_action("widgets_init", Cb::Widgets, 10, 0).map_err(why)?;
+        hooks::on_action("customize_register", Cb::Register, 10, 0).map_err(why)?;
+        hooks::on_filter("customize_sanitize_hyscribe_text", Cb::Before, 5, 2).map_err(why)?;
+        hooks::on_filter("customize_sanitize_hyscribe_text", Cb::After, 20, 2).map_err(why)?;
+        hooks::on_filter("customize_validate_hyscribe_text", Cb::Notes, 20, 3).map_err(why)?;
         theme::templates(&[
             file("index.php", None, &[]),
             file("single.php", None, &[]),

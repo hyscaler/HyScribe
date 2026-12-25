@@ -267,6 +267,9 @@ fn handler(url: &[u8]) -> Option<Handler<'_>> {
 /// The size `$attr`, over `wp_embed_defaults()`, asks for, and
 /// `md5( $url . serialize( $attr ) )`, which names the embed's cache.
 fn cache_key(url: &[u8], attr: &[(Key, Value)]) -> (Size, String) {
+    // `WP_Embed::shortcode()` asks for the defaults, and so does
+    // `get_embed_handler_html()` after it, which the filter hears as well.
+    embed_defaults(url);
     let defaults = embed_defaults(url);
     let mut args = vec![
         (Key::String(b"width".to_vec()), Value::Int(defaults.width)),

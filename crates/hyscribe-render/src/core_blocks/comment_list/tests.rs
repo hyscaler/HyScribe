@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use hyscribe_model::Term;
+
+use super::*;
+use crate::fixture::DefaultInstall;
+use crate::site::Site;
+use crate::theme::twentytwentyfive;
+
+/// The default install, where the user may edit every comment.
+struct Editor(DefaultInstall);
+
+impl Site for Editor {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.0.post(id)
+    }
+
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<Term> {
+        self.0.post_terms(post_id, taxonomy)
+    }
+
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.0.post_meta(post_id, key)
+    }
+
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        self.0.query(query)
+    }
+
+    fn edit_comment_link(&self, id: u64) -> Option<Vec<u8>> {
+        Some(format!("http://127.0.0.1:8081/edit/{id}").into_bytes())
+    }
+}
+
+fn text(s: &str) -> Value {
+    Value::String(s.as_bytes().to_vec())
+}
+
+fn comment() -> Comment {
+    Comment {
+        id: 1,
+        post_id: 1,
+        author: b"Ann".to_vec(),
+        ..Comment::default()
+    }
+}
+
+/// Runs `probe` over post 1's page with comment 1 the current one.
+fn listing<R>(probe: impl FnOnce(&Context<'_>) -> R) -> R {
+    let site = Editor(DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    });
+    let theme = twentytwentyfive();
+    let request = site.0.request("p=1");
+    let context = Context {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        post_id: Some(1),
+        query: None,
+        comment: None,
+        comment_depth: 0,
+        comment_held: false,
+        terms: Default::default(),
+        loading: Default::default(),
+        oembeds: Default::default(),
+        alternation: Default::default(),
+        passwords: Default::default(),
+        cookie_checks: Default::default(),
+    };
+    let _list = open();
+    start(&comment(), 1, 0);
+    probe(&context)
+}
+
+fn array(pairs: &[(&str, i64)]) -> Value {
+    Value::Array(
+        pairs
+            .iter()
+            .map(|(key, value)| (key_of(key), Value::Int(*value)))
+            .collect(),
+    )
+}
+
+/// The edit link's text, before and after are the theme's, or the default
+/// where it gave none.
+#[test]
+fn the_edit_link_takes_the_text_before_and_after_the_theme_gave() {
+    let shown = |args: &[Value]| {
+        let link = listing(|context| print(context, "edit_comment_link", args));
+        String::from_utf8(link.unwrap()).unwrap()
+    };
+    let given = shown(&[text("Fix"), text("<p>"), text("</p>")]);
+    assert!(
+        given.starts_with("<p><a") && given.ends_with("Fix</a></p>"),
+        "{given}"
+    );
+    let default = shown(&[Value::Null, Value::Null]);
+    assert!(
+        default.ends_with("Edit This</a>") && default.starts_with("<a"),
+        "{default}"
+    );
+}
+
+/// A tag names the current comment only by nothing, 0, its ID or an array
+/// with its ID, and takes no more arguments than PHP's does.
+#[test]
+fn the_tags_name_the_current_comment_only() {
+    let current = Current {
+        comment: comment(),
+        depth: 1,
+        link_page: 0,
+    };
+    assert!(!names(Some(&array(&[("comment_ID", 2)])), &current));
+    assert!(!names(Some(&array(&[("other", 1)])), &current));
+    assert!(names(Some(&array(&[("comment_ID", 1)])), &current));
+    // The first argument names the comment, or there is one argument at most.
+    let (other, extra) = ([Value::Int(999)], [Value::Null, Value::Null]);
+    let first = [
+        "comment_author",
+        "comment_author_link",
+        "comment_author_url",
+        "comment_text",
+    ];
+    let gets = [
+        "get_comment_author",
+        "get_comment_author_link",
+        "get_comment_author_url",
+        "get_comment_text",
+        "get_comment_link",
+        "get_comment_type",
+    ];
+    listing(|context| {
+        for name in first {
+            assert!(print(context, name, &other).is_err(), "{name}");
+            assert!(print(context, name, &extra).is_err(), "{name}");
+        }
+        for name in gets {
+            assert!(get(context, name, &other).is_err(), "{name}");
+            assert!(get(context, name, &extra).is_err(), "{name}");
+        }
+        // The date names the comment by its second argument.
+        let second = [Value::Null, Value::Int(999)];
+        let three = [Value::Null, Value::Null, Value::Null];
+        for args in [&second[..], &three[..]] {
+            assert!(print(context, "comment_date", args).is_err());
+            assert!(get(context, "get_comment_date", args).is_err());
+        }
+    });
+}
+
+/// `end_el()` runs at the depth of its element, the comment the last one
+/// started.
+#[test]
+fn the_end_of_an_item_has_its_own_depth() {
+    let _list = open();
+    start(&comment(), 1, 0);
+    ending(4);
+    assert_eq!(current().map(|current| current.depth), Ok(4));
+}
+
+fn args_of(pairs: &[(&str, i64)]) -> Value {
+    array(pairs)
+}
+
+/// The reply link goes below the depth the theme gave and no deeper than its
+/// maximum; it takes the arguments and the comment, and no other post.
+#[test]
+fn the_reply_link_follows_the_depths_and_arguments_given() {
+    listing(|context| {
+        let reply = |args: &[Value]| get(context, "get_comment_reply_link", args);
+        let at = |depth: i64, max: i64| args_of(&[("depth", depth), ("max_depth", max)]);
+        let is_link = |answer: Result<Value, Unserved>| matches!(answer, Ok(Value::String(link)) if link.starts_with(b"<a "));
+        assert!(is_link(reply(&[at(1, 5)])));
+        assert!(is_link(reply(&[at(1, 5), Value::Null, Value::Null])));
+        assert!(is_link(reply(&[at(4, 5)])));
+        assert_eq!(reply(&[at(5, 5)]), Ok(Value::Null));
+        assert_eq!(reply(&[at(0, 5)]), Ok(Value::Null));
+        assert_eq!(reply(&[at(6, 5)]), Ok(Value::Null));
+        let four = [at(1, 5), Value::Null, Value::Null, Value::Null];
+        assert!(reply(&four).is_err());
+        assert!(reply(&[at(1, 5), Value::Null, Value::Int(5)]).is_err());
+        // The avatar of another comment is not the current one's.
+        let other = args_of(&[("comment_ID", 2)]);
+        assert!(get(context, "get_avatar", &[other]).is_err());
+    });
+}
+
+/// An extension's filters answer for the tags of a callback as they do in
+/// the comment blocks: the date, the time, the edit link and the avatar.
+#[test]
+fn an_extension_s_filters_apply_to_the_tags_of_a_callback() {
+    use crate::recorder::Recorder;
+    use hyscribe_model::hooks::scoped;
+    let (extension, calls) = Recorder::answering(
+        &[
+            "get_comment_date",
+            "get_comment_time",
+            "edit_comment_link",
+            "get_avatar",
+        ],
+        "~",
+    );
+    listing(|context| {
+        let comment_args = [array(&[("comment_ID", 1)])];
+        scoped(&extension, || {
+            let marked = |answer: Vec<u8>| answer.ends_with(b"~");
+            assert!(marked(
+                print(context, "comment_date", &[text("Y")]).unwrap()
+            ));
+            assert!(marked(
+                print(context, "comment_time", &[text("H")]).unwrap()
+            ));
+            assert!(marked(print(context, "edit_comment_link", &[]).unwrap()));
+            let get_text = |name: &str, args: &[Value]| match get(context, name, args) {
+                Ok(Value::String(bytes)) => bytes,
+                other => panic!("{name}: {other:?}"),
+            };
+            assert!(marked(get_text("get_comment_date", &[text("Y")])));
+            assert!(marked(get_text("get_comment_time", &[text("H")])));
+            assert!(marked(get_text("get_avatar", &comment_args)));
+        });
+        // What the filters were handed: the format as given and the ID.
+        let seen = calls.lock().unwrap();
+        let date = seen.iter().find(|(hook, _)| hook == "get_comment_date");
+        let date = date.expect("the date filter ran");
+        assert_eq!(date.1[1], text("Y"));
+        assert_eq!(date.1[2], Value::Int(1));
+        let hooks: Vec<&str> = seen.iter().map(|(hook, _)| hook.as_str()).collect();
+        for hook in ["get_comment_time", "edit_comment_link", "get_avatar"] {
+            assert!(hooks.contains(&hook), "{hook} {hooks:?}");
+        }
+    });
+}

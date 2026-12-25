@@ -398,6 +398,9 @@ impl Site for Quiet {
     fn writes(&self, _: &str) -> u64 {
         0
     }
+    fn set_comment_status(&self, _: u64, _: &str) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
     fn insert_comment(&self, _: &Value, _: bool) -> Result<Result<u64, String>, String> {
         Err(String::new())
     }
@@ -471,6 +474,25 @@ impl Site for Quiet {
     ) -> Result<Result<hyscribe_ext::Stored, String>, hyscribe_ext::Unkept> {
         Ok(Err("Specified file failed upload test.".into()))
     }
+    fn put_public(
+        &self,
+        _: (&str, &str),
+        _: &[u8],
+        _: &[String],
+    ) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
+    fn delete_public(&self, _: &str, _: &str) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
+    fn sideload(
+        &self,
+        _: &str,
+        _: &str,
+        _: Vec<u8>,
+    ) -> Result<Result<hyscribe_ext::Stored, String>, hyscribe_ext::Unkept> {
+        Ok(Err("Specified file failed upload test.".into()))
+    }
     fn media_handle_upload(
         &self,
         _: &hyscribe_ext::UploadAsk,
@@ -505,6 +527,7 @@ pub fn grants() -> Grants {
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu_objects nav_menu_item_args \
              pre_get_avatar pre_get_avatar_data get_avatar_data get_avatar_url get_avatar wp_nav_menu \
              get_archives_link get_comment_date get_comment_time attachment_link emoji_svg_url \
+             wp_list_categories widget_tag_cloud_args widget_custom_html_content embed_defaults wp_resource_hints wp_get_attachment_metadata frontpage_template get_the_author_display_name get_the_author_description get_the_author_user_description wp_get_custom_css wp_theme_json_data_theme wp_theme_json_data_user \
              plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta views_users user_row_actions illegal_user_logins ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
@@ -532,7 +555,7 @@ pub fn grants() -> Grants {
         ),
         sensitive: names(
             "login_head login_footer map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment \
-             wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed script_loader_tag",
+             wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed script_loader_tag login_enqueue_scripts register_form",
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
@@ -569,6 +592,7 @@ pub fn grants() -> Grants {
         editable_roles: true,
         hosts: names("api.test redirect.test"),
         dynamic_hosts: true,
+        redirect_hosts: names("pay.example.com *.auth.example.org"),
         schedules: names("ext_week=604800 ext_minute=60"),
         background: true,
         client: true,
@@ -579,6 +603,10 @@ pub fn grants() -> Grants {
         upload_folders: names("ext_uploads ext-logs"),
         serve_folders: names("ext_downloads ext_uploads"),
         comment_types: names("review ext_review"),
+        comment_client: false,
+        comment_status: true,
+        upload_sideload: true,
+        upload_write: names("css js json txt csv map"),
         upload_handle: names("users visitors"),
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),

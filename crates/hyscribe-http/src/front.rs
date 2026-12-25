@@ -109,9 +109,15 @@ pub(crate) fn response(
             let own = own.into_iter().filter(|(name, _)| sendable(name));
             (status, own.collect(), body)
         }
-        Answer::Redirect(location, status, by) => {
+        Answer::Redirect(location, status, by, approved) => {
             let fallback = format!("{}/hs-admin/", site.option("siteurl"));
-            let location = redirect::wp_safe_redirect(site, location.as_bytes(), &fallback);
+            let location = match approved {
+                true => {
+                    String::from_utf8_lossy(&redirect::wp_sanitize_redirect(location.as_bytes()))
+                        .into_owned()
+                }
+                false => redirect::wp_safe_redirect(site, location.as_bytes(), &fallback),
+            };
             match location.is_empty() {
                 true => (200, Vec::new(), Vec::new()),
                 false => {

@@ -33,7 +33,9 @@ use hyscribe_phpser::{Key, Value, lookup, stripslashes};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
-use hyscribe_write::comments::{Commenter, NewComment, Refused, insert_comment, new_comment};
+use hyscribe_write::comments::{
+    Commenter, NewComment, Refused, insert_comment, new_comment, set_comment_status,
+};
 use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
@@ -63,6 +65,7 @@ use crate::uploads::attach::save;
 
 mod accounts;
 mod attachments;
+mod customize;
 mod dates;
 mod helpers;
 pub(crate) mod main_query;
@@ -628,6 +631,16 @@ pub(crate) fn globals(
     let query = uri.split_once('?').map_or("", |(_, query)| query);
     // The home URL's, never the `Host` header's, which the client sets.
     let host = hyscribe_render::link::host(site.home.as_bytes());
+    // A header sent more than once, joined by commas as PHP's server
+    // interface gives it.
+    let joined = |name: header::HeaderName| {
+        let values: Vec<&[u8]> = headers
+            .get_all(name)
+            .iter()
+            .map(HeaderValue::as_bytes)
+            .collect();
+        (!values.is_empty()).then(|| values.join(&b", "[..]))
+    };
     let sent = [
         ("REQUEST_URI", Some(uri.as_bytes().to_vec())),
         (
@@ -644,6 +657,8 @@ pub(crate) fn globals(
             "HTTP_REFERER",
             headers.get(header::REFERER).map(|v| v.as_bytes().to_vec()),
         ),
+        ("HTTP_ACCEPT", joined(header::ACCEPT)),
+        ("HTTP_ACCEPT_LANGUAGE", joined(header::ACCEPT_LANGUAGE)),
         ("SERVER_NAME", Some(server_name(&host).to_vec())),
         ("HTTP_HOST", Some(host.clone())),
         ("HTTPS", crate::login::is_ssl(site).then(|| b"on".to_vec())),
@@ -1657,8 +1672,9 @@ impl hyscribe_ext::Site for Live {
                 let per_page = read.get_option("posts_per_page").await?;
                 let sticky = read.get_option("sticky_posts").await?;
                 let tree = read.get_option("category_children").await?;
+                let week = read.get_option("start_of_week").await?.to_int();
                 let per_page = per_page.to_php_string();
-                match query::wp_query(&args, &asker, (&per_page, &sticky, &tree)) {
+                match query::wp_query(&args, &asker, (&per_page, &sticky, &tree, week)) {
                     Some(asked) => found_posts(&mut read, asked).await.map(Some),
                     None => Ok(None),
                 }
@@ -1908,17 +1924,23 @@ impl hyscribe_ext::Site for Live {
         self.2.enqueue_media(post)
     }
 
-    fn theme(&self, _: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
-        use hyscribe_ext::ThemeCall::{RemoveMod, SetMod};
-        if !matches!(call, SetMod(..) | RemoveMod(_)) {
-            return self.2.answer(call);
+    fn theme(&self, slug: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
+        use hyscribe_ext::ThemeCall::{Customize, RemoveMod, SetMod, Uncustomize};
+        match call {
+            Customize(kind, id, args, callbacks) => {
+                self.2.customize_add(slug, (*kind, id, args, callbacks))
+            }
+            Uncustomize(kind, id) => Ok(Value::Bool(self.2.customize_remove(*kind, id))),
+            SetMod(..) | RemoveMod(_) => self.2.write_mod(call, &|stylesheet, name, mods| {
+                let (theme, mods) = ((stylesheet.to_string(), name.to_string()), mods.to_vec());
+                self.ask(Box::new(move |write| {
+                    Box::pin(
+                        async move { write_theme_mods(write, (&theme.0, &theme.1), &mods).await },
+                    )
+                }))
+            }),
+            _ => self.2.answer(call),
         }
-        self.2.write_mod(call, &|stylesheet, name, mods| {
-            let (theme, mods) = ((stylesheet.to_string(), name.to_string()), mods.to_vec());
-            self.ask(Box::new(move |write| {
-                Box::pin(async move { write_theme_mods(write, (&theme.0, &theme.1), &mods).await })
-            }))
-        })
     }
 
     fn context(
@@ -2312,6 +2334,45 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
+    /// `wp_set_comment_status()` as the signed in user, who must be able to
+    /// edit the comment (`edit_comment`: `edit_post` of its post), never
+    /// the visitor or the cron.
+    fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept> {
+        let posting = self.posting().map_err(Unkept::Failed)?;
+        if posting.user == 0 {
+            let why = "changing a comment's status needs a signed in user";
+            return Err(Unkept::Denied(why.into()));
+        }
+        let status = status.to_string();
+        let moderated = self
+            .ask(Box::new(move |write| {
+                Box::pin(async move {
+                    let Some(comment) = write.comment(id).await? else {
+                        return Ok(Err("there is no such comment".to_string()));
+                    };
+                    // Core keeps notes and reactions apart.
+                    if matches!(comment.comment_type.as_str(), "note" | "reaction") {
+                        return Ok(Err("a note or a reaction is not served".to_string()));
+                    }
+                    let caps = UserCaps::load(
+                        write,
+                        posting.user,
+                        Some(comment.post_id),
+                        posting.constants,
+                    )
+                    .await?;
+                    let post = [Value::Int(i64::try_from(comment.post_id).unwrap_or(0))];
+                    if !caps.can("edit_post", &post) {
+                        let why = "the user may not moderate that comment";
+                        return Ok(Err(why.to_string()));
+                    }
+                    set_comment_status(write, id, &status).await.map(Ok)
+                })
+            }))
+            .map_err(Unkept::Failed)?;
+        moderated.map_err(Unkept::Denied)
+    }
+
     /// Served where the post writes are.
     fn write_terms(&self, call: &TermCall) -> Result<Termed, String> {
         self.posting()?;
@@ -2617,6 +2678,70 @@ impl hyscribe_ext::Site for Live {
         }
     }
 
+    /// A public file of an extension's own folders, written as the host
+    /// writes uploads and never past the bounds of its files and bytes.
+    fn put_public(
+        &self,
+        (folder, name): (&str, &str),
+        bytes: &[u8],
+        folders: &[String],
+    ) -> Result<bool, Unkept> {
+        let uploads = self.uploads_of()?;
+        // What a request wrote is not a page to keep.
+        self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        match uploads.put_public((folder, name), bytes, folders) {
+            Ok(crate::uploads::Put::Written) => Ok(true),
+            Ok(crate::uploads::Put::Same) => Ok(false),
+            Ok(crate::uploads::Put::Full(why)) => Err(Unkept::Denied(why.into())),
+            Err(why) => Err(Unkept::Failed(failed(why))),
+        }
+    }
+
+    fn delete_public(&self, folder: &str, name: &str) -> Result<bool, Unkept> {
+        let uploads = self.uploads_of()?;
+        self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        uploads
+            .delete_public((folder, name))
+            .map_err(|why| Unkept::Failed(failed(why)))
+    }
+
+    /// `wp_handle_sideload()` of bytes an extension holds, as `handle_upload`
+    /// keeps a file of the request: the bytes' size against the upload limit,
+    /// the request's bounds and the user's `unfiltered_html` and
+    /// `unfiltered_upload`, the prefilter of a sideload, the real type, a
+    /// sanitized and numbered name.
+    fn sideload(
+        &self,
+        folder: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Result<hyscribe_ext::Stored, String>, Unkept> {
+        let (site, handle, uploads, _writer) = self.uploading()?;
+        let user = self.current();
+        let can = |cap: &str| user_can((&*site, handle.clone(), crate::now()), user, (cap, &[]));
+        let who = crate::uploads::Who {
+            unfiltered_html: can("unfiltered_html"),
+            unfiltered_upload: can("unfiltered_upload"),
+        };
+        self.counted(&site, bytes.len() as u64)?;
+        let sent = crate::uploads::Sent::new(
+            name.as_bytes().to_vec(),
+            Vec::new(),
+            Bytes::from(bytes),
+            site.upload_max(),
+        );
+        let time = crate::uploads::attach::upload_time(&site, None, crate::now());
+        let handled = uploads.handle_in(&site, sent, (&time, who), (true, Some(folder)));
+        match handled {
+            Ok(handled) => Ok(Ok(hyscribe_ext::Stored {
+                file: handled.file,
+                url: String::from_utf8_lossy(&handled.url).into_owned(),
+                mime: handled.mime,
+            })),
+            Err(refused) => refusal(refused),
+        }
+    }
+
     /// `media_handle_upload()` of a file of the request: the same checks and
     /// its attachment, its sizes and metadata, as the media library makes it.
     fn media_handle_upload(
@@ -2673,6 +2798,10 @@ impl hyscribe_ext::Site for Live {
         kept_answer(made)
     }
 }
+
+/// The site, its database's runtime, the uploads folder and the writer of
+/// a request or action that keeps files.
+type Uploading = (Arc<Site>, Handle, Arc<crate::Uploads>, Arc<Writer>);
 
 /// A file of the request to keep, once its user, the request's bounds and
 /// the file are checked, with what the keeping reads.
@@ -2734,18 +2863,7 @@ impl Live {
     /// a user the manifest keeps files of, within the bounds of a request:
     /// PHP's error for a name no upload of the request has.
     fn keeping(&self, ask: &UploadAsk) -> Result<Result<Keeping, String>, Unkept> {
-        let (site, handle) = self
-            .2
-            .site_handle()
-            .map_err(|why| Unkept::Failed(why.into()))?;
-        let uploads = site
-            .uploads
-            .clone()
-            .ok_or(Unkept::Failed("the site has no uploads folder".into()))?;
-        let writer = site
-            .writer
-            .clone()
-            .ok_or(Unkept::Failed(READ_ONLY.into()))?;
+        let (site, handle, uploads, writer) = self.uploading()?;
         let user = self.current();
         let can = |cap: &str| user_can((&*site, handle.clone(), crate::now()), user, (cap, &[]));
         let who = crate::uploads::Who {
@@ -2766,8 +2884,57 @@ impl Live {
         let Some((bytes, name, kind)) = entry else {
             return Ok(Err(NOT_UPLOADED.into()));
         };
+        self.counted(&site, bytes.len() as u64)?;
+        let sent = crate::uploads::Sent::new(name, kind, bytes, site.upload_max());
+        Ok(Ok(Keeping {
+            site,
+            writer,
+            handle,
+            uploads,
+            sent,
+            who,
+        }))
+    }
+
+    /// The site, its database's runtime, the uploads folder and the writer
+    /// of a request or action that keeps files: a failure for one without
+    /// an uploads folder or that cannot write.
+    fn uploading(&self) -> Result<Uploading, Unkept> {
+        let (site, handle) = self
+            .2
+            .site_handle()
+            .map_err(|why| Unkept::Failed(why.into()))?;
+        let uploads = site
+            .uploads
+            .clone()
+            .ok_or(Unkept::Failed("the site has no uploads folder".into()))?;
+        let writer = site
+            .writer
+            .clone()
+            .ok_or(Unkept::Failed(READ_ONLY.into()))?;
+        Ok((site, handle, uploads, writer))
+    }
+
+    /// The uploads folder of a request or action that writes files, kept
+    /// on this machine: a failure for a site without one or with a bucket.
+    fn uploads_of(&self) -> Result<Arc<crate::Uploads>, Unkept> {
+        let uploads = self
+            .11
+            .clone()
+            .ok_or(Unkept::Failed("the site has no uploads folder".into()))?;
+        match uploads.place() {
+            crate::uploads::Place::Folder(_) => Ok(uploads),
+            crate::uploads::Place::Bucket(_) => Err(Unkept::Failed(
+                "the uploads are kept in a bucket, which public files are not written to".into(),
+            )),
+        }
+    }
+
+    /// Counts a file of `size` bytes against the files and bytes a request
+    /// keeps, which also keeps the request out of the page cache: refused
+    /// past either bound.
+    fn counted(&self, site: &Site, size: u64) -> Result<(), Unkept> {
         let files = self.7.4.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let size = bytes.len() as u64;
         let total = self
             .7
             .5
@@ -2782,15 +2949,7 @@ impl Live {
         }
         // What a request wrote is not a page to keep.
         self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
-        let sent = crate::uploads::Sent::new(name, kind, bytes, site.upload_max());
-        Ok(Ok(Keeping {
-            site,
-            writer,
-            handle,
-            uploads,
-            sent,
-            who,
-        }))
+        Ok(())
     }
 
     /// Who a post write is made as: an action's acting user, else the
@@ -3356,6 +3515,16 @@ pub(crate) fn after_setup_theme(theme: &theme::Theme) {
         hooks::do_action("widgets_init", &[]);
         hooks::do_action("init", &[]);
     });
+}
+
+/// `customize_register`, fired where PHP's manager fires it on `wp_loaded`
+/// (ADR 0037): the Customizer's own requests, never an ordinary page. The
+/// theme's callbacks add their entries to the request's registry through the
+/// `customize` calls, and the hook has no argument, `$wp_customize` being
+/// the request's.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn customize_register() {
+    tokio::task::block_in_place(|| hooks::do_action("customize_register", &[]));
 }
 
 /// `running`'s request as the dispatcher of the hooks fired within it.

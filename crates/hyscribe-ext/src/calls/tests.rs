@@ -1690,6 +1690,203 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
     assert_eq!(media_handle_upload(state, "failed".into(), 0), Err(fault()));
 }
 
+/// A sideload is for the folders and the flag the manifest names, a name of
+/// 1 to 255 bytes, and at most the bytes a request writes; what the site
+/// answers crosses as it is.
+#[test]
+fn bytes_are_sideloaded_as_the_manifest_and_site_say() {
+    let engine = wasmtime::Engine::default();
+    let clock = crate::clock::machine();
+    let slug: Arc<str> = Arc::from("ext");
+    let grants = |sideload: bool| crate::Grants {
+        upload_sideload: sideload,
+        upload_folders: ["logs".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let none_granted = Arc::new(grants(false));
+    let mut store = State::store(
+        &engine,
+        (&none_granted, &slug),
+        Phase::Init,
+        1 << 20,
+        &clock,
+    );
+    let state = store.data_mut();
+    let args =
+        |folder: &str, name: &str, len: usize| (folder.to_string(), name.to_string(), vec![1; len]);
+    let flag = "writing files from bytes is not in the manifest's [uploads] sideload";
+    assert_eq!(
+        sideload(state, args("logs", "a.txt", 1)),
+        Err(SdkError::Denied(flag.into()))
+    );
+    state.grants = Arc::new(grants(true));
+    let named = "a sideload names one of the manifest's [uploads] folders";
+    assert_eq!(
+        sideload(state, args("", "a.txt", 1)),
+        Err(SdkError::Denied(named.into()))
+    );
+    let outside = "x is not a folder the manifest's [uploads] grants";
+    assert_eq!(
+        sideload(state, args("x", "a.txt", 1)),
+        Err(SdkError::Denied(outside.into()))
+    );
+    let name = || SdkError::Invalid("a file name is 1 to 255 bytes".into());
+    assert_eq!(sideload(state, args("logs", "", 1)), Err(name()));
+    let long = "a".repeat(MAX_SIDELOAD_NAME + 1);
+    assert_eq!(sideload(state, args("logs", &long, 1)), Err(name()));
+    // Granted, but in `init`, which has no request.
+    assert_eq!(
+        sideload(state, args("logs", "a.txt", 1)),
+        Err(SdkError::Failed(IN_REQUEST.into()))
+    );
+    let (store, _request, _site) = live_store(grants(true));
+    let state = store.data();
+    let json =
+        r#"{"file":"logs\/a.txt","url":"http:\/\/x.test\/logs\/a.txt","type":"text\/plain"}"#;
+    assert_eq!(
+        sideload(state, args("logs", "a.txt", 3)),
+        Ok(Ok(json.into()))
+    );
+    let longest = "a".repeat(MAX_SIDELOAD_NAME);
+    assert!(sideload(state, args("logs", &longest, 1)).is_ok());
+    assert_eq!(
+        sideload(state, args("logs", "refused", 1)),
+        Ok(Err("File is empty.".into()))
+    );
+    assert_eq!(
+        sideload(state, args("logs", "denied", 1)),
+        Err(SdkError::Denied("no".into()))
+    );
+    let fault = SdkError::Failed("the database went away".into());
+    assert_eq!(sideload(state, args("logs", "failed", 1)), Err(fault));
+    // A request writes 16 MiB at most to its files: seven bytes were.
+    let bytes = (16 << 20) - 7;
+    assert!(sideload(state, args("logs", "big.txt", bytes)).is_ok());
+    let past = SdkError::Invalid("a request writes at most 16 MiB to kept files".into());
+    assert_eq!(sideload(state, args("logs", "more.txt", 1)), Err(past));
+}
+
+/// `put-file` and `delete-file` are for a type and a folder of the manifest's
+/// only, at most 4 MiB a file and 16 MiB a request; what the site answers
+/// crosses as it is.
+#[test]
+fn public_files_are_written_as_the_manifest_and_site_say() {
+    let engine = wasmtime::Engine::default();
+    let clock = crate::clock::machine();
+    let slug: Arc<str> = Arc::from("ext");
+    let grants = |kinds: &[&str]| crate::Grants {
+        upload_write: kinds.iter().map(|kind| kind.to_string()).collect(),
+        upload_folders: ["assets".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let none_granted = Arc::new(grants(&[]));
+    let mut store = State::store(
+        &engine,
+        (&none_granted, &slug),
+        Phase::Init,
+        1 << 20,
+        &clock,
+    );
+    let state = store.data_mut();
+    let put = |path: &str, len: usize| (path.to_string(), vec![1; len]);
+    let kind = "css files are not in the manifest's [uploads] write";
+    assert_eq!(
+        put_file(state, put("assets/a.css", 1)),
+        Err(SdkError::Denied(kind.into()))
+    );
+    assert_eq!(
+        delete_file(state, "assets/a.css"),
+        Err(SdkError::Denied(kind.into()))
+    );
+    state.grants = Arc::new(grants(&["css"]));
+    let never = "html is not one of css, js, json, txt, csv, map";
+    for path in [
+        "assets/a.html",
+        "assets/a.svg",
+        "assets/a.php",
+        "assets/a",
+        "assets/css",
+    ] {
+        assert!(
+            matches!(put_file(state, put(path, 1)), Err(SdkError::Denied(_))),
+            "{path} {never}"
+        );
+    }
+    let outside = "other/a.css is not a file of a folder the manifest's [uploads] folders names";
+    assert_eq!(
+        put_file(state, put("other/a.css", 1)),
+        Err(SdkError::Denied(outside.into()))
+    );
+    for path in [
+        "assets/.a.css",
+        "assets/../a.css",
+        "assets/sub/a.css",
+        "a.css",
+    ] {
+        assert!(
+            matches!(put_file(state, put(path, 1)), Err(SdkError::Denied(_))),
+            "{path}"
+        );
+    }
+    let js = "js files are not in the manifest's [uploads] write";
+    assert_eq!(
+        put_file(state, put("assets/a.js", 1)),
+        Err(SdkError::Denied(js.into()))
+    );
+    // Granted, but in `init`, which has no request.
+    assert_eq!(
+        put_file(state, put("assets/a.css", 1)),
+        Err(SdkError::Failed(IN_REQUEST.into()))
+    );
+    assert_eq!(
+        delete_file(state, "assets/a.css"),
+        Err(SdkError::Failed(IN_REQUEST.into()))
+    );
+    let site = crate::tests::TestSite::new();
+    let (store, _request, _) = live_over(grants(&["css", "map"]), site.clone());
+    let state = store.data();
+    assert_eq!(put_file(state, put("assets/a.css", 3)), Ok(true));
+    assert_eq!(put_file(state, put("assets/b.min.css", 1)), Ok(true));
+    assert_eq!(put_file(state, put("assets/a.js.map", 1)), Ok(true));
+    assert_eq!(put_file(state, put("assets/same.css", 1)), Ok(false));
+    assert_eq!(
+        put_file(state, put("assets/denied.css", 1)),
+        Err(SdkError::Denied("no".into()))
+    );
+    let fault = SdkError::Failed("the database went away".into());
+    assert_eq!(put_file(state, put("assets/failed.css", 1)), Err(fault));
+    let too_big = SdkError::Invalid("a file is at most 4 MiB".into());
+    let big = crate::MAX_PUBLIC_FILE + 1;
+    assert_eq!(put_file(state, put("assets/big.css", big)), Err(too_big));
+    assert_eq!(delete_file(state, "assets/a.css"), Ok(true));
+    assert_eq!(delete_file(state, "assets/gone.css"), Ok(false));
+    assert_eq!(
+        delete_file(state, "assets/denied.css"),
+        Err(SdkError::Denied("no".into()))
+    );
+    let logged = site.logged();
+    assert_eq!(logged[0], r#"put assets/a.css 3 ["assets"]"#);
+    assert_eq!(logged[1], r#"put assets/b.min.css 1 ["assets"]"#);
+    assert!(
+        logged.contains(&"delete assets/a.css".to_string()),
+        "{logged:?}"
+    );
+    // A request writes 16 MiB of files at most: the failed ones too count.
+    let max = crate::MAX_PUBLIC_FILE;
+    for n in 0..3 {
+        assert_eq!(
+            put_file(state, put(&format!("assets/m{n}.css"), max)),
+            Ok(true)
+        );
+    }
+    let past = SdkError::Invalid("a request writes at most 16 MiB to kept files".into());
+    let mut refused = None;
+    for n in 3..5 {
+        refused = put_file(state, put(&format!("assets/m{n}.css"), max)).err();
+    }
+    assert_eq!(refused, Some(past));
+}
+
 /// A package's file is a plain file of its `public/` folder, no larger
 /// than 16 MiB, never a path or link leading out of it.
 #[test]
@@ -4190,4 +4387,99 @@ fn the_terms_of_a_copy_are_bounded() {
     assert!(matches!(denied, Err(SdkError::Denied(why)) if why.contains("other_posts")));
     let denied = read_grants(store.data(), "get_post_custom_keys", &[]);
     assert!(matches!(denied, Err(SdkError::Denied(_))));
+}
+
+/// What reaches the site of a copy is exact: the IDs of its categories and
+/// featured image, its tags, and what the person's registered type names.
+#[test]
+fn the_terms_and_the_image_of_a_copy_reach_the_site_exactly() {
+    let grants = crate::Grants {
+        other_posts: strings(["post", "page"]),
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants, test_site.clone());
+    let state = store.data();
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(2);
+    let sent = |postarr: &str| {
+        assert_eq!(insert_post(state, postarr), Ok(7), "{postarr}");
+        let notes = test_site.logged();
+        let note = notes.last().unwrap();
+        note.split(" as ").last().unwrap().to_string()
+    };
+    let tags = |text: &str| format!("tags: Some({:?})", text.as_bytes());
+    let note =
+        sent(r#"{"post_type":"post","tax_input":{"category":[3,"5",0,""],"post_tag":["a","b"]}}"#);
+    assert!(note.contains("category: Some([3, 5])"), "{note}");
+    assert!(note.contains(&tags("a,b")), "{note}");
+    let note = sent(r#"{"post_type":"post","tax_input":{"post_tag":"x, y"}}"#);
+    assert!(note.contains("category: None"), "{note}");
+    assert!(note.contains(&tags("x, y")), "{note}");
+    let note = sent(r#"{"post_type":"post","tax_input":{"category":[]}}"#);
+    assert!(note.contains("category: Some([])"), "{note}");
+    let note = sent(r#"{"post_type":"post","meta_input":{"_thumbnail_id":"49"}}"#);
+    assert!(note.contains("post_type: \"post\""), "{note}");
+    assert_eq!(
+        insert_post(
+            state,
+            r#"{"post_type":"post","meta_input":{"_thumbnail_id":49}}"#
+        ),
+        Ok(7)
+    );
+    for bad in [
+        r#""49x""#, r#""049""#, r#""""#, "0", "-49", "45", "404", "1.5", "[49]",
+    ] {
+        let postarr = format!(r#"{{"post_type":"post","meta_input":{{"_thumbnail_id":{bad}}}}}"#);
+        let found = insert_post(state, &postarr);
+        assert!(
+            matches!(found, Err(SdkError::Invalid(_))),
+            "{bad}: {found:?}"
+        );
+    }
+    for bad in [r#"["x"]"#, "[-3]", r#"["03"]"#, "[1.5]", "[[3]]"] {
+        let postarr = format!(r#"{{"post_type":"post","tax_input":{{"category":{bad}}}}}"#);
+        let found = insert_post(state, &postarr);
+        assert!(
+            matches!(found, Err(SdkError::Invalid(_))),
+            "{bad}: {found:?}"
+        );
+    }
+    // Exactly 100 terms are served; one more is not.
+    let hundred: Vec<String> = (1..=100).map(|n| n.to_string()).collect();
+    let postarr = format!(
+        r#"{{"post_type":"post","tax_input":{{"category":[{}]}}}}"#,
+        hundred.join(",")
+    );
+    assert_eq!(insert_post(state, &postarr), Ok(7));
+    // A tag list names texts without commas; a page takes no terms and a tax
+    // other than the two is not served on a post.
+    let page = r#"{"post_type":"page","tax_input":{"post_tag":["a"]}}"#;
+    test_site.set_caps(&["edit_pages"]);
+    assert!(matches!(
+        insert_post(state, page),
+        Err(SdkError::Invalid(_))
+    ));
+    test_site.set_caps(&[]);
+    let post = r#"{"post_type":"post","tax_input":{"genre":["a"]}}"#;
+    assert!(matches!(
+        insert_post(state, post),
+        Err(SdkError::Invalid(_))
+    ));
+    let tag = r#"{"post_type":"post","tax_input":{"post_tag":[""," ","b"]}}"#;
+    let note = sent(tag);
+    assert!(note.contains(&tags(" ,b")), "{note}");
+    // A named type that no extension registered is not a type to write.
+    let grants = crate::Grants {
+        other_posts: strings(["product"]),
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let site = crate::tests::TestSite::new();
+    site.set_option("ext_serving", "rest");
+    site.set_user(2);
+    let (store, _request, _site) = live_over(grants, site);
+    let unknown = insert_post(store.data(), r#"{"post_type":"product"}"#);
+    assert!(matches!(unknown, Err(SdkError::Invalid(why)) if why.contains("another extension")));
 }

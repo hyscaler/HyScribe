@@ -643,7 +643,7 @@ To sign for your own site with [minisign](https://jedisct1.github.io/minisign/) 
    ```
    minisign -G -p hello.pub -s hello.key
    minisign -S -s hello.key -m out/hyscribe-hello-0.1.0.hyx \
-     -t "hyscribe-package id=hyscribe-hello version=0.1.0 sdk=0.9 sha256=$(sha256sum out/hyscribe-hello-0.1.0.hyx | cut -d' ' -f1) signed=$(date +%s)"
+     -t "hyscribe-package id=hyscribe-hello version=0.1.0 sdk=0.10 sha256=$(sha256sum out/hyscribe-hello-0.1.0.hyx | cut -d' ' -f1) signed=$(date +%s)"
    ```
 3. Install with the signature beside the package: no `--unsigned` needed, and `origin.txt` says `trusted <key id> <sha256>`
 

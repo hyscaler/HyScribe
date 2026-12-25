@@ -53,8 +53,11 @@ pub struct Report {
 pub enum Answer {
     /// `respond`: the status, the headers and the body.
     Sent(u16, Vec<(String, String)>, Vec<u8>),
-    /// `redirect`: the location as given, the status and `X-Redirect-By`.
-    Redirect(String, u16, String),
+    /// `redirect`: the location as given, the status, `X-Redirect-By` and
+    /// whether the location is `https://` and a host of `[http]
+    /// redirect_hosts` the site approved, which `wp_safe_redirect()`'s
+    /// check of the site's host does not apply to.
+    Redirect(String, u16, String, bool),
     /// `set-not-found`: the request carries on to the 404 page.
     NotFound,
     /// `wp-die` (SDK 0.8): the message markup, the title and the status.
@@ -398,6 +401,15 @@ impl Request {
         let list = self.0.extensions.list.iter();
         list.into_iter()
             .position(|extension| *extension.slug == *slug)
+    }
+
+    /// The callback `callback` of the extension `slug`, which it handed the
+    /// host by number (a Customizer setting's `sanitize_callback`, ADR 0037),
+    /// run with `args` as a call of `hook`: its answer, None when the
+    /// extension is not in the request, was not called or did not answer.
+    pub fn callback(&self, slug: &str, callback: u32, hook: &str, args: &[Value]) -> Option<Value> {
+        let ext = self.index(slug)?;
+        self.0.call(ext, callback, hook, args, Registered::Other)
     }
 
     /// Whether any extension has a callback on `hook`: the host's own
@@ -1113,6 +1125,11 @@ impl hyscribe_model::hooks::Dispatch for Request {
             name: widget.name.clone(),
             class_name: widget.class_name.clone(),
         })
+    }
+
+    fn theme_callback(&self, number: u32, hook: &str, args: &[Value]) -> Option<Value> {
+        let (ext, ..) = self.0.theme()?;
+        self.0.call(ext, number, hook, args, Registered::Other)
     }
 
     fn render_widget(&self, id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {

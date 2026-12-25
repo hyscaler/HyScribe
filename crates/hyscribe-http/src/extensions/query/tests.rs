@@ -3,7 +3,7 @@
 //! How the query variables are read; the queries' answers are PHP's in
 //! `reference/rest/extension.list`.
 
-use hyscribe_model::OrderBy;
+use hyscribe_model::{OrderBy, TimeCondition};
 
 use super::*;
 
@@ -18,7 +18,7 @@ fn asked_by(asker: &Asker, args: &str, sticky: &str) -> Option<Asked> {
     let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
     let sticky = hyscribe_phpser::json_decode(sticky.as_bytes()).unwrap();
     let tree = hyscribe_phpser::decode(b"a:2:{i:2;a:1:{i:0;i:5;}i:5;a:1:{i:0;i:7;}}").unwrap();
-    wp_query(&args, asker, (b"10", &sticky, &tree))
+    wp_query(&args, asker, (b"10", &sticky, &tree, 1))
 }
 
 fn asked(args: &str) -> Option<Asked> {
@@ -41,8 +41,8 @@ fn filter(status: &str, author: Option<u64>, post_type: Option<&str>) -> StatusF
 #[test]
 fn other_variables_are_not_served() {
     assert!(asked("{}").is_some());
-    assert_eq!(asked(r#"{"s":"x"}"#), None);
-    assert_eq!(asked(r#"{"p":1}"#), None);
+    assert_eq!(asked(r#"{"name":"x"}"#), None);
+    assert_eq!(asked(r#"{"pagename":1}"#), None);
     assert_eq!(asked("[1]"), None);
 }
 
@@ -429,4 +429,365 @@ fn archives_put_no_sticky_post_first() {
     assert_eq!(sticky(r#"{"cat":"0"}"#), [5]);
     assert_eq!(sticky(r#"{"cat":2}"#), Vec::<u64>::new());
     assert_eq!(sticky(r#"{"tag_id":3}"#), Vec::<u64>::new());
+}
+
+/// `post__in` and `post__not_in`: the IDs `absint()`ed, in the order given
+/// and each once, the first in place of the second; both, a scalar and a
+/// list past the bound are not served.
+#[test]
+fn post_lists_as_wp_query_reads_them() {
+    let read = query(r#"{"post__in":[7,"3",7,-2,"x"],"orderby":"post__in"}"#);
+    assert_eq!(read.include, Some(vec![7, 3, 2, 0]));
+    assert_eq!(read.order, [(OrderBy::Included, true)]);
+    assert_eq!(query(r#"{"post__not_in":[4,"4",5]}"#).exclude, [4, 5]);
+    let empty = query(r#"{"post__in":[],"post__not_in":[]}"#);
+    assert_eq!((empty.include, empty.exclude), (None, Vec::new()));
+    assert_eq!(asked(r#"{"post__in":[1],"post__not_in":[2]}"#), None);
+    assert_eq!(asked(r#"{"post__in":"1,2"}"#), None);
+    let long: Vec<String> = (0..=hyscribe_ext::MAX_QUERY_LIST)
+        .map(|n| n.to_string())
+        .collect();
+    assert_eq!(
+        asked(&format!(r#"{{"post__in":[{}]}}"#, long.join(","))),
+        None
+    );
+    let most = &long[1..];
+    let most = asked(&format!(r#"{{"post__in":[{}]}}"#, most.join(",")));
+    assert_eq!(most.unwrap().query.include.map(|ids| ids.len()), Some(256));
+}
+
+/// `post_parent` over `post_parent__in` over `post_parent__not_in`, as the
+/// `elseif` of `get_posts()` has them; a parent that is not a number reads
+/// as none, a negative one is not served.
+#[test]
+fn parents_as_wp_query_reads_them() {
+    let parents = |args: &str| {
+        let query = query(args);
+        (query.parents, query.excluded_parents)
+    };
+    assert_eq!(parents(r#"{"post_parent":0}"#), (vec![0], Vec::new()));
+    assert_eq!(parents(r#"{"post_parent":"7"}"#), (vec![7], Vec::new()));
+    let both = r#"{"post_parent":3,"post_parent__in":[4],"post_parent__not_in":[5]}"#;
+    assert_eq!(parents(both), (vec![3], Vec::new()));
+    let lists = r#"{"post_parent__in":[4,4,6],"post_parent__not_in":[5]}"#;
+    assert_eq!(parents(lists), (vec![4, 6], Vec::new()));
+    let out = r#"{"post_parent":"","post_parent__not_in":[5]}"#;
+    assert_eq!(parents(out), (Vec::new(), vec![5]));
+    assert_eq!(asked(r#"{"post_parent":-1}"#), None);
+    assert_eq!(asked(r#"{"post_parent__in":5}"#), None);
+}
+
+/// `author__not_in` over `author__in`.
+#[test]
+fn authors_as_wp_query_reads_them() {
+    let authors = |args: &str| {
+        let query = query(args);
+        (query.authors, query.excluded_authors)
+    };
+    assert_eq!(authors(r#"{"author__in":[2,3]}"#), (vec![2, 3], Vec::new()));
+    assert_eq!(authors(r#"{"author__not_in":[2]}"#), (Vec::new(), vec![2]));
+    let both = r#"{"author__in":[2,3],"author__not_in":[3]}"#;
+    assert_eq!(authors(both), (Vec::new(), vec![3]));
+    assert_eq!(asked(r#"{"author__in":"2"}"#), None);
+}
+
+/// `post_name__in`: each slug cleaned as `sanitize_title_for_query()` does,
+/// each once, in the order given.
+#[test]
+fn names_as_wp_query_reads_them() {
+    let names = |args: &str| query(args).names;
+    assert_eq!(
+        names(r#"{"post_name__in":["Hello World","b","hello-world"]}"#),
+        ["hello-world", "b"]
+    );
+    assert!(names(r#"{"post_name__in":[]}"#).is_empty());
+    assert_eq!(asked(r#"{"post_name__in":"a"}"#), None);
+    assert_eq!(asked(r#"{"post_name__in":[1]}"#), None);
+    let long: Vec<String> = (0..=hyscribe_ext::MAX_QUERY_LIST)
+        .map(|n| format!("\"p{n}\""))
+        .collect();
+    assert_eq!(
+        asked(&format!(r#"{{"post_name__in":[{}]}}"#, long.join(","))),
+        None
+    );
+    let most = format!(r#"{{"post_name__in":[{}]}}"#, long[1..].join(","));
+    assert!(asked(&most).is_some());
+}
+
+/// `post_mime_type` of one type: a kind alone or with `*` any subtype.
+#[test]
+fn mime_types_as_wp_query_reads_them() {
+    let mime = |args: &str| query(args).mime_types;
+    assert_eq!(mime(r#"{"post_mime_type":"image"}"#), ["image/%"]);
+    assert_eq!(mime(r#"{"post_mime_type":"image/*"}"#), ["image/%"]);
+    assert_eq!(
+        mime(r#"{"post_mime_type":"image/svg+xml"}"#),
+        ["image/svg+xml"]
+    );
+    assert!(mime(r#"{"post_mime_type":""}"#).is_empty());
+    for other in [
+        r#"["image"]"#,
+        r#""image,audio""#,
+        r#""Image""#,
+        r#""all""#,
+        r#""image/""#,
+        r#""/png""#,
+        r#""image/a b""#,
+        "1",
+    ] {
+        assert_eq!(
+            asked(&format!(r#"{{"post_mime_type":{other}}}"#)),
+            None,
+            "{other}"
+        );
+    }
+}
+
+/// `category__in` and the rest: clauses of term IDs, a category's without
+/// its children; they make an archive unless they leave terms out.
+#[test]
+fn term_lists_as_wp_query_reads_them() {
+    let terms = |args: &str| query(args).terms;
+    let clause = |taxonomy: &str, terms: &[u64], exclude| TermFilter {
+        taxonomy: taxonomy.into(),
+        terms: terms.to_vec(),
+        exclude,
+    };
+    assert_eq!(
+        terms(r#"{"category__in":[2,2],"tag__in":[3]}"#),
+        [
+            clause("category", &[2], false),
+            clause("post_tag", &[3], false)
+        ]
+    );
+    assert_eq!(
+        terms(r#"{"category__not_in":[2],"tag__not_in":[4]}"#),
+        [
+            clause("category", &[2], true),
+            clause("post_tag", &[4], true)
+        ]
+    );
+    assert!(terms(r#"{"category__in":[],"tag__in":null}"#).is_empty());
+    assert_eq!(asked(r#"{"category__in":[0]}"#), None);
+    assert_eq!(asked(r#"{"tag__in":3}"#), None);
+    let sticky = |args: &str| asked_by(&VISITOR, args, "[5]").unwrap().query.sticky;
+    assert_eq!(sticky(r#"{"category__in":[2]}"#), Vec::<u64>::new());
+    assert_eq!(sticky(r#"{"category__not_in":[2]}"#), [5]);
+}
+
+/// `tax_query`: clauses on `term_id`, ANDed; a category's terms bring their
+/// children unless told not to.
+#[test]
+fn a_tax_query_as_wp_tax_query_reads_it() {
+    let terms = |args: &str| query(&format!(r#"{{"tax_query":{args}}}"#)).terms;
+    let clause = |taxonomy: &str, terms: &[u64], exclude| TermFilter {
+        taxonomy: taxonomy.into(),
+        terms: terms.to_vec(),
+        exclude,
+    };
+    let kept = r#"[{"taxonomy":"category","terms":[2],"include_children":0}]"#;
+    assert_eq!(terms(kept), [clause("category", &[2], false)]);
+    let tree = r#"[{"taxonomy":"category","terms":2,"field":"term_id","operator":"IN"}]"#;
+    assert_eq!(terms(tree), [clause("category", &[2, 5, 7], false)]);
+    let out = r#"{"relation":"and","a":{"taxonomy":"post_tag","terms":["3"],"operator":"NOT IN"},
+        "b":{"taxonomy":"ext_color","terms":[9],"include_children":false}}"#;
+    assert_eq!(
+        terms(out),
+        [
+            clause("post_tag", &[3], true),
+            clause("ext_color", &[9], false)
+        ]
+    );
+    assert!(terms("[]").is_empty());
+    let single = r#"{"relation":"OR","a":{"taxonomy":"post_tag","terms":[3]}}"#;
+    assert_eq!(terms(single), [clause("post_tag", &[3], false)]);
+    let sticky = |args: &str| asked_by(&VISITOR, args, "[5]").unwrap().query.sticky;
+    assert_eq!(
+        sticky(&format!(r#"{{"tax_query":{kept}}}"#)),
+        Vec::<u64>::new()
+    );
+    let not_in = r#"[{"taxonomy":"post_tag","terms":[3],"operator":"NOT IN"}]"#;
+    assert_eq!(sticky(&format!(r#"{{"tax_query":{not_in}}}"#)), [5]);
+    for other in [
+        "1",
+        r#"[1]"#,
+        r#"[{"terms":[1]}]"#,
+        r#"[{"taxonomy":["category"],"terms":[1]}]"#,
+        r#"[{"taxonomy":"category","terms":[1],"field":"slug"}]"#,
+        r#"[{"taxonomy":"category","terms":[1],"operator":"AND"}]"#,
+        r#"[{"taxonomy":"ext_color","terms":[1],"operator":"NOT IN","include_children":false}]"#,
+        r#"[{"taxonomy":"ext_color","terms":[1]}]"#,
+        r#"[{"taxonomy":"category"}]"#,
+        r#"[{"taxonomy":"category","terms":[]}]"#,
+        r#"[{"taxonomy":"category","terms":[0]}]"#,
+        r#"[{"taxonomy":"category","terms":[-3]}]"#,
+        r#"{"relation":"OR","a":{"taxonomy":"post_tag","terms":[3]},"b":{"taxonomy":"post_tag","terms":[4]}}"#,
+    ] {
+        assert_eq!(
+            asked(&format!(r#"{{"tax_query":{other}}}"#)),
+            None,
+            "{other}"
+        );
+    }
+    let long: Vec<String> = (1..=hyscribe_ext::MAX_QUERY_LIST + 1)
+        .map(|n| n.to_string())
+        .collect();
+    let terms = format!(
+        r#"[{{"taxonomy":"category","terms":[{}]}}]"#,
+        long.join(",")
+    );
+    assert_eq!(asked(&format!(r#"{{"tax_query":{terms}}}"#)), None);
+    let clauses = vec![r#"{"taxonomy":"post_tag","terms":[1]}"#; hyscribe_ext::MAX_QUERY_LIST + 1];
+    let clauses = format!("[{}]", clauses.join(","));
+    assert_eq!(asked(&format!(r#"{{"tax_query":{clauses}}}"#)), None);
+}
+
+/// A query holds at most eight term clauses, however they are asked for.
+#[test]
+fn term_clauses_are_bounded() {
+    let tags = |n: usize| {
+        let clause = r#"{"taxonomy":"post_tag","terms":[3]}"#;
+        format!(r#"{{"tax_query":[{}]}}"#, vec![clause; n].join(","))
+    };
+    assert_eq!(query(&tags(MAX_TERM_CLAUSES)).terms.len(), MAX_TERM_CLAUSES);
+    assert_eq!(asked(&tags(MAX_TERM_CLAUSES + 1)), None);
+    // `cat`, `tag_id` and the four lists count with the clauses.
+    let mixed = |last: &str| {
+        format!(
+            r#"{{"cat":"1","tag_id":3,"category__in":[2],"category__not_in":[3],
+            "tag__in":[4],"tag__not_in":[5],"tax_query":[{last}]}}"#
+        )
+    };
+    let two = r#"{"taxonomy":"post_tag","terms":[6]},{"taxonomy":"post_tag","terms":[7]}"#;
+    assert_eq!(query(&mixed(two)).terms.len(), MAX_TERM_CLAUSES);
+    let three = format!(r#"{two},{{"taxonomy":"post_tag","terms":[8]}}"#);
+    assert_eq!(asked(&mixed(&three)), None);
+}
+
+/// `p`: a single post, which neither pages nor sticks, and for which a
+/// visitor's statuses are a list's.
+#[test]
+fn a_single_post_as_wp_query_reads_it() {
+    let found = asked_by(
+        &VISITOR,
+        r#"{"p":"5","post_type":"page","posts_per_page":3}"#,
+        "[7]",
+    );
+    let found = found.unwrap();
+    assert_eq!(found.query.include, Some(vec![5]));
+    assert_eq!((found.per_page, found.query.limit), (None, u32::MAX));
+    assert!(found.query.sticky.is_empty());
+    assert_eq!(
+        found.query.statuses,
+        [filter("publish", None, Some("page"))]
+    );
+    // Not a post: a list, as `(int)` and `is_scalar()` leave it.
+    for list in ["0", "-3", "\"x\"", "[5]", "null", "false"] {
+        let list = query(&format!(r#"{{"p":{list}}}"#));
+        assert_eq!(list.include, None, "{list:?}");
+    }
+    assert_eq!(query(r#"{"p":5.9}"#).include, Some(vec![5]));
+    assert_eq!(query(r#"{"p":true}"#).include, Some(vec![1]));
+    // What a single post reads otherwise is not served beside it.
+    for other in [
+        r#""s":"x""#,
+        r#""date_query":{"year":2024}"#,
+        r#""cat":1"#,
+        r#""tag_id":1"#,
+        r#""category__in":[1]"#,
+        r#""category__not_in":[1]"#,
+        r#""tag__in":[1]"#,
+        r#""tag__not_in":[1]"#,
+        r#""tax_query":[]"#,
+        r#""post__in":[1]"#,
+        r#""post__not_in":[1]"#,
+        r#""offset":1"#,
+        r#""paged":2"#,
+    ] {
+        assert_eq!(asked(&format!(r#"{{"p":5,{other}}}"#)), None, "{other}");
+    }
+    assert!(asked(r#"{"p":5,"s":null,"paged":null}"#).is_some());
+    assert_eq!(asked(r#"{"p":5,"post_type":["page","attachment"]}"#), None);
+    assert_eq!(asked(r#"{"post_type":"any"}"#), None);
+    // A user's single post is by their capability for it; a status asked
+    // for is a list's, but `any` is not.
+    let user = Asker { user: 3, ..VISITOR };
+    assert_eq!(asked_by(&user, r#"{"p":5}"#, "[]"), None);
+    let drafts = asked_by(&user, r#"{"p":5,"post_status":"draft"}"#, "[]").unwrap();
+    assert_eq!(drafts.query.statuses, [filter("draft", None, None)]);
+    assert_eq!(asked(r#"{"p":5,"post_status":["any"]}"#), None);
+    assert!(asked(r#"{"post_status":["any"]}"#).is_some());
+}
+
+/// `s`: its terms, the whole search, the word count and the relevance order
+/// before the date's, for a search by a post type named.
+#[test]
+fn a_search_as_wp_query_reads_it() {
+    let found = |args: &str| query(&format!(r#"{{"post_type":"post",{args}}}"#));
+    let ranked = vec![(OrderBy::Relevance, false), (OrderBy::Date, false)];
+    let apple = found(r#""s":"apple \"red pie\" the""#);
+    assert_eq!(apple.search, ["apple", "red pie"]);
+    assert_eq!(apple.sentence, r#"apple "red pie" the"#);
+    assert_eq!((apple.search_count, apple.logged_in), (3, false));
+    assert_eq!(apple.order, ranked);
+    let user = Asker { user: 3, ..VISITOR };
+    let searched = asked_by(&user, r#"{"post_type":"post","s":"apple"}"#, "[]").unwrap();
+    assert!(searched.query.logged_in);
+    // Slashes and line breaks are PHP's to drop.
+    let slashed = found(r#""s":"a\\\\b\r\nc""#);
+    assert_eq!(slashed.sentence, r"a\bc");
+    // No `post_type` reads every type, which the extension names.
+    assert_eq!(asked(r#"{"s":"apple"}"#), None);
+    assert_eq!(asked(r#"{"s":"apple","post_type":null}"#), None);
+    // Ranked when `orderby` is empty or `relevance`, and not otherwise.
+    assert_eq!(found(r#""s":"apple","orderby":"""#).order, ranked);
+    assert_eq!(found(r#""s":"apple","orderby":"relevance""#).order, ranked);
+    assert_eq!(
+        found(r#""s":"apple","orderby":"rele%76ance""#).order,
+        ranked
+    );
+    let asc = found(r#""s":"apple","orderby":"relevance","order":"asc""#).order;
+    assert_eq!(asc, [(OrderBy::Relevance, false), (OrderBy::Date, true)]);
+    let titled = found(r#""s":"apple","orderby":"title""#).order;
+    assert_eq!(titled, [(OrderBy::Title, false)]);
+    let listed = found(r#""s":"apple","orderby":{"title":"asc"}"#).order;
+    assert_eq!(listed, [(OrderBy::Title, true)]);
+    // Every term left out leaves no title to rank, and `relevance` asks for
+    // an order that is not SQL.
+    let left_out = found(r#""s":"-apple""#);
+    assert_eq!(left_out.order, [(OrderBy::Date, false)]);
+    let unranked = r#"{"post_type":"post","s":"-apple","orderby":"relevance"}"#;
+    assert_eq!(asked(unranked), None);
+    // An empty search, `0` and a list are not ranked, nor is one of 1601 bytes.
+    for (search, sentence) in [(r#""""#, ""), ("0", "0"), ("[1]", "")] {
+        let search = found(&format!(r#""s":{search}"#));
+        assert_eq!(search.sentence, sentence);
+        assert_eq!(search.order, [(OrderBy::Date, false)], "{sentence}");
+    }
+    let long = found(&format!(r#""s":"{}""#, "a".repeat(SEARCH_BYTES + 1)));
+    assert!(long.search.is_empty());
+    let kept = found(&format!(r#""s":"{}""#, "a".repeat(SEARCH_BYTES)));
+    assert_eq!(kept.search.len(), 1);
+    // A search is no home list, even an empty one; a null `s` is none.
+    let stuck = |args: &str| asked_by(&VISITOR, args, "[5]").unwrap().query.sticky;
+    assert_eq!(stuck(r#"{"post_type":"post","s":""}"#), Vec::<u64>::new());
+    assert_eq!(stuck(r#"{"post_type":"post","s":null}"#), [5]);
+}
+
+/// `date_query` is read by its own module; here it is a variable of a query.
+#[test]
+fn a_date_query_is_a_variable() {
+    let dated = query(r#"{"date_query":{"year":2024,"week":3}}"#);
+    assert_eq!(dated.year, Some(2024));
+    assert_eq!(
+        dated.time,
+        [TimeCondition::Week {
+            week: 3,
+            start_of_week: 1
+        }]
+    );
+    assert_eq!(asked(r#"{"date_query":{"before":"yesterday"}}"#), None);
+    // A dated list is still a home list, whose sticky posts come first.
+    let sticky = asked_by(&VISITOR, r#"{"date_query":{"year":2024}}"#, "[5]");
+    assert_eq!(sticky.unwrap().query.sticky, [5]);
 }

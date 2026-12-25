@@ -1241,6 +1241,56 @@ async fn extensions_hear_the_switch_and_the_next_load() {
     assert_eq!(after[0].1, [text(FIVE.1), theme(FIVE)]);
 }
 
+/// What PHP's callbacks on the theme switch actions are handed
+/// (`reference/themes/switch-hooks-golden.sh`), as `hook<TAB>JSON` lines of
+/// a case.
+fn switch_golden(case: &str) -> Vec<String> {
+    let golden = include_str!("../../tests/golden/switch-hooks.tsv");
+    let prefix = format!("{case}\t");
+    let rows = golden.lines().filter_map(|line| line.strip_prefix(&prefix));
+    rows.map(str::to_string).collect()
+}
+
+/// The lines of `calls`, as the golden has them.
+fn switch_lines(calls: &[(String, Vec<Value>)]) -> Vec<String> {
+    calls
+        .iter()
+        .map(|(hook, args)| {
+            let args = Value::Array(
+                args.iter()
+                    .enumerate()
+                    .map(|(at, arg)| (Key::Int(at as i64), arg.clone()))
+                    .collect(),
+            );
+            let json = hyscribe_phpser::json_encode(&args).unwrap();
+            format!("{hook}\t{}", String::from_utf8(json).unwrap())
+        })
+        .collect()
+}
+
+/// The switch actions are handed what PHP hands them: after a switch, and on
+/// the next load.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_switch_actions_are_handed_what_php_hands_them() {
+    let seen = std::sync::Arc::new(Switches::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    rolled_back(async |write| {
+        base(write).await;
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new())))
+                .await
+                .unwrap();
+            let after =
+                after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), Some(FIVE.1));
+            assert!(after.await.unwrap());
+        })
+        .await;
+    })
+    .await;
+    let calls = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(switch_lines(&calls), switch_golden("switch"));
+}
+
 /// Counts the actions no callback is attached to.
 #[derive(Default)]
 struct Counting(std::sync::Mutex<Vec<String>>);

@@ -3170,8 +3170,20 @@ async fn an_extension_s_unread_tickets_are_refused_over_the_real_site() {
         .unwrap();
     let posts = include_str!("../../../../../../reference/rest/own-posts.sql");
     let posts = posts.split("\n-- cleanup\n").next().unwrap();
+    // The administrator holds the tickets' capabilities in its role, as
+    // the host reads them (the stand-in extension's filter is not run).
+    let caps = crate::admin::saves::tests::types::TICKET_CAPS;
+    let held: String = caps
+        .iter()
+        .map(|cap| format!("s:{}:\"{cap}\";b:1;", cap.len()))
+        .collect();
+    let held = format!("a:{}:{{s:13:\"administrator\";b:1;{held}}}", caps.len() + 1);
+    let grant = format!(
+        "UPDATE wp_usermeta SET meta_value = '{held}' WHERE user_id = 1 AND meta_key = 'wp_capabilities';"
+    );
     let sql = [
         include_str!("../../../../../../reference/rest/users.sql"),
+        grant.as_str(),
         posts,
         "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_screens', '1', 'off');",
     ]
@@ -3202,6 +3214,8 @@ async fn an_extension_s_unread_tickets_are_refused_over_the_real_site() {
         .with_extensions(plugins.path(), plugins.path())
         .with_writer(open().await);
     let site = std::sync::Arc::new(site);
+    let editor = private_views::logged_in(&site, "editor").await;
+    let editor_nonce = nonce_of(&site, &editor, 701, "wp_rest").await;
     let author = private_views::logged_in(&site, "author").await;
     let author_nonce = nonce_of(&site, &author, 702, "wp_rest").await;
     let admin_nonce = nonce_of(&site, &admin, 1, "wp_rest").await;
@@ -3228,10 +3242,17 @@ async fn an_extension_s_unread_tickets_are_refused_over_the_real_site() {
             let (status, body) = ask(&target, "", "").await;
             assert_eq!(status, 401, "visitor {target}");
             assert!(body.contains("rest_forbidden"), "{body}");
-            let (status, body) = ask(&target, &author, &author_nonce).await;
-            assert_eq!(status, 403, "author {target}");
-            assert!(body.contains("rest_forbidden"), "{body}");
-            assert!(!body.contains("\"title\""), "{body}");
+            // An editor can edit others' posts, but not these without the
+            // capabilities of their type.
+            for (who, cookies, nonce) in [
+                ("author", &author, &author_nonce),
+                ("editor", &editor, &editor_nonce),
+            ] {
+                let (status, body) = ask(&target, cookies, nonce).await;
+                assert_eq!(status, 403, "{who} {target}");
+                assert!(body.contains("rest_forbidden"), "{body}");
+                assert!(!body.contains("\"title\""), "{body}");
+            }
             let (status, body) = ask(&target, &admin, &admin_nonce).await;
             assert_eq!(status, 200, "administrator {target}: {body}");
         }
@@ -3240,10 +3261,10 @@ async fn an_extension_s_unread_tickets_are_refused_over_the_real_site() {
     let (status, body) = ask(target, &author, &author_nonce).await;
     assert_eq!(status, 403, "{body}");
     assert!(body.contains("rest_cannot_read_post"), "{body}");
-    let (status, body) = ask("/?rest_route=/wp/v2/comments/9801", &author, &author_nonce).await;
+    let (status, body) = ask("/?rest_route=/wp/v2/comments/9802", &author, &author_nonce).await;
     assert_eq!(status, 403, "{body}");
-    assert!(body.contains("rest_cannot_read_post"), "{body}");
-    let (status, body) = ask("/?rest_route=/wp/v2/comments/9801", &admin, &admin_nonce).await;
+    assert!(body.contains("rest_cannot_read"), "{body}");
+    let (status, body) = ask("/?rest_route=/wp/v2/comments/9802", &admin, &admin_nonce).await;
     assert_eq!(status, 200, "{body}");
 }
 

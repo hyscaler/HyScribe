@@ -11,14 +11,17 @@
 //! answer of `wp_get_object_terms()` makes the tag unserved while one is
 //! attached, as its arguments are not ported.
 
+use std::collections::HashSet;
+
 use hyscribe_model::hooks::{apply_filters, has_filter};
-use hyscribe_model::{Term, TermQuery};
+use hyscribe_model::{Term, TermOfObject, TermQuery};
 use hyscribe_phpser::{Key, Value};
 
 use super::{Classic, Scope, Unserved};
+use crate::post::post_format_string;
 use crate::term_template::{parse_orderby, wp_term};
 
-/// The most posts one read of terms names.
+/// The most posts, or taxonomies, one read of terms names.
 const MOST_OBJECTS: usize = 100;
 
 /// The taxonomies an extension's reads list, besides those it registers.
@@ -40,21 +43,29 @@ enum Fields {
     Slugs,
     IdName,
     IdSlug,
+    IdParent,
+    TaxonomyIds,
+    AllWithObject,
     Count,
+    /// A name `format_terms()` does not know, which gives no terms.
+    Unknown,
 }
 
 impl Fields {
-    fn of(name: &[u8]) -> Result<Fields, Unserved> {
-        Ok(match name {
+    fn of(name: &[u8]) -> Fields {
+        match name {
             b"all" => Fields::All,
             b"ids" => Fields::Ids,
             b"names" => Fields::Names,
             b"slugs" => Fields::Slugs,
             b"id=>name" => Fields::IdName,
             b"id=>slug" => Fields::IdSlug,
+            b"id=>parent" => Fields::IdParent,
+            b"tt_ids" => Fields::TaxonomyIds,
+            b"all_with_object_id" => Fields::AllWithObject,
             b"count" => Fields::Count,
-            _ => return Err(Unserved),
-        })
+            _ => Fields::Unknown,
+        }
     }
 }
 
@@ -85,7 +96,7 @@ impl Args {
                 return Err(Unserved);
             };
             match &name[..] {
-                b"fields" => args.fields = Fields::of(&value.to_php_string())?,
+                b"fields" => args.fields = Fields::of(&value.to_php_string()),
                 b"orderby" => args.orderby = value.to_php_string(),
                 b"order" => args.order = value.clone(),
                 // Without effect on the terms.
@@ -158,7 +169,7 @@ impl Classic {
                 self.object_terms(scope, Some(&post), Some(&taxonomy), &args)?
             }
             ("wp_get_post_categories", 0..=2) => {
-                let args = Args::parse(one(1), Fields::of(b"ids")?)?;
+                let args = Args::parse(one(1), Fields::Ids)?;
                 let post = one(0).cloned().unwrap_or(Value::Int(0));
                 let category = Value::String(b"category".to_vec());
                 self.object_terms(scope, Some(&post), Some(&category), &args)?
@@ -177,8 +188,8 @@ impl Classic {
         Ok(apply_filters("get_the_categories", categories, &[&given]))
     }
 
-    /// `wp_get_object_terms( $object_ids, $taxonomies, $args )` of one
-    /// taxonomy and the posts a viewer sees among the objects.
+    /// `wp_get_object_terms( $object_ids, $taxonomies, $args )` of the
+    /// posts a viewer sees among the objects.
     fn object_terms(
         &self,
         scope: &Scope<'_>,
@@ -189,15 +200,10 @@ impl Classic {
         if FILTERS.iter().any(|hook| has_filter(hook)) {
             return Err(Unserved);
         }
-        let taxonomy = match taxonomies {
-            Some(Value::Array(names)) => match names.as_slice() {
-                [] => Vec::new(),
-                [(_, Value::String(name))] => name.clone(),
-                _ => return Err(Unserved),
-            },
-            Some(Value::String(name)) => name.clone(),
-            Some(other) if other.is_empty() => Vec::new(),
-            _ => return Err(Unserved),
+        let names: Vec<&Value> = match taxonomies {
+            Some(Value::Array(names)) => names.iter().map(|(_, name)| name).collect(),
+            Some(one) if !one.is_empty() => vec![one],
+            _ => Vec::new(),
         };
         let ids = match objects {
             Some(Value::Array(ids)) if ids.len() <= MOST_OBJECTS => {
@@ -210,13 +216,19 @@ impl Classic {
         };
         // `empty( $object_ids ) || empty( $taxonomies )`, whose answer
         // is a count of '0'.
-        if ids.iter().all(|id| *id == 0) || taxonomy.is_empty() || taxonomy == b"0" {
-            return Ok(shaped(&[], "", args));
+        if ids.iter().all(|id| *id == 0) || names.is_empty() {
+            return Ok(shaped(&[], args, false));
         }
-        let taxonomy = String::from_utf8_lossy(&taxonomy).into_owned();
-        if !listed(scope, &taxonomy) {
+        if names.len() > MOST_OBJECTS {
             return Err(Unserved);
         }
+        let named = names.into_iter().map(|name| match name {
+            Value::String(name) => Some(String::from_utf8_lossy(name).into_owned())
+                .filter(|name| listed(scope, name))
+                .ok_or(Unserved),
+            _ => Err(Unserved),
+        });
+        let mut taxonomies = named.collect::<Result<Vec<String>, Unserved>>()?;
         // `term_order` is the order of the objects' own, which is not read.
         let term_order = args.orderby.eq_ignore_ascii_case(b"term_order");
         let order = parse_orderby(&args.orderby, false).filter(|_| !term_order);
@@ -231,16 +243,23 @@ impl Classic {
             .map(i64::unsigned_abs)
             .collect();
         if objects.is_empty() {
-            return Ok(shaped(&[], &taxonomy, args));
+            return Ok(shaped(&[], args, false));
         }
+        let formats = taxonomies.iter().any(|name| name == "post_format");
         let query = TermQuery {
-            taxonomy: taxonomy.clone(),
+            taxonomy: taxonomies.remove(0),
+            taxonomies,
             objects,
             order: order.map(|order| (order, !ascending)),
             ..TermQuery::default()
         };
-        let terms = scope.site.term_query(&query);
-        Ok(shaped(&terms, &taxonomy, args))
+        let mut rows = scope.site.object_terms(&query);
+        for row in &mut rows {
+            if row.taxonomy == "post_format" {
+                row.term.name = format_name(&row.term.slug);
+            }
+        }
+        Ok(shaped(&rows, args, formats))
     }
 
     /// Whether a post `id` is one a viewer sees.
@@ -249,25 +268,47 @@ impl Classic {
     }
 }
 
-/// `terms` as `fields` of the arguments asks for them.
-fn shaped(terms: &[Term], taxonomy: &str, args: &Args) -> Value {
-    let int = |n: u64| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
+/// `rows` as `fields` of the arguments asks for them: a term once, but
+/// with its object, or counted, once for each object that has it. With
+/// `formats` among the taxonomies every one of the names is taken as a post
+/// format's slug, as `_post_format_get_terms()` takes it, a label too.
+fn shaped(rows: &[TermOfObject], args: &Args, formats: bool) -> Value {
+    let int = |n: u64| Value::Int(int_key(n));
     let text = |text: &[u8]| Value::String(text.to_vec());
-    let keyed = |value: fn(&Term) -> Vec<u8>| {
-        let entries = terms
+    let mut seen = HashSet::new();
+    let once: Vec<&TermOfObject> = rows.iter().filter(|row| seen.insert(row.term.id)).collect();
+    let keyed = |value: &dyn Fn(&Term) -> Value| {
+        let entries = once
             .iter()
-            .map(|term| (Key::Int(int_key(term.id)), text(&value(term))));
+            .map(|row| (Key::Int(int_key(row.term.id)), value(&row.term)));
         Value::Array(entries.collect())
     };
+    let listed = |value: &dyn Fn(&TermOfObject) -> Value| list(once.iter().map(|row| value(row)));
     match args.fields {
-        Fields::All => list(terms.iter().map(|term| wp_term(taxonomy, term))),
-        Fields::Ids => list(terms.iter().map(|term| int(term.id))),
-        Fields::Names => list(terms.iter().map(|term| text(&term.name))),
-        Fields::Slugs => list(terms.iter().map(|term| text(&term.slug))),
-        Fields::IdName => keyed(|term| term.name.clone()),
-        Fields::IdSlug => keyed(|term| term.slug.clone()),
-        Fields::Count => Value::String(terms.len().to_string().into_bytes()),
+        Fields::All => listed(&|row| wp_term(&row.taxonomy, &row.term)),
+        Fields::Ids => listed(&|row| int(row.term.id)),
+        Fields::Names if formats => listed(&|row| Value::String(format_name(&row.term.name))),
+        Fields::Names => listed(&|row| text(&row.term.name)),
+        Fields::Slugs => listed(&|row| text(&row.term.slug)),
+        Fields::TaxonomyIds => listed(&|row| int(row.taxonomy_id)),
+        Fields::IdName => keyed(&|term| text(&term.name)),
+        Fields::IdSlug => keyed(&|term| text(&term.slug)),
+        Fields::IdParent => keyed(&|term| int(term.parent)),
+        Fields::AllWithObject => list(rows.iter().map(|row| {
+            let mut fields = wp_term(&row.taxonomy, &row.term);
+            if let Value::Array(fields) = &mut fields {
+                fields.push((Key::String(b"object_id".to_vec()), int(row.object)));
+            }
+            fields
+        })),
+        Fields::Count => Value::String(rows.len().to_string().into_bytes()),
+        Fields::Unknown => list([]),
     }
+}
+
+/// The name of the post format `slug` names, prefixed or not.
+fn format_name(slug: &[u8]) -> Vec<u8> {
+    post_format_string(slug).as_bytes().to_vec()
 }
 
 /// A term's ID as an array key.

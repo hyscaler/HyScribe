@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use hyscribe_model::{Post, PostQuery, Term};
+use hyscribe_model::{Post, PostQuery, Term, TermOfObject};
 use hyscribe_phpser::{Key, parse_str};
 
 use super::*;
@@ -2113,18 +2113,30 @@ impl Site for Shelf {
         id == 4
     }
 
-    /// A term named after each object asked for, in the order asked.
-    fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
-        let named = |id: &u64| term(*id, &format!("t{id}"));
-        let mut terms: Vec<Term> = query.objects.iter().map(named).collect();
-        // Only of a taxonomy, in the order asked, which a descending one reverses.
-        if query.taxonomy.is_empty() {
-            return Vec::new();
+    /// A term named after each object asked for, in the order asked, which a
+    /// descending one reverses; of several taxonomies the last one's, with
+    /// term 50 of the first for every object besides.
+    fn object_terms(&self, query: &hyscribe_model::TermQuery) -> Vec<TermOfObject> {
+        let row = |taxonomy: &str, object: u64, id: u64| TermOfObject {
+            taxonomy: taxonomy.into(),
+            taxonomy_id: id + 100,
+            object,
+            term: Term {
+                parent: id + 200,
+                ..term(id, &format!("t{id}"))
+            },
+        };
+        let last = query.taxonomies.last();
+        let own = last.unwrap_or(&query.taxonomy);
+        let mut rows: Vec<TermOfObject> = Vec::new();
+        for object in &query.objects {
+            rows.push(row(own, *object, *object));
+            rows.extend(last.map(|_| row(&query.taxonomy, *object, 50)));
         }
         if query.order.is_some_and(|(_, descending)| descending) {
-            terms.reverse();
+            rows.reverse();
         }
-        terms
+        rows
     }
 
     fn taxonomies(&self) -> &[crate::types::Taxonomy] {
@@ -2714,14 +2726,67 @@ fn the_terms_of_a_post_are_read_as_a_visitor_sees_it() {
     assert_eq!(slugs, Ok(array_of(vec![text("t1")])));
     let keyed = |value: Value, key: i64| Ok(Value::Array(vec![(Key::Int(key), value)]));
     let by_name = by(vec![id(1)], text("post_format"), fields("id=>name"));
+    assert_eq!(by_name, keyed(text(""), 1));
+    let by_name = by(vec![id(1)], text("category"), fields("id=>name"));
     assert_eq!(by_name, keyed(text("t1"), 1));
+    // The names of post formats are their labels, where PHP filters them.
+    let format_names = by(vec![id(1)], text("post_format"), fields("names"));
+    // A name of no format leaves an empty one, which is the standard one's.
+    assert_eq!(format_names, Ok(array_of(vec![text("Standard")])));
+    let formats = || array_of(vec![text("category"), text("post_format")]);
+    for asked in ["all", "all_with_object_id"] {
+        let Ok(Value::Array(terms)) = by(vec![id(1)], formats(), fields(asked)) else {
+            panic!("{asked}")
+        };
+        let names: Vec<_> = terms.iter().map(|(_, term)| term.get_str("name")).collect();
+        assert_eq!(names, [Some(&text("")), Some(&text("t50"))], "{asked}");
+    }
     let by_slug = by(vec![id(1)], text("category"), fields("id=>slug"));
     assert_eq!(by_slug, keyed(text("t1"), 1));
     let count = by(vec![id(1), id(9)], text("category"), fields("count"));
     assert_eq!(count, Ok(text("2")));
     let all = by(vec![id(1)], text("category"), None);
-    let one = crate::term_template::wp_term("category", &term(1, "t1"));
-    assert_eq!(all, Ok(array_of(vec![one])));
+    let own = |id: u64, taxonomy: &str| {
+        let own = Term {
+            parent: id + 200,
+            ..term(id, &format!("t{id}"))
+        };
+        crate::term_template::wp_term(taxonomy, &own)
+    };
+    assert_eq!(all, Ok(array_of(vec![own(1, "category")])));
+    let parent = by(vec![id(1)], text("category"), fields("id=>parent"));
+    assert_eq!(parent, keyed(id(201), 1));
+    let in_taxonomy = by(vec![id(1)], text("category"), fields("tt_ids"));
+    assert_eq!(in_taxonomy, Ok(array_of(vec![id(101)])));
+    for unknown in ["nope", ""] {
+        assert_eq!(by(vec![id(1)], text("category"), fields(unknown)), none);
+    }
+    // Of several taxonomies each term has its own, and one that two objects
+    // have is given once, but with its object or counted.
+    let both = || array_of(vec![text("category"), text("post_tag")]);
+    let several = by(vec![id(1), id(9)], both(), None);
+    let listed = vec![own(1, "post_tag"), own(50, "category"), own(9, "post_tag")];
+    assert_eq!(several, Ok(array_of(listed)));
+    let counted = by(vec![id(1), id(9)], both(), fields("count"));
+    assert_eq!(counted, Ok(text("4")));
+    let with_object = by(vec![id(1), id(9)], both(), fields("all_with_object_id"));
+    let of = |object: i64, term: Value| {
+        let Value::Array(mut fields) = term else {
+            panic!()
+        };
+        fields.push((key("object_id"), id(object)));
+        Value::Array(fields)
+    };
+    let rows = vec![
+        of(1, own(1, "post_tag")),
+        of(1, own(50, "category")),
+        of(9, own(9, "post_tag")),
+        of(9, own(50, "category")),
+    ];
+    assert_eq!(with_object, Ok(array_of(rows)));
+    let taxonomies = |count: usize| array_of(vec![text("category"); count]);
+    assert!(by(vec![id(1)], taxonomies(100), None).is_ok());
+    assert_eq!(by(vec![id(1)], taxonomies(101), None), Err(Unserved));
     assert_eq!(by(vec![id(1)], text("category"), fields("all")), all);
     // The order asked, ascending by default, and a taxonomy left out.
     let down = Some(map_of(&[
@@ -2750,6 +2815,10 @@ fn the_terms_of_a_post_are_read_as_a_visitor_sees_it() {
     assert_eq!(by(vec![], text("category"), None), none);
     assert_eq!(by(vec![id(1)], text(""), None), none);
     assert_eq!(by(vec![id(1)], text("0"), fields("count")), Ok(text("0")));
+    assert_eq!(
+        by(vec![id(1)], array_of(vec![text("")]), None),
+        Err(Unserved)
+    );
     assert_eq!(by(vec![id(1)], Value::Null, None), none);
     // An object ID that is a number or a string, not a list.
     let single = get("wp_get_object_terms", &[id(1), text("category"), text("")]);
@@ -2777,19 +2846,11 @@ fn the_terms_of_a_post_are_read_as_a_visitor_sees_it() {
     for (taxonomy, args) in [
         (text("nav_menu"), None),
         (text("nope"), None),
-        (array_of(vec![text("category"), text("post_tag")]), None),
+        (array_of(vec![text("category"), text("nope")]), None),
         (array_of(vec![id(1)]), None),
         (id(1), None),
         (text("category"), Some(id(3))),
         (text("category"), Some(map_of(&[("hide_empty", id(0))]))),
-        (
-            text("category"),
-            Some(map_of(&[("fields", text("all_with_object_id"))])),
-        ),
-        (
-            text("category"),
-            Some(map_of(&[("fields", array_of(vec![]))])),
-        ),
         (
             text("category"),
             Some(map_of(&[("orderby", text("term_order"))])),

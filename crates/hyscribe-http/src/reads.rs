@@ -14,7 +14,8 @@ use std::sync::Arc;
 use hyscribe_db::DbError;
 use hyscribe_model::block_templates::RegisteredTemplate;
 use hyscribe_model::{
-    CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermQuery, User,
+    CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermOfObject,
+    TermQuery, User,
 };
 use hyscribe_phpser::Value;
 use hyscribe_render::outbound::{Get, Response};
@@ -581,6 +582,10 @@ impl RenderSite for Reads<'_> {
 
     fn term_query(&self, query: &TermQuery) -> Vec<Term> {
         self.wait(self.site.db.term_query(query))
+    }
+
+    fn object_terms(&self, query: &TermQuery) -> Vec<TermOfObject> {
+        self.wait(self.site.db.object_terms(query))
     }
 
     fn taxonomy_terms(&self, taxonomy: &str) -> Vec<Term> {

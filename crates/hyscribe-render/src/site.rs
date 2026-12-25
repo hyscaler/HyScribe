@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use hyscribe_model::{
-    CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermQuery,
-    User, Viewer,
+    CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermOfObject,
+    TermQuery, User, Viewer,
 };
 use hyscribe_phpser::{Key, Value};
 
@@ -225,6 +225,12 @@ pub trait Site {
     /// The terms `WP_Term_Query`'s SQL selects, in its order. Sites
     /// without term data have none.
     fn term_query(&self, _query: &TermQuery) -> Vec<Term> {
+        vec![]
+    }
+
+    /// The terms of the query's objects, a row for each object that has
+    /// one, in the query's order. Sites without term data have none.
+    fn object_terms(&self, _query: &TermQuery) -> Vec<TermOfObject> {
         vec![]
     }
 

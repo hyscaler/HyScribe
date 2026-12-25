@@ -1403,6 +1403,27 @@ fn own_types_answer_as_php() {
     );
 }
 
+/// The default install with `reference/rest/own-posts.sql`, the
+/// administrator holding `caps` as well.
+fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracle {
+    let mut content =
+        content::default_install_with(include_str!("../../../../reference/rest/own-posts.sql"));
+    let caps = std::iter::once("administrator")
+        .chain(caps.iter().copied())
+        .map(|cap| (Key::String(cap.as_bytes().to_vec()), Value::Bool(true)))
+        .collect();
+    content
+        .usermeta
+        .retain(|(user, name, _)| !(*user == 1 && name == "wp_capabilities"));
+    content
+        .usermeta
+        .push((1, "wp_capabilities".into(), encode(&Value::Array(caps))));
+    Oracle {
+        registered,
+        ..Oracle::over(Box::leak(Box::new(content)), pretty)
+    }
+}
+
 /// The post types of `reference/rest/own-posts.php` on `wp/v2/<rest_base>`
 /// answer as PHP does for a visitor and each role: the reads of items.
 #[test]
@@ -1438,24 +1459,7 @@ fn own_posts_answer_as_php() {
         "edit_private_tickets",
         "edit_published_tickets",
     ];
-    let over = |pretty| {
-        let mut content =
-            content::default_install_with(include_str!("../../../../reference/rest/own-posts.sql"));
-        let caps = std::iter::once("administrator")
-            .chain(caps)
-            .map(|cap| (Key::String(cap.as_bytes().to_vec()), Value::Bool(true)))
-            .collect();
-        content
-            .usermeta
-            .retain(|(user, name, _)| !(*user == 1 && name == "wp_capabilities"));
-        content
-            .usermeta
-            .push((1, "wp_capabilities".into(), encode(&Value::Array(caps))));
-        Oracle {
-            registered: registered.clone(),
-            ..Oracle::over(Box::leak(Box::new(content)), pretty)
-        }
-    };
+    let over = |pretty| posts_site(registered.clone(), &caps, pretty);
     let sites = (over(false), over(true));
     let types: Vec<hyscribe_render::types::PostType> = registered
         .iter()
@@ -1528,14 +1532,19 @@ fn own_posts_answer_as_php() {
 /// answer would hold them, so the request answers 501, not a 404 inside.
 #[test]
 fn embedding_own_terms_is_not_ported() {
-    let site = with(
+    let site = posts_site(
         vec![
-            taxonomy("ext_kind", &["ext_ticket"], r#"{"show_in_rest":true}"#),
+            taxonomy(
+                "ext_ticket_kind",
+                &["ext_ticket"],
+                r#"{"show_in_rest":true}"#,
+            ),
             post_type(
                 "ext_ticket",
-                r#"{"public":true,"show_in_rest":true,"taxonomies":["ext_kind"],"supports":["title"]}"#,
+                r#"{"public":true,"show_in_rest":true,"taxonomies":["ext_ticket_kind"],"supports":["title"]}"#,
             ),
         ],
+        &[],
         false,
     );
     let served = ask(

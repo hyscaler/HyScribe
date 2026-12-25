@@ -1615,3 +1615,20 @@ fn a_registration_is_kept_once() {
         Own::of("ext_other", &fields, Vec::new())
     ));
 }
+
+/// A type under another namespace is not served on `wp/v2`.
+#[test]
+fn a_type_of_another_namespace_is_not_on_wp_v2() {
+    let site = posts_site(
+        vec![post_type(
+            "ext_ticket",
+            r#"{"public":true,"show_in_rest":true,"rest_namespace":"shop/v1","rest_base":"orders","supports":["title"]}"#,
+        )],
+        &[],
+        false,
+    );
+    for route in ["/wp/v2/orders", "/wp/v2/orders/9801", "/wp/v2/ext_ticket"] {
+        let (status, _) = get(&site, "visitor", &format!("/?rest_route={route}"));
+        assert_eq!(status, 404, "{route}");
+    }
+}

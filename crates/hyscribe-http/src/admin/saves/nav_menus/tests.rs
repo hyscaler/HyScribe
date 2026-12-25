@@ -623,7 +623,7 @@ async fn pages_come_and_go_in_menus_as_php() {
     checked("page-added", prepare, async |writer, conn, state| {
         let page = state.more[0];
         written(writer, conn, async |write| {
-            wp_publish_post(write, &ctx(), page).await
+            wp_publish_post(write, &ctx(), page, None).await
         })
         .await;
     })

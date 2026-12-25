@@ -546,6 +546,7 @@ fn core_filter(
 }
 
 fn chain(state: &mut State, hook: String) -> Result<(u64, Vec<Link>), SdkError> {
+    within(MAX_NAME, "a hook name", &[&hook])?;
     if state.grants.is_sensitive(&hook) {
         state.grants.hook(&hook, true).map_err(denied)?;
     }
@@ -570,9 +571,16 @@ fn chain(state: &mut State, hook: String) -> Result<(u64, Vec<Link>), SdkError> 
             }
         }
     }
+    // Kept once a call however often it is asked for, and only with steps to run.
+    let known = |chain: &&Chain| chain.hook == hook && chain.steps == steps;
+    if let Some(chain) = state.chains.iter().find(known) {
+        return Ok((chain.token, links));
+    }
     state.next_token += 1;
     let token = state.next_token;
-    state.chains.push(Chain { token, hook, steps });
+    if !steps.is_empty() {
+        state.chains.push(Chain { token, hook, steps });
+    }
     Ok((token, links))
 }
 
@@ -590,6 +598,24 @@ fn run_step(
     crossed(&args.into_iter().next().unwrap_or_default())
 }
 
+/// The options and transients `init` reads, each kept once with its value for
+/// as long as the extension is loaded.
+const MAX_INIT_READS: usize = 1024;
+
+fn keep_read(state: &mut State, name: &str, read: InitRead) -> Result<(), SdkError> {
+    within(MAX_NAME, "the name of what init reads", &[name])?;
+    if state.init_reads.contains(&read) {
+        return Ok(());
+    }
+    if state.init_reads.len() >= MAX_INIT_READS {
+        return Err(SdkError::Invalid(format!(
+            "init reads at most {MAX_INIT_READS} options and transients"
+        )));
+    }
+    state.init_reads.push(read);
+    Ok(())
+}
+
 /// `get_option( $name )`; in `init`, from the site the extension loads
 /// on, the read kept so a change to the option loads it again, or none
 /// where it loads on no site.
@@ -601,8 +627,11 @@ fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError>
             let site = state.init_site.as_ref();
             let value = site.map(|site| site.get_option(name)).transpose();
             let value = value.map_err(failed)?.flatten();
-            let read = InitRead::Option(name.to_string(), value.clone());
-            state.init_reads.push(read);
+            keep_read(
+                state,
+                name,
+                InitRead::Option(name.to_string(), value.clone()),
+            )?;
             value
         }
     };
@@ -719,8 +748,8 @@ fn get_transient(
         .get_transient(&name, site)
         .map_err(failed)?;
     if matches!(state.phase, Phase::Init) {
-        let read = InitRead::Transient(name, site, value.clone());
-        state.init_reads.push(read);
+        let read = InitRead::Transient(name.clone(), site, value.clone());
+        keep_read(state, &name, read)?;
     }
     value.as_ref().map(crossed).transpose()
 }
@@ -1663,6 +1692,16 @@ fn bounded(url: &str) -> Result<(), SdkError> {
     match url.len() > MAX_URL {
         true => Err(SdkError::Invalid("a URL is at most 8 KiB".into())),
         false => Ok(()),
+    }
+}
+
+/// The address `add_query_arg()` or `remove_query_arg()` changes by `keys`
+/// keys: each key walks the whole address, so both are bounded.
+fn query_address(keys: usize, uri: Vec<u8>) -> Result<Vec<u8>, SdkError> {
+    listed(keys, "the keys of a query")?;
+    match uri.len() > MAX_URL {
+        true => Err(SdkError::Invalid("a URL is at most 8 KiB".into())),
+        false => Ok(uri),
     }
 }
 
@@ -3507,6 +3546,31 @@ fn sited<T>(state: &State, register: impl FnOnce() -> Result<T, SdkError>) -> Re
     )))
 }
 
+/// The most a request keeps of an extension's calls about scripts and styles
+/// (inline code, localized data, handles), and the least one call counts as.
+const MAX_ASSET_CODE: usize = 2 << 20;
+const ASSET_CALL: usize = 1 << 10;
+
+/// Counts `texts`, which the page or screen keeps until it is printed.
+fn asset_code(state: &State, texts: &[&str]) -> Result<(), SdkError> {
+    let size = texts.iter().map(|text| text.len()).sum::<usize>();
+    let size = size.max(ASSET_CALL);
+    let held = state.asset_code.load(Ordering::Relaxed);
+    if held.saturating_add(size) > MAX_ASSET_CODE {
+        return Err(SdkError::Invalid(format!(
+            "a request takes at most {MAX_ASSET_CODE} bytes of script and style calls, each counted as at least {ASSET_CALL}"
+        )));
+    }
+    state.asset_code.store(held + size, Ordering::Relaxed);
+    Ok(())
+}
+
+/// The request's site, for a call about scripts and styles of `texts`.
+fn asset_site<'s>(state: &'s State, texts: &[&str]) -> Result<&'s Arc<dyn Site>, SdkError> {
+    let site = state.site()?;
+    asset_code(state, texts).map(|()| site)
+}
+
 /// Whether the refusal of a list is the first, which the log says once.
 fn first_refusal(capped: &mut bool) -> bool {
     !std::mem::replace(capped, true)
@@ -4346,6 +4410,11 @@ type ModuleArgs = (
 /// falls back to it).
 fn register_module(state: &State, args: ModuleArgs) -> Result<(), SdkError> {
     let (id, src, deps, version, in_footer, fetchpriority) = args;
+    let named = deps.iter().map(|(dep, _)| dep.as_str());
+    let texts: Vec<&str> = named
+        .chain([id.as_str(), &src, version.as_deref().unwrap_or_default()])
+        .collect();
+    asset_code(state, &texts)?;
     if id.is_empty() || id.starts_with("@wordpress/") {
         return Err(SdkError::Invalid(format!(
             "{id} is not an id an extension registers a script module under"
@@ -4973,6 +5042,7 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
         // `add_query_arg( $args, $uri )`: each key's value, or none to
         // remove it, as an object or a list of pairs.
         ("add_query_arg", [Value::Array(pairs), uri]) => {
+            let uri = query_address(pairs.len(), text(uri)?)?;
             let pairs: Vec<(Vec<u8>, Option<Vec<u8>>)> = pairs
                 .iter()
                 .map(|(key, value)| {
@@ -4988,12 +5058,13 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
                 .iter()
                 .map(|(key, value)| (key.as_slice(), value.as_deref()))
                 .collect();
-            Ok(Value::String(add_query_arg(&pairs, &text(uri)?)))
+            Ok(Value::String(add_query_arg(&pairs, &uri)))
         }
         ("remove_query_arg", [Value::Array(keys), uri]) => {
+            let uri = query_address(keys.len(), text(uri)?)?;
             let keys: Vec<Vec<u8>> = keys.iter().map(|(_, key)| key.to_php_string()).collect();
             let keys: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
-            Ok(Value::String(remove_query_arg(&keys, &text(uri)?)))
+            Ok(Value::String(remove_query_arg(&keys, &uri)))
         }
         // `check_admin_referer()`'s nonce is its argument's alone.
         ("check_admin_referer", [action, arg]) => {
@@ -5976,6 +6047,13 @@ pub(crate) fn field_rows(registered: &Registrations, page: &str, section: &str) 
 
 /// An asset helper of SDK 0.8 on the request's site.
 fn asset_call(state: &State, call: AssetCall) -> Result<Value, SdkError> {
+    match &call {
+        AssetCall::Localize(handle, name, l10n) => asset_code(state, &[handle, name, l10n]),
+        AssetCall::Dequeue(_, handle) | AssetCall::Deregister(_, handle) => {
+            asset_code(state, &[handle])
+        }
+        AssetCall::Is(_, handle, status) => asset_code(state, &[handle, status]),
+    }?;
     state.site()?.asset_call(&call).map_err(failed)
 }
 
@@ -6244,21 +6322,21 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 result_val(register_asset(state, asset(params)).map(|()| None))
             }),
             func_wrap "enqueue" => |cx: Cx<'_>, (kind, handle): (AssetKind, String)| {
-                let site = cx.data().site();
+                let site = asset_site(cx.data(), &[&handle]);
                 answer(site.and_then(|site| site.enqueue(kind, &handle).map_err(failed)))
             },
             func_wrap "add-inline" => |cx: Cx<'_>, (kind, handle, data, before): (AssetKind, String, String, bool)| {
-                let site = cx.data().site();
+                let site = asset_site(cx.data(), &[&handle, &data]);
                 answer(site.and_then(|site| site.add_inline(kind, &handle, &data, before).map_err(failed)))
             },
         }),
         interface!(linker, "assets", 5, {
             func_wrap "add-data" => |cx: Cx<'_>, (kind, handle, key, value): (AssetKind, String, String, String)| {
-                let site = cx.data().site();
+                let site = asset_site(cx.data(), &[&handle, &key, &value]);
                 answer(site.and_then(|site| site.add_asset_data(kind, &handle, (&key, &value)).map_err(failed)))
             },
             func_wrap "set-script-translations" => |cx: Cx<'_>, (handle, domain, path): (String, String, Option<String>)| {
-                let site = cx.data().site();
+                let site = asset_site(cx.data(), &[&handle]);
                 answer(site.and_then(|site| site.set_script_translations(&handle, &domain, path.as_deref()).map_err(failed)))
             },
         }),
@@ -6279,7 +6357,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "assets", 8, {
             func_wrap "register-module" => |cx: Cx<'_>, args| answer(register_module(cx.data(), args)),
             func_wrap "enqueue-module" => |cx: Cx<'_>, (id,): (String,)| {
-                let site = cx.data().site();
+                let site = asset_site(cx.data(), &[&id]);
                 answer(site.and_then(|site| site.enqueue_script_module(&id).map_err(failed)))
             },
         }),

@@ -46,7 +46,7 @@ pub(crate) async fn update_term_count(
     tt_ids: &[u64],
     taxonomy: &str,
 ) -> Result<(), DbError> {
-    post_count(write, tt_ids, Taxonomy::counted(taxonomy)).await
+    post_count(write, tt_ids, &Taxonomy::counted(taxonomy)).await
 }
 
 /// Why a count failed: the database, or an `update_count_callback` that did
@@ -121,9 +121,14 @@ pub async fn wp_update_post_term_count(
 }
 
 /// `_update_post_term_count()` of `tt_ids`: the published posts of `types`.
-async fn post_count(write: &mut Write<'_>, tt_ids: &[u64], types: &[&str]) -> Result<(), DbError> {
+async fn post_count(
+    write: &mut Write<'_>,
+    tt_ids: &[u64],
+    types: &[String],
+) -> Result<(), DbError> {
+    let types: Vec<&str> = types.iter().map(String::as_str).collect();
     for &tt_id in tt_ids {
-        let count = write.term_post_count(tt_id, &["publish"], types).await?;
+        let count = write.term_post_count(tt_id, &["publish"], &types).await?;
         write.set_term_count(tt_id, count).await?;
     }
     Ok(())

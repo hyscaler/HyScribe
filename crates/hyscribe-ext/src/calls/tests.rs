@@ -5130,3 +5130,178 @@ fn post_type_support_is_for_the_extension_s_own_types() {
     assert_eq!(call(state, "t", "title", Change::Add), Ok(()));
     assert!(state.registered.post_types.is_empty());
 }
+
+/// The memory limit holds for all of a store's memories together, and the
+/// table limit for all of its tables.
+#[test]
+fn memories_and_tables_are_bounded_together() {
+    use wasmtime::ResourceLimiter;
+    let mut store = in_init();
+    let state = store.data_mut();
+    let half = 1 << 19;
+    assert!(state.memory_growing(0, half, None).unwrap());
+    assert!(!state.memory_growing(0, half + 1, None).unwrap());
+    assert!(state.over);
+    // The refused one holds nothing, and a memory that grows counts once.
+    assert!(state.memory_growing(0, half / 2, None).unwrap());
+    assert!(!state.over);
+    assert!(state.memory_growing(half / 2, half, None).unwrap());
+    assert!(!state.memory_growing(half, half + 1, None).unwrap());
+    assert!(state.table_growing(0, 6000, None).unwrap());
+    assert!(!state.table_growing(0, 4001, None).unwrap());
+    assert!(state.table_growing(6000, 10_000, None).unwrap());
+    assert!(!state.table_growing(0, 1, None).unwrap());
+    let counts = (state.instances(), state.tables(), state.memories());
+    assert_eq!(counts, (256, 256, 16));
+}
+
+/// A chain is kept once a call however often it is asked for, one with no
+/// step of others not at all, and its hook's name is bounded.
+#[test]
+fn chains_are_kept_once() {
+    let loaded = crate::tests::load(&["ext", "ext-b"], crate::Limits::default()).unwrap();
+    let request = loaded.request(&crate::tests::TestSite::new());
+    let (mut store, _own, site) = live_store(crate::Grants::default());
+    let state = store.data_mut();
+    state.phase = Phase::Live {
+        site,
+        shared: Arc::downgrade(&request.0),
+        me: 0,
+    };
+    let (token, links) = chain(state, "ext_chain".into()).unwrap();
+    assert_eq!(chain(state, "ext_chain".into()), Ok((token, links)));
+    assert_eq!(state.chains.len(), 1);
+    let (other, _) = chain(state, "ext_action".into()).unwrap();
+    assert_ne!(other, token);
+    assert_eq!(state.chains.len(), 2);
+    assert_eq!(
+        chain(state, "none".into()).map(|(_, links)| links.len()),
+        Ok(0)
+    );
+    assert_eq!(
+        chain(state, "x".repeat(256)).map(|(_, links)| links.len()),
+        Ok(0)
+    );
+    assert_eq!(state.chains.len(), 2);
+    let long = SdkError::Invalid("a hook name is at most 256 bytes".into());
+    assert_eq!(chain(state, "x".repeat(257)), Err(long));
+    // Removing a callback between others' steps changes the chain's steps, so
+    // asking again keeps a new token instead of returning the old steps.
+    let hooks = request.0.extensions.list()[0].hooks();
+    let own = |h: &&Hook| h.hook == "ext_chain" && h.priority == 20;
+    let second = hooks.iter().find(own).unwrap();
+    assert!(remove(state, ("ext_chain".into(), second.callback, 20)));
+    let (merged, links) = chain(state, "ext_chain".into()).unwrap();
+    assert_ne!(merged, token);
+    assert_eq!(links.len(), 2);
+    assert_eq!(state.chains.len(), 3);
+    assert_eq!(chain(state, "ext_chain".into()), Ok((merged, links)));
+    assert_eq!(state.chains.len(), 3);
+    let arg = (crate::value::Kind::Text, 0, 0.0, "x".to_string());
+    let ran = run_step(state, (merged, 0, vec![arg])).unwrap();
+    assert_eq!(ran.3, "x1@ext-b2@ext-b");
+}
+
+#[test]
+fn a_read_of_init_is_kept_once_and_bounded() {
+    let mut store = granted_in_init();
+    let state = store.data_mut();
+    let read = |n: usize| InitRead::Option(format!("o{n}"), None);
+    for n in 0..1024 {
+        assert_eq!(keep_read(state, "o", read(n)), Ok(()));
+        assert_eq!(keep_read(state, "o", read(n)), Ok(()));
+    }
+    assert_eq!(state.init_reads.len(), 1024);
+    let full = SdkError::Invalid("init reads at most 1024 options and transients".into());
+    assert_eq!(keep_read(state, "o", read(1024)), Err(full));
+    assert_eq!(keep_read(state, "o", read(1023)), Ok(()));
+    let long = SdkError::Invalid("the name of what init reads is at most 256 bytes".into());
+    assert_eq!(keep_read(state, &"o".repeat(257), read(0)), Err(long));
+}
+
+#[test]
+fn the_keys_and_the_address_of_a_query_are_bounded() {
+    let store = in_init();
+    let get = |name: &str, keys: usize, uri: usize| {
+        let keys = (0..keys).map(|n| (Key::Int(n as i64), Value::Int(1)));
+        let args = vec![Value::Array(keys.collect()), Value::String(vec![b'a'; uri])];
+        context_get(store.data(), name.into(), args).map(drop)
+    };
+    let keys = || SdkError::Invalid("the keys of a query holds at most 256 entries".into());
+    let address = || SdkError::Invalid("a URL is at most 8 KiB".into());
+    for name in ["add_query_arg", "remove_query_arg"] {
+        assert_eq!(get(name, 256, 8192), Ok(()), "{name}");
+        assert_eq!(get(name, 257, 1), Err(keys()), "{name}");
+        assert_eq!(get(name, 1, 8193), Err(address()), "{name}");
+    }
+}
+
+/// A request takes 2 MiB of calls about scripts and styles from an
+/// extension, a short one counted as 1 KiB.
+#[test]
+fn asset_calls_are_bounded_together() {
+    let (store, _request, _) = live_store(crate::Grants::default());
+    let state = store.data();
+    let held = || state.asset_code.load(Ordering::Relaxed);
+    let is = || AssetCall::Is(AssetKind::Script, "h".into(), "enqueued".into());
+    assert!(asset_call(state, is()).is_ok());
+    assert_eq!(held(), 1024);
+    let code = "x".repeat((2 << 20) - 2048 - 1);
+    assert!(asset_site(state, &["h", &code]).is_ok());
+    assert_eq!(held(), (2 << 20) - 1024);
+    let full = || {
+        SdkError::Invalid("a request takes at most 2097152 bytes of script and style calls, each counted as at least 1024".into())
+    };
+    assert_eq!(asset_code(state, &[&"x".repeat(1025)]), Err(full()));
+    assert_eq!(asset_code(state, &["x"]), Ok(()));
+    let script = || (AssetKind::Script, "h".to_string());
+    let (kind, handle) = script();
+    assert_eq!(
+        asset_call(state, AssetCall::Dequeue(kind, handle)),
+        Err(full())
+    );
+    let (kind, handle) = script();
+    assert_eq!(
+        asset_call(state, AssetCall::Deregister(kind, handle)),
+        Err(full())
+    );
+    assert_eq!(asset_call(state, is()), Err(full()));
+    assert_eq!(localize(state, "h".into(), "n".into(), "{}"), Err(full()));
+    let module = (
+        "m".into(),
+        String::new(),
+        Vec::new(),
+        None,
+        false,
+        String::new(),
+    );
+    assert_eq!(register_module(state, module), Err(full()));
+    assert_eq!(asset_site(state, &["h"]).err(), Some(full()));
+}
+
+/// A module's dependencies and version count with its name.
+#[test]
+fn a_script_module_counts_all_its_texts() {
+    let (store, _request, _) = live_store(crate::Grants::default());
+    let deps = vec![("d".repeat(1000), false), ("e".repeat(1000), true)];
+    let version = Some("1".repeat(48));
+    let module = (
+        "m".into(),
+        "a.js".into(),
+        deps,
+        version,
+        false,
+        String::new(),
+    );
+    assert_eq!(register_module(store.data(), module), Ok(()));
+    assert_eq!(store.data().asset_code.load(Ordering::Relaxed), 2053);
+}
+
+#[test]
+fn an_error_of_a_guest_is_cut_between_characters() {
+    assert_eq!(crate::request::cut("é".repeat(2048)).len(), 4096);
+    assert_eq!(
+        crate::request::cut(format!("x{}", "é".repeat(2048))).len(),
+        4095
+    );
+}

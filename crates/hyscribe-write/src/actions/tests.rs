@@ -456,7 +456,7 @@ async fn act(
             "page-delete" => wp_delete_post(write, ctx, 2, true).await.map(drop),
             "page-delete-children" => wp_delete_post(write, ctx, 2, true).await.map(drop),
             "post-delete-revisions" => wp_delete_post(write, ctx, 1, true).await.map(drop),
-            "post-publish-future" => wp_publish_post(write, ctx, state).await,
+            "post-publish-future" => wp_publish_post(write, ctx, state, None).await,
             "post-delete-trashed" => wp_delete_post(write, ctx, 1, true).await.map(drop),
             "post-trash" => wp_trash_post(write, ctx, 1).await.map(drop),
             "post-delete" => wp_delete_post(write, ctx, 1, true).await.map(drop),
@@ -1411,7 +1411,7 @@ async fn menu_side_effects_run_at_priority_ten() {
     let added = MenuHooks::new("transition_post_status", page, None);
     let dispatch: Arc<dyn Dispatch> = added.clone();
     hooks::within(Some(dispatch), async {
-        wp_publish_post(&mut write, &ctx, page).await.unwrap();
+        wp_publish_post(&mut write, &ctx, page, None).await.unwrap();
     })
     .await;
     assert_eq!(

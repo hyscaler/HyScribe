@@ -8706,3 +8706,26 @@ async fn a_classic_theme_s_global_styles_are_cached_unless_the_hooks_are_attache
         assert_eq!(stored, cached, "{state}");
     }
 }
+
+/// A panic between [`Theme::begin_request`] and its end still ends the
+/// page: the guard drops it as the task unwinds, so the page and the site
+/// it held go with the request instead of staying held by the cycle of
+/// the page, the site and the theme's own running extensions.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panicking_request_frees_the_site_its_page_held() {
+    let (site, request) = hello_page("/").await;
+    let weak = Arc::downgrade(&site);
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ended = theme.ended();
+            theme.begin_request((&site, &request), None);
+            panic!("a call of the page fails the request")
+        }));
+        assert!(caught.is_err());
+        drop(site);
+        assert!(weak.upgrade().is_none());
+    })
+    .await
+    .unwrap();
+}

@@ -11,6 +11,7 @@ use super::*;
 use crate::admin_bar::Browser;
 use hyscribe_testkit::{hs_admin_page, unhex};
 
+use crate::menu::MenuUser;
 use crate::page::{PageSite, text};
 use crate::tests::{BROWSER, Role, first_difference};
 
@@ -35,10 +36,11 @@ fn kept(value: &[u8]) -> String {
 
 /// The site and browser of a case, named after its role or browser, and
 /// `-tt4` or `-tt3` for another embedded theme active, `-boxes` for the
-/// plugin's meta boxes and `-boxesorder` for those the user ordered and closed.
+/// plugin's meta boxes, `-boxesorder` for those the user ordered and closed
+/// and `-own` for the plugin's post types.
 fn site_of(case: &str) -> (Role, &'static Browser<'static>) {
     let (case, theme) = match case.rsplit_once('-') {
-        Some((case, theme @ ("tt4" | "tt3" | "boxes" | "boxesorder"))) => (case, theme),
+        Some((case, theme @ ("tt4" | "tt3" | "boxes" | "boxesorder" | "own"))) => (case, theme),
         _ => (case, ""),
     };
     let (role, browser) = match case.rsplit('-').next().unwrap_or_default() {
@@ -55,7 +57,7 @@ fn site_of(case: &str) -> (Role, &'static Browser<'static>) {
 fn uri_of(post: &Post) -> String {
     match (post.status.as_str(), post.post_type.as_str()) {
         ("auto-draft", "post") => "/hs-admin/post-new".into(),
-        ("auto-draft", _) => "/hs-admin/post-new?post_type=page".into(),
+        ("auto-draft", kind) => format!("/hs-admin/post-new?post_type={kind}"),
         _ => format!("/hs-admin/post?post={}&action=edit", post.id),
     }
 }
@@ -81,10 +83,19 @@ fn editor_parts(case: &str, post: &Post) -> Vec<(String, String)> {
         parts.push((part, kept(&json_hex_tag(value))));
     }
     let pieces: [(&str, Value); 4] = [
-        ("edits", form::initial_edits(post)),
+        (
+            "edits",
+            form::initial_edits(&form::kind_of(&site, post), post),
+        ),
         ("categories", blocks::block_categories()),
         ("bindings", blocks::bindings_sources(site.active_theme())),
-        ("blocks", blocks::server_block_settings(site.active_theme())),
+        (
+            "blocks",
+            blocks::server_block_settings(
+                site.active_theme(),
+                variations::own_variations(&site).as_ref(),
+            ),
+        ),
     ];
     for (part, value) in pieces {
         parts.push((part.into(), kept(&json_hex_tag(&value))));
@@ -95,18 +106,34 @@ fn editor_parts(case: &str, post: &Post) -> Vec<(String, String)> {
     parts
 }
 
-/// The golden's cases, each with its parts but the page's handles.
-fn golden_cases() -> Vec<(&'static str, Vec<(String, String)>)> {
-    let golden = include_str!("../../tests/golden/post-editor.tsv");
-    let mut cases: Vec<(&str, Vec<(String, String)>)> = Vec::new();
-    for line in golden.lines() {
+/// The parts of a case, but the page's handles.
+type Parts = Vec<(String, String)>;
+
+/// The cases of the golden `file`, those of its refusals left out.
+fn cases_of(file: &str) -> Vec<(&str, Parts)> {
+    let mut cases: Vec<(&str, Parts)> = Vec::new();
+    for line in file.lines() {
         let f: Vec<&str> = line.splitn(3, '\t').collect();
+        if f[1] == "refused" {
+            continue;
+        }
         match cases.last_mut() {
             Some((case, parts)) if *case == f[0] => parts.push((f[1].into(), f[2].into())),
             _ => cases.push((f[0], vec![(f[1].into(), f[2].into())])),
         }
     }
     cases
+}
+
+const OWN: &str = include_str!("../../tests/golden/post-editor-own.tsv");
+
+/// The cases of both goldens, those of an extension's types ending in `-own`.
+fn golden_cases() -> Vec<(String, Parts)> {
+    let core = cases_of(include_str!("../../tests/golden/post-editor.tsv"));
+    let core = core.into_iter().map(|(case, parts)| (case.into(), parts));
+    let own = cases_of(OWN).into_iter();
+    core.chain(own.map(|(case, parts)| (format!("{case}-own"), parts)))
+        .collect()
 }
 
 /// The post of a case: its type and ID, new or published.
@@ -117,7 +144,16 @@ fn post_of(case: &str, post: &str) -> Post {
     } else {
         "publish"
     };
+    let status = match id {
+        "9803" => "draft",
+        "9805" => "private",
+        _ => status,
+    };
     let (title, name): (&[u8], &[u8]) = match id {
+        "9801" => (b"Ticket one", b"ticket-one"),
+        "9803" => (b"Ticket draft", b""),
+        "9805" => (b"Ticket private", b"ticket-private"),
+        "9811" => (b"Lease child", b"lease-child"),
         "1" => (b"Hello world!", b"hello-world"),
         "2" => (b"Sample Page", b"sample-page"),
         _ => (b"", b""),
@@ -182,7 +218,7 @@ fn editor_pieces_are_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(cases.len(), 16 + 7);
+    assert_eq!(cases.len(), 16 + 7 + 8);
 }
 
 /// The page of each case of `post-editor.tsv`, its preloads' data left
@@ -190,7 +226,7 @@ fn editor_pieces_are_php_s() {
 #[test]
 fn editor_pages_are_php_s() {
     let mut failures = Vec::new();
-    for (case, php) in golden_cases() {
+    for (case, php) in &golden_cases() {
         let part = |name: &str| php.iter().find(|(p, _)| p == name).unwrap().1.clone();
         let post = post_of(case, &php[0].1);
         let (site, browser) = site_of(case);
@@ -220,7 +256,13 @@ fn editor_pages_are_php_s() {
             .split("/wp/v2/global-styles/")
             .nth(1)
             .and_then(|rest| rest.split(['?', ' ']).next()?.parse().ok());
-        let paths = page::preload_paths(&post, styles.unwrap(), edit_theme, site.theme_slug());
+        let paths = page::preload_paths(
+            &post,
+            &MenuUser::own_types(&site),
+            styles.unwrap(),
+            edit_theme,
+            site.theme_slug(),
+        );
         let paths: Vec<String> = paths.iter().map(|(m, p)| format!("{m} {p}")).collect();
         // PHP leaves out what it refuses: the settings for all but administrators.
         let kept: Vec<&String> = paths
@@ -342,7 +384,9 @@ fn a_draft_s_page() {
     let canonical = format!("{}{uri}", crate::tests::SITE);
     let request = crate::tests::request(&canonical, &uri, browser);
     let html = page::editor_page(&site, &editing, &Value::Null, &request).unwrap();
-    assert!(html.contains(">Preview Post</a>"));
+    // `wp_admin_bar_edit_menu()` names a draft's preview as a post's view.
+    let preview = "<li role='group' id='wp-admin-bar-preview'>";
+    assert!(html.contains(preview) && html.contains("target='wp-preview-1'>View Post</a>"));
     // A new post's stored title, "Auto Draft", is not the page's.
     let new = Post {
         status: "auto-draft".into(),
@@ -366,14 +410,14 @@ fn a_draft_s_page() {
     let request = crate::tests::request(&canonical, &uri, &isolated);
     let html = page::editor_page(&site, &editing, &Value::Null, &request).unwrap();
     assert!(html.contains("media-upload-pipeline-js-before"));
-    let paths = page::preload_paths(&draft, 6, true, "twentytwentyfive");
+    let paths = page::preload_paths(&draft, &[], 6, true, "twentytwentyfive");
     assert_eq!(paths.len(), 26);
     // 7.2 no longer preloads the author's user.
     let authored = Post {
         author: 3,
         ..draft.clone()
     };
-    let paths = page::preload_paths(&authored, 6, true, "twentytwentyfive");
+    let paths = page::preload_paths(&authored, &[], 6, true, "twentytwentyfive");
     assert!(
         paths
             .iter()
@@ -403,7 +447,7 @@ fn entity_paths_follow_php_7_2() {
         post_type: "page".into(),
         ..Post::default()
     };
-    let paths = page::preload_paths(&page, 4, true, "twentytwentyfive");
+    let paths = page::preload_paths(&page, &[], 4, true, "twentytwentyfive");
     let tail: Vec<&str> = paths
         .iter()
         .map(|(_, path)| path.as_str())
@@ -513,4 +557,49 @@ fn canvas_assets_join_resolved_assets() {
     let editor = styles.find("ext-canvas-editor-css").unwrap();
     assert!(common < editor, "{styles}");
     assert!(scripts.contains("ext-canvas-script-js"), "{scripts}");
+}
+
+/// PHP's refusals of the plugin's types, and the editor HyScribe lacks.
+#[test]
+fn an_extension_s_types_are_refused_as_in_php() {
+    let mut refused = 0;
+    for line in OWN.lines().filter(|line| line.contains("\trefused\t")) {
+        let f: Vec<&str> = line.split('\t').collect();
+        let (case, role) = f[0].rsplit_once('-').unwrap();
+        let screen = match case {
+            "new-ticket" => "post-new.php?post_type=ext_ticket",
+            "edit-ticket" => "post.php?post=9801&action=edit",
+            "edit-trashed" => "post.php?post=9806&action=edit",
+            "new-closed" => "post-new.php?post_type=ext_closed",
+            _ => "post.php?post=9815&action=edit",
+        };
+        let ours = super::tests::answer("e5own", role, screen).unwrap_or_default();
+        let php = String::from_utf8(unhex(f[2])).unwrap();
+        assert!(
+            ours == php,
+            "{case} {role}: {}",
+            first_difference(&php, &ours)
+        );
+        refused += 1;
+    }
+    assert_eq!(refused, 7);
+    let site = Role("e5own:administrator");
+    let new = target(&site, "post-new.php", "post_type=ext_lease");
+    assert_eq!(new, Some(Target::New("ext_lease".into())));
+    let edit = target(&site, "post.php", "post=9801&action=edit");
+    assert!(matches!(edit, Some(Target::Edit(post)) if post.id == 9801));
+    // Neither a type without a screen nor one with the classic editor.
+    for kind in ["ext_closed", "ext_off"] {
+        assert_eq!(
+            target(&site, "post-new.php", &format!("post_type={kind}")),
+            None
+        );
+    }
+    let classic = Role("own:administrator");
+    assert_eq!(target(&classic, "post-new.php", "post_type=ext_item"), None);
+    // A type's own registration counts, not another's.
+    let mixed = Role("mixed:administrator");
+    assert_eq!(target(&mixed, "post-new.php", "post_type=ext_item"), None);
+    let sheet = target(&mixed, "post-new.php", "post_type=ext_sheet");
+    assert_eq!(sheet, Some(Target::New("ext_sheet".into())));
 }

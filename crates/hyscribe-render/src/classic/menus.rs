@@ -7,9 +7,11 @@
 use hyscribe_model::hooks::{apply_filters_among, has_filter};
 use hyscribe_phpser::{Key, Value, absint, parse_str};
 
+use super::terms::compat;
 use super::{Classic, Scope, Unserved};
 use crate::archives::{ArchiveArgs, Format};
 use crate::blocks::is_pcre_space;
+use crate::navigation::wp_term;
 use crate::pages::{get, list_pages, named, parse_args, text_of, wp_page_menu};
 use crate::template::Renderer;
 use crate::term_template::{TermArgs, keyed_terms};
@@ -228,36 +230,13 @@ impl Classic {
             },
         );
         args.clear();
-        let key = |name: &str| Key::String(name.as_bytes().to_vec());
-        let int = |n: u64| Value::Int(n.cast_signed());
         let terms = found.iter().enumerate().map(|(at, (kept, term))| {
             // Whole terms keep the gaps of the ones dropped.
             let at = if fields == 0 { *kept } else { at };
             let entry = match fields {
-                1 => int(term.id),
+                1 => Value::Int(term.id.cast_signed()),
                 2 => text(&term.name),
-                _ => {
-                    let parts = [
-                        ("term_id", int(term.id)),
-                        ("name", text(&term.name)),
-                        ("slug", text(&term.slug)),
-                        ("taxonomy", text(taxonomy.as_bytes())),
-                        ("description", text(&term.description)),
-                        ("parent", int(term.parent)),
-                        ("count", int(term.count)),
-                        ("filter", text(b"raw")),
-                        ("cat_ID", int(term.id)),
-                        ("category_count", int(term.count)),
-                        ("category_description", text(&term.description)),
-                        ("cat_name", text(&term.name)),
-                        ("category_nicename", text(&term.slug)),
-                        ("category_parent", int(term.parent)),
-                    ];
-                    Value::Object {
-                        class: b"WP_Term".to_vec(),
-                        properties: parts.map(|(name, value)| (key(name), value)).into(),
-                    }
-                }
+                _ => compat(wp_term(&taxonomy, term)),
             };
             (Key::Int(at as i64), entry)
         });

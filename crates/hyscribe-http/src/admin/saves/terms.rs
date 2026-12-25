@@ -46,6 +46,17 @@ impl Written {
     }
 }
 
+/// A taxonomy an extension registered, as the writes of its terms take it.
+pub(crate) fn taken(screen: &TaxonomyScreen) -> Registered {
+    Registered {
+        name: screen.name.clone(),
+        hierarchical: screen.hierarchical,
+        object_types: screen.object_types.clone(),
+        default_term: screen.default_term,
+        counter: screen.counter.clone(),
+    }
+}
+
 /// The taxonomy `name`, if the admin lists it and hyscribe-write writes its
 /// terms: core's categories and tags, or one of `own` with a screen.
 fn written(
@@ -59,15 +70,7 @@ fn written(
         _ => own
             .iter()
             .find(|screen| screen.name.as_bytes() == name)
-            .map(|screen| {
-                Written::Own(Registered {
-                    name: screen.name.clone(),
-                    hierarchical: screen.hierarchical,
-                    object_types: screen.object_types.clone(),
-                    default_term: screen.default_term,
-                    counter: screen.counter.clone(),
-                })
-            }),
+            .map(|screen| Written::Own(taken(screen))),
     };
     taxonomy
         .zip(Listed::for_screen(name, own, post_type))

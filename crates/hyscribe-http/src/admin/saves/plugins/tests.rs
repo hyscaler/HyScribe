@@ -3195,7 +3195,7 @@ async fn an_extension_s_unread_tickets_are_refused_over_the_real_site() {
         include_str!("../../../../../../reference/rest/users.sql"),
         grant.as_str(),
         posts,
-        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_screens', '1', 'off');",
+        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_screens', 'terms', 'off');",
     ]
     .join("\n");
     let mut conn = crate::admin::media::tests::connect(&config).await;

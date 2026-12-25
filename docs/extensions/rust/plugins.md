@@ -1,5 +1,7 @@
 # Writing a HyScribe plugin in Rust
 
+New to HyScribe? [Your first plugin](first-plugin.md) is shorter.
+
 This guide builds one complete plugin, `hyscribe-hello`, from an empty folder to an installed, activated and tested extension. It has a content filter, a shortcode, a settings page, REST routes and a small table of its own. Every code sample here is from that plugin, and every step was run: the plugin was built for `wasm32-wasip2`, packaged, installed into a HyScribe built from this repository over the default install fixture, activated, and each feature was checked over HTTP. The full source is in the [appendix](#appendix-the-full-source-of-hyscribe-hello).
 
 You should know how WordPress plugins work and a little Rust. The SDK keeps WordPress's function names and argument order, so most calls will look familiar. Other guides are listed in [Writing extensions](../README.md); a theme is written the same way with the SDK's `theme` feature, see [Writing a theme in Rust](themes.md).
@@ -152,14 +154,14 @@ There is no `requires_hyscribe` key in a manifest: the registry records the olde
 
 ### Grants
 
-Nothing is allowed unless the manifest names it, and every SDK call is checked on every call. The administrator sees the list before activating, and an update that asks for more must be activated again.
+Nothing is allowed unless the manifest names it, and every SDK call is checked on every call. The administrator approves or refuses each permission on the plugin's Permissions screen. One that is refused or not decided yet, as a new one after an update, is withheld and the rest of the plugin runs.
 
 | Table and key | What it allows |
 | --- | --- |
-| `[capabilities] options` | Option names it may read and write with `options::*` and `register_setting`. A handful of site options (`blogname`, `home`, `siteurl` and so on) can be read without a grant |
+| `[capabilities] options` | Option names it may read and write with `options::*` and `register_setting`. [Some options](../permissions.md#options), such as `blogname` and `home`, are read without a grant |
 | `[capabilities] post_types`, `mail`, `filesystem`, `hash_schemes` | Post types it registers and writes, `mail::send`, upload folders mail may attach, and its own `wp_hash()` schemes |
 | `[hooks] actions`, `filters`, `shortcodes` | The hooks it may add callbacks to and the shortcodes it may register. Adding a hook the manifest does not list refuses the whole component at load |
-| `[hooks] sensitive` | Security sensitive hooks (`map_meta_cap`, `rest_pre_dispatch` and a few more), a grant of their own, shown apart |
+| `[hooks] sensitive` | Security sensitive hooks (logins, passwords, mail, uploads, what a user may do; [Hooks](../../EXTENSIONS.md) lists them), a grant of their own, shown apart |
 | `[rest] namespaces` | The REST namespaces it may register routes in, never core's (`wp/v2` and the rest) |
 | `[meta] keys`, `read` | Meta keys it may write and read, a name or a prefix ending in `*` |
 | `[taxonomies] read`, `write` | Taxonomies whose terms it reads, and ones it registers |
@@ -167,11 +169,11 @@ Nothing is allowed unless the manifest names it, and every SDK call is checked o
 | `[http] hosts` | Hosts its outbound requests and their redirects may reach |
 | `[request]` | `client` for the visitor's address, user agent and referer, `cookies` for cookies it reads |
 | `[options] read` | Options it only reads |
-| `[users]` | `profiles`, `logins` and `meta`: personal data about users |
+| `[users]` | Personal data about users, their accounts, sessions and capabilities, a key for each |
 | `[database] own`, `read`, `write`, `personal` | Tables it creates and drops (without the prefix), tables it only reads, tables it reads and writes, and whether it may read commenters' personal data |
 | `[limits]` | More time or memory than the defaults, up to the ceiling (section 13) |
 
-Ask for the least that works. The example needs one option, three hooks, one shortcode, one REST namespace and one own table. The full reference with every key is in [docs/EXTENSIONS.md](../../EXTENSIONS.md#manifest).
+Ask for the least that works. The example needs one option, three hooks, one shortcode, one REST namespace and one own table. The table shows the common keys. Every key is in [docs/EXTENSIONS.md](../../EXTENSIONS.md#manifest), and [permissions.md](../permissions.md) says which one each call needs.
 
 ## 4. Hooks
 
@@ -621,7 +623,7 @@ With a post containing `[hello name="Ada <b>"] and [hello]` on a default install
 | `POST /hello/v1/greeting` as the administrator, with the `X-WP-Nonce` | 200, saves the option; as a visitor 401 `rest_forbidden` |
 | `POST /hello/v1/log` with `{"message":"first <b>entry</b>"}` | 201 `{"id":1}`; an empty message 400 `hello_empty`; a missing one 400 `rest_missing_callback_param` |
 | `GET /hello/v1/log` as the administrator | `[{"id":1,"created":"...","message":"first entry"}]`; as a visitor 401 |
-| Settings page | Renders under Settings, with the group's nonce (the save is the limit in section 6) |
+| Settings page | Renders under Settings, with the group's nonce |
 | Deactivate, then `plugin delete` | Table and option dropped by `uninstall`; with `--keep-data` both stay |
 
 The administrator's REST nonce is in `wpApiSettings` on any hs-admin page, and a script logs in at `/hs-login`.

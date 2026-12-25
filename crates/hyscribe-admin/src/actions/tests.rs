@@ -1856,3 +1856,19 @@ fn personal_data_requests_take_their_capabilities_and_nonce() {
         assert_eq!(ask(role(keeper), action, &nonce(7)), by_keeper);
     }
 }
+
+/// Every action `admin-ajax.php` and core's classes hook is core's, so no
+/// extension answers it; another is not.
+#[test]
+fn core_s_ajax_actions_are_core_s() {
+    let served = AJAX_GET.iter().chain(&AJAX_POST).chain(&AJAX_HOOKED);
+    for action in served.chain(&[DEPENDENCIES]) {
+        assert!(core_ajax(action), "{action}");
+    }
+    for action in ["meta-box-reordering", "customize_save", "fetch-list"] {
+        assert!(core_ajax(action), "{action}");
+    }
+    for action in ["", "ext_ping", "customize"] {
+        assert!(!core_ajax(action), "{action}");
+    }
+}

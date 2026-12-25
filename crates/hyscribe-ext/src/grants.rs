@@ -93,7 +93,7 @@ pub struct Grants {
     pub dynamic_hosts: bool,
     /// `[http] redirect_hosts`: the hosts it may send a visitor to, exact
     /// names or `*.` patterns of [`host_pattern`], over HTTPS only (SDK
-    /// 0.9, ADR 0034).
+    /// 0.10, ADR 0034).
     pub redirect_hosts: BTreeSet<String>,
     /// `[assets] remote_hosts`: the sites whose scripts and styles it may
     /// load on its visitors' pages, exact names or `*.` patterns, over
@@ -202,7 +202,7 @@ pub struct Grants {
     /// `[comments] client`: the commenter's IP address, which the comment
     /// filters `preprocess_comment` and `pre_comment_approved` are given
     /// only under this grant, as the request's own client grant is (SDK
-    /// 0.9, ADR 0034).
+    /// 0.10, ADR 0034).
     pub comment_client: bool,
     /// `[comments] status`: the status of a comment the acting user may
     /// moderate, `comments.set-status` (SDK 0.10, ADR 0034).
@@ -2553,7 +2553,6 @@ impl Grants {
     /// The user meta `key`: a profile's under `profiles`, its own under
     /// `[users] meta`, never a session, a password or a role.
     pub(crate) fn user_meta(&self, key: &str) -> Result<(), String> {
-        plain_key(key)?;
         allow(!secret_user_meta(key), || {
             format!("{key} is user meta no extension reads")
         })?;

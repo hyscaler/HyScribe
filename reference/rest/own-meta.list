@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The registered meta of an extension's post type written over REST, which
+# reference/rest/golden.sh records as own-meta.tsv over own-meta.sql: single
+# values, a list, a default, a protected key and one not shown, set, changed,
+# emptied and refused, several refusals at once, an invalid stored value and
+# one stored twice, the database put back after each write.
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":"high"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":"a \\ \"b\" <i>c</i>"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":""}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":5}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":["x"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":"low"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_count":7}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_count":"8"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_count":"x"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_count":3}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_count":4}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_count":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_labels":["c","d"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_labels":["a","a","b"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_labels":[]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_labels":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_labels":"alone"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_labels":[1]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"_ext_secret":"s"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"_ext_secret":"kept"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"_ext_secret":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_unshown":"x"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"nope":"x"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":"high","ext_labels":["z"],"ext_count":1,"footnotes":"[]"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":[]}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":5}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"title":"With meta","meta":{"ext_count":"x"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"title":"With meta","meta":{"_ext_secret":"s","ext_priority":"after"}}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"New","meta":{"ext_priority":"first","ext_labels":["x","y"]}}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"New","meta":{"_ext_secret":"s"}}
+POST	/?rest_route=/wp/v2/ext-leases/9810	json,restore	{"meta":{"ext_priority":"none"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801/autosaves	json,restore	{"content":"Changed","meta":{"ext_priority":"auto"}}
+POST	/?rest_route=/wp/v2/posts/1	json,restore	{"meta":{"ext_priority":"none"}}
+GET	/?rest_route=/wp/v2/ext-tickets/9801&_fields=meta&context=edit	
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_count":"x","_ext_secret":"s","ext_priority":5}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"title":"Partly","meta":{"ext_count":"x","ext_labels":["n"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_labels":["a",null]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_labels":[]," ext_count":1}}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"ext_count":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"ext_count":5}}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"ext_labels":["twice","other"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"ext_labels":["twice","once"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"_ext_secret":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9803	json,restore	{"status":"publish","meta":{"ext_priority":"now"}}

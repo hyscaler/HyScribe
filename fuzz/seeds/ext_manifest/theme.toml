@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# The test theme's manifest: the grants its calls are checked against, the
+# same as tests/guest/mod.rs gives the host's tests. A theme's name and
+# headers are its public/style.css's (ADR 0023).
+
+[extension]
+kind = "theme"
+id = "hyscribe-theme"
+version = "0.1.0"
+sdk = "0.10"
+compatibility = "full"
+license = "Apache-2.0 OR MIT"
+
+[capabilities]
+options = ["ext_note"]
+
+[hooks]
+filters = ["ext_theme", "ext_theme_head", "customize_sanitize_hyscribe_text", "customize_validate_hyscribe_text"]
+actions = ["wp_enqueue_scripts", "wp_head", "wp_footer", "after_setup_theme", "widgets_init", "customize_register"]

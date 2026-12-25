@@ -22,6 +22,7 @@ use hyscribe_admin::comments::{
 use hyscribe_admin::dashboard::{
     CommentCounts, DashboardSite, ExtWidget, RecentComment, comment_status, dashboard,
 };
+use hyscribe_admin::editor::page::preload_paths;
 use hyscribe_admin::login::{READ_ONLY, Site as LoginSite};
 use hyscribe_admin::media::{
     AttachmentArgs, LibraryArgs, MediaSite, NewArgs, attachment_edit, media_new, upload,
@@ -923,7 +924,7 @@ impl PageSite for Admin<'_> {
             .filter(|post| PostsSite::can_post(self, "edit_post", post))
             .map(|post| {
                 let thumbnail = PostsSite::meta(self, &post, "_thumbnail_id");
-                (post.id, featured_image(thumbnail))
+                (post.id, Some(featured_image(thumbnail)))
             });
         let (templates, data) = hyscribe_admin::media::enqueue_media(self, browser, post);
         for (handle, data) in &data {
@@ -2233,8 +2234,7 @@ fn block_editor_with(admin: &Admin, request: &Request, preloads: &Preloads) -> O
     let post = admin.full_post(*id)?;
     let stylesheet = admin.site.editor_stylesheet();
     let edit_theme = admin.can("edit_theme_options");
-    let paths =
-        hyscribe_admin::editor::page::preload_paths(&post, *styles, edit_theme, &stylesheet);
+    let paths = preload_paths(&post, &admin.own_types(), *styles, edit_theme, &stylesheet);
     let preloads = preloads(&paths)?;
     let editing = hyscribe_admin::editor::form::Editing {
         post: &post,
@@ -2994,27 +2994,6 @@ fn action_request<'a>(
     }
 }
 
-/// `admin-ajax.php`'s own actions, which a plugin's hooks never answer.
-const CORE_AJAX: &str = "fetch-list ajax-tag-search imgedit-preview \
-    autocomplete-user dashboard-widgets logged-in rest-nonce oembed-cache delete-comment delete-tag \
-    delete-link delete-meta delete-post trash-post untrash-post delete-page dim-comment add-link-category \
-    add-tag get-tagcloud get-comments replyto-comment edit-comment add-menu-item add-meta add-user \
-    closed-postboxes hidden-columns update-welcome-panel menu-get-metabox wp-link-ajax menu-locations-save \
-    menu-quick-search meta-box-order get-permalink sample-permalink inline-save inline-save-tax find_posts \
-    widgets-order save-widget delete-inactive-widgets set-post-thumbnail date_format time_format \
-    wp-remove-post-lock dismiss-wp-pointer upload-attachment get-attachment query-attachments \
-    save-attachment save-attachment-compat send-link-to-editor send-attachment-to-editor \
-    save-attachment-order media-create-image-subsizes heartbeat get-revision-diffs save-user-color-scheme \
-    update-widget query-themes parse-embed set-attachment-thumbnail parse-media-shortcode \
-    destroy-sessions install-plugin activate-plugin update-plugin crop-image generate-password \
-    save-wporg-username delete-plugin search-plugins search-install-plugins \
-    update-theme delete-theme install-theme get-post-thumbnail-html get-community-events \
-    edit-theme-plugin-file wp-privacy-export-personal-data wp-privacy-erase-personal-data \
-    health-check-site-status-result health-check-get-sizes toggle-auto-updates send-password-reset \
-    image-editor wp-fullscreen-save-post press-this-save-post press-this-add-category \
-    health-check-dotorg-communication health-check-is-in-debug-mode health-check-background-updates \
-    health-check-loopback-requests check_plugin_dependencies";
-
 /// The extensions' `wp_ajax_{$action}`, or `wp_ajax_nopriv_{$action}` for a
 /// visitor, of an action that is not core's (SDK 0.8): what they print,
 /// then `wp_die( '0' )`, unless one answered with `wp_send_json()` or
@@ -3027,10 +3006,7 @@ fn extension_ajax(site: &Site, asked: &Asked, logged_in: bool) -> Option<Respons
         true => format!("wp_ajax_{action}"),
         false => format!("wp_ajax_nopriv_{action}"),
     };
-    let core = CORE_AJAX
-        .split_ascii_whitespace()
-        .any(|core| core == action);
-    if core || !running.request.attached(&hook) {
+    if hyscribe_admin::actions::core_ajax(&action) || !running.request.attached(&hook) {
         return None;
     }
     running.theme.doing_ajax();
@@ -3301,35 +3277,24 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let text = saves::text;
                 let url = text(&[scheme, &here].concat());
                 let origin = text(&[scheme, host].concat());
+                let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
+                let canonical = String::from_utf8_lossy(&canonical).into_owned();
+                let request = Request {
+                    canonical: &canonical,
+                    origin: &origin,
+                    uri: &requested,
+                    browser: &browser,
+                };
+                let client = std::str::from_utf8(&asking.ip)
+                    .ok()
+                    .and_then(|ip| ip.parse().ok());
                 if let Some(install) = site.browser_install.as_deref().filter(|_| installs) {
-                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
-                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
-                    let request = Request {
-                        canonical: &canonical,
-                        origin: &origin,
-                        uri: &requested,
-                        browser: &browser,
-                    };
-                    let client = std::str::from_utf8(&asking.ip)
-                        .ok()
-                        .and_then(|ip| ip.parse().ok());
                     let asked = (&asked, post, asking.files);
                     let answer = install::update(&admin, install, asked, &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }
                 if let Some((install, deletion)) = deletion {
-                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
-                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
-                    let request = Request {
-                        canonical: &canonical,
-                        origin: &origin,
-                        uri: &requested,
-                        browser: &browser,
-                    };
-                    let client = std::str::from_utf8(&asking.ip)
-                        .ok()
-                        .and_then(|ip| ip.parse().ok());
                     let delete = match deletion {
                         delete::Deletion::Plugins => delete::plugins,
                         delete::Deletion::Theme => delete::theme,
@@ -3339,17 +3304,6 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     return with_cookies(answer, renewed);
                 }
                 if decides {
-                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
-                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
-                    let request = Request {
-                        canonical: &canonical,
-                        origin: &origin,
-                        uri: &requested,
-                        browser: &browser,
-                    };
-                    let client = std::str::from_utf8(&asking.ip)
-                        .ok()
-                        .and_then(|ip| ip.parse().ok());
                     let answer = permissions::permissions(&admin, &asked, post, &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);

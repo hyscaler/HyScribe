@@ -226,7 +226,7 @@ pub fn get_object_taxonomies(object_type: &str, output: &str) -> Result<Value, S
 }
 
 /// `get_post_type_object( $post_type )` of a type the manifest reads
-/// (`[posts] post_types` and the core ones it names, or `post`, `page` and
+/// (`[capabilities] post_types` and the core ones it names, or `post`, `page` and
 /// `attachment`): its `name`, `label`, `public`, `publicly_queryable`,
 /// `hierarchical`, `exclude_from_search` and `_builtin`, or `Value::Bool(
 /// false )` for a type of the manifest that is not registered. A type the

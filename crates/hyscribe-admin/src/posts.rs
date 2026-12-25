@@ -195,7 +195,7 @@ impl PostType {
     }
 
     /// Its labels.
-    fn labels(&self) -> Labels {
+    pub(crate) fn labels(&self) -> Labels {
         self.own.as_ref().map_or_else(
             || Labels::defaults(self.hierarchical()),
             |own| own.labels.clone(),
@@ -203,7 +203,7 @@ impl PostType {
     }
 
     /// `post_type_supports()`.
-    fn supports(&self, feature: &str) -> bool {
+    pub(crate) fn supports(&self, feature: &str) -> bool {
         match &self.own {
             Some(own) => own.supports(feature),
             None if *self == PAGE => PAGE_SUPPORTS.contains(&feature),
@@ -223,13 +223,19 @@ impl PostType {
         }
     }
 
+    /// Whether the toolbar links to what its screens show.
+    pub(crate) fn in_admin_bar(&self) -> bool {
+        let shown = |own: &Arc<OwnType>| own.public && own.in_admin_bar;
+        self.own.as_ref().is_none_or(shown)
+    }
+
     /// `is_post_type_viewable()`.
     fn viewable(&self) -> bool {
         self.own.as_ref().is_none_or(|own| own.viewable)
     }
 
     /// The registered capability, including core's defaults for posts and pages.
-    fn cap(&self, cap: &str) -> String {
+    pub(crate) fn cap(&self, cap: &str) -> String {
         match &self.own {
             Some(own) => own.cap(cap),
             None => hyscribe_auth::caps::post_type_cap(&self.name, cap).unwrap_or_default(),
@@ -237,7 +243,7 @@ impl PostType {
     }
 
     /// The screen's file: `edit.php` for posts, else with the type.
-    fn file(&self, file: &str) -> String {
+    pub(crate) fn file(&self, file: &str) -> String {
         if *self == POST {
             file.to_string()
         } else {
@@ -2861,11 +2867,10 @@ fn edit_page(
     let id = format!("edit-{}", kind.name);
     let labels = kind.labels();
     let title = labels.name;
-    let shown = |own: &&Arc<OwnType>| own.public && own.in_admin_bar;
     let archive = kind
         .own
         .as_ref()
-        .filter(shown)
+        .filter(|_| kind.in_admin_bar())
         .and_then(|own| site.archive_link(&own.name));
     let view_items = esc_html(labels.view_items.as_bytes());
     let page = Page {

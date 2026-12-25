@@ -16,8 +16,9 @@ use hyscribe_render::rewrite_rules::{
 use crate::Error;
 use crate::options::{get_option, update_option};
 
-/// `wp_is_random_content_redirect_enabled()`.
-fn enabled() -> bool {
+/// `wp_is_random_content_redirect_enabled()`: random content redirects are
+/// on, as the `wp_enable_random_content_redirect` filter leaves them.
+pub fn random_enabled() -> bool {
     hyscribe_model::hooks::apply_filters("wp_enable_random_content_redirect", true, &[])
 }
 
@@ -37,7 +38,7 @@ pub async fn flush_rewrite_rules(write: &mut Write<'_>) -> Result<(), Error> {
     let page_on_front = text(write, "page_on_front").await?;
     let home = text(write, "home").await?;
     let base = random_base(&get_option(write, "wp_random_base").await?.to_php_string());
-    let random = enabled().then_some(base.as_str());
+    let random = random_enabled().then_some(base.as_str());
     let settings = Settings {
         structure: &structure,
         category_base: &category_base,
@@ -116,7 +117,7 @@ pub(crate) async fn random_content_flush(
         return Ok(());
     }
     let structure = text(write, "permalink_structure").await?;
-    if structure.is_empty() || !enabled() {
+    if structure.is_empty() || !random_enabled() {
         return Ok(());
     }
     let base = random_base(&get_option(write, "wp_random_base").await?.to_php_string());

@@ -5179,6 +5179,21 @@ fn chains_are_kept_once() {
     assert_eq!(state.chains.len(), 2);
     let long = SdkError::Invalid("a hook name is at most 256 bytes".into());
     assert_eq!(chain(state, "x".repeat(257)), Err(long));
+    // Removing a callback between others' steps changes the chain's steps, so
+    // asking again keeps a new token instead of returning the old steps.
+    let hooks = request.0.extensions.list()[0].hooks();
+    let own = |h: &&Hook| h.hook == "ext_chain" && h.priority == 20;
+    let second = hooks.iter().find(own).unwrap();
+    assert!(remove(state, ("ext_chain".into(), second.callback, 20)));
+    let (merged, links) = chain(state, "ext_chain".into()).unwrap();
+    assert_ne!(merged, token);
+    assert_eq!(links.len(), 2);
+    assert_eq!(state.chains.len(), 3);
+    assert_eq!(chain(state, "ext_chain".into()), Ok((merged, links)));
+    assert_eq!(state.chains.len(), 3);
+    let arg = (crate::value::Kind::Text, 0, 0.0, "x".to_string());
+    let ran = run_step(state, (merged, 0, vec![arg])).unwrap();
+    assert_eq!(ran.3, "x1@ext-b2@ext-b");
 }
 
 #[test]

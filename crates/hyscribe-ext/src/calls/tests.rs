@@ -2396,6 +2396,43 @@ fn user_options_refuse_wordpress_own_user_meta() {
     assert_eq!(get_user_option(state, "mine"), Ok(None));
 }
 
+/// Neither a user option nor a user's meta reaches WordPress's own by
+/// another spelling, which the database would take for the same row.
+#[test]
+fn other_spellings_of_wordpress_own_user_meta_are_refused() {
+    let text = || (crate::value::Kind::Text, 0, 0.0, "x".to_string());
+    let names = [
+        "Capabilities",
+        "User_Level",
+        "capabilitie\\s",
+        "User_Pass",
+        "LOCALE",
+    ];
+    let grants = crate::Grants {
+        options: strings(names),
+        user_meta: strings(["W*", "l*", "L*"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(grants);
+    let state = store.data();
+    for name in names {
+        let refused = || SdkError::Denied(format!("{name} is not a user option"));
+        assert_eq!(get_user_option(state, name), Err(refused()));
+        let update = (name.to_string(), text(), false);
+        assert_eq!(update_user_option(state, update), Err(refused()));
+    }
+    let update = |key: &str| {
+        let write = (ObjectKind::User, 1, key.to_string(), text(), None);
+        update_meta(state, write)
+    };
+    for key in ["Wp_Note", "LOCALE"] {
+        let own = SdkError::Denied(format!("{key} is WordPress's own user meta"));
+        assert_eq!(update(key), Err(own));
+    }
+    assert!(update("W").is_ok());
+    assert!(update("locale_note").is_ok());
+}
+
 /// A site that fails to read a role stops the copy and the sync before
 /// anything is written.
 #[test]
@@ -4260,6 +4297,22 @@ fn a_post_of_another_type_is_written_for_the_person() {
         r#"{"post_type":"post","meta_input":{"_edit_lock":"x"}}"#,
         "own meta",
     );
+    // The database or the write would take each of these for a protected key.
+    for key in [
+        "_Edit_Lock",
+        "\u{ff3f}wp_attached_file",
+        "\u{ad}_wp_attached_file",
+        "\u{345}_wp_attached_file",
+        " _wp_attached_file",
+        "_ext_k\u{e9}pt",
+    ] {
+        let postarr = format!(r#"{{"post_type":"post","meta_input":{{"{key}":"x"}}}}"#);
+        refused(&postarr, "own meta");
+    }
+    refused(
+        r#"{"post_type":"post","meta_input":{"\\_wp_attached_file":"x"}}"#,
+        "backslash",
+    );
     refused(
         r#"{"post_type":"post","meta_input":{"_other":"x"}}"#,
         "not in the manifest",
@@ -4275,6 +4328,10 @@ fn a_post_of_another_type_is_written_for_the_person() {
             &format!(r#"{{"post_type":"post","meta_input":{{"{key}":"x"}}}}"#),
             "a backslash or a control character",
         );
+    }
+    for key in ["pre\u{e7}o", "\u{4fa1}\u{683c}_a", "a_b"] {
+        let postarr = format!(r#"{{"post_type":"post","meta_input":{{"{key}":"x"}}}}"#);
+        assert_eq!(insert(&postarr), Ok(7), "{key}");
     }
     // Own author, meta the screen shows and a protected key the manifest names.
     assert_eq!(

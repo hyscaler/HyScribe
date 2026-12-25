@@ -10,15 +10,23 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A load, Ajax or comment check hook that an extension fires itself no longer lets its callbacks answer the request
 - `user_request_action_confirmed_message` is a sensitive hook, and more domains whose names anyone may take are refused as host patterns
 - ADR 0040 and the words of its permission now say what the list of remote hosts does not hold: markup an extension prints itself, and an administrator's session on the site's own pages
+
 ## 2026-12-25: Bounds on texts a theme or an extension repeats
 
 - A format that names a value again and again, or a text printed for each entry of a list, makes at most 8 MiB, worked out before each copy is made: 1 MiB of `%3$s` in `navigation_markup_template` over a long list of links asked for terabytes, which ended the server. One bounded `sprintf()` and `str_replace()` serve the navigation templates, menus, sidebars, widgets, adjacent post links, comments counts, page links, page and archive lists, tag and category lists and the comment form
 - `$wpdb->prepare()` for extensions counts a value each time a query names it (`%1$s` repeated) against the 16 MiB a query's values may take
+
 ## 2026-12-25: Bounds on image crops, old BMP files, date queries and mail callbacks
 
 - A crop scaled to another shape is held to the image limits between the two passes that make it, not only at its two ends: a 10 by 32,000 strip scaled to 32,000 by 10 no longer asks for 32,000 by 32,000 samples. This covers an extension's image steps and the `crop-image` action. A run in an RLE BMP costs no more than the pixels it has in its row
 - An old BMP, whose sizes are JPEGs, is numbered past the sizes of a JPEG of the same name, a deliberate difference from PHP, which numbers it past files of its own type only: an upload never writes over another picture's files
 - An extension's callback on a sent message no longer holds the mail queue, a `date_query` takes at most eight clauses, and `hyscribe search-replace` leaves a value that would not fit its column whole and counted, and says when an `--apply` run stopped part way
+
+## 2026-12-25: Names in grants, and three more sensitive hooks
+
+- User meta, options, post meta and post types are checked under the spelling the database uses: a name with a backslash, a space at an end or characters outside printable ASCII is refused for user meta and for options under a prefix, and names of WordPress's own are matched without case. The writes of user meta check the name again beside the grant
+- `sanitize_option_{$option}` of an option the extension does not own, `user_registration_email` and `random_password` need the sensitive grant. An extension that lists one as a plain filter is refused until its manifest names it under `[hooks] sensitive`
+- `[roles] names` refuses the names of WordPress's capabilities, as a user holds the name of each role as a capability too
 
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 

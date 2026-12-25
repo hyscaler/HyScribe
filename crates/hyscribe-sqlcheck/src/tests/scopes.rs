@@ -713,6 +713,28 @@ fn writes_never_move_a_row_out_of_its_scope() {
     }
 }
 
+/// An option inserted under a prefix is one no other spelling reaches: the
+/// collation would find the roles by the second, padded or accented.
+#[test]
+fn an_inserted_option_has_a_plain_name() {
+    let scopes = crate::Scopes {
+        options_write: names_of(&["acme_*"]),
+        ..scopes()
+    };
+    let writable = |name: &str| crate::scope::writable(&scopes, "options", name);
+    assert!(writable("acme_a b"));
+    for name in [
+        "acme_user_roles",
+        "acme_user_rol\u{e9}s",
+        "acme_user_roles ",
+        "acme_\u{1}x",
+        "acme_a\\b",
+        "acme",
+    ] {
+        assert!(!writable(name), "{name:?}");
+    }
+}
+
 #[test]
 fn inserts_take_rows_of_granted_keys() {
     assert_eq!(

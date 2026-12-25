@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hyscribe_phpser::Value;
-pub(crate) use hyscribe_sqlcheck::secret_user_meta;
 use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
+pub(crate) use hyscribe_sqlcheck::{plain_name, secret_user_meta};
 
 use crate::Tables;
 use crate::site::Uploaders;
@@ -1059,6 +1059,7 @@ const SENSITIVE: &[&str] = &[
     "pre_comment_approved",
     "pre_comment_on_post",
     "preprocess_comment",
+    "random_password",
     "register_form",
     "script_loader_tag",
     "registration_errors",
@@ -1077,6 +1078,7 @@ const SENSITIVE: &[&str] = &[
     "set_logged_in_cookie",
     "upload_mimes",
     "user_has_cap",
+    "user_registration_email",
     "user_request_action_confirmed_message",
     "user_request_key_expiration",
     "wp_check_filetype_and_ext",
@@ -1097,10 +1099,11 @@ const SENSITIVE: &[&str] = &[
 /// Sensitive hooks by prefix, and whether a name after it in the
 /// extension's own options grant is not: the option filters, and
 /// `rest_pre_insert_{$post_type}`, which changes a save after its checks.
-const PREFIXED: [(&str, bool); 4] = [
+const PREFIXED: [(&str, bool); 5] = [
     ("pre_option_", true),
     ("option_", true),
     ("pre_update_option_", true),
+    ("sanitize_option_", true),
     ("rest_pre_insert_", false),
 ];
 
@@ -1262,11 +1265,12 @@ const REQUEST_META: [&str; 9] = [
 ];
 
 /// Whether the meta grant `grant`, a key or a prefix ending in `*`, reaches
-/// a key of [`REQUEST_META`].
+/// a key of [`REQUEST_META`], compared without case.
 fn reaches_request(grant: &str) -> bool {
+    let grant = grant.to_ascii_lowercase();
     match grant.strip_suffix('*') {
         Some(prefix) => REQUEST_META.iter().any(|key| key.starts_with(prefix)),
-        None => REQUEST_META.contains(&grant),
+        None => REQUEST_META.contains(&grant.as_str()),
     }
 }
 
@@ -1696,7 +1700,12 @@ impl Grants {
         {
             plain_key(key)?;
         }
-        if self.post_types.contains(REQUESTS) {
+        // The column's collation ignores case, so another spelling reads them too.
+        if self
+            .post_types
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(REQUESTS))
+        {
             return Err(format!(
                 "{REQUESTS} holds personal data requests: no extension reads or writes them"
             ));
@@ -1836,10 +1845,20 @@ impl Grants {
         if let Some(role) = self
             .roles
             .iter()
-            .find(|role| CORE_ROLES.contains(&role.as_str()))
+            .find(|role| CORE_ROLES.contains(&role.to_ascii_lowercase().as_str()))
         {
             return Err(format!(
                 "{role} is WordPress's own role: [roles] names its own"
+            ));
+        }
+        // A user holds the name of each of their roles as a capability too.
+        if let Some(role) = self
+            .roles
+            .iter()
+            .find(|role| core_capability(&role.to_ascii_lowercase()))
+        {
+            return Err(format!(
+                "{role} is WordPress's own capability, which its role's users would hold: [roles] names its own"
             ));
         }
         if self.capabilities.contains("*") {
@@ -2165,7 +2184,10 @@ impl Grants {
     fn option_granted(&self, name: &str) -> bool {
         // The exact name alone is what lets a manifest name a core option.
         self.options.contains(name)
-            || named(&self.options, name) && !secret_option(name) && !core_option(name)
+            || named(&self.options, name)
+                && plain_name(name)
+                && !secret_option(name)
+                && !core_option(name)
     }
 
     /// Writing the meta key `key`, by name or by a prefix ending in `*`.
@@ -2429,7 +2451,12 @@ impl Grants {
         allow(!secret_user_meta(key), || {
             format!("{key} is user meta no extension reads")
         })?;
-        if PROFILE_META.contains(&key) {
+        allow(plain_name(key), || {
+            format!(
+                "user meta {key} is not printable ASCII without a backslash or a space at an end"
+            )
+        })?;
+        if PROFILE_META.iter().any(|own| own.eq_ignore_ascii_case(key)) {
             return self.users(false);
         }
         allow(named(&self.user_meta, key), || {

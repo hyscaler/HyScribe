@@ -37,6 +37,7 @@ A 501 is a reason to keep PHP WordPress at hand: whatever answers 501 in HyScrib
 - Every action sent by POST but logging in, the lost password and reset password forms and registration
 - An unknown `action`, and the confirmation link of a request whose action is neither an export nor an erasure
 - A registration form with an array as `redirect_to`, which makes PHP fail after it writes
+- A check an extension adds to the login and lost password forms differs from PHP's in a few places: the password never reaches the extension, whose `authenticate` callbacks run only where the username and the password are both given and can only refuse; its refusal ends a sign in core accepted even below priority 20, where PHP's core callbacks would replace an earlier error; its error codes are replaced by one of the host's; the lost password screen shows the first message of its refusal; and the posted `log`, `pwd`, `user_login`, `user_email`, `pass1`, `pass2`, `rp_key`, `key` and `login` are not readable by an extension. `login_form_defaults` is not applied to the Login/out block's form
 
 ## Comments (`wp-comments-post.php`)
 
@@ -44,6 +45,7 @@ Posting a comment works in primary mode, with comment paging on or off, from a U
 
 - A multipart body whose parts HyScribe's reader cannot take
 - A `redirect_to` sent as an array
+- A comment refused by an extension's check shows the page core's own refusals show, titled "Comment Submission Failure", whatever title the extension gives
 
 ## hs-admin screens
 

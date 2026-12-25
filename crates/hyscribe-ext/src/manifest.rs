@@ -583,6 +583,15 @@ impl Manifest {
                 "[extension] requires {item}, which this manifest does not ask for"
             ));
         }
+        let checks = crate::grants::FORM_CHECKS.iter();
+        if let Some(hook) = checks
+            .map(|hook| format!("hooks.sensitive:{hook}"))
+            .find(|item| self.requires.contains(item))
+        {
+            return Err(format!(
+                "[extension] requires {hook}, which the server must always be able to refuse"
+            ));
+        }
         if self.replaces.is_some() && matches!(self.license.as_str(), "GPL-2.0-only" | "GPL-2.0") {
             return Err("a port is never under GPL-2.0-only (ADR 0004)".into());
         }

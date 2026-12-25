@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Checks in the login, lost password and comment forms
+
+- Extensions can print a field in the login, lost password and comment forms and refuse a submission (issue 120). `login_form`, `lostpassword_form` and the three parts of the Login/out block's form fire where PHP fires them; `authenticate` callbacks run among core's callbacks at their priorities and can only refuse; `lostpassword_post` and `lostpassword_errors` cross as errors and users; `pre_comment_on_post` lets a callback refuse with `wp_die()` and a status from 400 to 599
+- Decided: an extension is never handed the password, a refusal counts neither as a failure nor as trust in the login limits, and a callback that faults lets the request go on, so a broken extension cannot lock the administrator out; the server turns a check off with `hyscribe plugin grants <id> --refuse hooks.sensitive:<hook>`, which a manifest cannot make impossible by requiring the hook. The login screens give extensions the posted fields without `pwd`, `log` and the other secrets, under any name
+
 ## 2026-12-25: A theme's comment callbacks
 
 - `wp_list_comments()` with a `callback` or `end-callback` of the theme's is served. The theme gives the callback's number in the arguments, and the host runs it per comment in the theme's own instance, bounded by the extension's request time, with a comment that holds only what the comment tags show, PHP's parsed arguments and the depth. The comment is the current one for the comment tags during the call and the previous one is put back after; a fault falls back to core's markup for the rest of the list. Recorded against PHP in `reference/comment-callback` and checked on MariaDB and MySQL.

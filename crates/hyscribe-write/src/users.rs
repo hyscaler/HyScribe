@@ -7,6 +7,7 @@
 use hyscribe_auth::{generate_password, hash_password, wp_fast_hash};
 use hyscribe_db::{Meta, UserFields, Write};
 use hyscribe_kses::{esc_url_raw, wp_strip_all_tags};
+use hyscribe_model::form_errors::{wp_error, wp_user as checked_user};
 use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_phpser::{Key, Value, addslashes, is_empty_string, md5, php_trim, stripslashes};
 use hyscribe_render::date::{format_unix, site_zone};
@@ -14,7 +15,7 @@ use hyscribe_render::formatting::{
     insert_error_message, lists_login, sanitize_email, sanitize_title, sanitize_user,
     sanitize_user_strict,
 };
-use hyscribe_render::kses::{wp_kses_data, wp_kses_user_description};
+use hyscribe_render::kses::{refusal_messages, wp_kses_data, wp_kses_user_description};
 
 use crate::actions::{fire, fire_between, fired, redacted};
 use crate::options::{
@@ -719,7 +720,7 @@ pub struct Refusal {
     /// The error code.
     pub code: &'static str,
     /// The message, as markup.
-    pub message: &'static str,
+    pub message: String,
 }
 
 /// The message of a login or address no user has.
@@ -755,7 +756,10 @@ pub async fn get_password_reset_key(
     let refused = steps.run(save).await;
     if let Some(code) = refused {
         let message = insert_error_message(code).unwrap_or(code);
-        return steps.finish(Ok(Err(Refusal { code, message })));
+        return steps.finish(Ok(Err(Refusal {
+            code,
+            message: message.into(),
+        })));
     }
     let email = user.email;
     steps.finish(Ok(Ok(ResetKey {
@@ -781,7 +785,7 @@ pub async fn retrieve_password(
     if is_empty_string(login) {
         errors = Some(Refusal {
             code: "empty_username",
-            message: "<strong>Error:</strong> Please enter a username or email address.",
+            message: "<strong>Error:</strong> Please enter a username or email address.".into(),
         });
     } else if login
         .iter()
@@ -795,23 +799,48 @@ pub async fn retrieve_password(
         if user.is_none() {
             errors = Some(Refusal {
                 code: "invalid_email",
-                message: NO_ACCOUNT,
+                message: NO_ACCOUNT.into(),
             });
         }
     } else {
         user = by_login(write).await?;
     }
     let user = apply_filters("lostpassword_user_data", user, &[&errors]);
-    do_action("lostpassword_post", &[&errors, &user]);
-    let errors = apply_filters("lostpassword_errors", errors, &[&user]);
+    let (shown_errors, shown_user) = (shown_error(errors.as_ref()), shown_user(user));
+    do_action("lostpassword_post", &[&shown_errors, &shown_user]);
+    let answer = apply_filters("lostpassword_errors", shown_errors, &[&shown_user]);
+    // An extension only adds a refusal: core's own stays as it is.
+    let errors = errors.or_else(|| extension_refusal(&answer));
     match (errors, user) {
         (Some(refusal), _) => Ok(Err(refusal)),
         (None, None) => Ok(Err(Refusal {
             code: "invalidcombo",
-            message: NO_ACCOUNT,
+            message: NO_ACCOUNT.into(),
         })),
         (None, Some(id)) => get_password_reset_key(write, id).await,
     }
+}
+
+/// The `WP_Error` of `retrieve_password()` as the hooks are handed it.
+fn shown_error(errors: Option<&Refusal>) -> Value {
+    let errors = errors.map(|e| [(e.code, e.message.as_str())]);
+    wp_error(errors.as_ref().map_or(&[], |e| e.as_slice()))
+}
+
+/// The `WP_User` of `retrieve_password()` as the hooks are handed it, none
+/// as `false`.
+fn shown_user(user: Option<u64>) -> Value {
+    user.map_or(Value::Bool(false), |id| checked_user(id, None))
+}
+
+/// The refusal an extension's answer to `lostpassword_errors` makes: its
+/// first message, under the code `extension_check`.
+fn extension_refusal(answer: &Value) -> Option<Refusal> {
+    let message = refusal_messages(answer).into_iter().next()?;
+    Some(Refusal {
+        code: "extension_check",
+        message,
+    })
 }
 
 /// `wp_signon()`'s clearing of a user's `user_activation_key` after a

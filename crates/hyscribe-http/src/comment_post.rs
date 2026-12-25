@@ -182,6 +182,11 @@ fn answer<'w>(
             let body = page_with_back_link(site.public(), "Comment Submission Failure", &message);
             response(status, html_headers(), body)
         }
+        Ok(Err(Failure::Refused(status, message))) => {
+            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::FORBIDDEN);
+            let body = page_with_back_link(site.public(), "Comment Submission Failure", &message);
+            response(status, html_headers(), body)
+        }
         Err(err) => crate::html(crate::database_error(site, &format!("{err:?}"))),
     };
     match reads.reads.finish() {

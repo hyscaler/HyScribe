@@ -26,6 +26,14 @@ const USER_WRITES: [&str; 4] = [
     "user_register",
 ];
 
+/// The hooks of a form's check that hand a user, whose `user_login` an
+/// extension reads under `[users] logins` only.
+const CHECKS: [&str; 3] = [
+    "lostpassword_errors",
+    "lostpassword_post",
+    "lostpassword_user_data",
+];
+
 /// `args` of `hook` as the extension holding `grants` is given them: a login
 /// under `[users] logins`, a profile's columns under `profiles`, and user
 /// meta as `[users] meta` names it. None where it is not told at all: a
@@ -38,6 +46,23 @@ pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option
     if USER_WRITES.contains(&hook) {
         let args = args.iter().map(|arg| user(grants, arg.clone(), false));
         return Some(Cow::Owned(args.collect()));
+    }
+    if hook == "authenticate" {
+        // The user core decided on, the username as typed and never the
+        // password, whatever the host gave.
+        let given = args.iter().zip(0_usize..).map(|(arg, at)| match (at, arg) {
+            (0, Value::Object { .. }) => user(grants, arg.clone(), false),
+            (2, _) => Value::String(Vec::new()),
+            _ => arg.clone(),
+        });
+        return Some(Cow::Owned(given.collect()));
+    }
+    if CHECKS.contains(&hook) {
+        let given = args.iter().map(|arg| match arg {
+            Value::Object { .. } => user(grants, arg.clone(), false),
+            _ => arg.clone(),
+        });
+        return Some(Cow::Owned(given.collect()));
     }
     if LOGIN_FIRST.contains(&hook) {
         // The login, then the address, which no grant reads.

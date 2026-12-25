@@ -3999,3 +3999,27 @@ async fn editable_roles_follow_the_site_and_acting_user() {
     write.commit().await.unwrap();
     assert_eq!(ran.as_deref(), Some(denied.as_bytes()));
 }
+
+/// A login screen's fields without the secrets, by any name, wherever they
+/// stand, and anything that is not a list left as it is.
+#[test]
+fn the_secrets_of_the_login_screens_are_left_out() {
+    let text = |name: &str| Key::String(name.as_bytes().to_vec());
+    let fields = Value::Array(vec![
+        (text("ext_check"), Value::String(b"ok".to_vec())),
+        (text("pwd"), Value::String(b"secret".to_vec())),
+        (text("log"), Value::String(b"admin".to_vec())),
+        (text("rp_key"), Value::String(b"k".to_vec())),
+        (Key::Int(3), Value::String(b"kept".to_vec())),
+    ]);
+    let Value::Array(left) = without_secrets(fields) else {
+        panic!("a list");
+    };
+    let names: Vec<&Key> = left.iter().map(|(key, _)| key).collect();
+    assert_eq!(names, [&text("ext_check"), &Key::Int(3)]);
+    assert_eq!(without_secrets(Value::Null), Value::Null);
+    for name in SECRET_FIELDS {
+        let one = Value::Array(vec![(Key::String(name.to_vec()), Value::Int(1))]);
+        assert_eq!(without_secrets(one), Value::Array(Vec::new()));
+    }
+}

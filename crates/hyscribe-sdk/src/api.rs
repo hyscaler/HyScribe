@@ -1526,7 +1526,9 @@ pub mod admin {
 
     /// `wp_die( $message, $title, array( 'response' => $status ) )` in a
     /// `load-{$page_hook}` action of one of its pages (SDK 0.8): core's
-    /// error page, `message` markup, `title` core's when empty.
+    /// error page, `message` markup, `title` core's when empty. In the
+    /// `pre_comment_on_post` action (SDK 0.10) it refuses the comment, with a
+    /// status from 400 to 599, `title` and the back link being core's.
     pub fn wp_die(message: &str, title: &str, status: u16) -> Result<(), SdkError> {
         wit::wp_die(message, title, status)
     }

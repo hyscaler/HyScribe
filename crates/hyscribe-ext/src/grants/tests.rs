@@ -155,6 +155,15 @@ fn hooks_around_the_checks_are_sensitive() {
         // The login and registration screens take an extension's markup.
         "login_enqueue_scripts",
         "register_form",
+        // A form's field and its check, which a CAPTCHA extension adds.
+        "login_form",
+        "login_form_top",
+        "login_form_middle",
+        "login_form_bottom",
+        "lostpassword_form",
+        "lostpassword_post",
+        "pre_comment_on_post",
+        "authenticate",
         // Hs-admin's screens give it core's own scripts' tags.
         "script_loader_tag",
     ];

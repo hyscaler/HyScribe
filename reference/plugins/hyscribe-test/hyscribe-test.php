@@ -2756,6 +2756,75 @@ add_action(
 	}
 );
 
+// A check of the login, lost password and comment forms: a field the
+// forms print and a refusal of a missing or wrong answer (SDK 0.10).
+$hyscribe_test_checks = function () {
+	return 'checks' === get_option( 'ext_hooks' );
+};
+
+$hyscribe_test_check_error = function () {
+	// phpcs:ignore WordPress.Security.NonceVerification.Missing
+	$answer = isset( $_POST['ext_check'] ) ? wp_unslash( $_POST['ext_check'] ) : null;
+	if ( null === $answer ) {
+		return 'The check is missing.';
+	}
+	return 'ok' === $answer ? '' : 'The check failed.';
+};
+
+foreach ( array( 'login_form', 'lostpassword_form', 'comment_form' ) as $hyscribe_test_hook ) {
+	add_action(
+		$hyscribe_test_hook,
+		function () use ( $hyscribe_test_checks ) {
+			if ( $hyscribe_test_checks() ) {
+				echo '<p class="ext-check"><input type="text" name="ext_check" value="" /></p>' . "\n";
+			}
+		}
+	);
+}
+
+foreach ( array( 'top', 'middle', 'bottom' ) as $hyscribe_test_part ) {
+	add_filter(
+		'login_form_' . $hyscribe_test_part,
+		function ( $content ) use ( $hyscribe_test_checks, $hyscribe_test_part ) {
+			return $hyscribe_test_checks() ? $content . '<!--ext-login_form_' . $hyscribe_test_part . '-->' : $content;
+		}
+	);
+}
+
+add_filter(
+	'authenticate',
+	function ( $user, $username ) use ( $hyscribe_test_checks, $hyscribe_test_check_error ) {
+		if ( ! $hyscribe_test_checks() || is_wp_error( $user ) || '' === $username ) {
+			return $user;
+		}
+		$why = $hyscribe_test_check_error();
+		return '' === $why ? $user : new WP_Error( 'ext_check', '<strong>Error:</strong> ' . $why );
+	},
+	30,
+	2
+);
+
+add_filter(
+	'lostpassword_errors',
+	function ( $errors ) use ( $hyscribe_test_checks, $hyscribe_test_check_error ) {
+		$why = $hyscribe_test_check_error();
+		if ( $hyscribe_test_checks() && '' !== $why && ! $errors->has_errors() ) {
+			$errors->add( 'ext_check', '<strong>Error:</strong> ' . $why );
+		}
+		return $errors;
+	}
+);
+
+add_action(
+	'pre_comment_on_post',
+	function () use ( $hyscribe_test_checks, $hyscribe_test_check_error ) {
+		$why = $hyscribe_test_check_error();
+		if ( $hyscribe_test_checks() && '' !== $why ) {
+			wp_die( $why, 'Comment Submission Failure', array( 'response' => 403, 'back_link' => true ) );
+		}
+	}
+);
+
 // The embed shortcode fetches nothing.
 add_filter(
 	'pre_http_request',

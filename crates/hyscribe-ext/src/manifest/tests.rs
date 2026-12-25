@@ -1030,3 +1030,22 @@ fn comment_status_and_sideload_need_sdk_0_10() {
         assert!(!manifest.grants.comment_status && !manifest.grants.upload_sideload);
     }
 }
+
+/// A form's check can always be turned off from the server, so no manifest
+/// requires the hook that decides one.
+#[test]
+fn a_form_check_is_never_required() {
+    for hook in crate::grants::FORM_CHECKS {
+        let text =
+            format!("requires = ['hooks.sensitive:{hook}']\n[hooks]\nsensitive = ['{hook}']\n");
+        let text = plugin(&text).replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+        let why = format!(
+            "[extension] requires hooks.sensitive:{hook}, which the server must always be able to refuse"
+        );
+        assert_eq!(refused(&text), why, "{hook}");
+    }
+    let text =
+        plugin("requires = ['hooks.sensitive:login_head']\n[hooks]\nsensitive = ['login_head']\n");
+    let text = text.replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert!(Manifest::parse(text.as_bytes()).is_ok());
+}

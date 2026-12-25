@@ -6,8 +6,8 @@
 //! and revisions do; synced patterns have it and `wp_pattern_sync_status`. PHP
 //! checks and writes the meta after the post is written, so a value it
 //! refuses is not ported: nothing is written and the answer is 501. The meta
-//! an extension registers for its own type is written as PHP writes it: each
-//! key it takes, with the post, and the refusal of the others answered.
+//! an extension registers is written as PHP writes it: each key it takes,
+//! with the post, and the refusal of the others answered.
 
 use hyscribe_kses::sanitize_key;
 use hyscribe_model::Post;

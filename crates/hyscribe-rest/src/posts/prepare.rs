@@ -558,12 +558,9 @@ fn prepared(
             text(format.unwrap_or_else(|| b"standard".to_vec())),
         );
     }
-    let registered = match kind {
-        Kind::Own(own) => registered_meta(context, &own.name, post.id),
-        _ => Vec::new(),
-    };
-    let bare = kind == Kind::Attachment
-        || matches!(kind, Kind::Own(_)) && !footnotes(kind) && registered.is_empty();
+    let registered = registered_meta(context, kind.name(), post.id);
+    let bare = registered.is_empty()
+        && (kind == Kind::Attachment || matches!(kind, Kind::Own(_)) && !footnotes(kind));
     if has("meta") && bare {
         put("meta", Value::Array(Vec::new()));
     } else if has("meta") {

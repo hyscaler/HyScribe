@@ -422,8 +422,8 @@ pub fn decide(plugins: &Path, id: &str, asked: Asked<'_>) -> Result<Decisions, S
 }
 
 /// [`decide`] for the plugin or theme `id` in `folder`, with the page each
-/// approved [`PAGES`] item is approved for, by the item's name: the page its option holds as the decider was shown
-/// it. An approved item with none is approved for no page, which takes no
+/// approved [`PAGES`] item is approved for, by the item's name: the page its
+/// option holds as the decider was shown it. An approved item with none is approved for no page, which takes no
 /// template until it is approved again with one. Approved items not named
 /// in `asked` keep the page they were approved for.
 pub fn decide_pages(
@@ -601,7 +601,7 @@ pub(crate) fn carry(staging: &Path, old: Option<&Manifest>, new: &Manifest) -> s
 /// theme's activation or of an earlier version, stands for while `manifest`
 /// is installed, made at `at` under the copy's own package: every item of
 /// the copy but the [`renewed`] ones, as if the copy were the old version,
-/// and the hooks made sensitive since, which it showed as plain.
+/// and but the hooks made sensitive since, which it showed as plain.
 fn copied(folder: &Path, manifest: &Manifest, at: u64) -> Option<Decisions> {
     let bytes = installed::read_at_most(&folder.join(APPROVED), manifest::MAX_BYTES).ok()?;
     let copy = Manifest::parse(&bytes).ok()?;

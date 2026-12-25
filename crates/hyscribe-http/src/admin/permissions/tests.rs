@@ -405,7 +405,10 @@ async fn a_theme_s_permissions_are_decided_on_the_screen() {
     );
     let activating = format!("{screen}&activate=1");
     let page = page_of(send(&site, "GET", &activating, &cookies, None).await).await;
-    assert!(page.contains("<h1>Permissions for "), "{page}");
+    assert!(
+        page.contains("<h1>Permissions for hyscribe-theme</h1>"),
+        "{page}"
+    );
     assert!(
         page.contains(&format!("value=\"{hook}\" checked='checked' />")),
         "{page}"

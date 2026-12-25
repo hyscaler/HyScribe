@@ -62,8 +62,8 @@ fn found<'a>(admin: &'a Admin, whose: &Whose) -> Option<(&'a Path, Installed)> {
 }
 
 /// The screen, or its save when `post`, of the theme `$_GET['theme']` names
-/// when `kind` says so, else of the plugin `$_GET['plugin']` does; `client` is the request's, whose password checks the login
-/// limits count.
+/// when `kind` says so, else of the plugin `$_GET['plugin']` does; `client`
+/// is the request's, whose password checks the login limits count.
 pub(super) fn permissions(
     admin: &Admin,
     (asked, kind): (&Asked, Kind),
@@ -216,6 +216,14 @@ pub(super) fn permissions(
     served(admin, answer)
 }
 
+/// What `manifest` is called: a theme's names only its slug.
+fn called(manifest: &hyscribe_ext::Manifest) -> String {
+    match manifest.kind {
+        Kind::Plugin => manifest.name.clone(),
+        Kind::Theme => manifest.id.clone(),
+    }
+}
+
 /// The most hosts the owner names for one plugin.
 const MAX_NAMED_HOSTS: usize = 64;
 
@@ -233,7 +241,7 @@ fn new_hosts(found: &Installed, typed: &str) -> Result<BTreeSet<String>, String>
         if !found.manifest.grants.dynamic_hosts {
             return Err(format!(
                 "{} names no hosts of its own to approve: it does not ask for them",
-                found.manifest.name
+                called(&found.manifest)
             ));
         }
         if items::host_item(&item).is_none() {
@@ -250,8 +258,8 @@ fn new_hosts(found: &Installed, typed: &str) -> Result<BTreeSet<String>, String>
     Ok(items)
 }
 
-/// The log line of a save: the plugin or theme `id`, the user and what was approved
-/// and refused.
+/// The log line of a save: the plugin or theme `id`, the user and what was
+/// approved and refused.
 fn logged(
     (word, id): (&str, &str),
     user: u64,
@@ -409,7 +417,7 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
         Ok(Some(_)) => unread.map(|why| format!("{why}: every permission counts as refused")),
     };
     Permissions {
-        name: manifest.name.clone(),
+        name: called(manifest),
         version: manifest.version.clone(),
         whose,
         sha256: decisions::manifest_sha256(found).unwrap_or_default(),

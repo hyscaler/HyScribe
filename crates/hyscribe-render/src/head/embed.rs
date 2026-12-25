@@ -100,6 +100,7 @@ pub fn embed_page(
         site,
         request,
         context: &renderer.context,
+        additional: Default::default(),
     };
     let siteurl = &blog.siteurl;
     let mut out = [

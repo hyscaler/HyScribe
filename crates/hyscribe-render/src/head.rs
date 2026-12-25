@@ -189,6 +189,7 @@ pub fn wp_head(
         site,
         request,
         context: &renderer.context,
+        additional: Default::default(),
     };
     let charset = site.option("blog_charset").unwrap_or_default();
     let mut out = [&b"<head>\n\t<meta charset=\""[..], &charset, b"\" />\n\t"].concat();
@@ -201,7 +202,9 @@ pub fn wp_head(
             b"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n".to_vec()
         }),
         Core::at(1, || {
-            do_action_printing("wp_enqueue_scripts", &[], Vec::new())
+            let printed = do_action_printing("wp_enqueue_scripts", &[], Vec::new());
+            head.additional_css();
+            printed
         }),
         Core::at(1, || head.robots()),
     ];
@@ -262,15 +265,14 @@ fn title_tag(title: &DocumentTitle, function: &str) -> Vec<u8> {
 /// `wp_get_custom_css()`: the site's Additional CSS, the `custom_css` post of
 /// the theme `stylesheet`, looked up as `wp_get_custom_css_post()` looks it
 /// up, with its home URL made HTTPS where `wp_replace_insecure_home_url()`
-/// does.
+/// does, then through the extensions' `wp_get_custom_css` filter.
 pub(crate) fn wp_get_custom_css(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
     site.custom_css_post_lookup(stylesheet);
     let css = site.custom_css_post(stylesheet);
-    let css = crate::content::replace_insecure_home_url(site, &css);
-    // `apply_filters( 'wp_get_custom_css', $css, $stylesheet )`.
+    let mut css = crate::content::replace_insecure_home_url(site, &css);
     if hyscribe_model::hooks::has_filter("wp_get_custom_css") {
         let name = Value::String(stylesheet.as_bytes().to_vec());
-        return hyscribe_model::hooks::apply_filters("wp_get_custom_css", css, &[&name]);
+        css = hyscribe_model::hooks::apply_filters("wp_get_custom_css", css, &[&name]);
     }
     css
 }
@@ -315,9 +317,18 @@ struct Head<'a> {
     site: &'a dyn Site,
     request: &'a Request,
     context: &'a crate::core_blocks::Context<'a>,
+    /// What `wp_get_custom_css()` answered, asked once.
+    additional: std::cell::OnceCell<Vec<u8>>,
 }
 
 impl Head<'_> {
+    /// The site's Additional CSS, which a block theme's
+    /// `wp_enqueue_global_styles()` asks for on `wp_enqueue_scripts`.
+    fn additional_css(&self) -> &[u8] {
+        self.additional
+            .get_or_init(|| wp_get_custom_css(self.site, self.theme.slug))
+    }
+
     fn option(&self, name: &str) -> Vec<u8> {
         self.site.option(name).unwrap_or_default()
     }
@@ -529,8 +540,7 @@ impl Head<'_> {
         };
         // A block theme's `wp_enqueue_global_styles()` puts the Additional
         // CSS, trimmed, before the global styles' own custom CSS.
-        let additional = wp_get_custom_css(self.site, self.theme.slug);
-        let additional = String::from_utf8_lossy(&additional);
+        let additional = String::from_utf8_lossy(self.additional_css());
         let additional = additional.trim_matches([' ', '\n', '\r', '\t', '\x0b', '\0']);
         let global = self.theme.global.inline_css_with(&on_page, additional);
         let library = Style::file("wp-block-library", COMMON_SRC, COMMON_CSS, None);

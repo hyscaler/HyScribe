@@ -1761,10 +1761,7 @@ fn the_additional_css_is_printed() {
     let marked = [("wp_get_custom_css", Value::String(b"b{}".to_vec()))];
     let (printed, fired) = hyscribe_testkit::hooks::recorded(&marked, || css(""));
     assert_eq!(printed, b"<style id=\"wp-custom-css\">\nb{}\n</style>\n");
-    assert_eq!(
-        fired[0].2,
-        vec![Value::String(b"t".to_vec())]
-    );
+    assert_eq!(fired[0].2, vec![Value::String(b"t".to_vec())]);
 }
 
 /// An extension that has a callback on `wp_resource_hints` and takes core's

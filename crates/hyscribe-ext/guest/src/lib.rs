@@ -198,6 +198,13 @@ hyscribe_sdk::callbacks! {
         Event => event,
         MailHook => mail_hook,
         Traced => traced,
+        Noted => noted,
+        NotedHints => noted_hints,
+        NotedCss => noted_css,
+        NotedJson => noted_json,
+        NotesFlush => notes_flush,
+        LoginScripts => login_scripts,
+        RegisterForm => register_form_mark,
         FooterNineteen => footer_nineteen,
         FooterTwentyOne => footer_twenty_one,
         ScriptsFive => scripts_five,
@@ -682,6 +689,113 @@ fn scripts_five(_: Vec<Value>) -> Answer {
 
 fn scripts_eleven(_: Vec<Value>) -> Answer {
     text("<!--ext-wp_print_footer_scripts:11-->".into())
+}
+
+/// What the hooks of `traced-more` were handed, as the comments the PHP
+/// plugin prints at the end of the page: bytes and their count, in atomics
+/// since the guest keeps no other state (a request runs on one thread).
+const NOTES_SIZE: usize = 65536;
+static NOTES: [core::sync::atomic::AtomicU8; NOTES_SIZE] =
+    [const { core::sync::atomic::AtomicU8::new(0) }; NOTES_SIZE];
+static NOTED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// A comment noting the hook running and the JSON of its arguments, as the
+/// PHP plugin's `traced-more` notes them, kept for the end of the page.
+fn note(args: &[Value]) {
+    let hook = hooks::current().unwrap_or_default();
+    let shown: Vec<String> = args.iter().map(|arg| json_of(Some(arg))).collect();
+    let comment = format!("<!--ext-hk:{hook}:{}-->", shown.join("|"));
+    for byte in comment.bytes() {
+        let at = NOTED.fetch_add(1, Ordering::Relaxed);
+        if let Some(slot) = NOTES.get(at) {
+            slot.store(byte, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A filter of `traced-more` that notes its arguments and answers its value.
+fn noted(args: Vec<Value>) -> Answer {
+    note(&args);
+    Ok(args.into_iter().next().unwrap_or(Value::Null))
+}
+
+/// `wp_resource_hints` after the note: a hint of its own for `preconnect`.
+fn noted_hints(args: Vec<Value>) -> Answer {
+    let own = r#"{"href":"https:\/\/cdn.test\/","crossorigin":"anonymous"}"#;
+    match (args.first(), args.get(1)) {
+        (Some(Value::Json(urls)), Some(Value::Text(relation))) if relation == "preconnect" => {
+            let urls = urls.trim_end_matches(']');
+            let comma = if urls.ends_with('[') { "" } else { "," };
+            Ok(Value::Json(format!("{urls}{comma}{own}]")))
+        }
+        _ => Ok(args.into_iter().next().unwrap_or(Value::Null)),
+    }
+}
+
+/// `wp_get_custom_css`: noted, with a comment naming the stylesheet after it.
+fn noted_css(args: Vec<Value>) -> Answer {
+    note(&args);
+    let named = first(&args[1..]);
+    appended(
+        args.into_iter().next().unwrap_or(Value::Null),
+        &format!("/*ext-css:{named}*/"),
+    )
+}
+
+/// The theme's and the user's theme JSON data, with a comment added to the
+/// `styles.css` the PHP plugin adds it to.
+fn noted_json(args: Vec<Value>) -> Answer {
+    note(&[]);
+    let mark = if hooks::current().as_deref() == Some("wp_theme_json_data_user") {
+        "extu"
+    } else {
+        "extt"
+    };
+    match args.first() {
+        Some(Value::Json(data)) => Ok(Value::Json(with_styles_css(data, mark))),
+        _ => Ok(args.into_iter().next().unwrap_or(Value::Null)),
+    }
+}
+
+/// Theme JSON data with `/*mark*/` at the end of its top level `styles.css`.
+fn with_styles_css(data: &str, mark: &str) -> String {
+    let css = format!("\"css\":\"/*{mark}*/\"");
+    match data.find("\"styles\":{") {
+        Some(at) => {
+            let open = at + "\"styles\":{".len();
+            let comma = if data[open..].starts_with('}') { "" } else { "," };
+            format!("{}{css}{comma}{}", &data[..open], &data[open..])
+        }
+        None => {
+            let body = data.trim_end().trim_end_matches('}');
+            let comma = if body.trim_end().ends_with('{') { "" } else { "," };
+            format!("{body}{comma}\"styles\":{{{css}}}}}")
+        }
+    }
+}
+
+/// `wp_footer` at 98: the notes of the hooks the page ran.
+fn notes_flush(_: Vec<Value>) -> Answer {
+    let count = NOTED.swap(0, Ordering::Relaxed).min(NOTES_SIZE);
+    let bytes: Vec<u8> = NOTES[..count]
+        .iter()
+        .map(|byte| byte.load(Ordering::Relaxed))
+        .collect();
+    // By hook, each hook's own notes in the order they came, as the PHP
+    // plugin prints them.
+    let all = String::from_utf8_lossy(&bytes).into_owned();
+    let mut notes: Vec<&str> = all.split_inclusive("-->").collect();
+    let hook = |note: &&str| note.split(':').nth(1).unwrap_or_default().to_string();
+    notes.sort_by_key(hook);
+    text(notes.concat())
+}
+
+fn login_scripts(_: Vec<Value>) -> Answer {
+    text("<!--ext-login_enqueue_scripts-->".into())
+}
+
+fn register_form_mark(_: Vec<Value>) -> Answer {
+    text("<!--ext-register_form-->".into())
 }
 
 /// The `wp_mail` array with `(edited) ` before its subject and a second
@@ -2805,7 +2919,13 @@ fn valued_when(
 fn json_of(value: Option<&Value>) -> String {
     match value {
         Some(Value::Json(json)) => json.clone(),
-        Some(Value::Text(text)) => json::string(text).replace('/', "\\/"),
+        Some(Value::Text(text)) => json::string(text)
+            .replace('/', "\\/")
+            .replace("\\u0008", "\\b")
+            .replace("\\u0009", "\\t")
+            .replace("\\u000a", "\\n")
+            .replace("\\u000c", "\\f")
+            .replace("\\u000d", "\\r"),
         Some(Value::Int(n)) => n.to_string(),
         Some(Value::Bool(b)) => b.to_string(),
         _ => "null".into(),
@@ -8926,6 +9046,30 @@ impl Plugin for Guest {
             ] {
                 hooks::on_action(hook, callback, priority, 0).map_err(why)?;
             }
+        }
+        if switched().as_deref() == Some("traced-more") {
+            for (hook, accepted) in [
+                ("wp_list_categories", 2),
+                ("widget_tag_cloud_args", 2),
+                ("widget_custom_html_content", 3),
+                ("embed_defaults", 2),
+                ("wp_resource_hints", 2),
+                ("wp_get_attachment_metadata", 2),
+                ("frontpage_template", 3),
+                ("get_the_author_display_name", 3),
+                ("get_the_author_description", 3),
+                ("get_the_author_user_description", 3),
+            ] {
+                hooks::on_filter(hook, Cb::Noted, 10, accepted).map_err(why)?;
+            }
+            hooks::on_filter("wp_resource_hints", Cb::NotedHints, 11, 2).map_err(why)?;
+            hooks::on_filter("wp_get_custom_css", Cb::NotedCss, 10, 2).map_err(why)?;
+            for hook in ["wp_theme_json_data_theme", "wp_theme_json_data_user"] {
+                hooks::on_filter(hook, Cb::NotedJson, 10, 1).map_err(why)?;
+            }
+            hooks::on_action("wp_footer", Cb::NotesFlush, 98, 0).map_err(why)?;
+            hooks::on_action("login_enqueue_scripts", Cb::LoginScripts, 10, 0).map_err(why)?;
+            hooks::on_action("register_form", Cb::RegisterForm, 10, 0).map_err(why)?;
         }
         if switched().as_deref() == Some("scripts-tagged") {
             hooks::on_filter("script_loader_tag", Cb::Traced, 10, 3).map_err(why)?;

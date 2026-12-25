@@ -295,7 +295,16 @@ pub(crate) fn theme_data(
     blocks.register_styles(&styles);
     let data = sources.theme.map_or_else(latest, decode);
     let mut theme = theme_json::new(inject(data, &variations), Origin::Theme, blocks);
-    theme = filtered(theme, "wp_theme_json_data_theme", Origin::Theme, blocks);
+    // `get_theme_data()` runs the filter for the templates' information and
+    // again for the template parts' areas, each over the theme's own data.
+    let first = filtered(
+        theme.clone(),
+        "wp_theme_json_data_theme",
+        Origin::Theme,
+        blocks,
+    );
+    filtered(theme, "wp_theme_json_data_theme", Origin::Theme, blocks);
+    theme = first;
     // A child theme's `theme.json` is merged into its parent's.
     if let Some(parent) = sources.parent_theme {
         let mut merged = theme_json::new(decode(parent), Origin::Theme, blocks);

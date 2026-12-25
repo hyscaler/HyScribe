@@ -477,6 +477,20 @@ impl Site {
         Ok(Arc::clone(&styled.2))
     }
 
+    /// The active block theme's global styles resolved again with `dispatch`
+    /// answering the hooks, as core's resolver runs `wp_theme_json_data_theme`
+    /// and `wp_theme_json_data_user` on every request.
+    async fn resolved_again(
+        &self,
+        dispatch: &Arc<dyn hyscribe_model::hooks::Dispatch>,
+    ) -> Arc<Theme> {
+        let user = self.styled.lock().await.1.clone();
+        let slug = self.theme.slug();
+        Arc::new(hyscribe_model::hooks::scoped(dispatch, || {
+            theme::load(slug, user.as_deref())
+        }))
+    }
+
     /// The site with the page cache `config` turns on in `cache`/pages/
     /// (ADR 0027), emptied as it opens and told of every committed write
     /// to the site's database, and with its `CDN_CACHE_TTL` whether the
@@ -1272,10 +1286,24 @@ async fn current(
                 None if now.extensions.is_some() => admin::saves::themes::followed_up(now).await,
                 _ => now,
             };
+            // A block theme's global styles are resolved again where an
+            // extension has a callback on the theme JSON hooks.
+            let filtered = match &running {
+                Some(running)
+                    if theme_json_filtered(running)
+                        && now.option("stylesheet") == now.theme.slug() =>
+                {
+                    Some(now.resolved_again(&extensions::dispatch(running)).await)
+                }
+                _ => None,
+            };
             let mut now = Site {
                 running: running.clone(),
                 ..now
             };
+            if let Some(theme) = filtered {
+                now.theme = theme;
+            }
             // With the extensions' rules among core's.
             if running.is_some() {
                 now.build_rewriter();
@@ -2848,15 +2876,27 @@ fn classic_global_styles(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let same = |(j, u, s, _): &&ClassicStyled| (j, u, &s[..]) == (&json, &user, &supports[..]);
-    if let Some((_, _, _, global)) = built.as_ref().filter(same) {
+    // What the extensions' callbacks answer is theirs to answer on every request.
+    let filtered = theme_json_filtered(running);
+    if let Some((_, _, _, global)) = built.as_ref().filter(same).filter(|_| !filtered) {
         return global.clone();
     }
     let support = |feature: &str| running.theme.theme_support(feature);
     let files = (json.0.as_deref(), json.1.as_deref());
     let global = theme::classic_global_styles(files, user.as_deref(), &support);
     let global = Arc::new(global);
-    *built = Some((json, user, supports.to_vec(), global.clone()));
+    if !filtered {
+        *built = Some((json, user, supports.to_vec(), global.clone()));
+    }
     global
+}
+
+/// Whether an extension has a callback on `wp_theme_json_data_theme` or
+/// `wp_theme_json_data_user`, which core's resolver runs on every request.
+fn theme_json_filtered(running: &extensions::Running) -> bool {
+    ["wp_theme_json_data_theme", "wp_theme_json_data_user"]
+        .iter()
+        .any(|hook| running.request.attached(hook))
 }
 
 /// The embed sharing dialog's secret and ID suffix, as large as

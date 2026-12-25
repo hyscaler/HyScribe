@@ -73,6 +73,9 @@
  * - while it is `traced`, the filters of core's output a page runs
  *   (`get_archives_link`, `get_comment_date`, `get_comment_time`,
  *   `attachment_link`) mark what they answer with their arguments
+ * - while it is `traced-more`, the filters of lists, widgets, embeds, resource
+ *   hints, Additional CSS, theme JSON, attachments and authors note what they
+ *   were handed in a comment at the end of the page, and a few answer with a mark
  * - while it is `traced-footer`, the footer's actions mark where they run
  *   and the SVG emoji's URL gains a fragment; while it is `scripts-tagged`,
  *   it is `scripts` and marks each script tag of its own
@@ -2389,6 +2392,158 @@ add_filter(
 	},
 	10,
 	3
+);
+
+// While `ext_hooks` is `traced-more`: the filters of lists, widgets, embeds,
+// resource hints, Additional CSS, theme JSON, attachments and authors that
+// a page runs each note what they were handed, as `hook:JSON|JSON...`, in a
+// comment `<!--ext-hk:...-->` printed at the end of the page (`wp_footer` at
+// 98), sorted by hook name (a hook's own notes keep their order), and a few change
+// what they answer so that the page shows it. A hook that hands over an
+// object is told as its data, as the host hands it.
+$hyscribe_test_more  = function () {
+	return 'traced-more' === get_option( 'ext_hooks' );
+};
+$hyscribe_test_notes = array();
+$hyscribe_test_note  = function ( $hook, $args ) use ( &$hyscribe_test_notes ) {
+	$shown = array();
+	foreach ( $args as $arg ) {
+		$shown[] = wp_json_encode( $arg );
+	}
+	$hyscribe_test_notes[] = '<!--ext-hk:' . $hook . ':' . implode( '|', $shown ) . '-->';
+};
+
+foreach ( array(
+	'wp_list_categories'           => 2,
+	'widget_tag_cloud_args'        => 2,
+	'embed_defaults'               => 2,
+	'wp_resource_hints'            => 2,
+	'wp_get_attachment_metadata'   => 2,
+	'frontpage_template'           => 3,
+	'get_the_author_display_name'  => 3,
+	'get_the_author_description'   => 3,
+	'get_the_author_user_description' => 3,
+) as $hyscribe_test_hook => $hyscribe_test_accepted ) {
+	add_filter(
+		$hyscribe_test_hook,
+		function ( $value, ...$args ) use ( $hyscribe_test_more, $hyscribe_test_note, $hyscribe_test_hook ) {
+			if ( $hyscribe_test_more() ) {
+				$hyscribe_test_note( $hyscribe_test_hook, array_merge( array( $value ), $args ) );
+			}
+			return $value;
+		},
+		10,
+		$hyscribe_test_accepted
+	);
+}
+
+add_filter(
+	'widget_custom_html_content',
+	function ( $content, $instance, $widget ) use ( $hyscribe_test_more, $hyscribe_test_note ) {
+		if ( $hyscribe_test_more() ) {
+			$hyscribe_test_note(
+				'widget_custom_html_content',
+				array( $content, $instance, array( 'id_base' => $widget->id_base, 'number' => $widget->number ) )
+			);
+		}
+		return $content;
+	},
+	10,
+	3
+);
+
+// A resource hint of its own and a stylesheet's addition, which show in the head.
+add_filter(
+	'wp_resource_hints',
+	function ( $urls, $relation_type ) use ( $hyscribe_test_more ) {
+		if ( $hyscribe_test_more() && 'preconnect' === $relation_type ) {
+			$urls[] = array(
+				'href'        => 'https://cdn.test/',
+				'crossorigin' => 'anonymous',
+			);
+		}
+		return $urls;
+	},
+	11,
+	2
+);
+
+add_filter(
+	'wp_get_custom_css',
+	function ( $css, $stylesheet ) use ( $hyscribe_test_more, $hyscribe_test_note ) {
+		if ( $hyscribe_test_more() ) {
+			$hyscribe_test_note( 'wp_get_custom_css', array( $css, $stylesheet ) );
+			$css .= '/*ext-css:' . $stylesheet . '*/';
+		}
+		return $css;
+	},
+	10,
+	2
+);
+
+// Theme JSON: the theme's and the user's data each gain a comment in their
+// `styles.css`, which prints with the global styles.
+foreach ( array(
+	'wp_theme_json_data_theme' => 'extt',
+	'wp_theme_json_data_user'  => 'extu',
+) as $hyscribe_test_hook => $hyscribe_test_mark ) {
+	add_filter(
+		$hyscribe_test_hook,
+		function ( $data ) use ( $hyscribe_test_more, $hyscribe_test_note, $hyscribe_test_hook, $hyscribe_test_mark ) {
+			if ( ! $hyscribe_test_more() ) {
+				return $data;
+			}
+			$hyscribe_test_note( $hyscribe_test_hook, array() );
+			$new = $data->get_data();
+			$new['styles']['css'] = ( $new['styles']['css'] ?? '' ) . '/*' . $hyscribe_test_mark . '*/';
+			return $data->update_with( $new );
+		}
+	);
+}
+
+add_action(
+	'wp_footer',
+	function () use ( $hyscribe_test_more, &$hyscribe_test_notes ) {
+		if ( $hyscribe_test_more() ) {
+			// By hook, each hook's own notes in the order they came: the host
+			// resolves the theme JSON when it loads the request, where core
+			// does when the template first needs it.
+			usort(
+				$hyscribe_test_notes,
+				fn( $a, $b ) => strcmp( strstr( substr( $a, 11 ), ':', true ), strstr( substr( $b, 11 ), ':', true ) )
+			);
+			echo implode( '', $hyscribe_test_notes );
+			$hyscribe_test_notes = array();
+		}
+	},
+	98
+);
+
+// The login screens' hooks print a mark where they run.
+add_action(
+	'login_enqueue_scripts',
+	function () use ( $hyscribe_test_more ) {
+		if ( $hyscribe_test_more() ) {
+			echo '<!--ext-login_enqueue_scripts-->';
+		}
+	}
+);
+
+add_action(
+	'register_form',
+	function () use ( $hyscribe_test_more ) {
+		if ( $hyscribe_test_more() ) {
+			echo '<!--ext-register_form-->';
+		}
+	}
+);
+
+// The embed shortcode fetches nothing.
+add_filter(
+	'pre_http_request',
+	function ( $pre ) use ( $hyscribe_test_more ) {
+		return $hyscribe_test_more() ? new WP_Error( 'http_request_failed', 'No network.' ) : $pre;
+	}
 );
 
 // The admin pages and the settings page the extension adds (SDK 0.4): a

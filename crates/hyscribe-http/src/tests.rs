@@ -5942,11 +5942,10 @@ async fn pages_keep_to_their_query_budgets() {
     let options = Arc::make_mut(&mut Arc::get_mut(&mut site).unwrap().options);
     options.insert("theme_mods_twentytwentyfive".into(), mods);
     for (uri, budget) in [
-        // Each page asks for the Additional CSS post once, as PHP does.
-        ("/", 16),
-        ("/?p=1", 21),
-        ("/?cat=1", 16),
-        ("/?s=hello", 17),
+        ("/", 15),
+        ("/?p=1", 20),
+        ("/?cat=1", 15),
+        ("/?s=hello", 16),
         ("/?feed=rss2", 5),
     ] {
         site.waits.store(0, Relaxed);

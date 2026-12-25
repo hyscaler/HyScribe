@@ -511,6 +511,10 @@ pub fn image_src(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<u8>, i
         .filter(|post| post.post_type == "attachment")?;
     let mut url = attachment_url(site, id)?;
     let meta = metadata(site, id).unwrap_or_default();
+    // `image_get_intermediate_size()` reads the metadata of its own.
+    if hooks::has_filter("wp_get_attachment_metadata") {
+        metadata(site, id);
+    }
     let is_image = attachment_is_image(site, &post);
     let mut name = wp_basename(&url);
     let (mut width, mut height) = (0, 0);

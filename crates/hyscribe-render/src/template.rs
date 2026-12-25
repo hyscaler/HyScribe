@@ -80,6 +80,7 @@ pub fn render_template(
     renderer.assets.global_presets = renderer.duotone.global_styles();
     renderer.assets.footer = renderer.duotone.footer();
     let content = site_smilies(site, &wptexturize(&rendered, &CORE_SHORTCODE_TAGS));
+    crate::content_tags::read_metadata(site, &content);
     let html = [
         b"<div class=\"wp-site-blocks\">".as_slice(),
         &replace(&content, b"]]>", b"]]&gt;"),

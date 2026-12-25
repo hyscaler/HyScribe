@@ -15,7 +15,7 @@ use hyscribe_testkit::registry::Served;
 use tower::ServiceExt;
 
 use crate::admin::saves::posts::tests::unnonced;
-use crate::admin::tests::{SAVES, logged_in_at, page_of, send, session_nonce};
+use crate::admin::tests::{SAVES, logged_in_at, nonce_of, page_of, send, session_nonce};
 use crate::extensions::tests::{MANIFEST, guest, install as install_extension};
 use crate::{BrowserInstall, Site};
 
@@ -1762,6 +1762,100 @@ async fn a_theme_is_deleted_once_confirmed() {
     assert!(!folder.exists());
     let (_, page) = test.get("/hs-admin/themes?deleted=true").await;
     assert!(page.contains("<p>Theme deleted.</p>"), "{page}");
+}
+
+/// The cookies of `login`, signed in at `/hs-login`.
+async fn signed_in(site: &Arc<Site>, login: &str) -> String {
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/hs-login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("log={login}&pwd={PASSWORD}")));
+    let response = crate::router(Arc::clone(site)).oneshot(request.unwrap());
+    let response = response.await.unwrap();
+    let cookies = response.headers().get_all(header::SET_COOKIE).iter();
+    let cookies: Vec<&str> = cookies
+        .map(|cookie| cookie.to_str().unwrap().split(';').next().unwrap())
+        .collect();
+    assert!(cookies.len() > 1, "{login}");
+    cookies.join("; ")
+}
+
+/// Only a deletion past its own checks deletes: neither the nonce of the
+/// Screen Options form, a role the Themes screen is shown to without its
+/// actions, nor a missing or wrong nonce does, whosever password is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deletion_answers_to_its_own_checks() {
+    let _saves = SAVES.lock().await;
+    let both = Setup {
+        installed: true,
+        theme: true,
+        ..ON
+    };
+    let mut test = deleting(both, true, false).await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    // `uninstall` drops the table; user 701 may edit theme options only.
+    let state = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'table', 'off'); \
+         DROP TABLE IF EXISTS wp_ext_log; CREATE TABLE wp_ext_log (id int); \
+         UPDATE wp_usermeta SET meta_value = 'a:2:{s:6:\"editor\";b:1;s:18:\"edit_theme_options\";b:1;}' WHERE umeta_id = 701";
+    let users = include_str!("../../../../../reference/rest/users.sql");
+    for sql in [users, state] {
+        let run = hyscribe_testkit::writes::run_sql(&db, sql.to_string());
+        run.await.unwrap();
+    }
+    let table = "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'wp_ext_log'";
+    let folders = ["plugins/hyscribe-test", "themes/hyscribe-theme"].map(|f| test.home().join(f));
+    let plugin =
+        "verify-delete=1&action=delete-selected&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let theme = "/hs-admin/themes?action=delete&stylesheet=hyscribe-theme";
+    let administrator = test.cookies.clone();
+    for (login, id) in [("admin", 1), ("editor", 701), ("subscriber", 704)] {
+        test.cookies = signed_in(&test.site, login).await;
+        let own = async |action: &str| nonce_of(&test.site, &test.cookies, id, action).await;
+        let options = own("screen-options-nonce").await;
+        let options = format!(
+            "wp_screen_options[option]=plugins_per_page&wp_screen_options[value]=5&screenoptionnonce={options}"
+        );
+        let mut nonces = vec![
+            options.clone(),
+            format!("{options}&_wpnonce={}", own("bulk-plugins").await),
+            format!(
+                "{options}&_wpnonce={}",
+                own("delete-theme_hyscribe-theme").await
+            ),
+            String::new(),
+            format!("_wpnonce={}", own("delete-theme_x").await),
+        ];
+        // The right nonces, for who may not delete.
+        if id != 1 {
+            nonces.push(format!("_wpnonce={}", own("bulk-plugins").await));
+            nonces.push(format!(
+                "_wpnonce={}",
+                own("delete-theme_hyscribe-theme").await
+            ));
+        }
+        for nonce in nonces {
+            for (uri, form) in [("/hs-admin/plugins", plugin), (theme, "")] {
+                let body = format!("{form}&{nonce}&pwd={PASSWORD}");
+                let answer = test.post_raw(uri, body).await;
+                let to = answer.headers().get(header::LOCATION);
+                let to = to.map_or("", |to| to.to_str().unwrap());
+                assert!(!to.contains("deleted="), "{login} {uri} {nonce}: {to}");
+                assert!(folders.iter().all(|f| f.exists()), "{login} {uri} {nonce}");
+                assert_eq!(granted_rows(&db, table).await, 1, "{login} {uri} {nonce}");
+            }
+        }
+    }
+    // The administrator's own deletion runs the `uninstall`.
+    test.cookies = administrator;
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let to = location(test.delete_form(one, PASSWORD).await).await;
+    assert!(to.contains("deleted=1"), "{to}");
+    assert!(!folders[0].exists());
+    assert_eq!(granted_rows(&db, table).await, 0);
 }
 
 /// The active theme and its parent are not deleted, and PHP's notice says

@@ -17,6 +17,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The RSS widget and the Navigation Menu widget print as PHP's `widget()` does, with `rss_widget_feed_link` and `widget_nav_menu_args` for extensions. The RSS widget shares the RSS block's feed cache and outbound fetch; the Navigation Menu widget shares `wp_nav_menu()`'s renderer and its rules for draft, private and deleted items.
 - REST requests fire `wp_loaded` and `rest_api_init` and the `parse_request` callbacks below priority 10 for extensions that hook them, in PHP's order.
 - `do_shortcode()` inside an extension's own shortcode callback runs through the host (`format::do_shortcode`, a by-name `context.get`, no WIT change): the callee runs in a further instance of the extension, up to four levels, so one component is never entered twice. Guest memory is not shared between those instances.
+## 2026-12-25: Checks tightened after a security review
+
+- The Plugins and Themes screens' deletions (`EXTENSION_BROWSER_INSTALL`) check their capability and nonce themselves. Before, a request that was also the Screen Options form, or one from a user with `edit_theme_options` and no `switch_themes`, reached the deletion past other checks; the password was still asked, but the user's own was enough. No release had it
+- The Themes screen takes its action from the address alone, as its nonce check does: a body naming `activate` under another action in the address skipped the nonce
+- A meta key with a backslash or a control character is refused in `meta_input`, in every meta call and in the manifest, as a write strips the slashes after the check
+- `uploads::sideload` never uses the acting user's `unfiltered_html` or `unfiltered_upload`, and in a request needs that user's `upload_files` or the approved `uploads.handle:visitors`
+- `preprocess_comment` keeps the commenter's address through the answer of an extension without `[comments] client`
 
 ## 2026-12-25: A theme's comment callbacks
 

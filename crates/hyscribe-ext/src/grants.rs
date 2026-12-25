@@ -360,7 +360,7 @@ pub(crate) fn public_words(kind: &str) -> String {
 }
 
 /// What the grant of `[uploads] sideload` says in words.
-pub(crate) const SIDELOAD: &str = "writes files of bytes it holds (a download, a generated picture) into its own upload folders, kept only as an upload of that kind would be: by what the bytes are, never a page, a script or a type that runs";
+pub(crate) const SIDELOAD: &str = "writes files of bytes it holds (a download, a generated picture) into its own upload folders, kept only as an upload of that kind would be: by what the bytes are, never a page, a script or a type that runs. In a request, only for a user who may upload files, unless it also keeps the files visitors send";
 
 /// What the grant of `[comments] status` says in words.
 pub(crate) const COMMENT_STATUS: &str =
@@ -1624,6 +1624,12 @@ impl Grants {
         {
             return Err("a meta grant names its keys or their prefix".into());
         }
+        for key in [&self.meta, &self.read_meta, &self.user_meta]
+            .into_iter()
+            .flatten()
+        {
+            plain_key(key)?;
+        }
         if self.post_types.contains(REQUESTS) {
             return Err(format!(
                 "{REQUESTS} holds personal data requests: no extension reads or writes them"
@@ -2098,6 +2104,7 @@ impl Grants {
 
     /// Writing the meta key `key`, by name or by a prefix ending in `*`.
     pub(crate) fn meta(&self, key: &str) -> Result<(), String> {
+        plain_key(key)?;
         allow(named(&self.meta, key), || {
             match named(&self.read_meta, key) {
                 true => format!("meta key {key} is read only in the manifest"),
@@ -2108,6 +2115,7 @@ impl Grants {
 
     /// Reading the meta key `key`: `[meta] keys` or `read`.
     pub(crate) fn meta_read(&self, key: &str) -> Result<(), String> {
+        plain_key(key)?;
         allow(
             named(&self.meta, key) || named(&self.read_meta, key),
             || format!("meta key {key} is not in the manifest"),
@@ -2351,6 +2359,7 @@ impl Grants {
     /// The user meta `key`: a profile's under `profiles`, its own under
     /// `[users] meta`, never a session, a password or a role.
     pub(crate) fn user_meta(&self, key: &str) -> Result<(), String> {
+        plain_key(key)?;
         allow(!secret_user_meta(key), || {
             format!("{key} is user meta no extension reads")
         })?;
@@ -2925,6 +2934,16 @@ fn comment_type(kind: &str) -> bool {
         && kind.len() <= 20
         && kind.bytes().all(plain)
         && !matches!(kind, "note" | "reaction")
+}
+
+/// Refuses a meta key with a backslash, which a write strips after the key
+/// was checked (`\_edit_lock` is stored as `_edit_lock`), or a control
+/// character.
+pub(crate) fn plain_key(key: &str) -> Result<(), String> {
+    let odd = |b: u8| b == b'\\' || b.is_ascii_control();
+    allow(!key.bytes().any(odd), || {
+        format!("meta key {key:?} has a backslash or a control character")
+    })
 }
 
 fn allow(granted: bool, why: impl FnOnce() -> String) -> Result<(), String> {

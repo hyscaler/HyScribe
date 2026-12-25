@@ -10,10 +10,11 @@ use hyscribe_phpser::{Key, Value};
 use hyscribe_render::formatting::html_entity_decode_quotes;
 use hyscribe_render::head::json_hex_tag;
 
-use super::controls::{self, Field};
-use super::env::Env;
+use super::controls::{self, Attrs, Field};
+use super::env::{Env, Fetched};
 use super::own;
-use crate::customize::settings::{self, Core, Kind as Storage};
+use super::preview::{Preview, Previewed};
+use crate::customize::settings::{self, Core, Kind as Storage, Reads as _};
 
 /// What a request gives the pane.
 pub(super) struct Inputs {
@@ -29,6 +30,9 @@ pub(super) struct Inputs {
     /// `wp_is_mobile()` and `$wp_customize->is_ios()`.
     pub(super) mobile: bool,
     pub(super) ios: bool,
+    /// The changeset the screen opens, and else the auto-draft it offers to restore.
+    pub(super) changeset: Option<super::env::Changeset>,
+    pub(super) restorable: Option<String>,
 }
 
 /// The page's pane.
@@ -39,6 +43,11 @@ pub(super) struct Pane {
     pub(super) enqueues: Vec<Enqueue>,
     /// Whether the header image templates are printed.
     pub(super) header_templates: bool,
+    /// `get_option( 'blogname' )`, as the changeset previews it.
+    pub(super) title: String,
+    /// Whether the changeset previews the site icon, which the page's head
+    /// would print.
+    pub(super) icon_previewed: bool,
 }
 
 /// How a control draws.
@@ -57,6 +66,7 @@ enum Kind {
     Header,
     Background,
     BackgroundPosition,
+    CodeEditor,
 }
 
 impl Kind {
@@ -75,6 +85,7 @@ impl Kind {
             Kind::Header => "header",
             Kind::Background => "background",
             Kind::BackgroundPosition => "background_position",
+            Kind::CodeEditor => "code_editor",
         }
     }
 }
@@ -86,7 +97,7 @@ struct Control {
     priority: i64,
     label: &'static str,
     description: String,
-    settings: Vec<(&'static str, &'static str)>,
+    settings: Vec<(&'static str, String)>,
     choices: &'static [(&'static str, &'static str)],
     instance: usize,
     active: bool,
@@ -117,6 +128,7 @@ const SIZES: &[(&str, &str)] = &[
 ];
 const FRONT: &[(&str, &str)] = &[("posts", "Your latest posts"), ("page", "A static page")];
 const NONE: &[(&str, &str)] = &[];
+const CSS_DESCRIBED_BY: &str = "editor-keyboard-trap-help-1 editor-keyboard-trap-help-2 editor-keyboard-trap-help-3 editor-keyboard-trap-help-4";
 
 const FRONT_DESCRIPTION: &str = "You can choose what&#8217;s displayed on the homepage of your site. It can be posts in reverse chronological order (classic blog), or a fixed/static page. To set a static homepage, you first need to create two Pages. One will become the homepage, and the other will be where your posts are displayed.";
 const SITE_ICON_DESCRIPTION: &str = "<p>The Site Icon is what you see in browser tabs, bookmark bars, and within mobile apps. It should be square and at least <strong>512 by 512</strong> pixels.</p>";
@@ -244,7 +256,7 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
                    priority,
                    label,
                    description: String,
-                   settings: Vec<(&'static str, &'static str)>,
+                   settings: Vec<(&'static str, String)>,
                    choices,
                    active| {
         let instance = all.len() + 1;
@@ -261,7 +273,7 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
             active,
         });
     };
-    let one = |id| vec![("default", id)];
+    let one = |id: &str| vec![("default", id.to_string())];
     add(
         "blogname",
         Kind::Text,
@@ -389,7 +401,10 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
         10,
         "Header Image",
         String::new(),
-        vec![("default", "header_image"), ("data", "header_image_data")],
+        vec![
+            ("default", "header_image".to_string()),
+            ("data", "header_image_data".to_string()),
+        ],
         NONE,
         true,
     );
@@ -423,8 +438,8 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
         "Image Position",
         String::new(),
         vec![
-            ("x", "background_position_x"),
-            ("y", "background_position_y"),
+            ("x", "background_position_x".to_string()),
+            ("y", "background_position_y".to_string()),
         ],
         NONE,
         true,
@@ -495,7 +510,17 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
         NONE,
         true,
     );
-    let _ = stylesheet;
+    add(
+        "custom_css",
+        Kind::CodeEditor,
+        "custom_css",
+        10,
+        "CSS code",
+        String::new(),
+        one(&settings::custom_css_id(stylesheet)),
+        NONE,
+        true,
+    );
     all
 }
 
@@ -588,6 +613,85 @@ fn button_labels(kind: Kind, mime: &str) -> Value {
     object(entries)
 }
 
+const IMAGE_EXTENSIONS: [&str; 12] = [
+    "jpg", "jpeg", "jpe", "gif", "png", "bmp", "tif", "tiff", "ico", "heic", "heif", "webp",
+];
+
+/// What `WP_Customize_Media_Control::to_json()` and
+/// `WP_Customize_Upload_Control::to_json()` add for a stored value: the
+/// default as a faked attachment and the attachment of the value. A control
+/// of several settings (the header image) has no default of its own.
+fn attachment(
+    env: &dyn Env,
+    entries: &mut Vec<(&'static str, Value)>,
+    (current, default): (&Value, &Value),
+    kind: Kind,
+) -> Option<()> {
+    let default = text(default);
+    let shown = text(current);
+    let wanted = !default.is_empty() && default != "0";
+    let mut put =
+        |key: &'static str, value: Value| match entries.iter_mut().find(|(name, _)| *name == key) {
+            Some(entry) => entry.1 = value,
+            None => entries.push((key, value)),
+        };
+    if kind != Kind::Header {
+        let faked = wanted.then(|| default_attachment(&env.home_url(), &default));
+        if let Some(faked) = &faked {
+            put("defaultAttachment", faked.clone());
+        }
+        if !current.is_empty() {
+            let found = match faked {
+                Some(faked) if shown == default => faked,
+                _ => match env.attachment_js(current) {
+                    Fetched::Found(found) => found,
+                    Fetched::Missing => Value::Null,
+                    Fetched::Unported => return None,
+                },
+            };
+            put("attachment", found);
+        }
+    }
+    if matches!(kind, Kind::Header | Kind::Background) && !current.is_empty() {
+        let id = env.attachment_id(&shown);
+        if id != 0 {
+            match env.attachment_js(&Value::Int(id.cast_signed())) {
+                Fetched::Found(found) => put("attachment", found),
+                Fetched::Missing => {}
+                Fetched::Unported => return None,
+            }
+        }
+    }
+    Some(())
+}
+
+/// The attachment a control fakes for a default, which is a URL.
+fn default_attachment(home: &str, url: &str) -> Value {
+    let extension = url
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    let image = extension.is_some_and(|extension| IMAGE_EXTENSIONS.contains(&extension.as_str()));
+    let kind = if image { "image" } else { "document" };
+    let icon = format!(
+        "{home}wp-includes/images/media/{}.svg",
+        if image { "default" } else { "document" }
+    );
+    let mut entries = vec![
+        ("id", int(1)),
+        ("url", s(url)),
+        ("type", s(kind)),
+        ("icon", s(&icon)),
+        ("title", s(url.rsplit('/').next().unwrap_or_default())),
+    ];
+    if image {
+        entries.push((
+            "sizes",
+            object(vec![("full", object(vec![("url", s(url))]))]),
+        ));
+    }
+    object(entries)
+}
+
 /// What a control adds to the page when it is enqueued.
 fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<Enqueue>> {
     Some(match control.kind {
@@ -607,10 +711,6 @@ fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<En
             ]
         }
         Kind::Header => {
-            // The uploaded headers are listed as attachments, not ported.
-            if env.uploaded_headers() {
-                return None;
-            }
             let default = settings::core("header_image", stylesheet)
                 .map(|image| text(&image.default_value(env)))
                 .unwrap_or_default();
@@ -650,7 +750,15 @@ fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<En
                         ("remove", s(&env.nonce("header-remove"))),
                     ]),
                 ),
-                ("uploads", Value::Array(Vec::new())),
+                (
+                    "uploads",
+                    Value::Array(
+                        env.uploaded_headers()
+                            .into_iter()
+                            .map(|(id, image)| (Key::Int(id.cast_signed()), image))
+                            .collect(),
+                    ),
+                ),
                 ("defaults", defaults),
             ]);
             vec![
@@ -659,6 +767,7 @@ fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<En
                 Enqueue::Localize("customize-views", "_wpCustomizeHeader", json(&data)),
             ]
         }
+        Kind::CodeEditor if env.syntax_highlighting() => vec![Enqueue::CodeEditor],
         _ => Vec::new(),
     })
 }
@@ -702,6 +811,7 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
         description: &control.description,
         value: &shown,
         link: first.id,
+        attrs: &Attrs::default(),
     };
     let content = match control.kind {
         Kind::Text | Kind::Url => controls::input(&field),
@@ -736,10 +846,11 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
         ("description", s(&control.description)),
         ("instanceNumber", int(control.instance as i64)),
     ];
-    let media = |entries: &mut Vec<(&str, Value)>, mime: &str, kind: Kind| {
+    let media = |entries: &mut Vec<(&'static str, Value)>, mime: &str, kind: Kind| -> Option<()> {
         entries.push(("mime_type", s(mime)));
         entries.push(("button_labels", button_labels(kind, mime)));
         entries.push(("canUpload", Value::Bool(env.can("upload_files"))));
+        attachment(env, entries, (&current, &first.default_value(env)), kind)
     };
     match control.kind {
         Kind::DropdownPages => entries.push(("allow_addition", Value::Bool(true))),
@@ -748,17 +859,9 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
             entries.push(("defaultValue", first.default_value(env)));
             entries.push(("mode", s("full")));
         }
-        Kind::Media => {
-            if !shown.is_empty() {
-                return None;
-            }
-            media(&mut entries, "video", control.kind);
-        }
+        Kind::Media => media(&mut entries, "video", control.kind)?,
         Kind::SiteIcon | Kind::Cropped => {
-            if !shown.is_empty() && shown != "0" {
-                return None;
-            }
-            media(&mut entries, "image", control.kind);
+            media(&mut entries, "image", control.kind)?;
             let (width, height, flex_width, flex_height) = if control.kind == Kind::SiteIcon {
                 (int(512), int(512), int(0), int(0))
             } else {
@@ -779,18 +882,23 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
             entries.push(("flex_width", flex_width));
             entries.push(("flex_height", flex_height));
         }
-        Kind::Header => {
-            let default = text(&first.default_value(env));
-            if !shown.is_empty() && shown != default {
-                return None;
-            }
-            media(&mut entries, "image", control.kind);
-        }
-        Kind::Background => {
-            if !shown.is_empty() {
-                return None;
-            }
-            media(&mut entries, "image", control.kind);
+        Kind::Header | Kind::Background => media(&mut entries, "image", control.kind)?,
+        Kind::CodeEditor => {
+            // Highlighting off leaves `wp_enqueue_code_editor()` false.
+            let editor = hyscribe_admin::customize::css_editor_settings(&env.site_url());
+            let editor = hyscribe_phpser::json_decode(editor.as_bytes()).unwrap_or(Value::Null);
+            entries.push((
+                "editor_settings",
+                if env.syntax_highlighting() {
+                    editor
+                } else {
+                    Value::Bool(false)
+                },
+            ));
+            entries.push((
+                "input_attrs",
+                object(vec![("aria-describedby", s(CSS_DESCRIBED_BY))]),
+            ));
         }
         _ => {}
     }
@@ -800,6 +908,22 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
 /// `customize_pane_settings()`'s script for the site, or none where it
 /// shows something that is not ported.
 pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
+    let preview = match &inputs.changeset {
+        Some(changeset) => Preview::of(env, changeset)?,
+        None => Preview::default(),
+    };
+    let icon_previewed = preview.options.contains_key("site_icon");
+    let previewed = Previewed {
+        inner: env,
+        preview,
+    };
+    let mut pane = shown(&previewed, inputs)?;
+    pane.title = text(&previewed.option("blogname"));
+    pane.icon_previewed = icon_previewed;
+    Some(pane)
+}
+
+fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
     let stylesheet = env.stylesheet();
     let video = env.supports(&["custom-header", "video"]);
     // Installing themes is the WordPress.org section, which is not ported.
@@ -825,9 +949,12 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
         .collect();
     shown.sort_by_key(|(control, _)| (control.priority, control.instance));
     let custom_css = settings::custom_css_id(&stylesheet);
-    if settings::core(&custom_css, &stylesheet).is_some_and(|core| available(env, core)) {
-        return None;
-    }
+    let css_core = settings::core(&custom_css, &stylesheet).filter(|core| available(env, core));
+    // The lookup refuses a post that is not ported.
+    let css = match css_core {
+        Some(core) => Some((core, env.custom_css(&stylesheet)?)),
+        None => None,
+    };
     let mut settings_json: Vec<(String, Value)> = Vec::new();
     for core in settings::CORE {
         if !available(env, core) {
@@ -839,7 +966,18 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             object(vec![
                 ("value", js_value(core, current)),
                 ("transport", s(core.transport(env))),
-                ("dirty", Value::Bool(false)),
+                ("dirty", Value::Bool(env.dirty(core.id))),
+                ("type", s(core.kind_name())),
+            ]),
+        ));
+    }
+    if let Some((core, post)) = css {
+        settings_json.push((
+            custom_css.clone(),
+            object(vec![
+                ("value", js_value(core, Value::String(post))),
+                ("transport", s(core.transport(env))),
+                ("dirty", Value::Bool(env.dirty(&custom_css))),
                 ("type", s(core.kind_name())),
             ]),
         ));
@@ -853,8 +991,7 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
                 .map(|section| section.instance as i64)
                 .max()
                 .unwrap_or(0),
-            // Additional CSS's code editor control is made last, never printed.
-            controls: 1 + all
+            controls: all
                 .iter()
                 .map(|control| control.instance as i64)
                 .max()
@@ -996,7 +1133,18 @@ pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
         script,
         enqueues,
         header_templates,
+        title: String::new(),
+        icon_previewed: false,
     })
+}
+
+/// The date the schedule starts at: the changeset's, where it is yet to come,
+/// else now.
+fn publish_date(inputs: &Inputs) -> &str {
+    match &inputs.changeset {
+        Some(changeset) if changeset.date >= inputs.date => &changeset.date,
+        _ => &inputs.date,
+    }
 }
 
 /// The pane's own settings, `$settings` of `customize_pane_settings()`
@@ -1032,11 +1180,20 @@ fn main_settings(
                 ("uuid", s(&inputs.uuid)),
                 ("branching", Value::Bool(false)),
                 ("autosaved", Value::Bool(false)),
-                ("hasAutosaveRevision", Value::Bool(false)),
-                ("latestAutoDraftUuid", Value::Null),
-                ("status", s("")),
+                (
+                    "hasAutosaveRevision",
+                    Value::Bool(inputs.changeset.as_ref().is_some_and(|c| c.autosaved)),
+                ),
+                (
+                    "latestAutoDraftUuid",
+                    inputs.restorable.as_deref().map_or(Value::Null, s),
+                ),
+                (
+                    "status",
+                    s(inputs.changeset.as_ref().map_or("", |c| &c.status)),
+                ),
                 ("currentUserCanPublish", Value::Bool(env.can("customize"))),
-                ("publishDate", s(&inputs.date)),
+                ("publishDate", s(publish_date(inputs))),
                 (
                     "statusChoices",
                     list(vec![
@@ -1045,7 +1202,14 @@ fn main_settings(
                         choice("future", "Schedule"),
                     ]),
                 ),
-                ("lockUser", Value::Null),
+                (
+                    "lockUser",
+                    inputs
+                        .changeset
+                        .as_ref()
+                        .and_then(|c| c.lock_user.clone())
+                        .unwrap_or(Value::Null),
+                ),
             ]),
         ),
         ("initialServerDate", s(&inputs.date)),

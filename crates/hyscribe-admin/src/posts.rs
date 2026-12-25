@@ -2729,6 +2729,8 @@ pub enum Answer {
     Redirect(String),
     /// `wp_die()`'s `403` with this message.
     Denied(&'static str),
+    /// `wp_die()`'s `403` with a message made for the request.
+    Forbidden(String),
     /// `wp_die()`'s default `500` with this message.
     Died(&'static str),
     /// `wp_die()`'s `404` with this message.

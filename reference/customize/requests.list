@@ -14,8 +14,20 @@ c48tt1flex	administrator
 c48tt1vwide	administrator
 c48tt1vtall	administrator
 c48tt1bare	administrator
+c48tt1med	administrator
+c48tt1gone	administrator
+c48tt1up	administrator
+c48tt1upcur	administrator
+c48css	administrator
+c48csscontent	administrator
+c48cssplain	administrator
+c48tt1css	administrator
+c48tt1bgdef	administrator
+c48tt1bgdoc	administrator
+c48icon	administrator
 c48opts	administrator
 c48own	administrator
+c48own2	administrator
 c48	administrator	?changeset_uuid=00000000-0000-4000-8000-000000000001
 c48	administrator	?changeset_uuid=not-a-uuid
 c48	administrator	?url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D1
@@ -28,3 +40,14 @@ c48	administrator	?autofocus%5Bsection%5D=colors	http://127.0.0.1:8081/wp-admin/
 c48	administrator	?autofocus%5Bsection%5D=colors	http://127.0.0.1:8081/wp-login.php
 c48	administrator	?autofocus%5Bsection%5D=colors	http://evil.test/page
 c48	administrator	?autofocus%5Bsection%5D=colors&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D1	http://127.0.0.1:8081/wp-admin/themes.php
+c48cs	administrator	?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000001
+c48cs	administrator	?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000002
+c48cs	administrator	?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000003
+c48cs	administrator	?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000004
+c48cs	administrator	?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000005
+c48cs	administrator	?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000006
+c48cs	administrator	?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000007
+c48cs	administrator	?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000009
+c48cs	administrator	?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000010
+c48cs	administrator
+c48cs	administrator	?changeset_uuid=00000000-0000-4000-8000-000000000001

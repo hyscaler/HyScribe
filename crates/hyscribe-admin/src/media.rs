@@ -342,6 +342,18 @@ pub fn enqueue_media(
     browser: &Browser,
     post: Option<(u64, Value)>,
 ) -> (String, [(&'static str, String); 3]) {
+    let blogname = option(site, "blogname");
+    enqueue_media_titled(site, browser, post, &blogname)
+}
+
+/// `wp_enqueue_media()` with `blogname` as the site icon's preview prints
+/// the title: the Customizer's, which previews a changeset's.
+pub fn enqueue_media_titled(
+    site: &dyn PostsSite,
+    browser: &Browser,
+    post: Option<(u64, Value)>,
+    blogname: &str,
+) -> (String, [(&'static str, String); 3]) {
     let upload = if can_upload(browser) {
         UPLOAD.replace("%max_upload%", &max_upload_line(site))
     } else {
@@ -349,10 +361,7 @@ pub fn enqueue_media(
     };
     let templates = site.fill(&fill(
         MEDIA_TEMPLATES,
-        &[
-            ("title", esc_js(&option(site, "blogname"))),
-            ("upload", upload),
-        ],
+        &[("title", esc_js(blogname)), ("upload", upload)],
     ));
     let script_data = [
         ("media-views", media_views(site, post)),

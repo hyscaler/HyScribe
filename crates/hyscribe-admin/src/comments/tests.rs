@@ -73,6 +73,7 @@ fn pages_are_php_s() {
         let (php, ours) = match ours {
             Answer::Page(page) => (settled_page(&hs_admin_page(&recorded)), settled_page(&page)),
             Answer::Again(_) => unreachable!("no comments screen shows a form again"),
+            Answer::Forbidden(_) => unreachable!("only the Customizer refuses so"),
             Answer::Denied(message)
             | Answer::Died(message)
             | Answer::Missing(message)

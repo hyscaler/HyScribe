@@ -10,7 +10,7 @@ use hyscribe_kses::{esc_attr, esc_html, esc_url};
 
 use crate::admin_bar::Browser;
 use crate::assets::{Assets, Urls, site_icon_tags};
-use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media};
+use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media_titled};
 use crate::page::{scheme, text};
 use crate::posts::PostsSite;
 
@@ -28,8 +28,19 @@ pub enum Enqueue {
     Script(&'static str),
     /// `wp_enqueue_media()`.
     Media,
+    /// `wp_enqueue_code_editor()` for Additional CSS.
+    CodeEditor,
     /// `wp_localize_script( $handle, $name, $data )`, `data` as JSON.
     Localize(&'static str, &'static str, String),
+}
+
+/// The code editor's settings for CSS, `wp_enqueue_code_editor()`'s answer
+/// for `text/css` as the Additional CSS control prints them.
+const CSS_EDITOR: &str = include_str!("customize/css-editor.json");
+
+/// [`CSS_EDITOR`] for the site at `site_url`, as JSON.
+pub fn css_editor_settings(site_url: &str) -> String {
+    CSS_EDITOR.replace("%site_url%", site_url)
 }
 
 /// What the page shows of the site's registrations and the request.
@@ -38,6 +49,8 @@ pub struct Frame<'a> {
     pub return_url: &'a str,
     /// `get_bloginfo( 'name', 'display' )`, as markup.
     pub blogname: &'a str,
+    /// `get_option( 'blogname' )`, which the site icon's preview prints.
+    pub site_title: &'a str,
     /// `wp_is_block_theme()`.
     pub block_theme: bool,
     /// `wp_use_widgets_block_editor()`.
@@ -100,8 +113,15 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
             Enqueue::Localize(handle, name, json) => {
                 assets.localize_script(handle, name, json);
             }
+            Enqueue::CodeEditor => {
+                assets.enqueue_script("code-editor");
+                assets.enqueue_style("code-editor");
+                let settings = css_editor_settings(&urls.site_url());
+                let after = format!("jQuery.extend( wp.codeEditor.defaultSettings, {settings} );");
+                assets.add_inline_script("code-editor", "after", &after);
+            }
             Enqueue::Media => {
-                let (templates, data) = enqueue_media(site, browser, None);
+                let (templates, data) = enqueue_media_titled(site, browser, None, frame.site_title);
                 for (handle, script) in &data {
                     assets.set_script_data(handle, "data", text(script));
                 }
@@ -166,7 +186,7 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     bytes.extend(out.into_bytes());
     bytes.extend(
         TEMPLATES
-            .replace("%title%", &esc_js_title(site))
+            .replace("%title%", &crate::page::esc_js(frame.site_title))
             .into_bytes(),
     );
     bytes.extend(b"\t");
@@ -178,10 +198,4 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     bytes.extend(frame.pane.as_bytes());
     bytes.extend(b"</div>\n</body>\n</html>\n");
     String::from_utf8_lossy(&bytes).into_owned()
-}
-
-/// The site title as `esc_js()` quotes it for a template's `print()`.
-fn esc_js_title(site: &dyn PostsSite) -> String {
-    let title = String::from_utf8_lossy(&site.option("blogname").unwrap_or_default()).into_owned();
-    crate::page::esc_js(&title)
 }

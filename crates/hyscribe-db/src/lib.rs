@@ -586,6 +586,33 @@ impl Db {
         row.as_ref().map(post).transpose()
     }
 
+    /// `establish_loaded_changeset()`'s pick: the latest changeset of any
+    /// author in a status `get_post_stati()` has other than the auto-draft,
+    /// published, trashed, inherited and private ones.
+    pub async fn unpublished_changeset(&self) -> Result<Option<Post>, DbError> {
+        let sql = select_posts(
+            " FROM {prefix}posts WHERE post_type = 'customize_changeset' \
+             AND post_status IN ('draft', 'pending', 'future', 'request-pending', \
+             'request-confirmed', 'request-failed', 'request-completed') \
+             ORDER BY post_date DESC LIMIT 1",
+        );
+        self.select(sql).await.map(|posts| posts.into_iter().next())
+    }
+
+    /// The latest auto-draft changeset of `user` that the Customizer did not
+    /// dismiss (`_customize_restore_dismissed`).
+    pub async fn auto_draft_changeset(&self, user: u64) -> Result<Option<Post>, DbError> {
+        let mut sql = select_posts(
+            " FROM {prefix}posts WHERE post_type = 'customize_changeset' \
+             AND post_status = 'auto-draft' AND post_author = ? AND NOT EXISTS \
+             (SELECT 1 FROM {prefix}postmeta WHERE post_id = {prefix}posts.ID \
+             AND meta_key = '_customize_restore_dismissed') \
+             ORDER BY post_date DESC LIMIT 1",
+        );
+        sql.bind(Bind::Int(user));
+        self.select(sql).await.map(|posts| posts.into_iter().next())
+    }
+
     /// The published post (of type `post`) named `name`.
     pub async fn post_by_name(&self, name: &str) -> Result<Option<Post>, DbError> {
         let mut sql = select_posts(" FROM {prefix}posts WHERE ");
@@ -1864,13 +1891,15 @@ impl Db {
             .collect()
     }
 
-    /// The attachments `get_uploaded_header_images()` finds: each one marked
-    /// a custom header of the theme `stylesheet`.
+    /// The attachments `get_uploaded_header_images()` finds: each one, public
+    /// or inheriting, marked a custom header of the theme `stylesheet`, by ID.
     pub async fn custom_headers(&self, stylesheet: &str) -> Result<Vec<u64>, DbError> {
         let mut sql = Sql::new(
-            "SELECT post_id FROM {prefix}postmeta \
-             WHERE meta_key = '_wp_attachment_is_custom_header' AND meta_value = ? \
-             ORDER BY post_id DESC",
+            "SELECT m.post_id FROM {prefix}postmeta m \
+             INNER JOIN {prefix}posts p ON p.ID = m.post_id \
+             WHERE m.meta_key = '_wp_attachment_is_custom_header' AND m.meta_value = ? \
+             AND p.post_type = 'attachment' AND p.post_status IN ('publish', 'inherit') \
+             ORDER BY m.post_id",
         );
         sql.bind(Bind::Text(stylesheet.to_string()));
         let rows = self.all(sql).await?;

@@ -18,6 +18,25 @@ fn html(text: &str) -> String {
     esc_html(text.as_bytes())
 }
 
+/// A control's `input_attrs`, as `input_attrs()` prints them.
+#[derive(Default)]
+pub(super) struct Attrs {
+    /// Each name with its value as text.
+    pub(super) list: Vec<(String, String)>,
+    /// `isset( $this->input_attrs['value'] )`.
+    pub(super) value_set: bool,
+}
+
+impl Attrs {
+    /// `input_attrs()`: `name="value" ` for each.
+    fn print(&self) -> String {
+        self.list
+            .iter()
+            .map(|(name, value)| format!("{name}=\"{}\" ", attr(value)))
+            .collect()
+    }
+}
+
 /// What every control's template reads.
 pub(super) struct Field<'a> {
     pub(super) id: &'a str,
@@ -30,18 +49,20 @@ pub(super) struct Field<'a> {
     pub(super) value: &'a str,
     /// The id of the setting its `data-customize-setting-link` names.
     pub(super) link: &'a str,
+    pub(super) attrs: &'a Attrs,
 }
 
 impl Field<'_> {
     fn open(&self) -> String {
         format!(
             "<li id=\"customize-control-{}\" class=\"customize-control customize-control-{}\">",
-            self.id, self.kind
+            attr(&self.id.replace('[', "-").replace(']', "")),
+            attr(self.kind)
         )
     }
 
     fn input_id(&self) -> String {
-        format!("_customize-input-{}", self.id)
+        attr(&format!("_customize-input-{}", self.id))
     }
 
     fn describedby(&self) -> String {
@@ -60,7 +81,7 @@ impl Field<'_> {
     }
 
     fn link(&self) -> String {
-        format!("data-customize-setting-link=\"{}\"", self.link)
+        format!("data-customize-setting-link=\"{}\"", attr(self.link))
     }
 
     /// The label and description that begin most templates, the label a
@@ -102,22 +123,26 @@ pub(super) fn empty(field: &Field) -> String {
 
 /// The default case: an `<input>` of the control's type.
 pub(super) fn input(field: &Field) -> String {
+    let value = if field.attrs.value_set {
+        String::new()
+    } else {
+        format!("{}value=\"{}\"\n{}", tabs(6), attr(field.value), tabs(5))
+    };
     format!(
-        "{}{}{}<input\n{}id=\"{}\"\n{}type=\"{}\"\n{}{}{}{}{}value=\"{}\"\n{}{}{}{}/>\n{}</li>",
+        "{}{}{}<input\n{}id=\"{}\"\n{}type=\"{}\"\n{}{}{}{}{}{}{}{}{}/>\n{}</li>",
         field.open(),
         field.heading(true),
         tabs(4),
         tabs(5),
         field.input_id(),
         tabs(5),
-        field.kind,
+        attr(field.kind),
         tabs(5),
         field.describedby(),
         tabs(5),
+        field.attrs.print(),
         tabs(5),
-        tabs(6),
-        attr(field.value),
-        tabs(5),
+        value,
         tabs(5),
         field.link(),
         tabs(5),
@@ -127,8 +152,15 @@ pub(super) fn input(field: &Field) -> String {
 
 /// A `<textarea>` of five rows.
 pub(super) fn textarea(field: &Field) -> String {
+    let mut attrs = Attrs {
+        list: field.attrs.list.clone(),
+        value_set: false,
+    };
+    if !attrs.list.iter().any(|(name, _)| name == "rows") {
+        attrs.list.push(("rows".into(), "5".into()));
+    }
     format!(
-        "{}{}{}<textarea\n{}id=\"{}\"\n{}{}{}rows=\"5\" {}{}{}>{}</textarea>\n{}</li>",
+        "{}{}{}<textarea\n{}id=\"{}\"\n{}{}{}{}{}{}{}>{}</textarea>\n{}</li>",
         field.open(),
         field.heading(true),
         tabs(4),
@@ -137,6 +169,7 @@ pub(super) fn textarea(field: &Field) -> String {
         tabs(5),
         field.describedby(),
         tabs(5),
+        attrs.print(),
         tabs(5),
         field.link(),
         tabs(4),

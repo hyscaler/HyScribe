@@ -12,7 +12,7 @@ use hyscribe_kses::{esc_attr, esc_html};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::formatting::html_entity_decode_quotes;
 
-use super::controls::{self, Field};
+use super::controls::{self, Attrs, Field};
 use super::env::Env;
 use super::model::{int, object, s, text};
 use crate::extensions::customize::Entry;
@@ -113,6 +113,31 @@ struct Setting {
     value: Value,
 }
 
+/// A setting's base and the keys between brackets of its id, as
+/// `WP_Customize_Setting` takes them apart.
+fn split_id(id: &str) -> (String, Vec<String>) {
+    let flat = id.replace(']', "");
+    let mut parts = flat.split('[').map(str::to_string);
+    let base = parts.next().unwrap_or_default();
+    (base, parts.collect())
+}
+
+/// `multidimensional_get()`: the value at `keys` of a stored array, none
+/// where a step is not set.
+fn nested(root: Option<Value>, keys: &[String]) -> Option<Value> {
+    let mut node = root?;
+    for key in keys {
+        node = match &node {
+            Value::Array(_) => node
+                .get_str(key)
+                .filter(|next| **next != Value::Null)?
+                .clone(),
+            _ => return None,
+        };
+    }
+    Some(node)
+}
+
 /// `$wp_customize->settings()` of the theme that the user may change.
 fn settings(env: &dyn Env, own: &mut Own) -> Option<(Vec<Setting>, Vec<String>)> {
     let mut held = Vec::new();
@@ -120,9 +145,7 @@ fn settings(env: &dyn Env, own: &mut Own) -> Option<(Vec<Setting>, Vec<String>)>
     for entry in env.registered(CustomizeKind::Setting) {
         let id = entry.id.clone();
         let kind = string(&entry, "type", "theme_mod");
-        if id.contains('[')
-            || !matches!(kind.as_str(), "theme_mod" | "option")
-            || entry.callback("sanitize_js_callback").is_some()
+        if !matches!(kind.as_str(), "theme_mod" | "option")
             || crate::customize::settings::CORE
                 .iter()
                 .any(|known| known.id == id)
@@ -136,24 +159,32 @@ fn settings(env: &dyn Env, own: &mut Own) -> Option<(Vec<Setting>, Vec<String>)>
         let default = given(&entry, "default")
             .cloned()
             .unwrap_or(Value::String(Vec::new()));
-        let value = if kind == "option" {
-            match env.option(&id) {
-                Value::Bool(false) => default,
-                stored => stored,
+        // `WP_Customize_Setting` keeps the keys between brackets of its id
+        // inside the value of its base.
+        let (base, keys) = split_id(&id);
+        let root = if kind == "option" {
+            match env.option(&base) {
+                Value::Bool(false) => None,
+                stored => Some(stored),
             }
         } else {
-            env.theme_mod(&id).unwrap_or(default)
+            env.theme_mod(&base)
         };
-        let shown = match &value {
-            Value::String(bytes) => Value::String(html_entity_decode_quotes(bytes)),
-            other => other.clone(),
+        let value = if keys.is_empty() {
+            root.unwrap_or(default)
+        } else {
+            nested(root, &keys).unwrap_or(default)
+        };
+        let shown = match env.js_value(&entry, value.clone()) {
+            Value::String(bytes) => Value::String(html_entity_decode_quotes(&bytes)),
+            other => other,
         };
         own.settings.push((
             id.clone(),
             object(vec![
                 ("value", shown),
                 ("transport", s(&string(&entry, "transport", "refresh"))),
-                ("dirty", Value::Bool(false)),
+                ("dirty", Value::Bool(env.dirty(&id))),
                 ("type", s(&kind)),
             ]),
         ));
@@ -209,6 +240,35 @@ fn control_settings(entry: &Entry, known: &[String]) -> Option<(Vec<(String, Str
     ready.then_some((named, first))
 }
 
+/// A control's `input_attrs`, none where a name could break out of its tag
+/// or a value is not text.
+fn input_attrs(entry: &Entry) -> Option<Attrs> {
+    let mut attrs = Attrs::default();
+    let Some(given) = given(entry, "input_attrs") else {
+        return Some(attrs);
+    };
+    let Value::Array(list) = given else {
+        return None;
+    };
+    for (name, value) in list {
+        let name = match name {
+            Key::Int(number) => number.to_string(),
+            Key::String(bytes) => String::from_utf8(bytes.clone()).ok()?,
+        };
+        let plain = |byte: char| byte.is_ascii_alphanumeric() || "_-:.".contains(byte);
+        if name.is_empty() || !name.chars().all(plain) {
+            return None;
+        }
+        let text = match value {
+            Value::Array(_) => return None,
+            other => String::from_utf8_lossy(&other.to_php_string()).into_owned(),
+        };
+        attrs.value_set |= name == "value" && *value != Value::Null;
+        attrs.list.push((name, text));
+    }
+    Some(attrs)
+}
+
 fn control(
     env: &dyn Env,
     entry: &Entry,
@@ -220,6 +280,7 @@ fn control(
     let shown = text(&current.value);
     let label = string(entry, "label", "");
     let description = string(entry, "description", "");
+    let attrs = input_attrs(entry)?;
     let field = Field {
         id: &entry.id,
         kind: &kind,
@@ -227,6 +288,7 @@ fn control(
         description: &description,
         value: &shown,
         link: first,
+        attrs: &attrs,
     };
     let options = choices(entry);
     let pairs: Vec<(&str, &str)> = options
@@ -390,9 +452,6 @@ pub(super) fn collect(env: &dyn Env, core: &Core) -> Option<Own> {
         let picked = control_settings(entry, &known)?;
         let instance = core.controls + index as i64 + 1;
         let section = string(entry, "section", "");
-        if given(entry, "input_attrs").is_some_and(|attrs| !attrs.is_empty()) {
-            return None;
-        }
         let capable =
             string(entry, "capability", "").is_empty() || env.can(&string(entry, "capability", ""));
         let Some(current) = held.iter().find(|setting| setting.id == picked.1) else {

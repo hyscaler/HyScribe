@@ -13,6 +13,11 @@
 # page there. customize-panes.tsv holds, for each variant's administrator page
 # without arguments, the SHA-256 of the pane's script and of the data its
 # controls localize, which the tests of the other themes' variants compare.
+# The variants c48icon, c48tt1med, c48tt1gone, c48tt1bgdef and c48tt1bgdoc have
+# the attachments of media.sql (added for the request and deleted after, as
+# the media library's data counts them); customize-attachments.json holds
+# what the controls of c48tt1med show of them, which the tests of the other
+# themes' variants answer wp_prepare_attachment_for_js() from.
 # Masks: nonces as %nonce:<action>%, a changeset UUID PHP made as %uuid%, the server's date as %date%, its millisecond clock as 0 and
 # the time of userSettings as %time%.
 # The Menus and Widgets panels are off in every variant (HyScribe does not
@@ -29,11 +34,17 @@ OUT="$ROOT/crates/hyscribe-http/tests/golden/customize.tsv"
 PANES="$ROOT/crates/hyscribe-http/tests/golden/customize-panes.tsv"
 PAGES="$ROOT/target/pages/customize"
 MU=/var/www/html/wp-content/mu-plugins
+DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
+sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
 TMP=$(mktemp)
 NONCES=$(mktemp)
 cleanup() {
   rm -f "$TMP" "$NONCES"
   "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php" "$MU/hyscribe-own.php" "$MU/hyscribe-variants.php" "$MU/../hyscribe-own-registrations.php"
+  media_remove
+  css_remove
+  cs_remove
+  uploads_remove
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
@@ -42,7 +53,21 @@ trap cleanup EXIT
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-own.php" < "$ROOT/reference/themes/own-callbacks.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-variants.php" < "$(dirname "$0")/variants.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/../hyscribe-own-registrations.php" < "$(dirname "$0")/own-registrations.php"
-actions="save-customize_twentytwentyfive preview-customize_twentytwentyfive save-customize_twentytwentyone preview-customize_twentytwentyone switch_themes customize_dismiss_autosave_or_lock customize_override_changeset_lock trash_customize_changeset heartbeat-nonce header-add header-remove wp_rest media-form media-send-to-editor set-attachment-thumbnail background-add"
+media_add() { sed '/^-- cleanup$/,$d' "$ROOT/reference/customize/media.sql" | sql; }
+media_remove() { sed -n '/^-- cleanup$/,$p' "$ROOT/reference/customize/media.sql" | sql; }
+# A view that looks up the custom CSS post keeps its answer in the theme mods,
+# so each of these rows starts from none.
+css_mods() { echo "DELETE FROM wp_options WHERE option_name IN ('theme_mods_twentytwentyfive', 'theme_mods_twentytwentyone');" | sql; }
+css_add() { css_mods; sed '/^-- cleanup$/,$d' "$ROOT/reference/customize/css.sql" | sql; }
+css_remove() { css_mods; sed -n '/^-- cleanup$/,$p' "$ROOT/reference/customize/css.sql" | sql; }
+uploads_add() { sed '/^-- cleanup$/,$d' "$ROOT/reference/customize/uploads.sql" | sql; }
+uploads_remove() { sed -n '/^-- cleanup$/,$p' "$ROOT/reference/customize/uploads.sql" | sql; }
+cs_add() { sed '/^-- cleanup$/,$d' "$ROOT/reference/customize/changesets.sql" | sql; }
+cs_remove() { sed -n '/^-- cleanup$/,$p' "$ROOT/reference/customize/changesets.sql" | sql; }
+media_page=0
+upload_page=0
+attachment_actions=$(for id in 901 902 903 904 905; do printf 'update-post_%s delete-post_%s image_editor-%s ' "$id" "$id" "$id"; done)
+actions="$attachment_actions save-customize_twentytwentyfive preview-customize_twentytwentyfive save-customize_twentytwentyone preview-customize_twentytwentyone switch_themes customize_dismiss_autosave_or_lock customize_override_changeset_lock trash_customize_changeset heartbeat-nonce header-add header-remove wp_rest media-form media-send-to-editor set-attachment-thumbnail background-add"
 # shellcheck disable=SC2086
 "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); foreach ( array_slice( $argv, 1 ) as $action ) { echo wp_create_nonce( $action ), "\t", $action, "\n"; }' \
   $actions > "$NONCES"
@@ -54,15 +79,31 @@ n=0
 while IFS=$'\t' read -r variant role query referer; do
   case "$variant" in '#'*|'') continue ;; esac
   n=$((n + 1))
+  # Only the stored media variants have the attachments: the media library's data counts them.
+  case "$variant" in c48icon|c48tt1med|c48tt1gone|c48tt1bgdef|c48tt1bgdoc) media_add ;; esac
+  [ "$variant" != c48tt1med ] || media_page=$n
+  [ "$variant" != c48tt1upcur ] || upload_page=$n
+  case "$variant" in c48cs) cs_add ;; esac
+  case "$variant" in c48tt1up*) uploads_add ;; esac
+  case "$variant" in c48css) css_mods ;; c48css*|c48tt1css) css_add ;; esac
+  cookies="hyscribe_role=$role; hyscribe_variant=$variant"
+  case "$variant" in *css*) cookies="$cookies; hyscribe_unfiltered_html=1" ;; esac
   args=()
   [ -z "${referer:-}" ] || args=(-e "$referer")
   status=$(curl -s -o "$TMP" -w '%{http_code}' --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" "${args[@]}" \
-    -b "hyscribe_role=$role; hyscribe_variant=$variant" "http://127.0.0.1:8081/wp-admin/customize.php${query:-}")
+    -b "$cookies" "http://127.0.0.1:8081/wp-admin/customize.php${query:-}")
   page=$(php "$(dirname "$0")/mask.php" "$TMP" "$NONCES" "${query:-}" "$status" "$PAGES/$n.html")
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$variant" "$role" "$(printf '%s' "${query:-}" | xxd -p | tr -d '\n')" \
     "$(printf '%s' "${referer:-}" | xxd -p | tr -d '\n')" "$status" "$page" >> "$OUT"
-  if [ "$status" = 200 ] && [ -z "${query:-}" ] && [ "$role" = administrator ]; then
+  if [ "$status" = 200 ] && [ -z "${query:-}" ] && [ "$role" = administrator ] && [ "$variant" != c48cs ]; then
     printf '%s\t%s\n' "$variant" "$(php "$(dirname "$0")/pane.php" "$PAGES/$n.html")" >> "$PANES"
   fi
+  case "$variant" in c48icon|c48tt1med|c48tt1gone|c48tt1bgdef|c48tt1bgdoc) media_remove ;; esac
+  case "$variant" in c48css*|c48tt1css) css_remove ;; esac
+  case "$variant" in c48cs) cs_remove ;; esac
+  case "$variant" in c48tt1up*) uploads_remove ;; esac
 done < "$(dirname "$0")/requests.list"
-wc -l "$OUT" "$PANES"
+# The attachments of the stored media variant's page, as its controls hold them.
+ATT="$ROOT/crates/hyscribe-http/tests/golden/customize-attachments.json"
+php "$(dirname "$0")/attachments.php" "$PAGES/$media_page.html" "$PAGES/$upload_page.html" > "$ATT"
+wc -l "$OUT" "$PANES" "$ATT"

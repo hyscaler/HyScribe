@@ -3374,6 +3374,92 @@ async fn db_knows_the_configured_addresses() {
     assert_eq!(db.configured("home"), None);
 }
 
+/// The changesets the Customizer adopts or offers to restore, by status,
+/// author and dismissal; the rows added are deleted after.
+#[tokio::test]
+async fn changesets_are_found_as_the_customizer_picks_them() {
+    let db = fixture().await;
+    let writer = crate::statement::tests::writer().await;
+    assert!(db.unpublished_changeset().await.unwrap().is_none());
+    assert!(db.auto_draft_changeset(1).await.unwrap().is_none());
+    let row = |id: u32, author: u32, date: &str, status: &str, kind: &str| {
+        format!(
+            "({id}, {author}, '{date}', '{date}', '', '', '', '{status}', 'closed', 'closed', '', \
+             'u{id}', '', '', '{date}', '{date}', '', 0, '', 0, '{kind}', '', 0)"
+        )
+    };
+    let rows = [
+        row(
+            990_011,
+            2,
+            "2026-05-01 00:00:00",
+            "draft",
+            "customize_changeset",
+        ),
+        row(
+            990_012,
+            1,
+            "2026-05-02 00:00:00",
+            "future",
+            "customize_changeset",
+        ),
+        row(
+            990_013,
+            1,
+            "2026-05-03 00:00:00",
+            "publish",
+            "customize_changeset",
+        ),
+        row(990_014, 1, "2026-05-04 00:00:00", "draft", "post"),
+        row(
+            990_015,
+            1,
+            "2026-05-05 00:00:00",
+            "auto-draft",
+            "customize_changeset",
+        ),
+        row(
+            990_016,
+            1,
+            "2026-05-06 00:00:00",
+            "auto-draft",
+            "customize_changeset",
+        ),
+        row(
+            990_017,
+            2,
+            "2026-05-07 00:00:00",
+            "auto-draft",
+            "customize_changeset",
+        ),
+    ]
+    .join(", ");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+         post_title, post_excerpt, post_status, comment_status, ping_status, post_password, \
+         post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, \
+         post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES {rows}; \
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         VALUES (990016, '_customize_restore_dismissed', '1');"
+    )))
+    .execute(&writer.pool)
+    .await
+    .unwrap();
+    let unpublished = db.unpublished_changeset().await.unwrap().map(|p| p.id);
+    let offered = db.auto_draft_changeset(1).await.unwrap().map(|p| p.id);
+    let other = db.auto_draft_changeset(2).await.unwrap().map(|p| p.id);
+    sqlx::raw_sql(
+        "DELETE FROM wp_postmeta WHERE post_id = 990016; \
+         DELETE FROM wp_posts WHERE ID BETWEEN 990011 AND 990017",
+    )
+    .execute(&writer.pool)
+    .await
+    .unwrap();
+    assert_eq!(unpublished, Some(990_012));
+    assert_eq!(offered, Some(990_015));
+    assert_eq!(other, Some(990_017));
+}
+
 /// The attachments marked a custom header of a theme are found for that
 /// theme only; the rows added are deleted after.
 #[tokio::test]
@@ -3381,19 +3467,46 @@ async fn custom_headers_belong_to_their_theme() {
     let db = fixture().await;
     let writer = crate::statement::tests::writer().await;
     assert!(db.custom_headers("headerless").await.unwrap().is_empty());
-    sqlx::raw_sql(
-        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
-         (990001, '_wp_attachment_is_custom_header', 'headerless'), \
+    let post = |id: u32, kind: &str, status: &str| {
+        format!(
+            "({id}, 1, '2026-05-06 07:08:09', '2026-05-06 07:08:09', '', '', '', '{status}', 'open', \
+             'closed', '', 'h{id}', '', '', '2026-05-06 07:08:09', '2026-05-06 07:08:09', '', 0, '', \
+             0, '{kind}', '', 0)"
+        )
+    };
+    let posts = [
+        post(990_001, "attachment", "inherit"),
+        post(990_002, "attachment", "publish"),
+        post(990_003, "attachment", "inherit"),
+        post(990_004, "attachment", "trash"),
+        post(990_005, "attachment", "private"),
+        post(990_006, "post", "publish"),
+    ]
+    .join(", ");
+    let sql = format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, \
+         pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, \
+         menu_order, post_type, post_mime_type, comment_count) VALUES {posts}; \
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
          (990002, '_wp_attachment_is_custom_header', 'headerless'), \
-         (990003, '_wp_attachment_is_custom_header', 'other')",
+         (990001, '_wp_attachment_is_custom_header', 'headerless'), \
+         (990003, '_wp_attachment_is_custom_header', 'other'), \
+         (990004, '_wp_attachment_is_custom_header', 'headerless'), \
+         (990005, '_wp_attachment_is_custom_header', 'headerless'), \
+         (990006, '_wp_attachment_is_custom_header', 'headerless')"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(&writer.pool)
+        .await
+        .unwrap();
+    let found = db.custom_headers("headerless").await.unwrap();
+    sqlx::raw_sql(
+        "DELETE FROM wp_postmeta WHERE post_id BETWEEN 990001 AND 990006; \
+         DELETE FROM wp_posts WHERE ID BETWEEN 990001 AND 990006",
     )
     .execute(&writer.pool)
     .await
     .unwrap();
-    let found = db.custom_headers("headerless").await.unwrap();
-    sqlx::raw_sql("DELETE FROM wp_postmeta WHERE post_id IN (990001, 990002, 990003)")
-        .execute(&writer.pool)
-        .await
-        .unwrap();
-    assert_eq!(found, [990_002, 990_001]);
+    assert_eq!(found, [990_001, 990_002]);
 }

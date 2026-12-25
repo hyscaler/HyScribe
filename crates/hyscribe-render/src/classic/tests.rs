@@ -31,6 +31,17 @@ struct Fixture {
     asked: std::sync::Mutex<Vec<hyscribe_model::TermQuery>>,
     /// The term of a tag whose description a tag asks for: its ID and text.
     tag: Option<(u64, &'static [u8])>,
+    /// `home_url()`, empty for none.
+    home: &'static [u8],
+    /// The posts `get_post()` finds.
+    posts: Vec<Post>,
+    /// The users `get_userdata()` finds.
+    users: Vec<hyscribe_model::User>,
+    /// The terms of each taxonomy, which `get_term()` and a query by slug or
+    /// name find.
+    terms: Vec<(&'static str, Term)>,
+    /// The approved comments `comments_template()` finds, of any post.
+    comments: Vec<hyscribe_model::Comment>,
 }
 
 impl Site for Fixture {
@@ -45,10 +56,21 @@ impl Site for Fixture {
 
     fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
         self.asked.lock().unwrap().push(query.clone());
-        Vec::new()
+        let by = |term: &Term| query.slugs.contains(&term.slug) || query.names.contains(&term.name);
+        let own = self.terms.iter();
+        own.filter(|(taxonomy, term)| *taxonomy == query.taxonomy && by(term))
+            .map(|(_, term)| term.clone())
+            .collect()
     }
 
     fn term(&self, id: u64, taxonomy: &str) -> Option<Term> {
+        let own = self.terms.iter();
+        if let Some((_, term)) = own
+            .clone()
+            .find(|(own, term)| *own == taxonomy && term.id == id)
+        {
+            return Some(term.clone());
+        }
         let (own, text) = self.tag.filter(|(own, _)| *own == id)?;
         (taxonomy == "post_tag").then(|| Term {
             id: own,
@@ -62,11 +84,22 @@ impl Site for Fixture {
     }
 
     fn home_url(&self) -> Vec<u8> {
-        Vec::new()
+        self.home.to_vec()
     }
 
-    fn post(&self, _: u64) -> Option<Post> {
-        None
+    fn post(&self, id: u64) -> Option<Post> {
+        self.posts.iter().find(|post| post.id == id).cloned()
+    }
+
+    fn comments(&self, post: u64) -> Vec<hyscribe_model::Comment> {
+        let own = self.comments.iter();
+        own.filter(|comment| comment.post_id == post)
+            .cloned()
+            .collect()
+    }
+
+    fn user(&self, id: u64) -> Option<hyscribe_model::User> {
+        self.users.iter().find(|user| user.id == id).cloned()
     }
 
     fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
@@ -100,6 +133,9 @@ impl Site for Fixture {
         format!("{theme:?}")
     }
 }
+
+mod archive_tags;
+mod comment_tags;
 
 fn post(id: u64, post_type: &str) -> Post {
     Post {

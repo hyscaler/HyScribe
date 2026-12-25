@@ -1855,3 +1855,18 @@ fn core_s_ajax_actions_are_core_s() {
         assert!(!core_ajax(action), "{action}");
     }
 }
+
+/// `wp_is_uuid()`: five groups of the right sizes, hexadecimal digits only.
+#[test]
+fn a_uuid_is_five_groups_of_hexadecimal_digits() {
+    assert!(is_uuid("0c3a1b2c-1111-4222-8333-444455556ABF"));
+    for not in [
+        "",
+        "0c3a1b2c-1111-4222-8333",
+        "0c3a1b2c-1111-4222-8333-444455556666-1111",
+        "0c3a1b2c-111-4222-8333-444455556666",
+        "0c3a1b2g-1111-4222-8333-444455556666",
+    ] {
+        assert!(!is_uuid(not), "{not}");
+    }
+}

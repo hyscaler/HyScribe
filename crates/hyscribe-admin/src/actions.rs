@@ -1520,20 +1520,13 @@ fn customize_save(site: &dyn ActionSite, asked: &Asked) -> Checked {
             "{\"success\":false,\"data\":\"invalid_nonce\"}",
         ));
     }
-    // `current_user_can( ...->cap->create_posts )` or `edit_post`: the
-    // `customize` capability. A changeset already published is refused
-    // later, by the save itself, with a fresh UUID for the next one.
-    match &changeset {
-        None if customize => {}
-        None => {
-            let denied = "{\"success\":false,\"data\":\"cannot_create_changeset_post\"}";
-            return Err(json_error(200, denied));
-        }
-        Some(_) if !customize => {
-            let denied = "{\"success\":false,\"data\":\"cannot_edit_changeset_post\"}";
-            return Err(json_error(200, denied));
-        }
-        Some(_) => {}
+    // `current_user_can( 'edit_post' )` of the changeset: the `customize`
+    // capability, which whoever names no stored one has. A changeset already
+    // published is refused later, by the save itself, with a fresh UUID for
+    // the next one.
+    if !customize {
+        let denied = "{\"success\":false,\"data\":\"cannot_edit_changeset_post\"}";
+        return Err(json_error(200, denied));
     }
     if asked
         .post("customize_changeset_data")

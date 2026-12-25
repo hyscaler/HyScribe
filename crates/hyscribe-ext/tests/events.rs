@@ -56,9 +56,9 @@ fn load(host: &Host, manifest: &Manifest) -> Result<Loaded, Box<dyn Error>> {
 
 #[test]
 fn it_loads_with_its_manifest_and_not_without_a_key() -> Result<(), Box<dyn Error>> {
-    let host = Host::new()?;
+    let host = Host::new().expect("a host");
     let manifest = Manifest::parse(MANIFEST.as_bytes())?;
-    assert!(!load(&host, &manifest)??.disabled());
+    assert!(!load(&host, &manifest)?.expect("to load").disabled());
     let mut plain = manifest;
     plain.grants.sensitive.clear();
     let refused = load(&host, &plain)?.err();

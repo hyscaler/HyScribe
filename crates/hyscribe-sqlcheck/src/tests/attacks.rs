@@ -597,6 +597,14 @@ fn many_tables_and_conditions_are_refused_at_once() {
 }
 
 #[test]
+fn comma_tables_and_joins_count_together() {
+    let joins = |n: usize| " JOIN wp_log_meta m ON 1".repeat(n);
+    let sql = |n| format!("SELECT 1 FROM wp_log a, wp_log b{}", joins(n));
+    assert!(run(&sql(59), false).is_ok());
+    assert_eq!(refused(&sql(60)), not_allowed("more than 61 tables"));
+}
+
+#[test]
 fn a_wildcard_of_another_case_than_its_table_is_refused() {
     for sql in [
         "SELECT P.* FROM wp_posts AS p",

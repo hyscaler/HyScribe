@@ -628,14 +628,12 @@ impl Walk<'_> {
             .map(|(scoped, _)| *scoped)
     }
 
-    /// Whether a `FROM` list holds at most [`MAX_TABLES`], asked of the
-    /// extension's text before any work that grows with tables and conditions.
-    fn few(&self, list: &[TableWithJoins]) -> R<()> {
-        let tables: usize = list.iter().map(|table| 1 + table.joins.len()).sum();
-        need(
-            !self.checking() || tables <= MAX_TABLES,
-            "more than 61 tables",
-        )
+    /// Whether a `FROM` list holds at most [`MAX_TABLES`], asked before any
+    /// work that grows with tables and conditions.
+    fn few(list: &[TableWithJoins]) -> R<()> {
+        let joins: usize = list.iter().map(|table| table.joins.len()).sum();
+        let tables = list.len().saturating_add(joins);
+        need(tables <= MAX_TABLES, "more than 61 tables")
     }
 
     /// Whether a `FROM` list names a row scoped table at its top.
@@ -916,7 +914,7 @@ impl Walk<'_> {
         }
         let mut rels = Vec::new();
         let mut tables = Vec::with_capacity(from.len());
-        self.few(from)?;
+        Self::few(from)?;
         let copies = self.copies(from, selection.as_ref());
         let outer = std::mem::replace(&mut self.copies, copies);
         let walked: R<()> = from.iter_mut().try_for_each(|table| {
@@ -2012,7 +2010,7 @@ impl Walk<'_> {
             ],
             "an UPDATE clause of another dialect",
         )?;
-        self.few(std::slice::from_ref(table))?;
+        Self::few(std::slice::from_ref(table))?;
         let one_table = table.joins.is_empty();
         need(
             one_table || !self.touches(std::slice::from_ref(table)),
@@ -2115,8 +2113,8 @@ impl Walk<'_> {
         )?;
         let (FromTable::WithFromKeyword(list) | FromTable::WithoutKeyword(list)) = from;
         let mut list = std::mem::take(list);
-        self.few(&list)?;
-        self.few(using.as_deref().unwrap_or_default())?;
+        Self::few(&list)?;
+        Self::few(using.as_deref().unwrap_or_default())?;
         let one_table = using.is_none()
             && tables.is_empty()
             && list.len() == 1

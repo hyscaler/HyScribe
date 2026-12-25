@@ -1117,12 +1117,11 @@ impl hyscribe_model::hooks::Dispatch for Approving {
     fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
 }
 
-/// `pre_comment_approved` ends `wp_allow_comment()`: its answer is the
+/// `pre_comment_approved` ends `wp_check_comment_data()`: its answer is the
 /// stored status when it is one of PHP's (`hold` and `approve` as `wp_insert_comment()`
 /// reads them), any other answer leaves the status the options decided, and
 /// the callback is handed that status as a number and the comment's data
-/// with the IP address, the dates and the `filtered` mark but not the
-/// email address.
+/// with the IP address and the dates but not the email address.
 #[tokio::test(flavor = "multi_thread")]
 async fn pre_comment_approved_sets_the_status() {
     use hyscribe_phpser::Value;
@@ -1172,28 +1171,28 @@ async fn pre_comment_approved_sets_the_status() {
         assert!(matches!(status, Value::Int(0 | 1)), "{status:?}");
         assert_eq!(data.get_str("comment_author_IP"), Some(&text("192.0.2.7")));
         assert_eq!(data.get_str("comment_author_email"), None);
-        assert_eq!(data.get_str("filtered"), Some(&Value::Bool(true)));
         assert!(data.get_str("comment_date_gmt").is_some());
     }
 }
 
 /// `pre_comment_approved` is handed what the discussion options decided and
-/// ends `wp_allow_comment()`, in each state PHP recorded
+/// ends `wp_check_comment_data()`, in each state PHP recorded
 /// (`reference/pre-comment-approved/golden.sh`): what it is given is PHP's,
-/// and what a status stores is PHP's for `0`, `1`, `spam` and `trash` (as
+/// on the text as sent and, unless it answered trash or spam, again on the
+/// filtered text with the first answer, and what a status stores is PHP's for `0`, `1`, `spam` and `trash` (as
 /// numbers or text). Where PHP stores what no query reads, `hold` and
 /// `approve` as such, or an answer of no status, it stores `0`, `1` and
 /// what the options decided: a comment is never stored with a status
 /// nothing lists.
 #[tokio::test(flavor = "multi_thread")]
 async fn pre_comment_approved_is_given_and_stores_as_php_does() {
-    use hyscribe_phpser::{Value, encode, unserialize};
+    use hyscribe_phpser::{Key, Value, encode, unserialize};
     let golden = include_str!("../../tests/golden/pre-comment-approved.tsv");
     let rows: Vec<Vec<&str>> = golden
         .lines()
         .map(|line| line.split('\t').collect())
         .collect();
-    assert_eq!(rows.len(), 39);
+    assert_eq!(rows.len(), 52);
     let decided = |state: &str| {
         rows.iter()
             .find(|row| row[0] == state && row[1] == "s:4:\"none\";")
@@ -1201,11 +1200,12 @@ async fn pre_comment_approved_is_given_and_stores_as_php_does() {
     };
     let mut checked = 0;
     for row in &rows {
-        let [state, answer, given, stored] = row[..] else {
+        let [state, answer, given, stored, calls] = row[..] else {
             panic!("{row:?}");
         };
         let (content, setup): (&[u8], Option<(&str, &[u8])>) = match state {
             "default" => (b"A held comment.", None),
+            "markup" => (br#"A <b onclick="x()">held</b> comment."#, None),
             "moderation" => (b"A held comment.", Some(("comment_moderation", b"1"))),
             _ => (b"A badword.", Some(("disallowed_keys", b"badword"))),
         };
@@ -1243,10 +1243,35 @@ async fn pre_comment_approved_is_given_and_stores_as_php_does() {
         if attach {
             let seen = seen.1.lock().unwrap_or_else(|e| e.into_inner());
             assert_eq!(encode(&seen[0].0), given.as_bytes(), "{state} {answer}");
+            // PHP hands on an answer that is no status as it is.
+            let handed = |approved: &Value| match expected == stored && *approved != Value::Null {
+                true => approved.to_php_string(),
+                false => expected.into(),
+            };
+            let Value::Array(mut calls) = unserialize(calls.as_bytes()).unwrap() else {
+                panic!("{calls}");
+            };
+            // An answer that is no status leaves a trash, which ends it.
+            if ["spam", "trash"].contains(&expected) {
+                calls.truncate(1);
+            }
+            assert_eq!(seen.len(), calls.len(), "{state} {answer}");
+            for ((status, data), (_, call)) in seen.iter().zip(&calls) {
+                let at = |index| call.get(&Key::Int(index)).unwrap();
+                assert_eq!(status, at(0), "{state} {answer}");
+                let content = data.get_str("comment_content").unwrap().to_php_string();
+                let content = Value::String(hyscribe_phpser::stripslashes(&content));
+                assert_eq!(&content, at(1), "{state} {answer}");
+                let approved = data.get_str("comment_approved").map(Value::to_php_string);
+                let first = at(2).get_str("comment_approved").map(handed);
+                assert_eq!(approved, first, "{state} {answer}");
+                let filtered = at(2).get_str("filtered");
+                assert_eq!(data.get_str("filtered"), filtered, "{state} {answer}");
+            }
         }
         checked += 1;
     }
-    assert_eq!(checked, 39);
+    assert_eq!(checked, 52);
 }
 
 /// The REST API's create runs `wp_allow_comment()` too, so the filter

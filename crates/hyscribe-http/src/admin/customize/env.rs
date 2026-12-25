@@ -151,7 +151,7 @@ pub(crate) fn post_value(
     };
     let (found, store) = match site.find(id) {
         Lookup::Missing => return Posted::Missing,
-        Lookup::Unported(_) => return Posted::Unported,
+        Lookup::Unported(_) | Lookup::Known(Setting::Menus(_)) => return Posted::Unported,
         Lookup::Known(found) => {
             let store = match &found {
                 Setting::Core(core) => match core.kind {
@@ -160,7 +160,7 @@ pub(crate) fn post_value(
                     Storage::CustomCss => Store::CustomCss,
                 },
                 Setting::Theme(..) if found.kind() == "theme_mod" => Store::Mod,
-                Setting::Theme(..) => Store::Option,
+                _ => Store::Option,
             };
             (found, store)
         }

@@ -15,7 +15,7 @@ use crate::options::{
     Autoload, delete_metadata, get_metadata, get_option, update_metadata, update_option,
 };
 use crate::posts::{
-    Context, PostArgs, current_time, wp_delete_post, wp_insert_post, wp_update_post,
+    Context, PostArgs, current_time, sanitize, wp_delete_post, wp_insert_post, wp_update_post,
 };
 use crate::terms::{
     Taxonomy, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term, wp_set_object_terms,
@@ -89,6 +89,9 @@ pub struct MenuItem {
     pub xfn: Vec<u8>,
     /// Whether `status` is `publish`, which a new item otherwise is not.
     pub publish: bool,
+    /// Whether `status` is `draft`, which an item saved again otherwise is
+    /// not.
+    pub draft: bool,
 }
 
 impl Default for MenuItem {
@@ -122,6 +125,7 @@ impl MenuItem {
             classes: field("classes"),
             xfn: field("xfn"),
             publish: false,
+            draft: false,
         }
     }
 
@@ -129,7 +133,11 @@ impl MenuItem {
     /// they are saved.
     fn args(&self, classes: Option<Value>) -> Value {
         let text = |text: &[u8]| Value::String(addslashes(text));
-        let status: &[u8] = if self.publish { b"publish" } else { b"" };
+        let status: &[u8] = match (self.publish, self.draft) {
+            (true, _) => b"publish",
+            (_, true) => b"draft",
+            _ => b"",
+        };
         let entries = [
             ("menu-item-db-id", wp_slash(self.db_id.clone())),
             ("menu-item-object-id", wp_slash(self.object_id.clone())),
@@ -221,6 +229,17 @@ pub async fn wp_update_nav_menu_object(
     id: i64,
     name: &[u8],
 ) -> Result<u64, MenuError> {
+    save_menu(write, id, name, None).await
+}
+
+/// [`wp_update_nav_menu_object`] with the `about` the Customizer gives, the
+/// menu's description, slashed, and parent.
+pub async fn save_menu(
+    write: &mut Write<'_>,
+    id: i64,
+    name: &[u8],
+    about: Option<(&[u8], i64)>,
+) -> Result<u64, MenuError> {
     let menu = menu_object(write, id).await?;
     let unslashed = stripslashes(name);
     let named = String::from_utf8_lossy(&unslashed).into_owned();
@@ -231,11 +250,19 @@ pub async fn wp_update_nav_menu_object(
     let args = TermArgs {
         name: Some(name),
         slug: Some(b""),
-        description: Some(b""),
-        parent: Some(0),
+        description: Some(about.map_or(b"", |(description, _)| description)),
+        parent: Some(about.map_or(0, |(_, parent)| parent)),
         ..TermArgs::default()
     };
-    let data = Value::Array(vec![(key("menu-name"), Value::String(name.to_vec()))]);
+    let about = about.map(|(description, parent)| {
+        [
+            (key("description"), Value::String(description.to_vec())),
+            (key("parent"), Value::Int(parent)),
+        ]
+    });
+    let mut data: Vec<(Key, Value)> = about.into_iter().flatten().collect();
+    data.push((key("menu-name"), Value::String(name.to_vec())));
+    let data = Value::Array(data);
     let menus = Taxonomy::NavMenu;
     let (id, hook) = match menu {
         None => {
@@ -397,7 +424,7 @@ pub async fn wp_update_nav_menu_item(
             args.parent = parent;
             args.title.clone_from(&item.title);
             args.date.clone_from(&now);
-            args.status = "publish".into();
+            args.status = if item.draft { "draft" } else { "publish" }.into();
         })
         .await?;
     }
@@ -613,6 +640,79 @@ async fn save_auto_add(write: &mut Write<'_>, id: i64, on: bool) -> Result<(), E
     let options = Value::Array(options);
     update_option(write, "nav_menu_options", &options, Some(Autoload::Off)).await?;
     Ok(())
+}
+
+/// The menu `id` put in or taken out of `nav_menu_options`' `auto_add` as
+/// `WP_Customize_Nav_Menu_Setting::update()` does, which keeps the menus
+/// that are gone.
+pub async fn set_auto_add(write: &mut Write<'_>, id: i64, on: bool) -> Result<(), Error> {
+    let mut options = match get_option(write, "nav_menu_options").await? {
+        Value::Array(options) => options,
+        Value::Bool(false) => Vec::new(),
+        other => vec![(Key::Int(0), other)],
+    };
+    let mut menus: Vec<Value> = match lookup(&options, "auto_add") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(menus)) => menus.iter().map(|(_, menu)| menu.clone()).collect(),
+        Some(_) => return Err(Error::Unported("menus to add pages to that are not a list")),
+    };
+    let at = menus.iter().position(|menu| *menu == Value::Int(id));
+    match (at, on) {
+        (None, true) => menus.push(Value::Int(id)),
+        (Some(at), false) => {
+            menus.remove(at);
+        }
+        _ if lookup(&options, "auto_add").is_some_and(|menus| *menus != Value::Null) => {
+            return Ok(());
+        }
+        _ => {}
+    }
+    let menus = (0..).map(Key::Int).zip(menus).collect();
+    set(&mut options, key("auto_add"), Value::Array(menus));
+    update_option(write, "nav_menu_options", &Value::Array(options), None).await?;
+    Ok(())
+}
+
+/// `WP_Customize_Nav_Menu_Setting::value()`: the menu's name, description
+/// and parent, and whether new pages are added to it; the defaults for an ID
+/// that names none.
+pub async fn customized_menu(write: &mut Write<'_>, id: i64) -> Result<Value, Error> {
+    let menu = match id {
+        1.. => menu_object(write, id).await?,
+        _ => None,
+    };
+    let options = get_option(write, "nav_menu_options").await?;
+    let added = options.get_str("auto_add").and_then(Value::as_array);
+    let added = menu.as_ref().is_some_and(|menu| {
+        let mut added = added.unwrap_or_default().iter();
+        added.any(|(_, added)| *added == id_value(menu.term_id))
+    });
+    let (name, description, parent) = menu.map_or_else(Default::default, |menu| {
+        (menu.name, menu.description, menu.parent)
+    });
+    Ok(Value::Array(vec![
+        (key("name"), Value::String(name)),
+        (key("description"), Value::String(description)),
+        (key("parent"), id_value(parent)),
+        (key("auto_add"), Value::Bool(added)),
+    ]))
+}
+
+/// What the filters `title_save_pre`, `excerpt_save_pre` and
+/// `content_save_pre` leave of an item's title, title attribute and
+/// description, unslashed.
+pub fn save_pre(
+    ctx: &Context,
+    (title, attr_title, description): (Vec<u8>, Vec<u8>, Vec<u8>),
+) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let args = PostArgs {
+        title,
+        excerpt: attr_title,
+        content: description,
+        ..PostArgs::default()
+    };
+    let args = sanitize(args, ctx);
+    (args.title, args.excerpt, args.content)
 }
 
 /// Which way a no-JavaScript link moves an item.

@@ -5,4 +5,5 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 pub(crate) mod chain;
+pub(crate) mod menus;
 pub(crate) mod settings;

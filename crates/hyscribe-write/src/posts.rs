@@ -695,7 +695,7 @@ fn styles() -> &'static hyscribe_render::theme::Theme {
 
 /// `sanitize_post( $postarr, 'db' )` with a default install's filters:
 /// kses only for a user who may not post unfiltered HTML.
-fn sanitize(mut args: PostArgs, ctx: &Context) -> PostArgs {
+pub(crate) fn sanitize(mut args: PostArgs, ctx: &Context) -> PostArgs {
     args.title = hyscribe_phpser::php_trim(&args.title).to_vec();
     args.content = crate::convert_invalid_entities(&args.content);
     args.excerpt = crate::convert_invalid_entities(&args.excerpt);

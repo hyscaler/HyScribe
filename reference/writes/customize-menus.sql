@@ -1,0 +1,52 @@
+-- The menus Main and Side of actions-nav-menus-customize.php, with fixed IDs, as a changeset's JSON names them.
+INSERT INTO wp_terms (term_id, name, slug, term_group) VALUES (801, 'Main', 'main', 0), (802, 'Side', 'side', 0);
+INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, parent, count) VALUES (811, 801, 'nav_menu', '', 0, 4), (812, 802, 'nav_menu', '', 0, 1);
+INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES
+(8001, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', ' ', '', '', 'publish', 'closed', 'closed', '', 'item-8001', '', '', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 0, 'http://127.0.0.1:8081/?p=8001', 1, 'nav_menu_item', '', 0),
+(8002, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 'It''s a "child" \\ here', '', 'publish', 'closed', 'closed', '', 'item-8002', '', '', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 0, 'http://127.0.0.1:8081/?p=8002', 2, 'nav_menu_item', '', 0),
+(8003, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 'News', '', 'publish', 'closed', 'closed', '', 'item-8003', '', '', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 0, 'http://127.0.0.1:8081/?p=8003', 3, 'nav_menu_item', '', 0),
+(8004, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 'last', '', 'publish', 'closed', 'closed', '', 'item-8004', '', '', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 0, 'http://127.0.0.1:8081/?p=8004', 4, 'nav_menu_item', '', 0),
+(8005, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 'Side link', '', 'publish', 'closed', 'closed', '', 'item-8005', '', '', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 0, 'http://127.0.0.1:8081/?p=8005', 1, 'nav_menu_item', '', 0);
+INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALUES (8001, 811, 0), (8002, 811, 0), (8003, 811, 0), (8004, 811, 0), (8005, 812, 0);
+INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES
+(8001, '_menu_item_type', 'post_type'),
+(8001, '_menu_item_menu_item_parent', '0'),
+(8001, '_menu_item_object_id', '2'),
+(8001, '_menu_item_object', 'page'),
+(8001, '_menu_item_target', ''),
+(8001, '_menu_item_classes', 'a:2:{i:0;s:3:"one";i:1;s:3:"two";}'),
+(8001, '_menu_item_xfn', 'friend met'),
+(8001, '_menu_item_url', ''),
+(8002, '_menu_item_type', 'custom'),
+(8002, '_menu_item_menu_item_parent', '8001'),
+(8002, '_menu_item_object_id', '8002'),
+(8002, '_menu_item_object', 'custom'),
+(8002, '_menu_item_target', ''),
+(8002, '_menu_item_classes', 'a:1:{i:0;s:0:"";}'),
+(8002, '_menu_item_xfn', ''),
+(8002, '_menu_item_url', 'http://example.test/child'),
+(8003, '_menu_item_type', 'taxonomy'),
+(8003, '_menu_item_menu_item_parent', '0'),
+(8003, '_menu_item_object_id', '1'),
+(8003, '_menu_item_object', 'category'),
+(8003, '_menu_item_target', ''),
+(8003, '_menu_item_classes', 'a:1:{i:0;s:0:"";}'),
+(8003, '_menu_item_xfn', ''),
+(8003, '_menu_item_url', ''),
+(8004, '_menu_item_type', 'custom'),
+(8004, '_menu_item_menu_item_parent', '0'),
+(8004, '_menu_item_object_id', '8004'),
+(8004, '_menu_item_object', 'custom'),
+(8004, '_menu_item_target', ''),
+(8004, '_menu_item_classes', 'a:1:{i:0;s:0:"";}'),
+(8004, '_menu_item_xfn', ''),
+(8004, '_menu_item_url', 'http://example.test/last'),
+(8005, '_menu_item_type', 'custom'),
+(8005, '_menu_item_menu_item_parent', '0'),
+(8005, '_menu_item_object_id', '8005'),
+(8005, '_menu_item_object', 'custom'),
+(8005, '_menu_item_target', ''),
+(8005, '_menu_item_classes', 'a:1:{i:0;s:0:"";}'),
+(8005, '_menu_item_xfn', ''),
+(8005, '_menu_item_url', 'http://example.test/side');
+INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('theme_mods_hyscribe-theme', 'a:2:{s:18:"custom_css_post_id";i:-1;s:18:"nav_menu_locations";a:2:{s:7:"primary";i:801;s:3:"old";i:802;}}', 'on'), ('nav_menu_options', 'a:2:{i:0;b:0;s:8:"auto_add";a:1:{i:0;i:801;}}', 'off');

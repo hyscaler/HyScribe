@@ -7,9 +7,11 @@
 //! table is the part that is the same on every site, over the site's own
 //! reads ([`Reads`]).
 
+use hyscribe_config::Constants;
 use hyscribe_kses::{esc_html, esc_url_raw};
 use hyscribe_phpser::{Key, Value, absint, php_trim};
 use hyscribe_render::formatting::sanitize_text_field;
+use hyscribe_write::posts::Context;
 
 /// Where a setting's value is stored: its `type`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,6 +300,19 @@ pub(crate) trait Reads {
     fn directory_uris(&self) -> (String, String);
     /// The attachment `id`, if it is one.
     fn attachment(&self, id: u64) -> Option<Attachment>;
+    /// Who saves the texts of a menu's item: no user, without unfiltered
+    /// HTML, unless the site says who.
+    fn context(&self) -> Context {
+        Context {
+            user: 0,
+            can_publish: false,
+            home: Vec::new(),
+            upload_host: Vec::new(),
+            unfiltered_html: false,
+            constants: Constants::default(),
+            now: 0,
+        }
+    }
 }
 
 /// The parts of an attachment the settings read.

@@ -527,6 +527,177 @@ async fn every_draft_save_is_php_s() {
     }
 }
 
+/// The menus the oracle's cases start from.
+const MENUS: &str = include_str!("../../../../../../reference/writes/customize-menus.sql");
+
+/// The test theme registers the locations `primary` and `footer`.
+const LOCATIONS: &str = "INSERT INTO wp_options (option_name, option_value, autoload) \
+    VALUES ('ext_note', 'menus', 'on');";
+
+/// `answer` with the IDs of new menus and items masked as the oracle does.
+fn without_ids(answer: &str) -> String {
+    let fixed = [801, 802, 900, 901, 2, 8900];
+    let mut out = answer.to_string();
+    for key in ["\"term_id\":", "\"post_id\":"] {
+        let mut parts = out.split(key);
+        let mut masked = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            let (id, rest) = part.split_once(',').unwrap();
+            let number: i64 = id.parse().unwrap();
+            let kept = number < 0 || fixed.contains(&number) || (8000..8010).contains(&number);
+            let id = if kept { id } else { "%id%" };
+            masked = format!("{masked}{key}{id},{rest}");
+        }
+        out = masked;
+    }
+    out
+}
+
+/// The values of `reference/writes/actions-nav-menus-customize.php`'s cases,
+/// published as its changesets.
+const MENU_CASES: &[(&str, u32, &str)] = &[
+    (
+        "locations",
+        201,
+        r#"{"nav_menu_locations[primary]":"802","nav_menu_locations[footer]":801}"#,
+    ),
+    (
+        "location-text",
+        202,
+        r#"{"nav_menu_locations[primary]":" 12abc"}"#,
+    ),
+    ("no-location", 203, r#"{"nav_menu_locations[nowhere]":801}"#),
+    (
+        "rename",
+        204,
+        r#"{"nav_menu[801]":{"name":" New <b>name</b> & \"it's\" \\ ","description":"A <i>description</i> \\ it's","auto_add":false,"other":"x"}}"#,
+    ),
+    (
+        "name-taken",
+        205,
+        r#"{"nav_menu[801]":{"name":"Side","auto_add":true}}"#,
+    ),
+    (
+        "unnamed",
+        206,
+        r#"{"nav_menu[802]":{"name":" ","auto_add":"1"}}"#,
+    ),
+    ("delete", 207, r#"{"nav_menu[801]":false}"#),
+    (
+        "delete-location",
+        208,
+        r#"{"nav_menu[802]":false,"nav_menu_locations[footer]":801}"#,
+    ),
+    ("invalid", 209, r#"{"nav_menu[801]":"text"}"#),
+    (
+        "gone",
+        210,
+        r#"{"nav_menu[900]":{"name":"Ghost"},"nav_menu[901]":false}"#,
+    ),
+    (
+        "no-parent",
+        211,
+        r#"{"nav_menu[801]":{"name":"Main","parent":999}}"#,
+    ),
+    (
+        "draft",
+        212,
+        r#"{"nav_menu[801]":{"name":"Drafted"},"nav_menu_locations[footer]":802}"#,
+    ),
+    (
+        "new",
+        221,
+        r#"{"nav_menu_item[-7]":{"menu_item_parent":-6,"position":2,"classes":"a b!","xfn":"me","target":"_blank","attr_title":"Tip","description":"Said","type":"custom","title":"Child","url":"http://example.test/child","nav_menu_term_id":-5},"nav_menu_item[-6]":{"type":"post_type","object":"page","object_id":2,"title":"Sample Page","nav_menu_term_id":-5,"position":1},"nav_menu_locations[primary]":-5,"nav_menu[-5]":{"name":"Main","auto_add":true},"nav_menu_locations[footer]":-5}"#,
+    ),
+    (
+        "item",
+        222,
+        r#"{"nav_menu_item[8002]":{"status":"pending","type":"custom","title":"Moved","url":"http://example.test/moved","nav_menu_term_id":802,"position":1},"nav_menu_item[8004]":{"position":4,"menu_item_parent":8001,"type":"custom","title":" last ","url":"http://example.test/last","nav_menu_term_id":801}}"#,
+    ),
+    (
+        "items-deleted",
+        223,
+        r#"{"nav_menu_item[8003]":false,"nav_menu_item[-3]":false,"nav_menu[-4]":false,"nav_menu_item[8900]":false}"#,
+    ),
+    (
+        "item-errors",
+        224,
+        r#"{"nav_menu_item[-8]":{"type":"custom","title":"No menu","url":"http://example.test/no-menu","nav_menu_term_id":-99,"position":1},"nav_menu_item[-9]":{"menu_item_parent":-98,"type":"custom","title":"No parent","url":"http://example.test/no-parent","nav_menu_term_id":801,"position":1},"nav_menu_item[8002]":{"type":"custom","title":"Gone menu","url":"http://example.test/gone-menu","nav_menu_term_id":900,"position":1},"nav_menu_item[2]":{"type":"custom","title":"Not an item","url":"http://example.test/not-an-item","nav_menu_term_id":801,"position":1},"nav_menu[-20]":{"name":"Lost","parent":999},"nav_menu_item[-21]":{"type":"custom","title":"In a lost menu","url":"http://example.test/in-a-lost-menu","nav_menu_term_id":-20,"position":1},"nav_menu[-22]":false,"nav_menu_item[-23]":{"type":"custom","title":"In a deleted menu","url":"http://example.test/in-a-deleted-menu","nav_menu_term_id":-22,"position":1}}"#,
+    ),
+    (
+        "item-cycle",
+        225,
+        r#"{"nav_menu_item[-10]":{"menu_item_parent":-11,"type":"custom","title":"One","url":"http://example.test/one","nav_menu_term_id":801,"position":1},"nav_menu_item[-11]":{"menu_item_parent":-10,"type":"custom","title":"Two","url":"http://example.test/two","nav_menu_term_id":801,"position":1}}"#,
+    ),
+    (
+        "item-url",
+        226,
+        r#"{"nav_menu_item[-1]":{"title":"x","url":"javascript:alert(1)","nav_menu_term_id":801},"nav_menu_item[-2]":"text"}"#,
+    ),
+    (
+        "item-markup",
+        227,
+        r#"{"nav_menu_item[-1]":{"position":9,"classes":["one","two"],"description":"<p>P</p><script>y</script>","attr_title":"<i>t</i>","type":"custom","title":"A <b>link</b> <script>x</script> \\ it's \"q\"","url":"http://example.test/a-link-x-its-q","nav_menu_term_id":801}}"#,
+    ),
+    (
+        "item-orphan",
+        228,
+        r#"{"nav_menu_item[-1]":{"type":"custom","title":"Orphan","url":"http://example.test/orphan","nav_menu_term_id":0,"position":1}}"#,
+    ),
+];
+
+/// The Menus panel's settings saved as PHP saves them: the locations, the
+/// menus and their items, new ones by their placeholder IDs.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_menu_save_is_php_s() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new(LOCATIONS).await;
+    let running = rig.site.running.clone().unwrap();
+    running.theme.read_from(&Arc::new(rig.site.clone()));
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
+    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    for (name, n, values) in MENU_CASES {
+        let case = format!("customize-menus-{name}");
+        let values = hyscribe_phpser::json_decode(values.as_bytes()).unwrap();
+        let data = values.as_array().unwrap().iter().map(|(id, value)| {
+            let params = Value::Array(object(vec![("value", value.clone())]));
+            (id.clone(), params)
+        });
+        let data = json_encode(&Value::Array(data.collect())).unwrap();
+        let status = if *name == "draft" { "draft" } else { "publish" };
+        let data = String::from_utf8(data).unwrap();
+        let post = saving(*n, Some(status), &data, &[]);
+        let setup = async |conn: &mut Connection| {
+            conn.execute(sqlx::raw_sql(MENUS)).await.unwrap();
+            Ok(())
+        };
+        let action = async |conn: &mut Connection, ()| {
+            let sent = rig.send(conn, 1, &post).await;
+            let sent = masked(&sent.map_err(|err| format!("{err:?}"))?);
+            assert_eq!(without_ids(&sent), php_answer(&case), "{case}");
+            Ok(())
+        };
+        let report = check_writes(&rig.db, &case, setup, action).await;
+        report.unwrap_or_else(|err| panic!("{case}: {err}"));
+    }
+}
+
+/// An item's setting named by a post that is no item deletes nothing, where
+/// PHP deletes the post.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_menu_item_is_deleted() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let post = publishing(229, r#"{"nav_menu_item[2]":{"value":false}}"#, &[]);
+    let sent = masked(&rig.send(&mut conn, 1, &post).await.unwrap());
+    let refused =
+        r#"{"post_id":2,"previous_post_id":null,"error":"delete_failure","status":"error"}"#;
+    assert!(sent.contains(refused), "{sent}");
+    let left = sqlx::query("SELECT ID FROM wp_posts WHERE ID = 2 AND post_status = 'publish'");
+    assert_eq!(conn.fetch_all(left).await.unwrap().len(), 1);
+}
+
 /// What a case of drafts leaves behind, taken away.
 const CLEAN: &str = "DELETE FROM wp_postmeta WHERE post_id IN \
         (SELECT ID FROM wp_posts WHERE post_type = 'customize_changeset'); \
@@ -646,7 +817,7 @@ async fn what_is_not_ported_is_refused_before_it_writes() {
     ));
     let cases: Vec<(&str, Post)> = vec![
         ("a schedule", status(40, "future")),
-        ("a menu", publishing(42, &one("nav_menu[3]"), &[])),
+        ("a menu", publishing(42, &one("nav_menu[0]"), &[])),
         ("a widget", publishing(43, &one("widget_text[2]"), &[])),
         (
             "Additional CSS of another theme",
@@ -970,7 +1141,8 @@ async fn core_settings_read_the_site_as_a_save_does() {
         let row = reads.reads.wait(rig.site.db.user(1)).unwrap();
         Admin::new(&reads, &rig.site, row)
     });
-    let reading = Reading(&admin);
+    let ctx = context(1, "", "", rig.site.constants);
+    let reading = Reading(&admin, &ctx);
     assert_eq!(reading.option("blogname"), Value::Bool(false));
     assert_eq!(reading.supports(&["x"]), admin.theme_supports("x"));
     assert!(!Acting::theme_supports(&admin, "custom-units"));

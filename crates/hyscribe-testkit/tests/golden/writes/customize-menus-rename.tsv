@@ -1,0 +1,92 @@
+# The rows PHP WordPress writes for the action customize-menus-rename (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-25 03:07:32 to 2026-12-25 03:07:32 UTC.
+# %wp_posts:1% is 8001.
+# %wp_posts:2% is 8002.
+# %wp_posts:3% is 8003.
+# %wp_posts:4% is 8004.
+# %wp_posts:5% is 8005.
+# %wp_posts:6% is 8008.
+# %wp_postmeta:1% is 213.
+# %wp_postmeta:2% is 214.
+# %wp_postmeta:3% is 215.
+# %wp_postmeta:4% is 216.
+# %wp_postmeta:5% is 217.
+# %wp_postmeta:6% is 218.
+# %wp_postmeta:7% is 219.
+# %wp_postmeta:8% is 220.
+# %wp_postmeta:9% is 221.
+# %wp_postmeta:10% is 222.
+# %wp_postmeta:11% is 223.
+# %wp_postmeta:12% is 224.
+# %wp_postmeta:13% is 225.
+# %wp_postmeta:14% is 226.
+# %wp_postmeta:15% is 227.
+# %wp_postmeta:16% is 228.
+# %wp_postmeta:17% is 229.
+# %wp_postmeta:18% is 230.
+# %wp_postmeta:19% is 231.
+# %wp_postmeta:20% is 232.
+# %wp_postmeta:21% is 233.
+# %wp_postmeta:22% is 234.
+# %wp_postmeta:23% is 235.
+# %wp_postmeta:24% is 236.
+# %wp_postmeta:25% is 237.
+# %wp_postmeta:26% is 238.
+# %wp_postmeta:27% is 239.
+# %wp_postmeta:28% is 240.
+# %wp_postmeta:29% is 241.
+# %wp_postmeta:30% is 242.
+# %wp_postmeta:31% is 243.
+# %wp_postmeta:32% is 244.
+# %wp_postmeta:33% is 245.
+# %wp_postmeta:34% is 246.
+# %wp_postmeta:35% is 247.
+# %wp_postmeta:36% is 248.
+# %wp_postmeta:37% is 249.
+# %wp_postmeta:38% is 250.
+# %wp_postmeta:39% is 251.
+# %wp_postmeta:40% is 252.
+# %wp_postmeta:41% is 253.
+# %wp_postmeta:42% is 254.
+# %wp_terms:1% is 801.
+# %wp_terms:2% is 802.
+# %wp_term_taxonomy:1% is 811.
+# %wp_term_taxonomy:2% is 812.
+# %wp_options:1% is 265.
+# %wp_options:2% is 266.
+wp_options	fresh_site	~	option_value	1	0
+wp_options	nav_menu_options	~	option_value	a:2:{i:0;b:0;s:8:"auto_add";a:1:{i:0;i:%wp_terms:1%;}}	a:2:{i:0;b:0;s:8:"auto_add";a:0:{}}
+wp_postmeta	%wp_postmeta:41%	+	meta_id	%wp_postmeta:41%
+wp_postmeta	%wp_postmeta:41%	+	meta_key	_wp_trash_meta_status
+wp_postmeta	%wp_postmeta:41%	+	meta_value	publish
+wp_postmeta	%wp_postmeta:41%	+	post_id	%wp_posts:6%
+wp_postmeta	%wp_postmeta:42%	+	meta_id	%wp_postmeta:42%
+wp_postmeta	%wp_postmeta:42%	+	meta_key	_wp_trash_meta_time
+wp_postmeta	%wp_postmeta:42%	+	meta_value	%unix%
+wp_postmeta	%wp_postmeta:42%	+	post_id	%wp_posts:6%
+wp_posts	%wp_posts:6%	+	ID	%wp_posts:6%
+wp_posts	%wp_posts:6%	+	comment_count	0
+wp_posts	%wp_posts:6%	+	comment_status	closed
+wp_posts	%wp_posts:6%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:6%
+wp_posts	%wp_posts:6%	+	menu_order	0
+wp_posts	%wp_posts:6%	+	ping_status	closed
+wp_posts	%wp_posts:6%	+	pinged	
+wp_posts	%wp_posts:6%	+	post_author	1
+wp_posts	%wp_posts:6%	+	post_content	{\n    "nav_menu[801]": {\n        "value": {\n            "name": " New <b>name</b> & \\"it's\\" \\\\ ",\n            "description": "A <i>description</i> \\\\ it's",\n            "auto_add": false,\n            "other": "x"\n        },\n        "type": "nav_menu",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    }\n}
+wp_posts	%wp_posts:6%	+	post_content_filtered	
+wp_posts	%wp_posts:6%	+	post_date	%now%
+wp_posts	%wp_posts:6%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:6%	+	post_excerpt	
+wp_posts	%wp_posts:6%	+	post_mime_type	
+wp_posts	%wp_posts:6%	+	post_modified	%now%
+wp_posts	%wp_posts:6%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:6%	+	post_name	c0ffee00-0000-4000-8000-000000000204
+wp_posts	%wp_posts:6%	+	post_parent	0
+wp_posts	%wp_posts:6%	+	post_password	
+wp_posts	%wp_posts:6%	+	post_status	trash
+wp_posts	%wp_posts:6%	+	post_title	
+wp_posts	%wp_posts:6%	+	post_type	customize_changeset
+wp_posts	%wp_posts:6%	+	to_ping	
+wp_term_taxonomy	%wp_term_taxonomy:1%	~	description		A description \\ it's
+wp_terms	%wp_terms:1%	~	name	Main	New &lt;b&gt;name&lt;/b&gt; &amp; &quot;it&#039;s&quot; \\
+wp_terms	%wp_terms:1%	~	slug	main	new-bname-b-its

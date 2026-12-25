@@ -60,6 +60,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - With `EXTENSION_BROWSER_INSTALL=on`, a signed package of something already installed gets WordPress's "This plugin is already installed" comparison (and the theme's), then replaces it once the administrator confirms with their password. The Themes screen links to the form that takes a theme's package
 - Stricter than WordPress: only a later version, only from who signed the installed one, never one that would stop what runs or that names another parent theme (ADR 0024's 2026-12-25 amendment)
 - A replacement and a registry update made from the browser drop the page cache
+
 ## 2026-12-25: A visitor's orderby and order
 
 - The public query vars `orderby` and `order` sort the main query of the home, category, date, author and search lists as `WP_Query` reads them: only the names `parse_orderby()` allows reach the SQL, a list of them sorts in the order sent (each once, at most 16), `orderby[title]=asc` takes a direction per key, and `order=asc` alone sorts the date order the other way. An author archive takes both vars, which it answered 404 with. A sorted list is never kept by the page cache. Recorded against PHP in `reference/theme-tags/ordering.list`. Left different: `orderby=none` and an `orderby` array with no allowed key (PHP leaves the database's order, which its plan chooses), and `RAND(n)` (the sequence follows the rows the plan scans), and `/index.php?paged=1`, which PHP serves where HyScribe redirects.

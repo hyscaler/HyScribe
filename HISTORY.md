@@ -8,6 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A style an extension enqueues before the page begins (in `init` or `wp_loaded`) is in the style queue from then on: `assets::is` answers `enqueued` for it and what it needs, `assets::dequeue` takes it out with what only it needed, and one enqueued before its registration is queued by it, as `$wp_styles` does. Before, such a style printed whatever was dequeued, and one dequeued on the page left what it needed behind. Printing it holds for every SDK version, as leaving it out was a difference from PHP
 - The other sites queued scripts and styles come from are hinted with `dns-prefetch`, on pages and on hs-admin screens, and given to `wp_resource_hints` as `wp_dependencies_unique_hosts()` gives them. Remote assets (ADR 0040) printed without a hint
 - `pre_comment_approved` runs a second time on the cleaned text of a comment `wp_new_comment()` makes, unless the first answer was spam or trash, and that answer is stored, as in PHP. An extension that decides by the text sees the text that is stored
+- An address change (`hyscribe search-replace`) left a whole serialized value as it was when a string nested in it does not decode, even one that does not hold the old address. Such a string is now kept as it is and the rest of the value rewritten
 
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 

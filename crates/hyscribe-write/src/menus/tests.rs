@@ -789,6 +789,11 @@ async fn customizer_menus_have_a_description_and_a_parent() {
         let ctx = admin();
         let link = custom("Link", "http://example.test/link", 0, true);
         let id = add_item(write, &ctx, side_id, &link).await;
+        let status = |item: &MenuItem| {
+            let args = item.args(None);
+            args.get_str("menu-item-status").unwrap().to_php_string()
+        };
+        assert_eq!(status(&link), b"publish");
         let draft = MenuItem {
             publish: false,
             draft: true,
@@ -797,9 +802,7 @@ async fn customizer_menus_have_a_description_and_a_parent() {
         let saved = wp_update_nav_menu_item(write, &ctx, (side_id, id.cast_signed()), &draft);
         assert_eq!(saved.await.unwrap(), id);
         assert_eq!(post_row(write, id).await.status, "draft");
-        let args = draft.args(None);
-        let status = args.get_str("menu-item-status").unwrap();
-        assert_eq!(status.as_bytes(), Some(&b"draft"[..]));
+        assert_eq!(status(&draft), b"draft");
     })
     .await;
 }

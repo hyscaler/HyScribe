@@ -231,6 +231,39 @@ fn what_is_not_ported_says_so() {
     );
 }
 
+/// `items_wrap` names the items, and each item prints what the arguments put
+/// around it, within a bound.
+#[test]
+fn a_menu_is_printed_within_a_bound() {
+    let site = golden_site();
+    let shown = |args: NavMenuArgs| {
+        let args = NavMenuArgs {
+            theme_location: b"menu-1".to_vec(),
+            ..args
+        };
+        match wp_nav_menu(&site, &home(), &args, &mut Printed::default()) {
+            NavMenu::Printed(markup) => Some(markup.len()),
+            other => {
+                assert_eq!(other, NavMenu::NotPorted);
+                None
+            }
+        }
+    };
+    let wrap = |times: usize| NavMenuArgs {
+        menu_class: vec![b'x'; 1 << 20],
+        items_wrap: "%2$s".repeat(times).into(),
+        ..NavMenuArgs::default()
+    };
+    assert_eq!(shown(wrap(8)).map(|all| all >> 20), Some(8));
+    assert_eq!(shown(wrap(9)), None);
+    let around = |bytes: usize| NavMenuArgs {
+        before: vec![b'x'; bytes],
+        ..NavMenuArgs::default()
+    };
+    assert!(shown(around(1000)).is_some());
+    assert_eq!(shown(around(5 << 20)), None);
+}
+
 /// A menu ID numbered past PHP's integers, which PHP counts on in floats,
 /// is not ported; up to them it counts on.
 #[test]

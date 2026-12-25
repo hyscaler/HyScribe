@@ -15,7 +15,9 @@ use crate::clickable::make_clickable;
 use crate::comments::held_comments;
 use crate::date::{self, Zone};
 use crate::excerpt::wp_trim_words;
-use crate::formatting::{CORE_SHORTCODE_TAGS, capital_p_dangit, convert_chars, wptexturize};
+use crate::formatting::{
+    CORE_SHORTCODE_TAGS, capital_p_dangit, convert_chars, expand, wptexturize,
+};
 use crate::kses::{wp_kses_no_tags, wp_kses_post};
 use crate::link;
 use crate::media::Loading;
@@ -1100,7 +1102,8 @@ fn post_navigation_link(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         &link,
         previous,
         (taxonomy.as_deref(), &[]),
-    );
+    )
+    .unwrap_or_default();
     // Without an adjacent post the wrapper stays, with none of the styles.
     if !content.is_empty() {
         let (class, style) = post_navigation_link::support_styles(block);
@@ -1120,16 +1123,17 @@ fn post_navigation_link(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
 }
 
 /// `get_adjacent_post_link()`: `format` with `%link` as the linked `link`,
-/// whose `%title` and `%date` are the adjacent post's.
+/// whose `%title` and `%date` are the adjacent post's; `None` where they are
+/// named more often than may be printed.
 pub(crate) fn adjacent_post_link(
     context: &Context<'_>,
     format: &[u8],
     link: &[u8],
     previous: bool,
     (taxonomy, excluded): (Option<&[u8]>, &[u64]),
-) -> Vec<u8> {
+) -> Option<Vec<u8>> {
     let Some(current) = context.post() else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     // The previous link of an attachment page goes to its parent, where
     // `get_post( 0 )` is the attachment itself.
@@ -1143,7 +1147,7 @@ pub(crate) fn adjacent_post_link(
         adjacent_post(context, &current, previous, taxonomy, excluded)
     };
     let Some(post) = post else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let title: &[u8] = match (is_empty_string(&post.title), previous) {
         (false, _) => &post.title,
@@ -1164,8 +1168,13 @@ pub(crate) fn adjacent_post_link(
         format!("\" rel=\"{rel}\">").as_bytes(),
     ]
     .concat();
-    let inlink = replace(&replace(link, b"%title", &title), b"%date", date.as_bytes());
-    replace(format, b"%link", &[&anchor[..], &inlink, b"</a>"].concat())
+    let named = [(&b"%title"[..], &title[..]), (b"%date", date.as_bytes())];
+    let inlink = named
+        .into_iter()
+        .try_fold(link.to_vec(), |link, (name, value)| {
+            expand(&link, name, value)
+        })?;
+    expand(format, b"%link", &[&anchor[..], &inlink, b"</a>"].concat())
 }
 
 /// The post types a core taxonomy is registered for, none for a taxonomy

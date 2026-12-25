@@ -357,6 +357,19 @@ fn a_closed_form_prints_its_action() {
     assert!(open_comment_form(&context, None, &block()).is_empty());
 }
 
+/// A format that names a value too often is left as it was given, and a form
+/// that names the block's class too often keeps it.
+#[test]
+fn a_form_names_its_values_within_a_bound() {
+    let value = "x".repeat(1 << 20);
+    assert_eq!(sprintf(&"%1$s".repeat(8), &[&value]).len(), 8 << 20);
+    let over = "%1$s".repeat(9);
+    assert!(sprintf(&over, &[&value]) == over);
+    let long = "x".repeat(9 << 20);
+    assert_eq!(sprintf("%s", &[&long]).len(), 9 << 20);
+    assert_eq!(sprintf("%1$s and %1$s", &[&long]), "%1$s and %1$s");
+}
+
 /// `sprintf()` of the arguments `comment_form()` formats.
 #[test]
 fn sprintf_formats_as_php_does() {

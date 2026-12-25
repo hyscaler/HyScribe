@@ -20,7 +20,7 @@ use hyscribe_model::hooks::{
 use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
 use super::{NotPorted, context, located_menu, menu_items, menu_object, menu_objects};
-use crate::formatting::sprintf;
+use crate::formatting::{sprintf, within};
 use crate::permalinks::permalink;
 use crate::post::{title_filters, wp_post_fields};
 use crate::site::{NavMenuItem, Request, Site};
@@ -319,6 +319,9 @@ fn menu(
     let items = menu_objects::filtered(sorted(items), &object);
     let walked = walker.walk(items, args.depth);
     printed.items = walker.used;
+    if !within(walked.len(), 0) {
+        return Err(Stop::NotPorted);
+    }
     let wrap_id = wrap_id(args, &menu, &printed.menus).ok_or(Stop::NotPorted)?;
     printed.menus.push(wrap_id.clone());
     let walked = text_filter("wp_nav_menu_items", walked, &object);
@@ -552,7 +555,8 @@ impl Walker<'_> {
         out
     }
 
-    /// `Walker::display_element()`.
+    /// `Walker::display_element()`; nothing once the menu is past what may be
+    /// printed.
     fn element(
         &mut self,
         item: &NavMenuItem,
@@ -561,6 +565,9 @@ impl Walker<'_> {
         depth: usize,
         out: &mut Vec<u8>,
     ) {
+        if !within(out.len(), 0) {
+            return;
+        }
         self.start_el(item, depth, out);
         let id = item.db_id.to_string().into_bytes();
         let deeper = (max_depth == 0 || max_depth > i64::try_from(depth).unwrap_or(i64::MAX) + 1)

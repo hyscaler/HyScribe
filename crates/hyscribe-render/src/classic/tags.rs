@@ -20,7 +20,7 @@ use crate::core_blocks::comment_list::{self, Callbacks};
 use crate::core_blocks::{
     Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
 };
-use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, wptexturize};
+use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, repeats, wptexturize};
 use crate::global::{Global, publishing};
 use crate::media::Loading;
 use crate::permalinks::{Permalinks, author_posts_url, feed_link, permalink, term_link};
@@ -307,7 +307,7 @@ impl Classic {
                 let before = label(args, b"Tags: ");
                 let separator = text(1).unwrap_or_else(|| b", ".to_vec());
                 let after = text(2).unwrap_or_default();
-                tag_list(site, post, (&before, &separator, &after)).unwrap_or_default()
+                tag_list(site, post, (&before, &separator, &after))?.unwrap_or_default()
             }
             ("edit_post_link", 0..=5) => self.edit_post_link(scope, args)?,
             ("the_posts_pagination", 0 | 1) => self.posts_pagination(scope, args.first())?,
@@ -548,7 +548,7 @@ impl Classic {
             ("get_the_tag_list", _) if args.len() <= 3 => {
                 let post = self.needs_post(request)?;
                 let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();
-                let list = tag_list(site, post, (&text(0), &text(1), &text(2)));
+                let list = tag_list(site, post, (&text(0), &text(1), &text(2)))?;
                 list.map_or(Value::Bool(false), string)
             }
             ("get_the_category_list", _) if args.len() <= 2 => {
@@ -908,15 +908,15 @@ fn post_type_supports(post_type: &[u8], feature: &[u8]) -> bool {
 }
 
 /// `get_the_tag_list( $before, $sep, $after )` of `post`: its tags
-/// linked, none without any.
+/// linked, none without any; the separator is not printed past the bound.
 fn tag_list(
     site: &dyn Site,
     post: &Post,
     (before, separator, after): (&[u8], &[u8], &[u8]),
-) -> Option<Vec<u8>> {
+) -> Result<Option<Vec<u8>>, Unserved> {
     let terms = site.post_terms(post.id, "post_tag");
     if terms.is_empty() {
-        return None;
+        return Ok(None);
     }
     let links: Vec<Vec<u8>> = terms
         .iter()
@@ -933,6 +933,9 @@ fn tag_list(
         })
         .collect();
     let links = apply_filters("term_links-post_tag", links, &[]);
+    if !repeats(links.len(), separator.len()) {
+        return Err(Unserved);
+    }
     let list = [before, &links.join(separator)[..], after].concat();
     let args: [&dyn std::any::Any; 4] = [
         &before.to_vec(),
@@ -940,12 +943,12 @@ fn tag_list(
         &after.to_vec(),
         &(post.id as i64),
     ];
-    Some(apply_filters("the_tags", list, &args))
+    Ok(Some(apply_filters("the_tags", list, &args)))
 }
 
 /// `get_the_category_list( $separator, $parents )` of `post`, its
 /// categories linked; `$parents`, which links their parents too, is not
-/// ported.
+/// ported, nor is a separator past the bound.
 fn category_list(
     site: &dyn Site,
     post: &Post,
@@ -963,6 +966,9 @@ fn category_list(
     if categories.is_empty() {
         let none = b"Uncategorized".to_vec();
         return Ok(apply_filters("the_category", none, &args));
+    }
+    if !repeats(categories.len(), separator.len()) {
+        return Err(Unserved);
     }
     let rel: &[u8] = if Permalinks::of(site).pretty() {
         b"rel=\"category tag\""

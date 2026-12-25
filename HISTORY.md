@@ -10,6 +10,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A load, Ajax or comment check hook that an extension fires itself no longer lets its callbacks answer the request
 - `user_request_action_confirmed_message` is a sensitive hook, and more domains whose names anyone may take are refused as host patterns
 - ADR 0040 and the words of its permission now say what the list of remote hosts does not hold: markup an extension prints itself, and an administrator's session on the site's own pages
+## 2026-12-25: Bounds on texts a theme or an extension repeats
+
+- A format that names a value again and again, or a text printed for each entry of a list, makes at most 8 MiB, worked out before each copy is made: 1 MiB of `%3$s` in `navigation_markup_template` over a long list of links asked for terabytes, which ended the server. One bounded `sprintf()` and `str_replace()` serve the navigation templates, menus, sidebars, widgets, adjacent post links, comments counts, page links, page and archive lists, tag and category lists and the comment form
+- `$wpdb->prepare()` for extensions counts a value each time a query names it (`%1$s` repeated) against the 16 MiB a query's values may take
 
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 

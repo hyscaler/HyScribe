@@ -13,7 +13,7 @@ use hyscribe_phpser::{Key, Value, php_trim};
 use crate::blocks::is_pcre_space;
 use crate::core_blocks::Context;
 use crate::date;
-use crate::formatting::sanitize_text_field;
+use crate::formatting::{repeats, sanitize_text_field};
 use crate::navigation::post_ancestors;
 use crate::post::{title_filters, wp_post};
 use crate::query_loop::order_by;
@@ -128,7 +128,7 @@ fn handed_page(page: &Post) -> Value {
 
 /// `wp_list_pages( $args )` with `echo` false, and what it filters: `None`
 /// for an argument that picks other pages, another walker or an order the
-/// host does not make.
+/// host does not make, and for more around the links than may be printed.
 pub(crate) fn list_pages(context: &Context<'_>, given: &[(Key, Value)]) -> Option<Vec<u8>> {
     let mut args = parse_args(list_defaults(context), given);
     if get(&args, "child_of").is_some_and(|v| !v.is_empty())
@@ -167,6 +167,11 @@ pub(crate) fn list_pages(context: &Context<'_>, given: &[(Key, Value)]) -> Optio
         &text_of(&args, "sort_column"),
         &text_of(&args, "exclude"),
     );
+    let around =
+        ["link_before", "link_after", "date_format"].map(|name| text_of(&args, name).len());
+    if !repeats(pages.len(), around.iter().sum()) {
+        return None;
+    }
     let mut output = Vec::new();
     let title_li = get(&args, "title_li").is_some_and(|v| !v.is_empty());
     if !pages.is_empty() {

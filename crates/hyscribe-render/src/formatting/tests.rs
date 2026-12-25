@@ -789,3 +789,19 @@ fn insert_errors_have_the_messages_of_wp_insert_user() {
     assert_eq!(insert_error_message("another_code"), None);
     assert_eq!(insert_error_message(""), None);
 }
+
+/// A text longer than the bound is still named once, as nothing repeats.
+#[test]
+fn a_long_value_is_named_once() {
+    let long = vec![b'x'; 9 << 20];
+    assert!(sprintf(b"%s", &[&long]).is_some_and(|made| made == long));
+    assert_eq!(sprintf(b"%1$s and %1$s", &[&long]), None);
+    assert!(expand(b"%", b"%", &long).is_some_and(|made| made == long));
+    assert_eq!(expand(b"% and %", b"%", &long), None);
+    assert_eq!(
+        expand(b"[%link%link]", b"%link", b"a"),
+        Some(b"[aa]".to_vec())
+    );
+    assert!(repeats(1, long.len()) && repeats(0, long.len()));
+    assert!(!repeats(2, long.len()));
+}

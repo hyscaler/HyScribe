@@ -131,7 +131,8 @@ impl Classic {
             current: self.post(request).map(|post| post.id),
         };
         let renderer = Renderer::new(scope.theme, scope.site, request);
-        Ok((renderer.archive_links_with(&archive), echo))
+        let links = renderer.archive_links_with(&archive).ok_or(Unserved)?;
+        Ok((links, echo))
     }
 
     /// `get_categories( $args )`: `get_terms()` of the categories, each

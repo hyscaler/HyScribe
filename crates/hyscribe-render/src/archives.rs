@@ -13,7 +13,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string};
 use crate::blocks::Block;
 use crate::core_blocks::prepared;
 use crate::date::{self, Zone};
-use crate::formatting::{CORE_SHORTCODE_TAGS, wptexturize};
+use crate::formatting::{CORE_SHORTCODE_TAGS, repeats, wptexturize};
 use crate::head::json_hex_tag;
 use crate::permalinks::{date_archive_link, permalink};
 use crate::post::title_filters;
@@ -141,11 +141,12 @@ impl Renderer<'_> {
             // `get_the_ID()`: the post of the loop the block is in.
             current: self.context.post_id.or(request.post),
         };
-        self.archive_links_with(&args)
+        self.archive_links_with(&args).unwrap_or_default()
     }
 
-    /// `wp_get_archives( $args )` of posts, `echo` aside.
-    pub(crate) fn archive_links_with(&self, args: &ArchiveArgs) -> Vec<u8> {
+    /// `wp_get_archives( $args )` of posts, `echo` aside; `None` where what is
+    /// before and after each link takes more than may be printed.
+    pub(crate) fn archive_links_with(&self, args: &ArchiveArgs) -> Option<Vec<u8>> {
         let site = self.context.site;
         let option = |name| site.option(name).unwrap_or_default();
         let kind = args.kind.as_slice();
@@ -157,7 +158,7 @@ impl Renderer<'_> {
             b"postbypost" | b"alpha" => {
                 return post_links(site, args.current, kind == b"alpha", args);
             }
-            _ => return Vec::new(),
+            _ => return Some(Vec::new()),
         };
         let request = self.context.request;
         let archive = request.archive.is_some();
@@ -171,6 +172,9 @@ impl Renderer<'_> {
             counts.reverse();
         }
         counts.truncate(args.limit.unwrap_or(usize::MAX));
+        if !args.fits(counts.len()) {
+            return None;
+        }
         let same = |wanted: &[u8], value: u64| wanted == value.to_string().as_bytes();
         for count in counts {
             let DateCount {
@@ -234,7 +238,7 @@ impl Renderer<'_> {
                 selected,
             ));
         }
-        out
+        Some(out)
     }
 }
 
@@ -260,6 +264,13 @@ pub(crate) struct ArchiveArgs {
     pub(crate) current: Option<u64>,
 }
 
+impl ArchiveArgs {
+    /// Whether what is before and after a link may be printed `count` times.
+    fn fits(&self, count: usize) -> bool {
+        repeats(count, self.before.len() + self.after.len())
+    }
+}
+
 /// `get_weekstartend()` of the day `year`-`month`-`day`: the Unix times
 /// the week from the `start` day around it begins and ends, in UTC.
 fn week_start_end(year: u64, month: u64, day: u64, start: i64) -> (i64, i64) {
@@ -277,7 +288,12 @@ fn week_start_end(year: u64, month: u64, day: u64, start: i64) -> (i64, i64) {
 
 /// The `postbypost` and `alpha` lists: published posts newest first, or
 /// by title, the global post's marked current.
-fn post_links(site: &dyn Site, current: Option<u64>, alpha: bool, args: &ArchiveArgs) -> Vec<u8> {
+fn post_links(
+    site: &dyn Site,
+    current: Option<u64>,
+    alpha: bool,
+    args: &ArchiveArgs,
+) -> Option<Vec<u8>> {
     let order = if alpha {
         vec![(OrderBy::Title, true)]
     } else {
@@ -292,7 +308,10 @@ fn post_links(site: &dyn Site, current: Option<u64>, alpha: bool, args: &Archive
         ..PostQuery::default()
     };
     let posts = site.query(&query);
-    posts
+    if !args.fits(posts.len()) {
+        return None;
+    }
+    let links = posts
         .iter()
         .filter(|post| post.date != "0000-00-00 00:00:00")
         .flat_map(|post| {
@@ -308,8 +327,8 @@ fn post_links(site: &dyn Site, current: Option<u64>, alpha: bool, args: &Archive
                 (args.format, &args.format_name, &args.before, &args.after),
                 selected,
             )
-        })
-        .collect()
+        });
+    Some(links.collect())
 }
 
 /// A block's inline dropdown script, `script` called with the select's

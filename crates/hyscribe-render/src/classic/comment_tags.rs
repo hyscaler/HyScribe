@@ -17,9 +17,9 @@ use super::navigation::{
 };
 use super::{Classic, Scope, Unserved};
 use crate::core_blocks::{number_format, previous_link, request_cpage};
+use crate::formatting::expand;
 use crate::permalinks::{Permalinks, permalink};
 use crate::post::the_title;
-use crate::template::replace;
 
 /// A label given or, for none, the default.
 fn label_or(given: Option<&Value>, default: &str) -> String {
@@ -203,7 +203,10 @@ impl Classic {
         let words = match number {
             n if n > 1 => match given(more) {
                 None => [number_format(n).as_bytes(), b" Comments"].concat(),
-                Some(more) => replace(&more.to_php_string(), b"%", number_format(n).as_bytes()),
+                Some(more) => {
+                    let number = number_format(n);
+                    expand(&more.to_php_string(), b"%", number.as_bytes()).ok_or(Unserved)?
+                }
             },
             0 => given(zero).map_or_else(|| b"No Comments".to_vec(), Value::to_php_string),
             _ => given(one).map_or_else(|| b"1 Comment".to_vec(), Value::to_php_string),

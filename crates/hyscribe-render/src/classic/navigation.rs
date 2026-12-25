@@ -14,7 +14,7 @@ use hyscribe_phpser::{Key, Value, add_query_values, parse_str, urlencode_deep};
 use super::tags::{key_name, paged};
 use super::{Classic, Scope, Unserved};
 use crate::core_blocks::number_format;
-use crate::formatting::{html_entity_decode, sprintf};
+use crate::formatting::{html_entity_decode, repeats, sprintf, within};
 use crate::permalinks::Permalinks;
 use crate::query_pagination::{MAX_PAGE_LINKS, Step, pagenum, steps};
 use crate::template::replace;
@@ -322,8 +322,7 @@ pub(super) fn merged_args(
     add_args
 }
 
-/// The bytes one call's links may take, and those of one link's address.
-const MAX_LINKS_BYTES: usize = 8 << 20;
+/// The bytes of one link's address.
 const MAX_ADDRESS: usize = 64 << 10;
 
 /// The arguments of `args` at any depth, each of which every link reads.
@@ -387,10 +386,12 @@ pub(super) fn paginate_links(
     let steps = steps(total, current, (end_size, mid_size, show_all)).ok_or(Unserved)?;
     let work = steps.len().saturating_mul(1 + weight(add_args));
     let longest = address(total, false).len() + before.len() + after.len();
-    if work > MAX_PAGE_LINKS as usize || steps.len().saturating_mul(longest) > MAX_LINKS_BYTES {
+    if work > MAX_PAGE_LINKS as usize || !repeats(steps.len(), longest) {
         return Err(Unserved);
     }
     let mut links: Vec<Vec<u8>> = Vec::new();
+    // An extension may answer an address of any length for each.
+    let mut made = 0;
     if prev_next && current > 1 {
         let href = href(current - 1, current == 2);
         links.push(anchor("prev page-numbers", href, &text("prev_text")));
@@ -401,13 +402,18 @@ pub(super) fn paginate_links(
             continue;
         };
         let number = [&before[..], number_format(n).as_bytes(), &after].concat();
-        links.push(if n == current {
+        let link = if n == current {
             let aria = esc_attr(&text("aria_current"));
             let span = format!("<span aria-current=\"{aria}\" class=\"page-numbers current\">");
             [span.as_bytes(), &number, b"</span>"].concat()
         } else {
             anchor("page-numbers", href(n, n == 1), &number)
-        });
+        };
+        made += link.len();
+        if !within(made, 0) {
+            return Err(Unserved);
+        }
+        links.push(link);
     }
     if prev_next && current != 0 && current < total {
         let href = href(current + 1, false);

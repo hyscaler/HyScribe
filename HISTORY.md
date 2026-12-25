@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Bounds on image crops, old BMP files, date queries and mail callbacks
+
+- A crop scaled to another shape is held to the image limits between the two passes that make it, not only at its two ends: a 10 by 32,000 strip scaled to 32,000 by 10 no longer asks for 32,000 by 32,000 samples. This covers an extension's image steps and the `crop-image` action. A run in an RLE BMP costs no more than the pixels it has in its row
+- An old BMP, whose sizes are JPEGs, is numbered past the sizes of a JPEG of the same name, a deliberate difference from PHP, which numbers it past files of its own type only: an upload never writes over another picture's files
+- An extension's callback on a sent message no longer holds the mail queue, a `date_query` takes at most eight clauses, and `hyscribe search-replace` leaves a value that would not fit its column whole and counted, and says when an `--apply` run stopped part way
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

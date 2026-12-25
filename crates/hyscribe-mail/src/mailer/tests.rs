@@ -1151,6 +1151,51 @@ async fn a_message_nobody_waits_for_tells_its_request_s_hooks_once_the_relay_ans
     );
 }
 
+/// An extension whose `wp_mail_succeeded` callback mails and waits for it.
+struct Echo(Arc<Mailer>, Mutex<Vec<bool>>);
+
+impl hyscribe_model::hooks::Dispatch for Echo {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_mail_succeeded"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {
+        let mail = mail(b"b@example.test", b"Echo", b"");
+        let handle = tokio::runtime::Handle::current();
+        let sent = handle.block_on(self.0.wp_mail(mail, "extension", true));
+        self.1.lock().unwrap().push(sent);
+    }
+}
+
+/// The relay goes on while the hooks are told of a message nobody waits for:
+/// a callback that mails has its own message sent, not timed out.
+#[tokio::test]
+async fn a_callback_told_of_a_message_does_not_hold_the_relay() {
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let mailer = Arc::new(mailer(&plain(port), Arc::new(ExtHooks)));
+    let echo = Arc::new(Echo(mailer.clone(), Mutex::default()));
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = echo.clone();
+    let send = mailer.wp_mail(mail(b"a@example.test", b"Hi", b""), "extension", false);
+    assert!(hyscribe_model::hooks::within(Some(dispatch), send).await);
+    for _ in 0..100 {
+        if !echo.1.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(*echo.1.lock().unwrap(), [true]);
+    assert_eq!(told.lock().unwrap().data.len(), 2);
+}
+
 /// Hooks run off the async workers where the runtime has several, and where
 /// it has one, in place.
 #[tokio::test(flavor = "multi_thread")]

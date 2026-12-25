@@ -4896,6 +4896,17 @@ async fn the_customizer_opens_changesets() {
                 .await;
                 assert_eq!(page.status(), StatusCode::NOT_IMPLEMENTED);
             }
+            "200" if query.ends_with("0003") => {
+                // PHP opens another author's changeset; HyScribe refuses it (ADR 0037).
+                let page = get(
+                    &site,
+                    &format!("/hs-admin/customize{query}"),
+                    "127.0.0.1:8081",
+                    &cookies,
+                )
+                .await;
+                assert_eq!(page.status(), StatusCode::FORBIDDEN);
+            }
             "200" => {
                 customizer_row(&site, &cookies, n, &f).await;
                 opened += 1;
@@ -4914,7 +4925,7 @@ async fn the_customizer_opens_changesets() {
             }
         }
     }
-    assert_eq!(opened, 8);
+    assert_eq!(opened, 7);
 }
 
 /// The names a request gives its changeset, theme and autosave, as PHP

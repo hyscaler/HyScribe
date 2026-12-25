@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Reads of an extension's post types
+
+- The registration of a post type an extension makes with `show_in_rest` is carried beside the type enum of the posts controller, so its reads follow the controller's code for posts and pages rather than a copy of it. Replayed goldens recorded from PHP with a stand-in plugin cover a visitor and each role.
+- A request that would embed the terms of an extension's taxonomy answers 501, as that taxonomy's terms route is not served yet.
+
 ## 2026-12-25: A theme's comment callbacks
 
 - `wp_list_comments()` with a `callback` or `end-callback` of the theme's is served. The theme gives the callback's number in the arguments, and the host runs it per comment in the theme's own instance, bounded by the extension's request time, with a comment that holds only what the comment tags show, PHP's parsed arguments and the depth. The comment is the current one for the comment tags during the call and the previous one is put back after; a fault falls back to core's markup for the rest of the list. Recorded against PHP in `reference/comment-callback` and checked on MariaDB and MySQL.

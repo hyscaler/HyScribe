@@ -105,7 +105,7 @@ Ported writes: posts and pages (with the block editor's saves and autosaves), te
 - **Arguments:** `after`, `before`, `modified_after`, `modified_before`, `meta`, `wp_pattern_category`, taxonomy queries with `include_children`, `operator=AND` or `tax_relation=OR`, hierarchical term queries
 - **Bodies:** `multipart/form-data`
 - **The index:** `/wp-json/` and the namespace indexes list only the routes HyScribe serves (and those an extension registers), so the routes of the list above are left out of them, and `authentication` stays empty on HTTPS, as the application passwords' authorization screen is not served
-- **Extensions' own types:** `/wp/v2/types` and `/wp/v2/taxonomies` list the post types and taxonomies active extensions register with `show_in_rest`, but their items, autosaves, revisions and terms (`wp/v2/<rest_base>`) are not served
+- **Extensions' own types:** `/wp/v2/types` and `/wp/v2/taxonomies` list the post types and taxonomies active extensions register with `show_in_rest`, and the reads of their items (`GET wp/v2/<rest_base>` and `wp/v2/<rest_base>/<id>`) are served as PHP answers them. Their writes, autosaves and revisions, and the terms routes of their taxonomies (an `_embed` of those terms answers 501), are not served
 - **Other reads:** `author_ip` on comments, block patterns, global styles with background images, dynamic blocks in the block renderer not yet checked against PHP, `url-details` while `HTTP_OUTBOUND` is off, `_fields` on templates, some `_embed` answers
 
 Visitors cannot post comments through the REST API, as in a default WordPress install.

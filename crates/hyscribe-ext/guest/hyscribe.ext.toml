@@ -121,7 +121,7 @@ sideload = true
 write = ["css", "js", "json", "txt", "csv", "map"]
 
 [meta]
-keys = ["_ext", "_ext_*"]
+keys = ["_ext", "_ext_*", "ext_priority", "ext_labels", "ext_count", "ext_unshown"]
 read = ["_ext", "_thumbnail_id"]
 
 [taxonomies]

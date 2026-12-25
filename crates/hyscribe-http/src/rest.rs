@@ -163,6 +163,20 @@ impl hyscribe_rest::Site for Rest<'_> {
         plugins.map(|plugins| plugins as &dyn hyscribe_rest::Plugins)
     }
 
+    fn registered_meta(&self) -> Vec<hyscribe_rest::RegisteredMeta> {
+        let Some(running) = &self.site.running else {
+            return Vec::new();
+        };
+        let keys = running.request.post_meta_keys();
+        keys.into_iter()
+            .map(|key| hyscribe_rest::RegisteredMeta {
+                subtype: key.subtype,
+                key: key.key,
+                args: key.args,
+            })
+            .collect()
+    }
+
     fn registered(&self) -> Vec<hyscribe_rest::Registered> {
         let Some(running) = &self.site.running else {
             return Vec::new();

@@ -17,7 +17,7 @@ use crate::fields::{
     Properties, fields_for_response, filter_by_context, is_field_included, links_wanted,
 };
 use crate::request::Params;
-use crate::response::{Response, RestError, list, object, text};
+use crate::response::{Response, RestError, list, text};
 use crate::taxonomies::field;
 
 const POST: &Properties = &[
@@ -550,26 +550,36 @@ fn prepared(
             text(format.unwrap_or_else(|| b"standard".to_vec())),
         );
     }
-    let bare = kind == Kind::Attachment || matches!(kind, Kind::Own(_)) && !footnotes(kind);
+    let registered = match kind {
+        Kind::Own(own) => registered_meta(context, &own.name, post.id),
+        _ => Vec::new(),
+    };
+    let bare = kind == Kind::Attachment
+        || matches!(kind, Kind::Own(_)) && !footnotes(kind) && registered.is_empty();
     if has("meta") && bare {
         put("meta", Value::Array(Vec::new()));
     } else if has("meta") {
         // The `footnotes` meta is a string, as registered.
-        let footnotes = text(
+        let footnote = text(
             context
                 .site
                 .post_meta(post.id, "footnotes")
                 .unwrap_or_default(),
         );
+        let mut meta = registered;
+        if kind != Kind::Attachment && (!matches!(kind, Kind::Own(_)) || footnotes(kind)) {
+            meta.push(("footnotes".into(), footnote));
+        }
+        if let Some(ignored) = root_ignored {
+            meta.push(("_wp_ignored_hooked_blocks".into(), text(ignored)));
+        }
         put(
             "meta",
-            match root_ignored {
-                Some(ignored) => object([
-                    ("footnotes", footnotes),
-                    ("_wp_ignored_hooked_blocks", text(ignored)),
-                ]),
-                None => object([("footnotes", footnotes)]),
-            },
+            Value::Array(
+                meta.into_iter()
+                    .map(|(key, value)| (Key::String(key.into_bytes()), value))
+                    .collect(),
+            ),
         );
     }
     for (taxonomy, base) in kind.taxonomies() {
@@ -649,6 +659,54 @@ fn footnotes(kind: Kind) -> bool {
     ["editor", "custom-fields", "revisions"]
         .iter()
         .all(|feature| kind.supports(feature))
+}
+
+/// The post meta an extension registered for `post_type` with
+/// `show_in_rest`, as `WP_REST_Post_Meta_Fields` shows it: in the order
+/// registered, a single value cast to its `type` (the `default` where the
+/// key is not set, else the type's empty value) or a list of them. Keys of
+/// another type than string, integer and boolean are left out.
+fn registered_meta(context: &Context, post_type: &str, id: u64) -> Vec<(String, Value)> {
+    let mut shown: Vec<(String, Value)> = Vec::new();
+    for meta in &context.catalog().metas {
+        let of_type = meta.subtype.is_empty() || meta.subtype == post_type;
+        let shown_in_rest = match meta.args.get_str("show_in_rest") {
+            Some(Value::Bool(flag)) => *flag,
+            Some(Value::Array(_)) => true,
+            _ => false,
+        };
+        let kind = meta.args.get_str("type").map(Value::to_php_string);
+        if !of_type || !shown_in_rest || shown.iter().any(|(key, _)| *key == meta.key) {
+            continue;
+        }
+        let cast = |raw: &[u8]| match kind.as_deref() {
+            Some(b"integer") => Some(Value::Int(Value::String(raw.to_vec()).to_int())),
+            Some(b"boolean") => Some(Value::Bool(!matches!(
+                raw.to_ascii_lowercase().as_slice(),
+                b"" | b"0" | b"false"
+            ))),
+            Some(b"string") => Some(text(raw)),
+            _ => None,
+        };
+        let single = meta.args.get_str("single") == Some(&Value::Bool(true));
+        let value = if single {
+            match context.site.post_meta(id, &meta.key) {
+                Some(raw) => cast(&raw),
+                None => match meta.args.get_str("default") {
+                    Some(default) => Some(default.clone()),
+                    None => cast(b""),
+                },
+            }
+        } else {
+            let values = context.site.post_meta_all(id, &meta.key);
+            let cast: Option<Vec<Value>> = values.iter().map(|raw| cast(raw)).collect();
+            cast.map(list)
+        };
+        if let Some(value) = value {
+            shown.push((meta.key.clone(), value));
+        }
+    }
+    shown
 }
 
 /// A pattern's `wp_pattern_sync_status`, if its enum takes it.

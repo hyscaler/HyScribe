@@ -4,6 +4,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-25: Reads of an extension's post types
 
+- The meta an extension registers for its type with `show_in_rest` is shown in `meta` as PHP shows it: in registration order, cast to its type, the default where unset, a list when not single. A request takes its registrations afresh and never a previous request's on the same thread.
+
 - The registration of a post type an extension makes with `show_in_rest` is carried beside the type enum of the posts controller, so its reads follow the controller's code for posts and pages rather than a copy of it. Replayed goldens recorded from PHP with a stand-in plugin cover a visitor and each role.
 - A request that would embed the terms of an extension's taxonomy answers 501, as that taxonomy's terms route is not served yet.
 

@@ -70,6 +70,53 @@ add_action(
 				'show_in_rest' => false,
 			)
 		);
+		foreach ( array( 'ext_ticket', 'ext_note' ) as $type ) {
+			register_post_meta(
+				$type,
+				'ext_priority',
+				array(
+					'type'         => 'string',
+					'single'       => true,
+					'show_in_rest' => true,
+				)
+			);
+		}
+		register_post_meta(
+			'ext_ticket',
+			'ext_labels',
+			array(
+				'type'         => 'string',
+				'single'       => false,
+				'show_in_rest' => true,
+			)
+		);
+		register_post_meta(
+			'ext_ticket',
+			'ext_count',
+			array(
+				'type'         => 'integer',
+				'single'       => true,
+				'default'      => 3,
+				'show_in_rest' => true,
+			)
+		);
+		register_post_meta(
+			'ext_ticket',
+			'_ext_secret',
+			array(
+				'type'         => 'string',
+				'single'       => true,
+				'show_in_rest' => true,
+			)
+		);
+		register_post_meta(
+			'ext_ticket',
+			'ext_unshown',
+			array(
+				'type'   => 'string',
+				'single' => true,
+			)
+		);
 	}
 );
 add_filter(

@@ -141,6 +141,10 @@ pub trait Site {
     fn post_meta(&self, post: u64, key: &str) -> Option<Vec<u8>> {
         self.reads().post_meta(post, key)
     }
+    /// `get_post_meta( $post, $key, false )`: every value, in stored order.
+    fn post_meta_all(&self, post: u64, key: &str) -> Vec<Vec<u8>> {
+        self.reads().post_meta_all(post, key)
+    }
     /// The IDs of the revisions of `post`, newest first.
     fn revisions(&self, post: u64) -> Vec<u64>;
     /// Whether the public users endpoint answers visitors as WordPress
@@ -195,6 +199,22 @@ pub trait Site {
     fn registered(&self) -> Vec<Registered> {
         vec![]
     }
+    /// The post meta keys the active extensions registered with
+    /// `register_meta()`, in the order registered.
+    fn registered_meta(&self) -> Vec<RegisteredMeta> {
+        vec![]
+    }
+}
+
+/// `register_meta( 'post', $key, $args )`, as an extension made it.
+#[derive(Clone, Debug)]
+pub struct RegisteredMeta {
+    /// `object_subtype`, empty for every post type.
+    pub subtype: String,
+    /// `$meta_key`.
+    pub key: String,
+    /// `$args`, decoded.
+    pub args: Value,
 }
 
 /// A post type or taxonomy an extension registered, as

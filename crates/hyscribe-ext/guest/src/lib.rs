@@ -6342,6 +6342,18 @@ fn screen_types() -> Result<(), SdkError> {
         "ext_lease",
         r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":false,"show_ui":true,"capability_type":"page","hierarchical":true,"supports":["title","page-attributes"],"menu_position":58}"#,
     )?;
+    // The tickets' meta in REST: a string, a list, an integer with a
+    // default, a protected key, and one not shown.
+    let shown = r#""show_in_rest":true"#;
+    for (key, args) in [
+        ("ext_priority", format!(r#"{{"type":"string","single":true,{shown}}}"#)),
+        ("ext_labels", format!(r#"{{"type":"string","single":false,{shown}}}"#)),
+        ("ext_count", format!(r#"{{"type":"integer","single":true,"default":3,{shown}}}"#)),
+        ("_ext_secret", format!(r#"{{"type":"string","single":true,{shown}}}"#)),
+        ("ext_unshown", r#"{"type":"string","single":true}"#.to_string()),
+    ] {
+        meta::register(ObjectKind::Post, "ext_ticket", key, &args)?;
+    }
     content::register_post_type("ext_closed", r#"{"public":true,"show_ui":false}"#)
 }
 

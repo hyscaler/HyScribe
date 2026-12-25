@@ -1821,6 +1821,100 @@ fn header_tags_follow_the_support_and_mods() {
     assert_eq!(fired[0].0, "get_header_image");
 }
 
+/// `paginate_links( $given )` as a list, over a base of its own.
+fn page_links(given: &[(&str, Value)]) -> Result<Vec<String>, Unserved> {
+    let mut all = vec![("base", text("/%_%")), ("format", text("p/%#%"))];
+    all.extend(given.iter().cloned());
+    let named = |(name, value): (&str, Value)| (Key::String(name.into()), value);
+    let given = Value::Array(all.into_iter().map(named).collect());
+    let args = navigation::parsed(
+        Some(&given),
+        &navigation::paginate_defaults("Previous", "Next"),
+    )?;
+    let site = Fixture::default();
+    let links = on_page(
+        &site,
+        vec![post(1, "post")],
+        (&|_| false, true),
+        |_, scope| {
+            let paging = navigation::main_paging(scope, &args)?;
+            navigation::paginate_links(&args, &paging)
+        },
+    )?;
+    let lossy = |link: Vec<u8>| String::from_utf8_lossy(&link).into_owned();
+    Ok(links.into_iter().map(lossy).collect())
+}
+
+/// Only the numbers that print are visited, whatever the total and the sizes.
+#[test]
+fn a_huge_total_costs_no_more_than_its_links() {
+    let int = Value::Int;
+    let max = i64::MAX;
+    let links = page_links(&[("total", int(max)), ("current", int(max - 5))]).unwrap();
+    let numbers = links
+        .iter()
+        .filter(|link| link.contains("\"page-numbers\""));
+    assert_eq!(numbers.count(), 6);
+    assert_eq!(links.len(), 11);
+    assert!(links[1].contains(">1</a>"), "{links:?}");
+    assert!(links[2].contains("dots") && links[7].contains(",804</a>"));
+    assert!(links[9].contains(",807</a>"), "{links:?}");
+    let last = page_links(&[("total", int(max)), ("current", int(max))]).unwrap();
+    assert!(last.last().unwrap().contains("current"), "{last:?}");
+    let none = page_links(&[("total", int(max)), ("current", int(i64::MIN))]).unwrap();
+    assert_eq!(none.len(), 4);
+    for size in ["end_size", "mid_size"] {
+        let few = page_links(&[("total", int(4)), ("current", int(2)), (size, int(max))]);
+        assert_eq!(few.unwrap().len(), 6, "{size}");
+    }
+}
+
+/// Links past the bound are refused before any is made: too many of them,
+/// with many added arguments, or too long.
+#[test]
+fn too_many_page_links_are_refused() {
+    let int = Value::Int;
+    let all = ("show_all", Value::Bool(true));
+    let show = |total: i64, more: &[(&str, Value)]| {
+        let mut given = vec![("total", int(total)), all.clone()];
+        given.extend(more.iter().cloned());
+        page_links(&given).map(|links| links.len())
+    };
+    assert_eq!(show(2000, &[]), Ok(2001));
+    assert_eq!(show(i64::MAX, &[]), Err(Unserved));
+    let huge = |size| page_links(&[("total", int(i64::MAX)), (size, int(i64::MAX))]);
+    assert_eq!(huge("end_size"), Err(Unserved));
+    assert_eq!(huge("mid_size"), Err(Unserved));
+    let list = |count: i64| {
+        let entries = (0..count).map(|n| (Key::Int(n), Value::Null));
+        Value::Array(entries.collect())
+    };
+    assert_eq!(show(1000, &[("add_args", list(99))]), Ok(1001));
+    assert_eq!(show(1000, &[("add_args", list(100))]), Err(Unserved));
+    let nested = Value::Array(vec![(Key::Int(0), list(100))]);
+    assert_eq!(show(1000, &[("add_args", nested)]), Err(Unserved));
+    let long = text(&"x".repeat(100_000));
+    for name in [
+        "base",
+        "add_fragment",
+        "before_page_number",
+        "after_page_number",
+    ] {
+        assert_eq!(show(20, &[(name, long.clone())]), Ok(21), "{name}");
+        assert_eq!(show(100, &[(name, long.clone())]), Err(Unserved), "{name}");
+    }
+    let filled = |bytes: usize| {
+        let before = text(&"x".repeat(bytes));
+        show(16, &[("base", text("x")), ("before_page_number", before)])
+    };
+    assert_eq!(filled((8 << 20) / 16 - 1), Ok(17));
+    assert_eq!(filled((8 << 20) / 16), Err(Unserved));
+    let places = text(&"%_%".repeat(1024));
+    let format = |length: usize| ("format", text(&"y".repeat(length)));
+    assert_eq!(show(2, &[("base", places.clone()), format(64)]), Ok(3));
+    assert_eq!(show(2, &[("base", places), format(65)]), Err(Unserved));
+}
+
 /// Posts that tags name by ID, which a viewer sees by their status, type and
 /// what they may read.
 struct Shelf {

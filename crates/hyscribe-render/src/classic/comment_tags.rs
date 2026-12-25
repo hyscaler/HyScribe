@@ -101,7 +101,7 @@ impl Classic {
             &args,
             query,
             (base, Vec::new(), self.comment_pages_count(), page),
-        );
+        )?;
         if paging.total < 2 {
             return Ok((Value::Null, false));
         }

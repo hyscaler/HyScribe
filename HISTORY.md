@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Bounds on page links, and pages with a password in list filters
+
+- `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call
+- `wp_list_pages`, `page_css_class` and `page_menu_link_attributes` are handed a page with a password with empty content and excerpt, a deliberate difference from PHP: the list is on every visitor's page, and an extension that attaches to it has no grant to read those texts
 ## 2026-12-25: Checks in the login, lost password and comment forms
 
 - Extensions can print a field in the login, lost password and comment forms and refuse a submission (issue 120). `login_form`, `lostpassword_form` and the three parts of the Login/out block's form fire where PHP fires them; `authenticate` callbacks run among core's callbacks at their priorities and can only refuse; `lostpassword_post` and `lostpassword_errors` cross as errors and users; `pre_comment_on_post` lets a callback refuse with `wp_die()` and a status from 400 to 599

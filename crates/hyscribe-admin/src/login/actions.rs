@@ -137,9 +137,11 @@ pub fn lost_password(
     do_action("lost_password", &[&errors.len()]);
     let user_login = as_text(request.posted("user_login")).unwrap_or_default();
     let body = format!(
-        "\n\t\t<form name=\"lostpasswordform\" id=\"lostpasswordform\" action=\"{}\" method=\"post\">\n\t\t\t<p>\n\t\t\t\t<label for=\"user_login\">Username or Email Address</label>\n\t\t\t\t<input type=\"text\" name=\"user_login\" id=\"user_login\" class=\"input ltr\" value=\"{}\" size=\"20\" autocapitalize=\"off\" autocomplete=\"username\" required=\"required\" />\n\t\t\t</p>\n\t\t\t\t\t\t<input type=\"hidden\" name=\"redirect_to\" value=\"{}\" />\n\t\t\t<p class=\"submit\">\n\t\t\t\t<input type=\"submit\" name=\"wp-submit\" id=\"wp-submit\" class=\"button button-primary button-large\" value=\"Get New Password\" />\n\t\t\t</p>\n\t\t</form>\n{}",
+        "\n\t\t<form name=\"lostpasswordform\" id=\"lostpasswordform\" action=\"{}\" method=\"post\">\n\t\t\t<p>\n\t\t\t\t<label for=\"user_login\">Username or Email Address</label>\n\t\t\t\t<input type=\"text\" name=\"user_login\" id=\"user_login\" class=\"input ltr\" value=\"{}\" size=\"20\" autocapitalize=\"off\" autocomplete=\"username\" required=\"required\" />\n\t\t\t</p>\n\t\t\t{}\t\t\t<input type=\"hidden\" name=\"redirect_to\" value=\"{}\" />\n\t\t\t<p class=\"submit\">\n\t\t\t\t<input type=\"submit\" name=\"wp-submit\" id=\"wp-submit\" class=\"button button-primary button-large\" value=\"Get New Password\" />\n\t\t\t</p>\n\t\t</form>\n{}",
         url(&site.login_url("?action=lostpassword")),
         esc_attr(user_login),
+        // `do_action( 'lostpassword_form' )`, after the login field.
+        String::from_utf8_lossy(&do_action_printing("lostpassword_form", &[], Vec::new())),
         esc_attr(&redirect),
         nav(site, register_link(site))
     );

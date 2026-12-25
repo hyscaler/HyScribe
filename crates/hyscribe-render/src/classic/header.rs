@@ -69,6 +69,10 @@ fn data_entries(value: Value) -> Vec<(Key, Value)> {
     }
 }
 
+/// How many of a theme's uploaded header images the random pick looks at,
+/// the newest ones.
+const UPLOADED_HEADERS: u32 = 100;
+
 impl Classic {
     /// `vsprintf( $pattern, $directories )` with the theme's directory URIs.
     fn in_directories(&self, scope: &Scope<'_>, pattern: &Value) -> Result<Value, Unserved> {
@@ -118,7 +122,8 @@ impl Classic {
     }
 
     /// One of `get_uploaded_header_images()` that the viewer sees: the
-    /// attachments uploaded as a header image of this theme.
+    /// newest [`UPLOADED_HEADERS`] attachments uploaded as a header image of
+    /// this theme.
     fn uploaded_header(&self, scope: &Scope<'_>) -> Option<Vec<(Key, Value)>> {
         let site = scope.site;
         let query = PostQuery {
@@ -135,7 +140,7 @@ impl Classic {
                     value: Some((MetaCompare::Equal, self.theme.1.clone())),
                 }],
             }),
-            limit: u32::MAX,
+            limit: UPLOADED_HEADERS,
             ..PostQuery::default()
         };
         let images = site.query(&query);

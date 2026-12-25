@@ -1,6 +1,6 @@
 # 0040: Scripts and styles of other sites
 
-- Status: Accepted (2026-12-25)
+- Status: Proposed
 - Date: 2026-12-25
 
 ## Context

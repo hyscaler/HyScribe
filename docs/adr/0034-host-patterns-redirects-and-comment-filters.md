@@ -1,6 +1,6 @@
 # 0034: Host patterns, redirect hosts and the comment filters of extensions
 
-- Status: Accepted (2026-12-25)
+- Status: Proposed
 - Date: 2026-12-24
 
 ## Context

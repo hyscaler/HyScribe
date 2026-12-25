@@ -136,6 +136,26 @@ async fn a_classic_theme_s_headers_are_public_only() {
             "{stylesheet}"
         );
     }
+    // Only a plain folder name is a theme: a hidden one, the folder of the
+    // themes itself and a path out of it are not read, though each has a style.
+    for hidden in [".hidden/public", "public", "nest/deep/public"] {
+        let folder = themes.join(hidden);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("style.css"), "/*\nTheme Name: Out\n*/").unwrap();
+    }
+    std::fs::create_dir_all(dir.path().join("bare/public")).unwrap();
+    std::fs::write(
+        dir.path().join("bare/public/style.css"),
+        "/*\nTheme Name: Out\n*/",
+    )
+    .unwrap();
+    for stylesheet in [".hidden", "nest/deep", "../bare", "a\\b", "a:b"] {
+        let site = with(stylesheet).await;
+        let answer = asked(&site, "wp_get_theme", &[]);
+        assert_eq!(answer, Err(UNSERVED), "{stylesheet}");
+    }
+    let nameless = with("").await;
+    assert_eq!(asked(&nameless, "wp_get_theme", &[]), Err(UNSERVED));
     // The embedded theme answers the same headers, the author among them.
     let embedded = site(&[]).await;
     let own = embedded.theme.slug().to_string();

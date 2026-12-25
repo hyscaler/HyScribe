@@ -2286,6 +2286,33 @@ fn header_support_merges_as_core_does() {
     assert_eq!(get("header-text"), Some(Value::Bool(true)));
     assert_eq!(get("video-active-callback"), Some(text("is_front_page")));
     assert_eq!(get("__jit"), None);
+    // A header with a height and no width is flexible in the width only,
+    // and one that says so is left as it is.
+    let sized = Theme::default();
+    let call = ThemeCall::AddSupport(
+        "custom-header".into(),
+        vec![array(&[("height", Value::Int(200))])],
+    );
+    sized.answer(&call).unwrap();
+    let args = lock(&sized.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("flex-width"), Some(Value::Bool(true)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(false)));
+    let flexible = Theme::default();
+    let call = ThemeCall::AddSupport(
+        "custom-header".into(),
+        vec![array(&[
+            ("width", Value::Int(5)),
+            ("flex-width", Value::Bool(true)),
+            ("flex-height", Value::Bool(true)),
+        ])],
+    );
+    flexible.answer(&call).unwrap();
+    let args = lock(&flexible.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("flex-width"), Some(Value::Bool(true)));
+    assert_eq!(get("height"), Some(Value::Int(0)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(true)));
 }
 
 /// The archive and category tags refuse what they do not port, and give the

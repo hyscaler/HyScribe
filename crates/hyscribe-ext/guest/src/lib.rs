@@ -5515,6 +5515,8 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &hyscribe_sdk::users::get_user_by_email("a"),
         &reads::taxonomy_exists("category"),
         &reads::taxonomy_exists("nav_menu"),
+        &context::get("is_taxonomy_hierarchical", &[Value::Text("category".into())]),
+        &context::get("is_taxonomy_hierarchical", &[Value::Text("nav_menu".into())]),
         &reads::get_taxonomy("ext_kind"),
         &reads::get_taxonomy("nav_menu"),
         &reads::get_term_by("slug", &Value::Text("a".into()), "category"),

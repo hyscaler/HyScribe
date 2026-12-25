@@ -4640,6 +4640,8 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let taxonomies = [
         "Ok(true)".to_string(),
         no_nav.clone(),
+        r#"Ok(Text("is_taxonomy_hierarchical(category)"))"#.into(),
+        no_nav.clone(),
         r#"Ok(Text("get_taxonomy(ext_kind)"))"#.into(),
         no_nav.clone(),
         r#"Ok(Text("get_term_by(slug,a,category)"))"#.into(),

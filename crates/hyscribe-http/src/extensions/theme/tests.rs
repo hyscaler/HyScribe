@@ -4913,8 +4913,7 @@ async fn a_classic_theme_asks_the_theme_json_hooks_as_php_does() {
             hyscribe_model::hooks::scoped(&seen, || {
                 crate::classic_global_styles(&site, &reads, &running)
             });
-            let asked = dispatch.asked.lock().unwrap().clone();
-            asked
+            dispatch.asked.lock().unwrap().clone()
         })
         .await
         .unwrap()

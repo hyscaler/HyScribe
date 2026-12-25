@@ -997,6 +997,7 @@ const SENSITIVE: &[&str] = &[
     "preprocess_comment",
     "register_form",
     "script_loader_tag",
+    "update_custom_css_data",
     "registration_errors",
     "rest_allow_anonymous_comments",
     "rest_authentication_errors",

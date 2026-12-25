@@ -21,7 +21,9 @@ fn check(url: &[u8]) {
     let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._".contains(&b);
     assert!(!target.host.is_empty() && target.host.bytes().all(plain));
     let literal = target.host.trim_matches('.').parse::<Ipv4Addr>();
-    assert!(literal.is_ok_and(|ip| is_public(ip.into())) || literal.is_err());
+    if let Ok(ip) = literal {
+        assert!(is_public(ip.into()));
+    }
     let own = target.port == 4443 && target.host.eq_ignore_ascii_case("home.example");
     assert!(own || matches!(target.port, 80 | 443 | 8080), "{target:?}");
     // The request line's parts are private, and `Debug` escapes what breaks one.

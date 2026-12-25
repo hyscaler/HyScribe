@@ -50,6 +50,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - PHP's answers for arguments the pages of `reference/theme-tags/golden.sh` do not give are recorded by `reference/theme-tags/arguments-golden.php`, and the tags that differed are fixed: an array as a thumbnail's size, the `include`, `exclude` and `taxonomy` of `get_categories()`, the `type` of `the_comments_pagination()`, a query string given to `wp_list_comments()`, `show_reply_to_text` and an escaped `add_below` of a reply link, the first page's link under permalinks without a trailing slash (the page number blocks' too), a count of several posts' terms, `post_type_supports()`, an archive's heading that reads `0`, and the digits of `number_format_i18n()`
 - `paginate_links()` and `the_posts_pagination()` are served under `/index.php/` permalinks, and a post type's archive shows the description it registered
 
+## 2026-12-25: The remaining header, gallery and term tags of classic themes
+
+- Issues 111, 112 and 113: `register_default_headers()`, random header images, `get_header_video_settings()` with the video's script, several taxonomies and every `fields` value of `wp_get_object_terms()`, the text and filters of the adjacent image links, and the array form of `get_post_gallery()` answer as WordPress 7.2 does. They are called by name through the `template` interface, so the SDK does not change
+- Decided: `wp_get_current_commenter()` stays refused to extensions, as it reads personal data from WordPress's own comment cookies. A random header, a header's text and sizes and a gallery's addresses leave out an image the visitor may not see, where PHP does not check
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

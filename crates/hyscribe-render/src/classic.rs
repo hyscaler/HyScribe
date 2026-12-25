@@ -6,6 +6,8 @@
 //! `loop_end` and `loop_no_results` pass the query object and cross to no
 //! extension yet.
 
+use std::cell::OnceCell;
+
 use hyscribe_model::hooks::{Core, apply_filters, do_action_printing};
 use hyscribe_model::{Post, Term};
 use hyscribe_phpser::{Key, Value, is_empty_string, rawurlencode};
@@ -40,6 +42,7 @@ mod text;
 
 pub use mods::Mods;
 pub use posts::split_term_ids;
+pub(crate) use posts::visible;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
 pub use text::{TEXT_TAGS, text_tag};
@@ -74,6 +77,8 @@ pub struct Scope<'a> {
     /// `get_theme_support( 'custom-header' )`'s first array, merged with the
     /// defaults core adds; none when the theme has no custom header.
     pub header: &'a dyn Fn() -> Option<Vec<(Key, Value)>>,
+    /// `$_wp_default_headers`: what `register_default_headers()` registered.
+    pub default_headers: &'a [(Key, Value)],
     /// `get_theme_mod( $name, $default )`.
     pub mods: &'a dyn Fn(&str, Value) -> Result<Value, Unserved>,
 }
@@ -107,6 +112,10 @@ pub struct Classic {
     body_opened: bool,
     /// The core blocks' styles the content enqueued, in order.
     block_styles: Vec<String>,
+    /// The random header image picked, which stays for the request.
+    random_header: OnceCell<Vec<(Key, Value)>>,
+    /// The settings of each header video printed, for its script.
+    header_videos: Vec<Value>,
 }
 
 impl Classic {
@@ -126,6 +135,8 @@ impl Classic {
             gallery_instances: 0,
             body_opened: false,
             block_styles: Vec::new(),
+            random_header: OnceCell::new(),
+            header_videos: Vec::new(),
         }
     }
 
@@ -133,6 +144,12 @@ impl Classic {
     /// footer prints late.
     pub fn block_styles(&self) -> &[String] {
         &self.block_styles
+    }
+
+    /// The settings of the header videos printed since last asked, each of
+    /// which enqueues `wp-custom-header` and becomes data of that script.
+    pub fn take_header_videos(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.header_videos)
     }
 
     /// `did_action( 'wp_body_open' )` is not zero.

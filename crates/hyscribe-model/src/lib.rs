@@ -359,6 +359,19 @@ impl Viewer {
     }
 }
 
+/// A term of an object, as `wp_get_object_terms()` reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TermOfObject {
+    /// `tt.taxonomy`.
+    pub taxonomy: String,
+    /// `tt.term_taxonomy_id`.
+    pub taxonomy_id: u64,
+    /// `tr.object_id`.
+    pub object: u64,
+    /// The term itself.
+    pub term: Term,
+}
+
 /// The SQL part of a `WP_Term_Query` for one taxonomy: what its `WHERE`,
 /// `ORDER BY` and `LIMIT` clauses say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

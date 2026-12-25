@@ -2517,6 +2517,132 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The calls of `reference/theme-tags/more.list` answer as PHP answered
+/// them (`reference/theme-tags/golden.sh more`), over its content and the
+/// supports and mods each of its pages sets up; so do the filters it
+/// watches, and the scripts the page's footer prints.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_with_their_arguments_answer_as_php() {
+    let golden = include_str!("../../../tests/golden/theme-tags-more.tsv");
+    let cases = include_str!("../../../../../reference/theme-tags/more.list");
+    let content = concat!(
+        include_str!("../../../../../reference/theme-tags/media.sql"),
+        include_str!("../../../../../reference/theme-tags/more.sql")
+    );
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let content = content_db(content).await;
+    let site = site_on(
+        &content,
+        "template=hello-elementor&stylesheet=hello-elementor",
+    )
+    .await;
+    let mut lines = golden.lines();
+    let (mut failures, mut compared) = (Vec::new(), 0);
+    for case in cases.split("page\t").skip(1) {
+        let (path, steps) = case.split_once('\n').unwrap();
+        assert!(lines.next().unwrap().starts_with("page\t"));
+        let (request, _, _) = page_of(&site, path).await.unwrap();
+        let (site, steps) = (site.clone(), steps.to_string());
+        let got = tokio::task::spawn_blocking(move || replayed(&site, &request, &steps));
+        for (name, ours) in got.await.unwrap() {
+            let line = lines.next().unwrap();
+            let (php, value) = line
+                .strip_prefix("tag\t")
+                .unwrap()
+                .split_once('\t')
+                .unwrap();
+            let value = String::from_utf8(hyscribe_testkit::unhex(value)).unwrap();
+            compared += 1;
+            if (php, &value) != (name.as_str(), &ours) {
+                failures.push(format!("{path} {php}:\n  php:  {value}\n  ours: {ours}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let recorded = golden.lines().filter(|line| line.starts_with("tag\t"));
+    assert_eq!((lines.next(), compared), (None, recorded.count()));
+}
+
+/// What the `steps` of a page of `more.list` record, by name.
+fn replayed(site: &Arc<Site>, request: &Request, steps: &str) -> Vec<(String, String)> {
+    let theme = Theme::default();
+    theme.classic();
+    theme.begin((site, request), &hello_files(), (&untitled(), None));
+    if theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+        theme.answer(&ThemeCall::ThePost).unwrap();
+    }
+    let json = |value: &Value| {
+        let json = hyscribe_phpser::json_encode(value).unwrap();
+        String::from_utf8(json).unwrap()
+    };
+    let (mut mods, mut watched, mut got) = (Vec::new(), Vec::new(), Vec::new());
+    for step in steps.lines() {
+        let fields: Vec<&str> = step.split('\t').collect();
+        let given = fields
+            .get(2)
+            .map(|given| hyscribe_phpser::json_decode(given.as_bytes()).unwrap());
+        let name = fields[1].to_string();
+        let args = || match given.clone() {
+            Some(Value::Array(args)) => args.into_iter().map(|(_, arg)| arg).collect(),
+            other => panic!("{other:?}"),
+        };
+        let call = match fields[0] {
+            "support" => {
+                let call = ThemeCall::AddSupport(name, given.into_iter().collect());
+                theme.answer(&call).unwrap();
+                continue;
+            }
+            "mod" => {
+                let hook = format!("theme_mod_{name}");
+                mods.retain(|(known, _)| *known != hook);
+                mods.push((hook, given.unwrap()));
+                continue;
+            }
+            "watch" => {
+                watched.push(name);
+                continue;
+            }
+            "scripts" => {
+                let printed = theme.print_scripts(true, &[]);
+                got.push(("scripts".into(), String::from_utf8(printed).unwrap()));
+                continue;
+            }
+            "print" => ThemeCall::Print(name.clone(), args()),
+            _ => ThemeCall::Get(name.clone(), args()),
+        };
+        let answers: Vec<(&str, Value)> = mods
+            .iter()
+            .map(|(hook, value)| (hook.as_str(), value.clone()))
+            .collect();
+        // A recorder attaches every hook, and some tags are unserved filtered.
+        let (answer, fired) = if answers.is_empty() && watched.is_empty() {
+            (theme.answer(&call), Vec::new())
+        } else {
+            hyscribe_testkit::hooks::recorded(&answers, || theme.answer(&call))
+        };
+        for (hook, value, args) in fired {
+            if watched.contains(&hook) {
+                let values = std::iter::once(value).chain(args).enumerate();
+                let values = values.map(|(at, value)| (Key::Int(at as i64), value));
+                got.push((
+                    format!("watch {hook}"),
+                    json(&Value::Array(values.collect())),
+                ));
+            }
+        }
+        let shown = match (&call, answer) {
+            (ThemeCall::Print(..), Ok(Value::String(printed))) => {
+                String::from_utf8(printed).unwrap()
+            }
+            (_, Ok(value)) => format!("[{},\"\"]", json(&value)),
+            (_, Err(failed)) => failed,
+        };
+        got.push((format!("{} {name}", fields[0]), shown));
+    }
+    assert!(theme.end(Ok(Vec::new())).is_ok());
+    got
+}
+
 /// PHP's `wp_list_comments()` with a theme's callbacks,
 /// `reference/comment-callback/golden.sh`.
 const CALLBACK_GOLDEN: &str = include_str!("../../../tests/golden/comment-callback.tsv");
@@ -8025,7 +8151,7 @@ fn the_theme_support_filter_decides_a_supported_feature() {
 }
 
 /// The title tags print with `$display` true or left out and answer a value
-/// with it false, as PHP's do; the other combinations are not served.
+/// with it false, printing nothing, as PHP's do; the other combinations are not served.
 #[tokio::test(flavor = "multi_thread")]
 async fn title_tags_print_or_answer_by_display() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -8053,7 +8179,7 @@ async fn title_tags_print_or_answer_by_display() {
         ("/?cat=1", "single_term_title", "> Uncategorized"),
     ] {
         let answers = on_page(&site, path, (false, false), calls(name)).await;
-        let expected = [title.as_bytes(), title.as_bytes(), title.as_bytes()];
+        let expected = [title.as_bytes(), title.as_bytes(), b""];
         assert_eq!(answers[..3], expected, "{name}");
         assert_eq!(answers[3], unserved, "{name}");
         assert_eq!(answers[4], unserved, "{name}");

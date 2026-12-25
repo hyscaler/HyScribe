@@ -41,10 +41,25 @@ impl Kind {
     }
 }
 
-/// The types of `wp_get_mime_types()` a visitor may upload, by their
-/// extensions in `ext|ext` form, in order.
-static MIME_TYPES: LazyLock<Vec<(Vec<String>, String)>> = LazyLock::new(|| {
-    let json = include_bytes!("../../../../wordpress/wp-includes/mime-types.json");
+/// Types by their extensions, in order.
+type Types = Vec<(Vec<String>, String)>;
+
+/// The types of `wp_get_mime_types()` a visitor may upload.
+static MIME_TYPES: LazyLock<Types> = LazyLock::new(|| {
+    types(include_bytes!(
+        "../../../../wordpress/wp-includes/mime-types.json"
+    ))
+});
+
+/// `wp_get_mime_types()`.
+static ALL_TYPES: LazyLock<Types> = LazyLock::new(|| {
+    types(include_bytes!(
+        "../../../../wordpress/wp-includes/wp-mime-types.json"
+    ))
+});
+
+/// The types of a JSON object by extensions in `ext|ext` form.
+fn types(json: &[u8]) -> Types {
     let types = hyscribe_phpser::json_decode(json).unwrap_or_default();
     let entries = types.as_array().unwrap_or_default();
     let split = |key: &Key| {
@@ -56,7 +71,7 @@ static MIME_TYPES: LazyLock<Vec<(Vec<String>, String)>> = LazyLock::new(|| {
         .iter()
         .map(|(key, mime)| (split(key), text(mime)))
         .collect()
-});
+}
 
 /// `strtolower( wp_check_filetype( $file )['ext'] )`, empty for none: the
 /// extension a name ends with, before one final line feed `$` allows.
@@ -67,8 +82,17 @@ fn extension(file: &[u8]) -> String {
 /// The type `wp_check_filetype( $file )` gives a file, none for a file of
 /// no known extension.
 pub(super) fn mime_of(file: &[u8]) -> &'static str {
+    mime_among(&MIME_TYPES, file)
+}
+
+/// `wp_check_filetype( $file, wp_get_mime_types() )['type']`, empty for none.
+pub(crate) fn any_mime_of(file: &[u8]) -> &'static str {
+    mime_among(&ALL_TYPES, file)
+}
+
+fn mime_among(types: &'static Types, file: &[u8]) -> &'static str {
     let ext = extension(file);
-    MIME_TYPES
+    types
         .iter()
         .find(|(extensions, _)| extensions.contains(&ext))
         .map_or("", |(_, mime)| mime.as_str())

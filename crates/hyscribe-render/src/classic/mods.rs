@@ -245,7 +245,7 @@ fn core_mod(site: &dyn Site, name: &str, value: Value) -> Value {
 
 /// `get_theme_root_uri()` and the theme `slug`'s folder in it, through
 /// the `theme_root_uri` filter and `hook`.
-fn directory_uri(site: &dyn Site, slug: &str, hook: &str) -> Vec<u8> {
+pub(super) fn directory_uri(site: &dyn Site, slug: &str, hook: &str) -> Vec<u8> {
     let siteurl = site.option("siteurl").unwrap_or_default();
     let root = [&siteurl[..], b"/wp-content/themes"].concat();
     let encoded = hyscribe_phpser::rawurlencode(slug.as_bytes());

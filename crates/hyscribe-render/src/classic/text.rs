@@ -90,9 +90,6 @@ fn formatted(number: &Value, decimals: usize) -> Result<String, Unserved> {
         Value::Null => Some(0),
         Value::String(text) => std::str::from_utf8(text)
             .ok()
-            .filter(|text| {
-                !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit() || b == b'-')
-            })
             .and_then(|text| text.parse::<i64>().ok())
             .map(i128::from),
         _ => None,

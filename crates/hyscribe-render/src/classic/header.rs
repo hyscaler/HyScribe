@@ -28,7 +28,7 @@ fn string(text: &[u8]) -> Value {
 
 /// `set_url_scheme( $url )` for the request: `http` unless the site is on
 /// HTTPS.
-fn set_url_scheme(scope: &Scope<'_>, url: &[u8]) -> Vec<u8> {
+pub(super) fn set_url_scheme(scope: &Scope<'_>, url: &[u8]) -> Vec<u8> {
     let scheme: &[u8] = if scope.site.home_url().starts_with(b"https:") {
         b"https"
     } else {

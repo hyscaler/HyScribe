@@ -24,6 +24,8 @@ struct Fixture {
     user: Option<crate::site::LoggedIn>,
     /// Whether published posts have more than one author.
     multi: bool,
+    /// The term queries asked of the site, in order.
+    asked: std::sync::Mutex<Vec<hyscribe_model::TermQuery>>,
     /// The term of a tag whose description a tag asks for: its ID and text.
     tag: Option<(u64, &'static [u8])>,
 }
@@ -31,6 +33,11 @@ struct Fixture {
 impl Site for Fixture {
     fn multi_author(&self) -> bool {
         self.multi
+    }
+
+    fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
+        self.asked.lock().unwrap().push(query.clone());
+        Vec::new()
     }
 
     fn term(&self, id: u64, taxonomy: &str) -> Option<Term> {
@@ -1892,5 +1899,175 @@ fn term_description_of_an_id() {
     }
     for queried in [Value::Int(0), Value::Bool(false), Value::Null, text("")] {
         assert_eq!(described(&[queried]), Ok(text("")));
+    }
+}
+
+/// `get_categories()` hands its `search` and `exclude` to the term query,
+/// and `exclude` goes unused with `include`.
+#[test]
+fn get_categories_passes_its_search_and_exclusions() {
+    let site = Fixture::default();
+    let request = Request::default();
+    let args = |pairs: &[(&str, Value)]| {
+        let pairs = pairs
+            .iter()
+            .map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value.clone()));
+        Value::Array(pairs.collect())
+    };
+    let ids = |ids: &[i64]| {
+        let ids = ids.iter().enumerate();
+        Value::Array(
+            ids.map(|(at, id)| (Key::Int(at as i64), Value::Int(*id)))
+                .collect(),
+        )
+    };
+    let listed = get(
+        &site,
+        &request,
+        "get_categories",
+        &[args(&[("search", text("blu")), ("exclude", ids(&[1, 2]))])],
+    );
+    assert_eq!(listed, Ok(Value::Array(Vec::new())));
+    let with_include = args(&[("include", ids(&[5])), ("exclude", ids(&[1]))]);
+    get(&site, &request, "get_categories", &[with_include]).unwrap();
+    let asked = site.asked.lock().unwrap();
+    assert_eq!(asked[0].search.as_deref(), Some("blu"));
+    assert_eq!(asked[0].exclude, [1, 2]);
+    assert_eq!(asked[1].search, None);
+    assert_eq!(
+        (asked[1].include.clone(), asked[1].exclude.clone()),
+        (vec![5], vec![])
+    );
+}
+
+/// `single_term_title()` of a post format archive reads its term, and
+/// `get_year_link()` and the others take a positive number only.
+#[test]
+fn format_titles_and_date_links_take_what_php_does() {
+    let site = Fixture::default();
+    let aside = Request {
+        archive: Some(Archive::Term(
+            Taxonomy::Format,
+            Some(Term {
+                name: b"Aside".to_vec(),
+                ..Term::default()
+            }),
+        )),
+        ..Request::default()
+    };
+    let title = |request: &Request| {
+        let args = [text(""), Value::Bool(false)];
+        get(&site, request, "single_term_title", &args)
+    };
+    assert_eq!(title(&aside), Ok(text("Aside")));
+    assert_eq!(title(&Request::default()), Ok(Value::Null));
+    let request = Request::default();
+    let link = |name: &str, numbers: &[i64]| {
+        let args: Vec<Value> = numbers.iter().copied().map(Value::Int).collect();
+        get(&site, &request, name, &args)
+    };
+    assert_eq!(link("get_year_link", &[0]), Err(Unserved));
+    assert_eq!(link("get_year_link", &[-5]), Err(Unserved));
+    assert_eq!(link("get_month_link", &[2026, 0]), Err(Unserved));
+    assert_eq!(link("get_day_link", &[2026, 3, 0]), Err(Unserved));
+    assert!(link("get_year_link", &[1]).is_ok());
+}
+
+/// `set_url_scheme()` of the header's image: a scheme of word characters is
+/// the request's, a protocol relative address `http`, and an address with no
+/// scheme before `://` is left as it is.
+#[test]
+fn header_urls_take_the_request_scheme_as_php_does() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let request = Request::default();
+    let site = Fixture::default();
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    let scheme = |url: &str| header::set_url_scheme(&scope, url.as_bytes());
+    assert_eq!(scheme("ftp://x.test/a"), b"http://x.test/a");
+    assert_eq!(scheme("//x.test/a"), b"http://x.test/a");
+    assert_eq!(scheme("://x.test/a"), b"://x.test/a");
+    assert_eq!(scheme("/a/b"), b"/a/b");
+    assert_eq!(scheme(" x_1://y "), b"http://y");
+}
+
+/// `get_avatar()` takes a user ID as a number or as digits, no more than five
+/// arguments, and `single_post_title()` and `single_term_title()` print only
+/// for a display that is not empty.
+#[test]
+fn avatar_ids_and_title_displays_are_taken_as_php_does() {
+    let site = Fixture::default();
+    let request = Request::default();
+    let avatar = |args: &[Value]| get(&site, &request, "get_avatar", args);
+    assert!(avatar(&[Value::Int(5)]).is_ok());
+    assert_eq!(avatar(&[text("5")]), avatar(&[Value::Int(5)]));
+    assert_eq!(avatar(&[text("")]), Err(Unserved));
+    assert_eq!(avatar(&[text("5x")]), Err(Unserved));
+    let five = [
+        Value::Int(5),
+        Value::Int(96),
+        text(""),
+        text(""),
+        Value::Null,
+    ];
+    assert!(avatar(&five).is_ok());
+    let six = [five.to_vec(), vec![Value::Null]].concat();
+    assert_eq!(avatar(&six), Err(Unserved));
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    let titled = Request {
+        singular: true,
+        posts: vec![Post {
+            title: b"Hello".to_vec(),
+            ..post(4, "post")
+        }],
+        archive: Some(Archive::Term(
+            Taxonomy::Tag,
+            Some(Term {
+                name: b"Red".to_vec(),
+                ..Term::default()
+            }),
+        )),
+        ..Request::default()
+    };
+    let scope = Scope {
+        request: &titled,
+        ..scope
+    };
+    let tags = [
+        ("single_post_title", "> Hello"),
+        ("single_term_title", "> Red"),
+    ];
+    for (tag, shown) in tags {
+        let print = |args: &[Value]| classic().print(&scope, (tag, args));
+        let on = print(&[text("> "), Value::Bool(true)]);
+        assert_eq!(on, Ok(shown.into()), "{tag}");
+        // With a false display the tag answers a value, which a print gives.
+        let off = print(&[text("> "), Value::Bool(false)]);
+        assert_eq!(off, Ok(shown.into()), "{tag}");
+        assert_eq!(print(&[text("> "), text("")]), Ok(shown.into()), "{tag}");
     }
 }

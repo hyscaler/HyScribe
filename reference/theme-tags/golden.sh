@@ -22,7 +22,8 @@
 # then pages in levels (reference/theme-tags/pages.sql),
 # whose requests carry _tags=pages; then paging under /index.php/ permalinks:
 # six posts of which five in a category, four comments on one
-# (reference/theme-tags/paging.sql, paging.list; _tags=paging).
+# (reference/theme-tags/paging.sql, paging.list; _tags=paging), and the lists
+# a visitor's orderby and order give (ordering.list, over the same posts).
 #   reference/theme-tags/golden.sh [slug]   (default hello-elementor)
 # HYSCRIBE_PHP_HOST names the host the requests ask for (127.0.0.1:8081 on a
 # private port, where PHP answers as its home address says).
@@ -98,6 +99,7 @@ record "_tags=pages&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-tags
 remove
 sql < "$ROOT/reference/theme-tags/paging.sql"
 record "_tags=paging&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-tags/paging.list"
+record "_tags=paging&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-tags/ordering.list"
 remove
 sql < "$ROOT/reference/theme-tags/media.sql"
 record "_tags=media&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-tags/media.list"

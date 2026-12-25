@@ -2350,7 +2350,7 @@ fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
 /// `reference/theme-tags/authors.list` with author archives on.
 #[tokio::test(flavor = "multi_thread")]
 async fn hello_s_tags_answer_as_php() {
-    tags_answer_as_php(GOLDEN, &hello_setup(), 206).await;
+    tags_answer_as_php(GOLDEN, &hello_setup(), 276).await;
 }
 
 /// Twenty Twenty-One's template tags answer as PHP answers them, on the

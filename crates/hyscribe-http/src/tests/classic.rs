@@ -75,11 +75,8 @@ pub(crate) async fn page_as(
 ) -> Option<(Request, Vec<String>, hyscribe_render::head::DocumentTitle)> {
     let uri: Uri = path.parse().unwrap();
     let Query(mut query) = Query::<HashMap<String, String>>::try_from_uri(&uri).unwrap_or_default();
-    // As the front end, a search given as an array is an empty search.
     let get = hyscribe_phpser::parse_str(uri.query().unwrap_or_default().as_bytes());
-    if get.get_str("s").is_some_and(|s| s.as_array().is_some()) {
-        query.insert("s".into(), String::new());
-    }
+    crate::arrays_in_query(&mut query, &get);
     let headers = HeaderMap::new();
     let refused = preview_nonce::refuse(site, &headers, uri.query(), false, Entry::Page);
     if refused.await.is_some() {

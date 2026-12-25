@@ -73,19 +73,18 @@ fn php_file(url: &[u8]) -> bool {
     name > 0 && starts_with_ci(rest(url, name), b".php")
 }
 
-/// `_deep_replace( array( '%0d', '%0a', '%0D', '%0A' ), $url )`. Every
-/// round that changes anything shortens the URL.
-pub fn deep_replace(mut url: Vec<u8>) -> Vec<u8> {
-    for _ in 0..=url.len() {
-        let before = url.len();
-        for search in [b"%0d", b"%0a", b"%0D", b"%0A"] {
-            url = str_replace(&url, search, b"");
-        }
-        if url.len() == before {
-            break;
+/// `_deep_replace( array( '%0d', '%0a', '%0D', '%0A' ), $url )`. PHP
+/// replaces in rounds; the searches never overlap, so one pass does it.
+pub fn deep_replace(url: Vec<u8>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(url.len());
+    for b in url {
+        if matches!(b, b'd' | b'a' | b'D' | b'A') && out.ends_with(b"%0") {
+            out.truncate(out.len() - 2);
+        } else {
+            out.push(b);
         }
     }
-    url
+    out
 }
 
 /// PHP's `parse_url()` of a URL: the components it has.
@@ -452,6 +451,41 @@ mod tests {
     fn deep_replaces_line_breaks() {
         assert_eq!(deep_replace(b"%%0a0a%0D%0d".to_vec()), b"");
         assert_eq!(deep_replace(b"%%%0a0D0A".to_vec()), b"");
+    }
+
+    /// PHP's rounds, over random strings of the characters they look for.
+    #[test]
+    fn deep_replace_leaves_what_the_rounds_leave() {
+        let rounds = |mut url: Vec<u8>| {
+            loop {
+                let before = url.len();
+                for search in [b"%0d", b"%0a", b"%0D", b"%0A"] {
+                    url = str_replace(&url, search, b"");
+                }
+                if url.len() == before {
+                    return url;
+                }
+            }
+        };
+        let mut state = 1_u32;
+        for length in (0..60).cycle().take(60_000) {
+            let url: Vec<u8> = (0..length)
+                .map(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    b"%%%000adADx1"[(state >> 16) as usize % 12]
+                })
+                .collect();
+            assert_eq!(deep_replace(url.clone()), rounds(url));
+        }
+    }
+
+    /// The `redirect_to` a visitor may post is as long as a body: a round
+    /// for each level would take hours.
+    #[test]
+    fn deep_replace_takes_one_pass() {
+        let levels = 400_000;
+        let nested = [b"%0".repeat(levels), b"d".repeat(levels)].concat();
+        assert_eq!(deep_replace(nested), b"");
     }
 
     fn parsed(url: &str) -> Option<String> {

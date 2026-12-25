@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::sync::Arc;
+
+use hyscribe_model::hooks::Dispatch;
 use hyscribe_phpser::Value;
 use hyscribe_testkit::unhex;
 
@@ -447,6 +450,50 @@ fn an_extension_s_taxonomy_maps_its_term_capabilities() {
     for cap in ["edit_term", "delete_term", "assign_term"] {
         data.own = Some(("ext_brand".into(), own(cap, "manage_categories")));
         assert!(!admin.has_cap(&data, "edit_term", &term(5000)));
+    }
+}
+
+/// A request whose extension registered `ext_ticket` with these arguments.
+struct Types(Value);
+
+impl Dispatch for Types {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn post_types(&self) -> Vec<(String, Value)> {
+        vec![("ext_ticket".into(), self.0.clone())]
+    }
+}
+
+/// A user loaded in a request knows the post types its extensions
+/// registered; without them a post of the type falls to core's capability.
+#[test]
+fn a_loaded_user_knows_the_request_s_post_types() {
+    let mut data = fixture();
+    let held = br#"a:2:{s:17:"edit_others_posts";b:1;s:12:"edit_tickets";b:1;}"#;
+    data.users.push((90_004, held.to_vec()));
+    data.posts.push(CapPost {
+        id: 9,
+        author: 1,
+        status: "draft".into(),
+        post_type: "ext_ticket".into(),
+        parent: 0,
+    });
+    let args = r#"{"capability_type":["ticket","tickets"],"map_meta_cap":true}"#;
+    let request: Arc<dyn Dispatch> = Arc::new(Types(json_decode(args.as_bytes()).unwrap()));
+    let id = [Value::Int(9)];
+    let own = hyscribe_model::hooks::scoped(&request, || User::load(&data, "wp_", 90_004));
+    let unknown = User::load(&data, "wp_", 90_004);
+    for cap in ["edit_post", "read_post", "delete_post"] {
+        assert!(!own.has_cap(&data, cap, &id), "{cap}");
+        assert!(unknown.has_cap(&data, cap, &id), "{cap}");
     }
 }
 

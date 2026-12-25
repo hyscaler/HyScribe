@@ -1,0 +1,128 @@
+view	-	/?post_type=ext_ticket&p=9801	200
+may	-	9801	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	-	/?post_type=ext_ticket&p=9802	404
+may	-	9802	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	-	/?post_type=ext_ticket&p=9803	404
+may	-	9803	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	-	/?post_type=ext_ticket&p=9804	404
+may	-	9804	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	-	/?post_type=ext_ticket&p=9805	404
+may	-	9805	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	-	/?post_type=ext_ticket&p=9806	404
+may	-	9806	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	-	/?p=9807	404
+may	-	9807	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	-	/?p=9808	404
+may	-	9808	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	administrator	/?post_type=ext_ticket&p=9801	200
+may	administrator	9801	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	administrator	/?post_type=ext_ticket&p=9802	200
+may	administrator	9802	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	administrator	/?post_type=ext_ticket&p=9803	200
+may	administrator	9803	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	administrator	/?post_type=ext_ticket&p=9804	404
+may	administrator	9804	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	administrator	/?post_type=ext_ticket&p=9805	200
+may	administrator	9805	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	administrator	/?post_type=ext_ticket&p=9806	404
+may	administrator	9806	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	administrator	/?p=9807	200
+may	administrator	9807	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	administrator	/?p=9808	200
+may	administrator	9808	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	editor	/?post_type=ext_ticket&p=9801	200
+may	editor	9801	200	{"edit_post":false,"read_post":true,"delete_post":false}
+view	editor	/?post_type=ext_ticket&p=9802	404
+may	editor	9802	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	editor	/?post_type=ext_ticket&p=9803	404
+may	editor	9803	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	editor	/?post_type=ext_ticket&p=9804	404
+may	editor	9804	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	editor	/?post_type=ext_ticket&p=9805	404
+may	editor	9805	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	editor	/?post_type=ext_ticket&p=9806	404
+may	editor	9806	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	editor	/?p=9807	200
+may	editor	9807	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	editor	/?p=9808	200
+may	editor	9808	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	author	/?post_type=ext_ticket&p=9801	200
+may	author	9801	200	{"edit_post":false,"read_post":true,"delete_post":false}
+view	author	/?post_type=ext_ticket&p=9802	404
+may	author	9802	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	author	/?post_type=ext_ticket&p=9803	404
+may	author	9803	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	author	/?post_type=ext_ticket&p=9804	404
+may	author	9804	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	author	/?post_type=ext_ticket&p=9805	404
+may	author	9805	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	author	/?post_type=ext_ticket&p=9806	404
+may	author	9806	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	author	/?p=9807	404
+may	author	9807	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	author	/?p=9808	404
+may	author	9808	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	contributor	/?post_type=ext_ticket&p=9801	200
+may	contributor	9801	200	{"edit_post":false,"read_post":true,"delete_post":false}
+view	contributor	/?post_type=ext_ticket&p=9802	404
+may	contributor	9802	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	contributor	/?post_type=ext_ticket&p=9803	404
+may	contributor	9803	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	contributor	/?post_type=ext_ticket&p=9804	404
+may	contributor	9804	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	contributor	/?post_type=ext_ticket&p=9805	404
+may	contributor	9805	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	contributor	/?post_type=ext_ticket&p=9806	404
+may	contributor	9806	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	contributor	/?p=9807	404
+may	contributor	9807	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	contributor	/?p=9808	404
+may	contributor	9808	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	subscriber	/?post_type=ext_ticket&p=9801	200
+may	subscriber	9801	200	{"edit_post":false,"read_post":true,"delete_post":false}
+view	subscriber	/?post_type=ext_ticket&p=9802	404
+may	subscriber	9802	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	subscriber	/?post_type=ext_ticket&p=9803	404
+may	subscriber	9803	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	subscriber	/?post_type=ext_ticket&p=9804	404
+may	subscriber	9804	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	subscriber	/?post_type=ext_ticket&p=9805	404
+may	subscriber	9805	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	subscriber	/?post_type=ext_ticket&p=9806	404
+may	subscriber	9806	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	subscriber	/?p=9807	404
+may	subscriber	9807	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	subscriber	/?p=9808	404
+may	subscriber	9808	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	keeper	/?post_type=ext_ticket&p=9801	200
+may	keeper	9801	200	{"edit_post":true,"read_post":false,"delete_post":true}
+view	keeper	/?post_type=ext_ticket&p=9802	200
+may	keeper	9802	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	keeper	/?post_type=ext_ticket&p=9803	200
+may	keeper	9803	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	keeper	/?post_type=ext_ticket&p=9804	404
+may	keeper	9804	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	keeper	/?post_type=ext_ticket&p=9805	200
+may	keeper	9805	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	keeper	/?post_type=ext_ticket&p=9806	404
+may	keeper	9806	200	{"edit_post":true,"read_post":true,"delete_post":true}
+view	keeper	/?p=9807	404
+may	keeper	9807	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	keeper	/?p=9808	404
+may	keeper	9808	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	clerk	/?post_type=ext_ticket&p=9801	200
+may	clerk	9801	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	clerk	/?post_type=ext_ticket&p=9802	404
+may	clerk	9802	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	clerk	/?post_type=ext_ticket&p=9803	404
+may	clerk	9803	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	clerk	/?post_type=ext_ticket&p=9804	404
+may	clerk	9804	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	clerk	/?post_type=ext_ticket&p=9805	200
+may	clerk	9805	200	{"edit_post":true,"read_post":false,"delete_post":true}
+view	clerk	/?post_type=ext_ticket&p=9806	404
+may	clerk	9806	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	clerk	/?p=9807	404
+may	clerk	9807	200	{"edit_post":false,"read_post":false,"delete_post":false}
+view	clerk	/?p=9808	404
+may	clerk	9808	200	{"edit_post":false,"read_post":false,"delete_post":false}

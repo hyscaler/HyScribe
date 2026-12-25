@@ -23,7 +23,7 @@ hash_schemes = ["ext_scheme"]
 image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
 block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_product_cat", "page-ext-cart", "404", "ext-landing"]
 block_template_parts = ["checkout-header", "mini-cart", "footer-note", "nested-part", "loop-part", "site-part"]
-post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc", "ext_coupon"]
+post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc", "ext_coupon", "ext_ticket"]
 core_posts = ["page"]
 post_writes = ["rest", "page"]
 mail = true
@@ -39,7 +39,7 @@ actions = [
   "ext_action", "ext_event", "parse_request", "template_redirect", "wp_loaded", "wp", "shutdown", "wp_head", "save_post_ext_item",
   "wp_enqueue_scripts", "admin_enqueue_scripts", "enqueue_block_editor_assets", "admin_head", "admin_notices", "all_admin_notices",
   "admin_footer", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
-  "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_ext_files", "wp_ajax_heartbeat",
+  "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_may", "wp_ajax_nopriv_ext_may", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_ext_files", "wp_ajax_heartbeat",
   "load-toplevel_page_hyscribe-test-top", "load-options-permalink.php",
   "admin_print_styles-toplevel_page_hyscribe-test-top", "admin_print_scripts-toplevel_page_hyscribe-test-top",
   "admin_head-toplevel_page_hyscribe-test-top", "admin_print_footer_scripts-toplevel_page_hyscribe-test-top",

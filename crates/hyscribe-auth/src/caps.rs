@@ -318,7 +318,9 @@ pub struct User {
 
 impl User {
     /// `new WP_User( $id )`: its `{prefix}capabilities`, roles first, then
-    /// its own capabilities over them. No user has none.
+    /// its own capabilities over them. No user has none. It knows the post
+    /// types the request's extensions registered, so no check of theirs
+    /// falls to core's capabilities.
     pub fn load(data: &dyn CapabilityData, prefix: &str, id: u64) -> User {
         if id == 0 || !data.user_exists(id) {
             return User::default();
@@ -341,11 +343,15 @@ impl User {
             merge(&mut allcaps, granted);
         }
         merge(&mut allcaps, &caps);
-        User {
+        let mut user = User {
             id,
             allcaps,
             ..User::default()
+        };
+        for (name, args) in hyscribe_model::hooks::post_types() {
+            user.register_post_type(&name, TypeCaps::registered(&args));
         }
+        user
     }
 
     /// Keep the request's post types and their meta capability aliases

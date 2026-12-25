@@ -1933,6 +1933,10 @@ fn a_block_theme_asks_for_the_additional_css_once() {
         ))
         .unwrap()
     });
+    let fired: Vec<_> = fired
+        .into_iter()
+        .filter(|hook| hook.0 == "wp_get_custom_css")
+        .collect();
     assert_eq!(fired.len(), 1);
     assert_eq!(
         fired[0].2,

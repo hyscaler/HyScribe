@@ -14,7 +14,7 @@ use crate::request::{Arg, Params, Sanitize, arg, collection_args, string_arg, ty
 use crate::response::{Response, RestError, int, list, object, paginate, text};
 use crate::schema::{Checked, parse_date, parse_list, prepare_value};
 use crate::terms::ids;
-use crate::types::{context_arg, items_route};
+use crate::types::context_arg;
 use crate::users::{avatar_urls, rfc3339};
 use crate::{Context, Endpoint};
 

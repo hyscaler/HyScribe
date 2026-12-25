@@ -1947,6 +1947,7 @@ impl Shelf {
             label: Vec::new(),
             supports: Vec::new(),
             taxonomies: Vec::new(),
+            description: Vec::new(),
         };
         Shelf {
             types: vec![kind("secret", false), kind("book", true)],

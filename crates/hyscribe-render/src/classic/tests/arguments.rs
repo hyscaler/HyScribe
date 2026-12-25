@@ -384,3 +384,62 @@ fn a_count_of_terms_counts_them_for_each_post() {
         assert_eq!(count, Ok(php), "{objects:?}");
     }
 }
+
+/// `the_archive_title()` and `the_archive_description()` print nothing, the
+/// text around them neither, for an empty one, which `0` is too; a post type's
+/// archive has the description it registered.
+#[test]
+fn an_empty_archive_heading_prints_nothing() {
+    let author = |description: &str| {
+        let user = hyscribe_model::User {
+            description: description.as_bytes().to_vec(),
+            ..hyscribe_model::User::default()
+        };
+        Archive::Author(1, Some(user))
+    };
+    let print = |archive: Archive, name: &str| {
+        let request = Request {
+            archive: Some(archive),
+            ..Request::default()
+        };
+        let args = r#"{"description":"The \"shelf\"."}"#;
+        let args = json_decode(args.as_bytes()).unwrap();
+        let site = Few {
+            types: vec![crate::types::PostType::registered("book", &args)],
+            ..Few::default()
+        };
+        let printed = on_few(&site, &request, |page, scope| {
+            page.reset_postdata(&request);
+            page.print(scope, (name, &[text("<b>"), text("</b>")]))
+        });
+        String::from_utf8(printed.unwrap()).unwrap()
+    };
+    let described = |archive| print(archive, "the_archive_description");
+    assert_eq!(described(author("0")), "");
+    assert_eq!(described(author("")), "");
+    assert_eq!(described(author("Hi")), "<b>Hi</b>");
+    let kind = |name: &str| {
+        let object = PostTypeObject {
+            label: b"Books".to_vec(),
+            has_archive: Vec::new(),
+            hierarchical: false,
+            public: true,
+        };
+        Archive::PostType(name.into(), object)
+    };
+    assert_eq!(
+        described(kind("book")),
+        "<b><p>The &#8220;shelf&#8221;.</p>\n</b>"
+    );
+    assert_eq!(described(kind("other")), "");
+    let (printed, _) = filtered(vec![("get_the_archive_description", text("F"))], || {
+        described(kind("other"))
+    });
+    assert_eq!(printed, "<b>F</b>");
+    for (title, shown) in [("0", ""), ("", ""), ("T", "<b>T</b>")] {
+        let (printed, _) = filtered(vec![("get_the_archive_title", text(title))], || {
+            print(kind("book"), "the_archive_title")
+        });
+        assert_eq!(printed, shown);
+    }
+}

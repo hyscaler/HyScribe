@@ -11,6 +11,7 @@ use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_model::{Post, Term, User};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
+use super::archives::described;
 use super::inline_script::inline_script_tag;
 use super::menus::page_args;
 use super::navigation::paginate_links_tag;
@@ -438,12 +439,7 @@ impl Classic {
             }
             ("the_archive_title", 0..=2) => {
                 let title = self.archive_title(scope);
-                [
-                    text(0).unwrap_or_default(),
-                    title,
-                    text(1).unwrap_or_default(),
-                ]
-                .concat()
+                between(title, (text(0), text(1)))
             }
             ("the_archive_description", 0..=2) => {
                 // An author's is `$authordata`'s, as is; a term's goes
@@ -452,17 +448,12 @@ impl Classic {
                     Some(Archive::Author(_, queried)) => self
                         .authordata(site, request, queried)
                         .map_or_else(Vec::new, |user| user.description),
+                    Some(Archive::PostType(name, _)) => registered(site, name.as_bytes())
+                        .map_or_else(Vec::new, |own| described(&own.description)),
                     _ => self.queried_term_description(request),
                 };
-                match description.is_empty() {
-                    true => Vec::new(),
-                    false => [
-                        text(0).unwrap_or_default(),
-                        description,
-                        text(1).unwrap_or_default(),
-                    ]
-                    .concat(),
-                }
+                let description = apply_filters("get_the_archive_description", description, &[]);
+                between(description, (text(0), text(1)))
             }
             ("previous_posts_link", 0 | 1) => {
                 self.posts_link(scope, args, false).unwrap_or_default()
@@ -892,6 +883,15 @@ pub(super) fn key_name(key: &Key) -> &[u8] {
         Key::String(name) => name,
         Key::Int(_) => b"",
     }
+}
+
+/// `text` between what comes before and after it; nothing for an `empty()`
+/// one.
+fn between(text: Vec<u8>, (before, after): (Option<Vec<u8>>, Option<Vec<u8>>)) -> Vec<u8> {
+    if text.is_empty() || text == b"0" {
+        return Vec::new();
+    }
+    [before.unwrap_or_default(), text, after.unwrap_or_default()].concat()
 }
 
 /// `post_type_supports()` of core's post types and an extension's.

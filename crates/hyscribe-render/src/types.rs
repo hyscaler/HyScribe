@@ -113,6 +113,8 @@ pub struct PostType {
     pub supports: Vec<Vec<u8>>,
     /// `taxonomies`.
     pub taxonomies: Vec<Vec<u8>>,
+    /// `description`.
+    pub description: Vec<u8>,
 }
 
 /// A taxonomy an extension registered.
@@ -315,6 +317,9 @@ impl PostType {
             randomable: truthy(args, "randomable", queryable && has_archive.is_some()),
             label,
             supports: supports(given(args, "supports")),
+            description: given(args, "description")
+                .map(Value::to_php_string)
+                .unwrap_or_default(),
             taxonomies: given(args, "taxonomies")
                 .and_then(Value::as_array)
                 .unwrap_or_default()

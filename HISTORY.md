@@ -7,6 +7,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `docs/extensions/rust/first-plugin.md` builds one plugin from the manifest to a signed package, with a plain and a sensitive hook, settings, an admin page, a REST route, a post type, a table and a scheduled job. Tests build and load its plugin and check the guide's code against it
 - `docs/extensions/permissions.md` lists the permission each SDK call needs. `scripts/sdk-permissions.py` writes it from the source, and CI fails when it is out of date
 - Claims that were wrong are corrected, among them two-factor login, an audit log, HSTS and login cookies shared with PHP WordPress, which HyScribe does not have, and files read from the old `wp-content/themes`, which it does not read
+## 2026-12-25: Bounds on what an extension makes the host hold
+
+- An extension's `SELECT`, `UPDATE` or `DELETE` names at most 61 tables, which is all MySQL and MariaDB join: thousands of them with hundreds of conditions kept the one checker thread busy for minutes, and every extension's database calls waited for it
+- `SELECT P.*` for a table named `p` is refused: a server that ignores the case of names ran it without the hiding of commenters' addresses and posts' passwords
+- The memory limit holds for all the linear memories of an instance together, and the table limit for all its tables: before, each was held to the limit alone
+- What a call leaves with the host is bounded: a chain of a hook's callbacks is kept once a call, an option or transient `init` reads is kept once, a request keeps 256 errors of extensions, cut at 4 KiB, and an extension's calls about scripts and styles come to at most 2 MiB a request
+- `add_query_arg()` and `remove_query_arg()` take at most 256 keys and an address of 8 KiB
+- A list of users asked for with a very long `include`, `exclude` or list of roles is refused at once: each entry was compared to every one before it, so one call held a thread for minutes
 
 ## 2026-12-25: Bounds and secrets of extension hooks, after a security review
 

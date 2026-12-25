@@ -2284,6 +2284,23 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
     Ok(())
 }
 
+/// An extension's own errors do not stop it, so a request keeps the first 256;
+/// a fault that stops it is always kept.
+#[test]
+fn a_request_keeps_256_errors_of_extensions() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    for _ in 0..300 {
+        request.filter("ext_error", Value::Null, &[]);
+    }
+    assert_eq!(request.reports().len(), 256);
+    request.filter("ext_grow", Value::Int(32), &[]);
+    let reports = request.reports();
+    assert_eq!(reports.len(), 257);
+    assert_eq!(reports.last().map(|r| &r.fault), Some(&Fault::Memory));
+    Ok(())
+}
+
 #[test]
 fn chains_interleave_extensions_by_priority() -> Result<(), Fault> {
     let loaded = load(&["ext", "ext-b"], Limits::default())?;

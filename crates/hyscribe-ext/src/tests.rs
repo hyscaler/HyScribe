@@ -44,6 +44,10 @@ pub(crate) struct TestSite {
     served: Mutex<Option<Opened>>,
     /// Its account calls fail.
     failing: AtomicBool,
+    /// The request whose shortcodes `do_shortcode()` expands, one for each
+    /// word of the content, and what each answered.
+    nest: Mutex<Option<std::sync::Weak<Shared>>>,
+    nested: Mutex<Vec<bool>>,
 }
 
 fn text(s: &str) -> Value {
@@ -745,7 +749,28 @@ impl Site for TestSite {
             ContextCall::DoShortcode(content) => {
                 let content = String::from_utf8_lossy(content);
                 fails(&content)?;
-                text(&format!("done {content}"))
+                let Some(shared) = held(&self.nest).as_ref().and_then(std::sync::Weak::upgrade)
+                else {
+                    return Ok(text(&format!("done {content}")));
+                };
+                let request = Request(shared);
+                let words: Vec<&str> = content.split_whitespace().collect();
+                let mut answers = Vec::new();
+                for (at, word) in words.iter().enumerate() {
+                    // `nest` takes the words after it as its own content.
+                    let inner = match *word {
+                        "nest" => text(&words.get(at + 1..).unwrap_or_default().join(" ")),
+                        _ => Value::Null,
+                    };
+                    let asked = [(Key::String((*word).into()), text("40"))];
+                    let atts = Value::Array(asked.into_iter().collect());
+                    answers.push(request.shortcode("ext", atts, inner));
+                    if *word == "nest" {
+                        break;
+                    }
+                }
+                held(&self.nested).extend(answers.iter().map(Option::is_some));
+                text(&format!("{} done", answers.len()))
             }
             ContextCall::Hash(data, scheme) => {
                 text(&format!("{} under {scheme}", String::from_utf8_lossy(data)))
@@ -5569,5 +5594,108 @@ fn an_activation_edits_images_through_the_site() -> Result<(), Fault> {
         again.contains("the request edits no more images"),
         "{again}"
     );
+    Ok(())
+}
+
+/// The request's nested shortcodes: `site`'s `do_shortcode()` runs the words
+/// of its content as `[ext]` tags of the request, a `nest` word taking the
+/// words after it as the content it expands.
+fn nesting(site: &Arc<TestSite>, request: &Request) {
+    *held(&site.nest) = Some(Arc::downgrade(&request.0));
+}
+
+fn nest_atts() -> Value {
+    Value::Array(vec![(Key::String("nest".into()), Value::Int(1))])
+}
+
+/// Levels of `do_shortcode()` in a callback run each in an instance of
+/// their own, three past the first, and a fourth finds none.
+#[test]
+fn nested_shortcodes_stop_at_the_fourth_level() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    nesting(&site, &request);
+    assert_eq!(request.0.nested_made(), 0);
+    let answer = request.shortcode("ext", nest_atts(), text("nest nest nest plain"));
+    assert_eq!(answer, Some(text("<u>1 done</u>")));
+    // Innermost first: no instance is left for the fourth level's tag.
+    assert_eq!(*held(&site.nested), [false, true, true, true]);
+    held(&site.nested).clear();
+    let answer = request.shortcode("ext", nest_atts(), text("nest nest plain"));
+    assert_eq!(answer, Some(text("<u>1 done</u>")));
+    assert_eq!(*held(&site.nested), [true, true, true]);
+    assert_eq!(request.0.nested_made(), 3);
+    assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
+/// A page whose shortcodes never nest makes no further instance.
+#[test]
+fn no_further_instance_is_made_without_nesting() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    for _ in 0..5 {
+        assert!(request.shortcode("ext", Value::Null, text("x")).is_some());
+    }
+    assert_eq!(request.0.nested_made(), 0);
+    Ok(())
+}
+
+/// All levels spend the one ledger: tags fanned out over three levels run
+/// no more times than the same tags one after another, and the request's
+/// budget ends them, the extension answering all the same.
+#[test]
+fn nested_shortcodes_spend_the_requests_budget_together() -> Result<(), Fault> {
+    let limits = Limits {
+        call_ms: 20,
+        request_ms: 60,
+        ..Limits::default()
+    };
+    let flat = load_stepping(1, 1, limits)?;
+    let request = flat.request(&TestSite::new());
+    let one_level = (0..200)
+        .take_while(|_| request.shortcode("ext", Value::Null, text("x")).is_some())
+        .count();
+    assert!(one_level > 0 && one_level < 200, "{one_level}");
+    let flat_faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+    assert_eq!(flat_faults, [Fault::Timeout]);
+    let fanned = load_stepping(1, 1, limits)?;
+    let site = TestSite::new();
+    let request = fanned.request(&site);
+    nesting(&site, &request);
+    let level = "plain ".repeat(20) + "nest ";
+    let content = format!("{level}{level}{level}{level}plain");
+    let answer = request.shortcode("ext", nest_atts(), text(&content));
+    assert!(answer.is_some());
+    let ran = held(&site.nested).iter().filter(|ok| **ok).count();
+    assert!(ran > 0 && ran <= one_level, "{ran} of {one_level}");
+    assert!(held(&site.nested).len() > ran);
+    // One timeout, counted once, for the three levels together.
+    let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+    assert_eq!(faults, [Fault::Timeout]);
+    let counted = fanned.record(0).map(|record| record.faults().len());
+    assert_eq!(counted, Some(1));
+    assert_eq!(request.shortcode("ext", Value::Null, text("x")), None);
+    Ok(())
+}
+
+/// A further instance has the memory limit of its own: past it the call
+/// faults in that instance, once, and the extension's answer stands.
+#[test]
+fn a_nested_fault_counts_once() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    nesting(&site, &request);
+    let answer = request.shortcode("ext", nest_atts(), text("grow"));
+    assert_eq!(answer, Some(text("<u>1 done</u>")));
+    assert_eq!(*held(&site.nested), [false]);
+    let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+    assert_eq!(faults, [Fault::Memory]);
+    let counted = loaded.record(0).map(|record| record.faults().to_vec());
+    let at = counted.as_ref().and_then(|faults| faults.first());
+    assert_eq!(counted.as_ref().map(Vec::len), Some(1));
+    assert_eq!(at.map(|counted| counted.kind), Some(Kind::Memory));
     Ok(())
 }

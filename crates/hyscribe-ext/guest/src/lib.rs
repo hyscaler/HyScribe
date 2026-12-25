@@ -4450,6 +4450,11 @@ fn shortcode(args: Vec<Value>) -> Answer {
     if atts.contains("\"ctx\":") {
         return shortcode_context().map_err(why);
     }
+    // `[ext grow=<MiB>]`: grows its memory by that much.
+    if let Some(mib) = atts.split("\"grow\":\"").nth(1).and_then(|rest| rest.split('"').next()) {
+        let mib = Value::Int(mib.parse().unwrap_or_default());
+        return grow(vec![mib]);
+    }
     // `[ext nest]...[/ext]`: its content expanded by the host, `[ext]` in it too.
     if atts.contains("\"nest\":") {
         let inner = format::do_shortcode(&content_text(args.get(1)));

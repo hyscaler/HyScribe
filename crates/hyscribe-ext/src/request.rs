@@ -1545,6 +1545,13 @@ impl Shared {
         self.call_in(&[&self.slots], (ext, callback), hook, args, registered)
     }
 
+    /// The further instances made so far.
+    #[cfg(test)]
+    pub(crate) fn nested_made(&self) -> usize {
+        let made = self.nested.iter().flatten();
+        made.filter(|slot| lock(slot).is_some()).count()
+    }
+
     /// [`Shared::call`] of a shortcode's callback, which runs in a further
     /// instance of the extension when its own is running, so that
     /// `do_shortcode()` in a callback expands the extension's own tags too.

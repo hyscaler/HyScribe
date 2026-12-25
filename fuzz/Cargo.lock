@@ -1120,12 +1120,14 @@ dependencies = [
 name = "hyscribe-fuzz"
 version = "0.0.0"
 dependencies = [
+ "http",
  "hyscribe",
  "hyscribe-admin",
  "hyscribe-auth",
  "hyscribe-config",
  "hyscribe-db",
  "hyscribe-ext",
+ "hyscribe-fetch",
  "hyscribe-html",
  "hyscribe-http",
  "hyscribe-image",

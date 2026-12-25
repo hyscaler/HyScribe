@@ -331,12 +331,14 @@ jobs:
         working-directory: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe/fuzz
         run: |
           for target in $(cargo +nightly fuzz list); do
-            # The image targets start from the review's hostile cases too, the
-            # QuickTime one from the MP4 samples.
-            seeds=()
+            # Each target starts from its seeds; the image targets from the
+            # review's hostile cases too, the QuickTime one from the MP4 samples.
+            mkdir -p "corpus/$target"
+            seeds=("corpus/$target")
+            [ ! -d "seeds/$target" ] || seeds+=("seeds/$target")
             case $target in
-              image_*) mkdir -p "corpus/$target"; seeds=("corpus/$target" ../crates/hyscribe-image/tests/hostile) ;;
-              upload_quicktime) mkdir -p "corpus/$target"; seeds=("corpus/$target" ../crates/hyscribe-image/tests/mp4) ;;
+              image_*) seeds+=(../crates/hyscribe-image/tests/hostile) ;;
+              upload_quicktime) seeds+=(../crates/hyscribe-image/tests/mp4) ;;
             esac
             cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" "${seeds[@]}" -- -max_total_time=30
           done

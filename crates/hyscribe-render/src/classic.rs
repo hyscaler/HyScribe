@@ -114,6 +114,8 @@ pub struct Classic {
     block_styles: Vec<String>,
     /// The random header image picked, which stays for the request.
     random_header: OnceCell<Vec<(Key, Value)>>,
+    /// The settings of each header video printed, for its script.
+    header_videos: Vec<Value>,
 }
 
 impl Classic {
@@ -134,6 +136,7 @@ impl Classic {
             body_opened: false,
             block_styles: Vec::new(),
             random_header: OnceCell::new(),
+            header_videos: Vec::new(),
         }
     }
 
@@ -141,6 +144,12 @@ impl Classic {
     /// footer prints late.
     pub fn block_styles(&self) -> &[String] {
         &self.block_styles
+    }
+
+    /// The settings of the header videos printed since last asked, each of
+    /// which enqueues `wp-custom-header` and becomes data of that script.
+    pub fn take_header_videos(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.header_videos)
     }
 
     /// `did_action( 'wp_body_open' )` is not zero.

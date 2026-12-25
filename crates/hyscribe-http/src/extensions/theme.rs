@@ -1233,8 +1233,22 @@ impl Theme {
                     mods.get(reads, name, default)
                 },
             };
-            tag(classic, &scope)
+            let answer = tag(classic, &scope);
+            for settings in classic.take_header_videos() {
+                self.header_video(&settings);
+            }
+            answer
         })
+    }
+
+    /// `wp_enqueue_script( 'wp-custom-header' )` and the `settings` of the
+    /// header video as its data.
+    fn header_video(&self, settings: &Value) {
+        let settings = hyscribe_phpser::json_encode(settings).unwrap_or_default();
+        let scripts = &mut lock(&self.0).scripts;
+        scripts.enqueue_script("wp-custom-header");
+        let name = "_wpCustomHeaderSettings";
+        scripts.localize_script("wp-custom-header", name, &lossy(&settings));
     }
 
     /// `register_default_headers( $headers )`: added to those registered,

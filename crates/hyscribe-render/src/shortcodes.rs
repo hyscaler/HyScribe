@@ -10,7 +10,7 @@
 //! add are registered after core's, and their callbacks answer them.
 
 mod gallery;
-mod media;
+pub(crate) mod media;
 mod playlist;
 
 use hyscribe_kses::{esc_attr, sanitize_html_class};

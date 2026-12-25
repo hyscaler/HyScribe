@@ -1756,10 +1756,58 @@ fn header_tags_follow_the_support_and_mods() {
         run(front.clone(), &url, "is_header_video_active").1,
         Ok(Value::Bool(true))
     );
+    let empty = "<div id=\"wp-custom-header\" class=\"wp-custom-header\"></div>";
     assert_eq!(
-        run(front, &url, "the_custom_header_markup").0,
+        is_text(run(front, &url, "the_custom_header_markup").0),
+        empty
+    );
+    // A callback of the theme's own is PHP that is not run.
+    let own = Some(support(&[
+        ("video", Value::Bool(true)),
+        ("video-active-callback", text("my_theme_video_on")),
+    ]));
+    assert_eq!(run(own, &url, "is_header_video_active").1, Err(Unserved));
+    let named = Some(support(&[
+        ("video", Value::Bool(true)),
+        ("video-active-callback", text("is_home")),
+    ]));
+    assert_eq!(
+        run(named, &url, "is_header_video_active").1,
+        Ok(Value::Bool(false))
+    );
+    // The tags it has no such arguments for, and the filters.
+    let mut page = classic();
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        default_headers: &[],
+        mods: &|_, default| Ok(default),
+    };
+    assert_eq!(
+        page.get(&scope, "get_header_image", &[Value::Int(1)]),
         Err(Unserved)
     );
+    let answers = [
+        ("get_header_image", Value::Int(3)),
+        ("is_header_video_active", Value::Bool(true)),
+    ];
+    let (got, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+        (
+            page.get(&scope, "get_header_image", &[]),
+            page.is(&scope, "is_header_video_active", &[]),
+        )
+    });
+    assert_eq!(got.0, Ok(Value::Bool(false)));
+    assert_eq!(got.1, Ok(false));
+    assert_eq!(fired[0].0, "get_header_image");
 }
 
 /// `$object->$name`.
@@ -1979,6 +2027,36 @@ fn a_header_image_has_its_attachment_s_text_and_sizes_if_seen() {
     assert_eq!(tag(Value::Int(1)), full);
     assert_eq!(tag(Value::Int(9)), shown("alt=\"\""));
     assert_eq!(tag(Value::Int(-1)), shown("alt=\"\""));
+}
+
+/// A header video's settings are kept once for each markup printed, the
+/// type by the address.
+#[test]
+fn a_header_video_s_settings_are_kept_for_its_script() {
+    let support = [
+        ("video", Value::Bool(true)),
+        ("video-active-callback", text("")),
+    ];
+    let settings = |url: &str| {
+        let mods = [("external_header_video", text(url))];
+        with_headers(&[], (&support, &mods), &map_of(&[]), |page, scope| {
+            let settings = page.get(scope, "get_header_video_settings", &[]).unwrap();
+            assert_eq!(page.take_header_videos(), []);
+            page.print(scope, ("the_custom_header_markup", &[]))
+                .unwrap();
+            assert_eq!(page.take_header_videos(), std::slice::from_ref(&settings));
+            assert_eq!(page.take_header_videos(), []);
+            settings.get_str("mimeType").unwrap().clone()
+        })
+    };
+    let youtube = text("video/x-youtube");
+    assert_eq!(settings("http://www.youtube.com/watch?v=a"), youtube);
+    assert_eq!(settings("http://youtu.be/a"), youtube);
+    assert_eq!(settings("http://youtube.com/embed/a"), text(""));
+    assert_eq!(settings("http://x.test/youtu.be/"), text(""));
+    assert_eq!(settings("http://x.test/a.mp4"), text("video/mp4"));
+    assert!(header::on_youtube(b"https://youtu.be/a"));
+    assert!(!header::on_youtube(b"ftp://youtu.be/a"));
 }
 
 /// `paginate_links( $given )` as a list, over a base of its own.

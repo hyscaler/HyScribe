@@ -19,6 +19,7 @@ use super::posts::visible;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{attachment_url, metadata, srcset, uploads_url};
 use crate::formatting::{set_url_scheme, sprintf};
+use crate::shortcodes::media::any_mime_of;
 
 /// `get_theme_support( 'custom-header', $key )`: `false` for a theme that
 /// does not support one, or has no such argument.
@@ -325,17 +326,52 @@ impl Classic {
         ))))
     }
 
-    /// `the_custom_header_markup()` of an image; a video that must be shown
-    /// with it is not served.
-    fn custom_header_markup(&self, scope: &Scope<'_>) -> Result<Vec<u8>, Unserved> {
+    /// `get_header_video_settings()`.
+    fn header_video_settings(&self, scope: &Scope<'_>) -> Result<Value, Unserved> {
+        let header = self.custom_header(scope)?;
+        let video = self.header_video_url(scope)?;
+        let url = video.to_php_string();
+        let mime = if on_youtube(&url) {
+            "video/x-youtube"
+        } else {
+            any_mime_of(&url)
+        };
+        let side = |name| lookup(&header, name).cloned().unwrap_or_default();
+        let entries = |entries: Vec<(&str, Value)>| {
+            let entries = entries.into_iter().map(|(name, value)| (key(name), value));
+            Value::Array(entries.collect())
+        };
+        let labels = entries(vec![
+            ("pause", string(b"Pause")),
+            ("play", string(b"Play")),
+            ("pauseSpeak", string(b"Video is paused.")),
+            ("playSpeak", string(b"Video is playing.")),
+        ]);
+        let settings = entries(vec![
+            ("mimeType", string(mime.as_bytes())),
+            ("posterUrl", self.header_image(scope)?),
+            ("videoUrl", video),
+            ("width", side("width")),
+            ("height", side("height")),
+            ("minWidth", Value::Int(900)),
+            ("minHeight", Value::Int(500)),
+            ("l10n", labels),
+        ]);
+        Ok(apply_filters("header_video_settings", settings, &[]))
+    }
+
+    /// `the_custom_header_markup()`: the image, or an empty element for a
+    /// video alone, whose script and settings the page's footer prints.
+    fn custom_header_markup(&mut self, scope: &Scope<'_>) -> Result<Vec<u8>, Unserved> {
         let video = !self.header_video_url(scope)?.is_empty() && self.header_video_active(scope)?;
-        if video {
-            return Err(Unserved);
-        }
-        if self.header_image(scope)?.is_empty() {
+        if !video && self.header_image(scope)?.is_empty() {
             return Ok(Vec::new());
         }
         let tag = self.header_image_tag(scope)?;
+        if video {
+            let settings = self.header_video_settings(scope)?;
+            self.header_videos.push(settings);
+        }
         let open = b"<div id=\"wp-custom-header\" class=\"wp-custom-header\">";
         Ok([&open[..], &tag, b"</div>"].concat())
     }
@@ -393,6 +429,7 @@ impl Classic {
                 })
             }
             ("get_header_image_tag", []) => self.header_image_tag(scope).map(Value::String),
+            ("get_header_video_settings", []) => self.header_video_settings(scope),
             ("get_header_video_url", []) => self.header_video_url(scope),
             ("has_header_video", []) => self
                 .header_video_url(scope)
@@ -411,7 +448,7 @@ impl Classic {
 
     /// The header tags that print, `None` for another tag.
     pub(super) fn header_print(
-        &self,
+        &mut self,
         scope: &Scope<'_>,
         name: &str,
         args: &[Value],
@@ -448,4 +485,15 @@ impl Classic {
 fn alternative(scope: &Scope<'_>, image: &Post) -> Vec<u8> {
     let stored = scope.site.post_meta(image.id, "_wp_attachment_image_alt");
     stored.unwrap_or_default()
+}
+
+/// `#^https?://(?:www\.)?(?:youtube\.com/watch|youtu\.be/)#` matches.
+pub(super) fn on_youtube(url: &[u8]) -> bool {
+    let rest = url
+        .strip_prefix(b"https://")
+        .or_else(|| url.strip_prefix(b"http://"));
+    rest.is_some_and(|rest| {
+        let rest = rest.strip_prefix(b"www.").unwrap_or(rest);
+        rest.starts_with(b"youtube.com/watch") || rest.starts_with(b"youtu.be/")
+    })
 }

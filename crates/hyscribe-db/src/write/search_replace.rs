@@ -160,6 +160,7 @@ impl Write<'_> {
             .bind(contains(searches.1))
             .bind(after)
             .bind(limit);
+        self.held = true;
         let rows = self.rows(query).await?;
         rows.iter()
             .map(|row| {

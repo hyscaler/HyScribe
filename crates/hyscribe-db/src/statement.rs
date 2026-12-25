@@ -33,12 +33,19 @@ const CUT: [u16; 3] = [1969, 3024, 1317];
 /// A deadlock, after which the server has rolled the transaction back.
 const DEADLOCK: u16 = 1213;
 
+/// Whether `err` is a deadlock's.
+pub(crate) fn deadlocked(err: &sqlx::Error) -> bool {
+    server_error(err).is_some_and(|e| e.number() == DEADLOCK)
+}
+
+/// The error the server answered, if it is one.
+fn server_error(err: &sqlx::Error) -> Option<&sqlx::mysql::MySqlDatabaseError> {
+    err.as_database_error()?.try_downcast_ref()
+}
+
 /// Why a statement answered nothing, with the server's error number.
 fn unanswered(err: sqlx::Error) -> (Unanswered, u16) {
-    let server = err
-        .as_database_error()
-        .and_then(|e| e.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>());
-    match server {
+    match server_error(&err) {
         Some(e) if CUT.contains(&e.number()) => (Unanswered::TimedOut, e.number()),
         Some(e) => (Unanswered::Server(e.message().to_owned()), e.number()),
         None => (Unanswered::Failed(err.to_string()), 0),
@@ -389,6 +396,7 @@ impl Write<'_> {
         if statement.kind() != Kind::Select {
             self.changes.loud();
         }
+        self.held = true;
         if statement.kind() == Kind::Truncate {
             return self.writer.truncate(statement, bounds).await;
         }

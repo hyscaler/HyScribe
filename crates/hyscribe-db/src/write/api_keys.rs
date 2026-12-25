@@ -37,6 +37,7 @@ impl Write<'_> {
              FROM {prefix}woocommerce_api_keys k LEFT JOIN {prefix}users u ON u.ID = k.user_id \
              WHERE k.consumer_key = ? LIMIT 1 FOR UPDATE",
         );
+        self.held = true;
         let row = self.optional(query.bind(hash)).await?;
         Ok(row.map(|row| ApiKey {
             key_id: super::text(&row, "key_id").parse().unwrap_or_default(),
@@ -52,6 +53,7 @@ impl Write<'_> {
     pub async fn api_key_nonces(&mut self, key_id: u64, nonces: &[u8]) -> Result<(), DbError> {
         let query = self.sql("UPDATE {prefix}woocommerce_api_keys SET nonces = ? WHERE key_id = ?");
         let query = query.bind(nonces).bind(key_id);
+        self.held = true;
         self.statement(async |conn| query.execute(conn).await.map(drop).map_err(db_error))
             .await
     }
@@ -62,6 +64,7 @@ impl Write<'_> {
         let query =
             self.sql("UPDATE {prefix}woocommerce_api_keys SET last_access = ? WHERE key_id = ?");
         let query = query.bind(date).bind(key_id);
+        self.held = true;
         self.statement(async |conn| query.execute(conn).await.map(drop).map_err(db_error))
             .await
     }

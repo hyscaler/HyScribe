@@ -121,7 +121,11 @@ pub(crate) fn fixed(table: &str, column: &str) -> bool {
 /// Whether a row of `table` with the key `key` is one the extension writes.
 pub(crate) fn writable(scopes: &Scopes, table: &str, key: &str) -> bool {
     match table {
-        "options" => crate::named(&scopes.options_write, key) && !secret_option(key),
+        "options" => {
+            crate::named(&scopes.options_write, key)
+                && crate::plain_name(key)
+                && !secret_option(key)
+        }
         _ => crate::named(&scopes.meta_write, key),
     }
 }

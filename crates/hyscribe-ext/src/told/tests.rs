@@ -280,3 +280,51 @@ fn a_comments_ip_address_is_told_under_its_grant_only() {
     let given = told(&holding, "comment_post", &args).unwrap();
     assert_eq!(given.as_ref(), args);
 }
+
+/// `authenticate` is handed the username as typed, never the password,
+/// and the user core decided on without a login unless `[users] logins`.
+#[test]
+fn authenticate_is_never_told_the_password() {
+    let user = wp_user_of(1, b"admin");
+    let args = [user, text("admin"), text("secret")];
+    for logins in [false, true] {
+        let told = told(&grants(true, logins, &[]), "authenticate", &args).unwrap();
+        assert_eq!(told[1], text("admin"));
+        assert_eq!(told[2], text(""));
+        let seen = json(&told[0]);
+        assert_eq!(seen.contains("admin"), logins, "{seen}");
+        assert!(seen.contains("\"ID\":1"), "{seen}");
+    }
+    let told = told(&grants(false, false, &[]), "authenticate", &[Value::Null]).unwrap();
+    assert_eq!(*told, [Value::Null]);
+}
+
+fn json(value: &Value) -> String {
+    String::from_utf8(hyscribe_phpser::json_encode(value).unwrap()).unwrap()
+}
+
+fn wp_user_of(id: i64, login: &[u8]) -> Value {
+    hyscribe_model::form_errors::wp_user(id as u64, Some(login))
+}
+
+/// The lost password hooks are handed a user without a login unless
+/// `[users] logins`, and errors and booleans as they are.
+#[test]
+fn the_lost_password_hooks_are_told_a_user_by_grant() {
+    let errors = hyscribe_model::form_errors::wp_error(&[("c", "m")]);
+    let args = [errors.clone(), wp_user_of(2, b"nobody")];
+    for hook in [
+        "lostpassword_post",
+        "lostpassword_errors",
+        "lostpassword_user_data",
+    ] {
+        let without = told(&grants(false, false, &[]), hook, &args).unwrap();
+        assert_eq!(without[0], errors);
+        assert!(!json(&without[1]).contains("nobody"), "{hook}");
+        let with = told(&grants(true, true, &[]), hook, &args).unwrap();
+        assert!(json(&with[1]).contains("nobody"), "{hook}");
+    }
+    let given = [errors, Value::Bool(false)];
+    let told = told(&grants(false, false, &[]), "lostpassword_post", &given).unwrap();
+    assert_eq!(*told, given);
+}

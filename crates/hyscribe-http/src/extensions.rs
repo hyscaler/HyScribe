@@ -29,7 +29,7 @@ use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
 use hyscribe_model::PostQuery;
 use hyscribe_model::hooks::{self, Dispatch};
-use hyscribe_phpser::{Key, Value, lookup, stripslashes};
+use hyscribe_phpser::{Key, Value, lookup, remove_query_arg, stripslashes};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
@@ -618,6 +618,65 @@ pub(crate) fn hold_superglobals(
     if let Some(running) = &site.running {
         running.superglobals.set(superglobals(site, read, asked));
     }
+}
+
+/// The fields of the login screens that no extension reads, by any name, in
+/// the form, the query or the request's address: the password and its
+/// confirmation, the login and the address of an account, and a reset key.
+const SECRET_FIELDS: [&[u8]; 11] = [
+    b"pwd",
+    b"log",
+    b"pass1",
+    b"pass2",
+    b"pass1-text",
+    b"user_pass",
+    b"user_login",
+    b"user_email",
+    b"rp_key",
+    b"key",
+    b"login",
+];
+
+/// `fields` without the entries named in [`SECRET_FIELDS`].
+fn without_secrets(fields: Value) -> Value {
+    let Value::Array(entries) = fields else {
+        return fields;
+    };
+    let secret = |key: &Key| match key {
+        Key::String(name) => SECRET_FIELDS.contains(&name.as_slice()),
+        Key::Int(_) => false,
+    };
+    Value::Array(
+        entries
+            .into_iter()
+            .filter(|(key, _)| !secret(key))
+            .collect(),
+    )
+}
+
+/// [`hold_superglobals`] of a login screen's request, for the hooks of its
+/// forms and its `authenticate` filter: `$_GET`, `$_POST` and `$_REQUEST`
+/// and the request's address lose [`SECRET_FIELDS`], so a check reads the
+/// field it needs (a CAPTCHA's answer) and never a password or a key.
+pub(crate) fn hold_login_superglobals(
+    site: &Site,
+    read: (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
+    asked: (&str, bool),
+) {
+    let Some(running) = &site.running else {
+        return;
+    };
+    let (mut held, uploads) = superglobals(site, read, asked);
+    for fields in [&mut held.get, &mut held.post, &mut held.request] {
+        *fields = without_secrets(std::mem::take(fields));
+    }
+    let clean = |(name, value): &mut (String, Vec<u8>)| {
+        if name == "REQUEST_URI" || name == "HTTP_REFERER" {
+            *value = remove_query_arg(&SECRET_FIELDS, &*value);
+        }
+    };
+    held.server.iter_mut().for_each(clean);
+    running.superglobals.set((held, uploads));
 }
 
 /// The superglobals of a request from `remote` to `uri`, its path and

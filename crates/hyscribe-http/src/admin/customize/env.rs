@@ -150,27 +150,17 @@ impl Reads for Admin<'_> {
     }
 
     fn supports(&self, args: &[&str]) -> bool {
-        args.split_first().is_some_and(|(feature, keys)| {
-            match (Env::support_args(self, feature), keys.first()) {
-                (Value::Bool(false), _) => false,
-                (_, None) => true,
-                (support, Some(key)) => support.get_str(key).is_some_and(|value| !value.is_empty()),
-            }
-        })
+        supports_in(&|feature| Env::support_args(self, feature), args)
     }
 
     fn support(&self, feature: &str, key: &str) -> Value {
-        Env::support_args(self, feature)
-            .get_str(key)
-            .cloned()
-            .unwrap_or(Value::Bool(false))
+        support_in(&|feature| Env::support_args(self, feature), feature, key)
     }
 
     fn directory_uris(&self) -> (String, String) {
-        let base = format!("{}/wp-content/themes", Urls::site_url(self));
         let template = PageSite::template(self);
         let stylesheet = PageSite::stylesheet(self);
-        (format!("{base}/{template}"), format!("{base}/{stylesheet}"))
+        directory_uris_of(&Urls::site_url(self), &template, &stylesheet)
     }
 
     fn attachment(&self, _id: u64) -> Option<Attachment> {
@@ -257,16 +247,49 @@ impl Env for Admin<'_> {
     }
 
     fn support_args(&self, feature: &str) -> Value {
-        let given = self
-            .site
-            .running
-            .as_ref()
-            .map_or(Value::Bool(false), |running| {
-                running.theme.theme_support(feature)
-            });
-        if given == Value::Bool(false) {
-            return given;
-        }
-        merged(feature, given.get(&Key::Int(0)))
+        support_args_of(self.site.running.as_ref(), feature)
     }
+}
+
+/// `get_theme_support( $feature )[0]` of the running theme, with the
+/// defaults `add_theme_support()` fills in; false where not supported.
+pub(crate) fn support_args_of(
+    running: Option<&crate::extensions::Running>,
+    feature: &str,
+) -> Value {
+    let given = running.map_or(Value::Bool(false), |running| {
+        running.theme.theme_support(feature)
+    });
+    if given == Value::Bool(false) {
+        return given;
+    }
+    merged(feature, given.get(&Key::Int(0)))
+}
+
+/// `current_theme_supports( ...$args )` over the theme's support arguments.
+pub(crate) fn supports_in(args_of: &dyn Fn(&str) -> Value, args: &[&str]) -> bool {
+    args.split_first()
+        .is_some_and(|(feature, keys)| match (args_of(feature), keys.first()) {
+            (Value::Bool(false), _) => false,
+            (_, None) => true,
+            (support, Some(key)) => support.get_str(key).is_some_and(|value| !value.is_empty()),
+        })
+}
+
+/// `get_theme_support( $feature, $key )`: false where not given.
+pub(crate) fn support_in(args_of: &dyn Fn(&str) -> Value, feature: &str, key: &str) -> Value {
+    args_of(feature)
+        .get_str(key)
+        .cloned()
+        .unwrap_or(Value::Bool(false))
+}
+
+/// `get_template_directory_uri()` and `get_stylesheet_directory_uri()`.
+pub(crate) fn directory_uris_of(
+    siteurl: &str,
+    template: &str,
+    stylesheet: &str,
+) -> (String, String) {
+    let base = format!("{siteurl}/wp-content/themes");
+    (format!("{base}/{template}"), format!("{base}/{stylesheet}"))
 }

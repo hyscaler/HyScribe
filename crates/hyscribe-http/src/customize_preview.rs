@@ -29,6 +29,7 @@ use hyscribe_phpser::{
 use hyscribe_render::formatting::html_entity_decode_quotes;
 use tokio::runtime::Handle;
 
+use crate::admin::customize::env::{directory_uris_of, support_args_of, support_in, supports_in};
 use crate::customize::chain;
 use crate::customize::settings::{self, Update};
 use crate::extensions::Running;
@@ -514,10 +515,7 @@ struct Front<'a> {
 
 impl Front<'_> {
     fn support_args(&self, feature: &str) -> Value {
-        let given = self
-            .running
-            .map(|running| running.theme.theme_support(feature));
-        given.unwrap_or(Value::Bool(false))
+        support_args_of(self.running, feature)
     }
 }
 
@@ -530,30 +528,20 @@ impl settings::Reads for Front<'_> {
     }
 
     fn supports(&self, args: &[&str]) -> bool {
-        args.split_first().is_some_and(|(feature, keys)| {
-            match (self.support_args(feature), keys.first()) {
-                (Value::Bool(false), _) => false,
-                (_, None) => true,
-                (support, Some(key)) => support
-                    .get(&Key::Int(0))
-                    .and_then(|first| first.get_str(key))
-                    .is_some_and(|value| !value.is_empty()),
-            }
-        })
+        supports_in(&|feature| self.support_args(feature), args)
     }
 
     fn support(&self, feature: &str, key: &str) -> Value {
-        self.support_args(feature)
-            .get(&Key::Int(0))
-            .and_then(|first| first.get_str(key))
-            .cloned()
-            .unwrap_or(Value::Bool(false))
+        support_in(&|feature| self.support_args(feature), feature, key)
     }
 
     fn directory_uris(&self) -> (String, String) {
-        let base = format!("{}/wp-content/themes", self.site.option("siteurl"));
-        let (template, stylesheet) = (self.site.option("template"), self.site.option("stylesheet"));
-        (format!("{base}/{template}"), format!("{base}/{stylesheet}"))
+        let site = self.site;
+        directory_uris_of(
+            &site.option("siteurl"),
+            &site.option("template"),
+            &site.option("stylesheet"),
+        )
     }
 
     fn attachment(&self, _: u64) -> Option<settings::Attachment> {

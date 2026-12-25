@@ -911,7 +911,7 @@ async fn the_admin_answers_the_pane_s_reads() {
             .request
             .action("customize_register", &[]);
         let sections = env.registered(CustomizeKind::Section);
-        assert_eq!(sections.len(), 1);
+        assert_eq!(sections.len(), 3);
         assert!(env.call(&sections[0], "active_callback", &[]).is_some());
         assert!(env.call(&sections[0], "render_callback", &[]).is_none());
         let panels = env.registered(CustomizeKind::Panel);

@@ -171,6 +171,12 @@ fn setup(_: Vec<Value>) -> Answer {
     }
     theme::add_image_size("theme_wide", 1000, 0, &Value::Bool(false)).map_err(why)?;
     theme::register_nav_menus(&[("hyscribe-menu", "Header")]).map_err(why)?;
+    // A site that asks for it gets the features of core's own header, background and logo settings.
+    if options::get("ext_note").map_err(why)? == Some(Value::Text("supports".into())) {
+        for feature in ["custom-background", "custom-header", "custom-logo"] {
+            theme::add_support(feature, &[]).map_err(why)?;
+        }
+    }
     Ok(Value::Null)
 }
 

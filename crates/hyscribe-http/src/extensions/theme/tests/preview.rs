@@ -674,6 +674,32 @@ async fn a_change_is_seen_in_the_preview_and_by_visitors_once_saved() {
     assert_eq!(world.stored("blogname").await, ["Mine"]);
 }
 
+/// A theme that supports a custom header, background and logo has core's
+/// settings for them previewed: the colors with their callbacks, nothing
+/// stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_settings_of_a_themes_features_are_previewed() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let supports = "INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'supports', 'on');";
+    let world = world_over(supports, false).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let customized = r##"{"header_textcolor":"abcdef","background_color":"zzz","background_repeat":"bogus","background_size":"cover"}"##;
+    let page = page_of(world.preview(&admin, customized, &nonce).await).await;
+    for shown in [
+        // The frame is shown the color with its hash.
+        "v[\"header_textcolor\"] = \"#abcdef\";",
+        // A color that is none gives the theme's default.
+        "v[\"background_color\"] = \"\";",
+        "v[\"background_repeat\"] = \"repeat\";",
+        "v[\"background_size\"] = \"cover\";",
+    ] {
+        assert!(page.contains(shown), "{shown}: {page}");
+    }
+    assert!(world.stored("theme_mods_hyscribe-theme").await.is_empty());
+}
+
 /// What the page shows of the settings, as `core-golden.sh` reads it: the
 /// site title of its feed link, the values the preview prints for the
 /// frame and the body classes that tell what the query chose.

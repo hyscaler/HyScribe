@@ -355,6 +355,9 @@ fn a_post_s_password_goes_under_personal_alone() {
     for hook in ["add_meta_boxes", "ext_any", "wp_insert_post_data"] {
         assert_eq!(told(&grants, hook, &args).unwrap()[..], without, "{hook}");
     }
+    // Arguments without one are handed on, not copied.
+    let kept = told(&grants, "ext_any", &without).unwrap();
+    assert!(matches!(kept, Cow::Borrowed(_)));
     let row = |grants: &Grants, given: &Value, answer: &str| {
         let answer = answered(grants, "wp_insert_post_data", given, json(answer));
         String::from_utf8(hyscribe_phpser::json_encode(&answer).unwrap()).unwrap()

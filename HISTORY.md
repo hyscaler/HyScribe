@@ -23,9 +23,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension's callback on a sent message no longer holds the mail queue, a `date_query` takes at most eight clauses, and `hyscribe search-replace` leaves a value that would not fit its column whole and counted, and says when an `--apply` run stopped part way
 
 ## 2026-12-25: Names in grants, and three more sensitive hooks
+## 2026-12-25: Names in grants, and more sensitive hooks
 
 - User meta, options, post meta and post types are checked under the spelling the database uses: a name with a backslash, a space at an end or characters outside printable ASCII is refused for user meta and for options under a prefix, and names of WordPress's own are matched without case. The writes of user meta check the name again beside the grant
-- `sanitize_option_{$option}` of an option the extension does not own, `user_registration_email` and `random_password` need the sensitive grant. An extension that lists one as a plain filter is refused until its manifest names it under `[hooks] sensitive`
+- `sanitize_option_{$option}` of an option the extension does not own, `option_page_capability_{$option_page}`, `user_registration_email` and `random_password` need the sensitive grant. An extension that lists one as a plain filter is refused until its manifest names it under `[hooks] sensitive`
 - `[roles] names` refuses the names of WordPress's capabilities, as a user holds the name of each role as a capability too
 
 ## 2026-12-25: Package updates, revocations and deletions tightened

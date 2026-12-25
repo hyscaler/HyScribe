@@ -3261,35 +3261,24 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let text = saves::text;
                 let url = text(&[scheme, &here].concat());
                 let origin = text(&[scheme, host].concat());
+                let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
+                let canonical = String::from_utf8_lossy(&canonical).into_owned();
+                let request = Request {
+                    canonical: &canonical,
+                    origin: &origin,
+                    uri: &requested,
+                    browser: &browser,
+                };
+                let client = std::str::from_utf8(&asking.ip)
+                    .ok()
+                    .and_then(|ip| ip.parse().ok());
                 if let Some(install) = site.browser_install.as_deref().filter(|_| installs) {
-                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
-                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
-                    let request = Request {
-                        canonical: &canonical,
-                        origin: &origin,
-                        uri: &requested,
-                        browser: &browser,
-                    };
-                    let client = std::str::from_utf8(&asking.ip)
-                        .ok()
-                        .and_then(|ip| ip.parse().ok());
                     let asked = (&asked, post, asking.files);
                     let answer = install::update(&admin, install, asked, &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }
                 if let Some((install, deletion)) = deletion {
-                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
-                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
-                    let request = Request {
-                        canonical: &canonical,
-                        origin: &origin,
-                        uri: &requested,
-                        browser: &browser,
-                    };
-                    let client = std::str::from_utf8(&asking.ip)
-                        .ok()
-                        .and_then(|ip| ip.parse().ok());
                     let delete = match deletion {
                         delete::Deletion::Plugins => delete::plugins,
                         delete::Deletion::Theme => delete::theme,
@@ -3299,17 +3288,6 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     return with_cookies(answer, renewed);
                 }
                 if decides {
-                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
-                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
-                    let request = Request {
-                        canonical: &canonical,
-                        origin: &origin,
-                        uri: &requested,
-                        browser: &browser,
-                    };
-                    let client = std::str::from_utf8(&asking.ip)
-                        .ok()
-                        .and_then(|ip| ip.parse().ok());
                     let answer = permissions::permissions(&admin, &asked, post, &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);

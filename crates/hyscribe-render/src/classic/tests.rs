@@ -1797,6 +1797,12 @@ fn multi_author_follows_the_transient_then_the_posts() {
         is(false, &[("_transient_is_multi_author", b"1"), late]),
         Ok(true)
     );
+    // At its timeout the transient still stands.
+    let now = ("_transient_timeout_is_multi_author", &b"1000"[..]);
+    assert_eq!(
+        is(false, &[("_transient_is_multi_author", b"1"), now]),
+        Ok(true)
+    );
     let past = ("_transient_timeout_is_multi_author", &b"999"[..]);
     assert_eq!(
         is(false, &[("_transient_is_multi_author", b"1"), past]),

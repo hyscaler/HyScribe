@@ -81,5 +81,13 @@ async fn text_helpers_answer_to_context() {
         Ok(text("12,345"))
     );
     assert_eq!(said("is_email", &[text("nope")]), Ok(Value::Bool(false)));
+    assert_eq!(
+        said("wp_kses_allowed_html", &[text("strip")]),
+        Ok(Value::Array(Vec::new()))
+    );
+    assert!(matches!(
+        said("wp_kses_allowed_html", &[text("post")]),
+        Ok(Value::Array(tags)) if tags.len() > 50
+    ));
     assert_eq!(said("wpautop", &[Value::Int(1)]), Err(UNSERVED));
 }

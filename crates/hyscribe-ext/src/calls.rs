@@ -4892,6 +4892,7 @@ const UNGRANTED: &[&str] = &[
     "wpautop",
     "is_email",
     "number_format_i18n",
+    "wp_kses_allowed_html",
     "site_url",
     "network_site_url",
     "home_url",

@@ -645,3 +645,39 @@ fn the_metadata_filter_changes_what_is_read() {
     );
     assert_eq!(none, None);
 }
+
+/// The template's own content pass reads the metadata of each image of an
+/// attachment that has no size and none that has no `srcset`, as
+/// `wp_filter_content_tags()` does; an image with both, an iframe and an
+/// image of no attachment read none.
+#[test]
+fn the_template_pass_reads_the_metadata_it_would_add_from() {
+    let mut site = site(vec![]);
+    site.meta = vec![(
+        10,
+        "_wp_attachment_metadata",
+        meta(r#"{"width":1,"height":1}"#),
+    )];
+    let html = [
+        // Neither a size nor a `srcset`: two reads.
+        &br#"<img class="wp-image-10" src="a.png">"#[..],
+        // A width alone is a size: the `srcset` only.
+        br#"<img width="3" class="wp-image-10" src="a.png">"#,
+        // A height alone is one as well.
+        br#"<img height="3" class="wp-image-10" src="a.png">"#,
+        // Both: none.
+        br#"<img width="3" height="3" srcset="b" class="wp-image-10" src="a.png">"#,
+        // Not an image, and an image of no attachment.
+        br#"<iframe class="wp-image-10" src="a"></iframe>"#,
+        br#"<img src="a.png">"#,
+    ]
+    .concat();
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let stored = Value::Array(vec![(key("width"), Value::Int(1))]);
+    let (_, fired) =
+        hyscribe_testkit::hooks::recorded(&[("wp_get_attachment_metadata", stored)], || {
+            crate::content_tags::read_metadata(&site, &html);
+        });
+    let ids: Vec<_> = fired.iter().map(|call| call.2.clone()).collect();
+    assert_eq!(ids, vec![vec![Value::Int(10)]; 4]);
+}

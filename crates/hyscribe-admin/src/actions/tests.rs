@@ -1012,6 +1012,8 @@ fn quick_drafts_and_screen_options() {
             "removeinactivewidgets",
         ),
         ("widgets", "action=savewidget", ""),
+        // `themes.php` checks `$_GET['action']`, so a body's names none.
+        ("themes", "action=activate", ""),
     ] {
         let post = fields(body);
         let asked = Asked {

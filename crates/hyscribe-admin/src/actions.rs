@@ -836,6 +836,10 @@ pub fn action(screen: &str, asked: &Asked) -> Vec<u8> {
         "options" if [&b"adminhash"[..], b"dismiss"].contains(&&asked.action()[..]) => Vec::new(),
         "options-privacy" => privacy_action(asked).unwrap_or_default(),
         "plugins" => plugins_action(asked).unwrap_or_default(),
+        // `$_GET`'s, as the checks read it: a body cannot name another.
+        "themes" => (asked.get("action"))
+            .map(Value::to_php_string)
+            .unwrap_or_default(),
         "widgets" => widgets_action(asked).unwrap_or_default().to_vec(),
         "edit-tags" => terms_action(asked).unwrap_or_default(),
         "post" if asked.post("deletepost").is_some() => b"delete".to_vec(),

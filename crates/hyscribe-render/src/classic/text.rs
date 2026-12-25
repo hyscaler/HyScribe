@@ -55,8 +55,7 @@ pub fn text_tag(name: &str, args: &[Value]) -> Option<Result<Value, Unserved>> {
         }
         ("number_format_i18n", [number] | [number, _]) => {
             let decimals = args.get(1).map_or(0, |d| d.to_int().unsigned_abs());
-            // Cap what a template can ask for, as `number_format()` of a double
-            // has no digits to give past these.
+            // Cap what a template can ask for; PHP prints more places than these.
             let decimals = usize::try_from(decimals).map_or(0, |d| d.min(MAX_DECIMALS));
             formatted(number, decimals).map(|formatted| {
                 let args: [&dyn std::any::Any; 2] = [number, &(decimals as u64)];
@@ -90,7 +89,7 @@ fn formatted(number: &Value, decimals: usize) -> Result<String, Unserved> {
         Value::Null => Some(0),
         Value::String(text) => std::str::from_utf8(text)
             .ok()
-            .and_then(|text| text.parse::<i64>().ok())
+            .and_then(|text| spaceless(text).parse::<i64>().ok())
             .map(i128::from),
         _ => None,
     };
@@ -113,9 +112,14 @@ fn formatted(number: &Value, decimals: usize) -> Result<String, Unserved> {
     Ok(round_half_up(float, decimals))
 }
 
+/// A numeric string without the white space PHP allows around it.
+fn spaceless(text: &str) -> &str {
+    text.trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c'])
+}
+
 /// A numeric string as PHP reads it: digits with a point and an exponent.
 fn numeric(text: &[u8]) -> Option<f64> {
-    let text = std::str::from_utf8(text).ok()?;
+    let text = spaceless(std::str::from_utf8(text).ok()?);
     let plain = text
         .bytes()
         .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'));
@@ -124,43 +128,33 @@ fn numeric(text: &[u8]) -> Option<f64> {
 }
 
 /// `number_format()` of a finite double: its shortest decimal form rounded
-/// half away from zero to `decimals` places, thousands set off by commas.
+/// half away from zero to `decimals` places, which gives the double whose own
+/// digits are printed, thousands set off by commas.
 fn round_half_up(float: f64, decimals: usize) -> String {
     let shown = format!("{}", float.abs());
     let (whole, fraction) = shown.split_once('.').unwrap_or((&shown, ""));
-    let mut digits: Vec<u8> = whole.bytes().map(|b| b - b'0').collect();
-    let fraction = fraction
-        .bytes()
-        .map(|b| b - b'0')
-        .chain(std::iter::repeat(0));
-    digits.extend(fraction.clone().take(decimals));
-    if fraction.clone().nth(decimals).is_some_and(|next| next >= 5) {
-        let carried = digits.iter_mut().rev().find_map(|digit| match *digit {
-            9 => {
-                *digit = 0;
-                None
-            }
-            _ => {
-                *digit += 1;
-                Some(())
-            }
-        });
-        if carried.is_none() {
-            digits.insert(0, 1);
+    let rounded = match fraction.split_at_checked(decimals) {
+        Some((kept, rest)) if !rest.is_empty() => {
+            // A double with a fraction has at most 17 digits.
+            let digits: u64 = format!("{whole}{kept}").parse().unwrap_or_default();
+            let up = u64::from(rest.starts_with(['5', '6', '7', '8', '9']));
+            let scaled = format!("{}e-{decimals}", digits + up);
+            scaled.parse().unwrap_or_default()
         }
-    }
-    let (whole, fraction) = digits.split_at(digits.len() - decimals);
-    let negative = float < 0.0 && digits.iter().any(|digit| *digit != 0);
-    let mut out = String::from(if negative { "-" } else { "" });
-    for (at, digit) in whole.iter().enumerate() {
+        _ => float.abs(),
+    };
+    let digits = format!("{rounded:.decimals$}");
+    let (whole, fraction) = digits.split_at(digits.find('.').unwrap_or(digits.len()));
+    let mut out = String::from(if float < 0.0 && rounded > 0.0 {
+        "-"
+    } else {
+        ""
+    });
+    for (at, digit) in whole.char_indices() {
         if at > 0 && (whole.len() - at) % 3 == 0 {
             out.push(',');
         }
-        out.push(char::from(b'0' + digit));
+        out.push(digit);
     }
-    if decimals > 0 {
-        out.push('.');
-        out.extend(fraction.iter().map(|digit| char::from(b'0' + digit)));
-    }
-    out
+    out + fraction
 }

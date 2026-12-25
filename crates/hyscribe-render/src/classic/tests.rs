@@ -12,6 +12,7 @@ use super::*;
 use crate::site::PostTypeObject;
 use crate::template::Renderer;
 
+mod arguments;
 mod bounds;
 
 /// Options, the template of post 2 and an edit link for every post.
@@ -1945,6 +1946,9 @@ impl Shelf {
             rewrite: None,
             randomable: false,
             label: Vec::new(),
+            supports: Vec::new(),
+            taxonomies: Vec::new(),
+            description: Vec::new(),
         };
         Shelf {
             types: vec![kind("secret", false), kind("book", true)],

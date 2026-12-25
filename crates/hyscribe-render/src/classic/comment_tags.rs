@@ -177,7 +177,8 @@ impl Classic {
         }
         // A string comes back whatever the type: plain is the next best.
         let key = |name: &str| Key::String(name.as_bytes().to_vec());
-        entries.retain(|(known, _)| *known != key("echo") && *known != key("type"));
+        let array = own(&entries, "type").is_some_and(|kind| kind == b"array");
+        entries.retain(|(known, _)| *known != key("echo") && !(array && *known == key("type")));
         entries.push((key("echo"), Value::Bool(false)));
         let (links, _) = self.paginate_comments_links(scope, Some(&Value::Array(entries)))?;
         let links = links.to_php_string();

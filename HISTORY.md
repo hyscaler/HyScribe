@@ -45,6 +45,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Three corrections of the same release reach extensions of every SDK version, SDK 0.9 included, because each corrects a difference from PHP and no call changes its meaning: `init` fires on every request, a REST callback's null answer has an empty body, and a style enqueued before the page prints with it
 - The first page after a theme switch, which follows the switch up, applies an extension's `wp_theme_json_data_theme` and `wp_theme_json_data_user` filters like every page after it
 
+## 2026-12-25: Template tags over a theme's own arguments
+
+- PHP's answers for arguments the pages of `reference/theme-tags/golden.sh` do not give are recorded by `reference/theme-tags/arguments-golden.php`, and the tags that differed are fixed: an array as a thumbnail's size, the `include`, `exclude` and `taxonomy` of `get_categories()`, the `type` of `the_comments_pagination()`, a query string given to `wp_list_comments()`, `show_reply_to_text` and an escaped `add_below` of a reply link, the first page's link under permalinks without a trailing slash (the page number blocks' too), a count of several posts' terms, `post_type_supports()`, an archive's heading that reads `0`, and the digits of `number_format_i18n()`
+- `paginate_links()` and `the_posts_pagination()` are served under `/index.php/` permalinks, and a post type's archive shows the description it registered
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

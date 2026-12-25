@@ -758,15 +758,15 @@ pub(crate) fn reply_link(
         return None;
     }
     let max_depth = Value::String(option("thread_comments_depth")).to_int();
-    reply_link_to(context, comment, (below, depth, max_depth), url)
+    reply_link_to(context, comment, (below, depth, max_depth, false), url)
 }
 
 /// [`reply_link`] for a list that goes `max_depth` deep, as the arguments
-/// of `get_comment_reply_link()` give it.
+/// of `get_comment_reply_link()` give it; the last is `show_reply_to_text`.
 pub(crate) fn reply_link_to(
     context: &Context<'_>,
     comment: &Comment,
-    (below, depth, max_depth): (&str, usize, i64),
+    (below, depth, max_depth, named): (&str, usize, i64, bool),
     url: &dyn Fn() -> Vec<u8>,
 ) -> Option<Vec<u8>> {
     let option = |name| context.site.option(name).unwrap_or_default();
@@ -802,6 +802,13 @@ pub(crate) fn reply_link_to(
             ]
             .concat(),
         );
+        let below = esc_attr(below.as_bytes());
+        let label = esc_attr(&reply_to);
+        let (label, text) = if named {
+            (String::new(), &reply_to[..])
+        } else {
+            (format!(" aria-label=\"{label}\""), &b"Reply"[..])
+        };
         let data = format!(
             "data-commentid=\"{}\" data-postid=\"{}\" data-belowelement=\"{below}-{}\" data-respondelement=\"respond\" data-replyto=\"{}\"",
             comment.id,
@@ -814,9 +821,10 @@ pub(crate) fn reply_link_to(
             &href,
             b"#respond\" ",
             data.as_bytes(),
-            b" aria-label=\"",
-            esc_attr(&reply_to).as_bytes(),
-            b"\">Reply</a>",
+            label.as_bytes(),
+            b">",
+            text,
+            b"</a>",
         ]
         .concat()
     } else {

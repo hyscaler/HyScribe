@@ -228,29 +228,31 @@ pub(super) fn paginate_defaults(prev: &str, next: &str) -> Vec<(&'static str, Va
 pub(super) fn main_paging(scope: &Scope<'_>, args: &[(String, Value)]) -> Result<Paging, Unserved> {
     let (site, request) = (scope.site, scope.request);
     let links = Permalinks::of(site);
-    // The format of `index.php` permalinks is not ported.
-    if links.index() {
-        return Err(Unserved);
-    }
     let (mut base, query) = first_page(scope);
     let structure = site.option("permalink_structure").unwrap_or_default();
     let slashed = structure.ends_with(b"/");
-    // `trailingslashit()`.
-    if base.last() != Some(&b'/') {
-        base.push(b'/');
+    // `untrailingslashit()`, then the slash on the address or the format.
+    while base.last() == Some(&b'/') {
+        base.pop();
     }
-    base.extend_from_slice(b"%_%");
-    let format: &[u8] = match (structure.is_empty(), slashed) {
-        (true, _) => b"?paged=%#%",
-        (false, true) => b"page/%#%/",
-        (false, false) => b"page/%#%",
+    let index: &[u8] = match links.index() && !crate::formatting::contains(&base, b"index.php") {
+        true => b"index.php/",
+        false => b"",
     };
+    let (slash, before, after): (&[u8], &[u8], &[u8]) = match (structure.is_empty(), slashed) {
+        (true, _) => (b"/", b"", b"?paged=%#%"),
+        (false, true) => (b"/", b"", b"page/%#%/"),
+        (false, false) => (b"", b"/", b"page/%#%"),
+    };
+    let format = [before, index, after].concat();
+    base.extend_from_slice(slash);
+    base.extend_from_slice(b"%_%");
     own_paging(
         args,
         query,
         (
             base,
-            format.to_vec(),
+            format,
             request.max_pages as i64,
             paged(request).max(1) as i64,
         ),

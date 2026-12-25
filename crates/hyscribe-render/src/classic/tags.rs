@@ -11,11 +11,13 @@ use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_model::{Post, Term, User};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
+use super::archives::described;
 use super::inline_script::inline_script_tag;
+use super::menus::page_args;
 use super::navigation::paginate_links_tag;
 use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
-use crate::attachment::{ImageOptions, wp_get_attachment_image};
+use crate::attachment::{ImageOptions, Size, attachment_image};
 use crate::core_blocks::comment_list::{self, Callbacks};
 use crate::core_blocks::{
     Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
@@ -29,7 +31,6 @@ use crate::site::{Archive, Request, Site};
 use crate::template::Renderer;
 use crate::title::archive_title;
 
-/// The post types whose edit screen is `post.php`.
 /// `get_attachment_template()` finds a file in the theme for the attachment
 /// page asked: the template loader then takes `prepend_attachment()` off
 /// `the_content`.
@@ -54,6 +55,7 @@ fn has_attachment_template(scope: &Scope<'_>) -> bool {
     files.iter().any(|file| (scope.has_template)(file))
 }
 
+/// The post types whose edit screen is `post.php`.
 const EDITED: [&str; 3] = ["post", "page", "attachment"];
 
 impl Classic {
@@ -213,6 +215,7 @@ impl Classic {
         if name == "post_type_supports" {
             return match args {
                 [post_type, feature] => Ok(post_type_supports(
+                    site,
                     &post_type.to_php_string(),
                     &feature.to_php_string(),
                 )),
@@ -313,12 +316,11 @@ impl Classic {
             ("the_posts_pagination", 0 | 1) => self.posts_pagination(scope, args.first())?,
             ("the_post_navigation", 0 | 1) => self.post_navigation(scope, args.first())?,
             ("the_post_thumbnail", 0..=2) => {
-                let size = args
-                    .first()
-                    .map_or(b"post-thumbnail".to_vec(), Value::to_php_string);
+                let default = Value::String(b"post-thumbnail".to_vec());
+                let size = args.first().cloned().unwrap_or(default);
                 let attr = args.get(1).cloned().unwrap_or(Value::String(Vec::new()));
                 let post = self.needs_post(request)?;
-                self.post_thumbnail(scope, post, &String::from_utf8_lossy(&size), &attr)?
+                self.post_thumbnail(scope, post, size, &attr)?
             }
             ("comments_template", 0) => {
                 self.comments_template(scope)?;
@@ -332,7 +334,7 @@ impl Classic {
             },
             ("wp_print_inline_script_tag", 1 | 2) => inline_script_tag(&first, args.get(1))?,
             ("wp_list_comments", 0 | 1) => {
-                let given = args.first().and_then(Value::as_array).unwrap_or_default();
+                let given = &page_args(args.first())?[..];
                 let html5 = (scope.supports)("html5/comment-list");
                 let callbacks = Callbacks::of(given, html5)?;
                 let called = callbacks.is_some();
@@ -437,12 +439,7 @@ impl Classic {
             }
             ("the_archive_title", 0..=2) => {
                 let title = self.archive_title(scope);
-                [
-                    text(0).unwrap_or_default(),
-                    title,
-                    text(1).unwrap_or_default(),
-                ]
-                .concat()
+                between(title, (text(0), text(1)))
             }
             ("the_archive_description", 0..=2) => {
                 // An author's is `$authordata`'s, as is; a term's goes
@@ -451,17 +448,12 @@ impl Classic {
                     Some(Archive::Author(_, queried)) => self
                         .authordata(site, request, queried)
                         .map_or_else(Vec::new, |user| user.description),
+                    Some(Archive::PostType(name, _)) => registered(site, name.as_bytes())
+                        .map_or_else(Vec::new, |own| described(&own.description)),
                     _ => self.queried_term_description(request),
                 };
-                match description.is_empty() {
-                    true => Vec::new(),
-                    false => [
-                        text(0).unwrap_or_default(),
-                        description,
-                        text(1).unwrap_or_default(),
-                    ]
-                    .concat(),
-                }
+                let description = apply_filters("get_the_archive_description", description, &[]);
+                between(description, (text(0), text(1)))
             }
             ("previous_posts_link", 0 | 1) => {
                 self.posts_link(scope, args, false).unwrap_or_default()
@@ -810,7 +802,7 @@ impl Classic {
         &self,
         scope: &Scope<'_>,
         post: &Post,
-        size: &str,
+        size: Value,
         attr: &Value,
     ) -> Result<Vec<u8>, Unserved> {
         let given = match attr {
@@ -832,7 +824,7 @@ impl Classic {
             .collect();
         let id = post.id as i64;
         let thumbnail = self.thumbnail_id(scope, post);
-        let size = apply_filters("post_thumbnail_size", size.to_string(), &[&id]);
+        let size = apply_filters("post_thumbnail_size", size, &[&id]);
         let html = if thumbnail == 0 {
             Vec::new()
         } else {
@@ -843,13 +835,30 @@ impl Classic {
                 post_thumbnail: true,
                 ..ImageOptions::default()
             };
-            let image =
-                wp_get_attachment_image(scope.site, &loading, thumbnail, &size, &attrs, &options);
+            let mut name = String::new();
+            let sides = image_size(&size, &mut name)?;
+            let image = attachment_image(scope.site, &loading, thumbnail, sides, &attrs, &options);
             do_action("end_fetch_post_thumbnail_html", &args);
             image
         };
         let args: [&dyn std::any::Any; 4] = [&id, &(thumbnail as i64), &size, attr];
         Ok(apply_filters("post_thumbnail_html", html, &args))
+    }
+}
+
+/// The `$size` of an image: a name, which `name` holds, or an array of a
+/// width and a height.
+pub(super) fn image_size<'a>(size: &Value, name: &'a mut String) -> Result<Size<'a>, Unserved> {
+    match size {
+        Value::Array(sides) => match &sides[..] {
+            [(Key::Int(0), width), (Key::Int(1), height)] => Ok(Size::from_sides(width, height)),
+            _ => Err(Unserved),
+        },
+        Value::Object { .. } => Err(Unserved),
+        text => {
+            *name = String::from_utf8_lossy(&text.to_php_string()).into_owned();
+            Ok(Size::Named(name))
+        }
     }
 }
 
@@ -876,35 +885,48 @@ pub(super) fn key_name(key: &Key) -> &[u8] {
     }
 }
 
-/// `post_type_supports()` of core's post types.
-fn post_type_supports(post_type: &[u8], feature: &[u8]) -> bool {
-    let features: &[&[u8]] = match post_type {
-        b"post" => &[
-            b"title",
-            b"editor",
-            b"author",
-            b"thumbnail",
-            b"excerpt",
-            b"trackbacks",
-            b"custom-fields",
-            b"comments",
-            b"revisions",
-            b"post-formats",
-        ],
-        b"page" => &[
-            b"title",
-            b"editor",
-            b"author",
-            b"thumbnail",
-            b"page-attributes",
-            b"custom-fields",
-            b"comments",
-            b"revisions",
-        ],
-        b"attachment" => &[b"title", b"author", b"comments"],
-        _ => &[],
+/// `text` between what comes before and after it; nothing for an `empty()`
+/// one.
+fn between(text: Vec<u8>, (before, after): (Option<Vec<u8>>, Option<Vec<u8>>)) -> Vec<u8> {
+    if text.is_empty() || text == b"0" {
+        return Vec::new();
+    }
+    [before.unwrap_or_default(), text, after.unwrap_or_default()].concat()
+}
+
+/// `post_type_supports()` of core's post types and an extension's.
+fn post_type_supports(site: &dyn Site, post_type: &[u8], feature: &[u8]) -> bool {
+    let features: &[u8] = match post_type {
+        b"post" => {
+            b"title editor author thumbnail excerpt trackbacks custom-fields comments revisions post-formats autosave"
+        }
+        b"page" => {
+            b"title editor author thumbnail page-attributes custom-fields comments revisions autosave"
+        }
+        b"attachment" => b"title author comments",
+        b"revision" => b"author",
+        b"nav_menu_item" | b"oembed_cache" | b"user_request" => b"title editor autosave",
+        b"custom_css" => b"title revisions",
+        b"customize_changeset" => b"title author",
+        b"wp_block" => b"title excerpt editor revisions custom-fields author autosave",
+        b"wp_template" | b"wp_template_part" => {
+            b"title slug excerpt editor revisions author autosave"
+        }
+        b"wp_global_styles" => b"title editor revisions",
+        b"wp_navigation" => b"title editor revisions autosave",
+        b"wp_font_family" | b"wp_font_face" => b"title",
+        _ => {
+            let own = registered(site, post_type);
+            return own.is_some_and(|own| own.supports.iter().any(|name| name == feature));
+        }
     };
-    features.contains(&feature)
+    features.split(|&b| b == b' ').any(|name| name == feature)
+}
+
+/// The post type an extension registered as `name`.
+fn registered<'a>(site: &'a dyn Site, name: &[u8]) -> Option<&'a crate::types::PostType> {
+    let mut types = site.post_types().iter();
+    types.find(|own| own.name.as_bytes() == name)
 }
 
 /// `get_the_tag_list( $before, $sep, $after )` of `post`: its tags
@@ -959,7 +981,9 @@ fn category_list(
     }
     let args: [&dyn std::any::Any; 2] = [&separator.to_vec(), &parents.to_vec()];
     // Of core's post types, only posts have categories.
-    if post.post_type != "post" {
+    let own = registered(site, post.post_type.as_bytes());
+    let has = own.is_some_and(|own| own.taxonomies.iter().any(|name| name == b"category"));
+    if post.post_type != "post" && !has {
         return Ok(apply_filters("the_category", Vec::new(), &args));
     }
     let categories = site.post_terms(post.id, "category");

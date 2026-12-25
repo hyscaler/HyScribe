@@ -3874,7 +3874,6 @@ async fn archive_and_category_tags_refuse_and_filter() {
             vec![("type", text("link"))],
             vec![("fields", text("count"))],
             vec![("nope", Value::Int(1))],
-            vec![("include", Value::Bool(true))],
         ] {
             assert_eq!(get("get_categories", vec![array(&bad)]), unserved);
         }
@@ -3884,6 +3883,7 @@ async fn archive_and_category_tags_refuse_and_filter() {
             get("get_categories", vec![args]).unwrap()
         };
         let one = hyscribe_phpser::json_decode(b"[1]").unwrap();
+        assert_eq!(ids(Value::Bool(true)), one);
         assert_eq!(ids(text("1, 2")), one);
         assert_eq!(ids(Value::Int(1)), one);
         assert_eq!(ids(Value::Array(vec![(Key::Int(0), Value::Int(1))])), one);
@@ -6705,7 +6705,7 @@ async fn page_links_follow_pretty_permalinks() {
     let calls = vec![print("the_posts_pagination", &[])];
     let answers = on_request(&site, request("/category/x/page/3/"), (true, true), calls).await;
     let link = |n: u64| match n {
-        1 => "http://127.0.0.1:8081/category/x/".to_string(),
+        1 => "http://127.0.0.1:8081/category/x".to_string(),
         n => format!("http://127.0.0.1:8081/category/x/page/{n}"),
     };
     let links = [
@@ -6771,15 +6771,16 @@ async fn page_links_follow_pretty_permalinks() {
     let pages = print("the_posts_pagination", &[]);
     let calls = vec![previous(), next, pages];
     let answers = on_request(&site, request("/"), (true, true), calls).await;
-    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
     assert_eq!(
-        answers,
+        answers[..2],
         [
             b"<a href=\"http://127.0.0.1:8081/index.php/page/2/\" >p</a>".to_vec(),
             b"<a href=\"http://127.0.0.1:8081/index.php/page/4/\" >n</a>".to_vec(),
-            unserved,
         ]
     );
+    let pages = String::from_utf8_lossy(&answers[2]);
+    assert!(pages.contains("href=\"http://127.0.0.1:8081/\">1</a>"));
+    assert!(pages.contains("href=\"http://127.0.0.1:8081/index.php/page/5/\">5</a>"));
 }
 
 /// `get_bloginfo( $show, $filter )` runs the display filters only for

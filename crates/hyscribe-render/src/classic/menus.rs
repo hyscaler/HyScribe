@@ -9,13 +9,14 @@ use hyscribe_phpser::{Key, Value, absint, parse_str};
 
 use super::{Classic, Scope, Unserved};
 use crate::archives::{ArchiveArgs, Format};
+use crate::blocks::is_pcre_space;
 use crate::pages::{get, list_pages, named, parse_args, text_of, wp_page_menu};
 use crate::template::Renderer;
 use crate::term_template::{TermArgs, keyed_terms};
 
 /// `wp_parse_args( $args )` of what a tag is given: an array or a query
 /// string.
-fn page_args(given: Option<&Value>) -> Result<Vec<(Key, Value)>, Unserved> {
+pub(super) fn page_args(given: Option<&Value>) -> Result<Vec<(Key, Value)>, Unserved> {
     match given {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(entries)) => Ok(entries.clone()),
@@ -170,7 +171,13 @@ impl Classic {
             return Err(Unserved);
         }
         let handed = Value::Array(args.clone());
-        let taxonomy = text_of(&args, "taxonomy");
+        let taxonomy = match get(&args, "taxonomy") {
+            Some(Value::Array(names)) => match &names[..] {
+                [(_, name)] => name.to_php_string(),
+                _ => return Err(Unserved),
+            },
+            _ => text_of(&args, "taxonomy"),
+        };
         let taxonomy =
             hyscribe_model::hooks::apply_filters("get_categories_taxonomy", taxonomy, &[&handed]);
         let taxonomy = String::from_utf8_lossy(&taxonomy).into_owned();
@@ -181,16 +188,18 @@ impl Classic {
             Some(b"names") => 2,
             Some(_) => return Err(Unserved),
         };
+        // `wp_parse_id_list()` of a list that is not `empty()`.
         let ids = |name: &str| -> Result<Vec<u64>, Unserved> {
             match get(&args, name) {
-                None | Some(Value::Null) => Ok(Vec::new()),
+                None => Ok(Vec::new()),
+                Some(Value::Object { .. }) => Err(Unserved),
+                Some(list) if list.is_empty() => Ok(Vec::new()),
                 Some(Value::Array(ids)) => Ok(ids.iter().map(|(_, id)| absint(id)).collect()),
-                Some(Value::String(list)) => Ok(list
-                    .split(|&b| b == b',')
+                Some(list) => Ok(list
+                    .to_php_string()
+                    .split(|&b| b == b',' || is_pcre_space(b))
                     .map(|id| absint(&Value::String(id.to_vec())))
                     .collect()),
-                Some(id @ Value::Int(_)) => Ok(vec![absint(id)]),
-                Some(_) => Err(Unserved),
             }
         };
         let parent = match get(&args, "parent") {
@@ -221,7 +230,9 @@ impl Classic {
         args.clear();
         let key = |name: &str| Key::String(name.as_bytes().to_vec());
         let int = |n: u64| Value::Int(n.cast_signed());
-        let terms = found.iter().enumerate().map(|(at, (_, term))| {
+        let terms = found.iter().enumerate().map(|(at, (kept, term))| {
+            // Whole terms keep the gaps of the ones dropped.
+            let at = if fields == 0 { *kept } else { at };
             let entry = match fields {
                 1 => int(term.id),
                 2 => text(&term.name),

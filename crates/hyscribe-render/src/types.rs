@@ -109,6 +109,12 @@ pub struct PostType {
     pub randomable: bool,
     /// `labels->name`.
     pub label: Vec<u8>,
+    /// `supports`: the features `add_post_type_support()` gets.
+    pub supports: Vec<Vec<u8>>,
+    /// `taxonomies`.
+    pub taxonomies: Vec<Vec<u8>>,
+    /// `description`.
+    pub description: Vec<u8>,
 }
 
 /// A taxonomy an extension registered.
@@ -234,6 +240,27 @@ fn labels(args: &[(Key, Value)], defaults: [&str; 2]) -> [Vec<u8>; 2] {
     ]
 }
 
+/// `WP_Post_Type::add_supports()`: the features `supports` names, keys where
+/// they have arguments; a title and an editor for none, nothing for `false`.
+fn supports(given: Option<&Value>) -> Vec<Vec<u8>> {
+    let mut features = match given {
+        Some(Value::Array(features)) if !features.is_empty() => features
+            .iter()
+            .map(|(key, value)| match value {
+                Value::Array(_) => key.to_php_string(),
+                feature => feature.to_php_string(),
+            })
+            .collect(),
+        Some(given) if !given.is_empty() || *given == Value::Bool(false) => Vec::new(),
+        _ => vec![b"title".to_vec(), b"editor".to_vec()],
+    };
+    // An editor saves by itself.
+    if features.iter().any(|feature| feature == b"editor") {
+        features.push(b"autosave".to_vec());
+    }
+    features
+}
+
 impl PostType {
     /// `register_post_type( $name, $args )`'s type on the front end.
     pub fn registered(name: &str, args: &Value) -> PostType {
@@ -289,6 +316,16 @@ impl PostType {
             }),
             randomable: truthy(args, "randomable", queryable && has_archive.is_some()),
             label,
+            supports: supports(given(args, "supports")),
+            description: given(args, "description")
+                .map(Value::to_php_string)
+                .unwrap_or_default(),
+            taxonomies: given(args, "taxonomies")
+                .and_then(Value::as_array)
+                .unwrap_or_default()
+                .iter()
+                .map(|(_, name)| name.to_php_string())
+                .collect(),
         }
     }
 

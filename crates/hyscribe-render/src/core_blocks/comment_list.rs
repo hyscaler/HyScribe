@@ -499,7 +499,8 @@ fn reply(
     let comment = &current.comment;
     let url = || comment_link_at(context, comment, current.link_page);
     let depth = usize::try_from(depth).unwrap_or(usize::MAX);
-    let link = reply_link_to(context, comment, (&below, depth, max_depth), &url);
+    let named = field("show_reply_to_text").is_some_and(|named| !named.is_empty());
+    let link = reply_link_to(context, comment, (&below, depth, max_depth, named), &url);
     Ok(link.map(|link| [&before[..], &link, &after].concat()))
 }
 

@@ -1707,4 +1707,8 @@ fn a_themes_hook_made_sensitive_is_withheld() {
     approve(&theme()).unwrap();
     let grants = approval(&theme()).unwrap().grants;
     assert!(grants.hook("login_head", true).is_ok());
+    // An approval gone since the theme was read approves nothing.
+    let found = theme();
+    fs::remove_file(folder.join(APPROVED)).unwrap();
+    assert_eq!(approval(&found), None);
 }

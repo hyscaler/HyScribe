@@ -2328,8 +2328,8 @@ pub mod uploads {
     /// `tmp_name` (SDK 0.9), kept in `folder` of the uploads folder, one of
     /// `[uploads] folders` or below it, or the media library's year and
     /// month folder when empty: PHP's array as JSON (`file` within the
-    /// uploads folder, `url`, `type`), or its `error` message. For the users
-    /// or visitors `[uploads] handle` names. It is `wp_handle_upload()` with
+    /// uploads folder, `url`, `type`), or its `error` message. A file kept is
+    /// moved, so a second call finds none. For the users or visitors `[uploads] handle` names. It is `wp_handle_upload()` with
     /// `test_form` off and checks no nonce: the extension verifies its own
     /// form's nonce before it calls, as the caller of PHP's function does. The
     /// `upload_mimes` and `wp_check_filetype_and_ext` filters of other plugins

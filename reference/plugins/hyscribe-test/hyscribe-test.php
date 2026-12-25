@@ -1896,15 +1896,27 @@ function hyscribe_test_bios() {
 // `media_handle_upload()`: `wp_handle_upload()`'s array (its `file` within
 // the uploads folder) as JSON, in the folder `ext_uploads` in `keep-folder`,
 // or `media_handle_upload()`'s attachment, its URL and its metadata, PHP's
-// error where it gives one; the uploads URL as %base% and the year and month
+// error where it gives one; `keep-twice` and `keep-media-twice` keep each
+// file twice, and a field of several files gives each of them; the uploads URL as %base% and the year and month
 // folder as %ym%/.
 function hyscribe_test_keep( $mode ) {
 	$dir    = wp_upload_dir();
 	$files  = array();
-	foreach ( $_FILES as $name => $file ) {
-		if ( is_array( $file ) && is_string( $file['tmp_name'] ) && '' !== $file['tmp_name'] ) {
+	$twice  = '-twice' === substr( $mode, -6 );
+	$add    = function ( $name, $file ) use ( &$add, &$files, $twice ) {
+		if ( is_array( $file['tmp_name'] ) ) {
+			foreach ( array_keys( $file['tmp_name'] ) as $key ) {
+				$add( $name . '-' . $key, array_combine( array_keys( $file ), array_column( $file, $key ) ) );
+			}
+		} elseif ( '' !== $file['tmp_name'] ) {
 			$files[ $name ] = $file;
+			if ( $twice ) {
+				$files[ $name . '-again' ] = $file;
+			}
 		}
+	};
+	foreach ( $_FILES as $name => $file ) {
+		$add( $name, $file );
 	}
 	if ( 'keep-forged' === $mode ) {
 		$forged = array( 'name' => 'x', 'type' => '', 'size' => 1, 'error' => 0 );
@@ -1945,7 +1957,7 @@ function hyscribe_test_keep( $mode ) {
 	unset( $GLOBALS['post'] );
 	$shown = array();
 	foreach ( $files as $name => $file ) {
-		if ( in_array( $mode, array( 'keep-media', 'keep-parent' ), true ) ) {
+		if ( in_array( $mode, array( 'keep-media', 'keep-parent', 'keep-media-twice' ), true ) ) {
 			$_FILES[ $name ] = $file;
 			$id              = media_handle_upload( $name, 'keep-parent' === $mode ? 1 : 0 );
 			if ( is_wp_error( $id ) ) {
@@ -1989,7 +2001,7 @@ add_filter(
 		if ( 'context' === get_option( 'ext_hooks' ) ) {
 			return array_merge( $classes, $hyscribe_test_context() );
 		}
-		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged', 'keep-sideload', 'keep-sideload-filtered' ), true ) ) {
+		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged', 'keep-sideload', 'keep-sideload-filtered', 'keep-twice', 'keep-media-twice' ), true ) ) {
 			$classes[] = 'ext-kept-' . hyscribe_test_keep( get_option( 'ext_hooks' ) );
 			return $classes;
 		}

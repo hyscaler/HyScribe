@@ -8,7 +8,8 @@
 # body tag what `wp_handle_upload()` (`keep`, in a folder of its own in
 # `keep-folder`) or `media_handle_upload()` (`keep-media`) answered for each
 # file: its array as JSON, its attachment's URL and metadata, or PHP's error
-# (`keep-forged`: a name of no uploaded file; `keep-sideload` and
+# (`keep-forged`: a name of no uploaded file; `keep-twice` and
+# `keep-media-twice`: each file kept twice; `keep-sideload` and
 # `keep-sideload-filtered`: `wp_handle_sideload()`, the second with a
 # prefilter), the uploads URL as %base% and
 # the year and month folder as %ym%/. Into
@@ -101,5 +102,16 @@ part file-2 old.txt text/plain "$(text 'Renamed notes.')"
 send keep-sideload-filtered
 part file-1 side.txt text/plain "$(text 'Sideloaded notes.')"
 send keep-sideload
+# A file kept is moved: the second call finds none.
+part file-1 twice.txt text/plain "$(text 'Kept twice.')"
+send keep-twice
+part file-1 twice.txt text/plain "$(text 'Kept twice.')"
+send keep-media-twice
+# A field of several files, and one of a deeper name.
+part 'photos[]' one.txt text/plain "$(text 'First of a field.')"
+part 'photos[]' shell.php application/x-php "$(text '<?php echo 1;')"
+part 'photos[]' two.txt text/plain "$(text 'Third of a field.')"
+part 'deep[a][b]' three.txt text/plain "$(text 'Below two names.')"
+send keep
 rm -f "$PNG" "$TMP.t"
 wc -l "$OUT"

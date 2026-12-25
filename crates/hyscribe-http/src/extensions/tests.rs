@@ -3167,15 +3167,18 @@ async fn the_files_an_extension_keeps_are_its_site_s() {
     let (_, live) = scratch(Theme::new(true), Some(placing)).await;
     live.7.set((
         Default::default(),
-        vec![("tmp1".into(), Bytes::from("a,b\n"))],
+        vec![
+            ("tmp1".into(), Bytes::from("a,b\n")),
+            ("tmp2".into(), Bytes::from("c\n")),
+        ],
     ));
     let calls = vec![
         KeptCall::Append("logs".into(), "a.log".into(), b"one".to_vec(), false),
         KeptCall::Append("logs".into(), "a.log".into(), b"two".to_vec(), false),
         KeptCall::Read("logs".into(), "a.log".into(), 2, 3),
         KeptCall::Take("logs".into(), "in.csv".into(), "tmp1".into()),
-        KeptCall::Take("logs".into(), "in.csv".into(), "tmp1".into()),
-        KeptCall::Take("logs".into(), "x.csv".into(), "tmp9".into()),
+        KeptCall::Take("logs".into(), "in.csv".into(), "tmp2".into()),
+        KeptCall::Take("logs".into(), "x.csv".into(), "tmp1".into()),
         KeptCall::Read("logs".into(), "none".into(), 0, 1),
         KeptCall::Remove("logs".into(), "a.log".into()),
         KeptCall::Remove("logs".into(), "a.log".into()),
@@ -3361,6 +3364,19 @@ fn a_file_is_found_by_its_tmp_name() {
     assert_eq!(found("t2"), Some((b"b".to_vec(), Vec::new())));
     assert_eq!(found("t3"), None);
     assert_eq!(sent_entry(&Value::Null, "t1"), None);
+    // `h[]` and `i[a][b]`, each part an array of its own, and one whose
+    // `name` has another shape.
+    let nested = b"h[name][]=c&h[name][]=d&h[type][]=x&h[type][]=y&h[tmp_name][]=t4&h[tmp_name][]=t5&i[name][a][b]=e&i[type][a][b]=z&i[tmp_name][a][b]=t6&j[name]=f&j[tmp_name][a]=t7";
+    let files = hyscribe_phpser::parse_str(nested);
+    for (tmp, name, kind) in [
+        ("t4", "c", "x"),
+        ("t5", "d", "y"),
+        ("t6", "e", "z"),
+        ("t7", "", ""),
+    ] {
+        let expected = Some((name.as_bytes().to_vec(), kind.as_bytes().to_vec()));
+        assert_eq!(sent_entry(&files, tmp), expected, "{tmp}");
+    }
 }
 
 /// Without a request's site, a file of it is kept nowhere.

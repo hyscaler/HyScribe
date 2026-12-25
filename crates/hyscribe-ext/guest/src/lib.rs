@@ -1784,6 +1784,8 @@ fn body_class(args: Vec<Value>) -> Answer {
                     | "keep-parent"
                     | "keep-forged"
                     | "keep-repeat"
+                    | "keep-twice"
+                    | "keep-media-twice"
                     | "keep-sideload"
                     | "keep-sideload-filtered"
             ) {
@@ -4736,11 +4738,13 @@ fn keep(mode: &str) -> String {
         kept = vec!["/etc/passwd", "hyscribe-upload-9"];
     } else if mode == "keep-repeat" {
         kept = kept.repeat(9);
+    } else if mode.ends_with("-twice") {
+        kept = kept.into_iter().flat_map(|tmp| [tmp, tmp]).collect();
     }
     let shown: Vec<String> = kept
         .into_iter()
         .map(|tmp| match mode {
-            "keep-media" | "keep-parent" => {
+            "keep-media" | "keep-parent" | "keep-media-twice" => {
                 let parent = u64::from(mode == "keep-parent");
                 match uploads::media_handle_upload(tmp, parent) {
                     Ok(Ok(id)) => {
@@ -4752,7 +4756,7 @@ fn keep(mode: &str) -> String {
                     Err(error) => format!("sdk {error:?}"),
                 }
             }
-            "keep-sideload" | "keep-sideload-filtered" => {
+            "keep-sideload" | "keep-sideload-filtered" | "keep-repeat" => {
                 let name = file_field(&files, tmp, "name");
                 let bytes = superglobals::uploaded(tmp).unwrap_or_default();
                 match uploads::sideload("ext_uploads", &name, &bytes) {

@@ -162,7 +162,7 @@ async fn files_of_a_request_are_kept_as_php_keeps_them() {
         }
         assert_eq!(kept, tag, "{state}");
     }
-    assert_eq!(posted, 11);
+    assert_eq!(posted, 14);
     let files = files_below(&dir.path().join("uploads"));
     let named = |name: &str| files.iter().any(|file| file.ends_with(name));
     for name in [
@@ -287,7 +287,7 @@ async fn a_request_keeps_at_most_so_many_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let (site, _, _plugins, _, writer) = active(dir.path(), MANIFEST).await;
     hooks(&writer, "keep-repeat").await;
-    // Nine keeps of a file at its limit: eight reach 16 MiB, the ninth is over.
+    // Nine keeps of a file's bytes at its limit: eight reach 16 MiB, the ninth is over.
     // Text of more than 1 MiB is not recognised, a PDF of any size is.
     let mut big = b"%PDF-1.4\n".to_vec();
     big.resize(2 << 20, b'a');

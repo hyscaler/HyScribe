@@ -29,18 +29,25 @@ pub(crate) enum Put {
 
 /// The files and bytes of `granted`'s folders below `dir` that are of the
 /// types written, a plain file each, and the size of `target`'s file there
-/// if it is one: at most [`MAX_FILES`] files are looked at in each.
+/// if it is one. Every entry is looked at, so other files cannot hide the
+/// public ones; `None` when a folder holds more than [`MAX_ENTRIES`] entries,
+/// more than the count can answer for.
 fn usage(
     dir: &std::path::Path,
     granted: &[String],
     target: &std::path::Path,
-) -> (usize, u64, Option<u64>) {
+) -> Option<(usize, u64, Option<u64>)> {
     let (mut files, mut bytes, mut own) = (0, 0, None);
     for folder in granted {
         let Ok(entries) = std::fs::read_dir(dir.join(folder)) else {
             continue;
         };
-        for entry in entries.flatten().take(MAX_FILES + 1) {
+        let mut seen = 0;
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > MAX_ENTRIES {
+                return None;
+            }
             let name = entry.file_name().to_string_lossy().into_owned();
             let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
             let meta = std::fs::symlink_metadata(entry.path());
@@ -57,8 +64,11 @@ fn usage(
             }
         }
     }
-    (files, bytes, own)
+    Some((files, bytes, own))
 }
+
+/// The most entries of a folder the count looks through.
+const MAX_ENTRIES: usize = 10_000;
 
 impl Uploads {
     /// `bytes` as the file `name` of `folder`, one of `granted`: replacing
@@ -85,7 +95,9 @@ impl Uploads {
                 return Ok(Put::Same);
             }
         }
-        let (files, total, own) = usage(local.dir(), granted, &target);
+        let Some((files, total, own)) = usage(local.dir(), granted, &target) else {
+            return Ok(Put::Full("a folder holds too many files to count"));
+        };
         if files - usize::from(own.is_some()) >= MAX_FILES {
             return Ok(Put::Full(
                 "the extension keeps as many public files as it may",

@@ -4059,8 +4059,15 @@ fn author_meta_follows_its_arguments_and_filters() {
         default_headers: &[],
         mods: &|_, default| Ok(default),
     };
-    let got = |args: &[Value]| classic().get(&scope, "get_the_author_meta", args);
-    let printed = |args: &[Value]| classic().print(&scope, ("the_author_meta", args));
+    // The tags read `$authordata`, which the loop's first post sets up;
+    // outside a loop PHP answers the empty string.
+    let page = || {
+        let mut page = classic();
+        page.the_post();
+        page
+    };
+    let got = |args: &[Value]| page().get(&scope, "get_the_author_meta", args);
+    let printed = |args: &[Value]| page().print(&scope, ("the_author_meta", args));
     assert_eq!(got(&[text("description")]), Ok(text("Bio one")));
     assert_eq!(
         got(&[text("description"), Value::Bool(false)]),

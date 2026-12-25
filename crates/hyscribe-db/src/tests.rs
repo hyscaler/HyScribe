@@ -367,6 +367,7 @@ async fn posts_match_grouped_clauses() {
     let post = PostQuery {
         post_types: vec!["post".into()],
         include: Some(vec![1]),
+        limit: 10,
         ..PostQuery::default()
     };
     let dates = db.posts(&post).await.unwrap();
@@ -3199,6 +3200,9 @@ fn mysql_only(sql: &str) -> Option<&'static str> {
         "MINUTE",
         "SECOND",
         "WEEK",
+        "DAYOFYEAR",
+        "DAYOFWEEK",
+        "WEEKDAY",
         "DATE_SUB",
         "DATE_ADD",
         "DATE_FORMAT",

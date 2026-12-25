@@ -138,7 +138,7 @@ fn post_format(site: &dyn Site, id: u64) -> Vec<u8> {
 
 /// Core's taxonomies of a post type `get_post_class()` reads, public ones
 /// only: those of posts, and those an extension's type names.
-fn taxonomies(site: &dyn Site, post_type: &str) -> impl Iterator<Item = &'static str> {
+fn taxonomies<'a>(site: &'a dyn Site, post_type: &str) -> impl Iterator<Item = &'a str> + 'a {
     let own = site.post_types().iter().rfind(|own| own.name == post_type);
     let named = move |name: &str| {
         let own = own.map_or(&[][..], |own| &own.taxonomies);

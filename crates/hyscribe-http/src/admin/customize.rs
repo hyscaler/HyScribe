@@ -204,14 +204,10 @@ fn bloginfo_display(name: &str) -> String {
     hyscribe_kses::esc_html(&hyscribe_render::formatting::convert_chars(&text))
 }
 
-/// `$_SERVER['REQUEST_URI']` of the screen.
+/// `$_SERVER['REQUEST_URI']` of the screen, which is only asked for where the
+/// request names a changeset and so has a query.
 fn request_uri(query: &str) -> Vec<u8> {
-    let mut uri = b"/hs-admin/customize".to_vec();
-    if !query.is_empty() {
-        uri.push(b'?');
-        uri.extend(query.as_bytes());
-    }
-    uri
+    [b"/hs-admin/customize?".as_slice(), query.as_bytes()].concat()
 }
 
 /// `wp_validate_redirect( sanitize_url( $url ), $fallback )`.

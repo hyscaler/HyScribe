@@ -562,9 +562,14 @@ impl RenderSite for Reads<'_> {
         post: &Post,
         previous: bool,
         terms: Option<(&str, &[u64])>,
+        excluded: &[u64],
         statuses: &[StatusFilter],
     ) -> Option<Post> {
-        self.wait(self.site.db.adjacent_post(post, previous, terms, statuses))
+        let found = self
+            .site
+            .db
+            .adjacent_post(post, previous, terms, excluded, statuses);
+        self.wait(found)
     }
 
     fn comments(&self, post_id: u64) -> Vec<Comment> {

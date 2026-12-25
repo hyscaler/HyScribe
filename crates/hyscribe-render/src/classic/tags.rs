@@ -15,8 +15,7 @@ use super::inline_script::inline_script_tag;
 use super::navigation::paginate_links_tag;
 use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
-use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
-use crate::content::wp_link_pages;
+use crate::attachment::{ImageOptions, wp_get_attachment_image};
 use crate::core_blocks::comment_list::{self, Callbacks};
 use crate::core_blocks::{
     Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
@@ -25,12 +24,36 @@ use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, wptexturize};
 use crate::global::{Global, publishing};
 use crate::media::Loading;
 use crate::permalinks::{Permalinks, author_posts_url, feed_link, permalink, term_link};
-use crate::post::{post_class, the_title};
+use crate::post::the_title;
 use crate::site::{Archive, Request, Site};
 use crate::template::Renderer;
 use crate::title::archive_title;
 
 /// The post types whose edit screen is `post.php`.
+/// `get_attachment_template()` finds a file in the theme for the attachment
+/// page asked: the template loader then takes `prepend_attachment()` off
+/// `the_content`.
+fn has_attachment_template(scope: &Scope<'_>) -> bool {
+    let request = scope.request;
+    if !request.attachment {
+        return false;
+    }
+    let Some(post) = scope.site.post(request.queried_object_id) else {
+        return (scope.has_template)("attachment.php");
+    };
+    let (kind, subtype) = post
+        .mime_type
+        .split_once('/')
+        .unwrap_or((&post.mime_type, ""));
+    let mut files = Vec::new();
+    if !subtype.is_empty() {
+        files.push(format!("{kind}-{subtype}.php"));
+        files.push(format!("{subtype}.php"));
+    }
+    files.extend([format!("{kind}.php"), "attachment.php".to_string()]);
+    files.iter().any(|file| (scope.has_template)(file))
+}
+
 const EDITED: [&str; 3] = ["post", "page", "attachment"];
 
 impl Classic {
@@ -74,8 +97,10 @@ impl Classic {
         renderer.context.loading = self.loop_loading();
         renderer.autop_restored = self.autop_restored;
         renderer.unique_id = self.unique_id;
+        renderer.gallery_instances = self.gallery_instances;
         renderer.nav_printed = self.printed.clone();
         renderer.without_theme_json = !scope.theme_json;
+        renderer.attachment_template = has_attachment_template(scope);
         renderer
     }
 
@@ -151,6 +176,7 @@ impl Classic {
     pub(super) fn kept(&mut self, renderer: &Renderer<'_>) {
         self.autop_restored = renderer.autop_restored;
         self.unique_id = renderer.unique_id;
+        self.gallery_instances = renderer.gallery_instances;
         self.printed = renderer.nav_printed.clone();
         // Only the core blocks' own: the loaded block theme's `-theme`
         // handles and its blocks' stylesheets are not a classic theme's.
@@ -179,11 +205,11 @@ impl Classic {
     /// The conditional tags of the global post.
     pub(super) fn is_post(
         &self,
-        site: &dyn Site,
-        request: &Request,
+        scope: &Scope<'_>,
         name: &str,
         args: &[Value],
     ) -> Result<bool, Unserved> {
+        let (site, request) = (scope.site, scope.request);
         if name == "post_type_supports" {
             return match args {
                 [post_type, feature] => Ok(post_type_supports(
@@ -192,6 +218,9 @@ impl Classic {
                 )),
                 _ => Err(Unserved),
             };
+        }
+        if let Some(answer) = self.post_conditional(scope, name, args)? {
+            return Ok(answer);
         }
         // The global post's only: a post given is not ported.
         if !args.iter().all(Value::is_empty) {
@@ -202,16 +231,8 @@ impl Classic {
         }
         let post = self.needs_post(request)?;
         Ok(match name {
-            "has_post_thumbnail" => {
-                let has = post_thumbnail_id(site, Some(post.id)) != 0;
-                apply_filters("has_post_thumbnail", has, &[&(post.id as i64)])
-            }
             "has_tag" => !site.post_terms(post.id, "post_tag").is_empty(),
             "has_category" => !site.post_terms(post.id, "category").is_empty(),
-            "pings_open" => {
-                let open = post.ping_status == "open";
-                apply_filters("pings_open", open, &[&(post.id as i64)])
-            }
             "comments_open" => {
                 let option = |name: &str| site.option(name).unwrap_or_default();
                 let close = (
@@ -260,24 +281,7 @@ impl Classic {
             ("the_permalink", 0) => esc_url(&permalink(site, self.needs_post(request)?)),
             ("post_class", 0 | 1) => {
                 let post = self.needs_post(request)?;
-                let given = match args.first() {
-                    Some(Value::Array(classes)) => {
-                        let classes = classes.iter().map(|(_, class)| class.to_php_string());
-                        classes.collect::<Vec<_>>().join(&b' ')
-                    }
-                    Some(class) => class.to_php_string(),
-                    None => Vec::new(),
-                };
-                let given = String::from_utf8_lossy(&given);
-                let mut classes = post_class(site, Some(request), &given, post);
-                // Only a theme that supports thumbnails marks a post with one.
-                let marked = given.split_whitespace().any(|c| c == "has-post-thumbnail");
-                if !(scope.supports)("post-thumbnails") && !marked {
-                    let kept = classes
-                        .split(|&b| b == b' ')
-                        .filter(|c| *c != b"has-post-thumbnail");
-                    classes = kept.collect::<Vec<_>>().join(&b' ');
-                }
+                let classes = self.classes(scope, post, args.first());
                 [&b"class=\""[..], esc_attr(&classes).as_bytes(), b"\""].concat()
             }
             ("the_content", 0) => {
@@ -294,9 +298,9 @@ impl Classic {
                 self.kept(&renderer);
                 excerpt
             }
-            ("wp_link_pages", 0) => {
-                let post = self.needs_post(request)?;
-                wp_link_pages(&self.renderer(scope, post), post)
+            ("wp_link_pages", 0..=1) => {
+                let (html, echo) = self.link_pages(scope, args.first())?;
+                if echo { html } else { Vec::new() }
             }
             ("the_tags", 0..=3) => {
                 let post = self.needs_post(request)?;
@@ -313,7 +317,8 @@ impl Classic {
                     .first()
                     .map_or(b"post-thumbnail".to_vec(), Value::to_php_string);
                 let attr = args.get(1).cloned().unwrap_or(Value::String(Vec::new()));
-                self.post_thumbnail(scope, &String::from_utf8_lossy(&size), &attr)?
+                let post = self.needs_post(request)?;
+                self.post_thumbnail(scope, post, &String::from_utf8_lossy(&size), &attr)?
             }
             ("comments_template", 0) => {
                 self.comments_template(scope)?;
@@ -481,6 +486,9 @@ impl Classic {
                 if let Some(printed) = self.header_print(scope, name, args) {
                     return printed;
                 }
+                if let Some(printed) = self.print_post_tag(scope, name, args)? {
+                    return Ok(printed);
+                }
                 return self
                     .get(scope, name, args)
                     .map(|value| value.to_php_string());
@@ -509,23 +517,14 @@ impl Classic {
             }
             ("home_url", []) => string(home_url(site, b"")),
             ("home_url", [Value::String(path)]) => string(home_url(site, path)),
-            ("get_the_ID", []) => self
+            ("get_the_ID" | "the_ID", []) => self
                 .post(request)
                 .map_or(Value::Bool(false), |post| Value::Int(post.id as i64)),
-            ("get_the_title", []) => string(the_title(self.needs_post(request)?)),
             ("comments_template", []) => self.comments_template(scope)?,
             ("get_avatar", [_, ..]) if args.len() <= 5 => self.avatar(scope, args)?,
             ("get_search_form", [] | [_]) => self.search_form(scope, args.first())?.0,
             ("get_edit_post_link", []) => self.edit_link(scope)?.map_or(Value::Null, string),
-            ("get_permalink", []) => string(permalink(site, self.needs_post(request)?)),
             ("get_post_type", []) => string(self.needs_post(request)?.post_type.clone().into()),
-            ("get_the_post_thumbnail", [] | [Value::Null] | [Value::Null, _]) => {
-                let size = args
-                    .get(1)
-                    .map_or(b"post-thumbnail".to_vec(), Value::to_php_string);
-                let attr = Value::String(Vec::new());
-                string(self.post_thumbnail(scope, &String::from_utf8_lossy(&size), &attr)?)
-            }
             ("get_search_query", [] | [_]) => {
                 let query = apply_filters("get_search_query", request.search_query.clone(), &[]);
                 match args.first() {
@@ -557,10 +556,6 @@ impl Classic {
                 let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();
                 string(category_list(site, post, (&text(0), &text(1)))?)
             }
-            ("get_the_date", [] | [_]) => match self.post(request) {
-                Some(post) => self.the_date(scope, post, args.first())?,
-                None => Value::Bool(false),
-            },
             ("get_the_author", []) => {
                 let user = self.author(site, request);
                 let name = user.map(|user| user.display_name).unwrap_or_default();
@@ -661,9 +656,12 @@ impl Classic {
                 string(self.privacy_policy_link(scope, args))
             }
             _ => {
-                return match self.header_get(scope, name, args) {
-                    Some(answer) => answer,
-                    None => text_tag(name, args).unwrap_or(Err(Unserved)),
+                return match self.post_tag(scope, name, args) {
+                    Err(Unserved) => match self.header_get(scope, name, args) {
+                        Some(answer) => answer,
+                        None => text_tag(name, args).unwrap_or(Err(Unserved)),
+                    },
+                    answered => answered,
                 };
             }
         })
@@ -783,36 +781,6 @@ impl Classic {
         Ok(apply_filters(&hook, value, &args))
     }
 
-    /// `get_the_date( $format )` of `post`: `get_post_time()` in the site's
-    /// zone, the `date_format` option for an `empty()` format; a Unix time
-    /// (`U` or `G`) is not ported.
-    fn the_date(
-        &self,
-        scope: &Scope<'_>,
-        post: &Post,
-        format: Option<&Value>,
-    ) -> Result<Value, Unserved> {
-        let given = format.map(Value::to_php_string).unwrap_or_default();
-        let format = match format.filter(|format| !format.is_empty()) {
-            Some(_) => given.clone(),
-            None => scope.site.option("date_format").unwrap_or_default(),
-        };
-        if format == b"U" || format == b"G" {
-            return Err(Unserved);
-        }
-        let stored = post.date.as_str();
-        if stored.is_empty() || stored == "0000-00-00 00:00:00" {
-            return Ok(Value::Bool(false));
-        }
-        let zone = self.renderer(scope, post).context.zone();
-        let format = String::from_utf8_lossy(&format).into_owned();
-        let formatted = crate::date::format(&format, stored, zone).into_bytes();
-        let args: [&dyn std::any::Any; 2] = [&format, &false];
-        let time = Value::String(apply_filters("get_post_time", formatted, &args));
-        let args: [&dyn std::any::Any; 2] = [&given, &(post.id as i64)];
-        Ok(apply_filters("get_the_date", time, &args))
-    }
-
     /// `get_the_archive_title()`: `Archives` outside an archive.
     fn archive_title(&self, scope: &Scope<'_>) -> Vec<u8> {
         let request = scope.request;
@@ -835,12 +803,13 @@ impl Classic {
         archive_title(archive, posted, zone, &date_format, true)
     }
 
-    /// `get_the_post_thumbnail( null, $size, $attr )` of the global post:
+    /// `get_the_post_thumbnail( $post, $size, $attr )`:
     /// `attr` an array or an empty string; a `width`, `height` or
     /// `decoding` in it is not ported.
-    fn post_thumbnail(
+    pub(super) fn post_thumbnail(
         &self,
         scope: &Scope<'_>,
+        post: &Post,
         size: &str,
         attr: &Value,
     ) -> Result<Vec<u8>, Unserved> {
@@ -861,9 +830,8 @@ impl Classic {
             .iter()
             .map(|(name, value)| (name.as_str(), value.clone()))
             .collect();
-        let post = self.needs_post(scope.request)?;
         let id = post.id as i64;
-        let thumbnail = post_thumbnail_id(scope.site, Some(post.id));
+        let thumbnail = self.thumbnail_id(scope, post);
         let size = apply_filters("post_thumbnail_size", size.to_string(), &[&id]);
         let html = if thumbnail == 0 {
             Vec::new()

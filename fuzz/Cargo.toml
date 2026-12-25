@@ -198,6 +198,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "term_ids"
+path = "fuzz_targets/term_ids.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "shortcodes"
 path = "fuzz_targets/shortcodes.rs"
 test = false

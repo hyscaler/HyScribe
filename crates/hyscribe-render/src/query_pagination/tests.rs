@@ -3,6 +3,7 @@
 use hyscribe_phpser::{Value, json_decode, parse_str};
 use hyscribe_testkit::unhex;
 
+use super::{MAX_PAGE_LINKS, Step, page_numbers, steps};
 use crate::fixture::DefaultInstall;
 use crate::site::Request;
 use crate::template::render_content;
@@ -311,4 +312,65 @@ fn pretty_page_links_follow_the_structure_s_slash() {
             "{page}"
         );
     }
+}
+
+/// The numbers of `1..=total` as `paginate_links()`'s loop prints them, dots
+/// as 0.
+fn looped(total: i64, current: i64, (end, mid, all): (i64, i64, bool)) -> Vec<i64> {
+    let (mut printed, mut dots) = (Vec::new(), false);
+    for n in 1..=total {
+        let near = current != 0 && (current - mid..=current + mid).contains(&n);
+        if n == current || all || n <= end || near || n > total - end {
+            printed.push(n);
+            dots = true;
+        } else if dots {
+            printed.push(0);
+            dots = false;
+        }
+    }
+    printed
+}
+
+#[test]
+fn the_steps_are_those_of_the_loop() {
+    let numbers = |steps: Vec<Step>| -> Vec<i64> {
+        let number = |step| match step {
+            Step::Page(n) => n,
+            Step::Dots => 0,
+        };
+        steps.into_iter().map(number).collect()
+    };
+    for total in 0..=12 {
+        for current in -2..=15 {
+            for (end, mid) in (1..=4).flat_map(|end| (0..=4).map(move |mid| (end, mid))) {
+                for all in [false, true] {
+                    let sizes = (end, mid, all);
+                    assert_eq!(
+                        numbers(steps(total, current, sizes).unwrap()),
+                        looped(total, current, sizes),
+                        "{total} pages at {current}, {sizes:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(
+        steps(MAX_PAGE_LINKS, 1, (1, 1, true)).unwrap().len(),
+        100_000
+    );
+    assert!(steps(MAX_PAGE_LINKS + 1, 1, (1, 1, true)).is_none());
+}
+
+/// A huge total and a block's own huge middle size cost no more than the
+/// links they print.
+#[test]
+fn page_numbers_are_bounded() {
+    let href = |n: u64| n.to_string().into_bytes();
+    let few = page_numbers(u64::MAX, 3, 1, href);
+    let few = String::from_utf8(few).unwrap();
+    assert_eq!(few.lines().count(), 6, "{few}");
+    assert!(few.contains(">3</span>") && few.contains(">9,223,372,036,854,775,807</a>"));
+    let many = page_numbers(u64::MAX, 1 << 40, u64::MAX, href);
+    let lines = many.split(|byte| *byte == b'\n').count();
+    assert_eq!(lines, 2 * 33_333 + 1 + 4);
 }

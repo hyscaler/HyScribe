@@ -26,16 +26,20 @@ mod archives;
 mod comment_tags;
 mod header;
 mod inline_script;
+mod media;
 mod menus;
 mod mods;
 mod navigation;
+mod posts;
 mod search_form;
 mod session;
 mod sidebars;
 mod tags;
+mod terms;
 mod text;
 
 pub use mods::Mods;
+pub use posts::split_term_ids;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
 pub use text::{TEXT_TAGS, text_tag};
@@ -96,6 +100,9 @@ pub struct Classic {
     comments: Option<crate::core_blocks::Thread>,
     /// The last number `wp_unique_id()` gave out, in the page's blocks too.
     unique_id: u64,
+    /// The galleries the page has made, numbered `gallery-N` as PHP's
+    /// static counter does.
+    gallery_instances: u64,
     /// Whether the template has called `wp_body_open()`.
     body_opened: bool,
     /// The core blocks' styles the content enqueued, in order.
@@ -116,6 +123,7 @@ impl Classic {
             autop_restored: false,
             comments: None,
             unique_id: 0,
+            gallery_instances: 0,
             body_opened: false,
             block_styles: Vec::new(),
         }
@@ -267,7 +275,7 @@ impl Classic {
                 [index] => sidebars::is_active_sidebar(site, index),
                 _ => return Err(Unserved),
             },
-            _ => return self.is_post(site, request, name, args),
+            _ => return self.is_post(scope, name, args),
         };
         Ok(answer)
     }
@@ -303,15 +311,6 @@ impl Classic {
                 let unlink = supports("custom-logo/unlink-homepage-logo");
                 custom_logo((site, request), (theme.1, unlink), &self.loading, &options)
             }
-            // The queried post's excerpt, the one field and post served.
-            "get_post_field" => match args {
-                [field, id] if field.to_php_string() == b"post_excerpt" => {
-                    let post = request.posts.first().filter(|_| request.singular);
-                    let post = post.filter(|post| id.to_int() == post.id as i64);
-                    post.ok_or(Unserved)?.excerpt.clone()
-                }
-                _ => return Err(Unserved),
-            },
             "wp_strip_all_tags" => match args {
                 [text] => hyscribe_kses::wp_strip_all_tags(&text.to_php_string(), false),
                 _ => return Err(Unserved),

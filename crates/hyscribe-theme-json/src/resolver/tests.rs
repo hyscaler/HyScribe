@@ -276,6 +276,8 @@ fn the_theme_json_data_filters_replace_a_layer() {
         hyscribe_testkit::hooks::recorded(&[("wp_theme_json_data_theme", changed)], || {
             theme_data(&sources, &|_| Value::Bool(false), &mut blocks)
         });
-    assert_eq!(fired.len(), 1);
+    // `get_theme_data()` asks twice, over the theme's own data each time.
+    assert_eq!(fired.len(), 2);
+    assert_eq!(fired[0].1, fired[1].1);
     assert_ne!(after, before);
 }

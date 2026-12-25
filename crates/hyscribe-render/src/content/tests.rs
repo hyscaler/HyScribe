@@ -128,7 +128,11 @@ fn post_content_matches_php() {
                 let (state, row, php) = (field(), field(), field());
                 let (site, request) = case(&state, &row);
                 let renderer = Renderer::new(&theme, &site, &request);
-                (get_the_content(&renderer, &site.post, true), php, row)
+                (
+                    get_the_content(&renderer, &site.post, None, false),
+                    php,
+                    row,
+                )
             }
             _ => continue,
         };

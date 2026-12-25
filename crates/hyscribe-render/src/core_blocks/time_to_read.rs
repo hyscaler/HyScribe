@@ -19,7 +19,7 @@ impl Renderer<'_> {
             .context
             .site
             .post(id)
-            .map(|post| crate::content::get_the_content(self, &post, true))
+            .map(|post| crate::content::get_the_content(self, &post, None, false))
             .unwrap_or_default();
         let parsed = block.attrs.as_deref().unwrap_or_default();
         render(&self.context, "core/post-time-to-read", parsed, &content).unwrap_or_default()

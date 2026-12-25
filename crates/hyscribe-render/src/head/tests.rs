@@ -1938,3 +1938,61 @@ fn resource_hints_follow_core_s_callback() {
     let off: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(HintsOff);
     assert!(hyscribe_model::hooks::scoped(&off, hints::resource_hints).is_empty());
 }
+
+/// The fixture with an Additional CSS post.
+struct Css(Options, Vec<u8>);
+
+impl Site for Css {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.0.post(id)
+    }
+    fn post_terms(&self, id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.0.post_terms(id, taxonomy)
+    }
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        self.0.post_meta(id, key)
+    }
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        self.0.query(query)
+    }
+    fn custom_css_post(&self, _: &str) -> Vec<u8> {
+        self.1.clone()
+    }
+}
+
+/// A block theme's `wp_head` asks for the Additional CSS once, on
+/// `wp_enqueue_scripts` and not again where the styles are printed, and
+/// prints it in its global styles, ahead of the global styles' own custom CSS.
+#[test]
+fn a_block_theme_asks_for_the_additional_css_once() {
+    let site = Css(oracle_site(), b" \n.traced{color:red}\n ".to_vec());
+    let theme = crate::theme::twentytwentyfive();
+    let request = site.0.base.request("p=1");
+    let marked = [(
+        "wp_get_custom_css",
+        Value::String(b".traced{color:red}".to_vec()),
+    )];
+    let (head, fired) = hyscribe_testkit::hooks::recorded(&marked, || {
+        String::from_utf8(wp_head(
+            &theme,
+            &site,
+            &request,
+            &Assets::default(),
+            &DocumentTitle::of_site("T"),
+        ))
+        .unwrap()
+    });
+    assert_eq!(fired.len(), 1);
+    assert_eq!(
+        fired[0].2,
+        vec![Value::String(b"twentytwentyfive".to_vec())]
+    );
+    assert!(head.contains("\n.traced{color:red}"), "{head}");
+    assert!(!head.contains("wp-custom-css"));
+}

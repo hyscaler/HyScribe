@@ -14,7 +14,8 @@ use hyscribe_phpser::{Key, Value, json_encode, lookup};
 use hyscribe_testkit::fixture_database;
 
 use super::{
-    Firing, Job, do_action, do_action_around, do_action_at, firing, redacted, run_in_firing_write,
+    Firing, Job, do_action, do_action_around, do_action_at, do_action_between, firing, redacted,
+    run_in_firing_write,
 };
 
 use crate::comments::{
@@ -1773,4 +1774,40 @@ async fn actions_nobody_hooks_are_counted() {
     })
     .await;
     assert_eq!(*log.lock().unwrap(), ["plain", "at", "among", "printing"]);
+}
+
+/// Counts the actions no callback is attached to, as `did_action()` does.
+struct Counting(std::sync::Mutex<Vec<String>>);
+
+impl Dispatch for Counting {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn counted(&self, hook: &str, _: &[Value]) {
+        self.0.lock().unwrap().push(hook.to_string());
+    }
+}
+
+/// An action with core callbacks, fired in parts with no extension on it,
+/// counts once: in the part that starts at the lowest priority.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_split_action_with_no_callback_counts_in_its_first_part() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let counting = Arc::new(Counting(std::sync::Mutex::new(Vec::new())));
+    let dispatch: Arc<dyn Dispatch> = counting.clone();
+    hooks::within(Some(dispatch), async {
+        do_action_between(&mut write, "ext_split", Vec::new(), (i32::MIN, 9));
+        do_action_between(&mut write, "ext_split", Vec::new(), (10, i32::MAX));
+    })
+    .await;
+    assert_eq!(*counting.0.lock().unwrap(), ["ext_split"]);
 }

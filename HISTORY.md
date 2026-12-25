@@ -11,6 +11,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - The registration of a post type an extension makes with `show_in_rest` is carried beside the type enum of the posts controller, so its reads follow the controller's code for posts and pages rather than a copy of it. Replayed goldens recorded from PHP with a stand-in plugin cover a visitor and each role.
 - A request that would embed the terms of an extension's taxonomy answers 501, as that taxonomy's terms route is not served yet.
+
 ## 2026-12-25: The capabilities of an extension's post types hold everywhere
 
 - Loading a user's capabilities registers the post types of the request's extensions itself, so no caller can leave it out. Before, only hs-admin's screens and saves did, and a check made elsewhere (an extension's `auth::can`, its reads and status changes, the front end's private view) read a type with its own capabilities as one with a post's. Recorded against PHP in `reference/own-caps`
@@ -20,6 +21,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call
 - `wp_list_pages`, `page_css_class` and `page_menu_link_attributes` are handed a page with a password with empty content and excerpt, a deliberate difference from PHP: the list is on every visitor's page, and an extension that attaches to it has no grant to read those texts
+
 ## 2026-12-25: Checks in the login, lost password and comment forms
 
 - Extensions can print a field in the login, lost password and comment forms and refuse a submission (issue 120). `login_form`, `lostpassword_form` and the three parts of the Login/out block's form fire where PHP fires them; `authenticate` callbacks run among core's callbacks at their priorities and can only refuse; `lostpassword_post` and `lostpassword_errors` cross as errors and users; `pre_comment_on_post` lets a callback refuse with `wp_die()` and a status from 400 to 599
@@ -50,6 +52,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A classic theme's tags that take a `$post` answered for the global post only or not at all. They now answer for a post named by ID too, as a visitor sees it: a post of a public type that is published (an attachment by its parent's status) or one the viewer may read; any other answers as no post, so the draft, private, protected or foreign-type post a plugin or theme names is never shown more than PHP's own page would show that viewer. One resolution serves every tag, and the date tags share one function for the stamps and default formats.
 - Served: `get_the_title`, `get_permalink`, `get_the_permalink`, `get_the_date`, `get_the_time`, `get_the_modified_date`, `get_the_modified_time`, `the_time`, `the_modified_date`, `the_modified_time`, `the_ID`, `has_post_thumbnail`, `get_post_thumbnail_id`, `get_the_post_thumbnail`, `get_the_post_thumbnail_url`, `get_the_post_thumbnail_caption`, `get_post_class`, `pings_open`, `has_excerpt`, `is_sticky`, `get_post_mime_type`, `get_post_format`, `get_page_template_slug`, `previous_post_link`, `next_post_link`, `get_previous_post_link` and `get_next_post_link`, recorded against PHP in `reference/theme-tags/golden.sh` for both themes over post 1, an attachment and a post that is not there.
+
 ## 2026-12-24: Extensions that extend extensions
 
 - Checked against what the host does: hooks already cross between extensions as text, numbers and JSON, each callee under its own grants, time and memory, never entered twice (so a loop ends at its first repeat), with its faults reported under its own slug. A parent's port applies a filter named after each component (a form tag, a widget's controls and render) and an add-on's port answers it, which covers the shapes of Contact Form 7, Elementor and Divi add-ons without a new call

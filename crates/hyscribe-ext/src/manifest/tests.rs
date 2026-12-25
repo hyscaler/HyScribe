@@ -881,3 +881,41 @@ fn hosts_recurrences_and_the_background_need_sdk_0_9() {
         "[hooks] schedules names more than 8 recurrences"
     );
 }
+
+/// A manifest of an earlier SDK keeps reading when hooks it names as plain
+/// become sensitive: they are asked for as such. One of SDK 0.9, or a hook
+/// that always was sensitive, is refused.
+#[test]
+fn hooks_made_sensitive_move_for_earlier_sdks() {
+    let set = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
+    let text = plugin(
+        "[capabilities]\noptions = ['demo']\n[hooks]\n\
+         actions = ['wp_head', 'login_head', 'login_footer']\n\
+         filters = ['login_head', 'the_title', 'sanitize_option_demo', 'sanitize_option_home', 'option_page_capability_demo']\n\
+         sensitive = ['map_meta_cap']\n",
+    );
+    let made: BTreeSet<String> = set(&[
+        "login_footer",
+        "login_head",
+        "option_page_capability_demo",
+        "sanitize_option_home",
+    ]);
+    for sdk in ["0.1", "0.8"] {
+        let text = text.replace("sdk = \"0.1\"", &format!("sdk = \"{sdk}\""));
+        let read = Manifest::parse(text.as_bytes()).unwrap();
+        assert_eq!(read.made_sensitive, made, "{sdk}");
+        assert_eq!(read.grants.actions, set(&["wp_head"]));
+        let filters = set(&["sanitize_option_demo", "the_title"]);
+        assert_eq!(read.grants.filters, filters);
+        assert_eq!(read.grants.sensitive, &made | &set(&["map_meta_cap"]));
+    }
+    let later = text.replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert_eq!(
+        refused(&later),
+        "login_footer is a sensitive hook: name it under [hooks] sensitive"
+    );
+    assert_eq!(
+        refused(&plugin("[hooks]\nfilters = ['authenticate']\n")),
+        "authenticate is a sensitive hook: name it under [hooks] sensitive"
+    );
+}

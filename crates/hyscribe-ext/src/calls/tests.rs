@@ -1210,6 +1210,32 @@ fn a_withheld_constant_reads_as_not_defined() {
     );
 }
 
+/// A plugin of SDK 0.8 adds its callback to a hook made sensitive since:
+/// `init` goes on, and the callback is taken once the hook is approved.
+#[test]
+fn a_callback_on_a_hook_made_sensitive_waits() {
+    let text = "[extension]\nkind = 'plugin'\nid = 'ext'\nversion = '1'\nsdk = '0.8'\n\
+        replaces = 'ext/ext.php'\nlicense = 'MIT'\nname = 'Ext'\n\
+        [hooks]\nactions = ['wp_head', 'login_head']\n";
+    let manifest = crate::Manifest::parse(text.as_bytes()).unwrap();
+    let hook = |name: &str| (name.to_string(), HookKind::Action, 1, 10, 1);
+    let added = |approved: &[&str]| {
+        let approved = approved.iter().map(|item| (*item).to_string()).collect();
+        let (grants, _) = crate::items::granted(&manifest, &approved).unwrap();
+        let mut store = withheld_in_init(grants, manifest.grants.clone());
+        let state = store.data_mut();
+        assert_eq!(add(state, hook("login_head")), Ok(()));
+        assert_eq!(add(state, hook("wp_head")), Ok(()));
+        let hooks = state.registered.hooks.iter();
+        hooks.map(|hook| hook.hook.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(added(&["hooks"]), ["wp_head"]);
+    assert_eq!(
+        added(&["hooks", "hooks.sensitive:login_head"]),
+        ["login_head", "wp_head"]
+    );
+}
+
 /// A registration the manifest declares but the site withheld answers as
 /// made and registers nothing; one it does not declare is denied; past
 /// `init` a withheld one is refused as any registration is.

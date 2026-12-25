@@ -86,6 +86,10 @@ pub const USER_CAN: &str = "0.9";
 /// uploads folder.
 pub const HANDLE_UPLOADS: &str = "0.9";
 
+/// The first SDK whose manifest names every hook HyScribe 0.2.9 made
+/// sensitive under `[hooks] sensitive`.
+const SENSITIVE: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -138,6 +142,10 @@ pub struct Manifest {
     /// lists, feeds, counts and REST answers leave out while the plugin is
     /// active (SDK 0.9). A restriction, not a grant, so no item.
     pub private_types: BTreeSet<String>,
+    /// The hooks a manifest of an SDK before [`SENSITIVE`] names as plain
+    /// and that are sensitive since: moved to `grants.sensitive`, and never
+    /// approved by an approval of the whole manifest.
+    pub made_sensitive: BTreeSet<String>,
     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
     /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
     /// `[request]`, `[users]`, `[database]`, `[constants]` and `[comments]`.
@@ -213,6 +221,7 @@ impl Manifest {
             plugin_uri: extension.optional("plugin_uri", shown).unwrap_or_default(),
             requires: extension.names("requires"),
             private_types: comments.names("private_types"),
+            made_sensitive: BTreeSet::new(),
             grants: Grants {
                 options: capabilities.names("options"),
                 post_types: capabilities.names("post_types"),
@@ -332,6 +341,9 @@ impl Manifest {
             admin,
         ] {
             keys.done()?;
+        }
+        if !since(&manifest.sdk, SENSITIVE) {
+            manifest.made_sensitive = manifest.grants.made_sensitive();
         }
         manifest.check()?;
         manifest.grants.plugin_file = manifest.replaces.clone();

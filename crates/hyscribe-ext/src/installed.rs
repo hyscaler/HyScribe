@@ -162,12 +162,17 @@ pub(crate) fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
     }
     let approved = kind == Kind::Theme
         && manifest_in(&folder, APPROVED).is_some_and(|approved| {
-            (approved.grants, approved.limits, approved.requires)
-                == (
-                    manifest.grants.clone(),
-                    manifest.limits,
-                    manifest.requires.clone(),
-                )
+            (
+                approved.grants,
+                approved.limits,
+                approved.requires,
+                approved.made_sensitive,
+            ) == (
+                manifest.grants.clone(),
+                manifest.limits,
+                manifest.requires.clone(),
+                manifest.made_sensitive.clone(),
+            )
         });
     let disabled = faults::read(&folder).is_none_or(|record| record.disabled().is_some());
     let mut installed = Installed {
@@ -183,13 +188,20 @@ pub(crate) fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
 }
 
 /// The manifest as approved at the theme's activation, whose grants and
-/// limits it runs with; none while it needs approving. A plugin runs with
+/// limits it runs with; none while it needs approving. A theme's approval
+/// has no items, so the hooks made sensitive after its SDK are withheld
+/// until it names them as such. A plugin runs with
 /// [`decisions::effective`].
 pub fn approval(installed: &Installed) -> Option<Manifest> {
     let theme = installed.approved && installed.manifest.kind == Kind::Theme;
-    theme
-        .then_some(&installed.folder)
-        .and_then(|folder| manifest_in(folder, APPROVED))
+    let folder = theme.then_some(&installed.folder)?;
+    let mut approved = manifest_in(folder, APPROVED)?;
+    let made = &approved.made_sensitive;
+    approved
+        .grants
+        .sensitive
+        .retain(|hook| !made.contains(hook));
+    Some(approved)
 }
 
 pub(crate) fn manifest_in(folder: &Path, name: &str) -> Option<Manifest> {

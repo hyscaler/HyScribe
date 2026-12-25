@@ -1680,3 +1680,31 @@ fn a_plugin_and_a_theme_do_not_share_options() {
         assert!(refused.contains(" overlaps the options "), "{refused}");
     }
 }
+
+/// A theme of SDK 0.8 approved while `login_head` was a plain hook stays
+/// approved without it. A version that names it as sensitive is approved
+/// again, and then has it.
+#[test]
+fn a_themes_hook_made_sensitive_is_withheld() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("t");
+    fs::create_dir(&folder).unwrap();
+    let plain = "[extension]\nkind = 'theme'\nid = 't'\nversion = '1'\nsdk = '0.8'\nlicense = 'MIT'\n\
+        [hooks]\nactions = ['wp_head', 'login_head']\n";
+    fs::write(folder.join(manifest::FILE), plain).unwrap();
+    let theme = || read(dir.path(), "t", Kind::Theme).unwrap();
+    approve(&theme()).unwrap();
+    assert!(theme().approved);
+    let grants = approval(&theme()).unwrap().grants;
+    assert!(grants.hook("wp_head", true).is_ok());
+    assert!(grants.hook("login_head", true).is_err());
+    let named = plain.replace(
+        "'wp_head', 'login_head']",
+        "'wp_head']\nsensitive = ['login_head']",
+    );
+    fs::write(folder.join(manifest::FILE), named).unwrap();
+    assert!(!theme().approved);
+    approve(&theme()).unwrap();
+    let grants = approval(&theme()).unwrap().grants;
+    assert!(grants.hook("login_head", true).is_ok());
+}

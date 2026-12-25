@@ -247,10 +247,15 @@ pub fn approved(installed: &Installed) -> Result<Option<BTreeSet<String>>, Strin
     }
 }
 
-/// The items `approved.ext.toml` approves, read as [`approved`] reads it.
+/// The items `approved.ext.toml` approves, read as [`approved`] reads it:
+/// not the hooks made sensitive since, which that approval showed as plain.
 fn migrated(installed: &Installed) -> Option<BTreeSet<String>> {
     let copy = installed::manifest_in(&installed.folder, APPROVED)?;
-    Some(&items::of(&copy) - &renewed(Some(&copy), &installed.manifest))
+    let mut approved = &items::of(&copy) - &renewed(Some(&copy), &installed.manifest);
+    for hook in &copy.made_sensitive {
+        approved.remove(&format!("hooks.sensitive:{hook}"));
+    }
+    Some(approved)
 }
 
 /// The page an option holds: its ID when the stored value is exactly that

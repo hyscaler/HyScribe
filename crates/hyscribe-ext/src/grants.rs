@@ -803,6 +803,22 @@ const SENSITIVE: &[&str] = &[
     "wp_set_password",
 ];
 
+/// The hooks HyScribe 0.2.9 made sensitive, by name and by prefix. An
+/// extension of an SDK before 0.9 may name them as plain ones, as
+/// HyScribe 0.2.8 took them ([`Grants::made_sensitive`]).
+const MADE_SENSITIVE: [&str; 9] = [
+    "heartbeat_received",
+    "login_footer",
+    "login_head",
+    "preprocess_comment",
+    "random_password",
+    "set_auth_cookie",
+    "set_logged_in_cookie",
+    "user_registration_email",
+    "user_request_action_confirmed_message",
+];
+const PREFIXES_MADE_SENSITIVE: [&str; 2] = ["option_page_capability_", "sanitize_option_"];
+
 /// Sensitive hooks by prefix, and whether a name after it in the
 /// extension's own options grant is not: the option filters,
 /// `rest_pre_insert_{$post_type}`, which changes a save after its checks, and
@@ -992,6 +1008,23 @@ impl Grants {
                 hook.strip_prefix(prefix)
                     .is_some_and(|name| !(*own && self.option_granted(name)))
             })
+    }
+
+    /// Moves the plain hooks HyScribe 0.2.9 made sensitive to the
+    /// sensitive ones, and answers them: for a manifest of an earlier SDK,
+    /// which would otherwise be refused once HyScribe is updated.
+    pub(crate) fn made_sensitive(&mut self) -> BTreeSet<String> {
+        let plain = self.actions.iter().chain(&self.filters);
+        let made = plain.filter(|hook| {
+            let hook = hook.as_str();
+            let prefixed = PREFIXES_MADE_SENSITIVE.iter().any(|p| hook.starts_with(p));
+            (MADE_SENSITIVE.contains(&hook) || prefixed) && self.is_sensitive(hook)
+        });
+        let made: BTreeSet<String> = made.cloned().collect();
+        self.actions.retain(|hook| !made.contains(hook));
+        self.filters.retain(|hook| !made.contains(hook));
+        self.sensitive.extend(made.iter().cloned());
+        made
     }
 
     /// What it asks for, as the Plugins screen lists it before activation:

@@ -802,3 +802,44 @@ fn hosts_the_owner_names_are_recorded_and_granted() {
     fs::write(folder.join(FILE), "x").unwrap();
     assert!(named_hosts(&found(dir.path())).is_empty());
 }
+
+/// An installed plugin of SDK 0.8 that names `login_head` as a plain hook,
+/// as 0.2.8 let it, stays active when the hook becomes sensitive, and waits
+/// for that permission alone, whether its approval was of the whole
+/// manifest or item by item, or it is installed anew.
+#[test]
+fn a_hook_made_sensitive_waits_for_approval() {
+    let text = "[extension]\nkind = 'plugin'\nid = 'hyscribe-test'\nversion = '3.56'\nsdk = '0.8'\n\
+        replaces = 'hyscribe-test/hyscribe-test.php'\nlicense = 'GPL-2.0-or-later'\nname = 'Code'\n\
+        [hooks]\nactions = ['wp_head', 'login_head', 'login_footer']\n";
+    let (head, foot) = ("hooks.sensitive:login_head", "hooks.sensitive:login_footer");
+    let none = BTreeSet::new();
+    let runs = |dir: &Path, hook: &str| {
+        let (grants, _) = effective(&found(dir)).unwrap().unwrap();
+        grants.hook(hook, true).is_ok()
+    };
+    for before in ["whole", "items", "new"] {
+        let (dir, folder) = plugin(text);
+        match before {
+            "whole" => fs::write(folder.join(APPROVED), text).unwrap(),
+            _ => {
+                assert_eq!(approved(&found(dir.path())), Ok(None));
+                let hooks = set(&["hooks"]);
+                decide(dir.path(), "hyscribe-test", asked(&hooks, &none)).unwrap();
+            }
+        }
+        assert_eq!(installed::list(dir.path()).len(), 1, "{before}");
+        let installed = found(dir.path());
+        assert!(installed.approved, "{before}");
+        let (now, _) = states(&installed);
+        assert_eq!(now["hooks"], State::Approved, "{before}");
+        assert_eq!(now[head], State::Pending, "{before}");
+        assert_eq!(now[foot], State::Pending, "{before}");
+        assert!(runs(dir.path(), "wp_head"), "{before}");
+        assert!(!runs(dir.path(), "login_head"), "{before}");
+        decide(dir.path(), "hyscribe-test", asked(&set(&[head]), &none)).unwrap();
+        assert!(runs(dir.path(), "wp_head"), "{before}");
+        assert!(runs(dir.path(), "login_head"), "{before}");
+        assert!(!runs(dir.path(), "login_footer"), "{before}");
+    }
+}

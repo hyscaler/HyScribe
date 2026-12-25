@@ -110,6 +110,64 @@ fn sensitive_hooks_by_name_and_by_option() {
     assert!(!grants.is_sensitive("the_content"));
 }
 
+/// The sensitive hooks of HyScribe 0.2.8, by name and by prefix.
+const SENSITIVE_IN_0_2_8: [&str; 37] = [
+    "after_password_reset",
+    "authenticate",
+    "determine_current_user",
+    "lostpassword_errors",
+    "lostpassword_user_data",
+    "map_meta_cap",
+    "password_reset",
+    "password_reset_expiration",
+    "post_password_required",
+    "pre_wp_mail",
+    "registration_errors",
+    "rest_allow_anonymous_comments",
+    "rest_authentication_errors",
+    "rest_dispatch_request",
+    "rest_endpoints",
+    "rest_post_dispatch",
+    "rest_pre_dispatch",
+    "rest_pre_echo_response",
+    "rest_pre_serve_request",
+    "rest_request_after_callbacks",
+    "rest_request_before_callbacks",
+    "retrieve_password_key",
+    "upload_mimes",
+    "user_has_cap",
+    "user_request_key_expiration",
+    "wp_handle_upload",
+    "wp_insert_post_data",
+    "wp_kses_allowed_html",
+    "wp_kses_force_legacy_parser",
+    "wp_mail",
+    "wp_mail_charset",
+    "wp_mail_content_type",
+    "wp_mail_failed",
+    "wp_mail_from",
+    "wp_mail_from_name",
+    "wp_mail_succeeded",
+    "wp_set_password",
+];
+const PREFIXED_IN_0_2_8: [&str; 4] = [
+    "pre_option_",
+    "option_",
+    "pre_update_option_",
+    "rest_pre_insert_",
+];
+
+/// What moves to the sensitive hooks is what 0.2.8 took as plain, no more
+/// and no less.
+#[test]
+fn hooks_made_sensitive_are_those_0_2_8_took_as_plain() {
+    let made = &set(SENSITIVE) - &set(&SENSITIVE_IN_0_2_8);
+    assert_eq!(set(&MADE_SENSITIVE), made);
+    let prefixes = set(&PREFIXED.map(|(prefix, _)| prefix));
+    let made = &prefixes - &set(&PREFIXED_IN_0_2_8);
+    assert_eq!(set(&PREFIXES_MADE_SENSITIVE), made);
+}
+
 /// The hooks that can answer a REST request before its checks or change a
 /// save or an upload after them, and those whose answer decides a check,
 /// need the sensitive grant: named as a plain filter or action they refuse

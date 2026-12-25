@@ -1707,3 +1707,32 @@ fn a11y_regions_follow_queued_and_imported_modules() {
     let out = String::from_utf8(out).unwrap();
     assert_eq!(out.matches("wp-script-module-data-ext/view").count(), 1);
 }
+
+/// `wp_print_styles( $handles )` prints each stylesheet's tag, in order,
+/// with its inline code after it and never inlined as a block style.
+#[test]
+fn extension_styles_print_as_their_tags() {
+    let link = |handle: &str, after: &[&str]| classic::Link {
+        handle: handle.into(),
+        href: format!("https://cdn.example.com/{handle}.css"),
+        version: Some("1.0".into()),
+        media: "all".into(),
+        after: after.iter().map(|css| (*css).into()).collect(),
+        css: Some("a{}".into()),
+    };
+    let printed = print_extension_styles(&[link("a", &[]), link("b", &["b{}"])]);
+    let printed = String::from_utf8(printed).unwrap();
+    let tag = |handle: &str| {
+        format!(
+            "<link rel='stylesheet' id='{handle}-css' href='https://cdn.example.com/{handle}.css?ver=1.0' media='all' />\n"
+        )
+    };
+    assert!(printed.starts_with(&tag("a")), "{printed}");
+    assert!(
+        printed[tag("a").len()..].starts_with(&tag("b")),
+        "{printed}"
+    );
+    assert!(printed.contains("<style id='b-inline-css'>"), "{printed}");
+    assert!(!printed.contains("a{}"), "{printed}");
+    assert!(print_extension_styles(&[]).is_empty());
+}

@@ -2920,7 +2920,7 @@ pub fn edit(
         submenu_file: Some(&file),
         plugin_page: None,
     };
-    let Some(menu) = page_menu(site, &screen) else {
+    let Some(menu) = page_menu(site, &screen, crate::page::back(canonical, origin)) else {
         return Some(Answer::from_page(None));
     };
     if !site.can(&kind.cap("edit_posts")) {

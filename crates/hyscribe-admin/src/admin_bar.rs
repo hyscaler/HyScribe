@@ -6,6 +6,7 @@
 //! out.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, str_contains, wp_strip_all_tags};
+use hyscribe_phpser::{add_query_arg, urlencode};
 use hyscribe_render::number_format;
 use hyscribe_render::site::ClassicBar;
 
@@ -831,6 +832,8 @@ pub struct FrontPage<'a> {
     /// `wp_admin_bar_edit_menu()`'s item for the queried object, if the
     /// user may edit it: its label and its edit screen's link.
     pub edit: Option<(&'a str, String)>,
+    /// The page's URL, which the Customizer opens at.
+    pub url: &'a [u8],
 }
 
 /// `wp_customize_support_script()`: it prints before the toolbar of a page
@@ -866,11 +869,22 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
         };
         bar.add("site-editor", "", "Edit Site".into(), href, meta);
     }
-    // wp_admin_bar_customize_menu()'s script; the Customizer answers 501,
-    // so hs-admin leaves out its node.
-    let script = match &page.theme {
-        PageTheme::Classic(..) if site.can("customize") => CUSTOMIZE_SCRIPT,
-        _ => "",
+    // wp_admin_bar_customize_menu().
+    let offered = matches!(page.theme, PageTheme::Classic(..)) || site.customizes();
+    let script = if offered && site.can("customize") {
+        let url = urlencode(page.url);
+        let customizer = site.admin_url("customize.php");
+        let href = add_query_arg(&[(b"url", Some(&url))], customizer.as_bytes());
+        let meta = Meta {
+            icon: "core-admin/brush",
+            class: "hide-if-no-customize".into(),
+            ..Meta::default()
+        };
+        let href = String::from_utf8_lossy(&href).into_owned();
+        bar.add("customize", "", "Customize".into(), href, meta);
+        CUSTOMIZE_SCRIPT
+    } else {
+        ""
     };
     bar.extensions(&mut pending, 60);
     bar.comments_menu(site);

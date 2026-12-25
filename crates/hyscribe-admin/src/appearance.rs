@@ -183,14 +183,22 @@ impl Grid<'_> {
                 crate::assets::Urls::site_url(site)
             )
         });
-        // A classic theme's Customizer answers 501, so it has no link.
-        let customize = (self.options && theme.block).then(|| {
-            let preview = (!is_active).then_some(slug.as_bytes());
-            let url = add_query_arg(
-                &[(b"wp_theme_preview", preview), (b"return", Some(self.back))],
-                BarSite::admin_url(site, "site-editor.php").as_bytes(),
-            );
-            esc_url(&url)
+        // The Customizer answers 501 for a theme that is not active, so a
+        // classic one has no Live Preview.
+        let customize = (self.options && (theme.block || is_active)).then(|| {
+            let back = (&b"return"[..], Some(self.back));
+            let (file, args) = if theme.block {
+                let preview = (!is_active).then_some(slug.as_bytes());
+                (
+                    "site-editor.php",
+                    [(&b"wp_theme_preview"[..], preview), back],
+                )
+            } else {
+                let theme = Some(slug.as_bytes());
+                ("customize.php", [(&b"theme"[..], theme), back])
+            };
+            let url = BarSite::admin_url(site, file);
+            esc_url(&add_query_arg(&args, url.as_bytes()))
         });
         let activate = self.switch.then(|| {
             // `wp_nonce_url()` escapes with `esc_html()`.

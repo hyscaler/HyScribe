@@ -6,7 +6,8 @@
 use hyscribe_kses::{esc_attr, esc_html, esc_url, parse_url};
 use hyscribe_model::hooks::{apply_filters, do_action, do_action_printing};
 use hyscribe_phpser::{
-    Key, Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, parse_str,
+    Key, Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, parse_str, stripslashes,
+    urlencode,
 };
 use hyscribe_render::head::{
     A11Y_REGIONS, PageModule, admin_script_modules, emoji_detection_script, hints, json_hex_tag,
@@ -477,17 +478,41 @@ pub fn admin_page_with(
     browser: &Browser,
     extras: &Extras,
 ) -> Option<String> {
-    let menu = page_menu(site, &page.screen)?;
+    let back = back(page.canonical, page.origin);
+    let menu = page_menu(site, &page.screen, back)?;
     Some(page_with_menu(site, page, browser, extras, menu))
 }
 
 /// The menu that admitted this screen, kept so its hooks run only once.
 pub(crate) struct PageMenu {
     look: Look,
+    back: String,
     html: String,
 }
 
-pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen) -> Option<PageMenu> {
+/// The path and query of the page at `canonical` on `origin`, URL-encoded:
+/// where the Customizer's links return to.
+pub(crate) fn back(canonical: &str, origin: &str) -> String {
+    let uri = canonical.strip_prefix(origin).unwrap_or_default();
+    String::from_utf8_lossy(&urlencode(&stripslashes(uri.as_bytes()))).into_owned()
+}
+
+/// The Menus and Widgets screens' link to the Customizer, opened at `focus`,
+/// for a user who may customize.
+pub(crate) fn live_preview(site: &dyn PageSite, request: &Request, focus: &str) -> String {
+    if !site.can("customize") {
+        return String::new();
+    }
+    let back = back(request.canonical, request.origin);
+    let url = BarSite::admin_url(site, "customize.php");
+    let url = esc_url(format!("{url}?autofocus%5B{focus}&return={back}").as_bytes());
+    format!(
+        " <a class=\"page-title-action hide-if-no-customize\" href=\"{}\">Manage with Live Preview</a>",
+        String::from_utf8_lossy(&url)
+    )
+}
+
+pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen, back: String) -> Option<PageMenu> {
     // A missing child of an embedded theme has its parent's `theme.json`.
     let parent = site.template() == site.active_theme().slug();
     let look = if has_block_theme(site) {
@@ -495,8 +520,8 @@ pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen) -> Option<PageMenu
     } else {
         Look::Classic(parent)
     };
-    let html = admin_menu(site, screen, look)?;
-    Some(PageMenu { look, html })
+    let html = admin_menu(site, screen, look, &back)?;
+    Some(PageMenu { look, back, html })
 }
 
 pub(crate) fn page_with_menu(
@@ -504,7 +529,11 @@ pub(crate) fn page_with_menu(
     page: &Page,
     browser: &Browser,
     extras: &Extras,
-    PageMenu { look, html: menu }: PageMenu,
+    PageMenu {
+        look,
+        back,
+        html: menu,
+    }: PageMenu,
 ) -> String {
     let urls: &dyn Urls = site;
     let scheme = scheme(&site.admin_color().unwrap_or_default());
@@ -519,7 +548,7 @@ pub(crate) fn page_with_menu(
         site,
         page,
         (scheme, browser),
-        (look, extras.block_editor),
+        (look, &back, extras.block_editor),
         extras.enqueued,
     );
     for (handle, data) in page.script_data {
@@ -687,7 +716,7 @@ fn enqueue(
     site: &dyn PageSite,
     page: &Page,
     (scheme, browser): (&Scheme, &Browser),
-    (look, block_editor): (Look, bool),
+    (look, back, block_editor): (Look, &str, bool),
     enqueued: Option<&dyn Fn(&mut Assets)>,
 ) {
     // `admin.php` enqueues the admin bar's, the screen its own, then
@@ -816,7 +845,7 @@ fn enqueue(
         )]),
     );
     let admin_url = |path: &str| BarSite::admin_url(site, path);
-    let menu_commands = commands(site, look, &admin_url)
+    let menu_commands = commands(site, look, back, &admin_url)
         .into_iter()
         .enumerate()
         .map(|(i, (label, url, name))| {

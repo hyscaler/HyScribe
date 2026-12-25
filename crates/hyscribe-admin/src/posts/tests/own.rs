@@ -50,12 +50,12 @@ fn the_list_and_its_menu_need_the_registered_capability() {
         );
         if !list {
             assert!(matches!(records(&site, ""), Some(Answer::Denied(_))));
-            let menu = admin_menu(&site, &screen, Look::Block).unwrap_or_default();
+            let menu = admin_menu(&site, &screen, Look::Block, "").unwrap_or_default();
             assert!(!menu.contains("edit?post_type=ext_record"), "{role}");
             assert!(!menu.contains("post-new?post_type=ext_record"), "{role}");
             continue;
         }
-        let menu = admin_menu(&site, &screen, Look::Block).unwrap();
+        let menu = admin_menu(&site, &screen, Look::Block, "").unwrap();
         assert!(menu.contains("edit?post_type=ext_record"), "{role}");
         assert_eq!(
             menu.contains("post-new?post_type=ext_record"),
@@ -546,7 +546,7 @@ fn explicit_capabilities_guard_the_screen_and_a_password() {
     };
     let nobody = Role("rawcaps:nobody");
     assert!(matches!(list("rawcaps:nobody"), Some(Answer::Denied(_))));
-    let menu = admin_menu(&nobody, &screen, Look::Block).unwrap_or_default();
+    let menu = admin_menu(&nobody, &screen, Look::Block, "").unwrap_or_default();
     assert!(!menu.contains("edit?post_type=ext_raw"), "{menu}");
 
     let only = page(list("rawcaps:lister"));
@@ -558,7 +558,7 @@ fn explicit_capabilities_guard_the_screen_and_a_password() {
     let full = page(list("rawcaps:full"));
     assert!(full.contains("id=\"inline_951\""), "{full}");
     assert!(full.contains("s3cret"), "{full}");
-    let menu = admin_menu(&Role("rawcaps:full"), &screen, Look::Block).unwrap();
+    let menu = admin_menu(&Role("rawcaps:full"), &screen, Look::Block, "").unwrap();
     assert!(menu.contains("edit?post_type=ext_raw"), "{menu}");
 }
 
@@ -589,7 +589,7 @@ fn registered_labels_print_as_text() {
         submenu_file: None,
         plugin_page: None,
     };
-    let menu = admin_menu(&site, &screen, Look::Block).unwrap();
+    let menu = admin_menu(&site, &screen, Look::Block, "").unwrap();
     for (what, html) in [("list", &list), ("menu", &menu)] {
         assert!(!html.contains("<script>alert(1)"), "{what}");
         assert!(html.contains("&lt;script&gt;alert(1)"), "{what}");

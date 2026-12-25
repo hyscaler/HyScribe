@@ -167,7 +167,11 @@ async fn a_classic_toolbar_needs_the_user_and_a_read() {
         let bar = |site: &Arc<crate::Site>, viewer: &Arc<crate::viewer::Viewer>| {
             let mut reads = crate::reads::Reads::new(site, handle.clone());
             reads.read_page_as(Some(viewer.clone()));
-            let bar = reads.toolbar(&Request::default(), &ClassicBar::default());
+            let request = Request {
+                uri: b"/?s=it's".into(),
+                ..Request::default()
+            };
+            let bar = reads.toolbar(&request, &ClassicBar::default());
             (bar, reads.finish().is_err())
         };
         [bar(&site, &off), bar(&site, &on), bar(&broken, &on)]
@@ -176,5 +180,8 @@ async fn a_classic_toolbar_needs_the_user_and_a_read() {
     .unwrap();
     assert_eq!(answers[0], (String::new(), false));
     assert!(answers[1].0.contains("wpadminbar") && !answers[1].1);
+    // The Customizer opens at the page, its address slashed as PHP's.
+    let customize = "/hs-admin/customize?url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fs%3Dit%5C%27s'";
+    assert!(answers[1].0.contains(customize), "{}", answers[1].0);
     assert_eq!(answers[2], (String::new(), true));
 }

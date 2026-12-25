@@ -3,7 +3,7 @@
 use hyscribe_testkit::unhex;
 
 use super::*;
-use crate::menu::link;
+use crate::menu::{clean_links, link};
 use crate::tests::{Role, first_difference};
 
 impl BarSite for Role {
@@ -380,6 +380,7 @@ fn front_bars() {
     let page = FrontPage {
         theme: PageTheme::Block("theme//index"),
         edit: None,
+        url: b"https://www.example.test/",
     };
     let bar = front_bar(&fake(), &agent(b""), &page);
     assert!(bar.contains("id='wp-admin-bar-dashboard'"));
@@ -412,6 +413,7 @@ fn front_bars() {
             "Edit Post",
             "https://www.example.test/hs-admin/post?post=1&action=edit".into(),
         )),
+        url: b"https://www.example.test/?p=1",
     };
     let bar = front_bar(&admin, &agent(b""), &page);
     for item in ["themes", "plugins"] {
@@ -428,8 +430,9 @@ fn front_bars() {
 
 /// A classic theme's toolbar: the Customizer's support script, a skip link
 /// when the template did not open its body with `wp_body_open()`, and none
-/// of the Customizer's, widgets', background's or header's items, whose
-/// screens answer 501; Menus for a theme that has them; no script for a user who may not customize.
+/// of the widgets', background's or header's items, whose screens answer
+/// 501; the Customizer's item, and Menus for a theme that has them; neither
+/// script nor item for a user who may not customize.
 #[test]
 fn classic_front_bars() {
     let admin = Fake {
@@ -440,6 +443,7 @@ fn classic_front_bars() {
         let page = FrontPage {
             theme: PageTheme::Classic(&theme),
             edit: None,
+            url: b"https://www.example.test/",
         };
         front_bar(site, &agent(b""), &page)
     };
@@ -449,14 +453,9 @@ fn classic_front_bars() {
         "//# sourceURL=wp_customize_support_script\n</script>\n\t\t<div id=\"wpadminbar\""
     ));
     assert!(bare.contains("id='wp-admin-bar-themes'"));
-    for item in [
-        "customize",
-        "widgets",
-        "menus",
-        "background",
-        "header",
-        "site-editor",
-    ] {
+    let customize = "<li role='group' id='wp-admin-bar-customize' class=\"hide-if-no-customize\"><a class='ab-item' role=\"menuitem\" href='https://www.example.test/hs-admin/customize?url=https%3A%2F%2Fwww.example.test%2F'>";
+    assert!(clean_links(&bare).contains(customize), "{bare}");
+    for item in ["widgets", "menus", "background", "header", "site-editor"] {
         assert!(
             !bare.contains(&format!("id='wp-admin-bar-{item}'")),
             "{item}"
@@ -476,6 +475,7 @@ fn classic_front_bars() {
     let editor = bar(&fake(), ClassicBar::default());
     assert!(editor.starts_with("\t\t<div id=\"wpadminbar\""));
     assert!(!editor.contains("wp-admin-bar-themes"));
+    assert!(!editor.contains("wp-admin-bar-customize"));
 }
 
 /// A well formed name nothing registered has no icon, and no span for it.
@@ -545,6 +545,7 @@ fn extension_items_are_added_by_priority() {
     let page = FrontPage {
         theme: PageTheme::Block("theme//index"),
         edit: None,
+        url: b"https://www.example.test/",
     };
     let bar = front_bar(&site, &agent(b""), &page);
     let places = order(

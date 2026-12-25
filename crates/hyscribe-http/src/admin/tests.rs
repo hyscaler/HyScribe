@@ -1121,7 +1121,7 @@ async fn the_customizer_s_pages() {
         customizer_row(&site, &cookies, n, &f).await;
         served += 1;
     }
-    assert_eq!(served, 12);
+    assert_eq!(served, 13);
 }
 
 /// One row of `customize.tsv` against the page the site answers.

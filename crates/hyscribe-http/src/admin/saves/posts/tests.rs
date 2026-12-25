@@ -643,8 +643,14 @@ pub(in crate::admin) fn unnonced(text: &str) -> String {
             word.push(c);
             continue;
         }
-        let nonce = word.len() == 10 && word.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
-        out.push_str(if nonce { "%nonce%" } else { &word });
+        // In an address encoded into another, a `%3D` stands before it.
+        let (equals, value) = match word.strip_prefix("3D") {
+            Some(value) if out.ends_with('%') => ("3D", value),
+            _ => ("", word.as_str()),
+        };
+        let nonce = value.len() == 10 && value.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
+        out.push_str(equals);
+        out.push_str(if nonce { "%nonce%" } else { value });
         word.clear();
         out.push(c);
     }

@@ -144,8 +144,13 @@ impl WidgetsSite for Role {
                 _ => false,
             };
         }
-        let classic = self.variant().starts_with("w84");
+        // The variants of `reference/customize-links/golden.sh`.
+        let headed = ["lnblockhead", "lnhead", "lnoptions"].contains(&self.variant());
+        let classic = self.variant().starts_with("w84")
+            || ["lnclassic", "lnhead", "lnoptions"].contains(&self.variant());
         match feature {
+            "custom-background" => classic || headed,
+            "custom-header" => headed,
             "widgets" => classic,
             "widgets-block-editor" => !classic || self.variant() == "w84block",
             _ => false,
@@ -178,6 +183,17 @@ fn answer(role: &Role, query: &str, browser: &Browser) -> Option<Answer> {
         query.trim_start_matches('?'),
         &request(&canonical, &path, browser),
     )
+}
+
+/// The link to the Customizer needs `customize`, which an extension may deny
+/// to a user who reaches the screen.
+#[test]
+fn the_live_preview_needs_the_capability() {
+    let url = format!("{SITE}/hs-admin/widgets");
+    let request = request(&url, "/hs-admin/widgets", &BROWSER);
+    let link = |role| crate::page::live_preview(&Role(role), &request, "panel%5D=widgets");
+    assert_eq!(link("editor"), "");
+    assert!(link("administrator").contains("customize"));
 }
 
 /// Every page of `reference/widgets/golden.sh` as PHP answers it.

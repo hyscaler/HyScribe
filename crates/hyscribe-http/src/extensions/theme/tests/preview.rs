@@ -1147,3 +1147,42 @@ async fn a_previewed_option_reaches_the_theme_as_php_reads_it() {
         "{page}"
     );
 }
+
+/// The Customizer's links in hs-admin, for who may customize, open it at the
+/// active theme; an editor has none.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_s_links_open_it() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let (admin, editor) = (world.login("admin").await, world.login("editor").await);
+    let links = |page: &str| -> Vec<String> {
+        let found = page.split(['"', '\'']).filter(|part| {
+            let (link, _) = part.split_once('?').unwrap_or((part, ""));
+            link == "customize" || link.ends_with("/hs-admin/customize")
+        });
+        found.map(|link| link.replace("&#038;", "&")).collect()
+    };
+    let home = "http://127.0.0.1:8081";
+    for (path, expected) in [
+        (
+            "/hs-admin/themes",
+            format!("{home}/hs-admin/customize?theme=hyscribe-theme&return=%2Fhs-admin%2Fthemes"),
+        ),
+        ("/hs-admin/index", format!("{home}/hs-admin/customize")),
+        (
+            "/hs-admin/tools?updated=1&x=y",
+            "customize?return=%2Fhs-admin%2Ftools%3Fx%3Dy".into(),
+        ),
+    ] {
+        let page = page_of(world.get(path, &admin).await).await;
+        let found = links(&page);
+        assert!(found.contains(&expected), "{path}: {found:?}");
+        for link in &found {
+            let to = link.strip_prefix(home).map(String::from);
+            let to = to.unwrap_or_else(|| format!("/hs-admin/{link}"));
+            assert_eq!(world.get(&to, &admin).await.status(), 200, "{to}");
+        }
+    }
+    let page = page_of(world.get("/hs-admin/index", &editor).await).await;
+    assert_eq!(links(&page), [""; 0]);
+}

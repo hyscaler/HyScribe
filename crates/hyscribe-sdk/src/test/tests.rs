@@ -154,6 +154,8 @@ fn registers_in_init_only() {
     assert_eq!(content::register_post_type("book", "{}"), denied);
     assert_eq!(content::register_taxonomy("genre", &[], "{}"), denied);
     assert_eq!(content::register_post_status("hold", "{}"), denied);
+    assert_eq!(content::add_post_type_support("book", "excerpt"), denied);
+    assert_eq!(content::remove_post_type_support("book", "title"), denied);
     assert_eq!(meta::register(ObjectKind::Post, "post", "_k", "{}"), denied);
     let route = rest::route("demo/v1", "/x", &["GET"], Cb::Append, Cb::Count, "{}");
     assert_eq!(route, denied);
@@ -168,6 +170,8 @@ fn registers_in_init_only() {
     let types = ["book".to_string()];
     assert_eq!(content::register_taxonomy("genre", &types, "{}"), Ok(()));
     assert_eq!(content::register_post_status("hold", "{}"), Ok(()));
+    assert_eq!(content::add_post_type_support("book", "excerpt"), Ok(()));
+    assert_eq!(content::remove_post_type_support("book", "title"), Ok(()));
     assert_eq!(meta::register(ObjectKind::User, "", "_k", "{}"), Ok(()));
     assert_eq!(
         rest::route(
@@ -201,6 +205,9 @@ fn registers_in_init_only() {
             [("genre".into(), vec!["book".into()], "{}".into())]
         );
         assert_eq!(state.post_statuses, [("hold".into(), "{}".into())]);
+        let supports = [("book", "excerpt", true), ("book", "title", false)];
+        let supports = supports.map(|(t, f, add)| (t.into(), f.into(), add));
+        assert_eq!(state.type_supports, supports);
         let key = [String::new(), "_k".into(), "{}".into()];
         assert_eq!(state.meta_keys, [(ObjectKind::User, key)]);
         let route = state.routes.first().cloned();

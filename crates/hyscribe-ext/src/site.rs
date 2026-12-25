@@ -589,8 +589,10 @@ pub trait Site: Send + Sync {
     fn shown_users(&self) -> Result<Shown, String>;
     /// Whether a post type is public, so any extension may read it.
     fn public_post_type(&self, post_type: &str) -> bool;
-    /// `new WP_Query( $args )`; its post types are checked already.
-    fn query(&self, args: &Value) -> Result<Found, String>;
+    /// `new WP_Query( $args )`; its post types are checked already. Its
+    /// statements run in `time` together, past which the query fails, never
+    /// answers a part of the posts.
+    fn query(&self, args: &Value, time: Duration) -> Result<Found, String>;
     /// `get_post( $id )`.
     fn post(&self, id: u64) -> Result<Option<Post>, String>;
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a

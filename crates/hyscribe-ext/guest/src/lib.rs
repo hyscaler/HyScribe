@@ -7275,6 +7275,8 @@ fn late(_: Vec<Value>) -> Answer {
         &hooks::on_filter("the_content", Cb::Content, 10, 1),
         &content::register_post_type("ext_item", "{}"),
         &content::register_taxonomy("ext_kind", &["ext_item".into()], "{}"),
+        &content::add_post_type_support("ext_item", "excerpt"),
+        &content::remove_post_type_support("ext_item", "title"),
         &meta::register(ObjectKind::Post, "ext_item", "_ext", "{}"),
         &rest::route("ext/v1", "/late", &["GET"], Cb::Route, Cb::Permission, "{}"),
         &shortcodes::register("ext", Cb::Shortcode),
@@ -8132,6 +8134,7 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(
             r#"{"tax_query":[{"taxonomy":"secret_tax","terms":[1]},"x"]}"#,
         )),
+        &ids(raw_query::posts(r#"{"time":1}"#)),
         &post(1),
         &post(3),
         &post(9),
@@ -9583,6 +9586,9 @@ impl Plugin for Guest {
             content::register_post_type("ext_item", item).map_err(why)?;
             let note = r#"{"supports":["title","editor","revisions"]}"#;
             content::register_post_type("ext_note", note).map_err(why)?;
+            // A feature added and taken off again leaves the type as it was.
+            content::add_post_type_support("ext_note", "excerpt").map_err(why)?;
+            content::remove_post_type_support("ext_note", "excerpt").map_err(why)?;
         }
         // The post type an option names, as CPT UI registers its stored types.
         if let Ok(Some(Value::Text(stored))) = options::get("ext_types") {

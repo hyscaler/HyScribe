@@ -1172,12 +1172,16 @@ fn record(post: hyscribe_model::Post) -> Post {
 /// `query`'s posts, `found_posts` and `max_num_pages` as `WP_Query` sets
 /// them: none counted when it found no post or was told not to, every
 /// post found without paging.
-async fn found_posts(read: &mut Read<'_, '_>, asked: query::Asked) -> Result<Found, DbError> {
-    let posts = read.posts(&asked.query).await?;
+async fn found_posts(
+    read: &mut Read<'_, '_>,
+    asked: query::Asked,
+    deadline: std::time::Instant,
+) -> Result<Found, DbError> {
+    let posts = read.posts_by(&asked.query, deadline).await?;
     let (total, max_pages) = match asked.per_page {
         _ if !asked.counted || posts.is_empty() => (0, 0),
         Some(per_page) => {
-            let total = read.count_posts(&asked.query).await?;
+            let total = read.count_posts_by(&asked.query, deadline).await?;
             let pages = total.div_ceil(per_page.into());
             (total, u32::try_from(pages).unwrap_or(u32::MAX))
         }
@@ -1721,10 +1725,11 @@ impl hyscribe_ext::Site for Live {
     }
 
     /// `new WP_Query( $args )`, which queries nothing for empty arguments.
-    fn query(&self, args: &Value) -> Result<Found, String> {
+    fn query(&self, args: &Value, time: std::time::Duration) -> Result<Found, String> {
         if args.is_empty() {
             return Ok(Found::default());
         }
+        let deadline = std::time::Instant::now() + time;
         let asker = query::Asker {
             admin: self.2.admin(),
             user: self.4.user(),
@@ -1740,7 +1745,7 @@ impl hyscribe_ext::Site for Live {
                 let week = read.get_option("start_of_week").await?.to_int();
                 let per_page = per_page.to_php_string();
                 match query::wp_query(&args, &asker, (&per_page, &sticky, &tree, week)) {
-                    Some(asked) => found_posts(&mut read, asked).await.map(Some),
+                    Some(asked) => found_posts(&mut read, asked, deadline).await.map(Some),
                     None => Ok(None),
                 }
             })

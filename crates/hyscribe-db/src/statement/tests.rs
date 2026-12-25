@@ -377,10 +377,10 @@ async fn selections_past_their_time_are_stopped() {
     let slow = || Sql::new("SELECT SLEEP(5) AS found");
     let cut = db.timed(vec![slow(), slow()], short).await;
     // MySQL's killed `SLEEP()` answers 1, the watchdog's time is what cuts.
-    assert_eq!(cut.unwrap_err().0, "TimedOut");
+    assert_eq!(cut.unwrap_err().0, "the query ran past its time");
     assert!(started.elapsed() < Duration::from_secs(4));
     let cut = db.timed(vec![slow()], Duration::from_millis(20)).await;
-    assert_eq!(cut.unwrap_err().0, "TimedOut");
+    assert_eq!(cut.unwrap_err().0, "the query ran past its time");
     let one = || Sql::new("SELECT 1 AS found");
     let ran = db.timed(vec![one(), one()], Duration::from_secs(2)).await;
     let ran = ran.unwrap();
@@ -391,7 +391,7 @@ async fn selections_past_their_time_are_stopped() {
         .collect();
     assert_eq!(ran, [1, 1]);
     let wrong = db.timed(vec![Sql::new("SELECT x")], short).await;
-    assert!(wrong.unwrap_err().0.starts_with("Server("));
+    assert!(wrong.unwrap_err().0.contains("Unknown column"));
 }
 
 /// Selections fail with the connection: one the server ended before they
@@ -413,7 +413,7 @@ async fn selections_fail_without_a_connection() {
     drop(conn);
     db.pool.close().await;
     let closed = db.timed(Vec::new(), time).await;
-    assert!(closed.unwrap_err().0.starts_with("Failed("));
+    assert!(closed.unwrap_err().0.contains("closed"));
 }
 
 /// A deadlock fails the whole action, as the server rolled it back; the
@@ -1379,4 +1379,188 @@ async fn no_statement_reaches_past_its_scope() {
         .await
         .unwrap();
     assert_eq!(kept, 0);
+}
+
+/// An extension's query answers what the site's own does while time is
+/// left, sticky posts and the count included, and fails past it, as does
+/// the action's, which then goes on.
+#[tokio::test]
+async fn an_extension_s_post_query_runs_in_the_time_left() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let writer = writer().await;
+    let query = PostQuery {
+        post_types: vec!["post".into(), "page".into()],
+        limit: 1,
+        sticky: vec![2],
+        ..PostQuery::default()
+    };
+    let later = Instant::now() + Duration::from_secs(30);
+    let site = db.posts(&query).await.unwrap();
+    let total = db.count_posts(&query).await.unwrap();
+    assert!(!site.is_empty() && total >= 2);
+    assert_eq!(db.posts_by(&query, later).await.unwrap(), site);
+    assert_eq!(db.count_posts_by(&query, later).await.unwrap(), total);
+    let mut write = writer.begin().await.unwrap();
+    assert_eq!(write.query_posts_by(&query, later).await.unwrap(), site);
+    assert_eq!(
+        write.count_query_posts_by(&query, later).await.unwrap(),
+        total
+    );
+    // No time left: no statement runs, and the action's later ones do.
+    let past = Instant::now();
+    let over = "the query ran past its time";
+    assert_eq!(db.posts_by(&query, past).await.unwrap_err().0, over);
+    assert_eq!(db.count_posts_by(&query, past).await.unwrap_err().0, over);
+    assert_eq!(
+        write.query_posts_by(&query, past).await.unwrap_err().0,
+        over
+    );
+    let counted = write.count_query_posts_by(&query, past).await;
+    assert_eq!(counted.unwrap_err().0, over);
+    assert_eq!(write.query_posts_by(&query, later).await.unwrap(), site);
+    drop(write);
+    // A statement that runs on, as one waiting for a locked table does, is
+    // stopped at the deadline, and its connection answers the next.
+    let mut locker = writer.pool.acquire().await.unwrap();
+    sqlx::raw_sql("LOCK TABLES wp_posts WRITE")
+        .execute(&mut *locker)
+        .await
+        .unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let started = Instant::now();
+    let soon = started + Duration::from_millis(100);
+    let cut = db.posts_by(&query, soon).await;
+    let cut_count = db.count_posts_by(&query, soon).await;
+    let cut_write = write.query_posts_by(&query, soon).await;
+    let cut_counted = write.count_query_posts_by(&query, soon).await;
+    sqlx::raw_sql("UNLOCK TABLES")
+        .execute(&mut *locker)
+        .await
+        .unwrap();
+    drop(locker);
+    for cut in [cut.map(|_| 0), cut_count, cut_write.map(|_| 0), cut_counted] {
+        assert_eq!(cut.unwrap_err().0, over);
+    }
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(db.posts_by(&query, later).await.unwrap(), site);
+    assert_eq!(write.query_posts_by(&query, later).await.unwrap(), site);
+    assert_eq!(
+        write.count_query_posts_by(&query, later).await.unwrap(),
+        total
+    );
+}
+
+/// A statement's failures reach the extension in the server's words.
+#[test]
+fn a_cut_statement_is_the_extension_s_error() {
+    let over = "the query ran past its time";
+    assert_eq!(failed((Unanswered::TimedOut, 3024)).0, over);
+    assert_eq!(failed((Unanswered::Server("no".into()), 1)).0, "no");
+    assert_eq!(failed((Unanswered::Failed("gone".into()), 0)).0, "gone");
+    assert_eq!(failed((Unanswered::TooLarge, 0)).0, "TooLarge");
+}
+
+/// The worst case of an extension's term query over 60,000 posts with four
+/// term links each and 400 terms, in the fixture database, which the rows it
+/// makes leave again: what the statements cost with and without the limit.
+/// Run with `cargo test --release -p hyscribe-db --lib -- --ignored
+/// --nocapture worst_case_term_queries`.
+#[tokio::test]
+#[ignore = "measures, over 60,000 rows it makes"]
+async fn worst_case_term_queries() {
+    use hyscribe_model::TermFilter;
+
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let numbers = concat!(
+        "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_title, post_status, \
+         post_name, post_type, post_modified, post_modified_gmt, post_content, post_excerpt, \
+         to_ping, pinged, post_content_filtered) SELECT 1, NOW(), NOW(), \
+         'syn', 'publish', CONCAT('syn-', numbers.seq + 10000 * k.k), 'hs_syn', NOW(), NOW(), '', '', '', '', '' FROM ",
+        numbers!(),
+        ", (SELECT 0 k UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL \
+         SELECT 4 UNION ALL SELECT 5) k"
+    );
+    let tags = concat!(
+        "INSERT INTO wp_terms (name, slug) SELECT CONCAT('syn ', seq), CONCAT('hs-syn-', seq) FROM ",
+        numbers!(),
+        " WHERE seq <= 400"
+    );
+    let steps = [
+        numbers,
+        tags,
+        "INSERT INTO wp_term_taxonomy (term_id, taxonomy) \
+         SELECT term_id, 'post_tag' FROM wp_terms WHERE slug LIKE 'hs-syn-%'",
+        "INSERT INTO wp_term_relationships (object_id, term_taxonomy_id) \
+         SELECT p.ID, (SELECT MIN(term_taxonomy_id) FROM wp_term_taxonomy tt \
+         JOIN wp_terms t ON t.term_id = tt.term_id WHERE t.slug LIKE 'hs-syn-%') \
+         + ((CAST(SUBSTRING(p.post_name, 5) AS UNSIGNED) * 7 + j.j * 101) % 400) \
+         FROM wp_posts p, (SELECT 0 j UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3) j \
+         WHERE p.post_type = 'hs_syn'",
+    ];
+    for step in steps {
+        sqlx::raw_sql(step).execute(&writer.pool).await.unwrap();
+    }
+    let ids: Vec<u64> = sqlx::query_scalar(
+        "SELECT term_id FROM wp_terms WHERE slug LIKE 'hs-syn-%' ORDER BY term_id",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    let clauses = |count: usize, terms: usize, exclude: bool| -> PostQuery {
+        let filters = (0..count).map(|at| TermFilter {
+            taxonomy: "post_tag".into(),
+            terms: ids
+                .iter()
+                .cycle()
+                .skip(at * 17)
+                .take(terms)
+                .copied()
+                .collect(),
+            exclude,
+        });
+        PostQuery {
+            post_types: vec!["hs_syn".into()],
+            limit: 10,
+            terms: filters.collect(),
+            ..PostQuery::default()
+        }
+    };
+    let one = Duration::from_millis(500);
+    for (what, query) in [
+        ("1 clause of 256 terms", clauses(1, 256, false)),
+        ("8 clauses of 32 terms", clauses(8, 32, false)),
+        ("8 clauses of 256 terms", clauses(8, 256, false)),
+        ("8 clauses of 256 terms NOT IN", clauses(8, 256, true)),
+    ] {
+        let started = Instant::now();
+        let site = db.count_posts(&query).await;
+        let site = (site.map_err(|err| err.0), started.elapsed());
+        let started = Instant::now();
+        let held = db.posts_by(&query, started + one).await;
+        let held = (
+            held.map(|posts| posts.len()).map_err(|err| err.0),
+            started.elapsed(),
+        );
+        let started = Instant::now();
+        let counted = db.count_posts_by(&query, started + one).await;
+        let counted = (counted.map_err(|err| err.0), started.elapsed());
+        eprintln!(
+            "{what}: count without a limit {site:?}; posts under 500 ms {held:?}; count under 500 ms {counted:?}"
+        );
+    }
+    // After the cuts the pool answers.
+    let small = clauses(1, 4, false);
+    let answered = db.count_posts_by(&small, Instant::now() + one).await;
+    assert!(answered.is_ok());
+    for step in [
+        "DELETE FROM wp_term_relationships WHERE object_id IN (SELECT ID FROM wp_posts WHERE post_type = 'hs_syn')",
+        "DELETE FROM wp_posts WHERE post_type = 'hs_syn'",
+        "DELETE FROM wp_term_taxonomy WHERE term_id IN (SELECT term_id FROM wp_terms WHERE slug LIKE 'hs-syn-%')",
+        "DELETE FROM wp_terms WHERE slug LIKE 'hs-syn-%'",
+    ] {
+        sqlx::raw_sql(step).execute(&writer.pool).await.unwrap();
+    }
 }

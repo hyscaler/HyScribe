@@ -248,8 +248,8 @@ pub mod meta {
     }
 }
 
-/// `register_post_type()`, `register_taxonomy()` and `register_post_status()`,
-/// in `init`.
+/// `register_post_type()`, `register_taxonomy()`, `register_post_status()` and
+/// the post type features of `add_post_type_support()`, in `init`.
 pub mod content {
     use alloc::string::String;
 
@@ -276,6 +276,22 @@ pub mod content {
     /// `show_in_admin_all_list` and `show_in_admin_status_list`.
     pub fn register_post_status(name: &str, args: &str) -> Result<(), SdkError> {
         wit::register_post_status(name, args)
+    }
+
+    /// `add_post_type_support( $post_type, $feature )` (SDK 0.10) of a type
+    /// this extension registered before, in `init`: its own types, never
+    /// core's. `editor` is added only where `autosave` is supported, as it
+    /// implies it; a type registered again takes its arguments, features
+    /// included.
+    pub fn add_post_type_support(post_type: &str, feature: &str) -> Result<(), SdkError> {
+        wit::add_post_type_support(post_type, feature)
+    }
+
+    /// `remove_post_type_support( $post_type, $feature )` (SDK 0.10), on the
+    /// same terms; `autosave` is removed only where `editor` is not
+    /// supported.
+    pub fn remove_post_type_support(post_type: &str, feature: &str) -> Result<(), SdkError> {
+        wit::remove_post_type_support(post_type, feature)
     }
 }
 

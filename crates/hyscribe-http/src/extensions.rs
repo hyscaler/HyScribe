@@ -622,8 +622,9 @@ pub(crate) fn hold_superglobals(
 
 /// The fields of the login screens that no extension reads, by any name, in
 /// the form, the query or the request's address: the password and its
-/// confirmation, the login and the address of an account, and a reset key.
-const SECRET_FIELDS: [&[u8]; 11] = [
+/// confirmation, the login and the address of an account, a reset key, a
+/// protected post's password and the key of a personal data request.
+const SECRET_FIELDS: [&[u8]; 13] = [
     b"pwd",
     b"log",
     b"pass1",
@@ -635,6 +636,8 @@ const SECRET_FIELDS: [&[u8]; 11] = [
     b"rp_key",
     b"key",
     b"login",
+    b"post_password",
+    b"confirm_key",
 ];
 
 /// `fields` without the entries named in [`SECRET_FIELDS`].

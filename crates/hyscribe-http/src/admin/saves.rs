@@ -131,6 +131,10 @@ pub(crate) trait Acting: ActionSite {
     fn account_made(&self, id: &str);
     /// The extensions whose accounts the action made, forgotten after.
     fn made_accounts(&self) -> Vec<String>;
+    /// `wp_hash( $data )`, none where the site has no salt.
+    fn wp_hash(&self, _: &[u8]) -> Option<String> {
+        None
+    }
     /// The names of the image sizes themes and extensions added.
     fn added_image_names(&self) -> Vec<String>;
     /// The image sizes themes and extensions added.
@@ -166,6 +170,8 @@ pub(crate) trait Acting: ActionSite {
         instance: Option<(&str, &Value)>,
         agent: &[u8],
     ) -> Option<String>;
+    /// [`Acting::widget_form`] of an instance as the Customizer shows it.
+    fn customizer_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String>;
     /// The link of the feed at `url`, or the error of its fetch.
     fn feed_link(&self, url: &[u8]) -> Result<Vec<u8>, Vec<u8>>;
 }
@@ -189,6 +195,9 @@ impl Acting for Admin<'_> {
     }
     fn admin_url(&self, path: &str) -> String {
         hyscribe_admin::assets::Urls::admin_url(self, path)
+    }
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        hyscribe_render::site::Site::wp_hash(&self.reads.reads, data)
     }
     fn added_image_names(&self) -> Vec<String> {
         let added = self.site.added_image_sizes();
@@ -228,6 +237,12 @@ impl Acting for Admin<'_> {
             isolated: false,
         };
         hyscribe_admin::widgets::saved_form(self, base, instance, &browser)
+    }
+    fn customizer_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String> {
+        let form = self.widget_form(base, Some(shown), agent)?;
+        Some(hyscribe_admin::widgets::form_in_customizer(
+            self, base, shown.1, form,
+        ))
     }
     fn feed_link(&self, url: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
         hyscribe_render::feed_link(&self.reads.reads, url, self.reads.now)
@@ -419,6 +434,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"get-community-events" => Some(dashboard::community_events),
         b"customize_save" => Some(customize::save),
         b"save-widget" => Some(widgets::save),
+        b"update-widget" => Some(widgets::customize),
         b"widgets-order" => Some(widgets::order),
         b"delete-inactive-widgets" => Some(widgets::delete_inactive),
         _ => None,

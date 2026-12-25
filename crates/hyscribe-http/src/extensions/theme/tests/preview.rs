@@ -864,6 +864,46 @@ async fn a_previewed_menu_makes_no_navigation_post() {
     assert_eq!(made[0].title, b"Main");
 }
 
+/// What the sidebar prints of the previewed widgets and the settings the
+/// frame is given, for each request of `reference/customize-preview/widgets.list`,
+/// `reference/customize-preview/widgets-golden.sh`.
+#[tokio::test(flavor = "multi_thread")]
+async fn widget_previews_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let sql = include_str!("../../../../../../reference/customize-preview/widgets.sql");
+    let world = world_over(sql, false).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let cases = include_str!("../../../../../../reference/customize-preview/widgets.list");
+    let golden = include_str!("../../../../tests/golden/customize-preview-widgets.tsv");
+    let cases: Vec<_> = cases.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(cases.len(), golden.lines().count());
+    for (case, seen) in cases.iter().zip(golden.lines()) {
+        let (name, customized) = case.split_once('\t').unwrap();
+        let seen: Vec<&str> = seen.split('\t').collect();
+        assert_eq!(name, seen[0]);
+        let response = world.preview_at("x=1", &admin, customized, &nonce).await;
+        let status = response.status().as_u16().to_string();
+        let page = page_of(response).await;
+        let (_, sidebar) = page.split_once(">front").unwrap();
+        let sidebar = sidebar.split("<script ").next().unwrap().trim_end();
+        let sidebar = sidebar.replace('\n', "~").replace('\t', " ");
+        let mut values: Vec<&str> = page
+            .lines()
+            .filter(|line| line.starts_with("v[\"widget_") || line.starts_with("v[\"sidebars_"))
+            .map(|line| line.trim_end_matches(';'))
+            .collect();
+        values.sort_unstable();
+        let shown = if sidebar.is_empty() { "-" } else { &sidebar };
+        assert_eq!([name, &status, shown], seen[..3], "{page}");
+        let php: Vec<&str> = seen[3].split(" v[").collect();
+        let ours = values.join(" ");
+        assert_eq!(ours.split(" v[").collect::<Vec<_>>(), php, "{name}");
+    }
+    let stored = world.stored("widget_text").await;
+    assert!(stored[0].contains("First") && !stored[0].contains("Changed"));
+}
+
 /// What PHP answers each request of `reference/customize-preview/cases.list`
 /// with: the status, the preview's headers, the refusal and the value the
 /// page prints, `reference/customize-preview/golden.sh`.

@@ -13,6 +13,12 @@ use crate::assets::{Assets, Urls, site_icon_tags};
 use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media_titled};
 use crate::page::{scheme, text};
 use crate::posts::PostsSite;
+use crate::widgets::{FORM_SCRIPTS, FORM_STYLES, LATE_SCRIPTS, needs};
+
+/// Where the Text widget's pointer finds the Custom HTML widget, on the
+/// Widgets screen and in the Customizer.
+const ON_SCREEN: &str = "by scanning the list of available widgets on this screen.";
+const IN_PANEL: &str = "by pressing the &#8220;<a class=\"add-widget\" href=\"#\">Add a Widget</a>&#8221; button and searching for &#8220;HTML&#8221;.";
 
 /// The static templates of the panels, sections and controls, and of the
 /// theme details, as PHP prints them (`reference/customize/templates.py`).
@@ -63,6 +69,9 @@ pub struct Frame<'a> {
     pub title_template: &'a str,
     /// The controls' enqueues, in the order their `enqueue()` runs.
     pub enqueues: &'a [Enqueue],
+    /// The Widgets panel: its scripts' data, as JSON, and the markup of the
+    /// widgets to add.
+    pub widgets: Option<(&'a str, &'a str)>,
     /// Whether a control printed the header image templates.
     pub header_templates: bool,
     /// `customize_pane_settings()`'s script, whole.
@@ -107,7 +116,16 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     );
     assets.set_script_data("heartbeat", "data", text(&heartbeat));
     let mut media = String::new();
-    for step in frame.enqueues {
+    let mut enqueues = frame.enqueues.to_vec();
+    if let Some((data, _)) = frame.widgets {
+        assets.enqueue_style("customize-widgets");
+        assets.enqueue_script("customize-widgets");
+        let data = format!("var _wpCustomizeWidgetsSettings = {data};");
+        assets.set_script_data("customize-widgets", "data", text(&data));
+        enqueues.push(Enqueue::Media);
+        enqueues.extend(FORM_SCRIPTS.map(Enqueue::Script));
+    }
+    for step in &enqueues {
         match step {
             Enqueue::Script(handle) => assets.enqueue_script(handle),
             Enqueue::Localize(handle, name, json) => {
@@ -134,6 +152,10 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
                 media = templates;
             }
         }
+    }
+    let forms = frame.widgets.map(|_| needs(site, browser));
+    for (handle, script) in forms.iter().flat_map(|forms| &forms.after) {
+        assets.add_inline_script(handle, "after", script);
     }
     let mut out = String::new();
     let title = frame.title_template.replace("%s", "Loading&hellip;");
@@ -190,7 +212,20 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
             .into_bytes(),
     );
     bytes.extend(b"\t");
+    if frame.widgets.is_some() {
+        for script in LATE_SCRIPTS {
+            assets.enqueue_script(script);
+        }
+        for style in FORM_STYLES {
+            assets.enqueue_style(style);
+        }
+        bytes.extend(assets.print_admin_styles(urls));
+    }
     bytes.extend(assets.print_footer_scripts(urls));
+    if let (Some(forms), Some((_, templates))) = (&forms, frame.widgets) {
+        bytes.extend(forms.footer.replace(ON_SCREEN, IN_PANEL).as_bytes());
+        bytes.extend(templates.as_bytes());
+    }
     bytes.extend(media.into_bytes());
     if frame.header_templates {
         bytes.extend(HEADER_TEMPLATES.as_bytes());

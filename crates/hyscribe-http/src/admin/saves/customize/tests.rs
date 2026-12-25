@@ -23,6 +23,8 @@ use crate::admin::tests::SAVES;
 use crate::extensions::theme::tests::{content_db, with_test_theme};
 use crate::login::LoginReads;
 
+mod widgets;
+
 /// What PHP answered each case, `next_changeset_uuid` masked.
 const ANSWERS: &str = include_str!("../../../../tests/golden/customize-answers.tsv");
 
@@ -69,6 +71,8 @@ impl Rig {
         let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
         let mut site = crate::Site { running, ..site };
         site.constants.disallow_unfiltered_html = !unfiltered;
+        let salt = |name| (name, hyscribe_config::Secret::new(name));
+        site.salts = ["AUTH_KEY", "AUTH_SALT"].map(salt).to_vec();
         Rig {
             db,
             site,
@@ -818,7 +822,7 @@ async fn what_is_not_ported_is_refused_before_it_writes() {
     let cases: Vec<(&str, Post)> = vec![
         ("a schedule", status(40, "future")),
         ("a menu", publishing(42, &one("nav_menu[0]"), &[])),
-        ("a widget", publishing(43, &one("widget_text[2]"), &[])),
+        ("a widget", publishing(43, &one("widget_text"), &[])),
         (
             "Additional CSS of another theme",
             publishing(44, &one("custom_css[other-theme]"), &[]),
@@ -1143,7 +1147,14 @@ async fn core_settings_read_the_site_as_a_save_does() {
     });
     let ctx = context(1, "", "", rig.site.constants);
     let reading = Reading(&admin, &ctx);
-    assert_eq!(reading.option("blogname"), Value::Bool(false));
+    assert_eq!(
+        read(|| reading.option("blogname")),
+        word("HyScribe Default Install")
+    );
+    assert_eq!(
+        read(|| reading.option("no_such_option")),
+        Value::Bool(false)
+    );
     assert!(!reading.supports(&["x"]));
     assert!(!reading.supports(&["custom-units"]));
     let units = hyscribe_ext::ThemeCall::AddSupport("custom-units".into(), Vec::new());
@@ -1165,6 +1176,7 @@ async fn core_settings_read_the_site_as_a_save_does() {
     // A site with no extensions runs none and supports nothing.
     let bare = crate::admin::saves::tests::unread::Unread::default();
     assert!(Acting::running(&bare).is_none());
+    assert!(Acting::wp_hash(&bare, b"data").is_none());
     assert_eq!(bare.theme_support_args("custom-logo"), Value::Bool(false));
 }
 

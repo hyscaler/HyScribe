@@ -14,6 +14,7 @@ use hyscribe_phpser::{Key, Value};
 
 use super::menus::{self, Menus};
 use super::settings::{self, Core, Problem, Reads, Sanitized, Update};
+use super::widgets::{self, Widget};
 use crate::extensions::Running;
 use crate::extensions::customize::Setting as ThemeSetting;
 
@@ -38,6 +39,8 @@ pub(crate) struct Site<'a> {
 pub(crate) enum Setting<'a> {
     Core(&'static Core),
     Menus(Menus),
+    /// A setting of the Widgets panel, made on demand.
+    Widget(Widget),
     Theme(ThemeSetting, &'a Request),
 }
 
@@ -50,12 +53,9 @@ pub(crate) enum Lookup<'a> {
     Unported(&'static str),
 }
 
-/// The ids of settings PHP creates on demand that are not ported: those of
-/// the widgets, and the posts made for a menu.
+/// The ids of settings PHP creates on demand that are not ported.
 fn dynamic(id: &str) -> bool {
     id == "nav_menus_created_posts"
-        || id.starts_with("sidebars_widgets[")
-        || id.starts_with("widget_") && id.contains('[')
 }
 
 /// The ids of the settings whose callbacks read an attachment.
@@ -98,11 +98,18 @@ impl<'a> Site<'a> {
         let hooked = [
             "customize_dynamic_setting_args",
             "customize_dynamic_setting_class",
+            "widget_customizer_setting_args",
         ]
         .iter()
         .any(|hook| hooks::has_action(hook));
         if dynamic(id) || hooked {
             return Lookup::Unported("a dynamic setting");
+        }
+        if let Some(widget) = widgets::named(id).filter(|_| self.reads.classic_theme()) {
+            return match widget {
+                Ok(widget) => Lookup::Known(Setting::Widget(widget)),
+                Err(why) => Lookup::Unported(why),
+            };
         }
         menus::find(id, self.running).unwrap_or(Lookup::Missing)
     }
@@ -151,6 +158,7 @@ impl Setting<'_> {
         match self {
             Setting::Core(core) => core.kind_name().into(),
             Setting::Menus(menus) => menus.kind().into(),
+            Setting::Widget(_) => "option".into(),
             Setting::Theme(setting, _) => setting.kind(),
         }
     }
@@ -159,7 +167,7 @@ impl Setting<'_> {
     pub(crate) fn update(&self) -> Update {
         match self {
             Setting::Core(core) => core.update,
-            Setting::Menus(_) | Setting::Theme(..) => Update::Store,
+            Setting::Menus(_) | Setting::Widget(_) | Setting::Theme(..) => Update::Store,
         }
     }
 
@@ -168,6 +176,7 @@ impl Setting<'_> {
         match self {
             Setting::Core(core) => core.capability.into(),
             Setting::Menus(_) => menus::CAPABILITY.into(),
+            Setting::Widget(_) => "edit_theme_options".into(),
             Setting::Theme(setting, _) => setting.capability(),
         }
     }
@@ -178,6 +187,7 @@ impl Setting<'_> {
         match self {
             Setting::Core(core) => core.supported(site.reads),
             Setting::Menus(menus) => menus.supported(site.reads),
+            Setting::Widget(_) => true,
             Setting::Theme(setting, _) => {
                 let needs = setting.theme_supports();
                 let needs: Vec<&str> = needs.iter().map(String::as_str).collect();
@@ -190,8 +200,9 @@ impl Setting<'_> {
     pub(crate) fn sanitize(&self, site: &Site, id: &str, value: &Value) -> Sanitized {
         let hook = format!("customize_sanitize_{id}");
         let args = [Value::String(id.as_bytes().to_vec())];
-        let core = match self {
-            Setting::Core(core) => core,
+        let own: Box<dyn Fn(&Value) -> Sanitized> = match self {
+            Setting::Core(core) => Box::new(|value| core.sanitize(site.reads, value)),
+            Setting::Widget(widget) => Box::new(|value| widget.sanitize(site.reads, value)),
             Setting::Menus(menus) => {
                 let value = match menus.sanitize(site.reads, value) {
                     Sanitized::Value(value)
@@ -215,14 +226,12 @@ impl Setting<'_> {
             }
         };
         let error = RefCell::new(None);
-        let answered = site.filtered(&hook, (value.clone(), &args), |value| {
-            match core.sanitize(site.reads, &value) {
-                Sanitized::Value(value) => value,
-                Sanitized::Null => Value::Null,
-                Sanitized::Invalid(problems) => {
-                    *error.borrow_mut() = Some(problems);
-                    Value::Null
-                }
+        let answered = site.filtered(&hook, (value.clone(), &args), |value| match own(&value) {
+            Sanitized::Value(value) => value,
+            Sanitized::Null => Value::Null,
+            Sanitized::Invalid(problems) => {
+                *error.borrow_mut() = Some(problems);
+                Value::Null
             }
         });
         match (error.into_inner(), answered) {
@@ -255,47 +264,42 @@ impl Setting<'_> {
             let code = known.iter().find(|(_, said)| *said == message);
             (code.map_or(INVALID, |(code, _)| code).to_string(), message)
         };
-        match self {
+        let own = match self {
             Setting::Theme(setting, request) => {
                 let messages = setting.validate(request, value);
-                messages
+                return messages
                     .into_iter()
                     .map(|message| coded(message, &[]))
-                    .collect()
+                    .collect();
             }
-            Setting::Core(_) | Setting::Menus(_) => {
-                let hook = format!("customize_validate_{id}");
-                let args = [value.clone(), Value::String(id.as_bytes().to_vec())];
-                let own = match self {
-                    Setting::Core(core) => core.validate(site.reads, value),
-                    _ => Vec::new(),
-                };
-                // `WP_Customize_Custom_CSS_Setting::validate()` returns its own
-                // errors before the parent's filters run.
-                if self.kind() == "custom_css" && !own.is_empty() {
-                    return own
-                        .into_iter()
-                        .map(|(code, text)| (code.to_string(), text))
-                        .collect();
-                }
-                let list = |texts: Vec<String>| {
-                    let items = texts.into_iter().zip(0..);
-                    let items =
-                        items.map(|(text, at)| (Key::Int(at), Value::String(text.into_bytes())));
-                    Value::Array(items.collect())
-                };
-                let answered = site.filtered(&hook, (list(Vec::new()), &args), |so_far| {
-                    let mut texts = messages(&so_far);
-                    texts.extend(own.iter().map(|(_, message)| message.clone()));
-                    list(texts)
-                });
-                let found = messages(&answered);
-                found
-                    .into_iter()
-                    .map(|message| coded(message, &own))
-                    .collect()
-            }
+            Setting::Core(core) => core.validate(site.reads, value),
+            Setting::Widget(_) | Setting::Menus(_) => Vec::new(),
+        };
+        // `WP_Customize_Custom_CSS_Setting::validate()` returns its own
+        // errors before the parent's filters run.
+        if self.kind() == "custom_css" && !own.is_empty() {
+            return own
+                .into_iter()
+                .map(|(code, text)| (code.to_string(), text))
+                .collect();
         }
+        let hook = format!("customize_validate_{id}");
+        let args = [value.clone(), Value::String(id.as_bytes().to_vec())];
+        let list = |texts: Vec<String>| {
+            let items = texts.into_iter().zip(0..);
+            let items = items.map(|(text, at)| (Key::Int(at), Value::String(text.into_bytes())));
+            Value::Array(items.collect())
+        };
+        let answered = site.filtered(&hook, (list(Vec::new()), &args), |so_far| {
+            let mut texts = messages(&so_far);
+            texts.extend(own.iter().map(|(_, message)| message.clone()));
+            list(texts)
+        });
+        let found = messages(&answered);
+        found
+            .into_iter()
+            .map(|message| coded(message, &own))
+            .collect()
     }
 }
 

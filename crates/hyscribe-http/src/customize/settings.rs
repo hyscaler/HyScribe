@@ -313,6 +313,23 @@ pub(crate) trait Reads {
             now: 0,
         }
     }
+    /// Whether the active theme is a classic one, the only kind PHP gives the
+    /// Widgets panel.
+    fn classic_theme(&self) -> bool {
+        false
+    }
+    /// `wp_hash( $data )`, none where nothing can be signed or checked.
+    fn wp_hash(&self, _data: &[u8]) -> Option<String> {
+        None
+    }
+    /// `current_user_can( 'unfiltered_html' )`.
+    fn unfiltered_html(&self) -> bool {
+        false
+    }
+    /// `get_intermediate_image_sizes()`.
+    fn image_sizes(&self) -> Vec<String> {
+        hyscribe_render::IMAGE_SIZES.map(String::from).to_vec()
+    }
 }
 
 /// The parts of an attachment the settings read.

@@ -103,7 +103,7 @@ fn active(env: &dyn Env, entry: &Entry) -> bool {
         .is_some_and(|answer| !answer.is_empty())
 }
 
-fn decoded(title: &str) -> String {
+pub(super) fn decoded(title: &str) -> String {
     String::from_utf8_lossy(&html_entity_decode_quotes(title.as_bytes())).into_owned()
 }
 

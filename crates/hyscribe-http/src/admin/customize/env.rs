@@ -7,6 +7,7 @@ use hyscribe_admin::assets::Urls;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::PageSite;
 use hyscribe_admin::posts::PostsSite;
+use hyscribe_admin::widgets::{Customized, customized};
 use hyscribe_ext::CustomizeKind;
 use hyscribe_kses::{parse_url, str_replace};
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
@@ -78,6 +79,15 @@ pub(crate) trait Env: Reads {
     fn attachment_js(&self, value: &Value) -> Fetched;
     /// `attachment_url_to_postid( $url )`: 0 for none.
     fn attachment_id(&self, url: &str) -> u64;
+    /// The Widgets panel with the values `posted` for its settings, on the
+    /// screen at `uri`; none where the theme has none or it is not ported.
+    fn widgets(
+        &self,
+        _posted: &[(String, Option<Value>)],
+        _shown: (&str, bool),
+    ) -> Option<Customized> {
+        None
+    }
 }
 
 /// The changesets of the site, which the screen's own request opens.
@@ -119,6 +129,8 @@ pub(crate) enum Store {
     Option,
     Mod,
     CustomCss,
+    /// A setting of the Widgets panel.
+    Widget,
 }
 
 /// What `$wp_customize->post_value()` makes of a changeset's value.
@@ -159,6 +171,7 @@ pub(crate) fn post_value(
                     Storage::Option => Store::Option,
                     Storage::CustomCss => Store::CustomCss,
                 },
+                Setting::Widget(_) => Store::Widget,
                 Setting::Theme(..) if found.kind() == "theme_mod" => Store::Mod,
                 _ => Store::Option,
             };
@@ -337,9 +350,36 @@ impl Reads for Admin<'_> {
     fn attachment(&self, _id: u64) -> Option<Attachment> {
         None
     }
+
+    fn classic_theme(&self) -> bool {
+        let running = self.site.running.as_ref();
+        running.is_some_and(|running| running.theme.is_classic())
+    }
+
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        super::super::saves::Acting::wp_hash(self, data)
+    }
+
+    fn unfiltered_html(&self) -> bool {
+        MenuUser::can(self, "unfiltered_html")
+    }
+
+    fn image_sizes(&self) -> Vec<String> {
+        let added = super::super::saves::Acting::added_image_names(self);
+        let core = hyscribe_render::IMAGE_SIZES.map(String::from).into_iter();
+        core.chain(added).collect()
+    }
 }
 
 impl Env for Admin<'_> {
+    fn widgets(
+        &self,
+        posted: &[(String, Option<Value>)],
+        shown: (&str, bool),
+    ) -> Option<Customized> {
+        customized(self, posted, shown)
+    }
+
     fn attachment_js(&self, value: &Value) -> Fetched {
         let id = match value {
             Value::Int(id) => *id,

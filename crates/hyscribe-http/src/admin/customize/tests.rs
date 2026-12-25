@@ -115,6 +115,10 @@ impl Fake {
 }
 
 impl Reads for Fake {
+    fn classic_theme(&self) -> bool {
+        self.theme == "twentytwentyone"
+    }
+
     fn option(&self, name: &str) -> Value {
         if self.bare {
             return Value::Bool(false);
@@ -347,6 +351,8 @@ fn inputs() -> Inputs {
         uuid: "%uuid%".into(),
         preview_url: "http://127.0.0.1:8081/".into(),
         return_url: "http://127.0.0.1:8081/".into(),
+        uri: String::new(),
+        rich: true,
         autofocus: Vec::new(),
         date: "%date%".into(),
         millis: 0,
@@ -1488,6 +1494,11 @@ fn a_changeset_of_settings_that_are_not_ported_is_not_served() {
     let site = variant("c48css");
     let held = changes(&[("nav_menu[-1]", text("x"))]);
     assert!(opened(&site, held).is_none());
+    // A block theme has no widget settings; a classic one whose panel is not
+    // shown has one that cannot be.
+    let widgets = || changes(&[("sidebars_widgets[sidebar-1]", assoc(vec![]))]);
+    assert!(opened(&site, widgets()).is_some());
+    assert!(opened(&variant("c48tt1"), widgets()).is_none());
 }
 
 /// A schedule has passed only when its time is before now.

@@ -7,3 +7,4 @@
 pub(crate) mod chain;
 pub(crate) mod menus;
 pub(crate) mod settings;
+pub(crate) mod widgets;

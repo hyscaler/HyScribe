@@ -4,14 +4,15 @@
 //! `WP_Customize_Manager::save()` of a changeset saved as a draft, as a
 //! pending one or as an auto-draft, or published, over the settings of core
 //! and of the active theme stored as options, theme mods and the
-//! `custom_css` post. What is not ported (a schedule, an autosave, a changeset
-//! another user holds the lock of, the dynamic settings of widgets) answers
-//! 501 before anything is written.
+//! `custom_css` post, and over the widgets of the sidebars. What is not
+//! ported (a schedule, an autosave, a changeset another user holds the lock
+//! of) answers 501 before anything is written.
 
 use hyscribe_admin::actions::Asked;
 use hyscribe_db::Write;
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value, json_decode, json_encode, json_encode_pretty_slashes, lookup};
+use hyscribe_render::IMAGE_SIZES;
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_write::Error;
 use hyscribe_write::actions::{apply_filters, do_action, fired};
@@ -43,12 +44,12 @@ const MAX_SETTINGS: usize = 500;
 const MAX_BYTES: usize = 1 << 20;
 
 /// The site as core's settings read it in a save.
-struct Reading<'a>(&'a dyn Acting, &'a Context);
+pub(super) struct Reading<'a>(pub(super) &'a dyn Acting, pub(super) &'a Context);
 
 impl Reads for Reading<'_> {
-    /// Only defaults read options, which a save does not ask for.
-    fn option(&self, _: &str) -> Value {
-        Value::Bool(false)
+    fn option(&self, name: &str) -> Value {
+        let stored = self.0.option(name);
+        stored.map_or(Value::Bool(false), Value::String)
     }
     /// `current_theme_supports( ...$args )`, a feature alone or with a key
     /// of its arguments, as the header's text and video are.
@@ -69,6 +70,20 @@ impl Reads for Reading<'_> {
     }
     fn context(&self) -> Context {
         self.1.clone()
+    }
+    fn classic_theme(&self) -> bool {
+        let running = self.0.running();
+        running.is_some_and(|running| running.theme.is_classic())
+    }
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        self.0.wp_hash(data)
+    }
+    fn unfiltered_html(&self) -> bool {
+        self.0.current_user_can("unfiltered_html", &[])
+    }
+    fn image_sizes(&self) -> Vec<String> {
+        let core = IMAGE_SIZES.map(String::from).into_iter();
+        core.chain(self.0.added_image_names()).collect()
     }
 }
 
@@ -749,7 +764,10 @@ async fn publish<'a>(
             continue;
         }
         match kind.as_str() {
-            "option" => changeset::store_option(write, &id, value).await?,
+            "option" => match id.strip_suffix(']').and_then(|id| id.split_once('[')) {
+                Some((name, key)) => changeset::store_entry(write, (name, key), value).await?,
+                None => changeset::store_option(write, &id, value).await?,
+            },
             // `WP_Customize_Filter_Setting::update()` stores nothing.
             "nothing" => {}
             "remove_mod" => remove_theme_mod(write, theme, &id).await?,

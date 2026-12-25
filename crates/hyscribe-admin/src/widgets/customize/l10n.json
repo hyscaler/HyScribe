@@ -1,0 +1,17 @@
+{
+ "saveBtnLabel": "Apply",
+ "saveBtnTooltip": "Save and preview changes before publishing them.",
+ "removeBtnLabel": "Remove",
+ "removeBtnTooltip": "Keep widget settings and move it to the inactive widgets",
+ "error": "An error has occurred. Please reload the page and try again.",
+ "widgetMovedUp": "Widget moved up",
+ "widgetMovedDown": "Widget moved down",
+ "navigatePreview": "You can navigate to other pages on your site while using the Customizer to view and edit the widgets displayed on those pages.",
+ "someAreasShown": "",
+ "noAreasShown": "",
+ "reorderModeOn": "Reorder mode enabled",
+ "reorderModeOff": "Reorder mode closed",
+ "reorderLabelOn": "Reorder widgets",
+ "widgetsFound": "Number of widgets found: %d",
+ "noWidgetsFound": "No widgets found."
+}

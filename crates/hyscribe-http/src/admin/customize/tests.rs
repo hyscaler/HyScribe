@@ -51,6 +51,8 @@ struct Fake {
     bare: bool,
     /// Whether the user turned code highlighting off.
     plain_editor: bool,
+    /// Whether the extension owns no option.
+    no_options: bool,
 }
 
 impl Fake {
@@ -70,6 +72,7 @@ impl Fake {
             granted: Vec::new(),
             bare: false,
             plain_editor: false,
+            no_options: false,
         }
     }
 
@@ -139,6 +142,10 @@ impl Reads for Fake {
 }
 
 impl Env for Fake {
+    fn owns_option(&self, _: &Entry) -> bool {
+        !self.no_options
+    }
+
     fn can(&self, capability: &str) -> bool {
         self.install
             || self.granted.contains(&capability)
@@ -1006,4 +1013,15 @@ fn a_logo_is_flexible_only_without_a_size() {
             (Some(Value::Bool(false)), Some(Value::Bool(false)))
         );
     }
+}
+
+/// A setting stored as an option the extension does not own leaves the
+/// theme's pane out, rather than showing or storing the option.
+#[test]
+fn an_option_the_extension_does_not_own_is_left_out() {
+    let rows: [Row; 1] = [(Setting, "default_role", r#"{"type":"option"}"#, &[])];
+    let mut site = with(registry(&rows));
+    assert!(script(&site).is_some());
+    site.no_options = true;
+    assert!(script(&site).is_none());
 }

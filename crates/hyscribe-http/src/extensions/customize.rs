@@ -37,6 +37,11 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    /// The extension that added it.
+    pub(crate) fn slug(&self) -> &str {
+        &self.slug
+    }
+
     /// The extension that added it and the number of its callback of `role`
     /// (`active_callback`, `render_callback`), the last one named.
     pub(crate) fn callback(&self, role: &str) -> Option<(&str, u32)> {

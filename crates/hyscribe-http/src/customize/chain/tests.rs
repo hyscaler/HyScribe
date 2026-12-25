@@ -250,4 +250,21 @@ async fn a_theme_setting_that_sanitizes_to_nothing_is_null() {
             assert_eq!(setting.supported(&chain), has || !needs, "{id} {has}");
         }
     }
+    // An option setting is found only where the extension's manifest owns it.
+    for id in ["ext_note", "default_role", "mailserver_pass"] {
+        let args = hyscribe_phpser::json_decode(br#"{"type":"option"}"#).unwrap();
+        let added = running
+            .theme
+            .customize_add("hyscribe-theme", (CustomizeKind::Setting, id, &args, &[]));
+        added.unwrap();
+    }
+    let reads = Stub(true);
+    let chain = Site {
+        reads: &reads,
+        running: Some(&running),
+        stylesheet: "hyscribe-theme",
+    };
+    assert!(matches!(chain.find("ext_note"), Lookup::Known(_)));
+    assert!(matches!(chain.find("default_role"), Lookup::Missing));
+    assert!(matches!(chain.find("mailserver_pass"), Lookup::Missing));
 }

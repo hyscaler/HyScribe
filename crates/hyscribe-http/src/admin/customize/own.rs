@@ -129,6 +129,9 @@ fn settings(env: &dyn Env, own: &mut Own) -> Option<(Vec<Setting>, Vec<String>)>
         {
             return None;
         }
+        if kind == "option" && !env.owns_option(&entry) {
+            return None;
+        }
         all.push(id.clone());
         if !allowed(env, &entry, "edit_theme_options") {
             continue;

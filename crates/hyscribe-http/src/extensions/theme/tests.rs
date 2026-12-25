@@ -4832,11 +4832,11 @@ async fn a_theme_s_customizer_registrations_are_collected() {
     assert_eq!(text.kind(), "theme_mod");
     assert_eq!(text.transport(), "postMessage");
     assert_eq!(text.default_value(), Value::String(b"hello".to_vec()));
-    // The second `add_setting()` of `hyscribe_plain` replaced the first.
+    // `default_role` is WordPress's option, which the theme does not own.
+    assert!(running.theme.setting("default_role").is_none());
     let plain = running.theme.setting("hyscribe_plain").unwrap();
-    assert_eq!(plain.kind(), "option");
-    assert_eq!(plain.capability(), "manage_options");
-    assert_eq!(plain.default_value(), Value::String(Vec::new()));
+    assert_eq!(plain.kind(), "theme_mod");
+    assert_eq!(plain.capability(), "edit_theme_options");
     let request = &running.request;
     let string = |text: &str| Value::String(text.as_bytes().to_vec());
     // The filter at 5, the callback at 10, the filter at 20.

@@ -1286,28 +1286,10 @@ async fn current(
                 None if now.extensions.is_some() => admin::saves::themes::followed_up(now).await,
                 _ => now,
             };
-            // A block theme's global styles are resolved again where an
-            // extension has a callback on the theme JSON hooks.
-            let filtered = match &running {
-                Some(running)
-                    if theme_json_filtered(running)
-                        && now.option("stylesheet") == now.theme.slug() =>
-                {
-                    Some(now.resolved_again(&extensions::dispatch(running)).await)
-                }
-                _ => None,
+            let now = match &running {
+                Some(running) => run_by(now, running).await,
+                None => now,
             };
-            let mut now = Site {
-                running: running.clone(),
-                ..now
-            };
-            if let Some(theme) = filtered {
-                now.theme = theme;
-            }
-            // With the extensions' rules among core's.
-            if running.is_some() {
-                now.build_rewriter();
-            }
             let site = State(Arc::new(now));
             if let Some(running) = &running {
                 running.theme.read_from(&site.0);
@@ -1342,6 +1324,24 @@ async fn current(
     }
 }
 
+/// The site as `running`'s request serves it: a block theme's global styles
+/// resolved again where an extension has a callback on the theme JSON hooks,
+/// and the extensions' rules among core's.
+async fn run_by(now: Site, running: &extensions::Running) -> Site {
+    let filtered = theme_json_filtered(running) && now.option("stylesheet") == now.theme.slug();
+    let theme = match filtered {
+        true => now.resolved_again(&extensions::dispatch(running)).await,
+        false => Arc::clone(&now.theme),
+    };
+    let mut now = Site {
+        running: Some(running.clone()),
+        theme,
+        ..now
+    };
+    now.build_rewriter();
+    now
+}
+
 /// The site once `check_theme_switched()` followed up a switch to an
 /// installed theme, with the menus and sidebars its setup registered.
 async fn switched(site: State<Arc<Site>>, running: extensions::Running) -> State<Arc<Site>> {
@@ -1357,12 +1357,7 @@ async fn switched(site: State<Arc<Site>>, running: extensions::Running) -> State
     let Some(fresh) = admin::saves::themes::set_up(&site.0, registered).await else {
         return site;
     };
-    let mut fresh = Site {
-        running: Some(running.clone()),
-        ..fresh
-    };
-    fresh.build_rewriter();
-    let fresh = State(Arc::new(fresh));
+    let fresh = State(Arc::new(run_by(fresh, &running).await));
     running.theme.read_from(&fresh.0);
     fresh
 }

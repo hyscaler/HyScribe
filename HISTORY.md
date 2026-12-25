@@ -11,6 +11,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An address change (`hyscribe search-replace`) left a whole serialized value as it was when a string nested in it does not decode, even one that does not hold the old address. Such a string is now kept as it is and the rest of the value rewritten
 - `admin_init` fires once a request: an Ajax answer that reads the rows again fired it twice, and the login screen and the feeds fired it with a site icon to print and took a logged in reader for a visitor from there on
 - Three corrections of the same release reach extensions of every SDK version, SDK 0.9 included, because each corrects a difference from PHP and no call changes its meaning: `init` fires on every request, a REST callback's null answer has an empty body, and a style enqueued before the page prints with it
+- The first page after a theme switch, which follows the switch up, applies an extension's `wp_theme_json_data_theme` and `wp_theme_json_data_user` filters like every page after it
 
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 

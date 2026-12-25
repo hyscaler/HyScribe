@@ -1799,6 +1799,28 @@ fn bytes_are_sideloaded_as_the_manifest_and_site_say() {
     );
     let fault = SdkError::Failed("the database went away".into());
     assert_eq!(sideload(state, args("logs", "failed", 1)), Err(fault));
+    // In a request, the person acting may upload files or the extension keeps
+    // what visitors send; refused, nothing counts and nothing is written.
+    let handling = |who: &[&str]| crate::Grants {
+        upload_handle: strings_of(who),
+        ..grants(true)
+    };
+    for (who, cap, kept) in [
+        (&[][..], None, false),
+        (&["users"], None, false),
+        (&["visitors"], None, true),
+        (&[], Some("upload_files"), true),
+    ] {
+        let test_site = crate::tests::TestSite::new();
+        test_site.set_option("ext_serving", "page");
+        test_site.set_caps(cap.as_slice());
+        let (store, _request, _site) = live_over(handling(who), test_site.clone());
+        let answer = sideload(store.data(), args("logs", "a.txt", 1));
+        let refused = Err(SdkError::Denied(NO_UPLOADS.into()));
+        assert_eq!(answer == refused, !kept, "{who:?} {cap:?}: {answer:?}");
+        assert_eq!(answer.is_ok(), kept, "{who:?} {cap:?}");
+        assert_eq!(test_site.logged().is_empty(), !kept, "{who:?} {cap:?}");
+    }
     // A request writes 16 MiB at most to its files: seven bytes were.
     let bytes = (16 << 20) - 7;
     assert!(sideload(state, args("logs", "big.txt", bytes)).is_ok());

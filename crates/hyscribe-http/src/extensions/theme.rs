@@ -430,8 +430,11 @@ struct State {
     customizer: Registry,
     /// `$content_width`, as the theme's setup set it.
     content_width: Option<u32>,
-    /// The styles enqueued before the page that prints them began.
-    early: Vec<String>,
+    /// `$wp_styles->queue`: the styles enqueued on a page or before it.
+    style_queue: Vec<String>,
+    /// `$queued_before_register`: the styles enqueued before their
+    /// registration, which queues them.
+    style_waiting: Vec<String>,
 }
 
 /// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
@@ -1316,7 +1319,14 @@ impl Theme {
             if !state.assets.iter().any(|(_, a)| a.handle == asset.handle) {
                 state.assets.push((slug.into(), asset.clone()));
             }
-            return Ok(());
+            let waiting = state.style_waiting.len();
+            state.style_waiting.retain(|held| *held != asset.handle);
+            let waited = state.style_waiting.len() < waiting;
+            drop(state);
+            return match waited {
+                true => self.enqueue(AssetKind::Style, &asset.handle),
+                false => Ok(()),
+            };
         }
         let footer = match asset.placement.as_str() {
             "true" => true,
@@ -1339,10 +1349,10 @@ impl Theme {
 
     /// `wp_enqueue_style()` of a style an extension registered, the styles
     /// it needs before it, or `wp_enqueue_script()`; as in PHP, a handle no
-    /// one registered prints nothing. Before the page that prints them
+    /// one registered prints nothing until it is. Before the page that prints them
     /// begins (`template_redirect`, where themes and plugins enqueue too) a
-    /// script is queued as it is on the page, a style is kept and queued
-    /// when the page begins.
+    /// script is queued as it is on the page, a style is found when the page
+    /// begins.
     pub(crate) fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         let mut state = lock(&self.0);
         if state.admin {
@@ -1355,10 +1365,17 @@ impl Theme {
             state.scripts.enqueue_script(handle);
             return Ok(());
         }
+        style_chain(&state.assets, handle)?;
+        let registered = state.assets.iter().any(|(_, a)| a.handle == handle);
+        let queue = match registered {
+            true => &mut state.style_queue,
+            false => &mut state.style_waiting,
+        };
+        if !queue.iter().any(|queued| queued == handle) {
+            queue.push(handle.into());
+        }
         let page = state.page.clone().filter(|page| !page.request_only);
         let Some(page) = page else {
-            style_chain(&state.assets, handle)?;
-            state.early.push(handle.into());
             return Ok(());
         };
         let mut links = style_links(&state, &page, handle)?;
@@ -1701,8 +1718,18 @@ impl Theme {
             | AssetCall::Deregister(AssetKind::Script, _)
             | AssetCall::Is(AssetKind::Script, ..) => helper(&mut state.scripts, call),
             AssetCall::Dequeue(AssetKind::Style, handle) => {
+                state.style_queue.retain(|queued| queued != handle);
+                state.style_waiting.retain(|queued| queued != handle);
                 if let Some(page) = &state.page {
-                    lock(&page.enqueued).dequeue_style(handle);
+                    let mut enqueued = lock(&page.enqueued);
+                    // What only it needed goes with it, what is still needed stays.
+                    let chain = style_chain(&state.assets, handle).unwrap_or_default();
+                    let chain = chain.iter().map(|(_, asset)| &asset.handle);
+                    for gone in chain.chain([handle]) {
+                        if !is_queued(&state.assets, &state.style_queue, gone) {
+                            enqueued.dequeue_style(gone);
+                        }
+                    }
                 }
                 Ok(Value::Null)
             }
@@ -1722,10 +1749,12 @@ impl Theme {
                         .any(|(_, asset)| asset.handle == *handle)
                 };
                 let enqueued = || {
-                    state
-                        .page
-                        .as_ref()
-                        .is_some_and(|page| lock(&page.enqueued).is_enqueued(handle))
+                    // Core's own styles are on the page alone.
+                    let on_page = |page: &Arc<Page>| lock(&page.enqueued).is_enqueued(handle);
+                    match registered() {
+                        true => is_queued(&state.assets, &state.style_queue, handle),
+                        false => state.page.as_ref().is_some_and(on_page),
+                    }
                 };
                 match status.as_str() {
                     "registered" => Ok(Value::Bool(registered())),
@@ -2097,12 +2126,10 @@ impl Theme {
         });
         let mut state = lock(&self.0);
         state.page = Some(page.clone());
-        // The styles enqueued before the page, queued as it begins.
+        // The styles enqueued before the page.
         if !request_only {
-            let early = std::mem::take(&mut state.early);
-            let links = early
-                .iter()
-                .filter_map(|handle| style_links(&state, &page, handle).ok());
+            let queued = state.style_queue.iter();
+            let links = queued.filter_map(|handle| style_links(&state, &page, handle).ok());
             let mut enqueued = lock(&page.enqueued);
             links
                 .flatten()
@@ -2298,20 +2325,47 @@ fn style_css(state: &State, path: &str, handle: &str) -> Option<String> {
         .filter(|css| css.len() as u64 <= limit)
 }
 
+/// The registered styles by handle, a handle registered twice as its first,
+/// as `add()` keeps it.
+fn registered_styles(assets: &[(String, Asset)]) -> HashMap<&str, &(String, Asset)> {
+    let mut registered = HashMap::new();
+    for entry in assets {
+        registered.entry(&entry.1.handle[..]).or_insert(entry);
+    }
+    registered
+}
+
+/// `WP_Dependencies::query( $handle, 'enqueued' )`: whether `handle` is in
+/// the `queue` or a style there needs it, however far down.
+fn is_queued(assets: &[(String, Asset)], queue: &[String], handle: &str) -> bool {
+    let registered = registered_styles(assets);
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut open: Vec<&str> = queue.iter().map(String::as_str).collect();
+    while let Some(next) = open.pop() {
+        if next == handle {
+            return true;
+        }
+        let needs = registered.get(next).filter(|_| seen.insert(next));
+        open.extend(
+            needs
+                .iter()
+                .flat_map(|(_, asset)| &asset.deps)
+                .map(String::as_str),
+        );
+    }
+    false
+}
+
 /// The styles `handle` brings to the queue, each with the slug of its
 /// extension, as `WP_Dependencies::all_deps()` orders them: what a style
 /// needs before it, depth first, each once, on a stack of its own so a long
 /// chain cannot overflow the thread's. A style that needs a handle no
 /// extension registered (core's included, which are not served) stops the
 /// walk: it and what needs it are left out, but those already placed stay,
-/// as in PHP. A handle registered twice is its first, as `add()` keeps it. A
-/// handle no extension registered brings none, and a style that needs itself
-/// is refused.
+/// as in PHP. A handle no extension registered brings none, and a style that
+/// needs itself is refused.
 fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, Asset)>, String> {
-    let mut registered: HashMap<&str, &(String, Asset)> = HashMap::new();
-    for entry in assets {
-        registered.entry(&entry.1.handle).or_insert(entry);
-    }
+    let registered = registered_styles(assets);
     let complete = |entry: &(String, Asset)| {
         entry
             .1

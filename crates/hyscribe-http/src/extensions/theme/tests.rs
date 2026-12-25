@@ -8171,9 +8171,93 @@ async fn a_style_enqueued_before_the_page_prints_with_it() {
         assert_eq!(handles(&theme), ["base", "top"]);
         assert_eq!(theme.enqueue(AssetKind::Style, "top"), Ok(()));
         assert_eq!(handles(&theme), ["base", "top"]);
-        theme.end(Ok(Vec::new())).unwrap();
-        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
-        assert!(handles(&theme).is_empty());
+    })
+    .await
+    .unwrap();
+}
+
+/// The style queue before a page and on one, as WordPress keeps it:
+/// `reference/inline-styles/queue-golden.php`.
+const QUEUE: &str = include_str!("../../../tests/golden/asset-queue.tsv");
+
+/// A theme that took the calls of a [`QUEUE`] case, a word each: `+` for a
+/// registration, `>` for an enqueue, `<` for a dequeue, of a script (`j`) or
+/// a style (`s`).
+fn queued_as(theme: &Theme, calls: &str) {
+    for call in calls.split(' ') {
+        let kind = match &call[1..2] {
+            "j" => AssetKind::Script,
+            _ => AssetKind::Style,
+        };
+        let mut parts = call[3..].splitn(3, '|');
+        let handle = parts.next().unwrap();
+        match &call[..1] {
+            "+" => {
+                let deps = parts.next().unwrap().split(',');
+                let deps = deps.filter(|dep| !dep.is_empty()).map(String::from);
+                let asset = Asset {
+                    kind,
+                    handle: handle.into(),
+                    deps: deps.collect(),
+                    src: parts.next().unwrap().into(),
+                    version: Some("1.0".into()),
+                    placement: String::new(),
+                };
+                match asset.src.starts_with("https://") {
+                    true => theme.register_remote_asset("hyscribe-test", &asset, true, false),
+                    false => theme.register_asset("hyscribe-test", &asset),
+                }
+                .unwrap();
+            }
+            ">" => theme.enqueue(kind, handle).unwrap(),
+            _ => {
+                let dequeue = AssetCall::Dequeue(kind, handle.into());
+                assert_eq!(theme.asset_call(&dequeue), Ok(Value::Null));
+            }
+        }
+    }
+}
+
+/// `wp_style_is()` and `wp_dequeue_style()` see a style enqueued before the
+/// page as one enqueued on it, and what a queued style needs is enqueued.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_style_queue_answers_before_a_page_as_on_it() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let mut cases = 0;
+        for line in QUEUE.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let &[name, calls, enqueued, ..] = fields.as_slice() else {
+                panic!("{line}");
+            };
+            for on_page in [false, true] {
+                let theme = Theme::default();
+                let begin = || theme.begin((&site, &request), &[], (&untitled(), None));
+                if on_page {
+                    begin();
+                }
+                queued_as(&theme, calls);
+                if !on_page {
+                    begin();
+                }
+                let printed: Vec<String> = theme.styles().into_iter().map(|l| l.handle).collect();
+                for style in enqueued.split(' ') {
+                    let (handle, php) = style.split_once('=').unwrap();
+                    assert_eq!(
+                        printed.iter().any(|link| link == handle),
+                        php == "1",
+                        "{name} {handle} {on_page}"
+                    );
+                    for status in ["enqueued", "queue"] {
+                        let is = AssetCall::Is(AssetKind::Style, handle.into(), status.into());
+                        let is = theme.asset_call(&is);
+                        assert_eq!(is, Ok(Value::Bool(php == "1")), "{name} {handle} {on_page}");
+                    }
+                }
+            }
+            cases += 1;
+        }
+        assert_eq!(cases, 15);
     })
     .await
     .unwrap();

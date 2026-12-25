@@ -5,6 +5,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Differences from PHP found by reading the joined work
 
 - Deleting an attachment took the theme's `custom_logo` mod for the site's logo even where a Site Logo is stored, so deleting an unused image could remove another file's Site Logo. A stored Site Logo now answers for the mod as in PHP (`_override_custom_logo_theme_mod()`): the logo, the header text and the Site Logo go only with the file the site shows. The case that answered 501 (the logo as the theme's last mod) is served
+- A style an extension enqueues before the page begins (in `init` or `wp_loaded`) is in the style queue from then on: `assets::is` answers `enqueued` for it and what it needs, `assets::dequeue` takes it out with what only it needed, and one enqueued before its registration is queued by it, as `$wp_styles` does. Before, such a style printed whatever was dequeued, and one dequeued on the page left what it needed behind. Printing it holds for every SDK version, as leaving it out was a difference from PHP
 
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 

@@ -547,7 +547,7 @@ These would make Go, and every other language, easier:
 | Symptom | Cause and fix |
 | --- | --- |
 | `module does not export a function named cabi_realloc` | The module has no allocator export. `hs/realloc.go` must be compiled in, and every `main` package of the module imports `hs` |
-| `invalid character in identifier '4'` | The WIT is SDK 0.8's or earlier, whose `set-404` wasm-tools refuses. Copy `sdk.wit` from a checkout with SDK 0.9 |
+| `invalid character in identifier '4'` | The WIT is SDK 0.8's or earlier, whose `set-404` wasm-tools refuses. Copy `sdk.wit` from a checkout with SDK 0.9 or later |
 | `failed to decode world from module` or `module requires an import interface named wasi:...` | The core module was built for a WASI target. Use `-target=wasm-unknown` |
 | `go tool wit-bindgen-go` is not found | Add the `tool` line to `go.mod` and run `go mod tidy` |
 | `error: ... .env has mode 664; it holds secrets and must be readable by its owner only` | `chmod 600 .env` |

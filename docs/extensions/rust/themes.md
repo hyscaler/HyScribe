@@ -11,7 +11,7 @@ Read this first, because a theme is the part of HyScribe that is furthest from "
 - A classic theme is a package (`.hyx`) holding a WebAssembly component and its `public/` files. It is unpacked into `hyscribe/themes/<slug>/` and activated, and it renders the front end.
 - `hyscribe theme install <file>` unpacks a theme package into `hyscribe/themes/<id>/` and keeps it under `hyscribe/packages/themes/`. Its signature `<file>.minisig` must verify against the registry's key list or a key in `EXTENSION_TRUSTED_KEYS`, the same rule a plugin's install follows; without one it installs only with `--unsigned`. Installing never activates, see [Installing, activating and switching](#installing-activating-and-switching).
 - A block theme is only files, but HyScribe serves a block theme only when it is built into the binary: the four default themes are. A block theme of your own can run today only in a HyScribe you build from source, see [A block theme, step by step](#a-block-theme-step-by-step).
-- The host serves the calls a classic theme needs for pages: the loop, the conditional tags, template tags, menus, widget areas, theme supports, styles and scripts. It does not yet serve theme mods (`get_theme_mod()` and its two siblings), image sizes, block styles and patterns registered from Rust, or the Customizer. [Limits and what is not served](#limits-and-what-is-not-served) lists them.
+- The host serves the calls a classic theme needs for pages: the loop, the conditional tags, template tags, menus, widget areas, theme supports, styles and scripts. It serves theme mods and image sizes too. It does not yet serve block styles and patterns registered from Rust, or the Customizer screen. [Limits and what is not served](#limits-and-what-is-not-served) lists them.
 
 ## Theme kinds
 
@@ -98,7 +98,7 @@ The manifest of the classic theme is short:
 kind = "theme"
 id = "hyscribe-hello-classic"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -110,7 +110,7 @@ actions = ["after_setup_theme", "widgets_init", "wp_enqueue_scripts", "wp_head"]
 ```
 
 - `kind = "theme"` and `id`, the stylesheet slug, which is also the folder name and the value of the `stylesheet` option. A theme has no `replaces`
-- `sdk` is 0.3 or later for a theme; this guide uses 0.9. The component's imports must be of that SDK version
+- `sdk` is 0.3 or later for a theme; this guide uses 0.10, the `hyscribe-sdk` crate's. The component's imports must be of that SDK version
 - `[capabilities] options` lists the options the theme may read and write. A theme's own theme mods need no grant, but any other option does
 - `[hooks]` lists every action and filter the theme adds. A hook that is not listed is refused when the component loads: the log says `Refused("SdkError::Denied(\"wp_head is not in the manifest\")")` and the site falls back to the default theme
 - A theme owns no table: `[database] own` is refused for a theme, as it has no activate, upgrade or uninstall to make or drop one. It may name tables under `read` and `write`
@@ -310,7 +310,7 @@ fn accent(_: Vec<Value>) -> Answer {
 
 `is_colour` accepts only `#` and three or six hexadecimal digits. A stored value of `red;}</style><script>x</script>` prints the default colour. A theme prints stored values into a page, and a value is checked before it goes into CSS or HTML.
 
-The sample reads an option, `hyscribe_hello_classic_accent`, which the manifest grants, rather than a theme mod. The reason is in [Limits and what is not served](#limits-and-what-is-not-served).
+The sample reads an option, `hyscribe_hello_classic_accent`, which the manifest grants, rather than a theme mod, because the Customizer screen that would set a mod answers 501 (see [Limits and what is not served](#limits-and-what-is-not-served)).
 
 ### 7. Templates
 
@@ -395,7 +395,7 @@ With no menu assigned, `fallback_cb: false` prints nothing and `nav` is `None`. 
 
 ### 9. Theme mods and the Customizer
 
-The SDK has `theme::get_mod`, `set_mod` and `remove_mod`, and a `customize` module (`customize::add( kind, id, args_json, callbacks )` for panels, sections, settings, controls and partials). The SDK's test host answers them, so a test can pass. The running host serves `customize::add` and `customize::remove` (ADR 0037), but the Customizer screen answers 501, so keep a theme's settings in options its manifest grants, as the sample does, and set them with the Settings API of a plugin, the REST API or the database. [Limits and what is not served](#limits-and-what-is-not-served) lists what else is open.
+The SDK has `theme::get_mod`, `set_mod` and `remove_mod`, and a `customize` module (`customize::add( kind, id, args_json, callbacks )` for panels, sections, settings, controls and partials). The running host serves them, and keeps what `customize::add` and `customize::remove` register (ADR 0037) for `customize_register`, with each setting's `sanitize_callback` and `validate_callback` among the `customize_sanitize_{id}` and `customize_validate_{id}` filters. The Customizer screen and its preview answer 501, so nothing in the browser sets a mod: a theme that needs a setting changed today keeps it in an option its manifest grants, as the sample does, and sets it with the Settings API of a plugin, the REST API or the database. [Limits and what is not served](#limits-and-what-is-not-served) lists what else is open.
 
 Theme mods that WordPress itself writes for a classic theme, such as `nav_menu_locations`, are in `theme_mods_<stylesheet>`, and the host reads them for `wp_nav_menu()`.
 
@@ -530,7 +530,7 @@ hyscribe-hello-classic = { path = "../hyscribe-hello-classic", default-features 
 kind = "theme"
 id = "hyscribe-hello-classic-child"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -625,16 +625,16 @@ impl Theme for Child {
 
 | What | In Rust | Notes |
 | --- | --- | --- |
-| Theme support | `theme::add_support( feature, args )`, `remove_support` | `remove_support` of `custom-header` and `custom-background` is not served |
+| Theme support | `theme::add_support( feature, args )`, `remove_support` | `remove_support` of `custom-header`, `custom-header-uploads` and `custom-background` is not served |
 | Menu locations | `theme::register_nav_menus` | `wp_nav_menu` and `has_nav_menu` read them |
 | Widget areas | `theme::register_sidebar( json )` | `is_active_sidebar` and `dynamic_sidebar` read them |
-| Editor styles | `theme::add_editor_style( files )` | Files of `public/`; marks the support, and nothing reads the files yet |
-| Content width | `theme::set_content_width` | Accepted; nothing reads it yet |
+| Editor styles | `theme::add_editor_style( files )` | Files of `public/`; they go to the editor's styles |
+| Content width | `theme::set_content_width` | Read back by `context::content_width` |
 | Styles and scripts | `assets::register`, `assets::enqueue`, `add_inline`, `add_data`, `localize` | Printed in WordPress's order |
 | Image sizes | `theme::add_image_size`, `set_post_thumbnail_size` | Used by uploads, the REST media routes and the media screen |
 | Block styles and patterns | `theme::register_block_style`, `register_block_pattern` | Not served yet: `SdkError::Failed("not served by this host yet")` |
-| Theme mods | `theme::get_mod`, `set_mod`, `remove_mod` | Not served yet, as above |
-| Customizer | `customize::add`, `customize::remove` | Served: the host fires `customize_register` on the Customizer's own requests (ADR 0037); the Customizer screen answers 501 |
+| Theme mods | `theme::get_mod`, `set_mod`, `remove_mod` | Served: `theme_mods_<stylesheet>`, as `get_theme_mod()` and its siblings read and write it |
+| Customizer | `customize::add`, `customize::remove` | Served as a registry (ADR 0037): the host can fire `customize_register` and keeps what its callbacks add; the Customizer screen answers 501 |
 
 The test host refuses the calls that are not served yet as the running host does, so a test of code that needs one fails as the page would.
 
@@ -771,7 +771,7 @@ The command removes the theme's folder and its kept packages under `packages/the
 
 - The server logs to its standard output (and to `logs/` as a service). A theme that fails to load, a hook callback that fails and a fault of the theme while it renders each log a line that names the theme
 - `extension <id>: load None: Refused("...")` is the component not loading: a bad or missing `extension.wasm`, a hook the manifest does not list (`Refused("SdkError::Denied(\"wp_head is not in the manifest\")")`), or imports of a newer SDK than the manifest names. The site is served by the default theme in the meantime
-- `extension <id>: wp_head Some(3): Guest("...")` is a callback that answered an error. The number is the callback's place in `callbacks!` (here `Accent`, the fourth, is 3). The page still prints without what it would have printed. On the sample before it used an option, `Guest("SdkError::Failed(\"not served by this host yet\")")` was `get_mod`
+- `extension <id>: wp_head Some(3): Guest("...")` is a callback that answered an error. The number is the callback's place in `callbacks!` (here `Accent`, the fourth, is 3). The page still prints without what it would have printed. A call the host does not serve, such as `register_block_style`, shows as `Guest("SdkError::Failed(\"not served by this host yet\")")`
 - `the theme failed: Guest("boom")` is a template's `render` answering an error: the visitor gets PHP's critical error page ("There has been a critical error on this website."), status 500
 - A trap (a panic, `unreachable`, an out of bounds access) is counted: `themes/<id>/faults.txt` holds the last three faults, with the time and the call that trapped (`fault 1796964214 trap page.php`). Three within ten minutes write `disabled <time>`. The request whose fault is the third still answers the error page; from the next request the site is served with Twenty Twenty-Five, with one line in the log naming the theme, saying it was disabled after three faults and that activating it again enables it. Fix the theme and activate it on the Themes screen: activation deletes `faults.txt` and approves the theme again, which enables it
 - A trap's log line carries the component's backtrace, with function names while the component is not stripped
@@ -783,10 +783,10 @@ The command removes the theme's folder and its kept packages under `packages/the
 - Time: one call 50 ms and one request's calls 250 ms of the theme's own CPU time, by default; the manifest's `[limits]` can raise `call_ms` to 500 and `request_ms` to 2,000. Time spent in host calls (`the_content` of ten posts) is the host's, not the theme's. A call that overruns is a timeout, which counts towards disabling the theme
 - Memory: 16 MiB for an instance, up to 64 with `memory_mib`
 - A theme gets two instances per request: one runs `render`, the other answers the hooks the templates fire. State shared between a template and a callback goes through the host (options, the loop), not through memory of the instance
-- Not served by the running host: `get_theme_mod`, `set_theme_mod` and `remove_theme_mod`; `add_image_size` and `set_post_thumbnail_size`; `remove_theme_support`; `register_block_style` and `register_block_pattern` from Rust; the Customizer screen, which answers 501; a custom `Walker`; `register_widget()` classes. Each answers `Failed("not served by this host yet")` and logs it
+- Not served by the running host: `remove_theme_support` of `custom-header`, `custom-header-uploads` and `custom-background`; `register_block_style` and `register_block_pattern` from Rust; the Customizer screen, which answers 501; a custom `Walker`; `register_widget()` classes. Each answers `Failed("not served by this host yet")` and logs it
 - Not covered by the guide's themes: comments, archive titles and pagination, and a `theme.json` for a classic theme
 - A block theme of your own needs a build of HyScribe, and a package without a component cannot be loaded
-- Appearance > Menus, Widgets and the Customizer answer 501 (a classic theme's menus are assigned in the database, see above)
+- Appearance > Customize answers 501 (Appearance > Menus and Widgets are served)
 
 ## Security and escaping
 
@@ -811,7 +811,6 @@ The command removes the theme's folder and its kept packages under `packages/the
 | The Themes screen answers 501 to every switch | The active theme's folder is gone, or on 0.2.5 the active theme is an installed one | Set `template` and `stylesheet` to a theme the site has, in the database |
 | A database change does not show | The object cache and the page cache | `hyscribe cache flush`, empty `cache/pages/`, or `PAGE_CACHE=off` |
 | `Refused("SdkError::Denied(...)")` naming a hook | The theme adds a hook the manifest does not list | Add it under `[hooks]` and package again |
-| A `get_mod` call fails with `not served by this host yet` | Theme mods are not served yet | Use an option granted in `[capabilities] options` |
 | The child's CSS or script from the parent is a 404 | A parent's assets resolve under the child's URL | Ship the file in the child's `public/` |
 | A build fails with `no global memory allocator found` | A dependency built as a `cdylib` | Give the parent no `crate-type` and build its component with `cargo rustc --crate-type cdylib` |
 | Login answers 500 with an empty body | `.env` has no `AUTH_KEY`, `SECURE_AUTH_KEY`, `LOGGED_IN_KEY`, `NONCE_KEY` or the four salts | Give the keys values, see [configuration.md](../../operators/configuration.md) |
@@ -883,7 +882,7 @@ extensions = ["html"]
 kind = "theme"
 id = "hyscribe-hello-classic"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -1630,7 +1629,7 @@ extensions = ["html"]
 kind = "theme"
 id = "hyscribe-hello-classic-child"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 

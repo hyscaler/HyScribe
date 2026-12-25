@@ -284,7 +284,6 @@ hyscribe_sdk::callbacks! {
         Accounts => accounts_round,
         AjaxAccount => ajax_account,
         AjaxDuplicate => ajax_duplicate,
-        AjaxMay => ajax_may,
         Keep => keep_round,
         Nothing => nothing,
         Gone => gone,
@@ -2814,18 +2813,6 @@ fn ajax_refuse(_: Vec<Value>) -> Answer {
     let login = urls::wp_login_url("", false).map_err(why)?;
     let data = json::object(&[("login", &json::string(&login).replace('/', "\\/"))]);
     hyscribe_sdk::ajax::wp_send_json_error(Some(&data), Some(401)).map_err(why)?;
-    Ok(Value::Null)
-}
-
-/// `wp_ajax_ext_may`: what the person may do with the post `id`.
-fn ajax_may(_: Vec<Value>) -> Answer {
-    let id = int(&posted("id").unwrap_or_default());
-    let post = [Value::Int(id as i64)];
-    let may = ["edit_post", "read_post", "delete_post"].map(|cap| {
-        let may = if auth::can(cap, &post) { "true" } else { "false" };
-        (cap, may)
-    });
-    hyscribe_sdk::ajax::wp_send_json(&json::object(&may), None).map_err(why)?;
     Ok(Value::Null)
 }
 
@@ -9738,8 +9725,6 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_account", Cb::AjaxAccount),
             ("wp_ajax_ext_duplicate", Cb::AjaxDuplicate),
             ("wp_ajax_nopriv_ext_duplicate", Cb::AjaxDuplicate),
-            ("wp_ajax_ext_may", Cb::AjaxMay),
-            ("wp_ajax_nopriv_ext_may", Cb::AjaxMay),
             ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
             ("wp_ajax_heartbeat", Cb::AjaxDie),

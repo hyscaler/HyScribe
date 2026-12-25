@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Template tags over a theme's own arguments
+
+- PHP's answers for arguments the pages of `reference/theme-tags/golden.sh` do not give are recorded by `reference/theme-tags/arguments-golden.php`, and the tags that differed are fixed: an array as a thumbnail's size, the `include`, `exclude` and `taxonomy` of `get_categories()`, the `type` of `the_comments_pagination()`, a query string given to `wp_list_comments()`, `show_reply_to_text` and an escaped `add_below` of a reply link, the first page's link under permalinks without a trailing slash (the page number blocks' too), a count of several posts' terms, `post_type_supports()`, an archive's heading that reads `0`, and the digits of `number_format_i18n()`
+- `paginate_links()` and `the_posts_pagination()` are served under `/index.php/` permalinks, and a post type's archive shows the description it registered
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

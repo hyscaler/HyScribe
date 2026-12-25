@@ -443,3 +443,21 @@ fn an_empty_archive_heading_prints_nothing() {
         assert_eq!(printed, shown);
     }
 }
+
+/// `number_format_i18n()` prints a number's own digits, past the ones that
+/// tell it from the next, and reads a numeric string with spaces around.
+#[test]
+fn numbers_print_as_php_formats_them() {
+    let cases = golden("number");
+    assert_eq!(cases.len(), 29);
+    for (args, php) in cases {
+        let given: Vec<Value> = args
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, v)| v.clone())
+            .collect();
+        let shown = text_tag("number_format_i18n", &given);
+        assert_eq!(shown, Some(Ok(php)), "{given:?}");
+    }
+}

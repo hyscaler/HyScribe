@@ -31,7 +31,6 @@ use crate::site::{Archive, Request, Site};
 use crate::template::Renderer;
 use crate::title::archive_title;
 
-/// The post types whose edit screen is `post.php`.
 /// `get_attachment_template()` finds a file in the theme for the attachment
 /// page asked: the template loader then takes `prepend_attachment()` off
 /// `the_content`.
@@ -56,6 +55,7 @@ fn has_attachment_template(scope: &Scope<'_>) -> bool {
     files.iter().any(|file| (scope.has_template)(file))
 }
 
+/// The post types whose edit screen is `post.php`.
 const EDITED: [&str; 3] = ["post", "page", "attachment"];
 
 impl Classic {

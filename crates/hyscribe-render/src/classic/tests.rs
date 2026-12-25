@@ -2035,23 +2035,8 @@ fn format_titles_and_date_links_take_what_php_does() {
 /// scheme before `://` is left as it is.
 #[test]
 fn header_urls_take_the_request_scheme_as_php_does() {
-    let theme = crate::theme::load("twentytwentyfive", None);
-    let request = Request::default();
     let site = Fixture::default();
-    let scope = Scope {
-        theme: &theme,
-        site: &site,
-        request: &request,
-        supports: &|_| false,
-        menus: &[],
-        sidebars: &[],
-        theme_json: true,
-        has_template: &|_| true,
-        custom_background: &|| Ok(false),
-        header: &|| None,
-        mods: &|_, default| Ok(default),
-    };
-    let scheme = |url: &str| header::set_url_scheme(&scope, url.as_bytes());
+    let scheme = |url: &str| crate::formatting::set_url_scheme(&site, url.as_bytes());
     assert_eq!(scheme("ftp://x.test/a"), b"http://x.test/a");
     assert_eq!(scheme("//x.test/a"), b"http://x.test/a");
     assert_eq!(scheme("://x.test/a"), b"://x.test/a");

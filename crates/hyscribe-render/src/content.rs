@@ -301,8 +301,8 @@ pub(crate) fn get_the_content(
     );
     let without_delimiters = |part: &[u8]| remove_more_delimiters(content, part);
     let (teaser, rest) = (without_delimiters(teaser), without_delimiters(rest));
-    let multipage = pages.len() > 1;
-    let noteaser = contains(&post.content, b"<!--noteaser-->") && (!multipage || page == 1);
+    // The page is within the post's pages, so a post of one is on its first.
+    let noteaser = contains(&post.content, b"<!--noteaser-->") && page == 1;
     if more {
         let teaser = if strip_teaser || noteaser {
             Vec::new()

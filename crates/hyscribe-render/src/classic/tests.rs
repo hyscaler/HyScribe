@@ -1692,6 +1692,8 @@ struct Shelf {
     pretty: bool,
     /// The taxonomies an extension registered.
     taxonomies: Vec<crate::types::Taxonomy>,
+    /// The site's `gmt_offset`, none for UTC.
+    offset: Option<&'static [u8]>,
 }
 
 impl Shelf {
@@ -1714,6 +1716,7 @@ impl Shelf {
         Shelf {
             types: vec![kind("secret", false), kind("book", true)],
             pretty: false,
+            offset: None,
             taxonomies: vec![crate::types::Taxonomy {
                 name: "genre".into(),
                 object_types: vec!["post".into()],
@@ -1734,6 +1737,7 @@ impl Shelf {
         match id {
             9 => b"<p>A</p><!--more Go <b>on</b>--><p>B</p><!--nextpage--><p>C</p>",
             11 => b"<p>X</p><!--noteaser--><p>Y</p><!--more--><p>Z</p>",
+            22 => b"<p>P</p><!--nextpage--><p>X</p><!--noteaser--><p>Y</p><!--more--><p>Z</p><!--nextpage--><p>W</p>",
             8 => b"[gallery ids=\"16\"]",
             18 => b"[gallery columns=\"2\"] [gallery id=\"5\"]",
             19 => {
@@ -1747,7 +1751,7 @@ impl Shelf {
         }
     }
 
-    const POSTS: [(u64, &'static str, &'static str, &'static str, u64); 21] = [
+    const POSTS: [(u64, &'static str, &'static str, &'static str, u64); 22] = [
         (1, "post", "publish", "Hello", 0),
         (2, "post", "draft", "Two", 0),
         (3, "post", "private", "Three", 0),
@@ -1769,6 +1773,7 @@ impl Shelf {
         (19, "post", "publish", "New", 0),
         (20, "post", "publish", "Old", 0),
         (21, "post", "publish", "Open", 0),
+        (22, "post", "publish", "Pages", 0),
     ];
 }
 
@@ -1780,6 +1785,7 @@ impl Site for Shelf {
             "time_format" => Some(b"H-i".to_vec()),
             "permalink_structure" if self.pretty => Some(b"/%postname%/".to_vec()),
             "siteurl" => Some(b"http://site.test".to_vec()),
+            "gmt_offset" => self.offset.map(<[u8]>::to_vec),
             _ => None,
         }
     }
@@ -1848,9 +1854,27 @@ impl Site for Shelf {
 
     /// The images of post 1, with a private one among them.
     fn query(&self, query: &PostQuery) -> Vec<Post> {
-        match &query.parents[..] {
-            [1] => [16, 6, 17].iter().filter_map(|id| self.post(*id)).collect(),
-            _ => Vec::new(),
+        // The images attached to post 1, as the image links ask for them.
+        let images = PostQuery {
+            post_types: vec!["attachment".into()],
+            statuses: vec![hyscribe_model::StatusFilter {
+                status: "inherit".into(),
+                author: None,
+                post_type: None,
+            }],
+            mime_types: vec!["image/%".into()],
+            parents: vec![1],
+            order: vec![
+                (hyscribe_model::OrderBy::MenuOrder, true),
+                (hyscribe_model::OrderBy::Id, true),
+            ],
+            limit: u32::MAX,
+            ..PostQuery::default()
+        };
+        if *query == images {
+            [16, 6, 17].iter().filter_map(|id| self.post(*id)).collect()
+        } else {
+            Vec::new()
         }
     }
 
@@ -1861,7 +1885,15 @@ impl Site for Shelf {
     /// A term named after each object asked for, in the order asked.
     fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
         let named = |id: &u64| term(*id, &format!("t{id}"));
-        query.objects.iter().map(named).collect()
+        let mut terms: Vec<Term> = query.objects.iter().map(named).collect();
+        // Only of a taxonomy, in the order asked, which a descending one reverses.
+        if query.taxonomy.is_empty() {
+            return Vec::new();
+        }
+        if query.order.is_some_and(|(_, descending)| descending) {
+            terms.reverse();
+        }
+        terms
     }
 
     fn taxonomies(&self) -> &[crate::types::Taxonomy] {
@@ -2059,6 +2091,16 @@ fn the_date_tags_read_the_post_named() {
     );
     // A Unix time is the stamp in the site's zone, UTC here.
     assert_eq!(get("get_the_time", &[text("U")]).unwrap(), b"1793527200");
+    // The zone's offset is added to the real time, as `mysql2date()` does,
+    // so the stamp reads the same in any zone.
+    let east = Shelf {
+        offset: Some(b"2"),
+        ..Shelf::new()
+    };
+    let zoned = on_site(east, &|_| {}, &[10], &|_| false, |page, scope| {
+        page.get(scope, "get_the_time", &[text("U")])
+    });
+    assert_eq!(zoned.unwrap().to_php_string(), b"1793527200");
     assert_eq!(
         get("get_the_modified_time", &[text("G")]).unwrap(),
         b"1793611800"
@@ -2170,6 +2212,28 @@ fn post_classes_and_adjacent_links_follow_php() {
         b"&laquo; <a href=\"/?p=1\" rel=\"prev\">Hello</a>"
     );
     assert_eq!(get("get_next_post_link", &[]).unwrap().to_php_string(), b"");
+    // A taxonomy that does not exist has no link, but for the previous
+    // link of an attachment, which goes to its parent.
+    let nowhere = [
+        text("%link"),
+        text("%title"),
+        Value::Bool(false),
+        text(""),
+        text("nothing"),
+    ];
+    assert_eq!(print("previous_post_link", &nowhere).unwrap(), b"");
+    assert_eq!(print("next_post_link", &nowhere).unwrap(), b"");
+    let attached = |name: &str| {
+        on_posts(&[7], &|request| request.attachment = true, |page, scope| {
+            page.print(scope, (name, &nowhere))
+        })
+        .unwrap()
+    };
+    assert_eq!(attached("next_post_link"), b"");
+    assert_eq!(
+        attached("previous_post_link"),
+        b"<a href=\"/?p=1\" rel=\"prev\">Hello</a>"
+    );
 }
 
 /// `get_adjacent_post()` and its kin hand a theme the post as the hooks see
@@ -2427,6 +2491,25 @@ fn the_terms_of_a_post_are_read_as_a_visitor_sees_it() {
     let all = by(vec![id(1)], text("category"), None);
     let one = crate::term_template::wp_term("category", &term(1, "t1"));
     assert_eq!(all, Ok(array_of(vec![one])));
+    assert_eq!(by(vec![id(1)], text("category"), fields("all")), all);
+    // The order asked, ascending by default, and a taxonomy left out.
+    let down = Some(map_of(&[
+        ("fields", text("names")),
+        ("order", text("DESC")),
+    ]));
+    let reversed = by(vec![id(1), id(10)], text("category"), down);
+    assert_eq!(reversed, Ok(array_of(vec![text("t10"), text("t1")])));
+    assert_eq!(by(vec![id(1)], array_of(vec![]), None), none);
+    // An object of no ID is none, and a term keys its list by its own ID.
+    let zero = by(vec![id(0), id(1)], text("category"), fields("names"));
+    assert_eq!(zero, Ok(array_of(vec![text("t1")])));
+    let keyed_ten = by(vec![id(10)], text("category"), fields("id=>name"));
+    assert_eq!(keyed_ten, keyed(text("t10"), 10));
+    // An argument without effect, and a query string, which is not served.
+    let meta = Some(map_of(&[("update_term_meta_cache", Value::Bool(false))]));
+    assert_eq!(by(vec![id(1)], text("category"), meta), all);
+    let query = Some(text("fields=ids"));
+    assert_eq!(by(vec![id(1)], text("category"), query), Err(Unserved));
     // Without a post that is seen, or without any, there are no terms.
     assert_eq!(by(vec![id(2)], text("category"), None), none);
     assert_eq!(
@@ -2576,6 +2659,13 @@ fn the_content_follows_the_more_tag_and_the_page() {
     let book = &|request: &mut Request| request.queried_object_id = 11;
     let tail = b"<span id=\"more-11\"></span><p>Z</p>";
     assert_eq!(content(&[11], book, &[]).unwrap(), tail);
+    // On a later page of several the teaser stays, as no first page is shown.
+    let later = &|request: &mut Request| {
+        request.queried_object_id = 22;
+        request.page = 2;
+    };
+    let kept = b"<p>X</p><!--noteaser--><p>Y</p><span id=\"more-22\"></span><p>Z</p>";
+    assert_eq!(content(&[22], later, &[]).unwrap(), kept);
     // The default text, with the title.
     let plain = content(&[11], none, &[]).unwrap();
     let link =
@@ -2681,6 +2771,20 @@ fn the_pages_of_a_post_link_as_the_arguments_say() {
         "{onward}"
     );
     assert!(!onward.contains("Back"), "{onward}");
+    assert!(!onward.contains("/<a"), "{onward}");
+    // Between the neighbours of a page in the middle, the separator.
+    let middle = &|request: &mut Request| {
+        request.queried_object_id = 22;
+        request.page = 2;
+    };
+    let both = on_posts(&[22], middle, |page, scope| {
+        page.get(scope, "wp_link_pages", std::slice::from_ref(&next))
+    })
+    .unwrap()
+    .to_php_string();
+    let both = String::from_utf8(both).unwrap();
+    assert!(both.contains(">Back</a>/<a href="), "{both}");
+    assert!(both.ends_with(">On</a></p>"), "{both}");
     // Short of the post's own page the neighbours are not shown.
     assert_eq!(pages(none, &[next]).unwrap(), b"");
     // A query string, and the arguments none gives; echoing prints.
@@ -2899,6 +3003,15 @@ fn the_thumbnail_url_is_filtered_with_the_post_as_its_id() {
         vec![Value::Int(7), text("large"), Value::Bool(false)]
     );
     assert_eq!(seen[1].1, vec![Value::Int(1), text("large")]);
+    // The image the first filter gives is the URL, the second left alone.
+    let (answer, _) = filtered(
+        vec![(
+            "wp_get_attachment_image_src",
+            array_of(vec![text("W"), Value::Int(1)]),
+        )],
+        || url(&[Value::Int(1)]),
+    );
+    assert_eq!(answer.unwrap(), text("W"));
     // A filter that answers no image leaves no URL; no thumbnail, no filter.
     let (answer, seen) = filtered(
         vec![("wp_get_attachment_image_src", Value::Bool(false))],

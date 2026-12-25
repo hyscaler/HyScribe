@@ -146,7 +146,7 @@ impl Classic {
     /// only. Filtered by `get_post_gallery` with the post's ID and every
     /// gallery found.
     fn post_gallery(&mut self, scope: &Scope<'_>, args: &[Value]) -> Result<Value, Unserved> {
-        if args.get(1).is_some_and(Value::is_empty) && args.len() > 1 {
+        if args.get(1).is_some_and(Value::is_empty) {
             return Err(Unserved);
         }
         let Some(post) = self.named_post(scope, args.first())? else {

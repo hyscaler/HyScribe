@@ -112,9 +112,6 @@ impl Renderer<'_> {
                 }
                 let shortcode = Shortcode {
                     atts: &atts,
-                    tag: found.tag,
-                    content: found.content,
-                    whole: found.whole,
                     ..*found
                 };
                 galleries.push(self.do_shortcode_tag(&shortcode, &registered, false));

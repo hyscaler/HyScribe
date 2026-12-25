@@ -864,6 +864,7 @@ async fn every_query() -> Vec<DbError> {
         db.term_query(&slugs).await.unwrap_err(),
         db.term_query_count(&slugs).await.unwrap_err(),
         db.term_query(&include).await.unwrap_err(),
+        db.term_ids(&slugs).await.unwrap_err(),
         db.comment_query(&comments).await.unwrap_err(),
         db.user_query(&users).await.unwrap_err(),
         db.user_query(&nicenames).await.unwrap_err(),
@@ -1088,6 +1089,7 @@ async fn a_row_without_the_columns_fails_to_decode() {
     assert!(post(&row).is_err());
     assert!(date_count(&row).is_err());
     assert!(term_id(&row).is_err());
+    assert!(term_id_pair(&row).is_err());
     assert!(thumbnail_ids(std::slice::from_ref(&row)).is_err());
     assert!(taxonomy_terms(std::slice::from_ref(&row)).is_err());
     let undecoded = Err(DbError("undecoded".into()));

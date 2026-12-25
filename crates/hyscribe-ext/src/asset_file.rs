@@ -102,7 +102,7 @@ impl Reader<'_> {
                 self.rest = rest;
             } else if let Some(comment) = self.rest.strip_prefix(b"/*") {
                 let end = comment.windows(2).position(|two| two == b"*/")?;
-                self.rest = comment.get(end + 2..)?;
+                self.rest = comment.split_at(end + 2).1;
             } else {
                 return Some(());
             }
@@ -147,8 +147,13 @@ impl Reader<'_> {
         if self.symbol(b"[").is_some() {
             return self.array(b"]", depth);
         }
-        match self.rest.first()? {
-            b'\'' | b'"' => self.text().map(Value::String),
+        let (&first, rest) = self.rest.split_first()?;
+        match first {
+            b'\'' | b'"' => {
+                let (text, rest) = quoted(first, rest)?;
+                self.rest = rest;
+                Some(Value::String(text))
+            }
             _ => self.number(),
         }
     }
@@ -200,30 +205,28 @@ impl Reader<'_> {
             .first()
             .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_'));
         self.rest = rest;
-        let number = std::str::from_utf8(digits).ok()?.parse().ok()?;
+        let number = std::str::from_utf8(digits).unwrap_or("").parse().ok()?;
         (plain && ends).then_some(Value::Int(number))
     }
+}
 
-    /// A quoted string whose only escapes are of its quote and the
-    /// backslash; in double quotes, none with a `$`.
-    fn text(&mut self) -> Option<Vec<u8>> {
-        let (&quote, mut rest) = self.rest.split_first()?;
-        let mut text = Vec::new();
-        loop {
-            let (&byte, after) = rest.split_first()?;
-            rest = after;
-            if byte == quote {
-                self.rest = rest;
-                return Some(text);
+/// A quoted string whose only escapes are of its quote and the backslash; in
+/// double quotes, none with a `$`.
+fn quoted(quote: u8, mut rest: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+    let mut text = Vec::new();
+    loop {
+        let (&byte, after) = rest.split_first()?;
+        rest = after;
+        if byte == quote {
+            return Some((text, rest));
+        }
+        match (byte, rest.split_first()) {
+            (b'\\', Some((&next, after))) if next == quote || next == b'\\' => {
+                text.push(next);
+                rest = after;
             }
-            match (byte, rest.first()) {
-                (b'\\', Some(&next)) if next == quote || next == b'\\' => {
-                    text.push(next);
-                    rest = rest.get(1..)?;
-                }
-                (b'\\' | b'$', _) if quote == b'"' => return None,
-                _ => text.push(byte),
-            }
+            (b'\\' | b'$', _) if quote == b'"' => return None,
+            _ => text.push(byte),
         }
     }
 }

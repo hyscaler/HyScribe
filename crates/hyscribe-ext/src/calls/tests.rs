@@ -1222,6 +1222,7 @@ fn declared() -> crate::Grants {
         capabilities: names(&["ext_c", "ext_d"]),
         copy_from: names(&["author"]),
         image_sizes: names(&["img"]),
+        widgets: names(&["w"]),
         post_statuses: names(&["s"]),
         database: crate::Tables {
             own: names(&["log"]),
@@ -1317,8 +1318,9 @@ fn a_withheld_registration_is_dropped() {
     );
     let crop = || (crate::value::Kind::Boolean, 1, 0.0, String::new());
     assert_eq!(add_image_size(state, ("img".into(), 1, 1, crop())), Ok(()));
+    assert_eq!(register_widget_form(state, ("w".into(), 1, 2)), Ok(()));
     let registered = &state.registered;
-    assert!(registered.image_sizes.is_empty());
+    assert!(registered.image_sizes.is_empty() && registered.widgets.is_empty());
     assert!(registered.hooks.is_empty() && registered.routes.is_empty());
     assert!(registered.shortcodes.is_empty() && registered.post_types.is_empty());
     assert!(registered.taxonomies.is_empty() && registered.meta.is_empty());
@@ -1341,6 +1343,10 @@ fn a_withheld_registration_is_dropped() {
     assert_eq!(
         add_image_size(state, ("big".into(), 1, 1, crop())),
         denied("image size big is not in the manifest")
+    );
+    assert_eq!(
+        register_widget_form(state, ("q".into(), 1, 2)),
+        denied("widget q is not in the manifest")
     );
     let other = (ObjectKind::Post, "post".into(), "n".into(), "{}".into());
     assert_eq!(

@@ -61,6 +61,8 @@ fn values_that_name_nothing() {
     assert_eq!(read("<?php return [];"), Some(AssetFile::default()));
     let list = "<?php return array('dependencies' => 'a');";
     assert_eq!(read(list), Some(AssetFile::default()));
+    let bytes = b"<?php return array('handle' => '\xff');";
+    assert_eq!(asset_file(bytes), Some(AssetFile::default()));
 }
 
 #[test]
@@ -88,7 +90,13 @@ fn a_file_with_more_than_data_is_not_read() {
         "<?php array();",
         "<?php returned array();",
         "<?php return 'a';",
+        "<?php return ",
         "<?php return array()",
+        "<?php return array(); /*",
+        "<?php return [/*",
+        "<?php return [9223372036854775807 => 'a'];",
+        "<?php return [null_x];",
+        "<?php return [1e5];",
         "<?php return array(); echo 1;",
         "<?php return array(); ?> text",
         "<?php $a = 1; return array();",

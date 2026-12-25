@@ -1579,9 +1579,13 @@ impl Theme {
                 Ok(true)
             }
             // hs-admin links every stylesheet, as the editor's canvas does.
-            (AssetKind::Style, "path") => Ok(state.admin_assets.iter().any(
-                |call| matches!(call, AdminAsset::Register(_, asset) if asset.handle == handle),
-            )),
+            (AssetKind::Style, "path") => Ok(state.admin_assets.iter().any(|call| {
+                matches!(
+                    call,
+                    AdminAsset::Register(_, asset)
+                        if asset.kind == AssetKind::Style && asset.handle == handle
+                )
+            })),
             _ => Err(UNSERVED.into()),
         }
     }

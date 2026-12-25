@@ -6564,6 +6564,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "widgets", 8, {
             func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_widget(cx.data_mut(), args)),
+        }),
+        interface!(linker, "widgets", 9, {
             func_wrap "register-form" => |mut cx: Cx<'_>, args| answer(register_widget_form(cx.data_mut(), args)),
         }),
         interface!(linker, "plugin-templates", 8, {

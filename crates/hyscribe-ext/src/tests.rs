@@ -5463,7 +5463,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let hooks = r#"{"core/post-title":"after","core/post-content":"lastChild","hyscribe-test/card":"before","core/x":"sideways","core/y":"firstChild","core/z":"before","core/n":5,"7":"before"}"#;
     let card = format!(
-        r#"{{"name":"hyscribe-test/card","version":"2.0","style":"file:./a.css","viewScript":"shared-script","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
+        r#"{{"name":"hyscribe-test/card","version":"2.0","style":"file:./a.css","script":"file:./known.js","viewScript":"shared-script","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
     );
     let files = [
         ("blocks/card", card.as_str()),
@@ -5474,6 +5474,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let public = folder.path().join("public/blocks/card");
     std::fs::create_dir_all(&public).unwrap();
     std::fs::write(public.join("a.css"), "a{}").unwrap();
+    std::fs::write(public.join("known.js"), "").unwrap();
     // A second extension holds the same files: its types are the first's.
     let second = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     for (path, json) in files {
@@ -5483,6 +5484,21 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
             std::fs::write(at.join("block.json"), json).unwrap();
         }
     }
+    // A script whose `.asset.php` names a handle registered already (`ext-a`)
+    // is not registered again.
+    std::fs::write(
+        folder.path().join("blocks/card/known.asset.php"),
+        "<?php return array('handle' => 'ext-a');",
+    )
+    .unwrap();
+    // Registered after `card`, so `block_names()` keeps registration order.
+    let alpha = second.path().join("blocks/single");
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::write(
+        alpha.join("block.json"),
+        r#"{"name":"hyscribe-test/alpha"}"#,
+    )
+    .unwrap();
     // A file one byte over the cap is not read as a block type.
     let padding = " ".repeat(crate::extension::MAX_BLOCK_JSON as usize);
     std::fs::write(
@@ -5508,11 +5524,16 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let test_site = TestSite::new();
     let site: Arc<dyn Site> = test_site.clone();
     let request = Request::new(&host, &extensions, site);
+    assert_eq!(
+        request.block_names(),
+        ["hyscribe-test/card", "hyscribe-test/alpha"]
+    );
     // What the block's `block.json` names is registered once, on the first
     // ask, and the handles it enqueues are told again from then on.
     let assets = request.block_assets("hyscribe-test/card").unwrap();
     assert_eq!(assets.styles, ["hyscribe-test-card-style"]);
-    assert_eq!(assets.scripts, ["shared-script"]);
+    assert_eq!(assets.scripts, ["ext-a"]);
+    assert_eq!(assets.view_scripts, ["shared-script"]);
     assert!(assets.modules.is_empty());
     assert_eq!(request.block_assets("hyscribe-test/card"), Some(assets));
     let logged = test_site.logged();
@@ -5529,7 +5550,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     assert!(request.block_assets("core/paragraph").is_none());
     // A name another folder took, and one that is not a name, are no type.
     assert_eq!(extension.block_types.len(), 1);
-    assert_eq!(other.block_types.len(), 1);
+    assert_eq!(other.block_types.len(), 2);
     let found = request.block_type("hyscribe-test/card").unwrap();
     assert!(found.dynamic);
     assert_eq!(found.name, "hyscribe-test/card");

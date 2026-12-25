@@ -23,6 +23,8 @@ struct Fake {
     modules: bool,
     /// The media templates an extension's `wp_enqueue_media()` adds.
     media: &'static str,
+    /// How many times `enqueue_block_types()` ran.
+    block_types: std::cell::Cell<usize>,
 }
 
 impl MenuUser for Fake {
@@ -112,6 +114,9 @@ impl PageSite for Fake {
     }
     fn extension_media(&self, _: &mut Assets, _: &Browser) -> String {
         self.media.into()
+    }
+    fn enqueue_block_types(&self) {
+        self.block_types.set(self.block_types.get() + 1);
     }
     fn entity_modules(&self) -> Vec<String> {
         Vec::new()
@@ -406,14 +411,23 @@ fn the_block_editors_fire_their_assets_action_first() {
             .map(|(hook, ..)| hook.clone())
             .collect::<Vec<_>>()
     };
-    let (_, plain) = hyscribe_testkit::hooks::recorded(&[], || render(&site(), &page(&[], "", "")));
+    let plain_site = site();
+    let (_, plain) =
+        hyscribe_testkit::hooks::recorded(&[], || render(&plain_site, &page(&[], "", "")));
     assert_eq!(order(&plain), ["admin_enqueue_scripts"]);
+    assert_eq!(plain_site.block_types.get(), 0);
     let editor = Extras {
         block_editor: true,
         ..Extras::default()
     };
+    let editor_site = site();
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
-        admin_page_with(&site(), &page(&[], "", ""), &Browser::default(), &editor)
+        admin_page_with(
+            &editor_site,
+            &page(&[], "", ""),
+            &Browser::default(),
+            &editor,
+        )
     });
     assert_eq!(
         order(&fired),
@@ -423,6 +437,8 @@ fn the_block_editors_fire_their_assets_action_first() {
             "admin_enqueue_scripts"
         ]
     );
+    assert_eq!(editor_site.block_types.get(), 1);
+    assert!(editor_site.canvas_assets(&mut Assets::new()).is_empty());
     let given = fired
         .iter()
         .find(|(hook, ..)| hook == "enqueue_block_editor_assets");

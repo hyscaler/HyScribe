@@ -1792,7 +1792,7 @@ impl hyscribe_ext::Site for Live {
             private_pages: self.4.can("read_private_pages", &[]),
         };
         let args = args.clone();
-        let own = self.2.site_handle()?.0;
+        let own = self.2.site_handle().ok().map(|(site, _)| site);
         let asked: ReadWork<_, _> = Box::new(move |mut read| {
             Box::pin(async move {
                 let per_page = read.get_option("posts_per_page").await?;
@@ -1803,7 +1803,10 @@ impl hyscribe_ext::Site for Live {
                 let registered = |name: &str| match name {
                     "category" => Some(true),
                     "post_tag" | "post_format" => Some(false),
-                    name => own.rewriter.taxonomy(name).map(|known| known.hierarchical),
+                    name => own
+                        .as_ref()
+                        .and_then(|site| site.rewriter.taxonomy(name))
+                        .map(|known| known.hierarchical),
                 };
                 let options = (&per_page[..], &sticky, &tree, week);
                 let Some(mut asked) = query::wp_query(&args, &asker, options, &registered) else {

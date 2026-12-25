@@ -1740,6 +1740,28 @@ async fn a_query_fails_with_its_statement() {
         failed += usize::from(ask(Some(budget), paged).await.is_err());
     }
     assert!(failed >= 4, "{failed}");
+    // A `tax_query` runs its lookups inside the action, failing with it or
+    // past the shared term bound.
+    let taxed = r#"{"tax_query":[{"taxonomy":"category","terms":[1]}]}"#;
+    let mut tax_failed = 0;
+    for budget in 0.. {
+        match ask(Some(budget), taxed).await {
+            Ok(found) => {
+                assert_eq!(found, (1, 1));
+                break;
+            }
+            Err(_) => tax_failed += 1,
+        }
+    }
+    assert!(tax_failed >= 5, "{tax_failed}");
+    let unknown = r#"{"post_type":"post","tax_query":[{"taxonomy":"ext_none","terms":[1]}]}"#;
+    assert_eq!(ask(None, unknown).await, Ok((0, 0)));
+    let ids: Vec<String> = (1..=255).map(|n| n.to_string()).collect();
+    let full = format!(
+        r#"{{"category__in":[{}],"tax_query":[{{"taxonomy":"category","terms":[1,2]}}]}}"#,
+        ids.join(",")
+    );
+    assert_eq!(ask(None, &full).await, Err(UNSERVED.to_string()));
     assert_eq!(ask(None, r#"{"s":"x"}"#).await, Err(UNSERVED.to_string()));
 }
 

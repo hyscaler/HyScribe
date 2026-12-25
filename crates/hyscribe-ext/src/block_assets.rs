@@ -8,7 +8,6 @@
 //! served from the package's `public/` at the same path; the `.asset.php`
 //! beside a script is read as data from the block's own folder.
 
-use std::io::Read as _;
 use std::path::Path;
 
 use hyscribe_model::hooks::BlockAssets;
@@ -91,10 +90,8 @@ fn beside(folder: &Path, path: &str) -> AssetFile {
         // `substr_replace( $path, '.asset.php', - strlen( '.js' ) )`.
         let stem = path.get(..path.len().checked_sub(".js".len())?)?;
         let file = format!("{stem}.asset.php");
-        let file = std::fs::File::open(folder.join(relative(&file).then_some(file)?)).ok()?;
-        let mut bytes = Vec::new();
-        let most = MAX_BYTES as u64 + 1;
-        file.take(most).read_to_end(&mut bytes).ok()?;
+        let path = folder.join(relative(&file).then_some(file)?);
+        let bytes = crate::installed::read_at_most(&path, MAX_BYTES as u64).ok()?;
         asset_file(&bytes)
     };
     read().unwrap_or_default()
@@ -296,7 +293,7 @@ mod tests {
     /// the folder gives none.
     #[test]
     fn asset_files_are_read_beside_their_scripts() {
-        let public = package(&["b/v.js", "b/w.js", "b/x.js", "b/m.js", "b/js"]);
+        let public = package(&["b/v.js", "b/w.js", "b/x.js", "b/m.js", "b/js", "b/éab"]);
         let own = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(own.path().join("b")).unwrap();
         for (file, text) in [
@@ -317,7 +314,7 @@ mod tests {
         ] {
             std::fs::write(own.path().join(file), text).unwrap();
         }
-        let json = r#"{"version":"1","viewScript":["file:v.js","file:w.js","file:x.js","file:js","file:../out.js"],
+        let json = r#"{"version":"1","viewScript":["file:v.js","file:w.js","file:x.js","file:js","file:../out.js","file:éab"],
             "viewScriptModule":"file:m.js"}"#;
         let folders = (own.path(), public.path());
         let plan = plan("a/b", (&metadata(json), "b"), folders);
@@ -334,6 +331,7 @@ mod tests {
                 ("a-b-view-script-3", Some("1")),
                 ("a-b-view-script-4", Some("1")),
                 ("a-b-view-script-5", Some("1")),
+                ("a-b-view-script-6", Some("1")),
             ]
         );
         assert_eq!(plan.assets[0].0.deps, ["wp-hooks"]);

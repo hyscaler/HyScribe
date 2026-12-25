@@ -178,4 +178,9 @@ async fn a_read_session_over_missing_tables_fails() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("missing_"), "{err}");
+    let err = read
+        .term_ids(&hyscribe_model::TermQuery::default())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("missing_"), "{err}");
 }

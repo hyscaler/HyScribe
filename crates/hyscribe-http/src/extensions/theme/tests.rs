@@ -7656,6 +7656,91 @@ fn admin_script_data_is_replayed_apart_from_the_module_dependencies() {
     assert!(printed.contains(" defer"), "{printed}");
 }
 
+/// The editor's canvas starts with the screen's registered assets and an
+/// empty queue, and closing it puts the screen's queue and media back;
+/// adding a style's `path` on an admin screen checks registered styles alone.
+#[test]
+fn canvas_keeps_registered_assets_and_restores_the_screen_s_queue() {
+    let theme = Theme::new(true);
+    let make = |kind, handle: &str, src: &str| Asset {
+        kind,
+        handle: handle.into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: Some("1".into()),
+        placement: String::new(),
+    };
+    theme
+        .register_asset("plug", &make(AssetKind::Style, "kept-style", "a.css"))
+        .unwrap();
+    theme
+        .register_asset("plug", &make(AssetKind::Script, "kept-script", "a.js"))
+        .unwrap();
+    theme.enqueue(AssetKind::Style, "kept-style").unwrap();
+    theme.enqueue_media(Some(7)).unwrap();
+    assert_eq!(
+        theme.add_data(AssetKind::Style, "kept-style", ("path", "a.css")),
+        Ok(true)
+    );
+    assert_eq!(
+        theme.add_data(AssetKind::Style, "kept-script", ("path", "a.css")),
+        Ok(false)
+    );
+    assert_eq!(
+        theme.add_data(AssetKind::Style, "missing", ("path", "a.css")),
+        Ok(false)
+    );
+    let page = theme.open_canvas();
+    assert_eq!(theme.media(), None);
+    theme
+        .register_asset("plug", &make(AssetKind::Style, "canvas-only", "c.css"))
+        .unwrap();
+    theme.enqueue(AssetKind::Style, "canvas-only").unwrap();
+    theme.enqueue(AssetKind::Script, "kept-script").unwrap();
+    let mut canvas_styles = Assets::new();
+    theme.admin_assets(&mut canvas_styles, true);
+    assert_eq!(
+        canvas_styles.is(false, "kept-style", "registered"),
+        Some(true)
+    );
+    assert_eq!(
+        canvas_styles.is(false, "kept-style", "enqueued"),
+        Some(false)
+    );
+    assert_eq!(
+        canvas_styles.is(false, "canvas-only", "enqueued"),
+        Some(true)
+    );
+    let mut canvas_scripts = Assets::new();
+    theme.admin_assets(&mut canvas_scripts, false);
+    assert_eq!(
+        canvas_scripts.is(true, "kept-script", "enqueued"),
+        Some(true)
+    );
+    theme.close_canvas(page);
+    assert_eq!(theme.media(), Some(Some(7)));
+    let mut screen_styles = Assets::new();
+    theme.admin_assets(&mut screen_styles, true);
+    assert_eq!(
+        screen_styles.is(false, "kept-style", "enqueued"),
+        Some(true)
+    );
+    assert_eq!(
+        screen_styles.is(false, "canvas-only", "registered"),
+        Some(false)
+    );
+    let mut screen_scripts = Assets::new();
+    theme.admin_assets(&mut screen_scripts, false);
+    assert_eq!(
+        screen_scripts.is(true, "kept-script", "registered"),
+        Some(true)
+    );
+    assert_eq!(
+        screen_scripts.is(true, "kept-script", "enqueued"),
+        Some(false)
+    );
+}
+
 /// A script of another site is registered where its host is approved for
 /// the kind of page asked, printed with the address as given (and `ver`
 /// joined as `add_query_arg()` joins it), and refused where it is not.

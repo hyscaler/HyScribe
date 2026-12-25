@@ -44,7 +44,7 @@
 /// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`, and
 /// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
-/// `remove-post-type-support`. Its
+/// `remove-post-type-support`, and `widgets.register-form`. Its
 /// manifest also names host patterns in `[http] hosts`, `[http]
 /// redirect_hosts` and `[comments] client`. An addition to this version is a
 /// function in an interface below and a line of the host's linker.
@@ -1141,7 +1141,7 @@ interface widgets {
     register: func(id-base: string, name: string, class-name: string, description: string, render: u32) -> result<_, sdk-error>;
 
     /// The `form( $instance )` and `update( $new_instance, $old_instance )`
-    /// of a widget this extension registered (0.9), in `init` and once a
+    /// of a widget this extension registered (0.10), in `init` and once a
     /// widget. The first callback is handed the instance's number as text
     /// (`__i__` for a widget to add) and the instance as JSON, and answers
     /// the bytes the form prints, its fields named

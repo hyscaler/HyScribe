@@ -1694,6 +1694,11 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.term_object_ids(1).await.err()),
         alone!(w.max_term_group().await.err()),
         alone!(w.term_parents("category").await.err()),
+        alone!(
+            w.term_ids(&hyscribe_model::TermQuery::default())
+                .await
+                .err()
+        ),
         alone!(w.linked_menu_items(1, Some("category")).await.err()),
         alone!(w.orphaned_menu_items(1).await.err()),
         alone!(w.option_value("o").await.err()),

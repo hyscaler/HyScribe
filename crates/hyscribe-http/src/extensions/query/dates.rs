@@ -10,7 +10,7 @@ use hyscribe_model::{
     Clause, Comparison, DateCheck, DateColumn, DateCompare, DateTest, DateUnit, Group,
     TimeCondition,
 };
-use hyscribe_phpser::{Key, Value, is_empty_string, lookup};
+use hyscribe_phpser::{Key, Value, lookup};
 use hyscribe_write::posts::wp_checkdate;
 
 use crate::query::clock_condition;
@@ -303,7 +303,7 @@ fn number(value: &Value) -> Option<u64> {
     match value {
         Value::Int(n) => u64::try_from(*n).ok(),
         Value::String(text) if !text.is_empty() && text.iter().all(u8::is_ascii_digit) => {
-            std::str::from_utf8(text).ok()?.parse().ok()
+            std::str::from_utf8(text).unwrap_or("").parse().ok()
         }
         _ => None,
     }
@@ -329,16 +329,22 @@ fn whole(moment: &Value, to_end: bool) -> Option<String> {
             // `2026`, then each part after its separator, two digits each.
             let text = String::from_utf8(moment.to_php_string()).ok()?;
             let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
-            let year = text.get(..4).filter(|year| digits(year))?;
+            let (year, mut rest) = text.split_at_checked(4)?;
+            if !digits(year) {
+                return None;
+            }
             given[0] = year.parse().ok();
-            let mut rest = text.get(4..)?;
             for (at, separator) in (1..).zip(["-", "-", " ", ":", ":"]) {
-                if is_empty_string(rest.as_bytes()) {
+                if rest.is_empty() {
                     break;
                 }
-                let part = rest.strip_prefix(separator)?.get(..2)?;
-                given[at] = digits(part).then(|| part.parse().ok())?;
-                rest = rest.get(3..)?;
+                let after = rest.strip_prefix(separator)?;
+                let (part, tail) = after.split_at_checked(2)?;
+                if !digits(part) {
+                    return None;
+                }
+                given[at] = part.parse().ok();
+                rest = tail;
             }
             // An hour alone is none of the forms.
             if !rest.is_empty() || given[3].is_some() && given[4].is_none() {

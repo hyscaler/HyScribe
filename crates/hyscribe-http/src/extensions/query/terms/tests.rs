@@ -121,6 +121,14 @@ fn what_is_not_served() {
     };
     assert!(terms(MAX_TERMS).is_some());
     assert_eq!(terms(MAX_TERMS + 1), None);
+    let invalid = Value::Array(vec![(
+        Key::Int(0),
+        Value::Array(vec![(
+            Key::String(b"taxonomy".to_vec()),
+            Value::String(vec![0xff]),
+        )]),
+    )]);
+    assert_eq!(super::tax_query(Some(&invalid), &registered), None);
 }
 
 /// The default install has the category 1 with one post and no tag; its
@@ -249,4 +257,27 @@ async fn children_are_looked_up() {
     );
     let twice = r#""terms":[811,812],"operator":"AND""#;
     assert_eq!(found(twice, 4).await, Some((TermTest::In(Vec::new()), 2)));
+    // Every lookup statement inside a nested query propagates a database error.
+    let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let nested = read(r#"[[{"taxonomy":"category","terms":[811]}]]"#)
+        .unwrap()
+        .unwrap();
+    let mut failed = 0;
+    for budget in 0.. {
+        let mut write = writer.begin().await.unwrap();
+        write.fail_after(budget);
+        let mut read_of = Read::Action(&mut write);
+        let mut left = MAX_TERMS;
+        match looked_up(&mut read_of, &nested, &mut left).await {
+            Ok(found) => {
+                assert!(found.is_some());
+                break;
+            }
+            Err(_) => failed += 1,
+        }
+    }
+    assert!(failed >= 3, "{failed}");
 }

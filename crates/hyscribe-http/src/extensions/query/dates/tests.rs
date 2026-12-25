@@ -230,6 +230,7 @@ fn what_is_not_served() {
         r#"{"0":{"year":2024},"after":"2024"}"#,
         r#"{"after":"1 week ago"}"#,
         r#"{"after":"202"}"#,
+        r#"{"after":"2024-1"}"#,
         r#"{"after":"2024-1-1"}"#,
         r#"{"after":"2024-01-01T10:00"}"#,
         r#"{"after":"2024-01-01 10"}"#,
@@ -260,6 +261,7 @@ fn what_is_not_served() {
         r#"{"dayofyear":367}"#,
         r#"{"year":2023,"dayofyear":366}"#,
         r#"{"year":[2023,2024],"dayofyear":366,"compare":"IN"}"#,
+        r#"{"year":[2023,2024],"dayofyear":366,"compare":"BETWEEN"}"#,
         r#"{"year":2023,"month":2,"day":29}"#,
         r#"{"month":2,"day":30}"#,
         r#"{"year":0,"month":1,"day":1}"#,
@@ -270,4 +272,10 @@ fn what_is_not_served() {
     assert!(read(r#"{"month":2,"day":29}"#).is_some());
     assert!(read(r#"{"year":2024,"month":2,"day":29,"dayofyear":366}"#).is_some());
     assert!(read(r#"{"month":[2],"day":[30],"compare":"IN"}"#).is_some());
+    assert!(read(r#"{"year":[2024,2025],"dayofyear":366,"compare":"BETWEEN"}"#).is_some());
+    let invalid = Value::Array(vec![(
+        Key::String(b"after".to_vec()),
+        Value::String(vec![0xff]),
+    )]);
+    assert_eq!(date_query_of(&invalid), None);
 }

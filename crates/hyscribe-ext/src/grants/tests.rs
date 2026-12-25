@@ -2825,3 +2825,43 @@ fn redirect_hosts_are_names_or_patterns() {
         .unwrap();
     assert_eq!(shown, &["pay.example.com"]);
 }
+
+/// A meta key with a backslash or a control character is refused in the
+/// manifest and of every call, a prefix that would take it included.
+#[test]
+fn a_meta_key_has_no_slashes_or_control_characters() {
+    let named = |key: &str| [key.to_string()].into_iter().collect::<BTreeSet<_>>();
+    let odd = |key: &str| {
+        Err(format!(
+            "meta key {key:?} has a backslash or a control character"
+        ))
+    };
+    for key in ["\\_edit_lock", "wp\\_capabilities", "a\0", "a\n*", "a\x7f"] {
+        for grants in [
+            Grants {
+                meta: named(key),
+                ..Grants::default()
+            },
+            Grants {
+                read_meta: named(key),
+                ..Grants::default()
+            },
+            Grants {
+                user_meta: named(key),
+                ..Grants::default()
+            },
+        ] {
+            assert_eq!(grants.check(), odd(key));
+        }
+    }
+    let grants = Grants {
+        meta: named("wp*"),
+        user_meta: named("wp*"),
+        ..Grants::default()
+    };
+    let key = "wp\\_capabilities";
+    assert_eq!(grants.meta(key), odd(key));
+    assert_eq!(grants.meta_read(key), odd(key));
+    assert_eq!(grants.user_meta(key), odd(key));
+    assert_eq!(grants.meta("wp_x"), Ok(()));
+}

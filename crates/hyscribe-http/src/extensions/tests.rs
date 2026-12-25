@@ -3492,6 +3492,52 @@ async fn public_files_are_written_below_the_uploads_folder() {
     assert!(matches!(made, Err(Unkept::Failed(_))), "{made:?}");
 }
 
+/// An administrator's `unfiltered_html` and `unfiltered_upload` let no page
+/// or script of an extension's bytes in, where the site gives them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sideload_never_takes_the_users_unfiltered_uploads() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
+    let constants = hyscribe_config::Constants {
+        disallow_unfiltered_html: false,
+        allow_unfiltered_uploads: true,
+        ..hyscribe_config::Constants::default()
+    };
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let site = site
+        .with_constants(constants)
+        .with_uploads(crate::Uploads::new(dir.path().into(), 1 << 20, limits))
+        .with_writer(writer);
+    // The theme holds the site weakly.
+    let site = Arc::new(site);
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let acting = Posting {
+        constants,
+        ..posting()
+    };
+    let (_, live) = scratch(theme, Some(acting)).await;
+    let may = asked(&live, |live| live.user_can("unfiltered_html", &[])).await;
+    assert!(may);
+    for (name, bytes) in [
+        ("tool.js", &b"#!/usr/bin/env node\nalert(1);\n"[..]),
+        ("page.html", b"<!DOCTYPE html><html><body>x</body></html>"),
+        ("data.xyz", b"x"),
+    ] {
+        let kept = asked(&live, move |live| {
+            live.sideload("ext_uploads", name, bytes.to_vec())
+        })
+        .await;
+        let refused = Ok(Err(crate::uploads::NOT_ALLOWED.to_string()));
+        assert_eq!(kept, refused, "{name}");
+        assert!(!dir.path().join("ext_uploads").join(name).exists());
+    }
+}
+
 /// A site that cannot write or has no uploads folder sideloads nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sideload_needs_a_site_that_writes_to_an_uploads_folder() {

@@ -13,7 +13,8 @@ use std::sync::Arc;
 use hyscribe_phpser::JsonError;
 use hyscribe_phpser::{Key, Pattern, Value, json_encode};
 
-use crate::request::{Invalid, Params, missing, refused};
+use crate::is_json_media_type;
+use crate::request::{Invalid, Params, content_type, missing, refused};
 use crate::response::{Response, RestError, list, object, text};
 use crate::schema::{Refusal, sanitize_value_from_schema, validate_value_from_schema};
 use crate::{Context, Halt, Plugins, fields, index, invalid_json, routes};
@@ -968,10 +969,7 @@ pub(crate) fn batch_prepare(
             target,
         }));
     }
-    let outer_json = context
-        .given
-        .0
-        .is_some_and(|kind| kind.to_ascii_lowercase().starts_with(b"application/json"));
+    let outer_json = content_type(context.given.0).is_some_and(|kind| is_json_media_type(&kind));
     let headers = if outer_json {
         named_headers(sent)
     } else {

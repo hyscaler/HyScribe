@@ -205,6 +205,7 @@ curl_args() {
   [[ ",$flags," == *,put,* ]] && args+=(-H "X-HTTP-Method-Override: PUT")
   [[ ",$flags," == *,localhost,* ]] && args+=(-H "Host: localhost:8081")
   [[ ",$flags," == *,json,* ]] && args+=(-H "Content-Type: application/json")
+  [[ ",$flags," == *,jsonld,* ]] && args+=(-H "Content-Type: application/ld+json; charset=UTF-8")
   [[ ",$flags," == *,form,* ]] && args+=(-H "Content-Type: application/x-www-form-urlencoded")
   [[ ",$flags," == *,multipart,* ]] && args+=(-H "Content-Type: multipart/form-data; boundary=B")
   [[ ",$flags," == *,agent,* ]] && args+=(-H "User-Agent: HyScribe-Test/1.0")

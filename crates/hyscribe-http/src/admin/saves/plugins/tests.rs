@@ -6779,11 +6779,15 @@ async fn batches_of_the_extension_s_routes_are_php_s() {
     for case in hyscribe_testkit::rest_cases(golden) {
         let visitor = case.who == "visitor";
         crate::admin::media::tests::as_role(&config, &case.who).await;
+        let kind = match case.flags.contains("jsonld") {
+            true => "application/ld+json; charset=UTF-8",
+            false => "application/json",
+        };
         let mut request = axum::http::Request::builder()
             .method(case.method.as_str())
             .uri(&case.target)
             .header(axum::http::header::HOST, "127.0.0.1:8081")
-            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .header(axum::http::header::CONTENT_TYPE, kind)
             .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
         if !visitor {
             request = request
@@ -6852,7 +6856,7 @@ async fn batches_of_the_extension_s_routes_are_php_s() {
         seen += 1;
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 6 * 19);
+    assert_eq!(seen, 6 * 20);
 }
 
 /// The tags of the script data core prints for `wp-api-fetch`,

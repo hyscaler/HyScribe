@@ -99,7 +99,7 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
 }
 
 fn permission(context: &Context, params: &Params) -> Result<(), RestError> {
-    let Some(cap) = capability(&params.text("kind"), &params.text("name")) else {
+    let Some(cap) = capability(context, &params.text("kind"), &params.text("name")) else {
         let message = "Invalid entity kind or name.";
         return Err(RestError::status(
             "rest_view_config_invalid_entity",
@@ -163,7 +163,9 @@ struct Config {
 fn config(context: &Context, kind: &[u8], name: &str) -> Result<Config, RestError> {
     let label = (kind == b"postType")
         .then(|| {
-            crate::types::post_type(name)
+            context
+                .catalog()
+                .post_type(name)
                 .and_then(|fields| fields.get_path(&["labels", "all_items"]))
                 .and_then(Value::as_bytes)
                 .filter(|label| !label.is_empty())

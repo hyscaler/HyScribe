@@ -130,6 +130,26 @@ impl Catalog {
     pub(crate) fn allows(&self, context: &Context, cap: &str) -> bool {
         !self.meta_caps.iter().any(|meta| meta == cap) && context.can(cap)
     }
+
+    /// The fields of the post type `name`, if shown in REST.
+    pub(crate) fn post_type(&self, name: &str) -> Option<&Value> {
+        self.types
+            .iter()
+            .find(|(key, fields)| {
+                key.to_php_string() == name.as_bytes() && matches!(fields, Value::Array(_))
+            })
+            .map(|(_, fields)| fields)
+    }
+
+    /// The fields of the taxonomy `name`, if shown in REST.
+    pub(crate) fn taxonomy(&self, name: &str) -> Option<&Value> {
+        self.taxonomies
+            .iter()
+            .find(|(key, fields)| {
+                key.to_php_string() == name.as_bytes() && matches!(fields, Value::Array(_))
+            })
+            .map(|(_, fields)| fields)
+    }
 }
 
 /// What `_post_type_meta_capabilities()` records of a post type's

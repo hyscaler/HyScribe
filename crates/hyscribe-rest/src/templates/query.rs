@@ -20,36 +20,6 @@ use super::content::{extension_hooked, hooked};
 use crate::Context;
 use crate::response::RestError;
 
-/// The post types and taxonomies a default install registers, in order.
-const POST_TYPES: [&str; 16] = [
-    "post",
-    "page",
-    "attachment",
-    "revision",
-    "nav_menu_item",
-    "custom_css",
-    "customize_changeset",
-    "oembed_cache",
-    "user_request",
-    "wp_block",
-    "wp_template",
-    "wp_template_part",
-    "wp_global_styles",
-    "wp_navigation",
-    "wp_font_family",
-    "wp_font_face",
-];
-const TAXONOMIES: [&str; 8] = [
-    "category",
-    "post_tag",
-    "nav_menu",
-    "link_category",
-    "post_format",
-    "wp_theme",
-    "wp_template_part_area",
-    "wp_pattern_category",
-];
-
 /// The slugs of the theme's templates or parts in the order PHP's
 /// directory iterator lists them in the oracle's theme folders, a child's
 /// own first.
@@ -651,8 +621,14 @@ pub(crate) fn file_template(
     Ok(by_slug(&registered, slug).map(|registered| from_registry(context, registered)))
 }
 
-/// `get_template_hierarchy( $slug, $is_custom, $template_prefix )`.
-pub(crate) fn hierarchy(slug: &[u8], is_custom: bool, prefix: &[u8]) -> Vec<Vec<u8>> {
+/// `get_template_hierarchy( $slug, $is_custom, $template_prefix )`, over the
+/// registered `post_types` and `taxonomies`.
+pub(crate) fn hierarchy(
+    slug: &[u8],
+    is_custom: bool,
+    prefix: &[u8],
+    (post_types, taxonomies): (&[(Key, Value)], &[(Key, Value)]),
+) -> Vec<Vec<u8>> {
     let owned = |items: &[&[u8]]| items.iter().map(|item| item.to_vec()).collect();
     if slug == b"index" {
         return owned(&[b"index"]);
@@ -688,21 +664,22 @@ pub(crate) fn hierarchy(slug: &[u8], is_custom: bool, prefix: &[u8]) -> Vec<Vec<
         .into_iter()
         .find_map(|word| prefixed(word).map(|rest| (word, rest)))
     {
-        let items: &[&str] = if kind == "single" {
-            &POST_TYPES
+        let items = if kind == "single" {
+            post_types
         } else {
-            &TAXONOMIES
+            taxonomies
         };
-        for item in items {
-            if !rest.starts_with(item.as_bytes()) {
+        for (item, _) in items {
+            let item = item.to_php_string();
+            if !rest.starts_with(&item) {
                 continue;
             }
-            if rest == item.as_bytes() {
+            if rest == item {
                 hierarchy.push(kind.as_bytes().to_vec());
                 break;
             }
             if rest.len() > item.len() + 1 {
-                hierarchy.push(format!("{kind}-{item}").into_bytes());
+                hierarchy.push([kind.as_bytes(), b"-", &item].concat());
                 hierarchy.push(kind.as_bytes().to_vec());
                 break;
             }

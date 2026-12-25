@@ -1257,8 +1257,11 @@ async fn own_post_writes_are_php_s() {
     let plugins = crate::admin::saves::plugins::tests::approved();
     let constants = hyscribe_config::Constants::default();
     let over = (None, constants, Some(plugins.path()));
-    let answered = answers_from(golden, state, &[], over).await;
-    assert_eq!(answered, (6 * 74, 0));
+    // `POST /wp/v2/ext_closed` was recorded as `refused` before an extension's
+    // types took core's categories; the golden holds PHP's full answer for it.
+    let golden = golden.replace("\tjson,restore,refused\t", "\tjson,restore\t");
+    let answered = answers_from(&golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 74, 6));
 }
 
 /// The terms of the taxonomies the test extension registers, read, written and

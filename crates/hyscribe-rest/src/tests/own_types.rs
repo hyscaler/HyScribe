@@ -1770,3 +1770,170 @@ fn a_route_of_no_type_is_refused() {
         assert_eq!(refused.data, crate::RestError::not_ported().data, "{route}");
     }
 }
+
+/// View configs, entity actions and fields, template lookups and `can_edit_any`
+/// follow the post types and taxonomies extensions register.
+#[test]
+fn own_entities_and_templates_follow_catalog() {
+    let registered = vec![
+        taxonomy(
+            "ext_ticket_kind",
+            &["ext_ticket"],
+            r#"{"show_in_rest":true,"capabilities":{"manage_terms":"manage_kinds"}}"#,
+        ),
+        taxonomy("ext_hidden_tax", &["ext_ticket"], r#"{}"#),
+        post_type(
+            "ext_ticket",
+            r#"{"labels":{"name":"Tickets","singular_name":"Ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","revisions","comments"],"taxonomies":["ext_ticket_kind"]}"#,
+        ),
+        post_type(
+            "ext_lease",
+            r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":true,"show_in_rest":true,"rest_base":"ext-leases","capability_type":"lease","hierarchical":true,"supports":["title","editor","page-attributes","thumbnail","post-formats"]}"#,
+        ),
+        post_type(
+            "ext_private",
+            r#"{"public":false,"show_in_rest":true,"supports":["title"]}"#,
+        ),
+        post_type(
+            "ext_notes",
+            r#"{"public":true,"show_in_rest":true,"supports":{"editor":{"notes":true}}}"#,
+        ),
+        post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#),
+    ];
+    let default = content::default_install();
+    let caps = |names: &[&str]| {
+        let entries = names
+            .iter()
+            .map(|cap| (Key::String(cap.as_bytes().to_vec()), Value::Bool(true)))
+            .collect();
+        encode(&Value::Array(entries))
+    };
+    let mut usermeta = default.usermeta.clone();
+    let admin = caps(&[
+        "administrator",
+        "edit_tickets",
+        "edit_leases",
+        "manage_kinds",
+    ]);
+    usermeta.push((1, "wp_capabilities".into(), admin));
+    // User 703 holds only the tickets' capability, no core `edit_posts`.
+    let ticket_only = caps(&["read", "edit_tickets"]);
+    usermeta.push((703, "wp_capabilities".into(), ticket_only));
+    let content = Box::leak(Box::new(content::Content {
+        options: default.options.clone(),
+        usermeta,
+        users: default.users.clone(),
+        ..content::Content::default()
+    }));
+    let site = Oracle {
+        registered,
+        ..Oracle::over(content, false)
+    };
+    let catalog = crate::own_types::Catalog::over(&site);
+    assert!(catalog.post_type("ext_ticket").is_some());
+    assert!(catalog.post_type("ext_hidden").is_none());
+    assert!(catalog.taxonomy("ext_ticket_kind").is_some());
+    assert!(catalog.taxonomy("ext_hidden_tax").is_none());
+
+    // View config: permission checks and the type's own `all_items` label.
+    let ticket_view = "/?rest_route=/wp/v2/view-config&kind=postType&name=ext_ticket";
+    let (status, body) = get(&site, "administrator", ticket_view);
+    assert_eq!(status, 200);
+    assert_eq!(
+        body.get_path(&["view_list", "0", "title"]),
+        Some(&text("Tickets"))
+    );
+    let kind_view = "/?rest_route=/wp/v2/view-config&kind=taxonomy&name=ext_ticket_kind";
+    let hidden_type = "/?rest_route=/wp/v2/view-config&kind=postType&name=ext_hidden";
+    let hidden_tax = "/?rest_route=/wp/v2/view-config&kind=taxonomy&name=ext_hidden_tax";
+    for (who, target, expected) in [
+        ("visitor", ticket_view, 401),
+        ("editor", ticket_view, 403),
+        ("administrator", hidden_type, 404),
+        ("administrator", kind_view, 200),
+        ("editor", kind_view, 403),
+        ("administrator", hidden_tax, 404),
+    ] {
+        assert_eq!(get(&site, who, target).0, expected, "{who} {target}");
+    }
+
+    // Entity actions and fields reflect each type's supports and visibility.
+    let ids = |who: &str, route: &str, name: &str, key: &str| -> Vec<String> {
+        let target = format!("/?rest_route=/wp/v2/{route}&kind=postType&name={name}");
+        let (status, body) = get(&site, who, &target);
+        assert_eq!(status, 200, "{who} {target}");
+        body.get_str(key)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, item)| {
+                String::from_utf8(item.get_str("id").unwrap().to_php_string()).unwrap()
+            })
+            .collect()
+    };
+    let ticket_actions = ids("contributor", "entity-actions", "ext_ticket", "actions");
+    assert!(ticket_actions.contains(&"view-post".into()));
+    assert!(ticket_actions.contains(&"view-post-revisions".into()));
+    assert!(ticket_actions.contains(&"rename-post".into()));
+    assert!(!ticket_actions.contains(&"order-pages".into()));
+
+    let lease_actions = ids("administrator", "entity-actions", "ext_lease", "actions");
+    assert!(lease_actions.contains(&"view-post".into()));
+    assert!(lease_actions.contains(&"order-pages".into()));
+    assert!(!lease_actions.contains(&"view-post-revisions".into()));
+
+    let private_actions = ids("administrator", "entity-actions", "ext_private", "actions");
+    assert!(!private_actions.contains(&"view-post".into()));
+
+    let ticket_fields = ids("contributor", "entity-fields", "ext_ticket", "fields");
+    for expected in [
+        "author",
+        "comment_status",
+        "discussion",
+        "excerpt",
+        "slug",
+        "title",
+    ] {
+        assert!(ticket_fields.contains(&expected.into()), "{expected}");
+    }
+    assert!(!ticket_fields.contains(&"parent".into()));
+    assert!(!ticket_fields.contains(&"notesCount".into()));
+
+    let lease_fields = ids("administrator", "entity-fields", "ext_lease", "fields");
+    for expected in ["featured_media", "format", "parent", "slug"] {
+        assert!(lease_fields.contains(&expected.into()), "{expected}");
+    }
+
+    let private_fields = ids("administrator", "entity-fields", "ext_private", "fields");
+    assert!(!private_fields.contains(&"slug".into()));
+
+    let notes_fields = ids("administrator", "entity-fields", "ext_notes", "fields");
+    assert!(notes_fields.contains(&"notesCount".into()));
+
+    // Templates lookup: a user with only `edit_tickets` passes `can_edit_any`,
+    // and the hierarchy resolves `single-<ext>` and `single-<ext>-<post>` to `single`.
+    for slug in ["single-ext_ticket", "single-ext_lease-lease-one"] {
+        let target = format!("/?rest_route=/wp/v2/templates/lookup&slug={slug}");
+        let (status, body) = get(&site, "contributor", &target);
+        assert_eq!(status, 200, "{slug}");
+        let single = text("twentytwentyfive//single");
+        assert_eq!(body.get_str("id"), Some(&single), "{slug}");
+        assert_eq!(get(&site, "subscriber", &target).0, 403, "{slug}");
+    }
+    let tax = crate::templates::query::hierarchy(
+        b"taxonomy-ext_ticket_kind-bug",
+        false,
+        b"",
+        (&catalog.types, &catalog.taxonomies),
+    );
+    let expected_tax = [
+        &b"taxonomy-ext_ticket_kind-bug"[..],
+        b"taxonomy-ext_ticket_kind",
+        b"taxonomy",
+        b"archive",
+        b"index",
+    ];
+    let expected_tax: Vec<Vec<u8>> = expected_tax.into_iter().map(<[u8]>::to_vec).collect();
+    assert_eq!(tax, expected_tax);
+}

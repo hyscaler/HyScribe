@@ -558,3 +558,44 @@ async fn a_publish_counts_the_terms_of_each_taxonomy_of_the_type() {
         ]
     );
 }
+
+/// Updating, autosaving or trashing a post of an extension's type with
+/// core's categories keeps the categories already set on it.
+#[tokio::test]
+async fn a_categorised_registered_post_keeps_its_categories() {
+    use crate::posts::{Revisioned, wp_create_post_autosave, wp_update_post_quietly};
+    use crate::terms::{Taxonomy, TermRef, wp_set_object_terms};
+    async fn cats(w: &mut Write<'_>, id: u64) -> Result<Vec<u64>> {
+        let terms = w.object_terms(id, "category").await?;
+        Ok(terms.into_iter().map(|(term, _)| term).collect())
+    }
+    let _one = ONE_AT_A_TIME.lock().await;
+    let categorised =
+        PostType::registered("ext_closed", &args(r#"{"taxonomies":["category"]}"#)).unwrap();
+    let kept = rolled_back(async |w, ctx| {
+        let mut draft = item("draft", b"Filed");
+        draft.post_type = "ext_closed".into();
+        let prepared = wp_insert_post_data(w, ctx, draft, &categorised).await?;
+        let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        wp_set_object_terms(w, id, &[TermRef::Id(1)], Taxonomy::Category, false).await?;
+        let rename = |args: &mut PostArgs| args.title = b"Renamed".to_vec();
+        let prepared = wp_update_post_data(w, ctx, id, &rename, &categorised).await?;
+        wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let after_update = cats(w, id).await?;
+        wp_update_post_quietly(w, ctx, id, &rename, Some(&categorised)).await?;
+        let after_quiet = cats(w, id).await?;
+        let revisioned = Revisioned {
+            title: Some(b"Autosaved".to_vec()),
+            content: None,
+            excerpt: None,
+        };
+        wp_create_post_autosave(w, ctx, id, &revisioned, &rename, Some(&categorised)).await?;
+        let after_autosave = cats(w, id).await?;
+        wp_remove_registered_post(w, ctx, id, Removal::Trash, &categorised).await?;
+        let after_trash = cats(w, id).await?;
+        Ok([after_update, after_quiet, after_autosave, after_trash])
+    })
+    .await
+    .unwrap();
+    assert_eq!(kept, [vec![1], vec![1], vec![1], vec![1]]);
+}

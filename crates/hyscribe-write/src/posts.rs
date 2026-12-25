@@ -321,7 +321,7 @@ async fn update(
     change: &dyn Fn(&mut PostArgs),
     registered: Option<&PostType>,
 ) -> Result<u64> {
-    let args = update_args(write, ctx, id, change).await?;
+    let args = update_args(write, ctx, id, change, registered).await?;
     let prepared = prepare(write, ctx, args, None, registered).await?;
     let (id, kind, update) = store(write, ctx, prepared, (&[], true)).await?;
     if update && kind != Kind::Attachment {
@@ -342,7 +342,7 @@ pub async fn wp_update_post_quietly(
     registered: Option<&PostType>,
 ) -> Result<(u64, PostFields)> {
     let before = existing(write, id).await?;
-    let args = update_args(write, ctx, id, change).await?;
+    let args = update_args(write, ctx, id, change, registered).await?;
     let prepared = prepare(write, ctx, args, None, registered).await?;
     let (id, ..) = store(write, ctx, prepared, (&[], false)).await?;
     Ok((id, before))
@@ -355,9 +355,14 @@ async fn update_args(
     ctx: &Context,
     id: u64,
     change: &dyn Fn(&mut PostArgs),
+    registered: Option<&PostType>,
 ) -> Result<PostArgs> {
     let post = existing(write, id).await?;
-    let category = if post.post_type == "post" {
+    let categorised = match registered {
+        Some(own) => own.traits.core_terms.0,
+        None => post.post_type == "post",
+    };
+    let category = if categorised {
         let terms = write.object_terms(id, "category").await?;
         terms.into_iter().map(|(term, _)| term).collect()
     } else {

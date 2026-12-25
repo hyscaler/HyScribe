@@ -337,7 +337,7 @@ pub async fn wp_update_post_data(
     if !post_type.owns(write, id).await? {
         return Err(Error::Refused("invalid_post"));
     }
-    let args = update_args(write, ctx, id, change).await?;
+    let args = update_args(write, ctx, id, change, Some(post_type)).await?;
     prepare(write, ctx, args, None, Some(post_type)).await
 }
 

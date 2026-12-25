@@ -46,7 +46,7 @@ pub(crate) struct TestSite {
     failing: AtomicBool,
     /// The request whose shortcodes `do_shortcode()` expands, one for each
     /// word of the content, and what each answered.
-    nest: Mutex<Option<std::sync::Weak<Shared>>>,
+    nest: Mutex<Option<std::sync::Weak<crate::request::Shared>>>,
     nested: Mutex<Vec<bool>>,
 }
 

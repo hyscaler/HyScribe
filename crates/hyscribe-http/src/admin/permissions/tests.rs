@@ -54,7 +54,7 @@ async fn body(
     cookies: &str,
     (approve, sha256, password): (&[&str], &str, &str),
 ) -> String {
-    let nonce = session_nonce(site, cookies, &nonce_action(FILE)).await;
+    let nonce = session_nonce(site, cookies, &nonce_action(&Whose::Plugin(FILE.into()))).await;
     let checked: String = approve
         .iter()
         .map(|item| {
@@ -333,12 +333,176 @@ async fn a_required_item_posted_stays_approved() {
     assert!(states.values().all(|state| *state == State::Approved));
 }
 
+/// A hook an update added is on the screen as a permission of its own,
+/// decided there with the password.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_added_hook_is_decided_on_the_screen() {
+    let _saves = SAVES.lock().await;
+    let (site, cookies, plugins, _dir) = served().await;
+    crate::extensions::tests::approve_every(&found(&plugins));
+    let record = plugins.path().join("hyscribe-test").join(decisions::FILE);
+    let decided = std::fs::read_to_string(&record).unwrap();
+    let hook = "hooks.added:ext_event";
+    std::fs::write(&record, format!("{decided}pending {hook}\n")).unwrap();
+    let page = page_of(send(&site, "GET", SCREEN, &cookies, None).await).await;
+    let row = format!(
+        "<th scope=\"row\">Hooks an update added</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>Hooks an update added</span></legend><label for=\"permission-1\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-1\" value=\"{hook}\" checked='checked' /> ext_event</label> <span class=\"description\">Not yet decided</span>"
+    );
+    assert!(page.contains(&row), "{page}");
+    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let all = items::of(&found(&plugins).manifest);
+    let mut approve: Vec<&str> = all.iter().map(String::as_str).collect();
+    // Left unchecked it is refused, without a password; one the update did
+    // not add is not taken.
+    approve.push("hooks.added:wp_head");
+    let refusing = body(&site, &cookies, (&approve, &sha, "")).await;
+    let response = send(&site, "POST", SCREEN, &cookies, Some((FORM, &refusing))).await;
+    assert_eq!(response.status(), 302);
+    let (states, _) = decisions::states(&found(&plugins));
+    assert_eq!(states[hook], State::Refused);
+    assert!(!states.contains_key("hooks.added:wp_head"));
+    approve.push(hook);
+    for (password, state) in [("wrong", State::Refused), (PASSWORD, State::Approved)] {
+        let sent = body(&site, &cookies, (&approve, &sha, password)).await;
+        send(&site, "POST", SCREEN, &cookies, Some((FORM, &sent))).await;
+        let (states, _) = decisions::states(&found(&plugins));
+        assert_eq!(states[hook], state, "{password}");
+    }
+}
+
+/// A theme's permissions are decided on the same screen under Appearance:
+/// activating one with a hook undecided asks for it first, the save
+/// activates it, and who may not switch themes is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_s_permissions_are_decided_on_the_screen() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, config) = crate::admin::tests::themed_site(dir.path(), "").await;
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let site = Arc::try_unwrap(site).ok().unwrap().with_writer(writer);
+    let site = Arc::new(site);
+    let themes = dir.path().join("themes");
+    let theme = || installed::read(&themes, "hyscribe-theme", Kind::Theme).unwrap();
+    // Its approval lacks a hook the manifest now has.
+    let approval = theme().folder.join(installed::APPROVED);
+    let approved = std::fs::read_to_string(&approval).unwrap();
+    let fewer = approved.replace("\"wp_footer\", ", "");
+    assert_ne!(fewer, approved);
+    std::fs::write(&approval, fewer).unwrap();
+    let hook = "hooks.added:wp_footer";
+    assert_eq!(decisions::states(&theme()).0[hook], State::Pending);
+    assert!(theme().approved);
+    let nonce = session_nonce(&site, &cookies, "switch-theme_hyscribe-theme").await;
+    let activate =
+        format!("/hs-admin/themes?action=activate&stylesheet=hyscribe-theme&_wpnonce={nonce}");
+    let screen = "/hs-admin/theme-permissions?theme=hyscribe-theme";
+    let response = send(&site, "GET", &activate, &cookies, None).await;
+    assert_eq!(
+        location(&response),
+        format!("http://127.0.0.1:8081{screen}&activate=1")
+    );
+    let activating = format!("{screen}&activate=1");
+    let page = page_of(send(&site, "GET", &activating, &cookies, None).await).await;
+    assert!(page.contains("<h1>Permissions for "), "{page}");
+    assert!(
+        page.contains(&format!("value=\"{hook}\" checked='checked' />")),
+        "{page}"
+    );
+    assert!(
+        page.contains("value=\"Activate with these permissions\""),
+        "{page}"
+    );
+    let sha = decisions::manifest_sha256(&theme()).unwrap();
+    let nonce = session_nonce(&site, &cookies, "theme-permissions_hyscribe-theme").await;
+    let sent = |nonce: &str, password: &str| {
+        let mut body = format!("_wpnonce={nonce}&package={sha}&pwd={password}");
+        for item in decisions::states(&theme()).0.keys() {
+            let item = String::from_utf8_lossy(&urlencode(item.as_bytes())).into_owned();
+            body.push_str(&format!("&approve%5B%5D={item}"));
+        }
+        body
+    };
+    // Neither another nonce nor a wrong password decides anything.
+    let plugins_own = session_nonce(&site, &cookies, "plugin-permissions_hyscribe-theme").await;
+    for (nonce, password) in [(&plugins_own, PASSWORD), (&nonce, "wrong")] {
+        let body = sent(nonce, password);
+        let response = send(&site, "POST", &activating, &cookies, Some((FORM, &body))).await;
+        assert_ne!(response.status(), 302);
+        assert_eq!(decisions::states(&theme()).0[hook], State::Pending);
+    }
+    let body = sent(&nonce, PASSWORD);
+    let response = send(&site, "POST", &activating, &cookies, Some((FORM, &body))).await;
+    let to = location(&response).to_string();
+    let to = to.trim_start_matches("http://127.0.0.1:8081").to_string();
+    assert!(
+        to.starts_with("/hs-admin/themes?action=activate&stylesheet=hyscribe-theme&_wpnonce="),
+        "{to}"
+    );
+    let decided = decisions::states(&theme()).0;
+    assert!(decided.values().all(|state| *state == State::Approved));
+    // The activation goes through, its faults forgotten and the decisions
+    // written anew, which makes a running site load it again.
+    let folder = theme().folder;
+    let record = folder.join(decisions::FILE);
+    let old = std::time::SystemTime::UNIX_EPOCH;
+    let file = std::fs::File::options().write(true).open(&record).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    let response = send(&site, "GET", &to, &cookies, None).await;
+    assert_eq!(
+        location(&response),
+        "http://127.0.0.1:8081/hs-admin/themes?activated=true"
+    );
+    assert_ne!(std::fs::metadata(&record).unwrap().modified().unwrap(), old);
+    assert_eq!(decisions::states(&theme()).0, decided);
+    let page =
+        page_of(send(&site, "GET", &format!("{screen}&updated=1"), &cookies, None).await).await;
+    assert!(page.contains("<p>Permissions saved.</p>"), "{page}");
+    // Its screen decides without activating too.
+    let body = sent(&nonce, "");
+    let response = send(&site, "POST", screen, &cookies, Some((FORM, &body))).await;
+    assert_eq!(
+        location(&response),
+        format!("http://127.0.0.1:8081{screen}&updated=1")
+    );
+    // A required permission undecided stops it, and its activation asks.
+    let manifest = folder.join(hyscribe_ext::manifest::FILE);
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, format!("{text}\n[limits]\ncall_ms = 100\n")).unwrap();
+    assert!(!theme().approved);
+    let response = send(&site, "GET", &to, &cookies, None).await;
+    assert_eq!(
+        location(&response),
+        format!("http://127.0.0.1:8081{activating}")
+    );
+    // Decisions that do not read refuse all, the limits it requires too.
+    std::fs::write(folder.join(decisions::FILE), "x").unwrap();
+    let response = send(&site, "GET", &to, &cookies, None).await;
+    assert_eq!(
+        location(&response),
+        format!("http://127.0.0.1:8081{activating}")
+    );
+    let missing = "/hs-admin/theme-permissions?theme=twentytwentyfive";
+    let response = send(&site, "GET", missing, &cookies, None).await;
+    assert_eq!(response.status(), 500);
+    assert!(page_of(response).await.contains(NO_THEME));
+    crate::admin::media::tests::as_role(&config, "editor").await;
+    let site = Arc::new(site.reloaded().await.unwrap());
+    for (method, form) in [("GET", None), ("POST", Some((FORM, body.as_str())))] {
+        let response = send(&site, method, screen, &cookies, form).await;
+        assert_eq!(response.status(), 403, "{method}");
+        assert!(page_of(response).await.contains(NOT_THEMES), "{method}");
+    }
+}
+
 /// Each save is logged with who decided what.
 #[test]
 fn a_save_is_logged() {
     let approve = BTreeSet::from(["hooks".to_string(), "limits".to_string()]);
     assert_eq!(
-        logged("x", 3, (&approve, &BTreeSet::new())),
+        logged(("plugin", "x"), 3, (&approve, &BTreeSet::new())),
         "plugin x: permissions decided by user 3: approved hooks, limits; refused none"
     );
 }

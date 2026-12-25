@@ -1769,14 +1769,11 @@ fn listed(
         (None, Some((_, version))) => Some(Update::Offer(version.clone())),
         (None, None) => None,
     };
-    // A theme is approved whole, with no permissions of its own to count.
-    let states = match installed.manifest.kind {
-        hyscribe_ext::manifest::Kind::Plugin => hyscribe_ext::decisions::states(&installed).0,
-        hyscribe_ext::manifest::Kind::Theme => Default::default(),
-    };
+    let states = hyscribe_ext::decisions::states(&installed).0;
     let count = |wanted| states.values().filter(|state| **state == wanted).count();
     let pending = count(hyscribe_ext::decisions::State::Pending);
     let refused = count(hyscribe_ext::decisions::State::Refused);
+    let decided = !matches!(hyscribe_ext::decisions::effective(&installed), Ok(None));
     let manifest = installed.manifest;
     let limits = manifest.limits;
     let asked = |time: std::time::Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
@@ -1796,6 +1793,7 @@ fn listed(
         author_uri: manifest.author_uri,
         plugin_uri: manifest.plugin_uri,
         approved: installed.approved,
+        decided,
         pending,
         refused,
         disabled: installed.disabled,
@@ -3217,7 +3215,11 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     .browser_install
                     .as_deref()
                     .zip(delete::asked_for(&admin, name, &asked));
-                let decides = name == "plugin-permissions";
+                let decides = match name {
+                    "plugin-permissions" => Some(hyscribe_ext::manifest::Kind::Plugin),
+                    "theme-permissions" => Some(hyscribe_ext::manifest::Kind::Theme),
+                    _ => None,
+                };
                 let menus = name == "nav-menus";
                 if post && uploads::SCREENS.contains(&name) {
                     let answer = uploads::upload(&admin, name, &asked, asking.files);
@@ -3298,7 +3300,7 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }
-                if decides {
+                if let Some(kind) = decides {
                     let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
                     let canonical = String::from_utf8_lossy(&canonical).into_owned();
                     let request = Request {
@@ -3310,7 +3312,8 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     let client = std::str::from_utf8(&asking.ip)
                         .ok()
                         .and_then(|ip| ip.parse().ok());
-                    let answer = permissions::permissions(&admin, &asked, post, &request, client);
+                    let answer =
+                        permissions::permissions(&admin, (&asked, kind), post, &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }

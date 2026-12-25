@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The permissions screen of an installed plugin (ADR 0032): its page, and
-//! its save, which records the decisions in the plugin's folder. Approving
+//! The permissions screen of an installed plugin or theme (ADR 0032): its
+//! page, and its save, which records the decisions in its folder. Approving
 //! a permission takes the user's password, checked as a login checks it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::path::Path;
 
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -15,13 +16,14 @@ use hyscribe_admin::login::Site as LoginSite;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::Request;
 use hyscribe_admin::plugin_permissions::{
-    Permission, Permissions, Said, Standing, nonce_action, plugin_permissions, url,
+    Permission, Permissions, Said, Standing, Whose, nonce_action, plugin_permissions, url,
 };
 use hyscribe_admin::posts::{Answer, PostsSite};
 use hyscribe_admin::users::UsersSite;
 use hyscribe_ext::decisions::{self, Decision, State};
 use hyscribe_ext::installed::{self, Installed};
 use hyscribe_ext::items;
+use hyscribe_ext::manifest::Kind;
 use hyscribe_phpser::{Value, urlencode};
 
 use super::install::password_matches;
@@ -33,6 +35,11 @@ const NOT_ALLOWED: &str = "Sorry, you are not allowed to manage plugins for this
 /// `activate_plugin()`'s refusal of a file no plugin stands in for.
 const MISSING: &str = "Plugin file does not exist.";
 
+/// The refusals of a theme's screen: to one who may not switch themes, and
+/// of a theme that is not installed, as PHP words it.
+const NOT_THEMES: &str = "Sorry, you are not allowed to switch themes for this site.";
+const NO_THEME: &str = "The requested theme does not exist.";
+
 /// Why a save that approves is refused without the user's password.
 const NOT_YOURS: &str = "the password is not yours";
 
@@ -41,12 +48,25 @@ const NOT_YOURS: &str = "the password is not yours";
 const PAGE_MOVED: &str =
     "a page's option holds another page than the form showed: look at the permissions again";
 
-/// The screen, or its save when `post`, of the plugin `$_GET['plugin']`
-/// names; `client` is the request's, whose password checks the login
+/// The installed extension `whose` names, and the folder it is in.
+fn found<'a>(admin: &'a Admin, whose: &Whose) -> Option<(&'a Path, Installed)> {
+    let runtime = admin.site.extensions.as_deref()?;
+    let (folder, found) = match whose {
+        Whose::Plugin(file) => (runtime.plugins(), installed::find(runtime.plugins(), file)),
+        Whose::Theme(id) => (
+            runtime.themes(),
+            installed::read(runtime.themes(), id, Kind::Theme),
+        ),
+    };
+    Some((folder, found?))
+}
+
+/// The screen, or its save when `post`, of the theme `$_GET['theme']` names
+/// when `kind` says so, else of the plugin `$_GET['plugin']` does; `client` is the request's, whose password checks the login
 /// limits count.
 pub(super) fn permissions(
     admin: &Admin,
-    asked: &Asked,
+    (asked, kind): (&Asked, Kind),
     post: bool,
     request: &Request,
     client: Option<IpAddr>,
@@ -58,25 +78,31 @@ pub(super) fn permissions(
             .find(|(key, _)| key.to_php_string() == name)
     };
     let given = |name| get(name).map(|(_, value)| value.to_php_string());
-    let file =
-        String::from_utf8_lossy(&given(b"plugin".as_slice()).unwrap_or_default()).into_owned();
+    let name = given(kind.word().as_bytes()).unwrap_or_default();
+    let name = String::from_utf8_lossy(&name).into_owned();
+    let (whose, cap, not_allowed, missing) = match kind {
+        Kind::Plugin => (
+            Whose::Plugin(name),
+            "activate_plugins",
+            NOT_ALLOWED,
+            MISSING,
+        ),
+        Kind::Theme => (Whose::Theme(name), "switch_themes", NOT_THEMES, NO_THEME),
+    };
     let activate = given(b"activate".as_slice()).is_some_and(|value| value == b"1");
     let updated = get(b"updated".as_slice()).is_some();
-    if !admin.can("activate_plugins") {
-        return died(admin, StatusCode::FORBIDDEN, NOT_ALLOWED);
+    if !admin.can(cap) {
+        return died(admin, StatusCode::FORBIDDEN, not_allowed);
     }
-    let runtime = admin.site.extensions.as_deref();
-    let Some((runtime, found)) =
-        runtime.and_then(|runtime| Some((runtime, installed::find(runtime.plugins(), &file)?)))
-    else {
-        return died(admin, StatusCode::INTERNAL_SERVER_ERROR, MISSING);
+    let Some((folder, found)) = found(admin, &whose) else {
+        return died(admin, StatusCode::INTERNAL_SERVER_ERROR, missing);
     };
     if !post {
         let said = if updated { Said::Saved } else { Said::Nothing };
         let shown = plugin_permissions(admin, request, &listed(admin, &found, activate), said);
         return served(admin, shown);
     }
-    if let Err(refusal) = actions::referer(admin, asked, &nonce_action(&file)) {
+    if let Err(refusal) = actions::referer(admin, asked, &nonce_action(&whose)) {
         return refused(admin.reads.public(), refusal);
     }
     let posted = |name| {
@@ -85,12 +111,15 @@ pub(super) fn permissions(
             .map(Value::to_php_string)
             .unwrap_or_default()
     };
-    let all = items::of(&found.manifest);
+    let (states, _) = decisions::states(&found);
     let mut checked: BTreeSet<String> = match asked.post("approve") {
         Some(Value::Array(entries)) => entries
             .iter()
             .map(|(_, value)| String::from_utf8_lossy(&value.to_php_string()).into_owned())
-            .filter(|item| items::allows(&found.manifest, item))
+            .filter(|item| {
+                states.contains_key(item)
+                    || (!items::added_hook(item) && items::allows(&found.manifest, item))
+            })
             .collect(),
         _ => BTreeSet::new(),
     };
@@ -107,14 +136,14 @@ pub(super) fn permissions(
     checked.extend(named);
     let approve = &checked | &items::mandatory(&found.manifest);
     let hosts = decisions::named_hosts(&found);
-    let mut refuse = &all - &approve;
+    let open = states.keys().filter(|item| !approve.contains(*item));
+    let mut refuse: BTreeSet<String> = open.cloned().collect();
     refuse.extend(
         hosts
             .keys()
             .filter(|item| !approve.contains(*item))
             .cloned(),
     );
-    let (states, _) = decisions::states(&found);
     let approved = |item: &String| {
         states.get(item) == Some(&State::Approved)
             || hosts
@@ -152,30 +181,35 @@ pub(super) fn permissions(
             user: admin.user.id,
             at: u64::try_from(admin.reads.now).unwrap_or_default(),
         };
-        decisions::decide_pages(runtime.plugins(), &found.manifest.id, deciding, &current)
+        decisions::decide_pages((folder, kind), &found.manifest.id, deciding, &current)
     };
     let answer = match decided {
         Err(why) => {
-            let found = installed::find(runtime.plugins(), &file).unwrap_or(found);
+            let found = self::found(admin, &whose).map_or(found, |(_, found)| found);
             let page = listed(admin, &found, activate);
             plugin_permissions(admin, request, &page, Said::Refused(&why))
         }
         Ok(_) => {
             let id = &found.manifest.id;
-            eprintln!("{}", logged(id, admin.user.id, (&approve, &refuse)));
-            remake_account(admin, &found, &file);
+            let word = kind.word();
+            eprintln!("{}", logged((word, id), admin.user.id, (&approve, &refuse)));
+            if let Whose::Plugin(file) = &whose {
+                remake_account(admin, &found, file);
+            }
             Answer::Redirect(if activate {
-                let nonce = hyscribe_admin::page::PageSite::nonce(
-                    admin,
-                    &format!("activate-plugin_{file}"),
-                );
-                let plugin = String::from_utf8_lossy(&urlencode(file.as_bytes())).into_owned();
+                let (screen, argument, name, action) = match &whose {
+                    Whose::Plugin(file) => ("plugins", "plugin", file, "activate-plugin"),
+                    Whose::Theme(slug) => ("themes", "stylesheet", slug, "switch-theme"),
+                };
+                let nonce =
+                    hyscribe_admin::page::PageSite::nonce(admin, &format!("{action}_{name}"));
+                let name = String::from_utf8_lossy(&urlencode(name.as_bytes())).into_owned();
                 BarSite::admin_url(
                     admin,
-                    &format!("plugins.php?action=activate&plugin={plugin}&_wpnonce={nonce}"),
+                    &format!("{screen}.php?action=activate&{argument}={name}&_wpnonce={nonce}"),
                 )
             } else {
-                url(admin, &file, false) + "&updated=1"
+                url(admin, &whose, false) + "&updated=1"
             })
         }
     };
@@ -216,10 +250,10 @@ fn new_hosts(found: &Installed, typed: &str) -> Result<BTreeSet<String>, String>
     Ok(items)
 }
 
-/// The log line of a save: the plugin `id`, the user and what was approved
+/// The log line of a save: the plugin or theme `id`, the user and what was approved
 /// and refused.
 fn logged(
-    id: &str,
+    (word, id): (&str, &str),
     user: u64,
     (approve, refuse): (&BTreeSet<String>, &BTreeSet<String>),
 ) -> String {
@@ -228,7 +262,7 @@ fn logged(
         false => items.iter().cloned().collect::<Vec<_>>().join(", "),
     };
     format!(
-        "plugin {id}: permissions decided by user {user}: approved {}; refused {}",
+        "{word} {id}: permissions decided by user {user}: approved {}; refused {}",
         joined(approve),
         joined(refuse)
     )
@@ -305,6 +339,10 @@ fn page_words(admin: &Admin, option: &str, page: u64) -> String {
 /// The screen's view of `found`: each item with where it stands.
 fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
     let manifest = &found.manifest;
+    let whose = match manifest.kind {
+        Kind::Plugin => Whose::Plugin(manifest.replaces.clone().unwrap_or_default()),
+        Kind::Theme => Whose::Theme(manifest.id.clone()),
+    };
     let (states, unread) = decisions::states(found);
     let mandatory = items::mandatory(manifest);
     let roles =
@@ -373,7 +411,7 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
     Permissions {
         name: manifest.name.clone(),
         version: manifest.version.clone(),
-        file: manifest.replaces.clone().unwrap_or_default(),
+        whose,
         sha256: decisions::manifest_sha256(found).unwrap_or_default(),
         items: shown,
         stopped,

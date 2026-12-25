@@ -251,17 +251,7 @@ fn replaceable(
             new.version
         ));
     }
-    let stops = match new.kind {
-        Kind::Plugin => stops(old, new),
-        // A theme is approved whole, so any difference stops it.
-        Kind::Theme => {
-            let settled = &old.manifest;
-            let same = (&new.grants, &new.limits, &new.requires)
-                == (&settled.grants, &settled.limits, &settled.requires);
-            let differs = old.approved && !same;
-            Vec::from_iter(differs.then(|| "permissions other than those approved".into()))
-        }
-    };
+    let stops = stops(old, new);
     if !stops.is_empty() {
         return Err(format!(
             "{id} {} would stop, as it requires {}; it is installed only on the server",

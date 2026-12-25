@@ -797,10 +797,7 @@ async fn a_replacement_does_not_stop_what_runs() {
     let file = Key(7).sign(&old, &claimed);
     let ours = Vouch::Signed(Signer::Trusted, &key, file.as_bytes());
     test.put(Kind::Theme, &old, ours);
-    let more = theme(
-        "0.2.0",
-        ("\"wp_footer\"", "\"wp_footer\", \"wp_body_open\""),
-    );
+    let more = theme("0.2.0", ("[hooks]", "[limits]\ncall_ms = 100\n\n[hooks]"));
     let sent = (more.as_slice(), "0.2.0", 7);
     test.stage_over(Kind::Theme, sent, &any).await.unwrap();
     installed::approve(&test.there(Kind::Theme)).unwrap();
@@ -808,9 +805,24 @@ async fn a_replacement_does_not_stop_what_runs() {
     let refused = test.replace(Kind::Theme, &sha, &any);
     assert_eq!(
         refused.await.unwrap_err(),
-        "hyscribe-theme 0.2.0 would stop, as it requires permissions other than those approved; it is installed only on the server"
+        "hyscribe-theme 0.2.0 would stop, as it requires limits; it is installed only on the server"
     );
     assert_eq!(test.there(Kind::Theme).manifest.version, "0.1.0");
+    // A hook more waits, and the theme runs on without it.
+    let more = theme(
+        "0.2.0",
+        ("\"wp_footer\"", "\"wp_footer\", \"wp_body_open\""),
+    );
+    let sent = (more.as_slice(), "0.2.0", 7);
+    test.stage_over(Kind::Theme, sent, &any).await.unwrap();
+    let sha = signature::sha256(&more);
+    test.replace(Kind::Theme, &sha, &any).await.unwrap();
+    let there = test.there(Kind::Theme);
+    assert_eq!(there.manifest.version, "0.2.0");
+    assert!(there.approved);
+    let (states, _) = decisions::states(&there);
+    let added = "hooks.added:wp_body_open";
+    assert_eq!(states[added], decisions::State::Pending);
 }
 
 /// A theme that is not there is not installed, the kinds are not mixed, the

@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**The hooks an update adds wait for approval (2026-12-25).** A plugin's update that adds hooks or shortcodes runs without them until an administrator approves each, on the Permissions screen or with `hyscribe plugin grants`; the hooks of versions already installed count as approved. An installed theme's permissions are decided the same way, on a Permissions screen of its own or with `hyscribe theme grants`, so a hook that became sensitive can be approved for a theme (ADR 0032, amended).
+
 **Bounds and secrets of extension hooks (2026-12-25).** Extensions nest at most 8 deep on a thread, which has the stack for it; `do_shortcode()` is bounded in size and charged to its call; a post's password and the login screens' keys reach no extension that was not granted them; an extension that fires a load, Ajax or comment check hook itself cannot answer the request through it.
 
 **Bounds on image crops, old BMP files, date queries and mail callbacks (2026-12-25).** A crop scaled to another shape is refused before it makes a picture over the image limits between its passes; a BMP upload never writes its JPEG sizes over another picture's; an extension's callback on a sent message does not hold the site's mail; `hyscribe search-replace` never cuts a value short.

@@ -43,10 +43,13 @@ $own_ticket = function ( $status ) {
 	};
 };
 
-$own_write = function ( $status, $method, $route, $body = array(), $query = array() ) use ( $own_send, $own_ticket ) {
+$own_write = function ( $status, $method, $route, $body = array(), $query = array(), $marked = false ) use ( $own_send, $own_ticket, $mark_insert_data ) {
 	return array(
 		'setup'  => $own_ticket( $status ),
-		'action' => function () use ( $own_send, $method, $route, $body, $query ) {
+		'action' => function () use ( $own_send, $method, $route, $body, $query, $marked, $mark_insert_data ) {
+			if ( $marked ) {
+				$mark_insert_data();
+			}
 			if ( isset( $body['ext_ticket_kind'] ) && $body['ext_ticket_kind'] ) {
 				$body['ext_ticket_kind'] = array( get_term_by( 'name', 'Red', 'ext_ticket_kind' )->term_id );
 			}
@@ -75,6 +78,11 @@ return array(
 	'rest-own-create-private' => $own_write( 'publish', 'POST', '', array( 'title' => 'A private ticket', 'status' => 'private' ) ),
 	'rest-own-update'         => $own_write( 'publish', 'POST', '/970', array( 'title' => 'Renamed', 'ext_ticket_kind' => array() ) ),
 	'rest-own-update-meta'    => $own_write( 'publish', 'POST', '/970', array( 'content' => 'Noted.', 'meta' => array( 'footnotes' => '[]' ) ) ),
+	// The same with a `wp_insert_post_data` callback.
+	'rest-own-create-data'    => $own_write( 'publish', 'POST', '', array( 'title' => 'A "REST" draft' ), array(), true ),
+	'rest-own-update-data'    => $own_write( 'publish', 'POST', '/970', array( 'title' => 'Renamed' ), array(), true ),
+	'rest-own-meta-data'      => $own_write( 'publish', 'POST', '/970', array( 'content' => 'Noted.', 'meta' => array( 'footnotes' => '[]' ) ), array(), true ),
+	'rest-own-trash-data'     => $own_write( 'publish', 'DELETE', '/970', array(), array(), true ),
 	'rest-own-publish'        => $own_write( 'draft', 'PATCH', '/970', array( 'status' => 'publish' ) ),
 	'rest-own-trash'          => $own_write( 'publish', 'DELETE', '/970' ),
 	'rest-own-delete'         => $own_write( 'publish', 'DELETE', '/970', array(), array( 'force' => 'true' ) ),

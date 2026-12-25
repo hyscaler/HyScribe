@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**Save callbacks in the admin and the REST API (2026-12-25).** The `wp_insert_post_data` callbacks of an extension run where the site saves a post, a page or an extension's post itself, as PHP runs them: Quick Edit, Bulk Edit, Quick Draft, the forms, the REST API and the Trash.
+
 **Bounds and secrets of extension hooks (2026-12-25).** Extensions nest at most 8 deep on a thread, which has the stack for it; `do_shortcode()` is bounded in size and charged to its call; a post's password and the login screens' keys reach no extension that was not granted them; an extension that fires a load, Ajax or comment check hook itself cannot answer the request through it.
 
 **Bounds on image crops, old BMP files, date queries and mail callbacks (2026-12-25).** A crop scaled to another shape is refused before it makes a picture over the image limits between its passes; a BMP upload never writes its JPEG sizes over another picture's; an extension's callback on a sent message does not hold the site's mail; `hyscribe search-replace` never cuts a value short.

@@ -717,7 +717,9 @@ async fn stored(
     ctx: &Context,
     prepared: Result<Prepared, Error>,
 ) -> Result<u64, Error> {
-    let (id, _) = wp_insert_registered_post(write, ctx, prepared?, &[]).await?;
+    let mut prepared = prepared?;
+    prepared.filter(write);
+    let (id, _) = wp_insert_registered_post(write, ctx, prepared, &[]).await?;
     Ok(id)
 }
 

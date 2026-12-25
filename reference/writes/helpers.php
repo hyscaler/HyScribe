@@ -63,3 +63,35 @@ $oracle_user = function ( $login, $more = array() ) {
 	add_action( 'user_register', $pointers );
 	return $id;
 };
+
+// A `wp_insert_post_data` callback that keeps what the save of a post, a page
+// or a ticket hands it in the excerpt, an ID of the oracle's own as `other`.
+$mark_insert_data = function () {
+	add_filter(
+		'wp_insert_post_data',
+		function ( $data, $postarr, $unsanitized, $update ) {
+			if ( in_array( $data['post_type'], array( 'post', 'page', 'ext_ticket' ), true ) ) {
+				$data['post_excerpt'] = implode(
+					'|',
+					array(
+						in_array( $postarr['ID'], array( 0, 1, 2, 970, 971 ), true ) ? $postarr['ID'] : 'other',
+						$postarr['post_title'],
+						$unsanitized['post_title'],
+						$postarr['post_content'],
+						$postarr['post_status'],
+						$postarr['comment_status'],
+						$postarr['post_author'],
+						$postarr['post_name'] ?? '',
+						$postarr['menu_order'],
+						implode( ',', $postarr['post_category'] ?? array() ),
+						$postarr['page_template'] ?? '',
+						$update ? 'update' : 'new',
+					)
+				);
+			}
+			return $data;
+		},
+		10,
+		4
+	);
+};

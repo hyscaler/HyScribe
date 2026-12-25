@@ -317,7 +317,8 @@ async fn update(
     registered: Option<&PostType>,
 ) -> Result<u64> {
     let args = update_args(write, ctx, id, change).await?;
-    let prepared = prepare(write, ctx, args, None, registered).await?;
+    let mut prepared = prepare(write, ctx, args, None, registered).await?;
+    prepared.filter(write);
     let (id, kind, update) = store(write, ctx, prepared, (&[], true)).await?;
     if update && kind != Kind::Attachment {
         hooks::save_revision(write, ctx, kind, id).await?;
@@ -338,7 +339,8 @@ pub async fn wp_update_post_quietly(
 ) -> Result<(u64, PostFields)> {
     let before = existing(write, id).await?;
     let args = update_args(write, ctx, id, change).await?;
-    let prepared = prepare(write, ctx, args, None, registered).await?;
+    let mut prepared = prepare(write, ctx, args, None, registered).await?;
+    prepared.filter(write);
     let (id, ..) = store(write, ctx, prepared, (&[], false)).await?;
     Ok((id, before))
 }
@@ -787,7 +789,8 @@ async fn insert(
     args: PostArgs,
     file: Option<&str>,
 ) -> Result<(u64, Kind, bool)> {
-    let prepared = prepare(write, ctx, args, file, None).await?;
+    let mut prepared = prepare(write, ctx, args, file, None).await?;
+    prepared.filter(write);
     store(write, ctx, prepared, (&[], true)).await
 }
 
@@ -800,7 +803,9 @@ async fn prepare(
     file: Option<&str>,
     registered: Option<&PostType>,
 ) -> Result<Prepared> {
+    let handed = crate::actions::fired(registered::INSERT_DATA).then(|| registered::postarr(&args));
     let mut args = sanitize(args, ctx);
+    let author = *args.author.get_or_insert(ctx.user);
     fired::load(write, args.id).await?;
     let before = match args.id {
         0 => None,
@@ -823,6 +828,9 @@ async fn prepare(
     if kind == Kind::Attachment && before.is_none() && file.is_none() {
         return Err(Error::Unported("a new attachment but by an upload"));
     }
+    let given = handed
+        .filter(|_| registered::filtered_kind(kind))
+        .map(|unsanitized| (registered::postarr(&args), unsanitized));
     if kind.refuses_empty()
         && !truthy(&args.content)
         && !truthy(&args.title)
@@ -923,7 +931,7 @@ async fn prepare(
     }
     let name = slug::unique(write, name, post_id, (&status, kind, &post_type), parent).await?;
     let fields = PostFields {
-        author: args.author.unwrap_or(ctx.user),
+        author,
         date: post_date,
         date_gmt: post_date_gmt,
         content: std::mem::take(&mut args.content),
@@ -957,6 +965,7 @@ async fn prepare(
         category,
         file: file.map(str::to_string),
         registered: registered.cloned(),
+        given,
     })
 }
 
@@ -978,6 +987,7 @@ async fn store(
         category,
         file,
         registered,
+        given: _,
     } = prepared;
     let (post_id, parent) = (args.id, fields.parent);
     valid_text(&fields)?;

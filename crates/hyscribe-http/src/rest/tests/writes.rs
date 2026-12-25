@@ -21,6 +21,7 @@ use std::os::unix::fs::symlink;
 use std::os::windows::fs::symlink_file as symlink;
 
 use super::*;
+use crate::admin::saves::tests::types::marks;
 use sha2::{Digest, Sha256};
 
 /// The scratch database the writing tests reload.
@@ -1343,6 +1344,32 @@ async fn own_posts_are_written_as_php_s() {
                 ..save(970)
             }),
         ),
+        (
+            "rest-own-create-data",
+            "publish",
+            saved(Save {
+                title: text("A \"REST\" draft"),
+                ..save(0)
+            }),
+        ),
+        (
+            "rest-own-update-data",
+            "publish",
+            saved(Save {
+                title: text("Renamed"),
+                ..save(970)
+            }),
+        ),
+        (
+            "rest-own-meta-data",
+            "publish",
+            saved(Save {
+                content: text("Noted."),
+                meta: notes(),
+                ..save(970)
+            }),
+        ),
+        ("rest-own-trash-data", "publish", Planned::Trash(970)),
         ("rest-own-trash", "publish", Planned::Trash(970)),
         ("rest-own-delete", "publish", Planned::Delete(970)),
         (
@@ -1381,7 +1408,9 @@ async fn own_posts_are_written_as_php_s() {
                 }
             }
             let ctx = crate::rest::writes::context(&site, &plan, now());
-            let outcome = acted_with(conn, &plan, (&ctx, &own)).await;
+            let marks = golden.ends_with("-data").then(marks);
+            let outcome = acted_with(conn, &plan, (&ctx, &own));
+            let outcome = hyscribe_model::hooks::within(marks, outcome).await;
             assert!(matches!(outcome, Outcome::Written(_)), "{golden}");
             Ok(())
         };
@@ -1603,6 +1632,40 @@ async fn post_writes_are_php_s() {
         };
         let report = check_writes(&fixture_database(), golden, nothing, action).await;
         report.unwrap();
+    }
+}
+
+/// `wp_insert_post_data` changes what the posts controller writes of a new
+/// post and of one it updates, handed what PHP hands it.
+#[tokio::test(flavor = "multi_thread")]
+async fn insert_data_callbacks_change_what_rest_writes() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(false, dir.path()).await;
+    let writes = [
+        (
+            "rest-posts-create-data",
+            "/?rest_route=/wp/v2/posts",
+            r#"{"title":"<b>\"Bold\"</b> <script>x()</script>","content":"Its text.","status":"publish"}"#,
+        ),
+        (
+            "rest-posts-update-data",
+            "/?rest_route=/wp/v2/posts/1",
+            r#"{"title":"Hello again"}"#,
+        ),
+    ];
+    for (golden, target, body) in writes {
+        let pending = planned(&site, "POST", target, body).await;
+        let action = async |conn: &mut hyscribe_db::Connection, ()| {
+            let ctx = crate::rest::writes::context(&site, &pending.plan, now());
+            let outcome = acted(conn, &pending.plan, &ctx);
+            let outcome = hyscribe_model::hooks::within(Some(marks()), outcome).await;
+            assert!(matches!(outcome, Outcome::Written(_)), "{golden}");
+            Ok(())
+        };
+        let nothing = async |_: &mut hyscribe_db::Connection| Ok::<_, String>(());
+        let report = check_writes(&fixture_database(), golden, nothing, action).await;
+        report.unwrap_or_else(|err| panic!("{golden}: {err}"));
     }
 }
 

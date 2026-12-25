@@ -73,6 +73,30 @@ return array(
 			);
 		},
 	),
+	// The same with a `wp_insert_post_data` callback.
+	'admin-quickdraft-save-data'   => array(
+		'setup'  => $views_draft,
+		'action' => function ( $id ) use ( $views_run, $views_post, $admin_block, $mark_insert_data ) {
+			$mark_insert_data();
+			$views_post(
+				array(
+					'action'     => 'post-quickdraft-save',
+					'post_ID'    => (string) $id,
+					'post_type'  => 'post',
+					'post_title' => 'A quick draft',
+					'content'    => "One & \"two\"\r\nthree",
+				),
+				'add-post',
+				'_wpnonce'
+			);
+			$code = $admin_block( 'post.php', "\n\tcase 'post-quickdraft-save':\n", "\n\tcase '" );
+			$views_run(
+				function () use ( $code ) {
+					eval( $code );
+				}
+			);
+		},
+	),
 	// wp_user_settings() with a cookie newer than the saved settings.
 	'admin-user-settings-newer'    => array(
 		'action' => function () use ( $views_run ) {

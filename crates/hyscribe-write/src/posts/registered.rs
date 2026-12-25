@@ -10,6 +10,7 @@ use hyscribe_phpser::{Key, Value, lookup, stripslashes, wp_slash};
 use hyscribe_render::permalinks::{Permalinks, registered_post_link};
 use hyscribe_render::types;
 
+use crate::actions::apply_filters;
 use crate::caps::Caps;
 
 use crate::terms::Registered;
@@ -151,6 +152,63 @@ pub struct Prepared {
     pub(super) category: Vec<u64>,
     pub(super) file: Option<String>,
     pub(super) registered: Option<PostType>,
+    /// `$postarr` and `$unsanitized_postarr`, where [`Prepared::filter`] hands
+    /// them on.
+    pub(super) given: Option<(Value, Value)>,
+}
+
+/// The filter an insert or update of a post, a page or an extension's post
+/// hands its row to before it is stored.
+pub(super) const INSERT_DATA: &str = "wp_insert_post_data";
+
+/// Whether a save of `kind` runs [`INSERT_DATA`]'s callbacks: PHP's also run
+/// for menu items, privacy requests, revisions, templates and the other types
+/// core keeps for itself, whose rows no extension changes here.
+pub(super) fn filtered_kind(kind: Kind) -> bool {
+    matches!(kind, Kind::Post | Kind::Page | Kind::Registered(_))
+}
+
+/// `$postarr` as `wp_insert_post()` reads it, slashed: the fields of `args`,
+/// without what else a caller sent along with them.
+pub(super) fn postarr(args: &PostArgs) -> Value {
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    let mut fields = vec![("ID", int(args.id))];
+    if let Some(author) = args.author {
+        fields.push(("post_author", int(author)));
+    }
+    fields.extend([
+        ("post_date", text(args.date.as_bytes())),
+        ("post_date_gmt", text(args.date_gmt.as_bytes())),
+        ("post_content", text(&args.content)),
+        ("post_content_filtered", text(&args.content_filtered)),
+        ("post_title", text(&args.title)),
+        ("post_excerpt", text(&args.excerpt)),
+        ("post_status", text(args.status.as_bytes())),
+        ("post_type", text(args.post_type.as_bytes())),
+        ("comment_status", text(args.comment_status.as_bytes())),
+        ("ping_status", text(args.ping_status.as_bytes())),
+        ("post_password", text(&args.password)),
+        ("to_ping", text(&args.to_ping)),
+        ("pinged", text(&args.pinged)),
+        ("post_parent", int(args.parent)),
+        ("menu_order", Value::Int(args.menu_order)),
+        ("post_mime_type", text(args.mime_type.as_bytes())),
+        ("guid", text(&args.guid)),
+    ]);
+    if !args.page_template.is_empty() {
+        fields.push(("page_template", text(&args.page_template)));
+    }
+    if let Some(name) = &args.name {
+        fields.push(("post_name", text(name)));
+    }
+    if let Some(category) = &args.category {
+        let ids = category.iter().zip(0..);
+        let ids = ids.map(|(&id, n)| (Key::Int(n), int(id))).collect();
+        fields.push(("post_category", Value::Array(ids)));
+    }
+    let fields = fields.into_iter();
+    let fields = fields.map(|(key, value)| (Key::String(key.into()), value));
+    wp_slash(Value::Array(fields.collect()))
 }
 
 /// `$data`'s keys, in `compact()`'s order.
@@ -212,6 +270,16 @@ impl Prepared {
         ];
         let keys = DATA.iter().map(|key| Key::String(key.as_bytes().to_vec()));
         wp_slash(Value::Array(keys.zip(values).collect()))
+    }
+
+    /// `apply_filters( 'wp_insert_post_data', $data, $postarr,
+    /// $unsanitized_postarr, $update )` from within `write`.
+    pub fn filter(&mut self, write: &mut Write<'_>) {
+        if let Some((postarr, unsanitized)) = self.given.take() {
+            let args = vec![postarr, unsanitized, Value::Bool(self.before.is_some())];
+            let data = apply_filters(write, INSERT_DATA, self.data(), args);
+            self.filtered(&data);
+        }
     }
 
     /// Takes the filter's answer, unslashed, only where it reads back as a row

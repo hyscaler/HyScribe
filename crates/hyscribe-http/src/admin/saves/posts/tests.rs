@@ -25,6 +25,17 @@ use crate::admin::saves::{Ajax, ajax_handler, handler};
 async fn answered(
     writer: &Writer,
     conn: &mut Connection,
+    asked: (u64, &str, Constants),
+    sent: (&str, &str),
+) -> Result<Answer, String> {
+    let request = crate::admin::saves::tests::types::request();
+    answered_within(request, (writer, conn), asked, sent).await
+}
+
+/// The same with the hooks of `request`.
+async fn answered_within(
+    request: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch>,
+    (writer, conn): (&Writer, &mut Connection),
     (user, screen, constants): (u64, &str, Constants),
     (query, body): (&str, &str),
 ) -> Result<Answer, String> {
@@ -66,7 +77,6 @@ async fn answered(
             }
         }
     };
-    let request = crate::admin::saves::tests::types::request();
     let answer = hyscribe_model::hooks::within(Some(request), answer).await;
     answer.map_err(|err| format!("{err:?}"))
 }
@@ -505,6 +515,68 @@ async fn quick_edit_writes_as_php() {
         )
         .await;
     }
+}
+
+/// `wp_insert_post_data` changes what Quick Edit writes of a post, a page
+/// and an extension's post, and Bulk Edit of the last, handed what PHP
+/// hands it.
+#[tokio::test(flavor = "multi_thread")]
+async fn insert_data_callbacks_change_what_edits_write() {
+    let _turn = turn().await;
+    let writer = &writer().await;
+    let marks = crate::admin::saves::tests::types::marks;
+    let post = "post_title=%3Cb%3E%22Hi%22%3C%2Fb%3E+%3Cscript%3Ex()%3C%2Fscript%3E\
+                &post_name=hello-world&screen=edit-post&post_type=post";
+    let page = "post_title=A+renamed+page&post_name=sample-page&post_type=page\
+                &screen=edit-page&post_parent=0&menu_order=3&page_template=default";
+    for (golden, id, more) in [
+        ("admin-posts-inline-save-data", 1, post),
+        ("admin-pages-inline-save-data", 2, page),
+    ] {
+        check(
+            golden,
+            async |_| Ok(()),
+            async |conn, ()| {
+                let asked = (1, "admin-ajax", Constants::default());
+                let body = quick(id, more);
+                let answer = answered_within(marks(), (writer, conn), asked, ("", &body)).await?;
+                assert_eq!(answer, Answer::Page(String::new()));
+                Ok(())
+            },
+        )
+        .await;
+    }
+    check(
+        "admin-own-post-inline-save-data",
+        async |conn| own_posts(writer, conn, (&[(970, "ext_ticket", "publish")], &[])).await,
+        async |conn, ()| {
+            let body = "post_title=A+%22ticket%22+again%5C&post_name=a-ticket-again&post_author=1\
+                        &post_password=&_status=publish&screen=edit-ext_ticket&post_view=list\
+                        &action=inline-save&post_type=ext_ticket&post_ID=970&post_status=\
+                        &comment_status=open";
+            let asked = (1, "admin-ajax", Constants::default());
+            let answer = answered_within(marks(), (writer, conn), asked, ("", body)).await?;
+            assert_eq!(answer, Answer::Page(String::new()));
+            Ok(())
+        },
+    )
+    .await;
+    check(
+        "admin-own-posts-bulk-edit-data",
+        async |conn| {
+            let tickets = [(970, "ext_ticket", "draft"), (971, "ext_ticket", "publish")];
+            own_posts(writer, conn, (&tickets, &[])).await
+        },
+        async |conn, ()| {
+            let query = "post_type=ext_ticket&action=edit&bulk_edit=Update&post[]=970&post[]=971\
+                         &post_author=-1&comment_status=closed&ping_status=&_status=pending";
+            let asked = (1, "edit", Constants::default());
+            let answer = answered_within(marks(), (writer, conn), asked, (query, "")).await?;
+            assert!(matches!(answer, Answer::Redirect(_)), "{answer:?}");
+            Ok(())
+        },
+    )
+    .await;
 }
 
 /// Quick Edit of a ticket, with terms of its taxonomy, and of a lease writes

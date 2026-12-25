@@ -351,6 +351,30 @@ return array(
 			);
 		},
 	),
+	// Quick Edit of the post and of the page with a `wp_insert_post_data`
+	// callback, the post's title filtered by kses.
+	'admin-posts-inline-save-data' => array(
+		'action' => function () use ( $posts_admin_inline, $posts_admin_quick, $mark_insert_data ) {
+			$mark_insert_data();
+			$posts_admin_inline( array( 'post_title' => '<b>"Hi"</b> <script>x()</script>' ) + $posts_admin_quick( 1 ) );
+		},
+	),
+	'admin-pages-inline-save-data' => array(
+		'action' => function () use ( $posts_admin_inline, $posts_admin_quick, $mark_insert_data ) {
+			$mark_insert_data();
+			$posts_admin_inline(
+				array(
+					'post_title'    => 'A renamed page',
+					'post_name'     => 'sample-page',
+					'post_type'     => 'page',
+					'screen'        => 'edit-page',
+					'post_parent'   => '0',
+					'menu_order'    => '3',
+					'page_template' => 'default',
+				) + $posts_admin_quick( 2 )
+			);
+		},
+	),
 	// The same on the posts of a type an extension registered, by its own
 	// capabilities: post.php's trash, restore and delete of a ticket, the
 	// list's bulk actions and Empty Trash, and a lease of a page's
@@ -479,6 +503,52 @@ return array(
 					'post_status'    => '',
 					'comment_status' => 'open',
 					'tax_input'      => array( 'ext_ticket_kind' => 'Bug, Crash , ,' ),
+				)
+			);
+		},
+	),
+	// The same with a `wp_insert_post_data` callback, on a title with quotes.
+	'admin-own-post-inline-save-data' => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'publish' ) ) ),
+		'action' => function () use ( $posts_admin_inline, $mark_insert_data ) {
+			$mark_insert_data();
+			$posts_admin_inline(
+				array(
+					'post_title'     => 'A "ticket" again\\',
+					'post_name'      => 'a-ticket-again',
+					'post_author'    => '1',
+					'post_password'  => '',
+					'_status'        => 'publish',
+					'screen'         => 'edit-ext_ticket',
+					'post_view'      => 'list',
+					'action'         => 'inline-save',
+					'post_type'      => 'ext_ticket',
+					'post_ID'        => '970',
+					'post_status'    => '',
+					'comment_status' => 'open',
+				)
+			);
+		},
+	),
+	'admin-own-posts-bulk-edit-data' => array(
+		'setup'  => $posts_admin_own(
+			array(
+				970 => array( 'ext_ticket', 'draft' ),
+				971 => array( 'ext_ticket', 'publish' ),
+			)
+		),
+		'action' => function () use ( $posts_admin_edit, $mark_insert_data ) {
+			$mark_insert_data();
+			$posts_admin_edit(
+				array(
+					'post_type'      => 'ext_ticket',
+					'action'         => 'edit',
+					'bulk_edit'      => 'Update',
+					'post'           => array( '970', '971' ),
+					'post_author'    => '-1',
+					'comment_status' => 'closed',
+					'ping_status'    => '',
+					'_status'        => 'pending',
 				)
 			);
 		},

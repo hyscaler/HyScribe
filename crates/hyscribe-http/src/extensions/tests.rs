@@ -391,13 +391,12 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             json(r#"{"post_type":"ext_item","post_title":"B","post_status":"publish"}"#);
         let pretty = online.insert_post(&published, &public);
         set("permalink_structure", "");
-        let pair = |k: &[u8], v| (hyscribe_phpser::Key::String(k.to_vec()), v);
         let invalid = Value::Array(vec![
-            pair(b"post_type", text("ext_item")),
-            pair(b"post_title", text("Bad")),
-            pair(b"post_password", Value::String(vec![0xff])),
+            (Key::String(b"post_type".to_vec()), text("ext_item")),
+            (Key::String(b"post_title".to_vec()), text("Bad")),
+            (Key::String(b"guid".to_vec()), Value::String(vec![0xff])),
         ]);
-        let invalid = online.insert_post(&invalid, &public);
+        let stopped = online.insert_post(&invalid, &public);
         let own = OwnType {
             name: "ext_item".into(),
             args: json(r#"{"public":true}"#),
@@ -472,12 +471,12 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         ]);
         lang("");
         (
-            (posts, pretty, invalid, times),
+            (posts, [pretty, stopped], times),
             (edits, options, dates),
             terms,
         )
     });
-    let ((posts, pretty, invalid, times), (edits, options, dates), terms) = answers.await.unwrap();
+    let ((posts, more, times), (edits, options, dates), terms) = answers.await.unwrap();
     let error = |code: &str| Ok(Termed::Error(code.into(), 0));
     let [shoes, boots] = [&terms[0], &terms[1]].map(|ids| match ids {
         Ok(Termed::Ids(term_id, _)) => *term_id,
@@ -531,27 +530,12 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         |result: &Result<u64, String>| result.as_ref().is_err_and(|e| e.starts_with("Unported"));
     assert!(unported(&posts[0]) && unported(&posts[1]), "{posts:?}");
     assert!(posts[2].as_ref().is_ok_and(|id| *id > 0), "{posts:?}");
-    // Under pretty permalinks the post's own link is its `guid`.
-    let db = saves();
-    let to = sqlx::mysql::MySqlConnectOptions::new()
-        .host(&db.host)
-        .port(db.port)
-        .database(&db.name)
-        .username(&db.user)
-        .password(db.password.expose());
-    let mut conn = <sqlx::MySqlConnection as sqlx::Connection>::connect_with(&to)
-        .await
-        .unwrap();
-    let guid: String = sqlx::query_scalar("SELECT guid FROM wp_posts WHERE ID = ?")
-        .bind(pretty.unwrap())
-        .fetch_one(&mut conn)
-        .await
-        .unwrap();
-    assert!(guid.ends_with("/ext_item/b/"), "{guid}");
-    let invalid_text = invalid
-        .as_ref()
-        .is_err_and(|e| e.starts_with("InvalidText"));
-    assert!(invalid_text, "{invalid:?}");
+    let [pretty, stopped] = more;
+    let pretty = pretty.unwrap();
+    let saved = reader.post(pretty).await.unwrap().unwrap();
+    assert_eq!(saved.guid, b"http://127.0.0.1:8081/ext_item/b/");
+    let err = stopped.unwrap_err();
+    assert!(err.starts_with("InvalidText"), "{err}");
     let now = crate::now();
     let int = |answer: &Result<Value, String>| match answer {
         Ok(Value::Int(n)) => *n,

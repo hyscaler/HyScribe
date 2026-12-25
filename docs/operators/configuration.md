@@ -159,7 +159,7 @@ HyScribe sends mail to an SMTP relay you name, never through a local `sendmail` 
 | `SMTP_PASSWORD` | not set | Its password. Never logged |
 | `MAIL_FROM` | not set | The sender address of every message, one plain address such as `wordpress@example.com`. Unset uses WordPress's default sender, `wordpress@` and the site's host without `www.`. A plugin or a message's `From` header changes only the name shown |
 
-Limits (HyScribe's own; PHP WordPress has none): at most 3 password reset mails per account and 10 per client address in an hour, refused past that as a failed send; at most 60 messages a minute in all, the rest waiting in a queue of 1,000 that refuses only when full. A password reset waits up to 30 seconds for its mail; other messages are sent in the background. Each message is logged on one line with its kind, the recipient's domain, the outcome, the relay's reply code and the time taken, never its subject, body or full address.
+Limits (HyScribe's own; PHP WordPress has none): at most 3 password reset mails per account and 10 per client address (an IPv6 address by its /64) in an hour, refused past that as a failed send; at most 60 messages a minute in all, the rest waiting in a queue of 1,000 that refuses only when full. A password reset waits up to 30 seconds for its mail; other messages are sent in the background. Each message is logged on one line with its kind, the recipient's domain, the outcome, the relay's reply code and the time taken, never its subject, body or full address.
 
 ### New site from the environment
 

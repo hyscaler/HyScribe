@@ -1145,6 +1145,17 @@ impl MenuUser for Role {
                 Vec::new(),
             )];
         }
+        if self.variant() == "mixed" {
+            // One type with the block editor, one with the classic one.
+            let sheet = r#"{"public":true,"show_in_rest":true,"supports":["title","editor"]}"#;
+            let types = [("ext_sheet", sheet), ("ext_item", r#"{"public":true}"#)];
+            return types
+                .map(|(name, args)| {
+                    let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+                    crate::own_types::OwnType::registered(name, &args, Vec::new())
+                })
+                .to_vec();
+        }
         if self.variant() == "e5own" {
             // As the plugin's `terms` state registers them.
             return [

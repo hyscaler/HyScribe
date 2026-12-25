@@ -580,4 +580,9 @@ fn an_extension_s_types_are_refused_as_in_php() {
     }
     let classic = Role("own:administrator");
     assert_eq!(target(&classic, "post-new.php", "post_type=ext_item"), None);
+    // A type's own registration counts, not another's.
+    let mixed = Role("mixed:administrator");
+    assert_eq!(target(&mixed, "post-new.php", "post_type=ext_item"), None);
+    let sheet = target(&mixed, "post-new.php", "post_type=ext_sheet");
+    assert_eq!(sheet, Some(Target::New("ext_sheet".into())));
 }

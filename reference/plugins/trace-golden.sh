@@ -6,8 +6,8 @@
 # (reference/plugins/hyscribe-test) active and its option ext_hooks set to
 # traced (and traced-footer and scripts-tagged for the footer's actions, the
 # SVG emoji's URL and the script tags, and traced-more for the lists, widgets,
-# embeds, resource hints, Additional CSS, theme JSON, attachments, authors and
-# registration screen), over reference/plugins/trace.sql, which it adds and deletes after,
+# embeds, resource hints, Additional CSS, theme JSON, attachments, authors,
+# registration screen and a classic theme's pages), over reference/plugins/trace.sql, which it adds and deletes after,
 # as a visitor, into crates/hyscribe-http/tests/golden/extension-trace.tsv, a
 # row a page:
 #   kind<TAB>path<TAB>hex(marks)    the plugin's <!--ext-...--> comments, the
@@ -25,6 +25,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/reference/plugins"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/extension-trace.tsv"
 PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
+THEME=/var/www/html/wp-content/themes/hyscribe-trace-classic
 TMP=$(mktemp)
 OPTIONS=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
@@ -34,10 +35,11 @@ cleanup() {
     DELETE FROM wp_comments WHERE comment_ID BETWEEN 7311 AND 7312;" | sql
   sql < "$OPTIONS"
   rm -f "$TMP" "$OPTIONS"
-  "$DOCKER" exec "$NAME" rm -rf "$PLUGIN"
+  "$DOCKER" exec "$NAME" rm -rf "$PLUGIN" "$THEME"
 }
 trap cleanup EXIT
-"$DOCKER" exec "$NAME" mkdir -p "$PLUGIN"
+"$DOCKER" exec "$NAME" mkdir -p "$PLUGIN" "$THEME"
+tar -C "$HERE/hyscribe-trace-classic" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$THEME" --no-same-owner -xf -
 "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGIN/hyscribe-test.php" < "$HERE/hyscribe-test/hyscribe-test.php"
 sql < "$HERE/trace.sql"
 printf "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';
@@ -71,4 +73,9 @@ printf "UPDATE wp_options SET option_value = 'page' WHERE option_name = 'show_on
 record static traced-more '/'
 printf "UPDATE wp_options SET option_value = '1' WHERE option_name = 'users_can_register';\n" | sql
 record login traced-more '/wp-login.php?action=register'
+# A classic theme (reference/plugins/hyscribe-trace-classic, which prints the
+# head and the footer only), whose
+# global styles core resolves for the callbacks on the theme JSON hooks too.
+printf "UPDATE wp_options SET option_value = 'hyscribe-trace-classic' WHERE option_name IN ('template', 'stylesheet');\n" | sql
+record classic traced-more '/' '/?p=1'
 wc -l "$OUT"

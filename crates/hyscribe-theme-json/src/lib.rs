@@ -168,7 +168,7 @@ const STYLESHEET_ORIGINS: [&str; 3] = ["default", "theme", "custom"];
 impl GlobalStyles {
     /// Resolves and merges every layer (`WP_Theme_JSON_Resolver::get_merged_data()`).
     pub fn resolve(sources: &Sources<'_>) -> GlobalStyles {
-        let (data, blocks) = resolver::merged(sources, &|_| Value::Bool(false));
+        let (data, blocks) = resolver::merged(sources, (&|_| Value::Bool(false), true));
         GlobalStyles {
             data,
             blocks,
@@ -180,7 +180,7 @@ impl GlobalStyles {
     /// [`GlobalStyles::resolve`] for a classic theme, whose theme supports
     /// give it settings (ADR 0023).
     pub fn resolve_classic(sources: &Sources<'_>, support: ThemeSupport<'_>) -> GlobalStyles {
-        let (data, blocks) = resolver::merged(sources, support);
+        let (data, blocks) = resolver::merged(sources, (support, false));
         GlobalStyles {
             data,
             blocks,

@@ -14,11 +14,16 @@ fn layers_match_the_resolver() {
     assert!(encode(&core_data(sources.core, &blocks)) == golden("raw-core.ser"));
     assert!(encode(&block_data(sources.blocks, &blocks)) == golden("raw-blocks.ser"));
     assert!(
-        encode(&theme_data(&sources, &|_| Value::Bool(false), &mut blocks))
-            == golden("raw-theme.ser")
+        encode(&theme_data(
+            &sources,
+            (&|_| Value::Bool(false), true),
+            &mut blocks
+        )) == golden("raw-theme.ser")
     );
     assert!(encode(&user_data(None, &blocks)) == golden("raw-user.ser"));
-    assert!(encode(&merged(&sources, &|_| Value::Bool(false)).0) == golden("raw-merged.ser"));
+    assert!(
+        encode(&merged(&sources, (&|_| Value::Bool(false), true)).0) == golden("raw-merged.ser")
+    );
 }
 
 #[test]
@@ -101,7 +106,7 @@ fn block_style_partials() {
     .unwrap();
     assert_eq!(variations, &expected);
     // Unregistered blocks keep nothing.
-    let raw = theme_data(&sources, &|_| Value::Bool(false), &mut blocks);
+    let raw = theme_data(&sources, (&|_| Value::Bool(false), true), &mut blocks);
     assert_eq!(php::get(&raw, &["styles"]), None);
 }
 
@@ -217,7 +222,7 @@ fn classic_theme_supports_give_settings() {
             ..fixture.sources()
         };
         let mut blocks = Blocks::new(sources.blocks, sources.block_styles);
-        let raw = theme_data(&sources, &support, &mut blocks);
+        let raw = theme_data(&sources, (&support, true), &mut blocks);
         let ours = encode(php::get(&raw, &["settings"]).unwrap());
         assert!(ours == hyscribe_testkit::unhex(settings), "{case}");
     }
@@ -271,13 +276,20 @@ fn the_theme_json_data_filters_replace_a_layer() {
         assert_eq!(kept, before);
     }
     let mut blocks = Blocks::new(sources.blocks, sources.block_styles);
-    let before = theme_data(&sources, &|_| Value::Bool(false), &mut blocks);
+    let before = theme_data(&sources, (&|_| Value::Bool(false), true), &mut blocks);
     let (after, fired) =
-        hyscribe_testkit::hooks::recorded(&[("wp_theme_json_data_theme", changed)], || {
-            theme_data(&sources, &|_| Value::Bool(false), &mut blocks)
+        hyscribe_testkit::hooks::recorded(&[("wp_theme_json_data_theme", changed.clone())], || {
+            theme_data(&sources, (&|_| Value::Bool(false), true), &mut blocks)
         });
     // `get_theme_data()` asks twice, over the theme's own data each time.
     assert_eq!(fired.len(), 2);
     assert_eq!(fired[0].1, fired[1].1);
     assert_ne!(after, before);
+    // A classic theme's page asks once.
+    let (classic, fired) =
+        hyscribe_testkit::hooks::recorded(&[("wp_theme_json_data_theme", changed.clone())], || {
+            theme_data(&sources, (&|_| Value::Bool(false), false), &mut blocks)
+        });
+    assert_eq!(fired.len(), 1);
+    assert_eq!(classic, after);
 }

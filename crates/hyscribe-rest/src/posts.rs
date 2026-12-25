@@ -13,7 +13,7 @@ pub(crate) mod prepare;
 pub(crate) mod write;
 
 use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, StatusFilter, TermFilter};
-use hyscribe_phpser::{Value, decode, hash_equals};
+use hyscribe_phpser::{Key, Value, decode, encode, hash_equals, lookup};
 use hyscribe_render::formatting::sanitize_title_for_query;
 use hyscribe_render::rest::{Passwords, Rendering};
 use hyscribe_render::site::Request;
@@ -46,9 +46,9 @@ const KINDS: [Kind; 6] = [
     Kind::Attachment,
 ];
 
-/// A post type an extension registered, as `/wp/v2/types` shows it. One is
+/// A post type an extension registered, as this controller reads it. One is
 /// made for each distinct registration and kept for the process, as the
-/// routes of the other types are static.
+/// routes of the other types are static, within [`MAX_KEPT`].
 #[derive(Debug, PartialEq)]
 pub(crate) struct Own {
     name: String,
@@ -58,7 +58,8 @@ pub(crate) struct Own {
     /// The routes of its revisions and autosaves, each with the posts' route
     /// like it.
     history: Vec<(&'static str, String)>,
-    fields: Value,
+    /// The [`READ`] fields of the registration.
+    fields: Vec<(Key, Value)>,
     /// Each REST base of its taxonomies, with the argument leaving terms out.
     excludes: &'static [(&'static str, &'static str)],
     taxonomies: &'static [(&'static str, &'static str)],
@@ -66,6 +67,22 @@ pub(crate) struct Own {
 }
 
 impl Eq for Own {}
+
+/// The registered fields this controller reads. The rest, such as labels,
+/// may differ from one request to the next.
+const READ: [&str; 5] = [
+    "capabilities",
+    "hierarchical",
+    "rest_base",
+    "supports",
+    "viewable",
+];
+
+/// The most registrations kept for the process: of one type and of all.
+const MAX_KEPT: (usize, usize) = (32, 1024);
+
+/// The most bytes of a registration kept, as serialized.
+const MAX_REGISTRATION: usize = 16 << 10;
 
 /// Every registration made so far, so each is leaked once.
 static OWN: std::sync::Mutex<Vec<&'static Own>> = std::sync::Mutex::new(Vec::new());
@@ -98,20 +115,36 @@ fn kept(text: &str) -> &'static str {
 
 impl Own {
     /// The post type `name` with the fields `/wp/v2/types` shows, and its
-    /// taxonomies shown in REST as (name, REST base).
+    /// taxonomies shown in REST as (name, REST base): none past the bounds
+    /// of what is kept.
     pub(crate) fn of(
         name: &str,
         fields: &Value,
         taxonomies: Vec<(String, String)>,
-    ) -> &'static Own {
+    ) -> Option<&'static Own> {
+        let read: Vec<(Key, Value)> = READ
+            .iter()
+            .filter_map(|name| {
+                let value = fields.get_str(name)?;
+                Some((Key::String(name.as_bytes().to_vec()), value.clone()))
+            })
+            .collect();
         let mut known = OWN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let found = known
             .iter()
-            .find(|own| own.name == name && own.fields == *fields);
+            .find(|own| own.name == name && own.fields == read && own.lists(&taxonomies));
         if let Some(own) = found {
-            return own;
+            return Some(own);
+        }
+        let of_type = known.iter().filter(|own| own.name == name).count();
+        let listed = taxonomies
+            .iter()
+            .map(|(name, base)| name.len() + base.len());
+        let bytes = encode(&Value::Array(read.clone())).len() + listed.sum::<usize>();
+        if of_type >= MAX_KEPT.0 || known.len() >= MAX_KEPT.1 || bytes > MAX_REGISTRATION {
+            return None;
         }
         let base = String::from_utf8_lossy(
             &fields
@@ -184,12 +217,20 @@ impl Own {
                 format!("/wp/v2/{base}/(?P<id>[\\d]+)"),
             ),
             base,
-            fields: fields.clone(),
+            fields: read,
             taxonomies: Box::leak(taxonomies.into_boxed_slice()),
             properties: Box::leak(properties.into_boxed_slice()),
         }));
         known.push(own);
-        own
+        Some(own)
+    }
+
+    /// Whether `taxonomies` are the type's, in order.
+    fn lists(&self, taxonomies: &[(String, String)]) -> bool {
+        let given = taxonomies
+            .iter()
+            .map(|(name, base)| (name.as_str(), base.as_str()));
+        self.taxonomies.iter().copied().eq(given)
     }
 }
 
@@ -213,7 +254,9 @@ pub(crate) fn own_kinds(context: &Context) -> Vec<Kind> {
             continue;
         }
         let taxonomies = catalog.rest_taxonomies(&name);
-        let own = Own::of(&name, fields, taxonomies);
+        let Some(own) = Own::of(&name, fields, taxonomies) else {
+            continue;
+        };
         // A route core serves is core's.
         if crate::routes::methods_of(&own.routes.0).is_some() {
             continue;
@@ -290,7 +333,10 @@ impl Kind {
 
     fn field(self, path: &[&str]) -> Option<&'static Value> {
         match self {
-            Kind::Own(own) => own.fields.get_path(path),
+            Kind::Own(own) => {
+                let (first, rest) = path.split_first()?;
+                lookup(&own.fields, first)?.get_path(rest)
+            }
             _ => crate::types::post_type(self.name()).and_then(|fields| fields.get_path(path)),
         }
     }

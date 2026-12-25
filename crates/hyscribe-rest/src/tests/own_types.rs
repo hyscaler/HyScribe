@@ -1638,26 +1638,67 @@ fn a_base_with_a_slash_is_served_as_its_type() {
     assert_eq!(body.get_str("type"), Some(&text("ext_ticket")));
 }
 
-/// A registration is kept once: the same fields give the same type, other
-/// fields of the same name another.
+/// A registration is kept once: the same fields and taxonomies give the same
+/// type, labels that differ too, and other fields, taxonomies or names another.
 #[test]
 fn a_registration_is_kept_once() {
     use crate::posts::Own;
     let fields = json(r#"{"rest_base":"kept-once","supports":{"title":true}}"#);
     let other = json(r#"{"rest_base":"kept-twice","supports":{"title":true}}"#);
-    let first = Own::of("ext_kept", &fields, Vec::new());
+    let labelled =
+        json(r#"{"rest_base":"kept-once","supports":{"title":true},"labels":{"name":"12 left"}}"#);
+    let of = |name: &str, fields: &Value, taxonomies: &[(&str, &str)]| {
+        let taxonomies = taxonomies
+            .iter()
+            .map(|(name, base)| (name.to_string(), base.to_string()));
+        Own::of(name, fields, taxonomies.collect()).unwrap()
+    };
+    let first = of("ext_kept", &fields, &[]);
+    assert!(std::ptr::eq(first, of("ext_kept", &fields, &[])));
+    assert!(std::ptr::eq(first, of("ext_kept", &labelled, &[])));
+    assert!(!std::ptr::eq(first, of("ext_kept", &other, &[])));
+    assert!(!std::ptr::eq(first, of("ext_other", &fields, &[])));
+    let zones = of("ext_kept", &fields, &[("ext_zone", "zones")]);
+    assert!(!std::ptr::eq(first, zones));
+    assert!(!std::ptr::eq(
+        zones,
+        of("ext_kept", &fields, &[("ext_zone", "areas")])
+    ));
     assert!(std::ptr::eq(
-        first,
-        Own::of("ext_kept", &fields, Vec::new())
+        zones,
+        of("ext_kept", &fields, &[("ext_zone", "zones")])
     ));
-    assert!(!std::ptr::eq(
-        first,
-        Own::of("ext_kept", &other, Vec::new())
-    ));
-    assert!(!std::ptr::eq(
-        first,
-        Own::of("ext_other", &fields, Vec::new())
-    ));
+}
+
+/// What is kept for the process is bounded: 32 registrations of a type,
+/// none of them past 16 KiB, and those kept go on being served.
+#[test]
+fn the_registrations_kept_are_bounded() {
+    use crate::posts::Own;
+    let based = |base: String| {
+        Value::Array(vec![(
+            Key::String(b"rest_base".to_vec()),
+            text(base.as_bytes()),
+        )])
+    };
+    let of = |name: &str, base: String| Own::of(name, &based(base), Vec::new());
+    for n in 0..32 {
+        assert!(of("ext_many", format!("many-{n}")).is_some(), "{n}");
+    }
+    assert!(of("ext_many", "many-32".into()).is_none());
+    assert!(of("ext_many", "many-31".into()).is_some());
+    // Serialized: `a:1:{s:9:"rest_base";s:<5 digits>:"...";}`.
+    let around = hyscribe_phpser::encode(&based("b".repeat(10_000))).len() - 10_000;
+    let most = (16 << 10) - around;
+    assert!(of("ext_big", "b".repeat(most + 1)).is_none());
+    assert!(of("ext_big", "b".repeat(most)).is_some());
+    let zones = |base: usize| {
+        let zones = vec![("zone".to_string(), "z".repeat(base))];
+        Own::of("ext_zoned", &based("b".repeat(10_000)), zones)
+    };
+    let most = most - 10_000 - "zone".len();
+    assert!(zones(most + 1).is_none());
+    assert!(zones(most).is_some());
 }
 
 /// A type under another namespace is not served on `wp/v2`.

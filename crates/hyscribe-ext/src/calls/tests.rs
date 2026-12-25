@@ -4275,10 +4275,30 @@ fn a_post_of_another_type_is_written_for_the_person() {
         r#"{"post_type":"post","meta_input":{"_edit_lock":"x"}}"#,
         "own meta",
     );
+    // The database or the write would take each of these for a protected key.
+    for key in [
+        "_Edit_Lock",
+        "\u{ff3f}wp_attached_file",
+        "\u{ad}_wp_attached_file",
+        "\u{345}_wp_attached_file",
+        " _wp_attached_file",
+        "_ext_k\u{e9}pt",
+    ] {
+        let postarr = format!(r#"{{"post_type":"post","meta_input":{{"{key}":"x"}}}}"#);
+        refused(&postarr, "own meta");
+    }
+    refused(
+        r#"{"post_type":"post","meta_input":{"\\_wp_attached_file":"x"}}"#,
+        "backslash",
+    );
     refused(
         r#"{"post_type":"post","meta_input":{"_other":"x"}}"#,
         "not in the manifest",
     );
+    for key in ["pre\u{e7}o", "\u{4fa1}\u{683c}_a", "a_b"] {
+        let postarr = format!(r#"{{"post_type":"post","meta_input":{{"{key}":"x"}}}}"#);
+        assert_eq!(insert(&postarr), Ok(7), "{key}");
+    }
     // Own author, meta the screen shows and a protected key the manifest names.
     assert_eq!(
         insert(

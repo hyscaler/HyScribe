@@ -10,7 +10,7 @@
 use hyscribe_auth::caps::{TypeCaps, post_type_cap};
 use hyscribe_phpser::{Key, Value, lookup};
 
-use hyscribe_sqlcheck::secret_user_meta;
+use hyscribe_sqlcheck::{plain_name, secret_user_meta};
 
 use super::{OwnType, SdkError, Site, State, denied, failed, own_taxonomy_of, postarr, wrote};
 use crate::extension::Registrations;
@@ -43,9 +43,27 @@ const NEVER_META: [&str; 6] = [
     "_encloseme",
 ];
 
-/// The protected keys and prefixes `NEVER_META` leaves out, besides `_pingme`.
+/// The protected keys and prefixes `NEVER_META` leaves out, besides
+/// `_pingme`, compared without case as the database compares keys.
 fn never(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
     NEVER_META.iter().any(|prefix| key.starts_with(prefix)) || key == "_pingme"
+}
+
+/// Whether the row of `key` may be a protected key's: `_`, or a first
+/// character that may not count when the database compares keys (a control
+/// or format character, a mark, a full width `_`), leaving the next one
+/// first. The letters listed always count.
+fn protected(key: &str) -> bool {
+    !key.starts_with(|first: char| {
+        matches!(first, '!'..='^' | '`'..='~'
+            | '\u{c0}'..='\u{24f}' // Latin
+            | '\u{386}'..='\u{481}' | '\u{48a}'..='\u{52f}' // Greek, Cyrillic
+            | '\u{5d0}'..='\u{5ea}' | '\u{621}'..='\u{63a}' | '\u{641}'..='\u{64a}' // Hebrew, Arabic
+            | '\u{904}'..='\u{939}' | '\u{e01}'..='\u{e2e}' // Devanagari, Thai
+            | '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}' // Kana
+            | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}') // Han, Hangul
+    })
 }
 
 /// The post types of a person's reads and writes here: the ones the
@@ -192,8 +210,11 @@ fn meta(state: &State, site: &dyn Site, entries: &[(Key, Value)]) -> Result<(), 
         let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
         if key == "_thumbnail_id" {
             featured(site, value)?;
-        } else if key.starts_with('_') || secret_user_meta(&key) {
-            if never(&key) || secret_user_meta(&key) {
+        } else if key.contains('\\') {
+            // The write drops it, so another key than this one is written.
+            return Err(denied(format!("meta key {key} holds a backslash")));
+        } else if protected(&key) || secret_user_meta(&key) {
+            if never(&key) || secret_user_meta(&key) || !plain_name(&key) {
                 return Err(denied(format!("{key} is WordPress's own meta")));
             }
             state.grants.meta(&key).map_err(denied)?;

@@ -69,7 +69,7 @@ impl Stamp {
 /// Whether a viewer sees `post` as a post of its own: of a post type that
 /// is public, published (an attachment by its parent's status) or one the
 /// viewer may read.
-pub(super) fn visible(site: &dyn Site, post: &Post) -> bool {
+pub(crate) fn visible(site: &dyn Site, post: &Post) -> bool {
     let kind = post.post_type.as_str();
     let public = ["post", "page", "attachment"].contains(&kind)
         || site.post_types().iter().any(|t| t.name == kind && t.public);

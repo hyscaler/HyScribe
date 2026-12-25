@@ -641,5 +641,25 @@ pub fn shortcode_atts(pairs: &[(&str, Value)], atts: &[(Key, Value)]) -> Vec<(St
         .collect()
 }
 
+/// `preg_match_all( '#src=([\'"])(.+?)\1#is', $html )`'s second groups.
+pub fn image_sources(html: &[u8]) -> Vec<Vec<u8>> {
+    let lower = html.to_ascii_lowercase();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(start) = find(&lower, at, b"src=") {
+        at = start + 4;
+        let Some(quote @ (b'"' | b'\'')) = html.get(at) else {
+            continue;
+        };
+        // One character at least, whatever it is, before the closing quote.
+        let close = find(html, at + 2, &[*quote]);
+        if let Some(source) = close.and_then(|close| html.get(at + 1..close)) {
+            found.push(source.to_vec());
+            at += source.len() + 2;
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests;

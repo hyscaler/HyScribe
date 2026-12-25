@@ -17,13 +17,15 @@ use hyscribe_kses::{esc_attr, sanitize_html_class};
 use hyscribe_model::{Post, hooks};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
+use crate::attachment::attachment_url;
 use crate::blocks::{Block, parse_blocks};
+use crate::classic::visible;
 use crate::formatting::{CORE_SHORTCODE_TAGS, find};
 use crate::global::{Global, publishing};
 use crate::kses::wp_kses_post;
 use crate::shortcode::{
-    MAX_DEPTH, Shortcode, escape_brackets_in_elements, positions, replace_shortcodes,
-    shortcode_atts, shortcode_parse_atts, tags_in, unescape_invalid_shortcodes,
+    MAX_DEPTH, Shortcode, escape_brackets_in_elements, image_sources, positions,
+    replace_shortcodes, shortcode_atts, shortcode_parse_atts, tags_in, unescape_invalid_shortcodes,
 };
 use crate::template::Renderer;
 
@@ -92,29 +94,37 @@ impl Renderer<'_> {
         self.run_shortcodes(content, None)
     }
 
-    /// `get_post_galleries( $post, true )`: the markup of each `[gallery]`
-    /// shortcode of the post's content, with the post as its `id` where it
-    /// names none, then of each gallery block, in the order of the blocks,
-    /// those nested in other blocks after the top level ones.
-    pub(crate) fn post_galleries(&mut self, post: &Post) -> Vec<Vec<u8>> {
+    /// `get_post_galleries( $post, $html )`: each `[gallery]` shortcode of
+    /// the post's content, with the post as its `id` where it names none,
+    /// then each gallery block, in the order of the blocks, those nested in
+    /// other blocks after the top level ones. With `html` their markup, else
+    /// their attributes and the images' URLs; none for a post without one.
+    pub(crate) fn post_galleries(&mut self, post: &Post, html: bool) -> Option<Vec<Value>> {
         let content = &post.content;
         if find(content, 0, b"[gallery").is_none() && find(content, 0, b"wp:gallery").is_none() {
-            return Vec::new();
+            return None;
         }
         let mut galleries = Vec::new();
         let registered = Tags::now();
         let tags = tags_in(&registered.all(), content);
         replace_shortcodes(content, &tags, &mut |found| {
             if found.tag == b"gallery" {
+                let mut attributes = shortcode_parse_atts(found.atts);
                 let mut atts = found.atts.to_vec();
-                if given(&shortcode_parse_atts(found.atts), "id").is_none() {
+                if given(&attributes, "id").is_none() {
                     atts.extend(format!(" id=\"{}\"", post.id).into_bytes());
                 }
                 let shortcode = Shortcode {
                     atts: &atts,
                     ..*found
                 };
-                galleries.push(self.do_shortcode_tag(&shortcode, &registered, false));
+                let gallery = self.do_shortcode_tag(&shortcode, &registered, false);
+                galleries.push(if html {
+                    Value::String(gallery)
+                } else {
+                    set_att(&mut attributes, "src", unique(image_sources(&gallery)));
+                    Value::Array(attributes)
+                });
             }
             found.whole.to_vec()
         });
@@ -122,21 +132,54 @@ impl Renderer<'_> {
         while let Some(block) = blocks.pop_front() {
             match block.name.as_deref() {
                 None => {}
-                Some("core/gallery") if block.inner_blocks.is_empty() => {
-                    galleries.push(block.inner_html);
+                Some("core/gallery") if html => {
+                    galleries.push(Value::String(gallery_markup(block)))
                 }
-                Some("core/gallery") => {
-                    let inner: Vec<&[u8]> = block
-                        .inner_blocks
-                        .iter()
-                        .map(|b| &b.inner_html[..])
-                        .collect();
-                    galleries.push([b"<figure>", &inner.join(&b' ')[..], b"</figure>"].concat());
-                }
+                Some("core/gallery") => galleries.push(self.gallery_images(&block)),
                 Some(_) => blocks.extend(block.inner_blocks),
             }
         }
-        galleries
+        Some(galleries)
+    }
+
+    /// A gallery block as an array: the images' IDs, of its inner blocks or
+    /// its own `ids`, and the URLs of those the viewer sees, else the URLs
+    /// its markup shows.
+    fn gallery_images(&self, block: &Block) -> Value {
+        let list = |value: Value| match value {
+            Value::Array(items) => items.into_iter().map(|(_, item)| item).collect(),
+            _ => Vec::new(),
+        };
+        let attribute = |block: &Block, name: &str| {
+            given(block.attrs.as_deref().unwrap_or_default(), name)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let ids: Vec<Value> = if block.inner_blocks.is_empty() {
+            list(attribute(block, "ids"))
+        } else {
+            let inner = block.inner_blocks.iter();
+            inner.map(|image| attribute(image, "id")).collect()
+        };
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        if ids.is_empty() {
+            let sources = image_sources(&block.inner_html);
+            return Value::Array(vec![(key("src"), unique(sources))]);
+        }
+        let site = self.context.site;
+        let urls = ids.iter().filter_map(|id| {
+            let id = u64::try_from(id.to_int()).ok()?;
+            let image = site
+                .post(id)
+                .filter(|post| post.post_type == "attachment")?;
+            visible(site, &image).then(|| attachment_url(site, id))?
+        });
+        let urls = unique(urls.collect());
+        let ids: Vec<Vec<u8>> = ids.iter().map(Value::to_php_string).collect();
+        Value::Array(vec![
+            (key("ids"), Value::String(ids.join(&b','))),
+            (key("src"), urls),
+        ])
     }
 
     /// `WP_Embed::run_shortcode( $content )`: `[embed]` alone.
@@ -332,6 +375,30 @@ impl Renderer<'_> {
 /// `$attr[ $name ] = $value`: in place, or added last.
 pub(crate) fn set_att(attr: &mut Vec<(Key, Value)>, name: &str, value: Value) {
     set_key(attr, Key::from_php_string(name.as_bytes().to_vec()), value);
+}
+
+/// A gallery block's markup: its images' as one figure, or its own.
+fn gallery_markup(block: Block) -> Vec<u8> {
+    if block.inner_blocks.is_empty() {
+        return block.inner_html;
+    }
+    let inner: Vec<Vec<u8>> = block
+        .inner_blocks
+        .into_iter()
+        .map(|image| image.inner_html)
+        .collect();
+    [b"<figure>", &inner.join(&b' ')[..], b"</figure>"].concat()
+}
+
+/// `array_values( array_unique( $urls ) )`.
+fn unique(urls: Vec<Vec<u8>>) -> Value {
+    let mut seen = std::collections::HashSet::new();
+    let urls = urls.into_iter().filter(|url| seen.insert(url.clone()));
+    let urls = urls.enumerate();
+    Value::Array(
+        urls.map(|(at, url)| (Key::Int(at as i64), Value::String(url)))
+            .collect(),
+    )
 }
 
 /// `$attr[ $key ] = $value`: in place, or added last.

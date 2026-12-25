@@ -16,7 +16,7 @@ use super::posts::visible;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{Size, attachment_is_image, attachment_url};
 use crate::permalinks::{Permalinks, permalink};
-use crate::post::the_title;
+use crate::post::{the_title, wp_post};
 
 impl Classic {
     /// The tags of this module, none for another name or arguments.
@@ -165,34 +165,30 @@ impl Classic {
         )
     }
 
-    /// `get_post_gallery( $post, true )`: the first gallery of the post's
-    /// content, a shortcode's before a block's, or `false`; the markup
-    /// only. Filtered by `get_post_gallery` with the post's ID and every
-    /// gallery found.
+    /// `get_post_gallery( $post, $html )`: the first gallery of the post's
+    /// content, a shortcode's before a block's, or `false`; its markup, or
+    /// its attributes and images. Filtered by `get_post_gallery` with the
+    /// post's ID and every gallery found.
     fn post_gallery(&mut self, scope: &Scope<'_>, args: &[Value]) -> Result<Value, Unserved> {
-        if args.get(1).is_some_and(Value::is_empty) {
-            return Err(Unserved);
-        }
+        let html = args.get(1).is_none_or(|html| !html.is_empty());
         let Some(post) = self.named_post(scope, args.first())? else {
             return Ok(Value::Bool(false));
         };
         let mut renderer = self.renderer(scope, &post);
         let galleries = if renderer.context.password_required(&post) {
-            Vec::new()
+            None
         } else {
-            renderer.post_galleries(&post)
+            renderer.post_galleries(&post, html)
         };
         self.kept(&renderer);
-        let first = galleries
-            .first()
-            .map_or(Value::Bool(false), |gallery| Value::String(gallery.clone()));
-        let all = Value::Array(
-            galleries
-                .into_iter()
-                .enumerate()
-                .map(|(at, gallery)| (hyscribe_phpser::Key::Int(at as i64), Value::String(gallery)))
-                .collect(),
-        );
+        let all = galleries.map_or(Value::Array(Vec::new()), |galleries| {
+            let galleries = galleries.into_iter().enumerate();
+            let all = galleries.map(|(at, gallery)| (Key::Int(at as i64), gallery));
+            let all = Value::Array(all.collect());
+            apply_filters("get_post_galleries", all, &[&wp_post(&post)])
+        });
+        let first = all.as_array().and_then(<[_]>::first);
+        let first = first.map_or(Value::Bool(false), |(_, gallery)| gallery.clone());
         Ok(apply_filters(
             "get_post_gallery",
             first,

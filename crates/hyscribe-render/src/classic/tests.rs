@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use hyscribe_model::{Post, PostQuery, Term, TermOfObject};
-use hyscribe_phpser::{Key, parse_str};
+use hyscribe_phpser::{Key, lookup, parse_str};
 
 use super::*;
 use crate::site::PostTypeObject;
@@ -1821,6 +1821,14 @@ fn header_tags_follow_the_support_and_mods() {
     assert_eq!(fired[0].0, "get_header_image");
 }
 
+/// `$object->$name`.
+fn property<'a>(object: &'a Value, name: &str) -> Option<&'a Value> {
+    match object {
+        Value::Object { properties, .. } => lookup(properties, name),
+        _ => None,
+    }
+}
+
 /// `paginate_links( $given )` as a list, over a base of its own.
 fn page_links(given: &[(&str, Value)]) -> Result<Vec<String>, Unserved> {
     let mut all = vec![("base", text("/%_%")), ("format", text("p/%#%"))];
@@ -1978,6 +1986,9 @@ impl Shelf {
                 b"<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:gallery --><ul class=\"wp-block-gallery\"><li><img src=\"b.png\"/></li></ul><!-- /wp:gallery --></div><!-- /wp:group --><!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"
             }
             21 => b"[gallery",
+            // 6 is a private post's image and 1 no attachment.
+            25 => b"<!-- wp:gallery {\"ids\":[\"17\",6,1,-3,16,17]} --><ul></ul><!-- /wp:gallery -->",
+            26 => b"<!-- wp:gallery --><img data-SRC='a' src=b src=\"\"'c\" src=\"d\" src='a' src=\"\"/><!-- /wp:gallery -->",
             _ => b"",
         }
     }
@@ -3297,8 +3308,28 @@ fn the_first_gallery_of_a_post() {
         );
     }
     assert_eq!(gallery(&[10], &[]).unwrap(), Value::Bool(false));
-    let markup = [Value::Int(19), Value::Bool(false)];
-    assert_eq!(gallery(&[10], &markup), Err(Unserved));
+    // As an array: the images of the blocks a visitor sees, by their IDs.
+    let array = |id: i64| gallery(&[10], &[Value::Int(id), Value::Bool(false)]).unwrap();
+    let image = |id: u64| {
+        text(&format!(
+            "http://site.test/wp-content/uploads/2026/11/i{id}.png"
+        ))
+    };
+    let inner = map_of(&[("ids", text("16")), ("src", array_of(vec![image(16)]))]);
+    assert_eq!(array(19), inner);
+    let listed = array_of(vec![image(17), image(16)]);
+    let listed = map_of(&[("ids", text("17,6,1,-3,16,17")), ("src", listed)]);
+    assert_eq!(array(25), listed);
+    // Without IDs, the addresses the markup shows.
+    assert_eq!(array(20), map_of(&[("src", array_of(vec![text("b.png")]))]));
+    let sources = array_of(vec![text("a"), text("\"'c"), text("d")]);
+    assert_eq!(array(26), map_of(&[("src", sources)]));
+    // A shortcode's own attributes, without the ID it is given.
+    let shortcode = map_of(&[("columns", text("2")), ("src", array_of(vec![]))]);
+    assert_eq!(array(18), shortcode);
+    for hidden in [2, 99, 8, 1] {
+        assert_eq!(array(hidden), Value::Bool(false), "{hidden}");
+    }
     let markup = [Value::Int(19), Value::Bool(true)];
     assert_eq!(gallery(&[10], &markup).unwrap(), text(figure));
     // The filter is handed the post's ID and the galleries found.
@@ -3307,6 +3338,13 @@ fn the_first_gallery_of_a_post() {
     });
     assert_eq!(filtered_gallery.unwrap(), text("G"));
     assert_eq!(seen[0].1, vec![Value::Int(20), array_of(vec![text(old)])]);
+    // The list of them is filtered first, with the post, where it has any.
+    let listed = || vec![("get_post_galleries", array_of(vec![text("L")]))];
+    let (first, seen) = filtered(listed(), || gallery(&[20], &[]));
+    assert_eq!(first.unwrap(), text("L"));
+    assert_eq!(property(&seen[0].1[0], "ID"), Some(&Value::Int(20)));
+    let (first, seen) = filtered(listed(), || gallery(&[1], &[]));
+    assert_eq!((first.unwrap(), seen.len()), (Value::Bool(false), 0));
 }
 
 /// The thumbnail's address goes through the filters of the image and of the

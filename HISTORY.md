@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Names in grants, and three more sensitive hooks
+
+- User meta, options, post meta and post types are checked under the spelling the database uses: a name with a backslash, a space at an end or characters outside printable ASCII is refused for user meta and for options under a prefix, and names of WordPress's own are matched without case. The writes of user meta check the name again beside the grant
+- `sanitize_option_{$option}` of an option the extension does not own, `user_registration_email` and `random_password` need the sensitive grant. An extension that lists one as a plain filter is refused until its manifest names it under `[hooks] sensitive`
+- `[roles] names` refuses the names of WordPress's capabilities, as a user holds the name of each role as a capability too
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

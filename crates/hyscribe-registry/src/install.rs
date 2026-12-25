@@ -13,7 +13,7 @@ use hyscribe_ext::installed::{self, Installed, Vouch};
 use hyscribe_ext::manifest::{self, Kind, Manifest};
 use hyscribe_ext::origin::{self, Signer};
 use hyscribe_ext::signature::{self, PublicKey, Signature};
-use hyscribe_ext::{decisions, items};
+use hyscribe_ext::{Grants, decisions, items};
 
 use crate::index::Index;
 use crate::keys::{KeyList, package_key};
@@ -461,11 +461,11 @@ fn new_items(old: &Installed, new: &Manifest) -> BTreeSet<String> {
 /// the one item `hooks` holds them all, so no new item says they grew.
 fn added(old: &Manifest, new: &Manifest) -> String {
     let (old, new) = (&old.grants, &new.grants);
+    let hooks = |grants: &Grants| -> BTreeSet<String> {
+        grants.actions.union(&grants.filters).cloned().collect()
+    };
     let more = [
-        (
-            "hooks",
-            &(&new.actions | &new.filters) - &(&old.actions | &old.filters),
-        ),
+        ("hooks", &hooks(new) - &hooks(old)),
         ("shortcodes", &new.shortcodes - &old.shortcodes),
     ];
     let mut text = String::new();

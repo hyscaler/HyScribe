@@ -284,7 +284,6 @@ hyscribe_sdk::callbacks! {
         Accounts => accounts_round,
         AjaxAccount => ajax_account,
         AjaxDuplicate => ajax_duplicate,
-        AjaxMay => ajax_may,
         Keep => keep_round,
         Nothing => nothing,
         Gone => gone,
@@ -9726,8 +9725,6 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_account", Cb::AjaxAccount),
             ("wp_ajax_ext_duplicate", Cb::AjaxDuplicate),
             ("wp_ajax_nopriv_ext_duplicate", Cb::AjaxDuplicate),
-            ("wp_ajax_ext_may", Cb::AjaxMay),
-            ("wp_ajax_nopriv_ext_may", Cb::AjaxMay),
             ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
             ("wp_ajax_heartbeat", Cb::AjaxDie),

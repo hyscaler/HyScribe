@@ -24,7 +24,7 @@ You should know how WordPress plugins work and some Python. The [Rust guide](../
   export PATH=$PWD/cpy/bin:$PATH PYTHONPATH=$PWD/cpy
   ```
 - `zip`, to package the `.hyx`
-- `sdk.wit` from a checkout of this repository: `crates/hyscribe-ext/wit/sdk.wit` (SDK 0.9). The SDK has no Python package; the bindings are generated from this file
+- `sdk.wit` from a checkout of this repository: `crates/hyscribe-ext/wit/sdk.wit` (SDK 0.10 in a current checkout; this guide was run against 0.9, see the note in [the guides' index](../README.md)). The SDK has no Python package; the bindings are generated from this file
 - A HyScribe to try the plugin on: a [release archive](https://github.com/hyscaler/HyScribe/releases), or a checkout built with `cargo build --release -p hyscribe`, and a MariaDB or MySQL database, see [docs/operators/install.md](../../operators/install.md)
 - Optional: [wasm-tools](https://github.com/bytecodealliance/wasm-tools) (1.264.0 was used) to list a component's imports
 

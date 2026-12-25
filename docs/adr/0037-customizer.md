@@ -1,6 +1,6 @@
 # 0037: The Customizer
 
-- Status: Proposed
+- Status: Proposed. Stage 2 (registration) is built; the screen, preview and saves of stages 3 and 4 are not, and every Customizer request still answers 501
 - Date: 2026-12-24
 
 ## Context

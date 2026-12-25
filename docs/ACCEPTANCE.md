@@ -207,7 +207,7 @@ Result: S3 is met, with the edges above.
 | End to end | A pseudo terminal ran `hyscribe setup` in an empty folder with the release binary: 13 questions (WordPress folder: none, database name, user, password, host, port, prefix, mode, read user, proxy, address, port, uploads folder), keys and salts generated (8), `db_version 61833` found, `.env` written with mode 600. `service start` then served the home page with status 200 and 69,381 bytes in 0.065 s. Setup took 0.8 s of machine time, so the 5 minute budget is in the human's typing |
 | Release archive | `scripts/smoke-test.sh` runs in `ci.yml` and `release.yml` (not rerun here) |
 
-Gaps: the setup is for an existing site only. The "new site" path of docs/SETUP_WIZARD.md (empty database, schema, first administrator) is not built, and the compatibility scan is out of the MVP (the scan is to list missing plugins and themes; it is M2). There is no timed acceptance test, so "under 5 minutes" is shown by this run, not kept in CI.
+Gaps at this run: the setup was for an existing site only (the "new site" path of docs/SETUP_WIZARD.md, an empty database with its schema and first administrator, has been built since), and the compatibility scan is out of the MVP (the scan is to list missing plugins and themes; it is M2). There is no timed acceptance test, so "under 5 minutes" is shown by this run, not kept in CI.
 
 Result: pass for the MVP's own definition (a default install's database); partial against the literal wording "empty directory to running site" if an empty database is meant.
 
@@ -249,24 +249,23 @@ Ranked by how often a default install user is likely to hit them. Status: Decide
 
 | Rank | Gap | Who hits it | Status |
 | --- | --- | --- | --- |
-| 1 | Mail: nothing is sent without `SMTP_HOST`, so users cannot reset their own passwords; the personal data request mails (confirmation request, export ready, erasure done) are not sent | Every site until SMTP is set | Decided (ADR 0016, SMTP in `.env`); the wizard does not ask for it yet: to do. The personal data request actions answer 501: to do |
+| 1 | Mail: nothing is sent without `SMTP_HOST`, so users cannot reset their own passwords; the personal data request mails (confirmation request, export ready, erasure done) are not sent | Every site until SMTP is set | Decided (ADR 0016, SMTP in `.env`); the wizard does not ask for it yet: to do. Carrying out a confirmed personal data request sends its mails; the confirmation request of a new one is not sent, as its action answers 501 |
 | 2 | Uploads PHP handles that HyScribe answers 501: the getID3 metadata of Ogg, FLAC, ASF, Matroska, AVI and FLV files, MP3, MP4 and old Office files of unusual structure, bytes libmagic calls `data` | Sites that attach such audio or video | Mostly done since this run (ADR 0020 and its amendments): PDFs upload without previews, and MP3, MP4, QuickTime and Word, Excel and PowerPoint 97 to 2003 files upload; the remainder is to do |
 | 3 | Media trash and restore, `featured_media` or a negative `post` on a media update, deleting a logo, site icon or header attachment | Sites with `MEDIA_TRASH` on, theme logo changers | Done: with `MEDIA_TRASH` on a REST delete without force moves the attachment to the trash and a status update brings it back; `featured_media` on a media update is validated and left alone and a negative `post` is no parent, as PHP does; deleting an attachment removes the logo, header image, background image and Site Logo that name it, as PHP does (a few edges stay 501, in not-supported.md) |
 | 4 | Outbound fetches are off by default: link previews in the editor (`url-details`), uncached embeds, the RSS block; with them on, embeds and the RSS block reach only listed hosts | Authors who paste links, sites with the RSS block | Decided (ADR 0019) |
-| 5 | The block editor's edges: a custom template made from the editor, `meta` other than footnotes, image crop and rotate in the editor (media post processing), fonts routes, `_fields` on templates, batch requests including a 501 route | Power users of the block editor | To do; each is a documented 501 that writes nothing |
-| 6 | Themes and plugins: other themes than Twenty Twenty-Five are not served, no plugin runs, Themes takes no arguments, plugin and theme install and activation answer 501 | Sites with a different theme or any plugin | Decided (plugin work starts now); phases 10 and 11, after the MVP |
+| 5 | The block editor's edges: a custom template made from the editor, `meta` other than footnotes, media post processing, fonts routes, `_fields` on templates, batch requests including a 501 route | Power users of the block editor | To do; each is a documented 501 that writes nothing |
+| 6 | Themes and plugins: a site on a theme other than the built-in block themes is served with Ipsum and classic themes only in part, no PHP plugin runs, the Customizer answers 501 | Sites with a different theme or any plugin | Decided: plugins are ports to the extension runtime (SDK 0.10), themes are installed as `.hyx` packages, and both are installed, activated and deleted as [operators/not-supported.md](operators/not-supported.md) says |
 | 7 | Front end: `[playlist]` and `[embed]` in classic content, a classic menu with items of a post, a term or an archive for the navigation fallback, and the video attachment page's player; the Theme Test Data pages all match | Visitors of sites with older content | To do; default install pages are not affected |
 | 8 | Login: a registration form with an array as `redirect_to`, other POST actions of `/hs-login` | Rare | To do |
 | 9 | Stricter than PHP on purpose: a global styles value with `{` or `}` is dropped, `X-Forwarded-For` only from `TRUSTED_PROXIES`, a request over `REQUEST_TIME_LIMIT` answers 503, registrations capped at 3 an hour per address, redirect hops of embeds and RSS must stay on the allowed hosts, XML-RPC, pingbacks and user enumeration off (author archives turn on with `AUTHOR_ARCHIVES=on`) | Rare, or by design | Deliberate (ADR 0006) |
 | 10 | Image pixel differences: AVIF without sizes, lossless WebP sizes, CMYK and 16 bit images come out as 8 bit RGB, GPS data dropped from sizes | Sites with those images | Decided (ADR 0015) |
 | 11 | Multisite refused, WordPress's own `wp-cron.php` and XML-RPC not served, database client certificates unsupported | Few default installs | Decided (out of the MVP) |
-| 12 | Wizard: no new site path, no compatibility scan, no timed test | New installs | To do (the scan is M2) |
+| 12 | Wizard: no compatibility scan, no timed test. A new site is made in the browser wizard or with `hyscribe install` | New installs | To do (the scan is M2) |
 
 Also of note:
 
 | Item | Detail |
 | --- | --- |
-| Stale documents | `docs/operators/not-supported.md` still lists Plugins, Site Health's Status tab, and Profile and Edit User over HTTPS as 501, which they no longer are and lists uploads of other file types as 501 that a decision ported; `PROGRESS.md` quotes the first run's verdict and `docs/MVP.md`'s "Where it stands" table is dated 2026-11-13 |
 | Acceptance in CI | No workflow runs S1 on the Theme Test Data, S3, S4, S7 or S8 as a gate; the switch-back suite is release only. This is what keeps 9.1's exit ("in CI") unmet |
 | Outbound fetches | `HTTP_OUTBOUND` is off by default (ADR 0019) |
 | Run notes | `php.sh up` printed one `curl: (56)` while polling for PHP; it retried and the run was clean |
@@ -278,4 +277,4 @@ The functional MVP as the MVP plan defined it is met on the default install: S1,
 1. The criteria run "in CI". Nothing gates S1 on the Theme Test Data, S4, S7 or S8 in CI, and the gates run locally; a scheduled job on a self-hosted runner for the switch-back suite and the Theme Test Data pages would close it.
 2. Literal wording in GOALS: S1 asks for zero differences on the Theme Test Data (met after the fixes), S4 asks for a new site path, and S8 asks for a screenshot comparison. These can be reworded to the MVP's definitions, or the work done.
 
-Practical gaps a day to day user meets are rank 1 to 3 above: mail needs SMTP set, a few rare upload types answer 501, and media trash is not ported.
+Practical gaps a day to day user meets are rank 1 and 2 above: mail needs SMTP set, and a few rare upload types answer 501.

@@ -26,9 +26,9 @@ use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
 
 use crate::extension::{
-    BarNode, Block, DashboardWidget, Endpoint, Field, Hook, MAX_PAGE_TEMPLATES, MAX_WIDGETS,
-    MetaKey, PageTemplate, Registered, Registrations, Route, Rule, Section, Tag, Taxonomy,
-    TemplateFile, Widget,
+    BarNode, Block, BoxEvent, DashboardWidget, Endpoint, Field, HelpTab, Hook, MAX_META_BOXES,
+    MAX_PAGE_TEMPLATES, MAX_WIDGETS, MetaBox, MetaKey, PageTemplate, Registered, Registrations,
+    Route, Rule, Section, Tag, Taxonomy, TemplateFile, Widget,
 };
 use crate::grants::{CORE_SETTINGS_SCREENS, MAX_POST_STATUSES, relative, secret_user_meta};
 use crate::host::{Chain, InitRead, Lifecycle, Phase, State, Transaction};
@@ -5305,6 +5305,191 @@ fn add_dashboard_widget(
     Ok(())
 }
 
+/// The ids of the boxes core registers in the post editor, which no
+/// extension takes; a taxonomy's box starts `tagsdiv-` or ends `div`.
+const CORE_BOXES: [&str; 14] = [
+    "submitdiv",
+    "formatdiv",
+    "pageparentdiv",
+    "postimagediv",
+    "postexcerpt",
+    "trackbacksdiv",
+    "postcustom",
+    "commentstatusdiv",
+    "commentsdiv",
+    "slugdiv",
+    "authordiv",
+    "revisionsdiv",
+    "categorydiv",
+    "attachment-id3",
+];
+
+/// The longest content of a help tab or the help sidebar, in bytes of markup.
+const MAX_HELP: usize = 64 << 10;
+
+/// A post type's key: lower case letters, digits, `_` and `-`, 20 at most.
+fn post_type_key(name: &str) -> bool {
+    let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
+    (1..=20).contains(&name.len()) && name.bytes().all(known)
+}
+
+/// Takes `events` of the meta boxes: registered in `init`, or added in an
+/// `add_meta_boxes` or `add_meta_boxes_{$post_type}` callback.
+fn record_boxes(state: &mut State, events: Vec<BoxEvent>) -> Result<(), SdkError> {
+    if events.is_empty() {
+        return Ok(());
+    }
+    if matches!(state.phase, Phase::Init) {
+        let registered = state.registering()?;
+        let held = registered.meta_box_events.iter();
+        let ids: std::collections::BTreeSet<&str> = held
+            .chain(&events)
+            .filter_map(|event| match event {
+                BoxEvent::Add(added) => Some(added.id.as_str()),
+                BoxEvent::Remove { .. } => None,
+            })
+            .collect();
+        if ids.len() > MAX_META_BOXES {
+            return Err(SdkError::Invalid(format!(
+                "an extension adds at most {MAX_META_BOXES} meta boxes"
+            )));
+        }
+        registered.meta_box_events.extend(events);
+        return Ok(());
+    }
+    let (_, shared, me) = state.live()?;
+    let on = shared
+        .current()
+        .is_some_and(|hook| hook.starts_with("add_meta_boxes"));
+    if !on {
+        return Err(SdkError::Denied(
+            "added in init, or on add_meta_boxes or add_meta_boxes_{$post_type}".into(),
+        ));
+    }
+    shared.add_box_events(me, events).map_err(SdkError::Invalid)
+}
+
+/// `add_meta_box()` (SDK 0.10) for the post types of the manifest's `[admin]
+/// meta_boxes`; a post type its site withheld is left out.
+fn add_meta_box(
+    state: &mut State,
+    (id, title, callback, screens, context, priority): (
+        String,
+        String,
+        u32,
+        Vec<String>,
+        String,
+        String,
+    ),
+) -> Result<(), SdkError> {
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if !plain_id(&id) || CORE_BOXES.contains(&id.as_str()) || id.starts_with("tagsdiv-") {
+        return invalid("a meta box has an id of letters, digits, _ and -, and none of core's");
+    }
+    if title.is_empty() || title.len() > MAX_TITLE {
+        return invalid("a meta box has a title of at most 1024 bytes");
+    }
+    // `add_meta_box()`'s defaults.
+    let context = if context.is_empty() {
+        "advanced".into()
+    } else {
+        context
+    };
+    let priority = if priority.is_empty() {
+        "default".into()
+    } else {
+        priority
+    };
+    if !["normal", "side", "advanced"].contains(&context.as_str()) {
+        return invalid("a meta box's context is normal, side or advanced");
+    }
+    if !["high", "core", "default", "low"].contains(&priority.as_str()) {
+        return invalid("a meta box's priority is high, core, default or low");
+    }
+    if screens.is_empty() || screens.len() > 8 || !screens.iter().all(|kind| post_type_key(kind)) {
+        return invalid("a meta box is on one to eight post types");
+    }
+    let mut events = Vec::new();
+    for screen in screens {
+        let added = BoxEvent::Add(MetaBox {
+            id: id.clone(),
+            title: title.clone(),
+            callback,
+            screen: screen.clone(),
+            context: context.clone(),
+            priority: priority.clone(),
+        });
+        let seen = events.contains(&added);
+        if state.admit(|grants| grants.meta_box(&screen))? && !seen {
+            events.push(added);
+        }
+    }
+    record_boxes(state, events)
+}
+
+/// `remove_meta_box()` (SDK 0.10) of a box the extension added.
+fn remove_meta_box(
+    state: &mut State,
+    (id, screens, context): (String, Vec<String>, String),
+) -> Result<(), SdkError> {
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if !plain_id(&id) || !["normal", "side", "advanced"].contains(&context.as_str()) {
+        return invalid("a meta box has an id and a context of normal, side or advanced");
+    }
+    if screens.is_empty() || screens.len() > 8 || !screens.iter().all(|kind| post_type_key(kind)) {
+        return invalid("a meta box is on one to eight post types");
+    }
+    let events = screens
+        .into_iter()
+        .map(|screen| BoxEvent::Remove {
+            id: id.clone(),
+            screen,
+            context: context.clone(),
+        })
+        .collect();
+    record_boxes(state, events)
+}
+
+/// `WP_Screen::add_help_tab()` or `set_help_sidebar()` (SDK 0.10) in the
+/// `load-{$page_hook}` of the extension's own page.
+fn set_help(state: &State, tab: Option<HelpTab>, sidebar: Option<String>) -> Result<(), SdkError> {
+    let (_, shared, me) = answering(state, &[LOAD])?;
+    let long = tab
+        .as_ref()
+        .map_or(0, |tab| tab.content.len())
+        .max(sidebar.as_ref().map_or(0, String::len));
+    if long > MAX_HELP {
+        return Err(SdkError::Invalid("help is at most 64 KiB of markup".into()));
+    }
+    shared.set_help(me, tab, sidebar).map_err(SdkError::Denied)
+}
+
+/// `add_help_tab()`: its `id` as `sanitize_html_class()` leaves it, and
+/// none for a tab with no id or title, which PHP drops.
+fn add_help_tab(
+    state: &State,
+    (id, title, content, priority): (String, String, String, i32),
+) -> Result<(), SdkError> {
+    let id = hyscribe_kses::sanitize_html_class(id.as_bytes(), b"");
+    let id = String::from_utf8_lossy(&id).into_owned();
+    if title.len() > MAX_TITLE {
+        return Err(SdkError::Invalid(
+            "a help tab's title is at most 1024 bytes".into(),
+        ));
+    }
+    // PHP's `! $args['id']` is also true of "0".
+    if id.is_empty() || id == "0" || title.is_empty() || title == "0" {
+        return answering(state, &[LOAD]).map(drop);
+    }
+    let tab = HelpTab {
+        id,
+        title,
+        content,
+        priority,
+    };
+    set_help(state, Some(tab), None)
+}
+
 /// `WP_Admin_Bar::add_node()` (SDK 0.9) of an item the manifest grants.
 fn add_bar_node(
     state: &mut State,
@@ -5682,13 +5867,20 @@ enum Global {
 
 /// `$_GET`, `$_POST`, `$_REQUEST` or `$_FILES` as JSON.
 fn superglobal(state: &State, global: Global) -> Result<String, SdkError> {
-    let superglobals = state.site()?.superglobals();
+    let (site, shared, _) = state.live()?;
+    let superglobals = site.superglobals();
+    // A save of the meta box fields reaches the extensions with boxes there.
+    let saving = shared.saving_boxes();
+    let reads = |kind: &String| state.grants.meta_box(kind).is_ok();
+    let empty = Value::Array(Vec::new());
     let value = match global {
         Global::Get => &superglobals.get,
         Global::Post => &superglobals.post,
         Global::Request => &superglobals.request,
         Global::Files => &superglobals.files,
     };
+    let withheld = saving.is_some_and(|kind| !reads(&kind));
+    let value = if withheld { &empty } else { value };
     let json = json_encode(value).map(|json| String::from_utf8_lossy(&json).into_owned());
     json.ok_or(SdkError::Failed("not UTF-8, which cannot cross".into()))
 }
@@ -5992,6 +6184,14 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "admin", 7, {
             func_wrap "wp-die" => |cx: Cx<'_>, args| answer(wp_die(cx.data(), args)),
+        }),
+        interface!(linker, "admin", 9, {
+            func_wrap "add-meta-box" => |mut cx: Cx<'_>, args| answer(add_meta_box(cx.data_mut(), args)),
+            func_wrap "remove-meta-box" => |mut cx: Cx<'_>, args| answer(remove_meta_box(cx.data_mut(), args)),
+            func_wrap "add-help-tab" => |cx: Cx<'_>, args| answer(add_help_tab(cx.data(), args)),
+            func_wrap "set-help-sidebar" => |cx: Cx<'_>, (content,): (String,)| {
+                answer(set_help(cx.data(), None, Some(content)))
+            },
         }),
         interface!(linker, "admin", 8, {
             func_wrap "add-settings-error" => |cx: Cx<'_>, args| answer(add_settings_error(cx.data(), args)),

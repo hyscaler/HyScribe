@@ -34,10 +34,11 @@ fn kept(value: &[u8]) -> String {
 }
 
 /// The site and browser of a case, named after its role or browser, and
-/// `-tt4` or `-tt3` for another embedded theme active.
+/// `-tt4` or `-tt3` for another embedded theme active, `-boxes` for the
+/// plugin's meta boxes and `-boxesorder` for those the user ordered and closed.
 fn site_of(case: &str) -> (Role, &'static Browser<'static>) {
     let (case, theme) = match case.rsplit_once('-') {
-        Some((case, theme @ ("tt4" | "tt3"))) => (case, theme),
+        Some((case, theme @ ("tt4" | "tt3" | "boxes" | "boxesorder"))) => (case, theme),
         _ => (case, ""),
     };
     let (role, browser) = match case.rsplit('-').next().unwrap_or_default() {
@@ -88,7 +89,8 @@ fn editor_parts(case: &str, post: &Post) -> Vec<(String, String)> {
     for (part, value) in pieces {
         parts.push((part.into(), kept(&json_hex_tag(&value))));
     }
-    let body = form::body(&site, &editing);
+    let placed = super::boxes::place(&site, post);
+    let body = form::body(&site, &editing, &placed);
     parts.push(("body".into(), bin2hex(body.as_bytes())));
     parts
 }
@@ -180,7 +182,7 @@ fn editor_pieces_are_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(cases.len(), 16);
+    assert_eq!(cases.len(), 16 + 7);
 }
 
 /// The page of each case of `post-editor.tsv`, its preloads' data left
@@ -207,6 +209,8 @@ fn editor_pages_are_php_s() {
             "createPreloadingMiddleware( %preloads% )",
         );
         let php_page = hs_admin_page(&String::from_utf8(unhex(&part("html"))).unwrap());
+        // The plugin's own shortcode, which an extension's host registers.
+        let php_page = php_page.replace("\"embed\",\"ext\"]", "\"embed\"]");
         if ours != php_page {
             failures.push(format!("{case}: {}", first_difference(&php_page, &ours)));
         }

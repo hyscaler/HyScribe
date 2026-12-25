@@ -542,7 +542,7 @@ pub fn grants() -> Grants {
              excerpt_length excerpt_more the_content_more_link get_calendar get_the_archive_title get_the_archive_title_prefix",
         ),
         actions: names(
-            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts enqueue_block_assets ext_tally_count ext_tally_set publish_post publish_page \
+            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item save_post add_meta_boxes add_meta_boxes_page wp_enqueue_scripts enqueue_block_assets ext_tally_count ext_tally_set publish_post publish_page \
              admin_enqueue_scripts enqueue_block_editor_assets admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php load-toplevel_page_hyscribe-test-file \
@@ -562,7 +562,7 @@ pub fn grants() -> Grants {
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log ext_boxes",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -625,6 +625,7 @@ pub fn grants() -> Grants {
         guest_nonces: names("ext_guest"),
         salt_hmac: true,
         dashboard_widgets: names("ext_widget ext_widget_side ext_widget_late"),
+        meta_boxes: names("post page"),
         bar_nodes: names("ext-bar ext-bar-child ext-bar-late ext-bar-admin"),
         core_settings: names("permalink"),
         profiles: true,

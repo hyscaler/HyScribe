@@ -103,6 +103,9 @@ impl Acting for Unfiltered {
     fn admin_url(&self, path: &str) -> String {
         format!("{}/hs-admin/{path}", super::SITE)
     }
+    fn saving_meta_boxes(&self, _: &str) {
+        unreachable!()
+    }
     fn comment_url(&self, _: u64) -> String {
         unreachable!()
     }

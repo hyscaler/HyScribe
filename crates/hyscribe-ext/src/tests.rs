@@ -1684,6 +1684,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
     assert_eq!(
         left,
         [
+            "add_meta_boxes",
+            "add_meta_boxes_page",
             "attachment_link",
             "block_type_metadata",
             "block_type_metadata_settings",
@@ -1705,6 +1707,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "publish_post",
             "register_form",
             "sanitize_option_ext_title",
+            "save_post",
             "script_loader_tag",
             "widget_custom_html_content",
             "widget_tag_cloud_args",

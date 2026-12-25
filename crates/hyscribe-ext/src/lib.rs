@@ -19,6 +19,7 @@
 //! recorded in its folder's `faults.txt`.
 
 mod block_assets;
+mod boxes;
 mod calls;
 mod clock;
 pub mod decisions;
@@ -48,8 +49,9 @@ mod told;
 mod value;
 
 pub use extension::{
-    AdminPage, BarNode, Block, DashboardWidget, Endpoint, Extension, Extensions, Hook, MetaKey,
-    Package, PageTemplate, Rewritten, Route, Rule, Setting, Tag, Taxonomy, TemplateFile, Widget,
+    AdminPage, BarNode, Block, DashboardWidget, Endpoint, Extension, Extensions, HelpTab, Hook,
+    MAX_META_BOXES, MetaBox, MetaKey, Package, PageTemplate, Rewritten, Route, Rule, Setting, Tag,
+    Taxonomy, TemplateFile, Widget,
 };
 pub use grants::{
     Grants, MAX_PENDING_EVENTS, MAX_PUBLIC_BYTES, MAX_PUBLIC_FILE, MAX_PUBLIC_FILES, PUBLIC_TYPES,

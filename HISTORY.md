@@ -58,11 +58,19 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A page below a post type's menu (`edit.php?post_type=<name>`) is registered by an extension that registered the type, is reached with the type as `typenow`, marks its menu item current, prints no admin prefetch links, and a page not registered under its parent answers 404 as 7.2 does.
 - The block editor, the `wp/v2/<rest_base>` items, autosaves and revisions of such types are not built.
 
+## 2026-12-24: Meta boxes and help tabs for extensions
+
+- SDK 0.10 gains `add-meta-box`, `remove-meta-box`, `add-help-tab` and `set-help-sidebar`, with `[admin] meta_boxes` naming the post types (ADR 0041). The editor prints the boxes as `do_meta_boxes()` orders them and saves them through `meta-box-loader`; the classic editor is not served and the block editor applies no hidden boxes, as in PHP.
+
 ## 2026-12-24: Extension admin pages named like files, per user capabilities and the editor filters
 
 - A page slug may hold `.` (not `..` or `/`, nor a core menu's file): the hook leaves `.php` out as `get_plugin_page_hookname()` does and the menu links the page and its subpages through `admin.php?page=`, where the old test for a core file mistook it for one.
 - A page's capability may name several, joined by `|`, so a menu that depends on the user is one registration; `respond` is allowed on a page's `load-` action, with `nosniff` on the answer.
 - `use_block_editor_for_post_type`, `use_block_editor_for_post` and `replace_editor` are applied before the block editor is chosen; HyScribe has no classic editor, so those answers leave the screen 501, and Quick Draft wraps its text in a paragraph block only when the first filter allows it.
+
+## 2026-12-24: Host patterns, redirect hosts and comment filters for extensions
+
+- `[http] hosts` accepts `*.` and a domain of two labels or more (one label deep, never a public suffix or a known shared hosting domain), `[http] redirect_hosts` names the hosts an extension may send a visitor to (https only, no user information, port, address or control character, each its own item the administrator approves), and `pre_comment_approved` reaches extensions as a sensitive hook, with the commenter's IP address given to it and `preprocess_comment` only under `[comments] client`. Each is an item of ADR 0032, described in ADR 0034 (Proposed). `reference/rest` and the other goldens are unchanged; the comment filter follows `wp_allow_comment()`'s end as PHP orders it.
 
 ## 2026-12-25: Updating plugins and deleting themes from the browser
 

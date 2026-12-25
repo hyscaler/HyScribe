@@ -277,6 +277,7 @@ impl Manifest {
                 read_headers: headers.names("read"),
                 send_headers: headers.names("send"),
                 dashboard_widgets: admin.names("dashboard_widgets"),
+                meta_boxes: admin.names("meta_boxes"),
                 bar_nodes: admin.names("bar_nodes"),
                 core_settings: admin.names("core_settings"),
                 read_options: options.names("read"),
@@ -482,6 +483,7 @@ impl Manifest {
                 HANDLE_UPLOADS,
             ),
             ("[uploads] write", &self.grants.upload_write, SDK_10),
+            ("[admin] meta_boxes", &self.grants.meta_boxes, SDK_10),
         ];
         let early = keys
             .iter()

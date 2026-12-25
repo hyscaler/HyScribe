@@ -7,6 +7,7 @@
 
 mod assets;
 pub mod blocks;
+mod boxes;
 pub mod form;
 pub mod page;
 pub mod settings;
@@ -68,16 +69,22 @@ pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Ta
 /// either, so those answer as not ported.
 fn block_editor(kind: &str, id: u64) -> bool {
     let post = Value::Int(i64::try_from(id).unwrap_or_default());
-    let taken = hooks::apply_filters_taking_any("replace_editor", Value::Bool(false), || {
-        vec![post.clone()]
-    });
-    if taken == Value::Bool(true) {
+    if replaced(id) {
         return false;
     }
     let by_type = by_post_type(kind);
     let by_post =
         hooks::apply_filters_taking_any("use_block_editor_for_post", by_type, || vec![post]);
     !by_post.is_empty()
+}
+
+/// Whether an extension's `replace_editor` filter takes the editor of the
+/// post `id`, which leaves `use_block_editor_for_post()` unasked.
+pub fn replaced(id: u64) -> bool {
+    let post = Value::Int(i64::try_from(id).unwrap_or_default());
+    let taken =
+        hooks::apply_filters_taking_any("replace_editor", Value::Bool(false), || vec![post]);
+    taken == Value::Bool(true)
 }
 
 /// `use_block_editor_for_post_type()` of a post or a page: the filter's

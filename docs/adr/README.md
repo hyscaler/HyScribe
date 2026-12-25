@@ -56,3 +56,4 @@ One file per decision, numbered, never renumbered. Status is one of: Proposed, A
 
 ## Consequences
 ```
+| [0041](0041-meta-boxes-and-help-for-extensions.md) | Meta boxes and help tabs for extensions | Accepted (2026-12-24) |

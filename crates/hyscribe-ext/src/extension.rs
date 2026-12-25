@@ -357,6 +357,54 @@ pub struct DashboardWidget {
     pub priority: String,
 }
 
+/// `add_meta_box()` of an extension (SDK 0.10), on the screen of one post
+/// type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetaBox {
+    /// `$id`, which no box of core's has.
+    pub id: String,
+    /// `$title`, markup.
+    pub title: String,
+    /// `$callback`, whose answer the box prints.
+    pub callback: u32,
+    /// The post type whose editor shows it, one the manifest's `[admin]
+    /// meta_boxes` names.
+    pub screen: String,
+    /// `$context`: `normal`, `side` or `advanced`.
+    pub context: String,
+    /// `$priority`: `high`, `core`, `default` or `low`.
+    pub priority: String,
+}
+
+/// What an extension did to the meta boxes of an editor: `add_meta_box()` or
+/// `remove_meta_box()` of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BoxEvent {
+    Add(MetaBox),
+    Remove {
+        id: String,
+        screen: String,
+        context: String,
+    },
+}
+
+/// The most boxes an extension adds.
+pub const MAX_META_BOXES: usize = 16;
+
+/// A tab of the Help panel of an extension's own page, as
+/// `WP_Screen::add_help_tab()` takes it (SDK 0.10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HelpTab {
+    /// `id`, run through `sanitize_html_class()`.
+    pub id: String,
+    /// `title`, text.
+    pub title: String,
+    /// `content`, markup.
+    pub content: String,
+    /// `priority`, 10 for the default.
+    pub priority: i32,
+}
+
 /// `WP_Admin_Bar::add_node()` of an extension's item (SDK 0.9), added where
 /// `admin_bar_menu` runs at `priority`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -415,6 +463,7 @@ pub(crate) struct Field {
 pub(crate) struct Registrations {
     pub(crate) pages: Vec<AdminPage>,
     pub(crate) dashboard_widgets: Vec<DashboardWidget>,
+    pub(crate) meta_box_events: Vec<BoxEvent>,
     pub(crate) bar_nodes: Vec<BarNode>,
     pub(crate) settings: Vec<Setting>,
     pub(crate) sections: Vec<Section>,
@@ -889,6 +938,11 @@ impl Extension {
     /// Its dashboard widgets, in the order added.
     pub fn dashboard_widgets(&self) -> &[DashboardWidget] {
         &self.registered.dashboard_widgets
+    }
+
+    /// What it did to the meta boxes in `init`.
+    pub(crate) fn meta_box_events(&self) -> &[BoxEvent] {
+        &self.registered.meta_box_events
     }
 
     /// Its admin bar items, in the order added.

@@ -1,0 +1,82 @@
+# The rows PHP WordPress writes for the action admin-meta-boxes-author-own (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-24 20:55:18 to 2026-12-24 20:55:18 UTC.
+# %wp_posts:1% is 7.
+# %wp_posts:2% is 8.
+# %wp_postmeta:1% is 26.
+# %wp_postmeta:2% is 27.
+# %wp_postmeta:3% is 28.
+# %wp_postmeta:4% is 29.
+# %wp_postmeta:5% is 30.
+# %wp_postmeta:6% is 31.
+# %wp_postmeta:7% is 32.
+# %wp_postmeta:8% is 33.
+# %wp_postmeta:9% is 34.
+# %wp_options:1% is 134.
+# %wp_options:2% is 135.
+# %wp_users:1% is 701.
+# %wp_users:2% is 702.
+# %wp_users:3% is 703.
+# %wp_users:4% is 704.
+# %wp_usermeta:1% is 701.
+# %wp_usermeta:2% is 702.
+# %wp_usermeta:3% is 703.
+# %wp_usermeta:4% is 704.
+# %wp_usermeta:5% is 705.
+# %wp_usermeta:6% is 706.
+# %wp_usermeta:7% is 707.
+# %wp_usermeta:8% is 708.
+wp_options	ext_boxes	+	autoload	auto
+wp_options	ext_boxes	+	option_id	%wp_options:2%
+wp_options	ext_boxes	+	option_name	ext_boxes
+wp_options	ext_boxes	+	option_value	on
+wp_postmeta	%wp_postmeta:3%	+	meta_id	%wp_postmeta:3%
+wp_postmeta	%wp_postmeta:3%	+	meta_key	_edit_last
+wp_postmeta	%wp_postmeta:3%	+	meta_value	702
+wp_postmeta	%wp_postmeta:3%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:4%	+	meta_id	%wp_postmeta:4%
+wp_postmeta	%wp_postmeta:4%	+	meta_key	_ext_box_side
+wp_postmeta	%wp_postmeta:4%	+	meta_value	A "side" value & <b>more</b>
+wp_postmeta	%wp_postmeta:4%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:5%	+	meta_id	%wp_postmeta:5%
+wp_postmeta	%wp_postmeta:5%	+	meta_key	_ext_box_normal
+wp_postmeta	%wp_postmeta:5%	+	meta_value	Normal
+wp_postmeta	%wp_postmeta:5%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:6%	+	meta_id	%wp_postmeta:6%
+wp_postmeta	%wp_postmeta:6%	+	meta_key	_ext_box_late
+wp_postmeta	%wp_postmeta:6%	+	meta_value	Late \\ slash
+wp_postmeta	%wp_postmeta:6%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:7%	+	meta_id	%wp_postmeta:7%
+wp_postmeta	%wp_postmeta:7%	+	meta_key	_ext_box_adv
+wp_postmeta	%wp_postmeta:7%	+	meta_value	Advanced
+wp_postmeta	%wp_postmeta:7%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:8%	+	meta_id	%wp_postmeta:8%
+wp_postmeta	%wp_postmeta:8%	+	meta_key	_ext_box_normal_core
+wp_postmeta	%wp_postmeta:8%	+	meta_value	Core
+wp_postmeta	%wp_postmeta:8%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:9%	+	meta_id	%wp_postmeta:9%
+wp_postmeta	%wp_postmeta:9%	+	meta_key	_edit_lock
+wp_postmeta	%wp_postmeta:9%	+	meta_value	%unix%:702
+wp_postmeta	%wp_postmeta:9%	+	post_id	%wp_posts:1%
+wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%
+wp_posts	%wp_posts:2%	+	comment_count	0
+wp_posts	%wp_posts:2%	+	comment_status	closed
+wp_posts	%wp_posts:2%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:2%
+wp_posts	%wp_posts:2%	+	menu_order	0
+wp_posts	%wp_posts:2%	+	ping_status	closed
+wp_posts	%wp_posts:2%	+	pinged	
+wp_posts	%wp_posts:2%	+	post_author	%wp_users:2%
+wp_posts	%wp_posts:2%	+	post_content	Its content.
+wp_posts	%wp_posts:2%	+	post_content_filtered	
+wp_posts	%wp_posts:2%	+	post_date	%now%
+wp_posts	%wp_posts:2%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:2%	+	post_excerpt	
+wp_posts	%wp_posts:2%	+	post_mime_type	
+wp_posts	%wp_posts:2%	+	post_modified	%now%
+wp_posts	%wp_posts:2%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:2%	+	post_name	%wp_posts:1%-revision-v1
+wp_posts	%wp_posts:2%	+	post_parent	%wp_posts:1%
+wp_posts	%wp_posts:2%	+	post_password	
+wp_posts	%wp_posts:2%	+	post_status	inherit
+wp_posts	%wp_posts:2%	+	post_title	A meta box post
+wp_posts	%wp_posts:2%	+	post_type	revision
+wp_posts	%wp_posts:2%	+	to_ping	

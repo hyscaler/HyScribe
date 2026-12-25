@@ -1462,6 +1462,49 @@ pub mod admin {
         )
     }
 
+    /// `add_meta_box( $id, $title, $callback, $screen, $context, $priority )`
+    /// (SDK 0.10): a box in the editor of each post type in `screens`, each
+    /// one of the manifest's `[admin] meta_boxes`. Added in `init`, or in the
+    /// callback of `add_meta_boxes` or `add_meta_boxes_{$post_type}`, which
+    /// the host fires as the editor's page is made. `context` is `normal`,
+    /// `side` or `advanced` and `priority` `high`, `core`, `default` or `low`,
+    /// each empty for core's default. The callback gets the post's ID and
+    /// the box's ID and answers the markup the box prints, fields included,
+    /// which the editor posts back to the extension's `save_post` callbacks.
+    pub fn add_meta_box(
+        id: &str,
+        title: &str,
+        callback: impl Into<u32>,
+        screens: &[String],
+        (context, priority): (&str, &str),
+    ) -> Result<(), SdkError> {
+        wit::add_meta_box(id, title, callback.into(), screens, context, priority)
+    }
+
+    /// `remove_meta_box( $id, $screen, $context )` (SDK 0.10) of a box the
+    /// extension added.
+    pub fn remove_meta_box(id: &str, screens: &[String], context: &str) -> Result<(), SdkError> {
+        wit::remove_meta_box(id, screens, context)
+    }
+
+    /// `$screen->add_help_tab( array( 'id' => $id, 'title' => $title,
+    /// 'content' => $content, 'priority' => $priority ) )` (SDK 0.10), in the
+    /// `load-{$page_hook}` action of one of the extension's own pages: `title`
+    /// is text and `content` markup. PHP's default priority is 10.
+    pub fn add_help_tab(
+        id: &str,
+        title: &str,
+        content: &str,
+        priority: i32,
+    ) -> Result<(), SdkError> {
+        wit::add_help_tab(id, title, content, priority)
+    }
+
+    /// `$screen->set_help_sidebar( $content )` (SDK 0.10), in the same action.
+    pub fn set_help_sidebar(content: &str) -> Result<(), SdkError> {
+        wit::set_help_sidebar(content)
+    }
+
     /// `$wp_admin_bar->add_node( array( 'id' => $id, 'parent' => $parent,
     /// 'title' => $title, 'href' => $href ) )` as an `admin_bar_menu` callback
     /// of `priority` adds it (SDK 0.9), registered in `init`: an item for

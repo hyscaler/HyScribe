@@ -98,7 +98,17 @@ INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, p
   (944, 1, '2026-11-05 18:00:00', '0000-00-00 00:00:00', '<!-- wp:paragraph -->\n<p>Admin discussed draft words</p>\n<!-- /wp:paragraph -->', 'Admin discussed draft', '', 'draft', 'closed', 'closed', '', '', '', '',
    '2026-11-05 18:00:00', '2026-11-05 18:00:00', '', 0, 'http://127.0.0.1:8081/?p=944', 0, 'post', '', 1),
   (945, 1, '2026-11-05 19:00:00', '2026-11-05 19:00:00', '<!-- wp:paragraph -->\n<p>Draft attachment words</p>\n<!-- /wp:paragraph -->', 'Draft attachment', '', 'inherit', 'closed', 'closed', '', 'draft-attachment', '', '',
-   '2026-11-05 19:00:00', '2026-11-05 19:00:00', '', 914, 'http://127.0.0.1:8081/wp-content/uploads/2026/11/draft.png', 0, 'attachment', 'image/png', 0);
+   '2026-11-05 19:00:00', '2026-11-05 19:00:00', '', 914, 'http://127.0.0.1:8081/wp-content/uploads/2026/11/draft.png', 0, 'attachment', 'image/png', 0),
+  (946, 1, '2026-11-05 20:00:00', '2026-11-05 20:00:00', '<!-- wp:paragraph -->\n<p>Draft folder words</p>\n<!-- /wp:paragraph -->', 'Draft folder', '', 'draft', 'closed', 'closed', '', 'draft-folder', '', '',
+   '2026-11-05 20:00:00', '2026-11-05 20:00:00', '', 0, 'http://127.0.0.1:8081/?page_id=946', 0, 'page', '', 0),
+  (947, 1, '2026-11-05 20:00:00', '2026-11-05 20:00:00', '<!-- wp:paragraph -->\n<p>On a draft page words</p>\n<!-- /wp:paragraph -->', 'On a draft page', '', 'inherit', 'closed', 'closed', '', 'on-a-draft', '', '',
+   '2026-11-05 20:00:00', '2026-11-05 20:00:00', '', 946, 'http://127.0.0.1:8081/wp-content/uploads/2026/11/on-draft.png', 0, 'attachment', 'image/png', 0),
+  (948, 1, '2026-11-05 21:00:00', '2026-11-05 21:00:00', '<!-- wp:paragraph -->\n<p>Private folder words</p>\n<!-- /wp:paragraph -->', 'Private folder', '', 'private', 'closed', 'closed', '', 'private-folder', '', '',
+   '2026-11-05 21:00:00', '2026-11-05 21:00:00', '', 0, 'http://127.0.0.1:8081/?page_id=948', 0, 'page', '', 0),
+  (949, 1, '2026-11-05 21:00:00', '2026-11-05 21:00:00', '<!-- wp:paragraph -->\n<p>On a private page words</p>\n<!-- /wp:paragraph -->', 'On a private page', '', 'inherit', 'closed', 'closed', '', 'on-a-private', '', '',
+   '2026-11-05 21:00:00', '2026-11-05 21:00:00', '', 948, 'http://127.0.0.1:8081/wp-content/uploads/2026/11/on-private.png', 0, 'attachment', 'image/png', 0),
+  (950, 1, '2026-11-05 22:00:00', '2026-11-05 22:00:00', '<!-- wp:paragraph -->\n<p>Kept file words</p>\n<!-- /wp:paragraph -->', 'Kept file', '', 'private', 'closed', 'closed', '', 'kept-file', '', '',
+   '2026-11-05 22:00:00', '2026-11-05 22:00:00', '', 0, 'http://127.0.0.1:8081/wp-content/uploads/2026/11/kept.png', 0, 'attachment', 'image/png', 0);
 INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, comment_author_email, comment_author_url, comment_author_IP, comment_date, comment_date_gmt, comment_content, comment_karma, comment_approved, comment_agent, comment_type, comment_parent, user_id) VALUES
   (951, 941, 'Insider', 'insider@example.test', '', '', '2026-11-05 15:30:00', '2026-11-05 15:30:00', 'Said in private.', 0, '1', '', 'comment', 0, 0),
   (952, 944, 'Reviewer', 'reviewer@example.test', '', '', '2026-11-05 18:30:00', '2026-11-05 18:30:00', 'Said on a draft.', 0, '1', '', 'comment', 0, 0);

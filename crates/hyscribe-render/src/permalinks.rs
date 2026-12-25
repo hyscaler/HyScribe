@@ -611,7 +611,10 @@ pub fn post_comments_feed_link(site: &dyn Site, post: &Post, feed: &str) -> Vec<
         return hyscribe_phpser::add_query_arg(&[(b"attachment_id", Some(id.as_bytes()))], &url);
     }
     // `_get_page_link()` gives the page on the front its own link here.
-    let link = link_with_front(site, post, None);
+    let link = match post.post_type.as_str() {
+        "attachment" => permalink(site, post),
+        _ => link_with_front(site, post, None),
+    };
     links
         .feed_under(&String::from_utf8_lossy(&link), feed)
         .into_bytes()

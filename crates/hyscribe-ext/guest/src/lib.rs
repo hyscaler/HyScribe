@@ -1783,7 +1783,6 @@ fn body_class(args: Vec<Value>) -> Answer {
                     | "keep-media"
                     | "keep-parent"
                     | "keep-forged"
-                    | "keep-repeat"
                     | "keep-twice"
                     | "keep-media-twice"
                     | "keep-sideload"
@@ -4736,8 +4735,6 @@ fn keep(mode: &str) -> String {
     // Names no file of the request has, as a form could forge them.
     if mode == "keep-forged" {
         kept = vec!["/etc/passwd", "hyscribe-upload-9"];
-    } else if mode == "keep-repeat" {
-        kept = kept.repeat(9);
     } else if mode.ends_with("-twice") {
         kept = kept.into_iter().flat_map(|tmp| [tmp, tmp]).collect();
     }
@@ -4756,7 +4753,7 @@ fn keep(mode: &str) -> String {
                     Err(error) => format!("sdk {error:?}"),
                 }
             }
-            "keep-sideload" | "keep-sideload-filtered" | "keep-repeat" => {
+            "keep-sideload" | "keep-sideload-filtered" => {
                 let name = file_field(&files, tmp, "name");
                 let bytes = superglobals::uploaded(tmp).unwrap_or_default();
                 match uploads::sideload("ext_uploads", &name, &bytes) {

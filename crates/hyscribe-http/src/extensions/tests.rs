@@ -3503,6 +3503,42 @@ async fn bytes_are_sideloaded_as_an_upload_is_kept() {
     assert_eq!(denied, Some(Unkept::Denied(why.into())));
 }
 
+/// A request keeps exactly 16 MiB where the limit of a file is less than 8:
+/// eight files of 2 MiB, and the ninth is refused and leaves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_keeps_exactly_the_most_bytes() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let site = site
+        .with_uploads(crate::Uploads::new(dir.path().into(), 2 << 20, limits))
+        .with_writer(writer);
+    let site = Arc::new(site);
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let (_, live) = scratch(theme, None).await;
+    // A PDF is recognised at any size.
+    let mut whole = b"%PDF-1.4\n".to_vec();
+    whole.resize(2 << 20, b'a');
+    for n in 1..=9 {
+        let bytes = whole.clone();
+        let kept = asked(&live, move |live| {
+            live.sideload("ext_uploads", "whole.pdf", bytes)
+        });
+        let why = "a request keeps at most 10 files and 16 MiB of them";
+        match kept.await {
+            Ok(kept) => assert!(n < 9 && kept.is_ok(), "{n}: {kept:?}"),
+            Err(denied) => assert_eq!((n, denied), (9, Unkept::Denied(why.into()))),
+        }
+    }
+    let files = std::fs::read_dir(dir.path().join("ext_uploads")).unwrap();
+    assert_eq!(files.count(), 8);
+}
+
 /// A public file of an extension's own folder is written below the uploads
 /// folder and left alone when it holds the same bytes, bounded in its files,
 /// deleted where a plain file is, and the request that wrote it is not a

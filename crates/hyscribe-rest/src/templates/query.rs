@@ -621,13 +621,16 @@ pub(crate) fn file_template(
     Ok(by_slug(&registered, slug).map(|registered| from_registry(context, registered)))
 }
 
+/// The registered `post_types` and `taxonomies` lists, in that order.
+type Lists<'a> = (&'a [(Key, Value)], &'a [(Key, Value)]);
+
 /// `get_template_hierarchy( $slug, $is_custom, $template_prefix )`, over the
 /// registered `post_types` and `taxonomies`.
 pub(crate) fn hierarchy(
     slug: &[u8],
     is_custom: bool,
     prefix: &[u8],
-    (post_types, taxonomies): (&[(Key, Value)], &[(Key, Value)]),
+    (post_types, taxonomies): Lists<'_>,
 ) -> Vec<Vec<u8>> {
     let owned = |items: &[&[u8]]| items.iter().map(|item| item.to_vec()).collect();
     if slug == b"index" {

@@ -6,6 +6,8 @@
 //! `loop_end` and `loop_no_results` pass the query object and cross to no
 //! extension yet.
 
+use std::cell::OnceCell;
+
 use hyscribe_model::hooks::{Core, apply_filters, do_action_printing};
 use hyscribe_model::{Post, Term};
 use hyscribe_phpser::{Key, Value, is_empty_string, rawurlencode};
@@ -75,6 +77,8 @@ pub struct Scope<'a> {
     /// `get_theme_support( 'custom-header' )`'s first array, merged with the
     /// defaults core adds; none when the theme has no custom header.
     pub header: &'a dyn Fn() -> Option<Vec<(Key, Value)>>,
+    /// `$_wp_default_headers`: what `register_default_headers()` registered.
+    pub default_headers: &'a [(Key, Value)],
     /// `get_theme_mod( $name, $default )`.
     pub mods: &'a dyn Fn(&str, Value) -> Result<Value, Unserved>,
 }
@@ -108,6 +112,8 @@ pub struct Classic {
     body_opened: bool,
     /// The core blocks' styles the content enqueued, in order.
     block_styles: Vec<String>,
+    /// The random header image picked, which stays for the request.
+    random_header: OnceCell<Vec<(Key, Value)>>,
 }
 
 impl Classic {
@@ -127,6 +133,7 @@ impl Classic {
             gallery_instances: 0,
             body_opened: false,
             block_styles: Vec::new(),
+            random_header: OnceCell::new(),
         }
     }
 

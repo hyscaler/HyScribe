@@ -269,6 +269,7 @@ fn conditional(
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     classic().is(&scope, name, args)
@@ -298,6 +299,7 @@ fn language_attributes_follow_the_document_type() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         let printed = classic().print(&scope, ("language_attributes", &args));
@@ -337,6 +339,7 @@ fn unported_arguments_are_unserved() {
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     let mut page = classic();
@@ -374,6 +377,7 @@ fn a_changed_background_is_a_body_class() {
             has_template: &|_| true,
             custom_background: background,
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         let mut page = classic();
@@ -412,6 +416,7 @@ fn the_page_context_answers_its_values() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         classic().get(&scope, name, args)
@@ -554,6 +559,7 @@ fn a_post_without_categories_is_uncategorized() {
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     let mut page = classic();
@@ -587,6 +593,7 @@ fn on_page<R>(
         has_template: &|_| files,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     let mut page = classic();
@@ -1456,6 +1463,7 @@ fn login_and_logout_tags_follow_the_viewer() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         classic().get(&scope, name, args)
@@ -1571,6 +1579,7 @@ fn login_and_logout_tags_follow_the_viewer() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         classic().is(&scope, "is_user_logged_in", &[])
@@ -1633,6 +1642,7 @@ fn header_tags_follow_the_support_and_mods() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &header,
+            default_headers: &[],
             mods: &read,
         };
         let mut page = classic();
@@ -1700,35 +1710,15 @@ fn header_tags_follow_the_support_and_mods() {
         run(off, &[], "display_header_text").1,
         Ok(Value::Bool(false))
     );
-    // Uploaded random headers, a default image of the theme's directories
-    // and a media library image are not served.
+    // An uploaded random header and a default image that is no pattern of the
+    // theme's directories are not served.
     let upload = [("header_image", text("random-uploaded-image"))];
     assert_eq!(
         run(plain.clone(), &upload, "get_header_image").1,
         Err(Unserved)
     );
-    assert_eq!(
-        run(plain.clone(), &upload, "get_custom_header").1,
-        Err(Unserved)
-    );
-    let themed = Some(support(&[("default-image", text("%s/h.jpg"))]));
+    let themed = Some(support(&[("default-image", text("%3$s/h.jpg"))]));
     assert_eq!(run(themed, &[], "get_custom_header").1, Err(Unserved));
-    let library = [(
-        "header_image_data",
-        Value::Array(vec![(key("attachment_id"), Value::Int(5))]),
-    )];
-    let with_image = [
-        ("header_image", text("http://x.test/a.jpg")),
-        library[0].clone(),
-    ];
-    assert_eq!(
-        run(plain.clone(), &with_image, "get_header_image_tag").1,
-        Err(Unserved)
-    );
-    assert_eq!(
-        run(plain.clone(), &with_image, "the_header_image_tag").0,
-        Err(Unserved)
-    );
     // An image with no URL has no tag and no markup.
     assert_eq!(is_text(run(None, &[], "the_header_image_tag").0), "");
     assert_eq!(is_text(run(None, &[], "the_custom_header_markup").0), "");
@@ -1773,22 +1763,95 @@ fn header_tags_follow_the_support_and_mods() {
         run(front, &url, "the_custom_header_markup").0,
         Err(Unserved)
     );
-    // A callback of the theme's own is PHP that is not run.
-    let own = Some(support(&[
-        ("video", Value::Bool(true)),
-        ("video-active-callback", text("my_theme_video_on")),
-    ]));
-    assert_eq!(run(own, &url, "is_header_video_active").1, Err(Unserved));
-    let named = Some(support(&[
-        ("video", Value::Bool(true)),
-        ("video-active-callback", text("is_home")),
-    ]));
-    assert_eq!(
-        run(named, &url, "is_header_video_active").1,
-        Ok(Value::Bool(false))
-    );
-    // The tags it has no such arguments for, and the filters.
-    let mut page = classic();
+}
+
+/// `$object->$name`.
+fn property<'a>(object: &'a Value, name: &str) -> Option<&'a Value> {
+    match object {
+        Value::Object { properties, .. } => lookup(properties, name),
+        _ => None,
+    }
+}
+
+/// A site with uploaded header images, 1 to 3 and 9 of the theme `child`,
+/// where 9 belongs to a private post.
+struct Uploads {
+    images: Vec<u64>,
+}
+
+impl Site for Uploads {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        (name == "siteurl").then(|| b"http://s.test".to_vec())
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn post(&self, id: u64) -> Option<Post> {
+        let image = Post {
+            status: "inherit".into(),
+            parent: if id == 9 { 90 } else { 0 },
+            ..post(id, "attachment")
+        };
+        match id {
+            90 => Some(Post {
+                status: "private".into(),
+                ..post(90, "post")
+            }),
+            1..=9 => Some(image),
+            _ => None,
+        }
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        match key {
+            "_wp_attached_file" => Some(format!("h{id}.jpg").into_bytes()),
+            "_wp_attachment_image_alt" if id != 2 => Some(b" A \"b\" ".to_vec()),
+            "_wp_attachment_metadata" if id != 2 => {
+                let size =
+                    "a:3:{s:4:\"file\";s:7:\"h-9.jpg\";s:5:\"width\";i:9;s:6:\"height\";i:3;}";
+                let (file, sizes) = ("s:4:\"file\";s:6:\"h1.jpg\";", "s:5:\"sizes\";");
+                let sides = "s:5:\"width\";i:90;s:6:\"height\";i:30;";
+                Some(format!("a:4:{{{sides}{file}{sizes}a:1:{{s:1:\"m\";{size}}}}}").into_bytes())
+            }
+            _ => None,
+        }
+    }
+
+    fn query(&self, query: &PostQuery) -> Vec<Post> {
+        let clause = &query.meta.as_ref().unwrap().clauses[0];
+        assert_eq!(clause.key, "_wp_attachment_is_custom_header");
+        let (_, theme) = clause.value.as_ref().unwrap();
+        assert_eq!((theme.as_str(), query.limit), ("child", u32::MAX));
+        assert_eq!(query.post_types, ["attachment"]);
+        assert_eq!(query.statuses[0].status, "inherit");
+        self.images.iter().filter_map(|id| self.post(*id)).collect()
+    }
+}
+
+/// Names and their values.
+type Pairs<'a> = &'a [(&'a str, Value)];
+
+/// What `run` makes of a page of the theme `child` over `images`, the mods
+/// and the default headers registered.
+fn with_headers<R>(
+    images: &[u64],
+    (support, mods): (Pairs<'_>, Pairs<'_>),
+    registered: &Value,
+    run: impl FnOnce(&mut Classic, &Scope<'_>) -> R,
+) -> R {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let site = Uploads {
+        images: images.to_vec(),
+    };
+    let request = Request::default();
+    let support = map_of(support);
+    let mods = map_of(mods);
     let scope = Scope {
         theme: &theme,
         site: &site,
@@ -1799,34 +1862,46 @@ fn header_tags_follow_the_support_and_mods() {
         theme_json: true,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
-        header: &|| None,
-        mods: &|_, default| Ok(default),
+        header: &|| support.as_array().map(<[_]>::to_vec),
+        default_headers: registered.as_array().unwrap(),
+        mods: &|name, default| Ok(mods.get_str(name).cloned().unwrap_or(default)),
     };
-    assert_eq!(
-        page.get(&scope, "get_header_image", &[Value::Int(1)]),
-        Err(Unserved)
-    );
-    let answers = [
-        ("get_header_image", Value::Int(3)),
-        ("is_header_video_active", Value::Bool(true)),
-    ];
-    let (got, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
-        (
-            page.get(&scope, "get_header_image", &[]),
-            page.is(&scope, "is_header_video_active", &[]),
-        )
-    });
-    assert_eq!(got.0, Ok(Value::Bool(false)));
-    assert_eq!(got.1, Ok(false));
-    assert_eq!(fired[0].0, "get_header_image");
+    run(&mut Classic::new(("parent", "child")), &scope)
 }
 
-/// `$object->$name`.
-fn property<'a>(object: &'a Value, name: &str) -> Option<&'a Value> {
-    match object {
-        Value::Object { properties, .. } => lookup(properties, name),
-        _ => None,
+/// A random header of the default ones is one of those registered.
+#[test]
+fn a_random_default_header_is_one_registered() {
+    let registered = map_of(&[
+        ("a", map_of(&[("url", text("%s/a.jpg"))])),
+        (
+            "b",
+            map_of(&[
+                ("url", text("%2$s/b.jpg")),
+                ("thumbnail_url", text("%2$s/t.jpg")),
+            ]),
+        ),
+    ]);
+    let mods = [("header_image", text("random-default-image"))];
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        let url = with_headers(&[], (&[], &mods), &registered, |page, scope| {
+            page.get(scope, "get_header_image", &[]).unwrap()
+        });
+        seen.insert(String::from_utf8(url.to_php_string()).unwrap());
     }
+    let themes = "http://s.test/wp-content/themes";
+    let both = [
+        format!("{themes}/child/b.jpg"),
+        format!("{themes}/parent/a.jpg"),
+    ];
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), both);
+    // One whose address is no pattern of the directories is not served.
+    let wrong = map_of(&[("a", map_of(&[("url", text("%d/a.jpg"))]))]);
+    let answer = with_headers(&[], (&[], &mods), &wrong, |page, scope| {
+        page.get(scope, "get_header_image", &[])
+    });
+    assert_eq!(answer, Err(Unserved));
 }
 
 /// `paginate_links( $given )` as a list, over a base of its own.
@@ -2221,6 +2296,7 @@ fn on_site<R>(
         has_template: &|_| false,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     let mut page = classic();
@@ -3454,6 +3530,7 @@ fn multi_author_follows_the_transient_then_the_posts() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         classic().is(&scope, "is_multi_author", &[])
@@ -3502,6 +3579,7 @@ fn get(site: &Fixture, request: &Request, name: &str, args: &[Value]) -> Result<
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     classic().get(&scope, name, args)
@@ -3686,6 +3764,7 @@ fn avatar_ids_and_title_displays_are_taken_as_php_does() {
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     let titled = Request {

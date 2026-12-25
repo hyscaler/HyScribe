@@ -2,18 +2,20 @@
 
 //! The custom header tags of a classic theme: the header image and its
 //! markup, the text colour and the header video. They read the theme's own
-//! mods and what its `add_theme_support( 'custom-header' )` gave, never the
-//! Customizer. A random header, the default headers a theme registered, an
-//! uploaded image with its attachment and a video that must be shown with
-//! its script are not served.
+//! mods, what its `add_theme_support( 'custom-header' )` gave and the
+//! default headers it registered, never the Customizer. An uploaded
+//! image and one of the media library are not ported.
+
+use std::hash::{BuildHasher, RandomState};
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw};
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Value, absint, lookup};
 
+use super::mods::directory_uri;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::attachment_url;
-use crate::formatting::set_url_scheme;
+use crate::formatting::{set_url_scheme, sprintf};
 
 /// `get_theme_support( 'custom-header', $key )`: `false` for a theme that
 /// does not support one, or has no such argument.
@@ -32,6 +34,25 @@ fn theme_mod(scope: &Scope<'_>, name: &str, default: Value) -> Result<Value, Uns
     (scope.mods)(name, default)
 }
 
+fn key(name: &str) -> Key {
+    Key::from_php_string(name.as_bytes().to_vec())
+}
+
+/// `$entries[ $name ] = $value`.
+fn put(entries: &mut Vec<(Key, Value)>, name: &str, value: Value) {
+    crate::shortcodes::set_att(entries, name, value);
+}
+
+/// One of `count` at random, none of none.
+fn draw(count: usize) -> Option<usize> {
+    (RandomState::new().hash_one(count) as usize).checked_rem(count)
+}
+
+/// The name of an image is `wanted`, where a mod may be of any type.
+fn named(mode: &Value, wanted: &[u8]) -> bool {
+    matches!(mode, Value::String(name) if name == wanted)
+}
+
 /// The key of `value` of the custom header's data, an object or array.
 fn data_entries(value: Value) -> Vec<(Key, Value)> {
     match value {
@@ -45,22 +66,78 @@ fn data_entries(value: Value) -> Vec<(Key, Value)> {
 }
 
 impl Classic {
-    /// `get_header_image()`: the URL, an empty string, or `false`. A theme
-    /// cannot register default headers here, so a random header of them is
-    /// empty; one picked from the uploaded images is not served.
+    /// `vsprintf( $pattern, $directories )` with the theme's directory URIs.
+    fn in_directories(&self, scope: &Scope<'_>, pattern: &Value) -> Result<Value, Unserved> {
+        let (template, stylesheet) = &self.theme;
+        let template = directory_uri(scope.site, template, "template_directory_uri");
+        let stylesheet = directory_uri(scope.site, stylesheet, "stylesheet_directory_uri");
+        let filled = sprintf(&pattern.to_php_string(), &[&template, &stylesheet]);
+        filled.map(Value::String).ok_or(Unserved)
+    }
+
+    /// A default header with the directories in its two addresses.
+    fn default_header(
+        &self,
+        scope: &Scope<'_>,
+        registered: &Value,
+    ) -> Result<Vec<(Key, Value)>, Unserved> {
+        let mut header = data_entries(registered.clone());
+        for name in ["url", "thumbnail_url"] {
+            let pattern = lookup(&header, name).cloned().unwrap_or_default();
+            put(&mut header, name, self.in_directories(scope, &pattern)?);
+        }
+        Ok(header)
+    }
+
+    /// `_get_random_header_data()`: one of the default headers, empty
+    /// without any, which stays; an uploaded one is not served.
+    fn random_header(&self, scope: &Scope<'_>) -> Result<Vec<(Key, Value)>, Unserved> {
+        if let Some(kept) = self.random_header.get() {
+            return Ok(kept.clone());
+        }
+        let mode = theme_mod(scope, "header_image", string(b""))?;
+        let defaults =
+            named(&mode, b"random-default-image") || !feature(scope, "random-default").is_empty();
+        let picked = if named(&mode, b"random-uploaded-image") {
+            return Err(Unserved);
+        } else if defaults {
+            draw(scope.default_headers.len())
+                .and_then(|at| scope.default_headers.get(at))
+                .map(|(_, registered)| self.default_header(scope, registered))
+                .transpose()?
+        } else {
+            None
+        };
+        Ok(picked.map_or(Vec::new(), |picked| {
+            self.random_header.get_or_init(|| picked).clone()
+        }))
+    }
+
+    /// `get_random_header_image()` where `is_random_header_image()`, given
+    /// the `header_image` mod; none where the header is not a random one.
+    fn random_image(
+        &self,
+        scope: &Scope<'_>,
+        mode: &Value,
+    ) -> Result<Option<Vec<(Key, Value)>>, Unserved> {
+        let asked = named(mode, b"random-default-image") || named(mode, b"random-uploaded-image");
+        if !asked && !mode.is_empty() {
+            return Ok(None);
+        }
+        let header = self.random_header(scope)?;
+        let pictured = lookup(&header, "url").is_some_and(|url| !url.is_empty());
+        Ok((asked || pictured).then_some(header))
+    }
+
+    /// `get_header_image()`: the URL, an empty string, or `false`.
     fn header_image(&self, scope: &Scope<'_>) -> Result<Value, Unserved> {
         let mode = theme_mod(scope, "header_image", feature(scope, "default-image"))?;
-        let named = |name: &[u8]| matches!(&mode, Value::String(text) if text == name);
-        if named(b"remove-header") {
+        if named(&mode, b"remove-header") {
             return Ok(Value::Bool(false));
         }
-        if named(b"random-uploaded-image") {
-            return Err(Unserved);
-        }
-        let url = if named(b"random-default-image") {
-            string(b"")
-        } else {
-            mode
+        let url = match self.random_image(scope, &mode)? {
+            Some(header) => lookup(&header, "url").cloned().unwrap_or(string(b"")),
+            None => mode,
         };
         let Value::String(url) = apply_filters("get_header_image", url, &[]) else {
             return Ok(Value::Bool(false));
@@ -68,30 +145,37 @@ impl Classic {
         Ok(string(&esc_url_raw(&set_url_scheme(scope.site, &url))))
     }
 
+    /// The header the theme's `default-image` is: the default header
+    /// registered with its address, or the address alone.
+    fn default_image(
+        &self,
+        scope: &Scope<'_>,
+        default: &Value,
+    ) -> Result<Vec<(Key, Value)>, Unserved> {
+        let url = self.in_directories(scope, default)?;
+        for (_, registered) in scope.default_headers {
+            let header = self.default_header(scope, registered)?;
+            if lookup(&header, "url") == Some(&url) {
+                return Ok(header);
+            }
+        }
+        Ok(vec![(key("url"), url.clone()), (key("thumbnail_url"), url)])
+    }
+
     /// `get_custom_header()` as the properties of its object.
     fn custom_header(&self, scope: &Scope<'_>) -> Result<Vec<(Key, Value)>, Unserved> {
-        let key = |name: &str| Key::from_php_string(name.as_bytes().to_vec());
         let default = feature(scope, "default-image");
         let mode = theme_mod(scope, "header_image", default.clone())?;
-        let named = |name: &[u8]| matches!(&mode, Value::String(text) if text == name);
-        let data = if named(b"random-uploaded-image") {
-            return Err(Unserved);
-        } else if named(b"random-default-image") {
-            Vec::new()
+        let data = if let Some(header) = self.random_image(scope, &mode)? {
+            header
         } else {
             let data = theme_mod(scope, "header_image_data", Value::Bool(false))?;
             if !data.is_empty() {
                 data_entries(data)
             } else if default.is_empty() {
                 Vec::new()
-            } else if default.to_php_string().contains(&b'%') {
-                // `vsprintf()` with the theme's directory URIs.
-                return Err(Unserved);
             } else {
-                vec![
-                    (key("url"), default.clone()),
-                    (key("thumbnail_url"), default),
-                ]
+                self.default_image(scope, &default)?
             }
         };
         let mut header = vec![
@@ -102,10 +186,7 @@ impl Classic {
             (key("video"), feature(scope, "video")),
         ];
         for (name, value) in data {
-            match header.iter_mut().find(|(known, _)| *known == name) {
-                Some((_, held)) => *held = value,
-                None => header.push((name, value)),
-            }
+            crate::shortcodes::set_key(&mut header, name, value);
         }
         for (name, held) in &mut header {
             if *name == key("width") || *name == key("height") {
@@ -122,47 +203,32 @@ impl Classic {
         if url.is_empty() {
             return Ok(Vec::new());
         }
-        // An image of the media library has its alternative text, `srcset`
-        // and `sizes` besides.
+        let size = |name| absint(lookup(&header, name).unwrap_or(&Value::Int(0)));
+        let (width, height) = (size("width").cast_signed(), size("height").cast_signed());
+        // The alternative text and `srcset` of an image of the media library
+        // are not served.
         if lookup(&header, "attachment_id").is_some_and(|id| !id.is_empty()) {
             return Err(Unserved);
         }
-        let size = |name| absint(lookup(&header, name).unwrap_or(&Value::Int(0)));
-        let (width, height) = (size("width"), size("height"));
+        let mut attributes = vec![
+            (key("src"), url.clone()),
+            (key("width"), Value::Int(width)),
+            (key("height"), Value::Int(height)),
+            (key("alt"), string(b"")),
+        ];
         // The header image is in the viewport, as an image in a header.
         let mut loading = self.loop_loading();
         loading.in_header = true;
-        let optimization = loading.img(width.cast_signed(), height.cast_signed());
-        let mut attributes = vec![
-            ("src", url.to_php_string()),
-            ("width", width.to_string().into_bytes()),
-            ("height", height.to_string().into_bytes()),
-            ("alt", Vec::new()),
-        ];
+        let optimization = loading.img(width, height);
         for (name, value) in [
             ("decoding", optimization.decoding),
             ("loading", optimization.loading),
             ("fetchpriority", optimization.fetchpriority),
         ] {
-            if let Some(value) = value {
-                attributes.push((name, value.as_bytes().to_vec()));
-            }
+            attributes.extend(value.map(|value| (key(name), string(value.as_bytes()))));
         }
-        let shown = Value::Array(
-            attributes
-                .iter()
-                .map(|(name, value)| {
-                    (
-                        Key::from_php_string(name.as_bytes().to_vec()),
-                        string(value),
-                    )
-                })
-                .collect(),
-        );
-        let url_key = Key::from_php_string(b"url".to_vec());
-        if let Some((_, held)) = header.iter_mut().find(|(key, _)| *key == url_key) {
-            *held = url;
-        }
+        let shown = Value::Array(attributes);
+        put(&mut header, "url", url);
         let object = Value::Object {
             class: b"stdClass".to_vec(),
             properties: header,
@@ -200,6 +266,21 @@ impl Classic {
             scope.site,
             &url.to_php_string(),
         ))))
+    }
+
+    /// `the_custom_header_markup()` of an image; a video that must be shown
+    /// with it is not served.
+    fn custom_header_markup(&self, scope: &Scope<'_>) -> Result<Vec<u8>, Unserved> {
+        let video = !self.header_video_url(scope)?.is_empty() && self.header_video_active(scope)?;
+        if video {
+            return Err(Unserved);
+        }
+        if self.header_image(scope)?.is_empty() {
+            return Ok(Vec::new());
+        }
+        let tag = self.header_image_tag(scope)?;
+        let open = b"<div id=\"wp-custom-header\" class=\"wp-custom-header\">";
+        Ok([&open[..], &tag, b"</div>"].concat())
     }
 
     /// `is_header_video_active()`.
@@ -300,25 +381,7 @@ impl Classic {
                     esc_url(&url.to_php_string())
                 }
             }),
-            ("the_custom_header_markup", []) => (|| -> Result<Vec<u8>, Unserved> {
-                let custom = !self.header_image(scope)?.is_empty()
-                    || !self.header_video_url(scope)?.is_empty()
-                        && self.header_video_active(scope)?;
-                if !custom {
-                    return Ok(Vec::new());
-                }
-                let tag = self.header_image_tag(scope)?;
-                // The video, if shown, needs its script and settings.
-                if self.header_video_active(scope)? && !self.header_video_url(scope)?.is_empty() {
-                    return Err(Unserved);
-                }
-                Ok([
-                    &b"<div id=\"wp-custom-header\" class=\"wp-custom-header\">"[..],
-                    &tag,
-                    b"</div>",
-                ]
-                .concat())
-            })(),
+            ("the_custom_header_markup", []) => self.custom_header_markup(scope),
             _ => return None,
         })
     }

@@ -351,6 +351,9 @@ fn lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// The most default headers a theme registers.
+const MOST_DEFAULT_HEADERS: usize = 100;
+
 /// A classic theme's state in one request.
 #[derive(Default)]
 pub(crate) struct Theme(Mutex<State>);
@@ -395,6 +398,8 @@ struct State {
     stores: Interactivity,
     /// `wp_add_inline_style()`'s code, by handle, in the order added.
     inline: Vec<(String, String)>,
+    /// `$_wp_default_headers`, by name in the order registered.
+    default_headers: Arc<Vec<(Key, Value)>>,
     /// `register_nav_menus()`' locations and their descriptions, in the
     /// order first registered.
     menus: Vec<(String, String)>,
@@ -996,6 +1001,14 @@ impl Theme {
             ThemeCall::Get(name, args) if name == "get_theme_mods" && args.is_empty() => {
                 self.with_mods(&mut |mods, _| Ok(Value::Array(mods.entries().to_vec())))
             }
+            ThemeCall::Get(name, args) if name == "register_default_headers" => match &args[..] {
+                [headers] => self.register_default_headers(headers),
+                _ => Err(UNSERVED.into()),
+            },
+            ThemeCall::Get(name, args) if name == "unregister_default_headers" => match &args[..] {
+                [header] => Ok(self.unregister_default_headers(header)),
+                _ => Err(UNSERVED.into()),
+            },
             ThemeCall::Conditional(name, args) if name == "is_admin" && args.is_empty() => {
                 Ok(Value::Bool(self.admin()))
             }
@@ -1176,7 +1189,7 @@ impl Theme {
         &self,
         tag: &dyn Fn(&mut Classic, &Scope<'_>) -> Result<Value, Unserved>,
     ) -> Result<Value, String> {
-        let (supports, menus, sidebars, (defaults, header)) = {
+        let (supports, menus, sidebars, (defaults, header, default_headers)) = {
             let state = lock(&self.0);
             let registered = (state.locations(), state.sidebars.clone());
             let defaults =
@@ -1185,7 +1198,11 @@ impl Theme {
                 state.supports.clone(),
                 registered.0,
                 registered.1,
-                (defaults, state.header_support()),
+                (
+                    defaults,
+                    state.header_support(),
+                    state.default_headers.clone(),
+                ),
             )
         };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
@@ -1210,6 +1227,7 @@ impl Theme {
                 has_template: &has_template,
                 custom_background: &background,
                 header: &|| header.clone(),
+                default_headers: &default_headers,
                 mods: &|name, default| {
                     let mods = self.held(&shared.site, reads).ok_or(Unserved)?;
                     mods.get(reads, name, default)
@@ -1217,6 +1235,37 @@ impl Theme {
             };
             tag(classic, &scope)
         })
+    }
+
+    /// `register_default_headers( $headers )`: added to those registered,
+    /// a name registered again replaced.
+    fn register_default_headers(&self, headers: &Value) -> Result<Value, String> {
+        let given = headers.as_array().ok_or(UNSERVED)?.to_vec();
+        let registered = &mut lock(&self.0).default_headers;
+        let headers = hyscribe_phpser::array_merge(registered.to_vec(), given);
+        if headers.len() > MOST_DEFAULT_HEADERS {
+            return Err(format!(
+                "a theme registers at most {MOST_DEFAULT_HEADERS} default headers"
+            ));
+        }
+        *registered = Arc::new(headers);
+        Ok(Value::Null)
+    }
+
+    /// `unregister_default_headers( $header )`: whether it was registered,
+    /// nothing for a list of them.
+    fn unregister_default_headers(&self, header: &Value) -> Value {
+        if let Value::Array(names) = header {
+            for (_, name) in names {
+                self.unregister_default_headers(name);
+            }
+            return Value::Null;
+        }
+        let key = Key::from_php_string(header.to_php_string());
+        let registered = &mut lock(&self.0).default_headers;
+        let before = registered.len();
+        Arc::make_mut(registered).retain(|(known, _)| *known != key);
+        Value::Bool(registered.len() < before)
     }
 
     /// `wp_head()` or `wp_footer()` of the page, for a theme with a

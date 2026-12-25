@@ -16,4 +16,4 @@ Plugins add boxes to the post editor with `add_meta_box()` and save their fields
 
 ## Consequences
 
-The classic editor is not served, so the boxes it prints are not built; the block editor's hidden boxes are not applied, as in PHP. A faulting box is left out of the JSON where PHP lists it. Checked against the plugin the test extension stands in for (`reference/post-edit/editor-golden.sh`, `reference/writes/actions-boxes.php`, `reference/plugins/golden.sh`'s `x49help`).
+The classic editor is not served, so the boxes it prints are not built; the block editor's hidden boxes are not applied, as in PHP. A box whose callback faults stays in the markup and the JSON with an empty body, as PHP lists it. Checked against the plugin the test extension stands in for (`reference/post-edit/editor-golden.sh`, `reference/writes/actions-boxes.php`, `reference/plugins/golden.sh`'s `x49help`).

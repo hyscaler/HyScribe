@@ -612,13 +612,13 @@ fn a_type_s_own_taxonomies_give_its_classes() {
         }
     }
     let named = json_decode(br#"{"public":true,"taxonomies":["post_tag","category"]}"#).unwrap();
-    let bare = json_decode(br#"{"public":true}"#).unwrap();
+    let tagged = json_decode(br#"{"public":true,"taxonomies":["post_tag"]}"#).unwrap();
     let names = crate::types::names_taxonomy;
     assert!(names(&named, b"category") && !names(&named, b"post_format"));
-    assert!(!names(&bare, b"category"));
+    assert!(!names(&tagged, b"category"));
     let site = Typed(vec![
         crate::types::PostType::registered("ext_named", &named),
-        crate::types::PostType::registered("ext_bare", &bare),
+        crate::types::PostType::registered("ext_tagged", &tagged),
     ]);
     let has = |post_type: &str| {
         let post = Post {
@@ -630,5 +630,5 @@ fn a_type_s_own_taxonomies_give_its_classes() {
         String::from_utf8(class).unwrap().contains("category-news")
     };
     assert!(has("ext_named"));
-    assert!(!has("ext_bare"));
+    assert!(!has("ext_tagged"));
 }

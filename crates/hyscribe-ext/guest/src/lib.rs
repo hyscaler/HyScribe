@@ -162,6 +162,7 @@ hyscribe_sdk::callbacks! {
         Menu => menu,
         Reads => reads_round,
         ReadsFront => reads_front,
+        AuthorField => author_field,
         ContextRoute => context_route,
         UserMetaRoute => user_meta_route,
         BatchEcho => batch_echo,
@@ -5945,6 +5946,19 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             ("no_user", reads::get_user_meta(999, "description")),
             ("no_author", meta("ext_title", 999)),
         ],
+        "authors" => {
+            let printed = |field, user| read_text(reads::the_author_meta(field, user));
+            vec![
+                ("bio", printed("description", 801)),
+                ("got", meta("description", 801)),
+                ("since", printed("registered", 801)),
+                ("since_long", printed("user_registered", 801)),
+                ("name", printed("display_name", 801)),
+                ("login", printed("login", 801)),
+                ("title", printed("ext_title", 801)),
+                ("none", printed("description", 999)),
+            ]
+        }
         "terms" => vec![
             ("of_post", reads::get_the_terms(1, "category")),
             ("of_written", reads::get_the_terms(831, "category")),
@@ -6441,6 +6455,34 @@ fn lookups_round(_: Vec<Value>) -> Answer {
     ])
 }
 
+/// The filters of an author's fields marked in the group `authors`.
+const AUTHOR_FIELDS: [&str; 8] = [
+    "get_the_author_description",
+    "the_author_description",
+    "get_the_author_user_registered",
+    "the_author_registered",
+    "the_author_user_registered",
+    "get_the_author_user_login",
+    "the_author_login",
+    "the_author_ext_title",
+];
+
+/// An author's field marked with its filter and what it was handed, in the
+/// group `authors` only.
+fn author_field(args: Vec<Value>) -> Answer {
+    let value = args.first().cloned().unwrap_or(Value::Null);
+    if var("ext_reads") != "authors" {
+        return Ok(value);
+    }
+    let rest = args.iter().skip(1).map(|arg| match arg {
+        Value::Int(id) => id.to_string(),
+        other => format!("{other:?}"),
+    });
+    let rest = rest.collect::<Vec<_>>().join(",");
+    let hook = hooks::current().unwrap_or_default();
+    appended(value, &format!("[{hook}:{rest}]"))
+}
+
 /// `template_redirect` at 1: the group `ext_reads` names, a line an answer,
 /// a string as it is and anything else as JSON, as the plugin prints them.
 fn reads_front(_: Vec<Value>) -> Answer {
@@ -6493,6 +6535,7 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_the_author_meta("user_url", 1),
         &reads::get_the_author_meta("user_registered", 1),
         &reads::get_the_author_meta("registered", 1),
+        &reads::the_author_meta("url", 1),
         &reads::get_the_author_meta("user_login", 1),
         &reads::get_the_author_meta("user_pass", 1),
         &context::get("get_the_author_meta", &[]),
@@ -7067,6 +7110,9 @@ fn front_hooks() -> Result<(), SdkError> {
     hooks::on_action("template_redirect", Cb::Front100, 100, 0)?;
     hooks::on_action("template_redirect", Cb::Front101, 101, 0)?;
     hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)?;
+    for hook in AUTHOR_FIELDS {
+        hooks::on_filter(hook, Cb::AuthorField, 10, 3)?;
+    }
     hooks::on_action("wp_loaded", Cb::LifeLoaded, 10, 0)?;
     hooks::on_action("wp", Cb::LifeWp, 10, 0)?;
     hooks::on_action("rest_api_init", Cb::LifeRest, 10, 0)?;

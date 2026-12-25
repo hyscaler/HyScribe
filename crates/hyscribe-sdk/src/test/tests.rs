@@ -1785,6 +1785,10 @@ fn links_and_reads_cross_by_name() {
             text("Jo"),
         ),
         (
+            "the_author_meta[Text(\"display_name\"), Int(1)]",
+            text("Jo of PHP"),
+        ),
+        (
             "get_user_meta[Int(1), Text(\"twitter\"), Bool(true)]",
             text("jo"),
         ),
@@ -1829,6 +1833,8 @@ fn links_and_reads_cross_by_name() {
     assert_eq!(reads::comment_count(8), Err(not_a_count));
     let name = reads::get_the_author_meta("display_name", 1);
     assert_eq!(name, Ok("Jo".into()));
+    let printed = reads::the_author_meta("display_name", 1);
+    assert_eq!(printed, Ok("Jo of PHP".into()));
     assert_eq!(reads::get_user_meta(1, "twitter"), Ok(text("jo")));
     assert_eq!(reads::count_user_posts(1, &["post", "page"]), Ok(3));
     assert_eq!(reads::get_users("{}"), Ok(json("[{\"ID\":1}]")));

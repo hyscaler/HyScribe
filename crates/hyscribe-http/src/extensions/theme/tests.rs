@@ -2534,13 +2534,28 @@ async fn tags_with_their_arguments_answer_as_php() {
         include_str!("../../../../../reference/theme-tags/media.sql"),
         include_str!("../../../../../reference/theme-tags/more.sql")
     );
+    let options = "template=hello-elementor&stylesheet=hello-elementor";
+    replays((golden, cases), content, options).await;
+}
+
+/// `the_author_meta()` and `get_the_author_meta()` answer a theme as PHP
+/// answered it (`reference/theme-tags/golden.sh author`), through the
+/// filters of the field.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_author_s_fields_print_as_php_s() {
+    let golden = include_str!("../../../tests/golden/theme-tags-author.tsv");
+    let cases = include_str!("../../../../../reference/theme-tags/author.list");
+    let content = include_str!("../../../../../reference/pages/authors.sql");
+    let options = "template=twentytwentyone&stylesheet=twentytwentyone";
+    replays((golden, cases), content, options).await;
+}
+
+/// The rows of `golden` are what each page of `cases` records over
+/// `content` with `options`.
+async fn replays((golden, cases): (&str, &str), content: &str, options: &str) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let content = content_db(content).await;
-    let site = site_on(
-        &content,
-        "template=hello-elementor&stylesheet=hello-elementor",
-    )
-    .await;
+    let site = site_on(&content, options).await;
     let mut lines = golden.lines();
     let (mut failures, mut compared) = (Vec::new(), 0);
     for case in cases.split("page\t").skip(1) {
@@ -6578,6 +6593,11 @@ async fn sidebars_and_meta_follow_their_arguments() {
         get("get_the_category_list", &[", ", "", "x"]),
         get("get_template_directory_uri", &["x"]),
         get("get_the_author_meta", &["nickname"]),
+        get("get_the_author_meta", &["user_email"]),
+        print("the_author_meta", &["user_pass"]),
+        ThemeCall::Print("the_author_meta".into(), vec![text("url"), text("1")]),
+        // No page shows user 999's posts.
+        ThemeCall::Print("the_author_meta".into(), vec![text("url"), Value::Int(999)]),
         ThemeCall::Get(
             "get_author_posts_url".into(),
             vec![Value::Int(1), text("x")],

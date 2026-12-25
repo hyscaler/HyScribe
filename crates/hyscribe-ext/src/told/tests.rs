@@ -420,3 +420,40 @@ fn a_post_s_password_goes_under_personal_alone() {
     assert_eq!(told(&grants, "add_meta_boxes", &args).unwrap()[..], args);
     assert_eq!(row(&grants, &whole, "[1]"), "[1]");
 }
+
+/// An author's field is told as its read is granted: what a page shows to
+/// any extension, a sign in name under `logins`, meta by its name.
+#[test]
+fn an_author_s_field_is_told_as_it_is_read() {
+    let args = [text("x"), Value::Int(1), Value::Int(1)];
+    let (plain, all) = (grants(false, false, &[]), grants(true, true, &["ext_a"]));
+    let of = |hook: &str| {
+        let told = [&plain, &all].map(|grants| told(grants, hook, &args));
+        assert!(told.iter().flatten().all(|told| told.as_ref() == args));
+        told.map(|told| told.is_some())
+    };
+    for field in AUTHOR_SHOWN {
+        assert_eq!(of(&format!("the_author_{field}")), [true, true], "{field}");
+    }
+    assert_eq!(of("the_author"), [true, true]);
+    for (field, want) in [
+        ("description", [true, true]),
+        ("user_login", [false, true]),
+        ("login", [false, true]),
+        ("ext_a", [false, true]),
+        ("ext_b", [false, false]),
+        ("session_tokens", [false, false]),
+        ("user_pass", [false, false]),
+        ("pass", [false, false]),
+        ("user_email", [false, false]),
+        ("email", [false, false]),
+        ("user_activation_key", [false, false]),
+        ("activation_key", [false, false]),
+        ("user_status", [false, false]),
+        ("status", [false, false]),
+    ] {
+        for hook in ["the_author_", "get_the_author_"] {
+            assert_eq!(of(&format!("{hook}{field}")), want, "{hook}{field}");
+        }
+    }
+}

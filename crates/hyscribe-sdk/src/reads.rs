@@ -103,6 +103,12 @@ pub fn get_the_author_meta(field: &str, user: u64) -> Result<String, SdkError> {
     ))
 }
 
+/// What `the_author_meta( $field, $user_id )` prints: the same fields under
+/// the same grants, through the `the_author_{$field}` filter as well.
+pub fn the_author_meta(field: &str, user: u64) -> Result<String, SdkError> {
+    text(context::get("the_author_meta", &[field.into(), id(user)]))
+}
+
 /// `get_user_meta( $user_id, $key, true )`: `description` and the contact
 /// methods under `[users] profiles`, its own keys under `[users] meta`.
 pub fn get_user_meta(user: u64, key: &str) -> Result<Value, SdkError> {

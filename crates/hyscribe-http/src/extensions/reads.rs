@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use hyscribe_ext::lists::{MOST, UserList, ascending, only, page};
 use hyscribe_kses::{esc_attr, strip_tags};
+use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{
     ListedUser, Post, PostQuery, Term, TermQuery, User, UserField, UserOrder, UserQuery,
 };
@@ -45,6 +46,7 @@ pub(super) const NAMES: &[&str] = &[
     "get_author_posts_url",
     "get_search_link",
     "get_the_author_meta",
+    "the_author_meta",
     "get_user_meta",
     "count_user_posts",
     "get_users",
@@ -167,23 +169,14 @@ pub(super) fn answer(
         ("get_search_link", [Value::String(search)]) if !search.is_empty() => {
             Value::String(search_link(reads, search))
         }
-        ("get_the_author_meta", [Value::String(field), id]) => {
-            let user = public_user((site, reads), positive(id)?);
-            let column = |value: fn(User) -> Vec<u8>| {
-                Value::String(user.clone().map(value).unwrap_or_default())
-            };
-            match &field[..] {
-                b"display_name" => column(|user| user.display_name),
-                b"user_nicename" => column(|user| user.nicename),
-                b"user_url" => column(|user| user.url),
-                b"user_login" => column(|user| user.login),
-                b"user_registered" | b"registered" => {
-                    Value::String(user.map_or_else(Vec::new, |user| {
-                        reads.wait(site.db.user_registered(user.id)).into_bytes()
-                    }))
+        ("get_the_author_meta" | "the_author_meta", [Value::String(field), id]) => {
+            let value = author_meta((site, reads), field, positive(id)?)?;
+            match name {
+                "the_author_meta" => {
+                    let hook = format!("the_author_{}", String::from_utf8_lossy(field));
+                    Value::String(apply_filters(&hook, value, &[id]).to_php_string())
                 }
-                field if NOT_META.contains(&field) => return Err(UNSERVED),
-                key => user_meta((site, reads), user.as_ref(), key),
+                _ => value,
             }
         }
         ("get_user_meta", [id, Value::String(key), Value::Bool(true)]) => {
@@ -400,7 +393,7 @@ pub(super) fn answer(
 
 /// Fields `get_the_author_meta()` reads other than as the meta key of their
 /// name: `wp_users` columns, their short names and `WP_User`'s renamed keys.
-const NOT_META: [&[u8]; 16] = [
+const NOT_META: [&[u8]; 13] = [
     b"ID",
     b"id",
     b"user_firstname",
@@ -410,14 +403,41 @@ const NOT_META: [&[u8]; 16] = [
     b"user_email",
     b"user_activation_key",
     b"user_status",
-    b"login",
     b"pass",
-    b"nicename",
     b"email",
-    b"url",
     b"activation_key",
     b"status",
 ];
+
+/// `get_the_author_meta( $field, $id )` of a public user, empty for a hidden
+/// one, through the `get_the_author_{$field}` filter.
+fn author_meta(
+    (site, reads): (&Site, &Reads<'_>),
+    field: &[u8],
+    id: u64,
+) -> Result<Value, &'static str> {
+    let user = public_user((site, reads), id);
+    let column =
+        |value: fn(User) -> Vec<u8>| Value::String(user.clone().map(value).unwrap_or_default());
+    let field = match field {
+        b"login" | b"nicename" | b"url" | b"registered" => [b"user_", field].concat(),
+        _ => field.to_vec(),
+    };
+    let value = match &field[..] {
+        b"display_name" => column(|user| user.display_name),
+        b"user_nicename" => column(|user| user.nicename),
+        b"user_url" => column(|user| user.url),
+        b"user_login" => column(|user| user.login),
+        b"user_registered" => {
+            let since = |user: &User| reads.wait(site.db.user_registered(user.id));
+            Value::String(user.as_ref().map_or_else(String::new, since).into_bytes())
+        }
+        field if NOT_META.contains(&field) => return Err(UNSERVED),
+        key => user_meta((site, reads), user.as_ref(), key),
+    };
+    let hook = format!("get_the_author_{}", String::from_utf8_lossy(&field));
+    Ok(apply_filters(&hook, value, &[&id, &id]))
+}
 
 /// `get_user_meta( $id, $key, true )` of a public user: the first value
 /// unserialized, `''` for none and for a hidden user alike.

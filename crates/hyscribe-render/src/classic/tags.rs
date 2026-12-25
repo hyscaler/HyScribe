@@ -472,6 +472,12 @@ impl Classic {
                 comment_list::print(&self.renderer(scope, post).context, name, args)?
             }
             ("single_term_title", 0..=2) => self.single_term_title(scope, args).to_php_string(),
+            ("the_author_meta", 1 | 2) => {
+                let given = args.get(1).unwrap_or(&Value::Bool(false));
+                let value = self.author_meta(site, request, &first, given)?;
+                let hook = format!("the_author_{}", String::from_utf8_lossy(&first));
+                apply_filters(&hook, value, &[given]).to_php_string()
+            }
             ("the_author_posts_link", 0) => self.author_posts_link(scope),
             ("comments_number", 0..=3) => self.comments_number(scope, args)?,
             ("the_privacy_policy_link", 0..=2) => self.privacy_policy_link(scope, args),
@@ -555,8 +561,9 @@ impl Classic {
                 let name = user.map(|user| user.display_name).unwrap_or_default();
                 string(apply_filters("the_author", name, &[]))
             }
-            ("get_the_author_meta", [field] | [field, Value::Bool(false)]) => {
-                self.author_meta(site, request, &field.to_php_string())?
+            ("get_the_author_meta", [field] | [field, _]) => {
+                let given = args.get(1).unwrap_or(&Value::Bool(false));
+                self.author_meta(site, request, &field.to_php_string(), given)?
             }
             ("get_author_posts_url", [id] | [id, Value::String(_)]) => {
                 let nicename = args.get(1).map(Value::to_php_string).unwrap_or_default();
@@ -743,20 +750,31 @@ impl Classic {
         self.authordata(site, request, &queried)
     }
 
-    /// `get_the_author_meta( $field )` of `$authordata`: a user's columns
-    /// and the meta the host reads; other meta is not ported.
+    /// `get_the_author_meta( $field, $user_id )` of `$authordata`, or of the
+    /// author of one of the page's posts: a user's columns and the meta the
+    /// host reads; other meta, an address and a password are not served.
     fn author_meta(
         &self,
         site: &dyn Site,
         request: &Request,
         field: &[u8],
+        given: &Value,
     ) -> Result<Value, Unserved> {
         let field = match field {
             b"login" | b"pass" | b"nicename" | b"email" | b"url" | b"registered"
             | b"activation_key" | b"status" => [b"user_", field].concat(),
             _ => field.to_vec(),
         };
-        let user = self.author(site, request);
+        let mut user = self.author(site, request);
+        if let Value::Int(id @ 1..) = given {
+            let id = id.unsigned_abs();
+            if user.as_ref().is_none_or(|user| user.id != id) {
+                let shown = request.posts.iter().any(|post| post.author == id);
+                user = Some(site.user(id).filter(|_| shown).ok_or(Unserved)?);
+            }
+        } else if !given.is_empty() {
+            return Err(Unserved);
+        }
         let id = user.as_ref().map_or(0, |user| user.id as i64);
         let value = match (&user, &field[..]) {
             (None, _) => Value::String(Vec::new()),
@@ -771,8 +789,7 @@ impl Classic {
             _ => return Err(Unserved),
         };
         let hook = format!("get_the_author_{}", String::from_utf8_lossy(&field));
-        let args: [&dyn std::any::Any; 2] = [&id, &false];
-        Ok(apply_filters(&hook, value, &args))
+        Ok(apply_filters(&hook, value, &[&id, given]))
     }
 
     /// `get_the_archive_title()`: `Archives` outside an archive.

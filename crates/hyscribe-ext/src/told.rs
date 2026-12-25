@@ -39,10 +39,54 @@ const CHECKS: [&str; 4] = [
 /// in the wrong field is, then the errors, whose messages repeat it.
 const LOGIN_FAILED: &str = "wp_login_failed";
 
+/// The fields of an author a page shows anyone, by any name PHP reads them
+/// under, and the two filters of a link that take the same prefix.
+const AUTHOR_SHOWN: [&str; 17] = [
+    "ID",
+    "description",
+    "display_name",
+    "first_name",
+    "last_name",
+    "link",
+    "nicename",
+    "nickname",
+    "posts_link",
+    "registered",
+    "url",
+    "user_description",
+    "user_firstname",
+    "user_lastname",
+    "user_nicename",
+    "user_registered",
+    "user_url",
+];
+
+/// Whether the filter `hook` of an author's field may be told its value:
+/// a sign in name under `[users] logins`, meta as `[users] meta` names it,
+/// an address, a password, its key and a status never.
+fn tells_author(grants: &Grants, hook: &str) -> bool {
+    let field = hook.strip_prefix("get_").unwrap_or(hook);
+    match field.strip_prefix("the_author_") {
+        None => true,
+        Some("login" | "user_login") => grants.users(true).is_ok(),
+        Some(
+            "activation_key"
+            | "email"
+            | "pass"
+            | "status"
+            | "user_activation_key"
+            | "user_email"
+            | "user_pass"
+            | "user_status",
+        ) => false,
+        Some(field) => AUTHOR_SHOWN.contains(&field) || grants.user_meta(field).is_ok(),
+    }
+}
+
 /// `args` of `hook` as the extension holding `grants` is given them: a login
 /// under `[users] logins`, a profile's columns under `profiles`, and user
 /// meta as `[users] meta` names it. None where it is not told at all: a
-/// change of user meta it does not read. A post's password goes under
+/// change of user meta it does not read, an author's private field. A post's password goes under
 /// `[database] personal` alone, on any hook.
 pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<Cow<'a, [Value]>> {
     let told = told_of_users(grants, hook, args)?;
@@ -134,6 +178,9 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
     if let Some(name) = hyscribe_model::hooks::saved_option(hook, args) {
         grants.option_read(std::str::from_utf8(name).ok()?).ok()?;
         return Some(Cow::Borrowed(args));
+    }
+    if !tells_author(grants, hook) {
+        return None;
     }
     if USER_WRITES.contains(&hook) {
         let args = args.iter().map(|arg| user(grants, arg.clone(), false));

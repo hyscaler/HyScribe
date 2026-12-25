@@ -530,7 +530,7 @@ pub fn grants() -> Grants {
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu_objects nav_menu_item_args \
              pre_get_avatar pre_get_avatar_data get_avatar_data get_avatar_url get_avatar wp_nav_menu \
              get_archives_link get_comment_date get_comment_time attachment_link emoji_svg_url \
-             wp_list_categories widget_tag_cloud_args widget_custom_html_content embed_defaults wp_resource_hints wp_get_attachment_metadata frontpage_template get_the_author_display_name get_the_author_description get_the_author_user_description wp_get_custom_css wp_theme_json_data_theme wp_theme_json_data_user \
+             wp_list_categories widget_tag_cloud_args widget_custom_html_content embed_defaults wp_resource_hints wp_get_attachment_metadata frontpage_template get_the_author_display_name get_the_author_description get_the_author_user_description the_author_description get_the_author_user_registered the_author_registered the_author_user_registered get_the_author_user_login the_author_login the_author_ext_title wp_get_custom_css wp_theme_json_data_theme wp_theme_json_data_user \
              plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta views_users user_row_actions illegal_user_logins ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \

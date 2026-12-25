@@ -3703,7 +3703,7 @@ async fn the_extension_s_links_and_reads_are_php_s() {
         replayed_reads(&config, (golden, &states), false, &[])
             .await
             .0,
-        16
+        18
     );
 }
 

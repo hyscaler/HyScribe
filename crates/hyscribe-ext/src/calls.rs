@@ -5056,17 +5056,19 @@ fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, Sdk
 
 /// What an author archive shows of a user, which `[users] profiles` grants,
 /// and when the user registered, which a list of users tells as well.
-const PROFILE: [&[u8]; 5] = [
+const PROFILE: [&[u8]; 7] = [
     b"display_name",
     b"user_nicename",
     b"user_url",
     b"user_registered",
+    b"nicename",
+    b"url",
     b"registered",
 ];
 
 /// The other columns of `wp_users` and their short names, which need
 /// `[users] logins`; the site serves only the sign in name of them.
-const COLUMNS: [&[u8]; 13] = [
+const COLUMNS: [&[u8]; 11] = [
     b"ID",
     b"user_login",
     b"user_pass",
@@ -5075,9 +5077,7 @@ const COLUMNS: [&[u8]; 13] = [
     b"user_status",
     b"login",
     b"pass",
-    b"nicename",
     b"email",
-    b"url",
     b"activation_key",
     b"status",
 ];
@@ -5129,7 +5129,7 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
         "get_author_posts_url" | "count_user_posts" | "get_users" => {
             state.grants.users(false).map_err(denied)
         }
-        "get_the_author_meta" => {
+        "get_the_author_meta" | "the_author_meta" => {
             let field = args.first().map(Value::to_php_string).unwrap_or_default();
             if PROFILE.contains(&field.as_slice()) {
                 state.grants.users(false)

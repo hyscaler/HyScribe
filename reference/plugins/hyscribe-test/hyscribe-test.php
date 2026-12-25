@@ -5311,6 +5311,22 @@ function hyscribe_test_reads( $group ) {
 				'no_user'     => get_user_meta( 999, 'description', true ),
 				'no_author'   => get_the_author_meta( 'ext_title', 999 ),
 			);
+		case 'authors':
+			$printed = function ( $field, $user ) {
+				ob_start();
+				the_author_meta( $field, $user );
+				return ob_get_clean();
+			};
+			return array(
+				'bio'        => $printed( 'description', 801 ),
+				'got'        => get_the_author_meta( 'description', 801 ),
+				'since'      => $printed( 'registered', 801 ),
+				'since_long' => $printed( 'user_registered', 801 ),
+				'name'       => $printed( 'display_name', 801 ),
+				'login'      => $printed( 'login', 801 ),
+				'title'      => $printed( 'ext_title', 801 ),
+				'none'       => $printed( 'description', 999 ),
+			);
 		case 'terms':
 			return array(
 				'of_post'    => hyscribe_test_terms( get_the_terms( 1, 'category' ) ),
@@ -5414,6 +5430,22 @@ function hyscribe_test_reads( $group ) {
 			);
 	}
 	return array();
+}
+
+// In the group `authors`, each filter of an author's field marks the value
+// with what it was handed.
+foreach ( array( 'get_the_author_description', 'the_author_description', 'get_the_author_user_registered', 'the_author_registered', 'the_author_user_registered', 'get_the_author_user_login', 'the_author_login', 'the_author_ext_title' ) as $hyscribe_test_hook ) {
+	add_filter(
+		$hyscribe_test_hook,
+		function ( $value, ...$args ) use ( $hyscribe_test_hook ) {
+			if ( 'authors' !== get_query_var( 'ext_reads' ) ) {
+				return $value;
+			}
+			return $value . "[$hyscribe_test_hook:" . implode( ',', $args ) . ']';
+		},
+		10,
+		3
+	);
 }
 
 add_action(

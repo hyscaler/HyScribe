@@ -521,7 +521,23 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         |result: &Result<u64, String>| result.as_ref().is_err_and(|e| e.starts_with("Unported"));
     assert!(unported(&posts[0]) && unported(&posts[1]), "{posts:?}");
     assert!(posts[2].as_ref().is_ok_and(|id| *id > 0), "{posts:?}");
-    assert!(unported(&pretty), "{pretty:?}");
+    // Under pretty permalinks the post's own link is its `guid`.
+    let db = saves();
+    let to = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = <sqlx::MySqlConnection as sqlx::Connection>::connect_with(&to)
+        .await
+        .unwrap();
+    let guid: String = sqlx::query_scalar("SELECT guid FROM wp_posts WHERE ID = ?")
+        .bind(pretty.unwrap())
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert!(guid.ends_with("/ext_item/b/"), "{guid}");
     let now = crate::now();
     let int = |answer: &Result<Value, String>| match answer {
         Ok(Value::Int(n)) => *n,

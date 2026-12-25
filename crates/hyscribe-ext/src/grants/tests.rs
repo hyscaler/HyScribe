@@ -1314,6 +1314,8 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
         "wp_capabilities ",
         "sess\u{ad}ion_tokens",
         "_application_passw\u{f6}rds",
+        "w\\p_x",
+        "w\0",
     ] {
         let why = "is not printable ASCII without a backslash or a space at an end";
         assert_eq!(
@@ -3083,6 +3085,7 @@ fn a_meta_key_has_no_slashes_or_control_characters() {
     let key = "wp\\_capabilities";
     assert_eq!(grants.meta(key), odd(key));
     assert_eq!(grants.meta_read(key), odd(key));
-    assert_eq!(grants.user_meta(key), odd(key));
+    let secret = Err(format!("{key} is user meta no extension reads"));
+    assert_eq!(grants.user_meta(key), secret);
     assert_eq!(grants.meta("wp_x"), Ok(()));
 }

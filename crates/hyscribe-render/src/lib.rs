@@ -21,8 +21,8 @@ pub mod content_tags;
 mod core_blocks;
 pub use core_blocks::{
     admin_comment_text, avatar_url, comment_author_of, comment_author_url, comment_avatar,
-    comments_open_at, default_avatar, forced_avatar_url, front_comment_text, number_format,
-    user_avatar, user_avatar_url, user_name,
+    comment_avatar_url, comments_open_at, default_avatar, forced_avatar_url, front_comment_text,
+    number_format, user_avatar, user_avatar_url, user_name,
 };
 pub mod date;
 mod dimensions;

@@ -67,7 +67,6 @@ pub(super) struct Spec<'a> {
     /// `loading`, `fetchpriority` and `decoding`.
     pub loading: [Option<&'a str>; 3],
     pub force_default: bool,
-    pub force_display: bool,
 }
 
 fn key(name: &str) -> Key {
@@ -129,7 +128,7 @@ fn arguments(spec: &Spec<'_>) -> Args {
         (key("scheme"), Value::Null),
         (key("alt"), Value::String(spec.alt.to_vec())),
         (key("class"), class),
-        (key("force_display"), Value::Bool(spec.force_display)),
+        (key("force_display"), Value::Bool(false)),
         (key("loading"), optional(spec.loading[0])),
         (key("fetchpriority"), optional(spec.loading[1])),
         (key("decoding"), optional(spec.loading[2])),
@@ -209,7 +208,7 @@ fn data(spec: &Spec<'_>, given: Args) -> Args {
     let url = gravatar_url(
         &hash,
         spec.name,
-        field(&args, "size").to_int(),
+        &field(&args, "size").to_php_string(),
         &field(&args, "default").to_php_string(),
         !field(&args, "force_default").is_empty(),
         &field(&args, "rating").to_php_string(),
@@ -221,13 +220,13 @@ fn data(spec: &Spec<'_>, given: Args) -> Args {
 }
 
 /// `get_avatar_url( $id_or_email, array( 'size' => $size ) )`, with
-/// `force_default` where the spec has it.
-pub(super) fn get_avatar_url(spec: &Spec<'_>) -> Vec<u8> {
+/// `force_default` where the spec has it: `false` where there is none.
+pub(super) fn get_avatar_url(spec: &Spec<'_>) -> Value {
     let mut args = vec![(key("size"), Value::Int(spec.size))];
     if spec.force_default {
         args.push((key("force_default"), Value::Bool(true)));
     }
-    field(&data(spec, args), "url").to_php_string()
+    field(&data(spec, args), "url")
 }
 
 /// Whether `extra` already holds the attribute `name`, as
@@ -281,7 +280,7 @@ pub(super) fn get_avatar(spec: &Spec<'_>) -> Vec<u8> {
         return shown(pre, &spec.who, &args);
     }
     let shows = (spec.option)("show_avatars").is_some_and(|v| !is_empty_string(&v));
-    if !spec.force_display && !shows {
+    if !shows {
         return Vec::new();
     }
     let mut doubled = args.clone();

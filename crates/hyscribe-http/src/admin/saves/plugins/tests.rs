@@ -1508,11 +1508,11 @@ fn content_cut(page: &str) -> String {
 }
 
 /// What `reference/plugins/values-golden.sh` deletes of `values.sql`.
-const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7306; \
+const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7307; \
     DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7301 AND 7335; \
     DELETE FROM wp_terms WHERE term_id = 7301; DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id = 7301; \
     DELETE FROM wp_term_relationships WHERE object_id BETWEEN 7301 AND 7306; \
-    DELETE FROM wp_comments WHERE comment_ID = 7301; \
+    DELETE FROM wp_comments WHERE comment_ID BETWEEN 7301 AND 7303; \
     UPDATE wp_term_taxonomy SET count = count - 1 WHERE term_taxonomy_id = 1";
 
 /// What `reference/plugins/trace-golden.sh` deletes of `trace.sql`.
@@ -1885,7 +1885,16 @@ async fn the_extension_runs_as_its_hooks_say() {
         assert_eq!(marks(&page), php, "{path}");
         marked += 1;
     }
-    assert_eq!(marked, 3);
+    assert_eq!(marked, 4);
+    // The avatar URLs of a user, of comments and of a pingback, which has none.
+    let mut routes = 0;
+    for (route, php) in php_rows("avatars") {
+        let uri = format!("/?rest_route={route}&_fields=avatar_urls,author_avatar_urls,code");
+        let ours = page_of(live(&site, &uri, "").await).await;
+        assert_eq!(ours, php, "{route}");
+        routes += 1;
+    }
+    assert_eq!(routes, 5);
     raw_sql(&config, VALUES_GONE).await;
     // The hooks of the templates' tags and of what a page prints around its
     // content, over a post with a "more" mark and a calendar.

@@ -6,7 +6,8 @@
 -- an image attachment as the first post's featured image; a password
 -- protected post; and a comment of the administrator's on the first post,
 -- whose avatar an extension is told the user's ID of, where the other
--- comment's has an address only.
+-- comment's has an address only; and a page of avatar blocks for users who
+-- are not there, with a reaction and a pingback.
 INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status,
   comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt,
   post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES
@@ -25,7 +26,10 @@ INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, p
     'http://127.0.0.1:8081/wp-content/uploads/2026/11/picture.png', 0, 'attachment', 'image/png', 0),
   (7306, 1, '2026-10-30 10:00:00', '2026-10-30 10:00:00', '<!-- wp:paragraph -->\n<p>Hidden words.</p>\n<!-- /wp:paragraph -->',
     'Protected', '', 'publish', 'open', 'open', 'secret', 'protected', '', '', '2026-10-30 10:00:00',
-    '2026-10-30 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=7306', 0, 'post', '', 0);
+    '2026-10-30 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=7306', 0, 'post', '', 0),
+  (7307, 1, '2026-10-29 10:00:00', '2026-10-29 10:00:00', '<!-- wp:avatar {"userId":99} /--><!-- wp:avatar {"userId":-99} /--><!-- wp:avatar {"userId":-1} /-->',
+    'Avatars', '', 'publish', 'closed', 'closed', '', 'avatars', '', '', '2026-10-29 10:00:00', '2026-10-29 10:00:00', '', 0,
+    'http://127.0.0.1:8081/?page_id=7307', 0, 'page', '', 0);
 INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES
   (7301, 7301, '_menu_item_type', 'post_type'),
   (7302, 7301, '_menu_item_menu_item_parent', '0'),
@@ -72,4 +76,8 @@ INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, comment_au
   comment_author_IP, comment_date, comment_date_gmt, comment_content, comment_karma, comment_approved, comment_agent,
   comment_type, comment_parent, user_id) VALUES
   (7301, 1, 'admin', 'admin@example.test', 'http://127.0.0.1:8081', '127.0.0.1', '2026-11-02 10:00:00',
-    '2026-11-02 10:00:00', 'A reply by the administrator.', 0, '1', '', 'comment', 0, 1);
+    '2026-11-02 10:00:00', 'A reply by the administrator.', 0, '1', '', 'comment', 0, 1),
+  (7302, 7307, 'Ann', 'ann@example.test', '', '127.0.0.1', '2026-11-02 11:00:00', '2026-11-02 11:00:00', '1f44d', 0, '1', '',
+    'reaction', 0, 0),
+  (7303, 7307, 'Elsewhere', '', 'https://example.test/', '127.0.0.1', '2026-11-02 12:00:00', '2026-11-02 12:00:00',
+    'A mention.', 0, '1', '', 'pingback', 0, 0);

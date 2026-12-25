@@ -7,9 +7,10 @@
 use hyscribe_admin::actions::Asked;
 use hyscribe_db::{Meta, UserFields, Write};
 use hyscribe_kses::sanitize_key;
+use hyscribe_model::User;
 use hyscribe_model::hooks::apply_filters_among_with;
 use hyscribe_phpser::{Key, Value, absint, json_encode, lookup};
-use hyscribe_render::avatar_url;
+use hyscribe_render::user_avatar_url;
 use hyscribe_write::Error;
 use hyscribe_write::options::update_metadata;
 
@@ -47,7 +48,7 @@ fn post_id(received: &Value) -> Option<Option<&Value>> {
 }
 
 /// The holder's name, text and avatars, as the lock filters send them.
-fn holder(site: &dyn Acting, user: &UserFields, text: &str, sizes: [i64; 2]) -> Value {
+fn holder(site: &dyn Acting, (id, user): &(u64, UserFields), text: &str, sizes: [i64; 2]) -> Value {
     let name = String::from_utf8_lossy(&user.display_name).into_owned();
     let mut entries = vec![
         ("name", string(name.clone())),
@@ -55,7 +56,13 @@ fn holder(site: &dyn Acting, user: &UserFields, text: &str, sizes: [i64; 2]) -> 
     ];
     let option = |name: &str| read(|| site.option(name));
     if option("show_avatars").is_some_and(|shown| !Value::String(shown).is_empty()) {
-        let url = |size| string(avatar_url(&option, &user.email, &user.display_name, size));
+        let user = User {
+            id: *id,
+            email: user.email.clone(),
+            display_name: user.display_name.clone(),
+            ..User::default()
+        };
+        let url = |size| user_avatar_url(&option, &user, size);
         entries.push(("avatar_src", url(sizes[0])));
         entries.push(("avatar_src_2x", url(sizes[1])));
     }

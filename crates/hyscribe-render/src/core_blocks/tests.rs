@@ -1049,11 +1049,11 @@ fn avatar_urls_are_gravatars() {
     let url = avatar_url(&options, b" A@b.test", b"", 24);
     let hash = "d98fb7ed563d6a2727d2de61d3ec97dbdf76dbc88916a54cefb32e3f54d531fa";
     let expected = format!("https://secure.gravatar.com/avatar/{hash}?s=24&d=mm&r=g");
-    assert_eq!(String::from_utf8(url).unwrap(), expected);
+    assert_eq!(url, Value::String(expected.into_bytes()));
     // The editor's discussion settings' avatar, as `post-editor.tsv` has it.
     let forced = forced_avatar_url(&options, 96);
     let expected = "https://secure.gravatar.com/avatar/?s=96&d=mm&f=y&r=g";
-    assert_eq!(String::from_utf8(forced).unwrap(), expected);
+    assert_eq!(forced, Value::String(expected.into()));
 }
 
 /// The avatar block over the fixture, as its user 1 or as the commenter of
@@ -1064,6 +1064,11 @@ fn avatar_block(comment: Option<hyscribe_model::Comment>) -> String {
 
 /// [`avatar_block`] of `user` where there is no comment.
 fn avatar_block_of(user: u64, comment: Option<hyscribe_model::Comment>) -> String {
+    let markup = format!(r#"<!-- wp:avatar {{"userId":{user},"size":48}} /-->"#);
+    avatar_block_in(&markup, comment)
+}
+
+fn avatar_block_in(markup: &str, comment: Option<hyscribe_model::Comment>) -> String {
     let theme = twentytwentyfive();
     let site = Fixture {
         options: HashMap::from([
@@ -1089,7 +1094,6 @@ fn avatar_block_of(user: u64, comment: Option<hyscribe_model::Comment>) -> Strin
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
-    let markup = format!(r#"<!-- wp:avatar {{"userId":{user},"size":48}} /-->"#);
     String::from_utf8(render_markup(&context, markup.as_bytes())).unwrap()
 }
 
@@ -1151,9 +1155,15 @@ fn avatars() -> Vec<String> {
             "mystery",
             32,
         )),
-        text(avatar_url(&options, b" A@b.test", b"", 24)),
-        text(user_avatar_url(&options, &user, 24)),
-        text(forced_avatar_url(&options, 96)),
+        text(avatar_url(&options, b" A@b.test", b"", 24).to_php_string()),
+        text(user_avatar_url(&options, &user, 24).to_php_string()),
+        text(comment_avatar_url(&options, (&commenter("reaction", 0), None), 24).to_php_string()),
+        text(
+            comment_avatar_url(&options, (&commenter("comment", 7), Some(&user)), 24)
+                .to_php_string(),
+        ),
+        text(comment_avatar_url(&options, (&commenter("pingback", 0), None), 24).to_php_string()),
+        text(forced_avatar_url(&options, 96).to_php_string()),
         // Of a user who is no more.
         avatar_block_of(99, None),
     ]
@@ -1406,11 +1416,81 @@ fn user_avatar_url_uses_the_users_address_name_and_id() {
     let query = "s=24&d=initials&r=g&initials=AE";
     let expected = format!("https://secure.gravatar.com/avatar/{A_B_HASH}?{query}");
     let run = || user_avatar_url(&options, &user, 24);
-    assert_eq!(String::from_utf8(run()).unwrap(), expected);
+    let expected = Value::String(expected.into_bytes());
+    assert_eq!(run(), expected);
     let (hooked, fired) = hyscribe_testkit::hooks::recorded(&[], run);
-    assert_eq!(String::from_utf8(hooked).unwrap(), expected);
+    assert_eq!(hooked, expected);
     assert_eq!(fired[0].0, "pre_get_avatar_data");
     assert_eq!(fired[0].2[0], Value::Int(7));
+}
+
+/// The avatar URLs of the REST API: a comment type without avatars runs
+/// `pre_get_avatar_data` and has `false` unless it is given a URL, and so
+/// has an avatar whose URL a callback makes `false`.
+#[test]
+fn an_avatar_without_a_url_is_false() {
+    let options = avatar_options("1");
+    let pingback = commenter("pingback", 0);
+    let run = || comment_avatar_url(&options, (&pingback, None), 24);
+    assert_eq!(run(), Value::Bool(false));
+    let (hooked, fired) = hyscribe_testkit::hooks::recorded(&[], run);
+    assert_eq!(hooked, Value::Bool(false));
+    let names: Vec<&str> = fired.iter().map(|(hook, ..)| hook.as_str()).collect();
+    assert_eq!(names, ["pre_get_avatar_data", "get_avatar_data"]);
+    let given = Value::String(b"https://cdn.test/p.png".to_vec());
+    let pre = entries(&[("url", given.clone())]);
+    assert_eq!(answered(&[("pre_get_avatar_data", pre)], run), given);
+    let none = [("get_avatar_url", Value::Bool(false))];
+    let user = avatar_user();
+    let of_user = answered(&none, || user_avatar_url(&options, &user, 24));
+    assert_eq!(of_user, Value::Bool(false));
+}
+
+/// The size, default and rating `pre_get_avatar_data` answers are the URL's
+/// as they are, each left out when empty.
+#[test]
+fn the_avatar_s_url_has_the_filtered_arguments_as_they_are() {
+    let options = avatar_options("1");
+    let user = avatar_user();
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let url = |size: Value, rating: &str| {
+        let pre = entries(&[
+            ("size", size),
+            ("default", string("mm")),
+            ("rating", string(rating)),
+        ]);
+        let url = answered(&[("pre_get_avatar_data", pre)], || {
+            user_avatar_url(&options, &user, 24)
+        });
+        let url = String::from_utf8(url.to_php_string()).unwrap();
+        url.split_once('?').unwrap().1.to_owned()
+    };
+    assert_eq!(url(Value::Int(-7), "PG"), "s=-7&d=mm&r=PG");
+    assert_eq!(url(Value::Int(0), ""), "d=mm");
+}
+
+/// The Discussion settings' avatars tell the callbacks PHP's arguments:
+/// `force_display` is not one of them.
+#[test]
+fn a_default_avatar_is_not_told_to_be_displayed() {
+    let options = avatar_options("");
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+        default_avatar(&options, b"nobody", "mystery", 32)
+    });
+    let told = fired[0].2[1].get_str("force_display");
+    assert_eq!(told, Some(&Value::Bool(false)));
+}
+
+/// The avatar block tells the callbacks the user ID it names as it is.
+#[test]
+fn the_avatar_block_tells_the_id_it_names() {
+    for id in ["99", "-1"] {
+        let markup = format!(r#"<!-- wp:avatar {{"userId":{id},"size":48}} /-->"#);
+        let run = || avatar_block_in(&markup, None);
+        let (_, fired) = hyscribe_testkit::hooks::recorded(&[], run);
+        let fired = without_theme_json(fired);
+        assert_eq!(fired[0].2[0], Value::Int(id.parse().unwrap()));
+    }
 }
 
 /// `gravatar_default` clears `default` to `false` for the avatar filters
@@ -1424,9 +1504,10 @@ fn gravatar_default_omits_the_default_argument_with_filters_attached() {
     };
     let expected = format!("https://secure.gravatar.com/avatar/{A_B_HASH}?s=24&r=g");
     let run = || avatar_url(&options, b" A@b.test", b"", 24);
-    assert_eq!(String::from_utf8(run()).unwrap(), expected);
+    let expected = Value::String(expected.into_bytes());
+    assert_eq!(run(), expected);
     let (hooked, fired) = hyscribe_testkit::hooks::recorded(&[], run);
-    assert_eq!(String::from_utf8(hooked).unwrap(), expected);
+    assert_eq!(hooked, expected);
     let default = fired[0].1.get_str("default");
     assert_eq!(default, Some(&Value::Bool(false)));
 }

@@ -616,7 +616,7 @@ impl Changesets for Admin<'_> {
             {
                 let option = |name: &str| PostsSite::option(self, name);
                 let url = hyscribe_render::user_avatar_url(&option, &holder, 128);
-                details.push((Key::String(b"avatar".to_vec()), Value::String(url)));
+                details.push((Key::String(b"avatar".to_vec()), url));
             }
             Value::Array(details)
         });

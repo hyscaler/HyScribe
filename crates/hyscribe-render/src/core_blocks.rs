@@ -2021,8 +2021,8 @@ mod avatar;
 mod avatar_hooks;
 pub(crate) use avatar::user_tag_avatar;
 pub use avatar::{
-    avatar_url, comment_avatar, default_avatar, forced_avatar_url, user_avatar, user_avatar_url,
-    user_name,
+    avatar_url, comment_avatar, comment_avatar_url, default_avatar, forced_avatar_url, user_avatar,
+    user_avatar_url, user_name,
 };
 mod breadcrumbs;
 mod button;

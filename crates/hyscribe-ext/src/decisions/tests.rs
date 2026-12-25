@@ -223,14 +223,11 @@ fn a_link_or_a_pipe_does_not_read() {
     std::os::unix::fs::symlink(&elsewhere, folder.join(FILE)).unwrap();
     assert!(read(&folder).is_err());
     fs::remove_file(folder.join(FILE)).unwrap();
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        folder.join(FILE),
-        rustix::fs::FileType::Fifo,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-        0,
-    )
-    .unwrap();
+    // macOS has no `mknodat()` in rustix, so the command makes the pipe.
+    let made = std::process::Command::new("mkfifo")
+        .arg(folder.join(FILE))
+        .status();
+    assert!(made.unwrap().success());
     assert!(read(&folder).is_err());
     fs::remove_file(folder.join(FILE)).unwrap();
     fs::write(folder.join(FILE), decisions().text()).unwrap();

@@ -126,7 +126,7 @@ fn extension_help_is_php_s() {
         let titles = ("HyScribe Test", "", printed.as_bytes());
         let ours = extension_page(
             &site,
-            (file, slug, &hook),
+            (file, "", slug, &hook),
             titles,
             (&tabs, sidebar),
             &request,

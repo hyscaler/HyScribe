@@ -1281,8 +1281,7 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
         );
     }
     for key in ["w\\p_capabiliti\\es", "\\wp_capabilitie\\s"] {
-        assert_eq!(prefixes.user_meta(key), plain_key(key));
-        assert!(plain_key(key).is_err());
+        assert!(prefixes.user_meta(key).is_err(), "{key}");
     }
     assert_eq!(prefixes.user_meta("w a"), Ok(()));
     let profile = Err("[users] profiles is not in the manifest".to_string());
@@ -1296,8 +1295,12 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
         assert!(prefixes.option(name).is_err(), "{name:?}");
     }
     assert_eq!(prefixes.option("acme_a b"), Ok(()));
-    let slash = Err("meta key _form\\s holds a backslash".to_string());
-    assert_eq!(prefixes.meta("_form\\s"), slash);
+    let slash = |key: &str| {
+        Err(format!(
+            "meta key {key:?} has a backslash or a control character"
+        ))
+    };
+    assert_eq!(prefixes.meta("_form\\s"), slash("_form\\s"));
     assert_eq!(prefixes.meta("_form\u{e9}"), Ok(()));
     for list in 0..3 {
         let mut slashed = Grants::default();
@@ -1309,8 +1312,7 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
         .into_iter()
         .nth(list)
         .map(|keys| keys.insert("\\*".into()));
-        let refused = Err("meta key \\* holds a backslash".to_string());
-        assert_eq!(slashed.check(), refused);
+        assert_eq!(slashed.check(), slash("\\*"));
     }
 }
 

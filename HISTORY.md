@@ -10,6 +10,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `pre_comment_approved` runs a second time on the cleaned text of a comment `wp_new_comment()` makes, unless the first answer was spam or trash, and that answer is stored, as in PHP. An extension that decides by the text sees the text that is stored
 - An address change (`hyscribe search-replace`) left a whole serialized value as it was when a string nested in it does not decode, even one that does not hold the old address. Such a string is now kept as it is and the rest of the value rewritten
 - `admin_init` fires once a request: an Ajax answer that reads the rows again fired it twice, and the login screen and the feeds fired it with a site icon to print and took a logged in reader for a visitor from there on
+- Three corrections of the same release reach extensions of every SDK version, SDK 0.9 included, because each corrects a difference from PHP and no call changes its meaning: `init` fires on every request, a REST callback's null answer has an empty body, and a style enqueued before the page prints with it
 
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 

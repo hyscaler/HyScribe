@@ -17,7 +17,7 @@ use hyscribe_admin::media::AttachmentArgs;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::posts::{PostsSite, lock_holder};
 use hyscribe_admin::site_editor;
-use hyscribe_admin::widgets::to_retrieve;
+use hyscribe_admin::widgets::{classic_screen, to_retrieve};
 use hyscribe_db::{DbError, Write, Writer};
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value};
@@ -103,10 +103,22 @@ pub(super) fn plan(
             .is_some_and(|referer| !referer.is_empty());
     let mode = get
         .get_str("mode")
-        .filter(|mode| list && !sent_back && !mode.is_empty());
-    let synced = sync(&found, mode.map(Value::to_php_string).as_deref(), now);
+        .filter(|mode| list && !sent_back && !mode.is_empty())
+        .map(|mode| match &mode.to_php_string()[..] {
+            b"excerpt" => ("posts_list_mode", "excerpt"),
+            _ => ("posts_list_mode", "list"),
+        });
+    // Past the check of its nonce; a refused user or theme sets nothing.
+    let access = get
+        .get_str("widgets-access")
+        .filter(|_| path == "/hs-admin/widgets" && sets_access(admin))
+        .map(|access| match &access.to_php_string()[..] {
+            b"on" => ("widgets_access", "on"),
+            _ => ("widgets_access", "off"),
+        });
+    let synced = sync(&found, mode.or(access), now);
     let read = synced
-        .mode
+        .set
         .as_ref()
         .or(synced.cookie.as_ref().filter(|_| !list));
     if let Some(read) = read {
@@ -148,6 +160,11 @@ pub(super) fn plan(
             .flatten(),
         widgets: path == "/hs-admin/widgets" && to_retrieve(&*admin, query),
     }
+}
+
+/// Whether the Widgets screen reaches its accessibility mode's setting.
+fn sets_access(admin: &Admin) -> bool {
+    admin.can("edit_theme_options") && classic_screen(admin)
 }
 
 /// The attachment `post.php?action=edit` names that the user may edit and
@@ -416,10 +433,10 @@ pub(super) fn viewed(
     let page = response.status() == StatusCode::OK;
     // The Customizer's lock is kept with the refusal PHP answers after it.
     let kept = page
-        || response.status() == StatusCode::FOUND && view.synced.mode.is_some()
+        || response.status() == StatusCode::FOUND && view.synced.set.is_some()
         || view.changeset.is_some() && response.status() == StatusCode::FORBIDDEN;
     // Only a page, or `?mode=`'s redirect, is kept.
-    let after = view.synced.mode.is_some()
+    let after = view.synced.set.is_some()
         || view.synced.newer.is_some()
         || view.welcome.is_some()
         || view.settings

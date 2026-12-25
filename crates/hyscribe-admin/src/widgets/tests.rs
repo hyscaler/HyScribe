@@ -16,7 +16,7 @@ const CHROME: Browser = Browser {
 };
 
 /// The option `name` of `reference/widgets/options.tsv` for `variant`,
-/// `w84rich` having `w84all`'s, or of a `w84x` variant of the tests' own;
+/// `w84rich` having `w84all`'s and `w84access` `w84tt1`'s, or of a `w84x` variant of the tests' own;
 /// `Some(None)` for an option the variant has not.
 pub(crate) fn option(variant: &str, name: &str) -> Option<Option<Vec<u8>>> {
     const SCALAR: &[u8] = b"a:2:{i:2;s:1:\"x\";s:12:\"_multiwidget\";i:1;}";
@@ -50,10 +50,10 @@ pub(crate) fn option(variant: &str, name: &str) -> Option<Option<Vec<u8>>> {
     if !own.is_empty() {
         return Some(Some(own.to_vec()));
     }
-    let variant = if variant == "w84rich" {
-        "w84all"
-    } else {
-        variant
+    let variant = match variant {
+        "w84rich" => "w84all",
+        "w84access" => "w84tt1",
+        variant => variant,
     };
     OPTIONS.lines().find_map(|line| {
         let f: Vec<&str> = line.split('\t').collect();
@@ -61,10 +61,10 @@ pub(crate) fn option(variant: &str, name: &str) -> Option<Option<Vec<u8>>> {
     })
 }
 
-/// The user options of the `w84x` variants.
+/// The user options of `w84access` and the `w84x` variants.
 pub(crate) fn user_option(variant: &str, name: &str) -> Option<&'static [u8]> {
     match (variant, name) {
-        ("w84xaccess", "user-settings") => Some(b"widgets_access=on"),
+        ("w84access", "user-settings") => Some(b"widgets_access=on"),
         ("w84xcode", "syntax_highlighting") => Some(b"false"),
         ("w84xpointers", "dismissed_wp_pointers") => {
             Some(b"wp496_privacy,text_widget_custom_html,text_widget_paste_html")
@@ -212,8 +212,14 @@ fn the_widgets_screen_is_php_s() {
         } else {
             &BROWSER
         };
+        // A nonce in the page's address is printed as a query string takes it.
+        let sent = "%nonce:widgets-access%";
         let php = String::from_utf8(unhex(f[5])).unwrap();
-        let ours = answer(&role, query, browser);
+        let php = php.replace(sent, "0123456789");
+        let ours = match answer(&role, &query.replace(sent, "0123456789"), browser) {
+            Some(Answer::Page(page)) => Some(Answer::Page(page.replace(sent, "0123456789"))),
+            ours => ours,
+        };
         let failure = match (status, ours) {
             ("200", Some(Answer::Page(ours))) if ours == hs_admin_page(&php) => continue,
             ("200", Some(Answer::Page(ours))) => first_difference(&hs_admin_page(&php), &ours),
@@ -227,7 +233,30 @@ fn the_widgets_screen_is_php_s() {
         failures.push(format!("{name} {query}: {failure}"));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(count, 30);
+    assert_eq!(count, 35);
+}
+
+/// The `use_widgets_block_editor` filter picks the screen whatever the theme
+/// supports, by what PHP reads as true.
+#[test]
+fn the_filter_picks_the_widgets_screen() {
+    let classic = |variant: &'static str, answer: Value| {
+        let answers = [("use_widgets_block_editor", answer)];
+        hyscribe_testkit::hooks::recorded(&answers, || classic_screen(&Role(variant))).0
+    };
+    let on = || Value::String(b"1".to_vec());
+    assert!(classic("w84block:administrator", Value::Bool(false)));
+    assert!(classic("w84block:administrator", Value::Int(0)));
+    assert!(!classic("w84block:administrator", on()));
+    assert!(!classic("w84tt1:administrator", on()));
+    let screen = || classic_screen(&Role("w84tt1:administrator"));
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], screen);
+    let asked = (
+        "use_widgets_block_editor".into(),
+        Value::Bool(false),
+        vec![],
+    );
+    assert_eq!(fired, [asked]);
 }
 
 /// The states `retrieve_widgets()` stores, and the block widgets editor,
@@ -259,14 +288,13 @@ fn what_php_would_store_is_not_answered() {
     assert_eq!(count, 7);
 }
 
-/// What answers 501: accessibility mode, the code editor turned off,
+/// What answers 501: the code editor turned off,
 /// arguments not ported, a widget not registered, and the widgets
 /// `retrieve_widgets()` or `WP_Widget::get_settings()` would store.
 #[test]
 fn what_is_not_ported_answers_501() {
     let text = "?editwidget=text-2&sidebar=wp_inactive_widgets&key=0";
     for (variant, query) in [
-        ("w84xaccess", ""),
         ("w84xcode", ""),
         ("w84tt1", "?x=1"),
         ("w84tt1", "?message[]=0"),
@@ -383,7 +411,7 @@ fn the_view_stores_changed_sidebars() {
         ("w84tt1:administrator", "", false),
         ("w84new:editor", "", false),
         ("w84new:administrator", "x=1", false),
-        ("w84xaccess:administrator", "", false),
+        ("w84access:administrator", "", false),
         ("w84block:administrator", "", false),
         ("default:administrator", "", false),
         ("w84xretrieved:administrator", "", false),

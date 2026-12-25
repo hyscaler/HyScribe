@@ -1227,13 +1227,22 @@ fn widgets_action(asked: &Asked) -> Option<&'static [u8]> {
     sent("removeinactivewidgets").then_some(b"removeinactivewidgets")
 }
 
-/// `widgets.php`'s form without JavaScript; a block theme's screen, the block
-/// widgets editor, takes none.
+/// `widgets.php`'s form without JavaScript, and the link of its
+/// accessibility mode, which the screen follows past its nonce; a block
+/// theme's screen, the block widgets editor, takes neither.
 fn widgets(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
-    let action = widgets_action(asked).filter(|_| site.classic_widgets_screen())?;
+    let action = widgets_action(asked);
+    let access = asked.get("widgets-access").is_some();
+    if (action.is_none() && !access) || !site.classic_widgets_screen() {
+        return None;
+    }
     if !site.current_user_can("edit_theme_options", &[]) {
         return Some(Err(no_access()));
     }
+    if access && let Err(refused) = referer(site, asked, "widgets-access") {
+        return Some(Err(refused));
+    }
+    let action = action?;
     if action == b"savewidget" {
         let id = asked.post("widget-id").map(Value::to_php_string);
         let id = crate::text(&id.unwrap_or_default());

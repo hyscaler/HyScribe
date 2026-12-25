@@ -162,6 +162,16 @@ async fn every_save_is_php_s() {
         }
         let uri = format!("/hs-admin/{}", target.replace(".php", ""));
         let response = if body == "-" {
+            let uri = match action {
+                "-" => uri,
+                action => {
+                    let nonce = session_nonce(&site, &cookies, action).await;
+                    let clear = "DELETE FROM wp_usermeta WHERE meta_key LIKE 'wp\\_user-settings%'";
+                    run_sql(&stage.db, clear.into()).await.unwrap();
+                    hyscribe_db::cache::flush(&stage.db);
+                    format!("{uri}&{field}={nonce}")
+                }
+            };
             live(&site, &uri, &cookies, None).await
         } else {
             let nonce = session_nonce(&site, &cookies, action).await;
@@ -169,6 +179,18 @@ async fn every_save_is_php_s() {
             live(&site, &uri, &cookies, Some(form)).await
         };
         let answer = rows.iter().find(|row| row[0] == "answer").unwrap();
+        if let Some(row) = rows.iter().find(|row| row[0] == "settings") {
+            let set = response.headers().get_all(header::SET_COOKIE).iter();
+            let set = set.filter_map(|cookie| cookie.to_str().ok()?.split(';').next());
+            let set = set.filter(|cookie| cookie.starts_with("wp-settings-1="));
+            let db = hyscribe_db::Db::connect(&stage.db).await.unwrap();
+            let kept = db.user_meta(1, "wp_user-settings").await.unwrap();
+            let kept = String::from_utf8(kept.unwrap_or_default()).unwrap();
+            let ours = [name.to_string(), kept, set.collect()];
+            if ours != row[1..] {
+                failures.push(format!("{ours:?}\n  php: {row:?}"));
+            }
+        }
         let sent = response.headers().contains_key(header::LOCATION);
         let to = sent.then(|| location(&response).to_string());
         let status = response.status().as_u16().to_string();
@@ -198,7 +220,7 @@ async fn every_save_is_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(compared, 96);
+    assert_eq!(compared, 100);
 }
 
 /// What `handler` answers `post` over `state`, once every statement short

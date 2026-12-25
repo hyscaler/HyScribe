@@ -5,11 +5,10 @@
 //! without the block widgets editor shows them. The caller stores what
 //! `retrieve_widgets()` changes before the screen prints ([`to_retrieve`]).
 //! A site whose widgets `WP_Widget::get_settings()` would store is not
-//! ported, nor accessibility mode or a widget form that sniffs its text
-//! with `DOMDocument`.
+//! ported, nor a widget form that sniffs its text with `DOMDocument`.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url, strip_tags};
-use hyscribe_model::hooks::do_action;
+use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_phpser::{Key, Maybe, Value, absint, add_query_arg, maybe_unserialize, strnatcasecmp};
 use hyscribe_render::classic::Sidebar;
 use hyscribe_render::{RegisteredWidget, media_schema, registered_widgets};
@@ -19,7 +18,7 @@ use crate::list_table::{checked, fill, wp_nonce_field};
 use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media};
 use crate::menu::Screen;
 use crate::page::{
-    HelpTab, Page, Request, admin_page, query_strings, user_setting, wp_admin_notice,
+    Extras, HelpTab, Page, Request, admin_page_with, query_strings, user_setting, wp_admin_notice,
 };
 use crate::posts::{Answer, PostsSite};
 use crate::text;
@@ -94,9 +93,10 @@ pub trait WidgetsSite: PostsSite {
 }
 
 /// `wp_use_widgets_block_editor()`: the theme's `widgets-block-editor`
-/// support, its `use_widgets_block_editor` filter not ported yet.
+/// support, as the `use_widgets_block_editor` filter leaves it.
 pub fn block_editor(site: &dyn WidgetsSite) -> bool {
-    site.supports("widgets-block-editor")
+    let supported = Value::Bool(site.supports("widgets-block-editor"));
+    truthy(&apply_filters("use_widgets_block_editor", supported, &[]))
 }
 
 /// Whether `widgets.php` is the classic screen: a theme with sidebars that
@@ -397,7 +397,7 @@ pub fn widgets(site: &dyn WidgetsSite, query: &str, request: &Request) -> Option
         Some(id) => edit_form(site, &widgets, id, &args, request)?,
         None => screen(site, &widgets, &args, request, &mut counter)?,
     };
-    let page = page(site, request, &content);
+    let page = page(site, request, &content, accessible(site, &args));
     Some(Answer::from_page(page))
 }
 
@@ -414,14 +414,24 @@ fn ported(site: &dyn WidgetsSite, query: &str) -> Option<Vec<(String, String)>> 
         "num",
         "sidebar",
         "key",
+        "widgets-access",
+        "_wpnonce",
     ];
     if block_editor(site) || args.iter().any(|(name, _)| !known.contains(&name.as_str())) {
         return None;
     }
-    let access = user_setting(site, site.settings_cookie().as_deref(), "widgets_access");
     let highlighting = site.user_option("syntax_highlighting");
-    let off = access.as_deref() == Some("on") || highlighting.as_deref() == Some(b"false");
-    (!off).then_some(args)
+    (highlighting.as_deref() != Some(b"false")).then_some(args)
+}
+
+/// Whether the screen is in accessibility mode: as its link asks, which the
+/// checks let through with its nonce, else as the user's setting keeps it.
+fn accessible(site: &dyn WidgetsSite, args: &[(String, String)]) -> bool {
+    let kept = || user_setting(site, site.settings_cookie().as_deref(), "widgets_access");
+    match arg(args, "widgets-access") {
+        Some(asked) => asked == "on",
+        None => kept().as_deref() == Some("on"),
+    }
 }
 
 /// Whether the screen for `query` stores what `retrieve_widgets()` changes
@@ -448,7 +458,12 @@ pub fn saved_form(
 }
 
 /// The widgets' form controls and the scripts their classes enqueue.
-fn page(site: &dyn WidgetsSite, request: &Request, content: &str) -> Option<String> {
+fn page(
+    site: &dyn WidgetsSite,
+    request: &Request,
+    content: &str,
+    accessible: bool,
+) -> Option<String> {
     let profile = crate::admin_bar::BarSite::admin_url(site, "profile.php");
     let custom_html = HELP_CUSTOM_HTML.replace("%profile%", &profile);
     let help = [
@@ -518,9 +533,12 @@ fn page(site: &dyn WidgetsSite, request: &Request, content: &str) -> Option<Stri
     let rich = crate::editor::form::rich_editing(site, request.browser);
     let editor = crate::editor::page::default_editor(rich).replace("%site_url%", &site_url);
     let footer = format!("{editor}{}{templates}", crate::comments::link_dialog(site));
-    let mut scripts = vec!["admin-widgets"];
-    if request.browser.is_mobile() {
-        scripts.push("jquery-touch-punch");
+    let mut scripts = Vec::new();
+    if !accessible {
+        scripts.push("admin-widgets");
+        if request.browser.is_mobile() {
+            scripts.push("jquery-touch-punch");
+        }
     }
     scripts.extend([
         MEDIA_SCRIPTS[0],
@@ -566,7 +584,12 @@ fn page(site: &dyn WidgetsSite, request: &Request, content: &str) -> Option<Stri
         origin: request.origin,
         view: None,
     };
-    admin_page(site, &page, request.browser)
+    // `wp_widgets_access_body_class()`.
+    let extras = Extras {
+        body_class: if accessible { " widgets_access " } else { "" },
+        ..Extras::default()
+    };
+    admin_page_with(site, &page, request.browser, &extras)
 }
 
 /// The main screen: the widgets to add, then each sidebar's.

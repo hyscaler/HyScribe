@@ -7,6 +7,8 @@
 #   answer<TAB>case<TAB>status<TAB>Location<TAB>hex(body)
 #   option<TAB>case<TAB>name<TAB>hex(value), for each option of the widgets
 #     a case changed
+#   settings<TAB>case<TAB>user-settings<TAB>Set-Cookie of wp-settings-1, for a
+#     link of the accessibility mode
 # Of a view's page, only what widgets-form.php prints of the widgets is kept,
 # its nonces masked as %nonce:<action>%. The active theme is
 # reference/writes/themes/hyscribe-theme with the setup of
@@ -64,12 +66,17 @@ while IFS=$'\t' read -r case state role target body action field; do
   fi
   widgets > "$TMP/before"
   args=(-g -s -A curl -o "$TMP/body" -D "$TMP/head" -w '%{http_code}' --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" -b "hyscribe_role=$role")
-  [ "$body" = - ] || args+=(--data-raw "$body&$field=$(nonce "$action")")
-  status=$(curl "${args[@]}" "http://127.0.0.1:8081/wp-admin/$target" < /dev/null)
+  sent=$target
+  if [ "$body" != - ]; then args+=(--data-raw "$body&$field=$(nonce "$action")")
+  elif [ "$action" != - ]; then
+    sent="$target&$field=$(nonce "$action")"
+    echo "DELETE FROM wp_usermeta WHERE meta_key LIKE 'wp_user-settings%';" | sql
+  fi
+  status=$(curl "${args[@]}" "http://127.0.0.1:8081/wp-admin/$sent" < /dev/null)
   location=$(grep -i '^location:' "$TMP/head" | cut -d' ' -f2- | tr -d '\r' || true)
   page=$(php -r '
     $p = file_get_contents( $argv[1] );
-    if ( $argv[3] ) {
+    if ( $argv[3] && str_contains( $p, "<div class=\"wrap\">" ) ) {
       $from = strpos( $p, "<div class=\"wrap\">" );
       $p    = substr( $p, $from, strpos( $p, "<div class=\"clear\"></div></div><!-- wpbody-content -->" ) - $from );
     }
@@ -79,6 +86,11 @@ while IFS=$'\t' read -r case state role target body action field; do
     }
     echo bin2hex( $p );' "$TMP/body" "$TMP/nonces" "$([ "$body" = - ] && echo 1 || echo '')")
   printf 'answer\t%s\t%s\t%s\t%s\n' "$case" "$status" "$location" "$page" >> "$OUT"
+  if [ "$body" = - ] && [ "$action" != - ]; then
+    printf 'settings\t%s\t%s\t%s\n' "$case" \
+      "$(echo "SELECT meta_value FROM wp_usermeta WHERE user_id = 1 AND meta_key = 'wp_user-settings';" | sql)" \
+      "$(grep -i '^set-cookie: wp-settings-1=' "$TMP/head" | cut -d' ' -f2 | tr -d ';\r' || true)" >> "$OUT"
+  fi
   widgets > "$TMP/after"
   comm -13 "$TMP/before" "$TMP/after" | while IFS=$'\t' read -r name value; do
     printf 'option\t%s\t%s\t%s\n' "$case" "$name" "$value" >> "$OUT"

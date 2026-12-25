@@ -7,7 +7,8 @@
 // extension), and the options of
 // hyscribe-widgets-options.tsv (reference/widgets/options.tsv) for its name,
 // w84rich those of w84all. w84block keeps the block widgets editor; the
-// others turn it off as Classic Widgets does. w84all and w84rich have two
+// others turn it off as Classic Widgets does. w84access is w84tt1 for a user
+// whose settings keep the accessibility mode. w84all and w84rich have two
 // classic menus; w84three registers two more sidebars, w84new one the stored
 // widgets do not list.
 $hyscribe_variant = $_COOKIE['hyscribe_variant'] ?? '';
@@ -27,11 +28,14 @@ if ( str_starts_with( $hyscribe_variant, 'w84' ) ) {
 	}
 	foreach ( file( __DIR__ . '/hyscribe-widgets-options.tsv', FILE_IGNORE_NEW_LINES ) as $hyscribe_line ) {
 		list( $hyscribe_for, $hyscribe_name, $hyscribe_value ) = explode( "\t", $hyscribe_line );
-		if ( $hyscribe_for === ( 'w84rich' === $hyscribe_variant ? 'w84all' : $hyscribe_variant ) ) {
+		if ( $hyscribe_for === ( array( 'w84rich' => 'w84all', 'w84access' => 'w84tt1' )[ $hyscribe_variant ] ?? $hyscribe_variant ) ) {
 			$hyscribe_value = unserialize( hex2bin( $hyscribe_value ) );
 			add_filter( "pre_option_$hyscribe_name", fn() => $hyscribe_value );
 		}
 	}
+}
+if ( 'w84access' === $hyscribe_variant ) {
+	add_filter( 'get_user_option_user-settings', fn() => 'widgets_access=on' );
 }
 if ( 'w84all' === $hyscribe_variant || 'w84rich' === $hyscribe_variant ) {
 	add_filter(

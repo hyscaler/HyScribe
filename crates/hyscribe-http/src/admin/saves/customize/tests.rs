@@ -1134,6 +1134,35 @@ async fn a_setting_that_updates_nothing_stores_nothing() {
     assert!(!mods.unwrap_or_default().contains("active_theme"));
 }
 
+/// The background image's thumbnail setting removes its own mod, as PHP's
+/// `update()` does, and leaves the theme's other mods.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_thumbnail_setting_removes_its_mod() {
+    let _saves = SAVES.lock().await;
+    let sql = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('ext_note', 'supports', 'on'), \
+        ('theme_mods_hyscribe-theme', 'a:2:{s:22:\"background_image_thumb\";s:1:\"x\";s:4:\"keep\";i:1;}', 'on');";
+    let rig = Rig::new(sql).await;
+    let support = hyscribe_ext::ThemeCall::AddSupport("custom-background".into(), Vec::new());
+    rig.site
+        .running
+        .as_ref()
+        .unwrap()
+        .theme
+        .answer(&support)
+        .unwrap();
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"background_image_thumb":{"value":"y"}}"#;
+    assert!(
+        rig.send(&mut conn, 1, &publishing(86, data, &[]))
+            .await
+            .is_ok()
+    );
+    let mods = stored(&rig.db, "theme_mods_hyscribe-theme").await.unwrap();
+    assert!(!mods.contains("background_image_thumb"), "{mods}");
+    assert!(mods.contains("keep"), "{mods}");
+}
+
 /// A site with no extensions saves core's settings alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_site_without_extensions_saves_core_settings() {

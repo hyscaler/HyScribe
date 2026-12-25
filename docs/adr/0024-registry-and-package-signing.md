@@ -286,3 +286,5 @@ The Themes screen prints a Delete link in an installed theme's overlay and `them
 ## Amendment: stricter revocations, freshness and names (2026-12-25)
 
 - **One failure stops no other.** An installed extension whose `origin.txt` cannot be written no longer ends the marking of revoked extensions: the rest are marked, then the command fails and names what it could not mark and what it did.
+- **An index at most 8 days ahead.** An index whose `expires` lies more than 8 days after the time it is checked is refused: the 7 days it is signed for, and one for a clock that is behind. A fetched index, a kept one and the Plugins screen follow the same rule.
+- **No index, no registry signature.** `hyscribe plugin install <file>` and an upload need the kept index beside the kept key list before a registry key vouches for a package, as nothing else says whether the version is revoked. An operator who copies the registry's files by hand copies `v1/index.json` and `v1/index.json.minisig` too. A key of `EXTENSION_TRUSTED_KEYS` needs neither. Revoked keys of the key list are marked all the same.

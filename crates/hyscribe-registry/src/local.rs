@@ -38,7 +38,8 @@ pub fn vouched(
 }
 
 /// The registry key that signed `read`, by the kept key list; the kept
-/// index's revocations are applied to the installed plugins first.
+/// index's revocations are applied to the installed plugins first. Without a
+/// kept index nothing says what is revoked, so no registry key vouches.
 fn registry_key(
     home: &Path,
     read: &Signature,
@@ -56,7 +57,10 @@ fn registry_key(
         index.as_ref(),
         now,
     )?;
-    package_key(&keys, index.as_ref(), read)
+    let index = index.ok_or(
+        "no index is kept in registry/ to check its revocation against: copy the registry's v1/index.json and v1/index.json.minisig there",
+    )?;
+    package_key(&keys, Some(&index), read)
 }
 
 #[cfg(test)]

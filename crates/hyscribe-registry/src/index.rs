@@ -14,6 +14,10 @@ use crate::versions;
 /// The largest index read, ADR 0019's cap, in bytes.
 pub const MAX_BYTES: u64 = 4 << 20;
 
+/// The furthest its expiry may lie ahead: the 7 days it is signed for, and
+/// one for a clock that is behind.
+const EIGHT_DAYS: u64 = 8 * 86_400;
+
 /// An extension the index lists, with the size and SHA-256 of its version
 /// document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,7 +83,7 @@ impl Index {
     }
 
     /// The index in `bytes`, if a key of `keys` allowed to sign `index` at
-    /// `now` signed it, and it has not expired at `now`.
+    /// `now` signed it, and it expires after `now`, at most 8 days after.
     pub fn verify(
         bytes: &[u8],
         signature: &[u8],
@@ -101,6 +105,12 @@ impl Index {
         }
         if now >= index.expires {
             return Err(format!("index.json expired at {}", index.expires));
+        }
+        if index.expires - now > EIGHT_DAYS {
+            return Err(format!(
+                "index.json expires more than 8 days ahead, at {}",
+                index.expires
+            ));
         }
         Ok(index)
     }

@@ -80,10 +80,15 @@ fn refuses_an_expired_or_oversized_index() {
     let text = index(9);
     let mut keys = keys();
     keys.keys[0].not_after = EXPIRES;
+    keys.keys[0].not_before = NOW - 7 * 86_400;
     let verify = |text: &str, now| Index::verify(text.as_bytes(), &sign(text, 10, 9), &keys, now);
     assert!(verify(&text, EXPIRES - 1).is_ok());
     let expired = format!("index.json expired at {EXPIRES}");
     assert_eq!(verify(&text, EXPIRES).unwrap_err(), expired);
+    // At most 8 days ahead, so that no index hides a later one for long.
+    assert!(verify(&text, EXPIRES - 8 * 86_400).is_ok());
+    let far = format!("index.json expires more than 8 days ahead, at {EXPIRES}");
+    assert_eq!(verify(&text, EXPIRES - 8 * 86_400 - 1).unwrap_err(), far);
     let full = format!("{text}{}", " ".repeat(MAX_BYTES as usize - text.len()));
     assert!(verify(&full, NOW).is_ok());
     let over = format!("{full} ");

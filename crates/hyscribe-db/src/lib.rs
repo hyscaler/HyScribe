@@ -19,8 +19,9 @@ use std::sync::Arc;
 
 use hyscribe_config::{Database, Prefix};
 use hyscribe_model::{
-    COMMENT_ORDERBY, CalendarMonth, Comment, Credentials, DateCount, MetaCompare, MetaQuery,
-    OrderBy, Period, Post, PostQuery, StatusFilter, Term, TermOfObject, TermOrder, TermQuery,
+    COMMENT_ORDERBY, CalendarMonth, Clause, Comment, Comparison, Credentials, DateCheck,
+    DateColumn, DateCompare, DateCount, DateTest, DateUnit, Group, MetaCompare, MetaQuery, OrderBy,
+    Period, Post, PostQuery, StatusFilter, Term, TermOfObject, TermOrder, TermQuery, TermTest,
     TimeCondition, USER_ORDERBY, USER_SEARCH_COLUMNS, User, UserField,
 };
 use hyscribe_sqlcheck::CheckedStatement;
@@ -2100,6 +2101,13 @@ impl Db {
         rows.iter().map(term).collect()
     }
 
+    /// The `term_id` and `term_taxonomy_id` of the terms `WP_Term_Query`
+    /// selects with `query` unordered, as `WP_Tax_Query` resolves a clause's.
+    pub async fn term_ids(&self, query: &TermQuery) -> Result<Vec<(u64, u64)>, DbError> {
+        let rows = self.all(term_ids_sql(query)).await?;
+        rows.iter().map(term_id_pair).collect()
+    }
+
     /// The terms `WP_Term_Query` selects with `query`, in its order: its
     /// query for IDs as written, whose plan orders ties, then those terms.
     pub async fn term_query(&self, query: &TermQuery) -> Result<Vec<Term>, DbError> {
@@ -2937,6 +2945,14 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
             sql.bind(Bind::Text(pattern.clone()));
         }
     }
+    if let Some(tax) = &query.tax {
+        sql.push(" AND ");
+        grouped(sql, tax, &term_test);
+    }
+    if let Some(dates) = &query.dates {
+        sql.push(" AND ");
+        grouped(sql, dates, &date_test);
+    }
     // A visitor's search leaves out protected posts.
     if !query.search.is_empty() && !query.logged_in {
         sql.push(" AND post_password = ''");
@@ -2958,7 +2974,8 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
                 *n
             }
             TimeCondition::Formatted { format, time } => {
-                Engine::formatted_time(sql, "post_date", format.clone(), time.clone());
+                let numbers = (format.clone(), time.clone());
+                Engine::formatted_time(sql, "post_date", " = ", numbers);
                 continue;
             }
             TimeCondition::Week {
@@ -2971,6 +2988,130 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
         };
         sql.push(" = ?");
         sql.bind(Bind::Int(value));
+    }
+}
+
+/// The clauses of `group` in brackets, each first order one by `write`.
+fn grouped<T>(sql: &mut Sql, group: &Group<T>, write: &dyn Fn(&mut Sql, &T)) {
+    sql.push("(");
+    for (i, clause) in group.clauses.iter().enumerate() {
+        if i > 0 {
+            sql.push(if group.any { " OR " } else { " AND " });
+        }
+        match clause {
+            Clause::One(test) => write(sql, test),
+            Clause::Group(group) => grouped(sql, group, write),
+        }
+    }
+    sql.push(")");
+}
+
+/// A `tax_query` clause.
+fn term_test(sql: &mut Sql, test: &TermTest) {
+    const OF_TERMS: &str = "SELECT tr.object_id FROM {prefix}term_relationships tr \
+         WHERE tr.term_taxonomy_id IN (";
+    match test {
+        TermTest::In(terms) => {
+            sql.push("ID IN (");
+            sql.push(OF_TERMS);
+            list(sql, ids_or_none(terms));
+            sql.push(")");
+        }
+        TermTest::NotIn(terms) => {
+            sql.push("ID NOT IN (");
+            sql.push(OF_TERMS);
+            list(sql, terms.iter().copied().map(Bind::Int));
+            sql.push(")");
+        }
+        TermTest::All(terms) => {
+            sql.push(
+                "(SELECT COUNT(1) FROM {prefix}term_relationships tr \
+                 WHERE tr.object_id = {prefix}posts.ID AND tr.term_taxonomy_id IN (",
+            );
+            list(sql, terms.iter().copied().map(Bind::Int));
+            sql.push(") = ?");
+            sql.bind(Bind::Int(terms.len() as u64));
+        }
+        TermTest::Exists(taxonomy, exists) => {
+            sql.push(if *exists { "EXISTS (" } else { "NOT EXISTS (" });
+            sql.push(
+                "SELECT 1 FROM {prefix}term_relationships tr \
+                 JOIN {prefix}term_taxonomy tt ON tt.term_taxonomy_id = tr.term_taxonomy_id \
+                 WHERE tt.taxonomy = ? AND tr.object_id = {prefix}posts.ID)",
+            );
+            sql.bind(Bind::Text(taxonomy.clone()));
+        }
+    }
+}
+
+/// The operator `compare` is written as.
+fn operator(compare: Comparison) -> &'static str {
+    match compare {
+        Comparison::Equal => " = ",
+        Comparison::NotEqual => " != ",
+        Comparison::More => " > ",
+        Comparison::AtLeast => " >= ",
+        Comparison::Less => " < ",
+        Comparison::AtMost => " <= ",
+    }
+}
+
+/// A `date_query` condition.
+fn date_test(sql: &mut Sql, test: &DateTest) {
+    let column = match test.column {
+        DateColumn::Date => "post_date",
+        DateColumn::DateGmt => "post_date_gmt",
+        DateColumn::Modified => "post_modified",
+        DateColumn::ModifiedGmt => "post_modified_gmt",
+    };
+    let (unit, compare) = match &test.check {
+        DateCheck::Moment(compare, date) => {
+            sql.push(column);
+            sql.push(operator(*compare));
+            sql.push("?");
+            return sql.bind(Bind::Text(date.clone()));
+        }
+        DateCheck::Formatted {
+            format,
+            compare,
+            time,
+        } => {
+            let numbers = (format.clone(), time.clone());
+            return Engine::formatted_time(sql, column, operator(*compare), numbers);
+        }
+        DateCheck::Part(unit, compare) => (unit, compare),
+    };
+    let part = match unit {
+        DateUnit::Year => DatePart::Year,
+        DateUnit::Month => DatePart::Month,
+        DateUnit::Week(start) => DatePart::Week(*start),
+        DateUnit::DayOfYear => DatePart::DayOfYear,
+        DateUnit::Day => DatePart::Day,
+        DateUnit::DayOfWeek => DatePart::DayOfWeek,
+        DateUnit::DayOfWeekIso => DatePart::Weekday,
+        DateUnit::Hour => DatePart::Hour,
+        DateUnit::Minute => DatePart::Minute,
+        DateUnit::Second => DatePart::Second,
+    };
+    Engine::date_part(sql, part, column);
+    match compare {
+        DateCompare::One(compare, number) => {
+            sql.push(operator(*compare));
+            sql.push("?");
+            sql.bind(Bind::Int(*number));
+        }
+        DateCompare::In(numbers, inside) => {
+            sql.push(if *inside { " IN (" } else { " NOT IN (" });
+            list(sql, numbers.iter().copied().map(Bind::Int));
+        }
+        DateCompare::Between(least, most, inside) => {
+            sql.push(match inside {
+                true => " BETWEEN ? AND ?",
+                false => " NOT BETWEEN ? AND ?",
+            });
+            sql.bind(Bind::Int(*least));
+            sql.bind(Bind::Int(*most));
+        }
     }
 }
 
@@ -3132,6 +3273,10 @@ fn term_where(mut sql: Sql, query: &TermQuery) -> Sql {
             names.map(|name| Bind::Text(String::from_utf8_lossy(name).into_owned())),
         );
     }
+    if !query.taxonomy_ids.is_empty() {
+        sql.push(" AND tt.term_taxonomy_id IN (");
+        list(&mut sql, query.taxonomy_ids.iter().copied().map(Bind::Int));
+    }
     if let Some(parent) = query.parent {
         sql.push(" AND tt.parent = ?");
         sql.bind(Bind::Int(parent));
@@ -3151,6 +3296,22 @@ fn term_where(mut sql: Sql, query: &TermQuery) -> Sql {
         list(&mut sql, query.objects.iter().copied().map(Bind::Int));
     }
     sql
+}
+
+/// The statement of [`Db::term_ids`].
+fn term_ids_sql(query: &TermQuery) -> Sql {
+    let mut sql = term_where(Sql::new("SELECT t.term_id, tt.term_taxonomy_id"), query);
+    if let Some(limit) = query.limit {
+        sql.push(" LIMIT ?");
+        sql.bind(Bind::Int(limit));
+    }
+    sql
+}
+
+/// A row of [`term_ids_sql`].
+fn term_id_pair(row: &Record) -> Result<(u64, u64), DbError> {
+    let pair = integer(row, 0).and_then(|term| integer(row, 1).map(|id| (term, id)));
+    pair.map_err(db_error)
 }
 
 /// A `LIKE` pattern matching `text` anywhere.

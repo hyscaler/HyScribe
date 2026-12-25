@@ -129,6 +129,23 @@ fn shown(page: &str) -> &str {
 /// screen's view.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_save_is_php_s() {
+    let plugins = tempfile::tempdir().unwrap();
+    saves_are_php_s((CASES, GOLDEN), plugins.path(), 100).await;
+}
+
+/// The widget of the test extension on the screen, in its form without
+/// JavaScript and saved, as PHP serves the plugin it stands in for.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_widget_is_saved_as_php_saves_it() {
+    let golden = include_str!("../../../../tests/golden/widget-saves-own.tsv");
+    let cases = include_str!("../../../../../../reference/widgets/own.list");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    saves_are_php_s((cases, golden), plugins.path(), 13).await;
+}
+
+/// The `cases` of an administrator, `count` of them, over the site with the
+/// extensions of `plugins`, against `golden`.
+async fn saves_are_php_s((cases, golden): (&str, &str), plugins: &std::path::Path, count: usize) {
     let _saves = SAVES.lock().await;
     let stage = Stage::new().await;
     let dir = tempfile::tempdir().unwrap();
@@ -137,11 +154,10 @@ async fn every_save_is_php_s() {
     let site = Arc::try_unwrap(site).ok().unwrap();
     let writer = Writer::open(&stage.db, Mode::Primary).await.unwrap();
     let site = site.with_writer(writer);
-    let site =
-        Arc::new(site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes")));
+    let site = Arc::new(site.with_extensions(plugins, &dir.path().join("themes")));
     let mut failures = Vec::new();
     let mut compared = 0;
-    for case in CASES.lines().filter(|line| !line.starts_with('#')) {
+    for case in cases.lines().filter(|line| !line.starts_with('#')) {
         let [name, state, role, target, body, action, field] =
             case.split('\t').collect::<Vec<_>>()[..]
         else {
@@ -153,7 +169,7 @@ async fn every_save_is_php_s() {
         }
         compared += 1;
         let mut expected = stage.set(state).await;
-        let rows = GOLDEN
+        let rows = golden
             .lines()
             .map(|line| line.split('\t').collect::<Vec<_>>());
         let rows: Vec<Vec<&str>> = rows.filter(|row| row[1] == name).collect();
@@ -220,7 +236,7 @@ async fn every_save_is_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(compared, 100);
+    assert_eq!(compared, count);
 }
 
 /// What `handler` answers `post` over `state`, once every statement short
@@ -435,8 +451,9 @@ async fn a_block_theme_s_screen_takes_no_form() {
     assert_eq!(answer.status(), 501);
 }
 
-/// The class `promo`, which an extension registered.
-struct Promo;
+/// The class `promo`, which an extension registered, and what its
+/// `update()` answers when it has a form.
+struct Promo(Option<Option<Value>>);
 
 impl Dispatch for Promo {
     fn attached(&self, _: &str) -> bool {
@@ -454,17 +471,27 @@ impl Dispatch for Promo {
             id_base: "promo".into(),
             name: "Promo".into(),
             class_name: "widget_promo".into(),
+            description: String::new(),
         })
+    }
+
+    fn widget_forms(&self) -> Vec<hyscribe_model::hooks::ExtWidget> {
+        let own = self.widget_type("promo").filter(|_| self.0.is_some());
+        own.into_iter().collect()
+    }
+
+    fn update_widget(&self, _: &str, _: [Value; 2]) -> Option<Value> {
+        self.0.clone().flatten()
     }
 }
 
-/// An extension's widget has no form to save: saving it is refused, never
-/// answered as saved, while removing it goes through.
+/// An extension's widget without a form is not saved, never answered as
+/// saved, while removing it goes through.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_extension_widget_s_form_is_refused() {
     let _saves = SAVES.lock().await;
     let stage = Stage::new().await;
-    let dispatch: Arc<dyn Dispatch> = Arc::new(Promo);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Promo(None));
     within(Some(dispatch), async {
         let form = "widget-id=promo-2&id_base=promo&sidebar=sidebar-1&widget-promo[2][x]=1";
         let refused = |answer: Result<(), Error>| matches!(answer, Err(Error::Unported(_)));
@@ -479,4 +506,37 @@ async fn an_extension_widget_s_form_is_refused() {
         assert!(acted(&stage, ("-", bytes), save_form).await.is_ok());
     })
     .await;
+}
+
+/// The first save of an extension's widget makes its option as PHP does
+/// when it registers the class; an `update()` that did not run, or answers
+/// neither an instance nor `false`, keeps nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_save_of_an_extension_s_widget_makes_its_option() {
+    let _saves = SAVES.lock().await;
+    let stage = Stage::new().await;
+    let form = "widget-id=promo-2&id_base=promo&sidebar=sidebar-1&widget-promo[2][x]=1";
+    let one = Value::Array(vec![(Key::Int(0), Value::Int(1))]);
+    for (answer, stored) in [
+        (
+            Some(one),
+            Some("a:2:{i:2;a:1:{i:0;i:1;}s:12:\"_multiwidget\";i:1;}"),
+        ),
+        (
+            Some(Value::Bool(false)),
+            Some("a:1:{s:12:\"_multiwidget\";i:1;}"),
+        ),
+        (Some(Value::Int(1)), None),
+        (None, None),
+    ] {
+        let dispatch: Arc<dyn Dispatch> = Arc::new(Promo(Some(answer)));
+        within(Some(dispatch), async {
+            let saved = acted(&stage, ("-", form), save_form).await;
+            assert_eq!(saved.is_ok(), stored.is_some());
+            let options = widgets(&stage.writer).await;
+            let ours = options.get("widget_promo").cloned();
+            assert_eq!(ours, stored.map(|text| text.as_bytes().to_vec()));
+        })
+        .await;
+    }
 }

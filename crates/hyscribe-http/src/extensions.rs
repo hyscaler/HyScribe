@@ -1792,6 +1792,7 @@ impl hyscribe_ext::Site for Live {
             private_pages: self.4.can("read_private_pages", &[]),
         };
         let args = args.clone();
+        let own = self.2.site_handle()?.0;
         let asked: ReadWork<_, _> = Box::new(move |mut read| {
             Box::pin(async move {
                 let per_page = read.get_option("posts_per_page").await?;
@@ -1799,10 +1800,24 @@ impl hyscribe_ext::Site for Live {
                 let tree = read.get_option("category_children").await?;
                 let week = read.get_option("start_of_week").await?.to_int();
                 let per_page = per_page.to_php_string();
-                match query::wp_query(&args, &asker, (&per_page, &sticky, &tree, week)) {
-                    Some(asked) => found_posts(&mut read, asked, deadline).await.map(Some),
-                    None => Ok(None),
+                let registered = |name: &str| match name {
+                    "category" => Some(true),
+                    "post_tag" | "post_format" => Some(false),
+                    name => own.rewriter.taxonomy(name).map(|known| known.hierarchical),
+                };
+                let options = (&per_page[..], &sticky, &tree, week);
+                let Some(mut asked) = query::wp_query(&args, &asker, options, &registered) else {
+                    return Ok(None);
+                };
+                if let Some(tax) = asked.tax.take() {
+                    let held = asked.query.terms.iter().map(|filter| filter.terms.len());
+                    let mut left = query::MAX_TERMS.saturating_sub(held.sum());
+                    match query::terms::looked_up(&mut read, &tax, &mut left).await? {
+                        Some(tests) => asked.query.tax = tests,
+                        None => return Ok(None),
+                    }
                 }
+                found_posts(&mut read, asked, deadline).await.map(Some)
             })
         });
         self.read(asked)

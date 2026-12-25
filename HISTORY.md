@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: More of the hooks, queries and widgets a plugin uses
+
+- `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent
+- The filters `the_author_{$field}` and `get_the_author_{$field}` run, and `reads::the_author_meta()` answers an extension the public fields of an author; the private ones stay refused without their permission
+- `WP_Query` for an extension takes nested groups in `tax_query` and `date_query`, their other operators and comparisons, and `s` without a post type, which searches the types the extension may read; the bounds on clauses, terms and time stay
+- `wp_authenticate_user`, `wp_login_failed`, `login_errors` and `resetpass_form` run on the login screens as sensitive hooks, and none is handed a password
+- The Widgets screen follows `use_widgets_block_editor` and has its accessibility mode. `widgets::register_form` gives an extension's widget its form, which the screen lists, shows and saves
+
 ## 2026-12-25: Bounds and secrets of extension hooks, after a security review
 
 - Extensions that call one another nest at most 8 deep on a thread, and every thread that runs them has the stack for it: before, a few extensions with deep Wasm stacks could overflow a thread's 2 MiB and end the server

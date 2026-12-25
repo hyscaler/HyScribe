@@ -392,15 +392,16 @@ fn the_screens_own_hooks_fire_in_php_s_order() {
     }
 }
 
-/// The block editors fire `enqueue_block_editor_assets` before
-/// `admin_enqueue_scripts`; no other screen does.
+/// The block editors fire `enqueue_block_editor_assets`, then
+/// `enqueue_block_assets`, before `admin_enqueue_scripts`; no other screen
+/// does.
 #[test]
 fn the_block_editors_fire_their_assets_action_first() {
     let order = |fired: &[(String, Value, Vec<Value>)]| {
         fired
             .iter()
             .filter(|(hook, ..)| {
-                hook == "enqueue_block_editor_assets" || hook == "admin_enqueue_scripts"
+                hook.starts_with("enqueue_block_") || hook == "admin_enqueue_scripts"
             })
             .map(|(hook, ..)| hook.clone())
             .collect::<Vec<_>>()
@@ -416,7 +417,11 @@ fn the_block_editors_fire_their_assets_action_first() {
     });
     assert_eq!(
         order(&fired),
-        ["enqueue_block_editor_assets", "admin_enqueue_scripts"]
+        [
+            "enqueue_block_editor_assets",
+            "enqueue_block_assets",
+            "admin_enqueue_scripts"
+        ]
     );
     let given = fired
         .iter()

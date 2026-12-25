@@ -1509,7 +1509,10 @@ fn extension_statuses(shared: &Shared, args: &Value) -> Result<(), SdkError> {
 
 fn query(state: &State, args: &str) -> Result<Found, SdkError> {
     let (site, shared, _) = state.live()?;
-    let args = json(args)?;
+    let mut args = json(args)?;
+    if let Value::Array(entries) = &mut args {
+        name_searched(state, site, entries)?;
+    }
     extension_statuses(&shared, &args)?;
     for post_type in post_types(&args)? {
         state.readable(site, &post_type)?;
@@ -1525,6 +1528,29 @@ fn query(state: &State, args: &str) -> Result<Found, SdkError> {
         .posts
         .retain(|post| state.readable(site, &post.post_type).is_ok());
     Ok(found)
+}
+
+/// Names the post types of a search that names none, `any` in PHP: those not
+/// left out of searches, of them the ones the extension may read, as
+/// `get_post_types()` lists them to it.
+fn name_searched(
+    state: &State,
+    site: &Arc<dyn Site>,
+    entries: &mut Vec<(Key, Value)>,
+) -> Result<(), SdkError> {
+    let given = |name| lookup(entries, name).is_some_and(|value| *value != Value::Null);
+    if !given("s") || given("post_type") {
+        return Ok(());
+    }
+    let searched = Key::String(b"exclude_from_search".to_vec());
+    let filter = Value::Array(vec![(searched, Value::Bool(false))]);
+    let call = ContextCall::Get("get_post_types".into(), vec![filter]);
+    let readable = |post_type: &str| state.readable(site, post_type).is_ok();
+    let types = site.context(&call, &readable).map_err(failed)?;
+    let kind = Key::String(b"post_type".to_vec());
+    entries.retain(|(key, _)| *key != kind);
+    entries.push((kind, types));
+    Ok(())
 }
 
 /// The query variables that take a list of IDs, slugs or terms.
@@ -1555,31 +1581,48 @@ fn query_lists(args: &[(Key, Value)]) -> Result<(), SdkError> {
     for name in QUERY_LISTS {
         lookup(args, name).map_or(Ok(()), |list| long(name, list))?;
     }
+    lookup(args, "tax_query").map_or(Ok(()), |clauses| {
+        each_clause(clauses, &mut |clause| {
+            long("tax_query", &Value::Array(clause.to_vec()))?;
+            let terms = lookup(clause, "terms");
+            terms.map_or(Ok(()), |terms| {
+                long("the terms of a tax_query clause", terms)
+            })
+        })
+    })
+}
+
+/// `check` of `clauses` and of each query and clause nested in it.
+fn each_clause(
+    clauses: &Value,
+    check: &mut dyn FnMut(&[(Key, Value)]) -> Result<(), SdkError>,
+) -> Result<(), SdkError> {
+    let Value::Array(entries) = clauses else {
+        return Ok(());
+    };
+    check(entries)?;
+    let nested = entries.iter().map(|(_, entry)| entry);
+    nested
+        .into_iter()
+        .try_for_each(|entry| each_clause(entry, check))
+}
+
+/// The taxonomies a `tax_query` names at any depth, which the manifest lets
+/// the extension read; a clause of terms names its own.
+fn query_taxonomies(state: &State, args: &[(Key, Value)]) -> Result<(), SdkError> {
     let Some(clauses) = lookup(args, "tax_query") else {
         return Ok(());
     };
-    long("tax_query", clauses)?;
-    for (_, clause) in clauses.as_array().unwrap_or_default() {
-        let terms = lookup(clause.as_array().unwrap_or_default(), "terms");
-        terms.map_or(Ok(()), |terms| {
-            long("the terms of a tax_query clause", terms)
-        })?;
-    }
-    Ok(())
-}
-
-/// The taxonomies a `tax_query` names, which the manifest lets the
-/// extension read.
-fn query_taxonomies(state: &State, args: &[(Key, Value)]) -> Result<(), SdkError> {
-    let clauses = lookup(args, "tax_query").and_then(Value::as_array);
-    for (_, clause) in clauses.unwrap_or_default() {
-        let taxonomy = lookup(clause.as_array().unwrap_or_default(), "taxonomy");
-        if let Some(Value::String(taxonomy)) = taxonomy {
+    each_clause(clauses, &mut |clause| match lookup(clause, "taxonomy") {
+        Some(Value::String(taxonomy)) => {
             let taxonomy = String::from_utf8_lossy(taxonomy);
-            state.grants.read_taxonomy(&taxonomy).map_err(denied)?;
+            state.grants.read_taxonomy(&taxonomy).map_err(denied)
         }
-    }
-    Ok(())
+        None if lookup(clause, "terms").is_none() => Ok(()),
+        _ => Err(SdkError::Invalid(
+            "a tax_query clause names its taxonomy".into(),
+        )),
+    })
 }
 
 fn get_post(state: &State, id: u64) -> Result<Option<Post>, SdkError> {
@@ -1787,7 +1830,25 @@ fn register_widget(
         class_name,
         description,
         render,
+        form: None,
     });
+    Ok(())
+}
+
+/// `widgets.register-form`: the form of a widget the extension registered.
+fn register_widget_form(
+    state: &mut State,
+    (id_base, form, update): (String, u32, u32),
+) -> Result<(), SdkError> {
+    if !state.admit(|grants| grants.widget(&id_base))? {
+        return state.dropped();
+    }
+    let widgets = &mut state.registering()?.widgets;
+    let widget = widgets.iter_mut().find(|w| w.id_base == id_base);
+    let widget = widget.filter(|widget| widget.form.is_none());
+    let widget = widget
+        .ok_or_else(|| SdkError::Invalid(format!("{id_base} is no widget still without a form")))?;
+    widget.form = Some((form, update));
     Ok(())
 }
 
@@ -6503,6 +6564,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "widgets", 8, {
             func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_widget(cx.data_mut(), args)),
+            func_wrap "register-form" => |mut cx: Cx<'_>, args| answer(register_widget_form(cx.data_mut(), args)),
         }),
         interface!(linker, "plugin-templates", 8, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_page_template(cx.data_mut(), args)),

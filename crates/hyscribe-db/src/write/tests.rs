@@ -1995,6 +1995,11 @@ async fn queries_posts_inside_an_action() {
         statuses_out: Some(Vec::new()),
         ..PostQuery::default()
     };
+    let category = hyscribe_model::TermQuery {
+        taxonomy: "category".into(),
+        ..hyscribe_model::TermQuery::default()
+    };
+    assert_eq!(write.term_ids(&category).await.unwrap(), [(1, 1)]);
     let mut ids = async |query: PostQuery| {
         let posts = write.query_posts(&query).await.unwrap();
         posts.iter().map(|post| post.id).collect::<Vec<u64>>()

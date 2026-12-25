@@ -1271,6 +1271,13 @@ impl hyscribe_model::hooks::Dispatch for Request {
         })
     }
 
+    fn block_names(&self) -> Vec<String> {
+        let names = &self.0.extensions.block_names;
+        let mut names: Vec<_> = names.iter().map(|(name, at)| (*at, name.clone())).collect();
+        names.sort();
+        names.into_iter().map(|(_, name)| name).collect()
+    }
+
     fn block_assets(&self, name: &str) -> Option<BlockAssets> {
         if let Some(known) = lock(&self.0.block_assets).get(name) {
             return Some(known.clone());
@@ -1280,15 +1287,24 @@ impl hyscribe_model::hooks::Dispatch for Request {
         let block = extension.block_types.get(n)?;
         let registered = extension.registered.blocks.get(block.index)?;
         let public = extension.folder().join("public");
-        let plan = crate::block_assets::plan(name, &block.metadata, &registered.path, &public);
+        let folder = extension.folder();
+        let block = (&block.metadata, registered.path.as_str());
+        let plan = crate::block_assets::plan(name, block, (folder, &public));
         let site = &self.0.site;
         let slug = extension.slug();
         // A refusal leaves the handle unregistered, which prints nothing.
-        for asset in &plan.assets {
+        for (asset, data) in &plan.assets {
+            // A handle an `.asset.php` names may be another script's, which
+            // keeps its own data.
+            let status = "registered".to_string();
+            let known = crate::site::AssetCall::Is(asset.kind, asset.handle.clone(), status);
+            if matches!(site.asset_call(&known), Ok(Value::Bool(true))) {
+                continue;
+            }
             drop(site.register_asset(slug, asset));
-        }
-        for (kind, handle, key, value) in &plan.data {
-            drop(site.add_asset_data(*kind, handle, (key, value)));
+            if let Some((key, value)) = data {
+                drop(site.add_asset_data(asset.kind, &asset.handle, (key, value)));
+            }
         }
         for module in &plan.modules {
             drop(site.script_module(slug, module));
@@ -1309,14 +1325,39 @@ impl hyscribe_model::hooks::Dispatch for Request {
     }
 
     fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
-        let &(ext, n) = self.0.extensions.widget_names.get(id_base)?;
-        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled());
-        let widget = extension.and_then(|e| e.registered.widgets.get(n))?;
+        let (_, widget) = self.0.own_widget(id_base)?;
         Some(ExtWidget {
             id_base: widget.id_base.clone(),
             name: widget.name.clone(),
             class_name: widget.class_name.clone(),
+            description: widget.description.clone(),
         })
+    }
+
+    fn widget_forms(&self) -> Vec<ExtWidget> {
+        let names = &self.0.extensions.widget_names;
+        let mut names: Vec<_> = names.iter().map(|(name, at)| (*at, name)).collect();
+        names.sort();
+        let has_form = |name: &str| self.0.own_widget(name)?.1.form;
+        let forms = names.iter().filter(|(_, name)| has_form(name).is_some());
+        forms
+            .filter_map(|(_, name)| self.widget_type(name))
+            .collect()
+    }
+
+    fn widget_form(&self, id_base: &str, number: &str, instance: &Value) -> Option<Vec<u8>> {
+        let (ext, widget) = self.0.own_widget(id_base)?;
+        let args = [Value::String(number.into()), instance.clone()];
+        let (form, _) = widget.form?;
+        let printed = self.0.call(ext, form, id_base, &args, Registered::Other)?;
+        printed.as_bytes().map(<[u8]>::to_vec)
+    }
+
+    fn update_widget(&self, id_base: &str, instances: [Value; 2]) -> Option<Value> {
+        let (ext, widget) = self.0.own_widget(id_base)?;
+        let (_, update) = widget.form?;
+        self.0
+            .call(ext, update, id_base, &instances, Registered::Other)
     }
 
     fn theme_callback(&self, number: u32, hook: &str, args: &[Value]) -> Option<Value> {
@@ -1836,6 +1877,14 @@ impl Shared {
             all += lock(ledger).spent.so_far();
         }
         all
+    }
+
+    /// The widget registered last as `id_base` and its extension, one still
+    /// running.
+    fn own_widget(&self, id_base: &str) -> Option<(usize, &crate::extension::Widget)> {
+        let &(ext, n) = self.extensions.widget_names.get(id_base)?;
+        let extension = self.extensions.list.get(ext).filter(|e| !e.disabled())?;
+        Some((ext, extension.registered.widgets.get(n)?))
     }
 
     /// Calls one callback of an extension. None when it was not called (it

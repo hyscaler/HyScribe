@@ -3,7 +3,7 @@
 //! How the query variables are read; the queries' answers are PHP's in
 //! `reference/rest/extension.list`.
 
-use hyscribe_model::{OrderBy, TimeCondition};
+use hyscribe_model::{DateCheck, DateCompare, DateUnit, OrderBy};
 
 use super::*;
 
@@ -18,7 +18,12 @@ fn asked_by(asker: &Asker, args: &str, sticky: &str) -> Option<Asked> {
     let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
     let sticky = hyscribe_phpser::json_decode(sticky.as_bytes()).unwrap();
     let tree = hyscribe_phpser::decode(b"a:2:{i:2;a:1:{i:0;i:5;}i:5;a:1:{i:0;i:7;}}").unwrap();
-    wp_query(&args, asker, (b"10", &sticky, &tree, 1))
+    let registered = |name: &str| match name {
+        "category" => Some(true),
+        "post_tag" | "ext_color" => Some(false),
+        _ => None,
+    };
+    wp_query(&args, asker, (b"10", &sticky, &tree, 1), &registered)
 }
 
 fn asked(args: &str) -> Option<Asked> {
@@ -575,126 +580,87 @@ fn term_lists_as_wp_query_reads_them() {
     assert_eq!(sticky(r#"{"category__not_in":[2]}"#), [5]);
 }
 
-/// `tax_query`: clauses on `term_id`, ANDed; a category's terms bring their
-/// children unless told not to.
+/// The clauses of `cat` and the rest stand beside a `tax_query`, under its
+/// relation when that is `OR`; the clauses at its top make an archive, which
+/// a taxonomy of an extension's reads only of the types named.
 #[test]
-fn a_tax_query_as_wp_tax_query_reads_it() {
-    let terms = |args: &str| query(&format!(r#"{{"tax_query":{args}}}"#)).terms;
-    let clause = |taxonomy: &str, terms: &[u64], exclude| TermFilter {
-        taxonomy: taxonomy.into(),
-        terms: terms.to_vec(),
-        exclude,
+fn a_tax_query_beside_the_other_variables() {
+    let group = |args: &str| asked(args).unwrap().tax.unwrap();
+    let tag = r#"{"taxonomy":"post_tag","terms":[3]}"#;
+    assert_eq!(asked(r#"{"tax_query":[]}"#).unwrap().tax, None);
+    let all = format!(r#"{{"cat":1,"tax_query":[{tag}]}}"#);
+    assert_eq!(group(&all).clauses.len(), 1);
+    assert_eq!(query(&all).terms.len(), 1);
+    let any = format!(r#"{{"cat":1,"tag__not_in":[4],"tax_query":{{"relation":"OR","0":{tag}}}}}"#);
+    assert!(query(&any).terms.is_empty());
+    let any = group(&any);
+    assert!(any.any);
+    let listed = |taxonomy: &str, terms: &[u64], exclude| {
+        Clause::One(terms::Asked::listed(TermFilter {
+            taxonomy: taxonomy.into(),
+            terms: terms.to_vec(),
+            exclude,
+        }))
     };
-    let kept = r#"[{"taxonomy":"category","terms":[2],"include_children":0}]"#;
-    assert_eq!(terms(kept), [clause("category", &[2], false)]);
-    let tree = r#"[{"taxonomy":"category","terms":2,"field":"term_id","operator":"IN"}]"#;
-    assert_eq!(terms(tree), [clause("category", &[2, 5, 7], false)]);
-    let out = r#"{"relation":"and","a":{"taxonomy":"post_tag","terms":["3"],"operator":"NOT IN"},
-        "b":{"taxonomy":"ext_color","terms":[9],"include_children":false}}"#;
-    assert_eq!(
-        terms(out),
-        [
-            clause("post_tag", &[3], true),
-            clause("ext_color", &[9], false)
-        ]
-    );
-    assert!(terms("[]").is_empty());
-    let single = r#"{"relation":"OR","a":{"taxonomy":"post_tag","terms":[3]}}"#;
-    assert_eq!(terms(single), [clause("post_tag", &[3], false)]);
-    let sticky = |args: &str| asked_by(&VISITOR, args, "[5]").unwrap().query.sticky;
-    assert_eq!(
-        sticky(&format!(r#"{{"tax_query":{kept}}}"#)),
-        Vec::<u64>::new()
-    );
-    let not_in = r#"[{"taxonomy":"post_tag","terms":[3],"operator":"NOT IN"}]"#;
-    assert_eq!(sticky(&format!(r#"{{"tax_query":{not_in}}}"#)), [5]);
-    for other in [
-        "1",
-        r#"[1]"#,
-        r#"[{"terms":[1]}]"#,
-        r#"[{"taxonomy":["category"],"terms":[1]}]"#,
-        r#"[{"taxonomy":"category","terms":[1],"field":"slug"}]"#,
-        r#"[{"taxonomy":"category","terms":[1],"operator":"AND"}]"#,
-        r#"[{"taxonomy":"ext_color","terms":[1],"operator":"NOT IN","include_children":false}]"#,
-        r#"[{"taxonomy":"ext_color","terms":[1]}]"#,
-        r#"[{"taxonomy":"category"}]"#,
-        r#"[{"taxonomy":"category","terms":[]}]"#,
-        r#"[{"taxonomy":"category","terms":[0]}]"#,
-        r#"[{"taxonomy":"category","terms":[-3]}]"#,
-        r#"{"relation":"OR","a":{"taxonomy":"post_tag","terms":[3]},"b":{"taxonomy":"post_tag","terms":[4]}}"#,
-    ] {
-        assert_eq!(
-            asked(&format!(r#"{{"tax_query":{other}}}"#)),
-            None,
-            "{other}"
-        );
-    }
-    let long: Vec<String> = (1..=hyscribe_ext::MAX_QUERY_LIST + 1)
-        .map(|n| n.to_string())
-        .collect();
-    let terms = format!(
-        r#"[{{"taxonomy":"category","terms":[{}]}}]"#,
-        long.join(",")
-    );
-    assert_eq!(asked(&format!(r#"{{"tax_query":{terms}}}"#)), None);
-    let clauses = vec![r#"{"taxonomy":"post_tag","terms":[1]}"#; hyscribe_ext::MAX_QUERY_LIST + 1];
-    let clauses = format!("[{}]", clauses.join(","));
-    assert_eq!(asked(&format!(r#"{{"tax_query":{clauses}}}"#)), None);
+    assert_eq!(any.clauses.len(), 3);
+    assert_eq!(any.clauses.get(1), Some(&listed("category", &[1], false)));
+    assert_eq!(any.clauses.get(2), Some(&listed("post_tag", &[4], true)));
+
+    let sticky = |clauses: &str, kind: &str| {
+        let args = format!(r#"{{"tax_query":[{clauses}]{kind}}}"#);
+        asked_by(&VISITOR, &args, "[5]").map(|asked| asked.query.sticky)
+    };
+    assert_eq!(sticky(tag, ""), Some(Vec::new()));
+    let out = r#"{"taxonomy":"ext_color","terms":[3],"operator":"NOT IN"}"#;
+    assert_eq!(sticky(out, ""), Some(vec![5]));
+    assert_eq!(sticky(&format!("[{tag}]"), ""), Some(vec![5]));
+    let own = r#"{"taxonomy":"ext_color","terms":[3]}"#;
+    assert_eq!(sticky(own, ""), None);
+    assert_eq!(sticky(own, r#","post_type":"""#), None);
+    assert!(sticky(own, r#","post_type":"post""#).is_some());
+    assert!(sticky(&format!("[{own}]"), "").is_some());
+    assert_eq!(sticky("1", ""), Some(vec![5]));
+    assert_eq!(asked(r#"{"tax_query":[{"terms":[1]}]}"#), None);
 }
 
 /// A query holds at most eight term clauses, however they are asked for.
 #[test]
 fn term_clauses_are_bounded() {
-    let tags = |n: usize| {
-        let clause = r#"{"taxonomy":"post_tag","terms":[3]}"#;
-        format!(r#"{{"tax_query":[{}]}}"#, vec![clause; n].join(","))
-    };
-    assert_eq!(query(&tags(MAX_TERM_CLAUSES)).terms.len(), MAX_TERM_CLAUSES);
-    assert_eq!(asked(&tags(MAX_TERM_CLAUSES + 1)), None);
+    let clauses = |n: usize| vec![r#"{"taxonomy":"post_tag","terms":[3]}"#; n].join(",");
+    let tags = |n: usize| asked(&format!(r#"{{"tax_query":[{}]}}"#, clauses(n)));
+    assert!(tags(MAX_TERM_CLAUSES).is_some());
+    assert_eq!(tags(MAX_TERM_CLAUSES + 1), None);
     // `cat`, `tag_id` and the four lists count with the clauses.
-    let mixed = |last: &str| {
-        format!(
-            r#"{{"cat":"1","tag_id":3,"category__in":[2],"category__not_in":[3],
-            "tag__in":[4],"tag__not_in":[5],"tax_query":[{last}]}}"#
-        )
-    };
-    let two = r#"{"taxonomy":"post_tag","terms":[6]},{"taxonomy":"post_tag","terms":[7]}"#;
-    assert_eq!(query(&mixed(two)).terms.len(), MAX_TERM_CLAUSES);
-    let three = format!(r#"{two},{{"taxonomy":"post_tag","terms":[8]}}"#);
-    assert_eq!(asked(&mixed(&three)), None);
+    for relation in ["AND", "OR"] {
+        let mixed = |n: usize| {
+            asked(&format!(
+                r#"{{"cat":"1","tag_id":3,"category__in":[2],"category__not_in":[3],
+                "tag__in":[4],"tag__not_in":[5],
+                "tax_query":{{"relation":"{relation}","0":[{}]}}}}"#,
+                clauses(n)
+            ))
+        };
+        assert!(mixed(2).is_some());
+        assert_eq!(mixed(3), None);
+    }
 }
 
-/// The terms of all the clauses together are at most 256, as the statement
-/// holds them all.
+/// The terms of the lists together are at most 256; those of a `tax_query`
+/// are counted with them as they are looked up.
 #[test]
-fn terms_of_all_clauses_are_bounded() {
-    let list = |from: usize, n: usize| {
-        let ids: Vec<String> = (from..from + n).map(|id| id.to_string()).collect();
-        format!(r#"{{"taxonomy":"post_tag","terms":[{}]}}"#, ids.join(","))
-    };
-    let both = |first: usize, second: usize| {
-        let (one, two) = (list(10, first), list(1000, second));
-        format!(r#"{{"tax_query":[{one},{two}]}}"#)
-    };
-    let held = |args: &str| {
-        query(args)
-            .terms
-            .iter()
-            .map(|f| f.terms.len())
-            .sum::<usize>()
-    };
-    assert_eq!(held(&both(100, MAX_TERMS - 100)), MAX_TERMS);
-    assert_eq!(asked(&both(100, MAX_TERMS - 99)), None);
-    // A category's children are terms of the statement too.
+fn listed_terms_are_bounded() {
     let ids: Vec<String> = (10..10 + MAX_TERMS - 1).map(|id| id.to_string()).collect();
+    let (one, two) = ids.split_at(100);
     let args = |category: u32| {
-        format!(
-            r#"{{"tax_query":[{{"taxonomy":"post_tag","terms":[{}]}},{{"taxonomy":"category","terms":[{category}]}}]}}"#,
-            ids.join(",")
-        )
+        asked(&format!(
+            r#"{{"tag__in":[{}],"tag__not_in":[{}],"cat":{category}}}"#,
+            one.join(","),
+            two.join(",")
+        ))
     };
-    assert_eq!(held(&args(1)), MAX_TERMS);
-    assert_eq!(asked(&args(2)), None);
+    assert!(args(1).is_some());
+    // A category's children are terms of the statement too.
+    assert_eq!(args(2), None);
 }
 
 /// `p`: a single post, which neither pages nor sticks, and for which a
@@ -810,15 +776,15 @@ fn a_search_as_wp_query_reads_it() {
 /// `date_query` is read by its own module; here it is a variable of a query.
 #[test]
 fn a_date_query_is_a_variable() {
-    let dated = query(r#"{"date_query":{"year":2024,"week":3}}"#);
-    assert_eq!(dated.year, Some(2024));
-    assert_eq!(
-        dated.time,
-        [TimeCondition::Week {
-            week: 3,
-            start_of_week: 1
-        }]
-    );
+    let dated = query(r#"{"date_query":{"week":3}}"#).dates.unwrap();
+    let Some(Clause::Group(clause)) = dated.clauses.first() else {
+        panic!("a clause of a date_query is a group");
+    };
+    let Some(Clause::One(test)) = clause.clauses.first() else {
+        panic!("a condition of a clause is one");
+    };
+    let third = DateCompare::One(hyscribe_model::Comparison::Equal, 3);
+    assert_eq!(test.check, DateCheck::Part(DateUnit::Week(1), third));
     assert_eq!(asked(r#"{"date_query":{"before":"yesterday"}}"#), None);
     // A dated list is still a home list, whose sticky posts come first.
     let sticky = asked_by(&VISITOR, r#"{"date_query":{"year":2024}}"#, "[5]");

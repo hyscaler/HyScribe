@@ -158,7 +158,7 @@ async fn a_check_in_the_forms_is_php_s() {
         '4102444800:$generic$Yu79T6tn6ak4fFir9NQwWuuq_AgGQlEIAtzovkd_' WHERE ID = 1";
     let reset = format!(
         "hyscribe-resetpass-{}=admin%3Afreshkey0123456789AB",
-        hyscribe_auth::md5(b"http://127.0.0.1:8081")
+        hyscribe_phpser::md5(b"http://127.0.0.1:8081")
     );
     let mut seen = 0;
     for line in GOLDEN.lines() {

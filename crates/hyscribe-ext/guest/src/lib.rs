@@ -265,6 +265,8 @@ hyscribe_sdk::callbacks! {
         LifeShutdown0 => life_shutdown0,
         Users => users_round,
         WidgetRender => widget_render,
+        WidgetForm => widget_form,
+        WidgetUpdate => widget_update,
         PageTemplate => page_template,
         TemplateInclude => template_include,
         PartRound => part_round,
@@ -5946,6 +5948,74 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             ("no_user", reads::get_user_meta(999, "description")),
             ("no_author", meta("ext_title", 999)),
         ],
+        "queries" => vec![
+            ("tax_any", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"category","terms":[812]},"1":{"taxonomy":"post_tag","terms":[822]}}}"#)),
+            ("tax_any_low", found_ids(r#"{"tax_query":{"relation":"or","0":{"taxonomy":"category","terms":[1]},"1":{"taxonomy":"post_tag","terms":[821]}}}"#)),
+            ("tax_nested", found_ids(r#"{"tax_query":[{"taxonomy":"category","terms":[811]},{"relation":"OR","0":{"taxonomy":"post_tag","terms":[821]},"1":{"taxonomy":"post_tag","terms":[822]}}]}"#)),
+            ("tax_nested_out", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"category","terms":[1]},"1":[{"taxonomy":"category","terms":[811]},{"taxonomy":"post_tag","terms":[821],"operator":"NOT IN"}]}}"#)),
+            ("tax_nested_one", found_ids(r#"{"tax_query":[[{"taxonomy":"category","terms":[811]}]]}"#)),
+            ("tax_slug", found_ids(r#"{"tax_query":[{"taxonomy":"category","field":"slug","terms":"uncategorized"}]}"#)),
+            ("tax_slugs", found_ids(r#"{"tax_query":[{"taxonomy":"category","field":"slug","terms":["uncategorized","nope"]}]}"#)),
+            ("tax_slug_none", found_ids(r#"{"tax_query":[{"taxonomy":"category","field":"slug","terms":["nope"]}]}"#)),
+            ("tax_slug_out", found_ids(r#"{"tax_query":[{"taxonomy":"category","field":"slug","terms":["nope"],"operator":"NOT IN"}]}"#)),
+            ("tax_slug_out_any", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"category","field":"slug","terms":["nope"],"operator":"NOT IN"},"1":{"taxonomy":"post_tag","terms":[821]}}}"#)),
+            ("tax_name", found_ids(r#"{"tax_query":[{"taxonomy":"category","field":"name","terms":"Uncategorized"}]}"#)),
+            ("tax_tt", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","field":"term_taxonomy_id","terms":[821,822]}]}"#)),
+            ("tax_and", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[821,822],"operator":"AND"}]}"#)),
+            ("tax_and_one", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[821],"operator":"AND"}]}"#)),
+            ("tax_and_none", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[821,999],"operator":"AND"}]}"#)),
+            ("tax_and_tree", found_ids(r#"{"tax_query":[{"taxonomy":"category","terms":[811],"operator":"AND"}]}"#)),
+            ("tax_and_flat", found_ids(r#"{"tax_query":[{"taxonomy":"category","terms":[811],"operator":"AND","include_children":false}]}"#)),
+            ("tax_exists", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","operator":"EXISTS"}]}"#)),
+            ("tax_missing", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","operator":"NOT EXISTS"}]}"#)),
+            ("tax_exists_any", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","operator":"EXISTS"},"1":{"taxonomy":"category","terms":[1]}}}"#)),
+            ("tax_empty", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[]}]}"#)),
+            ("tax_empty_out", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[],"operator":"NOT IN"}]}"#)),
+            ("tax_empty_and", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[],"operator":"AND"}]}"#)),
+            ("tax_empty_any", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[],"operator":"NOT IN"},"1":{"taxonomy":"post_tag","terms":[821]}}}"#)),
+            ("tax_zero", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[0]}]}"#)),
+            ("tax_negative", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[-821]}]}"#)),
+            ("tax_out_missing", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[999],"operator":"NOT IN"},"1":{"taxonomy":"post_tag","terms":[821]}}}"#)),
+            ("tax_own", found_ids(r#"{"tax_query":[{"taxonomy":"ext_kind","terms":[1],"operator":"NOT IN"}],"post_type":"post"}"#)),
+            ("tax_own_missing", found_ids(r#"{"tax_query":[{"taxonomy":"ext_cat","operator":"NOT EXISTS"}],"post_type":"post"}"#)),
+            ("tax_or_cat", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[821]}},"cat":1}"#)),
+            ("tax_or_lists", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[821]}},"category__not_in":[811]}"#)),
+            ("date_after", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":"2026-11-02"}}"#)),
+            ("date_after_in", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":"2026-11-02","inclusive":true}}"#)),
+            ("date_before", found_ids(r#"{"post_type":["post","page"],"date_query":{"before":"2026-11-04"}}"#)),
+            ("date_before_in", found_ids(r#"{"post_type":["post","page"],"date_query":{"before":"2026-11-04","inclusive":true}}"#)),
+            ("date_between", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":"2026-11-02 10:00:00","before":"2026-11-02 12:00:00","inclusive":true}}"#)),
+            ("date_after_time", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":"2026-11-02 10:30"}}"#)),
+            ("date_after_month", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":"2026-10"}}"#)),
+            ("date_after_year", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":2025}}"#)),
+            ("date_before_month", found_ids(r#"{"post_type":["post","page"],"date_query":{"before":"2026-11","inclusive":true}}"#)),
+            ("date_after_list", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":{"year":2026,"month":11,"day":2}}}"#)),
+            ("date_before_list", found_ids(r#"{"post_type":["post","page"],"date_query":{"before":{"year":2026,"month":11,"day":2,"hour":11},"inclusive":true}}"#)),
+            ("date_any", found_ids(r#"{"post_type":["post","page"],"date_query":{"relation":"OR","0":{"day":2},"1":{"day":4}}}"#)),
+            ("date_nested", found_ids(r#"{"post_type":["post","page"],"date_query":[{"month":11},{"relation":"OR","0":{"hour":11},"1":{"hour":12}}]}"#)),
+            ("date_inherits", found_ids(r#"{"post_type":["post","page"],"date_query":{"relation":"OR","0":{"day":2},"1":[{"hour":10},{"minute":0}]}}"#)),
+            ("date_more", found_ids(r#"{"post_type":["post","page"],"date_query":{"day":2,"compare":">"}}"#)),
+            ("date_not", found_ids(r#"{"post_type":["post","page"],"date_query":{"day":2,"compare":"!="}}"#)),
+            ("date_least", found_ids(r#"{"post_type":["post","page"],"date_query":{"compare":">=","0":{"hour":11}}}"#)),
+            ("date_in", found_ids(r#"{"post_type":["post","page"],"date_query":{"day":[2,4],"compare":"IN"}}"#)),
+            ("date_not_in", found_ids(r#"{"post_type":["post","page"],"date_query":{"day":[2,4],"compare":"NOT IN"}}"#)),
+            ("date_range", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":[9,11],"compare":"BETWEEN"}}"#)),
+            ("date_not_range", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":[9,11],"compare":"NOT BETWEEN"}}"#)),
+            ("date_clock", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":10,"minute":30,"compare":">"}}"#)),
+            ("date_clock_under", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":11,"minute":0,"second":0,"compare":"<="}}"#)),
+            ("date_clock_in", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":[10,11],"minute":[0],"compare":"IN"}}"#)),
+            ("date_weekday", found_ids(r#"{"post_type":["post","page"],"date_query":{"dayofweek":2}}"#)),
+            ("date_weekday_iso", found_ids(r#"{"post_type":["post","page"],"date_query":{"dayofweek_iso":[1,2],"compare":"IN"}}"#)),
+            ("date_yearday", found_ids(r#"{"post_type":["post","page"],"date_query":{"dayofyear":[300,307],"compare":"BETWEEN"}}"#)),
+            ("date_monthnum", found_ids(r#"{"post_type":["post","page"],"date_query":{"monthnum":11,"day":2}}"#)),
+            ("date_w", found_ids(r#"{"post_type":["post","page"],"date_query":{"w":45,"compare":"<"}}"#)),
+            ("date_column", found_ids(r#"{"post_type":["post","page"],"date_query":{"column":"post_modified","after":"2026-11-02"}}"#)),
+            ("date_columns", found_ids(r#"{"post_type":["post","page"],"date_query":{"column":"post_date_gmt","0":{"day":2},"1":{"column":"post_modified_gmt","hour":10}}}"#)),
+            ("date_never", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":10,"second":5}}"#)),
+            ("search_types", found_ids(r#"{"s":"words"}"#)),
+            ("search_none", found_ids(r#"{"s":"nothing to find"}"#)),
+            ("search_dated", found_ids(r#"{"s":"words","date_query":{"after":"2026-11-02 10:30"}}"#)),
+        ],
         "authors" => {
             let printed = |field, user| read_text(reads::the_author_meta(field, user));
             vec![
@@ -6871,6 +6941,7 @@ fn widget_and_template() -> Result<(), SdkError> {
         "A widget of the test extension",
         Cb::WidgetRender,
     )?;
+    widgets::register_form("ext_widget", Cb::WidgetForm, Cb::WidgetUpdate)?;
     plugin_templates::add("templates/ext-archive.php", Cb::PageTemplate)
 }
 
@@ -6897,6 +6968,10 @@ fn probe(mode: &str) -> String {
                 steps.push(register(&format!("ext_w{n}"), "n"));
             }
             steps.push(register("ext_w16", "n"));
+            for base in ["ext_other", "ext_w16", "ext_widget"] {
+                let answer = widgets::register_form(base, Cb::WidgetForm, Cb::WidgetUpdate);
+                steps.push(format!("{answer:?}"));
+            }
         }
         _ => {
             steps.push(add("../x.php"));
@@ -6938,6 +7013,31 @@ fn widget_render(args: Vec<Value>) -> Answer {
     };
     let [wrappers, instance] = [0, 1].map(|n| json(args.get(n)));
     text(format!("<b class=\"ext-widget\">{wrappers}|{instance}</b>"))
+}
+
+/// `WP_Widget::form( $instance )`: a title field.
+fn widget_form(args: Vec<Value>) -> Answer {
+    let number = first(&args);
+    let title = json_field(&json_of(args.get(1)), "title").unwrap_or_default();
+    let id = widgets::field_id("ext_widget", &number, "title");
+    let name = widgets::field_name("ext_widget", &number, "title");
+    let title = format::esc_attr(&title);
+    text(format!(
+        "<p><label for=\"{id}\">Title:</label> <input class=\"widefat\" id=\"{id}\" name=\"{name}\" type=\"text\" value=\"{title}\"></p>"
+    ))
+}
+
+/// `WP_Widget::update( $new_instance, $old_instance )`: the title as text
+/// and the one before, `refuse` keeping the instance as it was.
+fn widget_update(args: Vec<Value>) -> Answer {
+    let [new, old] =
+        [0, 1].map(|n| json_field(&json_of(args.get(n)), "title").unwrap_or_default());
+    if new == "refuse" {
+        return Ok(Value::Bool(false));
+    }
+    let title = format::wp_strip_all_tags(&new, false).map_err(|err| format!("{err:?}"))?;
+    let [title, was] = [title, old].map(|text| json::string(&text));
+    Ok(Value::Json(json::object(&[("title", &title), ("was", &was)])))
 }
 
 /// A template of the package: the theme's header and footer around a mark
@@ -7518,6 +7618,7 @@ fn late(_: Vec<Value>) -> Answer {
         &admin::add_settings_section("x", "X", None, "ext"),
         &admin::add_settings_field("x", "X", Cb::Field, "ext", "x", "{}"),
         &widgets::register("ext_widget", "W", "c", "d", Cb::WidgetRender),
+        &widgets::register_form("ext_widget", Cb::WidgetForm, Cb::WidgetUpdate),
         &plugin_templates::add("templates/ext-archive.php", Cb::PageTemplate),
         &hyscribe_sdk::block_templates::unregister("hyscribe-test//ext-landing"),
     ])
@@ -8387,6 +8488,19 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(
             r#"{"tax_query":[{"taxonomy":"secret_tax","terms":[1]},"x"]}"#,
         )),
+        &ids(raw_query::posts(
+            r#"{"tax_query":[[{"taxonomy":"category"},[{"taxonomy":"secret_tax"}]]]}"#,
+        )),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[[{{"taxonomy":"category","terms":[{}1]}}]]}}"#,
+            "1,".repeat(256)
+        ))),
+        &ids(raw_query::posts(r#"{"tax_query":[[{"terms":[1]}]]}"#)),
+        &ids(raw_query::posts(r#"{"tax_query":[{"taxonomy":1}]}"#)),
+        &ids(raw_query::posts(r#"{"s":"x"}"#)),
+        &ids(raw_query::posts(r#"{"s":"x","post_type":null}"#)),
+        &ids(raw_query::posts(r#"{"s":"x","post_type":"post"}"#)),
+        &ids(raw_query::posts(r#"{"s":null}"#)),
         &ids(raw_query::posts(r#"{"time":1}"#)),
         &post(1),
         &post(3),
@@ -9961,6 +10075,7 @@ impl Plugin for Guest {
         blocks::register("blocks/single", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/live", Some(Cb::Live.into())).map_err(why)?;
         blocks::register("blocks/assets", None).map_err(why)?;
+        blocks::register("blocks/data", None).map_err(why)?;
         hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
         hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
         let name = "hooked_block_hyscribe-test/hooked";

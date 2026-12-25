@@ -69,8 +69,8 @@
  *   with dependencies, fetch priorities and versions, a classic script
  *   naming some in `module_dependencies`, and enqueues them and one of
  *   core's (SDK 0.9)
- * - while it is `blockassets`, a block type from a `block.json` that names
- *   its files, `enqueue_block_assets`, `wp_enqueue_scripts` and
+ * - while it is `blockassets`, two block types from a `block.json` that names
+ *   its files, one with an `.asset.php` beside each script, `enqueue_block_assets`, `wp_enqueue_scripts` and
  *   `pre_render_block` callbacks (block assets)
  * - `ext_ctx=names` prints what the conditional tags naming a post or a
  *   term answer, a line each
@@ -2105,6 +2105,7 @@ add_action(
 if ( 'blockassets' === get_option( 'ext_hooks' ) ) {
 	$hyscribe_test_register_assets = function () {
 		register_block_type( __DIR__ . '/blocks/assets' );
+		register_block_type( __DIR__ . '/blocks/data' );
 	};
 	if ( did_action( 'init' ) ) {
 		$hyscribe_test_register_assets();
@@ -4058,6 +4059,24 @@ class Hyscribe_Test_Widget extends WP_Widget {
 		$keys = array_flip( array( 'before_widget', 'after_widget', 'before_title', 'after_title', 'widget_id', 'widget_name' ) );
 		echo '<b class="ext-widget">' . wp_json_encode( array_intersect_key( $args, $keys ) ) . '|' . wp_json_encode( $instance ) . '</b>';
 	}
+
+	// Its form (widgets::register_form): a title, which `update()` keeps as
+	// text beside the one before; `refuse` keeps the instance as it was.
+	public function form( $instance ) {
+		$title = $instance['title'] ?? '';
+		echo '<p><label for="' . esc_attr( $this->get_field_id( 'title' ) ) . '">Title:</label> <input class="widefat" id="' . esc_attr( $this->get_field_id( 'title' ) ) . '" name="' . esc_attr( $this->get_field_name( 'title' ) ) . '" type="text" value="' . esc_attr( $title ) . '"></p>';
+	}
+
+	public function update( $new_instance, $old_instance ) {
+		$title = $new_instance['title'] ?? '';
+		if ( 'refuse' === $title ) {
+			return false;
+		}
+		return array(
+			'title' => wp_strip_all_tags( $title ),
+			'was'   => $old_instance['title'] ?? '',
+		);
+	}
 }
 
 add_action(
@@ -5247,6 +5266,78 @@ function hyscribe_test_reads( $group ) {
 						'date_query' => array( 'year' => 2025 ),
 					)
 				),
+			);
+		case 'queries':
+			$found = function ( $args ) {
+				return hyscribe_test_ids( json_decode( $args, true ) );
+			};
+			return array(
+				'tax_any' => $found( '{"tax_query":{"relation":"OR","0":{"taxonomy":"category","terms":[812]},"1":{"taxonomy":"post_tag","terms":[822]}}}' ),
+				'tax_any_low' => $found( '{"tax_query":{"relation":"or","0":{"taxonomy":"category","terms":[1]},"1":{"taxonomy":"post_tag","terms":[821]}}}' ),
+				'tax_nested' => $found( '{"tax_query":[{"taxonomy":"category","terms":[811]},{"relation":"OR","0":{"taxonomy":"post_tag","terms":[821]},"1":{"taxonomy":"post_tag","terms":[822]}}]}' ),
+				'tax_nested_out' => $found( '{"tax_query":{"relation":"OR","0":{"taxonomy":"category","terms":[1]},"1":[{"taxonomy":"category","terms":[811]},{"taxonomy":"post_tag","terms":[821],"operator":"NOT IN"}]}}' ),
+				'tax_nested_one' => $found( '{"tax_query":[[{"taxonomy":"category","terms":[811]}]]}' ),
+				'tax_slug' => $found( '{"tax_query":[{"taxonomy":"category","field":"slug","terms":"uncategorized"}]}' ),
+				'tax_slugs' => $found( '{"tax_query":[{"taxonomy":"category","field":"slug","terms":["uncategorized","nope"]}]}' ),
+				'tax_slug_none' => $found( '{"tax_query":[{"taxonomy":"category","field":"slug","terms":["nope"]}]}' ),
+				'tax_slug_out' => $found( '{"tax_query":[{"taxonomy":"category","field":"slug","terms":["nope"],"operator":"NOT IN"}]}' ),
+				'tax_slug_out_any' => $found( '{"tax_query":{"relation":"OR","0":{"taxonomy":"category","field":"slug","terms":["nope"],"operator":"NOT IN"},"1":{"taxonomy":"post_tag","terms":[821]}}}' ),
+				'tax_name' => $found( '{"tax_query":[{"taxonomy":"category","field":"name","terms":"Uncategorized"}]}' ),
+				'tax_tt' => $found( '{"tax_query":[{"taxonomy":"post_tag","field":"term_taxonomy_id","terms":[821,822]}]}' ),
+				'tax_and' => $found( '{"tax_query":[{"taxonomy":"post_tag","terms":[821,822],"operator":"AND"}]}' ),
+				'tax_and_one' => $found( '{"tax_query":[{"taxonomy":"post_tag","terms":[821],"operator":"AND"}]}' ),
+				'tax_and_none' => $found( '{"tax_query":[{"taxonomy":"post_tag","terms":[821,999],"operator":"AND"}]}' ),
+				'tax_and_tree' => $found( '{"tax_query":[{"taxonomy":"category","terms":[811],"operator":"AND"}]}' ),
+				'tax_and_flat' => $found( '{"tax_query":[{"taxonomy":"category","terms":[811],"operator":"AND","include_children":false}]}' ),
+				'tax_exists' => $found( '{"tax_query":[{"taxonomy":"post_tag","operator":"EXISTS"}]}' ),
+				'tax_missing' => $found( '{"tax_query":[{"taxonomy":"post_tag","operator":"NOT EXISTS"}]}' ),
+				'tax_exists_any' => $found( '{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","operator":"EXISTS"},"1":{"taxonomy":"category","terms":[1]}}}' ),
+				'tax_empty' => $found( '{"tax_query":[{"taxonomy":"post_tag","terms":[]}]}' ),
+				'tax_empty_out' => $found( '{"tax_query":[{"taxonomy":"post_tag","terms":[],"operator":"NOT IN"}]}' ),
+				'tax_empty_and' => $found( '{"tax_query":[{"taxonomy":"post_tag","terms":[],"operator":"AND"}]}' ),
+				'tax_empty_any' => $found( '{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[],"operator":"NOT IN"},"1":{"taxonomy":"post_tag","terms":[821]}}}' ),
+				'tax_zero' => $found( '{"tax_query":[{"taxonomy":"post_tag","terms":[0]}]}' ),
+				'tax_negative' => $found( '{"tax_query":[{"taxonomy":"post_tag","terms":[-821]}]}' ),
+				'tax_out_missing' => $found( '{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[999],"operator":"NOT IN"},"1":{"taxonomy":"post_tag","terms":[821]}}}' ),
+				'tax_own' => $found( '{"tax_query":[{"taxonomy":"ext_kind","terms":[1],"operator":"NOT IN"}],"post_type":"post"}' ),
+				'tax_own_missing' => $found( '{"tax_query":[{"taxonomy":"ext_cat","operator":"NOT EXISTS"}],"post_type":"post"}' ),
+				'tax_or_cat' => $found( '{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[821]}},"cat":1}' ),
+				'tax_or_lists' => $found( '{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[821]}},"category__not_in":[811]}' ),
+				'date_after' => $found( '{"post_type":["post","page"],"date_query":{"after":"2026-11-02"}}' ),
+				'date_after_in' => $found( '{"post_type":["post","page"],"date_query":{"after":"2026-11-02","inclusive":true}}' ),
+				'date_before' => $found( '{"post_type":["post","page"],"date_query":{"before":"2026-11-04"}}' ),
+				'date_before_in' => $found( '{"post_type":["post","page"],"date_query":{"before":"2026-11-04","inclusive":true}}' ),
+				'date_between' => $found( '{"post_type":["post","page"],"date_query":{"after":"2026-11-02 10:00:00","before":"2026-11-02 12:00:00","inclusive":true}}' ),
+				'date_after_time' => $found( '{"post_type":["post","page"],"date_query":{"after":"2026-11-02 10:30"}}' ),
+				'date_after_month' => $found( '{"post_type":["post","page"],"date_query":{"after":"2026-10"}}' ),
+				'date_after_year' => $found( '{"post_type":["post","page"],"date_query":{"after":2025}}' ),
+				'date_before_month' => $found( '{"post_type":["post","page"],"date_query":{"before":"2026-11","inclusive":true}}' ),
+				'date_after_list' => $found( '{"post_type":["post","page"],"date_query":{"after":{"year":2026,"month":11,"day":2}}}' ),
+				'date_before_list' => $found( '{"post_type":["post","page"],"date_query":{"before":{"year":2026,"month":11,"day":2,"hour":11},"inclusive":true}}' ),
+				'date_any' => $found( '{"post_type":["post","page"],"date_query":{"relation":"OR","0":{"day":2},"1":{"day":4}}}' ),
+				'date_nested' => $found( '{"post_type":["post","page"],"date_query":[{"month":11},{"relation":"OR","0":{"hour":11},"1":{"hour":12}}]}' ),
+				'date_inherits' => $found( '{"post_type":["post","page"],"date_query":{"relation":"OR","0":{"day":2},"1":[{"hour":10},{"minute":0}]}}' ),
+				'date_more' => $found( '{"post_type":["post","page"],"date_query":{"day":2,"compare":">"}}' ),
+				'date_not' => $found( '{"post_type":["post","page"],"date_query":{"day":2,"compare":"!="}}' ),
+				'date_least' => $found( '{"post_type":["post","page"],"date_query":{"compare":">=","0":{"hour":11}}}' ),
+				'date_in' => $found( '{"post_type":["post","page"],"date_query":{"day":[2,4],"compare":"IN"}}' ),
+				'date_not_in' => $found( '{"post_type":["post","page"],"date_query":{"day":[2,4],"compare":"NOT IN"}}' ),
+				'date_range' => $found( '{"post_type":["post","page"],"date_query":{"hour":[9,11],"compare":"BETWEEN"}}' ),
+				'date_not_range' => $found( '{"post_type":["post","page"],"date_query":{"hour":[9,11],"compare":"NOT BETWEEN"}}' ),
+				'date_clock' => $found( '{"post_type":["post","page"],"date_query":{"hour":10,"minute":30,"compare":">"}}' ),
+				'date_clock_under' => $found( '{"post_type":["post","page"],"date_query":{"hour":11,"minute":0,"second":0,"compare":"<="}}' ),
+				'date_clock_in' => $found( '{"post_type":["post","page"],"date_query":{"hour":[10,11],"minute":[0],"compare":"IN"}}' ),
+				'date_weekday' => $found( '{"post_type":["post","page"],"date_query":{"dayofweek":2}}' ),
+				'date_weekday_iso' => $found( '{"post_type":["post","page"],"date_query":{"dayofweek_iso":[1,2],"compare":"IN"}}' ),
+				'date_yearday' => $found( '{"post_type":["post","page"],"date_query":{"dayofyear":[300,307],"compare":"BETWEEN"}}' ),
+				'date_monthnum' => $found( '{"post_type":["post","page"],"date_query":{"monthnum":11,"day":2}}' ),
+				'date_w' => $found( '{"post_type":["post","page"],"date_query":{"w":45,"compare":"<"}}' ),
+				'date_column' => $found( '{"post_type":["post","page"],"date_query":{"column":"post_modified","after":"2026-11-02"}}' ),
+				'date_columns' => $found( '{"post_type":["post","page"],"date_query":{"column":"post_date_gmt","0":{"day":2},"1":{"column":"post_modified_gmt","hour":10}}}' ),
+				'date_never' => $found( '{"post_type":["post","page"],"date_query":{"hour":10,"second":5}}' ),
+				'search_types' => $found( '{"s":"words"}' ),
+				'search_none' => $found( '{"s":"nothing to find"}' ),
+				'search_dated' => $found( '{"s":"words","date_query":{"after":"2026-11-02 10:30"}}' ),
 			);
 		case 'users':
 			return array(

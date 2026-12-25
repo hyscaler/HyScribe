@@ -14,7 +14,10 @@
 # reference/writes/themes/hyscribe-theme with the setup of
 # reference/widgets/saves.php; a case's state is that of
 # reference/widgets/options.tsv, and the options table is put back after each
-# case. Then the update() cases of reference/widgets/update.list
+# case. Then the cases of reference/widgets/own.list with the widget of the
+# plugin the test extension stands in for (reference/plugins/hyscribe-test, a
+# must-use plugin for them), as widget-saves-own.tsv beside it. Then the
+# update() cases of reference/widgets/update.list
 # (update-golden.php), as crates/hyscribe-rest/tests/golden/widget-update.tsv.
 # Start from a fresh db.sh up, then php.sh up with
 # HYSCRIBE_PHP_HOME=http://127.0.0.1:8081, and take both down after.
@@ -34,7 +37,7 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only -N wordpress; }
 cleanup() {
   sql < "$TMP/fresh"
   rm -rf "$TMP"
-  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-saves.php" "$THEMES/hyscribe-theme"
+  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-saves.php" "$MU/hyscribe-test.php" "$THEMES/hyscribe-theme"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
@@ -52,48 +55,54 @@ widgets() {
 nonce() {
   "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); echo wp_create_nonce( $argv[1] );' "$1" < /dev/null
 }
-for action in save-sidebar-widgets remove-inactive-widgets widgets-access save-delete-widget-block-2; do
+for action in save-sidebar-widgets remove-inactive-widgets widgets-access save-delete-widget-block-2 save-delete-widget-ext_widget-2; do
   printf '%s\t%s\n' "$(nonce "$action")" "$action" >> "$TMP/nonces"
 done
-: > "$OUT"
-while IFS=$'\t' read -r case state role target body action field; do
-  case "$case" in '#'*) continue ;; esac
-  sql < "$TMP/options"
-  if [ "$state" != - ]; then
-    grep -P "^$state\t" "$HERE/options.tsv" | while IFS=$'\t' read -r _ name value; do
-      echo "DELETE FROM wp_options WHERE option_name = '$name'; INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('$name', UNHEX('$value'), 'on');"
-    done | sql
-  fi
-  widgets > "$TMP/before"
-  args=(-g -s -A curl -o "$TMP/body" -D "$TMP/head" -w '%{http_code}' --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" -b "hyscribe_role=$role")
-  sent=$target
-  if [ "$body" != - ]; then args+=(--data-raw "$body&$field=$(nonce "$action")")
-  elif [ "$action" != - ]; then
-    sent="$target&$field=$(nonce "$action")"
-    echo "DELETE FROM wp_usermeta WHERE meta_key LIKE 'wp_user-settings%';" | sql
-  fi
-  status=$(curl "${args[@]}" "http://127.0.0.1:8081/wp-admin/$sent" < /dev/null)
-  location=$(grep -i '^location:' "$TMP/head" | cut -d' ' -f2- | tr -d '\r' || true)
-  page=$(php -r '
-    $p = file_get_contents( $argv[1] );
-    if ( $argv[3] && str_contains( $p, "<div class=\"wrap\">" ) ) {
-      $from = strpos( $p, "<div class=\"wrap\">" );
-      $p    = substr( $p, $from, strpos( $p, "<div class=\"clear\"></div></div><!-- wpbody-content -->" ) - $from );
-    }
-    foreach ( file( $argv[2], FILE_IGNORE_NEW_LINES ) as $line ) {
-      list( $nonce, $action ) = explode( "\t", $line );
-      $p = str_replace( $nonce, "%nonce:$action%", $p );
-    }
-    echo bin2hex( $p );' "$TMP/body" "$TMP/nonces" "$([ "$body" = - ] && echo 1 || echo '')")
-  printf 'answer\t%s\t%s\t%s\t%s\n' "$case" "$status" "$location" "$page" >> "$OUT"
-  if [ "$body" = - ] && [ "$action" != - ]; then
-    printf 'settings\t%s\t%s\t%s\n' "$case" \
-      "$(echo "SELECT meta_value FROM wp_usermeta WHERE user_id = 1 AND meta_key = 'wp_user-settings';" | sql)" \
-      "$(grep -i '^set-cookie: wp-settings-1=' "$TMP/head" | cut -d' ' -f2 | tr -d ';\r' || true)" >> "$OUT"
-  fi
-  widgets > "$TMP/after"
-  comm -13 "$TMP/before" "$TMP/after" | while IFS=$'\t' read -r name value; do
-    printf 'option\t%s\t%s\t%s\n' "$case" "$name" "$value" >> "$OUT"
-  done
-done < "$HERE/saves.list"
-wc -l "$OUT"
+record() {
+  : > "$OUT"
+  while IFS=$'\t' read -r case state role target body action field; do
+    case "$case" in '#'*) continue ;; esac
+    sql < "$TMP/options"
+    if [ "$state" != - ]; then
+      grep -P "^$state\t" "$HERE/options.tsv" | while IFS=$'\t' read -r _ name value; do
+        echo "DELETE FROM wp_options WHERE option_name = '$name'; INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('$name', UNHEX('$value'), 'on');"
+      done | sql
+    fi
+    widgets > "$TMP/before"
+    args=(-g -s -A curl -o "$TMP/body" -D "$TMP/head" -w '%{http_code}' --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" -b "hyscribe_role=$role")
+    sent=$target
+    if [ "$body" != - ]; then args+=(--data-raw "$body&$field=$(nonce "$action")")
+    elif [ "$action" != - ]; then
+      sent="$target&$field=$(nonce "$action")"
+      echo "DELETE FROM wp_usermeta WHERE meta_key LIKE 'wp_user-settings%';" | sql
+    fi
+    status=$(curl "${args[@]}" "http://127.0.0.1:8081/wp-admin/$sent" < /dev/null)
+    location=$(grep -i '^location:' "$TMP/head" | cut -d' ' -f2- | tr -d '\r' || true)
+    page=$(php -r '
+      $p = file_get_contents( $argv[1] );
+      if ( $argv[3] && str_contains( $p, "<div class=\"wrap\">" ) ) {
+        $from = strpos( $p, "<div class=\"wrap\">" );
+        $p    = substr( $p, $from, strpos( $p, "<div class=\"clear\"></div></div><!-- wpbody-content -->" ) - $from );
+      }
+      foreach ( file( $argv[2], FILE_IGNORE_NEW_LINES ) as $line ) {
+        list( $nonce, $action ) = explode( "\t", $line );
+        $p = str_replace( $nonce, "%nonce:$action%", $p );
+      }
+      echo bin2hex( $p );' "$TMP/body" "$TMP/nonces" "$([ "$body" = - ] && echo 1 || echo '')")
+    printf 'answer\t%s\t%s\t%s\t%s\n' "$case" "$status" "$location" "$page" >> "$OUT"
+    if [ "$body" = - ] && [ "$action" != - ]; then
+      printf 'settings\t%s\t%s\t%s\n' "$case" \
+        "$(echo "SELECT meta_value FROM wp_usermeta WHERE user_id = 1 AND meta_key = 'wp_user-settings';" | sql)" \
+        "$(grep -i '^set-cookie: wp-settings-1=' "$TMP/head" | cut -d' ' -f2 | tr -d ';\r' || true)" >> "$OUT"
+    fi
+    widgets > "$TMP/after"
+    comm -13 "$TMP/before" "$TMP/after" | while IFS=$'\t' read -r name value; do
+      printf 'option\t%s\t%s\t%s\n' "$case" "$name" "$value" >> "$OUT"
+    done
+  done < "$HERE/$1.list"
+  wc -l "$OUT"
+}
+record saves
+"$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
+OUT="${OUT%.tsv}-own.tsv"
+record own

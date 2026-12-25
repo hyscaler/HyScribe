@@ -449,7 +449,7 @@ struct State {
 /// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
 /// into the screen's own scripts and styles.
 #[derive(Clone)]
-enum AdminAsset {
+pub(crate) enum AdminAsset {
     Helper(AssetCall),
     Register(String, Asset),
     Enqueue(AssetKind, String),
@@ -469,6 +469,12 @@ impl AdminAsset {
             AdminAsset::Data(..) => AssetKind::Script,
         }
     }
+}
+
+/// What a screen queued, put by while the editor's canvas gathers its own.
+pub(crate) struct CanvasPage {
+    assets: Vec<AdminAsset>,
+    media: Option<Option<u64>>,
 }
 
 /// Writes a theme's mods: given the stylesheet, the theme's name and the
@@ -1572,6 +1578,10 @@ impl Theme {
                 state.style_paths.push((handle.into(), value.into()));
                 Ok(true)
             }
+            // hs-admin links every stylesheet, as the editor's canvas does.
+            (AssetKind::Style, "path") => Ok(state.admin_assets.iter().any(
+                |call| matches!(call, AdminAsset::Register(_, asset) if asset.handle == handle),
+            )),
             _ => Err(UNSERVED.into()),
         }
     }
@@ -1751,6 +1761,32 @@ impl Theme {
         } else {
             scripts.print_head_scripts(&urls)
         }
+    }
+
+    /// Starts the queue of the block editor's canvas, which has what the
+    /// screen registered and nothing it enqueued: the screen's own, for
+    /// [`Theme::close_canvas`].
+    pub(crate) fn open_canvas(&self) -> CanvasPage {
+        let mut state = lock(&self.0);
+        let queued = |call: &AdminAsset| {
+            matches!(
+                call,
+                AdminAsset::Enqueue(..) | AdminAsset::Helper(AssetCall::Dequeue(..))
+            )
+        };
+        let registered = state.admin_assets.iter().filter(|call| !queued(call));
+        let registered = registered.cloned().collect();
+        CanvasPage {
+            assets: std::mem::replace(&mut state.admin_assets, registered),
+            media: state.media.take(),
+        }
+    }
+
+    /// Puts the screen's queue back.
+    pub(crate) fn close_canvas(&self, page: CanvasPage) {
+        let mut state = lock(&self.0);
+        state.admin_assets = page.assets;
+        state.media = page.media;
     }
 
     /// The extensions' asset calls on an hs-admin screen, those of their
@@ -1957,8 +1993,7 @@ impl Theme {
     }
 
     /// `wp_enqueue_style()`, `wp_enqueue_script()` and
-    /// `wp_enqueue_script_module()` of what the blocks that rendered
-    /// brought.
+    /// `wp_enqueue_script_module()` of the assets of block types.
     pub(crate) fn enqueue_all(
         &self,
         (styles, scripts, modules): (&[String], &[String], &[String]),

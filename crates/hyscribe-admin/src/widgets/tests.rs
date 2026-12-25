@@ -38,6 +38,10 @@ pub(crate) fn option(variant: &str, name: &str) -> Option<Option<Vec<u8>>> {
             b"a:2:{s:9:\"sidebar-1\";s:1:\"x\";s:13:\"array_version\";i:3;}"
         }
         ("w84xstring", "sidebars_widgets") => b"s:1:\"x\";",
+        ("w84xown", "widget_my-pages") => {
+            b"a:3:{i:7;a:0:{}s:1:\"x\";a:0:{}s:12:\"_multiwidget\";i:1;}"
+        }
+        ("w84xownold", "widget_my-pages") => b"a:1:{i:7;a:0:{}}",
         ("w84xold", "widget_text") => b"a:1:{i:2;a:0:{}}",
         ("w84xsniff", "widget_text") => {
             b"a:2:{i:2;a:1:{s:4:\"text\";s:8:\"<b>x</b>\";}s:12:\"_multiwidget\";i:1;}"
@@ -377,7 +381,7 @@ fn edges_are_php_s() {
     ] {
         assert_eq!(is_index(at), index, "{at}");
     }
-    assert_eq!(Kind::of("nope").base, "pages");
+    assert!(Kind::of("nope").is_none());
     let five = Value::Array(vec![(Key::String(b"items".to_vec()), Value::Int(5))]);
     let (_, options) = rss(&five)
         .into_iter()
@@ -459,4 +463,81 @@ fn the_screen_fires_its_setup() {
         fired.iter().any(|(hook, ..)| hook == "sidebar_admin_setup")
     };
     assert!(fired("") && !fired("?x=1"));
+}
+
+/// The widgets of extensions: `my-pages`, with a form and no description,
+/// and `pages`, which gives way to core's.
+struct Own;
+
+impl hooks::Dispatch for Own {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn widget_type(&self, id_base: &str) -> Option<hooks::ExtWidget> {
+        let mut own = self.widget_forms().into_iter();
+        own.find(|widget| widget.id_base == id_base)
+    }
+
+    fn widget_form(&self, id_base: &str, number: &str, _: &Value) -> Option<Vec<u8>> {
+        (id_base == "my-pages").then(|| format!("FORM-{number}").into_bytes())
+    }
+
+    fn widget_forms(&self) -> Vec<hooks::ExtWidget> {
+        let own = |id_base: &str, description: &str| hooks::ExtWidget {
+            id_base: id_base.into(),
+            name: "<i>My</i> & pages".into(),
+            class_name: "c".into(),
+            description: description.into(),
+        };
+        vec![
+            own("my-pages", ""),
+            own("pages", "Mine"),
+            own("told", "<b>"),
+        ]
+    }
+}
+
+/// A widget of an extension is listed before its option exists, its title
+/// standing for no description, and its IDs count for a core class whose
+/// base ends its own, as PHP's pattern matches them.
+#[test]
+fn an_extension_s_widgets_are_listed_after_core_s() {
+    let own: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(Own);
+    hooks::scoped(&own, || {
+        let kind = |base: &str| Kind::of(base).unwrap();
+        assert_eq!(kind("my-pages").description, "My &amp; pages");
+        assert_eq!(kind("told").description, "&lt;b&gt;");
+        assert_eq!(kind("told").name, "<i>My</i> & pages");
+        assert_eq!(kind("pages").name, "Pages");
+        let listed = |role| all_widgets(&Role(role));
+        let bare = listed("w84tt1:administrator").unwrap();
+        let count = |base: &str| bare.iter().filter(|w| w.base == base).count();
+        assert_eq!(
+            (count("pages"), count("my-pages"), count("told")),
+            (1, 1, 1)
+        );
+        let first = bare.iter().find(|w| w.base == "my-pages").unwrap();
+        assert_eq!(first.id, b"my-pages-1");
+        assert!(first.instance.is_none());
+        assert!(listed("w84xownold:administrator").is_none());
+        let page = page("w84xown", "", &BROWSER);
+        let control = |base: &str| {
+            let id = format!("name=\"id_base\" class=\"id_base\" value=\"{base}\" />");
+            let (before, after) = page.split_once(&id).unwrap();
+            let form = before.rsplit("<div class=\"widget-content\">").next();
+            let multi = after.split("class=\"multi_number\" value=\"").nth(1);
+            let multi = multi.unwrap().split('"').next().unwrap().to_string();
+            (form.unwrap().contains("FORM-__i__"), multi)
+        };
+        assert_eq!(control("my-pages"), (true, "8".into()));
+        assert_eq!(control("pages"), (false, "8".into()));
+        assert_eq!(control("told"), (false, "2".into()));
+    });
 }

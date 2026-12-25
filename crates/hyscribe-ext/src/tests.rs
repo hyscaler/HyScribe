@@ -412,6 +412,15 @@ impl Site for TestSite {
         if failing.is_some() {
             return Err(FAIL.into());
         }
+        // The types a search was given, a list.
+        let kinds = args
+            .as_array()
+            .and_then(|entries| lookup(entries, "post_type"));
+        if let (Some(_), Some(Value::Array(kinds))) = (args.get_str("s"), kinds) {
+            let kinds = kinds.iter().map(|(_, kind)| kind.to_php_string());
+            let kinds = kinds.collect::<Vec<_>>().join(&b' ');
+            return Err(format!("searched {}", String::from_utf8_lossy(&kinds)));
+        }
         let timing = args.as_array().and_then(|entries| lookup(entries, "time"));
         if timing.is_some() {
             let least = std::time::Duration::from_millis(1);
@@ -719,6 +728,17 @@ impl Site for TestSite {
             ContextCall::Get(name, _) if name == "get_post" => {
                 let password = self.option("ext_copied_password").unwrap_or_default();
                 Value::Array(vec![(Key::String("post_password".into()), password)])
+            }
+            // A search asks for the types not left out of searches.
+            ContextCall::Get(name, args)
+                if name == "get_post_types"
+                    && args
+                        .first()
+                        .and_then(|asked| asked.get_str("exclude_from_search"))
+                        == Some(&Value::Bool(false)) =>
+            {
+                let kinds = ["post", "secret"].into_iter().filter(|kind| readable(kind));
+                Value::Array(kinds.map(|kind| (Key::Int(0), text(kind))).collect())
             }
             // A token's HMAC, as hex.
             ContextCall::Get(name, _) if name == "hmac_sha256_salt" => text(&"0a".repeat(32)),
@@ -1960,12 +1980,16 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 path: "blocks/assets".into(),
                 render: None
             },
+            Block {
+                path: "blocks/data".into(),
+                render: None
+            },
         ]
     );
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         round(&request, "ext_late"),
-        [r#"Err(SdkError::Denied("registered in init only"))"#; 16].join(" ")
+        [r#"Err(SdkError::Denied("registered in init only"))"#; 17].join(" ")
     );
     Ok(())
 }
@@ -2176,6 +2200,15 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         "Ok(([1, 2], 3, 1))",
         "Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Denied("taxonomy secret_tax is not in the manifest's [taxonomies] read"))"#,
+        r#"Err(SdkError::Denied("taxonomy secret_tax is not in the manifest's [taxonomies] read"))"#,
+        r#"Err(SdkError::Invalid("the terms of a tax_query clause is at most 256 entries"))"#,
+        r#"Err(SdkError::Invalid("a tax_query clause names its taxonomy"))"#,
+        r#"Err(SdkError::Invalid("a tax_query clause names its taxonomy"))"#,
+        // A search of no post type names those the extension may read.
+        r#"Err(SdkError::Failed("searched post"))"#,
+        r#"Err(SdkError::Failed("searched post"))"#,
+        "Ok(([1, 2], 3, 1))",
+        "Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Failed("true"))"#,
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,

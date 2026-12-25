@@ -165,9 +165,11 @@ impl Dispatch for Ext {
     fn block_assets(&self, name: &str) -> Option<BlockAssets> {
         let list = |items: &[&str]| items.iter().map(ToString::to_string).collect();
         (self.enqueue && matches!(name, "ext/card" | "ext/plain")).then(|| BlockAssets {
-            styles: list(&["card-style", "card-view-style"]),
-            scripts: list(&["card-script"]),
+            styles: list(&["card-style"]),
+            view_styles: list(&["card-view-style"]),
+            view_scripts: list(&["card-script"]),
             modules: list(&["card-module"]),
+            ..BlockAssets::default()
         })
     }
 

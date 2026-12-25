@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**More of the hooks, queries and widgets a plugin uses (2026-12-25).** `enqueue_block_assets` reaches the block editor's canvas, a block script's `.asset.php` is read as data, `the_author_{$field}` and `the_author_meta()` are served, an extension's `WP_Query` takes nested term and date clauses and a search over the types it may read, four more login hooks run as sensitive hooks that never see a password, and the Widgets screen has its accessibility mode, the filter `use_widgets_block_editor` and the forms of extensions' widgets.
+
 **Bounds and secrets of extension hooks (2026-12-25).** Extensions nest at most 8 deep on a thread, which has the stack for it; `do_shortcode()` is bounded in size and charged to its call; a post's password and the login screens' keys reach no extension that was not granted them; an extension that fires a load, Ajax or comment check hook itself cannot answer the request through it.
 
 **Bounds on image crops, old BMP files, date queries and mail callbacks (2026-12-25).** A crop scaled to another shape is refused before it makes a picture over the image limits between its passes; a BMP upload never writes its JPEG sizes over another picture's; an extension's callback on a sent message does not hold the site's mail; `hyscribe search-replace` never cuts a value short.

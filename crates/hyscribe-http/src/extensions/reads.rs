@@ -529,7 +529,7 @@ const USER_META: [&str; 4] = ["edit_user", "delete_user", "promote_user", "remov
 
 /// A term name that the filters of `sanitize_term_field()` leave as it is:
 /// letters, digits and `-_.,` with single spaces inside.
-fn plain_name(name: &[u8]) -> Result<(), &'static str> {
+pub(super) fn plain_name(name: &[u8]) -> Result<(), &'static str> {
     let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-_.,".contains(byte);
     let spaced = name.split(|byte| *byte == b' ');
     match name.is_empty()

@@ -352,6 +352,136 @@ async fn posts_match_time_conditions() {
     }
 }
 
+/// The first post, of 2026-10-27 08:08:15, a Tuesday, by each condition of
+/// a `date_query`, and by each clause of a `tax_query` on its category.
+#[tokio::test]
+async fn posts_match_grouped_clauses() {
+    use Comparison::{AtLeast, AtMost, Equal, Less, More, NotEqual};
+    let db = fixture().await;
+    let test = |check| DateTest {
+        column: DateColumn::Date,
+        check,
+    };
+    let part = |unit, compare| test(DateCheck::Part(unit, compare));
+    let one = |unit, number| part(unit, DateCompare::One(Equal, number));
+    let post = PostQuery {
+        post_types: vec!["post".into()],
+        include: Some(vec![1]),
+        ..PostQuery::default()
+    };
+    let dates = db.posts(&post).await.unwrap();
+    assert_eq!(dates[0].date, "2026-10-27 08:08:15");
+    let group = |any, tests: &[DateTest]| Group {
+        any,
+        clauses: tests.iter().cloned().map(Clause::One).collect(),
+    };
+    let moment = |compare, date: &str| test(DateCheck::Moment(compare, date.into()));
+    let clock = |compare, time: &str| {
+        test(DateCheck::Formatted {
+            format: "%H.%i".into(),
+            compare,
+            time: time.into(),
+        })
+    };
+    let hour = |compare| part(DateUnit::Hour, compare);
+    for (test, found) in [
+        (one(DateUnit::Year, 2026), true),
+        (one(DateUnit::Year, 2025), false),
+        (one(DateUnit::Month, 10), true),
+        (one(DateUnit::Week(1), 44), true),
+        (one(DateUnit::DayOfYear, 300), true),
+        (one(DateUnit::Day, 27), true),
+        (one(DateUnit::DayOfWeek, 3), true),
+        (one(DateUnit::DayOfWeekIso, 2), true),
+        (one(DateUnit::DayOfWeekIso, 3), false),
+        (one(DateUnit::Minute, 8), true),
+        (one(DateUnit::Second, 15), true),
+        (hour(DateCompare::One(NotEqual, 8)), false),
+        (hour(DateCompare::One(More, 7)), true),
+        (hour(DateCompare::One(AtLeast, 9)), false),
+        (hour(DateCompare::One(Less, 9)), true),
+        (hour(DateCompare::One(AtMost, 7)), false),
+        (hour(DateCompare::In(vec![7, 8], true)), true),
+        (hour(DateCompare::In(vec![7, 8], false)), false),
+        (hour(DateCompare::Between(7, 8, true)), true),
+        (hour(DateCompare::Between(7, 8, false)), false),
+        (moment(Equal, "2026-10-27 08:08:15"), true),
+        (moment(More, "2026-10-27 08:08:15"), false),
+        (clock(AtLeast, "8.080000"), true),
+        (clock(More, "8.080000"), false),
+    ] {
+        for column in [
+            DateColumn::Date,
+            DateColumn::DateGmt,
+            DateColumn::Modified,
+            DateColumn::ModifiedGmt,
+        ] {
+            let dates = group(
+                false,
+                &[DateTest {
+                    column,
+                    ..test.clone()
+                }],
+            );
+            let query = PostQuery {
+                dates: Some(dates),
+                ..post.clone()
+            };
+            let ours = !db.posts(&query).await.unwrap().is_empty();
+            assert_eq!(ours, found, "{column:?} {test:?}");
+        }
+    }
+    let (yes, no) = (one(DateUnit::Hour, 8), one(DateUnit::Hour, 9));
+    for (any, found) in [(true, true), (false, false)] {
+        let mut dates = group(any, &[no.clone()]);
+        dates
+            .clauses
+            .push(Clause::Group(group(false, &[yes.clone()])));
+        let query = PostQuery {
+            dates: Some(dates),
+            ..post.clone()
+        };
+        assert_eq!(!db.posts(&query).await.unwrap().is_empty(), found);
+    }
+    let exists = |taxonomy: &str, exists| TermTest::Exists(taxonomy.into(), exists);
+    for (test, found) in [
+        (TermTest::In(vec![1, 9]), true),
+        (TermTest::In(Vec::new()), false),
+        (TermTest::NotIn(vec![1]), false),
+        (TermTest::NotIn(vec![9]), true),
+        (TermTest::All(vec![1]), true),
+        (TermTest::All(vec![1, 9]), false),
+        (exists("category", true), true),
+        (exists("category", false), false),
+        (exists("post_tag", true), false),
+        (exists("post_tag", false), true),
+    ] {
+        let query = PostQuery {
+            tax: Some(Group {
+                any: false,
+                clauses: vec![Clause::One(test.clone())],
+            }),
+            ..post.clone()
+        };
+        let ours = !db.posts(&query).await.unwrap().is_empty();
+        assert_eq!(ours, found, "{test:?}");
+    }
+    let terms = async |taxonomy: &str, taxonomy_ids: &[u64], limit| {
+        let query = TermQuery {
+            taxonomy: taxonomy.into(),
+            taxonomy_ids: taxonomy_ids.to_vec(),
+            limit,
+            ..TermQuery::default()
+        };
+        db.term_ids(&query).await.unwrap()
+    };
+    assert_eq!(terms("category", &[], None).await, [(1, 1)]);
+    assert_eq!(terms("category", &[1], Some(1)).await, [(1, 1)]);
+    assert_eq!(terms("category", &[1], Some(0)).await, []);
+    assert_eq!(terms("category", &[2], None).await, []);
+    assert_eq!(terms("post_tag", &[1], None).await, []);
+}
+
 /// Titles of the posts `query` (with defaults for the rest) selects.
 async fn titles(db: &Db, query: PostQuery) -> Vec<String> {
     let query = PostQuery {
@@ -3105,16 +3235,20 @@ fn mysql_only(sql: &str) -> Option<&'static str> {
 /// of it in the portable text.
 #[test]
 fn the_guard_finds_only_the_dialect() {
-    let pieces: [fn(&mut Sql); 16] = [
+    let pieces: [fn(&mut Sql); 20] = [
         Engine::random,
         |sql| Engine::seeded_random(sql, 1),
         |sql| Engine::list_order(sql, "ID", std::iter::once(Bind::Int(1))),
         |sql| Engine::date_part(sql, DatePart::Year, "post_date"),
         |sql| Engine::date_part(sql, DatePart::Day, "post_date"),
         |sql| Engine::date_part(sql, DatePart::Second, "post_date"),
+        |sql| Engine::date_part(sql, DatePart::DayOfYear, "post_date"),
+        |sql| Engine::date_part(sql, DatePart::DayOfWeek, "post_date"),
+        |sql| Engine::date_part(sql, DatePart::Weekday, "post_date"),
+        |sql| Engine::date_part(sql, DatePart::Week(1), "post_date"),
         |sql| Engine::week(sql, "post_date", 0),
         |sql| Engine::week(sql, "post_date", 4),
-        |sql| Engine::formatted_time(sql, "post_date", "%H".into(), "1".into()),
+        |sql| Engine::formatted_time(sql, "post_date", " = ", ("%H".into(), "1".into())),
         |sql| Engine::date_text(sql, "post_date"),
         |sql| Engine::integer(sql, |sql| sql.push("menu_order")),
         |sql| Engine::not_matching(sql, "meta_value", "^a$".into()),

@@ -1,0 +1,14 @@
+{
+	"apiVersion": 3,
+	"name": "hyscribe-test/data",
+	"title": "Test block with asset files",
+	"category": "widgets",
+	"version": "1.3",
+	"textdomain": "hyscribe-test",
+	"editorStyle": "file:./editor.css",
+	"editorScript": "file:./editor.js",
+	"style": "file:./style.css",
+	"script": "file:./index.js",
+	"viewScript": [ "file:./view.js", "file:./named.js" ],
+	"viewScriptModule": "file:./module.js"
+}

@@ -2187,6 +2187,8 @@ pub mod attachments {
 
 /// The active classic theme's widget areas.
 pub mod widgets {
+    use alloc::format;
+    use alloc::string::String;
     use alloc::vec::Vec;
 
     use super::SdkError;
@@ -2201,7 +2203,7 @@ pub mod widgets {
 
     /// `$wp_registered_sidebars` as JSON: each sidebar by its ID, with its
     /// name, ID, class and wrappers; `[]` for none.
-    pub fn registered_sidebars() -> Result<alloc::string::String, SdkError> {
+    pub fn registered_sidebars() -> Result<String, SdkError> {
         wit::registered_sidebars()
     }
 
@@ -2220,6 +2222,35 @@ pub mod widgets {
         render: impl Into<u32>,
     ) -> Result<(), SdkError> {
         wit::register(id_base, name, class_name, description, render.into())
+    }
+
+    /// The `form( $instance )` and `update( $new_instance, $old_instance )`
+    /// of a widget [`register`]ed before, in `init`, for the Widgets screen.
+    /// `form` is handed the instance's number as text (`__i__` for a widget
+    /// to add) and the instance as an array, and answers the text the form
+    /// prints; `update` the instance sent and the one stored, and answers
+    /// the instance to keep, or `false` to keep the old one.
+    pub fn register_form(
+        id_base: &str,
+        form: impl Into<u32>,
+        update: impl Into<u32>,
+    ) -> Result<(), SdkError> {
+        wit::register_form(id_base, form.into(), update.into())
+    }
+
+    /// `$widget->get_field_id( $field_name )` of the instance `number`.
+    pub fn field_id(id_base: &str, number: &str, field: &str) -> String {
+        let field = field.replace("[]", "").replace('[', "-").replace(']', "");
+        let field = field.trim_matches('-');
+        format!("widget-{id_base}-{number}-{field}")
+    }
+
+    /// `$widget->get_field_name( $field_name )` of the instance `number`.
+    pub fn field_name(id_base: &str, number: &str, field: &str) -> String {
+        match field.split_once('[') {
+            None => format!("widget-{id_base}[{number}][{field}]"),
+            Some((name, rest)) => format!("widget-{id_base}[{number}][{name}][{rest}"),
+        }
     }
 }
 

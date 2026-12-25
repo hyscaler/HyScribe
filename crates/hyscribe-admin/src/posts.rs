@@ -1177,13 +1177,13 @@ fn published_query(kind: &PostType, limit: u32) -> PostQuery {
 }
 
 /// The published posts of `kind` by order and title, as `wp_dropdown_pages()` asks.
-pub(crate) fn published(site: &dyn PostsSite, kind: &PostType) -> Vec<Post> {
+pub fn published(site: &dyn PostsSite, kind: &PostType) -> Vec<Post> {
     site.list_posts(&published_query(kind, u32::MAX)).0
 }
 
 /// `wp_dropdown_pages()`'s options for `pages` as a tree, without pages
 /// whose parents are not listed, the page `selected` marked.
-pub(crate) fn page_options(pages: &[Post], selected: &str) -> String {
+pub fn page_options(pages: &[Post], selected: &str) -> String {
     let mut children: HashMap<u64, Vec<&Post>> = HashMap::new();
     for page in pages {
         children.entry(page.parent).or_default().push(page);
@@ -2750,6 +2750,8 @@ pub enum Answer {
     Redirect(String),
     /// `wp_die()`'s `403` with this message.
     Denied(&'static str),
+    /// `wp_die()`'s `403` with a message made for the request.
+    Forbidden(String),
     /// `wp_die()`'s default `500` with this message.
     Died(&'static str),
     /// `wp_die()`'s `404` with this message.

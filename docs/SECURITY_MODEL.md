@@ -183,6 +183,14 @@ PHP WordPress has none: every guess at `wp-login.php` costs a bcrypt check at co
 - Every label, name and description in the report is escaped, a value keeps only the markup a comment may have, and the fuzz target `personal_data` checks that nothing in it runs
 - No extension is given an export: no grant names the requests' post type or their meta, and the meta actions of an export do not reach extensions
 
+### The Customizer
+
+- The preview, the save and the screen answer only a logged-in user with `customize`, and a changeset is opened, previewed or published only by its author, by its UUID and by adoption alike. A setting applies only if its own capability passes for the user it is recorded for
+- Posted `customized` values count only with the preview or save nonce of the user and stylesheet; a GET that names a changeset UUID shows that author's stored values to that author alone. A preview is never cached, answers `no-store` and `noindex`, and its overlay lives in the request's own state
+- A theme's setting stored as an option is the extension's own option by its manifest, checked on the id as the registry keeps it, so a core or secret option can be neither stored nor shown. The hooks that change what a publish stores (`customize_changeset_save_data`, `customize_sanitize_{core setting}`, `sanitize_option_{name}`, `update_custom_css_data`) need the sensitive grant
+- Additional CSS needs `edit_css`, which HyScribe maps to `unfiltered_html` and so refuses where `DISALLOW_UNFILTERED_HTML` is set; a theme control's ids are escaped where they enter markup
+- Bounds: 1,000 settings and 1 MiB of JSON a preview, 500 settings a save; the fuzz target `customize_values` covers the values
+
 ### Extensions
 
 - WebAssembly sandbox with no ambient access: database tables, options, files, outbound hosts and mail only as declared in the manifest

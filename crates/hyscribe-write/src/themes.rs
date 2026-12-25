@@ -107,7 +107,7 @@ async fn get_theme_mod(
 }
 
 /// `set_theme_mod( $name, $value )` of the active theme `stylesheet`.
-async fn set_theme_mod(
+pub async fn set_theme_mod(
     write: &mut Write<'_>,
     (stylesheet, theme_name): (&str, &str),
     name: &str,
@@ -119,6 +119,23 @@ async fn set_theme_mod(
         None => mods.push((key(name), value)),
     }
     update_option(write, &mods_option(stylesheet), &Value::Array(mods), None).await?;
+    Ok(())
+}
+
+/// `remove_theme_mod( $name )` of the active theme `stylesheet`: nothing
+/// where the mod is not set, the theme's option deleted where none is left.
+pub async fn remove_theme_mod(
+    write: &mut Write<'_>,
+    (stylesheet, theme_name): (&str, &str),
+    name: &str,
+) -> Result<(), Error> {
+    let mut mods = theme_mods(write, stylesheet, theme_name).await?;
+    let set = entry(&mods, name).is_some_and(|value| *value != Value::Null);
+    if !set {
+        return Ok(());
+    }
+    mods.retain(|(known, _)| *known != key(name));
+    write_theme_mods(write, (stylesheet, theme_name), &mods).await?;
     Ok(())
 }
 

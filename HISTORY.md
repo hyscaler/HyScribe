@@ -23,6 +23,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension's callback on a sent message no longer holds the mail queue, a `date_query` takes at most eight clauses, and `hyscribe search-replace` leaves a value that would not fit its column whole and counted, and says when an `--apply` run stopped part way
 
 ## 2026-12-25: Names in grants, and three more sensitive hooks
+
 ## 2026-12-25: Names in grants, and more sensitive hooks
 
 - User meta, options, post meta and post types are checked under the spelling the database uses: a name with a backslash, a space at an end or characters outside printable ASCII is refused for user meta and for options under a prefix, and names of WordPress's own are matched without case. The writes of user meta check the name again beside the grant
@@ -90,6 +91,34 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Loading a user's capabilities registers the post types of the request's extensions itself, so no caller can leave it out. Before, only hs-admin's screens and saves did, and a check made elsewhere (an extension's `auth::can`, its reads and status changes, the front end's private view) read a type with its own capabilities as one with a post's. Recorded against PHP in `reference/own-caps`
 - A post in the trash is checked by the status it was trashed from, as `map_meta_cap()` checks it, on the front end and in the login's reads too
+
+## 2026-12-25: The Customizer's preview
+
+- Core's settings are previewed through the table the save uses, each held to its capability and theme supports and sanitized as PHP's preview shows (`sanitize_option()` for the options, the text decoded again for the frame), so the site title, tagline, homepage settings, colors, header and background, menu locations and Additional CSS reach the page. The values apply from the first query, never to a feed, REST, the page cache or a write, so a previewed `page_on_front` chooses the page asked for
+- A page answers with a user's unsaved values for the one request, after PHP's manager: UUID and capability checks with its `wp_die()` pages, the posted `customized` taken only with a verified preview or save nonce, a changeset only for its author, each setting checked for its own capability and theme supports, validated and sanitized by its callbacks, and PHP's rule that a setting with nothing stored previews as its default. The values are laid over `theme_mods_{theme}` and the options an extension owns (never a core or secret one) for the render, so `get_theme_mod()`, `get_option()`, an extension's own `get_option()` and the blocks that read the mods all see them
+- Decided against PHP: a visitor naming an existing changeset gets the stored page (the UUID is no secret to show values for), another theme's preview is refused, and `wp_customize=on` alone is not served. A theme that stores a mod during a preview writes the mods as stored, never the previewed ones
+- The preview's chrome (the `customize-preview` script and style, the loading style and `_wpCustomizeSettings`) is added to the finished page rather than printed by each of the three head and footer paths, so its script handles differ from PHP's in order and in the media scripts it leaves out
+
+## 2026-12-25: The Customizer opens saved work
+
+- `/hs-admin/customize` shows the media a site stores, Additional CSS with its code editor, and an existing changeset (named by `changeset_uuid`, or the latest unpublished one) with its values previewed and dirty, its status, autosave, lock and schedule, PHP's 403 for a changeset the user may not edit or that is published or trashed, and the edit lock PHP writes when it opens one. Checked against PHP's recorded pages.
+
+## 2026-12-25: The Customizer lists uploaded headers and a theme's own inputs
+
+- The header image control lists the images uploaded for the theme as PHP does (public attachments marked as the theme's custom headers, by ID, with alt text, parent, size and last use). A theme's settings may have ids with brackets (their value is read from inside the stored array), a `sanitize_js_callback` and controls with `input_attrs`, printed as PHP prints them; an attribute name that could break out of its tag answers 501. Checked against PHP's recorded pages.
+
+## 2026-12-25: The Customizer's screen
+
+- `/hs-admin/customize` prints the controls frame: WordPress 7.2's own scripts, styles and templates, `_wpCustomizeSettings` and the panels, sections and controls of core and of the theme's `customize_register` callbacks, matched with PHP's page over a block theme, Twenty Twenty-One in nine variants and a theme's registrations. Requests it cannot print as PHP does answer 501 rather than a different page: another theme to preview, an existing changeset, stored media, uploaded headers, a user with `edit_css` or `install_themes`, and the Menus and Widgets panels, which are left off. The return address follows PHP's rules for `return` and the referer. The frame headers are unchanged, so only a page of the same origin may frame it. No link to the screen is offered yet.
+
+## 2026-12-24: The Customizer's screen refuses as PHP does
+
+- `/hs-admin/customize` answers a user who cannot customize with PHP's 403 and an invalid `changeset_uuid` with its 500, as recorded by `reference/customize/golden.sh`; for an administrator the page itself is not built yet and the screen answers 501, and no menu, toolbar or Themes link leads to it.
+
+## 2026-12-25: The Customizer's save
+
+- `customize_save` was refusing everything past its checks. It now ports `WP_Customize_Manager::save()` for a changeset saved as a draft, pending or an auto-draft, or published, new or gone on from (its data merged over what it held, the settings that did not change left as they were, one that was sent null removed, its `_edit_lock` taken or refreshed): the `customize_changeset` post as PHP writes it (JSON body, user, `date_modified_gmt`, then trashed), each setting's publish through its capability, validate and sanitize (options also through `sanitize_option()`, theme mods under the stylesheet, Additional CSS as `wp_update_custom_css_post()` writes its `custom_css` post, theme mod and first revision, with `update_custom_css_data`), the dismissal of the user's auto-drafts and `setting_validities` in the answer
+- A save of an existing published or trashed changeset gets PHP's `changeset_already_published` answer. A published changeset's link follows the site's permalink structure, as PHP's does. A changeset another user holds the lock of within 150 seconds, or that holds autosaves, answers 501, as PHP would autosave or delete them. The late validation PHP repeats is not repeated, as it asks the same filters the same question; the post hooks around the changeset and the manager argument of the `customize_save*` hooks are not given. Everything else (schedules, autosaves, another theme's CSS, dynamic settings) answers 501 before a write. The write oracle gained `reference/writes/actions-customize.php`
 
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 

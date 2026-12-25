@@ -28,6 +28,7 @@ use super::{Admin, HTML, JSON, ajax_text};
 use crate::redirect::wp_validate_redirect;
 
 mod comments;
+pub(super) mod customize;
 pub(super) mod dashboard;
 pub(super) mod heartbeat;
 mod image_editor;
@@ -81,6 +82,16 @@ pub(crate) trait Acting: ActionSite {
     fn user_can(&self, user: u64, cap: &str) -> bool;
     /// `wp_create_nonce( $action )` for the current user.
     fn create_nonce(&self, action: &str) -> String;
+    /// The extensions' request and the active theme's state, where the site
+    /// has extensions.
+    fn running(&self) -> Option<&crate::extensions::Running> {
+        None
+    }
+    /// `get_theme_support( $feature )[0]` of the running theme with its
+    /// defaults, false where not supported.
+    fn theme_support_args(&self, _: &str) -> Value {
+        Value::Bool(false)
+    }
     /// The capability constants of the configuration.
     fn constants(&self) -> Constants;
     /// The configured `SECRET_KEY` where `wp_salt()` takes it.
@@ -167,6 +178,12 @@ pub(super) trait Mailed {
 }
 
 impl Acting for Admin<'_> {
+    fn running(&self) -> Option<&crate::extensions::Running> {
+        self.site.running.as_ref()
+    }
+    fn theme_support_args(&self, feature: &str) -> Value {
+        crate::admin::customize::env::support_args_of(self.site.running.as_ref(), feature)
+    }
     fn form_renders(&self) -> bool {
         self.form_shown
     }
@@ -400,6 +417,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"wp-remove-post-lock" => Some(post_lock::remove_post_lock),
         b"dashboard-widgets" => Some(dashboard::primary_widget),
         b"get-community-events" => Some(dashboard::community_events),
+        b"customize_save" => Some(customize::save),
         b"save-widget" => Some(widgets::save),
         b"widgets-order" => Some(widgets::order),
         b"delete-inactive-widgets" => Some(widgets::delete_inactive),

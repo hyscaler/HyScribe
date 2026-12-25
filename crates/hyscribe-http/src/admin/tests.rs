@@ -400,12 +400,8 @@ async fn logged_in_users_are_let_in() {
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
     }
     // A link to a screen not ported shows a page saying so, which a browser
-    // does not save as a file: the editors and the Customizer.
-    for path in [
-        "/hs-admin/customize",
-        "/hs-admin/theme-editor",
-        "/hs-admin/plugin-editor",
-    ] {
+    // does not save as a file: the editors.
+    for path in ["/hs-admin/theme-editor", "/hs-admin/plugin-editor"] {
         let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
         let kind = &response.headers()[header::CONTENT_TYPE];
@@ -645,6 +641,17 @@ pub(crate) async fn logged_in_at(
     dir: &std::path::Path,
     url: &str,
 ) -> (Arc<Site>, String) {
+    logged_in_with(database, dir, url, None).await
+}
+
+/// [`logged_in_at`] for an owner whose `.env` gives administrators unfiltered
+/// HTML where `open` is set.
+pub(crate) async fn logged_in_with(
+    database: &str,
+    dir: &std::path::Path,
+    url: &str,
+    open: Option<hyscribe_config::Constants>,
+) -> (Arc<Site>, String) {
     let config = hyscribe_config::Database {
         name: database.into(),
         ..hyscribe_testkit::fixture_database()
@@ -657,6 +664,10 @@ pub(crate) async fn logged_in_at(
     let url = Some(url.to_string());
     let site = Site::load(db, url.clone(), url).await.unwrap();
     let site = site.with_install(oracle_install());
+    let site = match open {
+        Some(constants) => site.with_constants(constants),
+        None => site,
+    };
     let site = Arc::new(salted(site).with_sessions(hyscribe_auth::sessions::Sessions::new(dir)));
     let login = axum::http::Request::builder()
         .method("POST")
@@ -991,6 +1002,178 @@ async fn the_site_editor_s_redirects_and_refusals() {
         assert_eq!(page_of(response).await, php, "{}", f[0]);
     }
     assert_eq!(golden.lines().count(), 44);
+}
+
+/// The Customizer of `reference/customize/golden.sh`: the refusals of the
+/// roles that cannot customize and of a changeset UUID that is none.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_s_refusals() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let golden = include_str!("../../tests/golden/customize.tsv");
+    let handle = Handle::current();
+    let refused: Vec<&str> = golden
+        .lines()
+        .filter(|l| !l.contains("\t200\t") && !l.starts_with("c48cs"))
+        .collect();
+    for line in &refused {
+        let f: Vec<&str> = line.split('\t').collect();
+        let query = String::from_utf8(hyscribe_testkit::unhex(f[2])).unwrap();
+        let path = format!("/hs-admin/customize{query}");
+        let response = if f[1] == "administrator" {
+            get(&site, &path, "127.0.0.1:8081", &cookies).await
+        } else {
+            let (site, handle) = (Arc::clone(&site), handle.clone());
+            tokio::task::spawn_blocking(move || {
+                let reads = LoginReads::new(&site, handle, now());
+                let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+                let url = format!("http://h{path}");
+                screen(
+                    &admin,
+                    "/hs-admin/customize",
+                    &path,
+                    &url,
+                    "http://h",
+                    &Browser::default(),
+                )
+                .unwrap()
+            })
+            .await
+            .unwrap()
+        };
+        assert_eq!(response.status().as_str(), f[4], "{line}");
+        let php = String::from_utf8(hyscribe_testkit::unhex(f[5])).unwrap();
+        assert_eq!(page_of(response).await, php, "{}", f[1]);
+    }
+    assert_eq!(refused.len(), 5);
+    // Another shape of the argument: a key is sanitized first, an array is none.
+    for (query, status) in [
+        ("?changeset_uuid=00000000-0000-4000-8000-00000000000G", 500),
+        ("?changeset_uuid[]=1", 500),
+        ("?changeset_uuid=", 500),
+        ("?changeset_uuid=00000000-0000-4000-8000-0000000000012", 500),
+        ("?changeset_uuid=00000000-0000-4000-8000", 500),
+        ("?changeset_uuid=ABCDEF01-0000-4000-8000-000000000001", 200),
+    ] {
+        let path = format!("/hs-admin/customize{query}");
+        let response = get(&site, &path, "127.0.0.1:8081", &cookies).await;
+        assert_eq!(response.status().as_u16(), status, "{query}");
+    }
+}
+
+/// `page` as `reference/customize/mask.php` masks PHP's: its nonces and time
+/// as `masked_nonces` has them, a changeset UUID PHP made, the server's date
+/// and its clock.
+fn customize_masked(page: &str, query: &str) -> String {
+    let mut page = masked_nonces(page);
+    let key = "\"initialServerDate\":\"";
+    let now = page
+        .split_once(key)
+        .map(|(_, tail)| tail.get(..19).unwrap().to_string());
+    let mut mask = |key: &str, value: &dyn Fn(&str) -> bool, put: &str| {
+        let mut out = String::new();
+        let mut rest = page.as_str();
+        while let Some(at) = rest.find(key) {
+            let start = at + key.len();
+            let tail = rest.get(start..).unwrap();
+            let end = tail.find(['"', ',', '}']).unwrap();
+            out.push_str(rest.get(..start).unwrap());
+            let found = tail.get(..end).unwrap();
+            out.push_str(if value(found) { put } else { found });
+            rest = tail.get(end..).unwrap();
+        }
+        out.push_str(rest);
+        page = out;
+    };
+    if !query.contains("changeset_uuid=0") {
+        mask(
+            "\"uuid\":\"",
+            &|v| v.len() == 36 && !v.starts_with("aaaaaaaa-"),
+            "%uuid%",
+        );
+    }
+    // The schedule starts now unless the changeset's date is yet to come.
+    mask(
+        "\"publishDate\":\"",
+        &|v| Some(v) == now.as_deref(),
+        "%date%",
+    );
+    mask(key, &|_| true, "%date%");
+    mask("\"initialServerTimestamp\":", &|_| true, "0");
+    page
+}
+
+/// The pages of `reference/customize/golden.sh` for the default variant,
+/// Twenty Twenty-Five over the fixture, as hashes of the masked pages. A
+/// page that differs from PHP's, kept in `target/pages/customize` by the
+/// script, is reported where it first differs.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_s_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let golden = include_str!("../../tests/golden/customize.tsv");
+    let mut served = 0;
+    for (n, line) in golden.lines().enumerate() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f[0] != "c48" || f[1] != "administrator" || f[4] != "200" {
+            continue;
+        }
+        customizer_row(&site, &cookies, n, &f).await;
+        served += 1;
+    }
+    assert_eq!(served, 12);
+}
+
+/// One row of `customize.tsv` against the page the site answers.
+async fn customizer_row(site: &Arc<Site>, cookies: &str, n: usize, f: &[&str]) {
+    let query = String::from_utf8(hyscribe_testkit::unhex(f[2])).unwrap();
+    // The returned address is an admin screen under hs-admin's name.
+    let asked = query.replace("wp-admin%2Fthemes.php", "hs-admin%2Fthemes");
+    let path = format!("/hs-admin/customize{asked}");
+    let referer = String::from_utf8(hyscribe_testkit::unhex(f[3])).unwrap();
+    let referer = referer
+        .replace("/wp-admin/", "/hs-admin/")
+        .replace("wp-login.php", "hs-login")
+        .replace(".php", "");
+    let mut request = axum::http::Request::builder()
+        .uri(&path)
+        .header(header::HOST, "127.0.0.1:8081")
+        .header(header::COOKIE, cookies);
+    if !referer.is_empty() {
+        request = request.header(header::REFERER, &referer);
+    }
+    let response = router(Arc::clone(site))
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200, "{query} {referer}");
+    let page = customize_masked(&page_of(response).await, &query);
+    if sha256(&page) != f[5].strip_prefix("sha256:").unwrap() {
+        let kept = format!(
+            "{}/../../target/pages/customize/{}.html",
+            env!("CARGO_MANIFEST_DIR"),
+            n + 1
+        );
+        let php = std::fs::read_to_string(&kept).unwrap_or_default();
+        let mine = format!(
+            "{}/../../target/pages/customize-hyscribe",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(format!("{mine}/{}.html", n + 1), &page).unwrap();
+        let at = page.bytes().zip(php.bytes()).position(|(a, b)| a != b);
+        let around = |text: &str, at: usize| {
+            text.get(at.saturating_sub(120)..(at + 240).min(text.len()))
+                .unwrap_or_default()
+                .to_string()
+        };
+        let at = at.unwrap_or_default();
+        panic!(
+            "{query} differs from {kept} at byte {at}\nHyScribe: {}\nPHP: {}",
+            around(&page, at),
+            around(&php, at)
+        );
+    }
 }
 
 /// `php` and `page` are the same but for their preloads, of which `page`
@@ -2583,7 +2766,7 @@ async fn actions_read_the_site() {
         assert!(page_of(response).await.is_empty(), "{body}");
     }
     // The Customizer's save checks its nonce for the active theme, then
-    // finds no handler yet.
+    // writes, which a read only site refuses.
     let uuid = "customize_changeset_uuid=11111111-1111-4111-8111-111111111111";
     let body = format!("action=customize_save&{uuid}");
     let form = Some(("application/x-www-form-urlencoded", body.as_str()));
@@ -2597,7 +2780,8 @@ async fn actions_read_the_site() {
     let body = format!("action=customize_save&{uuid}&nonce={saving}");
     let form = Some(("application/x-www-form-urlencoded", body.as_str()));
     let response = send(&site, "POST", "/hs-admin/admin-ajax", &cookies, form).await;
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(page_of(response).await, READ_ONLY);
     // An action past its checks with no handler.
     let ajax = "/hs-admin/admin-ajax?action=oembed-cache";
     let response = send(&site, "GET", ajax, &cookies, None).await;
@@ -4508,4 +4692,490 @@ async fn the_admin_takes_the_modules_of_the_running_extension() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
+}
+
+/// What the screen does not serve answers 501: another theme to preview, a
+/// `url` that is not text and a site icon the control would draw by script.
+/// A phone's browser is told so.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_s_unported_requests_answer_501() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    for query in ["?theme=twentytwentyone", "?url%5B%5D=x"] {
+        let response = get(
+            &site,
+            &format!("/hs-admin/customize{query}"),
+            "127.0.0.1:8081",
+            &cookies,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{query}");
+    }
+    let phone =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
+    for (agent, browser) in [
+        (phone, "{\"mobile\":true,\"ios\":true}"),
+        (
+            "Mozilla/5.0 (Linux; Android 14) Mobile",
+            "{\"mobile\":true,\"ios\":false}",
+        ),
+        ("iPad", "{\"mobile\":false,\"ios\":false}"),
+    ] {
+        let request = axum::http::Request::builder()
+            .uri("/hs-admin/customize")
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, &cookies)
+            .header(header::USER_AGENT, agent)
+            .body(Body::empty())
+            .unwrap();
+        let response = router(Arc::clone(&site)).oneshot(request).await.unwrap();
+        let page = page_of(response).await;
+        assert!(page.contains(&format!("\"browser\":{browser}")), "{agent}");
+        // The time in milliseconds, thirteen digits.
+        let stamp = page.split("\"initialServerTimestamp\":").nth(1).unwrap();
+        assert_eq!(stamp.chars().take_while(char::is_ascii_digit).count(), 13);
+    }
+}
+
+/// A site icon of the site's own, as the media library holds it: the page
+/// is PHP's, whose attachment model comes from `wp_prepare_attachment_for_js()`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_shows_a_stored_site_icon() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let media = include_str!("../../../../reference/customize/media.sql");
+    let (add, _) = media.split_once("-- cleanup").unwrap();
+    let icon = "UPDATE wp_options SET option_value = '901' WHERE option_name = 'site_icon';";
+    hyscribe_testkit::writes::run_sql(&db, format!("{add}{icon}"))
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let golden = include_str!("../../tests/golden/customize.tsv");
+    let (n, line) = golden
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.starts_with("c48icon\t"))
+        .unwrap();
+    let f: Vec<&str> = line.split('\t').collect();
+    customizer_row(&site, &cookies, n, &f).await;
+    // An icon of an attachment that is gone shows no attachment, as PHP's.
+    let gone = "UPDATE wp_options SET option_value = '999' WHERE option_name = 'site_icon';";
+    hyscribe_testkit::writes::run_sql(&db, gone.into())
+        .await
+        .unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let page = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
+    assert_eq!(page.status(), StatusCode::OK);
+}
+
+/// The Customizer's Additional CSS for an administrator who may edit CSS:
+/// without a post, with one, and with code highlighting off.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_shows_additional_css() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let css = include_str!("../../../../reference/customize/css.sql");
+    let (add, _) = css.split_once("-- cleanup").unwrap();
+    let plain = "UPDATE wp_usermeta SET meta_value = 'false' \
+        WHERE user_id = 1 AND meta_key = 'syntax_highlighting';";
+    let golden = include_str!("../../tests/golden/customize.tsv");
+    let dir = tempfile::tempdir().unwrap();
+    let mods = |value: &str| {
+        format!(
+            "REPLACE INTO wp_options (option_name, option_value, autoload) VALUES \
+            ('theme_mods_twentytwentyfive', '{value}', 'on');"
+        )
+    };
+    let unmod = "DELETE FROM wp_options WHERE option_name = 'theme_mods_twentytwentyfive';";
+    let draft = "UPDATE wp_posts SET post_status = 'draft' WHERE ID = 911;";
+    let publish = "UPDATE wp_posts SET post_status = 'publish' WHERE ID = 911;";
+    // The row of the golden each request is compared with, and its status.
+    let steps = [
+        ("c48css", "SELECT 1;".to_string(), 200),
+        ("c48csscontent", add.to_string(), 200),
+        // The kept post, a post that is gone, and none kept.
+        (
+            "c48csscontent",
+            mods("a:1:{s:18:\"custom_css_post_id\";i:911;}"),
+            200,
+        ),
+        (
+            "c48csscontent",
+            mods("a:1:{s:18:\"custom_css_post_id\";i:999;}"),
+            200,
+        ),
+        (
+            "c48css",
+            mods("a:1:{s:18:\"custom_css_post_id\";i:-1;}"),
+            200,
+        ),
+        ("c48css", format!("{unmod}{draft}"), 501),
+        ("c48cssplain", format!("{publish}{plain}"), 200),
+    ];
+    for (variant, sql, status) in steps {
+        hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+        let open = hyscribe_config::Constants {
+            disallow_unfiltered_html: false,
+            ..hyscribe_config::Constants::default()
+        };
+        let (site, cookies) =
+            logged_in_with(&db.name, dir.path(), "http://127.0.0.1:8081", Some(open)).await;
+        if status == 501 {
+            let page = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
+            assert_eq!(page.status().as_u16(), 501, "{variant}");
+            continue;
+        }
+        let (n, line) = golden
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.starts_with(&format!("{variant}\t")))
+            .unwrap();
+        let f: Vec<&str> = line.split('\t').collect();
+        customizer_row(&site, &cookies, n, &f).await;
+    }
+}
+
+/// The Customizer opens the changesets of `changesets.sql` as PHP does:
+/// previewing what they hold, refusing the published and trashed ones, and
+/// adopting the latest unpublished one where none is named.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_opens_changesets() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let changesets = include_str!("../../../../reference/customize/changesets.sql");
+    let (add, _) = changesets.split_once("-- cleanup").unwrap();
+    hyscribe_testkit::writes::run_sql(&db, add.into())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let golden = include_str!("../../tests/golden/customize.tsv");
+    let mut opened = 0;
+    for (n, line) in golden.lines().enumerate() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f[0] != "c48cs" {
+            continue;
+        }
+        let query = String::from_utf8(hyscribe_testkit::unhex(f[2])).unwrap();
+        match f[4] {
+            "200" if query.ends_with("0005") => {
+                // A schedule that is past publishes with a script of its own.
+                let page = get(
+                    &site,
+                    &format!("/hs-admin/customize{query}"),
+                    "127.0.0.1:8081",
+                    &cookies,
+                )
+                .await;
+                assert_eq!(page.status(), StatusCode::NOT_IMPLEMENTED);
+            }
+            "200" if query.ends_with("0003") => {
+                // PHP opens another author's changeset; HyScribe refuses it (ADR 0037).
+                let page = get(
+                    &site,
+                    &format!("/hs-admin/customize{query}"),
+                    "127.0.0.1:8081",
+                    &cookies,
+                )
+                .await;
+                assert_eq!(page.status(), StatusCode::FORBIDDEN);
+            }
+            "200" => {
+                customizer_row(&site, &cookies, n, &f).await;
+                opened += 1;
+            }
+            _ => {
+                let page = get(
+                    &site,
+                    &format!("/hs-admin/customize{query}"),
+                    "127.0.0.1:8081",
+                    &cookies,
+                )
+                .await;
+                assert_eq!(page.status().as_u16(), 403, "{query}");
+                let php = String::from_utf8(hyscribe_testkit::unhex(f[5])).unwrap();
+                assert_eq!(page_of(page).await, php, "{query}");
+            }
+        }
+    }
+    assert_eq!(opened, 7);
+}
+
+/// The names a request gives its changeset, theme and autosave, as PHP
+/// reads them: `changeset_uuid` before the preview's own, and the ones
+/// that are not ported answer 501.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_reads_its_request() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let changesets = include_str!("../../../../reference/customize/changesets.sql");
+    let (add, _) = changesets.split_once("-- cleanup").unwrap();
+    hyscribe_testkit::writes::run_sql(&db, add.into())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let one = "aaaaaaaa-0000-4000-8000-000000000001";
+    let three = "aaaaaaaa-0000-4000-8000-000000000003";
+    let ten = "aaaaaaaa-0000-4000-8000-000000000010";
+    let asked = async |query: &str| {
+        let response = get(
+            &site,
+            &format!("/hs-admin/customize{query}"),
+            "127.0.0.1:8081",
+            &cookies,
+        )
+        .await;
+        (response.status().as_u16(), page_of(response).await)
+    };
+    // The preview's name for it stands in for the screen's, which wins.
+    for (query, uuid) in [
+        (format!("?customize_changeset_uuid={one}"), one),
+        (
+            format!("?changeset_uuid={ten}&customize_changeset_uuid={one}"),
+            ten,
+        ),
+        (
+            format!("?customize_changeset_uuid=&changeset_uuid={one}"),
+            one,
+        ),
+    ] {
+        let (status, page) = asked(&query).await;
+        assert_eq!(status, 200, "{query}");
+        assert!(page.contains(&format!("\"uuid\":\"{uuid}\"")), "{query}");
+    }
+    // Another user's changeset is not opened, by its UUID or by adoption.
+    let (status, page) = asked(&format!("?changeset_uuid={three}")).await;
+    assert_eq!(status, 403);
+    assert!(page.contains("not allowed to edit this changeset"));
+    // An empty preview name is none: the changeset PHP adopts is the latest.
+    let (status, page) = asked("?customize_changeset_uuid=").await;
+    assert_eq!(status, 200);
+    assert!(page.contains("\"uuid\":\"aaaaaaaa-0000-4000-8000-000000000004\""));
+    // One that is no UUID is refused, as is an empty one the screen names.
+    for query in ["?changeset_uuid=", "?customize_changeset_uuid=bad"] {
+        assert_eq!(asked(query).await.0, 500, "{query}");
+    }
+    // The theme to preview and an autosave to restore are not ported; an
+    // autosave asked for with an empty or false value is none.
+    for query in ["?customize_theme=twentytwentyone", "?customize_autosaved=1"] {
+        assert_eq!(asked(query).await.0, 501, "{query}");
+    }
+    for query in ["?customize_autosaved=", "?customize_autosaved=0"] {
+        assert_eq!(asked(query).await.0, 200, "{query}");
+    }
+}
+
+/// Opening a changeset takes its edit lock as `customize.php` does, for
+/// the answers that refuse it too, and leaves another user's fresh lock.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_locks_the_changeset_it_opens() {
+    use hyscribe_db::Meta;
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let changesets = include_str!("../../../../reference/customize/changesets.sql");
+    let (add, _) = changesets.split_once("-- cleanup").unwrap();
+    hyscribe_testkit::writes::run_sql(&db, add.into())
+        .await
+        .unwrap();
+    let open = async || {
+        let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+        writer.unwrap()
+    };
+    let writer = open().await.unwrap();
+    let lock = async |id: u64| {
+        let mut write = writer.begin().await.unwrap();
+        let lock = write
+            .meta_value(Meta::Post, id, "_edit_lock")
+            .await
+            .unwrap();
+        lock.map(|lock| String::from_utf8(lock).unwrap())
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (shadow, cookies) = logged_in(&db.name, dir.path()).await;
+    let host = "127.0.0.1:8081";
+    let view = |n: u32| {
+        format!("/hs-admin/customize?changeset_uuid=aaaaaaaa-0000-4000-8000-0000000000{n:02}")
+    };
+    let page = get(&shadow, &view(1), host, &cookies).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(lock(921).await, None);
+    let site = Arc::try_unwrap(shadow).ok().unwrap();
+    let site = Arc::new(site.with_writer(open().await));
+    for (n, id, status) in [(1, 921, 200), (6, 926, 403), (7, 927, 403)] {
+        let page = get(&site, &view(n), host, &cookies).await;
+        assert_eq!(page.status().as_u16(), status);
+        assert!(lock(id).await.unwrap().ends_with(":1"), "{id}");
+    }
+    // A fresh lock of another user stays.
+    let held = lock(929).await;
+    let page = get(&site, &view(9), host, &cookies).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(lock(929).await, held);
+    assert_eq!(held.as_deref(), Some("4102444800:2"));
+    // The changeset the page adopts is locked as well.
+    let page = get(&site, "/hs-admin/customize", host, &cookies).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert!(lock(924).await.unwrap().ends_with(":1"));
+}
+
+/// The default install in `wordpress_saves` with the test theme active, a
+/// site that runs its extension, and an administrator's cookies.
+pub(crate) async fn themed_site(
+    dir: &std::path::Path,
+    sql: &str,
+) -> (Arc<Site>, String, hyscribe_config::Database) {
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    hyscribe_testkit::writes::run_sql(&db, format!("{active}{sql}"))
+        .await
+        .unwrap();
+    let (plugins, themes) = (dir.join("plugins"), dir.join("themes"));
+    let folder = themes.join("hyscribe-theme");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&plugins).unwrap();
+    let manifest = include_str!("../../../hyscribe-ext/guest/theme/hyscribe.ext.toml");
+    std::fs::write(folder.join(hyscribe_ext::manifest::FILE), manifest).unwrap();
+    let component = crate::extensions::tests::guest::theme();
+    std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), component).unwrap();
+    let found = hyscribe_ext::installed::theme(&themes, "hyscribe-theme", "hyscribe-theme");
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let url = "http://127.0.0.1:8081".to_string();
+    let site = Site::load(
+        hyscribe_db::Db::connect(&db).await.unwrap(),
+        Some(url.clone()),
+        Some(url),
+    )
+    .await
+    .unwrap();
+    let site = salted(site.with_install(oracle_install()))
+        .with_sessions(hyscribe_auth::sessions::Sessions::new(dir))
+        .with_extensions(&plugins, &themes);
+    let running = crate::extensions::request(&site, true).unwrap();
+    let mut site = Site {
+        running: Some(running),
+        ..site
+    };
+    site.build_rewriter();
+    let site = Arc::new(site);
+    let login = axum::http::Request::builder()
+        .method("POST")
+        .uri("/hs-login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("log=admin&pwd=reference-only-password"))
+        .unwrap();
+    let response = router(Arc::clone(&site)).oneshot(login).await.unwrap();
+    let cookies: Vec<String> = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_string())
+        .collect();
+    (site, cookies.join("; "), db)
+}
+
+/// A changeset's values for a theme's own settings are previewed where each
+/// keeps its value: a theme mod and an option, each shown dirty, and a
+/// theme mod saved under another theme's name is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_previews_a_theme_s_settings() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let data = r#"{"hyscribe-theme::hyscribe_text":{"value":"stored","type":"theme_mod","user_id":1},"hyscribe_plain":{"value":"plain!","type":"option","user_id":1}}"#;
+    let sql = format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES (950, 1, '2026-05-06 07:08:09', '2026-05-06 07:08:09', '{}', '', '', 'draft', 'closed', 'closed', '', 'aaaaaaaa-0000-4000-8000-000000000050', '', '', '2026-05-06 07:08:09', '2026-05-06 07:08:09', '', 0, 'http://example.com/?p=950', 0, 'customize_changeset', '', 0);",
+        data.replace('\'', "''")
+    );
+    let (site, cookies, _) = themed_site(dir.path(), &sql).await;
+    let uri = "/hs-admin/customize?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000050";
+    let page = page_of(get(&site, uri, "127.0.0.1:8081", &cookies).await).await;
+    let line = |id: &str| {
+        let start = format!("s[\"{id}\"] = ");
+        page.lines()
+            .find(|line| line.starts_with(&start))
+            .unwrap_or_default()
+    };
+    let plain = line("hyscribe_plain");
+    assert!(
+        plain.contains("\"value\":\"plain!\"") && plain.contains("\"dirty\":true"),
+        "{plain}"
+    );
+    let text = line("hyscribe_text");
+    assert!(
+        text.contains("\"dirty\":true") && !text.contains("hello10"),
+        "{text}"
+    );
+}
+
+/// A theme's own registrations reach the pane with the callbacks of the
+/// extension: the test theme's panel, section (whose callback answers an
+/// empty list, so it is inactive), settings and control, over the database
+/// that has it active.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_s_registrations_reach_the_customizer() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _) = themed_site(dir.path(), "").await;
+    let response = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
+    let page = page_of(response).await;
+    let has = |part: &str| page.contains(part);
+    assert!(
+        has("\"hyscribe_panel\":{\"id\":\"hyscribe_panel\""),
+        "{page}"
+    );
+    assert!(has("\"hyscribe_links\":{\"id\":\"hyscribe_links\""));
+    assert!(has("\"panel\":\"hyscribe_panel\""));
+    // The setting's script callback marks its value.
+    assert!(has(
+        "s[\"hyscribe_text\"] = {\"value\":\"hello10\",\"transport\":\"postMessage\""
+    ));
+    assert!(has(
+        "c[\"hyscribe_text\"] = {\"settings\":{\"default\":\"hyscribe_text\"},\"type\":\"text\""
+    ));
 }

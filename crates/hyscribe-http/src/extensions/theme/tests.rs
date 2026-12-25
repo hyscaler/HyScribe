@@ -163,7 +163,7 @@ async fn with_content() -> Database {
 }
 
 /// The scratch database with `content` added.
-pub(in crate::extensions) async fn content_db(content: &str) -> Database {
+pub(crate) async fn content_db(content: &str) -> Database {
     let db = Database {
         name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
@@ -4332,7 +4332,10 @@ async fn a_page_fails_with_its_first_database_error() {
 
 /// The site over `db` with the test theme installed in `dir` and approved,
 /// and the plugins folder `dir` has: the site and the theme's folder.
-async fn with_test_theme(db: &Database, dir: &std::path::Path) -> (Arc<Site>, std::path::PathBuf) {
+pub(crate) async fn with_test_theme(
+    db: &Database,
+    dir: &std::path::Path,
+) -> (Arc<Site>, std::path::PathBuf) {
     let (plugins, themes) = (dir.join("plugins"), dir.join("themes"));
     let folder = themes.join("hyscribe-theme");
     std::fs::create_dir_all(&folder).unwrap();
@@ -8084,22 +8087,32 @@ async fn a_theme_s_customizer_registrations_are_collected() {
     fired.await;
     let ids = |kind| lock(&running.theme.0).customizer.ids(kind);
     assert_eq!(ids(Panel), ["hyscribe_panel"]);
-    assert_eq!(ids(Section), ["hyscribe_links"]);
+    assert_eq!(
+        ids(Section),
+        ["hyscribe_links", "hyscribe_hidden", "hyscribe_shown"]
+    );
     assert_eq!(ids(Control), ["hyscribe_text"]);
     assert_eq!(ids(Partial), ["hyscribe_text"]);
     assert_eq!(
         ids(Setting),
-        ["hyscribe_text", "hyscribe_broken", "hyscribe_plain"]
+        [
+            "hyscribe_text",
+            "hyscribe_broken",
+            "hyscribe_plain",
+            "ext_note",
+            "hyscribe_gated",
+            "hyscribe_denied"
+        ]
     );
     let text = running.theme.setting("hyscribe_text").unwrap();
     assert_eq!(text.kind(), "theme_mod");
     assert_eq!(text.transport(), "postMessage");
     assert_eq!(text.default_value(), Value::String(b"hello".to_vec()));
-    // The second `add_setting()` of `hyscribe_plain` replaced the first.
+    // `default_role` is WordPress's option, which the theme does not own.
+    assert!(running.theme.setting("default_role").is_none());
     let plain = running.theme.setting("hyscribe_plain").unwrap();
-    assert_eq!(plain.kind(), "option");
-    assert_eq!(plain.capability(), "manage_options");
-    assert_eq!(plain.default_value(), Value::String(Vec::new()));
+    assert_eq!(plain.kind(), "theme_mod");
+    assert_eq!(plain.capability(), "edit_theme_options");
     let request = &running.request;
     let string = |text: &str| Value::String(text.as_bytes().to_vec());
     // The filter at 5, the callback at 10, the filter at 20.
@@ -8124,6 +8137,8 @@ async fn a_theme_s_customizer_registrations_are_collected() {
     // `remove_*()` answered for an entry that was not there.
     assert!(!running.theme.customize_remove(Section, "hyscribe_gone"));
 }
+
+mod preview;
 
 /// `current_theme_supports-{$feature}` is handed the arguments asked and what
 /// the theme added the feature with, and its answer is the answer; a feature

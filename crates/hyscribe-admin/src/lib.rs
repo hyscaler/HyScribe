@@ -9,6 +9,7 @@ pub mod appearance;
 pub mod assets;
 pub mod boot;
 pub mod comments;
+pub mod customize;
 pub mod dashboard;
 pub mod die;
 pub mod editor;

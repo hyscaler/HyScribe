@@ -438,6 +438,12 @@ fn loads_the_active_theme_after_the_plugins() {
     assert_eq!(both.1, Vec::new());
     assert_eq!(request.index("hyscribe-test"), Some(0));
     assert_eq!(request.index("hyscribe-theme"), Some(1));
+    // Each owns the options its own manifest names, and no other's.
+    assert!(request.owns_option("hyscribe-theme", "ext_note"));
+    assert!(request.owns_option("hyscribe-test", "ext_hooks"));
+    assert!(!request.owns_option("hyscribe-theme", "ext_hooks"));
+    assert!(!request.owns_option("hyscribe-test", "ext_note"));
+    assert!(!request.owns_option("other", "ext_note"));
     let index = |request: &Request| {
         let files = request.templates().unwrap_or_default();
         files.iter().any(|template| template.file == "index.php")

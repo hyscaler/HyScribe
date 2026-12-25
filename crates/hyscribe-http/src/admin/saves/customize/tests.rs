@@ -1,0 +1,1435 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The Customizer's save against the write oracle
+//! (`reference/writes/actions-customize.php`): each case leaves the rows PHP
+//! leaves and answers what PHP answers, on a site whose active theme is the
+//! test theme.
+
+use std::sync::Arc;
+
+use hyscribe_config::{Database, Mode};
+use hyscribe_db::{Connection, Writer};
+use hyscribe_model::hooks::{Dispatch, within};
+use hyscribe_phpser::Key;
+use hyscribe_testkit::hooks::Recorder;
+use hyscribe_testkit::writes::{check_writes, check_writes_after_kept};
+use sqlx::{Connection as _, Executor};
+use tokio::runtime::Handle;
+
+use super::*;
+use crate::admin::Admin;
+use crate::admin::saves::tests::{acted, asked, fields};
+use crate::admin::tests::SAVES;
+use crate::extensions::theme::tests::{content_db, with_test_theme};
+use crate::login::LoginReads;
+
+/// What PHP answered each case, `next_changeset_uuid` masked.
+const ANSWERS: &str = include_str!("../../../../tests/golden/customize-answers.tsv");
+
+/// The test theme active, as the oracle's `prepare` makes it.
+const ACTIVE: &str = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+    WHERE option_name IN ('template', 'stylesheet');";
+
+/// The user who may customize but not manage options, in `wp_users` and
+/// their capabilities.
+const DESIGNER: u64 = 900;
+
+/// A user who may customize but not add unfiltered HTML.
+const AUTHOR: u64 = 901;
+
+const USERS: &str = "INSERT INTO wp_users (ID, user_login, user_pass, user_nicename, user_email, \
+        user_registered, display_name) VALUES \
+        (900, 'cz-designer', '', 'cz-designer', 'cz-designer@example.test', '2026-01-01 00:00:00', 'cz-designer'), \
+        (901, 'cz-author', '', 'cz-author', 'cz-author@example.test', '2026-01-01 00:00:00', 'cz-author'); \
+    INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES \
+        (900, 'wp_capabilities', 'a:2:{s:6:\"editor\";b:1;s:18:\"edit_theme_options\";b:1;}'), \
+        (901, 'wp_capabilities', 'a:2:{s:6:\"author\";b:1;s:18:\"edit_theme_options\";b:1;}');";
+
+/// A site over a scratch database with the test theme running, and what to
+/// write to it.
+struct Rig {
+    db: Database,
+    site: crate::Site,
+    writer: Writer,
+    _dir: tempfile::TempDir,
+}
+
+impl Rig {
+    async fn new(sql: &str) -> Rig {
+        Rig::open(sql, false).await
+    }
+
+    /// A site that allows unfiltered HTML, as an owner's `.env` may.
+    async fn open(sql: &str, unfiltered: bool) -> Rig {
+        let db = content_db(&format!("{ACTIVE}{USERS}{sql}")).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (site, _) = with_test_theme(&db, dir.path()).await;
+        let site = Arc::try_unwrap(site).ok().unwrap();
+        let running = crate::extensions::request(&site, true);
+        let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+        let mut site = crate::Site { running, ..site };
+        site.constants.disallow_unfiltered_html = !unfiltered;
+        Rig {
+            db,
+            site,
+            writer,
+            _dir: dir,
+        }
+    }
+
+    /// `post` as `user` sent to the save, once every statement budget short
+    /// of it has failed: its answer or the error that stopped it.
+    async fn send(
+        &self,
+        conn: &mut Connection,
+        user: u64,
+        post: &[(Key, Value)],
+    ) -> Result<Ajax, Error> {
+        let reads = LoginReads::new(&self.site, Handle::current(), 0);
+        let admin = read(|| {
+            let row = reads.reads.wait(self.site.db.user(user)).unwrap();
+            Admin::new(&reads, &self.site, row)
+        });
+        let asked = Asked {
+            user,
+            now: crate::now(),
+            form: None,
+            ..asked("/hs-admin/admin-ajax", &[], post)
+        };
+        acted(&self.writer, conn, (save, &admin), &asked).await
+    }
+}
+
+/// The SQL of a changeset `n` of `author` in `status`.
+fn changeset(n: u32, status: &str, author: u64) -> String {
+    let name = uuid(n);
+    format!(
+        "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, comment_status, ping_status, post_password, post_name, \
+         to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, \
+         post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES \
+         ({author}, NOW(), NOW(), '{{}}', '', '', '{status}', 'closed', 'closed', '', \
+         '{name}', '', '', NOW(), NOW(), '', 0, '', 0, 'customize_changeset', '', 0);"
+    )
+}
+
+/// A connection of its own to `db`, whose actions commit.
+async fn connect(db: &Database) -> Connection {
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    Connection::connect_with(&options).await.unwrap()
+}
+
+/// The UUID of the case `n`, as the oracle numbers them.
+fn uuid(n: u32) -> String {
+    format!("c0ffee00-0000-4000-8000-{n:012}")
+}
+
+/// `$_POST` fields.
+type Post = Vec<(Key, Value)>;
+
+fn field(name: &str, value: &str) -> (Key, Value) {
+    let key = Key::String(name.as_bytes().to_vec());
+    (key, Value::String(value.as_bytes().to_vec()))
+}
+
+/// The fields of a save of `data` as a new changeset `n`, with `more`.
+fn publishing(n: u32, data: &str, more: &[(&str, &str)]) -> Post {
+    let mut post = vec![
+        field("customize_changeset_uuid", &uuid(n)),
+        field("customize_changeset_status", "publish"),
+    ];
+    if !data.is_empty() {
+        post.push(field("customize_changeset_data", data));
+    }
+    post.extend(more.iter().map(|(name, value)| field(name, value)));
+    post
+}
+
+/// The fields of a save of `data` as the changeset `n` in `status`, none
+/// for an auto-draft, with `more`.
+fn saving(n: u32, status: Option<&str>, data: &str, more: &[(&str, &str)]) -> Post {
+    let mut post = vec![field("customize_changeset_uuid", &uuid(n))];
+    post.extend(status.map(|status| field("customize_changeset_status", status)));
+    if !data.is_empty() {
+        post.push(field("customize_changeset_data", data));
+    }
+    post.extend(more.iter().map(|(name, value)| field(name, value)));
+    post
+}
+
+/// The answer PHP gave `case`.
+fn php_answer(case: &str) -> String {
+    let row = ANSWERS
+        .lines()
+        .find(|row| row.starts_with(&format!("{case}\t")));
+    row.unwrap().split_once('\t').unwrap().1.to_string()
+}
+
+/// `answer` with the UUID of the next changeset masked.
+fn masked(answer: &Ajax) -> String {
+    let Ajax::Json(json) = answer else {
+        panic!("{answer:?}")
+    };
+    let key = "\"next_changeset_uuid\":\"";
+    match json.split_once(key) {
+        Some((head, tail)) => {
+            let rest = tail.get(36..).unwrap_or_default();
+            format!("{head}{key}%uuid%{rest}")
+        }
+        None => json.clone(),
+    }
+}
+
+fn unported<T>(answer: Result<T, Error>) -> bool {
+    matches!(answer, Err(Error::Unported(_)))
+}
+
+/// Each case of the oracle leaves the rows and sends the answer PHP does.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_save_is_php_s() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let unfiltered = r#"{"blogname":{"value":"Extra","note":{"a":1},"type":"bogus"},"page_on_front":{"value":2}}"#;
+    let escapes = "{\"blogname\":{\"value\":\"A/B \u{e9} \\\"q\\\" <i>x</i> \u{2028}\"}}";
+    let one = |id: &str, value: &str| format!(r#"{{"{id}":{{"value":"{value}"}}}}"#);
+    let cases: Vec<(&str, Post)> = vec![
+        (
+            "blogname",
+            publishing(1, &one("blogname", "A new name"), &[]),
+        ),
+        (
+            "blogdescription",
+            publishing(2, &one("blogdescription", "A new tagline"), &[]),
+        ),
+        (
+            "blogname-unchanged",
+            publishing(3, &one("blogname", "HyScribe Default Install"), &[]),
+        ),
+        (
+            "front-page",
+            publishing(
+                4,
+                r#"{"show_on_front":{"value":"page"},"page_on_front":{"value":"2"},"page_for_posts":{"value":"0"}}"#,
+                &[],
+            ),
+        ),
+        ("site-icon", publishing(5, &one("site_icon", "7"), &[])),
+        (
+            "theme-setting",
+            publishing(6, &one("hyscribe_text", "x"), &[]),
+        ),
+        ("theme-option", publishing(7, &one("ext_note", "y"), &[])),
+        (
+            "customized-field",
+            publishing(
+                8,
+                "",
+                &[(
+                    "customized",
+                    r#"{"blogname":"From customized","hyscribe_text":"z"}"#,
+                )],
+            ),
+        ),
+        (
+            "invalid-value",
+            publishing(
+                9,
+                r#"{"hyscribe_text":{"value":"bad"},"blogname":{"value":"Kept out"}}"#,
+                &[],
+            ),
+        ),
+        (
+            "unrecognized",
+            publishing(10, &one("no_such_setting", "x"), &[]),
+        ),
+        (
+            "late-invalid",
+            publishing(11, &one("hyscribe_text", "worse"), &[]),
+        ),
+        (
+            "null-value",
+            publishing(
+                12,
+                r#"{"blogname":{"value":null},"blogdescription":{"value":"Tagline"}}"#,
+                &[],
+            ),
+        ),
+        (
+            "removed-setting",
+            publishing(
+                13,
+                r#"{"blogname":null,"blogdescription":{"value":"Tagline"}}"#,
+                &[],
+            ),
+        ),
+        (
+            "unsupported-setting",
+            publishing(
+                14,
+                r#"{"header_textcolor":{"value":"fff"},"blogdescription":{"value":"Tagline"}}"#,
+                &[],
+            ),
+        ),
+        ("empty-data", publishing(15, "{}", &[])),
+        (
+            "titled",
+            publishing(
+                16,
+                &one("blogname", "Titled"),
+                &[("customize_changeset_title", " A <b>title</b> ")],
+            ),
+        ),
+        ("extra-params", publishing(19, unfiltered, &[])),
+        ("json-escapes", publishing(20, escapes, &[])),
+    ];
+    for (name, post) in cases {
+        let case = format!("customize-{name}");
+        let setup = async |_: &mut Connection| Ok(());
+        let action = async |conn: &mut Connection, ()| {
+            let sent = rig
+                .send(conn, 1, &post)
+                .await
+                .map_err(|err| format!("{err:?}"))?;
+            assert_eq!(masked(&sent), php_answer(&case), "{case}");
+            Ok(())
+        };
+        let report = check_writes(&rig.db, &case, setup, action).await;
+        report.unwrap();
+    }
+}
+
+/// A save that leaves the changeset a draft, a pending one or an auto-draft,
+/// or goes on from one, leaves the rows and sends the answer PHP does.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_draft_save_is_php_s() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let one = r#"{"blogname":{"value":"One"}}"#;
+    let tag = r#"{"blogdescription":{"value":"Tag"}}"#;
+    let both = r#"{"blogname":{"value":"One"},"blogdescription":{"value":"Tag"}}"#;
+    let bad = r#"{"hyscribe_text":{"value":"bad"}}"#;
+    let draft = Some("draft");
+    let old_lock = "UPDATE wp_postmeta SET meta_value = '1000:";
+    let pretty = "UPDATE wp_options SET option_value = '/%postname%/' \
+        WHERE option_name = 'permalink_structure'";
+    // (case, what is saved before, SQL run after it, the save)
+    let cases: Vec<(&str, Vec<Post>, String, Post)> = vec![
+        (
+            "draft",
+            vec![],
+            String::new(),
+            saving(
+                101,
+                draft,
+                r#"{"blogname":{"value":"Draft name"},"hyscribe_text":{"value":"x"}}"#,
+                &[],
+            ),
+        ),
+        (
+            "pending",
+            vec![],
+            String::new(),
+            saving(
+                102,
+                Some("pending"),
+                r#"{"blogname":{"value":"Pending name"}}"#,
+                &[],
+            ),
+        ),
+        (
+            "auto-draft",
+            vec![],
+            String::new(),
+            saving(103, None, r#"{"blogname":{"value":"Auto name"}}"#, &[]),
+        ),
+        (
+            "auto-draft-invalid",
+            vec![],
+            String::new(),
+            saving(
+                104,
+                None,
+                r#"{"hyscribe_text":{"value":"bad"},"blogdescription":{"value":"Kept"},"no_such_setting":{"value":"x"}}"#,
+                &[],
+            ),
+        ),
+        (
+            "draft-invalid",
+            vec![],
+            String::new(),
+            saving(105, draft, bad, &[]),
+        ),
+        (
+            "draft-update",
+            vec![saving(106, draft, both, &[])],
+            String::new(),
+            saving(
+                106,
+                draft,
+                r#"{"blogname":{"value":"Two"},"hyscribe_text":{"value":"x"}}"#,
+                &[("customize_changeset_title", "A title")],
+            ),
+        ),
+        (
+            "draft-update-unchanged",
+            vec![saving(107, draft, one, &[])],
+            String::new(),
+            saving(107, draft, one, &[]),
+        ),
+        (
+            "draft-remove",
+            vec![saving(108, draft, both, &[])],
+            String::new(),
+            saving(108, draft, r#"{"blogname":null}"#, &[]),
+        ),
+        (
+            "draft-publish",
+            vec![saving(
+                109,
+                draft,
+                r#"{"blogname":{"value":"One"},"hyscribe_text":{"value":"x"}}"#,
+                &[],
+            )],
+            String::new(),
+            saving(109, Some("publish"), tag, &[]),
+        ),
+        (
+            "draft-pending",
+            vec![saving(110, draft, one, &[])],
+            String::new(),
+            saving(110, Some("pending"), r#"{"blogname":{"value":"Two"}}"#, &[]),
+        ),
+        (
+            "auto-draft-publish",
+            vec![saving(111, None, one, &[])],
+            String::new(),
+            saving(111, Some("publish"), tag, &[]),
+        ),
+        (
+            "auto-draft-draft",
+            vec![saving(112, None, one, &[])],
+            String::new(),
+            saving(112, draft, tag, &[]),
+        ),
+        (
+            "draft-no-status",
+            vec![saving(113, draft, one, &[])],
+            String::new(),
+            saving(113, None, tag, &[]),
+        ),
+        (
+            "draft-invalid-update",
+            vec![saving(114, draft, one, &[])],
+            String::new(),
+            saving(114, draft, bad, &[]),
+        ),
+        (
+            "dismissed-by-draft",
+            vec![],
+            changeset(118, "auto-draft", 1),
+            saving(119, draft, one, &[]),
+        ),
+        (
+            "draft-customized",
+            vec![],
+            String::new(),
+            saving(
+                120,
+                draft,
+                "",
+                &[("customized", r#"{"blogname":"From customized"}"#)],
+            ),
+        ),
+        (
+            "empty-params",
+            vec![],
+            String::new(),
+            saving(121, draft, r#"{"blogdescription":[]}"#, &[]),
+        ),
+        (
+            "draft-update-params",
+            vec![saving(
+                122,
+                draft,
+                r#"{"blogname":{"value":"One","note":"n"}}"#,
+                &[],
+            )],
+            String::new(),
+            saving(122, draft, r#"{"blogname":{"note":"m"}}"#, &[]),
+        ),
+        (
+            "draft-publish-title",
+            vec![saving(123, draft, one, &[])],
+            String::new(),
+            saving(
+                123,
+                Some("publish"),
+                tag,
+                &[("customize_changeset_title", "Published title")],
+            ),
+        ),
+        (
+            "draft-lock-refreshed",
+            vec![saving(124, draft, one, &[])],
+            format!("{old_lock}1' WHERE meta_key = '_edit_lock'"),
+            saving(124, draft, r#"{"blogname":{"value":"Two"}}"#, &[]),
+        ),
+        (
+            "draft-foreign-lock",
+            vec![saving(125, draft, one, &[])],
+            format!("{old_lock}99' WHERE meta_key = '_edit_lock'"),
+            saving(125, draft, r#"{"blogname":{"value":"Two"}}"#, &[]),
+        ),
+        (
+            "publish-pretty",
+            vec![],
+            pretty.into(),
+            publishing(126, r#"{"blogname":{"value":"Pretty"}}"#, &[]),
+        ),
+        (
+            "draft-pretty",
+            vec![],
+            pretty.into(),
+            saving(127, draft, r#"{"blogname":{"value":"Pretty draft"}}"#, &[]),
+        ),
+    ];
+    for (name, before, sql, post) in cases {
+        let case = format!("customize-{name}");
+        // What comes before is kept, as the site the save reads sees only that.
+        let setup = async |conn: &mut Connection| {
+            for first in &before {
+                let sent = rig.send(conn, 1, first).await;
+                sent.map_err(|err| format!("{err:?}"))?;
+            }
+            if !sql.is_empty() {
+                let sql = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.clone()));
+                conn.execute(sql).await.map_err(|err| format!("{err:?}"))?;
+            }
+            Ok(())
+        };
+        let action = async |conn: &mut Connection, ()| {
+            let sent = rig
+                .send(conn, 1, &post)
+                .await
+                .map_err(|err| format!("{err:?}"))?;
+            assert_eq!(masked(&sent), php_answer(&case), "{case}");
+            Ok(())
+        };
+        let report = check_writes_after_kept(&rig.db, &case, setup, action).await;
+        let mut conn = connect(&rig.db).await;
+        conn.execute(sqlx::raw_sql(CLEAN)).await.unwrap();
+        report.unwrap();
+    }
+}
+
+/// What a case of drafts leaves behind, taken away.
+const CLEAN: &str = "DELETE FROM wp_postmeta WHERE post_id IN \
+        (SELECT ID FROM wp_posts WHERE post_type = 'customize_changeset'); \
+    DELETE FROM wp_posts WHERE post_type = 'customize_changeset'; \
+    UPDATE wp_options SET option_value = '' WHERE option_name = 'permalink_structure';";
+
+/// A designer who may customize but not manage options is refused the
+/// settings that need it, and nothing is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_without_the_capability_is_refused() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let data = r#"{"blogname":{"value":"Not allowed"},"hyscribe_text":{"value":"ok"}}"#;
+    let post = publishing(21, data, &[]);
+    let action = async |conn: &mut Connection, ()| {
+        let sent = rig
+            .send(conn, DESIGNER, &post)
+            .await
+            .map_err(|err| format!("{err:?}"))?;
+        assert_eq!(masked(&sent), php_answer("customize-unauthorized"));
+        Ok(())
+    };
+    let report = check_writes(&rig.db, "customize-unauthorized", async |_| Ok(()), action).await;
+    report.unwrap();
+}
+
+/// A first save is final: a second one for the same changeset gets PHP's
+/// refusal, with the UUID of the next, and writes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_is_published_once() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let data = r#"{"blogname":{"value":"First"}}"#;
+    let mut conn = connect(&rig.db).await;
+    let first = rig.send(&mut conn, 1, &publishing(17, data, &[])).await;
+    assert!(first.is_ok());
+    drop(conn);
+    let second = publishing(17, r#"{"blogname":{"value":"Second"}}"#, &[]);
+    let action = async |conn: &mut Connection, ()| {
+        let sent = rig
+            .send(conn, 1, &second)
+            .await
+            .map_err(|err| format!("{err:?}"))?;
+        assert_eq!(masked(&sent), php_answer("customize-second-publish"));
+        Ok(())
+    };
+    let setup = async |_: &mut Connection| Ok(());
+    let report = check_writes(&rig.db, "customize-second-publish", setup, action).await;
+    report.unwrap();
+}
+
+/// The user's other auto-drafts are dismissed, and only theirs that were not.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_users_auto_drafts_are_dismissed() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let setup = async |conn: &mut Connection| {
+        let sql = format!(
+            "{}{}{}",
+            changeset(31, "auto-draft", 1),
+            changeset(32, "auto-draft", 1),
+            changeset(33, "auto-draft", 99)
+        );
+        conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql)))
+            .await
+            .map_err(|err| format!("{err:?}"))?;
+        let dismissed = "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+            SELECT ID, '_customize_restore_dismissed', '1' FROM wp_posts WHERE post_name = ";
+        let sql = format!("{dismissed}'{}'", uuid(32));
+        conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql)))
+            .await
+            .map_err(|err| format!("{err:?}"))?;
+        Ok(())
+    };
+    let data = r#"{"blogname":{"value":"Dismissed"}}"#;
+    let post = publishing(34, data, &[]);
+    let action = async |conn: &mut Connection, ()| {
+        rig.send(conn, 1, &post)
+            .await
+            .map_err(|err| format!("{err:?}"))?;
+        Ok(())
+    };
+    let report = check_writes(&rig.db, "customize-dismiss-auto-drafts", setup, action).await;
+    report.unwrap();
+}
+
+/// What the save leaves to a later port answers 501 before it writes.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_not_ported_is_refused_before_it_writes() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let one = |id: &str| format!(r#"{{"{id}":{{"value":"x"}}}}"#);
+    let big = format!(
+        "{{{}}}",
+        (0..501)
+            .map(|n| format!("\"s{n}\":null"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let long = format!(r#"{{"blogname":{{"value":"{}"}}}}"#, "x".repeat(MAX_BYTES));
+    let status = |n: u32, status: &str| {
+        vec![
+            field("customize_changeset_uuid", &uuid(n)),
+            field("customize_changeset_status", status),
+        ]
+    };
+    let list = vec![(
+        Key::String(b"customized".to_vec()),
+        fields("a[]=1").pop().unwrap().1,
+    )];
+    let mut not_text = publishing(52, "", &[]);
+    not_text.extend(list.clone());
+    let mut data_not_text = publishing(53, "", &[]);
+    data_not_text.push((
+        Key::String(b"customize_changeset_data".to_vec()),
+        list[0].1.clone(),
+    ));
+    let cases: Vec<(&str, Post)> = vec![
+        ("a schedule", status(40, "future")),
+        ("a menu", publishing(42, &one("nav_menu[3]"), &[])),
+        ("a widget", publishing(43, &one("widget_text[2]"), &[])),
+        (
+            "Additional CSS of another theme",
+            publishing(44, &one("custom_css[other-theme]"), &[]),
+        ),
+        ("a header video", publishing(45, &one("header_video"), &[])),
+        ("a number", publishing(46, r#"{"7":{"value":"x"}}"#, &[])),
+        ("a scalar", publishing(47, r#"{"blogname":"x"}"#, &[])),
+        (
+            "customized as a list",
+            publishing(48, "", &[("customized", "[1]")]),
+        ),
+        ("customized that is no text", not_text),
+        ("data that is no text", data_not_text),
+        ("too many", publishing(49, &big, &[])),
+        ("too long", publishing(50, &long, &[])),
+    ];
+    for (what, post) in &cases {
+        let mut conn = connect(&rig.db).await;
+        assert!(unported(rig.send(&mut conn, 1, post).await), "{what}");
+    }
+}
+
+/// A changeset already published is refused as such, with the UUID of the
+/// next, and one that is scheduled, locked by another user or autosaved is
+/// left to a later port.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_that_exists_is_not_saved_again() {
+    let _saves = SAVES.lock().await;
+    let sql = format!(
+        "{}{}{}{}{}{}",
+        changeset(60, "publish", 1),
+        changeset(61, "trash", 1),
+        changeset(62, "future", 1),
+        changeset(63, "draft", DESIGNER),
+        changeset(64, "draft", 1),
+        changeset(65, "private", 1),
+    );
+    let locks = "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+        SELECT ID, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':900') FROM wp_posts \
+        WHERE post_name = '{locked}'";
+    let revision = "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, \
+        post_title, post_excerpt, post_status, comment_status, ping_status, post_password, \
+        post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, \
+        post_parent, guid, menu_order, post_type, post_mime_type, comment_count) \
+        SELECT 1, NOW(), NOW(), '{}', '', '', 'inherit', 'closed', 'closed', '', \
+        CONCAT(ID, '-autosave-v1'), '', '', NOW(), NOW(), '', ID, '', 0, 'revision', '', 0 \
+        FROM wp_posts WHERE post_name = '{revised}'";
+    let locked = locks.replace("{locked}", &uuid(63));
+    let revised = revision.replace("{revised}", &uuid(64));
+    let rig = Rig::new(&format!("{sql}{locked};{revised};")).await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"blogname":{"value":"Again"}}"#;
+    let sent = |n: u32| publishing(n, data, &[]);
+    // A trashed one, as a publish leaves it.
+    let answer = rig.send(&mut conn, 1, &sent(61)).await.unwrap();
+    assert_eq!(masked(&answer), php_answer("customize-second-publish"));
+    let answer = rig.send(&mut conn, 1, &sent(60)).await.unwrap();
+    assert_eq!(masked(&answer), php_answer("customize-second-publish"));
+    for n in [62, 63, 64, 65] {
+        assert!(unported(rig.send(&mut conn, 1, &sent(n)).await), "{n}");
+    }
+    // A lock of one's own does not stop the save.
+    let answer = rig.send(&mut conn, DESIGNER, &sent(63)).await;
+    assert!(answer.is_ok(), "{answer:?}");
+}
+
+/// A changeset that PHP cannot read as settings, or whose settings are
+/// not arrays, is left to a later port.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_that_is_not_settings_is_left_out() {
+    let _saves = SAVES.lock().await;
+    let bodies = [
+        "not json",
+        "5",
+        r#"{"blogname":5}"#,
+        r#"{"blogname":{"0":1}}"#,
+    ];
+    let rows = bodies.iter().enumerate().map(|(n, body)| {
+        let id = u32::try_from(n).unwrap() + 90;
+        let sql = changeset(id, "draft", 1);
+        sql.replacen("'{}'", &format!("'{}'", body.replace('\'', "''")), 1)
+    });
+    let rig = Rig::new(&rows.collect::<String>()).await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"blogname":{"value":"Again"}}"#;
+    for n in 90..94 {
+        let sent = rig
+            .send(&mut conn, 1, &saving(n, Some("draft"), data, &[]))
+            .await;
+        assert!(unported(sent), "{n}");
+    }
+}
+
+/// A changeset of another user is neither saved to nor published, which
+/// PHP lets whoever may customize do (ADR 0037).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_of_another_user_is_left_alone() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new(&changeset(95, "draft", 1)).await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"hyscribe_text":{"value":"x"}}"#;
+    for status in [Some("draft"), Some("publish"), None] {
+        let post = saving(95, status, data, &[]);
+        assert!(unported(rig.send(&mut conn, DESIGNER, &post).await));
+    }
+    let row = "SELECT post_status, post_content FROM wp_posts WHERE post_name = ?";
+    let (status, content): (String, String) = sqlx::query_as(row)
+        .bind(uuid(95))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!((status.as_str(), content.as_str()), ("draft", "{}"));
+}
+
+/// A changeset that exists is filtered with its place and what it held.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_filter_of_a_draft_sees_what_it_held() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let first = saving(96, Some("draft"), r#"{"blogname":{"value":"One"}}"#, &[]);
+    rig.send(&mut conn, 1, &first).await.unwrap();
+    let recorder = Recorder::new(&[], &[]);
+    let dispatch: Arc<dyn Dispatch> = recorder.clone();
+    let second = saving(96, None, r#"{"blogdescription":{"value":"Tag"}}"#, &[]);
+    within(Some(dispatch), rig.send(&mut conn, 1, &second))
+        .await
+        .unwrap();
+    let fired = recorder.fired();
+    let filter = fired
+        .iter()
+        .find(|(name, ..)| name == "customize_changeset_save_data");
+    let args = &filter.unwrap().2;
+    let Some(Value::Array(context)) = args.first() else {
+        panic!("{args:?}");
+    };
+    assert_eq!(lookup(context, "status"), Some(&Value::Null));
+    assert!(matches!(lookup(context, "post_id"), Some(Value::Int(_))));
+    let Some(Value::Array(previous)) = lookup(context, "previous_data") else {
+        panic!("{context:?}");
+    };
+    assert_eq!(previous.len(), 1);
+}
+
+/// Params of a setting named by numbers are left to a later port, as
+/// `array_merge()` renumbers them.
+#[tokio::test(flavor = "multi_thread")]
+async fn params_named_by_numbers_are_left_out() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"blogname":[1]}"#;
+    let sent = rig
+        .send(&mut conn, 1, &saving(97, Some("draft"), data, &[]))
+        .await;
+    assert!(unported(sent));
+}
+
+/// A setting that is invalid in two ways, or whose callback answers null, is
+/// reported as PHP reports it, and nothing is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_settings_are_reported_together() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"hyscribe_text":{"value":"bad"},"hyscribe_broken]":{"value":"x"},"no_such":{"value":"x"}}"#;
+    let answer = rig
+        .send(&mut conn, 1, &publishing(70, data, &[]))
+        .await
+        .unwrap();
+    let Ajax::Json(json) = answer else {
+        panic!("{answer:?}")
+    };
+    let message = r#""message":"Unable to save due to 3 invalid settings.""#;
+    assert!(json.contains(message), "{json}");
+    let broken = r#""hyscribe_broken]":{"invalid_value":{"message":"Invalid value.","data":null}}"#;
+    assert!(json.contains(broken), "{json}");
+    let name = "SELECT COUNT(*) FROM wp_posts WHERE post_type = 'customize_changeset'";
+    let count: i64 = sqlx::query_scalar(name).fetch_one(&mut conn).await.unwrap();
+    assert_eq!(count, 0);
+}
+
+/// The notices of one setting are joined by code, in the order their codes
+/// came.
+#[test]
+fn notices_are_joined_by_code() {
+    let problem = |code: &str, message: &str| (code.to_string(), message.to_string());
+    assert_eq!(hyscribe_phpser::json_encode(&for_js(&[])).unwrap(), b"true");
+    let problems = [problem("a", "x"), problem("b", "y"), problem("a", "z")];
+    let json = hyscribe_phpser::json_encode(&for_js(&problems)).unwrap();
+    let expected = r#"{"a":{"message":"x z","data":null},"b":{"message":"y","data":null}}"#;
+    assert_eq!(String::from_utf8(json).unwrap(), expected);
+}
+
+/// The settings a theme registers other than as an option or a theme mod,
+/// or with a name PHP builds on demand, are left to a later port.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_s_other_settings_are_left_out() {
+    use hyscribe_ext::CustomizeKind::Setting;
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let running = rig.site.running.as_ref().unwrap();
+    for (id, kind) in [("meta_x", "user_meta"), ("bracket[1]", "theme_mod")] {
+        let args = format!(r#"{{"type":"{kind}"}}"#);
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let added = running
+            .theme
+            .customize_add("hyscribe-theme", (Setting, id, &args, &[]));
+        added.unwrap();
+        let data = format!(r#"{{"{id}":{{"value":"x"}}}}"#);
+        let mut conn = connect(&rig.db).await;
+        let sent = rig.send(&mut conn, 1, &publishing(71, &data, &[])).await;
+        assert!(unported(sent), "{id}");
+    }
+}
+
+/// The hooks fire with PHP's arguments, and what a filter answers is what
+/// is saved and sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hooks_are_php_s() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let pairs = |pairs: Vec<(&str, Value)>| {
+        let pairs = pairs.into_iter();
+        Value::Array(
+            pairs
+                .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value))
+                .collect(),
+        )
+    };
+    let changed = pairs(vec![(
+        "blogname",
+        pairs(vec![("value", text("Filtered")), ("type", text("option"))]),
+    )]);
+    let theirs = pairs(vec![("theirs", Value::Int(1))]);
+    let recorder = Recorder::new(
+        &[
+            ("customize_changeset_save_data", changed),
+            ("customize_save_response", theirs.clone()),
+        ],
+        &[],
+    );
+    let dispatch: Arc<dyn Dispatch> = recorder.clone();
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"blogname":{"value":"A name"}}"#;
+    let titled = [("customize_changeset_title", "Named")];
+    let post = publishing(72, data, &titled);
+    let sent = within(Some(dispatch), rig.send(&mut conn, 1, &post))
+        .await
+        .unwrap();
+    assert_eq!(
+        sent,
+        Ajax::Json(r#"{"success":true,"data":{"theirs":1}}"#.into())
+    );
+    let name: String =
+        sqlx::query_scalar("SELECT option_value FROM wp_options WHERE option_name = 'blogname'")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(name, "Filtered");
+    let fired = recorder.fired();
+    let has = |hook: &str, args: Vec<Value>| {
+        let found = fired
+            .iter()
+            .any(|(name, value, got)| name == hook && *value == Value::Null && *got == args);
+        assert!(found, "{hook}: {fired:?}");
+    };
+    has(
+        "customize_post_value_set_blogname",
+        vec![text("A name"), Value::Null],
+    );
+    has(
+        "customize_post_value_set",
+        vec![text("blogname"), text("A name"), Value::Null],
+    );
+    has("customize_save_validation_before", vec![Value::Null]);
+    has("customize_save", vec![Value::Null]);
+    has("customize_save_blogname", vec![Value::Null]);
+    has("customize_save_after", vec![Value::Null]);
+    let context = pairs(vec![
+        ("uuid", text(&uuid(72))),
+        ("title", text("Named")),
+        ("status", text("publish")),
+        ("date_gmt", Value::Null),
+        ("post_id", Value::Bool(false)),
+        ("previous_data", Value::Array(Vec::new())),
+        ("manager", Value::Null),
+    ]);
+    let filter = fired
+        .iter()
+        .find(|(name, ..)| name == "customize_changeset_save_data");
+    assert_eq!(filter.unwrap().2, vec![context]);
+    // An answer that is refused goes through the same filter, and a
+    // setting the extensions add a dynamic one for is not guessed at.
+    let recorder = Recorder::new(&[("customize_save_response", theirs)], &[]);
+    let dispatch: Arc<dyn Dispatch> = recorder.clone();
+    let wrong = publishing(73, r#"{"hyscribe_text":{"value":"bad"}}"#, &[]);
+    let sent = within(Some(dispatch), rig.send(&mut conn, 1, &wrong))
+        .await
+        .unwrap();
+    assert_eq!(
+        sent,
+        Ajax::Json(r#"{"success":false,"data":{"theirs":1}}"#.into())
+    );
+    let dispatch: Arc<dyn Dispatch> = Recorder::new(&[], &[]);
+    let unknown = publishing(74, r#"{"no_such_setting":{"value":"x"}}"#, &[]);
+    assert!(unported(
+        within(Some(dispatch), rig.send(&mut conn, 1, &unknown)).await
+    ));
+}
+
+/// Core's settings read the site as a save sees it.
+#[tokio::test(flavor = "multi_thread")]
+async fn core_settings_read_the_site_as_a_save_does() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let reads = LoginReads::new(&rig.site, Handle::current(), 0);
+    let admin = read(|| {
+        let row = reads.reads.wait(rig.site.db.user(1)).unwrap();
+        Admin::new(&reads, &rig.site, row)
+    });
+    let reading = Reading(&admin);
+    assert_eq!(reading.option("blogname"), Value::Bool(false));
+    assert!(!reading.supports(&["x"]));
+    assert!(!reading.supports(&["custom-units"]));
+    let units = hyscribe_ext::ThemeCall::AddSupport("custom-units".into(), Vec::new());
+    rig.site
+        .running
+        .as_ref()
+        .unwrap()
+        .theme
+        .answer(&units)
+        .unwrap();
+    assert!(reading.supports(&["custom-units"]));
+    assert!(!reading.supports(&["custom-header", "video"]));
+    assert_eq!(
+        reading.support("custom-header", "width"),
+        Value::Bool(false)
+    );
+    assert_eq!(reading.directory_uris(), (String::new(), String::new()));
+    assert!(reading.attachment(1).is_none());
+    // A site with no extensions runs none and supports nothing.
+    let bare = crate::admin::saves::tests::unread::Unread::default();
+    assert!(Acting::running(&bare).is_none());
+    assert_eq!(bare.theme_support_args("custom-logo"), Value::Bool(false));
+}
+
+fn word(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
+}
+
+fn pairs(pairs: Vec<(&str, Value)>) -> Value {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    Value::Array(pairs.into_iter().map(|(n, v)| (key(n), v)).collect())
+}
+
+/// An extension that answers the filter of the changeset's data and nothing
+/// else.
+struct Changing(Value);
+
+impl Dispatch for Changing {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "customize_changeset_save_data"
+    }
+
+    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+        self.0.clone()
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The value of the option `name`.
+async fn stored(db: &Database, name: &str) -> Option<String> {
+    let mut conn = connect(db).await;
+    sqlx::query_scalar("SELECT option_value FROM wp_options WHERE option_name = ?")
+        .bind(name)
+        .fetch_optional(&mut conn)
+        .await
+        .unwrap()
+}
+
+/// What an extension's `customize_changeset_save_data` makes of the changeset
+/// is what is published, and each of its entries is saved only where PHP's
+/// `WP_Customize_Setting::save()` would: of this theme, known, allowed to the
+/// user who saved it, valid and sanitized.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filtered_changeset_is_published_as_it_stands() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::open("", true).await;
+    let entry = |kind: &str, value: &str, user: Value| {
+        pairs(vec![
+            ("value", word(value)),
+            ("type", word(kind)),
+            ("user_id", user),
+        ])
+    };
+    let changed = pairs(vec![
+        ("scalar", Value::Int(1)),
+        ("novalue", pairs(vec![("type", word("option"))])),
+        ("plain", entry("theme_mod", "x", Value::Null)),
+        ("hyscribe-theme::", entry("theme_mod", "x", Value::Null)),
+        ("other::hyscribe_text", entry("theme_mod", "x", Value::Null)),
+        ("unknown", entry("option", "x", Value::Null)),
+        ("default_role", entry("option", "p", Value::Int(900))),
+        ("hyscribe_text", entry("option", "bad", Value::Null)),
+        ("hyscribe_broken", entry("theme_mod", "x", Value::Null)),
+        (
+            "hyscribe-theme::hyscribe_text",
+            entry("theme_mod", "good", Value::Null),
+        ),
+        ("blogname", entry("option", "Via filter", Value::Int(1))),
+    ]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Changing(changed));
+    let mut conn = connect(&rig.db).await;
+    let post = publishing(80, r#"{"blogname":{"value":"Asked"}}"#, &[]);
+    let sent = within(Some(dispatch), rig.send(&mut conn, 1, &post)).await;
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(stored(&rig.db, "blogname").await.unwrap(), "Via filter");
+    assert_eq!(stored(&rig.db, "default_role").await.unwrap(), "subscriber");
+    assert_eq!(stored(&rig.db, "hyscribe_text").await, None);
+    let mods = stored(&rig.db, "theme_mods_hyscribe-theme").await.unwrap();
+    assert_eq!(mods, r#"a:1:{s:13:"hyscribe_text";s:9:"good51020";}"#);
+    // A setting that is not ported stops the publish, which writes nothing.
+    let css = pairs(vec![(
+        "custom_css[hyscribe-theme]",
+        pairs(vec![
+            ("value", Value::Array(Vec::new())),
+            ("type", word("custom_css")),
+        ]),
+    )]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Changing(css));
+    let post = publishing(85, r#"{"blogname":{"value":"Asked"}}"#, &[]);
+    let sent = within(Some(dispatch), rig.send(&mut conn, 1, &post)).await;
+    assert!(unported(sent));
+    // So does a setting the changeset names that is not ported.
+    let header = pairs(vec![(
+        "header_video",
+        pairs(vec![("value", word("x")), ("type", word("option"))]),
+    )]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Changing(header));
+    let post = publishing(86, r#"{"blogname":{"value":"Asked"}}"#, &[]);
+    let sent = within(Some(dispatch), rig.send(&mut conn, 1, &post)).await;
+    assert!(unported(sent));
+    // A changeset the filter made no list of is published empty.
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Changing(word("none")));
+    let post = publishing(81, r#"{"blogname":{"value":"Asked"}}"#, &[]);
+    let sent = within(Some(dispatch), rig.send(&mut conn, 1, &post)).await;
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(stored(&rig.db, "blogname").await.unwrap(), "Via filter");
+}
+
+/// What `customized` and the data both name takes the data's value, in the
+/// place `customized` gave it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_data_overrides_customized() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let customized = r#"{"blogname":"Customized","blogdescription":"Tagline"}"#;
+    let data = r#"{"blogname":{"value":"Data"}}"#;
+    let post = publishing(82, data, &[("customized", customized)]);
+    let mut conn = connect(&rig.db).await;
+    assert!(rig.send(&mut conn, 1, &post).await.is_ok());
+    assert_eq!(stored(&rig.db, "blogname").await.unwrap(), "Data");
+    assert_eq!(stored(&rig.db, "blogdescription").await.unwrap(), "Tagline");
+}
+
+/// A setting whose `update()` stores nothing leaves no theme mod behind, and
+/// a publish still stores its siblings.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_that_updates_nothing_stores_nothing() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"blogname":{"value":"Kept"},"active_theme":{"value":"twentytwentyone"}}"#;
+    assert!(
+        rig.send(&mut conn, 1, &publishing(85, data, &[]))
+            .await
+            .is_ok()
+    );
+    assert_eq!(stored(&rig.db, "blogname").await.unwrap(), "Kept");
+    let mods = stored(&rig.db, "theme_mods_hyscribe-theme").await;
+    assert!(!mods.unwrap_or_default().contains("active_theme"));
+}
+
+/// The background image's thumbnail setting removes its own mod, as PHP's
+/// `update()` does, and leaves the theme's other mods.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_thumbnail_setting_removes_its_mod() {
+    let _saves = SAVES.lock().await;
+    let sql = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('ext_note', 'supports', 'on'), \
+        ('theme_mods_hyscribe-theme', 'a:2:{s:22:\"background_image_thumb\";s:1:\"x\";s:4:\"keep\";i:1;}', 'on');";
+    let rig = Rig::new(sql).await;
+    let support = hyscribe_ext::ThemeCall::AddSupport("custom-background".into(), Vec::new());
+    rig.site
+        .running
+        .as_ref()
+        .unwrap()
+        .theme
+        .answer(&support)
+        .unwrap();
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"background_image_thumb":{"value":"y"}}"#;
+    assert!(
+        rig.send(&mut conn, 1, &publishing(86, data, &[]))
+            .await
+            .is_ok()
+    );
+    let mods = stored(&rig.db, "theme_mods_hyscribe-theme").await.unwrap();
+    assert!(!mods.contains("background_image_thumb"), "{mods}");
+    assert!(mods.contains("keep"), "{mods}");
+}
+
+/// A site with no extensions saves core's settings alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_without_extensions_saves_core_settings() {
+    let _saves = SAVES.lock().await;
+    let mut rig = Rig::new("").await;
+    rig.site.running = None;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"blogname":{"value":"Alone"},"hyscribe_text":{"value":"x"}}"#;
+    let sent = rig.send(&mut conn, 1, &publishing(83, data, &[])).await;
+    let Ok(Ajax::Json(sent)) = sent else {
+        panic!("{sent:?}");
+    };
+    assert!(sent.contains("unrecognized"), "{sent}");
+    let post = publishing(84, r#"{"blogname":{"value":"Alone"}}"#, &[]);
+    assert!(rig.send(&mut conn, 1, &post).await.is_ok());
+    assert_eq!(stored(&rig.db, "blogname").await.unwrap(), "Alone");
+}
+
+/// The SQL of a published `custom_css` post of the theme.
+const CSS_POST: &str = "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, \
+    post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, \
+    to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, \
+    menu_order, post_type, post_mime_type, comment_count) VALUES (1, NOW(), NOW(), 'old {}', \
+    'hyscribe-theme', '', 'publish', 'closed', 'closed', '', 'hyscribe-theme', '', '', NOW(), \
+    NOW(), '', 0, '', 0, 'custom_css', '', 0);";
+
+/// A save of `value` as the Additional CSS of the theme.
+fn styling(n: u32, value: &str) -> Post {
+    let data = format!(r#"{{"custom_css[hyscribe-theme]":{{"value":"{value}"}}}}"#);
+    publishing(n, &data, &[])
+}
+
+/// Additional CSS is kept in a `custom_css` post as PHP keeps it: made at
+/// the first save, found by the theme mod or its name after.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_css_save_is_php_s() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::open("", true).await;
+    let quotes = r#"a::before { content: \"\\201C\"; }\n/* it's */"#;
+    let both = r#"{"blogname":{"value":"With CSS"},"custom_css[hyscribe-theme]":{"value":"b { margin: 0; }"},"hyscribe_text":{"value":"x"}}"#;
+    let customized = r#"{"custom_css[hyscribe-theme]":"c { top: 0; }"}"#;
+    let red = styling(58, "a { color: red; }");
+    let same = styling(60, "a { color: red; }");
+    // (case, what is there before, the save, its user)
+    let cases: Vec<(&str, Vec<Post>, Post, u64)> = vec![
+        (
+            "unfiltered-html",
+            vec![],
+            styling(51, "a { color: red; }"),
+            1,
+        ),
+        (
+            "markup-unfiltered-html",
+            vec![],
+            styling(53, "a {} </style><script>"),
+            1,
+        ),
+        ("empty-unfiltered-html", vec![], styling(54, "0"), 1),
+        ("quotes-unfiltered-html", vec![], styling(55, quotes), 1),
+        (
+            "with-others-unfiltered-html",
+            vec![],
+            publishing(56, both, &[]),
+            1,
+        ),
+        (
+            "customized-unfiltered-html",
+            vec![],
+            publishing(57, "", &[("customized", customized)]),
+            1,
+        ),
+        (
+            "update-unfiltered-html",
+            vec![red],
+            styling(59, "a { color: blue; }"),
+            1,
+        ),
+        (
+            "unchanged-unfiltered-html",
+            vec![same],
+            styling(61, "a { color: red; }"),
+            1,
+        ),
+    ];
+    for (name, before, post, user) in cases {
+        let case = format!("customize-css-{name}");
+        let setup = async |conn: &mut Connection| {
+            for first in &before {
+                let sent = rig.send(conn, 1, first).await;
+                sent.map_err(|err| format!("{err:?}"))?;
+            }
+            Ok(())
+        };
+        let action = async |conn: &mut Connection, ()| {
+            let sent = rig
+                .send(conn, user, &post)
+                .await
+                .map_err(|err| format!("{err:?}"))?;
+            assert_eq!(masked(&sent), php_answer(&case), "{case}");
+            Ok(())
+        };
+        check_writes(&rig.db, &case, setup, action).await.unwrap();
+    }
+    // A post of the theme's name that no mod points to is found and updated.
+    let case = "customize-css-found-by-name-unfiltered-html";
+    let setup = async |conn: &mut Connection| {
+        let sql = sqlx::raw_sql(CSS_POST);
+        conn.execute(sql).await.map_err(|err| format!("{err:?}"))?;
+        Ok(())
+    };
+    let post = styling(62, "new {}");
+    let action = async |conn: &mut Connection, ()| {
+        let sent = rig.send(conn, 1, &post).await;
+        assert_eq!(masked(&sent.unwrap()), php_answer(case));
+        Ok(())
+    };
+    check_writes(&rig.db, case, setup, action).await.unwrap();
+}
+
+/// Without the owner's leave to add unfiltered HTML nobody has `edit_css`.
+#[tokio::test(flavor = "multi_thread")]
+async fn additional_css_is_unauthorized_where_unfiltered_html_is_not_allowed() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let case = "customize-css-denied";
+    let post = styling(52, "a { color: red; }");
+    let action = async |conn: &mut Connection, ()| {
+        let sent = rig.send(conn, 1, &post).await;
+        assert_eq!(masked(&sent.unwrap()), php_answer(case));
+        Ok(())
+    };
+    check_writes(&rig.db, case, async |_| Ok(()), action)
+        .await
+        .unwrap();
+}
+
+/// A user who may customize and add unfiltered HTML publishes the CSS as
+/// themselves, whatever the setting says of the user who saved it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_designer_publishes_css_as_themselves() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::open("", true).await;
+    let mut conn = connect(&rig.db).await;
+    let sent = rig
+        .send(&mut conn, DESIGNER, &styling(63, "d { top: 1px; }"))
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let author = "SELECT post_author FROM wp_posts WHERE post_type = 'custom_css'";
+    let author: u64 = sqlx::query_scalar(author)
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(author, DESIGNER);
+}
+
+/// A save of as many settings as it takes goes through, and of one more
+/// does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_takes_as_many_settings_as_the_bound() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let many = |n: usize| {
+        let entries = (0..n).map(|n| format!("\"s{n}\":null")).collect::<Vec<_>>();
+        format!("{{{}}}", entries.join(","))
+    };
+    let sent = rig
+        .send(
+            &mut conn,
+            1,
+            &saving(98, Some("draft"), &many(MAX_SETTINGS), &[]),
+        )
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let more = saving(99, Some("draft"), &many(MAX_SETTINGS + 1), &[]);
+    assert!(unported(rig.send(&mut conn, 1, &more).await));
+}
+
+/// A changeset of as many bytes as the bound is saved, of one more is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_takes_as_many_bytes_as_the_bound() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::open("", true).await;
+    let mut conn = connect(&rig.db).await;
+    let value = |n: usize| format!(r#"{{"blogname":{{"value":"{}"}}}}"#, "x".repeat(n));
+    let probe = saving(100, Some("draft"), &value(1), &[]);
+    rig.send(&mut conn, 1, &probe).await.unwrap();
+    let length = "SELECT LENGTH(post_content) FROM wp_posts WHERE post_name = ?";
+    let length: usize = sqlx::query_scalar::<_, i64>(length)
+        .bind(uuid(100))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let fits = MAX_BYTES - (length - 1);
+    let sent = rig
+        .send(&mut conn, 1, &saving(101, Some("draft"), &value(fits), &[]))
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let over = saving(102, Some("draft"), &value(fits + 1), &[]);
+    assert!(unported(rig.send(&mut conn, 1, &over).await));
+}
+
+/// The title of a changeset is kept as its saver may keep it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_title_is_filtered_unless_its_saver_may_add_unfiltered_html() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::open("", true).await;
+    let mut conn = connect(&rig.db).await;
+    let title = [("customize_changeset_title", "a & b")];
+    for (n, user, kept) in [(103, 1, "a & b"), (104, AUTHOR, "a &amp; b")] {
+        let post = saving(n, Some("draft"), "", &title);
+        rig.send(&mut conn, user, &post).await.unwrap();
+        let row = "SELECT post_title FROM wp_posts WHERE post_name = ?";
+        let stored: String = sqlx::query_scalar(row)
+            .bind(uuid(n))
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(stored, kept, "user {user}");
+    }
+}
+
+/// A setting of a changeset is published as the user recorded as saving it,
+/// with that user's rights; one with no user as the user who publishes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_is_published_as_the_user_who_saved_it() {
+    let _saves = SAVES.lock().await;
+    let css = r#"{"value":"a { top: 0; }<script>x","user_id":1}"#;
+    let own = r#"{"value":"Taken","type":"option"}"#;
+    let data = format!(r#"{{"custom_css[hyscribe-theme]":{css},"blogname":{own}}}"#);
+    let held = format!(
+        "{}UPDATE wp_posts SET post_content = '{data}' WHERE post_name = '{}';",
+        changeset(105, "draft", AUTHOR),
+        uuid(105)
+    );
+    let rig = Rig::open(&held, true).await;
+    let mut conn = connect(&rig.db).await;
+    let name = "SELECT option_value FROM wp_options WHERE option_name = 'blogname'";
+    let before: String = sqlx::query_scalar(name).fetch_one(&mut conn).await.unwrap();
+    let publish = saving(105, Some("publish"), "", &[]);
+    let sent = rig.send(&mut conn, AUTHOR, &publish).await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let row = "SELECT post_author, post_content FROM wp_posts WHERE post_type = 'custom_css'";
+    let (author, content): (u64, String) = sqlx::query_as(row).fetch_one(&mut conn).await.unwrap();
+    assert_eq!(author, 1);
+    assert_eq!(content, "a { top: 0; }<script>x");
+    let after: String = sqlx::query_scalar(name).fetch_one(&mut conn).await.unwrap();
+    assert_eq!(after, before);
+}
+
+/// A theme mod of a changeset that names no setting of the theme is left
+/// out when it is published.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_mod_with_no_name_is_left_out() {
+    let _saves = SAVES.lock().await;
+    let data = r#"{"hyscribe-theme::":{"value":"x","type":"theme_mod","user_id":1},"::x":{"value":"y","type":"theme_mod","user_id":1}}"#;
+    let held = format!(
+        "{}UPDATE wp_posts SET post_content = '{data}' WHERE post_name = '{}';",
+        changeset(106, "draft", 1),
+        uuid(106)
+    );
+    let rig = Rig::new(&held).await;
+    let mut conn = connect(&rig.db).await;
+    let sent = rig
+        .send(&mut conn, 1, &saving(106, Some("publish"), "", &[]))
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
+}

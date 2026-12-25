@@ -51,7 +51,7 @@ impl Revisioned {
 
 /// `wp_check_post_lock( $id )`: whether another existing user holds the
 /// post's `_edit_lock` taken within the last 150 seconds.
-async fn locked(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
+pub(super) async fn locked(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
     let first = async |write: &mut Write<'_>, key| {
         let values = get_metadata(write, Meta::Post, id, key).await?;
         Ok::<_, Error>(

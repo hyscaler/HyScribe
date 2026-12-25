@@ -1799,6 +1799,61 @@ impl Site for Styled {
     }
 }
 
+/// The same site answering a Customizer preview.
+struct Previewed(Styled);
+
+impl Site for Previewed {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.0.post(id)
+    }
+    fn post_terms(&self, id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.0.post_terms(id, taxonomy)
+    }
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        self.0.post_meta(id, key)
+    }
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        self.0.query(query)
+    }
+    fn custom_css_post(&self, stylesheet: &str) -> Vec<u8> {
+        self.0.custom_css_post(stylesheet)
+    }
+    fn customize_preview(&self) -> bool {
+        true
+    }
+}
+
+/// In a Customizer preview the style tag is printed even when it is empty,
+/// so the frame has one to fill, and a block theme's Additional CSS sits
+/// between the milestone comments the frame finds it by, which the CSS
+/// itself never keeps.
+#[test]
+fn a_preview_prints_the_additional_css_for_the_frame() {
+    let css =
+        |text: &str| wp_custom_css_cb(&Previewed(Styled(text.as_bytes().to_vec(), false)), "t");
+    assert_eq!(css(""), b"<style id=\"wp-custom-css\">\n\n</style>\n");
+    assert_eq!(css("0"), b"<style id=\"wp-custom-css\">\n0\n</style>\n");
+    assert_eq!(css("p{}"), b"<style id=\"wp-custom-css\">\np{}\n</style>\n");
+    assert_eq!(
+        milestoned("p{}"),
+        "/*BEGIN_CUSTOMIZER_CUSTOM_CSS*/\np{}\n/*END_CUSTOMIZER_CUSTOM_CSS*/"
+    );
+    assert_eq!(
+        milestoned("/*BEGIN_CUSTOMIZER_CUSTOM_CSS*/a/*END_CUSTOMIZER_CUSTOM_CSS*/b"),
+        "/*BEGIN_CUSTOMIZER_CUSTOM_CSS*/\nab\n/*END_CUSTOMIZER_CUSTOM_CSS*/"
+    );
+    assert_eq!(
+        milestoned(""),
+        "/*BEGIN_CUSTOMIZER_CUSTOM_CSS*/\n\n/*END_CUSTOMIZER_CUSTOM_CSS*/"
+    );
+}
+
 /// An extension that took `wp_custom_css_cb` off `wp_head`.
 struct CssOff;
 

@@ -133,6 +133,14 @@ require '/var/www/html/wp-load.php';
 			$value = preg_replace( '/-\d{13}(?=")/', '-%suffix%', $value );
 			$value = preg_replace( '/-e\d{13}(?=["\-.])/', '-e%suffix%', $value );
 		}
+		// The time a changeset's setting was last saved, inside its JSON.
+		if ( 'wp_posts' === $table && 'post_content' === $column ) {
+			$value = preg_replace_callback(
+				'/(?<="date_modified_gmt": ")\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?=")/',
+				fn( $m ) => $m[0] >= gmdate( 'Y-m-d H:i:s', $start ) && $m[0] <= gmdate( 'Y-m-d H:i:s', $end ) ? '%now%' : $m[0],
+				$value
+			);
+		}
 		// A password hash: bcrypt salts are random.
 		if ( preg_match( '/\A\$wp\$2y\$12\$[.\/A-Za-z0-9]{53}\z/', $value ) ) {
 			return '%password%';
@@ -220,6 +228,14 @@ require '/var/www/html/wp-load.php';
 			// The items a classic menu's item is under and links to, among the posts of the action.
 			if ( 'wp_postmeta' === $table && in_array( $row['meta_key'], array( '_menu_item_menu_item_parent', '_menu_item_object_id' ), true ) && isset( $new['wp_posts'][ $row['meta_value'] ] ) ) {
 				$row['meta_value'] = $new['wp_posts'][ $row['meta_value'] ];
+			}
+			// The post a theme's Additional CSS is kept in, among the posts of the action.
+			if ( 'wp_options' === $table && str_starts_with( $row['option_name'], 'theme_mods_' ) ) {
+				$row['option_value'] = preg_replace_callback(
+					'/(s:18:"custom_css_post_id";)i:(\d+);/',
+					fn( $m ) => $m[1] . 'i:' . ( isset( $new['wp_posts'][ $m[2] ] ) ? $new['wp_posts'][ $m[2] ] : $m[2] ) . ';',
+					$row['option_value']
+				);
 			}
 			// The classic menus at the theme's locations and those new pages are added to.
 			if ( 'wp_options' === $table && ( 'nav_menu_options' === $row['option_name'] || str_starts_with( $row['option_name'], 'theme_mods_' ) ) ) {

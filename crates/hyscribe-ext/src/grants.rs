@@ -1038,6 +1038,7 @@ pub(crate) const FORM_CHECKS: [&str; 5] = [
 const SENSITIVE: &[&str] = &[
     "after_password_reset",
     "authenticate",
+    "customize_changeset_save_data",
     "determine_current_user",
     "heartbeat_received",
     "login_form",
@@ -1062,6 +1063,7 @@ const SENSITIVE: &[&str] = &[
     "random_password",
     "register_form",
     "script_loader_tag",
+    "update_custom_css_data",
     "registration_errors",
     "rest_allow_anonymous_comments",
     "rest_authentication_errors",
@@ -1141,6 +1143,35 @@ const PREFIXED: [(&str, bool); 6] = [
     ("sanitize_option_", true),
     ("rest_pre_insert_", false),
     ("option_page_capability_", false),
+];
+
+/// The ids of the Customizer settings core stores, whose
+/// `customize_sanitize_{id}` filters answer what is stored.
+const CUSTOMIZER_CORE: [&str; 24] = [
+    "active_theme",
+    "blogname",
+    "blogdescription",
+    "header_text",
+    "site_icon",
+    "custom_logo",
+    "header_textcolor",
+    "background_color",
+    "header_video",
+    "external_header_video",
+    "header_image",
+    "header_image_data",
+    "background_image",
+    "background_image_thumb",
+    "background_preset",
+    "background_position_x",
+    "background_position_y",
+    "background_size",
+    "background_repeat",
+    "background_attachment",
+    "show_on_front",
+    "page_on_front",
+    "page_for_posts",
+    "custom_css",
 ];
 
 /// The nonce actions `[rest] nonce_action` never names: core's REST nonce,
@@ -1314,6 +1345,9 @@ impl Grants {
     /// Whether `hook` needs the sensitive grant for this extension.
     pub fn is_sensitive(&self, hook: &str) -> bool {
         SENSITIVE.contains(&hook)
+            || hook
+                .strip_prefix("customize_sanitize_")
+                .is_some_and(|id| CUSTOMIZER_CORE.iter().any(|core| id.starts_with(core)))
             || PREFIXED.iter().any(|(prefix, own)| {
                 hook.strip_prefix(prefix)
                     .is_some_and(|name| !(*own && self.option_granted(name)))
@@ -2226,6 +2260,16 @@ impl Grants {
         self.option(name)
     }
 
+    /// Whether `[capabilities] options` names the option `name` of the
+    /// extension's own: never a core or secret option, which only the exact
+    /// name approved by an administrator reaches for a write.
+    pub fn owns_option(&self, name: &str) -> bool {
+        named(&self.options, name)
+            && plain_name(name)
+            && !secret_option(name)
+            && !core_option(name)
+    }
+
     /// The option `name`, to read or write.
     pub(crate) fn option(&self, name: &str) -> Result<(), String> {
         allow(self.option_granted(name), || {
@@ -2239,11 +2283,7 @@ impl Grants {
     /// of WordPress's or HyScribe's own, whatever the manifest says.
     fn option_granted(&self, name: &str) -> bool {
         // The exact name alone is what lets a manifest name a core option.
-        self.options.contains(name)
-            || named(&self.options, name)
-                && plain_name(name)
-                && !secret_option(name)
-                && !core_option(name)
+        self.options.contains(name) || self.owns_option(name)
     }
 
     /// Writing the meta key `key`, by name or by a prefix ending in `*`.

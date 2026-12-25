@@ -369,6 +369,11 @@ pub trait Site {
     /// primary mode only: what a classic head's `wp_custom_css_cb` writes.
     fn custom_css_post_lookup(&self, _stylesheet: &str) {}
 
+    /// `is_customize_preview()`: the page answers a Customizer preview.
+    fn customize_preview(&self) -> bool {
+        false
+    }
+
     /// The content of the `custom_css` post `wp_get_custom_css_post()` finds
     /// for the active theme `stylesheet`, its Additional CSS; empty for none,
     /// as by default.

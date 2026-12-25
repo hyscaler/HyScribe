@@ -6,7 +6,6 @@
 //! from them: its type, capability, transport and default, and its
 //! `sanitize()` and `validate()`. The screen, the preview and the saves
 //! that read them are the next stages.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use hyscribe_ext::{CustomizeKind, Request};
 use hyscribe_phpser::{Key, Value};
@@ -25,15 +24,31 @@ const PRIORITY: i32 = 10;
 pub(crate) struct Registry(Vec<Entry>);
 
 #[derive(Clone)]
-struct Entry {
+pub(crate) struct Entry {
     kind: CustomizeKind,
-    id: String,
+    /// The id, a setting's as the manager keeps it.
+    pub(crate) id: String,
     /// The arguments as an array, as `add_setting()` takes them.
-    args: Value,
+    pub(crate) args: Value,
     /// `sanitize_callback` and the others, by number.
     callbacks: Vec<(String, u32)>,
     /// The extension that added it, which owns the callbacks.
     slug: String,
+}
+
+impl Entry {
+    /// The extension that added it.
+    pub(crate) fn slug(&self) -> &str {
+        &self.slug
+    }
+
+    /// The extension that added it and the number of its callback of `role`
+    /// (`active_callback`, `render_callback`), the last one named.
+    pub(crate) fn callback(&self, role: &str) -> Option<(&str, u32)> {
+        let mut named = self.callbacks.iter().rev();
+        let (_, number) = named.find(|(name, _)| name == role)?;
+        Some((&self.slug, *number))
+    }
 }
 
 /// The id a setting is kept under: `WP_Customize_Setting` rebuilds it from
@@ -96,9 +111,22 @@ impl Registry {
     }
 
     /// The ids of the entries of `kind`, in the order kept.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn ids(&self, kind: CustomizeKind) -> Vec<String> {
         let of_kind = self.0.iter().filter(|held| held.kind == kind);
         of_kind.map(|held| held.id.clone()).collect()
+    }
+
+    /// The entries of `kind`, in the order they were added.
+    pub(crate) fn of(&self, kind: CustomizeKind) -> Vec<Setting> {
+        let entries = self.0.iter().filter(|held| held.kind == kind);
+        entries.cloned().map(Setting).collect()
+    }
+
+    /// The entries of `kind`, in the order kept.
+    pub(crate) fn entries(&self, kind: CustomizeKind) -> Vec<Entry> {
+        let of_kind = self.0.iter().filter(|held| held.kind == kind);
+        of_kind.cloned().collect()
     }
 
     /// `$wp_customize->get_setting( $id )`.
@@ -113,6 +141,26 @@ impl Registry {
 pub(crate) struct Setting(Entry);
 
 impl Setting {
+    /// The id the setting is kept under.
+    pub(crate) fn key(&self) -> &str {
+        &self.0.id
+    }
+
+    /// The extension that added it, which owns its callbacks.
+    pub(crate) fn slug(&self) -> &str {
+        &self.0.slug
+    }
+
+    /// `$entry->active()`, without the filter: its `active_callback`, true
+    /// where it has none and false where the callback does not answer.
+    pub(crate) fn active(&self, request: &Request) -> bool {
+        let Some(number) = self.callback("active_callback") else {
+            return true;
+        };
+        let called = request.callback(&self.0.slug, number, "customize_active", &[]);
+        called.is_some_and(|answer| !answer.is_empty())
+    }
+
     /// An argument as text, `default` where it is not given (PHP's
     /// `isset()` takes a null for not given).
     fn text(&self, key: &str, default: &str) -> String {
@@ -137,12 +185,27 @@ impl Setting {
         self.text("capability", "edit_theme_options")
     }
 
+    /// `$setting->theme_supports`: the arguments of `current_theme_supports()`
+    /// a theme must satisfy for the setting to be saved, none for any theme.
+    pub(crate) fn theme_supports(&self) -> Vec<String> {
+        let lossy = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
+        match self.0.args.get_str("theme_supports") {
+            Some(Value::Array(list)) => list.iter().map(|(_, item)| lossy(item)).collect(),
+            Some(Value::String(feature)) if !feature.is_empty() => {
+                vec![lossy(&Value::String(feature.clone()))]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// `$setting->transport`: `refresh` or `postMessage`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn transport(&self) -> String {
         self.text("transport", "refresh")
     }
 
     /// `$setting->default`: what its control shows where nothing is stored.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn default_value(&self) -> Value {
         let given = self.0.args.get_str("default");
         given
@@ -201,6 +264,19 @@ impl Setting {
         self.through(
             request,
             (&hook, "sanitize_callback"),
+            (value, &args),
+            &Value::Null,
+        )
+    }
+
+    /// `$setting->js_value()` of `value`: the `customize_sanitize_js_{id}`
+    /// filters, the setting's own `sanitize_js_callback` among them.
+    pub(crate) fn for_js(&self, request: &Request, value: Value) -> Value {
+        let hook = format!("customize_sanitize_js_{}", self.0.id);
+        let args = [self.id()];
+        self.through(
+            request,
+            (&hook, "sanitize_js_callback"),
             (value, &args),
             &Value::Null,
         )

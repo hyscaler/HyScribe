@@ -68,6 +68,7 @@ use crate::login::{
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
+pub(crate) mod customize;
 mod delete;
 pub(crate) mod export;
 mod install;
@@ -2469,6 +2470,7 @@ fn screen(
         }
         "/hs-admin/tools" => Answer::from_page(tools::tools(admin, &request)),
         "/hs-admin/widgets" => widgets(admin, query, &request)?,
+        "/hs-admin/customize" => customize::customize(admin, query, &request)?,
         // Their actions are not ported.
         "/hs-admin/export-personal-data" | "/hs-admin/erase-personal-data" => {
             let requests = match path {
@@ -2729,6 +2731,7 @@ fn served(admin: &Admin, answer: Answer) -> Response {
         Answer::Page(html) => response(StatusCode::OK, screen_headers(), html.into_bytes()),
         Answer::Redirect(to) => redirect(screen_headers(), to.as_bytes()),
         Answer::Denied(message) => denied(admin, message),
+        Answer::Forbidden(message) => denied(admin, &message),
         Answer::Died(message) => died(admin, StatusCode::INTERNAL_SERVER_ERROR, message),
         Answer::Missing(message) => died(admin, StatusCode::NOT_FOUND, message),
         Answer::Conflict(message) => died(admin, StatusCode::CONFLICT, message),

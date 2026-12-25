@@ -3580,6 +3580,41 @@ fn first_refusals_are_told_once() {
     assert!(!first_past(MAX_SITED - 1, MAX_SITED));
 }
 
+/// A setting stored as an option is refused unless the option is the
+/// extension's own, and never a core or secret one.
+#[test]
+fn a_setting_stored_as_an_option_is_the_extension_s_own() {
+    let (mut store, _request, _) = live_store(crate::Grants::default());
+    let state = store.data_mut();
+    let option = |id: &str| {
+        let args = r#"{"type":"option"}"#.to_string();
+        (CustomizeKind::Setting, id.to_string(), args, Vec::new())
+    };
+    state.grants = Arc::new(crate::Grants {
+        options: [
+            "ext_note".to_string(),
+            "default_role".to_string(),
+            "mailserver_]pass".to_string(),
+            "auth_]key".to_string(),
+        ]
+        .into(),
+        ..crate::Grants::default()
+    });
+    // A `]` the registry drops from the id does not hide the option's name.
+    for id in [
+        "default_role",
+        "mailserver_pass",
+        "mailserver_]pass",
+        "auth_]key",
+        "other_note",
+        "other[a]",
+    ] {
+        let refused = customize(state, option(id));
+        assert!(matches!(refused, Err(SdkError::Denied(_))), "{id}");
+    }
+    assert!(customize(state, option("ext_note")).is_ok());
+}
+
 #[test]
 fn refused_setup_calls_leave_the_last_registration_free() {
     use crate::value::Kind;

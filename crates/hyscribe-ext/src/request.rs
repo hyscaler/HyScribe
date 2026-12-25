@@ -438,6 +438,13 @@ impl Request {
             .position(|extension| *extension.slug == *slug)
     }
 
+    /// Whether the extension `slug` is in the request and its manifest names
+    /// the option `name` among its own.
+    pub fn owns_option(&self, slug: &str, name: &str) -> bool {
+        let grants = self.index(slug).and_then(|ext| self.grants(ext));
+        grants.is_some_and(|grants| grants.owns_option(name))
+    }
+
     /// The callback `callback` of the extension `slug`, which it handed the
     /// host by number (a Customizer setting's `sanitize_callback`, ADR 0037),
     /// run with `args` as a call of `hook`: its answer, None when the

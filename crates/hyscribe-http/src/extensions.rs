@@ -65,7 +65,7 @@ use crate::uploads::attach::save;
 
 mod accounts;
 mod attachments;
-mod customize;
+pub(crate) mod customize;
 mod dates;
 mod helpers;
 pub(crate) mod main_query;
@@ -74,7 +74,7 @@ mod images;
 mod query;
 mod reads;
 mod site_info;
-mod theme;
+pub(crate) mod theme;
 mod url_posts;
 mod urls;
 pub(crate) use accounts::Visit;
@@ -1503,6 +1503,9 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn get_option(&self, name: &str) -> Result<Option<Value>, String> {
+        if let Some(previewed) = self.2.previewed_option(name) {
+            return Ok(Some(previewed));
+        }
         let name = name.to_string();
         self.read(Box::new(move |mut read| {
             Box::pin(async move { read.get_option(&name).await })
@@ -3654,7 +3657,6 @@ pub(crate) fn after_setup_theme(theme: &theme::Theme) {
 /// theme's callbacks add their entries to the request's registry through the
 /// `customize` calls, and the hook has no argument, `$wp_customize` being
 /// the request's.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn customize_register() {
     tokio::task::block_in_place(|| hooks::do_action("customize_register", &[]));
 }

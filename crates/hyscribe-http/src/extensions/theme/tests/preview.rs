@@ -1,0 +1,1064 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The Customizer's preview (ADR 0037) over the test theme: who is
+//! previewed, what the page shows and what it never reaches.
+
+use axum::body::Body;
+use axum::http::{Method, Request, header};
+use axum::response::Response;
+use tower::ServiceExt;
+
+use super::*;
+use crate::admin::tests::{nonce_of, oracle_install, page_of, salted};
+use crate::tests::classic::site_on;
+
+const UUID: &str = "11111111-2222-4333-8444-555555555555";
+const ACTIVE: &str = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+    WHERE option_name IN ('template', 'stylesheet');";
+
+/// A signed in user and the site over the scratch database.
+struct World {
+    db: Database,
+    site: Arc<Site>,
+    _dir: tempfile::TempDir,
+}
+
+async fn world(extra: &str) -> World {
+    let theme_tags = include_str!("../../../../../../reference/theme-tags/content.sql");
+    world_over(&format!("{theme_tags}{extra}"), true).await
+}
+
+/// The world over `sql`, where the administrator may edit CSS or not.
+async fn world_over(sql: &str, unfiltered: bool) -> World {
+    let users = include_str!("../../../../../../reference/rest/users.sql");
+    let db = content_db(&format!("{ACTIVE}{users}{sql}")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, folder) = with_test_theme(&db, dir.path()).await;
+    let public = folder.join("public");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("theme.json"), HELLO_THEME_JSON).unwrap();
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let mut site = salted(site).with_install(oracle_install());
+    site.constants.disallow_unfiltered_html = !unfiltered;
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = Arc::new(site.with_sessions(sessions));
+    World {
+        db,
+        site,
+        _dir: dir,
+    }
+}
+
+/// The default install as it is, Twenty Twenty-Five active; the administrator
+/// may edit CSS as in PHP's run.
+async fn block_world() -> World {
+    let users = include_str!("../../../../../../reference/rest/users.sql");
+    let db = content_db(users).await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
+    let mut site = salted(site).with_install(oracle_install());
+    site.constants.disallow_unfiltered_html = false;
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = Arc::new(site.with_sessions(sessions));
+    World {
+        db,
+        site,
+        _dir: dir,
+    }
+}
+
+impl World {
+    async fn login(&self, who: &str) -> String {
+        let body = format!("log={who}&pwd=reference-only-password");
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/hs-login")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap();
+        let response = crate::live(self.site.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        let cookies = response.headers().get_all(header::SET_COOKIE).iter();
+        let cookies: Vec<String> = cookies
+            .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_string())
+            .collect();
+        assert!(!cookies.is_empty(), "no login for {who}");
+        cookies.join("; ")
+    }
+
+    async fn ask(&self, method: Method, uri: &str, cookies: &str, body: String) -> Response {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if !cookies.is_empty() {
+            request = request.header(header::COOKIE, cookies);
+        }
+        let request = request.body(Body::from(body)).unwrap();
+        crate::live(self.site.clone())
+            .oneshot(request)
+            .await
+            .unwrap()
+    }
+
+    async fn get(&self, uri: &str, cookies: &str) -> Response {
+        self.ask(Method::GET, uri, cookies, String::new()).await
+    }
+
+    /// A POST of the form the Customizer's frame sends.
+    async fn preview(&self, cookies: &str, customized: &str, nonce: &str) -> Response {
+        self.preview_at("page_id=2", cookies, customized, nonce)
+            .await
+    }
+
+    /// The same for the page `query` asks for.
+    async fn preview_at(
+        &self,
+        query: &str,
+        cookies: &str,
+        customized: &str,
+        nonce: &str,
+    ) -> Response {
+        let body = format!(
+            "customized={}&nonce={nonce}",
+            encoded(customized.as_bytes())
+        );
+        let uri = format!("/?{query}&customize_changeset_uuid={UUID}");
+        self.ask(Method::POST, &uri, cookies, body).await
+    }
+
+    async fn nonce(&self, cookies: &str, user: u64) -> String {
+        nonce_of(
+            &self.site,
+            cookies,
+            user,
+            "preview-customize_hyscribe-theme",
+        )
+        .await
+    }
+
+    async fn stored(&self, name: &str) -> Vec<String> {
+        let options = sqlx::mysql::MySqlConnectOptions::new()
+            .host(&self.db.host)
+            .port(self.db.port)
+            .database(&self.db.name)
+            .username(&self.db.user)
+            .password(self.db.password.expose());
+        let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+        let query = "SELECT option_value FROM wp_options WHERE option_name = ?";
+        let found = sqlx::query_scalar(query).bind(name);
+        found.fetch_all(&mut conn).await.unwrap()
+    }
+}
+
+fn encoded(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(*byte).to_string(),
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+fn header_of<'a>(response: &'a Response, name: &str) -> &'a str {
+    response
+        .headers()
+        .get(name)
+        .map_or("", |value| value.to_str().unwrap())
+}
+
+const META: &str = "<meta name=\"hyscribe-text\" content=\"";
+
+/// A user with `edit_theme_options` and a nonce sees the posted values
+/// through the setting's callbacks, on a page that is not kept anywhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_posted_preview_shows_the_values_for_that_request_alone() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let response = world
+        .preview(&admin, r#"{"hyscribe_text":"hi"}"#, &nonce)
+        .await;
+    assert_eq!(response.status(), 200);
+    assert!(header_of(&response, "cache-control").contains("no-store"));
+    assert_eq!(
+        header_of(&response, "x-robots-tag"),
+        "noindex, nofollow, noarchive"
+    );
+    assert_eq!(header_of(&response, "x-frame-options"), "SAMEORIGIN");
+    assert_eq!(
+        header_of(&response, "content-security-policy"),
+        "frame-ancestors 'self'"
+    );
+    assert!(
+        response
+            .extensions()
+            .get::<crate::page_cache::Cacheable>()
+            .is_none()
+    );
+    let page = page_of(response).await;
+    // The filter at 5, the callback at 10, the filter at 20.
+    assert!(page.contains(&format!("{META}hi51020\">")), "{page}");
+    assert!(page.contains("noindex, follow"), "{page}");
+    assert!(
+        page.contains("v[\"hyscribe_text\"] = \"hi51020\";"),
+        "{page}"
+    );
+    assert!(page.contains("\"_dirty\":[\"hyscribe_text\"]"), "{page}");
+    assert!(page.contains(&format!("\"uuid\":\"{UUID}\"")), "{page}");
+    assert!(page.contains("customize-preview-js"), "{page}");
+    // The next visitor, and the user themselves, see the stored page.
+    for cookies in ["", admin.as_str()] {
+        let response = world.get("/?page_id=2", cookies).await;
+        let cacheable = response
+            .extensions()
+            .get::<crate::page_cache::Cacheable>()
+            .is_some();
+        assert_eq!(cacheable, cookies.is_empty());
+        let page = page_of(response).await;
+        assert!(!page.contains(META) && !page.contains("hi51020"), "{page}");
+    }
+    for mods in world.stored("theme_mods_hyscribe-theme").await {
+        assert!(!mods.contains("hyscribe_text"), "{mods}");
+    }
+}
+
+/// Visitors and users without the capability get PHP's refusal, never the
+/// values; the frame is told through its messenger channel.
+#[tokio::test(flavor = "multi_thread")]
+async fn visitors_and_users_without_the_capability_get_no_values() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let subscriber = world.login("subscriber").await;
+    let editor = world.login("editor").await;
+    let form = format!(
+        "customized={}&nonce={nonce}",
+        encoded(br#"{"hyscribe_text":"hi"}"#)
+    );
+    for cookies in ["", subscriber.as_str(), editor.as_str()] {
+        let uri = format!("/?customize_changeset_uuid={UUID}");
+        let response = world.ask(Method::POST, &uri, cookies, form.clone()).await;
+        assert_eq!(response.status(), 500);
+        assert!(
+            response
+                .extensions()
+                .get::<crate::page_cache::Cacheable>()
+                .is_none()
+        );
+        let page = page_of(response).await;
+        assert!(
+            page.contains("Non-existent changeset UUID.</div></body>"),
+            "{page}"
+        );
+        assert!(!page.contains("hi51020"), "{page}");
+        let uri = format!("/?customize_changeset_uuid={UUID}&customize_messenger_channel=abc");
+        let page = page_of(world.get(&uri, cookies).await).await;
+        assert!(page.contains("iframe-loading-error"), "{page}");
+        assert!(page.contains("\"channel\":\"abc\""), "{page}");
+        let response = world
+            .get("/?customize_changeset_uuid=not-a-uuid", cookies)
+            .await;
+        assert_eq!(response.status(), 500);
+        let page = page_of(response).await;
+        assert!(page.contains("Invalid changeset UUID</div>"), "{page}");
+    }
+    // Not even the administrator's own nonce on a visitor's request.
+    let seen = world
+        .get(&format!("/?page_id=2&customize_changeset_uuid={UUID}"), "")
+        .await;
+    assert_eq!(seen.status(), 500);
+}
+
+/// A missing or wrong nonce, or values in the query, take nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn values_without_the_nonce_are_not_taken() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let customized = r#"{"hyscribe_text":"hi"}"#;
+    let nonce = world.nonce(&admin, 1).await;
+    let other = nonce_of(&world.site, &admin, 1, "save-customize_other").await;
+    let wrong = world.preview(&admin, customized, &other).await;
+    let missing = world.preview(&admin, customized, "").await;
+    let query = format!("customized={}", encoded(customized.as_bytes()));
+    let uri = format!("/?page_id=2&customize_changeset_uuid={UUID}&{query}&nonce={nonce}");
+    let in_query = world.get(&uri, &admin).await;
+    // The nonce of another user's session.
+    let editor = world.login("editor").await;
+    let theirs = world.preview(&editor, customized, &nonce).await;
+    assert_eq!(theirs.status(), 500);
+    for response in [wrong, missing, in_query] {
+        assert_eq!(response.status(), 200);
+        assert!(header_of(&response, "cache-control").contains("no-store"));
+        let page = page_of(response).await;
+        // Nothing stored: the setting previews as its default.
+        assert!(page.contains(&format!("{META}hello\">")), "{page}");
+        assert!(!page.contains("hi51020"), "{page}");
+        assert!(page.contains("_wpCustomizeSettings"), "{page}");
+        assert!(page.contains("\"_dirty\":[]"), "{page}");
+    }
+    // The nonce of saving this theme serves as well.
+    let save = nonce_of(&world.site, &admin, 1, "save-customize_hyscribe-theme").await;
+    let page = page_of(world.preview(&admin, customized, &save).await).await;
+    assert!(page.contains(&format!("{META}hi51020\">")), "{page}");
+}
+
+/// Each setting's validate and sanitize callbacks decide, and the request
+/// is bounded.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_value_is_validated_sanitized_and_bounded() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let shown = |page: &str| page.contains("hi51020");
+    for invalid in [r#"{"hyscribe_text":"bad"}"#, r#"{"hyscribe_text":"worse"}"#] {
+        let page = page_of(world.preview(&admin, invalid, &nonce).await).await;
+        assert!(!shown(&page), "{page}");
+        assert!(
+            page.contains("\"settingValidities\":{\"hyscribe_text\":"),
+            "{page}"
+        );
+        assert!(page.contains("v[\"hyscribe_text\"] = \"hello\";"), "{page}");
+    }
+    // A callback that answers nothing, an unknown setting, a value that is
+    // not an array and a nested one.
+    let broken = r#"{"hyscribe_broken]":"x","unknown":"y","hyscribe_nested[a]":"z"}"#;
+    let page = page_of(world.preview(&admin, broken, &nonce).await).await;
+    assert!(!shown(&page) && !page.contains("v[\"unknown\"]"), "{page}");
+    for junk in ["[1,2]", "\"text\"", "{", ""] {
+        let page = page_of(world.preview(&admin, junk, &nonce).await).await;
+        assert!(!shown(&page), "{page}");
+    }
+    // At most 1,000 settings and 1 MiB of JSON.
+    let many: Vec<String> = (0..1001).map(|at| format!("\"s{at}\":1")).collect();
+    let many = format!("{{{},\"hyscribe_text\":\"hi\"}}", many.join(","));
+    let page = page_of(world.preview(&admin, &many, &nonce).await).await;
+    assert!(!shown(&page), "{page}");
+    let big = format!("{{\"hyscribe_text\":\"{}\"}}", "a".repeat(1 << 20));
+    let page = page_of(world.preview(&admin, &big, &nonce).await).await;
+    assert!(!shown(&page), "{page}");
+}
+
+/// A changeset's values apply to the user who wrote it, for this theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_is_previewed_for_its_author_alone() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let post = |id: u32, uuid: &str, author: u32, content: &str, status: &str| {
+        format!(
+            "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
+             post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, \
+             pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, \
+             menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, {author}, \
+             '2026-11-01 10:00:00', '2026-11-01 10:00:00', '{content}', '', '', '{status}', 'closed', \
+             'closed', '', '{uuid}', '', '', '2026-11-01 10:00:00', '2026-11-01 10:00:00', '', 0, '', 0, \
+             'customize_changeset', '', 0);"
+        )
+    };
+    let mine = r#"{"hyscribe-theme::hyscribe_text":{"value":"mine","type":"theme_mod"}}"#;
+    let foreign = r#"{"other::hyscribe_text":{"value":"foreign","type":"theme_mod"}}"#;
+    let extra = [
+        post(9801, UUID, 1, mine, "draft"),
+        post(
+            9802,
+            "22222222-2222-4333-8444-555555555555",
+            701,
+            mine,
+            "draft",
+        ),
+        post(
+            9803,
+            "33333333-2222-4333-8444-555555555555",
+            1,
+            foreign,
+            "draft",
+        ),
+        post(
+            9804,
+            "44444444-2222-4333-8444-555555555555",
+            1,
+            mine,
+            "trash",
+        ),
+    ]
+    .concat();
+    let world = world(&extra).await;
+    let admin = world.login("admin").await;
+    let at = |uuid: &str| format!("/?page_id=2&customize_changeset_uuid={uuid}");
+    let page = page_of(world.get(&at(UUID), &admin).await).await;
+    assert!(page.contains(&format!("{META}mine51020\">")), "{page}");
+    assert!(page.contains("\"_dirty\":[]"), "{page}");
+    for uuid in [
+        "22222222-2222-4333-8444-555555555555",
+        "33333333-2222-4333-8444-555555555555",
+        "44444444-2222-4333-8444-555555555555",
+    ] {
+        let page = page_of(world.get(&at(uuid), &admin).await).await;
+        assert!(
+            page.contains(&format!("{META}hello\">")) && page.contains("_wpCustomizeSettings"),
+            "{page}"
+        );
+    }
+    // A visitor naming an existing changeset gets the stored page, as an
+    // ordinary visit, and the user without the capability too.
+    let editor = world.login("editor").await;
+    for cookies in ["", editor.as_str()] {
+        let response = world.get(&at(UUID), cookies).await;
+        assert_eq!(response.status(), 200);
+        let page = page_of(response).await;
+        assert!(
+            !page.contains(META) && !page.contains("_wpCustomizeSettings"),
+            "{page}"
+        );
+    }
+}
+
+/// Another theme's preview is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_preview_of_another_theme_is_refused() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let uri = format!("/?customize_changeset_uuid={UUID}&customize_theme=twentytwentyfive");
+    let response = world.get(&uri, &admin).await;
+    assert_eq!(response.status(), 501);
+    assert!(page_of(response).await.contains("another theme"));
+    let uri = format!("/?customize_changeset_uuid={UUID}&customize_theme=hyscribe-theme");
+    assert_eq!(world.get(&uri, &admin).await.status(), 200);
+}
+
+/// What a preview never reaches: feeds, the REST API and the files that are
+/// no page are answered as without the keys.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_is_a_page_and_no_other_answer() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let keys = format!("customize_changeset_uuid={UUID}");
+    for plain in [
+        "/?feed=rss2",
+        "/?rest_route=/wp/v2/types",
+        "/?sitemap=index",
+        "/robots.txt",
+        "/wp-trackback.php?p=1",
+    ] {
+        let joined = if plain.contains('?') { '&' } else { '?' };
+        let with = format!("{plain}{joined}{keys}");
+        let (kept, previewed) = (
+            world.get(plain, &admin).await,
+            world.get(&with, &admin).await,
+        );
+        assert_eq!(kept.status(), previewed.status(), "{plain}");
+        assert_eq!(
+            header_of(&kept, "x-robots-tag"),
+            header_of(&previewed, "x-robots-tag"),
+            "{plain}"
+        );
+        let (kept, previewed) = (page_of(kept).await, page_of(previewed).await);
+        assert!(
+            kept.len().abs_diff(previewed.len()) <= keys.len() * 2,
+            "{plain}"
+        );
+        for page in [&kept, &previewed] {
+            assert!(
+                !page.contains("_wpCustomizeSettings") && !page.contains(META),
+                "{plain}"
+            );
+        }
+    }
+    // A feed named by its pretty path is not previewed either: the render
+    // of anything but a page never sees the values.
+    let customized = encoded(br#"{"hyscribe_text":"hi"}"#);
+    let body = format!("customized={customized}&nonce={nonce}");
+    let uri = format!("/?feed=rss2&{keys}");
+    let response = world.ask(Method::POST, &uri, &admin, body).await;
+    assert_ne!(response.status(), 200, "a feed has no POST");
+}
+
+/// The keys the manager adds are no keys of the page cache, which never
+/// keeps a response with them either.
+#[test]
+fn the_manager_s_keys_are_no_cache_keys() {
+    let key = |query: &str| {
+        let uri = axum::http::Uri::try_from(format!("/?{query}")).unwrap();
+        let headers = axum::http::HeaderMap::new();
+        crate::page_cache::key("http://127.0.0.1:8081", &Method::GET, &uri, &headers)
+    };
+    assert!(key("p=1").is_some());
+    for query in [
+        "customize_changeset_uuid=x",
+        "p=1&customize_changeset_uuid=11111111-2222-4333-8444-555555555555",
+        "customized=x",
+        "customize_theme=x",
+        "customize_messenger_channel=x",
+        "customize_autosaved=on",
+        "wp_customize=on",
+    ] {
+        assert!(key(query).is_none(), "{query}");
+    }
+}
+
+/// `customize_changeset_uuid` of the query alone is the manager's, and
+/// `wp_customize=on` is not served.
+#[test]
+fn only_a_changeset_uuid_makes_the_manager() {
+    let query = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+            .collect::<HashMap<String, String>>()
+    };
+    let headers = axum::http::HeaderMap::new();
+    let uri = axum::http::Uri::from_static("/?p=1&customize_changeset_uuid=x&customize_theme=t");
+    let pairs = [("customize_changeset_uuid", "x")];
+    let wanted = |pairs: &[(&str, &str)], post: bool| {
+        crate::customize_preview::wanted(&query(pairs), (&headers, b"", post), &uri)
+    };
+    assert!(wanted(&pairs, false).is_some());
+    assert!(wanted(&[("wp_customize", "on")], false).is_none());
+    assert!(wanted(&[("customize_changeset_uuid", "")], false).is_none());
+    assert!(
+        wanted(
+            &[("customize_changeset_uuid", "x"), ("feed", "rss2")],
+            false
+        )
+        .is_none()
+    );
+    assert!(
+        wanted(
+            &[("customize_changeset_uuid", "x"), ("rest_route", "/")],
+            false
+        )
+        .is_none()
+    );
+}
+
+/// An extension that stores a mod while a preview shows other values
+/// writes the mods as stored, as it does on any page view.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_that_stores_during_a_preview_stores_what_was_stored() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let asked = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('theme_mods_hyscribe-theme', \
+        'a:2:{s:18:\"custom_css_post_id\";i:-1;s:12:\"oracle_write\";b:1;}', 'auto') \
+        ON DUPLICATE KEY UPDATE option_value = VALUES(option_value);";
+    let world = world(asked).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let body = format!(
+        "customized={}&nonce={nonce}",
+        encoded(br#"{"hyscribe_text":"hi"}"#)
+    );
+    let uri = format!("/?customize_changeset_uuid={UUID}");
+    let response = world.ask(Method::POST, &uri, &admin, body).await;
+    assert_eq!(response.status(), 200);
+    let page = page_of(response).await;
+    assert!(
+        page.contains(" (Ok(true), Ok(true), Ok(Some(Text(\"red\"))))"),
+        "{page}"
+    );
+    let stored = world.stored("theme_mods_hyscribe-theme").await;
+    let red = "a:2:{s:18:\"custom_css_post_id\";i:-1;s:5:\"color\";s:3:\"red\";}";
+    assert_eq!(stored, [red]);
+}
+
+/// The options an extension owns take the previewed value for the page's
+/// reads, its own `get_option()` included; the others never do.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_option_is_previewed_for_the_page_only() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let customized = r#"{"ext_note":"opt","hyscribe_plain":"core-ish","blogname":"Mine"}"#;
+    let page = page_of(world.preview(&admin, customized, &nonce).await).await;
+    assert!(
+        page.contains("<meta name=\"ext-note\" content=\"opt\">"),
+        "{page}"
+    );
+    assert!(page.contains("v[\"ext_note\"] = \"opt\";"), "{page}");
+    // A theme mod is the theme's own, whatever its name.
+    assert!(
+        page.contains("v[\"hyscribe_plain\"] = \"core-ish\";"),
+        "{page}"
+    );
+    // `blogname` is core's setting, and the page reads it as stored.
+    assert!(page.contains("title=\"Mine &raquo; Feed\""), "{page}");
+    assert!(world.stored("ext_note").await.is_empty());
+    let page = page_of(world.get("/?page_id=2", "").await).await;
+    assert!(!page.contains("ext-note"), "{page}");
+}
+
+/// Core's settings are previewed for the page as they are saved: the site's
+/// title, the colors, the Additional CSS with its milestones, the homepage
+/// settings reaching the query, and never a stored row.
+#[tokio::test(flavor = "multi_thread")]
+async fn core_settings_are_previewed_for_the_page_only() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let customized = r#"{"blogname":"Mine","header_textcolor":"abcdef","custom_css[hyscribe-theme]":"p{color:red}","bogus":"x"}"#;
+    let page = page_of(world.preview(&admin, customized, &nonce).await).await;
+    assert!(page.contains("title=\"Mine &raquo; Feed\""), "{page}");
+    assert!(
+        page.contains("<style id=\"wp-custom-css\">\np{color:red}"),
+        "{page}"
+    );
+    // The test theme supports no custom header, so its color is no setting.
+    assert!(!page.contains("v[\"header_textcolor\"]"), "{page}");
+    assert!(!page.contains("v[\"bogus\"]"), "{page}");
+    // The homepage settings choose the query of this request alone.
+    let homepage = r#"{"show_on_front":"page","page_on_front":"2"}"#;
+    let page = page_of(world.preview_at("x=1", &admin, homepage, &nonce).await).await;
+    assert!(page.contains("page-id-2"), "{page}");
+    assert!(world.stored("blogname").await.iter().all(|v| v != "Mine"));
+    assert!(
+        world
+            .stored("show_on_front")
+            .await
+            .iter()
+            .all(|v| v == "posts")
+    );
+    let page = page_of(world.get("/", "").await).await;
+    assert!(!page.contains("Mine &raquo;"), "{page}");
+    assert!(!page.contains("wp-custom-css"), "{page}");
+    assert!(!page.contains("page-id-2"), "{page}");
+    // Without the capability to manage options, the title stays.
+    let editor = world.login("editor").await;
+    let nonce = world.nonce(&editor, 701).await;
+    let page = page_of(world.preview(&editor, customized, &nonce).await).await;
+    assert!(!page.contains("Mine &raquo;"), "{page}");
+}
+
+/// The whole path: the Customizer's screen is opened, a value is changed
+/// and shown in the preview while a visitor sees the old one, and once it is
+/// saved the visitor sees the new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_is_seen_in_the_preview_and_by_visitors_once_saved() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world_over("", false).await;
+    let admin = world.login("admin").await;
+    let screen = page_of(world.get("/hs-admin/customize", &admin).await).await;
+    assert!(screen.contains("_wpCustomizeSettings"), "{screen}");
+    let preview = world.nonce(&admin, 1).await;
+    let save = nonce_of(&world.site, &admin, 1, "save-customize_hyscribe-theme").await;
+    // The pane carries the nonces the frame and the save are made with.
+    assert!(
+        screen.contains(&preview) && screen.contains(&save),
+        "{screen}"
+    );
+    let customized = r#"{"blogname":"Mine"}"#;
+    let shown = page_of(world.preview(&admin, customized, &preview).await).await;
+    assert!(shown.contains("title=\"Mine &raquo; Feed\""), "{shown}");
+    let seen = |visitor: String| visitor.contains("Mine &raquo;");
+    assert!(!seen(page_of(world.get("/?page_id=2", "").await).await));
+    assert!(!seen(page_of(world.get("/?page_id=2", &admin).await).await));
+    let body = format!(
+        "action=customize_save&wp_customize=on&theme=hyscribe-theme&nonce={save}\
+         &customize_changeset_uuid={UUID}&customize_changeset_status=publish\
+         &customized={}",
+        encoded(customized.as_bytes())
+    );
+    let saved = world
+        .ask(Method::POST, "/hs-admin/admin-ajax", &admin, body)
+        .await;
+    let saved = page_of(saved).await;
+    assert!(saved.contains("\"success\":true"), "{saved}");
+    assert!(seen(page_of(world.get("/?page_id=2", "").await).await));
+    assert_eq!(world.stored("blogname").await, ["Mine"]);
+}
+
+/// A theme that supports a custom header, background and logo has core's
+/// settings for them previewed: the colors with their callbacks, nothing
+/// stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_settings_of_a_themes_features_are_previewed() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let supports = "INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'supports', 'on');";
+    let world = world_over(supports, false).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let customized = r##"{"header_textcolor":"abcdef","background_color":"zzz","background_repeat":"bogus","background_size":"cover"}"##;
+    let page = page_of(world.preview(&admin, customized, &nonce).await).await;
+    for shown in [
+        // The frame is shown the color with its hash.
+        "v[\"header_textcolor\"] = \"#abcdef\";",
+        // A color that is none gives the theme's default.
+        "v[\"background_color\"] = \"\";",
+        "v[\"background_repeat\"] = \"repeat\";",
+        "v[\"background_size\"] = \"cover\";",
+    ] {
+        assert!(page.contains(shown), "{shown}: {page}");
+    }
+    assert!(world.stored("theme_mods_hyscribe-theme").await.is_empty());
+}
+
+/// What the page shows of the settings, as `core-golden.sh` reads it: the
+/// site title of its feed link, the values the preview prints for the
+/// frame and the body classes that tell what the query chose.
+fn probe_of(page: &str) -> String {
+    let between = |from: &str, to: &str| {
+        let (_, rest) = page.split_once(from).unwrap_or_default();
+        rest.split(to).next().unwrap_or_default().to_string()
+    };
+    let feed = "<link rel=\"alternate\" type=\"application/rss+xml\" title=\"";
+    let mut probe = format!("title={}", between(feed, " &raquo; Feed\""));
+    for key in [
+        "blogname",
+        "blogdescription",
+        "show_on_front",
+        "page_on_front",
+        "page_for_posts",
+    ] {
+        let value = between(&format!("v[\"{key}\"] = "), ";");
+        probe.push_str(&format!("|{key}={value}"));
+    }
+    let classes = between("<body class=\"", "\"");
+    let kept: Vec<&str> = classes
+        .split(' ')
+        .filter(|class| {
+            matches!(*class, "home" | "blog" | "error404") || class.starts_with("page-id-")
+        })
+        .collect();
+    probe.push_str(&format!("|class={}", kept.join(" ")));
+    probe
+}
+
+/// What PHP's preview of core's settings shows for each request of
+/// `reference/customize-preview/core.list` over a block theme, the site's
+/// title and tagline, the homepage settings and the query they choose, and the
+/// Additional CSS between its milestone comments,
+/// `reference/customize-preview/core-golden.sh`.
+#[tokio::test(flavor = "multi_thread")]
+async fn core_previews_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = block_world().await;
+    let admin = world.login("admin").await;
+    let nonce = nonce_of(&world.site, &admin, 1, "preview-customize_twentytwentyfive").await;
+    let cases = include_str!("../../../../../../reference/customize-preview/core.list");
+    let golden = include_str!("../../../../tests/golden/customize-preview-core.tsv");
+    let mut compared = 0;
+    for line in golden.lines() {
+        let seen: Vec<&str> = line.split('\t').collect();
+        let case = cases
+            .lines()
+            .find(|case| case.starts_with(&format!("{}\t", seen[0])))
+            .unwrap();
+        let case: Vec<&str> = case.split('\t').collect();
+        let response = world.preview_at(case[1], &admin, case[2], &nonce).await;
+        let status = response.status().as_u16().to_string();
+        let page = page_of(response).await;
+        let probe = probe_of(&page);
+        let flat = page.replace('\n', "~");
+        let begin = "/*BEGIN_CUSTOMIZER_CUSTOM_CSS*/";
+        let end = "/*END_CUSTOMIZER_CUSTOM_CSS*/";
+        let css = flat
+            .split_once(begin)
+            .map_or(String::from("-"), |(_, rest)| {
+                format!("{begin}{}{end}", rest.split(end).next().unwrap())
+            });
+        assert_eq!([seen[0], &status, &probe, &css], seen[..4], "{}", seen[0]);
+        compared += 1;
+    }
+    assert_eq!(
+        compared,
+        cases
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .count()
+    );
+}
+
+/// What PHP answers each request of `reference/customize-preview/cases.list`
+/// with: the status, the preview's headers, the refusal and the value the
+/// page prints, `reference/customize-preview/golden.sh`.
+#[tokio::test(flavor = "multi_thread")]
+async fn previews_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let mut cookies = HashMap::new();
+    for (role, login, user) in [
+        ("administrator", "admin", 1),
+        ("editor", "editor", 701),
+        ("subscriber", "subscriber", 704),
+    ] {
+        let jar = world.login(login).await;
+        cookies.insert(role, (jar.clone(), world.nonce(&jar, user).await));
+    }
+    let cases = include_str!("../../../../../../reference/customize-preview/cases.list");
+    let golden = include_str!("../../../../tests/golden/customize-preview.tsv");
+    let mut compared = 0;
+    for line in golden.lines() {
+        let seen: Vec<&str> = line.split('\t').collect();
+        let case = cases
+            .lines()
+            .find(|case| case.starts_with(&format!("{}\t", seen[0])));
+        let case: Vec<&str> = case.unwrap().split('\t').collect();
+        let (jar, nonce) = cookies.get(case[1]).cloned().unwrap_or_default();
+        let uri = format!("/?{}", case[3]);
+        let response = match case[2] {
+            "GET" => world.get(&uri, &jar).await,
+            _ => {
+                let customized = if case[4] == "-" { "" } else { case[4] };
+                let token = match case[5] {
+                    "valid" => nonce,
+                    "save" => nonce_of(&world.site, &jar, 1, "save-customize_hyscribe-theme").await,
+                    "wrong" => "0000000000".to_string(),
+                    _ => String::new(),
+                };
+                let body = format!(
+                    "customized={}&nonce={token}",
+                    encoded(customized.as_bytes())
+                );
+                world.ask(Method::POST, &uri, &jar, body).await
+            }
+        };
+        let status = response.status().as_u16().to_string();
+        let robots = header_of(&response, "x-robots-tag").to_string();
+        let frame = header_of(&response, "x-frame-options").to_string();
+        let store = header_of(&response, "cache-control").contains("no-store");
+        let page = page_of(response).await;
+        let refusal = page
+            .split_once("<div class=\"wp-die-message\">")
+            .map_or("none", |(_, rest)| rest.split('<').next().unwrap());
+        let text = page
+            .split_once(META)
+            .map_or("-", |(_, rest)| rest.split('"').next().unwrap());
+        let ours = [
+            seen[0],
+            &status,
+            &robots,
+            &frame,
+            if store { "yes" } else { "no" },
+            refusal,
+            text,
+        ];
+        assert_eq!(ours, seen[..7], "{}", seen[0]);
+        compared += 1;
+    }
+    assert_eq!(
+        compared,
+        cases
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .count()
+    );
+}
+
+/// The readers of the JSON a request carries take what is a list of
+/// entries, for this theme, and little else.
+#[test]
+fn the_json_readers_take_bounded_entries_of_this_theme() {
+    use crate::customize_preview::{changeset_values, posted_values};
+    let text = |value: &str| Value::String(value.as_bytes().to_vec());
+    let json = br#"{
+        "t::a":{"value":"mine","type":"theme_mod"},
+        "other::b":{"value":"foreign","type":"theme_mod"},
+        "t::":{"value":"unnamed","type":"theme_mod"},
+        "nocolons":{"value":"bare","type":"theme_mod"},
+        "o":{"value":"opt","type":"option"},
+        "n":{"value":"typeless"},
+        "gone":{"type":"option"}
+    }"#;
+    let taken = changeset_values(json, "t");
+    let expected = [("a", "mine"), ("o", "opt"), ("n", "typeless")];
+    let expected: Vec<(String, Value)> = expected
+        .iter()
+        .map(|(id, value)| ((*id).to_string(), text(value)))
+        .collect();
+    assert_eq!(taken, expected);
+    for junk in [&b"[1,2]"[..], b"\"x\"", b"{", b"", b"null", b"{\"a\":1}"] {
+        assert!(changeset_values(junk, "t").is_empty(), "{junk:?}");
+    }
+    assert_eq!(posted_values(br#"{"a":"x","7":"y"}"#).len(), 2);
+    assert!(posted_values(b"[1]").len() == 1);
+    assert!(posted_values(b"3").is_empty() && posted_values(b"{").is_empty());
+    let many: Vec<String> = (0..1500).map(|at| format!("\"s{at}\":1")).collect();
+    let many = format!("{{{}}}", many.join(","));
+    assert_eq!(posted_values(many.as_bytes()).len(), 1000);
+    let big = vec![b' '; (1 << 20) + 1];
+    assert!(posted_values(&big).is_empty() && changeset_values(&big, "t").is_empty());
+}
+
+/// The frame is given the manager's keys: the page's own address without
+/// them, the nonces, and what is active.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_frame_is_given_the_manager_s_data() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let body = format!(
+        "customized={}&nonce={nonce}",
+        encoded(br#"{"hyscribe_text":"hi"}"#)
+    );
+    let manager = format!(
+        "customize_theme=hyscribe-theme&customize_changeset_uuid={UUID}\
+         &customize_messenger_channel=ch1"
+    );
+    let settings = |page: &str| {
+        let (_, rest) = page.split_once("var _wpCustomizeSettings = ").unwrap();
+        rest.split_once(";\n").unwrap().0.to_string()
+    };
+    let uri = format!("/?page_id=2&foo=1&{manager}&customize_autosaved=1&bar=2");
+    let page = page_of(world.ask(Method::POST, &uri, &admin, body.clone()).await).await;
+    let json = settings(&page);
+    let own = json.split("\"self\":\"").nth(1).unwrap();
+    let own = own.split('"').next().unwrap();
+    assert!(own.ends_with("page_id=2&foo=1&bar=2"), "{json}");
+    assert!(!own.contains("customize_"), "{json}");
+    for expected in [
+        "\"autosaved\":true",
+        "\"isBlockTheme\":false",
+        "\"channel\":\"ch1\"",
+        "\"activePanels\":{\"hyscribe_panel\":true,\"nav_menus\":true,\"widgets\":true}",
+        "\"activeSections\":{\"hyscribe_links\":false,\"hyscribe_hidden\":false,\"hyscribe_shown\":true,\"title_tagline\":true,",
+        "\"static_front_page\":true,",
+        "\"activeControls\":{\"hyscribe_text\":true,\"blogname\":true,",
+        "\"header_video\":true,",
+    ] {
+        assert!(json.contains(expected), "{expected} in {json}");
+    }
+    for name in [
+        "save",
+        "preview",
+        "switch_themes",
+        "dismiss_autosave_or_lock",
+        "override_lock",
+        "trash",
+    ] {
+        let (_, value) = json.split_once(&format!("\"{name}\":\"")).unwrap();
+        let value = value.split('"').next().unwrap();
+        assert!(
+            value.len() == 10 && value.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{name} {value}"
+        );
+    }
+    for (query, flag) in [("&customize_autosaved=0", false), ("", false)] {
+        let uri = format!("/?page_id=2&{manager}{query}");
+        let page = page_of(world.ask(Method::POST, &uri, &admin, body.clone()).await).await;
+        assert!(
+            settings(&page).contains(&format!("\"autosaved\":{flag}")),
+            "{query}"
+        );
+    }
+}
+
+/// What an unposted setting shows is what is stored, as a theme mod or an
+/// option, and an unserialized value where it was kept serialized.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unposted_setting_keeps_what_is_stored() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let stored = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('theme_mods_hyscribe-theme', 'a:1:{s:13:\"hyscribe_text\";s:6:\"stored\";}', 'on'), \
+        ('ext_note', 's:4:\"mine\";', 'on') \
+        ON DUPLICATE KEY UPDATE option_value = VALUES(option_value);";
+    let world = world(stored).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let page = page_of(world.preview(&admin, r#"{"unknown":"x"}"#, &nonce).await).await;
+    assert!(page.contains(&format!("{META}stored\">")), "{page}");
+    assert!(
+        page.contains("v[\"hyscribe_text\"] = \"stored\";"),
+        "{page}"
+    );
+    assert!(page.contains("v[\"ext_note\"] = \"mine\";"), "{page}");
+    assert!(page.contains("content=\"mine\">"), "{page}");
+}
+
+/// A setting the user may not change, or that the theme lacks the support
+/// for, takes no value and shows no default.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_without_the_capability_or_support_is_not_previewed() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let customized = r#"{"hyscribe_gated":"x","hyscribe_denied":"y"}"#;
+    let page = page_of(world.preview(&admin, customized, &nonce).await).await;
+    assert!(page.contains("_wpCustomizeSettings"), "{page}");
+    for name in ["gated", "denied"] {
+        assert!(!page.contains(&format!("hyscribe-{name}")), "{page}");
+        assert!(!page.contains(&format!("v[\"hyscribe_{name}\"]")), "{page}");
+    }
+}
+
+/// An overlay holds its values back until the render begins.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_overlay_applies_once_live() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let name = "ext_note".to_string();
+    let laid = HashMap::from([(name.clone(), b"laid".to_vec())]);
+    let path = vec!["hyscribe_text".to_string()];
+    let overlay = crate::customize_preview::Overlay::laid(
+        laid.clone(),
+        vec![(path.clone(), Value::Bool(true))],
+    );
+    assert!(overlay.get(&name).is_none() && !overlay.is_live());
+    assert!(overlay.patched_mods(&[]).is_none());
+    overlay.go_live();
+    assert_eq!(overlay.get(&name), Some(&b"laid"[..]));
+    assert!(overlay.is_live());
+    let patched = overlay.patched_mods(&[]).unwrap();
+    assert_eq!(patched.len(), 1);
+    let bare = crate::customize_preview::Overlay::laid(laid.clone(), Vec::new());
+    bare.go_live();
+    assert!(bare.patched_mods(&[]).is_none());
+
+    let site = &world.site;
+    assert_eq!(site.option_by_name(&name).await.unwrap(), None);
+    let held = crate::customize_preview::Overlay::laid(laid, Vec::new());
+    assert!(site.overlay.set(held).is_ok());
+    assert_eq!(site.option_by_name(&name).await.unwrap(), None);
+    assert!(!site.previewed_live());
+    site.overlay.get().unwrap().go_live();
+    assert!(site.previewed_live());
+    assert_eq!(
+        site.option_by_name(&name).await.unwrap(),
+        Some(b"laid".to_vec())
+    );
+}
+
+/// The theme says whether it is a classic one: an extension that registers
+/// templates is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_knows_it_is_classic() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let running = crate::extensions::request(&world.site, true).unwrap();
+    assert!(running.theme.is_classic());
+    let fresh = Theme::new(false);
+    assert!(!fresh.is_classic());
+    fresh.classic();
+    assert!(fresh.is_classic());
+}
+
+/// An option laid over by a preview reaches the theme unserialized.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_previewed_option_reaches_the_theme_as_php_reads_it() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let page = page_of(
+        world
+            .preview(&admin, r#"{"ext_note":"a:0:{}"}"#, &nonce)
+            .await,
+    )
+    .await;
+    assert!(
+        page.contains("<meta name=\"ext-note\" content=\"a:0:{}\">"),
+        "{page}"
+    );
+}

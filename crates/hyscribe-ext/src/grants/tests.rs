@@ -111,6 +111,8 @@ fn sensitive_hooks_by_name_and_by_option() {
     assert!(grants.is_sensitive("pre_option_siteurl"));
     assert!(grants.is_sensitive("pre_update_option_siteurl"));
     assert!(grants.is_sensitive("sanitize_option_default_role"));
+    assert!(grants.is_sensitive("sanitize_option_blogname"));
+    assert!(grants.is_sensitive("update_custom_css_data"));
     assert!(!grants.is_sensitive("option_wpcf7"));
     assert!(!grants.is_sensitive("pre_option_wpcf7"));
     assert!(!grants.is_sensitive("pre_update_option_wpcf7"));
@@ -176,6 +178,19 @@ fn hooks_made_sensitive_are_those_0_2_8_took_as_plain() {
     let prefixes = set(&PREFIXED.map(|(prefix, _)| prefix));
     let made = &prefixes - &set(&PREFIXED_IN_0_2_8);
     assert_eq!(set(&PREFIXES_MADE_SENSITIVE), made);
+#[test]
+fn the_hooks_that_change_what_the_customizer_stores_are_sensitive() {
+    let grants = grants();
+    assert!(grants.is_sensitive("customize_changeset_save_data"));
+    for id in ["blogname", "page_on_front", "custom_css[twentytwentyfive]"] {
+        assert!(
+            grants.is_sensitive(&format!("customize_sanitize_{id}")),
+            "{id}"
+        );
+    }
+    assert!(!grants.is_sensitive("customize_sanitize_my_color"));
+    assert!(!grants.is_sensitive("customize_sanitize_js_blogname"));
+    assert!(!grants.is_sensitive("customize_validate_blogname"));
 }
 
 /// The hooks that can answer a REST request before its checks or change a
@@ -446,6 +461,22 @@ fn option_prefixes_reach_only_the_extension_s_own_names() {
     assert!(!grants.is_sensitive("pre_update_option_woocommerce_x"));
     assert!(grants.is_sensitive("option_woocommerce"));
     assert!(grants.is_sensitive("option_blogname"));
+}
+
+/// A preview lays values over the extension's own options only: the exact
+/// name of a core option, which an administrator may approve for a write, is
+/// not its own.
+#[test]
+fn an_extension_owns_the_options_its_manifest_names_that_are_not_core() {
+    let mut grants = grants();
+    grants.options = set(&["wpcf7", "woocommerce_*", "blogname", "auth_key"]);
+    for name in ["wpcf7", "woocommerce_", "woocommerce_x"] {
+        assert!(grants.owns_option(name), "{name}");
+    }
+    for name in ["blogname", "auth_key", "woocommerce_user_roles", "other"] {
+        assert!(!grants.owns_option(name), "{name}");
+    }
+    assert_eq!(grants.option("blogname"), Ok(()));
 }
 
 #[test]

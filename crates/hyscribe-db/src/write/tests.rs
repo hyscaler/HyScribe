@@ -1569,6 +1569,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.object_meta_ids(meta, 1).await.err()),
         alone!(w.trashed_post_ids_named(b"n", 1).await.err()),
         alone!(w.status_post_ids("post", "trash").await.err()),
+        alone!(w.custom_css_post_id(b"n").await.err()),
         alone!(w.revision_ids(1).await.err()),
         alone!(w.object_meta(meta, 1).await.err()),
         alone!(w.user(1).await.err()),

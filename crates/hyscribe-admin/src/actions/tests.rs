@@ -1047,7 +1047,7 @@ fn the_customizer_s_save_leaves_what_is_not_ported() {
         let body = format!("action=customize_save&{new}&{nonce}{extra}");
         checked("admin-ajax.php", &body)
     };
-    // Past every check: the handler's, which is none yet.
+    // Past every check: the handler's.
     assert_eq!(post(""), Some(0));
     assert_eq!(post("&customize_theme=twentytwentyfive"), Some(0));
     assert_eq!(post("&customize_changeset_autosave=0"), Some(0));
@@ -1060,7 +1060,7 @@ fn the_customizer_s_save_leaves_what_is_not_ported() {
     }
     let body = |uuid: &str| format!("action=customize_save&{uuid}&{nonce}");
     let uuid = "customize_changeset_uuid=44444444-4444-4444-8444-444444444444";
-    assert_eq!(checked("admin-ajax.php", &body(uuid)), Some(501));
+    assert_eq!(checked("admin-ajax.php", &body(uuid)), Some(0));
     assert_eq!(
         checked("admin-ajax.php", &body("customize_changeset_uuid=")),
         Some(501)

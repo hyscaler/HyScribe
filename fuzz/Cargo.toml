@@ -403,6 +403,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "customize_values"
+path = "fuzz_targets/customize_values.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "multipart_form"
 path = "fuzz_targets/multipart_form.rs"
 test = false

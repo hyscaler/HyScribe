@@ -49,7 +49,7 @@ mkdir -p "$OUT"
 # What the classic image editor's actions answer and leave on disk
 # (actions-image-editor.php), one line a case.
 ANSWERS="$ROOT/crates/hyscribe-http/tests/golden/image-editor-answers.tsv"
-"$DOCKER" exec "$NAME" rm -f "$DIR/answers.tsv"
+"$DOCKER" exec "$NAME" rm -f "$DIR/answers.tsv" "$DIR/customize-answers.tsv"
 if [ $# -eq 0 ]; then
   set -- $("$DOCKER" exec "$NAME" php "$DIR/run.php")
 fi
@@ -59,4 +59,8 @@ for action in "$@"; do
 done
 if "$DOCKER" exec "$NAME" test -f "$DIR/answers.tsv"; then
   "$DOCKER" exec "$NAME" sort "$DIR/answers.tsv" > "$ANSWERS"
+fi
+# What the Customizer's saves answer (actions-customize.php), one line a case.
+if "$DOCKER" exec "$NAME" test -f "$DIR/customize-answers.tsv"; then
+  "$DOCKER" exec "$NAME" sort "$DIR/customize-answers.tsv" > "$ROOT/crates/hyscribe-http/tests/golden/customize-answers.tsv"
 fi

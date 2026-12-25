@@ -1034,7 +1034,9 @@ async fn edge_cases_match_php() {
 
 /// Runs `f` as an action on the fixture inside a transaction that is
 /// rolled back.
-async fn rolled_back<T>(f: impl AsyncFnOnce(&mut Write<'_>, &Context) -> Result<T>) -> Result<T> {
+pub(crate) async fn rolled_back<T>(
+    f: impl AsyncFnOnce(&mut Write<'_>, &Context) -> Result<T>,
+) -> Result<T> {
     let writer = writer().await;
     let mut conn = connection().await;
     let mut outer = sqlx::Connection::begin(&mut conn).await.unwrap();
@@ -1368,17 +1370,17 @@ async fn other_post_types_are_refused() {
     let refused = rolled_back(async |w, ctx| {
         let post = existing(w, 1).await?;
         let other = PostFields {
-            post_type: "custom_css".into(),
+            post_type: "oembed_cache".into(),
             ..post
         };
         let id = w.insert_post(&other).await?;
         let updated = wp_update_post(w, ctx, id, &|_| ()).await.map(drop);
         let trashed = wp_trash_post(w, ctx, id).await.map(drop);
         let deleted = wp_delete_post(w, ctx, id, true).await.map(drop);
-        let slug = wp_unique_post_slug(w, b"x".to_vec(), (id, "publish"), ("custom_css", None), 0);
+        let slug = wp_unique_post_slug(w, b"x".to_vec(), (id, "publish"), ("oembed_cache", None), 0);
         let slug = slug.await.map(drop);
         let other = PostArgs {
-            post_type: "custom_css".into(),
+            post_type: "oembed_cache".into(),
             ..oracle_post("publish")
         };
         let inserted = wp_insert_post(w, ctx, other).await.map(drop);
@@ -1388,6 +1390,26 @@ async fn other_post_types_are_refused() {
     for result in refused.unwrap() {
         assert!(unported(result));
     }
+}
+
+/// Additional CSS is written and updated as a post is.
+#[tokio::test]
+async fn a_custom_css_post_is_written_and_updated() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (inserted, updated) = rolled_back(async |w, ctx| {
+        let args = PostArgs {
+            post_type: "custom_css".into(),
+            ..oracle_post("publish")
+        };
+        let id = wp_insert_post(w, ctx, args).await?;
+        let post = w.post(id).await?.unwrap();
+        let updated = wp_update_post(w, ctx, id, &|_| ()).await;
+        Ok((post.post_type, updated.is_ok()))
+    })
+    .await
+    .unwrap();
+    assert_eq!(inserted, "custom_css");
+    assert!(updated);
 }
 
 #[tokio::test]
@@ -3258,7 +3280,7 @@ async fn a_trashed_suffix_ends_with_each_database_error() {
 }
 
 /// Takes core's `fresh_site` callback off the hooks named.
-struct Keeping(&'static [&'static str]);
+pub(crate) struct Keeping(pub(crate) &'static [&'static str]);
 
 impl hyscribe_model::hooks::Dispatch for Keeping {
     fn attached(&self, _: &str) -> bool {

@@ -1,0 +1,357 @@
+{
+    "901": {
+        "id": 901,
+        "title": "Icon",
+        "filename": "icon.png",
+        "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/icon.png",
+        "link": "http://127.0.0.1:8081/?attachment_id=901",
+        "alt": "",
+        "author": "1",
+        "description": "",
+        "caption": "",
+        "name": "icon",
+        "status": "inherit",
+        "uploadedTo": 0,
+        "date": 1778051289000,
+        "modified": 1778051289000,
+        "menuOrder": 0,
+        "mime": "image/png",
+        "type": "image",
+        "subtype": "png",
+        "icon": "http://127.0.0.1:8081/wp-includes/images/media/default.svg",
+        "dateFormatted": "May 6, 2026",
+        "nonces": {
+            "update": "%nonce%",
+            "delete": "%nonce%",
+            "edit": "%nonce%"
+        },
+        "editLink": "http://127.0.0.1:8081/hs-admin/post?post=901&action=edit",
+        "meta": false,
+        "authorName": "admin",
+        "authorLink": "http://127.0.0.1:8081/hs-admin/profile",
+        "filesizeInBytes": 20512,
+        "filesizeHumanReadable": "20 KB",
+        "context": "",
+        "height": 512,
+        "width": 512,
+        "orientation": "landscape",
+        "sizes": {
+            "thumbnail": {
+                "height": 150,
+                "width": 150,
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/icon-150x150.png",
+                "orientation": "landscape"
+            },
+            "medium": {
+                "height": 300,
+                "width": 300,
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/icon-300x300.png",
+                "orientation": "landscape"
+            },
+            "full": {
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/icon.png",
+                "height": 512,
+                "width": 512,
+                "orientation": "landscape"
+            }
+        },
+        "compat": {
+            "item": "",
+            "meta": ""
+        },
+        "mediaStates": "Site Icon"
+    },
+    "902": {
+        "id": 902,
+        "title": "Logo",
+        "filename": "logo.png",
+        "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/logo.png",
+        "link": "http://127.0.0.1:8081/?attachment_id=902",
+        "alt": "",
+        "author": "1",
+        "description": "",
+        "caption": "",
+        "name": "logo",
+        "status": "inherit",
+        "uploadedTo": 0,
+        "date": 1778051289000,
+        "modified": 1778051289000,
+        "menuOrder": 0,
+        "mime": "image/png",
+        "type": "image",
+        "subtype": "png",
+        "icon": "http://127.0.0.1:8081/wp-includes/images/media/default.svg",
+        "dateFormatted": "May 6, 2026",
+        "nonces": {
+            "update": "%nonce%",
+            "delete": "%nonce%",
+            "edit": "%nonce%"
+        },
+        "editLink": "http://127.0.0.1:8081/hs-admin/post?post=902&action=edit",
+        "meta": false,
+        "authorName": "admin",
+        "authorLink": "http://127.0.0.1:8081/hs-admin/profile",
+        "filesizeInBytes": 20200,
+        "filesizeHumanReadable": "20 KB",
+        "context": "",
+        "height": 100,
+        "width": 200,
+        "orientation": "landscape",
+        "sizes": {
+            "thumbnail": {
+                "height": 100,
+                "width": 150,
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/logo-150x100.png",
+                "orientation": "landscape"
+            },
+            "full": {
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/logo.png",
+                "height": 100,
+                "width": 200,
+                "orientation": "landscape"
+            }
+        },
+        "compat": {
+            "item": "",
+            "meta": ""
+        },
+        "mediaStates": "Logo"
+    },
+    "903": {
+        "id": 903,
+        "title": "Clip",
+        "filename": "clip.mp4",
+        "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/clip.mp4",
+        "link": "http://127.0.0.1:8081/?attachment_id=903",
+        "alt": "",
+        "author": "1",
+        "description": "",
+        "caption": "",
+        "name": "clip",
+        "status": "inherit",
+        "uploadedTo": 0,
+        "date": 1778051289000,
+        "modified": 1778051289000,
+        "menuOrder": 0,
+        "mime": "video/mp4",
+        "type": "video",
+        "subtype": "mp4",
+        "icon": "http://127.0.0.1:8081/wp-includes/images/media/video.svg",
+        "dateFormatted": "May 6, 2026",
+        "nonces": {
+            "update": "%nonce%",
+            "delete": "%nonce%",
+            "edit": "%nonce%"
+        },
+        "editLink": "http://127.0.0.1:8081/hs-admin/post?post=903&action=edit",
+        "meta": {
+            "artist": false,
+            "album": false,
+            "bitrate": false,
+            "bitrate_mode": false
+        },
+        "authorName": "admin",
+        "authorLink": "http://127.0.0.1:8081/hs-admin/profile",
+        "filesizeInBytes": 900000,
+        "filesizeHumanReadable": "879 KB",
+        "context": "",
+        "width": 640,
+        "height": 360,
+        "fileLength": "0:12",
+        "fileLengthHumanReadable": "0 minutes, 12 seconds",
+        "image": {
+            "src": "http://127.0.0.1:8081/wp-includes/images/media/video.svg",
+            "width": 48,
+            "height": 64
+        },
+        "thumb": {
+            "src": "http://127.0.0.1:8081/wp-includes/images/media/video.svg",
+            "width": 48,
+            "height": 64
+        },
+        "compat": {
+            "item": "",
+            "meta": ""
+        }
+    },
+    "904": {
+        "id": 904,
+        "title": "Wall",
+        "filename": "wall.jpg",
+        "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/wall.jpg",
+        "link": "http://127.0.0.1:8081/?attachment_id=904",
+        "alt": "",
+        "author": "1",
+        "description": "",
+        "caption": "",
+        "name": "wall",
+        "status": "inherit",
+        "uploadedTo": 0,
+        "date": 1778051289000,
+        "modified": 1778051289000,
+        "menuOrder": 0,
+        "mime": "image/jpeg",
+        "type": "image",
+        "subtype": "jpeg",
+        "icon": "http://127.0.0.1:8081/wp-includes/images/media/default.svg",
+        "dateFormatted": "May 6, 2026",
+        "nonces": {
+            "update": "%nonce%",
+            "delete": "%nonce%",
+            "edit": "%nonce%"
+        },
+        "editLink": "http://127.0.0.1:8081/hs-admin/post?post=904&action=edit",
+        "meta": false,
+        "authorName": "admin",
+        "authorLink": "http://127.0.0.1:8081/hs-admin/profile",
+        "filesizeInBytes": 21600,
+        "filesizeHumanReadable": "21 KB",
+        "context": "",
+        "height": 900,
+        "width": 1600,
+        "orientation": "landscape",
+        "sizes": {
+            "thumbnail": {
+                "height": 150,
+                "width": 150,
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/wall-150x150.jpg",
+                "orientation": "landscape"
+            },
+            "medium": {
+                "height": 169,
+                "width": 300,
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/wall-300x169.jpg",
+                "orientation": "landscape"
+            },
+            "large": {
+                "height": 422,
+                "width": 750,
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/wall-1024x576.jpg",
+                "orientation": "landscape"
+            },
+            "full": {
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/wall.jpg",
+                "height": 900,
+                "width": 1600,
+                "orientation": "landscape"
+            }
+        },
+        "compat": {
+            "item": "",
+            "meta": ""
+        }
+    },
+    "905": {
+        "id": 905,
+        "title": "Banner",
+        "filename": "banner.jpg",
+        "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/banner.jpg",
+        "link": "http://127.0.0.1:8081/?attachment_id=905",
+        "alt": "",
+        "author": "1",
+        "description": "",
+        "caption": "",
+        "name": "banner",
+        "status": "inherit",
+        "uploadedTo": 0,
+        "date": 1778051289000,
+        "modified": 1778051289000,
+        "menuOrder": 0,
+        "mime": "image/jpeg",
+        "type": "image",
+        "subtype": "jpeg",
+        "icon": "http://127.0.0.1:8081/wp-includes/images/media/default.svg",
+        "dateFormatted": "May 6, 2026",
+        "nonces": {
+            "update": "%nonce%",
+            "delete": "%nonce%",
+            "edit": "%nonce%"
+        },
+        "editLink": "http://127.0.0.1:8081/hs-admin/post?post=905&action=edit",
+        "meta": false,
+        "authorName": "admin",
+        "authorLink": "http://127.0.0.1:8081/hs-admin/profile",
+        "filesizeInBytes": 21000,
+        "filesizeHumanReadable": "21 KB",
+        "context": "",
+        "height": 250,
+        "width": 1000,
+        "orientation": "landscape",
+        "sizes": {
+            "thumbnail": {
+                "height": 150,
+                "width": 150,
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/banner-150x150.jpg",
+                "orientation": "landscape"
+            },
+            "medium": {
+                "height": 75,
+                "width": 300,
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/banner-300x75.jpg",
+                "orientation": "landscape"
+            },
+            "full": {
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/banner.jpg",
+                "height": 250,
+                "width": 1000,
+                "orientation": "landscape"
+            }
+        },
+        "compat": {
+            "item": "",
+            "meta": ""
+        },
+        "mediaStates": "Current Header Image"
+    },
+    "951": {
+        "id": 951,
+        "title": "Crop-One",
+        "filename": "crop-one.jpg",
+        "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/crop-one.jpg",
+        "link": "http://127.0.0.1:8081/?attachment_id=951",
+        "alt": "First crop",
+        "author": "1",
+        "description": "",
+        "caption": "",
+        "name": "crop-one",
+        "status": "inherit",
+        "uploadedTo": 0,
+        "date": 1778051289000,
+        "modified": 1778051289000,
+        "menuOrder": 0,
+        "mime": "image/jpeg",
+        "type": "image",
+        "subtype": "jpeg",
+        "icon": "http://127.0.0.1:8081/wp-includes/images/media/default.svg",
+        "dateFormatted": "May 6, 2026",
+        "nonces": {
+            "update": "c305e873a8",
+            "delete": "b9c1cd97d3",
+            "edit": "9d125794c5"
+        },
+        "editLink": "http://127.0.0.1:8081/hs-admin/post?post=951&action=edit",
+        "meta": false,
+        "authorName": "admin",
+        "authorLink": "http://127.0.0.1:8081/hs-admin/profile",
+        "filesizeInBytes": 25000,
+        "filesizeHumanReadable": "24 KB",
+        "context": "",
+        "height": 250,
+        "width": 1000,
+        "orientation": "landscape",
+        "sizes": {
+            "full": {
+                "url": "http://127.0.0.1:8081/wp-content/uploads/2026/05/crop-one.jpg",
+                "height": 250,
+                "width": 1000,
+                "orientation": "landscape"
+            }
+        },
+        "compat": {
+            "item": "",
+            "meta": ""
+        },
+        "mediaStates": "Current Header Image"
+    },
+    "999": null
+}

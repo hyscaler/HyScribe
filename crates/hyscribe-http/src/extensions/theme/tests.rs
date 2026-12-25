@@ -3873,7 +3873,6 @@ async fn archive_and_category_tags_refuse_and_filter() {
             vec![("type", text("link"))],
             vec![("fields", text("count"))],
             vec![("nope", Value::Int(1))],
-            vec![("include", Value::Bool(true))],
         ] {
             assert_eq!(get("get_categories", vec![array(&bad)]), unserved);
         }
@@ -3883,6 +3882,7 @@ async fn archive_and_category_tags_refuse_and_filter() {
             get("get_categories", vec![args]).unwrap()
         };
         let one = hyscribe_phpser::json_decode(b"[1]").unwrap();
+        assert_eq!(ids(Value::Bool(true)), one);
         assert_eq!(ids(text("1, 2")), one);
         assert_eq!(ids(Value::Int(1)), one);
         assert_eq!(ids(Value::Array(vec![(Key::Int(0), Value::Int(1))])), one);

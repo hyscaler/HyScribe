@@ -171,3 +171,43 @@ fn a_thumbnail_takes_a_width_and_a_height() {
         }
     }
 }
+
+/// `get_categories()` lists every category for an empty `include`, reads its
+/// lists of IDs as `wp_parse_id_list()` does and keeps the keys PHP keeps.
+#[test]
+fn categories_are_listed_as_php_reads_the_arguments() {
+    let request = single();
+    let cases = golden("categories");
+    assert_eq!(cases.len(), 16);
+    for (args, php) in cases {
+        let found = on_few(&Few::default(), &request, |page, scope| {
+            page.get(scope, "get_categories", std::slice::from_ref(&args))
+        });
+        let Ok(Value::Array(found)) = found else {
+            panic!("{args:?}: {found:?}")
+        };
+        let named = found.into_iter().map(|(key, term)| match term {
+            Value::Object { properties, .. } => (
+                key,
+                hyscribe_phpser::lookup(&properties, "name")
+                    .unwrap()
+                    .clone(),
+            ),
+            other => (key, other),
+        });
+        assert_eq!(Value::Array(named.collect()), php, "{args:?}");
+    }
+    let object = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: Vec::new(),
+    };
+    for refused in [
+        ("include", object),
+        ("taxonomy", array_of(vec![text("category"), text("genre")])),
+    ] {
+        let found = on_few(&Few::default(), &request, |page, scope| {
+            page.get(scope, "get_categories", &[map_of(&[refused])])
+        });
+        assert_eq!(found, Err(Unserved));
+    }
+}

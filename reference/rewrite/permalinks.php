@@ -7,8 +7,14 @@
 // redirect off with the filter `wp_enable_random_content_redirect`)
 // is served as on a site with those settings. They come from option
 // filters, and the rewrite rules are built without being saved, so nothing
-// is written to the database. With X-HyScribe-Parse, the request ends after
+// is written to the database. X-HyScribe-Home is the site's address for the
+// request. With X-HyScribe-Parse, the request ends after
 // WP::parse_request() with what it found, as JSON.
+if ( isset( $_SERVER['HTTP_X_HYSCRIBE_HOME'] ) ) {
+	foreach ( array( 'home', 'siteurl' ) as $name ) {
+		add_filter( "pre_option_$name", fn() => $_SERVER['HTTP_X_HYSCRIBE_HOME'] );
+	}
+}
 if ( isset( $_SERVER['HTTP_X_HYSCRIBE_PERMALINKS'] ) ) {
 	list( $structure, $category, $tag, $front, $posts, $random, $off ) = array_pad( explode( '|', $_SERVER['HTTP_X_HYSCRIBE_PERMALINKS'] ), 7, '' );
 	$options = array(

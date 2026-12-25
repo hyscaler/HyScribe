@@ -652,6 +652,22 @@ pub async fn wp_restore_post_revision(
 
 /// `wp_publish_post( $post )`, which cron's `publish_future_post` runs.
 pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> {
+    publish(write, ctx, id, None).await
+}
+
+/// Whether `name` is one of core's types that posts are written of.
+pub(crate) fn is_core_type(name: &str) -> bool {
+    Kind::of(name).is_ok()
+}
+
+/// [`wp_publish_post`] of a post of a type `registered` describes where an
+/// extension registered it.
+pub(crate) async fn publish(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    registered: Option<&PostType>,
+) -> Result<()> {
     fired::load(write, id).await?;
     let Some(post) = write.post(id).await? else {
         return Ok(());
@@ -659,8 +675,8 @@ pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> R
     if post.status == "publish" {
         return Ok(());
     }
-    // Only categories have a default term on a default install.
-    let kind = Kind::of(&post.post_type)?;
+    // Of core's taxonomies only categories have a default term.
+    let kind = Kind::of_registered(&post.post_type, registered)?;
     if kind == Kind::Attachment {
         return Err(Error::Unported("publishing an attachment"));
     }

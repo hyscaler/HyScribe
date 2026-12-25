@@ -22,15 +22,32 @@ pub enum Refused {
     Duplicate,
     /// `comment_flood`: less than 15 seconds after the commenter's last.
     Flood,
+    /// `wp_new_comment()`'s false: a text the database would not take, even
+    /// once stripped.
+    Unsaved,
+}
+
+impl Refused {
+    /// The code of its `WP_Error`; for `wp_new_comment()`'s false, the one
+    /// `wp_handle_comment_submission()` makes of it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Refused::Duplicate => "comment_duplicate",
+            Refused::Flood => "comment_flood",
+            Refused::Unsaved => "comment_save_error",
+        }
+    }
 }
 
 /// `wp_allow_comment()`: the approval (`0`, `1`, `spam` or `trash`), or why the
-/// comment is refused.
+/// comment is refused. `first` is the status it had when the comment, with its
+/// fields filtered, is allowed again.
 pub(super) async fn allow_comment(
     steps: &mut Steps<'_, '_, DbError>,
     context: Context<'_>,
     comment: &NewComment,
     commenter: Commenter,
+    first: Option<&str>,
 ) -> Result<String, Refused> {
     let email = Some(&comment.author_email[..]).filter(|email| !is_empty_string(email));
     let (post, author, content) = (
@@ -52,7 +69,7 @@ pub(super) async fn allow_comment(
             }
         }
     }
-    Ok(check_comment_data(steps, context, comment, commenter, None).await)
+    Ok(check_comment_data(steps, context, comment, commenter, first).await)
 }
 
 /// `wp_check_comment_data()`: what the discussion options decide, as the

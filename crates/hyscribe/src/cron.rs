@@ -129,8 +129,8 @@ async fn active(
     })
 }
 
-/// One run at the time `clock` gives, its log lines written to `out`. A
-/// hook whose job fails is left for the rest of this run only, and tried
+/// One run at the time `clock` gives, its log lines written to `out`. An
+/// event whose job fails is left for the rest of this run only, and tried
 /// again by the next, as PHP's `wp-cron.php` does.
 async fn once(writer: &Writer, settings: &Settings, clock: &dyn Fn() -> f64, out: &mut dyn Write) {
     let mut failed = Vec::new();

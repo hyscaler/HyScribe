@@ -394,6 +394,108 @@ fn a_run_fires_the_active_extensions_events() {
     });
 }
 
+/// The core jobs reach the posts of the types the active extensions
+/// register: a scheduled one is published, old ones in the trash and old
+/// auto-drafts deleted. One of a type nobody registers stays, and stops
+/// neither the job nor the other events.
+#[test]
+fn the_jobs_reach_an_extension_s_posts() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("plugins/hyscribe-test");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = include_bytes!("../../../hyscribe-ext/guest/hyscribe.ext.toml");
+    std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
+    std::fs::write(
+        folder.join("extension.wasm"),
+        crate::tests::guest::component(),
+    )
+    .unwrap();
+    let file = "hyscribe-test/hyscribe-test.php";
+    let found = hyscribe_ext::installed::find(&home.path().join("plugins"), file).unwrap();
+    crate::tests::approve_every(&found);
+    let post = |(id, status, kind): (u64, &str, &str)| {
+        format!(
+            "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+             post_title, post_excerpt, post_status, post_name, to_ping, pinged, post_modified, \
+             post_modified_gmt, post_content_filtered, post_type) VALUES ({id}, 1, \
+             '2020-01-01 00:00:00', '2020-01-01 00:00:00', '', 'Kept {id}', '', '{status}', \
+             'kept-{id}', '', '', '2020-01-01 00:00:00', '2020-01-01 00:00:00', '', '{kind}')"
+        )
+    };
+    let posts = [
+        (9001, "future", "nobody"),
+        (9002, "future", "ext_ticket"),
+        (9003, "trash", "nobody"),
+        (9004, "trash", "ext_ticket"),
+        (9005, "auto-draft", "nobody"),
+        (9006, "auto-draft", "ext_ticket"),
+    ];
+    let mut sql: Vec<String> = posts.map(post).into();
+    sql.extend(
+        [
+            "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+             WHERE option_name = 'active_plugins'",
+            "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_screens', '1', 'on')",
+            "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
+             (9003, '_wp_trash_meta_time', '1000000000'), (9004, '_wp_trash_meta_time', '1000000000')",
+        ]
+        .map(String::from),
+    );
+    let sql: Vec<&str> = sql.iter().map(String::as_str).collect();
+    with_saves_in(home.path(), &sql, async |writer, settings| {
+        let mut write = writer.begin().await.unwrap();
+        let first = 1_793_088_000;
+        for id in [9001, 9002] {
+            let id = (
+                hyscribe_phpser::Key::Int(0),
+                hyscribe_phpser::Value::Int(id),
+            );
+            let id = hyscribe_phpser::Value::Array(vec![id]);
+            let schedule = hyscribe_write::cron::wp_schedule_single_event;
+            schedule(&mut write, (first, first), "publish_future_post", &id)
+                .await
+                .unwrap();
+        }
+        let none = hyscribe_phpser::Value::Array(Vec::new());
+        for hook in ["wp_scheduled_delete", "wp_scheduled_auto_draft_delete"] {
+            let schedule = hyscribe_write::cron::wp_schedule_event;
+            schedule(&mut write, first, "daily", hook, &none)
+                .await
+                .unwrap();
+        }
+        write.commit().await.unwrap();
+        let log = logged(writer, settings, PHP_LOCK + 61.0).await;
+        for ran in [
+            "cron: publish_future_post failed",
+            "cron: publish_future_post ran\n",
+            "cron: wp_scheduled_delete ran\n",
+            "cron: wp_scheduled_auto_draft_delete ran\n",
+        ] {
+            assert_eq!(log.matches(ran).count(), 1, "{ran}: {log}");
+        }
+        let mut write = writer.begin().await.unwrap();
+        let mut left = Vec::new();
+        for (id, ..) in posts {
+            left.push(write.post(id).await.unwrap().map(|post| post.status));
+        }
+        let left: Vec<_> = left.iter().map(Option::as_deref).collect();
+        assert_eq!(
+            left,
+            [
+                Some("future"),
+                Some("publish"),
+                Some("trash"),
+                None,
+                Some("auto-draft"),
+                None
+            ]
+        );
+    });
+}
+
 /// An extension's event mails through the cron's transport: its mail is
 /// sent when its callback has run, and the cron of `hyscribe cron run`,
 /// which has no site, makes its own.

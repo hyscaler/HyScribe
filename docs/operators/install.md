@@ -145,7 +145,7 @@ Every key is in [configuration.md](configuration.md). Copy the eight keys and sa
 The log's first lines say the version, the mode and the address:
 
 ```
-hyscribe 0.1.0 running (pid 12345) in shadow (read only) mode, listening on http://127.0.0.1:8080
+hyscribe <version> running (pid 12345) in shadow (read only) mode, listening on http://127.0.0.1:8080
 outbound fetches off
 ```
 

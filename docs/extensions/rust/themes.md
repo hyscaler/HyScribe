@@ -10,7 +10,7 @@ Read this first, because a theme is the part of HyScribe that is furthest from "
 
 - A classic theme is a package (`.hyx`) holding a WebAssembly component and its `public/` files. It is unpacked into `hyscribe/themes/<slug>/` and activated, and it renders the front end.
 - `hyscribe theme install <file>` unpacks a theme package into `hyscribe/themes/<id>/` and keeps it under `hyscribe/packages/themes/`. Its signature `<file>.minisig` must verify against the registry's key list or a key in `EXTENSION_TRUSTED_KEYS`, the same rule a plugin's install follows; without one it installs only with `--unsigned`. Installing never activates, see [Installing, activating and switching](#installing-activating-and-switching).
-- A block theme is only files, but HyScribe serves a block theme only when it is built into the binary: the four default themes are. A block theme of your own can run today only in a HyScribe you build from source, see [A block theme, step by step](#a-block-theme-step-by-step).
+- A block theme is only files, but HyScribe serves a block theme only when it is built into the binary: Ipsum and the four default themes are. A block theme of your own can run today only in a HyScribe you build from source, see [A block theme, step by step](#a-block-theme-step-by-step).
 - The host serves the calls a classic theme needs for pages: the loop, the conditional tags, template tags, menus, widget areas, theme supports, styles and scripts. It serves theme mods and image sizes too. It does not yet serve block styles and patterns registered from Rust, or all of the Customizer. [Limits and what is not served](#limits-and-what-is-not-served) lists them.
 
 ## Theme kinds

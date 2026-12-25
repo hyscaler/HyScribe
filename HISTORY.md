@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: A first plugin, and documentation held to the code
+
+- `docs/extensions/rust/first-plugin.md` builds one plugin from the manifest to a signed package, with a plain and a sensitive hook, settings, an admin page, a REST route, a post type, a table and a scheduled job. Tests build and load its plugin and check the guide's code against it
+- `docs/extensions/permissions.md` lists the permission each SDK call needs. `scripts/sdk-permissions.py` writes it from the source, and CI fails when it is out of date
+- Claims that were wrong are corrected, among them two-factor login, an audit log, HSTS and login cookies shared with PHP WordPress, which HyScribe does not have, and files read from the old `wp-content/themes`, which it does not read
+
 ## 2026-12-25: Bounds and secrets of extension hooks, after a security review
 
 - Extensions that call one another nest at most 8 deep on a thread, and every thread that runs them has the stack for it: before, a few extensions with deep Wasm stacks could overflow a thread's 2 MiB and end the server

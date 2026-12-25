@@ -1601,10 +1601,10 @@ fn each_clause(
         return Ok(());
     };
     check(entries)?;
-    let nested = entries.iter().map(|(_, entry)| entry);
-    nested
-        .into_iter()
-        .try_for_each(|entry| each_clause(entry, check))
+    for (_, entry) in entries {
+        each_clause(entry, check)?;
+    }
+    Ok(())
 }
 
 /// The taxonomies a `tax_query` names at any depth, which the manifest lets

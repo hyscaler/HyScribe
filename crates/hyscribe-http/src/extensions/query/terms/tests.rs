@@ -227,9 +227,13 @@ async fn children_are_looked_up() {
         .await
         .unwrap();
     let db = hyscribe_db::Db::connect(&config).await.unwrap();
-    let sql = "INSERT INTO wp_terms (term_id, name, slug) VALUES (811, 'Up', 'up'), (812, 'In', 'in');\n\
+    let sql = "INSERT INTO wp_terms (term_id, name, slug) \
+        VALUES (811, 'Up', 'up'), (812, 'In', 'in'), \
+        (813, 'Same', 'same-1'), (814, 'Same', 'same-2');\n\
         INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, parent) \
-        VALUES (911, 811, 'category', '', 0), (912, 812, 'category', '', 811);\n\
+        VALUES (911, 811, 'category', '', 0), (912, 812, 'category', '', 811), \
+        (913, 813, 'category', '', 0), (914, 814, 'category', '', 0), \
+        (915, 813, 'post_tag', '', 0), (916, 814, 'post_tag', '', 0);\n\
         INSERT INTO wp_options (option_name, option_value) \
         VALUES ('category_children', 'a:1:{i:811;a:1:{i:0;i:812;}}');";
     hyscribe_testkit::writes::run_sql(&config, sql.into())
@@ -257,6 +261,20 @@ async fn children_are_looked_up() {
     );
     let twice = r#""terms":[811,812],"operator":"AND""#;
     assert_eq!(found(twice, 4).await, Some((TermTest::In(Vec::new()), 2)));
+    // Flat taxonomies cap a lookup by name to the count given; hierarchical
+    // ones take every matching term (`WP_Tax_Query::transform_query()`).
+    let mut by_name = Read::Shadow(&db);
+    for (taxonomy, expected) in [("category", 2), ("post_tag", 1)] {
+        let asked = format!(r#"[{{"taxonomy":"{taxonomy}","field":"name","terms":"Same"}}]"#);
+        let group = read(&asked).unwrap().unwrap();
+        let mut left = MAX_TERMS;
+        let found = looked_up(&mut by_name, &group, &mut left).await;
+        let found = found.unwrap().unwrap().unwrap();
+        let [Clause::One(TermTest::In(ids))] = found.clauses.as_slice() else {
+            panic!("{found:?}");
+        };
+        assert_eq!(ids.len(), expected, "{taxonomy}: {ids:?}");
+    }
     // Every lookup statement inside a nested query propagates a database error.
     let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary)
         .await

@@ -1106,3 +1106,45 @@ async fn a_changeset_s_lock_is_kept_with_its_page_and_refusal() {
     .await
     .unwrap();
 }
+
+/// `?widgets-access=` sets the accessibility mode only on the classic
+/// Widgets screen and only for a user who may edit the theme's options.
+#[tokio::test(flavor = "multi_thread")]
+async fn widgets_access_is_set_on_the_classic_screen_only() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, _) = crate::admin::tests::themed_site(dir.path(), "").await;
+    let running = site.running.as_ref().unwrap();
+    let side = hyscribe_phpser::json_decode(br#"{"name":"Side","id":"side"}"#).unwrap();
+    let sidebar = hyscribe_ext::ThemeCall::Sidebar(side);
+    running.theme.answer(&sidebar).unwrap();
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+        reads.act_as(1, Vec::new());
+        let administrator = reads.reads.wait(site.db.user(1)).unwrap();
+        let plain = hyscribe_model::User {
+            id: 999,
+            ..hyscribe_model::User::default()
+        };
+        let get = hyscribe_phpser::parse_str(b"widgets-access=on");
+        let ask = |user: hyscribe_model::User, path: &str, classic: bool| {
+            let mut admin = Admin::new(&reads, &site, user);
+            let answers = [("use_widgets_block_editor", Value::Bool(!classic))];
+            let target = (path, "widgets-access=on", "wp.test");
+            let (view, _) = hyscribe_testkit::hooks::recorded(&answers, || {
+                plan(&mut admin, &[], target, &get, 100)
+            });
+            view.synced.set
+        };
+        assert_eq!(
+            ask(administrator.clone(), "/hs-admin/widgets", true),
+            Some(b"widgets_access=on".to_vec())
+        );
+        assert_eq!(ask(administrator.clone(), "/hs-admin/tools", true), None);
+        assert_eq!(ask(administrator, "/hs-admin/widgets", false), None);
+        assert_eq!(ask(plain, "/hs-admin/widgets", true), None);
+    })
+    .await
+    .unwrap();
+}

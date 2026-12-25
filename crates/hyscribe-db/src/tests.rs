@@ -433,10 +433,9 @@ async fn posts_match_grouped_clauses() {
     }
     let (yes, no) = (one(DateUnit::Hour, 8), one(DateUnit::Hour, 9));
     for (any, found) in [(true, true), (false, false)] {
-        let mut dates = group(any, &[no.clone()]);
-        dates
-            .clauses
-            .push(Clause::Group(group(false, &[yes.clone()])));
+        let mut dates = group(any, std::slice::from_ref(&no));
+        let inner = group(false, std::slice::from_ref(&yes));
+        dates.clauses.push(Clause::Group(inner));
         let query = PostQuery {
             dates: Some(dates),
             ..post.clone()

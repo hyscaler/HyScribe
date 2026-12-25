@@ -50,7 +50,7 @@ fn an_extension_registers_a_widget_and_serves_it() -> Result<(), Fault> {
         class_name: "widget_ext".into(),
         description: "A widget of the test extension".into(),
     };
-    assert_eq!(request.widget_forms(), [class.clone()]);
+    assert_eq!(request.widget_forms(), std::slice::from_ref(&class));
     assert_eq!(request.widget_type("ext_widget"), Some(class));
     assert_eq!(request.widget_type("search"), None);
     let printed = request.render_widget("ext_widget", arguments());

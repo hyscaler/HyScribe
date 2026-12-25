@@ -281,7 +281,7 @@ fn a_user_is_held_before_its_password_is_checked() {
             .iter()
             .find(|(hook, ..)| hook == "wp_authenticate_user");
         assert_eq!(asked.unwrap().1, user);
-        assert_eq!(asked.unwrap().2, [held.clone()]);
+        assert_eq!(asked.unwrap().2, std::slice::from_ref(&held));
         let (hook, _, told) = hooks.last().unwrap();
         assert_eq!(hook, "wp_login_failed");
         let shown = wp_error(&[("extension_check", "Held.")]);

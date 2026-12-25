@@ -45,6 +45,15 @@ fn a_build_s_file_is_data() {
             version: None,
         })
     );
+    let single = "<?php return array('handle' => '$v', 'version' => 'a\\n'); // end";
+    assert_eq!(
+        read(single),
+        Some(AssetFile {
+            handle: Some("$v".into()),
+            dependencies: Vec::new(),
+            version: Some(Some("a\\n".into())),
+        })
+    );
 }
 
 /// What PHP would take as WordPress's version, and entries it could not use.

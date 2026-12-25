@@ -8186,14 +8186,15 @@ const QUEUE: &str = include_str!("../../../tests/golden/asset-queue.tsv");
 /// a style (`s`).
 fn queued_as(theme: &Theme, calls: &str) {
     for call in calls.split(' ') {
-        let kind = match &call[1..2] {
-            "j" => AssetKind::Script,
-            _ => AssetKind::Style,
+        let (what, asset) = call.split_once(':').unwrap();
+        let kind = match what.ends_with('j') {
+            true => AssetKind::Script,
+            false => AssetKind::Style,
         };
-        let mut parts = call[3..].splitn(3, '|');
+        let mut parts = asset.splitn(3, '|');
         let handle = parts.next().unwrap();
-        match &call[..1] {
-            "+" => {
+        match what.chars().next() {
+            Some('+') => {
                 let deps = parts.next().unwrap().split(',');
                 let deps = deps.filter(|dep| !dep.is_empty()).map(String::from);
                 let asset = Asset {
@@ -8210,7 +8211,7 @@ fn queued_as(theme: &Theme, calls: &str) {
                 }
                 .unwrap();
             }
-            ">" => theme.enqueue(kind, handle).unwrap(),
+            Some('>') => theme.enqueue(kind, handle).unwrap(),
             _ => {
                 let dequeue = AssetCall::Dequeue(kind, handle.into());
                 assert_eq!(theme.asset_call(&dequeue), Ok(Value::Null));

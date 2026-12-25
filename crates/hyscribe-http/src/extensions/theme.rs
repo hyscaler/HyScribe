@@ -1856,8 +1856,8 @@ impl Theme {
         let state = lock(&self.0);
         let registered = registered_styles(&state.assets);
         let queued = state.style_queue.iter();
-        let styles = queued.filter_map(|handle| registered.get(&handle[..]));
-        let styles = styles.map(|(_, asset)| &asset.src[..]);
+        let styles = queued.filter_map(|handle| registered.get(handle.as_str()));
+        let styles = styles.map(|(_, asset)| asset.src.as_str());
         let scripts = state.scripts.queued_sources();
         let scripts = scripts.iter().map(String::as_str);
         hyscribe_render::head::hints::unique_hosts(scripts.chain(styles), home)
@@ -2343,7 +2343,7 @@ fn style_css(state: &State, path: &str, handle: &str) -> Option<String> {
 fn registered_styles(assets: &[(String, Asset)]) -> HashMap<&str, &(String, Asset)> {
     let mut registered = HashMap::new();
     for entry in assets {
-        registered.entry(&entry.1.handle[..]).or_insert(entry);
+        registered.entry(entry.1.handle.as_str()).or_insert(entry);
     }
     registered
 }

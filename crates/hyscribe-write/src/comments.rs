@@ -283,7 +283,7 @@ pub async fn new_comment(
     let approved = match approved.as_str() {
         "trash" | "spam" => approved,
         _ => {
-            let first = Some(&approved[..]);
+            let first = Some(approved.as_str());
             allow::check_comment_data(&mut steps, context, &comment, commenter, first).await
         }
     };

@@ -29,3 +29,22 @@ fn a_site_without_pages_by_path_finds_none() {
     assert_eq!(NoData.page_id_by_path("about", "page"), None);
     assert_eq!(NoData.page_id_by_path("", "post"), None);
 }
+
+/// A site that says nothing of its users, theme, extensions or preview is a
+/// visitor's page of a block theme without any of them.
+#[test]
+fn a_site_answers_as_a_plain_block_theme_page_by_default() {
+    use crate::fixture::NoData;
+    assert!(!NoData.can_manage_options());
+    assert!(!NoData.html5_supports("search-form"));
+    assert!(!NoData.multi_author());
+    assert!(!NoData.customize_preview());
+    assert!(NoData.block_theme());
+    assert_eq!(NoData.content_width(), 0);
+    assert!(NoData.user_held_comments(1, 1).is_empty());
+    assert!(NoData.object_terms(&TermQuery::default()).is_empty());
+    assert!(NoData.previewed_items().is_empty());
+    assert!(NoData.extension_hosts().is_empty());
+    assert!(NoData.extension_styles_of("ext-view").is_empty());
+    assert!(NoData.extension_block_styles().is_empty());
+}

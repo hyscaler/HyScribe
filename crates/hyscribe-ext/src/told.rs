@@ -65,13 +65,16 @@ pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option
 /// commenter's address: given to an extension with `[comments] client` only.
 const COMMENT_FILTERS: [&str; 2] = ["preprocess_comment", "pre_comment_approved"];
 
+/// The commenter's address in a comment's data.
+const ADDRESS: &str = "comment_author_IP";
+
 /// `value` without the `comment_author_IP` of a comment's data.
 fn without_ip(value: &Value) -> Value {
     match value {
         Value::Array(entries) => Value::Array(
             entries
                 .iter()
-                .filter(|(key, _)| *key != Key::String(b"comment_author_IP".to_vec()))
+                .filter(|(key, _)| *key != Key::String(ADDRESS.into()))
                 .cloned()
                 .collect(),
         ),
@@ -85,7 +88,8 @@ const PREPROCESS_COMMENT: &str = "preprocess_comment";
 /// What the extension holding `grants` answered the filter `hook` handed
 /// `given`: whole, but for a `preprocess_comment` that gives the comment
 /// another type, which stays as it was unless `[comments] types` names the
-/// new one.
+/// new one, and for the commenter's address, which stays as it was unless
+/// `[comments] client` shows it to the extension.
 pub(crate) fn answered(grants: &Grants, hook: &str, given: &Value, mut answer: Value) -> Value {
     const KIND: &str = "comment_type";
     let Value::Array(entries) = &mut answer else {
@@ -101,6 +105,12 @@ pub(crate) fn answered(grants: &Grants, hook: &str, given: &Value, mut answer: V
         if Some(&*kind) != before && grants.comment_type(&named).is_err() {
             *kind = before.cloned().unwrap_or(Value::Null);
         }
+    }
+    if !grants.comment_client {
+        let address = |(key, _): &(Key, Value)| *key == Key::String(ADDRESS.into());
+        entries.retain(|entry| !address(entry));
+        let given = given.as_array().unwrap_or_default();
+        entries.extend(given.iter().find(|entry| address(entry)).cloned());
     }
     answer
 }

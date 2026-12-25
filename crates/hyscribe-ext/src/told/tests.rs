@@ -276,6 +276,22 @@ fn a_comments_ip_address_is_told_under_its_grant_only() {
         let given = told(&asking, hook, &args).unwrap();
         assert_eq!(given.as_ref(), args, "{hook}");
     }
+    // An answer without the address, or with another, leaves the given one.
+    let hook = "preprocess_comment";
+    let forged = Value::Array(vec![(key("comment_author_IP"), text("203.0.113.9"))]);
+    let address = |answer: &Value| answer.get_str("comment_author_IP").cloned();
+    for answer in [without.clone(), forged.clone()] {
+        let kept = answered(&holding, hook, &data, answer);
+        assert_eq!(address(&kept), Some(text("192.0.2.1")));
+        let entries = kept.as_array().unwrap().iter();
+        let count = entries.filter(|(name, _)| *name == key("comment_author_IP"));
+        assert_eq!(count.count(), 1);
+    }
+    let unknown = answered(&holding, hook, &without, forged.clone());
+    assert_eq!(address(&unknown), None);
+    // Who is shown it may change it or leave it out.
+    assert_eq!(answered(&asking, hook, &data, forged.clone()), forged);
+    assert_eq!(answered(&asking, hook, &data, without.clone()), without);
     let args = [data.clone()];
     let given = told(&holding, "comment_post", &args).unwrap();
     assert_eq!(given.as_ref(), args);

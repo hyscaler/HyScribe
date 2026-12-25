@@ -4472,6 +4472,22 @@ fn the_terms_of_a_copy_are_bounded() {
     assert!(matches!(denied, Err(SdkError::Denied(_))));
 }
 
+/// A comment's check refuses with a status of 400 or more, also through an
+/// action an extension fires inside it.
+#[test]
+fn a_comment_is_not_refused_with_a_low_status_by_another_name() {
+    let site = crate::tests::TestSite::new();
+    let (store, request, _site) = live_over(crate::Grants::default(), site);
+    let die = |status| wp_die(store.data(), ("m".into(), "t".into(), status));
+    let load = "load-tools_page_ext";
+    request.0.entered(load, false);
+    assert!(matches!(die(403), Err(SdkError::Denied(_))));
+    request.0.entered("pre_comment_on_post", true);
+    request.0.entered(load, false);
+    assert!(matches!(die(399), Err(SdkError::Invalid(why)) if why.contains("400 to 599")));
+    assert_eq!(die(400), Ok(()));
+}
+
 /// A post with a password is read to copy it under `[database] personal`
 /// alone, as a copy without it would show what it protects.
 #[test]

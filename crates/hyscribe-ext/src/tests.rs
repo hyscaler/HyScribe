@@ -3130,6 +3130,28 @@ fn an_admin_page_s_load_action_dies_or_redirects() -> Result<(), Fault> {
     Ok(())
 }
 
+/// Core's name on a hook an extension fires itself answers no request: an
+/// answer left by it would end the request's other hooks, checks included.
+#[test]
+fn a_load_action_an_extension_fires_answers_nothing() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "die");
+    let request = loaded.request(&site);
+    let load = "load-toplevel_page_hyscribe-test-top";
+    request.filter("ext_refire", text(load), &[]);
+    let why = "answered on load-* or pre_comment_on_post only";
+    let reports = request.reports();
+    let refused =
+        |report: &Report| report.hook == load && format!("{:?}", report.fault).contains(why);
+    assert!(
+        !reports.is_empty() && reports.iter().all(refused),
+        "{reports:?}"
+    );
+    assert_eq!(request.answer(), None);
+    Ok(())
+}
+
 /// A form posted to a page (SDK 0.9) is read in its load action: its own
 /// nonce and the user's capability checked, a note saved with a settings
 /// error the page prints, and a redirect back unless the form stays.

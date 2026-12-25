@@ -235,7 +235,9 @@ pub(crate) struct Shared {
     /// What each extension's image edits used, by its place, across its
     /// instances.
     edits: Mutex<BTreeMap<usize, Used>>,
-    current: Mutex<Vec<String>>,
+    /// The hooks running, outermost first, and whether the host fired each
+    /// rather than an extension.
+    current: Mutex<Vec<(String, bool)>>,
     did: Mutex<BTreeMap<String, ActionCount>>,
     reports: Mutex<Vec<Report>>,
     /// `wp_unique_id()`'s count.
@@ -1345,7 +1347,7 @@ impl Shared {
         fired: Fired,
     ) -> Vec<u8> {
         let mut printed = Vec::new();
-        lock(&self.current).push(hook.to_string());
+        self.entered(hook, !matches!(fired, Fired::Step));
         let found = entries.iter().filter_map(|&entry| {
             let registered = self.extensions.hook(entry);
             registered.map(|registered| (entry.0, registered))
@@ -1699,7 +1701,22 @@ impl Shared {
 
     /// The hook the request is running, innermost first.
     pub(crate) fn current(&self) -> Option<String> {
-        lock(&self.current).last().cloned()
+        let current = lock(&self.current);
+        current.last().map(|(hook, _)| hook.clone())
+    }
+
+    /// `hook` runs from here on, fired `by_host` or by an extension.
+    pub(crate) fn entered(&self, hook: &str, by_host: bool) {
+        lock(&self.current).push((hook.to_string(), by_host));
+    }
+
+    /// Whether the host fired a hook that runs and is `named`: one an
+    /// extension fires under a name of core's is no part of the request.
+    pub(crate) fn fired_by_host(&self, named: impl Fn(&str) -> bool) -> bool {
+        let current = lock(&self.current);
+        current
+            .iter()
+            .any(|(hook, by_host)| *by_host && named(hook))
     }
 
     /// Notes that a nonce passed its check in this request.

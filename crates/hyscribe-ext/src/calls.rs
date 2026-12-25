@@ -3865,16 +3865,17 @@ fn unregister_block_template(state: &mut State, name: &str) -> Result<(), SdkErr
         .map_err(|why| SdkError::Invalid(why.why().into()))
 }
 
-/// The request an answer goes to, when one of `hooks` is running.
+/// The request an answer goes to, when one of `hooks` is running and the
+/// host fired one of them.
 fn answering<'a>(state: &'a State, hooks: &[&str]) -> Result<Live<'a>, SdkError> {
     let (site, shared, me) = state.live()?;
     let prefix = |hook: &&str| [AJAX, LOAD].contains(hook);
-    let on = shared.current().is_some_and(|current| {
+    let named = |current: &str| {
         hooks
             .iter()
             .any(|hook| *hook == current || prefix(hook) && current.starts_with(hook))
-    });
-    if on {
+    };
+    if shared.current().is_some_and(|current| named(&current)) && shared.fired_by_host(named) {
         Ok((site, shared, me))
     } else {
         let named: Vec<String> = hooks
@@ -4081,7 +4082,7 @@ fn wp_die(state: &State, (message, title, status): (String, String, u16)) -> Res
         return Err(SdkError::Invalid("a status from 100 to 599".into()));
     }
     let (_, shared, _) = answering(state, &[LOAD, COMMENT_CHECK])?;
-    if status < 400 && shared.current().as_deref() == Some(COMMENT_CHECK) {
+    if status < 400 && shared.fired_by_host(|hook| hook == COMMENT_CHECK) {
         return Err(SdkError::Invalid(
             "a comment is refused with a status from 400 to 599".into(),
         ));

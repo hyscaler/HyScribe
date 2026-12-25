@@ -116,6 +116,7 @@ fn on_few<R>(site: &Few, request: &Request, tag: impl FnOnce(&mut Classic, &Scop
         custom_background: &|| Ok(false),
         header: &|| None,
         mods: &|_, default| Ok(default),
+        default_headers: &[],
     };
     let mut page = classic();
     page.the_post();

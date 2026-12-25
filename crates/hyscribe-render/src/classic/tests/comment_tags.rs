@@ -260,6 +260,7 @@ fn the_comment_page_tags_answer_as_php_does() {
             custom_background: &|| Ok(false),
             header: &|| None,
             mods: &|_, default| Ok(default),
+            default_headers: &[],
         };
         let mut page = classic();
         page.the_post();

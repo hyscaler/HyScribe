@@ -370,6 +370,7 @@ fn the_header_tags_answer_as_php_does_in_each_state() {
             custom_background: &|| Ok(false),
             header: &header,
             mods: &read,
+            default_headers: &[],
         };
         if name == "default" {
             page.print(&scope, ("the_header_image_tag", &[])).unwrap();
@@ -421,6 +422,7 @@ fn the_image_tag_filter_gets_the_header_with_the_image_shown() {
         custom_background: &|| Ok(false),
         header: &header,
         mods: &read,
+        default_headers: &[],
     };
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
         classic().get(&scope, "get_header_image_tag", &[])

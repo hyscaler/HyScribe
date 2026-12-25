@@ -109,6 +109,7 @@ fn answered(name: &str, args: &[Value], sidebar: &[(&str, Value)]) -> Result<usi
         custom_background: &|| Ok(false),
         header: &|| None,
         mods: &|_, default| Ok(default),
+        default_headers: &[],
     };
     let mut page = classic();
     page.the_post();

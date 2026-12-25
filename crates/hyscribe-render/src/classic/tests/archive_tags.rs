@@ -31,6 +31,7 @@ fn view<R>(
         custom_background: &|| Ok(false),
         header: &|| None,
         mods: &|_, default| Ok(default),
+        default_headers: &[],
     };
     let mut page = classic();
     if !request.posts.is_empty() {

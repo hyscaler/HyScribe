@@ -1012,6 +1012,7 @@ const SENSITIVE: &[&str] = &[
     "set_logged_in_cookie",
     "upload_mimes",
     "user_has_cap",
+    "user_request_action_confirmed_message",
     "user_request_key_expiration",
     "wp_check_filetype_and_ext",
     "wp_handle_upload",

@@ -172,6 +172,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A core option stored with autoload off, no or auto-off (by an import tool, a plugin or SQL) read as empty on the front end, so a static front page showed the latest posts. The statement that loads the autoloaded options now also takes the rows named by `READ_WHEN_OFF` and the `widget_` and `theme_mods_` prefixes: no further query on a page view, the same cache and invalidation as before, and no unrelated off row in memory (with 20,000 such rows the statement reads 296 rows against 117 and answers the same 117). Options read under a name made at run time (`{taxonomy}_children`) are read by name when not loaded.
 - `reference/pages/golden.sh autoload-off` records PHP's pages over such rows; writes keep the flag of an off or no row as `update_option()` does, and a test checks it.
+
 ## 2026-12-25: v0.2.9
 
 - The plugin API and admin release, with HyScribe SDK 0.9 (the first release to ship it): each permission of a plugin is approved or refused apart on its Permissions screen or with `hyscribe plugin grants` (ADR 0032), and a plugin runs with the approved items only. A plugin approved by an earlier release is read once as every item approved; an update keeps the decisions and turns the items it adds pending

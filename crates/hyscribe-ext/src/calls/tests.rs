@@ -4472,6 +4472,54 @@ fn the_terms_of_a_copy_are_bounded() {
     assert!(matches!(denied, Err(SdkError::Denied(_))));
 }
 
+/// The host's work on shortcodes is the call's time, and no more content is
+/// read than may be made.
+#[test]
+fn shortcodes_are_bounded_and_timed() {
+    let ms = Duration::from_millis;
+    let budget = |ran| crate::limits::bounded(ms(ran));
+    let expand =
+        |state: &mut State, content: &str| do_shortcode(state, &Value::String(content.into())).ok();
+    let grants = crate::Grants::default;
+    let (mut store, _request, _site) = live_over(grants(), crate::tests::TestSite::new());
+    crate::host::begin(&mut store, budget(500));
+    let done = Value::String(b"done busy".to_vec());
+    assert_eq!(expand(store.data_mut(), "busy"), Some(Ok(done)));
+    let used = store.data().meter.used();
+    assert!(used.wall >= ms(20) && used.ran < ms(400), "{used:?}");
+    assert!(used.ran > ms(2), "{used:?}");
+    let most = "a".repeat(MAX_EXPANDED);
+    let made = expand(store.data_mut(), &most);
+    assert!(matches!(made, Some(Err(SdkError::Failed(why))) if why.contains("over 8 MiB")));
+    let read = expand(store.data_mut(), &format!("{most}a"));
+    assert!(matches!(read, Some(Err(SdkError::Invalid(why))) if why.contains("at most 8 MiB")));
+    let list = do_shortcode(store.data_mut(), &Value::Array(Vec::new())).ok();
+    assert!(matches!(list, Some(Err(SdkError::Invalid(_)))));
+    crate::host::begin(&mut store, budget(1));
+    assert_eq!(expand(store.data_mut(), "busy"), None);
+    store.data_mut().phase = Phase::Init;
+    let init = expand(store.data_mut(), "x");
+    assert!(matches!(init, Some(Err(_))));
+}
+
+/// A call has no more than the request's other calls left it, those still
+/// running included.
+#[test]
+fn a_call_has_what_the_others_left() {
+    let ms = |ms| crate::limits::bounded(Duration::from_millis(ms));
+    let grants = crate::Grants::default();
+    let (mut store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    let spent = crate::clock::Spent::default();
+    store.data_mut().meter.adds_to(spent.clone());
+    store.data_mut().whole = ms(60);
+    crate::host::begin(&mut store, ms(50));
+    assert_eq!(store.data().all_left(), ms(50));
+    spent.add(ms(45));
+    assert_eq!(store.data().all_left(), ms(15));
+    spent.add(ms(45));
+    assert_eq!(store.data().all_left(), ms(0));
+}
+
 /// A comment's check refuses with a status of 400 or more, also through an
 /// action an extension fires inside it.
 #[test]

@@ -588,7 +588,13 @@ fn a_rendering_expands_the_shortcodes_of_core() {
     let request = Request::default();
     let mut rendering = crate::rest::Rendering::new(&theme, &site, &request);
     assert_eq!(
-        rendering.do_shortcode(b"a [[caption]] b [none]"),
-        b"a [caption] b [none]"
+        rendering.do_shortcode(
+            b"a [[caption]] b [none]",
+            crate::rest::ShortcodeBounds {
+                room: 1 << 20,
+                until: std::time::Instant::now() + std::time::Duration::from_mins(1),
+            }
+        ),
+        Ok(b"a [caption] b [none]".to_vec())
     );
 }

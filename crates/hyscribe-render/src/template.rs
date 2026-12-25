@@ -270,6 +270,8 @@ pub(crate) struct Renderer<'a> {
     pub(crate) making_excerpt: bool,
     /// The shortcodes being run inside one another.
     pub(crate) shortcode_depth: usize,
+    /// What the shortcodes of an extension's `do_shortcode()` may still take.
+    pub(crate) shortcode_bounds: Option<crate::shortcodes::ShortcodeBounds>,
     /// `_restore_wpautop_hook()` has added `wpautop()` back after content
     /// with blocks, last of its priority, after `prepend_attachment()`.
     pub(crate) autop_restored: bool,
@@ -370,6 +372,7 @@ impl<'a> Renderer<'a> {
             prefixed_ids: HashMap::new(),
             making_excerpt: false,
             shortcode_depth: 0,
+            shortcode_bounds: None,
             autop_restored: false,
             without_theme_json: false,
             attachment_template: false,

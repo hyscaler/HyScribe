@@ -5,12 +5,12 @@
 //! time, which bounds a call whose thread is kept waiting.
 
 use std::ops::AddAssign;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 /// Two measures of one span: the time the thread ran, and wall time.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd)]
 pub(crate) struct Times {
     pub(crate) ran: Duration,
     pub(crate) wall: Duration,
@@ -38,6 +38,21 @@ impl AddAssign for Times {
     fn add_assign(&mut self, more: Times) {
         self.ran += more.ran;
         self.wall += more.wall;
+    }
+}
+
+/// What an extension's calls used in a request, those still running
+/// included up to their last host call.
+#[derive(Clone, Default)]
+pub(crate) struct Spent(Arc<Mutex<Times>>);
+
+impl Spent {
+    pub(crate) fn so_far(&self) -> Times {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn add(&self, more: Times) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += more;
     }
 }
 
@@ -92,6 +107,9 @@ pub(crate) struct Meter {
     /// The last reading of the CPU clock: its thread, the wall time, the reading.
     read: (ThreadId, Duration, Duration),
     used: Times,
+    /// The part of `used` that `spent` holds.
+    told: Times,
+    spent: Spent,
 }
 
 impl Meter {
@@ -103,19 +121,37 @@ impl Meter {
             resumed: now,
             read: (thread::current().id(), now, clock.ran()),
             used: Times::default(),
+            told: Times::default(),
+            spent: Spent::default(),
         }
+    }
+
+    /// Adds what the calls use to `spent` from here on.
+    pub(crate) fn adds_to(&mut self, spent: Spent) {
+        self.spent = spent;
+    }
+
+    /// What `spent` holds: this call's time and that of the extension's others.
+    pub(crate) fn spent(&self) -> Times {
+        self.spent.so_far()
+    }
+
+    fn tell(&mut self) {
+        self.spent.add(self.used.less(self.told));
+        self.told = self.used;
     }
 
     /// A call begins, the guest running.
     pub(crate) fn begin(&mut self) {
         let now = self.clock.wall();
-        (self.began, self.used) = (now, Times::default());
+        (self.began, self.used, self.told) = (now, Times::default(), Times::default());
         self.resume(now);
     }
 
     /// The guest calls the host, whose time is not the call's.
     pub(crate) fn host_entered(&mut self) {
         self.pause(self.clock.wall());
+        self.tell();
     }
 
     /// The host answers, the guest running again.
@@ -128,6 +164,7 @@ impl Meter {
     pub(crate) fn check(&mut self) -> (Times, Duration) {
         let now = self.clock.wall();
         self.pause(now);
+        self.tell();
         self.resume(now);
         (self.used, now.saturating_sub(self.began))
     }
@@ -137,13 +174,18 @@ impl Meter {
         self.clock.wall()
     }
 
-    /// Counts `spent`, the database's time on a statement of the guest's
-    /// (ADR 0025), as time the call used.
-    pub(crate) fn charge(&mut self, spent: Duration) {
-        self.used += Times {
-            ran: spent,
-            wall: spent,
-        };
+    /// Both clocks now.
+    pub(crate) fn now(&self) -> Times {
+        Times {
+            ran: self.clock.ran(),
+            wall: self.clock.wall(),
+        }
+    }
+
+    /// Counts `spent`, the host's work for the guest, as time the call used.
+    pub(crate) fn charge(&mut self, spent: Times) {
+        self.used += spent;
+        self.tell();
     }
 
     /// What the call used so far, read in a host call.
@@ -154,6 +196,7 @@ impl Meter {
     /// The call ends: what it used.
     pub(crate) fn finish(&mut self) -> Times {
         self.pause(self.clock.wall());
+        self.tell();
         self.used
     }
 

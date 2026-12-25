@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Bounds and secrets of extension hooks, after a security review
+
+- Extensions that call one another nest at most 8 deep on a thread, and every thread that runs them has the stack for it: before, a few extensions with deep Wasm stacks could overflow a thread's 2 MiB and end the server
+- `do_shortcode()` for an extension reads at most 8 MiB, stops once its shortcodes made that much or the call's time is over, and is charged to that call; a request's time budget counts the calls still running
+- An extension never reads the fields `post_password` and `confirm_key` on the login screens, and is handed a post's password only with `[database] personal`; without it, `get_post()` refuses a post that has one
+- A load, Ajax or comment check hook that an extension fires itself no longer lets its callbacks answer the request
+- `user_request_action_confirmed_message` is a sensitive hook, and more domains whose names anyone may take are refused as host patterns
+- ADR 0040 and the words of its permission now say what the list of remote hosts does not hold: markup an extension prints itself, and an administrator's session on the site's own pages
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

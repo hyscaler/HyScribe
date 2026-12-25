@@ -176,7 +176,7 @@ fn a_statement_s_time_is_charged_to_the_call() {
     assert_eq!(meter.used(), us(30, 30));
     held.pass(0, 1_000);
     assert_eq!(meter.wall(), Duration::from_micros(1_030));
-    meter.charge(Duration::from_micros(1_000));
+    meter.charge(us(1_000, 1_000));
     meter.host_left();
     assert_eq!(meter.finish(), us(1_030, 1_030));
 }

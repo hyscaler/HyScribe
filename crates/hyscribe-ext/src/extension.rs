@@ -15,7 +15,7 @@ use hyscribe_phpser::{Key, Value};
 use wasmtime::Engine;
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre};
 
-use crate::clock::{Clock, Times};
+use crate::clock::{Clock, Spent, Times};
 use crate::faults::{self, Counted, Record};
 use crate::host::{Lifecycle, Phase, State, begin, classify, refused};
 use crate::limits::bounded;
@@ -965,7 +965,7 @@ impl Extension {
         &self,
         engine: &Engine,
         phase: Phase,
-        budget: Times,
+        (budget, spent): (Times, Spent),
     ) -> (wasmtime::Store<State>, wasmtime::Result<Instance>) {
         let mut store = State::store(
             engine,
@@ -979,6 +979,7 @@ impl Extension {
         store.data_mut().constants = self.constants.clone();
         store.data_mut().folder = self.folder.clone();
         store.data_mut().page_status = self.page_status;
+        store.data_mut().meter.adds_to(spent);
         begin(&mut store, budget);
         let instance = self.pre.instantiate(&mut store);
         (store, instance)

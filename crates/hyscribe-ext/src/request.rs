@@ -19,7 +19,7 @@ use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
 use crate::calls;
-use crate::clock::Times;
+use crate::clock::{Spent, Times};
 use crate::depth;
 use crate::extension::{Answered, Args, Done, Previous, Rendered};
 use crate::extension::{BoxEvent, MAX_META_BOXES};
@@ -174,9 +174,9 @@ type Instance = Option<(Store<State>, Func)>;
 
 /// What an extension spent of its budget in the request, and whether a
 /// fault stopped it, across its instances.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Ledger {
-    spent: Times,
+    spent: Spent,
     stopped: bool,
 }
 
@@ -1780,21 +1780,36 @@ impl Shared {
     fn ledger(&self, ext: usize) -> Ledger {
         self.ledgers
             .get(ext)
-            .map(|ledger| *lock(ledger))
+            .map(|ledger| lock(ledger).clone())
             .unwrap_or_default()
     }
 
-    /// What is left for a call of `extension`, as its ledger stands.
-    fn budget(&self, extension: &Extension, ledger: Ledger) -> Times {
+    /// What all calls of `extension` in the request may use, and one call.
+    fn limits(&self, extension: &Extension) -> (Times, Times) {
         if self.background.load(Ordering::Relaxed) && extension.grants.background {
             let whole = Times {
                 ran: BACKGROUND,
                 wall: BACKGROUND_WALL,
             };
-            return whole.less(ledger.spent);
+            return (whole, whole);
         }
-        let left = bounded(extension.limits.request()).less(ledger.spent);
-        left.min(bounded(extension.limits.call()))
+        let limits = &extension.limits;
+        (bounded(limits.request()), bounded(limits.call()))
+    }
+
+    /// What is left for a call of `extension`, as its ledger stands.
+    fn budget(&self, extension: &Extension, ledger: &Ledger) -> Times {
+        let (whole, call) = self.limits(extension);
+        whole.less(ledger.spent.so_far()).min(call)
+    }
+
+    /// What every extension's calls used so far.
+    pub(crate) fn spent(&self) -> Times {
+        let mut all = Times::default();
+        for ledger in &self.ledgers {
+            all += lock(ledger).spent.so_far();
+        }
+        all
     }
 
     /// Calls one callback of an extension. None when it was not called (it
@@ -1879,7 +1894,7 @@ impl Shared {
             return None;
         };
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
-        let budget = self.budget(extension, ledger);
+        let budget = self.budget(extension, &ledger);
         let export = extension.invoke();
         let ran = self.run::<Args<'_>, Answered>(
             (extension, ext),
@@ -1980,7 +1995,7 @@ impl Shared {
         // A text always crosses.
         let crossing = lower_all(&args).unwrap_or_default();
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
-        let budget = self.budget(extension, ledger);
+        let budget = self.budget(extension, &ledger);
         let export = extension.invoke();
         let ran = self.run::<Args<'_>, Answered>(
             (extension, *ext),
@@ -2009,14 +2024,14 @@ impl Shared {
             return Err(Fault::Refused("stopped in this request".into()));
         }
         let _entered = depth::enter()?;
-        let budget = self.budget(extension, ledger);
+        let budget = self.budget(extension, &ledger);
         let ran =
             self.run::<(&str,), Rendered>((extension, ext), &mut slot, (budget, export), (file,));
         self.settle((extension, ext), file, None, ran.map(|(a,)| a))
     }
 
     /// The call itself, in `slot`'s instance, made first if need be, what
-    /// it used outside host calls added to the extension's ledger.
+    /// it uses outside host calls added to the extension's ledger as it runs.
     fn run<P, R>(
         &self,
         (extension, ext): (&Extension, usize),
@@ -2034,8 +2049,9 @@ impl Shared {
                 (store, Ok(func))
             }
             None => {
+                let spent = self.ledger(ext).spent;
                 let (mut store, instance) =
-                    extension.instantiate(&self.engine, self.live(ext), budget);
+                    extension.instantiate(&self.engine, self.live(ext), (budget, spent));
                 let func = instance.and_then(|instance| {
                     let typed = instance.get_typed_func::<P, R>(&mut store, export);
                     typed.map(|typed| *typed.func())
@@ -2043,6 +2059,7 @@ impl Shared {
                 (store, func)
             }
         };
+        store.data_mut().whole = self.limits(extension).0;
         let answer = func.and_then(|func| {
             let typed = func.typed::<P, R>(&store);
             let answer = typed.and_then(|typed| typed.call(&mut store, args));
@@ -2050,9 +2067,7 @@ impl Shared {
         });
         store.data_mut().chains.clear();
         store.data_mut().transaction = None;
-        let used = store.data_mut().meter.finish();
-        let ledger = self.ledgers.get(ext).into_iter();
-        ledger.for_each(|ledger| lock(ledger).spent += used);
+        store.data_mut().meter.finish();
         match answer {
             Ok((func, answer)) => {
                 *slot = Some((store, func));
@@ -2076,8 +2091,13 @@ impl Shared {
             Ok(Ok(answer)) => return Ok(answer),
             Ok(Err(why)) => Fault::Guest(why),
             Err((kind, fault)) => {
-                let ledger = self.ledgers.get(ext).into_iter();
-                ledger.for_each(|ledger| lock(ledger).stopped = true);
+                let ledger = self.ledgers.get(ext);
+                let stopped =
+                    ledger.is_some_and(|ledger| std::mem::replace(&mut lock(ledger).stopped, true));
+                // The time a call inside this one ran out of, told already.
+                if stopped && fault == Fault::Timeout {
+                    return Err(fault);
+                }
                 let counted = kind.map(|kind| Counted {
                     at: self.site.now(),
                     kind,
@@ -2116,7 +2136,8 @@ impl Shared {
         };
         let _entered = depth::enter()?;
         let budget = bounded(extension.limits.call());
-        let (mut store, instance) = extension.instantiate(&self.engine, self.live(ext), budget);
+        let (mut store, instance) =
+            extension.instantiate(&self.engine, self.live(ext), (budget, Spent::default()));
         store.data_mut().lifecycle = Some(which);
         let answer = instance.and_then(|instance| match which {
             Lifecycle::Upgrade => instance

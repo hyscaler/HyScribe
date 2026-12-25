@@ -25,6 +25,7 @@ use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
 
+use crate::clock::Times;
 use crate::extension::{
     BarNode, Block, BoxEvent, DashboardWidget, Endpoint, Field, HelpTab, Hook, MAX_META_BOXES,
     MAX_PAGE_TEMPLATES, MAX_WIDGETS, MetaBox, MetaKey, PageTemplate, Registered, Registrations,
@@ -41,10 +42,10 @@ use crate::supports::{self, Change};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
-    CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, Message, NewPost,
-    NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, ScriptModule,
-    Setting, SignedOn, Site, Store, Stored, TermCall, Termed, ThemeCall, Unkept, Unmade, Unread,
-    UploadAsk,
+    CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Message,
+    NewPost, NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal,
+    ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed, ThemeCall, Unkept,
+    Unmade, Unread, UploadAsk,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -3046,7 +3047,11 @@ fn end(state: &mut State, commit: bool) -> Result<(), SdkError> {
 fn charged<T>(state: &mut State, work: impl FnOnce(&mut State) -> T) -> wasmtime::Result<T> {
     let began = state.meter.wall();
     let answer = work(state);
-    state.meter.charge(state.meter.wall().saturating_sub(began));
+    let took = state.meter.wall().saturating_sub(began);
+    state.meter.charge(Times {
+        ran: took,
+        wall: took,
+    });
     match state.time_left().is_zero() {
         true => Err(Trap::Interrupt.into()),
         false => Ok(answer),
@@ -4721,9 +4726,48 @@ fn context_value(state: &mut State, name: String, args: Vec<Lifted>) -> Answer<L
     };
     let value = match lists::of_users(&name, &args) {
         Some(asked) => list_users(state, asked)?,
-        None => context_get(state, name, args),
+        None => match (name.as_str(), args.as_slice()) {
+            ("do_shortcode", [content]) => do_shortcode(state, content)?,
+            _ => context_get(state, name, args),
+        },
     };
     answer(value.and_then(|value| crossed(&value)))
+}
+
+/// `do_shortcode( $content )` in a request: core's tags and every active
+/// extension's, the caller's own in a further instance of it. The host's
+/// work is the call's time, what the extensions run in it their own.
+fn do_shortcode(state: &mut State, content: &Value) -> wasmtime::Result<Result<Value, SdkError>> {
+    let large = |text: &[u8]| text.len() > MAX_EXPANDED;
+    let content = match content {
+        Value::Array(_) => {
+            return Ok(Err(SdkError::Invalid("do_shortcode takes text".into())));
+        }
+        content => content.to_php_string(),
+    };
+    if large(&content) {
+        let why = "at most 8 MiB of content is searched for shortcodes";
+        return Ok(Err(SdkError::Invalid(why.into())));
+    }
+    let (site, shared) = match state.live() {
+        Ok((site, shared, _)) => (site.clone(), shared),
+        Err(why) => return Ok(Err(why)),
+    };
+    let call = ContextCall::DoShortcode(content, state.all_left().wall);
+    let (began, before) = (state.meter.now(), shared.spent());
+    let expanded = site.context(&call, &no_posts).map_err(failed);
+    let nested = shared.spent().less(before);
+    let took = state.meter.now().less(began).less(nested);
+    state.meter.charge(took);
+    if state.time_left().is_zero() {
+        return Err(Trap::Interrupt.into());
+    }
+    Ok(
+        expanded.and_then(|expanded| match large(&expanded.to_php_string()) {
+            true => Err(SdkError::Failed("the shortcodes made over 8 MiB".into())),
+            false => Ok(expanded),
+        }),
+    )
 }
 
 /// What a list of users answers where no one acting may list them.
@@ -4798,19 +4842,6 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
             let tags = tags.map(|(tag, _)| tag.clone()).collect();
             let call = ContextCall::StripShortcodes(text(content)?, tags);
             site.context(&call, &no_posts).map_err(failed)
-        }
-        // `do_shortcode( $content )` in a request: core's tags and every
-        // active extension's, the caller's own in a further instance of it.
-        ("do_shortcode", [content]) => {
-            let content = text(content)?;
-            let (site, _, _) = state.live()?;
-            let expanded = site
-                .context(&ContextCall::DoShortcode(content), &no_posts)
-                .map_err(failed)?;
-            match expanded.to_php_string().len() > MAX_CONTENT {
-                true => Err(SdkError::Failed("the shortcodes made over 8 MiB".into())),
-                false => Ok(expanded),
-            }
         }
         // A scheme of the plugin's own; `auth` and a scheme that is no
         // string go on to the site, which refuses all but `auth`.

@@ -769,14 +769,19 @@ impl Site for TestSite {
                 fails(&content)?;
                 text(&format!("{content} {}", tags.join(",")))
             }
-            ContextCall::DoShortcode(content) => {
+            ContextCall::DoShortcode(content, _) => {
                 let content = String::from_utf8_lossy(content);
                 fails(&content)?;
+                if content == "busy" {
+                    let began = Instant::now();
+                    while began.elapsed() < Duration::from_millis(20) {}
+                }
                 let Some(shared) = held(&self.nest).as_ref().and_then(std::sync::Weak::upgrade)
                 else {
                     return Ok(text(&format!("done {content}")));
                 };
                 let request = Request(shared);
+                self.note(format!("spent {}", request.0.spent() > Times::default()));
                 let words: Vec<&str> = content.split_whitespace().collect();
                 let mut answers = Vec::new();
                 for (at, word) in words.iter().enumerate() {
@@ -5812,6 +5817,8 @@ fn nested_shortcodes_stop_at_the_fourth_level() -> Result<(), Fault> {
     assert_eq!(answer, Some(text("<u>1 done</u>")));
     assert_eq!(*held(&site.nested), [true, true, true]);
     assert_eq!(request.0.nested_made(), 3);
+    // The outer call still ran when the host was asked.
+    assert!(site.logged().contains(&"spent true".to_owned()));
     assert_eq!(request.reports(), Vec::new());
     Ok(())
 }
@@ -5830,7 +5837,7 @@ fn no_further_instance_is_made_without_nesting() -> Result<(), Fault> {
 
 /// All levels spend the one ledger: tags fanned out over three levels run
 /// as many times as the same tags one after another, and the request's
-/// budget ends them, the extension answering all the same.
+/// budget ends them all, the call that expands them included.
 #[test]
 fn nested_shortcodes_spend_the_requests_budget_together() -> Result<(), Fault> {
     let limits = Limits {
@@ -5853,7 +5860,7 @@ fn nested_shortcodes_spend_the_requests_budget_together() -> Result<(), Fault> {
     let level = "plain ".repeat(20) + "nest ";
     let content = format!("{level}{level}{level}{level}plain");
     let answer = request.shortcode("ext", nest_atts(), text(&content));
-    assert!(answer.is_some());
+    assert_eq!(answer, None);
     let ran = held(&site.nested).iter().filter(|ok| **ok).count();
     // The outer call and every nested one: the same total as one level, give
     // or take the first call of each further instance.

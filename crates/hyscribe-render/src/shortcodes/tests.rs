@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::cmp::Ordering;
+use std::time::{Duration, Instant};
 
 use hyscribe_model::{OrderBy, Post, PostQuery};
 use hyscribe_phpser::{Key, Value};
@@ -379,6 +380,40 @@ fn shortcodes_too_deep_stay_as_written() {
     assert!(renderer.do_shortcode(text).starts_with(b"<figure "));
     renderer.shortcode_depth = crate::shortcode::MAX_DEPTH;
     assert_eq!(renderer.do_shortcode(text), text);
+}
+
+/// No shortcode runs once those before it made too much or took too long.
+#[test]
+fn shortcodes_stop_at_their_bounds() {
+    let site = library(&());
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let mut rendering = crate::rest::Rendering::new(&theme, &site, &request);
+    let mut expand = |content: &[u8], room, time: Duration| {
+        let until = Instant::now() + time;
+        rendering.do_shortcode(content, ShortcodeBounds { room, until })
+    };
+    let one = b"[caption width=1 caption=c]x[/caption]";
+    let minute = Duration::from_mins(1);
+    let made = expand(one, 1 << 20, minute).unwrap();
+    assert!(made.starts_with(b"<figure "));
+    assert_eq!(expand(one, made.len() + 1, minute), Ok(made.clone()));
+    let large = Err("the shortcodes made too much");
+    assert_eq!(expand(one, made.len(), minute), large);
+    assert_eq!(expand(&one.repeat(3), made.len() + 1, minute), large);
+    let late = Err("the shortcodes ran past the call's time");
+    assert_eq!(expand(one, 1 << 20, Duration::ZERO), late);
+
+    // The second stays as written.
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    renderer.shortcode_bounds = Some(ShortcodeBounds {
+        room: made.len(),
+        until: Instant::now() + minute,
+    });
+    assert_eq!(
+        renderer.do_shortcode(&one.repeat(2)),
+        [&made[..], one].concat()
+    );
 }
 
 /// A site with a post and attachments of every kind that have no file.

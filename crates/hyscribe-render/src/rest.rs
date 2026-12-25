@@ -11,6 +11,7 @@ use hyscribe_phpser::{Key, Value};
 use crate::blocks::Block;
 use crate::content::THE_CONTENT_PRIORITIES;
 pub use crate::core_blocks::Passwords;
+pub use crate::shortcodes::ShortcodeBounds;
 use crate::site::{Request, Site};
 use crate::template::Renderer;
 use crate::theme::Theme;
@@ -41,9 +42,13 @@ impl<'a> Rendering<'a> {
         renderer.apply_the_content(&post.content, &THE_CONTENT_PRIORITIES)
     }
 
-    /// `do_shortcode( $content )`.
-    pub fn do_shortcode(&mut self, content: &[u8]) -> Vec<u8> {
-        self.renderer.do_shortcode(content)
+    /// `do_shortcode( $content )` within `bounds`, or which of them it passed.
+    pub fn do_shortcode(
+        &mut self,
+        content: &[u8],
+        bounds: ShortcodeBounds,
+    ) -> Result<Vec<u8>, &'static str> {
+        self.renderer.do_shortcode_within(content, bounds)
     }
 
     /// `render_block()` of the block `name` with `attributes` and nothing

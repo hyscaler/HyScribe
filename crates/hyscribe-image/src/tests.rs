@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use hyscribe_phpser::{Key, Value};
 use hyscribe_testkit::unhex;
 
 use crate::pixels::Pixels;
+use crate::subsizes::{SubSize, registered_image_subsizes};
 
 /// A file of the upload corpus (`reference/uploads/corpus.sh`).
 pub(crate) fn corpus(name: &str) -> Vec<u8> {
@@ -31,6 +33,39 @@ pub(crate) fn golden(kind: &str) -> Vec<(String, Vec<u8>)> {
             })
         })
         .collect()
+}
+
+/// The default install's sizes.
+pub(crate) fn sizes() -> Vec<SubSize> {
+    let option = |name: &str| {
+        let value: &[u8] = match name {
+            "thumbnail_size_w" | "thumbnail_size_h" => b"150",
+            "thumbnail_crop" => b"1",
+            "medium_size_w" | "medium_size_h" => b"300",
+            "medium_large_size_w" => b"768",
+            "medium_large_size_h" => b"0",
+            "large_size_w" | "large_size_h" => b"1024",
+            _ => b"",
+        };
+        value.to_vec()
+    };
+    registered_image_subsizes(&option, &[])
+}
+
+/// `meta` with its `filesize` entries emptied.
+pub(crate) fn blank(value: &Value) -> Value {
+    match value {
+        Value::Array(entries) => Value::Array(
+            entries
+                .iter()
+                .map(|(k, v)| match k {
+                    Key::String(s) if s == b"filesize" => (k.clone(), Value::Null),
+                    _ => (k.clone(), blank(v)),
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 /// PSNR in dB and the mean SSIM over 8 by 8 windows, of the grey levels.

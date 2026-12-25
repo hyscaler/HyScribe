@@ -406,6 +406,22 @@ pub(crate) struct Posting {
 }
 
 impl Posting {
+    /// What `user` writes with on `site`, 0 for no user.
+    fn of(site: &Site, user: u64) -> Posting {
+        Posting {
+            user,
+            home: site.home.clone(),
+            admin: format!("{}/hs-admin/", site.home),
+            constants: site.constants,
+            secret: site.secret_key(),
+            shown: site.shown(),
+            uploads: site.uploads.clone(),
+            sessions: site.sessions.clone(),
+        }
+    }
+}
+
+impl Posting {
     /// The posts' context, `kses_init()` asking whether the user may post
     /// unfiltered HTML.
     async fn context(&self, write: &mut Write<'_>, can_publish: bool) -> Result<Context, DbError> {
@@ -2804,14 +2820,7 @@ impl hyscribe_ext::Site for Live {
         let handled =
             kept.uploads
                 .handle_in(&kept.site, kept.sent, (&time, kept.who), (false, folder));
-        match handled {
-            Ok(handled) => Ok(Ok(hyscribe_ext::Stored {
-                file: handled.file,
-                url: String::from_utf8_lossy(&handled.url).into_owned(),
-                mime: handled.mime,
-            })),
-            Err(refused) => refusal(refused),
-        }
+        handled.map_or_else(refusal, |handled| Ok(Ok(stored(handled))))
     }
 
     /// A public file of an extension's own folders, written as the host
@@ -2867,14 +2876,7 @@ impl hyscribe_ext::Site for Live {
         );
         let time = crate::uploads::attach::upload_time(&site, None, crate::now());
         let handled = uploads.handle_in(&site, sent, (&time, who), (true, Some(folder)));
-        match handled {
-            Ok(handled) => Ok(Ok(hyscribe_ext::Stored {
-                file: handled.file,
-                url: String::from_utf8_lossy(&handled.url).into_owned(),
-                mime: handled.mime,
-            })),
-            Err(refused) => refusal(refused),
-        }
+        handled.map_or_else(refusal, |handled| Ok(Ok(stored(handled))))
     }
 
     /// `media_handle_upload()` of a file of the request: the same checks and
@@ -2962,6 +2964,15 @@ fn kept_answer(
             Ok(Ok(id))
         }
         Err(refused) => refusal(refused),
+    }
+}
+
+/// A file the uploads took, as the extension is told of it.
+fn stored(handled: crate::uploads::Handled) -> hyscribe_ext::Stored {
+    hyscribe_ext::Stored {
+        file: handled.file,
+        url: String::from_utf8_lossy(&handled.url).into_owned(),
+        mime: handled.mime,
     }
 }
 
@@ -3103,16 +3114,7 @@ impl Live {
         }
         // What a page view wrote is not a page to keep.
         self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(Posting {
-            user: self.current(),
-            home: site.home.clone(),
-            admin: format!("{}/hs-admin/", site.home),
-            constants: site.constants,
-            secret: site.secret_key(),
-            shown: site.shown(),
-            uploads: site.uploads.clone(),
-            sessions: site.sessions.clone(),
-        })
+        Ok(Posting::of(&site, self.current()))
     }
 
     /// The uploads folder of an action's extensions: `failed` elsewhere,
@@ -3386,16 +3388,7 @@ async fn upgrading(
     upgrade: &hyscribe_ext::Upgrade,
 ) -> Result<(), String> {
     let mut write = writer.begin().await.map_err(failed)?;
-    let posting = Posting {
-        user: 0,
-        home: site.home.clone(),
-        admin: format!("{}/hs-admin/", site.home),
-        constants: site.constants,
-        secret: site.secret_key(),
-        shown: site.shown(),
-        uploads: site.uploads.clone(),
-        sessions: site.sessions.clone(),
-    };
+    let posting = Posting::of(site, 0);
     let made = Acted::new(
         &mut write,
         |live| {

@@ -589,7 +589,7 @@ pub(super) fn permalinks<'a>(
         }
         // The random base, when random content redirects are on and it is text.
         let random = field("wp_random_base").and_then(Value::as_bytes);
-        if let Some(value) = random.filter(|_| crate::random_enabled()) {
+        if let Some(value) = random.filter(|_| hyscribe_write::rewrite::random_enabled()) {
             changes.push(("wp_random_base", permalink_text(value)));
         }
         for (option, value) in changes {

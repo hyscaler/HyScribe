@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use hyscribe_phpser::{Key, Value, decode as unserialize, md5};
+use hyscribe_phpser::{decode as unserialize, md5};
 use hyscribe_testkit::unhex;
 
 use super::*;
@@ -8,8 +8,8 @@ use crate::codec::{Error, Limits, decode};
 use crate::editor::Editor;
 use crate::header::{ImageType, image_type};
 use crate::hooks::NoHooks;
-use crate::subsizes::{Upload, registered_image_subsizes, wp_generate_attachment_metadata};
-use crate::tests::similarity;
+use crate::subsizes::{Upload, wp_generate_attachment_metadata};
+use crate::tests::{blank, similarity, sizes};
 
 /// What ImageMagick reads of each file of the corpus and what WordPress
 /// makes of it (`reference/uploads/bmp-golden.sh`).
@@ -68,39 +68,6 @@ fn reads_the_pixels_imagemagick_reads() {
         read += 1;
     }
     assert_eq!(read, 20);
-}
-
-/// The default install's sizes.
-fn sizes() -> Vec<crate::subsizes::SubSize> {
-    let option = |name: &str| {
-        let value: &[u8] = match name {
-            "thumbnail_size_w" | "thumbnail_size_h" => b"150",
-            "thumbnail_crop" => b"1",
-            "medium_size_w" | "medium_size_h" => b"300",
-            "medium_large_size_w" => b"768",
-            "medium_large_size_h" => b"0",
-            "large_size_w" | "large_size_h" => b"1024",
-            _ => b"",
-        };
-        value.to_vec()
-    };
-    registered_image_subsizes(&option, &[])
-}
-
-/// `meta` with its `filesize` entries emptied.
-fn blank(value: &Value) -> Value {
-    match value {
-        Value::Array(entries) => Value::Array(
-            entries
-                .iter()
-                .map(|(k, v)| match k {
-                    Key::String(s) if s == b"filesize" => (k.clone(), Value::Null),
-                    _ => (k.clone(), blank(v)),
-                })
-                .collect(),
-        ),
-        other => other.clone(),
-    }
 }
 
 #[test]

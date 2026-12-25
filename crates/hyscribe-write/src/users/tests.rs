@@ -1502,3 +1502,89 @@ async fn user_actions_are_handed_their_arguments() {
     })
     .await;
 }
+
+/// What the lost password hooks are handed, and the answer to
+/// `lostpassword_errors`.
+struct Lost {
+    seen: std::sync::Mutex<Vec<Vec<Value>>>,
+    answer: Value,
+}
+
+impl hyscribe_model::hooks::Dispatch for Lost {
+    fn attached(&self, hook: &str) -> bool {
+        hook.starts_with("lostpassword_")
+    }
+
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        if hook == "lostpassword_errors" {
+            return self.answer.clone();
+        }
+        value
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        if hook == "lostpassword_post" {
+            self.seen.lock().unwrap().push(args.to_vec());
+        }
+    }
+}
+
+/// An extension's check on the lost password form is handed core's error
+/// and the user as PHP's `WP_Error` and `WP_User`, and refuses with the
+/// first message of its answer, cleaned, where core found nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_can_refuse_a_lost_password_request() {
+    use hyscribe_model::form_errors::wp_error;
+    use std::sync::Arc;
+
+    let refusing = |answer| {
+        Arc::new(Lost {
+            seen: Default::default(),
+            answer,
+        })
+    };
+    rolled_back(async |write| {
+        let id = insert_ok(write, new_user("oracle-lost")).await;
+        let answer = wp_error(&[("any", "<b>No</b><script>x</script>"), ("other", "Two")]);
+        let hooks = refusing(answer);
+        let refused = hyscribe_model::hooks::within(Some(hooks.clone()), async {
+            retrieve_password(write, b"oracle-lost").await.unwrap()
+        })
+        .await;
+        let refusal = refused.unwrap_err();
+        assert_eq!(refusal.code, "extension_check");
+        assert_eq!(refusal.message, "<b>No</b>");
+        let seen = hooks.seen.lock().unwrap().clone();
+        assert_eq!(seen[0][0], wp_error(&[]));
+        assert_eq!(seen[0][1], hyscribe_model::form_errors::wp_user(id, None));
+
+        // Core's own error stays, and an unknown account is handed as false.
+        let hooks = refusing(wp_error(&[("any", "Ext")]));
+        let refused = hyscribe_model::hooks::within(Some(hooks.clone()), async {
+            retrieve_password(write, b"nobody").await.unwrap()
+        })
+        .await;
+        assert_eq!(refused.unwrap_err().code, "extension_check");
+        assert_eq!(hooks.seen.lock().unwrap()[0][1], Value::Bool(false));
+        let hooks = refusing(wp_error(&[("any", "Ext")]));
+        let refused = hyscribe_model::hooks::within(Some(hooks.clone()), async {
+            retrieve_password(write, b"").await.unwrap()
+        })
+        .await;
+        let refusal = refused.unwrap_err();
+        assert_eq!(refusal.code, "empty_username");
+        assert_eq!(
+            hooks.seen.lock().unwrap()[0][0],
+            wp_error(&[("empty_username", &refusal.message)])
+        );
+
+        // An answer that is not an error changes nothing.
+        let hooks = refusing(Value::Bool(true));
+        let found = hyscribe_model::hooks::within(Some(hooks), async {
+            retrieve_password(write, b"oracle-lost").await.unwrap()
+        })
+        .await;
+        assert_eq!(found.unwrap().id, id);
+    })
+    .await;
+}

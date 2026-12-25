@@ -4180,6 +4180,18 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
     });
 }
 
+/// A classic theme's Additional CSS prints in a style tag at the end of the
+/// head, as PHP prints it (`reference/custom-css/classic-golden.sh`), over
+/// the `custom_css` posts of `reference/pages/custom-css.sql`: found by the
+/// theme mod, stale, `-1`, none by the lookup, text that would close the
+/// tag, comment openers and quotes, a draft, `0` and whitespace.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_s_additional_css_prints_as_php() {
+    let golden = include_str!("../../../tests/golden/classic-css-twentytwentyone.tsv");
+    let content = include_str!("../../../../../reference/pages/custom-css.sql");
+    heads_over(golden, content, (None, &TT1_SUPPORTS), (None, 20)).await;
+}
+
 /// What the test extension's plugin does in `wp_enqueue_scripts` while its
 /// `ext_hooks` is `modules`: script modules registered and enqueued, and a
 /// classic script naming some of them.
@@ -4551,7 +4563,7 @@ async fn heads_over(
         let site = match sites.get(fields[0]) {
             Some(site) => site.clone(),
             None => {
-                let config = if ["_head=content", "_blocks=1", "_head=background"]
+                let config = if ["_head=content", "_blocks=1", "_head=background", "_css=1"]
                     .iter()
                     .any(|own| fields[0].starts_with(own))
                 {

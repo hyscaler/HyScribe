@@ -322,7 +322,8 @@ fn whole(moment: &Value, to_end: bool) -> Option<String> {
                     return None;
                 };
                 let at = PARTS.iter().position(|name| name.as_bytes() == key)?;
-                given[at] = Some(number(value)?);
+                let slot = given.get_mut(at)?;
+                *slot = Some(number(value)?);
             }
         }
         moment => {
@@ -343,7 +344,8 @@ fn whole(moment: &Value, to_end: bool) -> Option<String> {
                 if !digits(part) {
                     return None;
                 }
-                given[at] = part.parse().ok();
+                let slot = given.get_mut(at)?;
+                *slot = part.parse().ok();
                 rest = tail;
             }
             // An hour alone is none of the forms.

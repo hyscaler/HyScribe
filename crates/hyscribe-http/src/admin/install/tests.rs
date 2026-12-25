@@ -115,6 +115,9 @@ fn package_at(version: &str, fewer: bool) -> Vec<u8> {
         let own = "own = [\"ext_log\", \"ext_lookup\"]";
         manifest = manifest.replace(own, "own = [\"ext_log\"]");
     }
+    if version != "0.1.0" {
+        manifest = manifest.replace("shortcodes = [", "shortcodes = [\"ext_new\", ");
+    }
     hyscribe_testkit::hyx::zip(&[
         ("hyscribe.ext.toml", manifest.as_bytes(), true),
         ("extension.wasm", guest::component(), true),
@@ -1589,7 +1592,8 @@ async fn a_plugin_is_updated_once_confirmed() {
     assert_eq!(status, StatusCode::OK);
     for part in [
         "<p>Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key ",
-        "<p>It asks for nothing new.</p>",
+        "<p>It asks for no new permission.</p>",
+        "<p>It adds the shortcodes ext_new.</p>",
         "<p>Plugin updated successfully.</p>",
     ] {
         assert!(page.contains(part), "{part}\n{page}");

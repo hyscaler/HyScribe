@@ -335,6 +335,24 @@ async fn new_grants_need_allowing() {
     assert!(installed::list(&plugins).remove(0).approved);
 }
 
+/// Hooks and shortcodes an update adds are named, though the permission
+/// that covers them stays as it was decided.
+#[tokio::test]
+async fn an_update_names_the_hooks_it_adds() {
+    let hooked = Release {
+        option: "hooked",
+        ..release("0.2.0")
+    };
+    let test = Test::new(&[release("0.1.0"), hooked], &[]);
+    let allow = Allow::default();
+    test.install("hyscribe-test", Some("0.1.0"), allow)
+        .await
+        .unwrap();
+    let updated = test.update(Update::All, allow).await.unwrap();
+    let said = "\nIt asks for no new permission.\nIt adds the hooks ext_added.\nIt adds the shortcodes ext_new.\n";
+    assert!(updated.ends_with(said), "{updated}");
+}
+
 #[tokio::test]
 async fn a_local_install_is_replaced_only_when_asked() {
     let test = Test::new(&[release("0.1.0"), release("0.2.0")], &[]);

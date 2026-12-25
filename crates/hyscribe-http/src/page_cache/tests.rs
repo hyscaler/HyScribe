@@ -919,6 +919,17 @@ async fn routes_mark_only_visitors_pages() {
     assert!(mark, "a 404 is marked but its status keeps it out");
 }
 
+/// The home page, asked for until the cache holds it: a write of another test
+/// to the same database empties the cache too.
+async fn kept(app: &Router, cache: &PageCache) -> Got {
+    loop {
+        let answer = get(app, "GET", "/", &[]).await;
+        if cache.held().0 == 1 {
+            break answer;
+        }
+    }
+}
+
 /// What the site's writes tell the cache: a committed write empties it, a
 /// transient's leaves it, and a flush empties it.
 #[tokio::test]
@@ -954,10 +965,9 @@ async fn the_site_s_writes_reach_its_cache() {
         hearing.lock().unwrap().push(changes.clone());
     }));
     let app = crate::live(Arc::clone(&site));
-    let miss = get(&app, "GET", "/", &[]).await;
+    let miss = kept(&app, &cache).await;
     let hit = get(&app, "GET", "/", &[("cookie", "_ga=GA1")]).await;
     same(&miss, &hit);
-    assert_eq!(cache.held().0, 1);
     let name = "_transient_hyscribe_page_cache_test";
     let mut write = writer.begin().await.unwrap();
     write.add_option(name, b"1", "off").await.unwrap();
@@ -977,9 +987,8 @@ async fn the_site_s_writes_reach_its_cache() {
         .unwrap();
     write.commit().await.unwrap();
     assert_eq!(cache.held().0, 0);
-    let again = get(&app, "GET", "/", &[]).await;
+    let again = kept(&app, &cache).await;
     same(&miss, &again);
-    assert_eq!(cache.held().0, 1);
     hyscribe_db::cache::flush(&crate::tests::fixture_config());
     assert_eq!(cache.held().0, 0);
     drop(app);

@@ -201,8 +201,9 @@ fn read_plain(path: &Path) -> std::io::Result<Vec<u8>> {
                 .cast_signed(),
         );
     }
+    // A file that is not there says so, as opening it does on Unix.
     #[cfg(not(unix))]
-    if link(path) {
+    if fs::symlink_metadata(path)?.file_type().is_symlink() {
         return Err(ErrorKind::InvalidInput.into());
     }
     let file = options.open(path)?;

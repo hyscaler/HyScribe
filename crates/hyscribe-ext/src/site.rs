@@ -888,8 +888,8 @@ pub trait Site: Send + Sync {
     fn delete_public(&self, folder: &str, name: &str) -> Result<bool, Unkept>;
     /// `wp_handle_sideload()` of `bytes` as the file `name`, kept in `folder`
     /// of the uploads folder (one the manifest grants) as an upload is: the
-    /// request's own bounds and the user's `unfiltered_html` and
-    /// `unfiltered_upload` checked, PHP's `error` as the inner error.
+    /// request's own bounds checked, no user's `unfiltered_html` or
+    /// `unfiltered_upload` counted, PHP's `error` as the inner error.
     fn sideload(
         &self,
         folder: &str,

@@ -423,3 +423,54 @@ fn the_page_filters_are_applied() {
     );
     assert!(menu.ends_with("</ul></div><wp_page_menu>"));
 }
+
+/// The page filters are handed a page with a password without its content
+/// and excerpt, and any other page with them.
+#[test]
+fn a_page_with_a_password_crosses_without_its_text() {
+    let mut site = tree(vec![]);
+    for page in &mut site.pages {
+        page.content = b"body".to_vec();
+        page.excerpt = b"summary".to_vec();
+    }
+    site.pages[0].password = b"secret".to_vec();
+    let marks = Arc::new(Marks {
+        seen: Mutex::new(Vec::new()),
+    });
+    let dispatch: Arc<dyn Dispatch> = marks.clone();
+    let html = with(&site, "", Some(dispatch), |context| {
+        list_pages(context, &[])
+    });
+    assert!(html.is_some());
+    let seen = marks.seen.lock().unwrap();
+    for hook in [
+        "wp_list_pages",
+        "page_css_class",
+        "page_menu_link_attributes",
+    ] {
+        let mut pages: Vec<&Value> = Vec::new();
+        for (_, given) in seen.iter().filter(|(name, _)| name == hook) {
+            match given.get(1) {
+                Some(Value::Array(list)) => pages.extend(list.iter().map(|(_, page)| page)),
+                _ => pages.push(&given[0]),
+            }
+        }
+        assert!(pages.len() > 1, "{hook}");
+        for page in pages {
+            let Value::Object { properties, .. } = page else {
+                panic!("{hook} is handed a post");
+            };
+            let field = |name: &str| {
+                let key = Key::String(name.into());
+                let found = properties.iter().find(|(known, _)| *known == key);
+                found.unwrap().1.to_php_string()
+            };
+            let texts = [field("post_content"), field("post_excerpt")];
+            let expected = match field("ID") == b"10" {
+                true => [Vec::new(), Vec::new()],
+                false => [b"body".to_vec(), b"summary".to_vec()],
+            };
+            assert_eq!(texts, expected, "{hook}");
+        }
+    }
+}

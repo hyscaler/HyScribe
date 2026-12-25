@@ -203,9 +203,23 @@ pub fn feed_link(site: &dyn Site, url: &[u8], now: i64) -> Result<Vec<u8>, Vec<u
     Ok(link)
 }
 
+/// What PHP's `while ( ! empty( $text ) && stristr( $text, 'http' ) !== $text )
+/// { $text = substr( $text, 1 ); }` leaves: the text from its first `http`,
+/// else nothing, or `0` where the text ends in it, which `empty()` stops at.
+pub(crate) fn from_http(text: &[u8]) -> Vec<u8> {
+    let http = text
+        .windows(4)
+        .position(|part| part.eq_ignore_ascii_case(b"http"));
+    match http {
+        Some(at) => text.get(at..).unwrap_or_default().to_vec(),
+        None if text.last() == Some(&b'0') => b"0".to_vec(),
+        None => Vec::new(),
+    }
+}
+
 /// `fetch_feed( $url )`: the feed's data tree, from the cache or fetched
 /// and cached, or the error SimplePie gives.
-fn fetch_feed(site: &dyn Site, url: &[u8], now: i64) -> Result<Value, Vec<u8>> {
+pub(crate) fn fetch_feed(site: &dyn Site, url: &[u8], now: i64) -> Result<Value, Vec<u8>> {
     if url.is_empty() {
         return Ok(Value::Array(Vec::new()));
     }

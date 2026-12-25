@@ -49,7 +49,7 @@ use hyscribe_admin::users::{
     DeleteArgs, ListedUser, UserArgs, UserQuery, UsersSite, delete_users, user_order, users,
 };
 use hyscribe_admin::widgets::{WidgetsSite, classic_screen, widgets};
-use hyscribe_auth::caps::{CapPost, CapabilityData, OwnCaps, User as Capabilities, roles_with};
+use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_with};
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
 use hyscribe_phpser::{
@@ -326,7 +326,7 @@ impl<'a> Admin<'a> {
     /// logging them in for the extensions.
     fn reading(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
         let caps = Capabilities::load(reads, site.db.prefix(), user.id);
-        let mut admin = Admin {
+        Admin {
             caps,
             reads,
             site,
@@ -351,11 +351,7 @@ impl<'a> Admin<'a> {
             shared: None,
             again: None,
             form_shown: true,
-        };
-        for kind in admin.own_types() {
-            admin.caps.register_post_type(&kind.name, kind.caps);
         }
-        admin
     }
 
     /// Each user's `{prefix}capabilities`, by user ID.
@@ -460,17 +456,6 @@ impl<'a> Admin<'a> {
 
 /// The admin's capability checks, with the posts and comments they name.
 impl CapabilityData for Admin<'_> {
-    fn own_taxonomy_caps(&self, taxonomy: &str) -> Option<OwnCaps> {
-        let screen = MenuUser::own_taxonomies(self)
-            .into_iter()
-            .find(|screen| screen.name == taxonomy)?;
-        Some(OwnCaps {
-            manage_terms: screen.manage_terms,
-            edit_terms: screen.edit_terms,
-            delete_terms: screen.delete_terms,
-            assign_terms: screen.assign_terms,
-        })
-    }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         CapabilityData::option(self.reads, name)
     }
@@ -687,6 +672,7 @@ fn extension_screen(
         let message = format!("Cannot load {slug}.");
         return Some(died(admin, StatusCode::INTERNAL_SERVER_ERROR, &message));
     };
+    running.request.loading_page(ext);
     if let Some(answered) = loaded(admin, &running.request, &hook) {
         return Some(answered);
     }
@@ -707,10 +693,21 @@ fn extension_screen(
         _ => String::new(),
     };
     let titles = (page.page_title.as_str(), head.as_str(), printed.as_slice());
+    let (tabs, sidebar) = running.request.help();
+    let tabs: Vec<hyscribe_admin::page::HelpTab> = tabs
+        .iter()
+        .map(|tab| hyscribe_admin::page::HelpTab {
+            id: &tab.id,
+            title: &tab.title,
+            content: &tab.content,
+        })
+        .collect();
+    let help = (tabs.as_slice(), sidebar.as_str());
     let page = extension_page(
         admin,
         (&pagenow, typenow.unwrap_or_default(), &slug, &hook),
         titles,
+        help,
         request,
     );
     Some(served(admin, Answer::from_page(page)))
@@ -863,6 +860,11 @@ impl PageSite for Admin<'_> {
     }
     fn entity_modules(&self) -> Vec<String> {
         crate::rest::entity_modules(self.reads, self.user.id)
+    }
+    fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
+        let url = self.reads.site_url();
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.theme.editor_styles(&url))
     }
     fn extension_assets(&self, assets: &mut hyscribe_admin::assets::Assets, styles: bool) {
         if let Some(running) = &self.site.running {
@@ -1054,6 +1056,30 @@ impl DashboardSite for Admin<'_> {
 }
 
 impl PostsSite for Admin<'_> {
+    /// The boxes the extensions' `add_meta_boxes` callbacks leave for the
+    /// editor of `post`.
+    fn extension_boxes(&self, post: &Post) -> Vec<hyscribe_admin::posts::ExtBox> {
+        let Some(running) = self.site.running.as_ref() else {
+            return Vec::new();
+        };
+        let object = hyscribe_render::post::wp_post(post);
+        let boxes =
+            tokio::task::block_in_place(|| running.request.meta_boxes(&post.post_type, &object));
+        boxes
+            .into_iter()
+            .map(|added| hyscribe_admin::posts::ExtBox {
+                id: added.id,
+                title: added.title,
+                context: added.context,
+                priority: added.priority,
+            })
+            .collect()
+    }
+    fn extension_box(&self, post: &Post, id: &str) -> Option<String> {
+        let running = self.site.running.as_ref()?;
+        let printed = tokio::task::block_in_place(|| running.request.meta_box(id, post.id))?;
+        Some(String::from_utf8_lossy(&printed).into_owned())
+    }
     fn can_post(&self, cap: &str, post: &Post) -> bool {
         self.can_for(cap, post.id)
     }

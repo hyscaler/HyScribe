@@ -102,7 +102,7 @@ impl Site for Empty {
     fn public_post_type(&self, post_type: &str) -> bool {
         post_type == "post"
     }
-    fn query(&self, _: &Value) -> Result<Found, String> {
+    fn query(&self, _: &Value, _: std::time::Duration) -> Result<Found, String> {
         Ok(Found::default())
     }
     fn post(&self, _: u64) -> Result<Option<Post>, String> {
@@ -152,6 +152,9 @@ impl Site for Empty {
         single.into()
     }
     fn register_asset(&self, _: &str, _: &Asset) -> Result<(), String> {
+        Err("read only".into())
+    }
+    fn register_remote_asset(&self, _: &str, _: &Asset, _: bool, _: bool) -> Result<(), String> {
         Err("read only".into())
     }
     fn enqueue(&self, _: AssetKind, _: &str) -> Result<(), String> {

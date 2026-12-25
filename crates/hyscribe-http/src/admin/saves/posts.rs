@@ -7,7 +7,6 @@
 use hyscribe_admin::actions::{Asked, action};
 use hyscribe_admin::posts::Answer;
 use hyscribe_admin::revisions::RevisionArgs;
-use hyscribe_auth::caps::TypeCaps;
 use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Meta, PostFields, UserFields, Write};
 use hyscribe_phpser::{Key, Value, absint, add_query_arg, addslashes, lookup, remove_query_arg};
@@ -195,21 +194,14 @@ fn registered(site: &dyn Acting, name: &str) -> Result<Option<PostType>, Error> 
     own.map(crate::extensions::write_type).transpose()
 }
 
-/// What `current_user_can()` reads in the action, with the post types the
-/// extensions registered and their capabilities, and the post `post` if
+/// What `current_user_can()` reads in the action, and the post `post` if
 /// there is one.
 pub(super) async fn load_caps(
     write: &mut Write<'_>,
     (asked, site): (&Asked<'_>, &dyn Acting),
     post: Option<u64>,
 ) -> Result<Caps, DbError> {
-    let types = site.registered_post_types();
-    let types = types
-        .iter()
-        .map(|own| (own.name.clone(), TypeCaps::registered(&own.args)))
-        .collect();
-    let caps = Caps::load(write, asked.user, post, site.constants()).await?;
-    Ok(caps.with_types(types))
+    Caps::load(write, asked.user, post, site.constants()).await
 }
 
 /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post
@@ -1157,8 +1149,27 @@ async fn attachment_status(write: &mut Write<'_>, id: u64) -> Result<String, Err
     }
 }
 
-/// `post.php?action=editpost` of an attachment, as its edit screen sends
-/// it: `edit_post()`, then `redirect_post()` back to the screen.
+/// The fields `edit_post()` reads that are not ported: a request sending one
+/// is refused, as it would be saved otherwise than PHP saves it.
+const UNPORTED_FIELDS: [&str; 12] = [
+    "meta",
+    "deletemeta",
+    "addmeta",
+    "metakeyselect",
+    "metakeyinput",
+    "trackback_url",
+    "saveasdraft",
+    "saveasprivate",
+    "publish",
+    "advanced",
+    "pending",
+    "visibility",
+];
+
+/// `post.php?action=editpost`: an attachment as its edit screen sends it, or
+/// a post or page as the block editor's meta boxes do (the request of
+/// `meta-box-loader`): `edit_post()`, then `redirect_post()` back to the
+/// screen.
 pub(super) fn editpost<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -1166,22 +1177,50 @@ pub(super) fn editpost<'a>(
 ) -> Saving<'a> {
     Box::pin(async move {
         let mut data = Data(asked.post.to_vec());
-        let sent = |name: &Key| {
-            let name = name.to_php_string();
-            name.starts_with(b"id3_") || ATTACHMENT_SENT.iter().any(|sent| sent.as_bytes() == name)
-        };
-        let array = |name: &&str| matches!(data.get(name), Some(Value::Array(_)));
-        if !data.0.iter().all(|(name, _)| sent(name)) || ATTACHMENT_TEXTS.iter().any(array) {
-            return Err(Error::Unported("a field the attachment edit screen does not send").into());
-        }
         let id = id_of(data.get("post_ID"));
         let post = existing(write, id).await?;
-        if post.post_type != "attachment" {
-            return Err(Error::Unported("editing a post other than an attachment").into());
+        let loader = asked.get("meta-box-loader").is_some();
+        match (post.post_type.as_str(), loader) {
+            ("attachment", _) => {
+                let sent = |name: &Key| {
+                    let name = name.to_php_string();
+                    name.starts_with(b"id3_")
+                        || ATTACHMENT_SENT.iter().any(|sent| sent.as_bytes() == name)
+                };
+                let array = |name: &&str| matches!(data.get(name), Some(Value::Array(_)));
+                if !data.0.iter().all(|(name, _)| sent(name)) || ATTACHMENT_TEXTS.iter().any(array)
+                {
+                    return Err(Error::Unported(
+                        "a field the attachment edit screen does not send",
+                    )
+                    .into());
+                }
+            }
+            ("post" | "page", true) => {
+                let sent = data.0.iter().map(|(name, _)| name.to_php_string());
+                let unported = |name: Vec<u8>| {
+                    UNPORTED_FIELDS.iter().any(|field| field.as_bytes() == name)
+                        || name.starts_with(b"_format_")
+                        || name.starts_with(b"id3_")
+                        || name == b"attachments"
+                };
+                if sent.into_iter().any(unported)
+                    || TEXTS
+                        .iter()
+                        .any(|name| matches!(data.get(name), Some(Value::Array(_))))
+                {
+                    return Err(Error::Unported("a field the editor's meta boxes send").into());
+                }
+            }
+            _ => return Err(Error::Unported("editing a post other than an attachment").into()),
         }
         let caps = Caps::load(write, asked.user, Some(id), site.constants()).await?;
         if !caps.can("edit_post", &[Value::Int(id.cast_signed())]) {
-            let message = "Sorry, you are not allowed to edit this post.";
+            let message = if post.post_type == "page" {
+                "Sorry, you are not allowed to edit this page."
+            } else {
+                "Sorry, you are not allowed to edit this post."
+            };
             return Err(Stop::Died(Answer::Died(message)));
         }
         for name in ["comment_status", "ping_status"] {
@@ -1189,14 +1228,22 @@ pub(super) fn editpost<'a>(
                 data.set(name, Value::String(b"closed".to_vec()));
             }
         }
+        // Only extensions with boxes on this type read the fields the save hooks see.
+        if loader {
+            site.saving_meta_boxes(&post.post_type);
+        }
         if let Some(message) = edit_post(write, (asked, site), (&post, id), data).await? {
             return Err(Stop::Died(Answer::Died(message)));
         }
-        // `redirect_post()`: the Update button's message, by the status the attachment has.
+        // `redirect_post()`: the Update button's message, by the status the post has.
         let message = if asked.post("save").is_none() {
             "4"
         } else {
-            match attachment_status(write, id).await?.as_str() {
+            let status = match post.post_type.as_str() {
+                "attachment" => attachment_status(write, id).await?,
+                _ => existing(write, id).await?.status,
+            };
+            match status.as_str() {
                 "pending" => "8",
                 "future" => "9",
                 "draft" => "10",

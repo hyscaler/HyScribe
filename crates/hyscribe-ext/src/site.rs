@@ -454,6 +454,9 @@ pub enum ContextCall {
     /// `strip_shortcodes( $content )` over core's tags and these, the
     /// active extensions' own.
     StripShortcodes(Vec<u8>, Vec<String>),
+    /// `do_shortcode( $content )` over core's tags and every active
+    /// extension's, as a visitor's request renders it.
+    DoShortcode(Vec<u8>),
     /// `wp_hash( $data, $scheme )` with a scheme of the extension's own,
     /// which its manifest grants.
     Hash(Vec<u8>, String),
@@ -589,8 +592,10 @@ pub trait Site: Send + Sync {
     fn shown_users(&self) -> Result<Shown, String>;
     /// Whether a post type is public, so any extension may read it.
     fn public_post_type(&self, post_type: &str) -> bool;
-    /// `new WP_Query( $args )`; its post types are checked already.
-    fn query(&self, args: &Value) -> Result<Found, String>;
+    /// `new WP_Query( $args )`; its post types are checked already. Its
+    /// statements run in `time` together, past which the query fails, never
+    /// answers a part of the posts.
+    fn query(&self, args: &Value, time: Duration) -> Result<Found, String>;
     /// `get_post( $id )`.
     fn post(&self, id: u64) -> Result<Option<Post>, String>;
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a
@@ -641,6 +646,17 @@ pub trait Site: Send + Sync {
     /// `wp_register_script()` or `wp_register_style()` for the extension
     /// `slug`, its `src` a path inside the package's `public/`.
     fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String>;
+    /// [`Site::register_asset`] of a file of another site, its `src` an
+    /// `https://` URL the manifest's `[assets] remote_hosts` approved for a
+    /// page of the site (`front`) or an hs-admin screen (`admin`); refused
+    /// where the context asking is not approved.
+    fn register_remote_asset(
+        &self,
+        slug: &str,
+        asset: &Asset,
+        front: bool,
+        admin: bool,
+    ) -> Result<(), String>;
     /// `wp_enqueue_script( $handle )` or `wp_enqueue_style( $handle )`.
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String>;
     /// `wp_add_inline_script()` or `wp_add_inline_style()`.

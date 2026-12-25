@@ -59,6 +59,17 @@ pub trait Site {
         false
     }
 
+    /// `current_user_can( 'manage_options' )`, which a visitor never can.
+    fn can_manage_options(&self) -> bool {
+        false
+    }
+
+    /// `current_theme_supports( 'html5', $kind )`: no embedded theme
+    /// supports a kind the widgets read.
+    fn html5_supports(&self, _kind: &str) -> bool {
+        false
+    }
+
     /// The logged in user as `comment_form()` shows them on a page whose
     /// global post is `post_id`; none for a visitor.
     fn logged_in(&self, _post_id: u64) -> Option<LoggedIn> {
@@ -240,6 +251,12 @@ pub trait Site {
         Default::default()
     }
 
+    /// `is_multi_author()`'s read: whether published posts have more than
+    /// one author. Sites without post data have not.
+    fn multi_author(&self) -> bool {
+        false
+    }
+
     /// `wp_get_archives()`'s periods of published posts, newest first.
     /// Sites without post data have none.
     fn date_counts(&self, _period: Period) -> Vec<DateCount> {
@@ -249,12 +266,14 @@ pub trait Site {
     /// `get_adjacent_post()`: the post of `post`'s type in one of
     /// `statuses` (published, for none) just before (`previous`) or after
     /// it by date, then ID, sharing one of `terms` in their taxonomy when
-    /// given. Sites without other posts have none.
+    /// given, and in none of the terms `excluded` names. Sites without other
+    /// posts have none.
     fn adjacent_post(
         &self,
         _post: &Post,
         _previous: bool,
         _terms: Option<(&str, &[u64])>,
+        _excluded: &[u64],
         _statuses: &[StatusFilter],
     ) -> Option<Post> {
         None
@@ -404,6 +423,34 @@ pub trait Site {
     /// order; none by default.
     fn extension_styles(&self) -> Vec<Link> {
         Vec::new()
+    }
+
+    /// The stylesheets a block's registered handle brings to the queue,
+    /// the styles it needs first; none for a handle no extension
+    /// registered.
+    fn extension_styles_of(&self, _handle: &str) -> Vec<Link> {
+        Vec::new()
+    }
+
+    /// The stylesheets the extensions enqueued on `enqueue_block_assets`
+    /// of a block theme's page, in order; none by default.
+    fn extension_block_styles(&self) -> Vec<Link> {
+        Vec::new()
+    }
+
+    /// Whether the extensions' callbacks on `enqueue_block_assets` are
+    /// running, which puts the styles they enqueue in their own place.
+    fn block_assets_phase(&self, _running: bool) {}
+
+    /// `wp_enqueue_style()`, `wp_enqueue_script()` and
+    /// `wp_enqueue_script_module()` of the handles and ids that the
+    /// extensions' blocks brought as they rendered.
+    fn enqueue_extension_assets(
+        &self,
+        _styles: &[String],
+        _scripts: &[String],
+        _modules: &[String],
+    ) {
     }
 
     /// The filters the embeds and the RSS block run, under WordPress's

@@ -1,13 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `wp_authenticate()`: the `authenticate` filter with core's callbacks,
-//! which a site adds to or replaces, then `wp_login_failed`.
+//! which a site adds to or replaces, and the extensions' among them, then
+//! `wp_login_failed`. An extension only refuses: it never signs anyone in,
+//! and an extension's answer that is not an error changes nothing.
+
+use std::cell::RefCell;
 
 use hyscribe_kses::esc_html;
-use hyscribe_phpser::{is_empty_string, php_trim};
+use hyscribe_model::form_errors::{wp_error, wp_user};
+use hyscribe_model::hooks::{CoreFilter, apply_filters_among_untyped_with};
+use hyscribe_phpser::{Value, is_empty_string, php_trim};
 use hyscribe_render::formatting::{is_email, sanitize_user};
+use hyscribe_render::kses::refusal_messages;
 
 use super::{Notice, Session, Site, User, error, lost_password};
+
+/// The code of an error an extension refused with: its own is not kept,
+/// only its messages, which the screen prints.
+const EXTENSION_CODE: &str = "extension_check";
 
 /// A `WP_User` as the login hooks pass it on: its ID and `user_login`.
 #[derive(Clone)]
@@ -61,13 +72,70 @@ impl<'a> Authenticate<'a> {
         found.map(|filter| filter.callback = callback).is_some()
     }
 
-    /// `apply_filters( 'authenticate', null, $username, $password )`.
-    fn apply(&self, username: &[u8], password: &[u8]) -> Authenticated {
-        let filters = self.0.iter();
-        filters.fold(Authenticated::Undecided, |user, filter| {
-            (filter.callback)(user, username, password)
-        })
+    /// `apply_filters( 'authenticate', null, $username, $password )` over
+    /// core's callbacks, what they decide, and the messages the extensions'
+    /// callbacks refused with. The extensions are handed the username and an
+    /// empty password, never the password, and run only for a username and
+    /// a password both given, where core would refuse a blank field alone.
+    fn apply(&self, username: &[u8], password: &[u8]) -> (Authenticated, Vec<String>) {
+        let state = RefCell::new(Authenticated::Undecided);
+        let refused = RefCell::new(Vec::new());
+        let last = RefCell::new(Value::Null);
+        let observe = |answer: &Value| {
+            if *answer != *last.borrow() {
+                refused.borrow_mut().extend(refusal_messages(answer));
+                *last.borrow_mut() = answer.clone();
+            }
+        };
+        let core: Vec<CoreFilter<'_>> = self
+            .0
+            .iter()
+            .map(|filter| {
+                let step = |answer: Value| {
+                    observe(&answer);
+                    let before = state.replace(Authenticated::Undecided);
+                    let after = (filter.callback)(before, username, password);
+                    let shown = shown(&after);
+                    *state.borrow_mut() = after;
+                    *last.borrow_mut() = shown.clone();
+                    shown
+                };
+                (
+                    filter.priority,
+                    Box::new(step) as Box<dyn FnOnce(Value) -> Value + '_>,
+                )
+            })
+            .collect();
+        let blank = is_empty_string(username) || is_empty_string(password);
+        let given = || vec![Value::String(username.to_vec()), Value::String(Vec::new())];
+        let answer = match blank {
+            true => core
+                .into_iter()
+                .fold(Value::Null, |value, (_, step)| step(value)),
+            false => apply_filters_among_untyped_with("authenticate", Value::Null, given, core),
+        };
+        observe(&answer);
+        (state.into_inner(), refused.into_inner())
     }
+}
+
+/// `$user` as the extensions are handed it.
+fn shown(user: &Authenticated) -> Value {
+    match user {
+        Authenticated::Undecided => Value::Null,
+        Authenticated::User(account) => wp_user(account.id, Some(&account.login)),
+        Authenticated::Error(errors) => {
+            let pairs: Vec<(&str, &str)> =
+                errors.iter().map(|e| (e.code, e.text.as_str())).collect();
+            wp_error(&pairs)
+        }
+    }
+}
+
+/// The errors an extension's messages make.
+fn refusal(messages: Vec<String>) -> Vec<Notice> {
+    let notices = messages.into_iter();
+    notices.map(|text| error(EXTENSION_CODE, text)).collect()
 }
 
 /// The result of `wp_check_password()` for a `user` found by its `kind` of
@@ -185,7 +253,10 @@ pub(super) fn core<'a>(site: &'a dyn Site, session: &'a Session, secure: bool) -
 }
 
 /// `wp_authenticate()` over `filters`, firing `wp_login_failed` for a
-/// failure other than a blank field.
+/// failure other than a blank field. An extension's refusal is what the
+/// screen shows whatever core decided. It ends a login core accepted, which
+/// then counts for no one: no `wp_login`, no failure and no trust for the
+/// address; where core refused, core's failure counts as before.
 pub(super) fn wp_authenticate(
     site: &dyn Site,
     filters: &Authenticate,
@@ -193,19 +264,30 @@ pub(super) fn wp_authenticate(
     password: &[u8],
 ) -> Result<Account, Vec<Notice>> {
     let username = sanitize_user(username);
-    let errors = match filters.apply(&username, php_trim(password)) {
-        Authenticated::User(account) => return Ok(account),
-        Authenticated::Undecided => vec![error(
-            "authentication_failed",
-            "<strong>Error:</strong> Invalid username, email address or incorrect password.".into(),
-        )],
-        Authenticated::Error(errors) => errors,
+    let (core, refused) = filters.apply(&username, php_trim(password));
+    // What the screen shows instead of what failed, when an extension refused.
+    let (failure, instead) = match (core, refused.is_empty()) {
+        (Authenticated::User(account), true) => return Ok(account),
+        (Authenticated::User(_), false) => return Err(refusal(refused)),
+        (Authenticated::Undecided, true) => {
+            let failed = error(
+                "authentication_failed",
+                "<strong>Error:</strong> Invalid username, email address or incorrect password."
+                    .into(),
+            );
+            (vec![failed], None)
+        }
+        (Authenticated::Undecided, false) => (refusal(refused), None),
+        // The screen shows the refusal whatever core decided, so it never
+        // tells a right password from a wrong one; core's failure counts.
+        (Authenticated::Error(errors), true) => (errors, None),
+        (Authenticated::Error(errors), false) => (errors, Some(refusal(refused))),
     };
-    let code = errors.first().map(|e| e.code);
+    let code = failure.first().map(|e| e.code);
     if !matches!(code, Some("empty_username" | "empty_password")) {
-        site.wp_login_failed(&username, &errors);
+        site.wp_login_failed(&username, &failure);
     }
-    Err(errors)
+    Err(instead.unwrap_or(failure))
 }
 
 #[cfg(test)]

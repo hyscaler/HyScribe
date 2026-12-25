@@ -106,6 +106,11 @@ pub trait Dispatch: Send + Sync {
     fn block_hooks(&self) -> Vec<(String, String, String)> {
         Vec::new()
     }
+    /// The handles and module ids an extension's block type enqueues when
+    /// it renders, registered by the first ask: none for any other block.
+    fn block_assets(&self, _name: &str) -> Option<BlockAssets> {
+        None
+    }
     /// `( $block->render_callback )( $attributes, $content, $block )` of an
     /// extension's block: its answer, `None` when its callback was not run
     /// or did not answer.
@@ -117,6 +122,20 @@ pub trait Dispatch: Send + Sync {
     /// `hook`: its answer, `None` when it was not run or did not answer.
     fn theme_callback(&self, _number: u32, _hook: &str, _args: &[Value]) -> Option<Value> {
         None
+    }
+    /// What an extension's `wp_die()` in the callbacks just run ended the
+    /// request with (SDK 0.8): its message, title and status, taken, none
+    /// when none did.
+    fn died(&self) -> Option<(String, String, u16)> {
+        None
+    }
+    /// The post types extensions registered, each with its arguments.
+    fn post_types(&self) -> Vec<(String, Value)> {
+        Vec::new()
+    }
+    /// The taxonomies extensions registered, each with its arguments.
+    fn taxonomies(&self) -> Vec<(String, Value)> {
+        Vec::new()
     }
     /// The widget an extension registered with `register_widget()` as
     /// `id_base`, the last registered of a base: none for any other.
@@ -151,6 +170,19 @@ pub struct ExtBlock {
     pub metadata: Value,
     /// Whether it has a render callback.
     pub dynamic: bool,
+}
+
+/// What a block type enqueues when it renders: `style_handles` and
+/// `view_style_handles`, `script_handles` and `view_script_handles`, and
+/// `view_script_module_ids`, each in order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockAssets {
+    /// The styles.
+    pub styles: Vec<String>,
+    /// The scripts.
+    pub scripts: Vec<String>,
+    /// The script modules.
+    pub modules: Vec<String>,
 }
 
 /// A callback core adds to an action that prints, at its priority, before
@@ -218,6 +250,18 @@ fn current() -> Option<Arc<dyn Dispatch>> {
 /// The dispatcher on this thread, when an extension attached to `hook`.
 fn attached(hook: &str) -> Option<Arc<dyn Dispatch>> {
     current().filter(|dispatch| dispatch.attached(hook))
+}
+
+/// The post types the extensions of this thread's request registered, each
+/// with its arguments, which every capability check reads.
+pub fn post_types() -> Vec<(String, Value)> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.post_types())
+}
+
+/// The taxonomies the extensions of this thread's request registered, each
+/// with its arguments.
+pub fn taxonomies() -> Vec<(String, Value)> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.taxonomies())
 }
 
 /// Runs `run` with `dispatch`, or as plain calls without one.
@@ -467,6 +511,12 @@ pub fn block_type(name: &str) -> Option<ExtBlock> {
     current().and_then(|dispatch| dispatch.block_type(name))
 }
 
+/// What an extension's block type `name` enqueues, as
+/// [`Dispatch::block_assets`] says.
+pub fn block_assets(name: &str) -> Option<BlockAssets> {
+    current().and_then(|dispatch| dispatch.block_assets(name))
+}
+
 /// Whether any extension's block hooks name a block: the hooked blocks
 /// algorithm has nothing to do on a thread with no dispatcher.
 pub fn has_block_hooks() -> bool {
@@ -506,6 +556,12 @@ pub fn render_widget(id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {
 /// taxonomy IDs `tt_ids`: whether it ran.
 pub fn term_count(taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
     current().is_some_and(|dispatch| dispatch.term_count(taxonomy, callback, tt_ids))
+}
+
+/// The `wp_die()` an extension's callback ended the request with, taken:
+/// its message, title and status.
+pub fn died() -> Option<(String, String, u16)> {
+    current().and_then(|dispatch| dispatch.died())
 }
 
 /// `has_filter( $hook )` of the extensions' callbacks.

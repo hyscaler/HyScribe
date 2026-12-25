@@ -260,8 +260,7 @@ fn the_background_follows_the_site_s_scheme_and_hashes_hex() {
 fn the_background_url_takes_the_request_s_scheme() {
     let plain = site(&[]);
     let secure = site(&[("home", b"https://example.test")]);
-    let scheme =
-        |site: &Options, url: &[u8]| String::from_utf8(scheme_of(site, url.to_vec())).unwrap();
+    let scheme = |site: &Options, url: &[u8]| String::from_utf8(set_url_scheme(site, url)).unwrap();
     assert_eq!(
         scheme(&plain, b"https://x.test/a.png"),
         "http://x.test/a.png"

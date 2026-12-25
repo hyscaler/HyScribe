@@ -110,7 +110,7 @@ pub(super) fn lost_password(
         Ok(Ok(_)) if fatal => return ((StatusCode::NOT_IMPLEMENTED, Vec::new()), Vec::new()),
         Ok(Ok(key)) => key,
         Ok(Err(refusal)) => {
-            let refused = Some((refusal.code, refusal.message));
+            let refused = Some((refusal.code, refusal.message.as_str()));
             let page = lost_password_page(reads, request, action, refused);
             return ((StatusCode::OK, page), Vec::new());
         }

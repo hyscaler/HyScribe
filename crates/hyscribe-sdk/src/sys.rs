@@ -385,6 +385,22 @@ pub mod content {
             state.post_statuses.push((name.into(), args.into()));
         })
     }
+
+    pub fn add_post_type_support(post_type: &str, feature: &str) -> Result<(), SdkError> {
+        registering("content.add-post-type-support", |state| {
+            state
+                .type_supports
+                .push((post_type.into(), feature.into(), true));
+        })
+    }
+
+    pub fn remove_post_type_support(post_type: &str, feature: &str) -> Result<(), SdkError> {
+        registering("content.remove-post-type-support", |state| {
+            state
+                .type_supports
+                .push((post_type.into(), feature.into(), false));
+        })
+    }
 }
 
 pub mod query {
@@ -1342,7 +1358,7 @@ pub mod admin {
 
     use super::types::SdkError;
     use super::{failing, live, registering};
-    use crate::test::{BarNode, Field, Section, Setting, Widget, with};
+    use crate::test::{BarNode, Field, HelpTab, MetaBox, Section, Setting, Widget, with};
 
     /// `page`.
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1440,6 +1456,59 @@ pub mod admin {
                 context: context.into(),
                 priority: priority.into(),
             });
+        })
+    }
+
+    pub fn add_meta_box(
+        id: &str,
+        title: &str,
+        callback: u32,
+        screens: &[String],
+        context: &str,
+        priority: &str,
+    ) -> Result<(), SdkError> {
+        with(|state| {
+            failing(state, "admin.add-meta-box").map(|()| {
+                state.meta_boxes.push(MetaBox {
+                    id: id.into(),
+                    title: title.into(),
+                    callback,
+                    screens: screens.to_vec(),
+                    context: context.into(),
+                    priority: priority.into(),
+                });
+            })
+        })
+    }
+
+    pub fn remove_meta_box(id: &str, screens: &[String], context: &str) -> Result<(), SdkError> {
+        with(|state| {
+            failing(state, "admin.remove-meta-box").map(|()| {
+                let removed = (id.into(), screens.to_vec(), context.into());
+                state.removed_meta_boxes.push(removed);
+            })
+        })
+    }
+
+    pub fn add_help_tab(
+        id: &str,
+        title: &str,
+        content: &str,
+        priority: i32,
+    ) -> Result<(), SdkError> {
+        live("admin.add-help-tab", |state| {
+            state.help_tabs.push(HelpTab {
+                id: id.into(),
+                title: title.into(),
+                content: content.into(),
+                priority,
+            });
+        })
+    }
+
+    pub fn set_help_sidebar(content: &str) -> Result<(), SdkError> {
+        live("admin.set-help-sidebar", |state| {
+            state.help_sidebar = Some(content.into());
         })
     }
 

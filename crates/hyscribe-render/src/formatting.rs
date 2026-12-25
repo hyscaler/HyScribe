@@ -10,7 +10,9 @@
 //! `\s` and `\b`). Each pass is linear in the input: no scan restarts from
 //! a position an earlier failed scan already covered.
 
-use hyscribe_phpser::{Value, rawurlencode, urldecode};
+use hyscribe_phpser::{Value, php_trim, rawurlencode, urldecode};
+
+use crate::site::Site;
 
 /// The shortcodes WordPress core registers, in registration order.
 pub const CORE_SHORTCODE_TAGS: [&[u8]; 7] = [
@@ -387,6 +389,30 @@ pub(crate) fn sprintf(format: &[u8], args: &[&[u8]]) -> Option<Vec<u8>> {
     }
 }
 
+/// `set_url_scheme( $url )`: `url`, trimmed, with `scheme` in place of the
+/// word characters before its `://`, a `//` one gaining it.
+pub(crate) fn with_scheme(url: &[u8], scheme: &[u8]) -> Vec<u8> {
+    let url = php_trim(url);
+    let url = url
+        .strip_prefix(b"//")
+        .map_or(url.to_vec(), |rest| [b"http://", rest].concat());
+    let named = url.windows(3).position(|w| w == b"://").filter(|at| {
+        let (name, _) = url.split_at(*at);
+        !name.is_empty() && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    });
+    match named {
+        Some(at) => [scheme, url.split_at(at).1].concat(),
+        None => url,
+    }
+}
+
+/// `set_url_scheme( $url )` for the request: `http` unless the site's home
+/// URL is on HTTPS.
+pub(crate) fn set_url_scheme(site: &dyn Site, url: &[u8]) -> Vec<u8> {
+    let secure = site.home_url().starts_with(b"https:");
+    with_scheme(url, if secure { b"https" } else { b"http" })
+}
+
 /// `untrailingslashit()`.
 pub(crate) fn untrailingslashit(url: &[u8]) -> &[u8] {
     let slashes = url
@@ -449,7 +475,7 @@ fn replaced(s: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// `explode()`.
-fn explode<'a>(s: &'a [u8], separator: &[u8]) -> Vec<&'a [u8]> {
+pub(crate) fn explode<'a>(s: &'a [u8], separator: &[u8]) -> Vec<&'a [u8]> {
     let mut parts = Vec::new();
     let mut from = 0;
     // Every round but the last consumes a separator.

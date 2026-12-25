@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::sync::{Arc, Mutex};
+
+use hyscribe_model::hooks::{Dispatch, scoped};
+use hyscribe_phpser::{Value, json_encode};
 use hyscribe_testkit::unhex;
 
 use crate::fixture::DefaultInstall;
@@ -125,5 +129,80 @@ fn current_url_uses_the_home_origin() {
             origin.replace(':', "%3A").replace('/', "%2F")
         );
         assert!(html.contains(&expected), "{html}");
+    }
+}
+
+/// Marks each part of the form and keeps the arguments it was handed.
+struct Parts(Mutex<Vec<(String, Vec<Value>)>>);
+
+impl Dispatch for Parts {
+    fn attached(&self, hook: &str) -> bool {
+        hook.starts_with("login_form_")
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        self.0.lock().unwrap().push((hook.into(), args.to_vec()));
+        let mut text = value.to_php_string();
+        text.extend(format!("<!--ext-{hook}-->").bytes());
+        Value::String(text)
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The marks and the names of the inputs of `html`, in order.
+fn parts(html: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (at, _) in html.match_indices('<') {
+        let rest = html.get(at..).unwrap();
+        if rest.starts_with("<!--ext-") {
+            found.push(rest.split_inclusive("-->").next().unwrap().to_string());
+        } else if rest.starts_with("<form") {
+            found.push("form".into());
+        } else if rest.starts_with("</form>") {
+            found.push("/form".into());
+        } else if rest.starts_with("<input") {
+            let tag = rest.split('>').next().unwrap();
+            let name = tag.split_once(" name=\"").unwrap().1;
+            found.push(format!("input:{}", name.split('"').next().unwrap()));
+        }
+    }
+    found
+}
+
+/// The three filters of `wp_login_form()` print where PHP prints them,
+/// with the arguments PHP hands them (`reference/form-checks/golden.sh`).
+#[test]
+fn the_login_form_s_parts_are_php_s() {
+    let golden = include_str!("../../../tests/golden/login-form.tsv");
+    let mut rows = golden.lines().map(|line| line.split_once('\t').unwrap());
+    let (_, php_args) = rows.next().unwrap();
+    let (_, php_form) = rows.next().unwrap();
+    let php_form = String::from_utf8(unhex(php_form)).unwrap();
+    let theme = twentytwentyfive();
+    let site = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let request = Request {
+        uri: b"/x".to_vec(),
+        ..Request::default()
+    };
+    let parts_seen = Arc::new(Parts(Mutex::new(Vec::new())));
+    let dispatch: Arc<dyn Dispatch> = parts_seen.clone();
+    let html = scoped(&dispatch, || {
+        Renderer::new(&theme, &site, &request)
+            .render(b"<!-- wp:loginout {\"displayLoginAsForm\":true} /-->")
+    });
+    let html = String::from_utf8(html).unwrap();
+    assert_eq!(parts(&html), parts(&php_form), "{html}");
+    let seen = parts_seen.0.lock().unwrap();
+    let hooks: Vec<&str> = seen.iter().map(|(hook, _)| hook.as_str()).collect();
+    assert_eq!(
+        hooks,
+        ["login_form_top", "login_form_middle", "login_form_bottom"]
+    );
+    for (hook, args) in seen.iter() {
+        let json = String::from_utf8(json_encode(&args[0]).unwrap()).unwrap();
+        assert_eq!(json, php_args, "{hook}");
     }
 }

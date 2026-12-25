@@ -622,3 +622,21 @@ fn only_a_singular_request_without_a_cpage_has_one_set() {
         assert_eq!(page, expected, "{singular} {vars}");
     }
 }
+
+/// The `cpage` query var as the previous comments link reads it with no
+/// comments set up: its number, 0 for none.
+#[test]
+fn the_requests_cpage_is_read_as_it_is() {
+    let site = linked_site(b"page_comments=1&comments_per_page=2", Vec::new());
+    let theme = twentytwentyfive();
+    for (vars, expected) in [("", 0), ("cpage=3", 3), ("cpage=", 0), ("cpage=x", 0)] {
+        let request = Request {
+            singular: true,
+            vars: parse_str(vars.as_bytes()),
+            ..Request::default()
+        };
+        let renderer = Renderer::new(&theme, &site, &request);
+        let page = crate::core_blocks::request_cpage(&renderer.context);
+        assert_eq!(page, expected, "{vars}");
+    }
+}

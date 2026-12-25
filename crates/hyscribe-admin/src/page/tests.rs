@@ -235,6 +235,12 @@ fn render(site: &Fake, page: &Page) -> String {
     admin_page(site, page, &Browser::default()).unwrap()
 }
 
+/// A site with no extension theme gives the block editor no styles of one.
+#[test]
+fn no_extension_theme_adds_no_editor_styles() {
+    assert!(site().extension_editor_styles().is_empty());
+}
+
 #[test]
 fn a_scheme_without_a_stylesheet() {
     let site = Fake {

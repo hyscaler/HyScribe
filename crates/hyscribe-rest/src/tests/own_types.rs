@@ -1228,7 +1228,8 @@ fn a_request_reads_the_registrations_once() {
     for route in routes {
         let before = reads();
         assert_eq!(ask(&site, "administrator", "GET", route).status, 200);
-        assert_eq!(reads() - before, 1, "{route}");
+        // One more is `within()`'s, which makes the request's dispatcher.
+        assert_eq!(reads() - before, 2, "{route}");
     }
 }
 

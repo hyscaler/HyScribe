@@ -761,13 +761,3 @@ fn taxonomy_labels(name: &str, args: &Value, hierarchical: bool) -> Vec<(Key, Va
     }
     labels
 }
-
-/// `caps` taught the capabilities of the post types an extension
-/// registered, which `map_meta_cap()` reads for their posts.
-pub fn register_caps(caps: &mut hyscribe_auth::caps::User, registered: &[crate::Registered]) {
-    for item in registered {
-        if let crate::Registered::PostType { name, args } = item {
-            caps.register_post_type(name, hyscribe_auth::caps::TypeCaps::registered(args));
-        }
-    }
-}

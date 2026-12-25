@@ -8,18 +8,20 @@ use hyscribe_kses::esc_attr;
 
 use crate::list_table::wp_nonce_field;
 use crate::menu::Screen;
-use crate::page::{Page, PageSite, Request, admin_page};
+use crate::page::{HelpTab, Page, PageSite, Request, admin_page};
 
 /// The page asked as `page` under `pagenow`, with the post type `typenow` of
 /// the menu it is under if any, whose hook is `hook`: `title`
 /// its page title, `head` what the admin header prints before the page
 /// (`options-head.php`'s notices under Settings), `printed` what its
-/// callback printed; `None` when
+/// callback printed, `help` the Help panel's tabs and sidebar its
+/// `load-{$page_hook}` callbacks set (SDK 0.10); `None` when
 /// `user_can_access_admin_page()` turns the user away.
 pub fn extension_page(
     site: &dyn PageSite,
     (pagenow, typenow, page, hook): (&str, &str, &str, &str),
     (title, head, printed): (&str, &str, &[u8]),
+    (help, sidebar): (&[HelpTab], &str),
     request: &Request,
 ) -> Option<String> {
     let content = format!("{head}{}", String::from_utf8_lossy(printed));
@@ -34,8 +36,8 @@ pub fn extension_page(
         },
         id: hook,
         title,
-        help: &[],
-        sidebar: "",
+        help,
+        sidebar,
         screen_options: "",
         styles: &[],
         scripts: &[],

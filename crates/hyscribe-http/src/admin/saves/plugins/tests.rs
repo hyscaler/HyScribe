@@ -5053,6 +5053,190 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
     }
 }
 
+/// `reference/plugins/block-assets-golden.sh`'s rows of `kind`: the path
+/// and what PHP printed there.
+fn php_block_assets(kind: &str) -> Vec<(String, String)> {
+    let golden = include_str!("../../../../tests/golden/extension-block-assets.tsv");
+    let rows = golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>());
+    let unhex = |hex: &str| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+    let rows = rows.filter(|row| row[0] == kind);
+    rows.map(|row| (row[1].to_string(), unhex(row[2])))
+        .collect()
+}
+
+/// The head's stylesheets, as `block-assets-golden.sh` keeps them: links
+/// whole, style tags by their opening tag, those of the plugin with their
+/// contents.
+fn block_style_tags(page: &str) -> String {
+    let mut found = Vec::new();
+    let mut rest = page;
+    loop {
+        let starts = ["<link rel='stylesheet'", "<style", "</head>"];
+        let next = starts.iter().filter_map(|start| rest.find(start)).min();
+        let Some(at) = next else { break };
+        let tail = rest.get(at..).unwrap();
+        let tag = if tail.starts_with("<style") {
+            let open = tail.get(..=tail.find('>').unwrap()).unwrap();
+            let ours = open.contains("ext-ba") || open.contains("hyscribe-test");
+            let whole = tail.get(..tail.find("</style>").unwrap() + 8).unwrap();
+            if ours { whole } else { open }
+        } else {
+            tail.get(..=tail.find('>').unwrap()).unwrap()
+        };
+        found.push(tag);
+        rest = tail.get(tag.len()..).unwrap();
+        if tag == "</head>" {
+            break;
+        }
+    }
+    found.join("\n")
+}
+
+/// The plugin's script tags of `page`, in order, a line each.
+fn block_script_tags(page: &str) -> String {
+    let mut found = Vec::new();
+    let mut rest = page;
+    while let Some(at) = rest.find("<script") {
+        let tail = rest.get(at..).unwrap();
+        let tag = tail.get(..=tail.find('>').unwrap()).unwrap();
+        if tag.contains("ext-ba") || tag.contains("hyscribe-test") {
+            found.push(tag);
+        }
+        rest = tail.get(tag.len()..).unwrap();
+    }
+    found.join("\n")
+}
+
+/// The markup of the plugin's block and of what `pre_render_block` answered
+/// in `page`, in order, a line each.
+fn block_spans(page: &str) -> String {
+    let mut found = Vec::new();
+    let mut rest = page;
+    loop {
+        let starts = ["<div class=\"ext-ba\">", "<p class=\"ext-pre\">"];
+        let next = starts.iter().filter_map(|start| rest.find(start)).min();
+        let Some(at) = next else { break };
+        let tail = rest.get(at..).unwrap();
+        let close = if tail.starts_with("<div") {
+            "</div>"
+        } else {
+            "</p>"
+        };
+        let end = tail.find(close).unwrap() + close.len();
+        found.push(tail.get(..end).unwrap());
+        rest = tail.get(end..).unwrap();
+    }
+    found.join("\n")
+}
+
+/// A block type's own stylesheets, script and module, and the callbacks on
+/// `enqueue_block_assets` and `pre_render_block`, as PHP prints them with
+/// the plugin it stands in for: only where the block is on the page, small
+/// styles inlined, the block library's styles first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_block_s_assets_and_the_block_hooks_reach_page_views() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let content = include_str!("../../../../../../reference/plugins/block-assets.sql");
+    raw_sql(&config, content).await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let folder = plugins.path().join("hyscribe-test");
+    let files = [
+        (
+            "blocks/assets/block.json",
+            include_str!(
+                "../../../../../../reference/plugins/hyscribe-test/blocks/assets/block.json"
+            ),
+        ),
+        (
+            "public/blocks/assets/style.css",
+            include_str!(
+                "../../../../../../reference/plugins/hyscribe-test/blocks/assets/style.css"
+            ),
+        ),
+        (
+            "public/blocks/assets/second.css",
+            include_str!(
+                "../../../../../../reference/plugins/hyscribe-test/blocks/assets/second.css"
+            ),
+        ),
+        (
+            "public/blocks/assets/view.js",
+            include_str!("../../../../../../reference/plugins/hyscribe-test/blocks/assets/view.js"),
+        ),
+        (
+            "public/blocks/assets/view.mjs",
+            include_str!(
+                "../../../../../../reference/plugins/hyscribe-test/blocks/assets/view.mjs"
+            ),
+        ),
+        (
+            "public/css/ba-common.css",
+            include_str!("../../../../../../reference/plugins/hyscribe-test/css/ba-common.css"),
+        ),
+        (
+            "public/css/ba-small.css",
+            include_str!("../../../../../../reference/plugins/hyscribe-test/css/ba-small.css"),
+        ),
+        (
+            "public/css/ba-late.css",
+            include_str!("../../../../../../reference/plugins/hyscribe-test/css/ba-late.css"),
+        ),
+        (
+            "public/js/ba.js",
+            include_str!("../../../../../../reference/plugins/hyscribe-test/js/ba.js"),
+        ),
+    ];
+    for (name, text) in files {
+        let at = folder.join(name);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut write = writer.begin().await.unwrap();
+    let state = Value::String(b"blockassets".to_vec());
+    update_option(&mut write, "ext_hooks", &state, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let mut pages = 0;
+    for (path, php) in php_block_assets("styles") {
+        let page = page_of(live(&site, &path, "").await).await;
+        // The golden ends each tag with a newline.
+        let ours = format!("{}\n", block_style_tags(&page));
+        assert_eq!(ours, php, "styles of {path}");
+        let scripts = php_block_assets("scripts");
+        let php_scripts = scripts.iter().find(|(known, _)| *known == path).unwrap();
+        assert_eq!(block_script_tags(&page), php_scripts.1, "scripts of {path}");
+        let spans = php_block_assets("spans");
+        let php_spans = spans.iter().find(|(known, _)| *known == path).unwrap();
+        assert_eq!(block_spans(&page), php_spans.1, "spans of {path}");
+        pages += 1;
+    }
+    assert_eq!(pages, 6);
+}
+
 /// The delta golden's `SHOW CREATE TABLE` of the test extension's table, as
 /// the plugin it stands in for makes it with PHP's `dbDelta()`, over the
 /// fixture's engine.
@@ -5864,14 +6048,17 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
 }
 
 mod accounts;
+mod boxes;
 /// API clients with WooCommerce's REST API keys, against PHP's.
 mod clients;
 /// The cookies and headers extensions send and read, against PHP's, and
 /// what the page cache keeps of them.
 mod downloads;
 mod duplicates;
+mod form_checks;
 mod headers;
 mod lists;
+mod own_caps;
 mod terms;
 
 /// The Users screen's hooks and the `illegal_user_logins` filter of the test

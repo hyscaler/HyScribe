@@ -85,25 +85,35 @@ const ROLES: [(&str, u64); 5] = [
     ("subscriber", 704),
 ];
 
-impl CapabilityData for Oracle {
-    fn own_taxonomy_caps(&self, taxonomy: &str) -> Option<hyscribe_auth::caps::OwnCaps> {
-        let args = self.registered.iter().find_map(|item| match item {
-            Registered::Taxonomy { name, args, .. } if name == taxonomy => Some(args),
-            _ => None,
-        })?;
-        let cap = |name: &str, default: &str| {
-            args.get_path(&["capabilities", name])
-                .map_or(default.into(), |cap| {
-                    String::from_utf8_lossy(&cap.to_php_string()).into_owned()
-                })
-        };
-        Some(hyscribe_auth::caps::OwnCaps {
-            manage_terms: cap("manage_terms", "manage_categories"),
-            edit_terms: cap("edit_terms", "manage_categories"),
-            delete_terms: cap("delete_terms", "manage_categories"),
-            assign_terms: cap("assign_terms", "edit_posts"),
-        })
+/// What `run` gives in a request of `site`'s extensions, whose types its
+/// capability checks read from the request as the host's do.
+fn within<R>(site: &dyn Site, run: impl FnOnce() -> R) -> R {
+    let (mut types, mut taxonomies) = (Vec::new(), Vec::new());
+    for item in site.registered() {
+        match item {
+            Registered::PostType { name, args } => types.push((name, args)),
+            Registered::Taxonomy { name, args, .. } => taxonomies.push((name, args)),
+        }
     }
+    if types.is_empty() && taxonomies.is_empty() {
+        return run();
+    }
+    hyscribe_model::hooks::scoped(&hyscribe_testkit::hooks::registered(types, taxonomies), run)
+}
+
+fn serve(site: &dyn Site, request: &Request) -> Served {
+    within(site, || crate::serve(site, request))
+}
+
+fn answer(site: &dyn Site, request: &Request) -> Answer {
+    within(site, || crate::answer(site, request))
+}
+
+fn written(site: &dyn Site, request: &Request, pending: Pending, outcome: Outcome) -> Answer {
+    within(site, || crate::written(site, request, pending, outcome))
+}
+
+impl CapabilityData for Oracle {
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         self.content.options.get(name).cloned()
     }
@@ -188,9 +198,7 @@ impl Site for Oracle {
         if user == 0 {
             return cap == "exist";
         }
-        let mut caps = Capabilities::load(self, "wp_", user);
-        crate::register_caps(&mut caps, &self.registered);
-        caps.has_cap(self, cap, args)
+        Capabilities::load(self, "wp_", user).has_cap(self, cap, args)
     }
     fn terms(&self, query: &TermQuery) -> Vec<Term> {
         self.content.terms(query)

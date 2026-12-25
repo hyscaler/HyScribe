@@ -770,6 +770,7 @@ fn a_dispatcher_runs_no_blocks_by_default() {
     assert!(bare.block_type("ext/card").is_none());
     assert!(bare.block_hooks().is_empty());
     assert!(bare.widget_type("ext_widget").is_none());
+    assert!(bare.post_types().is_empty() && bare.taxonomies().is_empty());
     assert!(
         bare.render_widget("ext_widget", [Value::Null, Value::Null])
             .is_none()
@@ -811,6 +812,14 @@ impl Dispatch for Blocks {
         (name == "ext/card").then(|| args[1].clone())
     }
 
+    fn post_types(&self) -> Vec<(String, Value)> {
+        vec![("ext_ticket".into(), Value::Int(1))]
+    }
+
+    fn taxonomies(&self) -> Vec<(String, Value)> {
+        vec![("ext_kind".into(), Value::Int(2))]
+    }
+
     fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
         (id_base == "ext_widget").then(|| ExtWidget {
             id_base: id_base.into(),
@@ -830,6 +839,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
     assert!(block_type("ext/card").is_none() && block_hooks().is_empty());
     assert!(render_block("ext/card", [Value::Null, Value::Null, Value::Null]).is_none());
     assert!(widget_type("ext_widget").is_none());
+    assert!(post_types().is_empty() && taxonomies().is_empty());
     assert!(render_widget("ext_widget", [Value::Null, Value::Null]).is_none());
     let dispatch: Arc<dyn Dispatch> = Arc::new(Blocks);
     scoped(&dispatch, || {
@@ -852,6 +862,8 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
             Some("widget_ext".into())
         );
         assert!(widget_type("other").is_none());
+        assert_eq!(post_types(), [("ext_ticket".into(), Value::Int(1))]);
+        assert_eq!(taxonomies(), [("ext_kind".into(), Value::Int(2))]);
         let both = [Value::Null, Value::Null];
         assert_eq!(
             render_widget("ext_widget", both.clone()),
@@ -1077,4 +1089,31 @@ fn a_comment_list_callback_is_answered_only_by_a_dispatcher_with_a_theme() {
     scoped(&dispatcher, || {
         assert_eq!(theme_callback(1, "wp_list_comments", &args), None);
     });
+}
+
+/// What an extension's `wp_die()` ended the request with is handed over by
+/// a dispatcher that kept it, and is none without one or for any other.
+#[test]
+fn a_refusal_is_taken_from_a_dispatcher_that_kept_it() {
+    struct Died;
+    impl Dispatch for Died {
+        fn attached(&self, _: &str) -> bool {
+            true
+        }
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+        fn died(&self) -> Option<(String, String, u16)> {
+            Some(("No.".into(), "Title".into(), 403))
+        }
+    }
+    assert_eq!(died(), None);
+    let plain: Arc<dyn Dispatch> = Arc::new(Counting(Mutex::new(Vec::new())));
+    assert_eq!(scoped(&plain, died), None);
+    let kept: Arc<dyn Dispatch> = Arc::new(Died);
+    assert_eq!(
+        scoped(&kept, died),
+        Some(("No.".into(), "Title".into(), 403))
+    );
 }

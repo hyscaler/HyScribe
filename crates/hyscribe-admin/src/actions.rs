@@ -7,7 +7,7 @@
 //! answered `501` when it has none, as is one whose next step is not ported.
 
 use hyscribe_auth::caps::{
-    CapPost, CapabilityData, post_type_exists, taxonomy_cap, taxonomy_cap_of,
+    CapPost, CapabilityData, own_taxonomy_caps, post_type_exists, taxonomy_cap, taxonomy_cap_of,
 };
 use hyscribe_kses::{esc_html, esc_url, esc_url_raw, sanitize_key};
 use hyscribe_model::hooks::apply_filters;
@@ -578,16 +578,27 @@ fn post_action(site: &dyn ActionSite, asked: &Asked, post: bool) -> Option<Check
         body: Body::Page(title, message.into()),
     };
     let (get_id, post_id) = (asked.get("post"), asked.post("post_ID"));
-    if let (Some(get_id), Some(post_id)) = (get_id, post_id)
-        && get_id.to_int() != post_id.to_int()
-    {
-        return Some(Err(mismatch("A post ID mismatch has been detected.")));
-    }
+    let differ =
+        matches!((get_id, post_id), (Some(get), Some(post)) if get.to_int() != post.to_int());
     let id = get_id.or(post_id).map_or(0, Value::to_int);
     let found = u64::try_from(id)
         .ok()
         .filter(|&id| id != 0)
         .and_then(|id| site.post(id));
+    // `WP_Screen::get()` asks `use_block_editor_for_post()` first, which
+    // checks the meta box loader's nonce for a post it is not told to leave
+    // to an extension's editor, before `post.php`'s own checks.
+    if !differ
+        && asked.get("meta-box-loader").is_some()
+        && found.is_some()
+        && !crate::editor::replaced(u64::try_from(id).unwrap_or_default())
+        && let Err(refused) = admin_referer(site, asked, "meta-box-loader", "meta-box-loader-nonce")
+    {
+        return Some(Err(refused));
+    }
+    if differ {
+        return Some(Err(mismatch("A post ID mismatch has been detected.")));
+    }
     let given_type = asked.post("post_type");
     if let (Some(given), Some(found)) = (given_type, &found)
         && given.as_bytes() != Some(found.post_type.as_bytes())
@@ -695,7 +706,7 @@ fn terms_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     // A taxonomy that is neither core's two nor an extension's has no screen.
     let manage = match taxonomy.as_deref() {
         Some(name @ ("category" | "post_tag")) => taxonomy_cap(name, "manage_terms"),
-        Some(name) => site.own_taxonomy_caps(name).map(|own| own.manage_terms),
+        Some(name) => own_taxonomy_caps(name).map(|own| own.manage_terms),
         None => None,
     };
     let Some(manage) = manage else {
@@ -710,7 +721,7 @@ fn terms_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
         // Adding and bulk deleting check the taxonomy's own capabilities, which
         // core's two map to `manage_terms`, checked above.
         b"add-tag" => admin_referer(site, asked, "add-tag", "_wpnonce_add-tag").and_then(|()| {
-            let may = taxonomy_cap_of(site, taxonomy.as_deref().unwrap_or_default(), "edit_terms")
+            let may = taxonomy_cap_of(taxonomy.as_deref().unwrap_or_default(), "edit_terms")
                 .is_some_and(|cap| site.current_user_can(&cap, &[]));
             if may {
                 Ok(())
@@ -732,7 +743,7 @@ fn terms_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
         }
         b"bulk-delete" => referer(site, asked, "bulk-tags").and_then(|()| {
             let name = taxonomy.as_deref().unwrap_or_default();
-            let may = taxonomy_cap_of(site, name, "delete_terms")
+            let may = taxonomy_cap_of(name, "delete_terms")
                 .is_some_and(|cap| site.current_user_can(&cap, &[]));
             if may {
                 Ok(())
@@ -1554,7 +1565,7 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
             let taxonomy = asked.post("taxonomy").filter(|t| !t.is_empty());
             let taxonomy = taxonomy.map_or(b"post_tag".to_vec(), Value::to_php_string);
             // An unknown taxonomy is a fatal error in PHP.
-            let cap = taxonomy_cap_of(site, &String::from_utf8_lossy(&taxonomy), "edit_terms");
+            let cap = taxonomy_cap_of(&String::from_utf8_lossy(&taxonomy), "edit_terms");
             cap.map_or(Ok(()), |cap| allowed(site.current_user_can(&cap, &[])))
         }
         "inline-save-tax" => {
@@ -1563,7 +1574,7 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
                 .post("taxonomy")
                 .and_then(Value::as_bytes)
                 .map(sanitize_key);
-            if taxonomy_cap_of(site, &taxonomy.unwrap_or_default(), "edit_terms").is_none() {
+            if taxonomy_cap_of(&taxonomy.unwrap_or_default(), "edit_terms").is_none() {
                 return Err(ajax(200, "0"));
             }
             let id = post_int(asked, "tax_ID");

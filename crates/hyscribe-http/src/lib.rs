@@ -1657,6 +1657,8 @@ async fn page(
         } else {
             Value::Array(Vec::new())
         };
+        let requested = uri.path_and_query().map_or("", |uri| uri.as_str());
+        extensions::hold_login_superglobals(&site, (&headers, &body, peer), (requested, post));
         let asked = login::Asked {
             post,
             query: uri.query().map(String::from),

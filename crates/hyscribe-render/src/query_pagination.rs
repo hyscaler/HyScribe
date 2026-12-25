@@ -319,20 +319,31 @@ fn string_key(key: &[u8]) -> Key {
 
 /// `get_pagenum_link( $page )`, escaped, pretty or plain.
 pub(crate) fn pagenum(site: &dyn Site, request: &Request, page: u64) -> Vec<u8> {
+    esc_url(&pagenum_raw(site, request, page))
+}
+
+/// [`pagenum`] before `esc_url()`: `$result` of `get_pagenum_link()`, which
+/// its filter and `sanitize_url()` take.
+pub(crate) fn pagenum_raw(site: &dyn Site, request: &Request, page: u64) -> Vec<u8> {
     let home = site.home_url();
     let structure = site.option("permalink_structure").unwrap_or_default();
     let structure = String::from_utf8_lossy(&structure);
     Permalinks::new(&structure, "", "")
         .pagenum_link(&String::from_utf8_lossy(&home), &request.uri, page)
         .map_or_else(
-            || pagenum_link(request, &home, page),
-            |link| esc_url(link.as_bytes()),
+            || pagenum_link_raw(request, &home, page),
+            String::into_bytes,
         )
 }
 
 /// `get_pagenum_link( $page )` with plain permalinks: the request without
 /// `paged`, on the home URL, with `paged` set past the first page.
 pub(crate) fn pagenum_link(request: &Request, home: &[u8], page: u64) -> Vec<u8> {
+    esc_url(&pagenum_link_raw(request, home, page))
+}
+
+/// [`pagenum_link`] before `esc_url()`.
+fn pagenum_link_raw(request: &Request, home: &[u8], page: u64) -> Vec<u8> {
     let uri = remove_query_arg(&[b"paged"], &request.uri);
     let path = home_path(home);
     let uri = uri
@@ -344,12 +355,11 @@ pub(crate) fn pagenum_link(request: &Request, home: &[u8], page: u64) -> Vec<u8>
     let mut base = home.strip_suffix(b"/").unwrap_or(home).to_vec();
     base.push(b'/');
     base.extend_from_slice(uri.get(start..).unwrap_or_default());
-    let url = if page > 1 {
+    if page > 1 {
         add_query_arg(&[(b"paged", Some(page.to_string().as_bytes()))], &base)
     } else {
         base
-    };
-    esc_url(&url)
+    }
 }
 
 /// The path of the home URL, `parse_url( home_url() )['path'] ?? ''`.
@@ -465,47 +475,82 @@ pub(crate) fn with_args(args: &[(Key, Value)], link: Vec<u8>) -> Vec<u8> {
     }
 }
 
+/// The page links one call may make, those of a theme's arguments too.
+pub(crate) const MAX_PAGE_LINKS: i64 = 100_000;
+
+/// What `paginate_links()` prints between the previous and next links.
+#[derive(Clone, Copy)]
+pub(crate) enum Step {
+    Page(i64),
+    Dots,
+}
+
+/// The numbers `paginate_links()` prints of `total` pages: `end` at both
+/// ends, `current` with `mid` either side unless it is 0, or all of them.
+/// Visits only what prints; `None` past [`MAX_PAGE_LINKS`].
+pub(crate) fn steps(
+    total: i64,
+    current: i64,
+    (end, mid, all): (i64, i64, bool),
+) -> Option<Vec<Step>> {
+    let near = match current {
+        0 => (1, 0),
+        _ => (current.saturating_sub(mid), current.saturating_add(mid)),
+    };
+    let first = if all { total } else { end };
+    let mut runs = [(1, first), near, (total.saturating_sub(end - 1), total)];
+    runs.sort_unstable();
+    let (mut steps, mut done, mut pages) = (Vec::new(), 0_i64, 0_i64);
+    for (from, to) in runs {
+        let to = to.min(total);
+        let from = from.max(done.saturating_add(1));
+        if from > to || to == done {
+            continue;
+        }
+        if from > done + 1 {
+            steps.push(Step::Dots);
+        }
+        pages = pages.saturating_add(to - from).saturating_add(1);
+        if pages > MAX_PAGE_LINKS {
+            return None;
+        }
+        steps.extend((from..=to).map(Step::Page));
+        done = to;
+    }
+    Some(steps)
+}
+
 /// `paginate_links()`'s page numbers, joined by new lines: page `current`
 /// marked, the first and last pages and `mid` either side of `current`
-/// linked to `href( n )`, dots for the gaps.
+/// linked to `href( n )`, dots for the gaps. A `mid` that would link more
+/// than [`MAX_PAGE_LINKS`] is taken as one that does not.
 pub(crate) fn page_numbers(
     total: u64,
     current: u64,
     mid: u64,
     href: impl Fn(u64) -> Vec<u8>,
 ) -> Vec<u8> {
-    let mut links: Vec<Vec<u8>> = Vec::new();
-    let mut dots = false;
-    for n in 1..=total {
-        if n == current {
-            let number = number_format(n);
-            links.push(
-                format!(
-                    "<span aria-current=\"page\" class=\"page-numbers current\">{number}</span>"
-                )
-                .into_bytes(),
-            );
-            dots = true;
-        } else if n <= 1
-            || (current > 0 && n + mid >= current && n <= current + mid)
-            || n > total - 1
-        {
-            links.push(
-                [
-                    b"<a class=\"page-numbers\" href=\"".as_slice(),
-                    &esc_url(&href(n)),
-                    b"\">",
-                    number_format(n).as_bytes(),
-                    b"</a>",
-                ]
-                .concat(),
-            );
-            dots = true;
-        } else if dots {
-            links.push(b"<span class=\"page-numbers dots\">&hellip;</span>".to_vec());
-            dots = false;
-        }
-    }
+    let whole = |number| i64::try_from(number).unwrap_or(i64::MAX);
+    let current = whole(current);
+    let sizes = (1, whole(mid).min(MAX_PAGE_LINKS / 3), false);
+    let steps = steps(whole(total), current, sizes).unwrap_or_default();
+    let link = |step: &Step| match *step {
+        Step::Page(n) if n == current => format!(
+            "<span aria-current=\"page\" class=\"page-numbers current\">{}</span>",
+            number_format(n)
+        )
+        .into_bytes(),
+        Step::Page(n) => [
+            b"<a class=\"page-numbers\" href=\"".as_slice(),
+            &esc_url(&href(n.unsigned_abs())),
+            b"\">",
+            number_format(n).as_bytes(),
+            b"</a>",
+        ]
+        .concat(),
+        Step::Dots => b"<span class=\"page-numbers dots\">&hellip;</span>".to_vec(),
+    };
+    let links: Vec<Vec<u8>> = steps.iter().map(link).collect();
     links.join(&b'\n')
 }
 

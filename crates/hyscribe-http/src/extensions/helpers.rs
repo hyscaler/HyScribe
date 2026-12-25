@@ -23,6 +23,7 @@ pub(super) const NAMES: &[&str] = &[
     "wpautop",
     "is_email",
     "number_format_i18n",
+    "wp_kses_allowed_html",
 ];
 
 /// `name( ...$args )` of [`NAMES`], text in and text out; `wp_kses()` takes

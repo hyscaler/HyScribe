@@ -30,8 +30,9 @@ pub fn is_plugin_inactive(plugin: &str) -> Result<bool, SdkError> {
     Ok(context::get("is_plugin_inactive", &[Value::from(plugin)])? == Value::Bool(true))
 }
 
-/// `wp_get_theme()`'s `Name`, `Version`, `TextDomain`, `Template` and
-/// `Stylesheet`, as JSON.
+/// `wp_get_theme()`'s `Name`, `Version`, `TextDomain`, `Template`,
+/// `Stylesheet`, `Author`, `AuthorURI`, `ThemeURI` and `Description`, as
+/// JSON.
 pub fn wp_get_theme() -> Result<Value, SdkError> {
     context::get("wp_get_theme", &[])
 }

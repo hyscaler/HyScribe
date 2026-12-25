@@ -400,8 +400,7 @@ pub(super) async fn guid(
         "publish" => true,
         "private" => {
             let caps = Caps::load(write, ctx.user, Some(id), ctx.constants).await?;
-            let caps = caps.with_types(vec![(post_type.name.clone(), post_type.caps.clone())]);
-            caps.can("read_post", &[Value::Int(id.cast_signed())])
+            caps.can_read((&post_type.name, &post_type.caps), id)
         }
         _ => false,
     };

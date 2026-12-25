@@ -1,0 +1,1 @@
+window.extBlockView = 1;

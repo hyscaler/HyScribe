@@ -102,6 +102,49 @@ fn with_read_headers(args: &[Value], reads: &dyn Fn(&str) -> bool) -> Vec<Value>
     args
 }
 
+impl Routes<'_> {
+    /// The extensions' callbacks run as `user`, with their capabilities.
+    fn act_as(&self, user: u64) {
+        let (site, handle, now) = (Arc::clone(&self.site), self.handle.clone(), self.now);
+        let can = move |cap: &str, args: &[Value]| {
+            crate::extensions::user_can((&site, handle.clone(), now), user, (cap, args))
+        };
+        self.running.viewer.set(user, Arc::new(can));
+        let token = if user == 0 { &[][..] } else { &self.token[..] };
+        self.running.viewer.session(token);
+    }
+
+    /// `wp_loaded`, which `wp-settings.php` fires before `WP::main()`, then
+    /// `parse_request`, whose callbacks before `rest_api_loaded()`'s run (the
+    /// rest never do: it answers), then `rest_api_init`, which creating the
+    /// server fires, as the cookie's user: the response when a callback
+    /// ended the request. Nothing runs where no extension hooks any.
+    fn started(&self, user: u64, get: &[(Key, Value)], headers: &HeaderMap) -> Option<Response> {
+        let request = &self.running.request;
+        let hooks = ["wp_loaded", "parse_request", "rest_api_init"];
+        if !hooks.iter().any(|hook| request.attached(hook)) {
+            return None;
+        }
+        self.act_as(user);
+        let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+        let query = get.iter().filter_map(|(name, value)| match value {
+            Value::String(value) => Some((text(name.to_php_string()), text(value.clone()))),
+            _ => None,
+        });
+        let added = crate::front::query_vars(&self.site);
+        crate::front::set_query_vars(&self.site, &query.collect(), &added);
+        let before_rest = (i32::MIN, 9);
+        let ended = crate::front::ended(&self.site, "wp_loaded", headers);
+        let ended = ended.or_else(|| {
+            crate::front::ended_between(&self.site, "parse_request", before_rest, headers)
+        });
+        if ended.is_none() {
+            crate::front::fire(&self.site, "rest_api_init", (i32::MIN, i32::MAX));
+        }
+        ended
+    }
+}
+
 impl hyscribe_rest::Plugins for Routes<'_> {
     fn routes(&self) -> Vec<hyscribe_rest::PluginRoute> {
         let routes = self.running.request.routes().into_iter();
@@ -134,13 +177,7 @@ impl hyscribe_rest::Plugins for Routes<'_> {
         args: &[Value],
         user: u64,
     ) -> Option<Value> {
-        let (site, handle, now) = (Arc::clone(&self.site), self.handle.clone(), self.now);
-        let can = move |cap: &str, args: &[Value]| {
-            crate::extensions::user_can((&site, handle.clone(), now), user, (cap, args))
-        };
-        self.running.viewer.set(user, Arc::new(can));
-        let token = if user == 0 { &[][..] } else { &self.token[..] };
-        self.running.viewer.session(token);
+        self.act_as(user);
         let grants = self.running.request.grants(route.place.0);
         let args = with_read_headers(args, &|name| {
             grants.is_some_and(|grants| grants.reads(name))
@@ -220,22 +257,20 @@ impl hyscribe_rest::Site for Rest<'_> {
     }
 
     fn can(&self, user: u64, cap: &str, args: &[Value]) -> bool {
-        let load = |user| {
-            let mut caps = Capabilities::load(&self.reads, self.site.db.prefix(), user);
-            hyscribe_rest::register_caps(&mut caps, &self.registered());
-            caps
-        };
         // Another user's, such as a comment's author.
         if user != self.user && user != 0 {
-            return load(user).has_cap(&self.reads, cap, args);
+            let caps = Capabilities::load(&self.reads, self.site.db.prefix(), user);
+            return caps.has_cap(&self.reads, cap, args);
         }
+        let caps = || {
+            self.caps
+                .get_or_init(|| Capabilities::load(&self.reads, self.site.db.prefix(), self.user))
+        };
         // Everyone exists, a visitor too (`WP_User::has_cap()`).
         if user == 0 {
             return cap == "exist";
         }
-        self.caps
-            .get_or_init(|| load(self.user))
-            .has_cap(&self.reads, cap, args)
+        caps().has_cap(&self.reads, cap, args)
     }
 
     fn public_users(&self) -> bool {
@@ -461,6 +496,13 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
     };
     if let Some(running) = &site.running {
         running.superglobals.set(superglobals);
+    }
+    if let Some(ended) = rest
+        .plugins
+        .as_ref()
+        .and_then(|plugins| plugins.started(user, &get, &asked.headers))
+    {
+        return ended;
     }
     // Read as a form, which PHP has made of it.
     let content_type = match files.is_empty() {

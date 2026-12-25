@@ -8,16 +8,15 @@
 //! extension yet.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, sanitize_html_class};
-use hyscribe_model::Post;
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Value, add_query_values, parse_str, urlencode_deep};
 
 use super::tags::{key_name, paged};
 use super::{Classic, Scope, Unserved};
-use crate::core_blocks::{adjacent_post_link, number_format};
+use crate::core_blocks::number_format;
 use crate::formatting::{html_entity_decode, sprintf};
 use crate::permalinks::Permalinks;
-use crate::query_pagination::pagenum;
+use crate::query_pagination::{MAX_PAGE_LINKS, Step, pagenum, steps};
 use crate::template::replace;
 
 /// `_navigation_markup( $links, $css_class, $screen_reader_text, $aria_label )`.
@@ -160,25 +159,22 @@ impl Classic {
         ];
         let args = parsed(labelled(given).as_ref(), &defaults)?;
         let text = |name| arg(&args, name).to_php_string();
-        if !arg(&args, "excluded_terms").is_empty() {
-            return Err(Unserved);
-        }
-        let taxonomy = text("taxonomy");
-        let same = (!arg(&args, "in_same_term").is_empty()).then_some(&taxonomy[..]);
-        let post = self
-            .post(scope.request)
-            .cloned()
-            .unwrap_or_else(Post::default);
-        let context = &self.renderer(scope, &post).context;
-        let link = |format: &[u8], name, previous| {
-            adjacent_post_link(context, format, &text(name), previous, same)
+        let link = |format: &[u8], name: &str, previous| {
+            let given = [
+                Value::String(format.to_vec()),
+                arg(&args, name).clone(),
+                arg(&args, "in_same_term").clone(),
+                arg(&args, "excluded_terms").clone(),
+                arg(&args, "taxonomy").clone(),
+            ];
+            self.adjacent_link(scope, previous, &given)
         };
         let previous = link(
             b"<div class=\"nav-previous\">%link</div>",
             "prev_text",
             true,
-        );
-        let next = link(b"<div class=\"nav-next\">%link</div>", "next_text", false);
+        )?;
+        let next = link(b"<div class=\"nav-next\">%link</div>", "next_text", false)?;
         if previous.is_empty() && next.is_empty() {
             return Ok(Vec::new());
         }
@@ -249,7 +245,7 @@ pub(super) fn main_paging(scope: &Scope<'_>, args: &[(String, Value)]) -> Result
         (false, true) => b"page/%#%/",
         (false, false) => b"page/%#%",
     };
-    Ok(own_paging(
+    own_paging(
         args,
         query,
         (
@@ -258,7 +254,7 @@ pub(super) fn main_paging(scope: &Scope<'_>, args: &[(String, Value)]) -> Result
             request.max_pages as i64,
             paged(request).max(1) as i64,
         ),
-    ))
+    )
 }
 
 /// The address of the first page of the main query, without its query, and
@@ -277,21 +273,26 @@ pub(super) fn own_paging(
     args: &[(String, Value)],
     query: Option<Vec<u8>>,
     (base, format, total, current): (Vec<u8>, Vec<u8>, i64, i64),
-) -> Paging {
+) -> Result<Paging, Unserved> {
     let own = |name: &str| Some(arg(args, name)).filter(|value| **value != Value::Null);
     let base = own("base").map_or(base, Value::to_php_string);
     let format = own("format").map_or(format, Value::to_php_string);
+    // Each `%_%` of the base takes the whole format.
+    let places = base.windows(3).filter(|place| *place == b"%_%").count();
+    if places.saturating_mul(format.len()) > MAX_ADDRESS {
+        return Err(Unserved);
+    }
     let total = own("total").map_or(total, Value::to_int);
     let current = own("current").map_or(current, Value::to_int);
     let given = arg(args, "add_args").as_array().unwrap_or_default();
     let add_args = merged_args(query.as_deref(), (&base, &format), given);
-    Paging {
+    Ok(Paging {
         base,
         format,
         total,
         current,
         add_args,
-    }
+    })
 }
 
 /// `$args['add_args']` with the request's query on it, but for the
@@ -321,7 +322,18 @@ pub(super) fn merged_args(
     add_args
 }
 
-/// The links of `paginate_links( $args )` over `paging`.
+/// The bytes one call's links may take, and those of one link's address.
+const MAX_LINKS_BYTES: usize = 8 << 20;
+const MAX_ADDRESS: usize = 64 << 10;
+
+/// The arguments of `args` at any depth, each of which every link reads.
+fn weight(args: &[(Key, Value)]) -> usize {
+    let below = |value: &Value| value.as_array().map_or(0, weight);
+    args.iter().map(|(_, value)| 1 + below(value)).sum()
+}
+
+/// The links of `paginate_links( $args )` over `paging`, refused where they
+/// are more, longer or slower to make than a page can hold.
 pub(super) fn paginate_links(
     args: &[(String, Value)],
     paging: &Paging,
@@ -346,7 +358,7 @@ pub(super) fn paginate_links(
     let show_all = !arg(args, "show_all").is_empty();
     let prev_next = !arg(args, "prev_next").is_empty();
     let fragment = text("add_fragment");
-    let href = |n: i64, first: bool| {
+    let address = |n: i64, first: bool| {
         let link = replace(base, b"%_%", if first { b"" } else { format });
         let link = replace(&link, b"%#%", n.to_string().as_bytes());
         let mut link = if add_args.is_empty() {
@@ -355,8 +367,10 @@ pub(super) fn paginate_links(
             add_query_values(add_args, &link)
         };
         link.extend_from_slice(&fragment);
-        esc_url(&apply_filters("paginate_links", link, &[]))
+        link
     };
+    let href =
+        |n: i64, first: bool| esc_url(&apply_filters("paginate_links", address(n, first), &[]));
     let anchor = |class: &str, href: Vec<u8>, label: &[u8]| {
         let parts: [&[u8]; 5] = [
             b"<a class=\"",
@@ -370,27 +384,30 @@ pub(super) fn paginate_links(
     if total < 2 {
         return Ok(Vec::new());
     }
+    let steps = steps(total, current, (end_size, mid_size, show_all)).ok_or(Unserved)?;
+    let work = steps.len().saturating_mul(1 + weight(add_args));
+    let longest = address(total, false).len() + before.len() + after.len();
+    if work > MAX_PAGE_LINKS as usize || steps.len().saturating_mul(longest) > MAX_LINKS_BYTES {
+        return Err(Unserved);
+    }
     let mut links: Vec<Vec<u8>> = Vec::new();
     if prev_next && current > 1 {
         let href = href(current - 1, current == 2);
         links.push(anchor("prev page-numbers", href, &text("prev_text")));
     }
-    let mut dots = false;
-    for n in 1..=total {
+    for step in steps {
+        let Step::Page(n) = step else {
+            links.push(b"<span class=\"page-numbers dots\">&hellip;</span>".to_vec());
+            continue;
+        };
         let number = [&before[..], number_format(n).as_bytes(), &after].concat();
-        let near = current != 0 && n >= current - mid_size && n <= current + mid_size;
-        if n == current {
+        links.push(if n == current {
             let aria = esc_attr(&text("aria_current"));
             let span = format!("<span aria-current=\"{aria}\" class=\"page-numbers current\">");
-            links.push([span.as_bytes(), &number, b"</span>"].concat());
-            dots = true;
-        } else if show_all || n <= end_size || near || n > total - end_size {
-            links.push(anchor("page-numbers", href(n, n == 1), &number));
-            dots = true;
-        } else if dots && !show_all {
-            links.push(b"<span class=\"page-numbers dots\">&hellip;</span>".to_vec());
-            dots = false;
-        }
+            [span.as_bytes(), &number, b"</span>"].concat()
+        } else {
+            anchor("page-numbers", href(n, n == 1), &number)
+        });
     }
     if prev_next && current != 0 && current < total {
         let href = href(current + 1, false);

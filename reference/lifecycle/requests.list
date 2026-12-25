@@ -4,7 +4,9 @@
 # to log wp_loaded, wp and shutdown (ext_life): a page of each kind of main
 # query, the 404 page, a feed, an error that ends the request before wp, an
 # answer on parse_request and one on template_redirect, which end it later,
-# and a redirect on wp_loaded and one on wp, which end it there.
+# and a redirect on wp_loaded and one on wp, which end it there; REST routes,
+# where wp_loaded, parse_request (to the REST handler's priority) and
+# rest_api_init fire and the page's other hooks do not.
 plain	/?ext_life=1
 plain	/?ext_life=1&p=1
 plain	/?ext_life=1&p=99999
@@ -19,7 +21,14 @@ plain	/?ext_life=loaded&p=1
 plain	/?ext_life=wp
 plain	/?ext_life=wp&p=99999
 plain	/?ext_life=wp&ext_map=gone
+plain	/?rest_route=/wp/v2/types&ext_life=1
+plain	/?rest_route=/&ext_life=1
+plain	/?rest_route=/ext-none&ext_life=1
+plain	/?rest_route=/wp/v2/types&ext_life=1&a[]=1&ext_life2=x
+plain	/?rest_route=/wp/v2/types&ext_life=loaded
 plain	/?p=1
 pretty	/hello-world/?ext_life=1
 pretty	/ext-early?ext_life=1
 pretty	/hello-world/?ext_life=wp
+pretty	/wp-json/wp/v2/types?ext_life=1
+pretty	/wp-json/?ext_life=1

@@ -63,7 +63,6 @@ use response::{Response, RestError, object, text};
 
 pub use comments::supports_notes;
 pub use comments::write::CommentSave;
-pub use own_types::register_caps;
 pub use plugins::{PluginRoute, settable};
 pub use posts::write::{Edit, Modifier, Outcome, Plan, Save, Upload, Write};
 pub use request::is_json_media_type;

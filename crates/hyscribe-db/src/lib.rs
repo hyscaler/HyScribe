@@ -1226,9 +1226,10 @@ impl Db {
         post: &Post,
         previous: bool,
         terms: Option<(&str, &[u64])>,
+        excluded: &[u64],
         statuses: &[StatusFilter],
     ) -> Result<Option<Post>, DbError> {
-        let row = adjacent_sql(post, previous, terms, statuses)
+        let row = adjacent_sql(post, previous, terms, excluded, statuses)
             .optional(self)
             .await?;
         row.as_ref().map(crate::post).transpose()
@@ -2213,6 +2214,16 @@ impl Db {
         c.finish(found)
     }
 
+    /// `is_multi_author()`'s read: whether published posts have more than
+    /// one author.
+    pub async fn multi_author(&self) -> Result<bool, DbError> {
+        let sql = Sql::new(
+            "SELECT DISTINCT post_author FROM {prefix}posts \
+             WHERE post_type = 'post' AND post_status = 'publish' LIMIT 2",
+        );
+        Ok(rows_of(&sql.all(self).await?, "post_author")?.len() > 1)
+    }
+
     /// `get_calendar()`'s reads of the month `month` of `year`, which has
     /// `last_day` days: the published posts' months around it and its days.
     pub async fn calendar_month(
@@ -2331,11 +2342,13 @@ impl Db {
 }
 
 /// The statement [`Db::adjacent_post`] runs: `get_adjacent_post()`'s of the
-/// posts of `statuses`, selecting the whole row.
+/// posts of `statuses`, not in any of the terms `excluded` names, selecting
+/// the whole row.
 fn adjacent_sql(
     post: &Post,
     previous: bool,
     terms: Option<(&str, &[u64])>,
+    excluded: &[u64],
     statuses: &[StatusFilter],
 ) -> Sql {
     let mut sql = select_posts(" FROM {prefix}posts AS p");
@@ -2358,6 +2371,15 @@ fn adjacent_sql(
         sql.push(" AND tt.taxonomy = ? AND tt.term_id IN (");
         sql.bind(Bind::Text(taxonomy.to_string()));
         list(&mut sql, ids_or_none(ids));
+    }
+    if !excluded.is_empty() {
+        sql.push(
+            " AND p.ID NOT IN ( SELECT tr.object_id FROM {prefix}term_relationships tr \
+             LEFT JOIN {prefix}term_taxonomy tt ON (tr.term_taxonomy_id = tt.term_taxonomy_id) \
+             WHERE tt.term_id IN (",
+        );
+        list(&mut sql, excluded.iter().map(|id| Bind::Int(*id)));
+        sql.push(" )");
     }
     sql.push(" AND ");
     status_criteria(&mut sql, statuses);

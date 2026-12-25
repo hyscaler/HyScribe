@@ -22,9 +22,41 @@ struct Fixture {
     paths: &'static [(&'static str, &'static str, u64)],
     /// The logged in viewer.
     user: Option<crate::site::LoggedIn>,
+    /// What the blocks asked the extensions to enqueue: styles, scripts and
+    /// modules, a call each.
+    enqueued: std::sync::Mutex<Vec<[Vec<String>; 3]>>,
+    /// Whether published posts have more than one author.
+    multi: bool,
+    /// The term queries asked of the site, in order.
+    asked: std::sync::Mutex<Vec<hyscribe_model::TermQuery>>,
+    /// The term of a tag whose description a tag asks for: its ID and text.
+    tag: Option<(u64, &'static [u8])>,
 }
 
 impl Site for Fixture {
+    fn enqueue_extension_assets(&self, styles: &[String], scripts: &[String], modules: &[String]) {
+        let call = [styles.to_vec(), scripts.to_vec(), modules.to_vec()];
+        self.enqueued.lock().unwrap().push(call);
+    }
+
+    fn multi_author(&self) -> bool {
+        self.multi
+    }
+
+    fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
+        self.asked.lock().unwrap().push(query.clone());
+        Vec::new()
+    }
+
+    fn term(&self, id: u64, taxonomy: &str) -> Option<Term> {
+        let (own, text) = self.tag.filter(|(own, _)| *own == id)?;
+        (taxonomy == "post_tag").then(|| Term {
+            id: own,
+            description: text.to_vec(),
+            ..Term::default()
+        })
+    }
+
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         self.options.get(name).map(|value| value.to_vec())
     }
@@ -1107,6 +1139,55 @@ fn the_content_s_core_block_styles_are_kept_once() {
     );
 }
 
+/// What an extension's blocks enqueued as the content rendered goes to the
+/// extensions, once per kept renderer, and nothing is asked for when there
+/// is none.
+#[test]
+fn the_extensions_blocks_assets_are_handed_to_the_extensions() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let site = Fixture::default();
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    let mut classic = Classic::new(("t", "t"));
+    classic.kept(&renderer);
+    assert!(site.enqueued.lock().unwrap().is_empty());
+    renderer.assets.enqueue_style("wp-block-quote");
+    renderer.assets.enqueue_style("ext-style");
+    renderer.assets.enqueue_ext_script("ext-script");
+    renderer.assets.enqueue_module("@wordpress/interactivity");
+    renderer.assets.enqueue_module("ext-module");
+    classic.kept(&renderer);
+    // Any one kind of asset is enough to ask.
+    for (style, script, module, asked) in [
+        (true, false, false, 1),
+        (false, true, false, 1),
+        (false, false, true, 1),
+    ] {
+        let site = Fixture::default();
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        if style {
+            renderer.assets.enqueue_style("ext-style");
+        }
+        if script {
+            renderer.assets.enqueue_ext_script("ext-script");
+        }
+        if module {
+            renderer.assets.enqueue_module("ext-module");
+        }
+        Classic::new(("t", "t")).kept(&renderer);
+        assert_eq!(site.enqueued.lock().unwrap().len(), asked);
+    }
+    let call = |items: &[&str]| items.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        *site.enqueued.lock().unwrap(),
+        [[
+            call(&["ext-style"]),
+            call(&["ext-script"]),
+            call(&["ext-module"])
+        ]]
+    );
+}
+
 /// `is_single()`, `is_page()`, `is_category()` and `is_tag()` naming a post
 /// or a term, as `WP_Query` matches the queried object.
 #[test]
@@ -1262,6 +1343,17 @@ fn text_helpers_answer_and_refuse() {
         Some(Ok(text("a@b.co")))
     );
     assert_eq!(call("is_email", &[text("a")]), Some(Ok(Value::Bool(false))));
+    assert_eq!(
+        call("wp_kses_allowed_html", &[text("strip")]),
+        Some(Ok(Value::Array(Vec::new())))
+    );
+    assert!(
+        matches!(call("wp_kses_allowed_html", &[]), Some(Ok(Value::Array(tags))) if tags.len() == 14)
+    );
+    assert_eq!(
+        call("wp_kses_allowed_html", &[text("a"), text("b")]),
+        Some(Err(Unserved))
+    );
     let number =
         |value: Value, decimals: i64| call("number_format_i18n", &[value, Value::Int(decimals)]);
     assert_eq!(
@@ -1271,10 +1363,55 @@ fn text_helpers_answer_and_refuse() {
     assert_eq!(number(text("-12"), 0), Some(Ok(text("-12"))));
     assert_eq!(number(Value::Bool(true), 0), Some(Ok(text("1"))));
     assert_eq!(number(Value::Null, 0), Some(Ok(text("0"))));
-    assert_eq!(number(text("1.5"), 0), Some(Err(Unserved)));
-    assert_eq!(number(text(""), 0), Some(Err(Unserved)));
-    assert_eq!(number(text("99999999999999999999"), 0), Some(Err(Unserved)));
-    assert_eq!(number(Value::Array(Vec::new()), 0), Some(Err(Unserved)));
+    // A float rounds half away from zero on its shortest form, as
+    // `number_format()` does; a numeric string is read as PHP reads it.
+    let float = |f: f64| Value::Float(hyscribe_phpser::Float::from_f64(f));
+    let cases = [
+        (float(1234.5), 0, "1,235"),
+        (float(2.5), 0, "3"),
+        (float(0.5), 0, "1"),
+        (float(1.005), 2, "1.01"),
+        (float(-1234.567), 2, "-1,234.57"),
+        (float(-0.001), 2, "0.00"),
+        (float(999.999), 2, "1,000.00"),
+        (float(99.5), 0, "100"),
+        (float(7.0), 3, "7.000"),
+        (float(0.125), 5, "0.12500"),
+        (float(1.0e20), 0, "100,000,000,000,000,000,000"),
+        (text("1.5"), 0, "2"),
+        (text("1e3"), 1, "1,000.0"),
+        (
+            text("99999999999999999999"),
+            0,
+            "100,000,000,000,000,000,000",
+        ),
+    ];
+    for (value, decimals, shown) in cases {
+        assert_eq!(
+            number(value.clone(), decimals),
+            Some(Ok(text(shown))),
+            "{value:?}"
+        );
+    }
+    // The most decimals asked for is capped.
+    let capped = number(float(1.5), 99);
+    assert_eq!(capped, Some(Ok(text(&format!("1.5{}", "0".repeat(19))))));
+    for refused in [
+        text(""),
+        text("-"),
+        text("1-2"),
+        text("abc"),
+        text("inf"),
+        float(f64::INFINITY),
+        float(f64::NAN),
+        Value::Array(Vec::new()),
+    ] {
+        assert_eq!(
+            number(refused.clone(), 0),
+            Some(Err(Unserved)),
+            "{refused:?}"
+        );
+    }
 }
 
 /// The login and logout tags: a visitor's links, a logged in viewer's logout
@@ -1682,4 +1819,1766 @@ fn header_tags_follow_the_support_and_mods() {
     assert_eq!(got.0, Ok(Value::Bool(false)));
     assert_eq!(got.1, Ok(false));
     assert_eq!(fired[0].0, "get_header_image");
+}
+
+/// `paginate_links( $given )` as a list, over a base of its own.
+fn page_links(given: &[(&str, Value)]) -> Result<Vec<String>, Unserved> {
+    let mut all = vec![("base", text("/%_%")), ("format", text("p/%#%"))];
+    all.extend(given.iter().cloned());
+    let named = |(name, value): (&str, Value)| (Key::String(name.into()), value);
+    let given = Value::Array(all.into_iter().map(named).collect());
+    let args = navigation::parsed(
+        Some(&given),
+        &navigation::paginate_defaults("Previous", "Next"),
+    )?;
+    let site = Fixture::default();
+    let links = on_page(
+        &site,
+        vec![post(1, "post")],
+        (&|_| false, true),
+        |_, scope| {
+            let paging = navigation::main_paging(scope, &args)?;
+            navigation::paginate_links(&args, &paging)
+        },
+    )?;
+    let lossy = |link: Vec<u8>| String::from_utf8_lossy(&link).into_owned();
+    Ok(links.into_iter().map(lossy).collect())
+}
+
+/// Only the numbers that print are visited, whatever the total and the sizes.
+#[test]
+fn a_huge_total_costs_no_more_than_its_links() {
+    let int = Value::Int;
+    let max = i64::MAX;
+    let links = page_links(&[("total", int(max)), ("current", int(max - 5))]).unwrap();
+    let numbers = links
+        .iter()
+        .filter(|link| link.contains("\"page-numbers\""));
+    assert_eq!(numbers.count(), 6);
+    assert_eq!(links.len(), 11);
+    assert!(links[1].contains(">1</a>"), "{links:?}");
+    assert!(links[2].contains("dots") && links[7].contains(",804</a>"));
+    assert!(links[9].contains(",807</a>"), "{links:?}");
+    let last = page_links(&[("total", int(max)), ("current", int(max))]).unwrap();
+    assert!(last.last().unwrap().contains("current"), "{last:?}");
+    let none = page_links(&[("total", int(max)), ("current", int(i64::MIN))]).unwrap();
+    assert_eq!(none.len(), 4);
+    for size in ["end_size", "mid_size"] {
+        let few = page_links(&[("total", int(4)), ("current", int(2)), (size, int(max))]);
+        assert_eq!(few.unwrap().len(), 6, "{size}");
+    }
+}
+
+/// Links past the bound are refused before any is made: too many of them,
+/// with many added arguments, or too long.
+#[test]
+fn too_many_page_links_are_refused() {
+    let int = Value::Int;
+    let all = ("show_all", Value::Bool(true));
+    let show = |total: i64, more: &[(&str, Value)]| {
+        let mut given = vec![("total", int(total)), all.clone()];
+        given.extend(more.iter().cloned());
+        page_links(&given).map(|links| links.len())
+    };
+    assert_eq!(show(2000, &[]), Ok(2001));
+    assert_eq!(show(i64::MAX, &[]), Err(Unserved));
+    let huge = |size| page_links(&[("total", int(i64::MAX)), (size, int(i64::MAX))]);
+    assert_eq!(huge("end_size"), Err(Unserved));
+    assert_eq!(huge("mid_size"), Err(Unserved));
+    let list = |count: i64| {
+        let entries = (0..count).map(|n| (Key::Int(n), Value::Null));
+        Value::Array(entries.collect())
+    };
+    assert_eq!(show(1000, &[("add_args", list(99))]), Ok(1001));
+    assert_eq!(show(1000, &[("add_args", list(100))]), Err(Unserved));
+    let nested = Value::Array(vec![(Key::Int(0), list(100))]);
+    assert_eq!(show(1000, &[("add_args", nested)]), Err(Unserved));
+    let long = text(&"x".repeat(100_000));
+    for name in [
+        "base",
+        "add_fragment",
+        "before_page_number",
+        "after_page_number",
+    ] {
+        assert_eq!(show(20, &[(name, long.clone())]), Ok(21), "{name}");
+        assert_eq!(show(100, &[(name, long.clone())]), Err(Unserved), "{name}");
+    }
+    let filled = |bytes: usize| {
+        let before = text(&"x".repeat(bytes));
+        show(16, &[("base", text("x")), ("before_page_number", before)])
+    };
+    assert_eq!(filled((8 << 20) / 16 - 1), Ok(17));
+    assert_eq!(filled((8 << 20) / 16), Err(Unserved));
+    let places = text(&"%_%".repeat(1024));
+    let format = |length: usize| ("format", text(&"y".repeat(length)));
+    assert_eq!(show(2, &[("base", places.clone()), format(64)]), Ok(3));
+    assert_eq!(show(2, &[("base", places), format(65)]), Err(Unserved));
+}
+
+/// Posts that tags name by ID, which a viewer sees by their status, type and
+/// what they may read.
+struct Shelf {
+    types: Vec<crate::types::PostType>,
+    /// Pretty permalinks, `/%postname%/`.
+    pretty: bool,
+    /// The taxonomies an extension registered.
+    taxonomies: Vec<crate::types::Taxonomy>,
+    /// The site's `gmt_offset`, none for UTC.
+    offset: Option<&'static [u8]>,
+}
+
+impl Shelf {
+    /// The site's extension types: `book` is public, `secret` is not.
+    fn new() -> Shelf {
+        let kind = |name: &str, public| crate::types::PostType {
+            name: name.into(),
+            public,
+            queryable: public,
+            hierarchical: false,
+            exclude_from_search: false,
+            query_var: None,
+            archive: None,
+            archive_pages: false,
+            archive_feeds: false,
+            rewrite: None,
+            randomable: false,
+            formats: false,
+            label: Vec::new(),
+        };
+        Shelf {
+            types: vec![kind("secret", false), kind("book", true)],
+            pretty: false,
+            offset: None,
+            taxonomies: vec![crate::types::Taxonomy {
+                name: "genre".into(),
+                object_types: vec!["post".into()],
+                queryable: true,
+                hierarchical: false,
+                query_var: None,
+                rewrite: None,
+                rewrite_hierarchical: false,
+                label: Vec::new(),
+                singular: Vec::new(),
+            }],
+        }
+    }
+
+    /// The posts' content: page 9 has a more tag and two pages, book 11 a
+    /// teaser to strip, and the posts after 17 galleries.
+    fn content(id: u64) -> &'static [u8] {
+        match id {
+            9 => b"<p>A</p><!--more Go <b>on</b>--><p>B</p><!--nextpage--><p>C</p>",
+            11 => b"<p>X</p><!--noteaser--><p>Y</p><!--more--><p>Z</p>",
+            22 => b"<p>P</p><!--nextpage--><p>X</p><!--noteaser--><p>Y</p><!--more--><p>Z</p><!--nextpage--><p>W</p>",
+            8 => b"[gallery ids=\"16\"]",
+            18 => b"[gallery columns=\"2\"] [gallery id=\"5\"]",
+            19 => {
+                b"<!-- wp:gallery --><figure class=\"wp-block-gallery\"><!-- wp:image {\"id\":16} --><figure class=\"wp-block-image\"><img src=\"a.png\"/></figure><!-- /wp:image --></figure><!-- /wp:gallery -->"
+            }
+            20 => {
+                b"<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:gallery --><ul class=\"wp-block-gallery\"><li><img src=\"b.png\"/></li></ul><!-- /wp:gallery --></div><!-- /wp:group --><!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"
+            }
+            21 => b"[gallery",
+            _ => b"",
+        }
+    }
+
+    const POSTS: [(u64, &'static str, &'static str, &'static str, u64); 22] = [
+        (1, "post", "publish", "Hello", 0),
+        (2, "post", "draft", "Two", 0),
+        (3, "post", "private", "Three", 0),
+        (4, "post", "private", "Four", 0),
+        (5, "revision", "publish", "Five", 0),
+        (6, "attachment", "inherit", "Six", 3),
+        (7, "attachment", "inherit", "Seven", 1),
+        (8, "post", "publish", "Pw", 0),
+        (9, "page", "publish", "Nine", 0),
+        (10, "post", "draft", "Mine", 0),
+        (11, "book", "publish", "Book", 0),
+        (12, "secret", "publish", "Secret", 0),
+        (13, "ghost", "publish", "Ghost", 0),
+        (14, "post", "publish", "Zero", 0),
+        (15, "post", "publish", "Blank", 0),
+        (16, "attachment", "inherit", "Img16", 1),
+        (17, "attachment", "inherit", "Img17", 1),
+        (18, "post", "publish", "Shortcodes", 0),
+        (19, "post", "publish", "New", 0),
+        (20, "post", "publish", "Old", 0),
+        (21, "post", "publish", "Open", 0),
+        (22, "post", "publish", "Pages", 0),
+    ];
+}
+
+impl Site for Shelf {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        match name {
+            "sticky_posts" => Some(b"a:1:{i:0;i:7;}".to_vec()),
+            "date_format" => Some(b"Y/m".to_vec()),
+            "time_format" => Some(b"H-i".to_vec()),
+            "permalink_structure" if self.pretty => Some(b"/%postname%/".to_vec()),
+            "siteurl" => Some(b"http://site.test".to_vec()),
+            "gmt_offset" => self.offset.map(<[u8]>::to_vec),
+            _ => None,
+        }
+    }
+
+    fn post_types(&self) -> &[crate::types::PostType] {
+        &self.types
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn post(&self, id: u64) -> Option<Post> {
+        let found = Self::POSTS.iter().find(|(own, ..)| *own == id)?;
+        let (id, post_type, status, title, parent) = *found;
+        Some(Post {
+            id,
+            post_type: post_type.into(),
+            status: status.into(),
+            title: title.into(),
+            parent,
+            date: match id {
+                14 => "0000-00-00 00:00:00",
+                15 => "",
+                _ => "2026-11-01 10:00:00",
+            }
+            .into(),
+            modified: "2026-11-02 09:30:00".into(),
+            ping_status: "open".into(),
+            excerpt: if id == 1 {
+                b"Ex".to_vec()
+            } else {
+                b"Cap".to_vec()
+            },
+            content: Self::content(id).to_vec(),
+            mime_type: if [7, 16, 17].contains(&id) {
+                "image/png".into()
+            } else {
+                String::new()
+            },
+            password: if id == 8 { b"pw".to_vec() } else { Vec::new() },
+            ..Post::default()
+        })
+    }
+
+    fn post_terms(&self, id: u64, taxonomy: &str) -> Vec<Term> {
+        match (id, taxonomy) {
+            (1, "post_format") => vec![Term {
+                slug: b"post-format-aside".to_vec(),
+                ..Term::default()
+            }],
+            (1, "category") => vec![term(5, "Cat")],
+            _ => Vec::new(),
+        }
+    }
+
+    fn post_meta(&self, post: u64, key: &str) -> Option<Vec<u8>> {
+        match (post, key) {
+            (1, "_thumbnail_id") => Some(b"7".to_vec()),
+            (8, "_thumbnail_id") => Some(b"6".to_vec()),
+            (9, "_wp_page_template") => Some(b"wide.php".to_vec()),
+            (16 | 17, "_wp_attached_file") => Some(format!("2026/11/i{post}.png").into_bytes()),
+            _ => None,
+        }
+    }
+
+    /// The images of post 1, with a private one among them.
+    fn query(&self, query: &PostQuery) -> Vec<Post> {
+        // The images attached to post 1, as the image links ask for them.
+        let images = PostQuery {
+            post_types: vec!["attachment".into()],
+            statuses: vec![hyscribe_model::StatusFilter {
+                status: "inherit".into(),
+                author: None,
+                post_type: None,
+            }],
+            mime_types: vec!["image/%".into()],
+            parents: vec![1],
+            order: vec![
+                (hyscribe_model::OrderBy::MenuOrder, true),
+                (hyscribe_model::OrderBy::Id, true),
+            ],
+            limit: u32::MAX,
+            ..PostQuery::default()
+        };
+        if *query == images {
+            [16, 6, 17].iter().filter_map(|id| self.post(*id)).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn can_read_post(&self, id: u64) -> bool {
+        id == 4
+    }
+
+    /// A term named after each object asked for, in the order asked.
+    fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
+        let named = |id: &u64| term(*id, &format!("t{id}"));
+        let mut terms: Vec<Term> = query.objects.iter().map(named).collect();
+        // Only of a taxonomy, in the order asked, which a descending one reverses.
+        if query.taxonomy.is_empty() {
+            return Vec::new();
+        }
+        if query.order.is_some_and(|(_, descending)| descending) {
+            terms.reverse();
+        }
+        terms
+    }
+
+    fn taxonomies(&self) -> &[crate::types::Taxonomy] {
+        &self.taxonomies
+    }
+
+    fn adjacent_post(
+        &self,
+        _: &Post,
+        previous: bool,
+        _: Option<(&str, &[u64])>,
+        excluded: &[u64],
+        _: &[hyscribe_model::StatusFilter],
+    ) -> Option<Post> {
+        // The first term excluded names the post found, so a test picks it.
+        match excluded.first() {
+            Some(id) => self.post(*id),
+            None => previous.then(|| self.post(1)).flatten(),
+        }
+    }
+}
+
+/// The global post is the draft 10; `tag` runs on its page.
+fn on_shelf<R>(tag: impl FnOnce(&mut Classic, &Scope<'_>) -> R) -> R {
+    on_shelf_page(&[10], &|_| false, tag)
+}
+
+/// [`on_shelf`] over the posts `ids` of the main query, where the theme
+/// supports what `supports` says.
+fn on_shelf_page<R>(
+    ids: &[u64],
+    supports: &dyn Fn(&str) -> bool,
+    tag: impl FnOnce(&mut Classic, &Scope<'_>) -> R,
+) -> R {
+    on_site(Shelf::new(), &|_| {}, ids, supports, tag)
+}
+
+/// [`on_shelf_page`] over `site`, with the request `edit` changes.
+fn on_site<R>(
+    site: Shelf,
+    edit: &dyn Fn(&mut Request),
+    ids: &[u64],
+    supports: &dyn Fn(&str) -> bool,
+    tag: impl FnOnce(&mut Classic, &Scope<'_>) -> R,
+) -> R {
+    let mut request = Request {
+        posts: ids.iter().filter_map(|id| site.post(*id)).collect(),
+        singular: true,
+        ..Request::default()
+    };
+    edit(&mut request);
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports,
+        menus: &[],
+        sidebars: &[],
+        theme_json: false,
+        has_template: &|_| false,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    let mut page = classic();
+    page.the_post();
+    tag(&mut page, &scope)
+}
+
+/// A term of `taxonomy` `category`.
+fn term(id: u64, name: &str) -> Term {
+    Term {
+        id,
+        name: name.as_bytes().to_vec(),
+        slug: name.to_lowercase().replace(' ', "-").into_bytes(),
+        count: 2,
+        ..Term::default()
+    }
+}
+
+/// A tag given a post's ID answers for it as a visitor sees it: any post of
+/// a hidden status or type, and a thumbnail attachment of one, answers as no
+/// post, and one the viewer may read answers.
+#[test]
+fn a_post_named_by_id_is_served_as_a_visitor_sees_it() {
+    let get = |name: &str, args: &[Value]| {
+        on_shelf(|page, scope| page.get(scope, name, args)).map(|v| v.to_php_string())
+    };
+    let id = |n: i64| [Value::Int(n)];
+    let title = |n| get("get_the_title", &id(n)).unwrap();
+    assert_eq!(title(1), b"Hello");
+    assert_eq!(title(4), b"Private: Four");
+    assert_eq!(title(8), b"Protected: Pw");
+    assert_eq!(title(7), b"Seven");
+    for hidden in [2, 3, 5, 6, 99, -1] {
+        assert_eq!(title(hidden), b"", "{hidden}");
+    }
+    // The page's own post is served whatever its status; none given is it.
+    assert_eq!(get("get_the_title", &[]).unwrap(), b"Mine");
+    assert_eq!(title(10), b"Mine");
+    assert_eq!(get("get_the_title", &[text("1")]).unwrap(), b"Hello");
+    assert_eq!(get("get_the_title", &[Value::Array(vec![])]), Err(Unserved));
+    let mime = |n| get("get_post_mime_type", &id(n)).unwrap();
+    assert_eq!(
+        (mime(7), mime(6), mime(2)),
+        (b"image/png".to_vec(), vec![], vec![])
+    );
+    assert_eq!(get("get_post_format", &id(1)).unwrap(), b"aside");
+    assert_eq!(get("get_post_format", &id(9)).unwrap(), b"");
+    assert_eq!(get("get_page_template_slug", &id(9)).unwrap(), b"wide.php");
+    assert_eq!(get("get_page_template_slug", &id(1)).unwrap(), b"");
+    assert_eq!(get("get_page_template_slug", &id(2)).unwrap(), b"");
+    // A thumbnail shows if the post and its attachment are seen.
+    let caption = |n| get("get_the_post_thumbnail_caption", &id(n)).unwrap();
+    assert_eq!(
+        (caption(1), caption(8), caption(2)),
+        (b"Cap".to_vec(), vec![], vec![])
+    );
+    assert_eq!(get("get_post_thumbnail_id", &id(1)).unwrap(), b"7");
+    assert_eq!(get("get_post_thumbnail_id", &id(8)).unwrap(), b"0");
+    assert_eq!(get("get_post_thumbnail_id", &id(2)).unwrap(), b"0");
+    let url = |n| get("get_the_post_thumbnail_url", &id(n)).unwrap();
+    assert_eq!((url(8), url(2), url(1)), (vec![], vec![], vec![]));
+    let html = |n| get("get_the_post_thumbnail", &id(n)).unwrap();
+    assert_eq!((html(8), html(2)), (vec![], vec![]));
+    // A type is seen if it is public: core's, or an extension's that is.
+    assert_eq!(title(11), b"Book");
+    for hidden in [12, 13] {
+        assert_eq!(title(hidden), b"", "{hidden}");
+    }
+    assert_eq!(get("get_the_title", &[Value::Int(0)]).unwrap(), b"Mine");
+    assert_eq!(get("get_the_title", &[Value::Null]).unwrap(), b"Mine");
+    assert_eq!(get("get_permalink", &id(1)).unwrap(), b"/?p=1");
+    assert_eq!(get("get_the_permalink", &id(1)).unwrap(), b"/?p=1");
+    assert_eq!(get("get_permalink", &id(2)).unwrap(), b"");
+    // The conditional tags.
+    let is =
+        |name: &str, args: &[Value]| on_shelf(|page, scope| page.is(scope, name, args)).unwrap();
+    assert!(is("has_post_thumbnail", &id(1)));
+    assert!(!is("has_post_thumbnail", &id(8)));
+    assert!(!is("has_post_thumbnail", &id(2)));
+    assert!(!is("has_post_thumbnail", &[]));
+    assert!(is("pings_open", &id(1)) && !is("pings_open", &id(2)));
+    assert!(is("has_excerpt", &id(1)) && !is("has_excerpt", &id(2)));
+    assert!(is("has_excerpt", &[]));
+    assert!(is("is_sticky", &id(7)) && !is("is_sticky", &id(2)));
+    assert!(!is("is_sticky", &[]));
+    let unserved =
+        on_shelf(|page, scope| page.is(scope, "has_post_thumbnail", &[Value::Array(vec![])]));
+    assert_eq!(unserved, Err(Unserved));
+}
+
+/// The date tags read the post named, as it was published or modified, by
+/// the format given or the site's own, and answer false for no post.
+#[test]
+fn the_date_tags_read_the_post_named() {
+    let get = |name: &str, args: &[Value]| {
+        on_shelf(|page, scope| page.get(scope, name, args)).map(|v| v.to_php_string())
+    };
+    let print =
+        |name: &str, args: &[Value]| on_shelf(|page, scope| page.print(scope, (name, args)));
+    let at = |format: &str, id: i64| [text(format), Value::Int(id)];
+    assert_eq!(get("get_the_time", &at("H:i", 1)).unwrap(), b"10:00");
+    assert_eq!(
+        get("get_the_modified_time", &at("H:i", 1)).unwrap(),
+        b"09:30"
+    );
+    assert_eq!(get("get_the_date", &at("Y", 1)).unwrap(), b"2026");
+    assert_eq!(
+        get("get_the_modified_date", &at("Y-m-d", 1)).unwrap(),
+        b"2026-11-02"
+    );
+    assert_eq!(get("get_the_time", &at("H:i", 2)).unwrap(), b"");
+    // The site's formats are the default, and a date not set is false.
+    assert_eq!(get("get_the_time", &[]).unwrap(), b"10-00");
+    assert_eq!(get("get_the_date", &[text("")]).unwrap(), b"2026/11");
+    assert_eq!(get("get_the_modified_date", &[]).unwrap(), b"2026/11");
+    assert_eq!(get("get_the_modified_time", &[]).unwrap(), b"09-30");
+    for unset in [14, 15] {
+        let answer = get("get_the_date", &[text("Y"), Value::Int(unset)]).unwrap();
+        assert_eq!(answer, b"", "{unset}");
+    }
+    // Without a post there is no date; one named has its own.
+    let bare = |args: &[Value]| {
+        on_shelf_page(&[], &|_| false, |page, scope| {
+            page.get(scope, "get_the_date", args)
+        })
+    };
+    assert_eq!(bare(&[]).unwrap(), Value::Bool(false));
+    assert_eq!(bare(&at("H:i", 1)).unwrap().to_php_string(), b"10:00");
+    assert_eq!(
+        bare(&[text("Y"), Value::Int(2)]).unwrap(),
+        Value::Bool(false)
+    );
+    // A Unix time is the stamp in the site's zone, UTC here.
+    assert_eq!(get("get_the_time", &[text("U")]).unwrap(), b"1793527200");
+    // The zone's offset is added to the real time, as `mysql2date()` does,
+    // so the stamp reads the same in any zone.
+    let east = Shelf {
+        offset: Some(b"2"),
+        ..Shelf::new()
+    };
+    let zoned = on_site(east, &|_| {}, &[10], &|_| false, |page, scope| {
+        page.get(scope, "get_the_time", &[text("U")])
+    });
+    assert_eq!(zoned.unwrap().to_php_string(), b"1793527200");
+    assert_eq!(
+        get("get_the_modified_time", &[text("G")]).unwrap(),
+        b"1793611800"
+    );
+    assert_eq!(print("the_time", &[text("H:i")]).unwrap(), b"10:00");
+    assert_eq!(
+        print("the_modified_time", &[text("H:i")]).unwrap(),
+        b"09:30"
+    );
+    let shown = [text("j M"), text("<b>"), text("</b>")];
+    assert_eq!(print("the_modified_date", &shown).unwrap(), b"<b>2 Nov</b>");
+}
+
+/// The filters of the date tags run in PHP's order, by their names.
+#[test]
+fn the_date_tags_run_their_filters() {
+    struct Spy(std::sync::Mutex<Vec<String>>);
+    impl hyscribe_model::hooks::Dispatch for Spy {
+        fn attached(&self, _: &str) -> bool {
+            true
+        }
+
+        fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+            self.0.lock().unwrap().push(hook.into());
+            value
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    for (tag, hooks) in [
+        ("get_the_date", ["get_post_time", "get_the_date"]),
+        ("get_the_time", ["get_post_time", "get_the_time"]),
+        (
+            "get_the_modified_date",
+            ["get_post_modified_time", "get_the_modified_date"],
+        ),
+        (
+            "get_the_modified_time",
+            ["get_post_modified_time", "get_the_modified_time"],
+        ),
+    ] {
+        let spy = std::sync::Arc::new(Spy(Default::default()));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = spy.clone();
+        hyscribe_model::hooks::scoped(&dispatch, || {
+            on_shelf(|page, scope| page.get(scope, tag, &[text("Y")])).unwrap()
+        });
+        // Not the theme data's filters, which the theme's load runs.
+        let mut fired = spy.0.lock().unwrap().clone();
+        fired.retain(|hook| !hook.starts_with("wp_theme_json_data_"));
+        assert_eq!(fired, hooks, "{tag}");
+    }
+}
+
+/// The post classes of a post named, of none, and the links to the posts
+/// beside the page's own.
+#[test]
+fn post_classes_and_adjacent_links_follow_php() {
+    let get = |name: &str, args: &[Value]| on_shelf(|page, scope| page.get(scope, name, args));
+    let class = |args: &[Value]| {
+        let Ok(Value::Array(classes)) = get("get_post_class", args) else {
+            panic!("no list");
+        };
+        let classes = classes.iter().map(|(_, class)| class.to_php_string());
+        String::from_utf8(classes.collect::<Vec<_>>().join(&b' ')).unwrap()
+    };
+    assert_eq!(
+        class(&[text("x  y\"")]),
+        "x y&quot; post-10 post type-post status-draft format-standard hentry"
+    );
+    let gone = [
+        Value::Array(vec![(Key::Int(0), text("a b"))]),
+        Value::Int(99),
+    ];
+    assert_eq!(class(&gone), "a b");
+    assert_eq!(class(&[text(""), Value::Int(2)]), "");
+    // Only a theme that supports thumbnails marks a post with one, or a
+    // class given.
+    let marked = |supports: bool, given: &str| {
+        let args = [text(given), Value::Int(1)];
+        let page = |page: &mut Classic, scope: &Scope<'_>| page.get(scope, "get_post_class", &args);
+        let classes = on_shelf_page(&[10], &|_| supports, page).unwrap();
+        let classes = classes.as_array().unwrap().to_vec();
+        classes
+            .iter()
+            .any(|(_, c)| c.to_php_string() == b"has-post-thumbnail")
+    };
+    assert!(!marked(false, ""));
+    assert!(marked(true, ""));
+    assert!(marked(false, "has-post-thumbnail"));
+    assert!(class(&[text(""), Value::Int(1)]).starts_with("post-1 post "));
+    let print =
+        |name: &str, args: &[Value]| on_shelf(|page, scope| page.print(scope, (name, args)));
+    let previous = String::from_utf8(print("previous_post_link", &[]).unwrap()).unwrap();
+    assert_eq!(previous, "&laquo; <a href=\"/?p=1\" rel=\"prev\">Hello</a>");
+    assert_eq!(print("next_post_link", &[]).unwrap(), b"");
+    let linked = [text("[%link]"), text("%title!")];
+    let previous = print("previous_post_link", &linked).unwrap();
+    assert_eq!(previous, b"[<a href=\"/?p=1\" rel=\"prev\">Hello!</a>]");
+    let same = [text("%link"), text("%title"), Value::Bool(true)];
+    assert_eq!(print("previous_post_link", &same).unwrap(), b"");
+    let excluded = [text("%link"), text("%title"), Value::Bool(false), text("1")];
+    assert_eq!(
+        print("next_post_link", &excluded).unwrap(),
+        b"<a href=\"/?p=1\" rel=\"next\">Hello</a>"
+    );
+    let got = get("get_previous_post_link", &[]).unwrap();
+    assert_eq!(
+        got.to_php_string(),
+        b"&laquo; <a href=\"/?p=1\" rel=\"prev\">Hello</a>"
+    );
+    assert_eq!(get("get_next_post_link", &[]).unwrap().to_php_string(), b"");
+    // A taxonomy that does not exist has no link, but for the previous
+    // link of an attachment, which goes to its parent.
+    let nowhere = [
+        text("%link"),
+        text("%title"),
+        Value::Bool(false),
+        text(""),
+        text("nothing"),
+    ];
+    assert_eq!(print("previous_post_link", &nowhere).unwrap(), b"");
+    assert_eq!(print("next_post_link", &nowhere).unwrap(), b"");
+    let attached = |name: &str| {
+        on_posts(&[7], &|request| request.attachment = true, |page, scope| {
+            page.print(scope, (name, &nowhere))
+        })
+        .unwrap()
+    };
+    assert_eq!(attached("next_post_link"), b"");
+    assert_eq!(
+        attached("previous_post_link"),
+        b"<a href=\"/?p=1\" rel=\"prev\">Hello</a>"
+    );
+}
+
+/// `get_adjacent_post()` and its kin hand a theme the post as the hooks see
+/// it, never with its password, and with no content or excerpt where the post
+/// asks this visitor for one; none for a post this visitor does not see.
+#[test]
+fn the_adjacent_post_is_handed_as_a_visitor_sees_it() {
+    let get = |name: &str, args: &[Value]| on_shelf(|page, scope| page.get(scope, name, args));
+    let field = |post: &Value, name: &str| {
+        let Value::Object { properties, .. } = post else {
+            panic!("not a post: {post:?}");
+        };
+        let found = properties.iter().find(|(key, _)| key_is(key, name));
+        found.map(|(_, value)| value.clone()).unwrap()
+    };
+    let before = get("get_previous_post", &[]).unwrap();
+    assert_eq!(field(&before, "post_title"), text("Hello"));
+    assert_eq!(field(&before, "post_excerpt"), text("Ex"));
+    assert_eq!(field(&before, "password_required"), Value::Bool(false));
+    assert_eq!(get("get_next_post", &[]).unwrap(), text(""));
+    // Post 8 asks for a password, which it never shows.
+    let id = |n: i64| Value::Int(n);
+    let asks = get("get_adjacent_post", &[Value::Bool(false), id(8)]).unwrap();
+    assert_eq!(field(&asks, "ID"), id(8));
+    assert_eq!(field(&asks, "post_password"), text(""));
+    assert_eq!(field(&asks, "post_excerpt"), text(""));
+    assert_eq!(field(&asks, "post_content"), text(""));
+    assert_eq!(field(&asks, "password_required"), Value::Bool(true));
+    // A draft, a private post of another and a type of no page are none.
+    for hidden in [2, 3, 12, 99] {
+        let found = get("get_next_post", &[Value::Bool(false), id(hidden)]);
+        assert_eq!(found.unwrap(), text(""), "{hidden}");
+    }
+    let readable = get("get_next_post", &[Value::Bool(false), id(4)]).unwrap();
+    assert_eq!(field(&readable, "post_title"), text("Four"));
+    // No global post, and a taxonomy that is not there, answer null.
+    let none = on_shelf_page(&[], &|_| false, |page, scope| {
+        page.get(scope, "get_adjacent_post", &[])
+    });
+    assert_eq!(none.unwrap(), Value::Null);
+    let nope = [
+        Value::Bool(false),
+        text(""),
+        Value::Bool(true),
+        text("nope"),
+    ];
+    assert_eq!(get("get_adjacent_post", &nope).unwrap(), Value::Null);
+    let nope = [Value::Bool(true), text(""), text("nope")];
+    assert_eq!(get("get_next_post", &nope).unwrap(), Value::Null);
+    let list = Value::Array(vec![(Key::Int(0), id(1))]);
+    assert_eq!(
+        get(
+            "get_adjacent_post",
+            &[Value::Null, Value::Null, Value::Null, list]
+        ),
+        Err(Unserved)
+    );
+    // Within the same terms, a post in none of the taxonomy's is none.
+    let same = [
+        Value::Bool(true),
+        text(""),
+        Value::Bool(true),
+        text("post_tag"),
+    ];
+    assert_eq!(get("get_adjacent_post", &same).unwrap(), text(""));
+}
+
+/// The terms to exclude: a list or a string of IDs, which a filter may
+/// change, up to a bounded number.
+#[test]
+fn the_excluded_terms_are_a_bounded_list_of_ids() {
+    let found = |excluded: Value| {
+        let args = [Value::Bool(false), excluded, Value::Bool(false)];
+        let post = on_shelf(|page, scope| page.get(scope, "get_adjacent_post", &args));
+        post.map(|post| match post {
+            Value::Object { properties, .. } => properties
+                .into_iter()
+                .find(|(key, _)| key_is(key, "ID"))
+                .map(|(_, id)| id.to_int()),
+            _ => None,
+        })
+    };
+    let ids = |ids: &[i64]| {
+        let ids = ids.iter().enumerate();
+        Value::Array(
+            ids.map(|(at, id)| (Key::Int(at as i64), Value::Int(*id)))
+                .collect(),
+        )
+    };
+    // The first ID above 0 is the post the fake finds.
+    assert_eq!(found(text("8,9")), Ok(Some(8)));
+    // Split at " and ", so the first is 0, 8 which `intval()` reads as 0.
+    assert_eq!(found(text("0, 8 and 9")), Ok(Some(9)));
+    assert_eq!(found(text("0 and 8")), Ok(Some(8)));
+    assert_eq!(found(ids(&[-4, 0, 8])), Ok(Some(8)));
+    assert_eq!(found(Value::Int(8)), Ok(Some(8)));
+    // None excludes, so the fake finds none for a next post.
+    for none in [text(""), text("0"), ids(&[]), ids(&[0, -1]), Value::Null] {
+        assert_eq!(found(none), Ok(None));
+    }
+    let many: Vec<i64> = (1..=100).collect();
+    assert_eq!(found(ids(&many)), Ok(Some(1)));
+    let many: Vec<i64> = (1..=101).collect();
+    assert_eq!(found(ids(&many)), Err(Unserved));
+    let text_of_many = vec!["1"; 101].join(",");
+    assert_eq!(found(text(&text_of_many)), Err(Unserved));
+    let nested = Value::Array(vec![(Key::Int(0), ids(&[8]))]);
+    assert_eq!(found(nested), Err(Unserved));
+}
+
+/// `get_{$adjacent}_post_excluded_terms` changes the terms, and what it
+/// answers that is no list is not taken.
+#[test]
+fn a_filter_changes_the_excluded_terms() {
+    struct Answer(Value);
+    impl hyscribe_model::hooks::Dispatch for Answer {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "get_next_post_excluded_terms"
+        }
+
+        fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+            assert!(
+                hook == "get_next_post_excluded_terms"
+                    || hook == "get_previous_post_excluded_terms"
+            );
+            assert_eq!(value, text(""));
+            self.0.clone()
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let found = |answer: Value| {
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+            std::sync::Arc::new(Answer(answer));
+        hyscribe_model::hooks::scoped(&dispatch, || {
+            on_shelf(|page, scope| page.get(scope, "get_next_post", &[]))
+        })
+    };
+    let list = Value::Array(vec![(Key::Int(0), Value::Int(8))]);
+    let post = found(list).unwrap();
+    assert!(matches!(post, Value::Object { .. }));
+    assert_eq!(found(text("")).unwrap(), text(""));
+    assert_eq!(found(text("8")), Err(Unserved));
+}
+
+/// An array's key as a field name.
+fn key_is(key: &Key, name: &str) -> bool {
+    matches!(key, Key::String(own) if own == name.as_bytes())
+}
+
+/// Filters that answer what the test says, by hook name; the arguments they
+/// are given go to `seen`.
+struct Answers {
+    answers: Vec<(&'static str, Value)>,
+    seen: std::sync::Mutex<Vec<(String, Vec<Value>)>>,
+}
+
+impl hyscribe_model::hooks::Dispatch for Answers {
+    fn attached(&self, hook: &str) -> bool {
+        self.answers.iter().any(|(own, _)| *own == hook)
+    }
+
+    fn filter(&self, hook: &str, _: Value, args: &[Value]) -> Value {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((hook.to_string(), args.to_vec()));
+        let found = self.answers.iter().find(|(own, _)| *own == hook);
+        found.map(|(_, answer)| answer.clone()).unwrap()
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `run` with the filters `answers` attached, and the arguments they saw.
+fn filtered<R>(
+    answers: Vec<(&'static str, Value)>,
+    run: impl FnOnce() -> R,
+) -> (R, Vec<(String, Vec<Value>)>) {
+    let dispatch = std::sync::Arc::new(Answers {
+        answers,
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let handle: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = dispatch.clone();
+    let out = hyscribe_model::hooks::scoped(&handle, run);
+    let seen = dispatch.seen.lock().unwrap().clone();
+    (out, seen)
+}
+
+/// A list as PHP's array.
+fn array_of(items: Vec<Value>) -> Value {
+    let items = items.into_iter().enumerate();
+    Value::Array(items.map(|(at, v)| (Key::Int(at as i64), v)).collect())
+}
+
+fn map_of(items: &[(&str, Value)]) -> Value {
+    let items = items.iter();
+    Value::Array(
+        items
+            .map(|(k, v)| (Key::String(k.as_bytes().to_vec()), v.clone()))
+            .collect(),
+    )
+}
+
+/// `get_the_category()` and the reads of terms give a post's terms as an
+/// extension's reads do, of the posts a visitor sees only.
+#[test]
+fn the_terms_of_a_post_are_read_as_a_visitor_sees_it() {
+    let get = |name: &str, args: &[Value]| on_shelf(|page, scope| page.get(scope, name, args));
+    let id = Value::Int;
+    let cat = crate::term_template::wp_term("category", &term(5, "Cat"));
+    let Value::Array(mut fields) = cat else {
+        panic!()
+    };
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let old = [
+        ("cat_ID", Value::Int(5)),
+        ("category_count", Value::Int(2)),
+        ("category_description", text("")),
+        ("cat_name", text("Cat")),
+        ("category_nicename", text("cat")),
+        ("category_parent", Value::Int(0)),
+    ];
+    fields.extend(old.into_iter().map(|(name, value)| (key(name), value)));
+    let cat = Value::Array(fields);
+    assert_eq!(get("get_the_category", &[id(1)]), Ok(array_of(vec![cat])));
+    let none = Ok(array_of(vec![]));
+    assert_eq!(get("get_the_category", &[]), none);
+    assert_eq!(get("get_the_category", &[id(2)]), none);
+    assert_eq!(get("get_the_category", &[id(99)]), none);
+    // The terms of the posts named, those a visitor sees.
+    let by = |ids: Vec<Value>, taxonomy: Value, args: Option<Value>| {
+        let mut all = vec![array_of(ids), taxonomy];
+        all.extend(args);
+        get("wp_get_object_terms", &all)
+    };
+    let fields = |name: &str| Some(map_of(&[("fields", text(name))]));
+    let names = by(
+        vec![id(1), id(2), id(10), id(-3)],
+        text("category"),
+        fields("names"),
+    );
+    assert_eq!(names, Ok(array_of(vec![text("t1"), text("t10")])));
+    let ids = by(vec![text("1"), id(7)], text("post_tag"), fields("ids"));
+    assert_eq!(ids, Ok(array_of(vec![id(1), id(7)])));
+    let slugs = by(vec![id(1)], array_of(vec![text("genre")]), fields("slugs"));
+    assert_eq!(slugs, Ok(array_of(vec![text("t1")])));
+    let keyed = |value: Value, key: i64| Ok(Value::Array(vec![(Key::Int(key), value)]));
+    let by_name = by(vec![id(1)], text("post_format"), fields("id=>name"));
+    assert_eq!(by_name, keyed(text("t1"), 1));
+    let by_slug = by(vec![id(1)], text("category"), fields("id=>slug"));
+    assert_eq!(by_slug, keyed(text("t1"), 1));
+    let count = by(vec![id(1), id(9)], text("category"), fields("count"));
+    assert_eq!(count, Ok(text("2")));
+    let all = by(vec![id(1)], text("category"), None);
+    let one = crate::term_template::wp_term("category", &term(1, "t1"));
+    assert_eq!(all, Ok(array_of(vec![one])));
+    assert_eq!(by(vec![id(1)], text("category"), fields("all")), all);
+    // The order asked, ascending by default, and a taxonomy left out.
+    let down = Some(map_of(&[
+        ("fields", text("names")),
+        ("order", text("DESC")),
+    ]));
+    let reversed = by(vec![id(1), id(10)], text("category"), down);
+    assert_eq!(reversed, Ok(array_of(vec![text("t10"), text("t1")])));
+    assert_eq!(by(vec![id(1)], array_of(vec![]), None), none);
+    // An object of no ID is none, and a term keys its list by its own ID.
+    let zero = by(vec![id(0), id(1)], text("category"), fields("names"));
+    assert_eq!(zero, Ok(array_of(vec![text("t1")])));
+    let keyed_ten = by(vec![id(10)], text("category"), fields("id=>name"));
+    assert_eq!(keyed_ten, keyed(text("t10"), 10));
+    // An argument without effect, and a query string, which is not served.
+    let meta = Some(map_of(&[("update_term_meta_cache", Value::Bool(false))]));
+    assert_eq!(by(vec![id(1)], text("category"), meta), all);
+    let query = Some(text("fields=ids"));
+    assert_eq!(by(vec![id(1)], text("category"), query), Err(Unserved));
+    // Without a post that is seen, or without any, there are no terms.
+    assert_eq!(by(vec![id(2)], text("category"), None), none);
+    assert_eq!(
+        by(vec![id(0)], text("category"), fields("count")),
+        Ok(text("0"))
+    );
+    assert_eq!(by(vec![], text("category"), None), none);
+    assert_eq!(by(vec![id(1)], text(""), None), none);
+    assert_eq!(by(vec![id(1)], text("0"), fields("count")), Ok(text("0")));
+    assert_eq!(by(vec![id(1)], Value::Null, None), none);
+    // An object ID that is a number or a string, not a list.
+    let single = get("wp_get_object_terms", &[id(1), text("category"), text("")]);
+    assert!(matches!(single, Ok(Value::Array(ref terms)) if terms.len() == 1));
+    let nothing = get(
+        "wp_get_object_terms",
+        &[id(1), text("category"), Value::Null],
+    );
+    assert_eq!(single, nothing);
+    // The sort: by name, the way PHP's query does, or as asked.
+    let ordered = |orderby: &str, order: Value| {
+        let args = map_of(&[
+            ("orderby", text(orderby)),
+            ("order", order),
+            ("fields", text("ids")),
+        ]);
+        by(vec![id(1)], text("category"), Some(args))
+    };
+    let one = Ok(array_of(vec![id(1)]));
+    assert_eq!(ordered("slug", text("asc")), one);
+    assert_eq!(ordered("count", text("")), one);
+    assert_eq!(ordered("name", id(1)), one);
+    assert_eq!(ordered("none", text("DESC")), one);
+    // What is not ported is not answered.
+    for (taxonomy, args) in [
+        (text("nav_menu"), None),
+        (text("nope"), None),
+        (array_of(vec![text("category"), text("post_tag")]), None),
+        (array_of(vec![id(1)]), None),
+        (id(1), None),
+        (text("category"), Some(id(3))),
+        (text("category"), Some(map_of(&[("hide_empty", id(0))]))),
+        (
+            text("category"),
+            Some(map_of(&[("fields", text("all_with_object_id"))])),
+        ),
+        (
+            text("category"),
+            Some(map_of(&[("fields", array_of(vec![]))])),
+        ),
+        (
+            text("category"),
+            Some(map_of(&[("orderby", text("term_order"))])),
+        ),
+        (
+            text("category"),
+            Some(map_of(&[("orderby", text("TERM_ORDER"))])),
+        ),
+        (text("category"), Some(array_of(vec![text("ids")]))),
+    ] {
+        assert_eq!(by(vec![id(1)], taxonomy, args), Err(Unserved));
+    }
+    let many = (1..=101).map(id).collect();
+    assert_eq!(by(many, text("category"), None), Err(Unserved));
+    let enough = (1..=100).map(id).collect::<Vec<_>>();
+    assert!(by(enough, text("category"), None).is_ok());
+    // A filter on the answer or its arguments is not bypassed.
+    for hook in [
+        "wp_get_object_terms_args",
+        "get_object_terms",
+        "wp_get_object_terms",
+    ] {
+        let (answer, _) = filtered(vec![(hook, Value::Null)], || {
+            by(vec![id(1)], text("category"), None)
+        });
+        assert_eq!(answer, Err(Unserved), "{hook}");
+    }
+}
+
+/// `wp_get_post_terms()` and `wp_get_post_categories()` default what PHP's
+/// do: all the fields of the tags, the IDs of the categories.
+#[test]
+fn the_post_terms_have_their_defaults() {
+    let get = |name: &str, args: &[Value]| on_shelf(|page, scope| page.get(scope, name, args));
+    let id = Value::Int;
+    let tags = get("wp_get_post_terms", &[id(1)]).unwrap();
+    let Value::Array(terms) = tags else { panic!() };
+    assert_eq!(terms.len(), 1);
+    assert_eq!(get("wp_get_post_terms", &[]), Ok(array_of(vec![])));
+    let names = map_of(&[("fields", text("names"))]);
+    let categories = get("wp_get_post_terms", &[id(1), text("category"), names]);
+    assert_eq!(categories, Ok(array_of(vec![text("t1")])));
+    assert_eq!(
+        get("wp_get_post_categories", &[id(1)]),
+        Ok(array_of(vec![id(1)]))
+    );
+    assert_eq!(get("wp_get_post_categories", &[]), Ok(array_of(vec![])));
+    let args = map_of(&[("fields", text("names"))]);
+    let named = get("wp_get_post_categories", &[id(1), args]);
+    assert_eq!(named, Ok(array_of(vec![text("t1")])));
+}
+
+/// The shelf with `edit` changing its request, the posts `ids` in the
+/// main query, and `tag` run on the first.
+fn on_posts<R>(
+    ids: &[u64],
+    edit: &dyn Fn(&mut Request),
+    tag: impl FnOnce(&mut Classic, &Scope<'_>) -> R,
+) -> R {
+    on_site(Shelf::new(), edit, ids, &|_| false, tag)
+}
+
+/// `get_the_content()`: the teaser and a more link, or the whole post where
+/// it is the page asked for; the page asked for; the label of the more tag;
+/// the password form; the post named by its ID.
+#[test]
+fn the_content_follows_the_more_tag_and_the_page() {
+    let content = |ids: &[u64], edit: &dyn Fn(&mut Request), args: &[Value]| {
+        on_posts(ids, edit, |page, scope| {
+            page.get(scope, "get_the_content", args)
+        })
+        .map(|v| v.to_php_string())
+    };
+    let none = &|_: &mut Request| {};
+    let whole = &|request: &mut Request| request.queried_object_id = 9;
+    // Short of the post's own page: the teaser, then a link with the label.
+    let teaser = content(&[9], none, &[]).unwrap();
+    let start = b"<p>A</p> <a href=\"/?page_id=9#more-9\" class=\"more-link\">Go on</a>";
+    assert_eq!(teaser, start);
+    // An empty text takes no link and no label of the tag.
+    assert_eq!(content(&[9], none, &[text("")]).unwrap(), b"<p>A</p>");
+    assert_eq!(content(&[9], none, &[text("0")]).unwrap(), b"<p>A</p>");
+    // A text given, which the tag's label replaces.
+    let given = content(&[9], none, &[text("Read")]).unwrap();
+    assert_eq!(given, teaser);
+    // The post's own page: all of the page, with the anchor.
+    let all = b"<p>A</p><span id=\"more-9\"></span><p>B</p>";
+    assert_eq!(content(&[9], whole, &[]).unwrap(), all);
+    let strip = [Value::Null, Value::Bool(true)];
+    let rest = b"<span id=\"more-9\"></span><p>B</p>";
+    assert_eq!(content(&[9], whole, &strip).unwrap(), rest);
+    // The second page: no more tag on it, and a page beyond the last is it.
+    let second = &|request: &mut Request| request.page = 2;
+    assert_eq!(content(&[9], second, &[]).unwrap(), b"<p>C</p>");
+    let beyond = &|request: &mut Request| request.page = 9;
+    assert_eq!(content(&[9], beyond, &[]).unwrap(), b"<p>C</p>");
+    // A teaser marked as none is stripped where the post is shown whole.
+    let book = &|request: &mut Request| request.queried_object_id = 11;
+    let tail = b"<span id=\"more-11\"></span><p>Z</p>";
+    assert_eq!(content(&[11], book, &[]).unwrap(), tail);
+    // On a later page of several the teaser stays, as no first page is shown.
+    let later = &|request: &mut Request| {
+        request.queried_object_id = 22;
+        request.page = 2;
+    };
+    let kept = b"<p>X</p><!--noteaser--><p>Y</p><span id=\"more-22\"></span><p>Z</p>";
+    assert_eq!(content(&[22], later, &[]).unwrap(), kept);
+    // The default text, with the title.
+    let plain = content(&[11], none, &[]).unwrap();
+    let link =
+        b"class=\"more-link\"><span aria-label=\"Continue reading Book\">(more&hellip;)</span></a>";
+    assert!(plain.windows(link.len()).any(|w| w == link), "{plain:?}");
+    // A post that asks for a password gives the form, another by its ID.
+    let form = content(&[8], none, &[]).unwrap();
+    assert!(form.starts_with(b"<form action="), "{form:?}");
+    let other = content(
+        &[10],
+        none,
+        &[Value::Null, Value::Bool(false), Value::Int(8)],
+    )
+    .unwrap();
+    assert_eq!(other, form);
+    let gone = [Value::Null, Value::Bool(false), Value::Int(2)];
+    assert_eq!(content(&[10], none, &gone).unwrap(), b"");
+    let by_id = [text(""), Value::Bool(false), Value::Int(9)];
+    assert_eq!(content(&[10], none, &by_id).unwrap(), b"<p>A</p>");
+    // No page text of a list.
+    assert_eq!(content(&[9], none, &[array_of(vec![])]), Err(Unserved));
+    assert_eq!(content(&[9], none, &[Value::Null]).unwrap(), teaser);
+    // A filter on the link changes it, and is handed the text.
+    let (changed, seen) = filtered(vec![("the_content_more_link", text("LINK"))], || {
+        content(&[9], none, &[])
+    });
+    assert_eq!(changed.unwrap(), b"<p>A</p>LINK");
+    assert_eq!(seen[0].1[0], text("Go on"));
+}
+
+/// `get_post_field()`: the author's ID, and the excerpt of a post that does
+/// not ask for a password; no other field or context.
+#[test]
+fn a_post_field_is_the_author_or_an_open_excerpt() {
+    let field = |args: &[Value]| {
+        on_shelf(|page, scope| page.get(scope, "get_post_field", args)).map(|v| v.to_php_string())
+    };
+    let id = Value::Int;
+    assert_eq!(field(&[text("post_author")]).unwrap(), b"0");
+    assert_eq!(field(&[text("post_author"), id(1)]).unwrap(), b"0");
+    assert_eq!(field(&[text("post_excerpt"), id(1)]).unwrap(), b"Ex");
+    assert_eq!(field(&[text("post_excerpt"), id(8)]).unwrap(), b"");
+    assert_eq!(field(&[text("post_excerpt"), id(2)]).unwrap(), b"");
+    let raw = [text("post_excerpt"), id(1), text("raw")];
+    assert_eq!(field(&raw).unwrap(), b"Ex");
+    let display = [text("post_excerpt"), id(1), text("display")];
+    assert_eq!(field(&display).unwrap(), b"Ex");
+    let edit = [text("post_excerpt"), id(1), text("edit")];
+    assert_eq!(field(&edit), Err(Unserved));
+    assert_eq!(field(&[text("post_content"), id(1)]), Err(Unserved));
+    assert_eq!(field(&[]), Err(Unserved));
+}
+
+/// `wp_link_pages()`: the numbers or the neighbours, with every argument,
+/// as a query string or an array, echoed or not; the filters.
+#[test]
+fn the_pages_of_a_post_link_as_the_arguments_say() {
+    let pages = |edit: &dyn Fn(&mut Request), args: &[Value]| {
+        on_posts(&[9], edit, |page, scope| {
+            page.get(scope, "wp_link_pages", args)
+        })
+        .map(|v| v.to_php_string())
+    };
+    let none = &|_: &mut Request| {};
+    let quiet = map_of(&[("echo", Value::Int(0))]);
+    let numbers = pages(none, std::slice::from_ref(&quiet)).unwrap();
+    let expect = "<p class=\"post-nav-links\">Pages: <a href=\"/?page_id=9\" class=\"post-page-numbers\">1</a> <a href=\"/?page_id=9&#038;page=2\" class=\"post-page-numbers\">2</a></p>";
+    assert_eq!(String::from_utf8(numbers).unwrap(), expect);
+    let styled = map_of(&[
+        ("before", text("<nav>")),
+        ("after", text("</nav>")),
+        ("link_before", text("<i>")),
+        ("link_after", text("</i>")),
+        ("separator", text(" | ")),
+        ("pagelink", text("Page %")),
+        ("aria_current", text("step")),
+    ]);
+    let second = &|request: &mut Request| request.page = 2;
+    let current = pages(second, &[styled]).unwrap();
+    let current = String::from_utf8(current).unwrap();
+    assert!(
+        current.starts_with("<nav> <a href=\"/?page_id=9\""),
+        "{current}"
+    );
+    assert!(current.contains("</a> | <span class=\"post-page-numbers current\" aria-current=\"step\"><i>Page 2</i></span></nav>"), "{current}");
+    // The neighbours, on the second page and on the first of a whole post.
+    let next = map_of(&[
+        ("next_or_number", text("next")),
+        ("nextpagelink", text("On")),
+        ("previouspagelink", text("Back")),
+        ("separator", text("/")),
+    ]);
+    let back = pages(second, std::slice::from_ref(&next)).unwrap();
+    let back = String::from_utf8(back).unwrap();
+    assert!(
+        back.ends_with("class=\"post-page-numbers\">Back</a></p>"),
+        "{back}"
+    );
+    let whole = &|request: &mut Request| request.queried_object_id = 9;
+    let onward = String::from_utf8(pages(whole, std::slice::from_ref(&next)).unwrap()).unwrap();
+    assert!(
+        onward.ends_with("page=2\" class=\"post-page-numbers\">On</a></p>"),
+        "{onward}"
+    );
+    assert!(!onward.contains("Back"), "{onward}");
+    assert!(!onward.contains("/<a"), "{onward}");
+    // Between the neighbours of a page in the middle, the separator.
+    let middle = &|request: &mut Request| {
+        request.queried_object_id = 22;
+        request.page = 2;
+    };
+    let both = on_posts(&[22], middle, |page, scope| {
+        page.get(scope, "wp_link_pages", std::slice::from_ref(&next))
+    })
+    .unwrap()
+    .to_php_string();
+    let both = String::from_utf8(both).unwrap();
+    assert!(both.contains(">Back</a>/<a href="), "{both}");
+    assert!(both.ends_with(">On</a></p>"), "{both}");
+    // Short of the post's own page the neighbours are not shown.
+    assert_eq!(pages(none, &[next]).unwrap(), b"");
+    // A query string, and the arguments none gives; echoing prints.
+    let query = pages(none, &[text("before=<b>&after=</b>&echo=0&nextpagelink=x")]).unwrap();
+    assert!(query.starts_with(b"<b> <a href="), "{query:?}");
+    assert!(
+        pages(none, &[])
+            .unwrap()
+            .starts_with(b"<p class=\"post-nav-links\">")
+    );
+    let print = |args: &[Value]| {
+        on_shelf_page(&[9], &|_| false, |page, scope| {
+            page.print(scope, ("wp_link_pages", args))
+        })
+    };
+    assert!(print(&[]).unwrap().starts_with(b"<p class="));
+    assert_eq!(print(&[quiet]).unwrap(), b"");
+    assert_eq!(pages(none, &[Value::Int(1)]), Err(Unserved));
+    // A post of one page has no links; a filter's array is the arguments.
+    let single = on_shelf(|page, scope| page.get(scope, "wp_link_pages", &[]));
+    assert_eq!(single.unwrap(), text(""));
+    let args = map_of(&[
+        ("before", text("[")),
+        ("after", text("]")),
+        ("echo", Value::Int(0)),
+        ("next_or_number", text("number")),
+        ("separator", text(",")),
+        ("pagelink", text("%")),
+        ("aria_current", text("page")),
+        ("link_before", text("")),
+        ("link_after", text("")),
+    ]);
+    let (changed, _) = filtered(vec![("wp_link_pages_args", args)], || pages(none, &[]));
+    let changed = changed.unwrap();
+    assert!(
+        changed.starts_with(b"["),
+        "{}",
+        String::from_utf8_lossy(&changed)
+    );
+    let (refused, _) = filtered(vec![("wp_link_pages_args", Value::Int(1))], || {
+        pages(none, &[])
+    });
+    assert_eq!(refused, Err(Unserved));
+    // Each link and the whole pass through filters.
+    let (links, seen) = filtered(
+        vec![
+            ("wp_link_pages_link", text("L")),
+            ("wp_link_pages", text("ALL")),
+        ],
+        || pages(none, &[]),
+    );
+    assert_eq!(links.unwrap(), b"ALL");
+    assert_eq!(seen[0].1, vec![Value::Int(1)]);
+}
+
+/// The trackback address of the global post, plain or pretty, and the
+/// attachment tests of a post named.
+#[test]
+fn the_trackback_address_and_the_attachment_type() {
+    let get = |name: &str, args: &[Value]| on_shelf(|page, scope| page.get(scope, name, args));
+    assert_eq!(
+        get("get_trackback_url", &[]).unwrap(),
+        text("http://site.test/wp-trackback.php?p=10")
+    );
+    let pretty = Shelf {
+        pretty: true,
+        ..Shelf::new()
+    };
+    let url = on_site(pretty, &|_| {}, &[1], &|_| false, |page, scope| {
+        page.get(scope, "get_trackback_url", &[])
+    });
+    assert_eq!(url.unwrap(), text("/trackback/"));
+    let (filtered_url, seen) = filtered(vec![("trackback_url", text("T"))], || {
+        get("get_trackback_url", &[])
+    });
+    assert_eq!(filtered_url.unwrap(), text("T"));
+    assert_eq!(seen.len(), 1);
+    let image = |args: &[Value]| get("wp_attachment_is_image", args).unwrap();
+    assert_eq!(image(&[Value::Int(16)]), Value::Bool(true));
+    assert_eq!(image(&[Value::Int(9)]), Value::Bool(false));
+    assert_eq!(image(&[Value::Int(2)]), Value::Bool(false));
+    assert_eq!(image(&[]), Value::Bool(false));
+    let is = |args: &[Value]| {
+        on_shelf(|page, scope| page.is(scope, "wp_attachment_is_image", args)).unwrap()
+    };
+    assert!(is(&[Value::Int(17)]));
+    assert!(!is(&[Value::Int(1)]) && !is(&[]));
+}
+
+/// The links to the images beside an attachment, among those of its
+/// parent a visitor sees.
+#[test]
+fn the_image_links_are_those_of_the_parents_visible_images() {
+    let link = |at: u64, name: &str, args: &[Value]| {
+        on_posts(&[at], &|_| {}, |page, scope| page.get(scope, name, args))
+            .map(|v| v.to_php_string())
+    };
+    let next = link(16, "get_next_image_link", &[]).unwrap();
+    assert!(next.starts_with(b"<a href='"), "{next:?}");
+    assert!(next.ends_with(b"</a>"), "{next:?}");
+    assert!(next.windows(5).any(|w| w == b"Img17"), "{next:?}");
+    assert_eq!(link(16, "get_previous_image_link", &[]).unwrap(), b"");
+    let previous = link(17, "get_previous_image_link", &[]).unwrap();
+    assert!(previous.windows(5).any(|w| w == b"Img16"), "{previous:?}");
+    assert_eq!(link(17, "get_next_image_link", &[]).unwrap(), b"");
+    // A post not among them takes the last image's place.
+    let outside = link(7, "get_previous_image_link", &[]).unwrap();
+    assert!(outside.windows(5).any(|w| w == b"Img16"), "{outside:?}");
+    // Without a size, or with `none`, the title is the text.
+    let plain = link(16, "get_next_image_link", &[text("none")]).unwrap();
+    assert!(plain.ends_with(b">Img17</a>"), "{plain:?}");
+    let empty = link(16, "get_next_image_link", &[text("")]).unwrap();
+    assert!(empty.ends_with(b">Img17</a>"), "{empty:?}");
+    // A text and an array size are not ported, nor are the link's filters.
+    assert_eq!(
+        link(16, "get_next_image_link", &[text("thumbnail"), text("Go")]),
+        Err(Unserved)
+    );
+    assert_eq!(
+        link(16, "get_next_image_link", &[array_of(vec![])]),
+        Err(Unserved)
+    );
+    for hook in [
+        "wp_get_attachment_link",
+        "wp_get_attachment_link_attributes",
+    ] {
+        let (answer, _) = filtered(vec![(hook, Value::Null)], || {
+            link(16, "get_next_image_link", &[])
+        });
+        assert_eq!(answer, Err(Unserved), "{hook}");
+    }
+    // The filter of the link is handed the image's ID, the size and text.
+    let (filtered_link, seen) = filtered(vec![("next_image_link", text("N"))], || {
+        link(16, "get_next_image_link", &[])
+    });
+    assert_eq!(filtered_link.unwrap(), b"N");
+    let args = vec![Value::Int(17), text("thumbnail"), Value::Bool(false)];
+    assert_eq!(seen, vec![("next_image_link".to_string(), args)]);
+    let (printed, _) = filtered(vec![], || {
+        on_posts(&[16], &|_| {}, |page, scope| {
+            page.print(scope, ("next_image_link", &[]))
+        })
+    });
+    assert!(printed.unwrap().ends_with(b"</a>"));
+    // No global post: none to be beside.
+    let none = on_posts(&[], &|_| {}, |page, scope| {
+        page.get(scope, "get_next_image_link", &[])
+    });
+    assert_eq!(none, Err(Unserved));
+}
+
+/// `get_post_gallery()`: the first gallery of the content, a shortcode's
+/// before a block's, the new block format as its figures, the old as its
+/// markup; none, or a post asking for a password, is false.
+#[test]
+fn the_first_gallery_of_a_post() {
+    let gallery = |ids: &[u64], args: &[Value]| {
+        on_posts(ids, &|_| {}, |page, scope| {
+            page.get(scope, "get_post_gallery", args)
+        })
+    };
+    let figure = "<figure><figure class=\"wp-block-image\"><img src=\"a.png\"/></figure></figure>";
+    assert_eq!(gallery(&[19], &[]).unwrap(), text(figure));
+    let old = "<ul class=\"wp-block-gallery\"><li><img src=\"b.png\"/></li></ul>";
+    assert_eq!(gallery(&[20], &[]).unwrap(), text(old));
+    // A shortcode, with the post as its ID unless it names one.
+    let rendered = gallery(&[18], &[]).unwrap();
+    assert!(matches!(rendered, Value::String(_)), "{rendered:?}");
+    // The post named by its ID; a draft, none and one that asks are not.
+    assert_eq!(gallery(&[10], &[Value::Int(19)]).unwrap(), text(figure));
+    for hidden in [2, 99, 8, 21, 1] {
+        let args = [Value::Int(hidden)];
+        assert_eq!(
+            gallery(&[10], &args).unwrap(),
+            Value::Bool(false),
+            "{hidden}"
+        );
+    }
+    assert_eq!(gallery(&[10], &[]).unwrap(), Value::Bool(false));
+    let markup = [Value::Int(19), Value::Bool(false)];
+    assert_eq!(gallery(&[10], &markup), Err(Unserved));
+    let markup = [Value::Int(19), Value::Bool(true)];
+    assert_eq!(gallery(&[10], &markup).unwrap(), text(figure));
+    // The filter is handed the post's ID and the galleries found.
+    let (filtered_gallery, seen) = filtered(vec![("get_post_gallery", text("G"))], || {
+        gallery(&[20], &[])
+    });
+    assert_eq!(filtered_gallery.unwrap(), text("G"));
+    assert_eq!(seen[0].1, vec![Value::Int(20), array_of(vec![text(old)])]);
+}
+
+/// The thumbnail's address goes through the filters of the image and of the
+/// URL, the post handed as its ID.
+#[test]
+fn the_thumbnail_url_is_filtered_with_the_post_as_its_id() {
+    let url = |args: &[Value]| {
+        on_shelf(|page, scope| page.get(scope, "get_the_post_thumbnail_url", args))
+    };
+    let image = array_of(vec![
+        text("U"),
+        Value::Int(3),
+        Value::Int(2),
+        Value::Bool(true),
+    ]);
+    let (answer, seen) = filtered(
+        vec![
+            ("wp_get_attachment_image_src", image),
+            ("post_thumbnail_url", text("V")),
+        ],
+        || url(&[Value::Int(1), text("large")]),
+    );
+    assert_eq!(answer.unwrap(), text("V"));
+    assert_eq!(seen[0].0, "wp_get_attachment_image_src");
+    assert_eq!(
+        seen[0].1,
+        vec![Value::Int(7), text("large"), Value::Bool(false)]
+    );
+    assert_eq!(seen[1].1, vec![Value::Int(1), text("large")]);
+    // The image the first filter gives is the URL, the second left alone.
+    let (answer, _) = filtered(
+        vec![(
+            "wp_get_attachment_image_src",
+            array_of(vec![text("W"), Value::Int(1)]),
+        )],
+        || url(&[Value::Int(1)]),
+    );
+    assert_eq!(answer.unwrap(), text("W"));
+    // A filter that answers no image leaves no URL; no thumbnail, no filter.
+    let (answer, seen) = filtered(
+        vec![("wp_get_attachment_image_src", Value::Bool(false))],
+        || url(&[Value::Int(1)]),
+    );
+    assert_eq!(answer.unwrap(), Value::Bool(false));
+    assert_eq!(seen.len(), 1);
+    let (answer, seen) = filtered(vec![("post_thumbnail_url", text("V"))], || {
+        url(&[Value::Int(8)])
+    });
+    assert_eq!((answer.unwrap(), seen.len()), (Value::Bool(false), 0));
+    assert_eq!(url(&[Value::Int(1), array_of(vec![])]), Err(Unserved));
+}
+
+#[test]
+fn a_theme_with_an_attachment_template_has_no_prepended_image() {
+    let content = |has: &dyn Fn(&str) -> bool, queried: u64| {
+        on_posts(
+            &[16],
+            &|request| {
+                request.attachment = true;
+                request.queried_object_id = queried;
+            },
+            |page, scope| {
+                let scope = Scope {
+                    has_template: has,
+                    ..*scope
+                };
+                let printed = page.print(&scope, ("the_content", &[]));
+                String::from_utf8_lossy(&printed.unwrap()).into_owned()
+            },
+        )
+    };
+    let prepended = |text: &str| text.contains("<p class=\"attachment\">");
+    assert!(prepended(&content(&|_| false, 16)));
+    // Any file of the hierarchy: the type and subtype, the subtype, the type
+    // or `attachment.php`, but not a template of another kind.
+    for file in ["image-png.php", "png.php", "image.php", "attachment.php"] {
+        assert!(!prepended(&content(&|name| name == file, 16)), "{file}");
+    }
+    assert!(prepended(&content(&|name| name == "video.php", 16)));
+    // An attachment not found still has the attachment template.
+    assert!(!prepended(&content(&|name| name == "attachment.php", 99)));
+}
+
+/// `is_multi_author()` reads PHP's transient while it stands, the site's
+/// posts otherwise, and runs its filter.
+#[test]
+fn multi_author_follows_the_transient_then_the_posts() {
+    let request = Request {
+        now: 1000,
+        ..Request::default()
+    };
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let is = |posts: bool, options: &[(&'static str, &'static [u8])]| {
+        let site = Fixture {
+            options: options.iter().copied().collect(),
+            multi: posts,
+            ..Fixture::default()
+        };
+        let scope = Scope {
+            theme: &theme,
+            site: &site,
+            request: &request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
+        };
+        classic().is(&scope, "is_multi_author", &[])
+    };
+    assert_eq!(is(false, &[]), Ok(false));
+    assert_eq!(is(true, &[]), Ok(true));
+    // The stored answer wins, "0" being empty, until its timeout passes.
+    assert_eq!(is(true, &[("_transient_is_multi_author", b"0")]), Ok(false));
+    assert_eq!(is(false, &[("_transient_is_multi_author", b"1")]), Ok(true));
+    let late = ("_transient_timeout_is_multi_author", &b"2000"[..]);
+    assert_eq!(
+        is(false, &[("_transient_is_multi_author", b"1"), late]),
+        Ok(true)
+    );
+    // At its timeout the transient still stands.
+    let now = ("_transient_timeout_is_multi_author", &b"1000"[..]);
+    assert_eq!(
+        is(false, &[("_transient_is_multi_author", b"1"), now]),
+        Ok(true)
+    );
+    let past = ("_transient_timeout_is_multi_author", &b"999"[..]);
+    assert_eq!(
+        is(false, &[("_transient_is_multi_author", b"1"), past]),
+        Ok(false)
+    );
+    let (answer, fired) =
+        hyscribe_testkit::hooks::recorded(&[("is_multi_author", Value::Bool(true))], || {
+            is(false, &[])
+        });
+    assert_eq!(answer, Ok(true));
+    assert_eq!(fired[0].0, "is_multi_author");
+}
+
+/// `name( ...$args )` of the tags that answer a value, as the twentytwentyfive
+/// theme asks it.
+fn get(site: &Fixture, request: &Request, name: &str, args: &[Value]) -> Result<Value, Unserved> {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site,
+        request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    classic().get(&scope, name, args)
+}
+
+/// `get_pagenum_link( $page, $escape )`: `esc_url()` of the filter's answer,
+/// or `sanitize_url()` of it for a false `$escape`; a page before the first
+/// is the first's link, with the page as the filter was given it.
+#[test]
+fn pagenum_link_escapes_only_when_asked() {
+    let site = Fixture::default();
+    let request = Request {
+        uri: b"/?s=a&b=it's".to_vec(),
+        ..Request::default()
+    };
+    let link = |args: &[Value]| get(&site, &request, "get_pagenum_link", args);
+    let escaped = link(&[Value::Int(2)]);
+    assert_eq!(escaped, Ok(text("/?s=a&#038;b=it%27s&#038;paged=2")));
+    assert_eq!(link(&[Value::Int(2), Value::Bool(true)]), escaped);
+    assert_eq!(
+        link(&[Value::Int(2), Value::Bool(false)]),
+        Ok(text("/?s=a&b=it%27s&paged=2"))
+    );
+    assert_eq!(
+        link(&[Value::Int(-3), Value::Int(0)]),
+        link(&[Value::Int(1), Value::Int(0)])
+    );
+    assert_eq!(link(&[Value::Int(0)]), link(&[Value::Int(1)]));
+    assert_eq!(link(&[]), Err(Unserved));
+    // The commenter's cookies are not handed to a theme's tags.
+    let commenter = get(&site, &request, "wp_get_current_commenter", &[]);
+    assert_eq!(commenter, Err(Unserved));
+    // The filter takes the link unescaped and the page as given.
+    let (answered, fired) =
+        hyscribe_testkit::hooks::recorded(&[("get_pagenum_link", text("/x?a=1&b=2"))], || {
+            link(&[Value::Int(-3)])
+        });
+    assert_eq!(answered, Ok(text("/x?a=1&#038;b=2")));
+    // `apply_filters( 'get_pagenum_link', $result )` hands the filter no more.
+    assert!(fired[0].2.is_empty());
+}
+
+/// `term_description( $id )`: a tag's description through the display
+/// filters, empty for a term that is not there, an ID that is not positive
+/// and text; none given is the queried term's.
+#[test]
+fn term_description_of_an_id() {
+    let site = Fixture {
+        tag: Some((7, b"A \"tag\" text")),
+        ..Fixture::default()
+    };
+    let request = Request::default();
+    let described = |args: &[Value]| get(&site, &request, "term_description", args);
+    let shown = Ok(text("<p>A &#8220;tag&#8221; text</p>\n"));
+    assert_eq!(described(&[Value::Int(7)]), shown);
+    assert_eq!(described(&[text("7")]), shown);
+    assert_eq!(described(&[Value::Int(7), Value::Null]), shown);
+    for other in [Value::Int(8), Value::Int(-7), text("abc")] {
+        assert_eq!(described(&[other]), Ok(text("")));
+    }
+    for queried in [Value::Int(0), Value::Bool(false), Value::Null, text("")] {
+        assert_eq!(described(&[queried]), Ok(text("")));
+    }
+}
+
+/// `get_categories()` hands its `search` and `exclude` to the term query,
+/// and `exclude` goes unused with `include`.
+#[test]
+fn get_categories_passes_its_search_and_exclusions() {
+    let site = Fixture::default();
+    let request = Request::default();
+    let args = |pairs: &[(&str, Value)]| {
+        let pairs = pairs
+            .iter()
+            .map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value.clone()));
+        Value::Array(pairs.collect())
+    };
+    let ids = |ids: &[i64]| {
+        let ids = ids.iter().enumerate();
+        Value::Array(
+            ids.map(|(at, id)| (Key::Int(at as i64), Value::Int(*id)))
+                .collect(),
+        )
+    };
+    let listed = get(
+        &site,
+        &request,
+        "get_categories",
+        &[args(&[("search", text("blu")), ("exclude", ids(&[1, 2]))])],
+    );
+    assert_eq!(listed, Ok(Value::Array(Vec::new())));
+    let with_include = args(&[("include", ids(&[5])), ("exclude", ids(&[1]))]);
+    get(&site, &request, "get_categories", &[with_include]).unwrap();
+    let asked = site.asked.lock().unwrap();
+    assert_eq!(asked[0].search.as_deref(), Some("blu"));
+    assert_eq!(asked[0].exclude, [1, 2]);
+    assert_eq!(asked[1].search, None);
+    assert_eq!(
+        (asked[1].include.clone(), asked[1].exclude.clone()),
+        (vec![5], vec![])
+    );
+}
+
+/// `single_term_title()` of a post format archive reads its term, and
+/// `get_year_link()` and the others take a positive number only.
+#[test]
+fn format_titles_and_date_links_take_what_php_does() {
+    let site = Fixture::default();
+    let aside = Request {
+        archive: Some(Archive::Term(
+            Taxonomy::Format,
+            Some(Term {
+                name: b"Aside".to_vec(),
+                ..Term::default()
+            }),
+        )),
+        ..Request::default()
+    };
+    let title = |request: &Request| {
+        let args = [text(""), Value::Bool(false)];
+        get(&site, request, "single_term_title", &args)
+    };
+    assert_eq!(title(&aside), Ok(text("Aside")));
+    assert_eq!(title(&Request::default()), Ok(Value::Null));
+    let request = Request::default();
+    let link = |name: &str, numbers: &[i64]| {
+        let args: Vec<Value> = numbers.iter().copied().map(Value::Int).collect();
+        get(&site, &request, name, &args)
+    };
+    assert_eq!(link("get_year_link", &[0]), Err(Unserved));
+    assert_eq!(link("get_year_link", &[-5]), Err(Unserved));
+    assert_eq!(link("get_month_link", &[2026, 0]), Err(Unserved));
+    assert_eq!(link("get_day_link", &[2026, 3, 0]), Err(Unserved));
+    assert!(link("get_year_link", &[1]).is_ok());
+}
+
+/// `set_url_scheme()` of the header's image: a scheme of word characters is
+/// the request's, a protocol relative address `http`, and an address with no
+/// scheme before `://` is left as it is.
+#[test]
+fn header_urls_take_the_request_scheme_as_php_does() {
+    let site = Fixture::default();
+    let scheme = |url: &str| crate::formatting::set_url_scheme(&site, url.as_bytes());
+    assert_eq!(scheme("ftp://x.test/a"), b"http://x.test/a");
+    assert_eq!(scheme("//x.test/a"), b"http://x.test/a");
+    assert_eq!(scheme("://x.test/a"), b"://x.test/a");
+    assert_eq!(scheme("/a/b"), b"/a/b");
+    assert_eq!(scheme(" x_1://y "), b"http://y");
+}
+
+/// `get_avatar()` takes a user ID as a number or as digits, no more than five
+/// arguments, and `single_post_title()` and `single_term_title()` print only
+/// for a display that is not empty.
+#[test]
+fn avatar_ids_and_title_displays_are_taken_as_php_does() {
+    let site = Fixture::default();
+    let request = Request::default();
+    let avatar = |args: &[Value]| get(&site, &request, "get_avatar", args);
+    assert!(avatar(&[Value::Int(5)]).is_ok());
+    assert_eq!(avatar(&[text("5")]), avatar(&[Value::Int(5)]));
+    assert_eq!(avatar(&[text("")]), Err(Unserved));
+    assert_eq!(avatar(&[text("5x")]), Err(Unserved));
+    let five = [
+        Value::Int(5),
+        Value::Int(96),
+        text(""),
+        text(""),
+        Value::Null,
+    ];
+    assert!(avatar(&five).is_ok());
+    let six = [five.to_vec(), vec![Value::Null]].concat();
+    assert_eq!(avatar(&six), Err(Unserved));
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    let titled = Request {
+        singular: true,
+        posts: vec![Post {
+            title: b"Hello".to_vec(),
+            ..post(4, "post")
+        }],
+        archive: Some(Archive::Term(
+            Taxonomy::Tag,
+            Some(Term {
+                name: b"Red".to_vec(),
+                ..Term::default()
+            }),
+        )),
+        ..Request::default()
+    };
+    let scope = Scope {
+        request: &titled,
+        ..scope
+    };
+    let tags = [
+        ("single_post_title", "> Hello"),
+        ("single_term_title", "> Red"),
+    ];
+    for (tag, shown) in tags {
+        let print = |args: &[Value]| classic().print(&scope, (tag, args));
+        let on = print(&[text("> "), Value::Bool(true)]);
+        assert_eq!(on, Ok(shown.into()), "{tag}");
+        // With a false display the tag answers a value, which a print gives.
+        let off = print(&[text("> "), Value::Bool(false)]);
+        assert_eq!(off, Ok(shown.into()), "{tag}");
+        assert_eq!(print(&[text("> "), text("")]), Ok(shown.into()), "{tag}");
+    }
 }

@@ -161,6 +161,15 @@ pub fn strip_shortcodes(content: &str) -> Result<String, SdkError> {
     text(context::get("strip_shortcodes", &[Value::from(content)]))
 }
 
+/// `do_shortcode( $content )`, the host's, in a request: core's tags and
+/// every active extension's, the caller's own too. A tag of the caller's own
+/// runs in a further instance of it, so state kept in memory is not shared
+/// with the callback that asks; at most four levels of tags deep run, and
+/// a tag past them stays as written. The answer is at most 8 MiB.
+pub fn do_shortcode(content: &str) -> Result<String, SdkError> {
+    text(context::get("do_shortcode", &[Value::from(content)]))
+}
+
 /// `get_the_excerpt( $post )` of a post the extension may read, on a page view.
 pub fn get_the_excerpt(post: u64) -> Result<String, SdkError> {
     let id = i64::try_from(post).map_err(|_| SdkError::Invalid(format!("no post {post}")))?;

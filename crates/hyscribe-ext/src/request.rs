@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
-use hyscribe_model::hooks::{ExtBlock, ExtWidget};
+use hyscribe_model::hooks::{BlockAssets, ExtBlock, ExtWidget};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
@@ -21,6 +21,7 @@ use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, 
 use crate::calls;
 use crate::clock::Times;
 use crate::extension::{Answered, Args, Done, Previous, Rendered};
+use crate::extension::{BoxEvent, MAX_META_BOXES};
 use crate::faults::{Counted, Kind};
 use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::images::Used;
@@ -31,8 +32,8 @@ use crate::main_query::{
 use crate::told::{answered, told};
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
-    AdminPage, BarNode, DashboardWidget, Extension, Extensions, Fault, Grants, Hook, Host, Route,
-    Setting, Site, Taxonomy, TemplateFile,
+    AdminPage, BarNode, DashboardWidget, Extension, Extensions, Fault, Grants, HelpTab, Hook, Host,
+    MetaBox, Route, Setting, Site, Taxonomy, TemplateFile,
 };
 
 /// A fault in a request, for the log and the Plugins screen.
@@ -222,6 +223,10 @@ pub(crate) struct Shared {
     /// Each extension's instance for its `update_count_callback`, which
     /// runs while the extension's own is in the host call that counts.
     counters: Vec<Mutex<Instance>>,
+    /// Each extension's further instances for a shortcode that
+    /// `do_shortcode()` runs while its own is in the host call that expands:
+    /// one for each level of nesting past the first.
+    nested: Vec<Vec<Mutex<Instance>>>,
     /// The count callback running: its extension, taxonomy and the term
     /// taxonomy IDs it was handed, which are all it may count.
     counting: Mutex<Option<Counting>>,
@@ -234,6 +239,8 @@ pub(crate) struct Shared {
     reports: Mutex<Vec<Report>>,
     /// `wp_unique_id()`'s count.
     unique: Mutex<u64>,
+    /// What each block type enqueues, registered when first asked.
+    block_assets: Mutex<BTreeMap<String, BlockAssets>>,
     /// The query vars `get_query_var()` answers.
     vars: Mutex<BTreeMap<String, String>>,
     /// What an extension answered the request with.
@@ -249,6 +256,15 @@ pub(crate) struct Shared {
     rendering: AtomicBool,
     /// `$wp_settings_errors`: each extension's own entries, by its place.
     settings_errors: Mutex<Vec<(usize, SettingsError)>>,
+    /// What the extensions' `add_meta_boxes` callbacks added and removed.
+    box_events: Mutex<Vec<(usize, BoxEvent)>>,
+    /// The Help panel of the extension page being loaded (SDK 0.10).
+    help: Mutex<Help>,
+    /// The meta boxes the editor of the request prints, as resolved.
+    boxes_resolved: Mutex<Vec<(usize, MetaBox)>>,
+    /// The post type whose editor's meta box fields the request saves, which
+    /// only an extension with boxes there reads.
+    boxes_saving: Mutex<Option<String>>,
     /// The main query while its hooks run (ADR 0033).
     pub(crate) main_query: Mutex<Option<MainQuery>>,
     /// The conditions the main queries of the request took so far.
@@ -267,6 +283,15 @@ pub(crate) struct Shared {
     background: AtomicBool,
 }
 
+/// The Help panel of the extension page being loaded: whose it is, its tabs
+/// as `add_help_tab()` set them, and the sidebar.
+#[derive(Default)]
+struct Help {
+    page: Option<usize>,
+    tabs: Vec<HelpTab>,
+    sidebar: Option<String>,
+}
+
 /// An `add_settings_error()` entry: the setting, the code, the message and
 /// the type.
 pub(crate) type SettingsError = (String, String, String, String);
@@ -278,6 +303,9 @@ const MAX_WRITTEN: u64 = 16 << 20;
 /// request, and the bytes of a message.
 const MAX_SETTINGS_ERRORS: usize = 32;
 const MAX_SETTINGS_MESSAGE: usize = 4096;
+
+/// The most tabs of a Help panel an extension sets.
+const MAX_HELP_TABS: usize = 16;
 
 /// The most bytes a dashboard widget, or a section or field of a core
 /// Settings screen, prints.
@@ -338,6 +366,10 @@ pub struct Included {
 /// term taxonomy IDs it was handed.
 pub(crate) type Counting = (usize, String, Vec<u64>);
 
+/// How many instances of an extension run its shortcodes inside one another,
+/// past the first: the levels of `do_shortcode()` in a shortcode's callback.
+const NESTED_SHORTCODES: usize = 3;
+
 /// The active extensions in one request.
 pub struct Request(pub(crate) Arc<Shared>);
 
@@ -353,6 +385,7 @@ impl Request {
             slots: each(),
             renders: each(),
             counters: each(),
+            nested: (0..NESTED_SHORTCODES).map(|_| each()).collect(),
             counting: Mutex::default(),
             ledgers: extensions.list.iter().map(|_| Mutex::default()).collect(),
             edits: Mutex::default(),
@@ -360,6 +393,7 @@ impl Request {
             did: Mutex::default(),
             reports: Mutex::default(),
             unique: Mutex::default(),
+            block_assets: Mutex::default(),
             vars: Mutex::default(),
             answer: Mutex::default(),
             cookies: Mutex::default(),
@@ -368,6 +402,10 @@ impl Request {
             core_removed: Mutex::default(),
             rendering: AtomicBool::new(false),
             settings_errors: Mutex::default(),
+            box_events: Mutex::default(),
+            help: Mutex::default(),
+            boxes_saving: Mutex::default(),
+            boxes_resolved: Mutex::default(),
             main_query: Mutex::default(),
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
@@ -506,8 +544,7 @@ impl Request {
                 .map(|&(_, callback)| (ext, callback))
         })?;
         let args = [atts, content, Value::String(tag.into())];
-        self.0
-            .call(ext, callback, tag, &args, Registered::Shortcode(tag))
+        self.0.call_shortcode((ext, callback), tag, &args)
     }
 
     /// The shortcode tags of the extensions that are not disabled, in load
@@ -979,6 +1016,79 @@ impl Request {
         }
     }
 
+    /// The meta boxes of the editor of a post of `post_type` (SDK 0.10), as
+    /// `register_and_do_post_meta_boxes()` leaves them for the extensions:
+    /// those added in `init`, then what the
+    /// callbacks of `add_meta_boxes` and `add_meta_boxes_{$post_type}`, run
+    /// over `post` (the post object), add and remove, `add_meta_box()`'s
+    /// moves of a box by its ID applied.
+    pub fn meta_boxes(&self, post_type: &str, post: &Value) -> Vec<MetaBox> {
+        lock(&self.0.box_events).clear();
+        let list = self.0.extensions.list.iter().enumerate();
+        let mut events: Vec<(usize, BoxEvent)> = list
+            .flat_map(|(ext, extension)| {
+                let held = extension.meta_box_events().iter();
+                held.map(move |event| (ext, event.clone()))
+            })
+            .collect();
+        let type_name = Value::String(post_type.as_bytes().to_vec());
+        self.action("add_meta_boxes", &[type_name, post.clone()]);
+        self.action(
+            &format!("add_meta_boxes_{post_type}"),
+            std::slice::from_ref(post),
+        );
+        events.append(&mut lock(&self.0.box_events));
+        let resolved = crate::boxes::resolve(events, post_type);
+        let boxes = resolved.iter().map(|(_, found)| found.clone()).collect();
+        *lock(&self.0.boxes_resolved) = resolved;
+        boxes
+    }
+
+    /// What the meta box `id` of extension `ext` prints for post `post`: its
+    /// callback's answer; none on a fault or past [`MAX_OUTPUT`] bytes, which
+    /// leaves the box out.
+    pub fn meta_box(&self, id: &str, post: u64) -> Option<Vec<u8>> {
+        let (ext, callback) = {
+            let held = lock(&self.0.boxes_resolved);
+            let (ext, found) = held.iter().find(|(_, found)| found.id == id)?;
+            (*ext, found.callback)
+        };
+        let args = [
+            Value::Int(i64::try_from(post).unwrap_or_default()),
+            Value::String(id.as_bytes().to_vec()),
+        ];
+        match self.0.call(ext, callback, id, &args, Registered::Other) {
+            Some(Value::String(printed)) if printed.len() <= MAX_OUTPUT => Some(printed),
+            _ => None,
+        }
+    }
+
+    /// Notes that the request saves the meta box fields of the editor of
+    /// `post_type`, so only an extension with boxes there reads its
+    /// superglobals (SDK 0.10).
+    pub fn saving_meta_boxes(&self, post_type: &str) {
+        *lock(&self.0.boxes_saving) = Some(post_type.to_string());
+    }
+
+    /// Notes that the Help panel being set is the page of extension `ext`'s.
+    pub fn loading_page(&self, ext: usize) {
+        let mut help = lock(&self.0.help);
+        *help = Help {
+            page: Some(ext),
+            ..Help::default()
+        };
+    }
+
+    /// The Help panel the page's `load-{$page_hook}` callbacks set: the tabs
+    /// as `WP_Screen::get_help_tabs()` orders them, by priority and then as
+    /// added, and the sidebar.
+    pub fn help(&self) -> (Vec<HelpTab>, String) {
+        let help = lock(&self.0.help);
+        let mut tabs = help.tabs.clone();
+        tabs.sort_by_key(|tab| tab.priority);
+        (tabs, help.sidebar.clone().unwrap_or_default())
+    }
+
     /// The active extensions' admin bar items (SDK 0.9): each with its
     /// extension's place, in load order, then in the order added. An item
     /// whose id an extension before it took is left out.
@@ -1067,6 +1177,15 @@ impl hyscribe_model::hooks::Dispatch for Request {
         Request::action(self, hook, args);
     }
 
+    fn post_types(&self) -> Vec<(String, Value)> {
+        Request::post_types(self)
+    }
+
+    fn taxonomies(&self) -> Vec<(String, Value)> {
+        let own = Request::taxonomies(self).into_iter();
+        own.map(|own| (own.name, own.args)).collect()
+    }
+
     fn counted(&self, hook: &str, args: &[Value]) {
         self.0.count_action(hook, args);
     }
@@ -1127,6 +1246,43 @@ impl hyscribe_model::hooks::Dispatch for Request {
             metadata: block.metadata.clone(),
             dynamic: render.is_some(),
         })
+    }
+
+    fn block_assets(&self, name: &str) -> Option<BlockAssets> {
+        if let Some(known) = lock(&self.0.block_assets).get(name) {
+            return Some(known.clone());
+        }
+        let &(ext, n) = self.0.extensions.block_names.get(name)?;
+        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled())?;
+        let block = extension.block_types.get(n)?;
+        let registered = extension.registered.blocks.get(block.index)?;
+        let public = extension.folder().join("public");
+        let plan = crate::block_assets::plan(name, &block.metadata, &registered.path, &public);
+        let site = &self.0.site;
+        let slug = extension.slug();
+        // A refusal leaves the handle unregistered, which prints nothing.
+        for asset in &plan.assets {
+            drop(site.register_asset(slug, asset));
+        }
+        for (kind, handle, key, value) in &plan.data {
+            drop(site.add_asset_data(*kind, handle, (key, value)));
+        }
+        for module in &plan.modules {
+            drop(site.script_module(slug, module));
+        }
+        lock(&self.0.block_assets).insert(name.to_string(), plan.enqueue.clone());
+        Some(plan.enqueue)
+    }
+
+    fn died(&self) -> Option<(String, String, u16)> {
+        let mut slot = lock(&self.0.answer);
+        match slot.take() {
+            Some(Answer::Died(message, title, status)) => Some((message, title, status)),
+            other => {
+                *slot = other;
+                None
+            }
+        }
     }
 
     fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
@@ -1371,6 +1527,74 @@ impl Shared {
         named.map(|(_, error)| error.clone()).collect()
     }
 
+    /// The events the callbacks of the request added so far to the meta
+    /// boxes, an extension's own count of boxes included: refused past
+    /// [`MAX_META_BOXES`] distinct IDs.
+    pub(crate) fn add_box_events(&self, me: usize, events: Vec<BoxEvent>) -> Result<(), String> {
+        let mut held = lock(&self.box_events);
+        let init = self
+            .extensions
+            .list
+            .get(me)
+            .map_or(&[][..], |ext| ext.meta_box_events());
+        let init = init.iter();
+        let live = held
+            .iter()
+            .filter(|(at, _)| *at == me)
+            .map(|(_, event)| event);
+        let mut ids: BTreeSet<&str> = init
+            .chain(live)
+            .filter_map(|event| match event {
+                BoxEvent::Add(added) => Some(added.id.as_str()),
+                BoxEvent::Remove { .. } => None,
+            })
+            .collect();
+        for event in &events {
+            if let BoxEvent::Add(added) = event {
+                ids.insert(&added.id);
+            }
+        }
+        if ids.len() > MAX_META_BOXES {
+            return Err(format!(
+                "an extension adds at most {MAX_META_BOXES} meta boxes"
+            ));
+        }
+        held.extend(events.into_iter().map(|event| (me, event)));
+        Ok(())
+    }
+
+    /// The tab or sidebar of the Help panel the extension at `me` sets in
+    /// the `load-{$page_hook}` of its own page; refused for another page.
+    pub(crate) fn set_help(
+        &self,
+        me: usize,
+        tab: Option<HelpTab>,
+        sidebar: Option<String>,
+    ) -> Result<(), String> {
+        let mut help = lock(&self.help);
+        if help.page != Some(me) {
+            return Err("a Help panel is set for the extension's own page".into());
+        }
+        if let Some(tab) = tab {
+            if let Some(held) = help.tabs.iter_mut().find(|held| held.id == tab.id) {
+                *held = tab;
+            } else if help.tabs.len() >= MAX_HELP_TABS {
+                return Err(format!("a page has at most {MAX_HELP_TABS} help tabs"));
+            } else {
+                help.tabs.push(tab);
+            }
+        }
+        if sidebar.is_some() {
+            help.sidebar = sidebar;
+        }
+        Ok(())
+    }
+
+    /// The post type whose meta box fields the request saves.
+    pub(crate) fn saving_boxes(&self) -> Option<String> {
+        lock(&self.boxes_saving).clone()
+    }
+
     /// Marks the answer as one visitor's ([`Sending::personal`]).
     pub(crate) fn personal(&self) {
         self.personal.store(true, Ordering::Relaxed);
@@ -1572,20 +1796,51 @@ impl Shared {
         args: &[Value],
         registered: Registered<'_>,
     ) -> Option<Value> {
-        self.call_in(&self.slots, (ext, callback), hook, args, registered)
+        self.call_in(&[&self.slots], (ext, callback), hook, args, registered)
+    }
+
+    /// The further instances made so far.
+    #[cfg(test)]
+    pub(crate) fn nested_made(&self) -> usize {
+        let made = self.nested.iter().flatten();
+        made.filter(|slot| lock(slot).is_some()).count()
+    }
+
+    /// [`Shared::call`] of a shortcode's callback, which runs in a further
+    /// instance of the extension when its own is running, so that
+    /// `do_shortcode()` in a callback expands the extension's own tags too.
+    /// None past [`NESTED_SHORTCODES`] levels: the tag stays as written.
+    fn call_shortcode(
+        &self,
+        (ext, callback): (usize, u32),
+        tag: &str,
+        args: &[Value],
+    ) -> Option<Value> {
+        let nested = self.nested.iter().map(Vec::as_slice);
+        let pools: Vec<&[Mutex<Instance>]> =
+            std::iter::once(&self.slots[..]).chain(nested).collect();
+        self.call_in(
+            &pools,
+            (ext, callback),
+            tag,
+            args,
+            Registered::Shortcode(tag),
+        )
     }
 
     /// [`Shared::call`] in the instance `slots` keeps for the extension.
     fn call_in(
         &self,
-        slots: &[Mutex<Instance>],
+        pools: &[&[Mutex<Instance>]],
         (ext, callback): (usize, u32),
         hook: &str,
         args: &[Value],
         registered: Registered<'_>,
     ) -> Option<Value> {
         // A slot held is the extension running: it is never entered twice.
-        let slot = slots.get(ext).and_then(|slot| slot.try_lock().ok());
+        let slot = pools
+            .iter()
+            .find_map(|slots| slots.get(ext)?.try_lock().ok());
         let (Some(extension), Some(mut slot)) = (self.extensions.list.get(ext), slot) else {
             return None;
         };
@@ -1657,7 +1912,7 @@ impl Shared {
         let args = [Value::Array(ids.collect()), taxonomy_object];
         let outer = lock(&self.counting).replace((ext, taxonomy.to_string(), tt_ids.to_vec()));
         let answer = self.call_in(
-            &self.counters,
+            &[&self.counters],
             (ext, hook.callback),
             callback,
             &args,

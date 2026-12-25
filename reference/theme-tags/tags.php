@@ -128,6 +128,9 @@ add_filter(
 			$at = 'post:' . get_the_ID() . ':';
 			$put( $at . 'get_the_date', get_the_date() );
 			$put( $at . 'get_the_date:w3c', get_the_date( 'Y-m-d\TH:i:sP' ) );
+			$put( $at . 'get_the_date:empty', get_the_date( '' ) );
+			$put( $at . 'get_the_date:false', get_the_date( false ) );
+			$put( $at . 'get_the_date:null', get_the_date( null ) );
 			$put( $at . 'get_the_author', get_the_author() );
 			foreach ( array( 'description', 'ID', 'display_name', 'nicename', 'login', 'first_name', 'last_name', 'url' ) as $field ) {
 				$put( $at . "get_the_author_meta:$field", get_the_author_meta( $field ) );
@@ -143,6 +146,171 @@ add_filter(
 			$put( $at . 'pings_open', $bool( pings_open() ) );
 			$print( $at . 'the_post_navigation', fn() => the_post_navigation( array( 'next_text' => '<p class="meta-nav">Next post</p><p class="post-title">%title</p>', 'prev_text' => '<p class="meta-nav">Previous post</p><p class="post-title">%title</p>' ) ) );
 			$print( $at . 'the_post_navigation:same', fn() => the_post_navigation( array( 'in_same_term' => true, 'screen_reader_text' => 'Around' ) ) );
+		}
+		// The tags that take a post, over the loop's post and over others
+		// by ID (a published post, an attachment, one that is not there).
+		$export = fn( $value ) => var_export( $value, true );
+		while ( have_posts() ) {
+			the_post();
+			$at = 'post:' . get_the_ID() . ':';
+			$print( $at . 'the_ID', fn() => the_ID() );
+			$put( $at . 'get_the_title:1', get_the_title( 1 ) );
+			$put( $at . 'get_the_title:gone', get_the_title( 99999 ) );
+			$put( $at . 'get_permalink:1', get_permalink( 1 ) );
+			$put( $at . 'get_the_permalink', get_the_permalink() );
+			$put( $at . 'get_permalink:gone', $export( get_permalink( 99999 ) ) );
+			$put( $at . 'get_the_time', get_the_time() );
+			$put( $at . 'get_the_time:U', get_the_time( 'U' ) );
+			$put( $at . 'get_the_modified_time:G', get_the_modified_time( 'G', 1 ) );
+			$put( $at . 'get_the_time:g', get_the_time( 'g:i a' ) );
+			$put( $at . 'get_the_time:1', get_the_time( 'Y', 1 ) );
+			$print( $at . 'the_time', fn() => the_time( 'H:i' ) );
+			$put( $at . 'get_the_modified_date', get_the_modified_date() );
+			$put( $at . 'get_the_modified_date:1', get_the_modified_date( 'Y-m-d', 1 ) );
+			$put( $at . 'get_the_modified_time', get_the_modified_time() );
+			$print( $at . 'the_modified_date', fn() => the_modified_date( 'j M', '<b>', '</b>' ) );
+			$print( $at . 'the_modified_time', fn() => the_modified_time( 'H:i' ) );
+			$put( $at . 'get_the_date:1', get_the_date( 'F j, Y', 1 ) );
+			$put( $at . 'get_the_date:gone', $export( get_the_date( 'Y', 99999 ) ) );
+			$put( $at . 'has_post_thumbnail:1', $bool( has_post_thumbnail( 1 ) ) );
+			$put( $at . 'has_post_thumbnail:2', $bool( has_post_thumbnail( 2 ) ) );
+			$put( $at . 'get_post_thumbnail_id:1', get_post_thumbnail_id( 1 ) );
+			$put( $at . 'get_the_post_thumbnail:1', get_the_post_thumbnail( 1, 'large' ) );
+			$put( $at . 'get_the_post_thumbnail:attr', get_the_post_thumbnail( 1, 'thumbnail', array( 'class' => 'a b' ) ) );
+			$put( $at . 'get_the_post_thumbnail_url:1', $export( get_the_post_thumbnail_url( 1, 'large' ) ) );
+			$put( $at . 'get_the_post_thumbnail_url', $export( get_the_post_thumbnail_url( null, 'medium' ) ) );
+			$put( $at . 'get_the_post_thumbnail_caption:1', get_the_post_thumbnail_caption( 1 ) );
+			$put( $at . 'get_post_class', implode( ' ', get_post_class() ) );
+			$put( $at . 'get_post_class:given', implode( ' ', get_post_class( 'x  y', 1 ) ) );
+			$put( $at . 'get_post_class:gone', implode( ' ', get_post_class( array( 'x"', 'y' ), 99999 ) ) );
+			$put( $at . 'pings_open:1', $bool( pings_open( 1 ) ) );
+			$put( $at . 'has_excerpt', $bool( has_excerpt() ) );
+			$put( $at . 'has_excerpt:1', $bool( has_excerpt( 1 ) ) );
+			$put( $at . 'is_sticky', $bool( is_sticky() ) );
+			$put( $at . 'is_sticky:1', $bool( is_sticky( 1 ) ) );
+			$put( $at . 'get_post_mime_type', $export( get_post_mime_type() ) );
+			$put( $at . 'get_post_mime_type:961', $export( get_post_mime_type( 961 ) ) );
+			$put( $at . 'get_post_format', $export( get_post_format() ) );
+			$put( $at . 'get_page_template_slug', $export( get_page_template_slug() ) );
+			$put( $at . 'get_page_template_slug:2', $export( get_page_template_slug( 2 ) ) );
+			$print( $at . 'previous_post_link', fn() => previous_post_link() );
+			$print( $at . 'next_post_link', fn() => next_post_link() );
+			$print( $at . 'previous_post_link:args', fn() => previous_post_link( '<span>%link</span>', '%title (%date)', true ) );
+			$print( $at . 'next_post_link:args', fn() => next_post_link( '%link', 'Next: %title', true, '', 'post_tag' ) );
+			$put( $at . 'get_previous_post_link', get_previous_post_link() );
+			$put( $at . 'get_next_post_link', get_next_post_link() );
+			// The posts next to this one, as the host hands one to a theme:
+			// the fields below, the password never, the content and the
+			// excerpt where the post asks the visitor for its password.
+			$shape = function ( $found ) {
+				if ( ! $found instanceof WP_Post ) {
+					return var_export( $found, true );
+				}
+				$asks   = post_password_required( $found );
+				$lines  = array();
+				$fields = array( 'ID', 'post_author', 'post_date', 'post_date_gmt', 'post_title', 'post_status', 'comment_status', 'ping_status', 'post_name', 'post_modified', 'post_modified_gmt', 'post_parent', 'guid', 'menu_order', 'post_type', 'post_mime_type', 'comment_count', 'filter' );
+				foreach ( $fields as $field ) {
+					$lines[] = $field . '=' . var_export( $found->$field, true );
+				}
+				$lines[] = 'post_password=' . var_export( '', true );
+				$lines[] = 'post_content=' . var_export( $asks ? '' : $found->post_content, true );
+				$lines[] = 'post_excerpt=' . var_export( $asks ? '' : $found->post_excerpt, true );
+				$lines[] = 'password_required=' . var_export( $asks, true );
+				return implode( "\n", $lines );
+			};
+			$put( $at . 'get_adjacent_post', $shape( get_adjacent_post() ) );
+			$put( $at . 'get_adjacent_post:next', $shape( get_adjacent_post( false, '', false ) ) );
+			$put( $at . 'get_adjacent_post:same', $shape( get_adjacent_post( true ) ) );
+			$put( $at . 'get_adjacent_post:tag', $shape( get_adjacent_post( true, '', false, 'post_tag' ) ) );
+			$put( $at . 'get_adjacent_post:out', $shape( get_adjacent_post( false, '1', false ) ) );
+			$put( $at . 'get_adjacent_post:tagout', $shape( get_adjacent_post( false, array( 963 ), true ) ) );
+			$put( $at . 'get_adjacent_post:two', $shape( get_adjacent_post( false, '963,1', false ) ) );
+			$put( $at . 'get_adjacent_post:and', $shape( get_adjacent_post( false, '1 and 963', true ) ) );
+			$put( $at . 'get_adjacent_post:sameout', $shape( get_adjacent_post( true, '1', true ) ) );
+			$put( $at . 'get_adjacent_post:nope', $shape( get_adjacent_post( false, '', true, 'nope' ) ) );
+			$put( $at . 'get_previous_post', $shape( get_previous_post() ) );
+			$put( $at . 'get_previous_post:same', $shape( get_previous_post( true ) ) );
+			$put( $at . 'get_next_post:out', $shape( get_next_post( false, '963' ) ) );
+			$put( $at . 'get_next_post:tag', $shape( get_next_post( true, array( 1 ), 'post_tag' ) ) );
+			$print( $at . 'previous_post_link:out', fn() => previous_post_link( '%link', '%title', false, '963' ) );
+			$print( $at . 'next_post_link:out', fn() => next_post_link( '%link', '%title', false, array( 1 ) ) );
+			$print( $at . 'next_post_link:nope', fn() => next_post_link( '%link', '%title', false, '', 'nope' ) );
+			$print( $at . 'the_post_navigation:out', fn() => the_post_navigation( array( 'excluded_terms' => '963' ) ) );
+			$print( $at . 'the_post_navigation:sameout', fn() => the_post_navigation( array( 'in_same_term' => true, 'excluded_terms' => array( 1 ) ) ) );
+			// Values as `show()` writes them: strings quoted, a term as its
+			// fields, an array by its keys.
+			$show = function ( $value ) use ( &$show ) {
+				if ( $value instanceof WP_Term ) {
+					$fields = array( (int) $value->term_id, $value->name, $value->slug, $value->taxonomy, $value->description, (int) $value->parent, (int) $value->count );
+					if ( isset( $value->cat_ID ) ) {
+						array_push( $fields, (int) $value->cat_ID, (int) $value->category_count, $value->category_description, $value->cat_name, $value->category_nicename, (int) $value->category_parent );
+					}
+					return 'term(' . implode( '|', $fields ) . ')';
+				}
+				if ( is_array( $value ) ) {
+					$parts = array();
+					foreach ( $value as $key => $item ) {
+						$parts[] = var_export( $key, true ) . '=>' . $show( $item );
+					}
+					return '[' . implode( ',', $parts ) . ']';
+				}
+				return var_export( $value, true );
+			};
+			$id = get_the_ID();
+			$put( $at . 'get_the_category', $show( get_the_category() ) );
+			$put( $at . 'get_the_category:1', $show( get_the_category( 1 ) ) );
+			$put( $at . 'get_the_category:gone', $show( get_the_category( 99999 ) ) );
+			$put( $at . 'get_the_category:private', $show( get_the_category( 966 ) ) );
+			$put( $at . 'wp_get_post_terms', $show( wp_get_post_terms( $id ) ) );
+			$put( $at . 'wp_get_post_terms:1', $show( wp_get_post_terms( 1, 'post_tag' ) ) );
+			$put( $at . 'wp_get_post_terms:category', $show( wp_get_post_terms( $id, 'category' ) ) );
+			$put( $at . 'wp_get_post_terms:format', $show( wp_get_post_terms( $id, 'post_format' ) ) );
+			$put( $at . 'wp_get_post_terms:zero', $show( wp_get_post_terms( 0, 'category' ) ) );
+			foreach ( array( 'all', 'ids', 'names', 'slugs', 'id=>name', 'id=>slug', 'count' ) as $fields ) {
+				$put( $at . 'wp_get_post_terms:' . $fields, $show( wp_get_post_terms( 1, 'post_tag', array( 'fields' => $fields ) ) ) );
+				$put( $at . 'wp_get_post_categories:' . $fields, $show( wp_get_post_categories( $id, array( 'fields' => $fields ) ) ) );
+			}
+			$put( $at . 'wp_get_post_terms:order', $show( wp_get_post_terms( $id, 'category', array( 'orderby' => 'term_id', 'order' => 'DESC' ) ) ) );
+			$put( $at . 'wp_get_post_terms:slug', $show( wp_get_post_terms( 1, 'post_tag', array( 'orderby' => 'slug', 'order' => 'asc' ) ) ) );
+			$put( $at . 'wp_get_post_categories', $show( wp_get_post_categories() ) );
+			$put( $at . 'wp_get_post_categories:1', $show( wp_get_post_categories( 1 ) ) );
+			$put( $at . 'wp_get_object_terms', $show( wp_get_object_terms( $id, 'post_tag' ) ) );
+			$put( $at . 'wp_get_object_terms:two', $show( wp_get_object_terms( array( $id, 1 ), 'category', array( 'fields' => 'ids' ) ) ) );
+			$put( $at . 'wp_get_object_terms:string', $show( wp_get_object_terms( (string) $id, array( 'category' ), array( 'fields' => 'names' ) ) ) );
+			$put( $at . 'wp_get_object_terms:private', $show( wp_get_object_terms( array( 966, 1 ), 'post_tag', array( 'fields' => 'ids' ) ) ) );
+			$put( $at . 'wp_get_object_terms:none', $show( wp_get_object_terms( array(), 'post_tag' ) ) );
+			$put( $at . 'get_the_content', get_the_content() );
+			$put( $at . 'get_the_content:text', get_the_content( 'Read <b>more</b>' ) );
+			$put( $at . 'get_the_content:empty', get_the_content( '' ) );
+			$put( $at . 'get_the_content:strip', get_the_content( null, true ) );
+			$put( $at . 'get_the_content:post', get_the_content( null, false, 1 ) );
+			$put( $at . 'get_the_content:gone', get_the_content( null, false, 99999 ) );
+			$put( $at . 'get_the_content:private', get_the_content( null, false, 966 ) );
+			$put( $at . 'get_post_field:post_author', get_post_field( 'post_author' ) );
+			$put( $at . 'get_post_field:post_author:1', get_post_field( 'post_author', 1 ) );
+			$put( $at . 'get_post_field:post_excerpt', get_post_field( 'post_excerpt' ) );
+			$put( $at . 'get_post_field:post_excerpt:protected', get_post_field( 'post_excerpt', 965 ) );
+			$put( $at . 'get_post_field:post_excerpt:raw', get_post_field( 'post_excerpt', 1, 'raw' ) );
+			$put( $at . 'get_post_field:post_excerpt:gone', get_post_field( 'post_excerpt', 99999 ) );
+			$put( $at . 'wp_link_pages:get', wp_link_pages( array( 'echo' => 0 ) ) );
+			$put( $at . 'wp_link_pages:args', wp_link_pages( array( 'echo' => 0, 'before' => '<nav>', 'after' => '</nav>', 'link_before' => '<i>', 'link_after' => '</i>', 'aria_current' => 'step', 'separator' => ' | ', 'pagelink' => 'Page %' ) ) );
+			$put( $at . 'wp_link_pages:next', wp_link_pages( array( 'echo' => 0, 'next_or_number' => 'next', 'nextpagelink' => 'On', 'previouspagelink' => 'Back' ) ) );
+			$put( $at . 'wp_link_pages:query', wp_link_pages( 'echo=0&before=<b>&after=</b>' ) );
+			$print( $at . 'wp_link_pages:quiet', fn() => wp_link_pages( array( 'echo' => 0 ) ) );
+			$print( $at . 'wp_link_pages:echo', fn() => wp_link_pages( array( 'before' => '<nav>', 'after' => '</nav>' ) ) );
+			$put( $at . 'get_trackback_url', get_trackback_url() );
+			$put( $at . 'wp_attachment_is_image', $bool( wp_attachment_is_image() ) );
+			$put( $at . 'wp_attachment_is_image:1', $bool( wp_attachment_is_image( 1 ) ) );
+			$put( $at . 'get_previous_image_link', get_previous_image_link() );
+			$put( $at . 'get_next_image_link', get_next_image_link() );
+			$put( $at . 'get_previous_image_link:medium', get_previous_image_link( 'medium' ) );
+			$put( $at . 'get_next_image_link:none', get_next_image_link( 'none' ) );
+			$print( $at . 'previous_image_link', fn() => previous_image_link() );
+			$print( $at . 'next_image_link', fn() => next_image_link( 'thumbnail' ) );
+			$put( $at . 'get_post_gallery', $show( get_post_gallery() ) );
+			$put( $at . 'get_post_gallery:1', $show( get_post_gallery( 1 ) ) );
+			$put( $at . 'get_post_gallery:gone', $show( get_post_gallery( 99999 ) ) );
+			$put( $at . 'get_the_post_thumbnail_url', $show( get_the_post_thumbnail_url() ) );
 		}
 		$locations = array_keys( get_registered_nav_menus() );
 		foreach ( array_merge( $locations, array( 'nope' ) ) as $location ) {
@@ -196,12 +364,19 @@ add_filter(
 		$put( 'single_term_title', serialize( single_term_title( 'Term: ', false ) ) );
 		$print( 'single_term_title:print', fn() => single_term_title() );
 		$put( 'term_description', term_description() );
+		foreach ( array( 1, 2, 3, 999, 0, -1, '1', 'abc' ) as $term ) {
+			$put( "term_description:$term", serialize( term_description( $term ) ) );
+		}
 		$put( 'get_year_link', get_year_link( 2026 ) );
 		$put( 'get_month_link', get_month_link( 2026, 3 ) );
 		$put( 'get_day_link', get_day_link( 2026, 11, 2 ) );
 		foreach ( array( 1, 2, 5 ) as $page ) {
 			$put( "get_pagenum_link:$page", get_pagenum_link( $page ) );
 		}
+		foreach ( array( 1, 2, 5, 0, -3 ) as $page ) {
+			$put( "get_pagenum_link:$page:raw", get_pagenum_link( $page, false ) );
+		}
+		$put( 'get_pagenum_link:0', get_pagenum_link( 0 ) );
 		$put( 'get_previous_posts_link', serialize( get_previous_posts_link() ) );
 		$put( 'get_previous_posts_link:label', serialize( get_previous_posts_link( 'Back & forth' ) ) );
 		$put( 'get_next_posts_link', serialize( get_next_posts_link() ) );
@@ -389,10 +564,14 @@ add_filter(
 		foreach ( $emails as $at => $email ) {
 			$put( "is_email:$at", serialize( is_email( $email ) ) );
 		}
-		foreach ( array( 0, 5, 1234, 1234567, -9876543, '12', true ) as $at => $number ) {
+		foreach ( array( 0, 5, 1234, 1234567, -9876543, '12', true, 1234.5, 0.5, 2.5, 1.005, -1234.567, '1.5', 999.999, -0.001, 1.0E+20, '1e3', 7.0, 0.125 ) as $at => $number ) {
 			$put( "number_format_i18n:$at", number_format_i18n( $number ) );
 			$put( "number_format_i18n:$at:2", number_format_i18n( $number, 2 ) );
 		}
+		foreach ( array( '', 'post', 'data', 'strip', 'entities', 'user_description', 'pre_term_description', 'pre_user_description', 'nope', true, 0, array( 'b' => array(), 'a' => array( 'href' => true ) ) ) as $at => $context ) {
+			$put( "wp_kses_allowed_html:$at", md5( serialize( wp_kses_allowed_html( $context ) ) ) );
+		}
+		$put( 'wp_kses_allowed_html:none', md5( serialize( wp_kses_allowed_html() ) ) );
 		foreach ( array( 1, 750 ) as $user ) {
 			wp_set_current_user( $user );
 			while ( have_posts() ) {
@@ -423,6 +602,9 @@ add_filter(
 			$put( "get_theme_mod:$at", serialize( get_theme_mod( $name, $default ) ) );
 		}
 		$put( 'get_custom_logo', get_custom_logo() );
+		// PHP keeps the answer in a transient, which the oracle starts without.
+		delete_transient( 'is_multi_author' );
+		$put( 'is_multi_author', $bool( is_multi_author() ) );
 		// The custom header: first for a theme without one, then with the
 		// support below, over theme mods answered by filter.
 		$header_tags = function ( $case, $mods ) use ( $put, $print, $bool ) {

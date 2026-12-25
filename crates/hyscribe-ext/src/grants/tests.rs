@@ -151,6 +151,8 @@ fn hooks_around_the_checks_are_sensitive() {
         "heartbeat_received",
         "login_head",
         "login_footer",
+        // Its answer is printed on a login screen as markup.
+        "user_request_action_confirmed_message",
     ];
     for hook in around {
         let mut named = grants();

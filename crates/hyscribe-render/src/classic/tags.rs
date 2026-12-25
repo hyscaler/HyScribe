@@ -467,17 +467,19 @@ impl Classic {
                 self.posts_link(scope, args, false).unwrap_or_default()
             }
             ("next_posts_link", 0..=2) => self.posts_link(scope, args, true).unwrap_or_default(),
-            ("single_post_title", 0..=2) if args.get(1).is_none_or(|d| !d.is_empty()) => {
-                self.single_post_title(scope, args).to_php_string()
+            // With a false `$display` the title is only returned.
+            ("single_post_title" | "single_term_title", 2)
+                if args.get(1).is_some_and(Value::is_empty) =>
+            {
+                Vec::new()
             }
+            ("single_post_title", 0..=2) => self.single_post_title(scope, args).to_php_string(),
             // The tags of the comment a list's callback is printing.
             (name, _) if comment_list::prints(name) => {
                 let post = self.post(request).ok_or(Unserved)?;
                 comment_list::print(&self.renderer(scope, post).context, name, args)?
             }
-            ("single_term_title", 0..=2) if args.get(1).is_none_or(|d| !d.is_empty()) => {
-                self.single_term_title(scope, args).to_php_string()
-            }
+            ("single_term_title", 0..=2) => self.single_term_title(scope, args).to_php_string(),
             ("the_author_posts_link", 0) => self.author_posts_link(scope),
             ("comments_number", 0..=3) => self.comments_number(scope, args)?,
             ("the_privacy_policy_link", 0..=2) => self.privacy_policy_link(scope, args),

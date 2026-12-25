@@ -3575,9 +3575,9 @@ fn avatar_ids_and_title_displays_are_taken_as_php_does() {
         let print = |args: &[Value]| classic().print(&scope, (tag, args));
         let on = print(&[text("> "), Value::Bool(true)]);
         assert_eq!(on, Ok(shown.into()), "{tag}");
-        // With a false display the tag answers a value, which a print gives.
-        let off = print(&[text("> "), Value::Bool(false)]);
-        assert_eq!(off, Ok(shown.into()), "{tag}");
-        assert_eq!(print(&[text("> "), text("")]), Ok(shown.into()), "{tag}");
+        // With a false display the title is only answered, as a value.
+        for quiet in [Value::Bool(false), text(""), Value::Int(0)] {
+            assert_eq!(print(&[text("> "), quiet]), Ok(Vec::new()), "{tag}");
+        }
     }
 }

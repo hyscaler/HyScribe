@@ -8023,7 +8023,7 @@ fn the_theme_support_filter_decides_a_supported_feature() {
 }
 
 /// The title tags print with `$display` true or left out and answer a value
-/// with it false, as PHP's do; the other combinations are not served.
+/// with it false, printing nothing, as PHP's do; the other combinations are not served.
 #[tokio::test(flavor = "multi_thread")]
 async fn title_tags_print_or_answer_by_display() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -8051,7 +8051,7 @@ async fn title_tags_print_or_answer_by_display() {
         ("/?cat=1", "single_term_title", "> Uncategorized"),
     ] {
         let answers = on_page(&site, path, (false, false), calls(name)).await;
-        let expected = [title.as_bytes(), title.as_bytes(), title.as_bytes()];
+        let expected = [title.as_bytes(), title.as_bytes(), b""];
         assert_eq!(answers[..3], expected, "{name}");
         assert_eq!(answers[3], unserved, "{name}");
         assert_eq!(answers[4], unserved, "{name}");

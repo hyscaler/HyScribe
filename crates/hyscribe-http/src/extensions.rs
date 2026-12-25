@@ -34,7 +34,7 @@ use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
 use hyscribe_write::comments::{
-    Commenter, NewComment, Refused, insert_comment, new_comment, set_comment_status,
+    Commenter, NewComment, insert_comment, new_comment, set_comment_status,
 };
 use hyscribe_write::cron;
 use hyscribe_write::options::{

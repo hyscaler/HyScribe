@@ -17,8 +17,9 @@ use super::{
 };
 use crate::comments::{self, delete_comment};
 use crate::options::{Meta, delete_metadata};
+use crate::posts::trash::delete;
 use crate::posts::{
-    AttachmentDeleted, Context, PostType, delete, is_core_type, publish, wp_delete_attachment,
+    AttachmentDeleted, Context, PostType, is_core_type, wp_delete_attachment, wp_publish_post,
     wp_update_post,
 };
 use crate::{Error, MYSQL, wp_timezone};
@@ -89,7 +90,7 @@ pub async fn check_and_publish_future_post(
         .await;
     }
     let own = own.get(write, &post.post_type).await?;
-    publish(write, ctx, id, own).await
+    wp_publish_post(write, ctx, id, own).await
 }
 
 /// `wp_scheduled_delete()`: the posts and comments in the trash for longer

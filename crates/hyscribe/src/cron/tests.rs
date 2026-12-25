@@ -240,7 +240,7 @@ fn each_run_is_logged() {
         assert!(
             log.starts_with(
                 "cron: publish_future_post failed and is tried again in the next run; its events stay: \
-                 Unported(\"a post type other than post and page\")\n\
+                 Unported(\"a post type no active extension registers\")\n\
                  cron: delete_expired_transients ran\n\
                  cron: another process took the lock; stopped\n"
             ),

@@ -27,7 +27,7 @@ fn stripped(text: &[u8], length: Length) -> Vec<u8> {
         Length::Bytes(most) => (most, usize::MAX),
         Length::Chars(most) => (usize::MAX, most),
     };
-    let text = &text[..text.len().min(bytes)];
+    let text = text.get(..bytes).unwrap_or(text);
     let valid = text.utf8_chunks().flat_map(|chunk| chunk.valid().chars());
     valid.take(chars).collect::<String>().into_bytes()
 }

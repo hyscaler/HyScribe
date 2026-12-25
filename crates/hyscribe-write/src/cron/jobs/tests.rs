@@ -10,7 +10,7 @@ use std::result::Result as StdResult;
 
 use crate::options::{Autoload, add_metadata, add_option, set_transient, update_metadata};
 use crate::posts::tests::{act, check, future_post, insert_post, oracle_post, shown};
-use crate::posts::{PostArgs, wp_trash_post};
+use crate::posts::{PostArgs, wp_delete_post, wp_publish_post, wp_trash_post};
 use crate::tests::{MISSING, ONE_AT_A_TIME, admin, fails_at_each_step, rolled_back, text, writer};
 
 /// PHP's `HYSCRIBE_CRON_OLD`: a time long past.
@@ -136,7 +136,7 @@ async fn posts_are_published_as_php_publishes_them() {
     // These goldens were recorded as user 1.
     let publish = async |conn: &mut Connection, id: u64| {
         act(writer, conn, &admin(), async |w, ctx| {
-            wp_publish_post(w, ctx, id).await
+            wp_publish_post(w, ctx, id, None).await
         })
         .await
     };
@@ -163,8 +163,8 @@ async fn posts_are_published_as_php_publishes_them() {
 async fn publishing_what_is_missing_published_or_unported_writes_nothing() {
     rolled_back(async |w| {
         let ctx = cron();
-        wp_publish_post(w, &ctx, MISSING).await.unwrap();
-        wp_publish_post(w, &ctx, 1).await.unwrap();
+        wp_publish_post(w, &ctx, MISSING, None).await.unwrap();
+        wp_publish_post(w, &ctx, 1, None).await.unwrap();
         // No default category: a published draft stays without one.
         let zero = text("0");
         crate::options::update_option(w, "default_category", &zero, None)
@@ -174,7 +174,7 @@ async fn publishing_what_is_missing_published_or_unported_writes_nothing() {
         let id = crate::posts::wp_insert_post(w, &admin, oracle_post("draft"));
         let id = id.await.unwrap();
         w.remove_relationships(id, &[1]).await.unwrap();
-        wp_publish_post(w, &ctx, id).await.unwrap();
+        wp_publish_post(w, &ctx, id, None).await.unwrap();
         assert_eq!(
             w.object_terms(id, "category").await.unwrap(),
             [] as [(u64, u64); 0]
@@ -187,7 +187,7 @@ async fn publishing_what_is_missing_published_or_unported_writes_nothing() {
             ..post
         };
         let id = w.insert_post(&attachment).await.unwrap();
-        let refused = wp_publish_post(w, &ctx, id).await;
+        let refused = wp_publish_post(w, &ctx, id, None).await;
         assert!(matches!(refused, Err(crate::Error::Unported(_))));
     })
     .await;
@@ -403,7 +403,7 @@ async fn each_job_stops_at_a_database_error() {
             w.remove_relationships(id, &[1]).await.unwrap();
             id
         },
-        async |w, id| wp_publish_post(w, &ctx, id).await,
+        async |w, id| wp_publish_post(w, &ctx, id, None).await,
     )
     .await;
 }

@@ -1423,12 +1423,6 @@ impl hyscribe_model::hooks::Dispatch for Telling {
 async fn a_comment_the_database_refuses_is_stripped_as_php_strips_it() {
     use hyscribe_phpser::{Value, bin2hex};
     let golden = include_str!("../../tests/golden/pre-comment-approved-invalid.tsv");
-    let bytes = |hex: &str| -> Vec<u8> {
-        let pairs = (0..hex.len()).step_by(2);
-        pairs
-            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
-            .collect()
-    };
     let mut checked = 0;
     for line in golden.lines() {
         let row: Vec<&str> = line.split('\t').collect();
@@ -1437,7 +1431,7 @@ async fn a_comment_the_database_refuses_is_stripped_as_php_strips_it() {
         };
         let fields = hyscribe_phpser::json_decode(fields.as_bytes()).unwrap();
         let field = |name: &str, default: &str| match fields.get_str(name) {
-            Some(Value::String(hex)) => bytes(&String::from_utf8_lossy(hex)),
+            Some(Value::String(hex)) => hyscribe_testkit::unhex(&String::from_utf8_lossy(hex)),
             _ => default.into(),
         };
         let comment = NewComment {

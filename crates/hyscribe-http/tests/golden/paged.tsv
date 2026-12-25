@@ -1,0 +1,264 @@
+http://wp.test	/%postname%/	/index.php?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/index.php?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/index.php/?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/index.php/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/index.php/page/2/	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/?paged=0	200	
+http://wp.test	/%postname%/	/?paged=999	404	
+http://wp.test	/%postname%/	/?paged=2&x=1	301	http://wp.test/page/2/?x=1
+http://wp.test	/%postname%/	/?x=1&paged=1	301	http://wp.test/?x=1
+http://wp.test	/%postname%/	/?paged=2&orderby=title	301	http://wp.test/page/2/?orderby=title
+http://wp.test	/%postname%/	/page/1/	301	http://wp.test/
+http://wp.test	/%postname%/	/page/1	301	http://wp.test/
+http://wp.test	/%postname%/	/page/2/	200	
+http://wp.test	/%postname%/	/page/2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/page/2/?x=1	200	
+http://wp.test	/%postname%/	/page/2/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/page/2/?paged=3	301	http://wp.test/page/3/
+http://wp.test	/%postname%/	/page/999/	404	
+http://wp.test	/%postname%/	/?s=test	200	
+http://wp.test	/%postname%/	/?s=test&paged=2	200	
+http://wp.test	/%postname%/	/?s=test&paged=1	200	
+http://wp.test	/%postname%/	/search/test/?paged=2	200	
+http://wp.test	/%postname%/	/search/test/page/2/	200	
+http://wp.test	/%postname%/	/?cat=1&paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/	/category/uncategorized/?paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/	/category/uncategorized/page/1/	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/	/?category_name=uncategorized&paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/	/?author=1&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/?author=1&paged=2	404	
+http://wp.test	/%postname%/	/?year=2010&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/?m=2010&paged=1	301	http://wp.test/
+http://wp.test	/%postname%	/index.php?paged=1	200	
+http://wp.test	/%postname%	/index.php?paged=2	301	http://wp.test/page/2
+http://wp.test	/%postname%	/index.php/?paged=1	200	
+http://wp.test	/%postname%	/index.php/?paged=2	301	http://wp.test/page/2
+http://wp.test	/%postname%	/index.php/page/2/	301	http://wp.test/page/2
+http://wp.test	/%postname%	/?paged=1	200	
+http://wp.test	/%postname%	/?paged=2	301	http://wp.test/page/2
+http://wp.test	/%postname%	/?paged=0	200	
+http://wp.test	/%postname%	/?paged=999	404	
+http://wp.test	/%postname%	/?paged=2&x=1	301	http://wp.test/page/2?x=1
+http://wp.test	/%postname%	/?x=1&paged=1	200	
+http://wp.test	/%postname%	/?paged=2&orderby=title	301	http://wp.test/page/2?orderby=title
+http://wp.test	/%postname%	/page/1/	200	
+http://wp.test	/%postname%	/page/1	200	
+http://wp.test	/%postname%	/page/2/	301	http://wp.test/page/2
+http://wp.test	/%postname%	/page/2	200	
+http://wp.test	/%postname%	/page/2/?x=1	301	http://wp.test/page/2?x=1
+http://wp.test	/%postname%	/page/2/?paged=2	301	http://wp.test/page/2
+http://wp.test	/%postname%	/page/2/?paged=3	301	http://wp.test/page/3
+http://wp.test	/%postname%	/page/999/	404	
+http://wp.test	/%postname%	/?s=test	200	
+http://wp.test	/%postname%	/?s=test&paged=2	200	
+http://wp.test	/%postname%	/?s=test&paged=1	200	
+http://wp.test	/%postname%	/search/test/?paged=2	200	
+http://wp.test	/%postname%	/search/test/page/2/	200	
+http://wp.test	/%postname%	/?cat=1&paged=1	301	http://wp.test/category/uncategorized
+http://wp.test	/%postname%	/category/uncategorized/?paged=1	301	http://wp.test/category/uncategorized
+http://wp.test	/%postname%	/category/uncategorized/page/1/	301	http://wp.test/category/uncategorized
+http://wp.test	/%postname%	/?category_name=uncategorized&paged=1	301	http://wp.test/category/uncategorized
+http://wp.test	/%postname%	/?author=1&paged=1	200	
+http://wp.test	/%postname%	/?author=1&paged=2	404	
+http://wp.test	/%postname%	/?year=2010&paged=1	200	
+http://wp.test	/%postname%	/?m=2010&paged=1	200	
+http://wp.test	/index.php/%postname%/	/index.php?paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/index.php?paged=2	301	http://wp.test/index.php/page/2/
+http://wp.test	/index.php/%postname%/	/index.php/?paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/index.php/?paged=2	301	http://wp.test/index.php/page/2/
+http://wp.test	/index.php/%postname%/	/index.php/page/2/	200	
+http://wp.test	/index.php/%postname%/	/?paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/?paged=2	301	http://wp.test/index.php/page/2/
+http://wp.test	/index.php/%postname%/	/?paged=0	200	
+http://wp.test	/index.php/%postname%/	/?paged=999	404	
+http://wp.test	/index.php/%postname%/	/?paged=2&x=1	301	http://wp.test/index.php/page/2/?x=1
+http://wp.test	/index.php/%postname%/	/?x=1&paged=1	301	http://wp.test/?x=1
+http://wp.test	/index.php/%postname%/	/?paged=2&orderby=title	301	http://wp.test/index.php/page/2/?orderby=title
+http://wp.test	/index.php/%postname%/	/page/1/	404	
+http://wp.test	/index.php/%postname%/	/page/1	404	
+http://wp.test	/index.php/%postname%/	/page/2/	404	
+http://wp.test	/index.php/%postname%/	/page/2	404	
+http://wp.test	/index.php/%postname%/	/page/2/?x=1	404	
+http://wp.test	/index.php/%postname%/	/page/2/?paged=2	404	
+http://wp.test	/index.php/%postname%/	/page/2/?paged=3	404	
+http://wp.test	/index.php/%postname%/	/page/999/	404	
+http://wp.test	/index.php/%postname%/	/?s=test	200	
+http://wp.test	/index.php/%postname%/	/?s=test&paged=2	200	
+http://wp.test	/index.php/%postname%/	/?s=test&paged=1	200	
+http://wp.test	/index.php/%postname%/	/search/test/?paged=2	404	
+http://wp.test	/index.php/%postname%/	/search/test/page/2/	404	
+http://wp.test	/index.php/%postname%/	/?cat=1&paged=1	301	http://wp.test/index.php/category/uncategorized/
+http://wp.test	/index.php/%postname%/	/category/uncategorized/?paged=1	404	
+http://wp.test	/index.php/%postname%/	/category/uncategorized/page/1/	404	
+http://wp.test	/index.php/%postname%/	/?category_name=uncategorized&paged=1	301	http://wp.test/index.php/category/uncategorized/
+http://wp.test	/index.php/%postname%/	/?author=1&paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/?author=1&paged=2	404	
+http://wp.test	/index.php/%postname%/	/?year=2010&paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/?m=2010&paged=1	301	http://wp.test/
+http://wp.test		/index.php?paged=1	301	http://wp.test/?paged=1
+http://wp.test		/index.php?paged=2	301	http://wp.test/?paged=2
+http://wp.test		/index.php/?paged=1	301	http://wp.test/?paged=1
+http://wp.test		/index.php/?paged=2	301	http://wp.test/?paged=2
+http://wp.test		/index.php/page/2/	301	http://wp.test/page/2/
+http://wp.test		/?paged=1	200	
+http://wp.test		/?paged=2	200	
+http://wp.test		/?paged=0	200	
+http://wp.test		/?paged=999	404	
+http://wp.test		/?paged=2&x=1	200	
+http://wp.test		/?x=1&paged=1	200	
+http://wp.test		/?paged=2&orderby=title	200	
+http://wp.test		/page/1/	200	
+http://wp.test		/page/1	301	http://wp.test/page/1/
+http://wp.test		/page/2/	200	
+http://wp.test		/page/2	301	http://wp.test/page/2/
+http://wp.test		/page/2/?x=1	200	
+http://wp.test		/page/2/?paged=2	200	
+http://wp.test		/page/2/?paged=3	200	
+http://wp.test		/page/999/	200	
+http://wp.test		/?s=test	200	
+http://wp.test		/?s=test&paged=2	200	
+http://wp.test		/?s=test&paged=1	200	
+http://wp.test		/search/test/?paged=2	200	
+http://wp.test		/search/test/page/2/	200	
+http://wp.test		/?cat=1&paged=1	200	
+http://wp.test		/category/uncategorized/?paged=1	200	
+http://wp.test		/category/uncategorized/page/1/	200	
+http://wp.test		/?category_name=uncategorized&paged=1	200	
+http://wp.test		/?author=1&paged=1	200	
+http://wp.test		/?author=1&paged=2	404	
+http://wp.test		/?year=2010&paged=1	200	
+http://wp.test		/?m=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/index.php?paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/index.php?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/index.php/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/index.php/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/index.php/page/2/	200	
+http://127.0.0.1:8081	/%postname%/	/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/	/?paged=999	404	
+http://127.0.0.1:8081	/%postname%/	/?paged=2&x=1	200	
+http://127.0.0.1:8081	/%postname%/	/?x=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/?paged=2&orderby=title	200	
+http://127.0.0.1:8081	/%postname%/	/page/1/	200	
+http://127.0.0.1:8081	/%postname%/	/page/1	200	
+http://127.0.0.1:8081	/%postname%/	/page/2/	200	
+http://127.0.0.1:8081	/%postname%/	/page/2	200	
+http://127.0.0.1:8081	/%postname%/	/page/2/?x=1	200	
+http://127.0.0.1:8081	/%postname%/	/page/2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/page/2/?paged=3	200	
+http://127.0.0.1:8081	/%postname%/	/page/999/	404	
+http://127.0.0.1:8081	/%postname%/	/?s=test	200	
+http://127.0.0.1:8081	/%postname%/	/?s=test&paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/?s=test&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/search/test/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/search/test/page/2/	200	
+http://127.0.0.1:8081	/%postname%/	/?cat=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/category/uncategorized/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/category/uncategorized/page/1/	200	
+http://127.0.0.1:8081	/%postname%/	/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/?author=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/?author=1&paged=2	404	
+http://127.0.0.1:8081	/%postname%/	/?year=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/?m=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/index.php?paged=1	200	
+http://127.0.0.1:8081	/%postname%	/index.php?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/index.php/?paged=1	200	
+http://127.0.0.1:8081	/%postname%	/index.php/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/index.php/page/2/	200	
+http://127.0.0.1:8081	/%postname%	/?paged=1	200	
+http://127.0.0.1:8081	/%postname%	/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/?paged=0	200	
+http://127.0.0.1:8081	/%postname%	/?paged=999	404	
+http://127.0.0.1:8081	/%postname%	/?paged=2&x=1	200	
+http://127.0.0.1:8081	/%postname%	/?x=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/?paged=2&orderby=title	200	
+http://127.0.0.1:8081	/%postname%	/page/1/	200	
+http://127.0.0.1:8081	/%postname%	/page/1	200	
+http://127.0.0.1:8081	/%postname%	/page/2/	200	
+http://127.0.0.1:8081	/%postname%	/page/2	200	
+http://127.0.0.1:8081	/%postname%	/page/2/?x=1	200	
+http://127.0.0.1:8081	/%postname%	/page/2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/page/2/?paged=3	200	
+http://127.0.0.1:8081	/%postname%	/page/999/	404	
+http://127.0.0.1:8081	/%postname%	/?s=test	200	
+http://127.0.0.1:8081	/%postname%	/?s=test&paged=2	200	
+http://127.0.0.1:8081	/%postname%	/?s=test&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/search/test/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/search/test/page/2/	200	
+http://127.0.0.1:8081	/%postname%	/?cat=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/category/uncategorized/?paged=1	200	
+http://127.0.0.1:8081	/%postname%	/category/uncategorized/page/1/	200	
+http://127.0.0.1:8081	/%postname%	/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/?author=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/?author=1&paged=2	404	
+http://127.0.0.1:8081	/%postname%	/?year=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/?m=2010&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/index.php?paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/index.php?paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/index.php/?paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/index.php/?paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/index.php/page/2/	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=0	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=999	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=2&x=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?x=1&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=2&orderby=title	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/1/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/1	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/2/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/2/?x=1	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/2/?paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/2/?paged=3	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/999/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?s=test	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?s=test&paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?s=test&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/search/test/?paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/search/test/page/2/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?cat=1&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/category/uncategorized/?paged=1	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/category/uncategorized/page/1/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?author=1&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?author=1&paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?year=2010&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?m=2010&paged=1	200	
+http://127.0.0.1:8081		/index.php?paged=1	301	http://127.0.0.1:8081/?paged=1
+http://127.0.0.1:8081		/index.php?paged=2	301	http://127.0.0.1:8081/?paged=2
+http://127.0.0.1:8081		/index.php/?paged=1	301	http://127.0.0.1:8081/?paged=1
+http://127.0.0.1:8081		/index.php/?paged=2	301	http://127.0.0.1:8081/?paged=2
+http://127.0.0.1:8081		/index.php/page/2/	301	http://127.0.0.1:8081/page/2/
+http://127.0.0.1:8081		/?paged=1	200	
+http://127.0.0.1:8081		/?paged=2	200	
+http://127.0.0.1:8081		/?paged=0	200	
+http://127.0.0.1:8081		/?paged=999	404	
+http://127.0.0.1:8081		/?paged=2&x=1	200	
+http://127.0.0.1:8081		/?x=1&paged=1	200	
+http://127.0.0.1:8081		/?paged=2&orderby=title	200	
+http://127.0.0.1:8081		/page/1/	200	
+http://127.0.0.1:8081		/page/1	301	http://127.0.0.1:8081/page/1/
+http://127.0.0.1:8081		/page/2/	200	
+http://127.0.0.1:8081		/page/2	301	http://127.0.0.1:8081/page/2/
+http://127.0.0.1:8081		/page/2/?x=1	200	
+http://127.0.0.1:8081		/page/2/?paged=2	200	
+http://127.0.0.1:8081		/page/2/?paged=3	200	
+http://127.0.0.1:8081		/page/999/	200	
+http://127.0.0.1:8081		/?s=test	200	
+http://127.0.0.1:8081		/?s=test&paged=2	200	
+http://127.0.0.1:8081		/?s=test&paged=1	200	
+http://127.0.0.1:8081		/search/test/?paged=2	200	
+http://127.0.0.1:8081		/search/test/page/2/	200	
+http://127.0.0.1:8081		/?cat=1&paged=1	200	
+http://127.0.0.1:8081		/category/uncategorized/?paged=1	200	
+http://127.0.0.1:8081		/category/uncategorized/page/1/	200	
+http://127.0.0.1:8081		/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081		/?author=1&paged=1	200	
+http://127.0.0.1:8081		/?author=1&paged=2	404	
+http://127.0.0.1:8081		/?year=2010&paged=1	200	
+http://127.0.0.1:8081		/?m=2010&paged=1	200	

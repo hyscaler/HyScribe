@@ -3712,6 +3712,46 @@ async fn xmlrpc_refuses_a_get_as_php_does() {
     assert_eq!(reply.body, "");
 }
 
+/// A paged list asked for in ways other than its link is answered and
+/// redirected as PHP does (`reference/rewrite/paged-golden.sh`), which
+/// redirects only on a site whose address names no port.
+#[tokio::test]
+async fn paged_lists_redirect_as_php_s() {
+    let golden = include_str!("../tests/golden/paged.tsv");
+    use std::collections::hash_map::Entry;
+    let mut failures = Vec::new();
+    let mut sites: HashMap<(&str, &str), Arc<Site>> = HashMap::new();
+    for line in golden.lines() {
+        let row: Vec<&str> = line.split('\t').collect();
+        let [home, structure, path, status, location] = row[..] else {
+            panic!("{line}");
+        };
+        if let Entry::Vacant(vacant) = sites.entry((home, structure)) {
+            let config = hyscribe_config::Database {
+                name: "wordpress_ttd".into(),
+                ..fixture_config()
+            };
+            let db = Db::connect(&config).await.unwrap();
+            let at = Some(home.to_string());
+            let site = Site::load(db, at.clone(), at).await.unwrap();
+            let mut site = site.with_author_archives(true);
+            Arc::make_mut(&mut site.options)
+                .insert("permalink_structure".into(), structure.as_bytes().to_vec());
+            site.build_rewriter();
+            vacant.insert(Arc::new(site));
+        }
+        let site = &sites[&(home, structure)];
+        let reply = request(site, "GET", path).await;
+        let to = reply.headers.get("location");
+        let to = to.map_or("", |to| to.to_str().unwrap());
+        if (reply.status.as_str(), to) != (status, location) {
+            failures.push(format!("{line}\n  ours {} {to}", reply.status));
+        }
+    }
+    assert_eq!(golden.lines().count(), 264);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Every request of `reference/rewrite/pages-golden.sh`: pages and
 /// redirects under pretty permalinks. A row's fifth column is the SHA-256
 /// of the page PHP sent (empty where it sent no body), or, on a row whose

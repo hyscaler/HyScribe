@@ -2,6 +2,29 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The cron reaches the posts of extensions' types
+
+- A scheduled post of a type an active extension registers is published, and its old posts in the trash and old auto-drafts are deleted with their terms, checked against PHP's rows. Before, one such post stopped the job, so core's scheduled posts and trash waited with it
+- An event that fails no longer holds back the other events of its hook in the same run. A post of a type no active extension registers is left as it is, a deliberate difference from PHP, as what its extension keeps with it is not known
+- The REST API schedules posts of extensions' types, and the scheduled ones are checked against PHP in the lists' Trash, restore, delete, bulk edit and Quick Edit
+
+## 2026-12-25: The Site Logo goes with a theme's last mod
+
+- Deleting the attachment behind a header or background image that is the last mod of a theme that supports a custom logo deletes the Site Logo option too, as PHP does
+
+## 2026-12-25: Paged lists redirect as PHP's
+
+- `/index.php?paged=1`, `/?paged=2` and the like go to the list's own address on a site whose address names no port. With a port PHP's guard against a chain of redirects turns them down, and so does HyScribe
+
+## 2026-12-25: Comments the database refuses are stripped and tried again
+
+- A comment with invalid UTF-8 or a text longer than its column is stripped, filtered and allowed once more, with `pre_comment_approved` told again, then stored, as `wp_new_comment()` does. One that still does not fit is answered as not saved, and nothing is written
+
+## 2026-12-25: Private posts of extensions' types in the front end's lists
+
+- Searches cover the types not excluded from them, and a query block lists any viewable type. Before, a search held posts and pages only and such a block listed the site's posts
+- Archives, searches, feeds and query blocks show a type's private posts to the users who may read them, as PHP does
+
 ## 2026-12-25: Extensions change the posts the site saves
 
 - `wp_insert_post_data`, a sensitive hook, runs for every save of a post, a page or a post of an extension's type, not only for the extension's own `posts::insert` and `posts::update`: Quick Edit, Bulk Edit, Quick Draft, the REST API, the Trash and back, checked against PHP's rows

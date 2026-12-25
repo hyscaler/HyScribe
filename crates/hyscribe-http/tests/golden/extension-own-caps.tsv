@@ -1,3 +1,9 @@
+list	-	/?post_type=ext_ticket	200	9801
+list	-	/?s=Kept	200	9801
+list	-	/?s=Kept&post_type=ext_ticket	200	9801
+list	-	/?feed=rss2&post_type=ext_ticket	200	9801
+list	-	/?page_id=9810	200	9801
+list	-	/	200	
 view	-	/?post_type=ext_ticket&p=9801	200
 may	-	9801	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
 view	-	/?post_type=ext_ticket&p=9802	404
@@ -14,6 +20,14 @@ view	-	/?p=9807	404
 may	-	9807	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
 view	-	/?p=9808	404
 may	-	9808	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+view	-	/?post_type=ext_ticket&p=9809	404
+may	-	9809	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+list	administrator	/?post_type=ext_ticket	200	9801,9803,9809
+list	administrator	/?s=Kept	200	9801,9803,9808,9809
+list	administrator	/?s=Kept&post_type=ext_ticket	200	9801,9803,9808,9809
+list	administrator	/?feed=rss2&post_type=ext_ticket	200	9801,9803,9809
+list	administrator	/?page_id=9810	200	9801,9803,9809
+list	administrator	/	200	9808
 view	administrator	/?post_type=ext_ticket&p=9801	200
 may	administrator	9801	200	{"edit_post":true,"read_post":true,"delete_post":true,"get_post":true,"set_status":true}
 view	administrator	/?post_type=ext_ticket&p=9802	200
@@ -30,6 +44,14 @@ view	administrator	/?p=9807	200
 may	administrator	9807	200	{"edit_post":true,"read_post":true,"delete_post":true,"get_post":true,"set_status":true}
 view	administrator	/?p=9808	200
 may	administrator	9808	200	{"edit_post":true,"read_post":true,"delete_post":true,"get_post":true,"set_status":true}
+view	administrator	/?post_type=ext_ticket&p=9809	200
+may	administrator	9809	200	{"edit_post":true,"read_post":true,"delete_post":true,"get_post":true,"set_status":false}
+list	editor	/?post_type=ext_ticket	200	9801
+list	editor	/?s=Kept	200	9801,9808
+list	editor	/?s=Kept&post_type=ext_ticket	200	9801,9808
+list	editor	/?feed=rss2&post_type=ext_ticket	200	9801
+list	editor	/?page_id=9810	200	9801
+list	editor	/	200	9808
 view	editor	/?post_type=ext_ticket&p=9801	200
 may	editor	9801	200	{"edit_post":false,"read_post":true,"delete_post":false,"get_post":false,"set_status":false}
 view	editor	/?post_type=ext_ticket&p=9802	404
@@ -46,6 +68,14 @@ view	editor	/?p=9807	200
 may	editor	9807	200	{"edit_post":true,"read_post":true,"delete_post":true,"get_post":true,"set_status":true}
 view	editor	/?p=9808	200
 may	editor	9808	200	{"edit_post":true,"read_post":true,"delete_post":true,"get_post":true,"set_status":true}
+view	editor	/?post_type=ext_ticket&p=9809	404
+may	editor	9809	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+list	author	/?post_type=ext_ticket	200	9801
+list	author	/?s=Kept	200	9801
+list	author	/?s=Kept&post_type=ext_ticket	200	9801
+list	author	/?feed=rss2&post_type=ext_ticket	200	9801
+list	author	/?page_id=9810	200	9801
+list	author	/	200	
 view	author	/?post_type=ext_ticket&p=9801	200
 may	author	9801	200	{"edit_post":false,"read_post":true,"delete_post":false,"get_post":false,"set_status":false}
 view	author	/?post_type=ext_ticket&p=9802	404
@@ -62,6 +92,14 @@ view	author	/?p=9807	404
 may	author	9807	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
 view	author	/?p=9808	404
 may	author	9808	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+view	author	/?post_type=ext_ticket&p=9809	404
+may	author	9809	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+list	contributor	/?post_type=ext_ticket	200	9801
+list	contributor	/?s=Kept	200	9801
+list	contributor	/?s=Kept&post_type=ext_ticket	200	9801
+list	contributor	/?feed=rss2&post_type=ext_ticket	200	9801
+list	contributor	/?page_id=9810	200	9801
+list	contributor	/	200	
 view	contributor	/?post_type=ext_ticket&p=9801	200
 may	contributor	9801	200	{"edit_post":false,"read_post":true,"delete_post":false,"get_post":false,"set_status":false}
 view	contributor	/?post_type=ext_ticket&p=9802	404
@@ -78,6 +116,14 @@ view	contributor	/?p=9807	404
 may	contributor	9807	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
 view	contributor	/?p=9808	404
 may	contributor	9808	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+view	contributor	/?post_type=ext_ticket&p=9809	404
+may	contributor	9809	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+list	subscriber	/?post_type=ext_ticket	200	9801
+list	subscriber	/?s=Kept	200	9801
+list	subscriber	/?s=Kept&post_type=ext_ticket	200	9801
+list	subscriber	/?feed=rss2&post_type=ext_ticket	200	9801
+list	subscriber	/?page_id=9810	200	9801
+list	subscriber	/	200	
 view	subscriber	/?post_type=ext_ticket&p=9801	200
 may	subscriber	9801	200	{"edit_post":false,"read_post":true,"delete_post":false,"get_post":false,"set_status":false}
 view	subscriber	/?post_type=ext_ticket&p=9802	404
@@ -94,6 +140,14 @@ view	subscriber	/?p=9807	404
 may	subscriber	9807	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
 view	subscriber	/?p=9808	404
 may	subscriber	9808	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+view	subscriber	/?post_type=ext_ticket&p=9809	404
+may	subscriber	9809	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+list	keeper	/?post_type=ext_ticket	200	9801,9803,9809
+list	keeper	/?s=Kept	200	9801,9803,9809
+list	keeper	/?s=Kept&post_type=ext_ticket	200	9801,9803,9809
+list	keeper	/?feed=rss2&post_type=ext_ticket	200	9801,9803,9809
+list	keeper	/?page_id=9810	200	9801,9803,9809
+list	keeper	/	200	
 view	keeper	/?post_type=ext_ticket&p=9801	200
 may	keeper	9801	200	{"edit_post":true,"read_post":false,"delete_post":true,"get_post":true,"set_status":true}
 view	keeper	/?post_type=ext_ticket&p=9802	200
@@ -110,6 +164,14 @@ view	keeper	/?p=9807	404
 may	keeper	9807	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
 view	keeper	/?p=9808	404
 may	keeper	9808	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+view	keeper	/?post_type=ext_ticket&p=9809	200
+may	keeper	9809	200	{"edit_post":true,"read_post":true,"delete_post":true,"get_post":true,"set_status":false}
+list	clerk	/?post_type=ext_ticket	200	9801,9809
+list	clerk	/?s=Kept	200	9801,9809
+list	clerk	/?s=Kept&post_type=ext_ticket	200	9801,9809
+list	clerk	/?feed=rss2&post_type=ext_ticket	200	9801,9809
+list	clerk	/?page_id=9810	200	9801,9809
+list	clerk	/	200	
 view	clerk	/?post_type=ext_ticket&p=9801	200
 may	clerk	9801	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
 view	clerk	/?post_type=ext_ticket&p=9802	404
@@ -126,3 +188,5 @@ view	clerk	/?p=9807	404
 may	clerk	9807	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
 view	clerk	/?p=9808	404
 may	clerk	9808	200	{"edit_post":false,"read_post":false,"delete_post":false,"get_post":false,"set_status":false}
+view	clerk	/?post_type=ext_ticket&p=9809	404
+may	clerk	9809	200	{"edit_post":true,"read_post":false,"delete_post":true,"get_post":true,"set_status":false}

@@ -1211,7 +1211,7 @@ impl hyscribe_model::hooks::Dispatch for Request {
 
     fn theme_supports(&self, feature: &str) -> bool {
         let feature = vec![Value::String(feature.into())];
-        let call = ContextCall::Conditional("current_theme_supports".into(), feature);
+        let call = crate::ContextCall::Conditional("current_theme_supports".into(), feature);
         self.0.site.context(&call, &|_| false) == Ok(Value::Bool(true))
     }
 

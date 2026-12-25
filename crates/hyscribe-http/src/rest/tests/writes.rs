@@ -1390,17 +1390,6 @@ async fn own_posts_are_written_as_php_s() {
             }),
         ),
         (
-            "rest-own-create-future",
-            "publish",
-            saved(Save {
-                title: text("A later ticket"),
-                status: Some("future".into()),
-                date: Some(("2030-01-02 03:04:05".into(), "2030-01-02 03:04:05".into())),
-                edit_date: true,
-                ..save(0)
-            }),
-        ),
-        (
             "rest-own-create-data",
             "publish",
             saved(Save {

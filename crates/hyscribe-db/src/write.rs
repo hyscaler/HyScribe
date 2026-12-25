@@ -166,6 +166,12 @@ pub type OptionPair = (Option<String>, Option<Vec<u8>>, Option<Vec<u8>>);
 pub(crate) const OPTION_PAIR: &str =
     "SELECT option_name, option_value, autoload FROM {prefix}options WHERE option_name IN (?, ?)";
 
+/// Whether `$wpdb` runs a query naming `texts`: it answers nothing for one
+/// that is not valid UTF-8, which the database would refuse.
+fn queried(texts: &[&[u8]]) -> bool {
+    texts.iter().all(|text| std::str::from_utf8(text).is_ok())
+}
+
 /// [`OPTION_PAIR`]'s rows as the option's autoload, then the timeout's
 /// value, then the option's value.
 pub(crate) fn option_pair(rows: &[Record], option: &str, timeout: &str) -> OptionPair {
@@ -1034,6 +1040,9 @@ impl<'w> Write<'w> {
         email: Option<&[u8]>,
         content: &[u8],
     ) -> Result<Option<u64>, DbError> {
+        if !queried(&[author, email.unwrap_or_default(), content]) {
+            return Ok(None);
+        }
         let query = match email {
             Some(email) => self
                 .sql(
@@ -1075,6 +1084,9 @@ impl<'w> Write<'w> {
         author: &[u8],
         email: &[u8],
     ) -> Result<bool, DbError> {
+        if !queried(&[author, email]) {
+            return Ok(false);
+        }
         let query = self.sql(
             "SELECT comment_ID FROM {prefix}comments WHERE comment_author = ? \
              AND comment_author_email = ? AND comment_approved = '1' LIMIT 1",
@@ -1091,6 +1103,9 @@ impl<'w> Write<'w> {
         (user, ip): (u64, &[u8]),
         email: &[u8],
     ) -> Result<Option<String>, DbError> {
+        if !queried(&[ip, email]) {
+            return Ok(None);
+        }
         let mut sql = Sql::new("SELECT ");
         Engine::date_text(&mut sql, "comment_date_gmt");
         sql.push(" AS last");
@@ -1342,6 +1357,9 @@ impl<'w> Write<'w> {
 
     /// `get_user_by( 'email', $email )`'s user.
     pub async fn user_id_by_email(&mut self, email: &[u8]) -> Result<Option<u64>, DbError> {
+        if !queried(&[email]) {
+            return Ok(None);
+        }
         let query = self.sql("SELECT ID FROM {prefix}users WHERE user_email = ? LIMIT 1");
         Ok(self.ids(query.bind(email)).await?.first().copied())
     }

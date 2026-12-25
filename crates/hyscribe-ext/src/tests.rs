@@ -5274,8 +5274,8 @@ fn the_dispatcher_answers_what_the_theme_supports() -> Result<(), Fault> {
     use hyscribe_model::hooks::Dispatch;
     let loaded = load_on(Host::new()?, &["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
-    assert!(Dispatch::theme_supports(&*request, "custom-logo"));
-    assert!(!Dispatch::theme_supports(&*request, "custom-header"));
+    assert!(Dispatch::theme_supports(&request, "custom-logo"));
+    assert!(!Dispatch::theme_supports(&request, "custom-header"));
     Ok(())
 }
 

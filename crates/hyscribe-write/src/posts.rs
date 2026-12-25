@@ -28,7 +28,7 @@ mod link;
 mod registered;
 mod site;
 mod slug;
-mod trash;
+pub(crate) mod trash;
 
 pub use autosave::{Revisioned, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
@@ -650,19 +650,14 @@ pub async fn wp_restore_post_revision(
     Ok(id)
 }
 
-/// `wp_publish_post( $post )`, which cron's `publish_future_post` runs.
-pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> {
-    publish(write, ctx, id, None).await
-}
-
 /// Whether `name` is one of core's types that posts are written of.
 pub(crate) fn is_core_type(name: &str) -> bool {
     Kind::of(name).is_ok()
 }
 
-/// [`wp_publish_post`] of a post of a type `registered` describes where an
-/// extension registered it.
-pub(crate) async fn publish(
+/// `wp_publish_post( $post )`, which cron's `publish_future_post` runs, of a
+/// post of a type `registered` describes where an extension registered it.
+pub async fn wp_publish_post(
     write: &mut Write<'_>,
     ctx: &Context,
     id: u64,
@@ -698,7 +693,7 @@ pub(crate) async fn publish(
         kind,
         ("publish", &post.status),
         (id, &value),
-        &[],
+        registered.map_or(&[], PostType::taxonomies),
     )
     .await?;
     fired::post_action(write, "edit_post", (id, &value), &[]);

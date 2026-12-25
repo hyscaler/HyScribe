@@ -801,6 +801,21 @@ async fn reads_for_comment_writes() {
         Some(id)
     );
     assert_eq!(duplicate(&mut write, 0, None, b"other").await, None);
+    // Text that is not valid UTF-8 matches nothing, in any of the queries.
+    assert_eq!(
+        duplicate(&mut write, 0, Some(b"\xff"), &fixture.content).await,
+        None
+    );
+    assert_eq!(duplicate(&mut write, 0, None, b"\xff").await, None);
+    for (author, email) in [(&b"\xff"[..], email), (author, b"\xff")] {
+        let approved = write.author_has_approved_comment(author, email).await;
+        assert!(!approved.unwrap());
+    }
+    for (ip, email) in [(&b"\xff"[..], email), (b"127.0.0.1", b"\xff")] {
+        let last = write.last_comment_date("2026-01-01 00:00:00", (0, ip), email);
+        assert_eq!(last.await.unwrap(), None);
+    }
+    assert_eq!(write.user_id_by_email(b"\xff").await.unwrap(), None);
     write.set_comment_status(1, "trash").await.unwrap();
     assert_eq!(duplicate(&mut write, 0, None, &fixture.content).await, None);
     write.set_comment_status(1, "1").await.unwrap();

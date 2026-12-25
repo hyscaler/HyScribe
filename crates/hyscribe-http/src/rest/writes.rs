@@ -19,8 +19,8 @@ use hyscribe_rest::{
 };
 use hyscribe_write::Error;
 use hyscribe_write::comments::{
-    CommentEdit, Commenter, NewComment, Refused, allow_and_insert_comment, delete_comment,
-    insert_note, restore_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
+    CommentEdit, Commenter, NewComment, allow_and_insert_comment, delete_comment, insert_note,
+    restore_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
     update_comment,
 };
 use hyscribe_write::options::{

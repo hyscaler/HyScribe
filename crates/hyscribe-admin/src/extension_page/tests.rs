@@ -85,14 +85,8 @@ fn extension_pages_are_php_s() {
         };
         let printed = printed(&site, slug, &uri);
         let titles = (title, "", printed.as_bytes());
-        let ours = extension_page(
-            &site,
-            (file, "", slug, &hook),
-            titles,
-            (&[], ""),
-            &request,
-        )
-        .unwrap();
+        let ours =
+            extension_page(&site, (file, "", slug, &hook), titles, (&[], ""), &request).unwrap();
         let php = hs_admin_page(&String::from_utf8(unhex(page)).unwrap());
         if ours != php {
             failures.push(format!("{role} {path}: {}", first_difference(&php, &ours)));

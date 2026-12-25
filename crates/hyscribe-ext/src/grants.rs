@@ -1103,7 +1103,8 @@ const SENSITIVE: &[&str] = &[
 /// ([`Grants::made_sensitive`]).
 const MADE_SENSITIVE: [(&str, &[&str]); 2] =
     [("0.9", &MADE_SENSITIVE_9), ("0.10", &MADE_SENSITIVE_10)];
-const MADE_SENSITIVE_10: [&str; 12] = [
+const MADE_SENSITIVE_10: [&str; 14] = [
+    "customize_changeset_save_data",
     "login_enqueue_scripts",
     "login_form",
     "login_form_bottom",
@@ -1115,6 +1116,7 @@ const MADE_SENSITIVE_10: [&str; 12] = [
     "pre_comment_on_post",
     "register_form",
     "script_loader_tag",
+    "update_custom_css_data",
     "wp_check_filetype_and_ext",
 ];
 const MADE_SENSITIVE_9: [&str; 9] = [

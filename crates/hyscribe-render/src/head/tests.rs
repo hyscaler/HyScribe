@@ -1843,9 +1843,13 @@ fn a_block_theme_asks_for_the_additional_css_once() {
         ))
         .unwrap()
     });
-    assert_eq!(fired.len(), 1);
+    let asked: Vec<_> = fired
+        .iter()
+        .filter(|call| call.0 == "wp_get_custom_css")
+        .collect();
+    assert_eq!(asked.len(), 1);
     assert_eq!(
-        fired[0].2,
+        asked[0].2,
         vec![Value::String(b"twentytwentyfive".to_vec())]
     );
     assert!(head.contains("\n.traced{color:red}"), "{head}");

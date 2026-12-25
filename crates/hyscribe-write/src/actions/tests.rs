@@ -1773,7 +1773,7 @@ async fn actions_nobody_hooks_are_counted() {
 }
 
 /// Counts the actions no callback is attached to, as `did_action()` does.
-struct Counting(std::sync::Mutex<Vec<String>>);
+struct Counting(std::sync::Mutex<Vec<(String, Vec<Value>)>>);
 
 impl Dispatch for Counting {
     fn attached(&self, _: &str) -> bool {
@@ -1786,8 +1786,11 @@ impl Dispatch for Counting {
 
     fn action(&self, _: &str, _: &[Value]) {}
 
-    fn counted(&self, hook: &str, _: &[Value]) {
-        self.0.lock().unwrap().push(hook.to_string());
+    fn counted(&self, hook: &str, args: &[Value]) {
+        self.0
+            .lock()
+            .unwrap()
+            .push((hook.to_string(), args.to_vec()));
     }
 }
 
@@ -1801,9 +1804,22 @@ async fn a_split_action_with_no_callback_counts_in_its_first_part() {
     let counting = Arc::new(Counting(std::sync::Mutex::new(Vec::new())));
     let dispatch: Arc<dyn Dispatch> = counting.clone();
     hooks::within(Some(dispatch), async {
-        do_action_between(&mut write, "ext_split", Vec::new(), (i32::MIN, 9));
-        do_action_between(&mut write, "ext_split", Vec::new(), (10, i32::MAX));
+        crate::actions::do_action_between(
+            &mut write,
+            "ext_split",
+            vec![Value::Int(1)],
+            (i32::MIN, 9),
+        );
+        crate::actions::do_action_between(
+            &mut write,
+            "ext_split",
+            vec![Value::Int(2)],
+            (10, i32::MAX),
+        );
     })
     .await;
-    assert_eq!(*counting.0.lock().unwrap(), ["ext_split"]);
+    assert_eq!(
+        *counting.0.lock().unwrap(),
+        [("ext_split".to_string(), vec![Value::Int(1)])]
+    );
 }

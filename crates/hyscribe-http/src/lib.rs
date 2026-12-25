@@ -1281,10 +1281,11 @@ async fn current(
                 running.theme.ask_user_locale();
             }
             // A switch to a theme left for `set_up` while the extensions run
-            // is followed up here when none of them does.
+            // is followed up here when none of them does; for a site with no
+            // extensions `checked` has done it already, and this finds nothing.
             let now = match &running {
-                None if now.extensions.is_some() => admin::saves::themes::followed_up(now).await,
-                _ => now,
+                None => admin::saves::themes::followed_up(now).await,
+                Some(_) => now,
             };
             // A block theme's global styles are resolved again where an
             // extension has a callback on the theme JSON hooks.

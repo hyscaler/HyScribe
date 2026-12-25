@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Bounds on what an extension makes the host hold
+
+- An extension's `SELECT`, `UPDATE` or `DELETE` names at most 61 tables, which is all MySQL and MariaDB join: thousands of them with hundreds of conditions kept the one checker thread busy for minutes, and every extension's database calls waited for it
+- `SELECT P.*` for a table named `p` is refused: a server that ignores the case of names ran it without the hiding of commenters' addresses and posts' passwords
+- The memory limit holds for all the linear memories of an instance together, and the table limit for all its tables: before, each was held to the limit alone
+- What a call leaves with the host is bounded: a chain of a hook's callbacks is kept once a call, an option or transient `init` reads is kept once, a request keeps 256 errors of extensions, cut at 4 KiB, and an extension's calls about scripts and styles come to at most 2 MiB a request
+- `add_query_arg()` and `remove_query_arg()` take at most 256 keys and an address of 8 KiB
+- A list of users asked for with a very long `include`, `exclude` or list of roles is refused at once: each entry was compared to every one before it, so one call held a thread for minutes
+
 ## 2026-12-25: Bounds and secrets of extension hooks, after a security review
 
 - Extensions that call one another nest at most 8 deep on a thread, and every thread that runs them has the stack for it: before, a few extensions with deep Wasm stacks could overflow a thread's 2 MiB and end the server

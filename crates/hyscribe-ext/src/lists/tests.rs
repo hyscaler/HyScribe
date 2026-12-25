@@ -178,6 +178,23 @@ fn a_search_reads_the_columns_wp_user_query_picks() {
     );
 }
 
+/// A list past its bound is refused before each entry is compared to all.
+#[test]
+fn long_lists_are_refused_at_once() {
+    let ids: Vec<String> = (1..=400_000).map(|n| n.to_string()).collect();
+    let ids = ids.join(",");
+    let began = std::time::Instant::now();
+    assert_eq!(
+        failed(&format!(r#"{{"include":"{ids}"}}"#)),
+        "a list names at most 1000 users"
+    );
+    assert_eq!(
+        failed(&format!(r#"{{"role":"{ids}"}}"#)),
+        "a list names at most 20 roles"
+    );
+    assert!(began.elapsed() < Duration::from_secs(20));
+}
+
 /// What a list may take: its page, its users, roles and text.
 #[test]
 fn a_list_is_bounded() {

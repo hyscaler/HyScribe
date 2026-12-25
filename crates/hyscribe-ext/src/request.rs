@@ -316,6 +316,10 @@ const MAX_HELP_TABS: usize = 16;
 /// Settings screen, prints.
 const MAX_OUTPUT: usize = 256 << 10;
 
+/// The most errors of extensions' own a request keeps, and the bytes of each.
+const MAX_ERRORS: usize = 256;
+const MAX_ERROR: usize = 4096;
+
 /// The accounts a request may try to create: a name taken is tried again
 /// with another, as WooCommerce tries one it makes.
 const MAX_TRIES: u32 = 10;
@@ -2194,8 +2198,16 @@ impl Shared {
         Err(fault)
     }
 
+    /// Keeps a fault; an extension's own errors, which do not stop it, are cut
+    /// at [`MAX_ERROR`] and kept [`MAX_ERRORS`] times a request.
     fn report(&self, extension: &Extension, hook: &str, callback: Option<u32>, fault: Fault) {
-        lock(&self.reports).push(Report {
+        let mut reports = lock(&self.reports);
+        let fault = match fault {
+            Fault::Guest(_) | Fault::Value(_) if reports.len() >= MAX_ERRORS => return,
+            Fault::Guest(why) => Fault::Guest(cut(why)),
+            fault => fault,
+        };
+        reports.push(Report {
             extension: extension.slug.to_string(),
             hook: hook.to_string(),
             callback,
@@ -2204,7 +2216,12 @@ impl Shared {
     }
 }
 
-/// Whether the extension removed this callback in the request.
+/// `why` within [`MAX_ERROR`] bytes, whole characters kept.
+pub(crate) fn cut(mut why: String) -> String {
+    why.truncate(why.floor_char_boundary(MAX_ERROR));
+    why
+}
+
 /// Whether a `map_meta_cap` callback's answer is a list of WordPress's own
 /// capabilities: it maps its own capability to core's, never to another.
 fn core_caps(answer: Option<&Value>) -> bool {
@@ -2216,6 +2233,7 @@ fn core_caps(answer: Option<&Value>) -> bool {
     items.is_some_and(|items| items.iter().all(|(_, cap)| core(cap)))
 }
 
+/// Whether the extension removed this callback in the request.
 fn removed(slot: &Instance, registered: Registered<'_>) -> bool {
     let Some((store, _)) = slot else {
         return false;

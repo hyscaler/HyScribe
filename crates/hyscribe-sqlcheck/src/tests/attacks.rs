@@ -551,3 +551,59 @@ fn raw_text_cannot_hold_the_value_marker() {
         Err(Refused::Invalid(_))
     ));
 }
+
+#[test]
+fn a_from_list_holds_at_most_61_tables() {
+    let from = |tables: usize, name: &str| {
+        let list: Vec<String> = (0..tables).map(|n| format!("{name} t{n}")).collect();
+        list.join(", ")
+    };
+    for name in ["wp_log", "wp_options"] {
+        let most = format!("SELECT 1 FROM {}", from(61, name));
+        assert!(run(&most, false).is_ok(), "{name}");
+        let more = format!("SELECT 1 FROM {}", from(62, name));
+        assert_eq!(refused(&more), not_allowed("more than 61 tables"));
+    }
+    // Each `SELECT` has its own, as the server counts them.
+    let split = format!(
+        "SELECT 1 FROM {} WHERE EXISTS (SELECT 1 FROM {})",
+        from(61, "wp_log"),
+        from(61, "wp_log")
+    );
+    assert!(run(&split, false).is_ok());
+    // Joins count, in every statement that has them.
+    let joins = |joined: usize| " JOIN wp_log_meta m ON 1".repeat(joined);
+    for (before, after) in [
+        ("SELECT 1 FROM wp_log l", ""),
+        ("UPDATE wp_log l", " SET l.a = 1"),
+        ("DELETE l FROM wp_log l", ""),
+        ("DELETE FROM l USING wp_log l", ""),
+    ] {
+        let sql = |joined| format!("{before}{}{after}", joins(joined));
+        assert!(run(&sql(60), false).is_ok(), "{before}");
+        assert_eq!(refused(&sql(61)), not_allowed("more than 61 tables"));
+    }
+}
+
+#[test]
+fn many_tables_and_conditions_are_refused_at_once() {
+    let tables = vec!["wp_options a"; 4000].join(", ");
+    let conditions = vec!["a.option_id > 1"; 400].join(" AND ");
+    let started = std::time::Instant::now();
+    let refusal = refused(&format!("SELECT 1 FROM {tables} WHERE {conditions}"));
+    let took = started.elapsed();
+    assert_eq!(refusal, not_allowed("more than 61 tables"));
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+#[test]
+fn a_wildcard_of_another_case_than_its_table_is_refused() {
+    for sql in [
+        "SELECT P.* FROM wp_posts AS p",
+        "SELECT WP_POSTS.* FROM wp_posts",
+        "SELECT C.* FROM wp_comments AS c",
+        "SELECT x.* FROM wp_log AS l",
+    ] {
+        assert_eq!(refused(sql), not_allowed("a wildcard of no table"), "{sql}");
+    }
+}

@@ -3099,7 +3099,8 @@ fn reserved(path: &str) -> bool {
 }
 
 /// Whether query var `name` leaves an author archive ported: the author
-/// vars, paging, feeds, and names that are no query vars.
+/// vars, paging, feeds, and names that are no query vars, as an `orderby`
+/// given as an array is.
 fn author_alone(name: &str) -> bool {
     // The sort of the list is the author archive's own to take.
     [
@@ -3112,8 +3113,6 @@ fn author_alone(name: &str) -> bool {
         "order",
     ]
     .contains(&name)
-        || name == ORDERBY_LIST
-        || name.starts_with("orderby[")
         || !rewrite::is_query_var(name)
 }
 

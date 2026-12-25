@@ -337,6 +337,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A core option stored with autoload off, no or auto-off (by an import tool, a plugin or SQL) read as empty on the front end, so a static front page showed the latest posts. The statement that loads the autoloaded options now also takes the rows named by `READ_WHEN_OFF` and the `widget_` and `theme_mods_` prefixes: no further query on a page view, the same cache and invalidation as before, and no unrelated off row in memory (with 20,000 such rows the statement reads 296 rows against 117 and answers the same 117). Options read under a name made at run time (`{taxonomy}_children`) are read by name when not loaded.
 - `reference/pages/golden.sh autoload-off` records PHP's pages over such rows; writes keep the flag of an off or no row as `update_option()` does, and a test checks it.
+## 2026-12-25: v0.2.10
+
+- Security release: v0.2.9 with the fix below and nothing else. Releases since v0.2.0 are affected where an active plugin registers REST routes, as HyScribe Contact Forms does
+
 ## 2026-12-25: A request to a plugin's REST route frees its site
 
 - Security fix: each request to a REST route a plugin registered left the site's copy made for it in memory, as what the plugin's capability checks kept held the site that holds them. Memory grew with every such request, a visitor's too, until the service was restarted. The checks now refer to the site without holding it, and the `shutdown` callbacks keep it until they are done. A test counts what a request leaves behind

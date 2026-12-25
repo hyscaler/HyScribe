@@ -141,6 +141,20 @@ fn never_overflows_counting_memory() {
     assert!(allows(&unbounded, 1 << 16, 1 << 16, 8));
 }
 
+/// Each end within the default limits, 32,000 by 32,000 between them.
+#[test]
+fn holds_the_picture_between_a_resize_s_passes_to_the_limits() {
+    let limits = Limits::default();
+    let tall = (10, 32_000);
+    assert!(limits.allows_turned((32_000, 10), tall));
+    assert!(!limits.allows_scaled((32_000, 10), tall, tall));
+    assert!(limits.allows_scaled((32_000, 10), (10, 10), tall));
+    assert!(!limits.allows_scaled((32_001, 1), (10, 1), tall));
+    // Shrunk to 0.265 of the area or less, the height is made first.
+    assert_eq!(crate::pixels::between((100, 100), (50, 50)), (100, 50));
+    assert_eq!(crate::pixels::between((100, 100), (60, 50)), (60, 100));
+}
+
 #[test]
 fn refuses_a_jpeg_its_decoder_reads_at_another_size() {
     // zune-jpeg reads a 2000x2000 frame past `FF 00`; the header, 16x16.

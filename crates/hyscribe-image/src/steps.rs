@@ -164,7 +164,7 @@ fn plan(step: &Step, size: (u32, u32), limits: &Limits) -> Result<Work, Stop> {
                 return Ok(Work::Done(Some((operation, left))));
             }
             let to = destination(left, span, to);
-            let to = to.filter(|&to| limits.allows_turned(to, size));
+            let to = to.filter(|&to| limits.allows_scaled(to, left, size));
             let to = to.ok_or(Stop::Error("image_resize_error"))?;
             Work::Scaled(operation, to)
         }

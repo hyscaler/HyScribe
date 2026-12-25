@@ -23,6 +23,21 @@ pub struct Pixels {
     pub data: Vec<u8>,
 }
 
+/// Whether ImageMagick filters across first: unless the image shrinks to
+/// 0.265 of its area or less.
+fn horizontal_first(from: (u32, u32), to: (u32, u32)) -> bool {
+    f64::from(to.0) / f64::from(from.0) * (f64::from(to.1) / f64::from(from.1)) > 0.265
+}
+
+/// The size of the picture between the two passes of [`Pixels::resize`],
+/// larger than both ends where one side grows as the other shrinks.
+pub(crate) fn between(from: (u32, u32), to: (u32, u32)) -> (u32, u32) {
+    match horizontal_first(from, to) {
+        true => (to.0, from.1),
+        false => (from.0, to.1),
+    }
+}
+
 /// One output sample's source samples and their weights.
 struct Contribution {
     start: usize,
@@ -171,19 +186,12 @@ impl Pixels {
     /// `filter:support` 2.0: the two passes in ImageMagick's order, the
     /// horizontal first unless the image shrinks to under 0.265 of its area.
     pub fn resize(&self, width: u32, height: u32) -> Pixels {
-        let floats = if self.horizontal_first(width, height) {
+        let floats = if horizontal_first((self.width, self.height), (width, height)) {
             vertical(&horizontal(self, width), height)
         } else {
             horizontal(&vertical(self, height), width)
         };
         floats.into_pixels()
-    }
-
-    /// Whether ImageMagick filters across first: unless the image shrinks to
-    /// 0.265 of its area or less.
-    fn horizontal_first(&self, width: u32, height: u32) -> bool {
-        f64::from(width) / f64::from(self.width) * (f64::from(height) / f64::from(self.height))
-            > 0.265
     }
 
     /// `cropImage( $width, $height, $x, $y )`, within the image.

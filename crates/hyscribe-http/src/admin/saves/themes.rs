@@ -96,9 +96,9 @@ fn registered_sidebars(sidebars: Vec<Sidebar>) -> Value {
 /// `switch_theme()` of the theme `stylesheet` names, for a user who may
 /// switch themes and passed the nonce, then the Themes screen. An installed
 /// theme with nothing decided is approved whole once it is switched to, as
-/// the screen says; one with a permission undecided, or that does not run
-/// with those decided, is sent to its permissions screen instead (ADR
-/// 0032). Its faults are forgotten.
+/// the screen says; one with a permission undecided, whose decisions do
+/// not read, or that does not run with those decided, is sent to its
+/// permissions screen instead (ADR 0032). Its faults are forgotten.
 pub(super) fn activate<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -119,8 +119,11 @@ pub(super) fn activate<'a>(
             .as_ref()
             .map(|theme| (theme, decisions::effective(theme)));
         if let Some((theme, granted @ (Err(_) | Ok(Some(_))))) = &decided {
-            let (states, _) = decisions::states(theme);
-            if granted.is_err() || states.values().any(|state| *state == State::Pending) {
+            let (states, unread) = decisions::states(theme);
+            if unread.is_some()
+                || granted.is_err()
+                || states.values().any(|state| *state == State::Pending)
+            {
                 let to = format!("theme-permissions.php?theme={}&activate=1", new.slug);
                 return Ok(Answer::Redirect(site.admin_url(&to)));
             }

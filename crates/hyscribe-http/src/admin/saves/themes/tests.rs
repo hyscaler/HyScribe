@@ -583,6 +583,56 @@ async fn installed_themes_that_cannot_run_are_refused() {
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// A theme whose `grants.txt` does not read is not switched to with every
+/// item refused and the file written anew over its earlier approval: it
+/// goes to its permissions screen, as one with a pending item does, before
+/// anything is switched or written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_whose_grants_do_not_read_goes_to_its_permissions() {
+    use hyscribe_admin::posts::Answer;
+    let _turn = turn().await;
+    let writer = writer().await;
+    let dir = tempfile::tempdir().unwrap();
+    install_theme(dir.path());
+    let record = dir.path().join("themes/hyscribe-theme/grants.txt");
+    let damaged = "hyscribe-grants 1\npackage hyscribe-theme 0.1.0\n";
+    std::fs::write(&record, damaged).unwrap();
+    let runtime =
+        hyscribe_ext::Runtime::new(&dir.path().join("plugins"), &dir.path().join("themes"));
+    let site = crate::admin::saves::tests::unread::Unread(
+        hyscribe_config::Constants::default(),
+        false,
+        Some(runtime),
+        None,
+    );
+    let handler = crate::admin::saves::handler("themes", b"activate").unwrap();
+    let _ = check_writes(
+        &fixture_database(),
+        "admin-themes-activate-twentytwentyfour",
+        async |_: &mut Connection| Ok::<(), String>(()),
+        async |conn: &mut Connection, ()| {
+            let slug = "action=activate&stylesheet=hyscribe-theme";
+            let get = crate::admin::saves::tests::fields(slug);
+            let asked = hyscribe_admin::actions::Asked {
+                user: 1,
+                form: None,
+                ..crate::admin::saves::tests::asked("/hs-admin/", &get, &[])
+            };
+            let answer =
+                crate::admin::saves::tests::acted(&writer, conn, (handler, &site), &asked).await;
+            assert!(matches!(
+                &answer,
+                Ok(Answer::Redirect(to))
+                    if to.contains("theme-permissions.php?theme=hyscribe-theme&activate=1")
+            ));
+            Ok(())
+        },
+    )
+    .await;
+    // The file stands as it was: its decisions were not rewritten.
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), damaged);
+}
+
 /// Only who may switch themes switches them, and only with the switch's
 /// nonce: an editor and an author are refused as PHP refuses them, one
 /// who may only edit theme options gets the screen, whose page with these

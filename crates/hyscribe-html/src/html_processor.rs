@@ -131,6 +131,8 @@ pub struct HtmlProcessor {
     last_error: Option<ProcessorError>,
     bookmark_counter: u64,
     released: Released,
+    /// The current token is ignored.
+    ignored: bool,
 }
 
 impl HtmlProcessor {
@@ -164,6 +166,7 @@ impl HtmlProcessor {
             last_error: None,
             bookmark_counter: 0,
             released: Rc::new(RefCell::new(Vec::new())),
+            ignored: false,
         }
     }
 
@@ -288,7 +291,20 @@ impl HtmlProcessor {
         self.try_step(process).unwrap_or_default()
     }
 
-    fn try_step(&mut self, process: Process) -> Step {
+    /// Steps until a token counts: ignored ones follow one another here, not
+    /// in calls inside calls, as a document may hold any number of them.
+    fn try_step(&mut self, mut process: Process) -> Step {
+        loop {
+            self.ignored = false;
+            let stepped = self.step_once(process)?;
+            if !self.ignored {
+                return Ok(stepped);
+            }
+            process = Process::Next;
+        }
+    }
+
+    fn step_once(&mut self, process: Process) -> Step {
         if process != Process::Reprocess {
             // A void element, or another that cannot hold content, closes at
             // once.
@@ -324,11 +340,13 @@ impl HtmlProcessor {
         self.step_in_current_mode()
     }
 
-    /// The next node, or the same one again in another mode.
+    /// Ignores the token: [`HtmlProcessor::try_step`] goes on to the next.
     fn next(&mut self) -> Step {
-        self.try_step(Process::Next)
+        self.ignored = true;
+        Ok(true)
     }
 
+    /// The same token again, in another mode.
     fn reprocess(&mut self) -> Step {
         self.try_step(Process::Reprocess)
     }

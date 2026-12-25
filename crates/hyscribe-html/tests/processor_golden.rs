@@ -131,3 +131,20 @@ fn before_the_first_token_nothing_is_open() {
     assert_eq!(p.get_namespace(), Namespace::Html);
     assert!(!p.is_tag_closer());
 }
+
+/// Any number of ignored tokens may follow one another: none takes a call
+/// inside the last one's, which would use up the stack.
+#[test]
+fn ignored_tokens_take_no_stack() {
+    let ignored = ["<td>", "</x>", "\0", "</div>", "<body>", "</form>"];
+    for markup in ignored {
+        let html = format!("{}<p>x</p>", markup.repeat(200_000));
+        let walked = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || walk(html.as_bytes()))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(walked, ("count:3".into(), "~".into()), "{markup:?}");
+    }
+}

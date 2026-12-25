@@ -81,7 +81,10 @@ fn editor_parts(case: &str, post: &Post) -> Vec<(String, String)> {
         parts.push((part, kept(&json_hex_tag(value))));
     }
     let pieces: [(&str, Value); 4] = [
-        ("edits", form::initial_edits(post)),
+        (
+            "edits",
+            form::initial_edits(&form::kind_of(&site, post), post),
+        ),
         ("categories", blocks::block_categories()),
         ("bindings", blocks::bindings_sources(site.active_theme())),
         ("blocks", blocks::server_block_settings(site.active_theme())),
@@ -220,7 +223,13 @@ fn editor_pages_are_php_s() {
             .split("/wp/v2/global-styles/")
             .nth(1)
             .and_then(|rest| rest.split(['?', ' ']).next()?.parse().ok());
-        let paths = page::preload_paths(&post, styles.unwrap(), edit_theme, site.theme_slug());
+        let paths = page::preload_paths(
+            &post,
+            &site.own_types(),
+            styles.unwrap(),
+            edit_theme,
+            site.theme_slug(),
+        );
         let paths: Vec<String> = paths.iter().map(|(m, p)| format!("{m} {p}")).collect();
         // PHP leaves out what it refuses: the settings for all but administrators.
         let kept: Vec<&String> = paths

@@ -24,7 +24,7 @@ use hyscribe_phpser::{Key, Value};
 use hyscribe_write::Error;
 use hyscribe_write::cron::{admin_events_scheduled, schedule_admin_events};
 use hyscribe_write::options::settings_errors_shown;
-use hyscribe_write::posts::{Context, Edited, block_editor_view, site_editor_view};
+use hyscribe_write::posts::{Context, Edited, PostType, block_editor_view, site_editor_view};
 use tokio::runtime::Handle;
 
 use super::saves::dashboard::{context, quick_press_draft, welcome};
@@ -209,7 +209,7 @@ fn answered_before(admin: &Admin, target: &Target, preloads: &Preloads) -> bool 
     };
     let stylesheet = admin.site.editor_stylesheet();
     let edit_theme = admin.can("edit_theme_options");
-    let paths = preload_paths(&post, 0, edit_theme, &stylesheet);
+    let paths = preload_paths(&post, &admin.own_types(), 0, edit_theme, &stylesheet);
     unwritten_answered(paths, preloads)
 }
 
@@ -310,17 +310,30 @@ async fn schedule(write: Result<Write<'_>, DbError>, now: i64) -> Result<(), Err
     }
 }
 
+/// The type of the new post `target` asks for, where an extension registered
+/// it.
+fn new_type(site: &Site, target: &Target) -> Result<Option<PostType>, Error> {
+    let Target::New(kind) = target else {
+        return Ok(None);
+    };
+    let own = crate::rest::writes::own_types(site).into_iter();
+    let mut own = own.filter(|(name, _)| name == kind);
+    own.next().map(|(_, own)| own).transpose()
+}
+
 /// The block editor's first view of `target`, written from `write` and
-/// committed: the post's ID and the global styles post's.
+/// committed: the post's ID and the global styles post's. `own` is a new
+/// post's type where an extension registered it.
 async fn editor_written(
     write: Result<Write<'_>, DbError>,
     ctx: &Context,
     target: &Target,
     theme: Option<(&str, &str)>,
+    own: Option<&PostType>,
 ) -> Result<(u64, u64), Error> {
     let mut write = write?;
     let edited = match target {
-        Target::New(post_type) => Edited::New(post_type),
+        Target::New(post_type) => own.map_or(Edited::New(post_type), Edited::NewOf),
         Target::Edit(post) => Edited::Existing(post.id),
     };
     let ids = block_editor_view(&mut write, ctx, edited, theme).await?;
@@ -378,9 +391,15 @@ pub(super) fn viewed(
     // theme mods for it.
     let fallback = admin.site.theme_fallback();
     if let Some(target) = &view.editor {
-        let own = (!fallback).then_some(theme);
-        let viewed = handle
-            .block_on(async { editor_written(writer.begin().await, &ctx, target, own).await });
+        let theme = (!fallback).then_some(theme);
+        let own = match new_type(admin.site, target) {
+            Ok(own) => own,
+            Err(err) => return failed(admin, err),
+        };
+        let own = own.as_ref();
+        let viewed = handle.block_on(async {
+            editor_written(writer.begin().await, &ctx, target, theme, own).await
+        });
         match viewed {
             Ok((id, styles)) => {
                 admin.edited = Some((id, styles, format!("{}:{}", ctx.now, ctx.user)));

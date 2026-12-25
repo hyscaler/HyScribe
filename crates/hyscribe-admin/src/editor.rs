@@ -19,6 +19,7 @@ use hyscribe_phpser::Value;
 use crate::admin_bar::BarSite;
 use crate::media::attachment::{AttachmentArgs, AttachmentSite};
 use crate::menu::{Look, Screen, admin_menu};
+use crate::own_types::OwnType;
 use crate::page::query_strings;
 use crate::posts::{Answer, PostsSite, lock_holder};
 
@@ -46,19 +47,31 @@ pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Ta
             }
             kind = value;
         }
-        return (["post", "page"].contains(&kind.as_str()) && block_editor(&kind, 0))
-            .then_some(Target::New(kind));
+        return (edited(site, &kind) && block_editor(&kind, 0)).then_some(Target::New(kind));
     }
     let args = AttachmentArgs::parse(query, None).filter(|args| args.message.is_none())?;
     let id = Value::String(args.post.into_bytes()).to_int();
     let post = u64::try_from(id).ok().and_then(|id| site.post(id))?;
     // Another user's fresh lock shows PHP's locked dialog, not ported.
-    let editable = ["post", "page"].contains(&post.post_type.as_str())
+    let editable = edited(site, &post.post_type)
         && site.can_post("edit_post", &post)
         && post.status != "trash"
         && lock_holder(site, &post).is_none()
         && block_editor(&post.post_type, post.id);
     editable.then(|| Target::Edit(Box::new(post)))
+}
+
+/// Whether the block editor is ported for the posts of `kind`: posts, pages
+/// and an extension's type with a screen that supports it. One whose new
+/// posts start with a `template` is not, and one without REST items or
+/// `editor` has the classic editor, which HyScribe lacks.
+fn edited(site: &dyn PostsSite, kind: &str) -> bool {
+    let ported = |own: &OwnType| own.show_ui && own.block_editor() && !own.template;
+    ["post", "page"].contains(&kind)
+        || site
+            .own_types()
+            .iter()
+            .any(|own| own.name == kind && ported(own))
 }
 
 /// Whether `post.php` and `post-new.php` show the block editor for the post
@@ -87,7 +100,7 @@ pub fn replaced(id: u64) -> bool {
     taken == Value::Bool(true)
 }
 
-/// `use_block_editor_for_post_type()` of a post or a page: the filter's
+/// `use_block_editor_for_post_type()` of a type that supports it: the filter's
 /// answer, true when no extension changes it.
 fn by_post_type(kind: &str) -> Value {
     let kind = Value::String(kind.as_bytes().to_vec());
@@ -103,8 +116,8 @@ pub fn use_block_editor_for_post_type(kind: &str) -> bool {
 }
 
 /// `post-new.php` with the query `query`: the redirect of attachments to Add
-/// New Media and PHP's refusals; `None` for the editor's page, the other
-/// registered post types and arguments not ported.
+/// New Media and PHP's refusals; `None` for the editor's page, core's other
+/// post types and arguments not ported.
 pub fn post_new(site: &dyn PostsSite, query: &str) -> Option<Answer> {
     let mut post_type = "post".to_string();
     for (key, value) in query_strings(query)? {
@@ -113,7 +126,9 @@ pub fn post_new(site: &dyn PostsSite, query: &str) -> Option<Answer> {
             _ => return None,
         }
     }
-    let ported = ["post", "page", "attachment"].contains(&post_type.as_str());
+    let own = site.own_types();
+    let own = own.iter().find(|own| own.name == post_type);
+    let ported = ["post", "page", "attachment"].contains(&post_type.as_str()) || own.is_some();
     if !ported && post_type_exists(&post_type) {
         return None;
     }
@@ -131,16 +146,17 @@ pub fn post_new(site: &dyn PostsSite, query: &str) -> Option<Answer> {
     if admin_menu(site, &screen, Look::Block, "").is_none() {
         return Some(Answer::from_page(None));
     }
-    let cap = match post_type.as_str() {
-        "post" => "edit_posts",
-        "page" => "edit_pages",
-        "attachment" => {
+    let cap = match (own, post_type.as_str()) {
+        (Some(own), _) if own.show_ui => own.cap("create_posts"),
+        (None, "post") => "edit_posts".into(),
+        (None, "page") => "edit_pages".into(),
+        (None, "attachment") => {
             let to = BarSite::admin_url(site, "media-new.php");
             return Some(Answer::Redirect(to));
         }
         _ => return Some(Answer::Died("Invalid post type.")),
     };
-    if !site.can(cap) {
+    if !site.can(&cap) {
         return Some(Answer::Denied(
             "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to create posts as this user.</p>",
         ));

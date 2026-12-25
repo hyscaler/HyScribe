@@ -444,20 +444,42 @@ pub async fn get_default_post_to_edit(
     ctx: &Context,
     post_type: &str,
 ) -> Result<u64> {
-    let args = PostArgs {
-        title: b"Auto Draft".to_vec(),
-        status: "auto-draft".into(),
-        post_type: post_type.into(),
-        ..PostArgs::default()
-    };
-    let id = wp_insert_post(write, ctx, args).await?;
+    let id = wp_insert_post(write, ctx, auto_draft(post_type)).await?;
     let format = write.option_value("default_post_format").await?;
     if post_type == "post" && format.is_some_and(|format| truthy(&format)) {
         return Err(Error::Unported("a default post format"));
     }
-    let hook = "wp_scheduled_auto_draft_delete";
-    cron::schedule_unless_scheduled(write, ctx.now, "daily", hook).await?;
+    schedule_auto_draft_delete(write, ctx).await?;
     Ok(id)
+}
+
+/// [`get_default_post_to_edit`] of a type an extension registered.
+async fn default_registered_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    post_type: &PostType,
+) -> Result<u64> {
+    let args = auto_draft(post_type.name());
+    let prepared = wp_insert_post_data(write, ctx, args, post_type).await?;
+    let (id, _) = wp_insert_registered_post(write, ctx, prepared, &[]).await?;
+    schedule_auto_draft_delete(write, ctx).await?;
+    Ok(id)
+}
+
+/// The post `get_default_post_to_edit()` inserts.
+fn auto_draft(post_type: &str) -> PostArgs {
+    PostArgs {
+        title: b"Auto Draft".to_vec(),
+        status: "auto-draft".into(),
+        post_type: post_type.into(),
+        ..PostArgs::default()
+    }
+}
+
+/// The daily deletion of old auto-drafts, scheduled unless it is.
+async fn schedule_auto_draft_delete(write: &mut Write<'_>, ctx: &Context) -> Result<()> {
+    let hook = "wp_scheduled_auto_draft_delete";
+    cron::schedule_unless_scheduled(write, ctx.now, "daily", hook).await
 }
 
 /// `current_time( 'mysql' )`.
@@ -567,6 +589,8 @@ pub async fn custom_css_post_lookup(
 pub enum Edited<'a> {
     /// `post-new.php` of a post type: a new auto-draft.
     New(&'a str),
+    /// `post-new.php` of a post type an extension registered.
+    NewOf(&'a PostType),
     /// `post.php?action=edit` of a post.
     Existing(u64),
 }
@@ -586,6 +610,7 @@ pub async fn block_editor_view(
     // The theme pattern cache transient PHP also writes is skipped.
     let id = match edited {
         Edited::New(post_type) => get_default_post_to_edit(write, ctx, post_type).await?,
+        Edited::NewOf(post_type) => default_registered_post(write, ctx, post_type).await?,
         Edited::Existing(id) => id,
     };
     let styles = match theme {

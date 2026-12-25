@@ -845,7 +845,11 @@ pub fn attachment_edit(
         ));
     };
     // The block editor's page is not ported, but its refusals are.
-    let editor = ["post", "page"].contains(&post.post_type.as_str());
+    let own = site.own_types();
+    let own = own
+        .iter()
+        .any(|own| own.show_ui && own.name == post.post_type);
+    let editor = own || ["post", "page"].contains(&post.post_type.as_str());
     if post.post_type != "attachment" && !editor {
         return None;
     }

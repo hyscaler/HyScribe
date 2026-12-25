@@ -86,6 +86,11 @@ impl PostType {
         })
     }
 
+    /// Its name.
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
     /// The taxonomies registered for it, in the order registered.
     pub(super) fn taxonomies(&self) -> &[Registered] {
         &self.taxonomies

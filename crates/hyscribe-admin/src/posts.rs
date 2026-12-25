@@ -195,7 +195,7 @@ impl PostType {
     }
 
     /// Its labels.
-    fn labels(&self) -> Labels {
+    pub(crate) fn labels(&self) -> Labels {
         self.own.as_ref().map_or_else(
             || Labels::defaults(self.hierarchical()),
             |own| own.labels.clone(),
@@ -203,7 +203,7 @@ impl PostType {
     }
 
     /// `post_type_supports()`.
-    fn supports(&self, feature: &str) -> bool {
+    pub(crate) fn supports(&self, feature: &str) -> bool {
         match &self.own {
             Some(own) => own.supports(feature),
             None if *self == PAGE => PAGE_SUPPORTS.contains(&feature),
@@ -229,7 +229,7 @@ impl PostType {
     }
 
     /// The registered capability, including core's defaults for posts and pages.
-    fn cap(&self, cap: &str) -> String {
+    pub(crate) fn cap(&self, cap: &str) -> String {
         match &self.own {
             Some(own) => own.cap(cap),
             None => hyscribe_auth::caps::post_type_cap(&self.name, cap).unwrap_or_default(),
@@ -237,7 +237,7 @@ impl PostType {
     }
 
     /// The screen's file: `edit.php` for posts, else with the type.
-    fn file(&self, file: &str) -> String {
+    pub(crate) fn file(&self, file: &str) -> String {
         if *self == POST {
             file.to_string()
         } else {

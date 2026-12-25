@@ -49,6 +49,12 @@ pub struct Labels {
     pub filter_by_date: String,
     /// `edit_item`.
     pub edit_item: String,
+    /// `view_item`.
+    pub view_item: String,
+    /// `insert_into_item`.
+    pub insert_into_item: String,
+    /// `uploaded_to_this_item`.
+    pub uploaded_to_this_item: String,
 }
 
 impl Labels {
@@ -76,6 +82,9 @@ impl Labels {
             items_list: format!("{many} list"),
             filter_by_date: "Filter by date".into(),
             edit_item: format!("Edit {one}"),
+            view_item: format!("View {one}"),
+            insert_into_item: format!("Insert into {}", one.to_ascii_lowercase()),
+            uploaded_to_this_item: format!("Uploaded to this {}", one.to_ascii_lowercase()),
         }
     }
 
@@ -109,6 +118,10 @@ impl Labels {
             items_list: label("items_list").unwrap_or(defaults.items_list),
             filter_by_date: label("filter_by_date").unwrap_or(defaults.filter_by_date),
             edit_item: label("edit_item").unwrap_or(defaults.edit_item),
+            view_item: label("view_item").unwrap_or(defaults.view_item),
+            insert_into_item: label("insert_into_item").unwrap_or(defaults.insert_into_item),
+            uploaded_to_this_item: label("uploaded_to_this_item")
+                .unwrap_or(defaults.uploaded_to_this_item),
             name: name.unwrap_or(defaults.name),
         }
     }
@@ -238,6 +251,10 @@ pub struct OwnType {
     pub viewable: bool,
     /// `show_in_rest`: the block editor's items on `wp/v2`.
     pub show_in_rest: bool,
+    /// `rest_get_route_for_post_type_items()`.
+    pub items_route: String,
+    /// `template` holds blocks, which a new post's editor starts with.
+    pub template: bool,
     /// Its labels.
     pub labels: Labels,
     /// `supports`.
@@ -302,6 +319,15 @@ impl OwnType {
             },
             viewable: truthy(args, "publicly_queryable", public),
             show_in_rest: truthy(args, "show_in_rest", false),
+            items_route: {
+                let given = |key, default: &str| {
+                    let given = given(args, key).filter(|value| !value.is_empty());
+                    given.map_or_else(|| default.into(), |value| text(&value.to_php_string()))
+                };
+                let namespace: String = given("rest_namespace", "wp/v2");
+                format!("/{namespace}/{}", given("rest_base", name))
+            },
+            template: truthy(args, "template", false),
             labels: Labels::of(name, args, hierarchical),
             supports,
             caps,

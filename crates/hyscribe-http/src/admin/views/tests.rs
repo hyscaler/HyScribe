@@ -339,7 +339,14 @@ async fn a_failed_begin_ends_the_editor_s_view() {
     let err = write.option_value("home").await.unwrap_err();
     let ctx = context(1, SITE, SITE, Default::default());
     let target = Target::New("post".into());
-    let written = editor_written(Err(err), &ctx, &target, Some(("twentytwentyfive", ""))).await;
+    let written = editor_written(
+        Err(err),
+        &ctx,
+        &target,
+        Some(("twentytwentyfive", "")),
+        None,
+    )
+    .await;
     assert!(matches!(written, Err(Error::Db(_))));
     let mut write = writer.begin().await.unwrap();
     write.fail_after(0);

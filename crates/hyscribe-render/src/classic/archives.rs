@@ -27,7 +27,12 @@ use crate::site::{Archive, Request, Site, Taxonomy};
 /// A term's description through the `term_description` display filters, as
 /// `get_term_field()` gives it.
 pub(super) fn term_description(term: &Term) -> Vec<u8> {
-    let text = wptexturize(&term.description, &CORE_SHORTCODE_TAGS);
+    described(&term.description)
+}
+
+/// A description through the display filters a term's and a post type's share.
+pub(super) fn described(description: &[u8]) -> Vec<u8> {
+    let text = wptexturize(description, &CORE_SHORTCODE_TAGS);
     wpautop(&convert_chars(&text), true)
 }
 

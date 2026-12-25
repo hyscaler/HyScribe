@@ -240,3 +240,40 @@ fn an_extension_s_filters_apply_to_the_tags_of_a_callback() {
         }
     });
 }
+
+/// The reply link reads "Reply to" the author where the arguments ask it to,
+/// and escapes the element they name, against PHP's answers
+/// (`reference/theme-tags/arguments-golden.php`).
+#[test]
+fn the_reply_link_shows_its_text_and_escapes_its_element() {
+    let decoded = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    let mut count = 0;
+    for line in include_str!("../../../tests/golden/tag-arguments.tsv").lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields[0] != "reply" {
+            continue;
+        }
+        count += 1;
+        let Value::Array(mut args) = decoded(fields[1]) else {
+            panic!("{line}")
+        };
+        args.push((key_of("depth"), Value::Int(1)));
+        args.push((key_of("max_depth"), Value::Int(5)));
+        let ours = listing(|context| {
+            get(
+                context,
+                "get_comment_reply_link",
+                &[Value::Array(args.clone())],
+            )
+        });
+        let ours = String::from_utf8(ours.unwrap().to_php_string()).unwrap();
+        let php = String::from_utf8(decoded(fields[2]).to_php_string()).unwrap();
+        let php = php.replace("http://example.test", "http://127.0.0.1:8081");
+        assert_eq!(
+            ours,
+            php.replace("A WordPress Commenter", "Ann"),
+            "{args:?}"
+        );
+    }
+    assert_eq!(count, 4);
+}

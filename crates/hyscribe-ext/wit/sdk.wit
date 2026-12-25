@@ -556,7 +556,7 @@ interface admin {
     /// `default` or `low`, each empty for core's default. `id` is letters,
     /// digits, `_` and `-`, one of its own and no box of core's. The callback
     /// gets the post's ID and the box's ID and answers the markup the box
-    /// prints, at most 256 KiB. A box whose callback faults is left out. At
+    /// prints, at most 256 KiB. A box whose callback faults is printed with an empty body. At
     /// most 16 boxes an extension.
     add-meta-box: func(id: string, title: string, callback: u32, screens: list<string>, context: string, priority: string) -> result<_, sdk-error>;
 

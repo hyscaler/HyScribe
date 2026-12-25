@@ -28,7 +28,7 @@ mod block_styles;
 pub mod classic;
 mod embed;
 pub(crate) mod footer;
-mod hints;
+pub mod hints;
 pub use footer::A11Y_REGIONS;
 mod title;
 
@@ -243,7 +243,9 @@ pub fn wp_head(
     };
     core.extend([
         Core::late(1, || title_tag(title, "_block_template_render_title_tag")),
-        Core::at(2, hints::resource_hints),
+        Core::at(2, || {
+            hints::resource_hints(&site.extension_hosts(), ("wp_head", 2))
+        }),
         Core::at(2, || head.feed_links()),
         Core::at(3, || head.feed_links_extra()),
         Core::at(4, || head.oembed_links()),

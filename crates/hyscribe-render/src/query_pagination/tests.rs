@@ -374,3 +374,46 @@ fn page_numbers_are_bounded() {
     let lines = many.split(|byte| *byte == b'\n').count();
     assert_eq!(lines, 2 * 33_333 + 1 + 4);
 }
+
+/// The numbers over the main query start from its first page's address as
+/// the permalinks write it, against PHP's answers
+/// (`reference/theme-tags/arguments-golden.php`).
+#[test]
+fn numbers_of_the_main_query_follow_the_permalinks() {
+    let theme = twentytwentyfive();
+    let markup = r#"<!-- wp:query {"queryId":0,"query":{"inherit":true}} --><div><!-- wp:query-pagination --><!-- wp:query-pagination-numbers /--><!-- /wp:query-pagination --></div><!-- /wp:query -->"#;
+    let decoded = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    let mut count = 0;
+    for line in include_str!("../../tests/golden/tag-arguments.tsv").lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields[0] != "numbers" {
+            continue;
+        }
+        count += 1;
+        let input = decoded(fields[1]);
+        let given = |at: usize| input.as_array().unwrap()[at].1.to_php_string();
+        let site = Pretty {
+            base: DefaultInstall {
+                home: b"http://example.test".to_vec(),
+            },
+            structure: given(0).leak(),
+        };
+        let uri = given(1);
+        let request = Request {
+            paged: if uri.contains(&b'2') { 2 } else { 0 },
+            max_pages: 3,
+            found_posts: 3,
+            uri,
+            ..site.base.request("")
+        };
+        let ours = render_content(&theme, &site, &request, markup.as_bytes());
+        let ours = String::from_utf8(ours).unwrap();
+        let php = String::from_utf8(decoded(fields[2]).to_php_string()).unwrap();
+        let php = php.strip_prefix("<div >").unwrap();
+        assert!(
+            ours.contains(&format!("query-pagination-numbers\">{php}")),
+            "{input:?}: {ours}"
+        );
+    }
+    assert_eq!(count, 35);
+}

@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use hyscribe_model::{
-    CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermQuery,
-    User, Viewer,
+    CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermOfObject,
+    TermQuery, User, Viewer,
 };
 use hyscribe_phpser::{Key, Value};
 
@@ -228,6 +228,12 @@ pub trait Site {
         vec![]
     }
 
+    /// The terms of the query's objects, a row for each object that has
+    /// one, in the query's order. Sites without term data have none.
+    fn object_terms(&self, _query: &TermQuery) -> Vec<TermOfObject> {
+        vec![]
+    }
+
     /// Every term of `taxonomy` with its post count, by name. Sites
     /// without term data have none.
     fn taxonomy_terms(&self, _taxonomy: &str) -> Vec<Term> {
@@ -417,6 +423,12 @@ pub trait Site {
     /// seeded while the page rendered; none by default.
     fn extension_interactivity(&self) -> Interactivity {
         Interactivity::default()
+    }
+
+    /// The other sites the scripts and styles the extensions enqueued come
+    /// from, `wp_dependencies_unique_hosts()`; none by default.
+    fn extension_hosts(&self) -> Vec<Vec<u8>> {
+        Vec::new()
     }
 
     /// The stylesheets the extensions enqueued on a block theme's page, in

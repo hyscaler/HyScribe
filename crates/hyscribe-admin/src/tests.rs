@@ -2265,6 +2265,9 @@ impl crate::posts::PostsSite for Role {
             boxes.push(add("ext_box_side", "Ext <em>Side</em> Box", "side", "high"));
         }
         boxes.push(add("ext_box_normal", "Ext Normal Box", "normal", "default"));
+        if self.variant() == "e5boxesgone" {
+            boxes.push(add("ext_box_gone", "Ext Gone Box", "side", "low"));
+        }
         boxes.push(add("ext_box_late", "Ext Late Box", "advanced", "low"));
         boxes.push(add(
             "ext_box_adv",

@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The tags over arguments the pages of `reference/theme-tags` do not give,
+//! against PHP's answers in `tests/golden/tag-arguments.tsv`
+//! (`reference/theme-tags/arguments-golden.php`).
+
+use hyscribe_model::TermQuery;
+use hyscribe_phpser::json_decode;
+
+use super::*;
+
+/// The golden's lines of `kind`: the input and PHP's answer.
+fn golden(kind: &str) -> Vec<(Value, Value)> {
+    let lines = include_str!("../../../tests/golden/tag-arguments.tsv").lines();
+    let decoded = |json: &str| json_decode(json.as_bytes()).unwrap();
+    lines
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            (fields.next() == Some(kind)).then(|| {
+                (
+                    decoded(fields.next().unwrap()),
+                    decoded(fields.next().unwrap()),
+                )
+            })
+        })
+        .collect()
+}
+
+/// A site with options, three categories, of which one is empty, the
+/// posts 1 (in two of them) and 2 (in one), and an image.
+#[derive(Default)]
+struct Few {
+    structure: Vec<u8>,
+    types: Vec<crate::types::PostType>,
+}
+
+impl Site for Few {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        (name == "permalink_structure").then(|| self.structure.clone())
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        b"http://example.test".to_vec()
+    }
+
+    fn post_types(&self) -> &[crate::types::PostType] {
+        &self.types
+    }
+
+    fn post(&self, id: u64) -> Option<Post> {
+        let (kind, status) = match id {
+            1 | 2 => ("post", "publish"),
+            5 => ("attachment", "inherit"),
+            _ => return None,
+        };
+        Some(Post {
+            status: status.into(),
+            mime_type: "image/jpeg".into(),
+            ..post(id, kind)
+        })
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, post: u64, key: &str) -> Option<Vec<u8>> {
+        match (post, key) {
+            (1, "_thumbnail_id") => Some(b"5".to_vec()),
+            (5, "_wp_attached_file") => Some(b"i.jpg".to_vec()),
+            (5, "_wp_attachment_metadata") => Some(b"a:4:{s:5:\"width\";i:1500;s:6:\"height\";i:1000;s:4:\"file\";s:5:\"i.jpg\";s:5:\"sizes\";a:1:{s:9:\"thumbnail\";a:4:{s:4:\"file\";s:13:\"i-150x150.jpg\";s:5:\"width\";i:150;s:6:\"height\";i:150;s:9:\"mime-type\";s:10:\"image/jpeg\";}}}".to_vec()),
+            _ => None,
+        }
+    }
+
+    fn query(&self, _: &PostQuery) -> Vec<Post> {
+        Vec::new()
+    }
+
+    fn taxonomy_terms(&self, taxonomy: &str) -> Vec<Term> {
+        let named = [(2, "Aaa empty", 0), (1, "Uncategorized", 1), (3, "Zed", 1)];
+        let terms = named.map(|(id, name, count)| Term {
+            count,
+            ..term(id, name)
+        });
+        terms
+            .into_iter()
+            .filter(|_| taxonomy == "category")
+            .collect()
+    }
+
+    fn term_query(&self, query: &TermQuery) -> Vec<Term> {
+        let mut terms = self.taxonomy_terms(&query.taxonomy);
+        terms.retain(|term| {
+            let of = |object: &u64| term.id == 1 || (term.id == 3 && *object == 1);
+            (query.include.is_empty() || query.include.contains(&term.id))
+                && !query.exclude.contains(&term.id)
+                && (query.objects.is_empty() || query.objects.iter().any(of))
+        });
+        terms
+    }
+}
+
+/// `tag` on `site`'s page of `request`, the first post set up.
+fn on_few<R>(site: &Few, request: &Request, tag: impl FnOnce(&mut Classic, &Scope<'_>) -> R) -> R {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site,
+        request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| false,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+        default_headers: &[],
+    };
+    let mut page = classic();
+    page.the_post();
+    tag(&mut page, &scope)
+}
+
+fn single() -> Request {
+    Request {
+        uri: b"/?p=1".to_vec(),
+        posts: Few::default().post(1).into_iter().collect(),
+        singular: true,
+        ..Request::default()
+    }
+}
+
+/// An image size given as a width and a height picks the stored image for
+/// them, as `get_the_post_thumbnail( 1, array( 100, 100 ) )` does.
+#[test]
+fn a_thumbnail_takes_a_width_and_a_height() {
+    let request = single();
+    let sides = |sides: &[Value]| array_of(sides.to_vec());
+    let hundred = sides(&[Value::Int(100), text("100")]);
+    let image = |name: &str, args: &[Value]| {
+        on_few(&Few::default(), &request, |page, scope| {
+            page.get(scope, name, args)
+        })
+        .map(|image| String::from_utf8(image.to_php_string()).unwrap())
+    };
+    let shown = image("get_the_post_thumbnail", &[Value::Int(1), hundred.clone()]).unwrap();
+    let start = "<img width=\"100\" height=\"100\" src=\"";
+    assert!(shown.starts_with(start), "{shown}");
+    assert!(
+        shown.contains("/i-150x150.jpg\" class=\"attachment-100x100 size-100x100 wp-post-image\""),
+        "{shown}"
+    );
+    let printed = on_few(&Few::default(), &request, |page, scope| {
+        page.print(
+            scope,
+            ("the_post_thumbnail", std::slice::from_ref(&hundred)),
+        )
+    });
+    assert_eq!(String::from_utf8(printed.unwrap()).unwrap(), shown);
+    let url = image("get_the_post_thumbnail_url", &[Value::Int(1), hundred]).unwrap();
+    assert!(url.ends_with("/i-150x150.jpg"), "{url}");
+    let object = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: Vec::new(),
+    };
+    for refused in [sides(&[]), sides(&[Value::Int(1)]), object] {
+        for name in ["get_the_post_thumbnail", "get_the_post_thumbnail_url"] {
+            let answer = image(name, &[Value::Int(1), refused.clone()]);
+            assert_eq!(answer, Err(Unserved), "{name} {refused:?}");
+        }
+    }
+}
+
+/// `get_categories()` lists every category for an empty `include`, reads its
+/// lists of IDs as `wp_parse_id_list()` does and keeps the keys PHP keeps.
+#[test]
+fn categories_are_listed_as_php_reads_the_arguments() {
+    let request = single();
+    let cases = golden("categories");
+    assert_eq!(cases.len(), 16);
+    for (args, php) in cases {
+        let found = on_few(&Few::default(), &request, |page, scope| {
+            page.get(scope, "get_categories", std::slice::from_ref(&args))
+        });
+        let Ok(Value::Array(found)) = found else {
+            panic!("{args:?}: {found:?}")
+        };
+        let named = found.into_iter().map(|(key, term)| match term {
+            Value::Object { properties, .. } => (
+                key,
+                hyscribe_phpser::lookup(&properties, "name")
+                    .unwrap()
+                    .clone(),
+            ),
+            other => (key, other),
+        });
+        assert_eq!(Value::Array(named.collect()), php, "{args:?}");
+    }
+    let object = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: Vec::new(),
+    };
+    for refused in [
+        ("include", object),
+        ("taxonomy", array_of(vec![text("category"), text("genre")])),
+    ] {
+        let found = on_few(&Few::default(), &request, |page, scope| {
+            page.get(scope, "get_categories", &[map_of(&[refused])])
+        });
+        assert_eq!(found, Err(Unserved));
+    }
+}
+
+/// `paginate_links()` starts from the address without a trailing slash where
+/// the permalinks end in none, and goes through `index.php` where they do.
+#[test]
+fn page_links_follow_the_permalinks() {
+    let cases = golden("pages");
+    assert_eq!(cases.len(), 35);
+    for (input, php) in cases {
+        let given = |at: usize| input.as_array().unwrap()[at].1.to_php_string();
+        let uri = given(1);
+        let request = Request {
+            paged: if uri.contains(&b'2') { 2 } else { 0 },
+            max_pages: 3,
+            uri,
+            ..Request::default()
+        };
+        let site = Few {
+            structure: given(0),
+            ..Few::default()
+        };
+        let args = map_of(&[("type", text("array"))]);
+        let links = on_few(&site, &request, |page, scope| {
+            page.get(scope, "paginate_links", &[args])
+        });
+        assert_eq!(links, Ok(php), "{input:?}");
+    }
+}
+
+/// `wp_list_comments()` reads a query string of arguments, as older themes
+/// give it: one it does not port is refused, not dropped.
+#[test]
+fn listed_comments_take_a_query_string() {
+    let list = |args: Value| {
+        on_few(&Few::default(), &single(), |page, scope| {
+            page.print(scope, ("wp_list_comments", &[args]))
+        })
+    };
+    assert_eq!(list(text("style=ol&avatar_size=48")), Ok(Vec::new()));
+    assert_eq!(
+        list(text("type=comment&callback=own_comment")),
+        Err(Unserved)
+    );
+    assert_eq!(list(text("reverse_top_level=1")), Err(Unserved));
+    assert_eq!(list(Value::Null), Ok(Vec::new()));
+}
+
+/// The comments pagination is a list where its `type` asks for one, and an
+/// array is taken as plain.
+#[test]
+fn a_comments_pagination_takes_its_type() {
+    let cases = golden("comments pagination");
+    assert_eq!(cases.len(), 4);
+    for (kind, php) in cases {
+        let args = map_of(&[
+            ("type", kind.clone()),
+            ("total", Value::Int(3)),
+            ("current", Value::Int(1)),
+        ]);
+        let shown = on_few(&Few::default(), &single(), |page, scope| {
+            page.get(scope, "get_the_comments_pagination", &[args])
+        });
+        assert_eq!(shown, Ok(php), "{kind:?}");
+    }
+}
+
+/// `post_type_supports()` of core's post types and of an extension's, whose
+/// `supports` it reads.
+#[test]
+fn post_types_support_what_they_registered() {
+    let supports = |site: &Few, kind: &Value, feature: &str| {
+        on_few(site, &single(), |page, scope| {
+            page.is(scope, "post_type_supports", &[kind.clone(), text(feature)])
+        })
+        .unwrap()
+    };
+    let every = [
+        "title",
+        "editor",
+        "author",
+        "thumbnail",
+        "excerpt",
+        "trackbacks",
+        "custom-fields",
+        "comments",
+        "revisions",
+        "post-formats",
+        "page-attributes",
+        "autosave",
+        "slug",
+        "nope",
+    ];
+    let cases = golden("supports");
+    assert_eq!(cases.len(), 16);
+    for (kind, features) in cases {
+        let features = features.as_array().unwrap();
+        let listed: Vec<Vec<u8>> = features.iter().map(|(_, f)| f.to_php_string()).collect();
+        for feature in every {
+            let has = listed.iter().any(|own| own == feature.as_bytes());
+            assert_eq!(
+                supports(&Few::default(), &kind, feature),
+                has,
+                "{kind:?} {feature}"
+            );
+        }
+    }
+    let registered = |given: &str| {
+        let args = json_decode(given.as_bytes()).unwrap();
+        let site = Few {
+            types: vec![crate::types::PostType::registered("book", &args)],
+            ..Few::default()
+        };
+        let has = every
+            .into_iter()
+            .filter(|f| supports(&site, &text("book"), f));
+        has.collect::<Vec<_>>()
+    };
+    let default = ["title", "editor", "autosave"];
+    assert_eq!(registered("{}"), default);
+    assert_eq!(registered(r#"{"supports":[]}"#), default);
+    assert_eq!(registered(r#"{"supports":false}"#), [""; 0]);
+    assert_eq!(registered(r#"{"supports":"title"}"#), [""; 0]);
+    assert_eq!(
+        registered(r#"{"supports":["title","excerpt"]}"#),
+        ["title", "excerpt"]
+    );
+    let noted = r#"{"supports":{"editor":{"notes":true},"0":"author"}}"#;
+    assert_eq!(registered(noted), ["editor", "author", "autosave"]);
+    let both = r#"{"supports":["autosave","editor"]}"#;
+    assert_eq!(registered(both), ["editor", "autosave"]);
+}
+
+/// `get_the_category_list()` of an extension's post type reads "Uncategorized"
+/// where the type has categories, and nothing where it has none.
+#[test]
+fn a_registered_type_lists_its_categories() {
+    let listed = |args: &str| {
+        let args = json_decode(args.as_bytes()).unwrap();
+        let site = Few {
+            types: vec![crate::types::PostType::registered("book", &args)],
+            ..Few::default()
+        };
+        let request = Request {
+            posts: vec![post(1, "book")],
+            ..single()
+        };
+        on_few(&site, &request, |page, scope| {
+            page.get(scope, "get_the_category_list", &[])
+        })
+    };
+    let own = r#"{"taxonomies":["genre","category"]}"#;
+    assert_eq!(listed(own), Ok(text("Uncategorized")));
+    assert_eq!(listed(r#"{"taxonomies":["genre"]}"#), Ok(text("")));
+    assert_eq!(listed("{}"), Ok(text("")));
+}
+
+/// A count of terms counts each post's own, as `COUNT(*)` over their
+/// relationships does.
+#[test]
+fn a_count_of_terms_counts_them_for_each_post() {
+    let cases = golden("term count");
+    assert_eq!(cases.len(), 2);
+    for (objects, php) in cases {
+        let args = [
+            objects.clone(),
+            text("category"),
+            map_of(&[("fields", text("count"))]),
+        ];
+        let count = on_few(&Few::default(), &single(), |page, scope| {
+            page.get(scope, "wp_get_object_terms", &args)
+        });
+        assert_eq!(count, Ok(php), "{objects:?}");
+    }
+}
+
+/// `the_archive_title()` and `the_archive_description()` print nothing, the
+/// text around them neither, for an empty one, which `0` is too; a post type's
+/// archive has the description it registered.
+#[test]
+fn an_empty_archive_heading_prints_nothing() {
+    let author = |description: &str| {
+        let user = hyscribe_model::User {
+            description: description.as_bytes().to_vec(),
+            ..hyscribe_model::User::default()
+        };
+        Archive::Author(1, Some(user))
+    };
+    let print = |archive: Archive, name: &str| {
+        let request = Request {
+            archive: Some(archive),
+            ..Request::default()
+        };
+        let args = r#"{"description":"The \"shelf\"."}"#;
+        let args = json_decode(args.as_bytes()).unwrap();
+        let site = Few {
+            types: vec![crate::types::PostType::registered("book", &args)],
+            ..Few::default()
+        };
+        let printed = on_few(&site, &request, |page, scope| {
+            page.reset_postdata(&request);
+            page.print(scope, (name, &[text("<b>"), text("</b>")]))
+        });
+        String::from_utf8(printed.unwrap()).unwrap()
+    };
+    let described = |archive| print(archive, "the_archive_description");
+    assert_eq!(described(author("0")), "");
+    assert_eq!(described(author("")), "");
+    assert_eq!(described(author("Hi")), "<b>Hi</b>");
+    let kind = |name: &str| {
+        let object = PostTypeObject {
+            label: b"Books".to_vec(),
+            has_archive: Vec::new(),
+            hierarchical: false,
+            public: true,
+        };
+        Archive::PostType(name.into(), object)
+    };
+    assert_eq!(
+        described(kind("book")),
+        "<b><p>The &#8220;shelf&#8221;.</p>\n</b>"
+    );
+    assert_eq!(described(kind("other")), "");
+    let (printed, _) = filtered(vec![("get_the_archive_description", text("F"))], || {
+        described(kind("other"))
+    });
+    assert_eq!(printed, "<b>F</b>");
+    for (title, shown) in [("0", ""), ("", ""), ("T", "<b>T</b>")] {
+        let (printed, _) = filtered(vec![("get_the_archive_title", text(title))], || {
+            print(kind("book"), "the_archive_title")
+        });
+        assert_eq!(printed, shown);
+    }
+}
+
+/// `number_format_i18n()` prints a number's own digits, past the ones that
+/// tell it from the next, and reads a numeric string with spaces around.
+#[test]
+fn numbers_print_as_php_formats_them() {
+    let cases = golden("number");
+    assert_eq!(cases.len(), 29);
+    for (args, php) in cases {
+        let given: Vec<Value> = args
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, v)| v.clone())
+            .collect();
+        let shown = text_tag("number_format_i18n", &given);
+        assert_eq!(shown, Some(Ok(php)), "{given:?}");
+    }
+}

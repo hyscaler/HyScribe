@@ -159,3 +159,20 @@ fn defaults_fill_what_the_attributes_do_not_name() {
     assert_eq!(out[1], ("b".to_string(), Value::String(b"2".to_vec())));
     assert_eq!(out[2].1, Value::String(b"6".to_vec()));
 }
+
+/// The sources of images are what is quoted after each `src=`, of one
+/// character at least, as `get_post_galleries()` finds them.
+#[test]
+fn image_sources_are_those_quoted() {
+    let sources = |html: &str| {
+        let found = image_sources(html.as_bytes());
+        let found = found.into_iter().map(|url| String::from_utf8(url).unwrap());
+        found.collect::<Vec<_>>()
+    };
+    assert_eq!(sources(r#"<img SRC="a" src='b"c' src=d>"#), ["a", "b\"c"]);
+    assert_eq!(sources(r#"src=""'x" src='y'"#), ["\"'x", "y"]);
+    assert_eq!(sources(r#"src="a"src="b"#), ["a"]);
+    for none in ["", "src=", "src=\"", "src=\"\"", "src='a\""] {
+        assert_eq!(sources(none), [""; 0], "{none}");
+    }
+}

@@ -159,8 +159,8 @@ pub(crate) fn attachment_image(
             i64::try_from(width.unsigned_abs()).unwrap_or(i64::MAX),
             i64::try_from(height.unsigned_abs()).unwrap_or(i64::MAX),
         );
-        let made = metadata(site, id)
-            .and_then(|meta| srcset(size, &src, &meta, &upload_baseurl(&site_options(site))));
+        let made =
+            metadata(site, id).and_then(|meta| srcset(size, &src, &meta, &uploads_url(site)));
         // A `srcset` means a width, so `sizes` too.
         if let Some(srcset) = made {
             set(&mut attrs, "srcset", srcset.into_bytes());
@@ -335,6 +335,11 @@ pub fn upload_baseurl(option: &dyn Fn(&str) -> Vec<u8>) -> Vec<u8> {
     }
 }
 
+/// `wp_get_upload_dir()['baseurl']` of `site`.
+pub(crate) fn uploads_url(site: &dyn Site) -> Vec<u8> {
+    upload_baseurl(&site_options(site))
+}
+
 /// The site's options, as `upload_baseurl()` reads them.
 fn site_options(site: &dyn Site) -> impl Fn(&str) -> Vec<u8> {
     |name| site.option(name).unwrap_or_default()
@@ -418,7 +423,7 @@ fn unfiltered_link(
 pub fn attachment_url(site: &dyn Site, id: u64) -> Option<Vec<u8>> {
     let file = site.post_meta(id, "_wp_attached_file").unwrap_or_default();
     let guid = || site.post(id).map(|post| post.guid).unwrap_or_default();
-    file_url(&file, guid, &upload_baseurl(&site_options(site)))
+    file_url(&file, guid, &uploads_url(site))
 }
 
 /// `wp_get_attachment_url()` of an attachment whose `_wp_attached_file` is
@@ -485,12 +490,7 @@ pub fn srcset_of(site: &dyn Site, id: u64, size: Size<'_>) -> Option<String> {
     let (url, width, height, _) = image_src(site, id, size)?;
     let side = |side: i64| i64::try_from(side.unsigned_abs()).unwrap_or(i64::MAX);
     let meta = metadata(site, id)?;
-    srcset(
-        (side(width), side(height)),
-        &url,
-        &meta,
-        &upload_baseurl(&site_options(site)),
-    )
+    srcset((side(width), side(height)), &url, &meta, &uploads_url(site))
 }
 
 /// `image_downsize()` for a named size: the URL, width and height.

@@ -70,9 +70,6 @@ impl Replacer {
 
     /// `stored` with the old text replaced, as a stored value.
     pub fn rewrite(&self, stored: &[u8]) -> Rewrite {
-        if !self.found_in(stored) {
-            return Rewrite::Unchanged;
-        }
         match self.leaf(stored, 0) {
             Ok((_, 0)) => Rewrite::Unchanged,
             Ok((value, replaced)) => Rewrite::Changed { value, replaced },
@@ -85,8 +82,12 @@ impl Replacer {
         self.pairs().any(|(old, _)| found(old))
     }
 
-    /// A string: replaced in, or unpacked first when it is serialized.
+    /// A string: replaced in, or unpacked first when it is serialized; one
+    /// without the old text is never unpacked.
     fn leaf(&self, bytes: &[u8], depth: usize) -> Result<(Vec<u8>, u64), Opaque> {
+        if !self.found_in(bytes) {
+            return Ok((bytes.to_vec(), 0));
+        }
         if !is_serialized(bytes, false) {
             return Ok(self.replace_bytes(bytes));
         }

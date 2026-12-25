@@ -2168,9 +2168,10 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     Some(list)
 }
 
-/// `get_site_icon_url( $size )` outside the admin, as the login screen asks.
+/// `get_site_icon_url( $size )` outside the admin, as the login screen and
+/// the feeds ask: no `admin_init`, and the viewer stays who they are.
 pub(crate) fn site_icon(reads: &LoginReads, size: i64) -> Option<Vec<u8>> {
-    let admin = Admin::new(reads, reads.site, hyscribe_model::User::default());
+    let admin = Admin::reading(reads, reads.site, hyscribe_model::User::default());
     hyscribe_admin::media::site_icon_url(&admin, size)
 }
 

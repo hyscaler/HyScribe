@@ -456,3 +456,16 @@ fn allowed_html_follows_the_context_and_the_filter() {
         });
     assert_eq!((answered, fired.len()), (form, 1));
 }
+
+/// An answer that is an error refuses with its messages as `wp_kses_data()`
+/// leaves them, in order; any other answer refuses with none.
+#[test]
+fn a_refusal_s_messages_are_cleaned_in_order() {
+    let answer = hyscribe_model::form_errors::wp_error(&[
+        ("a", "<b>No</b><script>x</script>"),
+        ("b", "Two"),
+    ]);
+    assert_eq!(refusal_messages(&answer), ["<b>No</b>", "Two"]);
+    assert!(refusal_messages(&Value::Null).is_empty());
+    assert!(refusal_messages(&Value::String(b"No".to_vec())).is_empty());
+}

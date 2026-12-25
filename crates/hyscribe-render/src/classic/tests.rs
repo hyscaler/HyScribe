@@ -5,13 +5,14 @@
 
 use std::collections::HashMap;
 
-use hyscribe_model::{Post, PostQuery, Term};
-use hyscribe_phpser::{Key, parse_str};
+use hyscribe_model::{Post, PostQuery, Term, TermOfObject};
+use hyscribe_phpser::{Key, lookup, parse_str};
 
 use super::*;
 use crate::site::PostTypeObject;
 use crate::template::Renderer;
 
+mod arguments;
 mod bounds;
 
 /// Options, the template of post 2 and an edit link for every post.
@@ -33,6 +34,17 @@ struct Fixture {
     asked: std::sync::Mutex<Vec<hyscribe_model::TermQuery>>,
     /// The term of a tag whose description a tag asks for: its ID and text.
     tag: Option<(u64, &'static [u8])>,
+    /// `home_url()`, empty for none.
+    home: &'static [u8],
+    /// The posts `get_post()` finds.
+    posts: Vec<Post>,
+    /// The users `get_userdata()` finds.
+    users: Vec<hyscribe_model::User>,
+    /// The terms of each taxonomy, which `get_term()` and a query by slug or
+    /// name find.
+    terms: Vec<(&'static str, Term)>,
+    /// The approved comments `comments_template()` finds, of any post.
+    comments: Vec<hyscribe_model::Comment>,
 }
 
 impl Site for Fixture {
@@ -47,10 +59,21 @@ impl Site for Fixture {
 
     fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
         self.asked.lock().unwrap().push(query.clone());
-        Vec::new()
+        let by = |term: &Term| query.slugs.contains(&term.slug) || query.names.contains(&term.name);
+        let own = self.terms.iter();
+        own.filter(|(taxonomy, term)| *taxonomy == query.taxonomy && by(term))
+            .map(|(_, term)| term.clone())
+            .collect()
     }
 
     fn term(&self, id: u64, taxonomy: &str) -> Option<Term> {
+        let own = self.terms.iter();
+        if let Some((_, term)) = own
+            .clone()
+            .find(|(own, term)| *own == taxonomy && term.id == id)
+        {
+            return Some(term.clone());
+        }
         let (own, text) = self.tag.filter(|(own, _)| *own == id)?;
         (taxonomy == "post_tag").then(|| Term {
             id: own,
@@ -64,11 +87,22 @@ impl Site for Fixture {
     }
 
     fn home_url(&self) -> Vec<u8> {
-        Vec::new()
+        self.home.to_vec()
     }
 
-    fn post(&self, _: u64) -> Option<Post> {
-        None
+    fn post(&self, id: u64) -> Option<Post> {
+        self.posts.iter().find(|post| post.id == id).cloned()
+    }
+
+    fn comments(&self, post: u64) -> Vec<hyscribe_model::Comment> {
+        let own = self.comments.iter();
+        own.filter(|comment| comment.post_id == post)
+            .cloned()
+            .collect()
+    }
+
+    fn user(&self, id: u64) -> Option<hyscribe_model::User> {
+        self.users.iter().find(|user| user.id == id).cloned()
     }
 
     fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
@@ -102,6 +136,10 @@ impl Site for Fixture {
         format!("{theme:?}")
     }
 }
+
+mod archive_tags;
+mod comment_tags;
+mod header_tags;
 
 fn post(id: u64, post_type: &str) -> Post {
     Post {
@@ -271,6 +309,7 @@ fn conditional(
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     classic().is(&scope, name, args)
@@ -300,6 +339,7 @@ fn language_attributes_follow_the_document_type() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         let printed = classic().print(&scope, ("language_attributes", &args));
@@ -339,6 +379,7 @@ fn unported_arguments_are_unserved() {
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     let mut page = classic();
@@ -376,6 +417,7 @@ fn a_changed_background_is_a_body_class() {
             has_template: &|_| true,
             custom_background: background,
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         let mut page = classic();
@@ -414,6 +456,7 @@ fn the_page_context_answers_its_values() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         classic().get(&scope, name, args)
@@ -556,6 +599,7 @@ fn a_post_without_categories_is_uncategorized() {
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     let mut page = classic();
@@ -589,6 +633,7 @@ fn on_page<R>(
         has_template: &|_| files,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     let mut page = classic();
@@ -1458,6 +1503,7 @@ fn login_and_logout_tags_follow_the_viewer() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         classic().get(&scope, name, args)
@@ -1573,6 +1619,7 @@ fn login_and_logout_tags_follow_the_viewer() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         classic().is(&scope, "is_user_logged_in", &[])
@@ -1635,6 +1682,7 @@ fn header_tags_follow_the_support_and_mods() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &header,
+            default_headers: &[],
             mods: &read,
         };
         let mut page = classic();
@@ -1702,35 +1750,12 @@ fn header_tags_follow_the_support_and_mods() {
         run(off, &[], "display_header_text").1,
         Ok(Value::Bool(false))
     );
-    // Uploaded random headers, a default image of the theme's directories
-    // and a media library image are not served.
+    // Without an uploaded image a random one is empty, and a default image
+    // that is no pattern of the theme's directories is not served.
     let upload = [("header_image", text("random-uploaded-image"))];
-    assert_eq!(
-        run(plain.clone(), &upload, "get_header_image").1,
-        Err(Unserved)
-    );
-    assert_eq!(
-        run(plain.clone(), &upload, "get_custom_header").1,
-        Err(Unserved)
-    );
-    let themed = Some(support(&[("default-image", text("%s/h.jpg"))]));
+    assert_eq!(said(run(plain.clone(), &upload, "get_header_image").1), "");
+    let themed = Some(support(&[("default-image", text("%3$s/h.jpg"))]));
     assert_eq!(run(themed, &[], "get_custom_header").1, Err(Unserved));
-    let library = [(
-        "header_image_data",
-        Value::Array(vec![(key("attachment_id"), Value::Int(5))]),
-    )];
-    let with_image = [
-        ("header_image", text("http://x.test/a.jpg")),
-        library[0].clone(),
-    ];
-    assert_eq!(
-        run(plain.clone(), &with_image, "get_header_image_tag").1,
-        Err(Unserved)
-    );
-    assert_eq!(
-        run(plain.clone(), &with_image, "the_header_image_tag").0,
-        Err(Unserved)
-    );
     // An image with no URL has no tag and no markup.
     assert_eq!(is_text(run(None, &[], "the_header_image_tag").0), "");
     assert_eq!(is_text(run(None, &[], "the_custom_header_markup").0), "");
@@ -1771,9 +1796,10 @@ fn header_tags_follow_the_support_and_mods() {
         run(front.clone(), &url, "is_header_video_active").1,
         Ok(Value::Bool(true))
     );
+    let empty = "<div id=\"wp-custom-header\" class=\"wp-custom-header\"></div>";
     assert_eq!(
-        run(front, &url, "the_custom_header_markup").0,
-        Err(Unserved)
+        is_text(run(front, &url, "the_custom_header_markup").0),
+        empty
     );
     // A callback of the theme's own is PHP that is not run.
     let own = Some(support(&[
@@ -1802,6 +1828,7 @@ fn header_tags_follow_the_support_and_mods() {
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     assert_eq!(
@@ -1821,6 +1848,255 @@ fn header_tags_follow_the_support_and_mods() {
     assert_eq!(got.0, Ok(Value::Bool(false)));
     assert_eq!(got.1, Ok(false));
     assert_eq!(fired[0].0, "get_header_image");
+}
+
+/// `$object->$name`.
+fn property<'a>(object: &'a Value, name: &str) -> Option<&'a Value> {
+    match object {
+        Value::Object { properties, .. } => lookup(properties, name),
+        _ => None,
+    }
+}
+
+/// A site with uploaded header images, 1 to 3 and 9 of the theme `child`,
+/// where 9 belongs to a private post.
+struct Uploads {
+    images: Vec<u64>,
+}
+
+impl Site for Uploads {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        (name == "siteurl").then(|| b"http://s.test".to_vec())
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn post(&self, id: u64) -> Option<Post> {
+        let image = Post {
+            status: "inherit".into(),
+            parent: if id == 9 { 90 } else { 0 },
+            ..post(id, "attachment")
+        };
+        match id {
+            90 => Some(Post {
+                status: "private".into(),
+                ..post(90, "post")
+            }),
+            1..=9 => Some(image),
+            _ => None,
+        }
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        match key {
+            "_wp_attached_file" => Some(format!("h{id}.jpg").into_bytes()),
+            "_wp_attachment_image_alt" if id != 2 => Some(b" A \"b\" ".to_vec()),
+            "_wp_attachment_metadata" if id != 2 => {
+                let size =
+                    "a:3:{s:4:\"file\";s:7:\"h-9.jpg\";s:5:\"width\";i:9;s:6:\"height\";i:3;}";
+                let (file, sizes) = ("s:4:\"file\";s:6:\"h1.jpg\";", "s:5:\"sizes\";");
+                let sides = "s:5:\"width\";i:90;s:6:\"height\";i:30;";
+                Some(format!("a:4:{{{sides}{file}{sizes}a:1:{{s:1:\"m\";{size}}}}}").into_bytes())
+            }
+            _ => None,
+        }
+    }
+
+    fn query(&self, query: &PostQuery) -> Vec<Post> {
+        let clause = &query.meta.as_ref().unwrap().clauses[0];
+        assert_eq!(clause.key, "_wp_attachment_is_custom_header");
+        let (_, theme) = clause.value.as_ref().unwrap();
+        assert_eq!((theme.as_str(), query.limit), ("child", u32::MAX));
+        assert_eq!(query.post_types, ["attachment"]);
+        assert_eq!(query.statuses[0].status, "inherit");
+        self.images.iter().filter_map(|id| self.post(*id)).collect()
+    }
+}
+
+/// Names and their values.
+type Pairs<'a> = &'a [(&'a str, Value)];
+
+/// What `run` makes of a page of the theme `child` over `images`, the mods
+/// and the default headers registered.
+fn with_headers<R>(
+    images: &[u64],
+    (support, mods): (Pairs<'_>, Pairs<'_>),
+    registered: &Value,
+    run: impl FnOnce(&mut Classic, &Scope<'_>) -> R,
+) -> R {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let site = Uploads {
+        images: images.to_vec(),
+    };
+    let request = Request::default();
+    let support = map_of(support);
+    let mods = map_of(mods);
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| support.as_array().map(<[_]>::to_vec),
+        default_headers: registered.as_array().unwrap(),
+        mods: &|name, default| Ok(mods.get_str(name).cloned().unwrap_or(default)),
+    };
+    run(&mut Classic::new(("parent", "child")), &scope)
+}
+
+/// A random uploaded header is one of the theme's a visitor sees, each at
+/// times, and the first picked stays for the page.
+#[test]
+fn a_random_uploaded_header_is_one_a_visitor_sees() {
+    let mods = [("header_image", text("random-uploaded-image"))];
+    let picked = |images: &[u64]| {
+        with_headers(images, (&[], &mods), &map_of(&[]), |page, scope| {
+            let first = page.get(scope, "get_header_image", &[]).unwrap();
+            for _ in 0..8 {
+                assert_eq!(page.get(scope, "get_header_image", &[]).unwrap(), first);
+            }
+            let header = page.get(scope, "get_custom_header", &[]).unwrap();
+            let id = property(&header, "attachment_id").map(Value::to_int);
+            (String::from_utf8(first.to_php_string()).unwrap(), id)
+        })
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        seen.insert(picked(&[1, 9, 2, 3]));
+    }
+    let own = |id: i64| {
+        (
+            format!("http://s.test/wp-content/uploads/h{id}.jpg"),
+            Some(id),
+        )
+    };
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        [own(1), own(2), own(3)]
+    );
+    assert_eq!(picked(&[9]), (String::new(), None));
+    assert_eq!(picked(&[]), (String::new(), None));
+    // What is stored of an image, and what is not.
+    let header = |id: u64| {
+        with_headers(&[id], (&[], &mods), &map_of(&[]), |page, scope| {
+            page.get(scope, "get_custom_header", &[]).unwrap()
+        })
+    };
+    let field = |header: &Value, name: &str| property(header, name).cloned();
+    assert_eq!(field(&header(1), "width"), Some(Value::Int(90)));
+    assert_eq!(field(&header(1), "alt_text"), Some(text(" A \"b\" ")));
+    assert_eq!(field(&header(2), "alt_text"), Some(text("")));
+    assert_eq!(field(&header(2), "attachment_parent"), Some(text("")));
+}
+
+/// A random header of the default ones is one of those registered.
+#[test]
+fn a_random_default_header_is_one_registered() {
+    let registered = map_of(&[
+        ("a", map_of(&[("url", text("%s/a.jpg"))])),
+        (
+            "b",
+            map_of(&[
+                ("url", text("%2$s/b.jpg")),
+                ("thumbnail_url", text("%2$s/t.jpg")),
+            ]),
+        ),
+    ]);
+    let mods = [("header_image", text("random-default-image"))];
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        let url = with_headers(&[], (&[], &mods), &registered, |page, scope| {
+            page.get(scope, "get_header_image", &[]).unwrap()
+        });
+        seen.insert(String::from_utf8(url.to_php_string()).unwrap());
+    }
+    let themes = "http://s.test/wp-content/themes";
+    let both = [
+        format!("{themes}/child/b.jpg"),
+        format!("{themes}/parent/a.jpg"),
+    ];
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), both);
+    // One whose address is no pattern of the directories is not served.
+    let wrong = map_of(&[("a", map_of(&[("url", text("%d/a.jpg"))]))]);
+    let answer = with_headers(&[], (&[], &mods), &wrong, |page, scope| {
+        page.get(scope, "get_header_image", &[])
+    });
+    assert_eq!(answer, Err(Unserved));
+}
+
+/// The text and sizes of a header image of the media library, those of an
+/// image a visitor does not see left out.
+#[test]
+fn a_header_image_has_its_attachment_s_text_and_sizes_if_seen() {
+    let tag = |id: Value| {
+        let data = map_of(&[
+            ("attachment_id", id),
+            ("width", Value::Int(90)),
+            ("height", Value::Int(30)),
+        ]);
+        let mods = [
+            (
+                "header_image",
+                text("http://s.test/wp-content/uploads/h1.jpg"),
+            ),
+            ("header_image_data", data),
+        ];
+        with_headers(&[], (&[], &mods), &map_of(&[]), |page, scope| {
+            page.get(scope, "get_header_image_tag", &[]).unwrap()
+        })
+    };
+    let shown = |more: &str| {
+        text(&format!(
+            "<img src=\"http://s.test/wp-content/uploads/h1.jpg\" width=\"90\" height=\"30\" {more} decoding=\"async\" />"
+        ))
+    };
+    let uploads = "http://s.test/wp-content/uploads";
+    let full = shown(&format!(
+        "alt=\" A &quot;b&quot; \" srcset=\"{uploads}/h1.jpg 90w, {uploads}/h-9.jpg 9w\" sizes=\"(max-width: 90px) 100vw, 90px\""
+    ));
+    assert_eq!(tag(Value::Int(1)), full);
+    assert_eq!(tag(Value::Int(9)), shown("alt=\"\""));
+    assert_eq!(tag(Value::Int(-1)), shown("alt=\"\""));
+}
+
+/// A header video's settings are kept once for each markup printed, the
+/// type by the address.
+#[test]
+fn a_header_video_s_settings_are_kept_for_its_script() {
+    let support = [
+        ("video", Value::Bool(true)),
+        ("video-active-callback", text("")),
+    ];
+    let settings = |url: &str| {
+        let mods = [("external_header_video", text(url))];
+        with_headers(&[], (&support, &mods), &map_of(&[]), |page, scope| {
+            let settings = page.get(scope, "get_header_video_settings", &[]).unwrap();
+            assert_eq!(page.take_header_videos(), []);
+            page.print(scope, ("the_custom_header_markup", &[]))
+                .unwrap();
+            assert_eq!(page.take_header_videos(), std::slice::from_ref(&settings));
+            assert_eq!(page.take_header_videos(), []);
+            settings.get_str("mimeType").unwrap().clone()
+        })
+    };
+    let youtube = text("video/x-youtube");
+    assert_eq!(settings("http://www.youtube.com/watch?v=a"), youtube);
+    assert_eq!(settings("http://youtu.be/a"), youtube);
+    assert_eq!(settings("http://youtube.com/embed/a"), text(""));
+    assert_eq!(settings("http://x.test/youtu.be/"), text(""));
+    assert_eq!(settings("http://x.test/a.mp4"), text("video/mp4"));
+    assert!(header::on_youtube(b"https://youtu.be/a"));
+    assert!(!header::on_youtube(b"ftp://youtu.be/a"));
 }
 
 /// `paginate_links( $given )` as a list, over a base of its own.
@@ -1945,6 +2221,9 @@ impl Shelf {
             rewrite: None,
             randomable: false,
             label: Vec::new(),
+            supports: Vec::new(),
+            taxonomies: Vec::new(),
+            description: Vec::new(),
         };
         Shelf {
             types: vec![kind("secret", false), kind("book", true)],
@@ -1980,11 +2259,14 @@ impl Shelf {
                 b"<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:gallery --><ul class=\"wp-block-gallery\"><li><img src=\"b.png\"/></li></ul><!-- /wp:gallery --></div><!-- /wp:group --><!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"
             }
             21 => b"[gallery",
+            // 6 is a private post's image and 1 no attachment.
+            25 => b"<!-- wp:gallery {\"ids\":[\"17\",6,1,-3,16,17]} --><ul></ul><!-- /wp:gallery -->",
+            26 => b"<!-- wp:gallery --><img data-SRC='a' src=b src=\"\"'c\" src=\"d\" src='a' src=\"\"/><!-- /wp:gallery -->",
             _ => b"",
         }
     }
 
-    const POSTS: [(u64, &'static str, &'static str, &'static str, u64); 22] = [
+    const POSTS: [(u64, &'static str, &'static str, &'static str, u64); 26] = [
         (1, "post", "publish", "Hello", 0),
         (2, "post", "draft", "Two", 0),
         (3, "post", "private", "Three", 0),
@@ -2007,6 +2289,10 @@ impl Shelf {
         (20, "post", "publish", "Old", 0),
         (21, "post", "publish", "Open", 0),
         (22, "post", "publish", "Pages", 0),
+        (23, "attachment", "inherit", "Img23", 9),
+        (24, "attachment", "inherit", "Lost", 9),
+        (25, "post", "publish", "Ids", 0),
+        (26, "post", "publish", "Sources", 0),
     ];
 }
 
@@ -2104,8 +2390,14 @@ impl Site for Shelf {
             limit: u32::MAX,
             ..PostQuery::default()
         };
+        let of_page = PostQuery {
+            parents: vec![9],
+            ..images.clone()
+        };
         if *query == images {
             [16, 6, 17].iter().filter_map(|id| self.post(*id)).collect()
+        } else if *query == of_page {
+            [23, 24].iter().filter_map(|id| self.post(*id)).collect()
         } else {
             Vec::new()
         }
@@ -2115,18 +2407,30 @@ impl Site for Shelf {
         id == 4
     }
 
-    /// A term named after each object asked for, in the order asked.
-    fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
-        let named = |id: &u64| term(*id, &format!("t{id}"));
-        let mut terms: Vec<Term> = query.objects.iter().map(named).collect();
-        // Only of a taxonomy, in the order asked, which a descending one reverses.
-        if query.taxonomy.is_empty() {
-            return Vec::new();
+    /// A term named after each object asked for, in the order asked, which a
+    /// descending one reverses; of several taxonomies the last one's, with
+    /// term 50 of the first for every object besides.
+    fn object_terms(&self, query: &hyscribe_model::TermQuery) -> Vec<TermOfObject> {
+        let row = |taxonomy: &str, object: u64, id: u64| TermOfObject {
+            taxonomy: taxonomy.into(),
+            taxonomy_id: id + 100,
+            object,
+            term: Term {
+                parent: id + 200,
+                ..term(id, &format!("t{id}"))
+            },
+        };
+        let last = query.taxonomies.last();
+        let own = last.unwrap_or(&query.taxonomy);
+        let mut rows: Vec<TermOfObject> = Vec::new();
+        for object in &query.objects {
+            rows.push(row(own, *object, *object));
+            rows.extend(last.map(|_| row(&query.taxonomy, *object, 50)));
         }
         if query.order.is_some_and(|(_, descending)| descending) {
-            terms.reverse();
+            rows.reverse();
         }
-        terms
+        rows
     }
 
     fn taxonomies(&self) -> &[crate::types::Taxonomy] {
@@ -2190,6 +2494,7 @@ fn on_site<R>(
         has_template: &|_| false,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     let mut page = classic();
@@ -2716,14 +3021,67 @@ fn the_terms_of_a_post_are_read_as_a_visitor_sees_it() {
     assert_eq!(slugs, Ok(array_of(vec![text("t1")])));
     let keyed = |value: Value, key: i64| Ok(Value::Array(vec![(Key::Int(key), value)]));
     let by_name = by(vec![id(1)], text("post_format"), fields("id=>name"));
+    assert_eq!(by_name, keyed(text(""), 1));
+    let by_name = by(vec![id(1)], text("category"), fields("id=>name"));
     assert_eq!(by_name, keyed(text("t1"), 1));
+    // The names of post formats are their labels, where PHP filters them.
+    let format_names = by(vec![id(1)], text("post_format"), fields("names"));
+    // A name of no format leaves an empty one, which is the standard one's.
+    assert_eq!(format_names, Ok(array_of(vec![text("Standard")])));
+    let formats = || array_of(vec![text("category"), text("post_format")]);
+    for asked in ["all", "all_with_object_id"] {
+        let Ok(Value::Array(terms)) = by(vec![id(1)], formats(), fields(asked)) else {
+            panic!("{asked}")
+        };
+        let names: Vec<_> = terms.iter().map(|(_, term)| term.get_str("name")).collect();
+        assert_eq!(names, [Some(&text("")), Some(&text("t50"))], "{asked}");
+    }
     let by_slug = by(vec![id(1)], text("category"), fields("id=>slug"));
     assert_eq!(by_slug, keyed(text("t1"), 1));
     let count = by(vec![id(1), id(9)], text("category"), fields("count"));
     assert_eq!(count, Ok(text("2")));
     let all = by(vec![id(1)], text("category"), None);
-    let one = crate::term_template::wp_term("category", &term(1, "t1"));
-    assert_eq!(all, Ok(array_of(vec![one])));
+    let own = |id: u64, taxonomy: &str| {
+        let own = Term {
+            parent: id + 200,
+            ..term(id, &format!("t{id}"))
+        };
+        crate::term_template::wp_term(taxonomy, &own)
+    };
+    assert_eq!(all, Ok(array_of(vec![own(1, "category")])));
+    let parent = by(vec![id(1)], text("category"), fields("id=>parent"));
+    assert_eq!(parent, keyed(id(201), 1));
+    let in_taxonomy = by(vec![id(1)], text("category"), fields("tt_ids"));
+    assert_eq!(in_taxonomy, Ok(array_of(vec![id(101)])));
+    for unknown in ["nope", ""] {
+        assert_eq!(by(vec![id(1)], text("category"), fields(unknown)), none);
+    }
+    // Of several taxonomies each term has its own, and one that two objects
+    // have is given once, but with its object or counted.
+    let both = || array_of(vec![text("category"), text("post_tag")]);
+    let several = by(vec![id(1), id(9)], both(), None);
+    let listed = vec![own(1, "post_tag"), own(50, "category"), own(9, "post_tag")];
+    assert_eq!(several, Ok(array_of(listed)));
+    let counted = by(vec![id(1), id(9)], both(), fields("count"));
+    assert_eq!(counted, Ok(text("4")));
+    let with_object = by(vec![id(1), id(9)], both(), fields("all_with_object_id"));
+    let of = |object: i64, term: Value| {
+        let Value::Array(mut fields) = term else {
+            panic!()
+        };
+        fields.push((key("object_id"), id(object)));
+        Value::Array(fields)
+    };
+    let rows = vec![
+        of(1, own(1, "post_tag")),
+        of(1, own(50, "category")),
+        of(9, own(9, "post_tag")),
+        of(9, own(50, "category")),
+    ];
+    assert_eq!(with_object, Ok(array_of(rows)));
+    let taxonomies = |count: usize| array_of(vec![text("category"); count]);
+    assert!(by(vec![id(1)], taxonomies(100), None).is_ok());
+    assert_eq!(by(vec![id(1)], taxonomies(101), None), Err(Unserved));
     assert_eq!(by(vec![id(1)], text("category"), fields("all")), all);
     // The order asked, ascending by default, and a taxonomy left out.
     let down = Some(map_of(&[
@@ -2752,6 +3110,10 @@ fn the_terms_of_a_post_are_read_as_a_visitor_sees_it() {
     assert_eq!(by(vec![], text("category"), None), none);
     assert_eq!(by(vec![id(1)], text(""), None), none);
     assert_eq!(by(vec![id(1)], text("0"), fields("count")), Ok(text("0")));
+    assert_eq!(
+        by(vec![id(1)], array_of(vec![text("")]), None),
+        Err(Unserved)
+    );
     assert_eq!(by(vec![id(1)], Value::Null, None), none);
     // An object ID that is a number or a string, not a list.
     let single = get("wp_get_object_terms", &[id(1), text("category"), text("")]);
@@ -2779,19 +3141,11 @@ fn the_terms_of_a_post_are_read_as_a_visitor_sees_it() {
     for (taxonomy, args) in [
         (text("nav_menu"), None),
         (text("nope"), None),
-        (array_of(vec![text("category"), text("post_tag")]), None),
+        (array_of(vec![text("category"), text("nope")]), None),
         (array_of(vec![id(1)]), None),
         (id(1), None),
         (text("category"), Some(id(3))),
         (text("category"), Some(map_of(&[("hide_empty", id(0))]))),
-        (
-            text("category"),
-            Some(map_of(&[("fields", text("all_with_object_id"))])),
-        ),
-        (
-            text("category"),
-            Some(map_of(&[("fields", array_of(vec![]))])),
-        ),
         (
             text("category"),
             Some(map_of(&[("orderby", text("term_order"))])),
@@ -3131,24 +3485,55 @@ fn the_image_links_are_those_of_the_parents_visible_images() {
     assert!(plain.ends_with(b">Img17</a>"), "{plain:?}");
     let empty = link(16, "get_next_image_link", &[text("")]).unwrap();
     assert!(empty.ends_with(b">Img17</a>"), "{empty:?}");
-    // A text and an array size are not ported, nor are the link's filters.
-    assert_eq!(
-        link(16, "get_next_image_link", &[text("thumbnail"), text("Go")]),
-        Err(Unserved)
-    );
+    // A text is linked as given, a blank one gives way to the title.
+    let go = link(
+        16,
+        "get_next_image_link",
+        &[text("medium"), text("<i>Go</i>")],
+    )
+    .unwrap();
+    assert!(go.ends_with(b"'><i>Go</i></a>"), "{go:?}");
+    let blank = link(16, "get_next_image_link", &[text("medium"), text(" ")]).unwrap();
+    assert!(blank.ends_with(b"'>Img17</a>"), "{blank:?}");
+    // An array size is not ported.
     assert_eq!(
         link(16, "get_next_image_link", &[array_of(vec![])]),
         Err(Unserved)
     );
-    for hook in [
-        "wp_get_attachment_link",
-        "wp_get_attachment_link_attributes",
-    ] {
-        let (answer, _) = filtered(vec![(hook, Value::Null)], || {
-            link(16, "get_next_image_link", &[])
-        });
-        assert_eq!(answer, Err(Unserved), "{hook}");
-    }
+    // The filters of the link's attributes, each escaped, and of the link.
+    let attributes = map_of(&[
+        ("href", text("http://x.test/a b?x=1&y=2")),
+        ("data-<x>", text("\"q\"")),
+    ]);
+    let answers = vec![
+        ("wp_get_attachment_link_attributes", attributes),
+        ("wp_get_attachment_link", text("W")),
+    ];
+    let args = [text("none"), text("Go")];
+    let (answer, seen) = filtered(answers.clone(), || link(16, "get_next_image_link", &args));
+    assert_eq!(answer.unwrap(), b"W");
+    assert_eq!(seen[0].1, vec![Value::Int(17)]);
+    let given = vec![
+        Value::Int(17),
+        text("none"),
+        Value::Bool(true),
+        Value::Bool(false),
+        text("Go"),
+        map_of(&[("alt", text("Img17"))]),
+    ];
+    assert_eq!(seen[1].1, given);
+    let (answer, _) = filtered(answers[..1].to_vec(), || {
+        link(16, "get_next_image_link", &args)
+    });
+    let escaped =
+        "<a href='http://x.test/a%20b?x=1&#038;y=2' data-&lt;x&gt;='&quot;q&quot;'>Go</a>";
+    assert_eq!(answer.unwrap(), escaped.as_bytes());
+    let bare = vec![("wp_get_attachment_link_attributes", Value::Null)];
+    let (answer, _) = filtered(bare, || link(16, "get_next_image_link", &args));
+    assert_eq!(answer.unwrap(), b"<a>Go</a>");
+    // An image without an address is missing, whatever its text.
+    let lost = link(23, "get_next_image_link", &args).unwrap();
+    assert_eq!(lost, b"Missing Attachment");
     // The filter of the link is handed the image's ID, the size and text.
     let (filtered_link, seen) = filtered(vec![("next_image_link", text("N"))], || {
         link(16, "get_next_image_link", &[])
@@ -3197,8 +3582,28 @@ fn the_first_gallery_of_a_post() {
         );
     }
     assert_eq!(gallery(&[10], &[]).unwrap(), Value::Bool(false));
-    let markup = [Value::Int(19), Value::Bool(false)];
-    assert_eq!(gallery(&[10], &markup), Err(Unserved));
+    // As an array: the images of the blocks a visitor sees, by their IDs.
+    let array = |id: i64| gallery(&[10], &[Value::Int(id), Value::Bool(false)]).unwrap();
+    let image = |id: u64| {
+        text(&format!(
+            "http://site.test/wp-content/uploads/2026/11/i{id}.png"
+        ))
+    };
+    let inner = map_of(&[("ids", text("16")), ("src", array_of(vec![image(16)]))]);
+    assert_eq!(array(19), inner);
+    let listed = array_of(vec![image(17), image(16)]);
+    let listed = map_of(&[("ids", text("17,6,1,-3,16,17")), ("src", listed)]);
+    assert_eq!(array(25), listed);
+    // Without IDs, the addresses the markup shows.
+    assert_eq!(array(20), map_of(&[("src", array_of(vec![text("b.png")]))]));
+    let sources = array_of(vec![text("a"), text("\"'c"), text("d")]);
+    assert_eq!(array(26), map_of(&[("src", sources)]));
+    // A shortcode's own attributes, without the ID it is given.
+    let shortcode = map_of(&[("columns", text("2")), ("src", array_of(vec![]))]);
+    assert_eq!(array(18), shortcode);
+    for hidden in [2, 99, 8, 1] {
+        assert_eq!(array(hidden), Value::Bool(false), "{hidden}");
+    }
     let markup = [Value::Int(19), Value::Bool(true)];
     assert_eq!(gallery(&[10], &markup).unwrap(), text(figure));
     // The filter is handed the post's ID and the galleries found.
@@ -3207,6 +3612,13 @@ fn the_first_gallery_of_a_post() {
     });
     assert_eq!(filtered_gallery.unwrap(), text("G"));
     assert_eq!(seen[0].1, vec![Value::Int(20), array_of(vec![text(old)])]);
+    // The list of them is filtered first, with the post, where it has any.
+    let listed = || vec![("get_post_galleries", array_of(vec![text("L")]))];
+    let (first, seen) = filtered(listed(), || gallery(&[20], &[]));
+    assert_eq!(first.unwrap(), text("L"));
+    assert_eq!(property(&seen[0].1[0], "ID"), Some(&Value::Int(20)));
+    let (first, seen) = filtered(listed(), || gallery(&[1], &[]));
+    assert_eq!((first.unwrap(), seen.len()), (Value::Bool(false), 0));
 }
 
 /// The thumbnail's address goes through the filters of the image and of the
@@ -3316,6 +3728,7 @@ fn multi_author_follows_the_transient_then_the_posts() {
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
+            default_headers: &[],
             mods: &|_, default| Ok(default),
         };
         classic().is(&scope, "is_multi_author", &[])
@@ -3364,6 +3777,7 @@ fn get(site: &Fixture, request: &Request, name: &str, args: &[Value]) -> Result<
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     classic().get(&scope, name, args)
@@ -3548,6 +3962,7 @@ fn avatar_ids_and_title_displays_are_taken_as_php_does() {
         has_template: &|_| true,
         custom_background: &|| Ok(false),
         header: &|| None,
+        default_headers: &[],
         mods: &|_, default| Ok(default),
     };
     let titled = Request {
@@ -3577,9 +3992,9 @@ fn avatar_ids_and_title_displays_are_taken_as_php_does() {
         let print = |args: &[Value]| classic().print(&scope, (tag, args));
         let on = print(&[text("> "), Value::Bool(true)]);
         assert_eq!(on, Ok(shown.into()), "{tag}");
-        // With a false display the tag answers a value, which a print gives.
-        let off = print(&[text("> "), Value::Bool(false)]);
-        assert_eq!(off, Ok(shown.into()), "{tag}");
-        assert_eq!(print(&[text("> "), text("")]), Ok(shown.into()), "{tag}");
+        // With a false display the title is only answered, as a value.
+        for quiet in [Value::Bool(false), text(""), Value::Int(0)] {
+            assert_eq!(print(&[text("> "), quiet]), Ok(Vec::new()), "{tag}");
+        }
     }
 }

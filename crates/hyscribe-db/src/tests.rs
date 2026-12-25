@@ -855,6 +855,7 @@ async fn every_query() -> Vec<DbError> {
         db.cloud_terms("post_tag", 1).await.unwrap_err(),
         db.taxonomy_terms("category").await.unwrap_err(),
         db.term_query(&TermQuery::default()).await.unwrap_err(),
+        db.object_terms(&TermQuery::default()).await.unwrap_err(),
         db.has_published_posts("post").await.unwrap_err(),
         db.multi_author().await.unwrap_err(),
         db.calendar_month(2026, 10, 31).await.unwrap_err(),
@@ -1973,6 +1974,40 @@ async fn term_queries_take_the_rest_arguments() {
         ..query
     };
     assert_eq!(db.term_query_count(&elsewhere).await.unwrap(), 0);
+}
+
+/// The terms of objects come a row for each object, with the taxonomy of
+/// each and its ID there, in the order asked.
+#[tokio::test]
+async fn the_terms_of_objects_name_their_objects() {
+    let db = named("wordpress_ttd").await;
+    let query = |taxonomies: &[&str], order| TermQuery {
+        taxonomy: taxonomies[0].into(),
+        taxonomies: taxonomies[1..]
+            .iter()
+            .map(|name| name.to_string())
+            .collect(),
+        objects: vec![1, 1016, 1011],
+        order,
+        ..TermQuery::default()
+    };
+    let both = query(&["category", "post_tag"], Some((TermOrder::TermId, true)));
+    let rows = db.object_terms(&both).await.unwrap();
+    let ids: Vec<u64> = rows.iter().map(|row| row.term.id).collect();
+    assert!(ids.is_sorted_by(|a, b| a >= b), "{ids:?}");
+    assert_eq!(rows.len() as u64, db.term_query_count(&both).await.unwrap());
+    let mut objects: Vec<u64> = rows.iter().map(|row| row.object).collect();
+    objects.sort_unstable();
+    objects.dedup();
+    assert!(objects.len() > 1, "{objects:?}");
+    for taxonomy in ["category", "post_tag"] {
+        let mut alone = db.object_terms(&query(&[taxonomy], None)).await.unwrap();
+        assert!(!alone.is_empty(), "{taxonomy}");
+        let mut among: Vec<_> = rows.iter().filter(|row| row.taxonomy == taxonomy).collect();
+        among.sort_by_key(|row| (row.taxonomy_id, row.object));
+        alone.sort_by_key(|row| (row.taxonomy_id, row.object));
+        assert_eq!(alone.iter().collect::<Vec<_>>(), among);
+    }
 }
 
 /// A term query by `name` finds the terms named so, as the column collates:

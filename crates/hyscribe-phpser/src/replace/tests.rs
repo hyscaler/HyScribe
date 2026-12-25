@@ -103,6 +103,24 @@ fn serialized_strings_nest_only_so_far() {
     }
 }
 
+/// A string inside that cannot be unpacked stops the replacement only where
+/// it holds the old text.
+#[test]
+fn a_nested_value_without_the_old_text_is_left_as_it_is() {
+    let address = "s:15:\"http://old.test\";";
+    let wrap = |inner: String| format!("s:{}:\"{inner}\";", inner.len());
+    let deep = (0..=NESTING).fold("other".to_string(), |inner, _| wrap(inner));
+    for inner in ["a:1:{i:0;s:9:\"cut\";}".to_string(), deep] {
+        let kept = wrap(inner);
+        let stored = format!("a:2:{{i:0;{kept}i:1;{address}}}");
+        let new = format!("a:2:{{i:0;{kept}i:1;s:16:\"https://new.test\";}}");
+        assert_eq!(old_to_new(&stored), changed(&new, 1), "{stored}");
+    }
+    let cut = wrap("a:1:{i:0;s:9:\"http://old.test\";}".into());
+    let stored = format!("a:2:{{i:0;{cut}i:1;{address}}}");
+    assert_eq!(old_to_new(&stored), Rewrite::Skipped);
+}
+
 #[test]
 fn an_untouched_nested_value_keeps_its_bytes() {
     let inner = "a:1:{i:0;d:0.10;}";

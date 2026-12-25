@@ -1708,13 +1708,14 @@ fn a11y_regions_follow_queued_and_imported_modules() {
     assert_eq!(out.matches("wp-script-module-data-ext/view").count(), 1);
 }
 
-/// `wp_resource_hints` is asked once for each relation with an empty list;
-/// what it answers is cleaned as core cleans it: http and https only, each
-/// address once, reduced to its host for `dns-prefetch` and `preconnect`.
+/// `wp_resource_hints` is asked once for each relation, with the hosts for
+/// `dns-prefetch` and an empty list for the rest; what it answers is cleaned
+/// as core cleans it: http and https only, each address once, reduced to its
+/// host for `dns-prefetch` and `preconnect`.
 #[test]
 fn resource_hints_follow_the_filter() {
-    let none = hints::resource_hints();
-    assert!(none.is_empty());
+    let print = |hosts: &[Vec<u8>]| hints::resource_hints(hosts, ("wp_head", 2));
+    assert!(print(&[]).is_empty());
     let text = |t: &str| Value::String(t.as_bytes().to_vec());
     let key = |t: &str| hyscribe_phpser::Key::String(t.as_bytes().to_vec());
     let answer = Value::Array(vec![
@@ -1739,9 +1740,12 @@ fn resource_hints_follow_the_filter() {
         (hyscribe_phpser::Key::Int(6), text("/relative")),
     ]);
     let (html, fired) = hyscribe_testkit::hooks::recorded(&[("wp_resource_hints", answer)], || {
-        String::from_utf8(hints::resource_hints()).unwrap()
+        String::from_utf8(print(&[b"far.test".to_vec()])).unwrap()
     });
     assert_eq!(fired.len(), 4);
+    let given = Value::Array(vec![(hyscribe_phpser::Key::Int(0), text("far.test"))]);
+    assert_eq!(fired[0].1, given);
+    assert_eq!(fired[1].1, Value::Array(Vec::new()));
     assert_eq!(fired[0].2, vec![text("dns-prefetch")]);
     assert_eq!(fired[3].2, vec![text("prerender")]);
     assert_eq!(
@@ -1877,11 +1881,15 @@ impl hyscribe_model::hooks::Dispatch for HintsOff {
     }
 }
 
-/// The hints core prints go with the callback an extension took off.
+/// The hints core prints, the hosts' too, go with the callback an extension
+/// took off, on its own hook only.
 #[test]
 fn resource_hints_follow_core_s_callback() {
     let off: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(HintsOff);
-    assert!(hyscribe_model::hooks::scoped(&off, hints::resource_hints).is_empty());
+    let hosts = [b"far.test".to_vec()];
+    let print = |on| hyscribe_model::hooks::scoped(&off, || hints::resource_hints(&hosts, on));
+    assert!(print(("wp_head", 2)).is_empty());
+    assert!(!print(("admin_print_styles", 1)).is_empty());
 }
 
 /// The fixture with an Additional CSS post.
@@ -1944,4 +1952,35 @@ fn a_block_theme_asks_for_the_additional_css_once() {
     );
     assert!(head.contains("\n.traced{color:red}"), "{head}");
     assert!(!head.contains("wp-custom-css"));
+}
+
+/// `wp_print_styles( $handles )` prints each stylesheet's tag, in order,
+/// with its inline code after it and never inlined as a block style.
+#[test]
+fn extension_styles_print_as_their_tags() {
+    let link = |handle: &str, after: &[&str]| classic::Link {
+        handle: handle.into(),
+        href: format!("https://cdn.example.com/{handle}.css"),
+        version: Some("1.0".into()),
+        media: "all".into(),
+        after: after.iter().map(|css| (*css).into()).collect(),
+        css: Some("a{}".into()),
+    };
+    let printed = print_extension_styles(&[link("a", &[]), link("b", &["b{}"])]);
+    let printed = String::from_utf8(printed).unwrap();
+    let tag = |handle: &str| {
+        format!(
+            "<link rel='stylesheet' id='{handle}-css' href='https://cdn.example.com/{handle}.css?ver=1.0' media='all' />\n"
+        )
+    };
+    assert!(printed.starts_with(&tag("a")), "{printed}");
+    assert!(
+        printed
+            .get(tag("a").len()..)
+            .is_some_and(|rest| rest.starts_with(&tag("b"))),
+        "{printed}"
+    );
+    assert!(printed.contains("<style id=\"b-inline-css\">"), "{printed}");
+    assert!(!printed.contains("a{}"), "{printed}");
+    assert!(print_extension_styles(&[]).is_empty());
 }

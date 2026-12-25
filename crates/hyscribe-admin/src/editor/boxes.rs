@@ -34,7 +34,7 @@ pub struct Placed {
 /// The extensions' boxes of `post`'s editor in the order the editor prints
 /// them, those the user ordered moved to the `sorted` priority of their
 /// choice as `do_meta_boxes()` does it, each with what its callback prints;
-/// a box whose callback failed is left out, and so is its entry in the
+/// a box whose callback failed stays, with an empty body, as it is in the
 /// script's list.
 pub(crate) fn place(site: &dyn PostsSite, post: &Post) -> Vec<Placed> {
     let mut boxes = site.extension_boxes(post);
@@ -54,9 +54,7 @@ pub(crate) fn place(site: &dyn PostsSite, post: &Post) -> Vec<Placed> {
         for priority in PRIORITIES {
             let here = |b: &&ExtBox| b.context == location && b.priority == priority;
             for ext in boxes.iter().filter(here) {
-                let Some(inside) = site.extension_box(post, &ext.id) else {
-                    continue;
-                };
+                let inside = site.extension_box(post, &ext.id).unwrap_or_default();
                 placed.push(Placed {
                     location,
                     closed: closed.contains(&ext.id),

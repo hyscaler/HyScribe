@@ -11,7 +11,7 @@ use hyscribe_phpser::{Value, addslashes, is_empty_string, php_trim, stripslashes
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_render::front_comment_text;
 
-use super::{Commenter, Context, NewComment, option};
+use super::{Commenter, Context, NewComment, option, pre_approved};
 use crate::MYSQL;
 use crate::steps::{Steps, step};
 
@@ -24,7 +24,7 @@ pub enum Refused {
     Flood,
 }
 
-/// `wp_allow_comment()`: the approval (`0`, `1` or `trash`), or why the
+/// `wp_allow_comment()`: the approval (`0`, `1`, `spam` or `trash`), or why the
 /// comment is refused.
 pub(super) async fn allow_comment(
     steps: &mut Steps<'_, '_, DbError>,
@@ -52,14 +52,28 @@ pub(super) async fn allow_comment(
             }
         }
     }
-    Ok(check_comment_data(steps, context, comment, commenter).await)
+    Ok(check_comment_data(steps, context, comment, commenter, None).await)
 }
 
-/// `wp_check_comment_data()`: the post's author and moderators are
+/// `wp_check_comment_data()`: what the discussion options decide, as the
+/// `pre_comment_approved` callbacks leave it. `first` is what
+/// `wp_allow_comment()` answered when the fields have been filtered since.
+pub(super) async fn check_comment_data(
+    steps: &mut Steps<'_, '_, DbError>,
+    context: Context<'_>,
+    comment: &NewComment,
+    commenter: Commenter,
+    first: Option<&str>,
+) -> String {
+    let approved = by_options(steps, context, comment, commenter).await;
+    pre_approved(steps, comment, approved, first).await
+}
+
+/// The approval before any callback: the post's author and moderators are
 /// approved; anyone else's comment is checked against the discussion
 /// options, and goes to the trash if it has a disallowed word, or to spam
 /// with the trash off.
-pub(super) async fn check_comment_data(
+async fn by_options(
     steps: &mut Steps<'_, '_, DbError>,
     context: Context<'_>,
     comment: &NewComment,

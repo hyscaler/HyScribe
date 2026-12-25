@@ -4,8 +4,62 @@
 //! (`reference/admin-lists/golden.sh`): core's lists of its types, and the
 //! columns, cells, actions, views and filters its hooks change.
 
+use tokio::runtime::Handle;
+
 use super::*;
+use crate::admin::Admin;
+use crate::admin::saves::{Ajax, ajax_served, image_editor};
 use crate::admin::tests::{SAVES, page_of, session_nonce};
+
+/// `admin-ajax.php` fires `admin_init` once, also when its answer reads the
+/// rows again as the action left them, and the site icon of the login screen
+/// and the feeds fires none.
+async fn admin_init_fires_once(site: &Arc<crate::Site>) {
+    let now = site.reloaded().await.unwrap();
+    let running = crate::extensions::request(&now, true).unwrap();
+    let now = crate::Site {
+        running: Some(running.clone()),
+        ..now
+    };
+    let user = now.db.user(1).await.unwrap().unwrap();
+    let asking = || {
+        let mut reads = crate::login::LoginReads::new(&now, Handle::current(), 0);
+        crate::admin::site_icon(&reads, 32);
+        assert_eq!(admin_inits(&running), 0);
+        reads.act_as(1, b"token".to_vec());
+        let admin = Admin::new(&reads, &now, user);
+        assert_eq!(admin_inits(&running), 1);
+        let message = image_editor::Message::Msg("Image restored");
+        let saved = image_editor::Saved {
+            id: 970,
+            scale: false,
+            size: None,
+            thumbnail: None,
+        };
+        for answer in [
+            Ajax::PostRow(970),
+            Ajax::Attachment(970),
+            Ajax::ImageEditor(970, message),
+            Ajax::ImageSaved(saved),
+        ] {
+            ajax_served(&admin, &asked("/hs-admin/admin-ajax", &[], &[]), answer);
+            assert_eq!(admin_inits(&running), 1);
+        }
+    };
+    let calls = crate::extensions::dispatch(&running);
+    tokio::task::block_in_place(|| hyscribe_model::hooks::scoped(&calls, asking));
+}
+
+/// `did_action( 'admin_init' )` as the test extension's Ajax action answers it.
+fn admin_inits(running: &crate::extensions::Running) -> u32 {
+    running.request.action("wp_ajax_ext_hooks", &[]);
+    let Some(hyscribe_ext::Answer::Sent(_, _, body)) = running.request.answer() else {
+        panic!("no answer");
+    };
+    let body = String::from_utf8(body).unwrap();
+    let (_, count) = body.split_once("\"admin_init\":").unwrap();
+    count.trim_end_matches('}').parse().unwrap()
+}
 
 /// Each screen of `extension-lists.tsv` in its state, as the administrator.
 #[tokio::test(flavor = "multi_thread")]
@@ -94,6 +148,7 @@ async fn the_extension_s_lists_are_php_s() {
     let row = page_of(quick).await;
     assert!(row.contains("id=\"post-970\""), "{row}");
     assert!(row.contains("renamed-shirt"), "{row}");
+    admin_init_fires_once(&site).await;
     // Bulk Edit of the type's post, sent back to its list.
     let nonce = session_nonce(&site, &cookies, "bulk-posts").await;
     let uri = format!(

@@ -14,8 +14,9 @@ use hyscribe_model::Post;
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Value, decode};
 
+use super::tags::image_size;
 use super::{Classic, Scope, Unserved};
-use crate::attachment::{Size, attachment_is_image, image_src, post_status, post_thumbnail_id};
+use crate::attachment::{attachment_is_image, image_src, post_status, post_thumbnail_id};
 use crate::content::{get_the_content, wp_link_pages};
 use crate::core_blocks::{adjacent_post, adjacent_post_link, taxonomy_exists};
 use crate::formatting::{contains, explode};
@@ -69,7 +70,7 @@ impl Stamp {
 /// Whether a viewer sees `post` as a post of its own: of a post type that
 /// is public, published (an attachment by its parent's status) or one the
 /// viewer may read.
-pub(super) fn visible(site: &dyn Site, post: &Post) -> bool {
+pub(crate) fn visible(site: &dyn Site, post: &Post) -> bool {
     let kind = post.post_type.as_str();
     let public = ["post", "page", "attachment"].contains(&kind)
         || site.post_types().iter().any(|t| t.name == kind && t.public);
@@ -271,12 +272,11 @@ impl Classic {
                 None => Value::Int(0),
             },
             ("get_the_post_thumbnail", 0..=3) => {
-                let size = one(1).map_or(b"post-thumbnail".to_vec(), Value::to_php_string);
+                let size = one(1).cloned();
+                let size = size.unwrap_or(string(b"post-thumbnail".to_vec()));
                 let attr = one(2).cloned().unwrap_or(Value::String(Vec::new()));
-                let post = self.named_post(scope, one(0))?;
-                let size = String::from_utf8_lossy(&size);
-                match post {
-                    Some(post) => string(self.post_thumbnail(scope, &post, &size, &attr)?),
+                match self.named_post(scope, one(0))? {
+                    Some(post) => string(self.post_thumbnail(scope, &post, size, &attr)?),
                     None => string(Vec::new()),
                 }
             }
@@ -284,17 +284,14 @@ impl Classic {
                 let given = one(1)
                     .cloned()
                     .unwrap_or(string(b"post-thumbnail".to_vec()));
-                if matches!(given, Value::Array(_) | Value::Object { .. }) {
-                    return Err(Unserved);
-                }
-                let size = given.to_php_string();
-                let size = String::from_utf8_lossy(&size);
+                let mut name = String::new();
+                let size = image_size(&given, &mut name)?;
                 let post = self.named_post(scope, one(0))?;
                 let id = post
                     .as_ref()
                     .map_or(0, |post| self.thumbnail_id(scope, post));
                 // `wp_get_attachment_image_url()`: the filtered image's URL.
-                let image = match image_src(site, id, Size::Named(&size)) {
+                let image = match image_src(site, id, size) {
                     Some((url, width, height, intermediate)) => Value::Array(
                         [
                             string(url),

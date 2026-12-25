@@ -20,8 +20,8 @@ use std::sync::Arc;
 use hyscribe_config::{Database, Prefix};
 use hyscribe_model::{
     COMMENT_ORDERBY, CalendarMonth, Comment, Credentials, DateCount, MetaCompare, MetaQuery,
-    OrderBy, Period, Post, PostQuery, StatusFilter, Term, TermOrder, TermQuery, TimeCondition,
-    USER_ORDERBY, USER_SEARCH_COLUMNS, User, UserField,
+    OrderBy, Period, Post, PostQuery, StatusFilter, Term, TermOfObject, TermOrder, TermQuery,
+    TimeCondition, USER_ORDERBY, USER_SEARCH_COLUMNS, User, UserField,
 };
 use hyscribe_sqlcheck::CheckedStatement;
 use hyscribe_sqlcheck::clauses::{Clauses, Compare, JoinKind, Operand, Ref, Scalar};
@@ -2056,32 +2056,7 @@ impl Db {
     /// query for IDs as written, whose plan orders ties, then those terms.
     pub async fn term_query(&self, query: &TermQuery) -> Result<Vec<Term>, DbError> {
         let mut sql = term_where(Sql::new("SELECT t.term_id"), query);
-        if let Some((order, descending)) = query.order {
-            sql.push(" ORDER BY ");
-            // `parse_orderby()` takes the order of an empty list as the name.
-            let order = match order {
-                TermOrder::Include if query.include.is_empty() => TermOrder::Name,
-                TermOrder::Slugs if query.slugs.is_empty() => TermOrder::Name,
-                order => order,
-            };
-            match (term_order_column(order), order) {
-                (Some(column), _) => sql.push(column),
-                (None, TermOrder::Slugs) => Engine::list_order(
-                    &mut sql,
-                    "t.slug",
-                    query
-                        .slugs
-                        .iter()
-                        .map(|slug| Bind::Text(String::from_utf8_lossy(slug).into_owned())),
-                ),
-                (None, _) => Engine::list_order(
-                    &mut sql,
-                    "t.term_id",
-                    query.include.iter().copied().map(Bind::Int),
-                ),
-            }
-            sql.push(if descending { " DESC" } else { " ASC" });
-        }
+        order_terms(&mut sql, query);
         if let Some(limit) = query.limit {
             sql.push(" LIMIT ? OFFSET ?");
             sql.bind(Bind::Int(limit));
@@ -2102,6 +2077,34 @@ impl Db {
                 terms
             })
         })
+    }
+
+    /// The terms of each of the `query`'s objects, a row for each object
+    /// that has one, in the query's order: what `WP_Term_Query` reads for
+    /// `all_with_object_id`.
+    pub async fn object_terms(&self, query: &TermQuery) -> Result<Vec<TermOfObject>, DbError> {
+        let select = "SELECT tr.object_id, tt.term_taxonomy_id, tt.taxonomy, t.term_id, t.name, \
+                      t.slug, tt.description, tt.parent, tt.count";
+        let mut sql = term_where(Sql::new(select), query);
+        order_terms(&mut sql, query);
+        let rows = self.all(sql).await?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let read = (
+                    c.text("taxonomy"),
+                    c.integer::<u64>("term_taxonomy_id"),
+                    c.integer::<u64>("object_id"),
+                );
+                let (taxonomy, taxonomy_id, object) = c.finish(read)?;
+                Ok(TermOfObject {
+                    taxonomy,
+                    taxonomy_id,
+                    object,
+                    term: term(row)?,
+                })
+            })
+            .collect()
     }
 
     /// The published posts in each term of `taxonomy`, as `(term ID, post
@@ -3004,6 +3007,37 @@ fn search_terms(sql: &mut Sql, search: &str) {
     sql.push(" AND ((t.name LIKE ?) OR (t.slug LIKE ?))");
     sql.bind(Bind::Text(like(search)));
     sql.bind(Bind::Text(like(search)));
+}
+
+/// The `ORDER BY` of a `WP_Term_Query`, none for `orderby=none`.
+fn order_terms(sql: &mut Sql, query: &TermQuery) {
+    let Some((order, descending)) = query.order else {
+        return;
+    };
+    sql.push(" ORDER BY ");
+    // `parse_orderby()` takes the order of an empty list as the name.
+    let order = match order {
+        TermOrder::Include if query.include.is_empty() => TermOrder::Name,
+        TermOrder::Slugs if query.slugs.is_empty() => TermOrder::Name,
+        order => order,
+    };
+    match (term_order_column(order), order) {
+        (Some(column), _) => sql.push(column),
+        (None, TermOrder::Slugs) => Engine::list_order(
+            sql,
+            "t.slug",
+            query
+                .slugs
+                .iter()
+                .map(|slug| Bind::Text(String::from_utf8_lossy(slug).into_owned())),
+        ),
+        (None, _) => Engine::list_order(
+            sql,
+            "t.term_id",
+            query.include.iter().copied().map(Bind::Int),
+        ),
+    }
+    sql.push(if descending { " DESC" } else { " ASC" });
 }
 
 /// The `FROM` and `WHERE` of a `WP_Term_Query` after `select`.

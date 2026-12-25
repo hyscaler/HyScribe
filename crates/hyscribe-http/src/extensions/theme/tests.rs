@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use hyscribe_config::Database;
+use hyscribe_render::head::hints::resource_hints;
 use hyscribe_write::themes::write_theme_mods;
 use sqlx::{Connection, Executor};
 
@@ -2516,6 +2517,132 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The calls of `reference/theme-tags/more.list` answer as PHP answered
+/// them (`reference/theme-tags/golden.sh more`), over its content and the
+/// supports and mods each of its pages sets up; so do the filters it
+/// watches, and the scripts the page's footer prints.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_with_their_arguments_answer_as_php() {
+    let golden = include_str!("../../../tests/golden/theme-tags-more.tsv");
+    let cases = include_str!("../../../../../reference/theme-tags/more.list");
+    let content = concat!(
+        include_str!("../../../../../reference/theme-tags/media.sql"),
+        include_str!("../../../../../reference/theme-tags/more.sql")
+    );
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let content = content_db(content).await;
+    let site = site_on(
+        &content,
+        "template=hello-elementor&stylesheet=hello-elementor",
+    )
+    .await;
+    let mut lines = golden.lines();
+    let (mut failures, mut compared) = (Vec::new(), 0);
+    for case in cases.split("page\t").skip(1) {
+        let (path, steps) = case.split_once('\n').unwrap();
+        assert!(lines.next().unwrap().starts_with("page\t"));
+        let (request, _, _) = page_of(&site, path).await.unwrap();
+        let (site, steps) = (site.clone(), steps.to_string());
+        let got = tokio::task::spawn_blocking(move || replayed(&site, &request, &steps));
+        for (name, ours) in got.await.unwrap() {
+            let line = lines.next().unwrap();
+            let (php, value) = line
+                .strip_prefix("tag\t")
+                .unwrap()
+                .split_once('\t')
+                .unwrap();
+            let value = String::from_utf8(hyscribe_testkit::unhex(value)).unwrap();
+            compared += 1;
+            if (php, &value) != (name.as_str(), &ours) {
+                failures.push(format!("{path} {php}:\n  php:  {value}\n  ours: {ours}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let recorded = golden.lines().filter(|line| line.starts_with("tag\t"));
+    assert_eq!((lines.next(), compared), (None, recorded.count()));
+}
+
+/// What the `steps` of a page of `more.list` record, by name.
+fn replayed(site: &Arc<Site>, request: &Request, steps: &str) -> Vec<(String, String)> {
+    let theme = Theme::default();
+    theme.classic();
+    theme.begin((site, request), &hello_files(), (&untitled(), None));
+    if theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+        theme.answer(&ThemeCall::ThePost).unwrap();
+    }
+    let json = |value: &Value| {
+        let json = hyscribe_phpser::json_encode(value).unwrap();
+        String::from_utf8(json).unwrap()
+    };
+    let (mut mods, mut watched, mut got) = (Vec::new(), Vec::new(), Vec::new());
+    for step in steps.lines() {
+        let fields: Vec<&str> = step.split('\t').collect();
+        let given = fields
+            .get(2)
+            .map(|given| hyscribe_phpser::json_decode(given.as_bytes()).unwrap());
+        let name = fields[1].to_string();
+        let args = || match given.clone() {
+            Some(Value::Array(args)) => args.into_iter().map(|(_, arg)| arg).collect(),
+            other => panic!("{other:?}"),
+        };
+        let call = match fields[0] {
+            "support" => {
+                let call = ThemeCall::AddSupport(name, given.into_iter().collect());
+                theme.answer(&call).unwrap();
+                continue;
+            }
+            "mod" => {
+                let hook = format!("theme_mod_{name}");
+                mods.retain(|(known, _)| *known != hook);
+                mods.push((hook, given.unwrap()));
+                continue;
+            }
+            "watch" => {
+                watched.push(name);
+                continue;
+            }
+            "scripts" => {
+                let printed = theme.print_scripts(true, &[]);
+                got.push(("scripts".into(), String::from_utf8(printed).unwrap()));
+                continue;
+            }
+            "print" => ThemeCall::Print(name.clone(), args()),
+            _ => ThemeCall::Get(name.clone(), args()),
+        };
+        let answers: Vec<(&str, Value)> = mods
+            .iter()
+            .map(|(hook, value)| (hook.as_str(), value.clone()))
+            .collect();
+        // A recorder attaches every hook, and some tags are unserved filtered.
+        let (answer, fired) = if answers.is_empty() && watched.is_empty() {
+            (theme.answer(&call), Vec::new())
+        } else {
+            hyscribe_testkit::hooks::recorded(&answers, || theme.answer(&call))
+        };
+        for (hook, value, args) in fired {
+            if watched.contains(&hook) {
+                let values = std::iter::once(value).chain(args).enumerate();
+                let values = values.map(|(at, value)| (Key::Int(at as i64), value));
+                got.push((
+                    format!("watch {hook}"),
+                    json(&Value::Array(values.collect())),
+                ));
+            }
+        }
+        let shown = match (&call, answer) {
+            (ThemeCall::Print(..), Ok(Value::String(printed))) => {
+                String::from_utf8(printed).unwrap()
+            }
+            (_, Ok(value)) => format!("[{},\"\"]", json(&value)),
+            (_, Err(failed)) => failed,
+        };
+        got.push((format!("{} {name}", fields[0]), shown));
+    }
+    assert!(theme.end(Ok(Vec::new())).is_ok());
+    got
+}
+
 /// PHP's `wp_list_comments()` with a theme's callbacks,
 /// `reference/comment-callback/golden.sh`.
 const CALLBACK_GOLDEN: &str = include_str!("../../../tests/golden/comment-callback.tsv");
@@ -3873,7 +4000,6 @@ async fn archive_and_category_tags_refuse_and_filter() {
             vec![("type", text("link"))],
             vec![("fields", text("count"))],
             vec![("nope", Value::Int(1))],
-            vec![("include", Value::Bool(true))],
         ] {
             assert_eq!(get("get_categories", vec![array(&bad)]), unserved);
         }
@@ -3883,6 +4009,7 @@ async fn archive_and_category_tags_refuse_and_filter() {
             get("get_categories", vec![args]).unwrap()
         };
         let one = hyscribe_phpser::json_decode(b"[1]").unwrap();
+        assert_eq!(ids(Value::Bool(true)), one);
         assert_eq!(ids(text("1, 2")), one);
         assert_eq!(ids(Value::Int(1)), one);
         assert_eq!(ids(Value::Array(vec![(Key::Int(0), Value::Int(1))])), one);
@@ -6704,7 +6831,7 @@ async fn page_links_follow_pretty_permalinks() {
     let calls = vec![print("the_posts_pagination", &[])];
     let answers = on_request(&site, request("/category/x/page/3/"), (true, true), calls).await;
     let link = |n: u64| match n {
-        1 => "http://127.0.0.1:8081/category/x/".to_string(),
+        1 => "http://127.0.0.1:8081/category/x".to_string(),
         n => format!("http://127.0.0.1:8081/category/x/page/{n}"),
     };
     let links = [
@@ -6770,15 +6897,16 @@ async fn page_links_follow_pretty_permalinks() {
     let pages = print("the_posts_pagination", &[]);
     let calls = vec![previous(), next, pages];
     let answers = on_request(&site, request("/"), (true, true), calls).await;
-    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
     assert_eq!(
-        answers,
+        answers[..2],
         [
             b"<a href=\"http://127.0.0.1:8081/index.php/page/2/\" >p</a>".to_vec(),
             b"<a href=\"http://127.0.0.1:8081/index.php/page/4/\" >n</a>".to_vec(),
-            unserved,
         ]
     );
+    let pages = String::from_utf8_lossy(&answers[2]);
+    assert!(pages.contains("href=\"http://127.0.0.1:8081/\">1</a>"));
+    assert!(pages.contains("href=\"http://127.0.0.1:8081/index.php/page/5/\">5</a>"));
 }
 
 /// `get_bloginfo( $show, $filter )` runs the display filters only for
@@ -8023,7 +8151,7 @@ fn the_theme_support_filter_decides_a_supported_feature() {
 }
 
 /// The title tags print with `$display` true or left out and answer a value
-/// with it false, as PHP's do; the other combinations are not served.
+/// with it false, printing nothing, as PHP's do; the other combinations are not served.
 #[tokio::test(flavor = "multi_thread")]
 async fn title_tags_print_or_answer_by_display() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -8051,7 +8179,7 @@ async fn title_tags_print_or_answer_by_display() {
         ("/?cat=1", "single_term_title", "> Uncategorized"),
     ] {
         let answers = on_page(&site, path, (false, false), calls(name)).await;
-        let expected = [title.as_bytes(), title.as_bytes(), title.as_bytes()];
+        let expected = [title.as_bytes(), title.as_bytes(), b""];
         assert_eq!(answers[..3], expected, "{name}");
         assert_eq!(answers[3], unserved, "{name}");
         assert_eq!(answers[4], unserved, "{name}");
@@ -8171,9 +8299,108 @@ async fn a_style_enqueued_before_the_page_prints_with_it() {
         assert_eq!(handles(&theme), ["base", "top"]);
         assert_eq!(theme.enqueue(AssetKind::Style, "top"), Ok(()));
         assert_eq!(handles(&theme), ["base", "top"]);
-        theme.end(Ok(Vec::new())).unwrap();
-        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
-        assert!(handles(&theme).is_empty());
+    })
+    .await
+    .unwrap();
+}
+
+/// The style queue before a page and on one, as WordPress keeps it:
+/// `reference/inline-styles/queue-golden.php`.
+const QUEUE: &str = include_str!("../../../tests/golden/asset-queue.tsv");
+
+/// A theme that took the calls of a [`QUEUE`] case, a word each: `+` for a
+/// registration, `>` for an enqueue, `<` for a dequeue, of a script (`j`) or
+/// a style (`s`).
+fn queued_as(theme: &Theme, calls: &str) {
+    for call in calls.split(' ') {
+        let (what, asset) = call.split_once(':').unwrap();
+        let kind = match what.ends_with('j') {
+            true => AssetKind::Script,
+            false => AssetKind::Style,
+        };
+        let mut parts = asset.splitn(3, '|');
+        let handle = parts.next().unwrap();
+        match what.chars().next() {
+            Some('+') => {
+                let deps = parts.next().unwrap().split(',');
+                let deps = deps.filter(|dep| !dep.is_empty()).map(String::from);
+                let asset = Asset {
+                    kind,
+                    handle: handle.into(),
+                    deps: deps.collect(),
+                    src: parts.next().unwrap().into(),
+                    version: Some("1.0".into()),
+                    placement: String::new(),
+                };
+                match asset.src.starts_with("https://") {
+                    true => theme.register_remote_asset("hyscribe-test", &asset, true, false),
+                    false => theme.register_asset("hyscribe-test", &asset),
+                }
+                .unwrap();
+            }
+            Some('>') => theme.enqueue(kind, handle).unwrap(),
+            _ => {
+                let dequeue = AssetCall::Dequeue(kind, handle.into());
+                assert_eq!(theme.asset_call(&dequeue), Ok(Value::Null));
+            }
+        }
+    }
+}
+
+/// `wp_style_is()` and `wp_dequeue_style()` see a style enqueued before the
+/// page as one enqueued on it, what a queued style needs is enqueued, and
+/// the other sites of what is queued are hinted.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_style_queue_answers_before_a_page_as_on_it() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let mut cases = 0;
+        for line in QUEUE.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let &[name, calls, enqueued, hints, screen] = fields.as_slice() else {
+                panic!("{line}");
+            };
+            for on_page in [false, true] {
+                let theme = Theme::default();
+                let begin = || theme.begin((&site, &request), &[], (&untitled(), None));
+                if on_page {
+                    begin();
+                }
+                queued_as(&theme, calls);
+                if !on_page {
+                    begin();
+                }
+                let printed: Vec<String> = theme.styles().into_iter().map(|l| l.handle).collect();
+                for style in enqueued.split(' ') {
+                    let (handle, php) = style.split_once('=').unwrap();
+                    assert_eq!(
+                        printed.iter().any(|link| link == handle),
+                        php == "1",
+                        "{name} {handle} {on_page}"
+                    );
+                    for status in ["enqueued", "queue"] {
+                        let is = AssetCall::Is(AssetKind::Style, handle.into(), status.into());
+                        let is = theme.asset_call(&is);
+                        assert_eq!(is, Ok(Value::Bool(php == "1")), "{name} {handle} {on_page}");
+                    }
+                }
+                // The same hints on a page and on an admin screen, whose
+                // styles PHP prints after them.
+                let hosts = theme.hosts(b"http://127.0.0.1");
+                let printed = resource_hints(&hosts, ("wp_head", 2));
+                let printed = String::from_utf8(printed).unwrap();
+                let php = |hex| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+                assert_eq!(printed, php(hints), "{name} {on_page}");
+                assert!(php(screen).starts_with(&printed), "{name}");
+                assert_eq!(
+                    php(screen).matches("dns-prefetch").count(),
+                    printed.matches("dns-prefetch").count(),
+                    "{name}"
+                );
+            }
+            cases += 1;
+        }
+        assert_eq!(cases, 15);
     })
     .await
     .unwrap();

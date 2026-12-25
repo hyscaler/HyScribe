@@ -91,27 +91,46 @@ pub(super) fn commentdata(comment: &NewComment) -> Vec<(Key, Value)> {
 }
 
 /// [`commentdata`] as a comment filter is handed it, `preprocess_comment`
-/// and `pre_comment_approved`: without the commenter's email address, and
-/// with the IP address, which the host takes out again for each extension
-/// that does not hold `[comments] client`. With `dates`, the keys
-/// `wp_new_comment()` has added by `wp_allow_comment()`: the dates and the
+/// and `pre_comment_approved`, then `added`: without the commenter's email
+/// address, and with the IP address, which the host takes out again for each
+/// extension that does not hold `[comments] client`.
+pub(super) fn given(comment: &NewComment, added: Vec<(Key, Value)>) -> Value {
+    let mut data = commentdata(comment);
+    data.retain(|(key, _)| *key != Key::String(b"comment_author_email".to_vec()));
+    data.extend(added);
+    Value::Array(data)
+}
+
+/// The keys `wp_new_comment()` adds to `$commentdata`: the dates, then,
+/// once `wp_allow_comment()` has answered `approved`, the status and the
 /// `filtered` mark of `wp_filter_comment()`.
-pub(super) fn given(comment: &NewComment, dates: bool) -> Value {
+pub(super) fn added(comment: &NewComment, approved: Option<&str>) -> Vec<(Key, Value)> {
     let date = |date: &Option<String>| {
         let date = date.as_deref().unwrap_or_default();
         Value::String(date.as_bytes().to_vec())
     };
-    let mut data = commentdata(comment);
-    data.retain(|(key, _)| *key != Key::String(b"comment_author_email".to_vec()));
-    if dates {
-        let added = [
-            ("comment_date", date(&comment.date)),
-            ("comment_date_gmt", date(&comment.date_gmt)),
-            ("filtered", Value::Bool(true)),
-        ];
-        data.extend(added.map(|(name, value)| (Key::String(name.into()), value)));
+    let mut added = vec![
+        ("comment_date", date(&comment.date)),
+        ("comment_date_gmt", date(&comment.date_gmt)),
+    ];
+    if let Some(approved) = approved {
+        added.push(("comment_approved", status_value(approved)));
+        added.push(("filtered", Value::Bool(true)));
     }
-    Value::Array(data)
+    let keyed = added.into_iter();
+    keyed
+        .map(|(name, value)| (Key::String(name.into()), value))
+        .collect()
+}
+
+/// A status as `wp_check_comment_data()` answers it: `0` and `1` as
+/// numbers, `spam` and `trash` as text.
+pub(super) fn status_value(status: &str) -> Value {
+    match status {
+        "0" => Value::Int(0),
+        "1" => Value::Int(1),
+        other => Value::String(other.as_bytes().to_vec()),
+    }
 }
 
 /// The status `pre_comment_approved` answered, as `wp_insert_comment()`
@@ -167,28 +186,15 @@ pub(super) fn preprocessed(comment: &mut NewComment, answer: &Value) {
 }
 
 /// `wp_new_comment()`'s `do_action( 'comment_post', $comment_id,
-/// $commentdata['comment_approved'], $commentdata )`: the status as PHP
-/// leaves it (`1` and `0` as numbers, `spam` and `trash` as text) and
-/// [`commentdata`] with the keys `wp_new_comment()` adds: the dates, the
-/// status and the `filtered` mark of `wp_filter_comment()`.
+/// $commentdata['comment_approved'], $commentdata )`: the status and
+/// [`commentdata`] with the keys `wp_new_comment()` adds.
 pub(super) fn comment_post(id: u64, comment: &NewComment) -> Vec<Value> {
-    let approved = comment.approved.clone().unwrap_or_default();
-    let status = match approved.as_str() {
-        "0" => Value::Int(0),
-        "1" => Value::Int(1),
-        other => Value::String(other.as_bytes().to_vec()),
-    };
-    let date = |date: &Option<String>| {
-        let date = date.as_deref().unwrap_or_default();
-        Value::String(date.as_bytes().to_vec())
-    };
-    let added = [
-        ("comment_date", date(&comment.date)),
-        ("comment_date_gmt", date(&comment.date_gmt)),
-        ("comment_approved", status.clone()),
-        ("filtered", Value::Bool(true)),
-    ];
+    let approved = comment.approved.as_deref().unwrap_or_default();
     let mut data = commentdata(comment);
-    data.extend(added.map(|(name, value)| (Key::String(name.into()), value)));
-    vec![Value::Int(id.cast_signed()), status, Value::Array(data)]
+    data.extend(added(comment, Some(approved)));
+    vec![
+        Value::Int(id.cast_signed()),
+        status_value(approved),
+        Value::Array(data),
+    ]
 }

@@ -187,7 +187,9 @@ impl ClassicPage<'_> {
         if let Some(post) = self.request.posts.first().filter(|_| self.request.preview) {
             core.push(Core::at(1, move || super::post_preview_js(post.id)));
         }
-        core.push(Core::at(2, super::hints::resource_hints));
+        core.push(Core::at(2, || {
+            super::hints::resource_hints(&self.site.extension_hosts(), ("wp_head", 2))
+        }));
         if feeds {
             core.push(Core::at(2, || head.feed_links()));
             core.push(Core::at(3, || head.feed_links_extra()));

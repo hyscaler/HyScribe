@@ -4140,14 +4140,14 @@ fn the_secrets_of_the_login_screens_are_left_out() {
         (text("confirm_key"), Value::String(b"c".to_vec())),
         (Key::Int(3), Value::String(b"kept".to_vec())),
     ]);
-    let Value::Array(left) = without_secrets(fields) else {
+    let Value::Array(left) = without(fields, &SECRET_FIELDS) else {
         panic!("a list");
     };
     let names: Vec<&Key> = left.iter().map(|(key, _)| key).collect();
     assert_eq!(names, [&text("ext_check"), &Key::Int(3)]);
-    assert_eq!(without_secrets(Value::Null), Value::Null);
+    assert_eq!(without(Value::Null, &SECRET_FIELDS), Value::Null);
     for name in SECRET_FIELDS {
         let one = Value::Array(vec![(Key::String(name.to_vec()), Value::Int(1))]);
-        assert_eq!(without_secrets(one), Value::Array(Vec::new()));
+        assert_eq!(without(one, &SECRET_FIELDS), Value::Array(Vec::new()));
     }
 }

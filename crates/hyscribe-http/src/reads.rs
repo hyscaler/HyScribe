@@ -14,7 +14,8 @@ use std::sync::Arc;
 use hyscribe_db::DbError;
 use hyscribe_model::block_templates::RegisteredTemplate;
 use hyscribe_model::{
-    CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermQuery, User,
+    CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermOfObject,
+    TermQuery, User,
 };
 use hyscribe_phpser::Value;
 use hyscribe_render::outbound::{Get, Response};
@@ -336,6 +337,12 @@ impl RenderSite for Reads<'_> {
         running.map_or_else(Vec::new, |running| running.request.block_template_parts())
     }
 
+    fn extension_hosts(&self) -> Vec<Vec<u8>> {
+        let home = self.option("home").unwrap_or_default();
+        let theme = self.extension_theme();
+        theme.map_or_else(Vec::new, |theme| theme.hosts(&home))
+    }
+
     fn extension_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {
         let theme = self.extension_theme();
         theme.map_or_else(Vec::new, Theme::styles)
@@ -581,6 +588,10 @@ impl RenderSite for Reads<'_> {
 
     fn term_query(&self, query: &TermQuery) -> Vec<Term> {
         self.wait(self.site.db.term_query(query))
+    }
+
+    fn object_terms(&self, query: &TermQuery) -> Vec<TermOfObject> {
+        self.wait(self.site.db.object_terms(query))
     }
 
     fn taxonomy_terms(&self, taxonomy: &str) -> Vec<Term> {

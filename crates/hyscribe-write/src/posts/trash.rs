@@ -499,8 +499,8 @@ fn plain_url(url: &[u8]) -> bool {
 /// What `_delete_attachment_theme_mod( $id )` does on `delete_attachment`
 /// for the active theme: the logo, the header image and the background
 /// image that are the attachment's go from the theme's mods, and the Site
-/// Logo option goes with the logo, and with its own ID. The attachment's
-/// URL is `wp_get_attachment_url()`'s, from its `file` and `guid`.
+/// Logo option goes with the logo. The attachment's URL is
+/// `wp_get_attachment_url()`'s, from its `file` and `guid`.
 async fn delete_attachment_theme_mod(
     write: &mut Write<'_>,
     id: u64,
@@ -519,8 +519,13 @@ async fn delete_attachment_theme_mod(
         let found = mods.iter().find(|(known, _)| *known == wanted);
         found.map(|(_, value)| value.clone())
     };
-    let logo = mod_of(&mods, "custom_logo").is_some_and(|logo| logo.to_int() == id.cast_signed());
-    let site_logo = site::option_int(write, "site_logo").await? == id;
+    // `_override_custom_logo_theme_mod()`: a stored Site Logo answers for
+    // the theme's own logo.
+    let logo = match write.option_value("site_logo").await? {
+        Some(site_logo) => Some(Value::String(site_logo)),
+        None => mod_of(&mods, "custom_logo"),
+    };
+    let logo = logo.is_some_and(|logo| logo.to_int() == id.cast_signed());
     let mut images = Vec::new();
     for name in ["header_image", "background_image"] {
         let image = mod_of(&mods, name).filter(|image| !image.is_empty());
@@ -555,14 +560,6 @@ async fn delete_attachment_theme_mod(
             }
         }
     }
-    let custom_logo = crate::themes::key("custom_logo");
-    // Taking the last mod away deletes the option, whose hook deletes the
-    // Site Logo only where the theme supports a custom logo.
-    let only_logo = mods.iter().all(|(known, _)| *known == custom_logo);
-    let site_logo_kept = write.option_value("site_logo").await?.is_some();
-    if logo && only_logo && site_logo_kept {
-        return Err(Error::Unported("the last theme mod, the custom logo"));
-    }
     let before = mods.len();
     mods.retain(|(known, _)| {
         !removed
@@ -572,9 +569,7 @@ async fn delete_attachment_theme_mod(
     if mods.len() != before {
         crate::themes::write_theme_mods(write, (&stylesheet, &stylesheet), &mods).await?;
     }
-    // `_delete_site_logo_on_remove_custom_logo()` deletes the option
-    // whatever it held once the custom logo is gone from the mods.
-    if logo || site_logo {
+    if logo {
         delete_option(write, "site_logo").await?;
     }
     Ok(())

@@ -22,8 +22,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An old BMP, whose sizes are JPEGs, is numbered past the sizes of a JPEG of the same name, a deliberate difference from PHP, which numbers it past files of its own type only: an upload never writes over another picture's files
 - An extension's callback on a sent message no longer holds the mail queue, a `date_query` takes at most eight clauses, and `hyscribe search-replace` leaves a value that would not fit its column whole and counted, and says when an `--apply` run stopped part way
 
-## 2026-12-25: Names in grants, and three more sensitive hooks
-
 ## 2026-12-25: Names in grants, and more sensitive hooks
 
 - User meta, options, post meta and post types are checked under the spelling the database uses: a name with a backslash, a space at an end or characters outside printable ASCII is refused for user meta and for options under a prefix, and names of WordPress's own are matched without case. The writes of user meta check the name again beside the grant
@@ -50,7 +48,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Template tags over a theme's own arguments
 
 - PHP's answers for arguments the pages of `reference/theme-tags/golden.sh` do not give are recorded by `reference/theme-tags/arguments-golden.php`, and the tags that differed are fixed: an array as a thumbnail's size, the `include`, `exclude` and `taxonomy` of `get_categories()`, the `type` of `the_comments_pagination()`, a query string given to `wp_list_comments()`, `show_reply_to_text` and an escaped `add_below` of a reply link, the first page's link under permalinks without a trailing slash (the page number blocks' too), a count of several posts' terms, `post_type_supports()`, an archive's heading that reads `0`, and the digits of `number_format_i18n()`
-- `paginate_links()` and `the_posts_pagination()` are served under `/index.php/` permalinks, and a post type's archive shows the description it registered
+- A post type's archive shows the description it registered
 
 ## 2026-12-25: The remaining header, gallery and term tags of classic themes
 
@@ -79,7 +77,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Reads of an extension's post types
 
 - The meta an extension registers for its type with `show_in_rest` is shown in `meta` as PHP shows it: in registration order, cast to its type, the default where unset, a list when not single. A request takes its registrations afresh and never a previous request's on the same thread.
-
 - The registration of a post type an extension makes with `show_in_rest` is carried beside the type enum of the posts controller, so its reads follow the controller's code for posts and pages rather than a copy of it. Replayed goldens recorded from PHP with a stand-in plugin cover a visitor and each role.
 - A request that would embed the terms of an extension's taxonomy answers 501, as that taxonomy's terms route is not served yet.
 
@@ -125,7 +122,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-24: The Customizer's screen refuses as PHP does
 
-- `/hs-admin/customize` answers a user who cannot customize with PHP's 403 and an invalid `changeset_uuid` with its 500, as recorded by `reference/customize/golden.sh`; for an administrator the page itself is not built yet and the screen answers 501, and no menu, toolbar or Themes link leads to it.
+- `/hs-admin/customize` answers a user who cannot customize with PHP's 403 and an invalid `changeset_uuid` with its 500, as recorded by `reference/customize/golden.sh`.
 
 ## 2026-12-25: The Customizer's save
 
@@ -146,7 +143,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - The RSS widget and the Navigation Menu widget print as PHP's `widget()` does, with `rss_widget_feed_link` and `widget_nav_menu_args` for extensions. The RSS widget shares the RSS block's feed cache and outbound fetch; the Navigation Menu widget shares `wp_nav_menu()`'s renderer and its rules for draft, private and deleted items.
 - REST requests fire `wp_loaded` and `rest_api_init` and the `parse_request` callbacks below priority 10 for extensions that hook them, in PHP's order.
-- `do_shortcode()` inside an extension's own shortcode callback runs through the host (`format::do_shortcode`, a by-name `context.get`, no WIT change): the callee runs in a further instance of the extension, up to four levels, so one component is never entered twice. Guest memory is not shared between those instances.
+- `do_shortcode()` inside an extension's own shortcode callback runs through the host (`format::do_shortcode`, a by-name `context.get`, no WIT change): the callee runs in a further instance of the extension, at most three levels deep, so one component is never entered twice. Guest memory is not shared between those instances.
 
 ## 2026-12-25: Checks tightened after a security review
 
@@ -224,7 +221,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The checks of `edit.php`, `post.php` and the write layer knew core's types only. They now take the type's own capabilities as `map_meta_cap()` resolves them, on the server, in one place for reads and writes; a type with `show_ui` false, or one no active extension registers, answers as PHP answers an unknown type and its posts are not touched.
 - Trash, Restore, Delete, Empty Trash, bulk actions, Quick Edit and Bulk Edit of such posts write what PHP writes (recorded with the write oracle through the stand-in plugin: the `admin-own-*` actions), including the revision a trash leaves for a type that supports them and the removal of the type's own taxonomy terms on delete. A Quick Edit honours `show_in_quick_edit` and the capability that assigns each taxonomy's terms.
 - A page below a post type's menu (`edit.php?post_type=<name>`) is registered by an extension that registered the type, is reached with the type as `typenow`, marks its menu item current, prints no admin prefetch links, and a page not registered under its parent answers 404 as 7.2 does.
-- The block editor, the `wp/v2/<rest_base>` items, autosaves and revisions of such types are not built.
+- The edit screens of such types (`post-new` and `post?action=edit`) are not built.
 
 ## 2026-12-24: Meta boxes and help tabs for extensions
 
@@ -239,9 +236,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Updating and deleting plugins and themes from the browser
 
 - A new capability of HyScribe's own, `update_extensions`, maps to the administrator role while `EXTENSION_BROWSER_INSTALL=on` (`update_plugins` stays unmapped, so core's update screens do not appear). An offered update shows "update now" in the Plugins row, on a page that asks for the password and then runs the command's own `update` for that id: signature and key list as at an install, no downgrade, an update that would stop a running plugin for a new required permission refused, other new permissions pending (ADR 0032). The service settles the extension's database account after the update with the command's own functions, now shared in `hyscribe_ext::installed`.
-- `delete_themes` maps the same way. Themes shows Delete for an installed theme, `themes.php?action=delete` asks for the password, and the active theme and its parent are never deleted (the options are read again before the removal, as `active_plugins` now is before a plugin deletion). Updating a theme and updating from a signed upload stay proposed in ADR 0024's amendment.
+- `delete_themes` maps the same way. Themes shows Delete for an installed theme, `themes.php?action=delete` asks for the password, and the active theme and its parent are never deleted (the options are read again before the removal, as `active_plugins` now is before a plugin deletion).
 - `delete_plugins` maps to the administrator role only while `EXTENSION_BROWSER_INSTALL=on`, as `install_plugins` does. The Plugins screen then prints Delete (row and bulk action), PHP's own `bulk-plugins` nonce guards it, and the confirmation page also asks for the password, checked within the login limits and only from a POST.
-- Only installed, inactive extensions are deleted, through the command's own removal after the extension's `uninstall`. Updating a plugin and deleting a theme are written up as proposed in an amendment to ADR 0024 and not built.
+- Only installed, inactive extensions are deleted, through the command's own removal after the extension's `uninstall`.
 
 ## 2026-12-24: `hyscribe search-replace`
 

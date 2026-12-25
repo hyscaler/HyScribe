@@ -11,7 +11,7 @@ Read this first, because a theme is the part of HyScribe that is furthest from "
 - A classic theme is a package (`.hyx`) holding a WebAssembly component and its `public/` files. It is unpacked into `hyscribe/themes/<slug>/` and activated, and it renders the front end.
 - `hyscribe theme install <file>` unpacks a theme package into `hyscribe/themes/<id>/` and keeps it under `hyscribe/packages/themes/`. Its signature `<file>.minisig` must verify against the registry's key list or a key in `EXTENSION_TRUSTED_KEYS`, the same rule a plugin's install follows; without one it installs only with `--unsigned`. Installing never activates, see [Installing, activating and switching](#installing-activating-and-switching).
 - A block theme is only files, but HyScribe serves a block theme only when it is built into the binary: the four default themes are. A block theme of your own can run today only in a HyScribe you build from source, see [A block theme, step by step](#a-block-theme-step-by-step).
-- The host serves the calls a classic theme needs for pages: the loop, the conditional tags, template tags, menus, widget areas, theme supports, styles and scripts. It serves theme mods and image sizes too. It does not yet serve block styles and patterns registered from Rust, or the Customizer screen. [Limits and what is not served](#limits-and-what-is-not-served) lists them.
+- The host serves the calls a classic theme needs for pages: the loop, the conditional tags, template tags, menus, widget areas, theme supports, styles and scripts. It serves theme mods and image sizes too. It does not yet serve block styles and patterns registered from Rust, or all of the Customizer. [Limits and what is not served](#limits-and-what-is-not-served) lists them.
 
 ## Theme kinds
 
@@ -310,7 +310,7 @@ fn accent(_: Vec<Value>) -> Answer {
 
 `is_colour` accepts only `#` and three or six hexadecimal digits. A stored value of `red;}</style><script>x</script>` prints the default colour. A theme prints stored values into a page, and a value is checked before it goes into CSS or HTML.
 
-The sample reads an option, `hyscribe_hello_classic_accent`, which the manifest grants, rather than a theme mod, because the Customizer screen that would set a mod answers 501 (see [Limits and what is not served](#limits-and-what-is-not-served)).
+The sample reads an option, `hyscribe_hello_classic_accent`, which the manifest grants, rather than a theme mod, as it registers no Customizer setting that would set one.
 
 ### 7. Templates
 
@@ -395,7 +395,7 @@ With no menu assigned, `fallback_cb: false` prints nothing and `nav` is `None`. 
 
 ### 9. Theme mods and the Customizer
 
-The SDK has `theme::get_mod`, `set_mod` and `remove_mod`, and a `customize` module (`customize::add( kind, id, args_json, callbacks )` for panels, sections, settings, controls and partials). The running host serves them, and keeps what `customize::add` and `customize::remove` register (ADR 0037) for `customize_register`, with each setting's `sanitize_callback` and `validate_callback` among the `customize_sanitize_{id}` and `customize_validate_{id}` filters. The Customizer screen and its preview answer 501, so nothing in the browser sets a mod: a theme that needs a setting changed today keeps it in an option its manifest grants, as the sample does, and sets it with the Settings API of a plugin, the REST API or the database. [Limits and what is not served](#limits-and-what-is-not-served) lists what else is open.
+The SDK has `theme::get_mod`, `set_mod` and `remove_mod`, and a `customize` module (`customize::add( kind, id, args_json, callbacks )` for panels, sections, settings, controls and partials). The running host serves them, and keeps what `customize::add` and `customize::remove` register (ADR 0037) for `customize_register`, with each setting's `sanitize_callback` and `validate_callback` among the `customize_sanitize_{id}` and `customize_validate_{id}` filters. `/hs-admin/customize` shows the theme's own panels, sections and controls, previews their values and saves them as mods or as the options the manifest grants. A setting changed elsewhere stays in an option, as in the sample, set with the Settings API of a plugin, the REST API or the database. [Limits and what is not served](#limits-and-what-is-not-served) lists what else is open.
 
 Theme mods that WordPress itself writes for a classic theme, such as `nav_menu_locations`, are in `theme_mods_<stylesheet>`, and the host reads them for `wp_nav_menu()`.
 
@@ -634,7 +634,7 @@ impl Theme for Child {
 | Image sizes | `theme::add_image_size`, `set_post_thumbnail_size` | Used by uploads, the REST media routes and the media screen |
 | Block styles and patterns | `theme::register_block_style`, `register_block_pattern` | Not served yet: `SdkError::Failed("not served by this host yet")` |
 | Theme mods | `theme::get_mod`, `set_mod`, `remove_mod` | Served: `theme_mods_<stylesheet>`, as `get_theme_mod()` and its siblings read and write it |
-| Customizer | `customize::add`, `customize::remove` | Served as a registry (ADR 0037): the host can fire `customize_register` and keeps what its callbacks add; the Customizer screen answers 501 |
+| Customizer | `customize::add`, `customize::remove` | Served (ADR 0037): the Customizer's screen, preview and saves read what the `customize_register` callbacks add; [not supported](../../operators/not-supported.md) lists what still answers 501 |
 
 The test host refuses the calls that are not served yet as the running host does, so a test of code that needs one fails as the page would.
 
@@ -783,10 +783,10 @@ The command removes the theme's folder and its kept packages under `packages/the
 - Time: one call 50 ms and one request's calls 250 ms of the theme's own CPU time, by default; the manifest's `[limits]` can raise `call_ms` to 500 and `request_ms` to 2,000. Time spent in host calls (`the_content` of ten posts) is the host's, not the theme's. A call that overruns is a timeout, which counts towards disabling the theme
 - Memory: 16 MiB for an instance, up to 64 with `memory_mib`
 - A theme gets two instances per request: one runs `render`, the other answers the hooks the templates fire. State shared between a template and a callback goes through the host (options, the loop), not through memory of the instance
-- Not served by the running host: `remove_theme_support` of `custom-header`, `custom-header-uploads` and `custom-background`; `register_block_style` and `register_block_pattern` from Rust; the Customizer screen, which answers 501; a custom `Walker`; `register_widget()` classes. Each answers `Failed("not served by this host yet")` and logs it
+- Not served by the running host: `remove_theme_support` of `custom-header`, `custom-header-uploads` and `custom-background`; `register_block_style` and `register_block_pattern` from Rust; a custom `Walker`; `register_widget()` classes. Each answers `Failed("not served by this host yet")` and logs it
 - Not covered by the guide's themes: comments, archive titles and pagination, and a `theme.json` for a classic theme
 - A block theme of your own needs a build of HyScribe, and a package without a component cannot be loaded
-- Appearance > Customize answers 501 (Appearance > Menus and Widgets are served)
+- The Customizer's theme browser, selective refresh, scheduled changesets and the preview of another theme (Appearance > Customize, Menus and Widgets are served)
 
 ## Security and escaping
 

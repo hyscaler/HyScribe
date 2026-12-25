@@ -1385,6 +1385,26 @@ async fn other_post_types_are_refused() {
     }
 }
 
+/// Additional CSS is written and updated as a post is.
+#[tokio::test]
+async fn a_custom_css_post_is_written_and_updated() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (inserted, updated) = rolled_back(async |w, ctx| {
+        let args = PostArgs {
+            post_type: "custom_css".into(),
+            ..oracle_post("publish")
+        };
+        let id = wp_insert_post(w, ctx, args).await?;
+        let post = w.post(id).await?.unwrap();
+        let updated = wp_update_post(w, ctx, id, &|_| ()).await;
+        Ok((post.post_type, updated.is_ok()))
+    })
+    .await
+    .unwrap();
+    assert_eq!(inserted, "custom_css");
+    assert!(updated);
+}
+
 #[tokio::test]
 async fn what_php_refuses_is_refused() {
     let _one = ONE_AT_A_TIME.lock().await;

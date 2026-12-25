@@ -217,22 +217,37 @@ async fn a_theme_setting_that_sanitizes_to_nothing_is_null() {
     let sanitized = setting.sanitize(&chain, "hyscribe_text", &text("x"));
     assert!(matches!(sanitized, Sanitized::Value(value) if value == text("x51020")));
     // A setting that needs a feature is saved only where the theme has it.
-    let args = hyscribe_phpser::json_decode(br#"{"theme_supports":"custom-logo"}"#).unwrap();
-    let added = running.theme.customize_add(
-        "hyscribe-theme",
-        (CustomizeKind::Setting, "needs_logo", &args, &[]),
-    );
-    added.unwrap();
-    for (has, saved) in [(true, true), (false, false)] {
+    let forms = [
+        ("needs_logo", r#"{"theme_supports":"custom-logo"}"#),
+        (
+            "needs_list",
+            r#"{"theme_supports":["custom-header","video"]}"#,
+        ),
+        ("needs_none", r#"{"theme_supports":""}"#),
+    ];
+    for (id, json) in forms {
+        let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        let added = running
+            .theme
+            .customize_add("hyscribe-theme", (CustomizeKind::Setting, id, &args, &[]));
+        added.unwrap();
+    }
+    for has in [true, false] {
         let reads = Stub(has);
         let chain = Site {
             reads: &reads,
             running: Some(&running),
             stylesheet: "hyscribe-theme",
         };
-        let Lookup::Known(setting) = chain.find("needs_logo") else {
-            panic!("not found");
-        };
-        assert_eq!(setting.supported(&chain), saved);
+        for (id, needs) in [
+            ("needs_logo", true),
+            ("needs_list", true),
+            ("needs_none", false),
+        ] {
+            let Lookup::Known(setting) = chain.find(id) else {
+                panic!("{id} not found");
+            };
+            assert_eq!(setting.supported(&chain), has || !needs, "{id} {has}");
+        }
     }
 }

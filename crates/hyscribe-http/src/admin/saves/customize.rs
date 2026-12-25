@@ -113,9 +113,10 @@ impl Input {
             .into_iter()
             .map(|(id, params)| match params {
                 Value::Array(params) if named_by_text(params) => Ok((id, Some(params.clone()))),
-                Value::Array(_) => Err(Error::Unported("a setting's params named by numbers")),
                 Value::Null => Ok((id, None)),
-                _ => Err(Error::Unported("a setting's params that are not an array")),
+                _ => Err(Error::Unported(
+                    "a setting's params that are not named by text",
+                )),
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let customized = decoded("customized")?;
@@ -272,7 +273,7 @@ fn entries(input: &Input) -> Vec<Entry> {
             let params = match (params.clone(), &value) {
                 (params, Some(value)) => {
                     let mut params = params.unwrap_or_default();
-                    if lookup(&params, "value").is_none_or(|kept| *kept == Value::Null) {
+                    if lookup(&params, "value").is_none() {
                         set(&mut params, "value", value.clone());
                     }
                     Some(params)
@@ -641,10 +642,8 @@ fn saved_settings(content: &[u8], stylesheet: &str) -> Vec<Saved> {
         };
         let theme_mod = lookup(params, "type") == Some(&value_of("theme_mod"));
         let id = match theme_mod.then(|| raw.split_once("::")) {
-            Some(Some((owner, id))) if !owner.is_empty() && !id.is_empty() => {
-                (owner == stylesheet).then(|| id.to_string())
-            }
-            Some(_) => None,
+            Some(Some((owner, id))) => (owner == stylesheet).then(|| id.to_string()),
+            Some(None) => None,
             None => Some(raw.clone()),
         };
         let user = lookup(params, "user_id").filter(|user| **user != Value::Null);

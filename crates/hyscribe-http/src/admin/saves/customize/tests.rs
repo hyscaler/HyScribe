@@ -34,11 +34,16 @@ const ACTIVE: &str = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
 /// their capabilities.
 const DESIGNER: u64 = 900;
 
+/// A user who may customize but not add unfiltered HTML.
+const AUTHOR: u64 = 901;
+
 const USERS: &str = "INSERT INTO wp_users (ID, user_login, user_pass, user_nicename, user_email, \
         user_registered, display_name) VALUES \
-        (900, 'cz-designer', '', 'cz-designer', 'cz-designer@example.test', '2026-01-01 00:00:00', 'cz-designer'); \
+        (900, 'cz-designer', '', 'cz-designer', 'cz-designer@example.test', '2026-01-01 00:00:00', 'cz-designer'), \
+        (901, 'cz-author', '', 'cz-author', 'cz-author@example.test', '2026-01-01 00:00:00', 'cz-author'); \
     INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES \
-        (900, 'wp_capabilities', 'a:2:{s:6:\"editor\";b:1;s:18:\"edit_theme_options\";b:1;}');";
+        (900, 'wp_capabilities', 'a:2:{s:6:\"editor\";b:1;s:18:\"edit_theme_options\";b:1;}'), \
+        (901, 'wp_capabilities', 'a:2:{s:6:\"author\";b:1;s:18:\"edit_theme_options\";b:1;}');";
 
 /// A site over a scratch database with the test theme running, and what to
 /// write to it.
@@ -976,6 +981,18 @@ async fn core_settings_read_the_site_as_a_save_does() {
     let reading = Reading(&admin);
     assert_eq!(reading.option("blogname"), Value::Bool(false));
     assert_eq!(reading.supports(&["x"]), admin.theme_supports("x"));
+    assert!(!Acting::theme_supports(&admin, "custom-units"));
+    let units = hyscribe_ext::ThemeCall::AddSupport("custom-units".into(), Vec::new());
+    rig.site
+        .running
+        .as_ref()
+        .unwrap()
+        .theme
+        .answer(&units)
+        .unwrap();
+    assert!(admin.theme_supports("custom-units"));
+    assert!(reading.supports(&["custom-units"]));
+    assert!(Acting::theme_supports(&admin, "custom-units"));
     assert!(!reading.supports(&["custom-header", "video"]));
     assert_eq!(
         reading.support("custom-header", "width"),
@@ -1262,4 +1279,113 @@ async fn a_designer_publishes_css_as_themselves() {
         .await
         .unwrap();
     assert_eq!(author, DESIGNER);
+}
+
+/// A save of as many settings as it takes goes through, and of one more
+/// does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_takes_as_many_settings_as_the_bound() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let many = |n: usize| {
+        let entries = (0..n).map(|n| format!("\"s{n}\":null")).collect::<Vec<_>>();
+        format!("{{{}}}", entries.join(","))
+    };
+    let sent = rig
+        .send(
+            &mut conn,
+            1,
+            &saving(98, Some("draft"), &many(MAX_SETTINGS), &[]),
+        )
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let more = saving(99, Some("draft"), &many(MAX_SETTINGS + 1), &[]);
+    assert!(unported(rig.send(&mut conn, 1, &more).await));
+}
+
+/// A changeset of as many bytes as the bound is saved, of one more is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_takes_as_many_bytes_as_the_bound() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::open("", true).await;
+    let mut conn = connect(&rig.db).await;
+    let value = |n: usize| format!(r#"{{"blogname":{{"value":"{}"}}}}"#, "x".repeat(n));
+    let probe = saving(100, Some("draft"), &value(1), &[]);
+    rig.send(&mut conn, 1, &probe).await.unwrap();
+    let length = "SELECT LENGTH(post_content) FROM wp_posts WHERE post_name = ?";
+    let length: usize = sqlx::query_scalar::<_, i64>(length)
+        .bind(uuid(100))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let fits = MAX_BYTES - (length - 1);
+    let sent = rig
+        .send(&mut conn, 1, &saving(101, Some("draft"), &value(fits), &[]))
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let over = saving(102, Some("draft"), &value(fits + 1), &[]);
+    assert!(unported(rig.send(&mut conn, 1, &over).await));
+}
+
+/// The title of a changeset is kept as its saver may keep it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_title_is_filtered_unless_its_saver_may_add_unfiltered_html() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::open("", true).await;
+    let mut conn = connect(&rig.db).await;
+    let title = [("customize_changeset_title", "a & b")];
+    for (n, user, kept) in [(103, 1, "a & b"), (104, AUTHOR, "a &amp; b")] {
+        let post = saving(n, Some("draft"), "", &title);
+        rig.send(&mut conn, user, &post).await.unwrap();
+        let row = "SELECT post_title FROM wp_posts WHERE post_name = ?";
+        let stored: String = sqlx::query_scalar(row)
+            .bind(uuid(n))
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(stored, kept, "user {user}");
+    }
+}
+
+/// A changeset published by a user who cannot add unfiltered HTML saves
+/// Additional CSS as the user who saved it, with that user's rights.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_css_is_published_as_the_user_who_saved_it() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::open("", true).await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"custom_css[hyscribe-theme]":{"value":"a { top: 0; }<script>x"}}"#;
+    let draft = saving(105, Some("draft"), data, &[]);
+    rig.send(&mut conn, 1, &draft).await.unwrap();
+    let unlock = "DELETE FROM wp_postmeta WHERE meta_key = '_edit_lock'";
+    sqlx::query(unlock).execute(&mut conn).await.unwrap();
+    let publish = saving(105, Some("publish"), "", &[]);
+    let sent = rig.send(&mut conn, AUTHOR, &publish).await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let row = "SELECT post_author, post_content FROM wp_posts WHERE post_type = 'custom_css'";
+    let (author, content): (u64, String) = sqlx::query_as(row).fetch_one(&mut conn).await.unwrap();
+    assert_eq!(author, 1);
+    assert_eq!(content, "a { top: 0; }<script>x");
+}
+
+/// A theme mod of a changeset that names no setting of the theme is left
+/// out when it is published.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_mod_with_no_name_is_left_out() {
+    let _saves = SAVES.lock().await;
+    let data = r#"{"hyscribe-theme::":{"value":"x","type":"theme_mod","user_id":1},"::x":{"value":"y","type":"theme_mod","user_id":1}}"#;
+    let held = format!(
+        "{}UPDATE wp_posts SET post_content = '{data}' WHERE post_name = '{}';",
+        changeset(106, "draft", 1),
+        uuid(106)
+    );
+    let rig = Rig::new(&held).await;
+    let mut conn = connect(&rig.db).await;
+    let sent = rig
+        .send(&mut conn, 1, &saving(106, Some("publish"), "", &[]))
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
 }

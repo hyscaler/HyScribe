@@ -36,7 +36,6 @@ pub async fn update_custom_css(
         None => {
             let args = PostArgs {
                 title: stylesheet.as_bytes().to_vec(),
-                name: Some(name),
                 post_type: "custom_css".into(),
                 status: "publish".into(),
                 content: css,

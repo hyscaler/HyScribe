@@ -457,3 +457,27 @@ fn the_css_may_not_close_the_style_tag() {
     assert_eq!(run("a</style>").len(), 1);
     assert_eq!(run("<<//style </StYlE\n")[0].0, "illegal_markup");
 }
+
+/// `sprintf()`'s `%s`, its numbered form and what it leaves alone.
+#[test]
+fn a_format_is_filled_as_sprintf_fills_it() {
+    let args = ["A".to_string(), "B".to_string()];
+    let cases: [(&[u8], &[u8]); 13] = [
+        (b"%s-%s", b"A-B"),
+        (b"%s-%s-%s", b"A-B-"),
+        (b"%2$s-%1$s", b"B-A"),
+        (b"%1$s%1$s", b"AA"),
+        (b"100%%", b"100%"),
+        (b"%$s", b"%$s"),
+        (b"%1$%", b"%1$%"),
+        (b"%1$", b"%1$"),
+        (b"%0$s", b"A"),
+        (b"%9$s.", b"."),
+        (b"50%", b"50%"),
+        (b"%d", b"%d"),
+        (b"%12", b"%12"),
+    ];
+    for (format, filled) in cases {
+        assert_eq!(fill(format, &args), filled, "{}", string(format));
+    }
+}

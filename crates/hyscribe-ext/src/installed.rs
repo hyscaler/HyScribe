@@ -38,9 +38,10 @@ pub const PLUGIN_PACKAGE: &str = "a plugin package: install it with hyscribe plu
 /// plugin and a theme of the same id each keep their own.
 pub const THEME_PACKAGES: &str = "themes";
 
-/// The records a swap carries from the old folder to the new one: the fault
-/// record, the approval, the decisions and the version `upgrade` last ran for.
-const RECORDS: [&str; 4] = [faults::FILE, APPROVED, decisions::FILE, UPGRADED];
+/// The records a swap carries from the old folder to the new one, in the
+/// order they move: the approval and the decisions first and the fault record
+/// last, so a swap cut short leaves no plugin its faults disabled running.
+const RECORDS: [&str; 4] = [APPROVED, decisions::FILE, UPGRADED, faults::FILE];
 
 /// The version whose `upgrade` export ran last (SDK 0.7, ADR 0025), beside
 /// the manifest; a package cannot hold a file of this name.
@@ -612,8 +613,8 @@ fn lock_to_delete(folder: &Path) -> Result<Option<fs::File>, String> {
 
 /// Puts back what a swap interrupted: the folder it renamed to `old` where
 /// none stands, and each record it had moved into `staging` where the folder
-/// lacks it, so that nothing an approval or a fault record held is lost with
-/// the staging folder.
+/// lacks it, the fault record first, so that nothing an approval or a fault
+/// record held is lost with the staging folder.
 fn recover(folder: &Path, staging: &Path, old: &Path) -> std::io::Result<()> {
     let present = |path: &Path| fs::symlink_metadata(path).is_ok();
     let restore = |from: &Path, to: &Path| {
@@ -625,7 +626,7 @@ fn recover(folder: &Path, staging: &Path, old: &Path) -> std::io::Result<()> {
     };
     restore(old, folder).and_then(|()| {
         let back = |name: &&str| restore(&staging.join(name), &folder.join(name));
-        RECORDS.iter().try_for_each(back)
+        RECORDS.iter().rev().try_for_each(back)
     })
 }
 

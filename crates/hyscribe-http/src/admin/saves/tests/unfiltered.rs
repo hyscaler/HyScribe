@@ -91,6 +91,9 @@ impl Acting for Unfiltered {
     fn widget_form(&self, _: &str, _: Option<(&str, &Value)>, _: &[u8]) -> Option<String> {
         unreachable!()
     }
+    fn customizer_form(&self, _: &str, _: (&str, &Value), _: &[u8]) -> Option<String> {
+        unreachable!()
+    }
     fn theme_name(&self) -> String {
         unreachable!()
     }

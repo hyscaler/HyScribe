@@ -8,6 +8,7 @@ pub(crate) mod env;
 mod model;
 mod own;
 mod preview;
+mod widgets;
 
 use hyscribe_admin::admin_bar::Browser;
 use hyscribe_admin::customize::{Frame, page};
@@ -104,6 +105,8 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
     };
     let inputs = Inputs {
         uuid,
+        uri: request.uri.to_string(),
+        rich: hyscribe_admin::editor::form::rich_editing(admin, browser),
         changeset,
         restorable,
         preview_url: preview,
@@ -130,6 +133,10 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
         theme_active: true,
         title_template: "Customize: %s",
         enqueues: &pane.enqueues,
+        widgets: pane
+            .widgets
+            .as_ref()
+            .map(|(data, templates)| (data.as_str(), templates.as_str())),
         header_templates: pane.header_templates,
         pane: &pane.script,
     };

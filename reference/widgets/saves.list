@@ -120,6 +120,7 @@ customize-no-fields	w84all	administrator	admin-ajax.php	action=update-widget&wp_
 customize-no-instance	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&widget_number=2	update-widget	nonce
 customize-other-number	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&widget-archives%5B5%5D%5Btitle%5D=Elsewhere	update-widget	nonce
 customize-template	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&widget-archives%5B__i__%5D%5Btitle%5D=x	update-widget	nonce
+customize-nav_menu	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=nav_menu-2&widget-nav_menu%5B2%5D%5Btitle%5D=M&widget-nav_menu%5B2%5D%5Bnav_menu%5D=3	update-widget	nonce
 customize-rss	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=rss-3&widget-rss%5B3%5D%5Burl%5D=http%3A%2F%2Fnowhere.invalid%2Ffeed&widget-rss%5B3%5D%5Bitems%5D=7	update-widget	nonce
 customize-no-id	-	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=	update-widget	nonce
 customize-bad-nonce	-	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=block-2	save-sidebar-widgets	nonce

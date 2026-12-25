@@ -446,8 +446,7 @@ pub(super) fn customize<'a>(
             .map(|(_, instance)| instance)
             .ok_or(Error::Unported("a widget that is not registered"))?;
         let number = text(&number.to_php_string());
-        let shown = Some((number.as_str(), &instance));
-        let form = read(|| site.widget_form(base, shown, asked.agent));
+        let form = read(|| site.customizer_form(base, (&number, &instance), asked.agent));
         let form = form.ok_or(Error::Unported("a widget form"))?;
         let data = object(vec![
             ("form", Value::String(form.into_bytes())),

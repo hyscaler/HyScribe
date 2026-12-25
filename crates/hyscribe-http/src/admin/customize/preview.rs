@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use hyscribe_ext::CustomizeKind;
 use hyscribe_phpser::Value;
 
-use super::env::{Changeset, Env, Fetched, Posted, Store};
+use super::env::{self, Changeset, Env, Fetched, Store};
 use crate::customize::settings::{Attachment, Reads};
 use crate::extensions::customize::Entry;
 
@@ -21,7 +21,12 @@ pub(super) struct Preview {
     pub(super) css: Option<Vec<u8>>,
     /// The ids of the settings the changeset holds a value of.
     pub(super) dirty: HashSet<String>,
+    pub(super) widgets: Posted,
 }
+
+/// The Widgets panel's settings a changeset holds, in its order, each with
+/// its value where that is valid.
+pub(super) type Posted = Vec<(String, Option<Value>)>;
 
 impl Preview {
     /// What `changeset` previews, none where a setting it holds is not ported.
@@ -29,17 +34,21 @@ impl Preview {
         let mut preview = Preview::default();
         for (id, saved) in &changeset.values {
             match env.posted(id, saved) {
-                Posted::Missing => {}
-                Posted::Unported => return None,
-                Posted::Known { store, name, value } => {
+                env::Posted::Missing => {}
+                env::Posted::Unported => return None,
+                env::Posted::Known { store, name, value } => {
                     preview.dirty.insert(id.clone());
+                    if store == Store::Widget {
+                        preview.widgets.push((name, value));
+                        continue;
+                    }
                     let Some(value) = value else {
                         continue;
                     };
                     match store {
                         Store::Option => preview.options.insert(name, value),
                         Store::Mod => preview.mods.insert(name, value),
-                        Store::CustomCss => {
+                        Store::CustomCss | Store::Widget => {
                             preview.css = Some(value.to_php_string());
                             None
                         }
@@ -169,7 +178,7 @@ impl Env for Previewed<'_> {
         self.inner.js_value(entry, value)
     }
 
-    fn posted(&self, id: &str, value: &Value) -> Posted {
+    fn posted(&self, id: &str, value: &Value) -> env::Posted {
         self.inner.posted(id, value)
     }
 

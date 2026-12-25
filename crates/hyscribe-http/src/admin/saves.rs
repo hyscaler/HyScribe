@@ -172,6 +172,8 @@ pub(crate) trait Acting: ActionSite {
         instance: Option<(&str, &Value)>,
         agent: &[u8],
     ) -> Option<String>;
+    /// [`Acting::widget_form`] of an instance as the Customizer shows it.
+    fn customizer_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String>;
     /// The link of the feed at `url`, or the error of its fetch.
     fn feed_link(&self, url: &[u8]) -> Result<Vec<u8>, Vec<u8>>;
 }
@@ -242,6 +244,12 @@ impl Acting for Admin<'_> {
             isolated: false,
         };
         hyscribe_admin::widgets::saved_form(self, base, instance, &browser)
+    }
+    fn customizer_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String> {
+        let form = self.widget_form(base, Some(shown), agent)?;
+        Some(hyscribe_admin::widgets::form_in_customizer(
+            self, base, shown.1, form,
+        ))
     }
     fn feed_link(&self, url: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
         hyscribe_render::feed_link(&self.reads.reads, url, self.reads.now)

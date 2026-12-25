@@ -8,6 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Decided against PHP: a raw instance from a user who may not post unfiltered HTML goes through its class's `update()`, so a Custom HTML or Text widget stores no script PHP would let through. An instance that is no array is refused
 - The preview lays the same settings over the options for its one request, and gives the frame each registered widget's instance signed and each sidebar's list, as PHP does
 - `update-widget` checks its nonce and `edit_theme_options`, runs the class's `update()` over the stored instance and answers the instance signed with its form; a signed instance sent back is checked like a saved one
+- `/hs-admin/customize` prints the Widgets panel for a classic theme without the block widgets editor, before core's sections as PHP numbers them. PHP's first view of the panel stores the previewed settings of a class whose option was empty; HyScribe stores nothing on a view
 - An Ajax action that no check names is refused now, where it used to be handed on: `update-widget` without the Customizer's parameters reached its handler unchecked. It answers 400 (PHP dies there for a logged in user), and the handler checks the nonce and the capability itself
 
 ## 2026-12-25: The Customizer's preview

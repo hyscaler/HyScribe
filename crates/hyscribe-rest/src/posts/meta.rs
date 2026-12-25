@@ -5,16 +5,38 @@
 //! `footnotes`, as an extension's types that support the editor, custom fields
 //! and revisions do; synced patterns have it and `wp_pattern_sync_status`. PHP
 //! checks and writes the meta after the post is written, so a value it
-//! refuses is not ported: nothing is written and the answer is 501.
+//! refuses is not ported: nothing is written and the answer is 501. The meta
+//! an extension registers for its own type is written as PHP writes it: each
+//! key it takes, with the post, and the refusal of the others answered.
 
 use hyscribe_kses::sanitize_key;
-use hyscribe_phpser::{Value, json_decode, json_encode, lookup};
+use hyscribe_model::Post;
+use hyscribe_phpser::{Key, Value, json_decode, json_encode, lookup};
 
-use super::Kind;
+use super::prepare::{meta_schema, shown_meta, single};
 use super::write::as_stored;
+use super::{Kind, write::Save};
 use crate::Context;
 use crate::request::Params;
-use crate::response::{RestError, list, object, text};
+use crate::response::{Response, RestError, list, object, text};
+use crate::schema::{Refusal, sanitize_value_from_schema, validate_value_from_schema};
+
+/// What a save writes of one key an extension registered.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MetaWrite {
+    /// `update_metadata()` of a single value.
+    Set(Value),
+    /// `delete_metadata()` of the key.
+    Delete,
+    /// The rows of a list `delete_metadata()` takes off, then those
+    /// `add_metadata()` adds.
+    Rows {
+        /// Each value once, as stored.
+        remove: Vec<Value>,
+        /// Each value given and not kept.
+        add: Vec<Value>,
+    },
+}
 
 /// What the `meta` of a save writes, in the order PHP's registered fields
 /// come: a key and its value, `null` to delete it.
@@ -80,4 +102,210 @@ fn filtered(context: &Context, footnotes: &[u8]) -> Result<Vec<u8>, RestError> {
     }
     // Valid UTF-8 all through, as the footnotes decoded.
     Ok(json_encode(&list(kept)).unwrap_or_default())
+}
+
+/// The errors `update_value()` gathers, by code as `WP_Error` keeps them:
+/// each with its messages and every data it was given.
+#[derive(Default)]
+struct Errors(Vec<(&'static str, Vec<String>, Vec<Value>)>);
+
+impl Errors {
+    fn add(&mut self, code: &'static str, message: String, data: Vec<Value>) {
+        match self.0.iter_mut().find(|(known, ..)| *known == code) {
+            Some((_, messages, all)) => {
+                messages.push(message);
+                all.extend(data);
+            }
+            None => self.0.push((code, vec![message], data)),
+        }
+    }
+
+    /// `rest_convert_error_to_response()`, where there is an error.
+    fn into_response(self) -> Option<Response> {
+        let statuses = self.0.first()?.2.iter();
+        let status = statuses
+            .filter_map(|data| data.get_str("status"))
+            .next_back();
+        let status = status.map_or(500, |status| u16::try_from(status.to_int()).unwrap_or(500));
+        let mut errors = self.0.into_iter().flat_map(|(code, messages, mut data)| {
+            let last = data.pop().unwrap_or_default();
+            messages.into_iter().map(move |message| {
+                let mut error = vec![
+                    (key("code"), text(code)),
+                    (key("message"), text(message)),
+                    (key("data"), last.clone()),
+                ];
+                if !data.is_empty() {
+                    error.push((key("additional_data"), list(data.clone())));
+                }
+                error
+            })
+        });
+        let mut answer = errors.next()?;
+        let others: Vec<Value> = errors.map(Value::Array).collect();
+        if !others.is_empty() {
+            answer.push((key("additional_errors"), list(others)));
+        }
+        Some(Response::new(Value::Array(answer), status))
+    }
+}
+
+fn key(name: &str) -> Key {
+    Key::String(name.as_bytes().to_vec())
+}
+
+/// `update_value()` of the meta extensions registered for `kind`: what it
+/// writes for the post `existing` and `save` make, and the error it answers
+/// once written.
+pub(super) fn registered(
+    context: &Context,
+    params: &Params,
+    (kind, existing, save): (Kind, Option<&Post>, &Save),
+) -> (Vec<(String, MetaWrite)>, Option<Response>) {
+    let (mut writes, mut errors) = (Vec::new(), Errors::default());
+    let given = params.get("meta").and_then(Value::as_array);
+    for (meta, of) in shown_meta(context, kind.name()) {
+        let Some(value) = given.and_then(|given| lookup(given, &meta.key)) else {
+            continue;
+        };
+        let name = &meta.key;
+        let stored = || match save.id {
+            0 => Vec::new(),
+            id => context.site.post_meta_all(id, name),
+        };
+        let mut refused = |code, message, data| errors.add(code, message, vec![data]);
+        let allowed = || may_write(context, (kind, existing, save), name);
+        let mut forbid = |code| {
+            let data = [
+                ("key", text(name.as_str())),
+                ("status", unauthorized(context)),
+            ];
+            let message = format!("Sorry, you are not allowed to edit the {name} custom field.");
+            refused(code, message, object(data));
+        };
+        let (single, item) = (single(meta), meta_schema(meta, of));
+        let elements = value.as_array().filter(|_| !single);
+        if *value == Value::Null || elements.is_some_and(<[_]>::is_empty) {
+            let rows = stored();
+            let current = rows.first().map(|row| text(row.as_slice()));
+            let default = || meta.args.get_str("default").cloned();
+            let current = current.or_else(default).unwrap_or_else(|| text(""));
+            if single && validate_value_from_schema(&current, &item, "").is_err() {
+                refused("rest_invalid_stored_value", not_null(name), status(500));
+            } else if !allowed() {
+                forbid("rest_cannot_delete");
+            } else if !rows.is_empty() {
+                writes.push((name.clone(), MetaWrite::Delete));
+            }
+            continue;
+        }
+        if elements.is_some_and(|list| list.iter().any(|(_, value)| *value == Value::Null)) {
+            refused("rest_invalid_stored_value", not_null(name), status(500));
+            continue;
+        }
+        let schema = match single {
+            true => item,
+            false => object([("type", text("array")), ("items", item)]),
+        };
+        let param = format!("meta.{name}");
+        let checked = validate_value_from_schema(value, &schema, &param)
+            .and_then(|()| sanitize_value_from_schema(value, &schema, ""));
+        let value = match checked {
+            Ok(value) => value,
+            Err(Refusal(error)) => {
+                let error = error.unwrap_or_else(RestError::not_ported);
+                errors.add(error.code, error.message, vec![error.data, status(400)]);
+                continue;
+            }
+        };
+        // Scalars are stored, and so compared, as text.
+        let rows = stored();
+        if single {
+            let value = value.to_php_string();
+            if matches!(&rows[..], [row] if *row == value) {
+                continue;
+            }
+            match allowed() {
+                true => writes.push((name.clone(), MetaWrite::Set(text(value)))),
+                false => forbid("rest_cannot_update"),
+            }
+        } else if allowed() {
+            let items = value.as_array().unwrap_or_default().iter();
+            let items = items.map(|(_, item)| item.to_php_string()).collect();
+            writes.extend(rows_of(&rows, items).map(|rows| (name.clone(), rows)));
+        } else {
+            forbid("rest_cannot_update");
+        }
+    }
+    (writes, errors.into_response())
+}
+
+/// `update_multi_meta_value()`: the rows of `stored` to take off and those
+/// of `given` to add, none where nothing changes. A value stored more than
+/// once is written again.
+fn rows_of(stored: &[Vec<u8>], mut given: Vec<Vec<u8>>) -> Option<MetaWrite> {
+    let mut remove: Vec<&Vec<u8>> = stored.iter().collect();
+    given.retain(|value| {
+        let once = stored.iter().filter(|row| *row == value).count() == 1;
+        if once {
+            remove.retain(|row| *row != value);
+        }
+        !once
+    });
+    let mut unique: Vec<Value> = Vec::new();
+    for row in remove {
+        let row = crate::unserialized(row);
+        if !unique.contains(&row) {
+            unique.push(row);
+        }
+    }
+    let changes = !unique.is_empty() || !given.is_empty();
+    changes.then(|| MetaWrite::Rows {
+        remove: unique,
+        add: given.into_iter().map(text).collect(),
+    })
+}
+
+fn status(status: i64) -> Value {
+    object([("status", Value::Int(status))])
+}
+
+/// `rest_authorization_required_code()`.
+fn unauthorized(context: &Context) -> Value {
+    Value::Int(if context.user == 0 { 401 } else { 403 })
+}
+
+fn not_null(name: &str) -> String {
+    format!("The {name} property has an invalid stored value, and cannot be updated to null.")
+}
+
+/// `current_user_can( 'edit_post_meta', $id, $key )` of the post once
+/// `save` is written, which PHP asks then: its author and status may be new.
+fn may_write(
+    context: &Context,
+    (kind, existing, save): (Kind, Option<&Post>, &Save),
+    key: &str,
+) -> bool {
+    if hyscribe_auth::caps::is_protected_meta(key.as_bytes()) {
+        return false;
+    }
+    // Without `map_meta_cap` the type's own capability is asked alone.
+    if kind.cap("edit_published_posts").is_empty() {
+        return context.can(&kind.cap("edit_post"));
+    }
+    let author = save.author.or(existing.map(|post| post.author));
+    let status = save.status.as_deref();
+    let status = status.or(existing.map(|post| post.status.as_str()));
+    let others = author.is_some_and(|author| author != context.user);
+    let mut caps = vec![if others {
+        "edit_others_posts"
+    } else {
+        "edit_posts"
+    }];
+    match status {
+        Some("publish" | "future") => caps.push("edit_published_posts"),
+        Some("private") if others => caps.push("edit_private_posts"),
+        _ => {}
+    }
+    caps.iter().all(|cap| context.can(&kind.cap(cap)))
 }

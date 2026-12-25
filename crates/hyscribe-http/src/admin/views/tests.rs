@@ -6,6 +6,7 @@ use hyscribe_testkit::writes::check_writes;
 use hyscribe_write::options::update_option;
 
 use sqlx::Executor as _;
+use tower::ServiceExt as _;
 
 use super::*;
 use crate::admin::saves::tests::{SITE, settled, writer};
@@ -262,25 +263,7 @@ async fn the_block_editor_s_page_is_served() {
         let response = crate::admin::tests::send(&site, "GET", path, &cookies, None).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         let page = crate::admin::tests::page_of(response).await;
-        let marker = "wp.apiFetch.createPreloadingMiddleware( ";
-        let json = page
-            .split_once(marker)
-            .unwrap()
-            .1
-            .split(" ) );")
-            .next()
-            .unwrap();
-        let memo = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
-        let mut ours = Vec::new();
-        for (key, value) in memo.as_array().unwrap() {
-            let key = String::from_utf8(key.to_php_string()).unwrap();
-            match key.as_str() {
-                "OPTIONS" => ours.extend(value.as_array().unwrap().iter().map(|(path, _)| {
-                    format!("OPTIONS {}", String::from_utf8_lossy(&path.to_php_string()))
-                })),
-                _ => ours.push(format!("GET {key}")),
-            }
-        }
+        let ours = preloaded(&page);
         // The new page's ID is the scratch database's.
         let php: Vec<String> = php_paths(case)
             .into_iter()
@@ -300,6 +283,94 @@ async fn the_block_editor_s_page_is_served() {
         .await
         .unwrap();
     assert!(lock.is_some());
+}
+
+/// The paths a served editor page preloads, as the oracle writes them.
+fn preloaded(page: &str) -> Vec<String> {
+    let marker = "wp.apiFetch.createPreloadingMiddleware( ";
+    let json = page.split_once(marker).unwrap().1;
+    let json = json.split(" ) );").next().unwrap();
+    let memo = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    let mut ours = Vec::new();
+    for (key, value) in memo.as_array().unwrap() {
+        let key = String::from_utf8(key.to_php_string()).unwrap();
+        match key.as_str() {
+            "OPTIONS" => ours.extend(value.as_array().unwrap().iter().map(|(path, _)| {
+                format!("OPTIONS {}", String::from_utf8_lossy(&path.to_php_string()))
+            })),
+            _ => ours.push(format!("GET {key}")),
+        }
+    }
+    ours
+}
+
+/// The block editor of an extension's post type is served with every preload
+/// PHP's has, answered; a new post is written as its auto-draft, and a type
+/// without an editor of its own is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_of_an_extension_s_type_is_served() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::Connection::connect_with(&options).await.unwrap();
+    let state = include_str!("../../../../../reference/rest/own-terms.sql");
+    let state = state.split("\n-- cleanup\n").next().unwrap();
+    sqlx::raw_sql(state).execute(&mut conn).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = crate::admin::tests::logged_in(&db.name, dir.path()).await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let site = std::sync::Arc::into_inner(site).unwrap();
+    let site = site.with_writer(writer);
+    let site = std::sync::Arc::new(site.with_extensions(plugins.path(), plugins.path()));
+    let golden = include_str!("../../../../hyscribe-admin/tests/golden/post-editor-own.tsv");
+    // The extensions run on the requests of the site served live.
+    let get = async |path: &str| {
+        let request = axum::http::Request::builder()
+            .uri(path)
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, &cookies);
+        let request = request.body(axum::body::Body::empty()).unwrap();
+        let live = crate::live(std::sync::Arc::clone(&site));
+        live.oneshot(request).await.unwrap()
+    };
+    for (path, case) in [
+        (
+            "/hs-admin/post-new?post_type=ext_ticket",
+            "new-ticket-administrator",
+        ),
+        (
+            "/hs-admin/post?post=9801&action=edit",
+            "edit-ticket-administrator",
+        ),
+    ] {
+        let response = get(path).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let ours = preloaded(&crate::admin::tests::page_of(response).await);
+        let row = format!("{case}\tpreloads\t");
+        let row = golden.lines().find(|line| line.starts_with(&row)).unwrap();
+        let tokens: Vec<&str> = row.rsplit('\t').next().unwrap().split(' ').collect();
+        let php: Vec<String> = tokens.chunks(2).map(|pair| pair.join(" ")).collect();
+        assert_eq!(ours, php, "{path}");
+    }
+    let new = "SELECT CONCAT(post_type, ' ', post_status) FROM wp_posts WHERE ID = 9822";
+    let new: String = sqlx::query_scalar(new).fetch_one(&mut conn).await.unwrap();
+    assert_eq!(new, "ext_ticket auto-draft");
+    let response = get("/hs-admin/post-new?post_type=ext_closed").await;
+    assert_ne!(response.status(), StatusCode::OK);
 }
 
 /// The editor's view writes only once the preloads it does not write are

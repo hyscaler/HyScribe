@@ -3041,6 +3041,90 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
         .unwrap();
 }
 
+/// The cron publishes the scheduled posts of an extension's types as PHP
+/// does, a type on core's categories filed under the default one; the type
+/// is not known without the extension.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cron_publishes_an_extension_s_posts_as_php() {
+    use hyscribe_write::cron::{Extensions, run, wp_get_ready_cron_jobs, wp_schedule_single_event};
+    let _turn = crate::admin::saves::tests::turn().await;
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let now = crate::now();
+    let setup = async |conn: &mut hyscribe_db::Connection| {
+        let state = include_str!("../../../../reference/rest/own-more.sql");
+        let rows = state.lines().filter(|row| row.starts_with("INSERT INTO `"));
+        let missed = [
+            "UPDATE wp_posts SET post_status = 'future', post_date = '2026-01-01 10:00:00', \
+             post_date_gmt = '2026-01-01 10:00:00' WHERE ID IN (9812, 9815)",
+            "DELETE FROM wp_term_relationships WHERE object_id = 9815",
+        ];
+        for sql in rows.chain(missed) {
+            let sql = sqlx::AssertSqlSafe(sql);
+            sqlx::raw_sql(sql).execute(&mut *conn).await.unwrap();
+        }
+        let mut write = writer.begin_on(conn).await.unwrap();
+        for id in [9812, 9815] {
+            let (at, id) = ((now, 1_767_261_600), listed(&[Value::Int(id)]));
+            wp_schedule_single_event(&mut write, at, "publish_future_post", &id)
+                .await
+                .unwrap();
+        }
+        for (name, value) in [
+            ("active_plugins", listed(&[text(FILE)])),
+            ("ext_screens", text("terms")),
+        ] {
+            update_option(&mut write, name, &value, None).await.unwrap();
+        }
+        write.commit().await.unwrap();
+        Ok::<(), String>(())
+    };
+    let action = async |conn: &mut hyscribe_db::Connection, ()| {
+        let mut write = writer.begin_on(conn).await.unwrap();
+        let given = (hyscribe_config::Constants::default(), None, None);
+        let cron = cron_extensions(&mut write, runtime.clone(), given).await;
+        let cron = cron.unwrap();
+        let given = (hyscribe_config::Constants::default(), None, None);
+        let none = Cron {
+            active: Vec::new(),
+            ..cron_extensions(&mut write, runtime.clone(), given)
+                .await
+                .unwrap()
+        };
+        let none = none.registrations(&mut write).await;
+        assert!(none.args.is_empty() && none.types.is_empty());
+        let ctx = Context {
+            user: 0,
+            can_publish: false,
+            home: b"http://127.0.0.1:8081".to_vec(),
+            upload_host: b"127.0.0.1:8081".to_vec(),
+            unfiltered_html: false,
+            constants: hyscribe_config::Constants::default(),
+            now,
+        };
+        let uploads = dir.path().join("uploads");
+        let due = wp_get_ready_cron_jobs(&mut write, now, (Some(&cron), None)).await;
+        let due = due.unwrap().into_iter();
+        let mut due: Vec<_> = due.filter(|event| event.at == 1_767_261_600).collect();
+        due.sort_by_key(|event| event.args.as_array().unwrap()[0].1.to_int());
+        assert_eq!(due.len(), 2);
+        let on = (&ctx, uploads.as_path().into());
+        for event in due {
+            run(&mut write, on, &event, (Some(&cron), None))
+                .await
+                .unwrap();
+        }
+        write.commit().await.unwrap();
+        Ok(())
+    };
+    hyscribe_testkit::writes::check_writes(&fixture_database(), "cron-own-publish", setup, action)
+        .await
+        .unwrap();
+}
+
 /// `wp-cron.php` loads WordPress before it runs an event: an extension's
 /// callback on `init` has run once when its event's callback does, and a
 /// request an event makes has no `init` for an extension that hooks none.

@@ -1465,6 +1465,71 @@ fn own_meta() -> Vec<crate::RegisteredMeta> {
             "ext_unshown",
             r#"{"type":"string","single":true}"#,
         ),
+        meta(
+            "ext_fields",
+            "ext_yes",
+            r#"{"type":"boolean","single":true,"show_in_rest":true}"#,
+        ),
+        meta(
+            "ext_fields",
+            "ext_no",
+            r#"{"type":"boolean","single":true,"show_in_rest":true}"#,
+        ),
+        meta(
+            "ext_fields",
+            "ext_word",
+            r#"{"type":"boolean","single":true,"show_in_rest":true}"#,
+        ),
+        meta(
+            "ext_fields",
+            "ext_odd",
+            r#"{"type":"boolean","single":true,"show_in_rest":true}"#,
+        ),
+        meta(
+            "ext_fields",
+            "ext_void",
+            r#"{"type":"boolean","single":true,"show_in_rest":true}"#,
+        ),
+        meta(
+            "ext_fields",
+            "ext_unset",
+            r#"{"type":"boolean","single":true,"show_in_rest":true}"#,
+        ),
+        meta(
+            "ext_fields",
+            "ext_off",
+            r#"{"type":"boolean","single":true,"show_in_rest":false}"#,
+        ),
+        meta(
+            "ext_fields",
+            "ext_shaped",
+            r#"{"type":"string","single":true,"show_in_rest":{"schema":{"enum":["a","b"]}}}"#,
+        ),
+        meta(
+            "ext_fields",
+            "ext_bare",
+            r#"{"type":"string","single":true,"show_in_rest":{"schema":{"enum":["a","b"]}}}"#,
+        ),
+        meta(
+            "ext_fields",
+            "ext_many",
+            r#"{"type":"integer","single":false,"show_in_rest":true}"#,
+        ),
+        meta(
+            "",
+            "ext_again",
+            r#"{"type":"string","single":true,"show_in_rest":true}"#,
+        ),
+        meta(
+            "",
+            "ext_all",
+            r#"{"type":"string","single":true,"show_in_rest":true}"#,
+        ),
+        meta(
+            "ext_fields",
+            "ext_again",
+            r#"{"type":"integer","single":true,"show_in_rest":true}"#,
+        ),
     ]
 }
 
@@ -1686,4 +1751,22 @@ fn a_request_never_sees_the_registrations_of_the_one_before() {
     let (status, body) = get(&posts, "visitor", "/?rest_route=/wp/v2/posts/1");
     assert_eq!(status, 200);
     assert_eq!(body.get_str("type"), Some(&text("post")));
+}
+
+/// The kind a route is of: an extension's type is only known from the
+/// request's registrations, and a route of no type is refused.
+#[test]
+fn a_route_of_no_type_is_refused() {
+    use crate::posts::Kind;
+    for (route, name) in [
+        ("/wp/v2/posts/(?P<id>[\\d]+)", "post"),
+        ("/wp/v2/pages", "page"),
+        ("/wp/v2/media", "attachment"),
+    ] {
+        assert_eq!(Kind::of(route).unwrap().name(), name, "{route}");
+    }
+    for route in ["/wp/v2/ext-tickets", "/wp/v2/", "/", "/ext/v1/posts"] {
+        let refused = Kind::of(route).unwrap_err();
+        assert_eq!(refused.data, crate::RestError::not_ported().data, "{route}");
+    }
 }

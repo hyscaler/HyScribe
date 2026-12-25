@@ -894,7 +894,7 @@ impl PageSite for Admin<'_> {
             .filter(|post| PostsSite::can_post(self, "edit_post", post))
             .map(|post| {
                 let thumbnail = PostsSite::meta(self, &post, "_thumbnail_id");
-                (post.id, featured_image(thumbnail))
+                (post.id, Some(featured_image(thumbnail)))
             });
         let (templates, data) = hyscribe_admin::media::enqueue_media(self, browser, post);
         for (handle, data) in &data {

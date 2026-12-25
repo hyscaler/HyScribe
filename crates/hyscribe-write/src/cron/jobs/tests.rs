@@ -136,7 +136,7 @@ async fn posts_are_published_as_php_publishes_them() {
     // These goldens were recorded as user 1.
     let publish = async |conn: &mut Connection, id: u64| {
         act(writer, conn, &admin(), async |w, ctx| {
-            wp_publish_post(w, ctx, id).await
+            wp_publish_post(w, ctx, id, None).await
         })
         .await
     };
@@ -163,8 +163,8 @@ async fn posts_are_published_as_php_publishes_them() {
 async fn publishing_what_is_missing_published_or_unported_writes_nothing() {
     rolled_back(async |w| {
         let ctx = cron();
-        wp_publish_post(w, &ctx, MISSING).await.unwrap();
-        wp_publish_post(w, &ctx, 1).await.unwrap();
+        wp_publish_post(w, &ctx, MISSING, None).await.unwrap();
+        wp_publish_post(w, &ctx, 1, None).await.unwrap();
         // No default category: a published draft stays without one.
         let zero = text("0");
         crate::options::update_option(w, "default_category", &zero, None)
@@ -174,7 +174,7 @@ async fn publishing_what_is_missing_published_or_unported_writes_nothing() {
         let id = crate::posts::wp_insert_post(w, &admin, oracle_post("draft"));
         let id = id.await.unwrap();
         w.remove_relationships(id, &[1]).await.unwrap();
-        wp_publish_post(w, &ctx, id).await.unwrap();
+        wp_publish_post(w, &ctx, id, None).await.unwrap();
         assert_eq!(
             w.object_terms(id, "category").await.unwrap(),
             [] as [(u64, u64); 0]
@@ -187,7 +187,7 @@ async fn publishing_what_is_missing_published_or_unported_writes_nothing() {
             ..post
         };
         let id = w.insert_post(&attachment).await.unwrap();
-        let refused = wp_publish_post(w, &ctx, id).await;
+        let refused = wp_publish_post(w, &ctx, id, None).await;
         assert!(matches!(refused, Err(crate::Error::Unported(_))));
     })
     .await;
@@ -199,7 +199,7 @@ async fn missed_posts_are_published_and_early_events_moved_as_php_does() {
     let writer = &writer().await;
     let publish = async |conn: &mut Connection, id: u64| {
         act(writer, conn, &cron(), async |w, ctx| {
-            check_and_publish_future_post(w, ctx, id).await
+            check_and_publish_future_post(w, ctx, id, Vec::new()).await
         })
         .await
     };
@@ -226,11 +226,13 @@ async fn missed_posts_are_published_and_early_events_moved_as_php_does() {
 async fn posts_not_scheduled_are_left_alone() {
     rolled_back(async |w| {
         let ctx = cron();
-        check_and_publish_future_post(w, &ctx, MISSING)
+        check_and_publish_future_post(w, &ctx, MISSING, Vec::new())
             .await
             .unwrap();
         // The sample page is published.
-        check_and_publish_future_post(w, &ctx, 2).await.unwrap();
+        check_and_publish_future_post(w, &ctx, 2, Vec::new())
+            .await
+            .unwrap();
         assert_eq!(w.post(2).await.unwrap().unwrap().status, "publish");
     })
     .await;
@@ -391,7 +393,7 @@ async fn each_job_stops_at_a_database_error() {
             let id = crate::posts::wp_insert_post(w, &admin(), future_post()).await;
             id.unwrap()
         },
-        async |w, id| check_and_publish_future_post(w, &ctx, id).await,
+        async |w, id| check_and_publish_future_post(w, &ctx, id, Vec::new()).await,
     )
     .await;
     fails_at_each_step(
@@ -401,7 +403,7 @@ async fn each_job_stops_at_a_database_error() {
             w.remove_relationships(id, &[1]).await.unwrap();
             id
         },
-        async |w, id| wp_publish_post(w, &ctx, id).await,
+        async |w, id| wp_publish_post(w, &ctx, id, None).await,
     )
     .await;
 }
@@ -478,7 +480,9 @@ async fn the_jobs_keep_to_php_s_ages() {
             now: 1_893_492_000,
             ..cron()
         };
-        check_and_publish_future_post(w, &at, id).await.unwrap();
+        check_and_publish_future_post(w, &at, id, Vec::new())
+            .await
+            .unwrap();
         assert_eq!(w.post(id).await.unwrap().unwrap().status, "publish");
         // A comment two days in the trash stays; one past thirty days goes.
         let comments = comments::Context {

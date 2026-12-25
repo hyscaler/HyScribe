@@ -8,7 +8,7 @@
 
 pub(crate) mod args;
 mod menu_items;
-mod meta;
+pub(crate) mod meta;
 pub(crate) mod prepare;
 pub(crate) mod write;
 
@@ -315,16 +315,15 @@ impl Kind {
     }
 
     /// Whether the type's creates, updates and deletes are ported: of an
-    /// extension's type, those without a taxonomy of core's, whose counts and
-    /// default term are written for core's types only.
+    /// extension's type, those without a taxonomy of core's but the
+    /// categories and the tags.
     pub(crate) fn writes(self) -> bool {
         match self {
             Kind::Post | Kind::Page | Kind::Navigation | Kind::Block | Kind::Attachment => true,
             Kind::MenuItem => false,
-            Kind::Own(own) => !own
-                .taxonomies
-                .iter()
-                .any(|(name, _)| crate::taxonomies::registered(name)),
+            Kind::Own(own) => !own.taxonomies.iter().any(|(name, _)| {
+                crate::taxonomies::registered(name) && !["category", "post_tag"].contains(name)
+            }),
         }
     }
 
@@ -467,7 +466,7 @@ pub(crate) fn type_endpoints(kind: Kind, single: bool) -> Vec<Endpoint> {
     };
     vec![
         Endpoint {
-            args: args::item(),
+            args: args::item(kind),
             permission: |c, p| item_permission(c, p, Kind::of(p.route)?),
             callback: Some(|c, p| item(c, p, Kind::of(p.route)?)),
         },

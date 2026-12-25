@@ -330,12 +330,7 @@ impl PostType {
             description: given(args, "description")
                 .map(Value::to_php_string)
                 .unwrap_or_default(),
-            taxonomies: given(args, "taxonomies")
-                .and_then(Value::as_array)
-                .unwrap_or_default()
-                .iter()
-                .map(|(_, name)| name.to_php_string())
-                .collect(),
+            taxonomies: named_taxonomies(args),
         }
     }
 
@@ -343,6 +338,20 @@ impl PostType {
     pub fn viewable(&self) -> bool {
         self.queryable
     }
+}
+
+/// The names in a post type's `taxonomies` argument.
+fn named_taxonomies(args: &[(Key, Value)]) -> Vec<Vec<u8>> {
+    let named = given(args, "taxonomies").and_then(Value::as_array);
+    let named = named.unwrap_or_default().iter();
+    named.map(|(_, name)| name.to_php_string()).collect()
+}
+
+/// Whether a post type registered with `args` names `taxonomy` in its
+/// `taxonomies`.
+pub fn names_taxonomy(args: &Value, taxonomy: &[u8]) -> bool {
+    let args = args.as_array().unwrap_or_default();
+    named_taxonomies(args).iter().any(|name| name == taxonomy)
 }
 
 impl Taxonomy {

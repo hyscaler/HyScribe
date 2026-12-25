@@ -8,7 +8,7 @@ use crate::media::attachment::{AttachmentArgs, attachment_edit};
 use crate::tests::{BROWSER, Role, SITE, first_difference, request};
 
 /// The answer of `screen` in `variant` to `role`, as the golden keeps it.
-fn answer(variant: &str, role: &str, screen: &str) -> Option<String> {
+pub(super) fn answer(variant: &str, role: &str, screen: &str) -> Option<String> {
     let site = Role(Box::leak(format!("{variant}:{role}").into_boxed_str()));
     let (file, query) = screen.split_once('?').unwrap_or((screen, ""));
     let answer = if file == "post-new.php" {

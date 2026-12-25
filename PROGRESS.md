@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**The post types and taxonomies of extensions in the editor and the REST API (2026-12-25).** The block editor opens for an extension's post type, the REST API serves the terms of its taxonomies and writes its registered meta, its posts are scheduled and published by the cron, and its types may use core's categories and tags; each compared with PHP for a visitor and five roles. Not built: posts under a taxonomy with a default term, registered meta of the types number, array and object, and the block variations of extensions' types in `wp/v2/block-types`.
+
 **Bounds and secrets of extension hooks (2026-12-25).** Extensions nest at most 8 deep on a thread, which has the stack for it; `do_shortcode()` is bounded in size and charged to its call; a post's password and the login screens' keys reach no extension that was not granted them; an extension that fires a load, Ajax or comment check hook itself cannot answer the request through it.
 
 **Bounds on image crops, old BMP files, date queries and mail callbacks (2026-12-25).** A crop scaled to another shape is refused before it makes a picture over the image limits between its passes; a BMP upload never writes its JPEG sizes over another picture's; an extension's callback on a sent message does not hold the site's mail; `hyscribe search-replace` never cuts a value short.

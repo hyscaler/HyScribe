@@ -16,6 +16,7 @@ use hyscribe_render::attachment::{image_downsize, is_image, metadata};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_render::rest::Rendering;
 
+use super::meta::MetaWrite;
 use super::prepare::embeds_own;
 use super::{Kind, get_post, is_sticky, prepare, render_request, set};
 use crate::request::{Arg, Invalid, Params};
@@ -82,6 +83,10 @@ pub struct Save {
     /// After the terms: the meta `WP_REST_Meta_Fields::update_value()`
     /// updates, each key with its value.
     pub meta: Vec<(&'static str, Value)>,
+    /// Before `meta`, what is written of the meta an extension registered.
+    pub registered_meta: Vec<(String, MetaWrite)>,
+    /// The error PHP answers once the post is written, for a meta refused.
+    pub meta_error: Option<Response>,
     /// `tax_input`: a flat taxonomy's terms, by name, for
     /// `wp_set_post_terms()`.
     pub tax_input: Vec<(&'static str, Vec<u8>)>,
@@ -818,6 +823,9 @@ pub(crate) fn planned_save(
         save.unique_slug = Some(save.parent.unwrap_or_default());
     }
     after_save(context, params, kind, &mut save)?;
+    let of = (kind, existing.as_ref(), &save);
+    let (writes, error) = super::meta::registered(context, params, of);
+    (save.registered_meta, save.meta_error) = (writes, error);
     let hook = format!("rest_pre_insert_{}", kind.name());
     let save = crate::hooks::apply_filters(&hook, save, &[params]);
     let unfiltered_html = context.can("unfiltered_html");
@@ -1231,6 +1239,11 @@ fn finish(
     // `rest_insert_attachment` fires at the upload's insert, in PHP before its sizes.
     if let Write::Save(_) | Write::Upload(_) = plan.write {
         action("rest_insert", &[&post, params, &created]);
+        if let Write::Save(save) = &plan.write
+            && let Some(error) = &save.meta_error
+        {
+            return Ok(error.clone());
+        }
         action("rest_after_insert", &[&post, params, &created]);
     }
     let location = context.rest_url(&format!("/wp/v2/{}/{id}", kind.base()));

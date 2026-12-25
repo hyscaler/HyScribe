@@ -291,13 +291,13 @@ pub(super) fn delete() -> Vec<Arg> {
 }
 
 /// A single item's arguments for GET.
-pub(super) fn item() -> Vec<Arg> {
-    vec![
-        id(),
-        context_arg(),
-        typed("excerpt_length", r#"{"type":"integer"}"#),
-        string_arg("password"),
-    ]
+pub(super) fn item(kind: Kind) -> Vec<Arg> {
+    let mut args = vec![id(), context_arg()];
+    if !matches!(kind, Kind::Own(_)) || kind.supports("excerpt") {
+        args.push(typed("excerpt_length", r#"{"type":"integer"}"#));
+    }
+    args.push(string_arg("password"));
+    args
 }
 
 /// The argument that leaves out the terms of the taxonomy `base`.

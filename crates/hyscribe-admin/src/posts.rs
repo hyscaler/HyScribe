@@ -223,6 +223,12 @@ impl PostType {
         }
     }
 
+    /// Whether the toolbar links to what its screens show.
+    pub(crate) fn in_admin_bar(&self) -> bool {
+        let shown = |own: &Arc<OwnType>| own.public && own.in_admin_bar;
+        self.own.as_ref().is_none_or(shown)
+    }
+
     /// `is_post_type_viewable()`.
     fn viewable(&self) -> bool {
         self.own.as_ref().is_none_or(|own| own.viewable)
@@ -2861,11 +2867,10 @@ fn edit_page(
     let id = format!("edit-{}", kind.name);
     let labels = kind.labels();
     let title = labels.name;
-    let shown = |own: &&Arc<OwnType>| own.public && own.in_admin_bar;
     let archive = kind
         .own
         .as_ref()
-        .filter(shown)
+        .filter(|_| kind.in_admin_bar())
         .and_then(|own| site.archive_link(&own.name));
     let view_items = esc_html(labels.view_items.as_bytes());
     let page = Page {

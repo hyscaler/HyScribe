@@ -122,6 +122,19 @@ pub(crate) fn like(regex: &str) -> Option<&'static str> {
     })
 }
 
+/// The taxonomy an extension registered whose route is `regex`, with the
+/// route of core's taxonomy as nested as it is.
+pub(crate) fn own_like(regex: &str) -> Option<(&'static str, &'static str)> {
+    let (own, single) = own_route(regex)?;
+    let like = match (hierarchical(&own.name), single) {
+        (true, true) => "/wp/v2/categories/(?P<id>[\\d]+)",
+        (true, false) => "/wp/v2/categories",
+        (false, true) => "/wp/v2/tags/(?P<id>[\\d]+)",
+        (false, false) => "/wp/v2/tags",
+    };
+    Some((&own.name, like))
+}
+
 /// The route of an extension's taxonomy that `path` is and has an endpoint
 /// for `method`.
 pub(crate) fn own_match(method: &str, path: &[u8]) -> Option<crate::routes::Matched> {
@@ -187,7 +200,7 @@ fn can(context: &Context, taxonomy: &str, cap: &str) -> bool {
     context.catalog().allows(context, &cap)
 }
 
-fn hierarchical(taxonomy: &str) -> bool {
+pub(crate) fn hierarchical(taxonomy: &str) -> bool {
     fields_of(taxonomy).get_str("hierarchical") == Some(&Value::Bool(true))
 }
 

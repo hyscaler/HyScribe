@@ -14,6 +14,7 @@ use hyscribe_db::{DbError, Meta, Write};
 use hyscribe_phpser::Value;
 use hyscribe_phpser::{addslashes, wp_slash};
 use hyscribe_render::date::Zone;
+use hyscribe_rest::MetaWrite;
 use hyscribe_rest::{
     Answer, CommentSave, Outcome, Pending, Plan, Preferences, Request, Save, Served, Setting,
     SettingsSave, TermSave, UserSave,
@@ -25,8 +26,8 @@ use hyscribe_write::comments::{
     update_comment,
 };
 use hyscribe_write::options::{
-    add_option, delete_metadata, delete_option, get_option, sanitize_option, update_metadata,
-    update_option,
+    add_metadata, add_option, delete_metadata, delete_option, get_option, sanitize_option,
+    update_metadata, update_option,
 };
 use hyscribe_write::posts::{
     AttachmentDeleted, Context, PostArgs, PostType, Prepared, Removal, Revisioned,
@@ -183,17 +184,20 @@ pub(super) fn context(site: &Site, plan: &Plan, now: i64) -> Context {
 /// take them; one the writes do not take keeps why. A type whose taxonomy
 /// has a default term is not ported, as PHP gives that term to its posts.
 pub(crate) fn own_types(site: &Site) -> Vec<(String, Result<PostType, Error>)> {
-    let Some(running) = &site.running else {
-        return Vec::new();
-    };
-    let taxonomies = running.request.taxonomies();
+    let running = site.running.as_ref();
+    running.map_or_else(Vec::new, |running| types_of(&running.request))
+}
+
+/// [`own_types`] of `request`'s extensions.
+pub(crate) fn types_of(request: &hyscribe_ext::Request) -> Vec<(String, Result<PostType, Error>)> {
+    let taxonomies = request.taxonomies();
     let defaults = |name: &String| {
         taxonomies.iter().any(|taxonomy| {
             let default = taxonomy.args.get_str("default_term");
             taxonomy.object_types.contains(name) && default.is_some_and(|term| !term.is_empty())
         })
     };
-    let types = running.request.own_types().into_iter();
+    let types = request.own_types().into_iter();
     types
         .map(|own| {
             let taken = match defaults(&own.name) {
@@ -760,7 +764,8 @@ async fn saved(
 ) -> Result<Outcome, Error> {
     // The controller fires the after hooks, which save the revision, once the
     // meta is written.
-    let deferred = save.id != 0 && !save.meta.is_empty();
+    let any_meta = !save.meta.is_empty() || !save.registered_meta.is_empty();
+    let deferred = save.id != 0 && (any_meta || save.meta_error.is_some());
     let mut post_before = None;
     let saved = if save.id == 0 {
         let mut args = PostArgs {
@@ -796,15 +801,6 @@ async fn saved(
         Err(Error::InvalidText(last_error)) => return Ok(Outcome::InvalidText(last_error)),
         Err(err) => return Err(err),
     };
-    // Cron does not know the extensions' types, so it would never publish it.
-    if own.is_some()
-        && write
-            .post(id)
-            .await?
-            .is_some_and(|post| post.status == "future")
-    {
-        return Err(Error::Unported("scheduling a post of an extension's type"));
-    }
     match save.sticky {
         Some(true) => stick_post(write, id).await?,
         Some(false) => unstick_post(write, id).await?,
@@ -840,10 +836,36 @@ async fn saved(
         }
     }
     for (taxonomy, ids) in &save.registered_terms {
-        let taxonomy = own.and_then(|own| own.taxonomy(taxonomy.as_bytes()));
-        let taxonomy = taxonomy.ok_or(Error::Unported("the terms of a taxonomy of core's"))?;
         let terms: Vec<TermRef> = ids.iter().map(|&id| TermRef::Id(id)).collect();
+        let registered = own.and_then(|own| own.taxonomy(taxonomy.as_bytes()));
+        let taxonomy = match (registered, *taxonomy) {
+            (Some(registered), _) => TaxonomyRef::Registered(registered),
+            (None, "category") => TaxonomyRef::Core(Taxonomy::Category),
+            (None, "post_tag") => TaxonomyRef::Core(Taxonomy::PostTag),
+            (None, _) => return Err(Error::Unported("the terms of this taxonomy")),
+        };
         wp_set_object_terms(write, id, &terms, taxonomy, false).await?;
+    }
+    for (key, change) in &save.registered_meta {
+        match change {
+            MetaWrite::Set(value) => {
+                let value = wp_slash(value.clone());
+                update_metadata(write, Meta::Post, id, key, &value, &Value::Null).await?;
+            }
+            MetaWrite::Delete => {
+                delete_metadata(write, Meta::Post, id, key, &any, false).await?;
+            }
+            MetaWrite::Rows { remove, add } => {
+                for value in remove {
+                    let value = wp_slash(value.clone());
+                    delete_metadata(write, Meta::Post, id, key, &value, false).await?;
+                }
+                for value in add {
+                    let value = wp_slash(value.clone());
+                    add_metadata(write, Meta::Post, id, key, &value, false).await?;
+                }
+            }
+        }
     }
     for (key, value) in &save.meta {
         match value {
@@ -857,7 +879,7 @@ async fn saved(
             }
         }
     }
-    if let Some(before) = &post_before {
+    if let (Some(before), None) = (&post_before, &save.meta_error) {
         wp_after_insert_post(write, ctx, (id, before), own).await?;
     }
     if let Some(alt) = &save.alt_text {

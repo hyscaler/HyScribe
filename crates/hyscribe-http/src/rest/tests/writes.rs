@@ -1240,7 +1240,22 @@ async fn answers_from(
         let caches = case.flag("caches");
         if (status.is_success() || meta_refused || pretty) && !caches {
             load().await;
+            let old = Arc::downgrade(&site);
             site = site_of().await;
+            eprintln!("TEMPFD holders of the old site {}", old.strong_count());
+            // TEMPFD
+            let mut kinds = std::collections::BTreeMap::new();
+            for fd in std::fs::read_dir("/proc/self/fd").unwrap().flatten() {
+                let to = std::fs::read_link(fd.path()).unwrap_or_default();
+                let to = to
+                    .to_string_lossy()
+                    .split([':', '['])
+                    .next()
+                    .unwrap()
+                    .to_string();
+                *kinds.entry(to).or_insert(0) += 1;
+            }
+            eprintln!("TEMPFD {kinds:?}");
         }
     }
     (cases.len(), refused)
@@ -1257,14 +1272,8 @@ async fn own_post_writes_are_php_s() {
     let plugins = crate::admin::saves::plugins::tests::approved();
     let constants = hyscribe_config::Constants::default();
     let over = (None, constants, Some(plugins.path()));
-    let later = r#"{"title":"Later","status":"future","date_gmt":"2030-01-01T00:00:00Z"}"#;
-    let closed = "/?rest_route=/wp/v2/ext_closed/9815 ";
-    let unported = [
-        (later, &["administrator", "author", "contributor"][..]),
-        (closed, &["administrator", "editor"][..]),
-    ];
-    let answered = answers_from(golden, state, &unported, over).await;
-    assert_eq!(answered, (6 * 74, 17));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 74, 0));
 }
 
 /// The terms of the taxonomies the test extension registers, read, written and
@@ -1280,6 +1289,47 @@ async fn own_terms_are_php_s() {
     let over = (None, constants, Some(plugins.path()));
     let answered = answers_from(golden, state, &[], over).await;
     assert_eq!(answered, (6 * 96, 0));
+}
+
+/// What the editor of an extension's types asks before it opens, as
+/// `reference/rest/own-editor.list` records it: the descriptions of their
+/// routes and taxonomies, their templates, views, actions and fields.
+#[tokio::test(flavor = "multi_thread")]
+async fn own_routes_are_described_as_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-editor.tsv");
+    let state = include_str!("../../../../../reference/rest/own-editor.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 27, 0));
+}
+
+/// The meta the test extension registers for its tickets, written over REST
+/// (`reference/rest/own-meta.list`): what PHP takes, and what it refuses once
+/// the post is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn own_meta_is_written_as_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-meta.tsv");
+    let state = include_str!("../../../../../reference/rest/own-meta.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 45, 0));
+}
+
+/// The scheduled tickets of the test extension, and its type with core's
+/// categories (`reference/rest/own-more.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn own_scheduled_and_filed_posts_are_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-more.tsv");
+    let state = include_str!("../../../../../reference/rest/own-more.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 23, 0));
 }
 
 /// A ticket of the test extension, 970, which each write of

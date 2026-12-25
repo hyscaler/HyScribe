@@ -15,7 +15,7 @@ INSERT INTO `wp_posts` VALUES (9801,1,'2026-10-28 10:00:00','2026-10-28 10:00:00
 INSERT INTO `wp_terms` VALUES (9801,'Bug','bug',0),(9802,'Question','question',0),(9803,'Unused','unused',0),(9811,'North','north',0),(9812,'Harbour','harbour',0),(9813,'Empty','empty',0),(9821,'Hidden','hidden',0);
 INSERT INTO `wp_term_taxonomy` VALUES (9801,9801,'ext_ticket_kind','A fault.',0,2),(9802,9802,'ext_ticket_kind','',0,0),(9803,9803,'ext_ticket_kind','',0,0),(9811,9811,'ext_label','',0,0),(9812,9812,'ext_label','By the sea.',9811,1),(9813,9813,'ext_label','',0,0),(9821,9821,'ext_hidden','',0,0);
 INSERT INTO `wp_term_relationships` VALUES (9801,9801,0),(9801,9812,0),(9802,9801,0),(9803,9802,0),(9815,1,0);
-INSERT INTO `wp_postmeta` VALUES (9801,9801,'footnotes','[{"id":"a","content":"Kept."}]'),(9802,9806,'_wp_trash_meta_status','publish'),(9803,9806,'_wp_trash_meta_time','1793188800'),(9811,9801,'ext_priority','low'),(9812,9801,'ext_labels','a'),(9813,9801,'ext_labels','b'),(9814,9801,'ext_labels','c'),(9815,9801,'ext_count','4'),(9816,9801,'_ext_secret','kept'),(9817,9801,'ext_unshown','hidden');
+INSERT INTO `wp_postmeta` VALUES (9801,9801,'footnotes','[{"id":"a","content":"Kept."}]'),(9802,9806,'_wp_trash_meta_status','publish'),(9803,9806,'_wp_trash_meta_time','1793188800'),(9811,9801,'ext_priority','low'),(9812,9801,'ext_labels','a'),(9813,9801,'ext_labels','b'),(9814,9801,'ext_labels','c'),(9815,9801,'ext_count','4'),(9816,9801,'_ext_secret','kept'),(9817,9801,'ext_unshown','hidden'),(9818,9802,'ext_count','many'),(9819,9802,'ext_labels','twice'),(9820,9802,'ext_labels','twice'),(9821,9802,'ext_labels','once');
 -- cleanup
 DELETE FROM wp_posts WHERE ID >= 9801;
 DELETE FROM wp_terms WHERE term_id >= 9801;

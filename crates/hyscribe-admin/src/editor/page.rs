@@ -3,6 +3,7 @@
 //! The block editor's page, `edit-form-blocks.php` with the admin around
 //! it: its REST preload paths, and the page once their answers are known.
 
+use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, json_encode};
 use hyscribe_render::head::json_hex_tag;
@@ -11,7 +12,7 @@ use hyscribe_render::theme::Theme;
 
 use super::form::{self, Editing};
 use super::settings;
-use crate::admin_bar::{BarSite, BarView};
+use crate::admin_bar::{About, BarSite, BarView};
 use crate::assets::{Assets, Urls};
 use crate::menu::Screen;
 use crate::own_types::OwnType;
@@ -240,9 +241,10 @@ pub fn editor_page(
     let labels = kind.labels();
     let edits = form::initial_edits(&kind, post);
     let placed = super::boxes::place(site, post);
-    let after = form::scripts_after(site.active_theme(), (&settings, &edits), post, &placed);
+    let after = form::scripts_after(site, (&settings, &edits), post, &placed);
+    let featured = kind.supports("thumbnail").then_some(Value::Int(-1));
     let (templates, media) =
-        crate::media::enqueue_media(site, request.browser, Some((post.id, Value::Int(-1))));
+        crate::media::enqueue_media(site, request.browser, Some((post.id, featured)));
     // `wp_heartbeat_set_suspension()`: the editors keep the heartbeat.
     let heartbeat = format!(
         "var heartbeatSettings = {{\"nonce\":\"{}\",\"suspension\":\"disable\"}};",
@@ -320,15 +322,20 @@ pub fn editor_page(
     let content = format!("\n{}", body.strip_suffix('\n').unwrap_or(&body));
     // `wp_admin_bar_edit_menu()`: a draft's preview, else the post.
     let link = site.permalink(post);
-    let view = (!new && site.can_post("read_post", post)).then(|| match post.status.as_str() {
+    let (link, about) = match post.status.as_str() {
         "draft" => {
             let preview = add_query_arg(&[(b"preview", Some(b"true"))], link.as_bytes());
-            (
-                labels.view_item.replacen("View", "Preview", 1),
-                String::from_utf8_lossy(&preview).into_owned(),
-            )
+            let preview = String::from_utf8_lossy(&preview).into_owned();
+            (preview, About::Preview(post.id))
         }
-        _ => (labels.view_item.clone(), link),
+        _ => (link, About::View),
+    };
+    let label = esc_html(labels.view_item.as_bytes());
+    let viewed = !new && kind.in_admin_bar() && site.can_post("read_post", post);
+    let view = viewed.then_some(BarView {
+        title: &label,
+        href: &link,
+        about,
     });
     let (parent, add) = (kind.file("edit.php"), kind.file("post-new.php"));
     let page = Page {
@@ -357,7 +364,7 @@ pub fn editor_page(
         content: &content,
         canonical: request.canonical,
         origin: request.origin,
-        view: view.as_ref().map(|(label, url)| BarView::view(label, url)),
+        view,
     };
     admin_page_with(site, &page, request.browser, &extras)
 }

@@ -85,12 +85,13 @@ fn types_read_as_register_post_type_sets_them() {
         comments: false,
         trackbacks: false,
         revisions: false,
+        core_terms: (false, false),
     };
     assert_eq!(plain.traits, none);
     assert_eq!(plain.link.query_var.as_deref(), Some("ext_item"));
     assert!(plain.link.rewrite.is_some());
     assert_eq!(traits(r#"{"supports":false,"hierarchical":0}"#), none);
-    let all = r#"{"supports":["title","editor","excerpt","comments","revisions"],"hierarchical":"1","query_var":false,"rewrite":false}"#;
+    let all = r#"{"supports":["title","editor","excerpt","comments","revisions"],"hierarchical":"1","query_var":false,"rewrite":false,"taxonomies":["category"]}"#;
     let full = PostType::registered("ext_item", &args(all)).unwrap();
     let expected = Traits {
         hierarchical: true,
@@ -98,11 +99,20 @@ fn types_read_as_register_post_type_sets_them() {
         comments: true,
         trackbacks: false,
         revisions: true,
+        core_terms: (true, false),
     };
     assert_eq!(full.traits, expected);
     assert!(full.link.query_var.is_none() && full.link.rewrite.is_none());
     let keyed = traits(r#"{"supports":{"editor":{"a":1},"x":"title","y":"trackbacks"}}"#);
     assert_eq!((keyed.empty_refused, keyed.trackbacks), (false, true));
+    for (named, taxonomies) in [
+        ("post_tag", &["post_tag"][..]),
+        (r#"category","post_tag"#, &["category", "post_tag"]),
+        ("ext_kind", &[]),
+    ] {
+        let read = traits(&format!(r#"{{"taxonomies":["{named}"]}}"#));
+        assert_eq!(Kind::Registered(read).taxonomies(), taxonomies);
+    }
     let true_var = PostType::registered("ext_item", &args(r#"{"query_var":true}"#)).unwrap();
     assert_eq!(true_var.link.query_var.as_deref(), Some("ext_item"));
     for unported in [r#"{"supports":"title"}"#, r#"{"query_var":"x"}"#] {

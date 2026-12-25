@@ -17,7 +17,7 @@ use crate::fields::{
     Properties, fields_for_response, filter_by_context, is_field_included, links_wanted,
 };
 use crate::request::Params;
-use crate::response::{Response, RestError, list, text};
+use crate::response::{Response, RestError, list, object, text};
 use crate::taxonomies::field;
 
 const POST: &Properties = &[
@@ -669,52 +669,142 @@ pub(crate) fn footnotes(kind: Kind) -> bool {
         .all(|feature| kind.supports(feature))
 }
 
-/// The post meta an extension registered for `post_type` with
-/// `show_in_rest`, as `WP_REST_Post_Meta_Fields` shows it: in the order
-/// registered, a single value cast to its `type` (the `default` where the
-/// key is not set, else the type's empty value) or a list of them. Keys of
-/// another type than string, integer and boolean are left out.
-fn registered_meta(context: &Context, post_type: &str, id: u64) -> Vec<(String, Value)> {
-    let mut shown: Vec<(String, Value)> = Vec::new();
-    for meta in &context.catalog().metas {
-        let of_type = meta.subtype.is_empty() || meta.subtype == post_type;
-        let shown_in_rest = match meta.args.get_str("show_in_rest") {
-            Some(Value::Bool(flag)) => *flag,
-            Some(Value::Array(_)) => true,
-            _ => false,
-        };
-        let kind = meta.args.get_str("type").map(Value::to_php_string);
-        if !of_type || !shown_in_rest || shown.iter().any(|(key, _)| *key == meta.key) {
-            continue;
-        }
-        let cast = |raw: &[u8]| match kind.as_deref() {
-            Some(b"integer") => Some(Value::Int(Value::String(raw.to_vec()).to_int())),
-            Some(b"boolean") => Some(Value::Bool(!matches!(
-                raw.to_ascii_lowercase().as_slice(),
-                b"" | b"0" | b"false"
-            ))),
-            Some(b"string") => Some(text(raw)),
-            _ => None,
-        };
-        let single = meta.args.get_str("single") == Some(&Value::Bool(true));
-        let value = if single {
-            match context.site.post_meta(id, &meta.key) {
-                Some(raw) => cast(&raw),
-                None => match meta.args.get_str("default") {
-                    Some(default) => Some(default.clone()),
-                    None => cast(b""),
-                },
+/// The meta extensions registered for `post_type` with `show_in_rest`, as
+/// `get_registered_fields()` gives them: those of every type, then the type's
+/// own, a key registered again in its first place. Those of another type than
+/// string, integer and boolean are left out.
+pub(super) fn shown_meta<'a>(
+    context: &'a Context,
+    post_type: &str,
+) -> Vec<(&'a crate::RegisteredMeta, MetaType)> {
+    let mut registered: Vec<&crate::RegisteredMeta> = Vec::new();
+    for subtype in ["", post_type] {
+        for meta in &context.catalog().metas {
+            if meta.subtype != subtype {
+                continue;
             }
-        } else {
-            let values = context.site.post_meta_all(id, &meta.key);
-            let cast: Option<Vec<Value>> = values.iter().map(|raw| cast(raw)).collect();
-            cast.map(list)
-        };
-        if let Some(value) = value {
-            shown.push((meta.key.clone(), value));
+            match registered.iter_mut().find(|known| known.key == meta.key) {
+                Some(known) => *known = meta,
+                None => registered.push(meta),
+            }
         }
     }
+    let shown = registered.into_iter().filter_map(|meta| {
+        match meta.args.get_str("show_in_rest")? {
+            Value::Bool(true) | Value::Array(_) => {}
+            _ => return None,
+        }
+        let kind = match meta.args.get_str("type")?.as_bytes()? {
+            b"integer" => MetaType::Integer,
+            b"boolean" => MetaType::Boolean,
+            b"string" => MetaType::String,
+            _ => return None,
+        };
+        Some((meta, kind))
+    });
+    shown.collect()
+}
+
+/// The type of a registered meta's value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MetaType {
+    Integer,
+    Boolean,
+    String,
+}
+
+impl MetaType {
+    fn name(self) -> &'static str {
+        match self {
+            MetaType::Integer => "integer",
+            MetaType::Boolean => "boolean",
+            MetaType::String => "string",
+        }
+    }
+
+    /// `get_empty_value_for_type()`.
+    fn empty(self) -> Value {
+        match self {
+            MetaType::Integer => Value::Int(0),
+            MetaType::Boolean => Value::Bool(false),
+            MetaType::String => text(""),
+        }
+    }
+
+    /// `prepare_value()` of a stored value or a default, by the `schema` of
+    /// one value: null where it is not of the type.
+    fn shown(self, value: &Value, schema: &Value) -> Value {
+        if *value == text("") {
+            return self.empty();
+        }
+        crate::schema::prepare_value(value, schema, "")
+    }
+}
+
+/// Whether the meta is one value, not a list.
+pub(super) fn single(meta: &crate::RegisteredMeta) -> bool {
+    meta.args.get_str("single") == Some(&Value::Bool(true))
+}
+
+/// The registered meta of the post `id` as `WP_REST_Post_Meta_Fields` shows
+/// it: a single value cast to its type (the `default` where the key is not
+/// set, else the type's empty value) or a list of them.
+fn registered_meta(context: &Context, post_type: &str, id: u64) -> Vec<(String, Value)> {
+    let shown = shown_meta(context, post_type).into_iter();
     shown
+        .map(|(meta, kind)| {
+            let schema = meta_schema(meta, kind);
+            let rows = context.site.post_meta_all(id, &meta.key);
+            let rows = rows.into_iter().map(text);
+            // `get_metadata()` gives a key with no row its default.
+            let mut values: Vec<Value> = rows.collect();
+            if values.is_empty() {
+                values.extend(meta.args.get_str("default").cloned());
+            }
+            let shown = |value: &Value| kind.shown(value, &schema);
+            let value = match single(meta) {
+                true => values.first().map_or_else(|| kind.empty(), shown),
+                false => list(values.iter().map(shown).collect()),
+            };
+            (meta.key.clone(), value)
+        })
+        .collect()
+}
+
+/// The schema of one value of the meta, with what `show_in_rest` adds.
+pub(super) fn meta_schema(meta: &crate::RegisteredMeta, kind: MetaType) -> Value {
+    let said = |name| meta.args.get_str(name).filter(|value| !value.is_empty());
+    let label = |name| said(name).cloned().unwrap_or_else(|| text(""));
+    let mut schema = vec![
+        (key("type"), text(kind.name())),
+        (key("title"), label("label")),
+        (key("description"), label("description")),
+    ];
+    let default = said("default").cloned().unwrap_or_else(|| kind.empty());
+    schema.push((key("default"), default));
+    let given = meta.args.get_path(&["show_in_rest", "schema"]);
+    let given = given.and_then(Value::as_array).unwrap_or_default();
+    Value::Array(hyscribe_phpser::array_merge(schema, given.to_vec()))
+}
+
+/// The `properties` of `kind`'s `meta` in its schema.
+pub(crate) fn meta_schemas(context: &Context, kind: Kind) -> Value {
+    let shown = shown_meta(context, kind.name()).into_iter();
+    let mut schemas: Vec<(Key, Value)> = shown
+        .map(|(meta, of)| {
+            let mut schema = meta_schema(meta, of);
+            if !single(meta) {
+                schema = object([("type", text("array")), ("items", schema)]);
+            }
+            (key(&meta.key), schema)
+        })
+        .collect();
+    if footnotes(kind) {
+        let schema = ["type", "title", "description", "default"];
+        let schema = schema.map(|name| (name, text(if name == "type" { "string" } else { "" })));
+        schemas.push((key("footnotes"), object(schema)));
+    }
+    Value::Array(schemas)
 }
 
 /// A pattern's `wp_pattern_sync_status`, if its enum takes it.

@@ -241,8 +241,13 @@ impl Kind {
             | Kind::UserRequest
             | Kind::Navigation
             | Kind::Attachment
-            | Kind::CustomCss
-            | Kind::Registered(_) => &[],
+            | Kind::CustomCss => &[],
+            Kind::Registered(traits) => match traits.core_terms {
+                (true, true) => &["category", "post_tag"],
+                (true, false) => &["category"],
+                (false, true) => &["post_tag"],
+                (false, false) => &[],
+            },
         }
     }
 }
@@ -673,8 +678,14 @@ pub async fn wp_restore_post_revision(
     Ok(id)
 }
 
-/// `wp_publish_post( $post )`, which cron's `publish_future_post` runs.
-pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> {
+/// `wp_publish_post( $post )`, which cron's `publish_future_post` runs, the
+/// post's type `registered` where an extension registered it.
+pub async fn wp_publish_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    registered: Option<&PostType>,
+) -> Result<()> {
     fired::load(write, id).await?;
     let Some(post) = write.post(id).await? else {
         return Ok(());
@@ -682,12 +693,13 @@ pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> R
     if post.status == "publish" {
         return Ok(());
     }
-    // Only categories have a default term on a default install.
-    let kind = Kind::of(&post.post_type)?;
+    // Of the taxonomies ported, only categories have a default term.
+    let kind = Kind::of_registered(&post.post_type, registered)?;
     if kind == Kind::Attachment {
         return Err(Error::Unported("publishing an attachment"));
     }
-    if kind == Kind::Post && write.object_terms(id, "category").await?.is_empty() {
+    let filed = kind.taxonomies().contains(&"category");
+    if filed && write.object_terms(id, "category").await?.is_empty() {
         let default = site::option_int(write, "default_category").await?;
         if default != 0 {
             let terms = TermList::List(&[TermRef::Id(default)]);
@@ -705,7 +717,7 @@ pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> R
         kind,
         ("publish", &post.status),
         (id, &value),
-        &[],
+        registered.map_or(&[], PostType::taxonomies),
     )
     .await?;
     fired::post_action(write, "edit_post", (id, &value), &[]);
@@ -1023,7 +1035,7 @@ async fn store(
         write.set_post_name(id, &fields.name).await?;
         fired::clean_post_cache(write, id);
     }
-    if kind == Kind::Post {
+    if kind.taxonomies().contains(&"category") {
         fired::load(write, id).await?;
         let terms: Vec<TermRef<'_>> = category.iter().map(|&term| TermRef::Id(term)).collect();
         wp_set_post_categories(write, id, &terms, false).await?;

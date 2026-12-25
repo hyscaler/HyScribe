@@ -3,6 +3,9 @@
 //! `edit-form-blocks.php`: the editor's own settings, its initial edits, its
 //! markup with the meta boxes area, and the styles and scripts it enqueues.
 
+use std::borrow::Cow;
+
+use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::template_types::PART_AREAS;
@@ -10,6 +13,7 @@ use hyscribe_render::theme::Theme;
 
 use super::boxes::{Placed, available_script, sortables};
 use super::settings::Settings;
+use super::variations::{Variations, own_variations};
 use crate::admin_bar::{BarSite, Browser};
 use crate::list_table::wp_referer_field;
 use crate::own_types::Labels;
@@ -169,35 +173,42 @@ pub const SCRIPTS: [&str; 15] = [
 ];
 
 /// The editors' inline scripts of `wp-blocks`: the block categories, the
-/// server's block definitions and the bindings sources.
-pub(crate) fn block_scripts(theme: &Theme) -> &[String; 3] {
-    theme.block_scripts(|| {
-        [
-            format!(
-                "wp.blocks.setCategories( {} );",
-                json(&super::blocks::block_categories())
-            ),
-            format!(
-                "wp.blocks.unstable__bootstrapServerSideBlockDefinitions({});",
-                json(&super::blocks::server_block_settings(theme))
-            ),
-            format!(
-                "for ( const source of {} ) {{ wp.blocks.registerBlockBindingsSource( source ); }}",
-                json(&super::blocks::bindings_sources(theme))
-            ),
-        ]
-    })
+/// server's block definitions and the bindings sources. They are kept with
+/// the theme unless an extension's types add to them.
+pub(crate) fn block_scripts(site: &dyn PostsSite) -> Cow<'_, [String; 3]> {
+    let theme = site.active_theme();
+    match own_variations(site) {
+        None => Cow::Borrowed(theme.block_scripts(|| built_scripts(theme, None))),
+        Some(own) => Cow::Owned(built_scripts(theme, Some(&own))),
+    }
+}
+
+fn built_scripts(theme: &Theme, own: Option<&Variations>) -> [String; 3] {
+    [
+        format!(
+            "wp.blocks.setCategories( {} );",
+            json(&super::blocks::block_categories())
+        ),
+        format!(
+            "wp.blocks.unstable__bootstrapServerSideBlockDefinitions({});",
+            json(&super::blocks::server_block_settings(theme, own))
+        ),
+        format!(
+            "for ( const source of {} ) {{ wp.blocks.registerBlockBindingsSource( source ); }}",
+            json(&super::blocks::bindings_sources(theme))
+        ),
+    ]
 }
 
 /// The inline scripts the page adds after registered scripts', by handle.
 pub fn scripts_after(
-    theme: &Theme,
+    site: &dyn PostsSite,
     (settings, edits): (&Value, &Value),
     post: &Post,
     placed: &[Placed],
 ) -> Vec<(&'static str, String)> {
     vec![
-        ("wp-blocks", block_scripts(theme).join("\n")),
+        ("wp-blocks", block_scripts(site).join("\n")),
         (
             "heartbeat",
             "jQuery( function() {\n\t\twp.heartbeat.interval( 10 );\n\t} );".into(),

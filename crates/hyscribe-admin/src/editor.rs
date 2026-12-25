@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `post-new.php` and `post.php?action=edit` for posts and pages: the
-//! refusals `admin.php` and the screens make, and the pieces of the block
+//! `post-new.php` and `post.php?action=edit` for posts, pages and the
+//! types extensions register: the refusals `admin.php` and the screens make, and the pieces of the block
 //! editor's page (`edit-form-blocks.php`) that need no REST response. The
 //! page itself waits on its preloads.
 
@@ -11,6 +11,7 @@ mod boxes;
 pub mod form;
 pub mod page;
 pub mod settings;
+pub mod variations;
 
 use hyscribe_auth::caps::post_type_exists;
 use hyscribe_model::hooks;

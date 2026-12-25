@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 use hyscribe_phpser::{Key, Value, json_decode};
 use hyscribe_render::theme::Theme;
 
+use super::variations::Variations;
 use crate::page::{object, text};
 
 const REGISTERED: &[u8] = include_bytes!("../../../../wordpress/wp-includes/rest-registered.json");
@@ -109,8 +110,9 @@ fn a_source_without_context_uses_null() {
 }
 
 /// `get_block_editor_server_block_settings()`: each block type's fields
-/// that are set, under the editor's names, with hs-admin's descriptions.
-pub fn server_block_settings(theme: &Theme) -> Value {
+/// that are set, under the editor's names, with hs-admin's descriptions and
+/// the variations `own` that extensions add.
+pub fn server_block_settings(theme: &Theme, own: Option<&Variations>) -> Value {
     const FIELDS: [(&str, &str); 19] = [
         ("api_version", "apiVersion"),
         ("title", "title"),
@@ -143,7 +145,17 @@ pub fn server_block_settings(theme: &Theme) -> Value {
             let value = block.get_str(field).filter(|v| !unset(v))?;
             let value = match *field {
                 "attributes" | "supports" => themed_field(theme, block, field, value),
-                "variations" => instance_descriptions(&themed_variations(theme, block, value)),
+                "variations" => {
+                    let variations = themed_variations(theme, block, value);
+                    let block = block.get_str("name").map(Value::to_php_string);
+                    let own = own.into_iter().flatten();
+                    let own = own.filter(|(name, _)| block.as_deref() == Some(name.as_bytes()));
+                    let own = own.flat_map(|(_, added)| added.iter().cloned());
+                    let core = variations.as_array().unwrap_or_default().iter();
+                    let all = core.map(|(_, variation)| variation.clone()).chain(own);
+                    let all = (0..).map(Key::Int).zip(all);
+                    instance_descriptions(&Value::Array(all.collect()))
+                }
                 "description" => crate::look::block_description(&value.to_php_string())
                     .map_or_else(|| value.clone(), text),
                 _ => value.clone(),

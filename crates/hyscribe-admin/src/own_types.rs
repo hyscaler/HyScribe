@@ -27,6 +27,8 @@ pub struct Labels {
     pub menu_name: String,
     /// `all_items`.
     pub all_items: String,
+    /// `singular_name`.
+    pub singular_name: String,
     /// `name_admin_bar`: its item of the toolbar's New menu.
     pub name_admin_bar: String,
     /// `view_items`.
@@ -55,6 +57,10 @@ pub struct Labels {
     pub insert_into_item: String,
     /// `uploaded_to_this_item`.
     pub uploaded_to_this_item: String,
+    /// `item_link`, where the extension gives one.
+    pub item_link: Option<String>,
+    /// `item_link_description`, where the extension gives one.
+    pub item_link_description: Option<String>,
 }
 
 impl Labels {
@@ -71,6 +77,7 @@ impl Labels {
             name: many.into(),
             menu_name: many.into(),
             all_items: format!("All {many}"),
+            singular_name: one.into(),
             name_admin_bar: one.into(),
             view_items: format!("View {many}"),
             add_new_item: format!("Add {one}"),
@@ -85,6 +92,8 @@ impl Labels {
             view_item: format!("View {one}"),
             insert_into_item: format!("Insert into {}", one.to_ascii_lowercase()),
             uploaded_to_this_item: format!("Uploaded to this {}", one.to_ascii_lowercase()),
+            item_link: None,
+            item_link_description: None,
         }
     }
 
@@ -103,8 +112,9 @@ impl Labels {
         let defaults = Labels::defaults(hierarchical);
         Labels {
             name_admin_bar: label("name_admin_bar")
-                .or(singular)
+                .or_else(|| singular.clone())
                 .unwrap_or_else(|| kind.into()),
+            singular_name: singular.unwrap_or(defaults.singular_name),
             view_items: label("view_items").unwrap_or(defaults.view_items),
             menu_name: menu_name.unwrap_or(defaults.menu_name),
             all_items: all_items.unwrap_or(defaults.all_items),
@@ -122,6 +132,8 @@ impl Labels {
             insert_into_item: label("insert_into_item").unwrap_or(defaults.insert_into_item),
             uploaded_to_this_item: label("uploaded_to_this_item")
                 .unwrap_or(defaults.uploaded_to_this_item),
+            item_link: label("item_link"),
+            item_link_description: label("item_link_description"),
             name: name.unwrap_or(defaults.name),
         }
     }
@@ -251,6 +263,8 @@ pub struct OwnType {
     pub viewable: bool,
     /// `show_in_rest`: the block editor's items on `wp/v2`.
     pub show_in_rest: bool,
+    /// `show_in_nav_menus`.
+    pub in_nav_menus: bool,
     /// `rest_get_route_for_post_type_items()`.
     pub items_route: String,
     /// `template` holds blocks, which a new post's editor starts with.
@@ -319,6 +333,7 @@ impl OwnType {
             },
             viewable: truthy(args, "publicly_queryable", public),
             show_in_rest: truthy(args, "show_in_rest", false),
+            in_nav_menus: truthy(args, "show_in_nav_menus", public),
             items_route: {
                 let given = |key, default: &str| {
                     let given = given(args, key).filter(|value| !value.is_empty());

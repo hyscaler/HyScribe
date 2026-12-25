@@ -7,7 +7,7 @@
 //! permission check gives `Allow`.
 
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter};
-use hyscribe_phpser::{Key, Value, add_query_arg};
+use hyscribe_phpser::{Key, Value, add_query_arg, lookup};
 use hyscribe_render::order_by;
 use hyscribe_render::post::admin_title;
 use hyscribe_render::rest::Rendering;
@@ -597,7 +597,13 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
     }
     Some(Writing {
         unported: |params| {
-            params.get("template").is_some_and(|t| *t != text("")) || params.get("meta").is_some()
+            params.get("template").is_some_and(|t| *t != text(""))
+                || params.get("meta").is_some_and(|meta| {
+                    let own = matches!(Kind::of(params.route), Ok(Kind::Own(_)));
+                    !own || meta
+                        .as_array()
+                        .is_none_or(|meta| lookup(meta, "footnotes").is_some())
+                })
         },
         args: status_args,
         plan: plan_autosave,
@@ -607,9 +613,18 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
 
 /// `create_item()` up to its write: the parent's
 /// `prepare_item_for_database()`, of which an autosave writes the fields
-/// alone. Its `meta`, which an autosave compares with the revisioned meta,
-/// is not ported: the route answers 501 first.
+/// alone. A revisioned `meta`, which an autosave compares with the post's,
+/// is not ported: the route answers 501 first. An extension's is not one.
 fn plan_autosave(context: &Context, params: &Params) -> Result<Plan, RestError> {
+    let given = params.get("meta").and_then(Value::as_array);
+    let revisioned = |meta: &crate::RegisteredMeta| {
+        let kept = meta.args.get_str("revisions_enabled");
+        kept.is_some_and(|kept| !kept.is_empty())
+            && given.is_some_and(|given| lookup(given, &meta.key).is_some())
+    };
+    if context.catalog().metas.iter().any(revisioned) {
+        return Err(RestError::not_ported());
+    }
     // The autosave writes the fields alone, never what the controller
     // does after a save.
     planned_save(context, params, |save| Write::Autosave(Box::new(save)))

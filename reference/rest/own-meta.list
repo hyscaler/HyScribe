@@ -3,7 +3,8 @@
 # The registered meta of an extension's post type written over REST, which
 # reference/rest/golden.sh records as own-meta.tsv over own-meta.sql: single
 # values, a list, a default, a protected key and one not shown, set, changed,
-# emptied and refused, the database put back after each write.
+# emptied and refused, several refusals at once, an invalid stored value and
+# one stored twice, the database put back after each write.
 POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":"high"}}
 POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":"a \\ \"b\" <i>c</i>"}}
 POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":""}}
@@ -39,3 +40,13 @@ POST	/?rest_route=/wp/v2/ext-leases/9810	json,restore	{"meta":{"ext_priority":"n
 POST	/?rest_route=/wp/v2/ext-tickets/9801/autosaves	json,restore	{"content":"Changed","meta":{"ext_priority":"auto"}}
 POST	/?rest_route=/wp/v2/posts/1	json,restore	{"meta":{"ext_priority":"none"}}
 GET	/?rest_route=/wp/v2/ext-tickets/9801&_fields=meta&context=edit	
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_count":"x","_ext_secret":"s","ext_priority":5}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"title":"Partly","meta":{"ext_count":"x","ext_labels":["n"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_labels":["a",null]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_labels":[]," ext_count":1}}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"ext_count":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"ext_count":5}}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"ext_labels":["twice","other"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"ext_labels":["twice","once"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"_ext_secret":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9803	json,restore	{"status":"publish","meta":{"ext_priority":"now"}}

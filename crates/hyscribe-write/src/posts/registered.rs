@@ -28,6 +28,8 @@ pub struct Traits {
     pub(super) comments: bool,
     pub(super) trackbacks: bool,
     pub(super) revisions: bool,
+    /// Whether it has core's categories, and core's tags.
+    pub(super) core_terms: (bool, bool),
 }
 
 /// A post type an extension registered, as `WP_Post_Type::set_props()` and
@@ -65,6 +67,7 @@ impl PostType {
             Some(_) => return Err(Error::Unported("supports neither an array nor false")),
         };
         let supported = |feature: &[u8]| supports.iter().any(|given| given == feature);
+        let named = |taxonomy: &[u8]| types::names_taxonomy(args, taxonomy);
         if !matches!(lookup(entries, "query_var"), None | Some(Value::Bool(_))) {
             return Err(Error::Unported("a query_var other than true or false"));
         }
@@ -78,6 +81,7 @@ impl PostType {
                 comments: supported(b"comments"),
                 trackbacks: supported(b"trackbacks"),
                 revisions: supported(b"revisions"),
+                core_terms: (named(b"category"), named(b"post_tag")),
             },
             link: types::PostType::registered(name, args),
             caps: TypeCaps::registered(args),

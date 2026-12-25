@@ -265,6 +265,11 @@ fn suffix_number(now: i64) -> i64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.subsec_nanos());
+    suffix_of(now, nanos)
+}
+
+/// `$now` and a number from 100 to 999 made of `nanos`, as digits.
+fn suffix_of(now: i64, nanos: u32) -> i64 {
     now.saturating_mul(1000) + i64::from(nanos % 900 + 100)
 }
 

@@ -141,3 +141,14 @@ async fn the_editor_s_saves_write_the_rows_php_does() {
         checked.unwrap_or_else(|differences| panic!("{differences}"));
     }
 }
+
+/// The suffix is the time and three digits, 100 to 999.
+#[test]
+fn the_suffix_is_the_time_and_a_number_from_100_to_999() {
+    assert_eq!(super::suffix_of(5, 0), 5100);
+    assert_eq!(super::suffix_of(5, 899), 5999);
+    assert_eq!(super::suffix_of(5, 900), 5100);
+    assert_eq!(super::suffix_of(5, 1000), 5200);
+    let made = super::suffix_number(7);
+    assert!((7100..=7999).contains(&made), "{made}");
+}

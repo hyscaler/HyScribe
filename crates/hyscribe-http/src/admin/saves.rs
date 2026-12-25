@@ -464,7 +464,7 @@ fn image_editor_served(admin: &Admin, id: u64, message: image_editor::Message) -
     use hyscribe_admin::media::image_editor::Note;
     let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
     reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
-    let fresh = Admin::new(&reads, admin.site, admin.user.clone());
+    let fresh = Admin::reading(&reads, admin.site, admin.user.clone());
     let (note, name, said, success) = match message {
         image_editor::Message::Msg(said) => (Note::Msg(said), "msg", said, true),
         image_editor::Message::Error(said) => (Note::Error(said), "error", said, false),
@@ -489,7 +489,7 @@ fn image_saved_served(admin: &Admin, saved: image_editor::Saved) -> Response {
     use hyscribe_render::attachment::{Size, attachment_url, image_src, metadata};
     let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
     reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
-    let fresh = Admin::new(&reads, admin.site, admin.user.clone());
+    let fresh = Admin::reading(&reads, admin.site, admin.user.clone());
     let id = saved.id;
     let mut fields = Vec::new();
     if let Some((width, height)) = saved.size {
@@ -551,7 +551,7 @@ const SITE_ICON_NAMES: [&str; 5] = [
 fn attachment_json(admin: &Admin, id: u64, names: &[&str]) -> Option<String> {
     let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
     reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
-    let fresh = Admin::new(&reads, admin.site, admin.user.clone());
+    let fresh = Admin::reading(&reads, admin.site, admin.user.clone());
     let post = fresh.full_post(id).unwrap_or_default();
     let data = super::media::prepared_for_js(&fresh, &post, names)?;
     let json = [(b"success".as_slice(), Value::Bool(true)), (b"data", data)];
@@ -567,7 +567,7 @@ fn post_row(admin: &Admin, asked: &Asked, id: u64) -> String {
     let site = reloaded.as_ref().unwrap_or(admin.site);
     let mut reads = LoginReads::new(site, Handle::current(), admin.reads.now);
     reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
-    let fresh = Admin::new(&reads, site, admin.user.clone());
+    let fresh = Admin::reading(&reads, site, admin.user.clone());
     let field = |name| lookup(asked.post, name).map_or_else(Vec::new, Value::to_php_string);
     let post = PostsSite::post(&fresh, id);
     // The list of a type an extension registered, where the post is of one.

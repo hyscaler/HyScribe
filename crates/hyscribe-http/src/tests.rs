@@ -5668,18 +5668,10 @@ async fn assert_attachment_links(database: &str) {
             reply.body.contains("single-attachment") as u8,
             reply.body.contains("error404") as u8,
         );
-        // PHP serves an attachment under a page as a page (`is_page()`, the
-        // body class `page`), which is not ported.
-        let page_parent = [9016, 9017].contains(&id);
-        let wanted = if page_parent {
-            answered.2
-        } else {
-            attachment.parse::<u8>().unwrap().min(1)
-        };
         let expected = (
             status.to_string(),
             location.to_string(),
-            wanted,
+            attachment.parse::<u8>().unwrap().min(1),
             missing.parse::<u8>().unwrap().min(1),
         );
         if ours != link || answered != expected {
@@ -5733,7 +5725,7 @@ async fn attachment_pages_match_php() {
     // The audio player of this file needs MediaElement.js.
     let known = "wp_attachment_pages_enabled=1\t/?attachment_id=825\tmediaelement\n";
     assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, known).await;
-    assert_eq!(golden.lines().count(), 110);
+    assert_eq!(golden.lines().count(), 139);
     assert_attachment_links(hyscribe_testkit::saves::name()).await;
     // Without the table of its meta the file of an attachment is unread.
     let tables = [

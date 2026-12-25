@@ -361,7 +361,7 @@ pub fn body_classes(
             }
             None => push(format!("{kind}-template-default").as_bytes()),
         }
-        if kind != "page" {
+        if kind != "page" && !request.attachment_page {
             push(b"single");
             push(
                 &[

@@ -7,7 +7,8 @@
 # which it adds and deletes after, as
 #   crates/hyscribe-http/tests/golden/attachment-pages.tsv:
 #   options<TAB>hex(path and query)<TAB>status<TAB>location<TAB>hex(body)
-# Options are reference/pages/options.php's. It also records, into
+# Options are reference/pages/options.php's; the last rows are under
+# /%postname%/. It also records, into
 #   crates/hyscribe-http/tests/golden/attachment-links.tsv:
 #   options<TAB>ID<TAB>path of get_attachment_link()<TAB>status<TAB>location<TAB>attachment<TAB>404
 # the link PHP gives each attachment (links.php) under four permalink
@@ -73,6 +74,16 @@ for options in "" "wp_attachment_pages_enabled=1"; do
     record "$options" "$path"
   done
 done
+for pages in 0 1; do
+  options="permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=$pages"
+  for id in 801 802 9002 9003 9004 9005 9007 9011 9013 9015 9016; do
+    record "$options" "/?attachment_id=$id"
+  done
+  record "$options" "/?attachment_id=801&x=y"
+  record "$options" "/?attachment_id=9016&x=y"
+  record "$options" "/?attachment=report"
+done
+record "$options" "/sample-page/photo-on-page/"
 wc -l "$OUT"
 : > "$LINKS"
 ids="801 802 803 805 807 9002 9005 9007 9011 9012 9013 9014 9015 9016 9017"

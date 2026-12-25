@@ -199,6 +199,7 @@ impl Classic {
         let (site, request) = (scope.site, scope.request);
         let queried = request.posts.first().filter(|_| request.singular);
         let kind = queried.map(|post| post.post_type.as_bytes());
+        let as_page = kind == Some(b"page") || request.attachment_page;
         let date = Dates::of(request);
         let given = args.first();
         let answer = match name {
@@ -211,11 +212,11 @@ impl Classic {
                 Some(kind) => named(args.first(), kind),
                 None => request.singular && args.first().is_none_or(Value::is_empty),
             },
-            "is_single" => match queried.filter(|_| kind != Some(b"page")) {
+            "is_single" => match queried.filter(|_| !as_page) {
                 Some(post) => names_post(site, post, given, false),
                 None => false,
             },
-            "is_page" => match queried.filter(|_| kind == Some(b"page")) {
+            "is_page" => match queried.filter(|_| as_page) {
                 Some(post) => names_post(site, post, given, true),
                 None => false,
             },

@@ -287,7 +287,9 @@ pub(crate) fn arrow_span(block: &str, arrow: Option<&Value>, direction: &str) ->
 
 /// `is_single()`: a post, not a page, is the main query's.
 pub(crate) fn is_single(request: &Request) -> bool {
-    request.singular && request.posts.first().is_some_and(|p| p.post_type != "page")
+    request.singular
+        && !request.attachment_page
+        && request.posts.first().is_some_and(|p| p.post_type != "page")
 }
 
 /// The previous or next posts link, `href` already escaped.

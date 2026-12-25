@@ -3260,7 +3260,13 @@ async fn route(
     if alone && attachment > 0 {
         let post = extensions::main_query::by_id(site, query, "attachment_id", attachment).await?;
         if let Some(post) = post.filter(|p| p.post_type == "attachment") {
-            return attachment_page::outcome(site, post, raw_query, true).await;
+            let asked = attachment_page::Asked {
+                query,
+                raw_query,
+                current: &current,
+                key: "attachment_id",
+            };
+            return attachment_page::outcome(site, post, viewer, asked).await;
         }
         let missing = not_found(site, false);
         return redirect_to(site, attachment, raw_query, viewer, &current, missing).await;
@@ -3285,8 +3291,14 @@ async fn route(
         .await?
         {
             Some(Slug::Moved(location)) => return Ok(Outcome::Redirect(location)),
-            Some(Slug::Attachment(post, asked)) => {
-                return attachment_page::outcome(site, *post, raw_query, asked).await;
+            Some(Slug::Attachment(post, key)) => {
+                let asked = attachment_page::Asked {
+                    query,
+                    raw_query,
+                    current: &current,
+                    key,
+                };
+                return attachment_page::outcome(site, *post, viewer, asked).await;
             }
             Some(Slug::Post(single, post)) => {
                 found = post.map(|post| *post);
@@ -4417,8 +4429,8 @@ fn queryable_post_type(query: &HashMap<String, String>) -> Option<&str> {
 enum Slug {
     /// The post found, as `(query var, ID, post type)`, ID 0 when none is.
     Post((&'static str, u64, &'static str), Option<Box<Post>>),
-    /// The attachment found, and whether the query asked for an attachment.
-    Attachment(Box<Post>, bool),
+    /// The attachment found, and the query var that found it.
+    Attachment(Box<Post>, &'static str),
     /// Where `redirect_guess_404_permalink()` sends a miss.
     Moved(String),
 }
@@ -4522,7 +4534,7 @@ async fn by_slug(
         found => {
             return found.map(|post| {
                 post.map(|post| match post.post_type.as_str() {
-                    "attachment" => Slug::Attachment(Box::new(post), key != "name"),
+                    "attachment" => Slug::Attachment(Box::new(post), key),
                     _ => Slug::Post((key, post.id, post_type), Some(Box::new(post))),
                 })
             });

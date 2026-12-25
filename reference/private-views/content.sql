@@ -96,7 +96,9 @@ INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, p
   (943, 1, '2026-11-05 17:00:00', '2026-11-05 17:00:00', '<!-- wp:paragraph -->\n<p>Private attachment words</p>\n<!-- /wp:paragraph -->', 'Private attachment', '', 'inherit', 'closed', 'closed', '', 'private-attachment', '', '',
    '2026-11-05 17:00:00', '2026-11-05 17:00:00', '', 904, 'http://127.0.0.1:8081/?p=943', 0, 'attachment', 'image/png', 0),
   (944, 1, '2026-11-05 18:00:00', '0000-00-00 00:00:00', '<!-- wp:paragraph -->\n<p>Admin discussed draft words</p>\n<!-- /wp:paragraph -->', 'Admin discussed draft', '', 'draft', 'closed', 'closed', '', '', '', '',
-   '2026-11-05 18:00:00', '2026-11-05 18:00:00', '', 0, 'http://127.0.0.1:8081/?p=944', 0, 'post', '', 1);
+   '2026-11-05 18:00:00', '2026-11-05 18:00:00', '', 0, 'http://127.0.0.1:8081/?p=944', 0, 'post', '', 1),
+  (945, 1, '2026-11-05 19:00:00', '2026-11-05 19:00:00', '<!-- wp:paragraph -->\n<p>Draft attachment words</p>\n<!-- /wp:paragraph -->', 'Draft attachment', '', 'inherit', 'closed', 'closed', '', 'draft-attachment', '', '',
+   '2026-11-05 19:00:00', '2026-11-05 19:00:00', '', 914, 'http://127.0.0.1:8081/wp-content/uploads/2026/11/draft.png', 0, 'attachment', 'image/png', 0);
 INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, comment_author_email, comment_author_url, comment_author_IP, comment_date, comment_date_gmt, comment_content, comment_karma, comment_approved, comment_agent, comment_type, comment_parent, user_id) VALUES
   (951, 941, 'Insider', 'insider@example.test', '', '', '2026-11-05 15:30:00', '2026-11-05 15:30:00', 'Said in private.', 0, '1', '', 'comment', 0, 0),
   (952, 944, 'Reviewer', 'reviewer@example.test', '', '', '2026-11-05 18:30:00', '2026-11-05 18:30:00', 'Said on a draft.', 0, '1', '', 'comment', 0, 0);

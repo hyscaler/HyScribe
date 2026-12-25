@@ -493,7 +493,7 @@ fn inherited_status(data: &dyn CapabilityData, post: &CapPost, seen: &mut Vec<u6
 
 /// `is_protected_meta()`: the key's first byte, past the bytes PCRE's
 /// `[^\x20-\x7E\p{L}]` strips, is an underscore.
-fn is_protected_meta(key: &[u8]) -> bool {
+pub fn is_protected_meta(key: &[u8]) -> bool {
     let kept = |byte: &&u8| matches!(**byte, 0x20..=0x7e | 0xaa | 0xb5 | 0xba | 0xc0..=0xd6 | 0xd8..=0xf6 | 0xf8..=0xff);
     key.iter().find(kept) == Some(&b'_')
 }

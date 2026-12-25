@@ -242,7 +242,7 @@ fn object_link(context: &Context, item: &Item, response: &mut Response) {
             names
                 .find(has)
                 .filter(|name| crate::taxonomies::shown(name).is_some())
-                .map(|name| (crate::terms::items_route_of(&name), name))
+                .map(|name| (crate::terms::terms_route(&name), name))
         }
         _ => None,
     };

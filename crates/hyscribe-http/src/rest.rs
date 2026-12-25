@@ -705,7 +705,7 @@ fn sent(served: Served) -> Response {
 
 mod clients;
 mod uploads;
-mod writes;
+pub(crate) mod writes;
 
 #[cfg(test)]
 pub(crate) mod tests;

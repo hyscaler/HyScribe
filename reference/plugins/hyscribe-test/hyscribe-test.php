@@ -173,6 +173,9 @@
  *   when the option is `rest`, `ext_lease` has REST items, a hierarchy and
  *   capabilities that map to no others, `ext_closed` REST items and core's
  *   categories, and no one is given the tickets' capabilities
+ *   when it is `terms`, the tickets also have a hierarchical taxonomy with
+ *   capabilities of its own (`ext_label`), one not in REST (`ext_hidden`)
+ *   and meta in REST
  * - comments of the type `ext_private` are left out of every comment query
  *   and comment feed, as WooCommerce leaves out its order notes (the
  *   manifest's `[comments] private_types`)
@@ -316,21 +319,38 @@ function hyscribe_test_screen_types() {
 			'taxonomies'      => array( 'ext_ticket_kind' ),
 		)
 	);
-	// The tickets' meta in REST: a string, a list, an integer with a default,
-	// a protected key, and one not shown.
-	$shown = array( 'show_in_rest' => true );
-	foreach (
-		array(
-			'ext_priority' => array( 'type' => 'string', 'single' => true ) + $shown,
-			'ext_labels'   => array( 'type' => 'string', 'single' => false ) + $shown,
-			'ext_count'    => array( 'type' => 'integer', 'single' => true, 'default' => 3 ) + $shown,
-			'_ext_secret'  => array( 'type' => 'string', 'single' => true ) + $shown,
-			'ext_unshown'  => array( 'type' => 'string', 'single' => true ),
-		) as $key => $args
-	) {
-		register_post_meta( 'ext_ticket', $key, $args );
+	// The terms of its taxonomies in REST: a hierarchical one with capabilities
+	// of its own under another base, and one not shown.
+	if ( 'terms' === get_option( 'ext_screens' ) ) {
+		register_taxonomy(
+			'ext_label',
+			array( 'ext_ticket' ),
+			array(
+				'hierarchical' => true,
+				'show_in_rest' => true,
+				'rest_base'    => 'ext-labels',
+				'capabilities' => array(
+					'edit_terms'   => 'edit_others_posts',
+					'delete_terms' => 'manage_options',
+				),
+			)
+		);
+		register_taxonomy( 'ext_hidden', array( 'ext_ticket' ) );
+		// The tickets' meta in REST: a string, a list, an integer with a
+		// default, a protected key, and one not shown.
+		foreach (
+			array(
+				'ext_priority' => array( 'type' => 'string', 'single' => true, 'show_in_rest' => true ),
+				'ext_labels'   => array( 'type' => 'string', 'single' => false, 'show_in_rest' => true ),
+				'ext_count'    => array( 'type' => 'integer', 'single' => true, 'default' => 3, 'show_in_rest' => true ),
+				'_ext_secret'  => array( 'type' => 'string', 'single' => true, 'show_in_rest' => true ),
+				'ext_unshown'  => array( 'type' => 'string', 'single' => true ),
+			) as $key => $args
+		) {
+			register_post_meta( 'ext_ticket', $key, $args );
+		}
 	}
-	if ( 'rest' === get_option( 'ext_screens' ) ) {
+	if ( in_array( get_option( 'ext_screens' ), array( 'rest', 'terms' ), true ) ) {
 		register_post_type(
 			'ext_lease',
 			array(
@@ -386,7 +406,7 @@ function hyscribe_test_screen_types() {
 add_filter(
 	'user_has_cap',
 	function ( $allcaps ) {
-		if ( in_array( get_option( 'ext_screens' ), array( false, 'rest' ), true ) || empty( $allcaps['edit_others_posts'] ) ) {
+		if ( in_array( get_option( 'ext_screens' ), array( false, 'rest', 'terms' ), true ) || empty( $allcaps['edit_others_posts'] ) ) {
 			return $allcaps;
 		}
 		foreach ( array( 'edit_tickets', 'edit_others_tickets', 'delete_tickets', 'publish_tickets', 'read_private_tickets', 'delete_private_tickets', 'delete_published_tickets', 'delete_others_tickets', 'edit_private_tickets', 'edit_published_tickets' ) as $cap ) {

@@ -845,7 +845,14 @@ pub fn attachment_edit(
         ));
     };
     // The block editor's page is not ported, but its refusals are.
-    let editor = ["post", "page"].contains(&post.post_type.as_str());
+    let own = site.own_types();
+    let own = own.iter().find(|own| own.name == post.post_type);
+    if own.is_some_and(|own| !own.show_ui) {
+        return Some(Answer::Denied(
+            "Sorry, you are not allowed to edit posts in this post type.",
+        ));
+    }
+    let editor = own.is_some() || ["post", "page"].contains(&post.post_type.as_str());
     if post.post_type != "attachment" && !editor {
         return None;
     }
@@ -1278,7 +1285,7 @@ impl Form<'_> {
         // `wp_enqueue_media()` for songs and videos, with their featured image.
         let library = state.kind.plays().then(|| {
             let featured = thumbnail_id(site, post).map_or(Value::Int(-1), Value::String);
-            enqueue_media(site, self.request.browser, Some((post.id, featured)))
+            enqueue_media(site, self.request.browser, Some((post.id, Some(featured))))
         });
         let data = library.map(|(templates, data)| {
             footer.push_str(&templates);

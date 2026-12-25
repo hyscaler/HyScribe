@@ -3535,6 +3535,17 @@ impl Cron {
         self.mailer = Some(Arc::new(mailer));
         self
     }
+
+    /// A background request of the active extensions, its calls in `write`
+    /// and its mail kept in `outbox`; an error where none is active.
+    async fn acted(&self, write: &mut Write<'_>, outbox: Option<Arc<Outbox>>) -> Result<Acted, ()> {
+        let make = |live| {
+            let (request, reports) = self.runtime.request(&self.active, None, live);
+            log(&reports, &mut std::io::stderr());
+            request.map(hyscribe_ext::Request::in_background).ok_or(())
+        };
+        Acted::mailing(write, make, self.posting.clone(), outbox).await
+    }
 }
 
 impl cron::Extensions for Cron {
@@ -3546,9 +3557,30 @@ impl cron::Extensions for Cron {
         self.hooks.schedules()
     }
 
-    /// The hook's callbacks, each bounded by its extension's limits; one
-    /// that faults is reported and the event counts as run, as a fatal
-    /// error in a PHP callback leaves it unscheduled.
+    fn registrations<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+    ) -> Pin<Box<dyn Future<Output = cron::Registrations> + 'a>> {
+        Box::pin(async move {
+            let Ok(mut acted) = self.acted(write, None).await else {
+                return cron::Registrations::default();
+            };
+            // The types are those registered on `init`.
+            let init: Run = Box::new(|request| {
+                if request.attached("init") {
+                    request.action("init", &[]);
+                }
+                None
+            });
+            acted.run(write, init).await;
+            log(&acted.reports(), &mut std::io::stderr());
+            cron::Registrations {
+                args: Dispatch::post_types(&*acted.request),
+                types: crate::rest::writes::types_of(&acted.request),
+            }
+        })
+    }
+
     fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
         Box::pin(async move {
             let pending = {
@@ -3562,6 +3594,9 @@ impl cron::Extensions for Cron {
         })
     }
 
+    /// The hook's callbacks, each bounded by its extension's limits; one
+    /// that faults is reported and the event counts as run, as a fatal
+    /// error in a PHP callback leaves it unscheduled.
     fn fire<'a>(
         &'a self,
         write: &'a mut Write<'_>,
@@ -3570,17 +3605,7 @@ impl cron::Extensions for Cron {
     ) -> Pin<Box<dyn Future<Output = Result<(), hyscribe_write::Error>> + 'a>> {
         Box::pin(async move {
             let outbox = self.mailer.as_ref().map(|_| Arc::new(Outbox::default()));
-            let made = Acted::mailing(
-                write,
-                |live| {
-                    let (request, reports) = self.runtime.request(&self.active, None, live);
-                    log(&reports, &mut std::io::stderr());
-                    request.map(hyscribe_ext::Request::in_background).ok_or(())
-                },
-                self.posting.clone(),
-                outbox.clone(),
-            );
-            if let Ok(mut acted) = made.await {
+            if let Ok(mut acted) = self.acted(write, outbox.clone()).await {
                 let hook = hook.to_string();
                 // `wp-cron.php` loads WordPress, which fires `init`, before it runs
                 // an event; each event has an instance of its extensions.

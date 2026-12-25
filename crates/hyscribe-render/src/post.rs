@@ -136,12 +136,17 @@ fn post_format(site: &dyn Site, id: u64) -> Vec<u8> {
         .unwrap_or_else(|| b"standard".to_vec())
 }
 
-/// The taxonomies of a post type `get_post_class()` reads, public ones only.
-fn taxonomies(post_type: &str) -> &'static [&'static str] {
-    match post_type {
-        "post" => &["category", "post_tag", "post_format"],
-        _ => &[],
-    }
+/// Core's taxonomies of a post type `get_post_class()` reads, public ones
+/// only: those of posts, and those an extension's type names.
+fn taxonomies<'a>(site: &'a dyn Site, post_type: &str) -> impl Iterator<Item = &'a str> + 'a {
+    let own = site.post_types().iter().rfind(|own| own.name == post_type);
+    let named = move |name: &str| {
+        let own = own.map_or(&[][..], |own| &own.taxonomies);
+        own.iter().any(|own| own == name.as_bytes())
+    };
+    let core = ["category", "post_tag", "post_format"].into_iter();
+    let post = post_type == "post";
+    core.filter(move |name| post || named(name))
 }
 
 /// `get_post_class( $class, $post )`, joined by spaces, for `request` or
@@ -212,7 +217,7 @@ pub(crate) fn post_class_asking(
     // `get_object_taxonomies()`: core's, then the extensions' in the order registered.
     let registered = site.taxonomies().iter();
     let registered = registered.filter(|t| t.object_types.contains(&post.post_type));
-    let names = taxonomies(&post.post_type).iter().copied();
+    let names = taxonomies(site, &post.post_type);
     for taxonomy in names.chain(registered.map(|t| t.name.as_str())) {
         for term in site.post_terms(id, taxonomy) {
             if term.slug.is_empty() {

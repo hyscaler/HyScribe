@@ -12,6 +12,7 @@ mod abilities;
 mod batch;
 mod block_renderer;
 mod comments;
+mod described;
 mod editor;
 mod embed;
 mod entities;
@@ -65,6 +66,7 @@ use response::{Response, RestError, object, text};
 pub use comments::supports_notes;
 pub use comments::write::CommentSave;
 pub use plugins::{PluginRoute, settable};
+pub use posts::meta::MetaWrite;
 pub use posts::write::{Edit, Modifier, Outcome, Plan, Save, Upload, Write};
 pub use request::is_json_media_type;
 pub use settings::{Setting, SettingsSave};
@@ -1129,6 +1131,12 @@ fn body_method(method: &str) -> bool {
     matches!(method, "POST" | "PUT" | "PATCH" | "DELETE")
 }
 
+/// The route of an extension's post type or taxonomy that `path` is and has
+/// an endpoint for `method`, the types' registered first.
+fn own_match(context: &Context, method: &str, path: &[u8]) -> Option<routes::Matched> {
+    posts::own_match(context, method, path).or_else(|| terms::own_match(method, path))
+}
+
 /// The permission checks of a matched route's endpoints and the endpoint
 /// matched, if the route is ported.
 fn ported(matched: &routes::Matched) -> Option<(Vec<Permission>, Endpoint)> {
@@ -1207,7 +1215,7 @@ pub(crate) fn self_link_with(
 /// when the route is ported, its parameters valid and it allows any.
 fn core_hints(context: &Context, route: &[u8], get: Vec<(Key, Value)>) -> Option<Value> {
     let matched =
-        routes::match_request("GET", route).or_else(|| posts::own_match(context, "GET", route))?;
+        routes::match_request("GET", route).or_else(|| own_match(context, "GET", route))?;
     let (permissions, endpoint) = ported(&matched)?;
     let mut params = Params {
         route: matched.regex,
@@ -1249,14 +1257,12 @@ fn dispatch(
     params.method = method.to_string();
     // The registrations of this request, never a previous one's.
     posts::own_kinds(context);
+    terms::read_own(context);
     if method == "OPTIONS" {
         // `rest_handle_options_request()`: the description of the first
         // route matched, with its URL parameters unchecked.
-        let Some(matched) = routes::described(route) else {
-            // The schema of an extension's type is not described.
-            if posts::own_match(context, "GET", route).is_some() {
-                return Err(Halt::NotPorted);
-            }
+        let own = |route| own_match(context, "GET", route);
+        let Some(matched) = routes::described(route).or_else(|| own(route)) else {
             if let Some(described) = plugins::options(context, route, &params) {
                 return described;
             }
@@ -1285,8 +1291,7 @@ fn dispatch(
             &params,
         ));
     }
-    let found =
-        routes::match_request(method, route).or_else(|| posts::own_match(context, method, route));
+    let found = routes::match_request(method, route).or_else(|| own_match(context, method, route));
     let Some(matched) = found else {
         // The extensions' routes, after core's (ADR 0022).
         if let Some(answered) = plugins::dispatch(context, (method, route), (params, refused)) {
@@ -1369,9 +1374,11 @@ fn finish(
 }
 
 /// The description of the route `regex`, as `get_data_for_route()` gives
-/// it in the `help` context, exported by `reference/wordpress/export.sh`.
+/// it in the `help` context: core's exported by
+/// `reference/wordpress/export.sh`, an extension's made like them.
 pub(crate) fn describe(context: &Context, regex: &str) -> Value {
-    let description = descriptions().get_str(regex).cloned().unwrap_or_default();
+    let core = descriptions().get_str(regex).cloned();
+    let description = core.unwrap_or_else(|| described::own(context, regex));
     placed(description, b"%rest_url%", &|path| context.rest_url(path))
 }
 

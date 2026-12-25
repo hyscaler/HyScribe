@@ -15,6 +15,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - What a call leaves with the host is bounded: a chain of a hook's callbacks is kept once a call, an option or transient `init` reads is kept once, a request keeps 256 errors of extensions, cut at 4 KiB, and an extension's calls about scripts and styles come to at most 2 MiB a request
 - `add_query_arg()` and `remove_query_arg()` take at most 256 keys and an address of 8 KiB
 - A list of users asked for with a very long `include`, `exclude` or list of roles is refused at once: each entry was compared to every one before it, so one call held a thread for minutes
+## 2026-12-25: The post types and taxonomies of extensions in the editor and the REST API
+
+- The block editor opens for a post type an extension registers with `show_in_rest`, on `post-new` and `post?action=edit`, with the type's own labels, panels, views and capabilities as PHP gives them; a new post starts as an auto-draft
+- `wp/v2/<rest_base>` serves the terms of an extension's taxonomies, read and written under the taxonomy's own capabilities, and `_embed` brings a post's terms
+- Meta an extension registers is written over REST with the post. As in PHP, a key that is refused leaves the other keys and the post written, and the answer names each refusal. A meta shows null where its stored value does not fit its schema, and a key registered for every type shows on core's types and each of the extension's own types
+- A post of an extension's type can be scheduled, and the cron publishes it
+- An extension's type may use core's categories and tags: a published post takes the default category, and the counts of a term include such posts. A taxonomy that registers a default term is still refused, as PHP writes that term when it registers the taxonomy
+- A REST route of no known post type is refused instead of being served as the posts' route
 
 ## 2026-12-25: Bounds and secrets of extension hooks, after a security review
 

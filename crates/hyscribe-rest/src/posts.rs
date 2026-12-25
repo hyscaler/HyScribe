@@ -8,7 +8,7 @@
 
 pub(crate) mod args;
 mod menu_items;
-mod meta;
+pub(crate) mod meta;
 pub(crate) mod prepare;
 pub(crate) mod write;
 
@@ -309,19 +309,15 @@ impl Kind {
     }
 
     /// The type of the route `route`, by its regex: an extension's type of
-    /// the request's registrations, else core's by the base it is under.
-    pub(crate) fn of(route: &str) -> Kind {
-        if let Some((own, _)) = own_route(route) {
-            return own;
-        }
-        if let Some(own) = history_kind(route) {
-            return own;
-        }
+    /// the request's registrations, else core's by the base it is under. A
+    /// route of neither is refused, never served as the posts'.
+    pub(crate) fn of(route: &str) -> Result<Kind, RestError> {
+        let own = own_route(route).map(|(own, _)| own);
         let base = route.trim_start_matches("/wp/v2/").split('/').next();
-        KINDS
-            .into_iter()
-            .find(|kind| base == Some(kind.base()))
-            .unwrap_or(Kind::Post)
+        let core = || KINDS.into_iter().find(|kind| base == Some(kind.base()));
+        own.or_else(|| history_kind(route))
+            .or_else(core)
+            .ok_or_else(RestError::not_ported)
     }
 
     /// The extension's type named `name`, if it registered one.
@@ -363,16 +359,15 @@ impl Kind {
     }
 
     /// Whether the type's creates, updates and deletes are ported: of an
-    /// extension's type, those without a taxonomy of core's, whose counts and
-    /// default term are written for core's types only.
+    /// extension's type, those without a taxonomy of core's but the
+    /// categories and the tags.
     pub(crate) fn writes(self) -> bool {
         match self {
             Kind::Post | Kind::Page | Kind::Navigation | Kind::Block | Kind::Attachment => true,
             Kind::MenuItem => false,
-            Kind::Own(own) => !own
-                .taxonomies
-                .iter()
-                .any(|(name, _)| crate::taxonomies::registered(name)),
+            Kind::Own(own) => !own.taxonomies.iter().any(|(name, _)| {
+                crate::taxonomies::registered(name) && !["category", "post_tag"].contains(name)
+            }),
         }
     }
 
@@ -477,7 +472,7 @@ pub(crate) fn history_kind(regex: &str) -> Option<Kind> {
 
 /// The extension's post type whose route is `regex`, and whether it is the
 /// route of one item.
-fn own_route(regex: &str) -> Option<(Kind, bool)> {
+pub(crate) fn own_route(regex: &str) -> Option<(Kind, bool)> {
     CURRENT.with_borrow(|known| {
         known.iter().find_map(|own| {
             let single = regex == own.routes.1;
@@ -493,12 +488,12 @@ pub(crate) fn type_endpoints(kind: Kind, single: bool) -> Vec<Endpoint> {
         return vec![
             Endpoint {
                 args: args::collection(kind),
-                permission: |c, p| items_permission(c, p, Kind::of(p.route)),
-                callback: Some(|c, p| items(c, p, Kind::of(p.route))),
+                permission: |c, p| items_permission(c, p, Kind::of(p.route)?),
+                callback: Some(|c, p| items(c, p, Kind::of(p.route)?)),
             },
             Endpoint {
                 args: args::save(kind),
-                permission: |c, p| create_permission(c, p, Kind::of(p.route)),
+                permission: |c, p| create_permission(c, p, Kind::of(p.route)?),
                 callback: None,
             },
         ];
@@ -515,14 +510,14 @@ pub(crate) fn type_endpoints(kind: Kind, single: bool) -> Vec<Endpoint> {
     };
     vec![
         Endpoint {
-            args: args::item(),
-            permission: |c, p| item_permission(c, p, Kind::of(p.route)),
-            callback: Some(|c, p| item(c, p, Kind::of(p.route))),
+            args: args::item(kind),
+            permission: |c, p| item_permission(c, p, Kind::of(p.route)?),
+            callback: Some(|c, p| item(c, p, Kind::of(p.route)?)),
         },
         write([vec![args::id()], args::save(kind)].concat(), |c, p| {
-            update_permission(c, p, Kind::of(p.route))
+            update_permission(c, p, Kind::of(p.route)?)
         }),
-        write(delete, |c, p| delete_permission(c, p, Kind::of(p.route))),
+        write(delete, |c, p| delete_permission(c, p, Kind::of(p.route)?)),
     ]
 }
 

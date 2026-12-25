@@ -6650,17 +6650,18 @@ fn rest_types() -> Result<(), SdkError> {
     )
 }
 
-/// The tickets and the taxonomy of their kinds.
-fn ticket_type() -> Result<(), SdkError> {
+/// Those types with two more taxonomies of the tickets: a hierarchical one
+/// with capabilities of its own under another base, and one not in REST, and
+/// the tickets' meta.
+fn rest_terms() -> Result<(), SdkError> {
+    rest_types()?;
+    let ticket = ["ext_ticket".to_string()];
     content::register_taxonomy(
-        "ext_ticket_kind",
-        &["ext_ticket".to_string()],
-        r#"{"labels":{"name":"Kinds","singular_name":"Kind"},"show_in_rest":true,"show_in_menu":false,"show_admin_column":true}"#,
+        "ext_label",
+        &ticket,
+        r#"{"hierarchical":true,"show_in_rest":true,"rest_base":"ext-labels","capabilities":{"edit_terms":"edit_others_posts","delete_terms":"manage_options"}}"#,
     )?;
-    content::register_post_type(
-        "ext_ticket",
-        r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#,
-    )?;
+    content::register_taxonomy("ext_hidden", &ticket, "{}")?;
     // The tickets' meta in REST: a string, a list, an integer with a
     // default, a protected key, and one not shown.
     let shown = r#""show_in_rest":true"#;
@@ -6674,6 +6675,19 @@ fn ticket_type() -> Result<(), SdkError> {
         meta::register(ObjectKind::Post, "ext_ticket", key, &args)?;
     }
     Ok(())
+}
+
+/// The tickets and the taxonomy of their kinds.
+fn ticket_type() -> Result<(), SdkError> {
+    content::register_taxonomy(
+        "ext_ticket_kind",
+        &["ext_ticket".to_string()],
+        r#"{"labels":{"name":"Kinds","singular_name":"Kind"},"show_in_rest":true,"show_in_menu":false,"show_admin_column":true}"#,
+    )?;
+    content::register_post_type(
+        "ext_ticket",
+        r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#,
+    )
 }
 
 /// The taxonomies the term screens are shown for: labels, capabilities,
@@ -9787,6 +9801,7 @@ impl Plugin for Guest {
         }
         match options::get("ext_screens") {
             Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,
+            Ok(Some(Value::Text(state))) if state == "terms" => rest_terms().map_err(why)?,
             Ok(Some(_)) => screen_types().map_err(why)?,
             _ => {}
         }

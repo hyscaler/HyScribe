@@ -22,6 +22,7 @@ use hyscribe_admin::comments::{
 use hyscribe_admin::dashboard::{
     CommentCounts, DashboardSite, ExtWidget, RecentComment, comment_status, dashboard,
 };
+use hyscribe_admin::editor::page::preload_paths;
 use hyscribe_admin::login::{READ_ONLY, Site as LoginSite};
 use hyscribe_admin::media::{
     AttachmentArgs, LibraryArgs, MediaSite, NewArgs, attachment_edit, media_new, upload,
@@ -893,7 +894,7 @@ impl PageSite for Admin<'_> {
             .filter(|post| PostsSite::can_post(self, "edit_post", post))
             .map(|post| {
                 let thumbnail = PostsSite::meta(self, &post, "_thumbnail_id");
-                (post.id, featured_image(thumbnail))
+                (post.id, Some(featured_image(thumbnail)))
             });
         let (templates, data) = hyscribe_admin::media::enqueue_media(self, browser, post);
         for (handle, data) in &data {
@@ -2193,8 +2194,7 @@ fn block_editor_with(admin: &Admin, request: &Request, preloads: &Preloads) -> O
     let post = admin.full_post(*id)?;
     let stylesheet = admin.site.editor_stylesheet();
     let edit_theme = admin.can("edit_theme_options");
-    let paths =
-        hyscribe_admin::editor::page::preload_paths(&post, *styles, edit_theme, &stylesheet);
+    let paths = preload_paths(&post, &admin.own_types(), *styles, edit_theme, &stylesheet);
     let preloads = preloads(&paths)?;
     let editing = hyscribe_admin::editor::form::Editing {
         post: &post,

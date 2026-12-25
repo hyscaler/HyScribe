@@ -11,12 +11,13 @@ use std::sync::Arc;
 use hyscribe_admin::actions::Asked;
 use hyscribe_config::{Constants, ImageLimits};
 use hyscribe_db::Connection;
-use hyscribe_phpser::Value;
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
 use sqlx::Executor as _;
 
-use crate::admin::media::image_edits::{Case, cases, listing, seed_files, seed_sql};
+use crate::admin::media::image_edits::{
+    Case, cases, listing, seed_files, seed_sql, within_separately,
+};
 use crate::admin::saves::tests::unread::Unread;
 use crate::admin::saves::tests::{asked, fields, settled, turn, writer};
 use crate::admin::saves::{Ajax, act, ajax_handler};
@@ -141,18 +142,13 @@ async fn the_editor_s_saves_write_the_rows_php_does() {
     }
 }
 
-/// `future` with a filter that turns the editor's thumbnail settings on.
-async fn within_separately<T>(future: impl Future<Output = T>) -> T {
-    struct Separately;
-    impl hyscribe_model::hooks::Dispatch for Separately {
-        fn attached(&self, hook: &str) -> bool {
-            hook == "image_edit_thumbnails_separately"
-        }
-        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
-            Value::Bool(true)
-        }
-        fn action(&self, _: &str, _: &[Value]) {}
-    }
-    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Separately);
-    hyscribe_model::hooks::within(Some(dispatch), future).await
+/// The suffix is the time and three digits, 100 to 999.
+#[test]
+fn the_suffix_is_the_time_and_a_number_from_100_to_999() {
+    assert_eq!(super::suffix_of(5, 0), 5100);
+    assert_eq!(super::suffix_of(5, 899), 5999);
+    assert_eq!(super::suffix_of(5, 900), 5100);
+    assert_eq!(super::suffix_of(5, 1000), 5200);
+    let made = super::suffix_number(7);
+    assert!((7100..=7999).contains(&made), "{made}");
 }

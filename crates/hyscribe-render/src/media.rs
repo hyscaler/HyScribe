@@ -75,6 +75,14 @@ impl Loading {
         }
     }
 
+    /// No counts, in `the_content`'s filter or not.
+    pub(crate) fn in_the_content(in_the_content: bool) -> Loading {
+        Loading {
+            in_the_content,
+            ..Loading::default()
+        }
+    }
+
     /// The request's counts in the context `template_part_<area>`.
     pub(crate) fn in_area(&self, area: &[u8]) -> Loading {
         Loading {

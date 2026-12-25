@@ -208,13 +208,13 @@ fn a_component_error_fits_on_one_line() {
 fn installing_a_newer_component_names_both_sdks() {
     let dir = tempfile::tempdir().unwrap();
     let (plugins, packages) = folders(dir.path());
-    let component = hyscribe_testkit::hyx::importing("0.10.0", "unknown");
+    let component = hyscribe_testkit::hyx::importing("0.11.0", "unknown");
     let bytes = zip(&[
         (manifest::FILE, MANIFEST.as_bytes(), false),
         (COMPONENT, &component, false),
     ]);
     let error = install((&plugins, &packages), &bytes, Vouch::Unsigned).unwrap_err();
-    assert!(error.contains("built for SDK 0.10.0, this HyScribe supports up to SDK 0.9"));
+    assert!(error.contains("built for SDK 0.11.0, this HyScribe supports up to SDK 0.10"));
     assert_eq!(entries(&plugins), [LOCK]);
     assert!(!packages.exists());
 }
@@ -279,8 +279,8 @@ fn an_update_changing_only_what_it_requires_needs_approving() {
     let requiring = MANIFEST
         .replace("version = \"0.1.0\"", "version = \"0.2.0\"")
         .replacen(
-            "sdk = \"0.9\"",
-            "sdk = \"0.9\"\nrequires = ['http.hosts:api.test']",
+            "sdk = \"0.10\"",
+            "sdk = \"0.10\"\nrequires = ['http.hosts:api.test']",
             1,
         );
     install((&plugins, &packages), &package(&requiring), Vouch::Unsigned).unwrap();
@@ -466,7 +466,8 @@ fn signed(bytes: &[u8], seed: u8, comment: &str) -> Vec<u8> {
     Key(seed).sign(bytes, &comment).into_bytes()
 }
 
-const CLAIM: &str = "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.9 sha256=%sha% signed=1";
+const CLAIM: &str =
+    "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.10 sha256=%sha% signed=1";
 
 #[test]
 fn installs_a_signed_package_with_its_origin() {
@@ -524,15 +525,15 @@ fn refuses_a_package_its_signature_does_not_vouch_for() {
     let version = signed(&bytes, 7, &CLAIM.replace("0.1.0", "0.1.1"));
     assert_eq!(
         refused(&version),
-        "its signature is for hyscribe-test 0.1.1 of SDK 0.9"
+        "its signature is for hyscribe-test 0.1.1 of SDK 0.10"
     );
-    let sdk = signed(&bytes, 7, &CLAIM.replace("sdk=0.9", "sdk=0.2"));
+    let sdk = signed(&bytes, 7, &CLAIM.replace("sdk=0.10", "sdk=0.2"));
     assert_eq!(
         refused(&sdk),
         "its signature is for hyscribe-test 0.1.0 of SDK 0.2"
     );
     let id = signed(&bytes, 7, &CLAIM.replace("id=hyscribe-test", "id=other"));
-    assert_eq!(refused(&id), "its signature is for other 0.1.0 of SDK 0.9");
+    assert_eq!(refused(&id), "its signature is for other 0.1.0 of SDK 0.10");
     assert!(!plugins.exists() && !packages.exists());
 }
 
@@ -1097,7 +1098,7 @@ fn the_install_lock_does_not_follow_a_link() {
 const THEME: &str = include_str!("../../guest/theme/hyscribe.ext.toml");
 
 const THEME_CLAIM: &str =
-    "hyscribe-package id=hyscribe-theme version=0.1.0 sdk=0.9 sha256=%sha% signed=1";
+    "hyscribe-package id=hyscribe-theme version=0.1.0 sdk=0.10 sha256=%sha% signed=1";
 
 fn theme_package(manifest: &str) -> Vec<u8> {
     zip(&[
@@ -1677,4 +1678,54 @@ fn a_plugin_and_a_theme_do_not_share_options() {
         };
         assert!(refused.contains(" overlaps the options "), "{refused}");
     }
+}
+
+/// The tables a plugin runs with are those approved, none while it does not
+/// run, and an account is stale where they changed or it stopped running
+/// (ADR 0025), whether the command or the service asks.
+#[test]
+fn an_account_is_stale_where_its_tables_changed_or_it_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let to = (plugins.as_path(), packages.as_path());
+    assert_eq!(granted_tables(&plugins), BTreeMap::new());
+    install(to, &package(MANIFEST), Vouch::Unsigned).unwrap();
+    // Not yet approved: it runs with none.
+    let waiting = granted_tables(&plugins);
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting["hyscribe-test"], None);
+    assert_eq!(
+        stale_accounts(&waiting, granted_tables(&plugins)),
+        ["hyscribe-test"]
+    );
+    approve_every(&find(&plugins, "hyscribe-test/hyscribe-test.php").unwrap());
+    let before = granted_tables(&plugins);
+    let tables = before["hyscribe-test"].clone().unwrap();
+    assert!(tables.own.contains("ext_log"));
+    // Nothing changed: nothing is stale.
+    assert_eq!(
+        stale_accounts(&before, granted_tables(&plugins)),
+        [] as [String; 0]
+    );
+    // An update that asks for another table leaves it pending, so what the
+    // plugin runs with is the same and its account stays; one that no
+    // longer asks for a table it was approved for changes it.
+    let asks = MANIFEST.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+    let more = asks.replace(
+        "own = [\"ext_log\", \"ext_lookup\"]",
+        "own = [\"ext_log\", \"ext_lookup\", \"ext_more\"]",
+    );
+    install(to, &package(&more), Vouch::Unsigned).unwrap();
+    assert_eq!(granted_tables(&plugins), before);
+    let fewer = asks.replace("own = [\"ext_log\", \"ext_lookup\"]", "own = [\"ext_log\"]");
+    let fewer = fewer.replace("0.2.0", "0.3.0");
+    install(to, &package(&fewer), Vouch::Unsigned).unwrap();
+    let after = granted_tables(&plugins);
+    assert_ne!(before, after);
+    assert_eq!(stale_accounts(&before, after), ["hyscribe-test"]);
+    // A plugin that was not there before is stale too, with its tables.
+    assert_eq!(
+        stale_accounts(&BTreeMap::new(), granted_tables(&plugins)),
+        ["hyscribe-test"]
+    );
 }

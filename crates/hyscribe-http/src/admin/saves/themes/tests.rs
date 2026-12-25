@@ -247,14 +247,14 @@ async fn the_follow_up_writes_php_s_rows() {
         let done = settled(async |budget| {
             let mut write = writer.begin_on(conn).await?;
             write.fail_after(budget);
-            follow_up(&mut write, four, Registered::default()).await?;
+            follow_up(&mut write, four, Registered::default(), None).await?;
             write.commit().await.map_err(hyscribe_write::Error::from)
         })
         .await;
         done.map_err(|err| format!("{err:?}"))?;
         // The switch is done: the next load has nothing to do.
         let mut write = writer.begin_on(conn).await.map_err(|err| err.to_string())?;
-        let again = follow_up(&mut write, four, Registered::default()).await;
+        let again = follow_up(&mut write, four, Registered::default(), None).await;
         again.map_err(|err| format!("{err:?}"))
     };
     let golden = "admin-themes-next-load-twentytwentyfour";
@@ -677,4 +677,39 @@ async fn the_switch_refuses_who_may_not_switch_themes() {
         Answer::Denied("Sorry, you are not allowed to access this page.")
     );
     assert_eq!(saves.db.option("stylesheet").await.unwrap(), was);
+}
+
+/// A site with extensions but none running a request, on an embedded theme
+/// it was switched to, follows the switch up on its next load, as one
+/// without extensions does: the switch is no longer pending after a page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_with_idle_extensions_follows_up_a_switch() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = site(dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let site =
+        Arc::new(site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes")));
+    let mut write = site.writer.as_ref().unwrap().begin().await.unwrap();
+    for (name, value) in [
+        ("stylesheet", "twentytwentyfour"),
+        ("template", "twentytwentyfour"),
+        ("theme_switched", "twentytwentyfive"),
+    ] {
+        let value = Value::String(value.as_bytes().to_vec());
+        update_option(&mut write, name, &value, None).await.unwrap();
+    }
+    write.commit().await.unwrap();
+    let pending = async || site.db.option("theme_switched").await.unwrap();
+    assert_eq!(pending().await.as_deref(), Some(&b"twentytwentyfive"[..]));
+    let request = axum::http::Request::get("/")
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .header(axum::http::header::COOKIE, &cookies)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = tower::ServiceExt::oneshot(crate::live(Arc::clone(&site)), request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(pending().await.unwrap_or_default(), b"");
 }

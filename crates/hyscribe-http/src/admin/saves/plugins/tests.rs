@@ -1323,11 +1323,11 @@ async fn a_failed_activation_writes_nothing() {
             matches!(failed, Ok(Answer::Redirect(ref at)) if reasoned(at).is_some_and(|why| why.starts_with("it "))),
             "{failed:?}"
         );
-        let newer = hyscribe_testkit::hyx::importing("0.10.0", "unknown");
+        let newer = hyscribe_testkit::hyx::importing("0.11.0", "unknown");
         std::fs::write(folder.join("extension.wasm"), newer).unwrap();
         let path = Some(dir.path().to_path_buf());
         let newer = answer((&writer, &mut *conn), b"activate", &get, path).await;
-        let why = "it was not loaded: built for SDK 0.10.0, this HyScribe supports up to SDK 0.9";
+        let why = "it was not loaded: built for SDK 0.11.0, this HyScribe supports up to SDK 0.10";
         assert!(
             matches!(&newer, Ok(Answer::Redirect(at)) if reasoned(at).as_deref() == Some(why)),
             "{newer:?}"
@@ -1458,6 +1458,19 @@ fn script_tags(page: &str) -> String {
     found.join("\n")
 }
 
+/// The style element of the extension's style with no source, as
+/// `golden.sh` keeps it: none for a link to it.
+fn inline_style(page: &str) -> String {
+    let link = page.contains("id='ext-inline-css'");
+    let from = page.find("<style id=\"ext-inline-inline-css\">");
+    let style = from.and_then(|from| {
+        let close = page.get(from..)?.find("</style>")?;
+        page.get(from..from + close + "</style>".len())
+    });
+    assert!(!link, "a style with no source has no link");
+    style.unwrap_or_default().to_string()
+}
+
 /// `reference/plugins/golden.sh`'s front end heads in `variant`, by path,
 /// as HyScribe names itself.
 fn php_heads(variant: &str) -> Vec<(String, String)> {
@@ -1491,6 +1504,71 @@ const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7306; 
     DELETE FROM wp_term_relationships WHERE object_id BETWEEN 7301 AND 7306; \
     DELETE FROM wp_comments WHERE comment_ID = 7301; \
     UPDATE wp_term_taxonomy SET count = count - 1 WHERE term_taxonomy_id = 1";
+
+/// What `reference/plugins/trace-golden.sh` deletes of `trace.sql`.
+const TRACE_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7311 AND 7315; \
+    DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7351 AND 7352; \
+    DELETE FROM wp_comments WHERE comment_ID BETWEEN 7311 AND 7312; \
+    DELETE FROM wp_users WHERE ID = 7311; DELETE FROM wp_usermeta WHERE umeta_id = 7351";
+
+/// What `reference/plugins/trace-golden.sh` keeps of a page: the plugin's
+/// `<!--ext-...-->` comments, the time elements, the links that have an
+/// `#ext:` fragment, the emoji settings' script, the resource hints' links of
+/// the head and the `/*ext...*/` comments of its styles, in order.
+#[allow(clippy::string_slice)]
+fn trace_marks(page: &str) -> String {
+    let starts = [
+        ("<!--ext-", "-->", ""),
+        ("<time ", "</time>", ""),
+        ("<a ", ">", "#ext:"),
+        ("<script ", "</script>", "wp-emoji-settings"),
+        (
+            "<link rel=",
+            ">",
+            "'dns-prefetch'|'preconnect'|'prefetch'|'prerender'",
+        ),
+        ("/*ext", "*/", ""),
+    ];
+    let mut found = Vec::new();
+    let mut at = 0;
+    loop {
+        let rest = &page[at..];
+        let next = starts
+            .iter()
+            .filter_map(|&(start, end, id)| Some((rest.find(start)?, end, id)))
+            .min_by_key(|found| found.0);
+        let Some((start, end, id)) = next else {
+            break;
+        };
+        let tag = &rest[start..];
+        let len = tag.find(end).map_or(tag.len(), |len| len + end.len());
+        let opening = &tag[..tag.find('>').unwrap_or(tag.len())];
+        if id.split('|').any(|id| opening.contains(id)) {
+            found.push(&tag[..len]);
+            at += start + len;
+        } else {
+            at += start + 1;
+        }
+    }
+    found.join("\n")
+}
+
+/// `reference/plugins/trace-golden.sh`'s marks of each page of a `kind`, by path.
+fn php_trace(kind: &str) -> Vec<(String, String)> {
+    let golden = include_str!("../../../../tests/golden/extension-trace.tsv");
+    let prefix = format!("{kind}\t");
+    let rows = golden
+        .lines()
+        .filter_map(|line| line.strip_prefix(prefix.as_str()));
+    rows.map(|row| {
+        let (path, hex) = row.split_once('\t').unwrap();
+        (
+            path.to_string(),
+            String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap(),
+        )
+    })
+    .collect()
+}
 
 /// Runs `sql` on the database `config` names.
 async fn raw_sql(config: &hyscribe_config::Database, sql: &str) {
@@ -1527,12 +1605,50 @@ fn marks(page: &str) -> String {
     found.join("\n")
 }
 
-/// `reference/plugins/values-golden.sh`'s marks of each page, by path.
-fn php_values() -> Vec<(String, String)> {
+/// What `reference/plugins/values-golden.sh` adds of `template.sql`.
+const TEMPLATE_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7311 AND 7313";
+
+/// What `reference/plugins/values-golden.sh` keeps of a page in its template
+/// state: the plugin's comments, the excerpts, the more links and the query
+/// title, in order.
+#[allow(clippy::string_slice)]
+fn template_marks(page: &str) -> String {
+    let mut found = Vec::new();
+    let mut rest = page;
+    loop {
+        let starts = [
+            ("<!--ext-", "", "-->"),
+            ("<p class=\"wp-block-post-excerpt__excerpt\">", "", "</p>"),
+            ("<a ", "class=\"more-link\"", "</a>"),
+            ("<h1", "wp-block-query-title", "</h1>"),
+        ];
+        let next = starts
+            .iter()
+            .filter_map(|&(start, within, end)| Some((rest.find(start)?, start, within, end)))
+            .min();
+        let Some((at, start, within, end)) = next else {
+            break;
+        };
+        let tag = &rest[at..];
+        let opening = &tag[..tag.find('>').unwrap_or(tag.len())];
+        if !opening.contains(within) {
+            rest = &tag[start.len()..];
+            continue;
+        }
+        let len = tag.find(end).map_or(tag.len(), |len| len + end.len());
+        found.push(&tag[..len]);
+        rest = &tag[len..];
+    }
+    found.join("\n")
+}
+
+/// The rows of `reference/plugins/values-golden.sh`'s golden of a `kind`:
+/// the path and what PHP kept of it.
+fn php_rows(kind: &str) -> Vec<(String, String)> {
     let golden = include_str!("../../../../tests/golden/extension-values.tsv");
     let rows = golden
         .lines()
-        .filter_map(|line| line.strip_prefix("page\t"));
+        .filter_map(|line| line.strip_prefix(kind)?.strip_prefix('\t'));
     rows.map(|row| {
         let (path, hex) = row.split_once('\t').unwrap();
         (
@@ -1709,6 +1825,18 @@ async fn the_extension_runs_as_its_hooks_say() {
         let page = page_of(live(&site, &path, "").await).await;
         assert_eq!(script_tags(&page), php, "{path}");
     }
+    // Its style with no source prints only its inline style.
+    let mut styled = 0;
+    for (path, php) in php_heads("x25styles") {
+        assert!(
+            php.starts_with("<style id=\"ext-inline-inline-css\">"),
+            "{php}"
+        );
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(inline_style(&page), php, "{path}");
+        styled += 1;
+    }
+    assert_eq!(styled, 2);
     // What its page context and escaping answer (SDK 0.6), page by page,
     // signing under the key the oracle stored.
     hooks("context").await;
@@ -1742,13 +1870,117 @@ async fn the_extension_runs_as_its_hooks_say() {
     raw_sql(&config, values).await;
     hooks("values").await;
     let mut marked = 0;
-    for (path, php) in php_values() {
+    for (path, php) in php_rows("page") {
         let page = page_of(live(&site, &path, "").await).await;
         assert_eq!(marks(&page), php, "{path}");
         marked += 1;
     }
     assert_eq!(marked, 3);
     raw_sql(&config, VALUES_GONE).await;
+    // The hooks of the templates' tags and of what a page prints around its
+    // content, over a post with a "more" mark and a calendar.
+    raw_sql(
+        &config,
+        include_str!("../../../../../../reference/plugins/template.sql"),
+    )
+    .await;
+    hooks("template").await;
+    let mut marked = 0;
+    for (path, php) in php_rows("template") {
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(template_marks(&page), php, "{path}");
+        marked += 1;
+    }
+    assert_eq!(marked, 9);
+    for (route, php) in php_rows("rest") {
+        let uri = format!("/?rest_route={route}");
+        let body = page_of(live(&site, &uri, "").await).await;
+        let json = hyscribe_phpser::json_decode(body.as_bytes()).unwrap();
+        let excerpt = json.get_str("excerpt").and_then(|e| e.get_str("rendered"));
+        let rendered = excerpt.unwrap().to_php_string();
+        assert_eq!(String::from_utf8(rendered).unwrap(), php, "{route}");
+    }
+    for (path, php) in php_rows("login") {
+        let path = path.replace("/wp-login.php", "/hs-login");
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(marks(&page), php, "{path}");
+    }
+    raw_sql(&config, TEMPLATE_GONE).await;
+    // The filters of core's output, over content of their own: the archive
+    // links, a comment's date and time and an attachment's link are marked
+    // with their arguments as PHP's plugin marks them.
+    raw_sql(
+        &config,
+        include_str!("../../../../../../reference/plugins/trace.sql"),
+    )
+    .await;
+    hooks("traced").await;
+    let mut traced = 0;
+    for (path, php) in php_trace("page") {
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(trace_marks(&page), php, "{path}");
+        traced += 1;
+    }
+    assert_eq!(traced, 4);
+    // The footer's actions run around core's footer scripts, and the SVG
+    // emoji's URL and the plugin's own script tags are filtered.
+    for (state, kind) in [("traced-footer", "footer"), ("scripts-tagged", "tagged")] {
+        hooks(state).await;
+        for (path, php) in php_trace(kind) {
+            let page = page_of(live(&site, &path, "").await).await;
+            assert_eq!(trace_marks(&page), php, "{state} {path}");
+            traced += 1;
+        }
+    }
+    assert_eq!(traced, 6);
+    // The lists, widgets, embeds, resource hints, Additional CSS, theme JSON,
+    // attachments and authors, over the front page as the posts' page and as a
+    // static page, and the registration screen with registration open.
+    hooks("traced-more").await;
+    let set = async |name: &str, value: &str| {
+        let mut write = writer.begin().await.unwrap();
+        let value = Value::String(value.as_bytes().to_vec());
+        update_option(&mut write, name, &value, None).await.unwrap();
+        write.commit().await.unwrap();
+    };
+    // The Additional CSS post is looked up again, which an earlier page that
+    // found none (and kept -1) would not do.
+    let mut write = writer.begin().await.unwrap();
+    delete_option(&mut write, "theme_mods_twentytwentyfive")
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    for (kind, options) in [
+        ("more", &[][..]),
+        (
+            "static",
+            &[("show_on_front", "page"), ("page_on_front", "2")][..],
+        ),
+        ("login", &[("users_can_register", "1")][..]),
+    ] {
+        for (name, value) in options {
+            set(name, value).await;
+        }
+        for (path, php) in php_trace(kind) {
+            // The login screen is hs-login's.
+            let ours = path.replace("/wp-login.php", "/hs-login");
+            let page = page_of(live(&site, &ours, "").await).await;
+            // Its admin assets are the ones under /hs-admin/, where PHP's are
+            // under /wp-admin/ (ADR 0008).
+            let marks = trace_marks(&page).replace("/hs-admin/", "/wp-admin/");
+            assert_eq!(marks, php, "traced-more {path}");
+            traced += 1;
+        }
+    }
+    for (name, value) in [
+        ("show_on_front", "posts"),
+        ("page_on_front", "0"),
+        ("users_can_register", "0"),
+    ] {
+        set(name, value).await;
+    }
+    assert_eq!(traced, 12);
+    raw_sql(&config, TRACE_GONE).await;
     hooks("trap").await;
     for _ in 0..3 {
         assert_eq!(front("/").await, php_body("x13fail", "/"));
@@ -2106,6 +2338,51 @@ async fn the_extension_s_admin_pages_are_php_s() {
         seen += 1;
     }
     assert_eq!(seen, 19);
+    // A page named like a file, shown for either of two capabilities (SDK
+    // 0.9, x84file), as the administrator and an editor, and its load
+    // action's CSV download (x84export): the two headers, then the body.
+    let mut write = writer.begin().await.unwrap();
+    let file = Value::String(b"file".to_vec());
+    update_option(&mut write, "ext_hooks", &file, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let mut files = 0;
+    for asked_as in ["administrator", "editor"] {
+        crate::admin::media::tests::as_role(&config, asked_as).await;
+        for line in golden.lines().filter(|line| line.starts_with("x84")) {
+            let [variant, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..]
+            else {
+                panic!("{line}");
+            };
+            if role != asked_as {
+                continue;
+            }
+            let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
+            let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+            let response = live(&site, &asked, &cookies).await;
+            assert_eq!(response.status().as_str(), status, "{variant} {path}");
+            if variant == "x84export" {
+                let header = |name| {
+                    let value = response.headers().get(name).unwrap();
+                    value.to_str().unwrap().to_string()
+                };
+                let (kind, saved) = (header("content-type"), header("content-disposition"));
+                assert_eq!(header("x-content-type-options"), "nosniff");
+                let ours = format!(
+                    "Content-Disposition: {saved}\nContent-Type: {kind}\n{}",
+                    page_of(response).await
+                );
+                assert_eq!(ours, php, "{variant}");
+            } else {
+                let php = hyscribe_testkit::hs_admin_page(&php);
+                same(&compared(&php), &compared(&page_of(response).await), path);
+            }
+            files += 1;
+        }
+    }
+    assert_eq!(files, 4);
+    crate::admin::media::tests::as_role(&config, "administrator").await;
     let mut write = writer.begin().await.unwrap();
     delete_option(&mut write, "ext_hooks").await.unwrap();
     write.commit().await.unwrap();
@@ -2688,7 +2965,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         seen += 1;
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 6 * 68);
+    assert_eq!(seen, 6 * 75);
     let mut write = writer.begin().await.unwrap();
     let saved = write.option_value("ext").await.unwrap();
     assert_eq!(saved.as_deref(), Some(&b"Saved"[..]));
@@ -2962,7 +3239,7 @@ async fn user_meta_follows_the_visitor_rule() {
         basics_are_php_s(&site, case, (*user, cookies, nonce), dir.path()).await;
         count += 1;
     }
-    assert_eq!(count, 6 * 9 + 1 + 28);
+    assert_eq!(count, 6 * 11 + 1 + 28);
     let cases: Vec<_> = cases
         .iter()
         .filter(|case| case.target.contains("/ext/v1/user-meta/"))
@@ -3287,7 +3564,7 @@ async fn the_extension_s_links_and_reads_are_php_s() {
         replayed_reads(&config, (golden, &states), false, &[])
             .await
             .0,
-        14
+        16
     );
 }
 
@@ -3305,10 +3582,10 @@ async fn the_extension_s_catalog_taxonomies_are_php_s() {
         &config,
         (golden, &["catalog"]),
         false,
-        &["taxonomies-private", "capabilities-hidden"],
+        &["taxonomies-private", "capabilities-hidden", "types-private"],
     )
     .await;
-    assert_eq!(seen, 1);
+    assert_eq!(seen, 2);
     // `nav_menu` is no taxonomy the manifest names, and `nope` is none: PHP
     // says the one exists and the other does not, and the host refuses each
     // read of either alike, so no answer shows which taxonomies a site has.
@@ -3331,6 +3608,10 @@ async fn the_extension_s_catalog_taxonomies_are_php_s() {
     // Posts a visitor does not see: PHP lets the administrator edit a draft
     // and read a private post, an extension is told no such post is there.
     assert_eq!(refused[1], "draft=false\nprivate=false\nown_secret=false\n");
+    // Nor does a type's answer: `nav_menu_item` is no type the manifest
+    // names and `nope` is none, which the host refuses alike.
+    let not_named = r#"Err(SdkError::Failed("the post's type is not in the manifest"))"#;
+    assert_eq!(refused[2], format!("nav={not_named}\nnone={not_named}\n"));
 }
 
 /// The post IDs a page lists, by its post template's classes, or a feed's,
@@ -4066,7 +4347,17 @@ async fn the_extension_s_content_reads_are_php_s() {
     assert_eq!(refused[3], format!("content={}\n", denied(866)));
     assert_eq!(refused[4], "file=0\n");
     let unseen = r#"Err(SdkError::Failed("a visitor does not see the post"))"#;
-    let fields = ["title_attribute", "title", "excerpt", "name", "mime_type"];
+    let fields = [
+        "title_attribute",
+        "title",
+        "excerpt",
+        "name",
+        "mime_type",
+        "date",
+        "date_gmt",
+        "modified",
+        "modified_gmt",
+    ];
     let fields: String = fields
         .iter()
         .map(|field| format!("{field}={unseen}\n"))
@@ -4566,7 +4857,7 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
     );
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
     let pages = php_content("content");
-    assert_eq!(pages.len(), 2);
+    assert_eq!(pages.len(), 3);
     for (path, php) in pages {
         let page = page_of(live(&site, &path, "").await).await;
         assert_eq!(entry_content(&page), php, "{path}");
@@ -5451,6 +5742,7 @@ mod clients;
 /// The cookies and headers extensions send and read, against PHP's, and
 /// what the page cache keeps of them.
 mod downloads;
+mod duplicates;
 mod headers;
 mod lists;
 mod terms;

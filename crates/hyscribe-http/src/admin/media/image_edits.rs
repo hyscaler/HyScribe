@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use hyscribe_phpser::{Key, Value, json_decode, json_encode};
 
-use super::tests::{as_role, loaded, sent, site};
+use super::tests::{as_role, loaded, sent, site, site_within, site_without_uploads};
 use crate::admin::tests::SAVES;
 
 const ANSWERS: &str = include_str!("../../../tests/golden/image-editor-answers.tsv");
@@ -27,6 +27,16 @@ pub(crate) enum Seed {
     Backup,
     /// A site icon already.
     Icon,
+    /// Metadata with no `sizes`.
+    NoSizes,
+    /// Metadata whose `sizes` is no list.
+    BadSizes,
+    /// Sizes with no thumbnail.
+    NoThumbnail,
+    /// A thumbnail with no file name.
+    BlankThumbnail,
+    /// Backups that name the files the attachment has now.
+    SameBackup,
 }
 
 /// A case of the oracle: its request and the state it starts from.
@@ -116,14 +126,22 @@ pub(crate) fn seed_sql(seed: Seed) -> String {
         .split_once('x')
         .map_or(0, |(_, height)| height.parse().unwrap());
     let middle = size(&format!("{name}-{medium}.jpg"), 300, middle_height);
-    let meta = array(&[
+    let sizes = match seed {
+        Seed::NoSizes => None,
+        Seed::BadSizes => Some(text("none")),
+        Seed::NoThumbnail => Some(array(&[("medium", middle)])),
+        Seed::BlankThumbnail => Some(array(&[("thumbnail", size("", 150, 150))])),
+        _ => Some(array(&[("thumbnail", thumb), ("medium", middle)])),
+    };
+    let mut entries = vec![
         ("width", Value::Int(width)),
         ("height", Value::Int(height)),
         ("file", text(&file)),
         ("filesize", Value::Int(1000)),
-        ("sizes", array(&[("thumbnail", thumb), ("medium", middle)])),
-        ("image_meta", photo_meta()),
-    ]);
+    ];
+    entries.extend(sizes.map(|sizes| ("sizes", sizes)));
+    entries.push(("image_meta", photo_meta()));
+    let meta = array(&entries);
     let quoted = |value: &Value| {
         let bytes = hyscribe_phpser::encode(value);
         String::from_utf8(bytes).unwrap().replace('\'', "''")
@@ -147,8 +165,7 @@ pub(crate) fn seed_sql(seed: Seed) -> String {
         meta_row("_wp_attachment_metadata", quoted(&meta)),
     ];
     let backup = match seed {
-        Seed::Plain | Seed::Icon => None,
-        Seed::Edited => Some(array(&[
+        Seed::Edited | Seed::SameBackup => Some(array(&[
             (
                 "full-orig",
                 array(&[
@@ -173,6 +190,7 @@ pub(crate) fn seed_sql(seed: Seed) -> String {
             ),
             ("thumbnail-orig", size("photo-first-150x150.jpg", 150, 150)),
         ])),
+        _ => None,
     };
     if let Some(backup) = backup {
         sql.push(meta_row("_wp_attachment_backup_sizes", quoted(&backup)));
@@ -309,6 +327,12 @@ pub(crate) fn cases() -> Vec<Case> {
             ["0", "0", "300", "100", "0", "0"],
             Seed::Plain,
         ),
+        crop(
+            "crop-image-beside",
+            "custom_logo",
+            ["9999", "0", "200", "200", "100", "100"],
+            Seed::Plain,
+        ),
         crop("crop-image-site-icon", "site_icon", square, Seed::Plain),
         crop(
             "crop-image-site-icon-again",
@@ -324,10 +348,9 @@ fn recorded(name: &str) -> (String, Vec<String>) {
     let line = ANSWERS
         .lines()
         .find(|line| line.split('\t').next() == Some(name))
-        .unwrap_or_else(|| panic!("{name}"));
-    let [_, answer, files] = line.splitn(3, '\t').collect::<Vec<_>>()[..] else {
-        panic!("{line}");
-    };
+        .unwrap();
+    let mut parts = line.splitn(3, '\t').skip(1);
+    let (answer, files) = (parts.next().unwrap(), parts.next().unwrap());
     let files = json_decode(files.as_bytes()).unwrap();
     let files = files.as_array().unwrap().iter();
     let files = files.map(|(_, file)| String::from_utf8(file.to_php_string()).unwrap());
@@ -344,11 +367,10 @@ fn masked(text: &str) -> String {
         let (head, tail) = rest.split_at(at + 2);
         let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
         out.push_str(head);
-        rest = tail;
-        if digits == 13 {
-            out.push_str("%suffix%");
-            rest = tail.get(13..).unwrap_or_default();
-        }
+        // Thirteen digits are a suffix; any other run stays.
+        let suffix = usize::from(digits == 13);
+        out.push_str(["", "%suffix%"][suffix]);
+        rest = tail.get(13 * suffix..).unwrap_or_default();
     }
     out.push_str(rest);
     out
@@ -363,16 +385,13 @@ fn shown_data(data: &Value) -> Value {
     ];
     let attachment = data.get_str("filename").is_some();
     let entries = data.as_array().unwrap().iter().filter_map(|(key, value)| {
-        let Key::String(name) = key else { return None };
-        let name = String::from_utf8(name.clone()).unwrap();
+        let name = String::from_utf8(key.to_php_string()).unwrap();
         let value = match name.as_str() {
             "html" => text("%html%"),
             "sizes" => {
                 let names = value.as_array().unwrap().iter().enumerate();
-                let names = names.map(|(n, (key, _))| match key {
-                    Key::String(name) => (Key::Int(n as i64), Value::String(name.clone())),
-                    Key::Int(_) => panic!("a size with no name"),
-                });
+                let names = names
+                    .map(|(n, (key, _))| (Key::Int(n as i64), Value::String(key.to_php_string())));
                 Value::Array(names.collect())
             }
             _ => value.clone(),
@@ -442,7 +461,7 @@ async fn answered(case: &Case) -> (u16, String, Vec<String>) {
         case.action, case.body
     );
     let response = match case.separately {
-        true => within_separately(&site, &cookies, &body).await,
+        true => within_separately(sent(&site, &cookies, &body)).await,
         false => sent(&site, &cookies, &body).await,
     };
     let status = response.status().as_u16();
@@ -452,24 +471,12 @@ async fn answered(case: &Case) -> (u16, String, Vec<String>) {
     (status, answer, made.map(|file| masked(&file)).collect())
 }
 
-/// [`sent`] while a filter turns the editor's thumbnail settings on.
-async fn within_separately(
-    site: &Arc<crate::Site>,
-    cookies: &str,
-    body: &str,
-) -> axum::response::Response {
-    struct Separately;
-    impl hyscribe_model::hooks::Dispatch for Separately {
-        fn attached(&self, hook: &str) -> bool {
-            hook == "image_edit_thumbnails_separately"
-        }
-        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
-            Value::Bool(true)
-        }
-        fn action(&self, _: &str, _: &[Value]) {}
-    }
-    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Separately);
-    hyscribe_model::hooks::within(Some(dispatch), sent(site, cookies, body)).await
+/// `future` while a filter turns the editor's thumbnail settings on.
+pub(crate) async fn within_separately<T>(future: impl Future<Output = T>) -> T {
+    let on = [("image_edit_thumbnails_separately", Value::Bool(true))];
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> =
+        hyscribe_testkit::hooks::Recorder::new(&on, &[]);
+    hyscribe_model::hooks::within(Some(dispatch), future).await
 }
 
 /// Each save, scale and crop answers and leaves the files PHP's does.
@@ -576,4 +583,255 @@ async fn a_history_over_the_bound_is_not_ported() {
     let body = SAVE.replace("%5B%7B%22r%22%3A-90%7D%5D", &long);
     assert_eq!(sent(&site, &cookies, &body).await.status().as_u16(), 501);
     assert_eq!(listing(dir.path()), before);
+}
+
+/// Where a request is made: the attachment's state, SQL run over it, what
+/// is wrong with its file, and the site's own setup.
+struct Scene {
+    seed: Seed,
+    sql: &'static str,
+    /// What the attachment's file holds instead of the photo.
+    file: Option<Vec<u8>>,
+    separately: bool,
+    uploads: bool,
+    /// The largest image file loaded, where it is held to less.
+    bytes: Option<u64>,
+    /// Whether the attachment's file is in the uploads folder itself.
+    at_root: bool,
+    /// Whether the file is kept again where a name with a drive letter finds it.
+    drive: bool,
+}
+
+impl Scene {
+    fn with(mut self, sql: &'static str) -> Scene {
+        self.sql = sql;
+        self
+    }
+
+    fn of(seed: Seed) -> Scene {
+        Scene {
+            seed,
+            sql: "",
+            file: None,
+            separately: false,
+            uploads: true,
+            bytes: None,
+            at_root: false,
+            drive: false,
+        }
+    }
+
+    /// What `body` answers here: the status and the page, and the files
+    /// the request left.
+    async fn asked(&self, body: &str) -> (u16, String, bool) {
+        let _saves = SAVES.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let db = loaded().await;
+        as_role(&db, "administrator").await;
+        hyscribe_testkit::writes::run_sql(&db, seed_sql(self.seed))
+            .await
+            .unwrap();
+        if !self.sql.is_empty() {
+            let sql = self.sql.to_string();
+            hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+        }
+        let uploads = dir.path().join("uploads");
+        seed_files(self.seed, &uploads);
+        if let Some(bytes) = &self.file {
+            std::fs::write(uploads.join(month()).join("photo.jpg"), bytes).unwrap();
+        }
+        if self.drive {
+            let kept = uploads.join(month()).join("photo.jpg");
+            let (year, rest) = month()
+                .split_once('/')
+                .map(|(y, m)| (y.to_string(), m.to_string()))
+                .unwrap();
+            let there = uploads.join(format!("C:\\{year}")).join(rest);
+            std::fs::create_dir_all(&there).unwrap();
+            std::fs::copy(kept, there.join("photo.jpg")).unwrap();
+        }
+        let before = listing(&uploads);
+        let limits = hyscribe_config::ImageLimits {
+            bytes: self.bytes.unwrap_or(64 << 20),
+            ..hyscribe_config::ImageLimits::default()
+        };
+        let (site, cookies) = match self.uploads {
+            true => site_within(&db, dir.path(), false, limits).await,
+            false => site_without_uploads(&db, dir.path()).await,
+        };
+        let response = match self.separately {
+            true => within_separately(sent(&site, &cookies, body)).await,
+            false => sent(&site, &cookies, body).await,
+        };
+        let status = response.status().as_u16();
+        let page = crate::admin::tests::page_of(response).await;
+        (status, page, listing(&uploads) == before)
+    }
+}
+
+const NONCE: &str = "_ajax_nonce=%nonce:image_editor-9301%";
+
+/// A crop of the custom logo with the details `details`.
+fn cropping(details: &str) -> String {
+    format!(
+        "action=crop-image&id=9301&context=custom_logo&{details}&nonce=%nonce:image_editor-9301%"
+    )
+}
+
+const SQUARE: &str = "cropDetails[x1]=10&cropDetails[y1]=20&cropDetails[width]=200&cropDetails[height]=200&cropDetails[dst_width]=100&cropDetails[dst_height]=100";
+
+/// What PHP does and this does not, or does differently, is refused with a
+/// 501 before anything is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_not_ported_is_refused_and_writes_nothing() {
+    let save = format!(
+        "action=image-editor&postid=9301&do=save&target=all&history=%5B%7B%22r%22%3A90%7D%5D&{NONCE}"
+    );
+    let scale = format!(
+        "action=image-editor&postid=9301&do=scale&fwidth=320&fheight=240&target=thumbnail&{NONCE}"
+    );
+    let list =
+        format!("action=image-editor&postid=9301&do=save&target=all&history%5B%5D=1&{NONCE}");
+    let mut bare = Scene::of(Seed::Plain);
+    bare.uploads = false;
+    let mut apart = Scene::of(Seed::Plain);
+    apart.separately = true;
+    let mut serialised = Scene::of(Seed::Plain);
+    serialised.sql = "UPDATE wp_postmeta SET meta_value = 'a:0:{}' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'";
+    // The same file of the uploads, named as no file of the uploads is.
+    let outside = |sql: &'static str, drive: bool| {
+        let mut scene = Scene::of(Seed::Plain).with(sql);
+        scene.drive = drive;
+        scene
+    };
+    let (empty, absolute, drive) = (
+        outside(
+            "UPDATE wp_postmeta SET meta_value = '' WHERE post_id = 9301 AND meta_key = '_wp_attached_file'",
+            false,
+        ),
+        outside(
+            "UPDATE wp_postmeta SET meta_value = CONCAT('/', meta_value) WHERE post_id = 9301 AND meta_key = '_wp_attached_file'",
+            false,
+        ),
+        outside(
+            "UPDATE wp_postmeta SET meta_value = CONCAT('C:\\\\', meta_value) WHERE post_id = 9301 AND meta_key = '_wp_attached_file'",
+            true,
+        ),
+    );
+    let beside = cropping(
+        "cropDetails[x1]=9999&cropDetails[y1]=0&cropDetails[width]=200&cropDetails[height]=200&cropDetails[dst_width]=0&cropDetails[dst_height]=0",
+    );
+    for (scene, body, why) in [
+        (&bare, &save, "a save with no uploads"),
+        (&bare, &cropping(SQUARE), "a crop with no uploads"),
+        (&Scene::of(Seed::Plain), &list, "a history that is a list"),
+        (&apart, &scale, "a scale of the thumbnail alone"),
+        (&Scene::of(Seed::BadSizes), &save, "sizes that are no list"),
+        (&serialised, &save, "a file that is no text"),
+        (&empty, &save, "a file that is empty"),
+        (&absolute, &save, "a file by an absolute path"),
+        (&drive, &save, "a file on a drive"),
+        (
+            &Scene::of(Seed::Plain),
+            &cropping("cropDetails=x"),
+            "details that are no list",
+        ),
+        (
+            &Scene::of(Seed::Plain),
+            &cropping("cropDetails[x1]=1"),
+            "details with sides missing",
+        ),
+        (
+            &Scene::of(Seed::Plain),
+            &beside,
+            "a selection beside the image with no size asked for",
+        ),
+    ] {
+        let (status, _, untouched) = scene.asked(body).await;
+        assert_eq!(status, 501, "{why}");
+        assert!(untouched, "{why}");
+    }
+}
+
+/// Saves the oracle does not record, over rows that are not the usual ones,
+/// answer as the rows say.
+#[tokio::test(flavor = "multi_thread")]
+async fn saves_over_unusual_rows_are_made() {
+    let save = |target: &str| {
+        format!(
+            "action=image-editor&postid=9301&do=save&target={target}&history=%5B%7B%22r%22%3A90%7D%5D&{NONCE}"
+        )
+    };
+    // Metadata with no sizes gets them, and backups of the files it has.
+    for seed in [Seed::NoSizes, Seed::SameBackup] {
+        let (status, page, _) = Scene::of(seed).asked(&save("all")).await;
+        assert_eq!(status, 200, "{seed:?}");
+        assert!(page.contains("\"msg\":\"Image saved\""), "{page}");
+    }
+    // A target is read as its letters, digits, underscores and hyphens.
+    let (status, page, _) = Scene::of(Seed::Plain).asked(&save("al_l-%21")).await;
+    assert_eq!(status, 200);
+    assert!(page.contains("Image saved"), "{page}");
+    // A thumbnail the metadata does not have is the picture at a width and height.
+    let mut tiny = Scene::of(Seed::NoThumbnail);
+    tiny.separately = true;
+    let crop = encoded("[{\"c\":{\"x\":0,\"y\":0,\"w\":100,\"h\":80,\"r\":1}}]");
+    let body =
+        format!("action=image-editor&postid=9301&do=save&target=thumbnail&history={crop}&{NONCE}");
+    let (status, page, _) = tiny.asked(&body).await;
+    assert_eq!(status, 200);
+    assert!(page.contains(".jpg?w=128&h=128"), "{page}");
+    // An image over the byte limit cannot be loaded, so it is not saved.
+    let mut big = Scene::of(Seed::Plain);
+    big.bytes = Some(1000);
+    let (status, page, _) = big.asked(&save("all")).await;
+    assert_eq!(status, 200);
+    assert!(page.contains("Unable to create new image."), "{page}");
+    // A file that is no image is not loaded: a crop says so, and a save is not ported.
+    let mut text = Scene::of(Seed::Plain);
+    text.file = Some(b"not an image".to_vec());
+    assert_eq!(text.asked(&save("all")).await.0, 501);
+    let (status, page, _) = text.asked(&cropping(SQUARE)).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        page,
+        r#"{"success":false,"data":{"message":"Image could not be processed."}}"#
+    );
+    // A file in the uploads folder itself is cropped beside it.
+    let mut root = Scene::of(Seed::Plain);
+    root.at_root = true;
+    let (status, page, _) = root.asked(&cropping(SQUARE)).await;
+    assert_eq!(status, 200);
+    assert!(page.contains(r#""filename":"cropped-photo.jpg""#), "{page}");
+    // A parent with no title names the crop after its file.
+    let mut untitled = Scene::of(Seed::Plain);
+    untitled.sql = "UPDATE wp_posts SET post_title = '' WHERE ID = 9301";
+    let (status, page, _) = untitled.asked(&cropping(SQUARE)).await;
+    assert_eq!(status, 200);
+    assert!(page.contains(r#""title":"cropped-photo.jpg""#), "{page}");
+}
+
+/// The editor's thumbnail settings need the thumbnail the metadata names.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_thumbnail_settings_need_a_thumbnail_to_show() {
+    let panel = format!("action=image-editor&postid=9301&{NONCE}");
+    let no_file = "DELETE FROM wp_postmeta WHERE post_id = 9301 AND meta_key = '_wp_attached_file';\nUPDATE wp_posts SET guid = '' WHERE ID = 9301;";
+    for (seed, sql, shown) in [
+        (Seed::Plain, "", true),
+        (Seed::NoSizes, "", false),
+        (Seed::BadSizes, "", false),
+        (Seed::NoThumbnail, "", false),
+        (Seed::BlankThumbnail, "", true),
+        (Seed::Plain, no_file, false),
+    ] {
+        let mut scene = Scene::of(seed).with(sql);
+        scene.separately = true;
+        let (status, page, _) = scene.asked(&panel).await;
+        assert_eq!(status, 200, "{seed:?}");
+        assert_eq!(
+            page.contains("Thumbnail Settings"),
+            shown,
+            "{seed:?} {page}"
+        );
+    }
 }

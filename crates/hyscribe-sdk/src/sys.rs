@@ -2429,6 +2429,37 @@ pub mod uploads {
         })
     }
 
+    /// The bytes kept at `folder` as the name gives, as the host keeps them.
+    pub fn sideload(
+        folder: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<Result<String, String>, SdkError> {
+        let call = format!("sideload {folder} {name} {}", bytes.len());
+        live("uploads.sideload", |state| {
+            state.placed.push(call);
+            Ok(format!(
+                "{{\"file\":\"{folder}/{name}\",\"url\":\"/{folder}/{name}\",\"type\":\"text\\/plain\"}}"
+            ))
+        })
+    }
+
+    pub fn put_file(path: &str, bytes: &[u8]) -> Result<bool, SdkError> {
+        let call = format!("put {path} {}", bytes.len());
+        live("uploads.put-file", |state| {
+            state.placed.push(call);
+            true
+        })
+    }
+
+    pub fn delete_file(path: &str) -> Result<bool, SdkError> {
+        let call = format!("delete {path}");
+        live("uploads.delete-file", |state| {
+            state.placed.push(call);
+            true
+        })
+    }
+
     /// The attachment's ID is its call's place in `State::placed`.
     pub fn media_handle_upload(
         tmp_name: &str,
@@ -2582,6 +2613,10 @@ pub mod comments {
 
     pub fn new(commentdata: &str) -> Result<Result<u64, String>, SdkError> {
         kept(format!("new {commentdata}")).map(Ok)
+    }
+
+    pub fn set_status(id: u64, status: &str) -> Result<bool, SdkError> {
+        kept(format!("status {id} {status}")).map(|_| true)
     }
 }
 

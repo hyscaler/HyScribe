@@ -39,7 +39,7 @@ fn mime_types() -> &'static [(String, String)] {
 
 /// `get_allowed_mime_types()` for a user who may or may not post
 /// unfiltered HTML: no `swf` or `exe`, and `htm|html` and `js` only with it.
-fn allowed(unfiltered_html: bool) -> impl Iterator<Item = &'static (String, String)> {
+fn allowed(unfiltered_html: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
     mime_types()
         .iter()
         .filter(move |(pattern, _)| match pattern.as_str() {
@@ -47,21 +47,30 @@ fn allowed(unfiltered_html: bool) -> impl Iterator<Item = &'static (String, Stri
             "htm|html" | "js" => unfiltered_html,
             _ => true,
         })
+        .map(|(pattern, mime)| (pattern.as_str(), mime.as_str()))
+}
+
+/// A table of extension patterns and their types, as `upload_mimes` leaves it.
+pub type Mimes = Vec<(&'static str, &'static str)>;
+
+/// `get_allowed_mime_types()` before `upload_mimes`: each extension pattern
+/// and its type, in WordPress's order.
+pub fn allowed_mimes(unfiltered_html: bool) -> Mimes {
+    allowed(unfiltered_html).collect()
 }
 
 /// The first of `types` whose pattern ends `filename` after a dot, any
 /// case: the extension as written, and the type.
 fn check<'a>(
     filename: &str,
-    mut types: impl Iterator<Item = &'a (String, String)>,
+    mut types: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> Option<(String, &'a str)> {
     types.find_map(|(pattern, mime)| {
         pattern.split('|').find_map(|ext| {
             let at = filename.len().checked_sub(ext.len() + 1)?;
             let suffix = filename.get(at..)?;
             let (dot, written) = suffix.split_at_checked(1)?;
-            (dot == "." && written.eq_ignore_ascii_case(ext))
-                .then(|| (written.to_string(), mime.as_str()))
+            (dot == "." && written.eq_ignore_ascii_case(ext)).then(|| (written.to_string(), mime))
         })
     })
 }
@@ -127,8 +136,19 @@ pub fn wp_check_filetype_and_ext(
     filename: &str,
     unfiltered_html: bool,
 ) -> Result<Checked, Unported> {
+    wp_check_filetype_and_ext_in(bytes, filename, &allowed_mimes(unfiltered_html))
+}
+
+/// [`wp_check_filetype_and_ext`] over the table `mimes`, the allowed types
+/// as `upload_mimes` leaves them.
+pub fn wp_check_filetype_and_ext_in(
+    bytes: &[u8],
+    filename: &str,
+    mimes: &[(&'static str, &'static str)],
+) -> Result<Checked, Unported> {
+    let named = |name: &str| check(name, mimes.iter().copied());
     let mut checked = Checked {
-        ext_type: wp_check_filetype(filename, unfiltered_html),
+        ext_type: named(filename),
         proper_filename: None,
     };
     let Some((ext, kind)) = checked.ext_type.clone() else {
@@ -151,7 +171,7 @@ pub fn wp_check_filetype_and_ext(
         };
         let stem = filename.rsplit_once('.').map_or(filename, |(stem, _)| stem);
         let renamed = format!("{stem}.{ext}");
-        checked.ext_type = wp_check_filetype(&renamed, unfiltered_html);
+        checked.ext_type = named(&renamed);
         checked.proper_filename = (renamed != filename).then_some(renamed);
         return Ok(checked);
     }
@@ -215,8 +235,11 @@ pub fn sanitize_file_name(filename: &[u8], unfiltered_html: bool) -> String {
     }
     let mut name = out.trim_matches(['.', '-', '_']).to_string();
     if !name.contains('.')
-        && let Some((ext, _)) =
-            check(&format!("test.{name}"), mime_types().iter()).filter(|(ext, _)| *ext == name)
+        && let Some((ext, _)) = check(
+            &format!("test.{name}"),
+            mime_types().iter().map(|(p, m)| (p.as_str(), m.as_str())),
+        )
+        .filter(|(ext, _)| *ext == name)
     {
         name = format!("unnamed-file.{ext}");
     }

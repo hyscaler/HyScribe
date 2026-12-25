@@ -67,6 +67,9 @@ mod position;
 pub mod post;
 mod query_loop;
 mod query_pagination;
+#[cfg(test)]
+#[path = "tests/recorder.rs"]
+mod recorder;
 pub mod registry;
 pub mod rest;
 pub mod rewrite_rules;

@@ -126,7 +126,11 @@ impl Renderer<'_> {
             }
             value
         };
-        let filtered = publishing(global, || {
+        let in_the_content = crate::global::Global {
+            in_the_content: true,
+            ..global
+        };
+        let filtered = publishing(in_the_content, || {
             hooks::apply_filters_core("the_content", content.to_vec(), &mut run)
         });
         // `_restore_wpautop_hook()` puts wpautop() back last, for the content after.
@@ -303,15 +307,16 @@ pub(crate) fn get_the_content(renderer: &Renderer<'_>, post: &Post, more_link: b
         label
     };
     let link = renderer_permalink(renderer, post);
-    [
-        &teaser[..],
-        b" <a href=\"",
+    let element = [
+        &b" <a href=\""[..],
         &link,
         format!("#more-{}\" class=\"more-link\">", post.id).as_bytes(),
         &link_text,
         b"</a>",
     ]
-    .concat()
+    .concat();
+    let element = hooks::apply_filters("the_content_more_link", element, &[&link_text]);
+    [&teaser[..], &element].concat()
 }
 
 /// A part of `content` without `core/more` block delimiters, which
@@ -460,7 +465,7 @@ fn raw_referer(request: &Request) -> Option<&[u8]> {
         .filter(|referer| !is_empty_string(referer)))
 }
 
-/// `get_the_password_form()` in a block theme: the form, with the message
+/// `get_the_password_form()`: the form, with the message
 /// of a wrong password when the visitor comes back to the post's own
 /// address with a password cookie that did not open it.
 pub(crate) fn password_form(renderer: &Renderer<'_>, post: &Post) -> Vec<u8> {
@@ -501,11 +506,21 @@ pub(crate) fn password_form(renderer: &Renderer<'_>, post: &Post) -> Vec<u8> {
         Default::default()
     };
     let redirect = esc_attr(&permalink);
+    // Only a block theme's button is a block button.
+    let (open, button_class, close) = if site.block_theme() {
+        (
+            "<span class=\"wp-block-button\">",
+            " class=\"wp-block-button__link wp-element-button\"",
+            "</span>",
+        )
+    } else {
+        ("", "", "")
+    };
     let form = format!(
         "<form action=\"{}\" class=\"post-password-form{class}\" method=\"post\"><input type=\"hidden\" name=\"redirect_to\" value=\"{redirect}\" />{invalid}\n\
          \t<p>This content is password-protected. To view it, please enter the password below.</p>\n\
          \t<p><label for=\"pwbox-{id}\">Password: <input name=\"post_password\" id=\"pwbox-{id}\" type=\"password\" spellcheck=\"false\" required size=\"20\"{aria} /></label> \
-         <span class=\"wp-block-button\"><input type=\"submit\" name=\"Submit\" class=\"wp-block-button__link wp-element-button\" value=\"Enter\" /></span></p></form>\n\t",
+         {open}<input type=\"submit\" name=\"Submit\"{button_class} value=\"Enter\" />{close}</p></form>\n\t",
         String::from_utf8_lossy(&action)
     );
     let form = hooks::apply_filters_among_with(

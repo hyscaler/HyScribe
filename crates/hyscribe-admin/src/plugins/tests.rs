@@ -225,13 +225,18 @@ fn args_are_those_the_port_takes() {
         Some(FATAL)
     );
     assert_eq!(notice(""), None);
+    // A deletion's redirect: the plugin was active, or how many went.
+    assert_eq!(notice("error=true&main=true"), Some(NOT_WHILE_ACTIVE));
+    assert_eq!(notice("error=true"), Some(FATAL));
+    assert_eq!(notice("deleted=1"), Some(DELETED));
+    assert_eq!(notice("deleted=2"), Some(DELETED_MANY));
+    assert_eq!(notice("deleted=1&activate=1"), Some(DELETED));
     for query in [
         "paged=2",
         "s=x",
         "orderby=name",
         "error=resuming",
         "charsout=3",
-        "deleted=1",
         "a[]=1",
     ] {
         assert_eq!(parsed(query), None, "{query}");
@@ -580,5 +585,57 @@ fn a_pending_theme_lists_what_it_asks_for() {
         shown
             .contains("<p>Limits: up to 100 ms a call, 250 ms a request and 16 MiB of memory.</p>"),
         "{shown}"
+    );
+}
+
+/// Where the site lets its administrators update extensions, an offered
+/// version is updated from the row, with the update's own nonce; where it
+/// does not, the row names the command.
+#[test]
+fn an_offered_update_is_made_from_the_row_where_it_may_be() {
+    let row = |role: &'static str| {
+        let uri = "/hs-admin/plugins";
+        let canonical = format!("{SITE}{uri}");
+        let request = request(&canonical, uri, &BROWSER);
+        let plugin = Plugin {
+            update: Some(Update::Offer("0.2.0".into())),
+            ..installed()
+        };
+        let args = Args::parse("").unwrap();
+        let Some(Answer::Page(page)) = plugins(&Role(role), &request, (&[plugin], false), &args)
+        else {
+            panic!("{role}");
+        };
+        page
+    };
+    let on = row("x30on:administrator");
+    let link = "<a href=\"update?action=upgrade-plugin&amp;plugin=hyscribe-test%2Fhyscribe-test.php&amp;_wpnonce=";
+    let tail = on.split_once(link).expect(&on).1;
+    assert!(
+        tail.contains(
+            "\" class=\"update-link\" aria-label=\"Update HyScribe Test now\">update now</a>.</p>"
+        ),
+        "{tail}"
+    );
+    assert!(!on.contains("hyscribe plugin update"));
+    // Where it may update it may delete: the row's link carries the bulk nonce.
+    let delete = "<a href=\"plugins?action=delete-selected&amp;checked";
+    let after = on.split_once(delete).expect(&on).1;
+    let end = "plugin_status=all&amp;paged=1&amp;s&amp;_wpnonce=%nonce:bulk-plugins%\"";
+    assert!(after.contains(end), "{after}");
+    assert!(
+        after.contains("hyscribe-test%2Fhyscribe-test.php"),
+        "{after}"
+    );
+    let off = row("administrator");
+    assert!(!off.contains("update-link"));
+    assert!(off.contains(
+        "Install it on the server with <code>hyscribe plugin update hyscribe-test</code>."
+    ));
+    // The nonce is the update's own, of this plugin's file.
+    let nonce = tail.split('"').next().unwrap();
+    assert_eq!(
+        nonce,
+        "%nonce:upgrade-plugin_hyscribe-test/hyscribe-test.php%"
     );
 }

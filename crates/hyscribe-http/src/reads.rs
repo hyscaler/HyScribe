@@ -241,7 +241,15 @@ impl RenderSite for Reads<'_> {
 
     fn theme_supports(&self, feature: &str) -> bool {
         let running = self.site.running.as_ref();
-        running.is_some_and(|running| running.theme.theme_support(feature) != Value::Bool(false))
+        running.is_some_and(|running| running.theme.current_theme_supports(feature))
+    }
+
+    fn content_width(&self) -> i64 {
+        self.extension_theme().map_or(0, Theme::content_width)
+    }
+
+    fn block_theme(&self) -> bool {
+        !self.extension_theme().is_some_and(Theme::is_classic)
     }
 
     fn oembed_cache(&self) -> Option<&hyscribe_render::site::OembedCache> {

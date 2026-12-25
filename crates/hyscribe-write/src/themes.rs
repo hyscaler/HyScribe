@@ -11,6 +11,7 @@ use hyscribe_db::Write;
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value};
 
+use crate::actions::{do_action, do_action_between};
 use crate::options::{Autoload, add_option, delete_option, get_option, stored, update_option};
 use crate::{Error, now};
 
@@ -268,7 +269,22 @@ pub async fn switch_theme(
     delete_pattern_caches(write, &[stylesheet, old]).await?;
     set_autoload(write, &mods_option(old), false).await?;
     set_autoload(write, &mods_option(stylesheet), stylesheet != old).await?;
+    // `do_action( 'switch_theme', $new_name, $new_theme, $old_theme )`.
+    let args = vec![
+        text_value(name),
+        theme_value(stylesheet, name),
+        theme_value(old, old_name),
+    ];
+    do_action(write, "switch_theme", args);
     Ok(())
+}
+
+/// A `WP_Theme` as an extension is handed one: its stylesheet and name.
+fn theme_value(stylesheet: &str, name: &str) -> Value {
+    Value::Array(vec![
+        (key("stylesheet"), text_value(stylesheet)),
+        (key("name"), text_value(name)),
+    ])
 }
 
 fn text_value(text: &str) -> Value {
@@ -744,17 +760,28 @@ fn map_nav_menu_locations(
 /// What `check_theme_switched()` does on the next load once a theme was
 /// switched to the active theme `stylesheet` (named `name`), which
 /// registered `registered`: `after_switch_theme`'s menus and widgets
-/// carried over. False when no theme was switched; otherwise the caller
-/// flushes the rewrite rules, then calls [`theme_switch_done`].
+/// carried over, around the extensions' callbacks on the action, handed the
+/// old theme, whose name is `old_name` when the site has that theme. False
+/// when no theme was switched; otherwise the caller flushes the rewrite
+/// rules, then calls [`theme_switch_done`].
 pub async fn after_switch_theme(
     write: &mut Write<'_>,
     stylesheet: &str,
     name: &str,
     registered: Registered<'_>,
+    old_name: Option<&str>,
 ) -> Result<bool, Error> {
-    if get_option(write, "theme_switched").await?.is_empty() {
+    let old = get_option(write, "theme_switched").await?;
+    if old.is_empty() {
         return Ok(false);
     }
+    let old = text(&old.to_php_string());
+    let args = vec![
+        text_value(old_name.unwrap_or(&old)),
+        theme_value(&old, old_name.unwrap_or(&old)),
+    ];
+    // Core's `_wp_menus_changed()` and `_wp_sidebars_changed()` run at 10.
+    do_action_between(write, "after_switch_theme", args.clone(), (i32::MIN, 9));
     let keys = |ids: &[String]| -> Vec<Key> {
         ids.iter()
             .map(|id| Key::from_php_string(id.as_bytes().to_vec()))
@@ -778,6 +805,7 @@ pub async fn after_switch_theme(
         )
         .await?;
     }
+    do_action_between(write, "after_switch_theme", args, (10, i32::MAX));
     Ok(true)
 }
 

@@ -3,7 +3,10 @@
 //! The archives block, `render_block_core_archives()`, over
 //! `wp_get_archives()`.
 
+use std::any::Any;
+
 use hyscribe_kses::{esc_attr, esc_url, strip_tags};
+use hyscribe_model::hooks::{apply_filters_among, has_filter};
 use hyscribe_model::{DateCount, OrderBy, Period, PostQuery};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
@@ -113,33 +116,63 @@ impl Renderer<'_> {
         format: Format,
         show_post_count: bool,
     ) -> Vec<u8> {
-        let site = self.context.site;
-        let option = |name| site.option(name).unwrap_or_default();
-        let period = match kind {
-            b"yearly" => Period::Year,
-            b"monthly" | b"" => Period::Month,
-            b"daily" => Period::Day,
-            b"weekly" => Period::Week(Value::String(option("start_of_week")).to_int()),
-            b"postbypost" | b"alpha" => {
-                let current = self.context.request.post;
-                return post_links(site, current, kind == b"alpha", format);
-            }
-            _ => return Vec::new(),
-        };
         let request = self.context.request;
         let var = |name| {
             request
                 .vars
                 .get_str(name)
                 .map_or(0, hyscribe_phpser::absint)
+                .to_string()
+                .into_bytes()
         };
-        let (year, month, day, week) = (var("year"), var("monthnum"), var("day"), var("w"));
+        let args = ArchiveArgs {
+            kind: kind.to_vec(),
+            format,
+            format_name: format.name(b"").to_vec(),
+            before: Vec::new(),
+            after: Vec::new(),
+            show_post_count,
+            ascending: false,
+            limit: None,
+            year: var("year"),
+            monthnum: var("monthnum"),
+            day: var("day"),
+            week: var("w"),
+            // `get_the_ID()`: the post of the loop the block is in.
+            current: self.context.post_id.or(request.post),
+        };
+        self.archive_links_with(&args)
+    }
+
+    /// `wp_get_archives( $args )` of posts, `echo` aside.
+    pub(crate) fn archive_links_with(&self, args: &ArchiveArgs) -> Vec<u8> {
+        let site = self.context.site;
+        let option = |name| site.option(name).unwrap_or_default();
+        let kind = args.kind.as_slice();
+        let period = match kind {
+            b"yearly" => Period::Year,
+            b"monthly" | b"" => Period::Month,
+            b"daily" => Period::Day,
+            b"weekly" => Period::Week(Value::String(option("start_of_week")).to_int()),
+            b"postbypost" | b"alpha" => {
+                return post_links(site, args.current, kind == b"alpha", args);
+            }
+            _ => return Vec::new(),
+        };
+        let request = self.context.request;
+        let archive = request.archive.is_some();
         let date_format = String::from_utf8_lossy(&option("date_format")).into_owned();
         let zone = self.context.zone();
         let home = site.home_url();
         let mut last_week = None;
         let mut out = Vec::new();
-        for count in site.date_counts(period) {
+        let mut counts = site.date_counts(period);
+        if args.ascending {
+            counts.reverse();
+        }
+        counts.truncate(args.limit.unwrap_or(usize::MAX));
+        let same = |wanted: &[u8], value: u64| wanted == value.to_string().as_bytes();
+        for count in counts {
             let DateCount {
                 year: y,
                 month: m,
@@ -148,14 +181,18 @@ impl Renderer<'_> {
                 posts,
             } = count;
             let (link, text, selected) = match period {
-                Period::Year => (date_archive_link(site, y, None), y.to_string(), year == y),
+                Period::Year => (
+                    date_archive_link(site, y, None),
+                    y.to_string(),
+                    same(&args.year, y),
+                ),
                 Period::Month => {
                     let first = format!("{y:04}-{m:02}-01 00:00:00");
                     let name = date::format("F", &first, zone);
                     (
                         date_archive_link(site, y, Some((m, None))),
                         format!("{name} {y}"),
-                        year == y && month == m,
+                        same(&args.year, y) && same(&args.monthnum, m),
                     )
                 }
                 Period::Day => {
@@ -163,7 +200,7 @@ impl Renderer<'_> {
                     (
                         date_archive_link(site, y, Some((m, Some(d)))),
                         date::format(&date_format, &stored, zone),
-                        year == y && month == m && day == d,
+                        same(&args.year, y) && same(&args.monthnum, m) && same(&args.day, d),
                     )
                 }
                 Period::Week(start) => {
@@ -180,26 +217,47 @@ impl Renderer<'_> {
                     (
                         [&home[..], format!("/?m={y}&w={w}").as_bytes()].concat(),
                         format!("{}&#8211;{}", local(start), local(end)),
-                        year == y && week == w,
+                        same(&args.year, y) && same(&args.week, w),
                     )
                 }
             };
-            let after = if show_post_count {
-                format!("&nbsp;({posts})")
+            let after = if args.show_post_count {
+                [format!("&nbsp;({posts})").as_bytes(), &args.after].concat()
             } else {
-                String::new()
+                args.after.clone()
             };
-            let selected = request.archive.is_some() && selected;
+            let selected = archive && selected;
             out.extend(archives_link(
                 &link,
                 text.as_bytes(),
-                format,
-                &after,
+                (args.format, &args.format_name, &args.before, &after),
                 selected,
             ));
         }
         out
     }
+}
+
+/// `wp_get_archives()`'s arguments of posts, as `wp_parse_args()` leaves
+/// them: `limit` as the rows it keeps, and the `year`, `monthnum`, `day`
+/// and `w` that decide which link is the current one, as strings.
+pub(crate) struct ArchiveArgs {
+    pub(crate) kind: Vec<u8>,
+    pub(crate) format: Format,
+    /// `format` as it was given, which a filter is handed.
+    pub(crate) format_name: Vec<u8>,
+    pub(crate) before: Vec<u8>,
+    pub(crate) after: Vec<u8>,
+    pub(crate) show_post_count: bool,
+    /// `order` is `ASC`.
+    pub(crate) ascending: bool,
+    pub(crate) limit: Option<usize>,
+    pub(crate) year: Vec<u8>,
+    pub(crate) monthnum: Vec<u8>,
+    pub(crate) day: Vec<u8>,
+    pub(crate) week: Vec<u8>,
+    /// `get_the_ID()`, which the `postbypost` and `alpha` lists mark.
+    pub(crate) current: Option<u64>,
 }
 
 /// `get_weekstartend()` of the day `year`-`month`-`day`: the Unix times
@@ -219,7 +277,7 @@ fn week_start_end(year: u64, month: u64, day: u64, start: i64) -> (i64, i64) {
 
 /// The `postbypost` and `alpha` lists: published posts newest first, or
 /// by title, the global post's marked current.
-fn post_links(site: &dyn Site, current: Option<u64>, alpha: bool, format: Format) -> Vec<u8> {
+fn post_links(site: &dyn Site, current: Option<u64>, alpha: bool, args: &ArchiveArgs) -> Vec<u8> {
     let order = if alpha {
         vec![(OrderBy::Title, true)]
     } else {
@@ -228,7 +286,9 @@ fn post_links(site: &dyn Site, current: Option<u64>, alpha: bool, format: Format
     let query = PostQuery {
         post_types: vec!["post".into()],
         order,
-        limit: u32::MAX,
+        limit: args
+            .limit
+            .map_or(u32::MAX, |n| u32::try_from(n).unwrap_or(u32::MAX)),
         ..PostQuery::default()
     };
     let posts = site.query(&query);
@@ -242,7 +302,12 @@ fn post_links(site: &dyn Site, current: Option<u64>, alpha: bool, format: Format
                 strip_tags(&title_filters(&post.title))
             };
             let selected = current == Some(post.id);
-            archives_link(&permalink(site, post), &text, format, "", selected)
+            archives_link(
+                &permalink(site, post),
+                &text,
+                (args.format, &args.format_name, &args.before, &args.after),
+                selected,
+            )
         })
         .collect()
 }
@@ -260,31 +325,127 @@ pub(crate) fn dropdown_script(site: &dyn Site, script: &str, source: &str, id: &
 }
 
 /// The formats of [`archives_link`].
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Format {
     Html,
     Option,
+    Link,
+    Custom,
 }
 
-/// `get_archives_link()`.
-fn archives_link(url: &[u8], text: &[u8], format: Format, after: &str, selected: bool) -> Vec<u8> {
-    let text = String::from_utf8_lossy(&wptexturize(text, &CORE_SHORTCODE_TAGS)).into_owned();
-    let url = String::from_utf8_lossy(&esc_url(url)).into_owned();
-    match format {
-        Format::Option => {
-            let selected = if selected { " selected='selected'" } else { "" };
-            format!("\t<option value='{url}'{selected}> {text} {after}</option>\n")
-        }
-        Format::Html => {
-            let current = if selected {
-                " aria-current=\"page\""
-            } else {
-                ""
-            };
-            format!("\t<li><a href='{url}'{current}>{text}</a>{after}</li>\n")
+impl Format {
+    /// `$format` as a string: `link`, `option` and `html`, any other being
+    /// custom.
+    pub(crate) fn of(name: &[u8]) -> Format {
+        match name {
+            b"link" => Format::Link,
+            b"option" => Format::Option,
+            b"html" => Format::Html,
+            _ => Format::Custom,
         }
     }
-    .into_bytes()
+
+    fn name(self, given: &[u8]) -> &[u8] {
+        match self {
+            Format::Link => b"link",
+            Format::Option => b"option",
+            Format::Html => b"html",
+            Format::Custom => given,
+        }
+    }
+}
+
+/// `get_archives_link( $url, $text, $format, $before, $after, $selected )`.
+fn archives_link(
+    url: &[u8],
+    text: &[u8],
+    (format, name, before, after): (Format, &[u8], &[u8], &[u8]),
+    selected: bool,
+) -> Vec<u8> {
+    let text = wptexturize(text, &CORE_SHORTCODE_TAGS);
+    let url = esc_url(url);
+    let current: &[u8] = if selected {
+        b" aria-current=\"page\""
+    } else {
+        b""
+    };
+    let link = match format {
+        Format::Link => [
+            &b"\t<link rel='archives' title='"[..],
+            esc_attr(&text).as_bytes(),
+            b"' href='",
+            &url,
+            b"' />\n",
+        ]
+        .concat(),
+        Format::Option => {
+            let chosen: &[u8] = if selected {
+                b" selected='selected'"
+            } else {
+                b""
+            };
+            [
+                &b"\t<option value='"[..],
+                &url,
+                b"'",
+                chosen,
+                b">",
+                before,
+                b" ",
+                &text,
+                b" ",
+                after,
+                b"</option>\n",
+            ]
+            .concat()
+        }
+        Format::Html => [
+            &b"\t<li>"[..],
+            before,
+            b"<a href='",
+            &url,
+            b"'",
+            current,
+            b">",
+            &text,
+            b"</a>",
+            after,
+            b"</li>\n",
+        ]
+        .concat(),
+        Format::Custom => [
+            &b"\t"[..],
+            before,
+            b"<a href='",
+            &url,
+            b"'",
+            current,
+            b">",
+            &text,
+            b"</a>",
+            after,
+            b"\n",
+        ]
+        .concat(),
+    };
+    if !has_filter("get_archives_link") {
+        return link;
+    }
+    let handed: [&dyn Any; 6] = [
+        &Value::String(url),
+        &Value::String(text),
+        &Value::String(name.to_vec()),
+        &Value::String(before.to_vec()),
+        &Value::String(after.to_vec()),
+        &selected,
+    ];
+    apply_filters_among(
+        "get_archives_link",
+        Value::String(link),
+        &handed,
+        Vec::new(),
+    )
+    .to_php_string()
 }
 
 #[cfg(test)]

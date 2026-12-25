@@ -16,7 +16,13 @@ pub fn esc_url(url: &[u8]) -> Vec<u8> {
 /// `esc_url_raw( $url )`: the database context, which leaves `&` and `'`
 /// as they are.
 pub fn esc_url_raw(url: &[u8]) -> Vec<u8> {
-    clean_url(url, &ALLOWED_PROTOCOLS, false)
+    esc_url_raw_protocols(url, &ALLOWED_PROTOCOLS)
+}
+
+/// `esc_url_raw( $url, $protocols )`: [`esc_url_raw`] with only `protocols`
+/// allowed.
+pub fn esc_url_raw_protocols(url: &[u8], protocols: &[&str]) -> Vec<u8> {
+    clean_url(url, protocols, false)
 }
 
 /// `esc_url( $url, $protocols )`: [`esc_url`] with only `protocols`

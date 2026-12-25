@@ -70,10 +70,11 @@ async fn an_answer_sends_the_headers_it_may() {
 #[tokio::test]
 async fn a_redirect_stays_on_the_site() {
     let site = oracle_site().await;
-    let to = |location: &str, status| {
-        let answer = Answer::Redirect(location.into(), status, "HyScribe Test".into());
+    let sent = |location: &str, status, approved| {
+        let answer = Answer::Redirect(location.into(), status, "HyScribe Test".into(), approved);
         response(&site, answer, Vec::new(), &HeaderMap::new()).unwrap()
     };
+    let to = |location: &str, status| sent(location, status, false);
     let home = to("http://127.0.0.1:8081/ext-list.xml", 301);
     assert_eq!(home.status(), 301);
     let location = named(&home, "location").unwrap();
@@ -83,6 +84,19 @@ async fn a_redirect_stays_on_the_site() {
     assert_eq!(away.status(), 302);
     let admin = named(&away, "location").unwrap();
     assert_eq!(admin, "http://127.0.0.1:8081/hs-admin/");
+    // A location the extension's `[http] redirect_hosts` approved goes as
+    // `wp_redirect()` sends it, sanitized; the same unapproved goes to the admin.
+    let partner = "https://us1.partner.test/a b?c=d#e";
+    let approved = sent(partner, 302, true);
+    assert_eq!(
+        named(&approved, "location").unwrap(),
+        "https://us1.partner.test/a%20b?c=d#e"
+    );
+    let refused = sent(partner, 302, false);
+    assert_eq!(
+        named(&refused, "location").unwrap(),
+        "http://127.0.0.1:8081/hs-admin/"
+    );
     let empty = to("", 301);
     assert_eq!(empty.status(), 200);
     assert_eq!(named(&empty, "location"), None);

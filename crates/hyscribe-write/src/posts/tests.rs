@@ -1255,6 +1255,26 @@ async fn attachment_deletes_stop_as_php() {
     assert!(unported(absolute));
 }
 
+/// The core insert up to its filter serves a post and a page, and no other
+/// type of WordPress's.
+#[tokio::test]
+async fn the_core_insert_is_for_posts_and_pages() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let of = |post_type: &str| PostArgs {
+        post_type: post_type.into(),
+        title: b"A copy".to_vec(),
+        ..PostArgs::default()
+    };
+    for kept in ["post", "page"] {
+        let args = of(kept);
+        let ready = rolled_back(async |w, ctx| wp_insert_core_post_data(w, ctx, args).await);
+        assert!(ready.await.is_ok(), "{kept}");
+    }
+    let args = of("attachment");
+    let refused = rolled_back(async |w, ctx| wp_insert_core_post_data(w, ctx, args).await);
+    assert!(unported(refused.await.map(drop)));
+}
+
 /// An attachment is trashed only with `MEDIA_TRASH` and a Trash that is kept,
 /// and never by a forced delete.
 #[tokio::test]
@@ -1885,6 +1905,44 @@ async fn database_errors_end_every_function() {
         wp_delete_attachment(w, ctx, id, true).await.map(drop)
     };
     every_cut(attachment, deleting_file).await;
+    // An attachment the theme and the site name, and a menu item links to.
+    let named = async |w: &mut Write<'_>, ctx: &Context| {
+        let args = PostArgs {
+            title: b"A file".to_vec(),
+            mime_type: "image/png".into(),
+            ..PostArgs::default()
+        };
+        let id = wp_insert_attachment(w, ctx, args, "2026/05/a.png").await?;
+        let siteurl = crate::options::get_option(w, "siteurl")
+            .await?
+            .to_php_string();
+        let url = format!(
+            "{}/wp-content/uploads/2026/05/a.png",
+            String::from_utf8_lossy(&siteurl)
+        );
+        let mods = format!(
+            r#"a:5:{{s:11:"custom_logo";i:{id};s:12:"header_image";s:{n}:"{url}";s:17:"header_image_data";i:1;s:16:"background_image";s:{n}:"{url}";s:4:"more";i:1;}}"#,
+            n = url.len()
+        );
+        set(w, "theme_mods_twentytwentyfive", mods.as_bytes()).await?;
+        set(w, "site_logo", id.to_string().as_bytes()).await?;
+        let item = PostArgs {
+            post_type: "nav_menu_item".into(),
+            status: "publish".into(),
+            ..PostArgs::default()
+        };
+        let item = wp_insert_post(w, ctx, item).await?;
+        for (key, value) in [
+            ("_menu_item_object_id", id.to_string()),
+            ("_menu_item_type", "post_type".to_string()),
+            ("_menu_item_object", "attachment".to_string()),
+        ] {
+            let value = Value::String(value.into_bytes());
+            crate::options::add_metadata(w, Meta::Post, item, key, &value, true).await?;
+        }
+        Ok(id)
+    };
+    every_cut(named, deleting_file).await;
     let trashing_file = async |w: &mut Write<'_>, ctx: &Context, id| {
         let ctx = Context {
             constants: hyscribe_config::Constants {
@@ -1898,6 +1956,18 @@ async fn database_errors_end_every_function() {
         wp_delete_attachment(w, &ctx, id, false).await.map(drop)
     };
     every_cut(attachment, trashing_file).await;
+    let with_context = async |w: &mut Write<'_>, ctx: &Context, _| {
+        let args = PostArgs {
+            title: b"A logo".to_vec(),
+            mime_type: "image/png".into(),
+            context: b"custom-logo".to_vec(),
+            ..PostArgs::default()
+        };
+        wp_insert_attachment(w, ctx, args, "2026/05/a.png")
+            .await
+            .map(drop)
+    };
+    every_cut(none, with_context).await;
     every_cut(none, inserting(oracle_post("publish"))).await;
     every_cut(none, inserting(future_post())).await;
     every_cut(
@@ -2391,6 +2461,35 @@ async fn revisions_copy_footnotes_as_stored() {
         Some(b"x\\y".to_vec()),
     ];
     assert_eq!(copied.unwrap(), expected);
+}
+
+/// Restoring a revision gives its post the revision's text and footnotes,
+/// and a database error at any step comes back as one.
+#[tokio::test]
+async fn a_restored_revision_gives_back_its_footnotes() {
+    let ctx = admin();
+    let setup = async |w: &mut Write<'_>| {
+        let id = wp_insert_post(w, &ctx, oracle_post("publish"))
+            .await
+            .unwrap();
+        let meta = hyscribe_db::Meta::Post;
+        w.add_meta(meta, id, "footnotes", Some(b"one"))
+            .await
+            .unwrap();
+        wp_update_post(w, &ctx, id, &|args| args.title = b"Renamed".to_vec())
+            .await
+            .unwrap();
+        let revision = w.revision_ids(id).await.unwrap();
+        (id, revision.first().copied().unwrap())
+    };
+    crate::tests::fails_at_each_step(setup, async |w, (id, revision)| {
+        let restored = wp_restore_post_revision(w, &ctx, revision).await?;
+        assert_eq!(restored, id);
+        let notes = get_metadata(w, Meta::Post, id, "footnotes").await?;
+        assert_eq!(notes, [Value::String(b"one".to_vec())]);
+        Ok(())
+    })
+    .await;
 }
 
 /// The user `wp_delete_user()` takes with its posts, and the posts.
@@ -3251,4 +3350,14 @@ async fn the_current_time_is_the_site_s() {
     });
     let times = times.await.unwrap();
     assert_eq!(times, ["1970-01-01 00:00:00", "1970-01-01 02:00:00"]);
+}
+
+/// A read of the options that fails is the database's error.
+#[tokio::test]
+async fn a_failed_read_of_the_site_s_time_is_an_error() {
+    crate::tests::fails_at_each_step(
+        async |_| (),
+        async |w, ()| super::current_time(w, 0).await.map(drop),
+    )
+    .await;
 }

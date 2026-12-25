@@ -66,3 +66,39 @@ fn an_archive_of_no_queried_term_is_titled_archives() {
     let ours = archive_title(&archive, "", Zone::Utc, b"", true);
     assert_eq!(String::from_utf8_lossy(&ours), "Archives");
 }
+
+/// `get_the_archive_title_prefix` and `get_the_archive_title` of an
+/// extension: the prefix it answers heads the title in a `span`, an empty one
+/// leaves the title alone, and the title filter is handed the title as it was
+/// and the prefix; without `show_prefix` the extension is handed no prefix.
+#[test]
+fn an_extension_filters_the_prefix_and_the_title() {
+    use hyscribe_phpser::Value;
+
+    let term = Term {
+        id: 2,
+        name: "Foo".into(),
+        slug: "foo".into(),
+        ..Term::default()
+    };
+    let archive = Archive::Term(Taxonomy::Tag, Some(term));
+    let titled = |answers: &[(&str, Value)], show_prefix: bool| {
+        let (title, fired) = hyscribe_testkit::hooks::recorded(answers, || {
+            archive_title(&archive, "", Zone::Utc, b"", show_prefix)
+        });
+        (String::from_utf8(title).unwrap(), fired)
+    };
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let (title, fired) = titled(&[("get_the_archive_title_prefix", text("P:"))], true);
+    assert_eq!(title, "P: <span>Foo</span>");
+    assert_eq!(fired[1].0, "get_the_archive_title");
+    assert_eq!(fired[1].2, [text("Foo"), text("P:")]);
+    let (title, _) = titled(&[("get_the_archive_title_prefix", text(""))], true);
+    assert_eq!(title, "Foo");
+    let (title, fired) = titled(&[("get_the_archive_title", text("T"))], true);
+    assert_eq!(title, "T");
+    assert_eq!(fired[1].2, [text("Foo"), text("Tag:")]);
+    let (title, fired) = titled(&[], false);
+    assert_eq!(title, "Foo");
+    assert_eq!(fired[1].2, [text("Foo"), text("")]);
+}

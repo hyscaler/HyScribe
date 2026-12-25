@@ -118,6 +118,26 @@ fn trims_without_resizing() {
     assert_eq!(editor.image, grey(3, 2, &[2, 3, 4, 6, 7, 8]));
 }
 
+#[test]
+fn a_selection_beside_the_image_is_a_canvas_of_zeros() {
+    let load = |name: &str| {
+        let bytes = corpus(name);
+        Editor::load(&bytes, name, &Limits::default(), &NoHooks).unwrap()
+    };
+    // Black for a JPEG, transparent black for a PNG.
+    let mut jpeg = load("photo.jpg");
+    assert!(jpeg.beside((4, 3)));
+    assert_eq!(jpeg.image.channels, 3);
+    assert_eq!((jpeg.image.width, jpeg.image.height), (4, 3));
+    assert_eq!(jpeg.image.data, vec![0; 36]);
+    let mut png = load("rgba.png");
+    assert!(png.beside((2, 2)));
+    assert_eq!(png.image.data, vec![0; 16]);
+    // A palette is another colour, and another kind of image is not known.
+    assert!(!load("indexed.png").beside((2, 2)));
+    assert!(!load("still.gif").beside((2, 2)));
+}
+
 /// A grey image, every pixel another.
 fn grey(width: u32, height: u32, data: &[u8]) -> Pixels {
     Pixels {

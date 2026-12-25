@@ -583,6 +583,8 @@ impl Frame<'_> {
             Core::at(99, || icons.into_bytes()),
             Core::at(100, || login_style(&admin_url).into_bytes()),
         ];
+        // What a callback prints goes into the page's head, ahead of `login_head`'s.
+        bytes.extend(do_action_printing("login_enqueue_scripts", &[], Vec::new()));
         bytes.extend(do_action_printing("login_head", &[], head));
         for script in self.scripts {
             assets.enqueue_script(script);

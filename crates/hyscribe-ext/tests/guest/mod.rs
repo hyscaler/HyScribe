@@ -44,6 +44,27 @@ pub fn component() -> &'static [u8] {
     built("", &WASM)
 }
 
+/// The test add-on's component bytes (ADR 0035).
+#[allow(dead_code, reason = "only the add-on's tests load it")]
+pub fn addon() -> &'static [u8] {
+    static WASM: OnceLock<Vec<u8>> = OnceLock::new();
+    built("addon", &WASM)
+}
+
+/// Everything the test add-on asks for: filters named after its form tags
+/// and its widget.
+#[allow(dead_code, reason = "only the add-on's tests load it")]
+pub fn addon_grants() -> Grants {
+    Grants {
+        filters: names(
+            "ext_form_tag_render_stars ext_form_tag_render_boom \
+             ext_widget_controls_banner ext_widget_render_banner",
+        ),
+        plugin_file: Some("hyscribe-test-addon/hyscribe-test-addon.php".into()),
+        ..Grants::default()
+    }
+}
+
 /// The test theme's component bytes (ADR 0023).
 #[allow(dead_code, reason = "the cost harness loads no theme")]
 pub fn theme() -> &'static [u8] {
@@ -207,6 +228,9 @@ impl Site for Quiet {
     }
     fn current_user(&self) -> u64 {
         0
+    }
+    fn user_holds(&self, _: u64, _: &str) -> bool {
+        false
     }
     fn user_can(&self, _: &str, _: &[Value]) -> bool {
         false
@@ -374,6 +398,9 @@ impl Site for Quiet {
     fn writes(&self, _: &str) -> u64 {
         0
     }
+    fn set_comment_status(&self, _: u64, _: &str) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
     fn insert_comment(&self, _: &Value, _: bool) -> Result<Result<u64, String>, String> {
         Err(String::new())
     }
@@ -447,6 +474,25 @@ impl Site for Quiet {
     ) -> Result<Result<hyscribe_ext::Stored, String>, hyscribe_ext::Unkept> {
         Ok(Err("Specified file failed upload test.".into()))
     }
+    fn put_public(
+        &self,
+        _: (&str, &str),
+        _: &[u8],
+        _: &[String],
+    ) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
+    fn delete_public(&self, _: &str, _: &str) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
+    fn sideload(
+        &self,
+        _: &str,
+        _: &str,
+        _: Vec<u8>,
+    ) -> Result<Result<hyscribe_ext::Stored, String>, hyscribe_ext::Unkept> {
+        Ok(Err("Specified file failed upload test.".into()))
+    }
     fn media_handle_upload(
         &self,
         _: &hyscribe_ext::UploadAsk,
@@ -470,7 +516,7 @@ pub fn grants() -> Grants {
         filters: names(
             "the_content ext_trap ext_loop ext_grow ext_late ext_order ext_options ext_cron ext_echo \
              ext_meta ext_query ext_mail ext_auth ext_assets ext_interactivity script_module_data_ext/live ext_fire ext_chain ext_remove ext_current \
-             ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
+             ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest ext_form ext_widget body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite ext_kept pre_get_document_title document_title_separator \
              document_title_parts document_title wp_robots ext_posts ext_users ext_accounts ext_superglobals ext_uploads ext_reads ext_db ext_sql ext_fields \
@@ -480,6 +526,8 @@ pub fn grants() -> Grants {
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu_objects nav_menu_item_args \
              pre_get_avatar pre_get_avatar_data get_avatar_data get_avatar_url get_avatar wp_nav_menu \
+             get_archives_link get_comment_date get_comment_time attachment_link emoji_svg_url \
+             wp_list_categories widget_tag_cloud_args widget_custom_html_content embed_defaults wp_resource_hints wp_get_attachment_metadata frontpage_template get_the_author_display_name get_the_author_description get_the_author_user_description wp_get_custom_css wp_theme_json_data_theme wp_theme_json_data_user \
              plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta views_users user_row_actions illegal_user_logins ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
@@ -487,25 +535,27 @@ pub fn grants() -> Grants {
              cancel_comment_reply_link posts_where posts_join posts_orderby posts_clauses ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers upload_dir wp_unique_filename \
              manage_ext_product_posts_columns manage_ext_coupon_posts_columns \
              manage_edit-ext_product_sortable_columns list_table_primary_column post_row_actions \
-             bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown",
+             bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown \
+             excerpt_length excerpt_more the_content_more_link get_calendar get_the_archive_title get_the_archive_title_prefix",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts ext_tally_count ext_tally_set publish_post publish_page \
              admin_enqueue_scripts enqueue_block_editor_assets admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
-             wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php \
+             wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php load-toplevel_page_hyscribe-test-file \
              admin_print_styles-toplevel_page_hyscribe-test-top admin_print_scripts-toplevel_page_hyscribe-test-top \
              admin_head-toplevel_page_hyscribe-test-top admin_print_footer_scripts-toplevel_page_hyscribe-test-top \
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after comment_post wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts \
+             comment_form_logged_in_after comment_post wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_duplicate wp_ajax_nopriv_ext_duplicate wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts wp_footer wp_print_footer_scripts \
              manage_ext_product_posts_custom_column manage_ext_coupon_posts_custom_column \
-             restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box",
+             restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box init wp_body_open \
+             wp_ajax_ext_hooks wp_ajax_nopriv_ext_hooks",
         ),
         sensitive: names(
-            "map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment \
-             wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed",
+            "login_head login_footer map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment \
+             wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed script_loader_tag login_enqueue_scripts register_form",
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
@@ -517,7 +567,8 @@ pub fn grants() -> Grants {
             "ext_item ext_note ext_item_named_too_long ext_stored ext_limited ext_product ext_gadget ext_doc ext_coupon",
         ),
         core_posts: names("page"),
-        post_writes: names("rest page"),
+        other_posts: names("post page"),
+        post_writes: names("rest page admin"),
         taxonomies: names(
             "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd ext_brand ext_label ext_private ext_hidden ext_tally ext_tally_set",
         ),
@@ -541,6 +592,7 @@ pub fn grants() -> Grants {
         editable_roles: true,
         hosts: names("api.test redirect.test"),
         dynamic_hosts: true,
+        redirect_hosts: names("pay.example.com *.auth.example.org"),
         schedules: names("ext_week=604800 ext_minute=60"),
         background: true,
         client: true,
@@ -551,6 +603,10 @@ pub fn grants() -> Grants {
         upload_folders: names("ext_uploads ext-logs"),
         serve_folders: names("ext_downloads ext_uploads"),
         comment_types: names("review ext_review"),
+        comment_client: false,
+        comment_status: true,
+        upload_sideload: true,
+        upload_write: names("css js json txt csv map"),
         upload_handle: names("users visitors"),
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),

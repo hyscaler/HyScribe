@@ -60,7 +60,11 @@ fn hello_setup() -> Setup {
         "navigation-widgets",
     ]);
     Setup {
-        calls: vec![ThemeCall::NavMenus(menus), html5],
+        calls: vec![
+            ThemeCall::NavMenus(menus),
+            html5,
+            ThemeCall::ContentWidth(800),
+        ],
         locations: &["menu-1", "menu-2"],
         sidebars: &[],
         own: &[],
@@ -99,6 +103,7 @@ fn tt1_setup() -> Setup {
         calls: vec![
             ThemeCall::NavMenus(menus),
             ThemeCall::Sidebar(sidebar),
+            ThemeCall::ContentWidth(750),
             ThemeCall::AddSupport("custom-logo".into(), vec![logo]),
             ThemeCall::AddSupport(
                 "custom-background".into(),
@@ -717,6 +722,638 @@ fn leftover_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>)
         let form = ThemeCall::Print("comment_form".into(), vec![args]);
         out.push((format!("post:{id}:comment_form:tt1"), told(theme, form)));
     }
+    helper_tags(theme, out);
+}
+
+/// What `call` answers as PHP's `serialize()` writes it.
+fn serialized_answer(theme: &Theme, call: ThemeCall) -> Vec<u8> {
+    match theme.answer(&call) {
+        Ok(value) => hyscribe_phpser::encode(&value),
+        other => format!("{other:?}").into_bytes(),
+    }
+}
+
+/// The tags `tags.php` records after the comment form: the archive, term,
+/// author, link and text tags.
+fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    macro_rules! put {
+        ($name:expr, $call:expr $(,)?) => {
+            out.push(($name.to_string(), told(theme, $call)))
+        };
+    }
+    macro_rules! ser {
+        ($name:expr, $call:expr $(,)?) => {
+            out.push(($name.to_string(), serialized_answer(theme, $call)))
+        };
+    }
+    let is = |name: &str, args: Vec<Value>| ThemeCall::Conditional(name.into(), args);
+    let call = |name: &str, args: Vec<Value>| ThemeCall::Get(name.into(), args);
+    let int = Value::Int;
+    let call_print = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
+    put!("is_customize_preview", is("is_customize_preview", vec![]));
+    for menu in ["961", "Header", "header", "footer", "962", "nope", "", "1"] {
+        let at = format!("is_nav_menu:{menu}");
+        put!(at, is("is_nav_menu", vec![text(menu)]));
+    }
+    put!("found_posts", get("found_posts", &[]));
+    let falsy = Value::Bool(false);
+    ser!(
+        "single_post_title",
+        call("single_post_title", vec![text("Title: "), falsy.clone()])
+    );
+    put!(
+        "single_post_title:print",
+        print("single_post_title", &["> "])
+    );
+    ser!(
+        "single_term_title",
+        call("single_term_title", vec![text("Term: "), falsy])
+    );
+    put!("single_term_title:print", print("single_term_title", &[]));
+    put!("term_description", get("term_description", &[]));
+    put!("get_year_link", call("get_year_link", vec![int(2026)]));
+    put!(
+        "get_month_link",
+        call("get_month_link", vec![int(2026), int(3)])
+    );
+    put!(
+        "get_day_link",
+        call("get_day_link", vec![int(2026), int(11), int(2)])
+    );
+    for page in [1, 2, 5] {
+        let at = format!("get_pagenum_link:{page}");
+        put!(at, call("get_pagenum_link", vec![int(page)]));
+    }
+    ser!(
+        "get_previous_posts_link",
+        get("get_previous_posts_link", &[])
+    );
+    ser!(
+        "get_previous_posts_link:label",
+        get("get_previous_posts_link", &["Back & forth"])
+    );
+    ser!("get_next_posts_link", get("get_next_posts_link", &[]));
+    ser!(
+        "get_next_posts_link:max",
+        call(
+            "get_next_posts_link",
+            vec![text("More <b>posts</b>"), int(2)]
+        )
+    );
+    let links = |args: &[(&str, Value)]| call("paginate_links", vec![array(args)]);
+    ser!("paginate_links", call("paginate_links", vec![]));
+    let list = [
+        ("type", text("list")),
+        ("prev_text", text("Back")),
+        ("next_text", text("On")),
+    ];
+    ser!("paginate_links:list", links(&list));
+    let array_of = [
+        ("type", text("array")),
+        ("show_all", Value::Bool(true)),
+        ("before_page_number", text("#")),
+    ];
+    ser!("paginate_links:array", links(&array_of));
+    let ends = [
+        ("end_size", int(0)),
+        ("mid_size", int(0)),
+        ("prev_next", Value::Bool(false)),
+        ("add_fragment", text("#top")),
+    ];
+    ser!("paginate_links:ends", links(&ends));
+    ser!(
+        "paginate_links:odd",
+        links(&[("type", text("nope")), ("mid_size", int(-3))])
+    );
+    let privacy = print("the_privacy_policy_link", &["<p>", "</p>"]);
+    put!("the_privacy_policy_link", privacy);
+    put!(
+        "get_the_privacy_policy_link",
+        get("get_the_privacy_policy_link", &[])
+    );
+    while theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+        theme.answer(&ThemeCall::ThePost).unwrap();
+        let id = String::from_utf8(told(theme, get("get_the_ID", &[]))).unwrap();
+        let at = |name: &str| format!("post:{id}:{name}");
+        put!(
+            at("the_author_posts_link"),
+            print("the_author_posts_link", &[])
+        );
+        put!(
+            at("get_the_author_posts_link"),
+            get("get_the_author_posts_link", &[])
+        );
+        put!(at("comments_number"), print("comments_number", &[]));
+        let words = print("comments_number", &["none", "one", "% many"]);
+        put!(at("comments_number:words"), words);
+        put!(
+            at("get_comment_pages_count"),
+            get("get_comment_pages_count", &[])
+        );
+        ser!(
+            at("get_previous_comments_link"),
+            get("get_previous_comments_link", &[])
+        );
+        ser!(
+            at("get_previous_comments_link:label"),
+            get("get_previous_comments_link", &["Back & forth"])
+        );
+        ser!(
+            at("get_next_comments_link"),
+            get("get_next_comments_link", &[])
+        );
+        ser!(
+            at("get_next_comments_link:max"),
+            call("get_next_comments_link", vec![text("More"), int(5)])
+        );
+        put!(
+            at("previous_comments_link"),
+            print("previous_comments_link", &["&larr; Before"])
+        );
+        let after = vec![text("After &rarr;"), int(9)];
+        put!(
+            at("next_comments_link"),
+            call_print("next_comments_link", after)
+        );
+        put!(
+            at("paginate_comments_links"),
+            print("paginate_comments_links", &[])
+        );
+        let quiet = [("type", text("array")), ("echo", Value::Bool(false))];
+        ser!(
+            at("paginate_comments_links:array"),
+            call("paginate_comments_links", vec![array(&quiet)])
+        );
+        let listed = [
+            ("type", text("list")),
+            ("echo", Value::Bool(false)),
+            ("prev_text", text("<")),
+            ("next_text", text(">")),
+            ("add_fragment", text("")),
+        ];
+        ser!(
+            at("paginate_comments_links:list"),
+            call("paginate_comments_links", vec![array(&listed)])
+        );
+        let own = [
+            ("echo", Value::Bool(false)),
+            ("total", int(4)),
+            ("current", int(2)),
+            ("base", text("/c/%#%/")),
+            ("format", text("")),
+        ];
+        ser!(
+            at("paginate_comments_links:own"),
+            call("paginate_comments_links", vec![array(&own)])
+        );
+        put!(
+            at("the_comments_pagination"),
+            print("the_comments_pagination", &[])
+        );
+        let pages = [
+            ("prev_text", text("Old")),
+            ("next_text", text("New")),
+            ("screen_reader_text", text("Pages")),
+            ("type", text("array")),
+        ];
+        let pages = call_print("the_comments_pagination", vec![array(&pages)]);
+        put!(at("the_comments_pagination:args"), pages);
+        let discuss = [
+            ("prev_text", text("Back")),
+            ("next_text", text("Forward")),
+            ("screen_reader_text", text("Discussion")),
+            ("class", text("discuss")),
+        ];
+        let discuss = call_print("the_comments_navigation", vec![array(&discuss)]);
+        put!(at("the_comments_navigation:args"), discuss);
+        put!(at("comments_popup_link"), print("comments_popup_link", &[]));
+        let popup = ["none", "one", "% many", "css-class", "off"];
+        put!(
+            at("comments_popup_link:args"),
+            print("comments_popup_link", &popup)
+        );
+        let classed = vec![
+            Value::Bool(false),
+            Value::Bool(false),
+            Value::Bool(false),
+            text("a \"b\""),
+        ];
+        put!(
+            at("comments_popup_link:class"),
+            call_print("comments_popup_link", classed)
+        );
+        type Entries<'a> = Vec<(&'a str, Value)>;
+        let pages: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("plain", vec![("title_li", text(""))]),
+            ("depth1", vec![("title_li", text("")), ("depth", int(1))]),
+            ("flat", vec![("title_li", text("")), ("depth", int(-1))]),
+            ("depth2", vec![("title_li", text("")), ("depth", int(2))]),
+            (
+                "dates",
+                vec![
+                    ("title_li", text("")),
+                    ("show_date", text("modified")),
+                    ("date_format", text("Y-m-d")),
+                ],
+            ),
+            (
+                "created",
+                vec![
+                    ("title_li", text("Made")),
+                    ("show_date", text("created")),
+                    ("date_format", text("j F")),
+                ],
+            ),
+            (
+                "exclude",
+                vec![("title_li", text("")), ("exclude", text("970, 974 x"))],
+            ),
+            (
+                "sorted",
+                vec![("title_li", text("")), ("sort_column", text("post_title"))],
+            ),
+            (
+                "spans",
+                vec![
+                    ("title_li", text("")),
+                    ("link_before", text("<span>")),
+                    ("link_after", text("</span>")),
+                ],
+            ),
+            (
+                "discard",
+                vec![("title_li", text("")), ("item_spacing", text("discard"))],
+            ),
+            (
+                "badspacing",
+                vec![("title_li", text("")), ("item_spacing", text("nope"))],
+            ),
+        ];
+        for (name, mut page_args) in pages {
+            page_args.push(("echo", Value::Bool(false)));
+            ser!(
+                at(&format!("wp_list_pages:{name}")),
+                call("wp_list_pages", vec![array(&page_args)])
+            );
+        }
+        ser!(
+            at("wp_list_pages:string"),
+            call("wp_list_pages", vec![text("title_li=&depth=1&echo=0")])
+        );
+        put!(
+            at("wp_list_pages:print"),
+            call_print("wp_list_pages", vec![array(&[("title_li", text(""))])])
+        );
+        put!(
+            at("wp_list_pages:print-default"),
+            print("wp_list_pages", &[])
+        );
+        let menus: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("home", vec![("show_home", Value::Bool(true))]),
+            (
+                "words",
+                vec![
+                    ("show_home", text("Start")),
+                    ("link_before", text("<i>")),
+                    ("link_after", text("</i>")),
+                ],
+            ),
+            (
+                "classes",
+                vec![
+                    ("menu_class", text("a \"b\"")),
+                    ("menu_id", text("main")),
+                    ("container", text("nav")),
+                ],
+            ),
+            (
+                "ul",
+                vec![
+                    ("container", text("ul")),
+                    ("before", text("")),
+                    ("after", text("")),
+                ],
+            ),
+            (
+                "spacing",
+                vec![("item_spacing", text("preserve")), ("depth", int(1))],
+            ),
+            ("nocontain", vec![("container", text(""))]),
+            (
+                "sorted",
+                vec![("sort_column", text("post_title")), ("exclude", text("2"))],
+            ),
+        ];
+        for (name, mut menu_args) in menus {
+            menu_args.push(("echo", Value::Bool(false)));
+            ser!(
+                at(&format!("wp_page_menu:{name}")),
+                call("wp_page_menu", vec![array(&menu_args)])
+            );
+        }
+        put!(at("wp_page_menu:print"), print("wp_page_menu", &[]));
+        let nowhere = |extra: Vec<(&str, Value)>| {
+            let mut args = vec![("theme_location", text("nowhere"))];
+            args.extend(extra);
+            call_print("wp_nav_menu", vec![array(&args)])
+        };
+        put!(at("wp_nav_menu:fallback"), nowhere(vec![]));
+        let more = vec![
+            ("container_class", text("c")),
+            ("menu_class", text("m")),
+            ("menu_id", text("i")),
+            ("link_before", text("<b>")),
+            ("depth", int(1)),
+        ];
+        put!(at("wp_nav_menu:fallback-args"), nowhere(more));
+        put!(
+            at("wp_nav_menu:fallback-ul"),
+            nowhere(vec![("container", text("ul"))])
+        );
+        let archives: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("yearly", vec![("type", text("yearly"))]),
+            ("daily", vec![("type", text("daily"))]),
+            ("weekly", vec![("type", text("weekly"))]),
+            ("post", vec![("type", text("postbypost"))]),
+            ("alpha", vec![("type", text("alpha"))]),
+            ("count", vec![("show_post_count", Value::Bool(true))]),
+            ("limit", vec![("limit", int(2)), ("type", text("daily"))]),
+            (
+                "asc",
+                vec![("order", text("asc")), ("type", text("yearly"))],
+            ),
+            (
+                "option",
+                vec![
+                    ("format", text("option")),
+                    ("before", text("[")),
+                    ("after", text("]")),
+                    ("show_post_count", int(1)),
+                ],
+            ),
+            (
+                "link",
+                vec![("format", text("link")), ("type", text("yearly"))],
+            ),
+            (
+                "custom",
+                vec![
+                    ("format", text("p")),
+                    ("before", text("<p>")),
+                    ("after", text("</p>")),
+                ],
+            ),
+            (
+                "html",
+                vec![
+                    ("before", text("<b>")),
+                    ("after", text("</b>")),
+                    ("show_post_count", int(1)),
+                ],
+            ),
+            ("empty", vec![("type", text(""))]),
+            ("unknown", vec![("type", text("nope"))]),
+            ("zero", vec![("limit", text("abc"))]),
+            (
+                "selected",
+                vec![
+                    ("year", int(2026)),
+                    ("monthnum", int(9)),
+                    ("type", text("monthly")),
+                ],
+            ),
+            (
+                "postlimit",
+                vec![
+                    ("type", text("alpha")),
+                    ("limit", int(1)),
+                    ("show_post_count", int(1)),
+                ],
+            ),
+        ];
+        for (name, mut archive_args) in archives {
+            archive_args.push(("echo", Value::Bool(false)));
+            ser!(
+                at(&format!("wp_get_archives:{name}")),
+                call("wp_get_archives", vec![array(&archive_args)])
+            );
+        }
+        ser!(
+            at("wp_get_archives:string"),
+            call("wp_get_archives", vec![text("type=yearly&limit=1&echo=0")])
+        );
+        put!(
+            at("wp_get_archives:print"),
+            call_print("wp_get_archives", vec![array(&[("type", text("yearly"))])])
+        );
+        put!(
+            at("wp_get_archives:print-default"),
+            print("wp_get_archives", &[])
+        );
+        let cats: Vec<(&str, Entries)> = vec![
+            ("default", vec![]),
+            ("all", vec![("hide_empty", int(0))]),
+            (
+                "count",
+                vec![
+                    ("orderby", text("count")),
+                    ("order", text("DESC")),
+                    ("hide_empty", int(0)),
+                ],
+            ),
+            ("top", vec![("parent", int(0)), ("hide_empty", int(0))]),
+            ("number", vec![("number", int(1)), ("hide_empty", int(0))]),
+            ("exclude", vec![("exclude", int(1)), ("hide_empty", int(0))]),
+            ("ids", vec![("fields", text("ids")), ("hide_empty", int(0))]),
+            (
+                "names",
+                vec![("fields", text("names")), ("hide_empty", int(0))],
+            ),
+            (
+                "tags",
+                vec![("taxonomy", text("post_tag")), ("hide_empty", int(0))],
+            ),
+            (
+                "search",
+                vec![("search", text("Unc")), ("hide_empty", int(0))],
+            ),
+        ];
+        for (name, cat_args) in cats {
+            ser!(
+                at(&format!("get_categories:{name}")),
+                call("get_categories", vec![array(&cat_args)])
+            );
+        }
+        ser!(
+            at("get_categories:string"),
+            call(
+                "get_categories",
+                vec![text("hide_empty=0&orderby=name&order=DESC")]
+            )
+        );
+        ser!(at("get_categories:none"), call("get_categories", vec![]));
+        put!(at("wp_login_url"), call("wp_login_url", vec![]));
+        put!(
+            at("wp_login_url:redirect"),
+            call("wp_login_url", vec![text("http://example.org/a b?x=1&y=2")])
+        );
+        put!(
+            at("wp_login_url:zero"),
+            call("wp_login_url", vec![text("0")])
+        );
+        put!(
+            at("wp_login_url:reauth"),
+            call("wp_login_url", vec![text("/x/"), Value::Bool(true)])
+        );
+        put!(
+            at("wp_registration_url"),
+            call("wp_registration_url", vec![])
+        );
+        put!(at("wp_loginout"), call_print("wp_loginout", vec![]));
+        put!(
+            at("wp_loginout:redirect"),
+            call_print("wp_loginout", vec![text("/back/?a=1&b=2")])
+        );
+        put!(
+            at("wp_loginout:return"),
+            call("wp_loginout", vec![text(""), Value::Bool(false)])
+        );
+        put!(at("wp_register"), call_print("wp_register", vec![]));
+        put!(
+            at("wp_register:return"),
+            call(
+                "wp_register",
+                vec![text("<p>"), text("</p>"), Value::Bool(false)]
+            )
+        );
+        put!(at("is_user_logged_in"), is("is_user_logged_in", vec![]));
+        let uid = theme
+            .answer(&call("get_the_author_meta", vec![text("ID")]))
+            .unwrap();
+        let int_uid = Value::Int(uid.to_int());
+        let own = array(&[
+            ("class", text("me you")),
+            ("extra_attr", text("data-x='1'")),
+        ]);
+        let over = array(&[
+            ("size", int(12)),
+            ("alt", text("b")),
+            ("default", text("identicon")),
+        ]);
+        let avatars = [
+            ("id", vec![uid.clone()]),
+            ("size", vec![uid.clone(), int(48)]),
+            ("zero", vec![uid.clone(), int(0)]),
+            ("neg", vec![uid.clone(), int(-20)]),
+            (
+                "alt",
+                vec![uid.clone(), int(48), text(""), text("Alt <b>\"x\"</b>")],
+            ),
+            ("args", vec![uid.clone(), int(32), text(""), text(""), own]),
+            (
+                "over",
+                vec![uid.clone(), int(40), text(""), text("a"), over],
+            ),
+            ("int", vec![int_uid.clone()]),
+            ("missing", vec![int(99999)]),
+            ("none", vec![int(0)]),
+            ("neg-id", vec![int(-int_uid.to_int())]),
+        ];
+        for (name, args) in avatars {
+            put!(at(&format!("get_avatar:{name}")), call("get_avatar", args));
+        }
+        let fields = array(&[
+            ("author", text("<p>Name <input name=\"author\" /></p>")),
+            ("email", text("<p>Mail <input name=\"email\" /></p>")),
+        ]);
+        let form = array(&[
+            ("title_reply", text("Say <b>more</b>")),
+            ("label_submit", text("Send")),
+            ("class_submit", text("button big")),
+            ("comment_notes_before", text("")),
+            ("comment_notes_after", text("<p class=\"after\">After</p>")),
+            ("id_form", text("discuss")),
+            ("novalidate", Value::Bool(true)),
+            (
+                "comment_field",
+                text("<p><textarea name=\"comment\"></textarea></p>"),
+            ),
+            ("fields", fields),
+            ("must_log_in", text("<p>Log in</p>")),
+            ("logged_in_as", text("<p>Hello</p>")),
+        ]);
+        put!(
+            at("comment_form:args"),
+            call_print("comment_form", vec![form])
+        );
+    }
+    let texts = [
+        "",
+        "One two three four five six",
+        "<p>Some <b>bold</b>\ttext,\nwith   spaces & more</p>",
+        "Ends here",
+    ];
+    for (at, sample) in texts.iter().enumerate() {
+        let trim = |args: Vec<Value>| call("wp_trim_words", [vec![text(sample)], args].concat());
+        ser!(format!("wp_trim_words:{at}"), trim(vec![]));
+        ser!(format!("wp_trim_words:{at}:3"), trim(vec![int(3)]));
+        ser!(
+            format!("wp_trim_words:{at}:2:more"),
+            trim(vec![int(2), text(" [...]")])
+        );
+        ser!(format!("wp_trim_words:{at}:0"), trim(vec![int(0)]));
+        ser!(format!("wp_trim_words:{at}:-1"), trim(vec![int(-1)]));
+    }
+    let autop = [
+        "One\n\nTwo\nthree",
+        "<div>Block</div>text",
+        "<pre>a\n\nb</pre>\n\nc",
+        "   ",
+        "A<br />\n<br />B",
+    ];
+    for (at, sample) in autop.iter().enumerate() {
+        put!(format!("wpautop:{at}"), call("wpautop", vec![text(sample)]));
+        let plain = call("wpautop", vec![text(sample), Value::Bool(false)]);
+        put!(format!("wpautop:{at}:nobr"), plain);
+    }
+    let emails = [
+        "a@b.co",
+        "a@b",
+        "x.y+z@sub.example.com",
+        "a b@example.com",
+        "@example.com",
+        "a@-b.com",
+        "",
+        "ab@c.d",
+    ];
+    for (at, email) in emails.iter().enumerate() {
+        ser!(
+            format!("is_email:{at}"),
+            call("is_email", vec![text(email)])
+        );
+    }
+    let numbers = [
+        int(0),
+        int(5),
+        int(1234),
+        int(1234567),
+        int(-9876543),
+        text("12"),
+        Value::Bool(true),
+    ];
+    for (at, number) in numbers.into_iter().enumerate() {
+        put!(
+            format!("number_format_i18n:{at}"),
+            call("number_format_i18n", vec![number.clone()])
+        );
+        put!(
+            format!("number_format_i18n:{at}:2"),
+            call("number_format_i18n", vec![number, int(2)])
+        );
+    }
 }
 
 /// `get_search_form( $args )`, a theme's own `searchform.php` rendered as
@@ -816,6 +1453,148 @@ fn mod_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     ));
 }
 
+/// The custom header tags `tags.php` records last: for a theme without a
+/// header, then with one, over theme mods the filters answer.
+fn header_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let cases: Vec<(&str, Vec<(&str, Value)>)> = vec![
+        ("none", vec![]),
+        ("default", vec![]),
+        (
+            "removed",
+            vec![
+                ("header_image", text("remove-header")),
+                ("header_textcolor", text("blank")),
+            ],
+        ),
+        (
+            "custom",
+            vec![
+                (
+                    "header_image",
+                    text("https://cdn.example.org/a b.jpg?x=1&y=2"),
+                ),
+                ("header_textcolor", text("ff0000")),
+                (
+                    "header_image_data",
+                    array(&[
+                        ("url", text("x")),
+                        ("width", text("500")),
+                        ("height", text("100.5")),
+                        ("description", text("d")),
+                    ]),
+                ),
+            ],
+        ),
+        (
+            "random",
+            vec![("header_image", text("random-default-image"))],
+        ),
+        (
+            "scheme",
+            vec![("header_image", text("//cdn.example.org/b.png"))],
+        ),
+        ("bad", vec![("header_image", Value::Int(7))]),
+        ("empty", vec![("header_image", text(""))]),
+        (
+            "video",
+            vec![
+                ("external_header_video", text("https://example.org/v.mp4")),
+                ("header_image", text("")),
+            ],
+        ),
+        (
+            "videos",
+            vec![
+                ("external_header_video", text("http://example.org/v.webm")),
+                ("header_video", Value::Int(0)),
+            ],
+        ),
+    ];
+    for (case, mods) in cases {
+        if case == "default" {
+            let support = array(&[
+                ("default-image", text("http://example.org/h.jpg")),
+                ("width", Value::Int(1000)),
+                ("height", Value::Int(250)),
+                ("default-text-color", text("336699")),
+                ("header-text", Value::Bool(true)),
+                ("video", Value::Bool(true)),
+            ]);
+            let added = ThemeCall::AddSupport("custom-header".into(), vec![support]);
+            theme.answer(&added).unwrap();
+        }
+        let answers: Vec<(String, Value)> = mods
+            .into_iter()
+            .map(|(name, value)| (format!("theme_mod_{name}"), value))
+            .collect();
+        let answers: Vec<(&str, Value)> = answers
+            .iter()
+            .map(|(hook, value)| (hook.as_str(), value.clone()))
+            .collect();
+        let (tags, _) = hyscribe_testkit::hooks::recorded(&answers, || {
+            let at = |name: &str| format!("header:{case}:{name}");
+            let is = |name: &str| ThemeCall::Conditional(name.into(), Vec::new());
+            let serialized = |call: ThemeCall| serialized_answer(theme, call);
+            let mut tags = vec![
+                (
+                    at("get_header_image"),
+                    serialized(get("get_header_image", &[])),
+                ),
+                (at("has_header_image"), told(theme, is("has_header_image"))),
+                (
+                    at("get_header_textcolor"),
+                    serialized(get("get_header_textcolor", &[])),
+                ),
+                (
+                    at("display_header_text"),
+                    told(theme, get("display_header_text", &[])),
+                ),
+                (at("header_image"), told(theme, print("header_image", &[]))),
+                (
+                    at("header_textcolor"),
+                    told(theme, print("header_textcolor", &[])),
+                ),
+                (
+                    at("get_custom_header"),
+                    serialized(get("get_custom_header", &[])),
+                ),
+                (
+                    at("the_header_image_tag"),
+                    told(theme, print("the_header_image_tag", &[])),
+                ),
+                (
+                    at("has_custom_header"),
+                    told(theme, is("has_custom_header")),
+                ),
+                (
+                    at("is_header_video_active"),
+                    told(theme, is("is_header_video_active")),
+                ),
+                (at("has_header_video"), told(theme, is("has_header_video"))),
+                (
+                    at("get_header_video_url"),
+                    serialized(get("get_header_video_url", &[])),
+                ),
+                (
+                    at("the_header_video_url"),
+                    told(theme, print("the_header_video_url", &[])),
+                ),
+            ];
+            let shown = told(theme, is("is_header_video_active")) == b"true"
+                && told(theme, is("has_header_video")) == b"true";
+            if !shown {
+                tags.push((
+                    at("the_custom_header_markup"),
+                    told(theme, print("the_custom_header_markup", &[])),
+                ));
+            }
+            tags
+        });
+        out.extend(tags);
+    }
+}
+
 fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
     match answer {
         Ok(Value::Bool(false)) => b"false".to_vec(),
@@ -865,6 +1644,16 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             None => {
                 let config = if fields[0].starts_with("_tags=content") {
                     content.clone()
+                } else if fields[0].starts_with("_tags=pages") {
+                    content_db(include_str!(
+                        "../../../../../reference/theme-tags/pages.sql"
+                    ))
+                    .await
+                } else if fields[0].starts_with("_tags=protected") {
+                    content_db(include_str!(
+                        "../../../../../reference/theme-tags/protected.sql"
+                    ))
+                    .await
                 } else if fields[0].starts_with("_tags=authors") {
                     // The scratch database again, its content's pages done.
                     content_db(include_str!("../../../../../reference/pages/authors.sql")).await
@@ -891,6 +1680,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         }
         let got = tokio::task::spawn_blocking(move || {
             let theme = Theme::default();
+            theme.classic();
             let support = ThemeCall::AddSupport("responsive-embeds".into(), Vec::new());
             assert_eq!(theme.answer(&support), Ok(Value::Null));
             assert_eq!(theme.answer(&support), Ok(Value::Null));
@@ -913,6 +1703,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             // the page's other images used the first image's priority.
             let mut last = Vec::new();
             mod_tags(&theme, &mut last);
+            header_tags(&theme, &mut last);
             assert!(theme.end(Ok(Vec::new())).is_ok());
             // The edit links, as each user.
             for viewer in viewers {
@@ -937,7 +1728,23 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             // `comments_template()` over paged comments are not ported.
             let paged =
                 fields[0].contains("page_comments=1") && name.starts_with("dynamic_sidebar");
-            if php != ours && !own && !paged {
+            // A draft page a visitor asks for is the queried object PHP
+            // counts and titles, though it shows a 404; a template is
+            // never handed its title or its count.
+            let draft = (path == "/privacy-policy/" || path.contains("page_id=3&preview"))
+                && (name == "found_posts" || name.starts_with("single_post_title"));
+            // A post whose password was not given has no comments set up,
+            // whatever its theme checks, so none are handed out: PHP's
+            // theme here lists them, ours must not show their text, and the
+            // password form of `the_content` is the block theme's button.
+            let guarded = fields[0].starts_with("_tags=protected");
+            if guarded {
+                assert!(
+                    !String::from_utf8_lossy(ours).contains("Kept behind the password."),
+                    "{name} hands out a protected post's comment"
+                );
+            }
+            if php != ours && !own && !paged && !draft && !guarded {
                 failures.push(format!(
                     "{} {path} {name}:\n  php:  {}\n  ours: {}",
                     fields[0],
@@ -949,8 +1756,866 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         assert_eq!(expected.len(), got.len(), "{path}");
         pages += 1;
     }
-    assert_eq!(pages, 146);
+    assert_eq!(pages, 154);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// PHP's `wp_list_comments()` with a theme's callbacks,
+/// `reference/comment-callback/golden.sh`.
+const CALLBACK_GOLDEN: &str = include_str!("../../../tests/golden/comment-callback.tsv");
+
+/// The callbacks of `reference/comment-callback/cases.php`: callback 1
+/// prints a comment's item and callback 2 its end, from the comment tags
+/// and the arguments they are given.
+/// A `ThemeCall` that names a tag and its arguments.
+type Maker = fn(String, Vec<Value>) -> ThemeCall;
+
+struct CommentPort(Arc<Theme>);
+
+impl CommentPort {
+    /// What the tag `name` of `kind` prints or answers, as text.
+    fn tag(
+        &self,
+        kind: fn(String, Vec<Value>) -> ThemeCall,
+        name: &str,
+        args: &[Value],
+    ) -> Option<Vec<u8>> {
+        match self.0.answer(&kind(name.into(), args.to_vec())) {
+            Ok(value) => Some(value.to_php_string()),
+            Err(_) => None,
+        }
+    }
+
+    fn item(&self, args: &[Value]) -> Option<Vec<u8>> {
+        let [comment, given, depth] = args else {
+            return None;
+        };
+        let field = |name: &str| given.get_str(name).cloned().unwrap_or(Value::Null);
+        let tag = if field("style").to_php_string() == b"div" {
+            "div"
+        } else {
+            "li"
+        };
+        let parent = if field("has_children") == Value::Bool(true) {
+            "parent"
+        } else {
+            ""
+        };
+        let (print, get): (Maker, Maker) = (ThemeCall::Print, ThemeCall::Get);
+        let own = [comment.clone()];
+        let mut out = format!("<{tag} id=\"comment-").into_bytes();
+        out.extend(self.tag(print, "comment_ID", &[])?);
+        out.extend(b"\" ");
+        out.extend(self.tag(print, "comment_class", &[text(parent), comment.clone()])?);
+        out.extend(b">\n");
+        out.extend(self.tag(get, "get_avatar", &[comment.clone(), Value::Int(24)])?);
+        out.extend(b"\n<b class=\"fn\">");
+        out.extend(self.tag(print, "comment_author_link", &[])?);
+        out.extend(b"</b>\n<a href=\"");
+        let link = self.tag(get, "get_comment_link", &own)?;
+        out.extend(self.tag(print, "esc_url", &[Value::String(link)])?);
+        out.extend(b"\">");
+        out.extend(self.tag(print, "comment_date", &[])?);
+        out.push(b' ');
+        out.extend(self.tag(print, "comment_time", &[text("H:i")])?);
+        out.extend(b"</a>\n");
+        let edit = [text("Edit"), text("<span class=\"edit\">"), text("</span>")];
+        out.extend(self.tag(print, "edit_comment_link", &edit)?);
+        out.push(b'\n');
+        let date = [text("Y-m-d")];
+        let time = [text("H:i")];
+        let words = [
+            self.tag(get, "get_comment_type", &[])?,
+            self.tag(get, "get_comment_author", &[])?,
+            self.tag(get, "get_comment_author_url", &[])?,
+            self.tag(get, "get_comment_ID", &[])?,
+            self.tag(get, "get_comment_date", &date)?,
+            self.tag(get, "get_comment_time", &time)?,
+            comment.get_str("comment_approved")?.to_php_string(),
+            comment.get_str("user_id")?.to_php_string(),
+        ];
+        out.extend(words.join(&b' '));
+        out.push(b'\n');
+        out.extend(self.tag(get, "get_comment_text", &[])?);
+        out.extend(b"\n<div class=\"text\">");
+        out.extend(self.tag(print, "comment_text", &[])?);
+        out.extend(b"</div>\n");
+        let mut reply = given.as_array()?.to_vec();
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        let max_depth = field("max_depth");
+        for (name, value) in [
+            ("add_below", text("comment")),
+            ("depth", depth.clone()),
+            ("max_depth", max_depth),
+            ("before", text("<div class=\"reply\">")),
+            ("after", text("</div>")),
+        ] {
+            match reply.iter_mut().find(|(known, _)| *known == key(name)) {
+                Some(found) => found.1 = value,
+                None => reply.push((key(name), value)),
+            }
+        }
+        out.extend(self.tag(print, "comment_reply_link", &[Value::Array(reply)])?);
+        out.push(b'\n');
+        out.extend(json(depth, given));
+        out.push(b'\n');
+        Some(out)
+    }
+
+    fn end(&self, args: &[Value]) -> Option<Vec<u8>> {
+        let [comment, given, depth] = args else {
+            return None;
+        };
+        let tag = if given.get_str("style")?.to_php_string() == b"div" {
+            "div"
+        } else {
+            "li"
+        };
+        let mut out = format!("</{tag}><!-- end ").into_bytes();
+        out.extend(comment.get_str("comment_ID")?.to_php_string());
+        out.extend(b" global ");
+        out.extend(self.tag(ThemeCall::Get, "get_comment_ID", &[])?);
+        out.extend(b" depth ");
+        out.extend(depth.to_php_string());
+        let children = given.get_str("has_children")? == &Value::Bool(true);
+        out.extend(format!(" {children} -->\n").bytes());
+        Some(out)
+    }
+}
+
+/// `wp_json_encode( array( $depth, $args ) )` without the callbacks.
+fn json(depth: &Value, args: &Value) -> Vec<u8> {
+    let kept = args.as_array().unwrap_or_default().iter();
+    let kept = kept.filter(|(key, _)| {
+        !matches!(key, Key::String(name) if name == b"callback" || name == b"end-callback")
+    });
+    let both = vec![
+        (Key::Int(0), depth.clone()),
+        (Key::Int(1), Value::Array(kept.cloned().collect())),
+    ];
+    hyscribe_phpser::json_encode(&Value::Array(both)).unwrap()
+}
+
+impl hyscribe_model::hooks::Dispatch for CommentPort {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn theme_callback(&self, number: u32, hook: &str, args: &[Value]) -> Option<Value> {
+        assert_eq!(hook, "wp_list_comments");
+        let printed = match number {
+            1 => self.item(args),
+            2 => self.end(args),
+            _ => None,
+        };
+        printed.map(Value::String)
+    }
+}
+
+/// `wp_list_comments()` with a theme's callback and end-callback prints as
+/// PHP prints it, over nested replies to the depth the thread nests to and
+/// past it, a pingback, a held comment of the visitor's own, in `div`, `ol`
+/// and `ul` lists, flat, reversed and in pages, and with none.
+#[tokio::test(flavor = "multi_thread")]
+async fn comment_callbacks_print_as_php() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let content = [
+        include_str!("../../../../../reference/rest/users.sql"),
+        include_str!("../../../../../reference/theme-tags/content.sql"),
+        include_str!("../../../../../reference/comment-callback/content.sql"),
+    ]
+    .join("\n");
+    let config = content_db(&content).await;
+    let setup = hello_setup();
+    let mut lines = CALLBACK_GOLDEN.lines().peekable();
+    let (mut failures, mut cases) = (Vec::new(), 0);
+    while let Some(line) = lines.next() {
+        let fields: Vec<&str> = line.strip_prefix("page\t").unwrap().split('\t').collect();
+        let mut expected = Vec::new();
+        while let Some(tag) = lines.peek().and_then(|l| l.strip_prefix("tag\t")) {
+            let (name, value) = tag.split_once('\t').unwrap();
+            lines.next();
+            expected.push((name.to_string(), hyscribe_testkit::unhex(value)));
+        }
+        let path = String::from_utf8(hyscribe_testkit::unhex(fields[1])).unwrap();
+        let site = site_on(&config, fields[0]).await;
+        let (mut request, ..) = page_of(&site, &path).await.unwrap();
+        // The cookies the request carried, as the front end reads them.
+        let cookie = hyscribe_phpser::parse_str(fields[0].as_bytes());
+        let cookie = cookie.get_str("_cookie").map(Value::to_php_string);
+        if let Some(cookie) = cookie {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert("cookie", cookie.try_into().unwrap());
+            request.commenter = crate::comment_post::commenter(&site, &headers);
+        }
+        // A user logged in, whose edit links show where they may edit.
+        let login = hyscribe_phpser::parse_str(fields[0].as_bytes());
+        let login = login.get_str("_login").map(Value::to_php_string);
+        let viewer = match login {
+            Some(role) => {
+                let user = user_of(&String::from_utf8(role).unwrap());
+                Some(crate::viewer::of_user(&site, user).await.unwrap())
+            }
+            None => None,
+        };
+        let calls = setup.calls.clone();
+        let got = tokio::task::spawn_blocking(move || {
+            let theme = Arc::new(Theme::default());
+            theme.classic();
+            theme.view_as(viewer);
+            for call in &calls {
+                theme.answer(call).unwrap();
+            }
+            theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+            let port: Arc<dyn hyscribe_model::hooks::Dispatch> =
+                Arc::new(CommentPort(theme.clone()));
+            let lists = || {
+                let mut got = Vec::new();
+                while theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+                    theme.answer(&ThemeCall::ThePost).unwrap();
+                    theme.answer(&print("comments_template", &[])).unwrap();
+                    for (name, args) in callback_cases() {
+                        let list = ThemeCall::Print("wp_list_comments".into(), vec![args]);
+                        got.push((name, told(&theme, list)));
+                    }
+                }
+                got
+            };
+            let got = hyscribe_model::hooks::scoped(&port, lists);
+            assert!(theme.end(Ok(Vec::new())).is_ok());
+            got
+        })
+        .await
+        .unwrap();
+        assert_eq!(expected.len(), got.len(), "{path}");
+        // Only a user who may edit comments is shown their edit links.
+        let edits = |value: &[u8]| String::from_utf8_lossy(value).contains("comment-edit-link");
+        let may_edit = fields[0].contains("_login=editor");
+        let shown = expected.iter().any(|(_, php)| edits(php));
+        assert_eq!(
+            shown,
+            may_edit && !fields[0].contains("subscriber"),
+            "{}",
+            fields[0]
+        );
+        for ((name, php), (_, ours)) in expected.iter().zip(&got) {
+            // hs-admin prints its screens' addresses without `.php`.
+            let php = &String::from_utf8_lossy(php)
+                .replace("/wp-admin/comment.php?", "/hs-admin/comment?")
+                .into_bytes();
+            if php != ours {
+                failures.push(format!(
+                    "{} {path} {name}:\n{}",
+                    fields[0],
+                    crate::tests::first_difference(
+                        &String::from_utf8_lossy(php),
+                        &String::from_utf8_lossy(ours)
+                    )
+                ));
+            }
+            cases += 1;
+        }
+    }
+    assert_eq!(cases, 60);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A theme whose callbacks `script` answers, by number and arguments.
+struct Scripted<F>(F);
+
+impl<F: Fn(u32, &[Value]) -> Option<Value> + Send + Sync> hyscribe_model::hooks::Dispatch
+    for Scripted<F>
+{
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn theme_callback(&self, number: u32, _: &str, args: &[Value]) -> Option<Value> {
+        (self.0)(number, args)
+    }
+}
+
+/// The scratch database with the comments of `reference/comment-callback`.
+async fn callback_content() -> Database {
+    let content = [
+        include_str!("../../../../../reference/theme-tags/content.sql"),
+        include_str!("../../../../../reference/comment-callback/content.sql"),
+    ];
+    content_db(&content.join("\n")).await
+}
+
+/// `run` over the first post of the page `path`, its comments set up as
+/// Hello's template does, with HTML5 comment lists supported or not.
+async fn in_comments<R: Send + 'static>(
+    config: &Database,
+    (path, html5): (&str, bool),
+    run: impl FnOnce(&Arc<Theme>) -> R + Send + 'static,
+) -> R {
+    let options = "template=hello-elementor&stylesheet=hello-elementor";
+    let site = site_on(config, options).await;
+    let (request, ..) = page_of(&site, path).await.unwrap();
+    let calls = hello_setup().calls;
+    tokio::task::spawn_blocking(move || {
+        let theme = Arc::new(Theme::default());
+        theme.classic();
+        let kept = calls.iter().filter(|call| {
+            html5 || !matches!(call, ThemeCall::AddSupport(name, _) if name == "html5")
+        });
+        for call in kept {
+            theme.answer(call).unwrap();
+        }
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        if theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+            theme.answer(&ThemeCall::ThePost).unwrap();
+            theme.answer(&print("comments_template", &[])).unwrap();
+        }
+        let out = run(&theme);
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+        out
+    })
+    .await
+    .unwrap()
+}
+
+fn list_call(args: Value) -> ThemeCall {
+    ThemeCall::Print("wp_list_comments".into(), vec![args])
+}
+
+fn scripted<F: Fn(u32, &[Value]) -> Option<Value> + Send + Sync + 'static>(
+    script: F,
+) -> Arc<dyn hyscribe_model::hooks::Dispatch> {
+    Arc::new(Scripted(script))
+}
+
+/// A callback that does not run, or answers what is no text, or faults
+/// part way, leaves core's markup for the rest of the list, as the list
+/// would print without callbacks; the arguments tell the format.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_callback_that_fails_leaves_core_s_markup() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = callback_content().await;
+    let both = || {
+        array(&[
+            ("style", text("ol")),
+            ("callback", Value::Int(1)),
+            ("end-callback", Value::Int(2)),
+        ])
+    };
+    let seen = in_comments(&config, ("/?p=1", true), move |theme| {
+        let plain = array(&[("style", text("ol"))]);
+        let core = told(theme, list_call(plain));
+        assert!(core.starts_with(b"\t\t<li id=\"comment-1\""));
+        // No dispatcher, one that does not know the call, one whose
+        // callback fails or answers no text.
+        // The avatars lazy-load once the images before them are counted.
+        let shown = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace(" loading='lazy'", "");
+        let same = |answer: Vec<u8>| assert_eq!(shown(&answer), shown(&core));
+        same(told(theme, list_call(both())));
+        let ignorant = Arc::new(NoCallbacks);
+        let ignorant: Arc<dyn hyscribe_model::hooks::Dispatch> = ignorant;
+        let answer = hyscribe_model::hooks::scoped(&ignorant, || told(theme, list_call(both())));
+        same(answer);
+        for number in [None, Some(Value::Int(7))] {
+            let port = scripted(move |_, _| number.clone());
+            let answer = hyscribe_model::hooks::scoped(&port, || told(theme, list_call(both())));
+            same(answer);
+        }
+        // The first comment's item printed, the rest core's.
+        let first = AtomicUsize::new(0);
+        let port = scripted(move |number, _| {
+            let count = first.fetch_add(1, Ordering::Relaxed);
+            (number == 1 && count == 0).then(|| text("ITEM"))
+        });
+        let item = hyscribe_model::hooks::scoped(&port, || told(theme, list_call(both())));
+        let rest = "ITEM<ol class=\"children\">\n\t\t<li id=\"comment-961\"";
+        assert!(String::from_utf8_lossy(&item).starts_with(rest));
+        assert!(item.ends_with(b"</li><!-- #comment-## -->\n"));
+        // An end callback that fails leaves the closes and the rest core's.
+        let ends = Arc::new(AtomicUsize::new(0));
+        let counted = ends.clone();
+        let port = scripted(move |number, _| {
+            if number == 2 {
+                counted.fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
+            Some(text("<i>"))
+        });
+        let item = hyscribe_model::hooks::scoped(&port, || told(theme, list_call(both())));
+        assert_eq!(ends.load(Ordering::Relaxed), 1);
+        assert!(String::from_utf8_lossy(&item).contains("<article id=\"div-comment-962\""));
+        assert!(item.starts_with(b"<i><ol class=\"children\">\n<i>"));
+        // The arguments a callback gets, for a theme with no HTML5 lists.
+        let args = Arc::new(Mutex::new(Vec::new()));
+        let kept = args.clone();
+        let port = scripted(move |_, given| {
+            kept.lock().unwrap().push(given.to_vec());
+            Some(text(""))
+        });
+        hyscribe_model::hooks::scoped(&port, || told(theme, list_call(both())));
+        args.lock().unwrap().clone()
+    })
+    .await;
+    // The comment, the arguments and the depth, a comment's replies counted.
+    let first = &seen[0];
+    assert_eq!(first[0].get_str("comment_ID"), Some(&Value::Int(1)));
+    assert_eq!(first[0].get_str("comment_approved"), Some(&text("1")));
+    assert_eq!(
+        first[0].get_str("comment_author_url"),
+        Some(&text("https://wordpress.org/"))
+    );
+    assert_eq!(first[0].get_str("comment_type"), Some(&text("comment")));
+    assert_eq!(first[1].get_str("format"), Some(&text("html5")));
+    assert_eq!(first[1].get_str("has_children"), Some(&Value::Bool(true)));
+    assert_eq!(first[2], Value::Int(1));
+    // Neither the address, the IP nor the agent crosses.
+    let fields = first[0].as_array().unwrap();
+    assert_eq!(fields.len(), 11);
+    for private in ["comment_author_email", "comment_author_IP", "comment_agent"] {
+        assert_eq!(first[0].get_str(private), None);
+    }
+    let plain = in_comments(&config, ("/?p=1", false), move |theme| {
+        let args = std::sync::Arc::new(Mutex::new(None));
+        let kept = args.clone();
+        let port = scripted(move |_, given| {
+            kept.lock().unwrap().get_or_insert(given[1].clone());
+            None
+        });
+        hyscribe_model::hooks::scoped(&port, || told(theme, list_call(both())));
+        args.lock().unwrap().clone()
+    })
+    .await;
+    assert_eq!(plain.unwrap().get_str("format"), Some(&text("xhtml")));
+}
+
+/// The comment tags serve the comment a list's callback is printing, and
+/// nothing outside a list, with another comment or with arguments they do
+/// not port; the comment before is the global again after a list inside a
+/// callback; a list's own arguments are refused where they are not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_comment_tags_serve_the_comment_being_listed() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = callback_content().await;
+    let answers = in_comments(&config, ("/?p=1", true), |theme| {
+        let one = || array(&[("comment_ID", Value::Int(1))]);
+        let reply = |pairs: &[(&str, Value)]| array(pairs);
+        let comment = Value::Int(1);
+        let (null, no) = (Value::Null, Value::Bool(false));
+        let who = || vec![comment.clone()];
+        let probes: Vec<(&str, ThemeCall)> = vec![
+            ("id", print("comment_ID", &[])),
+            ("id-given", ThemeCall::Print("comment_ID".into(), who())),
+            (
+                "id-get-given",
+                ThemeCall::Get("get_comment_ID".into(), who()),
+            ),
+            (
+                "author-other",
+                ThemeCall::Print("comment_author".into(), vec![Value::Int(999)]),
+            ),
+            (
+                "author-text",
+                ThemeCall::Print("comment_author".into(), vec![text("x")]),
+            ),
+            (
+                "author-id",
+                ThemeCall::Print("comment_author".into(), who()),
+            ),
+            (
+                "author-array",
+                ThemeCall::Print("comment_author".into(), vec![one()]),
+            ),
+            (
+                "author-unnamed",
+                ThemeCall::Print("comment_author".into(), vec![reply(&[])]),
+            ),
+            (
+                "author-link-other",
+                ThemeCall::Print("comment_author_link".into(), vec![Value::Int(5)]),
+            ),
+            ("author-url", print("comment_author_url", &[])),
+            (
+                "author-url-get-other",
+                ThemeCall::Get("get_comment_author_url".into(), vec![Value::Int(999)]),
+            ),
+            ("time", print("comment_time", &[])),
+            ("time-two", print("comment_time", &["H", "i"])),
+            (
+                "date-other",
+                ThemeCall::Print("comment_date".into(), vec![text(""), Value::Int(999)]),
+            ),
+            ("date-get", get("get_comment_date", &[])),
+            (
+                "time-gmt",
+                ThemeCall::Get(
+                    "get_comment_time".into(),
+                    vec![text("H:i"), Value::Bool(true)],
+                ),
+            ),
+            (
+                "class-hidden",
+                ThemeCall::Print(
+                    "comment_class".into(),
+                    vec![text(""), comment.clone(), null.clone(), no.clone()],
+                ),
+            ),
+            (
+                "class-list",
+                ThemeCall::Print(
+                    "comment_class".into(),
+                    vec![array(&[("0", text("a")), ("1", text("b c"))])],
+                ),
+            ),
+            (
+                "class-post",
+                ThemeCall::Print(
+                    "comment_class".into(),
+                    vec![text("x"), null.clone(), text("post")],
+                ),
+            ),
+            (
+                "class-many",
+                ThemeCall::Print("comment_class".into(), vec![null.clone(); 5]),
+            ),
+            ("edit", print("edit_comment_link", &[])),
+            (
+                "edit-many",
+                ThemeCall::Print("edit_comment_link".into(), vec![null.clone(); 4]),
+            ),
+            ("reply-none", print("comment_reply_link", &[])),
+            ("reply-get-none", get("get_comment_reply_link", &[])),
+            (
+                "reply-text",
+                ThemeCall::Get(
+                    "get_comment_reply_link".into(),
+                    vec![reply(&[
+                        ("depth", Value::Int(1)),
+                        ("max_depth", Value::Int(5)),
+                        ("reply_text", text("Answer")),
+                    ])],
+                ),
+            ),
+            (
+                "reply-deepest",
+                ThemeCall::Get(
+                    "get_comment_reply_link".into(),
+                    vec![reply(&[
+                        ("depth", Value::Int(5)),
+                        ("max_depth", Value::Int(5)),
+                    ])],
+                ),
+            ),
+            (
+                "reply-wrapped",
+                ThemeCall::Get(
+                    "get_comment_reply_link".into(),
+                    vec![
+                        reply(&[
+                            ("depth", Value::Int(1)),
+                            ("max_depth", Value::Int(5)),
+                            ("reply_text", text("Reply")),
+                            ("respond_id", text("respond")),
+                            ("before", text("<p>")),
+                            ("after", text("</p>")),
+                            ("unknown", text("ignored")),
+                        ]),
+                        comment.clone(),
+                    ],
+                ),
+            ),
+            (
+                "reply-post",
+                ThemeCall::Get(
+                    "get_comment_reply_link".into(),
+                    vec![reply(&[]), null.clone(), Value::Int(5)],
+                ),
+            ),
+            (
+                "reply-other",
+                ThemeCall::Get(
+                    "get_comment_reply_link".into(),
+                    vec![reply(&[]), Value::Int(999)],
+                ),
+            ),
+            (
+                "avatar-user",
+                ThemeCall::Get("get_avatar".into(), vec![Value::Int(1)]),
+            ),
+            ("avatar", ThemeCall::Get("get_avatar".into(), vec![one()])),
+            (
+                "avatar-many",
+                ThemeCall::Get("get_avatar".into(), vec![one(), Value::Int(24), text("x")]),
+            ),
+            (
+                "text-other",
+                ThemeCall::Print("comment_text".into(), vec![Value::Int(2)]),
+            ),
+            ("raw-text", get("get_comment_text", &[])),
+            ("type", get("get_comment_type", &[])),
+            ("link", get("get_comment_link", &[])),
+            ("author-get", get("get_comment_author", &[])),
+            ("other-print", print("get_bloginfo", &["name"])),
+            ("other-get", get("get_bloginfo", &["name"])),
+            ("author-link-get", get("get_comment_author_link", &[])),
+        ];
+        let answers = Arc::new(Mutex::new(Vec::new()));
+        let nested = Arc::new(AtomicUsize::new(0));
+        let (kept, depth) = (answers.clone(), nested.clone());
+        let inside = theme.clone();
+        let port = scripted(move |number, _| {
+            if number != 1 || depth.fetch_add(1, Ordering::Relaxed) > 0 {
+                return Some(text("nested"));
+            }
+            let mut results = Vec::new();
+            for (name, call) in &probes {
+                results.push(((*name).to_string(), inside.answer(call)));
+            }
+            // A list inside a callback leaves the comment as it was.
+            let before = told(&inside, print("comment_ID", &[]));
+            let inner = array(&[("callback", Value::Int(1)), ("style", text("ul"))]);
+            results.push(("inner".into(), inside.answer(&list_call(inner))));
+            let after = told(&inside, print("comment_ID", &[]));
+            results.push(("restored".into(), Ok(Value::Bool(before == after))));
+            *kept.lock().unwrap() = results;
+            Some(text(""))
+        });
+        // Outside a list there is no comment.
+        let outside = theme.answer(&print("comment_ID", &[]));
+        let both = array(&[("callback", Value::Int(1)), ("end-callback", Value::Int(2))]);
+        hyscribe_model::hooks::scoped(&port, || told(theme, list_call(both)));
+        let after = theme.answer(&print("comment_ID", &[]));
+        let results = answers.lock().unwrap().clone();
+        (outside, after, results)
+    })
+    .await;
+    let (outside, after, results) = answers;
+    let unserved: Result<Value, String> = Err(UNSERVED.into());
+    assert_eq!(outside, unserved);
+    assert_eq!(after, unserved);
+    let by = |name: &str| results.iter().find(|(n, _)| n == name).unwrap().1.clone();
+    let printed = |name: &str| match by(name) {
+        Ok(Value::String(text)) => String::from_utf8(text).unwrap(),
+        other => format!("{other:?}"),
+    };
+    for refused in [
+        "id-given",
+        "id-get-given",
+        "author-other",
+        "author-text",
+        "author-unnamed",
+        "author-link-other",
+        "author-url-get-other",
+        "time-two",
+        "date-other",
+        "time-gmt",
+        "class-post",
+        "class-many",
+        "edit-many",
+        "reply-text",
+        "reply-post",
+        "reply-other",
+        "avatar-many",
+        "text-other",
+    ] {
+        assert_eq!(by(refused), unserved, "{refused}");
+    }
+    // The tags of the page are served in a callback as they are outside.
+    assert!(by("other-print").is_ok() && by("other-get").is_ok());
+    // An avatar of a user is the page's own tag's.
+    assert!(by("avatar-user").is_ok());
+    assert_eq!(printed("id"), "1");
+    assert_eq!(printed("author-id"), "A WordPress Commenter");
+    assert_eq!(printed("author-array"), "A WordPress Commenter");
+    assert_eq!(printed("author-get"), "A WordPress Commenter");
+    assert_eq!(printed("author-url"), "https://wordpress.org/");
+    assert!(printed("author-link-get").starts_with("<a href=\"https://wordpress.org/\""));
+    assert_eq!(printed("time"), "8:08 am");
+    assert_eq!(printed("date-get"), "October 27, 2026");
+    assert_eq!(printed("class-hidden"), "");
+    assert_eq!(
+        printed("class-list"),
+        "class=\"comment odd alt thread-odd thread-alt depth-1 a b c\""
+    );
+    assert_eq!(printed("edit"), "");
+    assert_eq!(printed("reply-none"), "");
+    assert_eq!(by("reply-get-none"), Ok(Value::Null));
+    assert_eq!(by("reply-deepest"), Ok(Value::Null));
+    let wrapped = printed("reply-wrapped");
+    assert!(
+        wrapped.starts_with("<p><a rel=\"nofollow\" class=\"comment-reply-link\"")
+            && wrapped.ends_with("</p>")
+    );
+    assert!(printed("avatar").contains("avatar-96"));
+    assert_eq!(
+        printed("raw-text").lines().next(),
+        Some("Hi, this is a comment.")
+    );
+    assert_eq!(printed("type"), "comment");
+    assert_eq!(printed("link"), "http://127.0.0.1:8081/?p=1#comment-1");
+    let Ok(Value::String(inner)) = by("inner") else {
+        panic!("no inner list");
+    };
+    assert!(inner.starts_with(b"nested<ul class=\"children\">\n"));
+    assert_eq!(by("restored"), Ok(Value::Bool(true)));
+}
+
+/// A list's callbacks are numbers the theme gave, and what the list does not
+/// port is not served, with callbacks or without.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_s_callbacks_are_numbers_and_its_other_arguments_are_checked() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = callback_content().await;
+    in_comments(&config, ("/?p=1", true), |theme| {
+        let unserved: Result<Value, String> = Err(UNSERVED.into());
+        let refused = |pairs: &[(&str, Value)]| theme.answer(&list_call(array(pairs)));
+        let item = ("callback", Value::Int(1));
+        assert_eq!(refused(&[("callback", text("theme_callback"))]), unserved);
+        assert_eq!(refused(&[("callback", Value::Int(-1))]), unserved);
+        assert_eq!(refused(&[("callback", Value::Null)]), unserved);
+        for key in [
+            "walker",
+            "max_depth",
+            "type",
+            "page",
+            "per_page",
+            "reverse_top_level",
+            "reverse_children",
+            "format",
+            "echo",
+        ] {
+            assert_eq!(
+                refused(&[item.clone(), (key, Value::Int(1))]),
+                unserved,
+                "{key}"
+            );
+        }
+        let numbered = Value::Array(vec![
+            (Key::Int(0), Value::Int(1)),
+            (Key::String(b"callback".to_vec()), Value::Int(1)),
+        ]);
+        assert_eq!(theme.answer(&list_call(numbered)), unserved);
+        // Another style prints as a list, and the arguments of the theme's
+        // own reach the callbacks; without a callback they are refused.
+        let port = scripted(|_, _| Some(text("<b></b>")));
+        let own = [item, ("style", text("table")), ("own", text("x"))];
+        let shown = hyscribe_model::hooks::scoped(&port, || refused(&own));
+        let Ok(Value::String(shown)) = shown else {
+            panic!("not shown");
+        };
+        assert!(shown.starts_with(b"<b></b>"));
+        assert_eq!(refused(&[("own", text("x"))]), unserved);
+    })
+    .await;
+    // A page with no post has no comment to serve.
+    let site = site_on(
+        &config,
+        "template=hello-elementor&stylesheet=hello-elementor",
+    )
+    .await;
+    let (request, ..) = page_of(&site, "/?p=99999").await.unwrap();
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.classic();
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        for call in [print("comment_ID", &[]), get("get_comment_type", &[])] {
+            assert_eq!(theme.answer(&call), Err(UNSERVED.into()));
+        }
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+    })
+    .await
+    .unwrap();
+}
+
+/// An end callback is at the depth of its comment, 1 for a top-level one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_end_callback_is_at_the_depth_of_its_comment() {
+    use std::sync::Mutex;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = callback_content().await;
+    let depths = in_comments(&config, ("/?p=1", true), |theme| {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        let inside = theme.clone();
+        let port = scripted(move |number, _| {
+            if number == 2 {
+                let class = told(&inside, print("comment_class", &[]));
+                kept.lock().unwrap().push(String::from_utf8(class).unwrap());
+            }
+            Some(text(""))
+        });
+        let ends = array(&[("end-callback", Value::Int(2))]);
+        hyscribe_model::hooks::scoped(&port, || told(theme, list_call(ends)));
+        seen.lock().unwrap().clone()
+    })
+    .await;
+    let has = |depth: &str| depths.iter().any(|class| class.contains(depth));
+    assert!(has("depth-1\"") || has("depth-1 "), "{depths:?}");
+    assert!(has("depth-2 ") || has("depth-2\""), "{depths:?}");
+    assert!(!has("depth-0"), "{depths:?}");
+}
+
+/// A dispatcher with no callbacks of any theme.
+struct NoCallbacks;
+
+impl hyscribe_model::hooks::Dispatch for NoCallbacks {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The lists of `reference/comment-callback/cases.php`, whose callbacks
+/// are the port's numbers.
+fn callback_cases() -> Vec<(String, Value)> {
+    let item = ("callback", Value::Int(1));
+    let end = ("end-callback", Value::Int(2));
+    let cases = [
+        ("callback-ol", vec![("style", text("ol")), item.clone()]),
+        (
+            "callback-div-end",
+            vec![("style", text("div")), item.clone(), end.clone()],
+        ),
+        (
+            "callback-extra",
+            vec![
+                item,
+                end.clone(),
+                ("avatar_size", Value::Int(24)),
+                ("short_ping", Value::Bool(true)),
+                ("theme_own", text("x")),
+            ],
+        ),
+        ("end-only", vec![("style", text("ul")), end]),
+        ("div-core", vec![("style", text("div"))]),
+        (
+            "div-short-ping",
+            vec![("style", text("div")), ("short_ping", Value::Bool(true))],
+        ),
+    ];
+    cases
+        .into_iter()
+        .map(|(name, args)| (format!("1:{name}"), array(&args)))
+        .collect()
 }
 
 /// The tag `name` that `golden` recorded on the page of `options` and `path`.
@@ -1367,6 +3032,148 @@ async fn script_modules_are_registered_and_enqueued_per_page() {
     .unwrap();
 }
 
+/// A theme's custom header support as `get_theme_support()` gives it once
+/// core's just in time pass has run: the first value of an argument wins,
+/// the defaults fill the rest, a default image turns off the random header
+/// and a header with no size is flexible.
+#[test]
+fn header_support_merges_as_core_does() {
+    let theme = Theme::default();
+    assert_eq!(lock(&theme.0).header_support(), None);
+    let add = |args: Value| {
+        let call = ThemeCall::AddSupport("custom-header".into(), vec![args]);
+        theme.answer(&call).unwrap();
+    };
+    add(array(&[
+        ("width", Value::Int(300)),
+        ("random-default", Value::Bool(true)),
+        ("default-image", text("http://x.test/a.jpg")),
+        ("__jit", Value::Bool(true)),
+    ]));
+    add(array(&[
+        ("width", Value::Int(1)),
+        ("video", Value::Bool(true)),
+    ]));
+    let args = lock(&theme.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("width"), Some(Value::Int(300)));
+    assert_eq!(get("video"), Some(Value::Bool(true)));
+    assert_eq!(get("random-default"), Some(Value::Bool(false)));
+    assert_eq!(get("flex-width"), Some(Value::Bool(false)));
+    assert_eq!(get("height"), Some(Value::Int(0)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(true)));
+    assert_eq!(get("header-text"), Some(Value::Bool(true)));
+    assert_eq!(get("video-active-callback"), Some(text("is_front_page")));
+    assert_eq!(get("__jit"), None);
+}
+
+/// The archive and category tags refuse what they do not port, and give the
+/// filters PHP does the arguments and take their answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_and_category_tags_refuse_and_filter() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let get = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
+        let unserved = Err(UNSERVED.to_string());
+        let quiet = ("echo", Value::Bool(false));
+        assert_eq!(
+            get(
+                "wp_get_archives",
+                vec![array(&[("post_type", text("page")), quiet.clone()])]
+            ),
+            unserved
+        );
+        assert_eq!(get("wp_get_archives", vec![Value::Int(1)]), unserved);
+        for bad in [
+            vec![("type", text("link"))],
+            vec![("fields", text("count"))],
+            vec![("nope", Value::Int(1))],
+            vec![("include", Value::Bool(true))],
+        ] {
+            assert_eq!(get("get_categories", vec![array(&bad)]), unserved);
+        }
+        assert_eq!(get("get_categories", vec![Value::Int(1)]), unserved);
+        let ids = |include: Value| {
+            let args = array(&[("include", include), ("fields", text("ids"))]);
+            get("get_categories", vec![args]).unwrap()
+        };
+        let one = hyscribe_phpser::json_decode(b"[1]").unwrap();
+        assert_eq!(ids(text("1, 2")), one);
+        assert_eq!(ids(Value::Int(1)), one);
+        assert_eq!(ids(Value::Array(vec![(Key::Int(0), Value::Int(1))])), one);
+        assert_eq!(ids(Value::Null), one);
+        let answers = [
+            (
+                "wp_get_archives_args",
+                array(&[("type", text("yearly")), quiet.clone()]),
+            ),
+            ("get_archives_link", text("[link]")),
+            ("get_categories_taxonomy", text("post_tag")),
+        ];
+        let (found, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+            (
+                get("wp_get_archives", Vec::new()),
+                get(
+                    "get_categories",
+                    vec![array(&[("hide_empty", Value::Int(0))])],
+                ),
+            )
+        });
+        let (archives, tags) = (found.0.unwrap(), found.1.unwrap());
+        assert!(matches!(&archives, Value::String(links) if links.starts_with(b"[link]")));
+        assert_eq!(tags, Value::Array(Vec::new()));
+        let names: Vec<&str> = fired.iter().map(|(name, ..)| name.as_str()).collect();
+        assert_eq!(names[0], "wp_get_archives_args");
+        assert!(names.contains(&"get_archives_link"));
+        let link = fired
+            .iter()
+            .find(|(name, ..)| name == "get_archives_link")
+            .unwrap();
+        assert_eq!(link.2.len(), 6);
+        assert_eq!(link.2[2], text("html"));
+        assert_eq!(link.2[5], Value::Bool(false));
+        assert!(names.contains(&"get_categories_taxonomy"));
+        // An avatar by address, a default, another argument, a class list
+        // and attributes the avatar sets itself are not served.
+        let at_user = |args: Vec<Value>| get("get_avatar", args);
+        assert_eq!(at_user(vec![text("a@b.c")]), unserved);
+        assert_eq!(at_user(vec![text("")]), unserved);
+        assert_eq!(at_user(vec![Value::Bool(true)]), unserved);
+        assert_eq!(
+            at_user(vec![Value::Int(1), Value::Null, text("blank")]),
+            unserved
+        );
+        assert_eq!(
+            at_user(vec![
+                Value::Int(1),
+                Value::Int(9),
+                text(""),
+                text(""),
+                Value::Int(1)
+            ]),
+            unserved
+        );
+        for bad in [
+            array(&[("rating", text("g"))]),
+            array(&[("extra_attr", text("LOADING='lazy'"))]),
+            array(&[("class", array(&[("0", text("a"))]))]),
+        ] {
+            let args = vec![Value::Int(1), Value::Null, text(""), text(""), bad];
+            assert_eq!(at_user(args), unserved);
+        }
+        let plain = array(&[("size", Value::Int(1)), ("class", text("a"))]);
+        let args = vec![Value::Int(1), Value::Null, Value::Null, Value::Null, plain];
+        assert!(matches!(
+            at_user(args),
+            Ok(Value::String(_)) | Ok(Value::Bool(false))
+        ));
+    })
+    .await
+    .unwrap();
+}
+
 /// The Interactivity API's state and configuration an extension seeds while
 /// a page renders are merged as `array_replace_recursive()` merges them and
 /// kept for the page, at most 256 KiB of both; before a page and in
@@ -1476,9 +3283,10 @@ async fn parts_are_found_as_locate_template_finds_them() {
                 ))
             })
         });
-        // No menu falls back to `wp_page_menu()`, which is not ported.
+        // No menu falls back to `wp_page_menu()`.
         let menu = theme.answer(&ThemeCall::Get("wp_nav_menu".into(), Vec::new()));
-        assert_eq!(menu, Err(UNSERVED.into()));
+        let menu = menu.unwrap();
+        assert!(matches!(&menu, Value::String(html) if html.starts_with(b"<div class=\"menu\"><ul>\n<li")));
         let none = theme.answer(&ThemeCall::Conditional("is_none".into(), Vec::new()));
         assert_eq!(none, Err(UNSERVED.into()));
         assert!(theme.end(Ok(Vec::new())).is_ok());
@@ -1724,6 +3532,20 @@ async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
     let mut again = Vec::new();
     crate::extensions::merged_image_sizes(&running, &mut again);
     assert!(again.is_empty());
+    // The render side asks `current_theme_supports()` of the running theme.
+    let added = ThemeCall::AddSupport("custom-spacing".into(), Vec::new());
+    assert_eq!(running.theme.answer(&added), Ok(Value::Null));
+    let asked = Arc::clone(&site);
+    let (yes, no) = tokio::task::spawn_blocking(move || {
+        let reads = crate::reads::Reads::new(&asked, tokio::runtime::Handle::current());
+        (
+            hyscribe_render::site::Site::theme_supports(&reads, "custom-spacing"),
+            hyscribe_render::site::Site::theme_supports(&reads, "no-such-feature"),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(yes && !no);
     // The admin's and the render side's views of the site answer the same sizes.
     let names = |sizes: Vec<hyscribe_model::image_sizes::AddedSize>| -> Vec<String> {
         sizes.into_iter().map(|size| size.name).collect()
@@ -2275,6 +4097,92 @@ async fn twenty_twenty_one_s_head_and_footer_print_as_php() {
     heads_print_as_php(golden, (None, &TT1_SUPPORTS), None, 68).await;
 }
 
+/// Twenty Twenty-One's custom background, which its head prints as a style
+/// element of the mods and its defaults (`reference/classic-head/golden.sh`,
+/// each state of `reference/classic-head/background`).
+#[tokio::test(flavor = "multi_thread")]
+async fn twenty_twenty_one_s_custom_background_prints_as_php() {
+    let golden = include_str!("../../../tests/golden/classic-head-twentytwentyone-background.tsv");
+    let states = [
+        include_str!("../../../../../reference/classic-head/background/1.sql"),
+        include_str!("../../../../../reference/classic-head/background/2.sql"),
+        include_str!("../../../../../reference/classic-head/background/3.sql"),
+        include_str!("../../../../../reference/classic-head/background/4.sql"),
+        include_str!("../../../../../reference/classic-head/background/5.sql"),
+        include_str!("../../../../../reference/classic-head/background/6.sql"),
+    ];
+    let mut supports = TT1_SUPPORTS.to_vec();
+    supports.push(("custom-background", r#"{"default-color":"d1e4dd"}"#));
+    let mut printed = String::new();
+    for (state, sql) in states.iter().enumerate() {
+        let own = format!("page\t_head=background{}&", state + 1);
+        let only: String = golden
+            .lines()
+            .filter(|line| line.starts_with(&own))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        heads_over(&only, sql, (None, &supports), (None, 2)).await;
+        printed.push_str(&only);
+    }
+    // PHP printed a style element on both pages of each state.
+    let styled = printed.lines().filter(|line| {
+        let hex = line.rsplit('\t').next().unwrap();
+        let page = String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+        page.contains("<style id=\"custom-background-css\">")
+    });
+    assert_eq!(styled.count(), 12);
+}
+
+/// The head's background style: a theme's own `wp-head-callback` prints none
+/// of core's, and mods that cannot be read or a default that is a pattern
+/// the theme's URIs cannot fill leave the page not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_head_s_background_style_is_served_as_far_as_ported() {
+    let fixture = hyscribe_testkit::fixture_database();
+    let stored = "a%3A1%3A%7Bs%3A16%3A%22background_color%22%3Bs%3A6%3A%22ff0000%22%3B%7D";
+    let tinted = format!("theme_mods_t={stored}&template=t&stylesheet=t");
+    let tinted = site_on(&fixture, &tinted).await;
+    let legacy = "current_theme=Hello&mods_Hello=x&template=t&stylesheet=t";
+    let legacy = site_on(&fixture, legacy).await;
+    let bare = site_on(&fixture, "template=t&stylesheet=t").await;
+    let (request, _, _) = page_of(&tinted, "/").await.unwrap();
+    let print = ThemeCall::Print("wp_head".into(), Vec::new());
+    let head = |site: &Arc<Site>, support: Vec<(&str, Value)>| {
+        let theme = Theme::default();
+        for (name, value) in support {
+            let call =
+                ThemeCall::AddSupport("custom-background".into(), vec![array(&[(name, value)])]);
+            assert_eq!(theme.answer(&call), Ok(Value::Null));
+        }
+        let probe = Theme::default();
+        let global =
+            hyscribe_render::theme::classic_global_styles((None, None), None, &|_: &str| {
+                probe.theme_support("")
+            });
+        theme.begin(
+            (site, &request),
+            &hello_files(),
+            (&untitled(), Some(Arc::new(global))),
+        );
+        theme.answer(&print)
+    };
+    let printed = |answer: Result<Value, String>| match answer {
+        Ok(Value::String(head)) => String::from_utf8_lossy(&head).contains("custom-background-css"),
+        other => panic!("{other:?}"),
+    };
+    tokio::task::block_in_place(|| {
+        let plain = vec![("default-color", text("d1e4dd"))];
+        assert!(printed(head(&tinted, plain.clone())));
+        let own = vec![("wp-head-callback", text("own_background"))];
+        assert!(!printed(head(&tinted, own)));
+        let core = vec![("wp-head-callback", text("_custom_background_cb"))];
+        assert!(printed(head(&tinted, core)));
+        assert_eq!(head(&legacy, plain), Err(UNSERVED.into()));
+        let pattern = vec![("default-color", text("%3$s"))];
+        assert_eq!(head(&bare, pattern), Err(UNSERVED.into()));
+    });
+}
+
 /// A classic theme's Additional CSS prints in a style tag at the end of the
 /// head, as PHP prints it (`reference/custom-css/classic-golden.sh`), over
 /// the `custom_css` posts of `reference/pages/custom-css.sql`: found by the
@@ -2658,7 +4566,7 @@ async fn heads_over(
         let site = match sites.get(fields[0]) {
             Some(site) => site.clone(),
             None => {
-                let config = if ["_head=content", "_blocks=1", "_css=1"]
+                let config = if ["_head=content", "_blocks=1", "_head=background", "_css=1"]
                     .iter()
                     .any(|own| fields[0].starts_with(own))
                 {
@@ -2727,8 +4635,7 @@ async fn heads_over(
 
 /// A stylesheet for every medium is registered, and one with no
 /// dependencies served, from the folder of the extension that registered
-/// it; a handle no one registered prints nothing, as in PHP; only a page
-/// enqueues.
+/// it; a handle no one registered prints nothing, as in PHP.
 #[tokio::test(flavor = "multi_thread")]
 async fn styles_are_served_as_far_as_ported() {
     let (site, request) = hello_page("/").await;
@@ -2743,7 +4650,6 @@ async fn styles_are_served_as_far_as_ported() {
             placement: String::new(),
         };
         let head = ThemeCall::Print("wp_head".into(), Vec::new());
-        assert_eq!(theme.enqueue(AssetKind::Style, "a"), Err(NO_PAGE.into()));
         assert_eq!(theme.answer(&head), Err(NO_PAGE.into()));
         let script = Asset {
             kind: AssetKind::Script,
@@ -3092,7 +4998,7 @@ async fn scripts_are_taken_as_wp_scripts_takes_them() {
         let cycle = script("c2", "c.js", &["c1"], "");
         let refused = theme.register_asset("a-plugin", &cycle);
         assert_eq!(refused, Err("c2 would need itself".into()));
-        assert_eq!(theme.enqueue(AssetKind::Script, "lib"), Err(NO_PAGE.into()));
+        assert_eq!(theme.enqueue(AssetKind::Script, "lib"), Ok(()));
         let data = |handle: &str, key: &str, value: &str| {
             theme.add_data(AssetKind::Script, handle, (key, value))
         };
@@ -3370,6 +5276,48 @@ async fn is_author_naming_an_author_is_refused() {
     );
 }
 
+/// The page list tags take an array or a query string and refuse what picks
+/// other pages; with `echo` off the printed tag has nothing to print.
+#[tokio::test(flavor = "multi_thread")]
+async fn page_list_tags_refuse_what_is_not_ported() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = content_db("SELECT 1;").await;
+    let site = site_on(&db, "template=hello-elementor&stylesheet=hello-elementor").await;
+    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
+    let raw = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
+    let quiet = array(&[("echo", Value::Bool(false)), ("title_li", text(""))]);
+    let answers = on_page(
+        &site,
+        "/",
+        (true, true),
+        vec![
+            raw("wp_list_pages", vec![Value::Int(3)]),
+            raw("wp_list_pages", vec![array(&[("child_of", Value::Int(3))])]),
+            raw("wp_list_pages", vec![quiet.clone()]),
+            raw("wp_page_menu", vec![Value::Bool(true)]),
+            raw("wp_page_menu", vec![array(&[("walker", text("x"))])]),
+            raw("wp_page_menu", vec![quiet]),
+            raw("wp_list_pages", vec![Value::Null]),
+            raw(
+                "wp_nav_menu",
+                vec![array(&[
+                    ("theme_location", text("nowhere")),
+                    ("fallback_cb", text("my_fallback")),
+                ])],
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(answers[0], unserved);
+    assert_eq!(answers[1], unserved);
+    assert_eq!(answers[2], b"");
+    assert_eq!(answers[3], unserved);
+    assert_eq!(answers[4], unserved);
+    assert_eq!(answers[5], b"");
+    assert!(answers[6].starts_with(b"<li class=\"pagenav\">Pages<ul>"));
+    assert_eq!(answers[7], unserved);
+}
+
 /// The tags' arguments and the states the pages of `tags.php` do not
 /// reach: what is not ported answers not served.
 #[tokio::test(flavor = "multi_thread")]
@@ -3391,7 +5339,6 @@ async fn tags_refuse_what_is_not_ported() {
         )
     };
     let raw = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
-    let list = Value::Array(vec![(Key::Int(0), text("x"))]);
     let answers = on_page(
         &site,
         "/?cat=1",
@@ -3411,9 +5358,9 @@ async fn tags_refuse_what_is_not_ported() {
                 )])],
             ),
             print("the_tags", &[]),
-            raw("wp_list_comments", vec![array(&[("style", text("div"))])]),
+            raw("wp_list_comments", vec![array(&[("style", text("table"))])]),
             raw("wp_list_comments", vec![array(&[("walker", text("x"))])]),
-            raw("comment_form", vec![list.clone()]),
+            raw("comment_form", vec![text("x")]),
             raw("next_posts_link", vec![Value::Null, Value::Int(1)]),
             print("the_comments_navigation", &[]),
             print("the_none", &[]),
@@ -3431,7 +5378,8 @@ async fn tags_refuse_what_is_not_ported() {
         b"false",
         &unserved,
         &unserved,
-        &unserved,
+        // A category's description, through the display filters.
+        b"<p>About</p>\n",
         b"class=\"post-1 post type-post status-publish format-standard post-password-required hentry category-uncategorized\"",
         b"class=\"has-post-thumbnail post-1 post type-post status-publish format-standard post-password-required hentry category-uncategorized\"",
         b"",
@@ -3465,12 +5413,26 @@ async fn tags_refuse_what_is_not_ported() {
             raw("the_tags", vec![Value::Null]),
             raw("wp_list_comments", vec![array(&[("style", text("ul"))])]),
             raw("comment_form", Vec::new()),
+            raw("comment_form", vec![array(&[("format", text("xhtml"))])]),
+            raw(
+                "comment_form",
+                vec![Value::Array(Vec::new()), Value::Int(2)],
+            ),
+            raw("comment_form", vec![text("title_reply=x")]),
+            raw(
+                "comment_form",
+                vec![array(&[("format", text("html5"))]), Value::Int(1)],
+            ),
         ],
     )
     .await;
     assert_eq!(answers[0], unserved);
     assert_eq!(answers[1], b"");
     assert_eq!(answers[2], b"");
+    assert_eq!(answers[4], unserved);
+    assert_eq!(answers[5], unserved);
+    assert_eq!(answers[6], unserved);
+    assert!(answers[7].starts_with(b"\t<div id=\"respond\""));
     let answers = on_page(
         &site,
         "/?p=1",
@@ -3478,7 +5440,8 @@ async fn tags_refuse_what_is_not_ported() {
         vec![print("comments_template", &[])],
     )
     .await;
-    assert_eq!(answers[0], unserved);
+    // A password protected post is set up with no comments.
+    assert_eq!(answers[0], b"");
     let answers = on_page(
         &site,
         "/?p=3",
@@ -3685,8 +5648,8 @@ async fn sidebars_and_meta_follow_their_arguments() {
     let calls = vec![get("get_the_date", &[])];
     let answers = on_request(&site, undated, (true, true), calls).await;
     assert_eq!(answers, [b"false".to_vec()]);
-    // A pagination of a type not ported, an argument not ported, and a
-    // navigation template a filter breaks.
+    // A pagination of a list type, a base of its own, an argument that is no
+    // array, and a navigation template a filter breaks.
     let request = Request {
         uri: b"/?paged=2".to_vec(),
         paged: 2,
@@ -3702,7 +5665,11 @@ async fn sidebars_and_meta_follow_their_arguments() {
         raw("the_posts_pagination", vec![text("x")]),
     ];
     let answers = on_request(&site, request.clone(), (true, true), calls).await;
-    assert_eq!(answers, vec![unserved.clone().into_bytes(); 3]);
+    // A type of list, and a base of its own, are served: PHP paginates over
+    // the request's own paging whatever the base.
+    assert!(answers[0].starts_with(b"\n\t<nav class=\"navigation pagination\""));
+    assert!(String::from_utf8_lossy(&answers[1]).contains("href=\"http://x"));
+    assert_eq!(answers[2], unserved.clone().into_bytes());
     // `_navigation_markup()` names an empty screen reader text, and labels
     // the navigation with it where the label is empty.
     let calls = vec![
@@ -4130,6 +6097,7 @@ async fn the_request_s_page_answers_before_a_page_renders() {
         let global = Global {
             post: Some(7),
             in_the_loop: true,
+            in_the_content: false,
         };
         let none = Global::default();
         let mut answers = vec![ask("none"), publishing(global, || ask("none, published"))];
@@ -4161,7 +6129,7 @@ async fn the_request_s_page_answers_before_a_page_renders() {
         "true".into(),
         "request: false 1".into(),
         "request, published: true 7".into(),
-        format!("{:?}", Err::<(), String>(NO_PAGE.into())),
+        "Ok(())".into(),
         no_page.clone(),
         no_page.clone(),
         format!("ended: {no_page} {no_page}"),
@@ -4863,3 +6831,192 @@ async fn a_theme_s_customizer_registrations_are_collected() {
 }
 
 mod preview;
+
+/// `current_theme_supports-{$feature}` is handed the arguments asked and what
+/// the theme added the feature with, and its answer is the answer; a feature
+/// the theme lacks is not asked about, nor is one PHP answers by its
+/// arguments.
+#[test]
+fn the_theme_support_filter_decides_a_supported_feature() {
+    let theme = Theme::new(false);
+    theme.classic();
+    let add = |feature: &str, args: Vec<Value>| {
+        let added = ThemeCall::AddSupport(feature.into(), args);
+        assert_eq!(theme.answer(&added), Ok(Value::Null));
+    };
+    add("custom-spacing", Vec::new());
+    add("post-thumbnails", Vec::new());
+    let off = [("current_theme_supports-custom-spacing", Value::Bool(false))];
+    let (answer, fired) = hyscribe_testkit::hooks::recorded(&off, || {
+        (
+            supports(&theme, &["custom-spacing"]),
+            supports(&theme, &["custom-spacing", "x"]),
+            supports(&theme, &["editor-styles"]),
+            supports(&theme, &["post-thumbnails", "post"]),
+        )
+    });
+    assert_eq!(answer.0, Ok(Value::Bool(false)));
+    assert_eq!(answer.2, Ok(Value::Bool(false)));
+    assert_eq!(answer.3, Ok(Value::Bool(true)));
+    assert_eq!(
+        fired
+            .iter()
+            .filter(|f| f.0.ends_with("custom-spacing"))
+            .count(),
+        2
+    );
+    assert_eq!(fired[0].1, Value::Bool(true));
+    assert!(theme.current_theme_supports("custom-spacing"));
+    let (read, _) = hyscribe_testkit::hooks::recorded(&off, || {
+        (
+            theme.current_theme_supports("custom-spacing"),
+            theme.current_theme_supports("editor-styles"),
+        )
+    });
+    assert_eq!(read, (false, false));
+}
+
+/// The title tags print with `$display` true or left out and answer a value
+/// with it false, as PHP's do; the other combinations are not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn title_tags_print_or_answer_by_display() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let site = site_on(
+        &hyscribe_testkit::fixture_database(),
+        "template=hello-elementor&stylesheet=hello-elementor",
+    )
+    .await;
+    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
+    let calls = |name: &str| {
+        let with = |args: Vec<Value>| ThemeCall::Print(name.into(), args);
+        let value = |args: Vec<Value>| ThemeCall::Get(name.into(), args);
+        let (shown, hidden) = (Value::Bool(true), Value::Bool(false));
+        vec![
+            with(vec![text("> ")]),
+            with(vec![text("> "), shown.clone()]),
+            with(vec![text("> "), hidden.clone()]),
+            value(vec![text("> ")]),
+            value(vec![text("> "), shown]),
+            value(vec![text("> "), hidden]),
+        ]
+    };
+    for (path, name, title) in [
+        ("/?p=1", "single_post_title", "> Hello world!"),
+        ("/?cat=1", "single_term_title", "> Uncategorized"),
+    ] {
+        let answers = on_page(&site, path, (false, false), calls(name)).await;
+        let expected = [title.as_bytes(), title.as_bytes(), title.as_bytes()];
+        assert_eq!(answers[..3], expected, "{name}");
+        assert_eq!(answers[3], unserved, "{name}");
+        assert_eq!(answers[4], unserved, "{name}");
+        assert_eq!(answers[5], title.as_bytes(), "{name}");
+    }
+}
+
+/// `is_admin_bar_showing()` answers for the page's viewer: shown to a user
+/// who has the toolbar on, never to a visitor, in an embed or an Ajax
+/// request, and always on an hs-admin screen.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_toolbar_shows_to_a_viewer_who_has_it() {
+    let (site, request) = hello_page("/").await;
+    let viewer = crate::viewer::of_user(&site, 1).await.unwrap();
+    assert!(viewer.toolbar);
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let bar = ContextCall::Conditional("is_admin_bar_showing".into(), Vec::new());
+        let shown = |theme: &Theme| theme.context(&bar, &|_| false) == Ok(Value::Bool(true));
+        assert!(!shown(&theme));
+        theme.begin_request((&site, &request), Some(viewer.clone()));
+        assert!(shown(&theme));
+        theme.end_request();
+        theme.begin_request((&site, &request), None);
+        assert!(!shown(&theme));
+        theme.end_request();
+        let embed = Request {
+            embed: true,
+            ..request.clone()
+        };
+        theme.begin_request((&site, &embed), Some(viewer.clone()));
+        assert!(!shown(&theme));
+        theme.end_request();
+        theme.begin_request((&site, &request), Some(viewer));
+        theme.doing_ajax();
+        assert!(!shown(&theme));
+        let admin = Theme::default();
+        lock(&admin.0).admin = true;
+        assert!(shown(&admin));
+    })
+    .await
+    .unwrap();
+}
+
+/// `get_registered_nav_menus()` lists the locations the theme registered,
+/// with their descriptions, none before.
+#[test]
+fn the_registered_nav_menus_are_the_themes() {
+    let theme = Theme::default();
+    let menus = ContextCall::Get("get_registered_nav_menus".into(), Vec::new());
+    assert_eq!(
+        theme.context(&menus, &|_| false),
+        Ok(Value::Array(Vec::new()))
+    );
+    let locations = vec![("primary".to_string(), "Primary menu".to_string())];
+    theme.answer(&ThemeCall::NavMenus(locations)).unwrap();
+    let key = Key::String(b"primary".to_vec());
+    let listed = Value::Array(vec![(key, Value::String(b"Primary menu".to_vec()))]);
+    assert_eq!(theme.context(&menus, &|_| false), Ok(listed));
+}
+
+/// `$content_width` is what the theme's setup set, none before.
+#[test]
+fn the_content_width_is_the_one_the_theme_set() {
+    let theme = Theme::default();
+    let width = ContextCall::Get("content_width".into(), Vec::new());
+    assert_eq!(theme.context(&width, &|_| false), Ok(Value::Null));
+    assert_eq!(theme.answer(&ThemeCall::ContentWidth(800)), Ok(Value::Null));
+    assert_eq!(theme.context(&width, &|_| false), Ok(Value::Int(800)));
+}
+
+/// A style enqueued before the page begins, as a plugin does on
+/// `template_redirect`, is queued when the page does, once and in order; a
+/// style that needs itself is refused at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_style_enqueued_before_the_page_prints_with_it() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let style = |handle: &str, deps: &[&str]| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: "a.css".into(),
+            deps: deps.iter().map(|dep| (*dep).into()).collect(),
+            version: None,
+            placement: String::new(),
+        };
+        theme.register_asset("plug", &style("base", &[])).unwrap();
+        theme
+            .register_asset("plug", &style("top", &["base"]))
+            .unwrap();
+        theme
+            .register_asset("plug", &style("loop", &["loop"]))
+            .unwrap();
+        theme.begin_request((&site, &request), None);
+        assert_eq!(theme.enqueue(AssetKind::Style, "top"), Ok(()));
+        assert!(theme.enqueue(AssetKind::Style, "loop").is_err());
+        assert!(theme.styles().is_empty());
+        theme.end_request();
+        assert!(theme.styles().is_empty());
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        let handles = |theme: &Theme| -> Vec<String> {
+            theme.styles().into_iter().map(|link| link.handle).collect()
+        };
+        assert_eq!(handles(&theme), ["base", "top"]);
+        assert_eq!(theme.enqueue(AssetKind::Style, "top"), Ok(()));
+        assert_eq!(handles(&theme), ["base", "top"]);
+        theme.end(Ok(Vec::new())).unwrap();
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        assert!(handles(&theme).is_empty());
+    })
+    .await
+    .unwrap();
+}

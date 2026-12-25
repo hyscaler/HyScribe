@@ -4,6 +4,8 @@
 
 use hyscribe_kses::strip_tags;
 use hyscribe_model::Term;
+use hyscribe_model::hooks::{CoreFilter, apply_filters, apply_filters_among_untyped};
+use hyscribe_phpser::Value;
 
 use crate::date::{self, Zone};
 use crate::formatting::{CORE_SHORTCODE_TAGS, ent2ncr, wptexturize};
@@ -27,6 +29,7 @@ pub fn archive_title(
             strip_tags(&wptexturize(&term.name, &CORE_SHORTCODE_TAGS))
         })
     };
+    let singular_prefix;
     let (prefix, title): (&[u8], Vec<u8>) = match archive {
         Archive::Term(Taxonomy::Category, term) => (b"Category:", name(term)),
         Archive::Term(Taxonomy::Tag, term) => (b"Tag:", name(term)),
@@ -52,9 +55,8 @@ pub fn archive_title(
         // post_type_archive_title() of the type's `labels->name`.
         Archive::PostType(_, object) => (b"Archives:", object.label.clone()),
         Archive::Custom(_, singular, Some(term)) => {
-            let prefix = [&singular[..], b":"].concat();
-            let title = name(&Some(term.clone()));
-            return prefixed(&prefix, title, show_prefix);
+            singular_prefix = [&singular[..], b":"].concat();
+            (&singular_prefix, name(&Some(term.clone())))
         }
         // No queried term: `get_the_archive_title()`'s `__( 'Archives' )`.
         Archive::Custom(_, _, None) => (b"", b"Archives".to_vec()),
@@ -62,13 +64,35 @@ pub fn archive_title(
     prefixed(prefix, title, show_prefix)
 }
 
-/// `get_the_archive_title()`'s prefix before the title in a `span`.
-fn prefixed(prefix: &[u8], title: Vec<u8>, show_prefix: bool) -> Vec<u8> {
-    if show_prefix && !prefix.is_empty() {
-        [prefix, b" <span>", &title, b"</span>"].concat()
+/// The end of `get_the_archive_title()`: the prefix through
+/// `get_the_archive_title_prefix` (which a title block without its prefix
+/// answers with nothing, as a callback WordPress adds after the
+/// extensions' of priority 1), then before the title in a `span`, and the
+/// title through `get_the_archive_title` with the title as it was and the
+/// prefix.
+fn prefixed(prefix: &[u8], original: Vec<u8>, show_prefix: bool) -> Vec<u8> {
+    let core: Vec<CoreFilter<'_>> = if show_prefix {
+        Vec::new()
     } else {
-        title
-    }
+        vec![(2, Box::new(|_| Value::String(Vec::new())))]
+    };
+    let prefix = apply_filters_among_untyped(
+        "get_the_archive_title_prefix",
+        Value::String(prefix.to_vec()),
+        core,
+    );
+    let title = if prefix.is_empty() {
+        original.clone()
+    } else {
+        [
+            &prefix.to_php_string()[..],
+            b" <span>",
+            &original,
+            b"</span>",
+        ]
+        .concat()
+    };
+    apply_filters("get_the_archive_title", title, &[&original, &prefix])
 }
 
 /// The archive titles of the post formats, by term slug; others are

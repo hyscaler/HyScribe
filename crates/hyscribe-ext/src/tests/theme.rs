@@ -35,7 +35,7 @@ fn theme_grants() -> Grants {
 fn package<'a>(kind: Of, wasm: &'a [u8], grants: Grants, folder: &'a Path) -> Package<'a> {
     Package {
         kind,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "hyscribe-theme",
         wasm,
         grants,
@@ -154,13 +154,13 @@ fn a_component_loads_as_its_own_kind_only() -> Result<(), Fault> {
     };
     assert!(why.starts_with("hyscribe:sdk/"), "{why}");
     assert!(
-        why.ends_with("@0.9.0 is a theme's, not a plugin's"),
+        why.ends_with("@0.10.0 is a theme's, not a plugin's"),
         "{why}"
     );
     let as_theme = package(Of::Theme, guest::component(), grants(), folder.path());
     assert_eq!(
         host.load(as_theme).err(),
-        Some(Fault::Refused("no hyscribe:sdk/theme-guest@0.9.0".into()))
+        Some(Fault::Refused("no hyscribe:sdk/theme-guest@0.10.0".into()))
     );
     assert!(extension::of("hyscribe:sdk/template@0.3.0", "template"));
     assert!(!extension::of("hyscribe:sdk/template@0.3.0", "theme-setup"));
@@ -260,9 +260,9 @@ fn actions_run_core_before_callbacks_of_each_priority() -> Result<(), Fault> {
     assert_eq!(request.0.did_action(0, "ext_chain"), 1);
     let mut asked = Vec::new();
     let mut core = |upto: Option<i32>| asked.push(upto);
-    request.acting("wp_body_open", &[], &mut core);
+    request.acting("wp_print_footer_scripts", &[], &mut core);
     assert_eq!(asked, [None]);
-    assert_eq!(request.0.did_action(0, "wp_body_open"), 1);
+    assert_eq!(request.0.did_action(0, "wp_print_footer_scripts"), 1);
     Ok(())
 }
 
@@ -338,6 +338,30 @@ fn a_theme_renders_once_at_a_time_and_a_plugin_never() -> Result<(), Fault> {
     assert_eq!(
         request.render("index.php"),
         Err(Fault::Refused("no theme".into()))
+    );
+    Ok(())
+}
+
+/// A callback the theme handed the host by number runs in the theme, with
+/// the comment, the arguments and the depth: a `wp_list_comments()`
+/// callback. A request with no theme runs none.
+#[test]
+fn a_theme_s_callback_runs_by_number() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = theme(Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let listed = 14;
+    let args = [text("comment"), text("args"), Value::Int(2)];
+    let printed = request.theme_callback(listed, "wp_list_comments", &args);
+    let expected = r#"[Text("comment"), Text("args"), Int(2)]"#;
+    assert_eq!(printed, Some(text(expected)));
+    // A number the theme does not have.
+    assert_eq!(request.theme_callback(99, "wp_list_comments", &args), None);
+    let plugins = load(&["ext"], Limits::default())?;
+    let request = plugins.request(&TestSite::new());
+    assert_eq!(
+        request.theme_callback(listed, "wp_list_comments", &args),
+        None
     );
     Ok(())
 }

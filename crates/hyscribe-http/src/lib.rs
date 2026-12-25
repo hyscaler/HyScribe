@@ -486,6 +486,20 @@ impl Site {
         Ok(Arc::clone(&styled.2))
     }
 
+    /// The active block theme's global styles resolved again with `dispatch`
+    /// answering the hooks, as core's resolver runs `wp_theme_json_data_theme`
+    /// and `wp_theme_json_data_user` on every request.
+    async fn resolved_again(
+        &self,
+        dispatch: &Arc<dyn hyscribe_model::hooks::Dispatch>,
+    ) -> Arc<Theme> {
+        let user = self.styled.lock().await.1.clone();
+        let slug = self.theme.slug();
+        Arc::new(hyscribe_model::hooks::scoped(dispatch, || {
+            theme::load(slug, user.as_deref())
+        }))
+    }
+
     /// The site with the page cache `config` turns on in `cache`/pages/
     /// (ADR 0027), emptied as it opens and told of every committed write
     /// to the site's database, and with its `CDN_CACHE_TTL` whether the
@@ -1313,10 +1327,30 @@ async fn current(
             if let Some(running) = running.as_ref().filter(|_| user_locale) {
                 running.theme.ask_user_locale();
             }
+            // A switch to a theme left for `set_up` while the extensions run
+            // is followed up here when none of them does.
+            let now = match &running {
+                None if now.extensions.is_some() => admin::saves::themes::followed_up(now).await,
+                _ => now,
+            };
+            // A block theme's global styles are resolved again where an
+            // extension has a callback on the theme JSON hooks.
+            let filtered = match &running {
+                Some(running)
+                    if theme_json_filtered(running)
+                        && now.option("stylesheet") == now.theme.slug() =>
+                {
+                    Some(now.resolved_again(&extensions::dispatch(running)).await)
+                }
+                _ => None,
+            };
             let mut now = Site {
                 running: running.clone(),
                 ..now
             };
+            if let Some(theme) = filtered {
+                now.theme = theme;
+            }
             // With the extensions' rules among core's.
             if running.is_some() {
                 now.build_rewriter();
@@ -1955,8 +1989,15 @@ async fn page(
     {
         response.headers_mut().append(header::LINK, link);
     }
-    if cacheable && !post && !extensions::refuse_cache(&site) {
+    // A search's first page only, marked for its own share of the cache
+    // (ADR 0027's amendment); its later pages are never kept.
+    let search = query.contains_key("s");
+    let later = query.get("paged").is_some_and(|paged| paged != "1");
+    if cacheable && !post && !(search && later) && !extensions::refuse_cache(&site) {
         response.extensions_mut().insert(page_cache::Cacheable);
+        if search {
+            response.extensions_mut().insert(page_cache::Search);
+        }
     }
     let mut response = uncached(response, closed);
     if previewed {
@@ -2698,6 +2739,42 @@ fn database_error(site: &Site, err: &dyn std::fmt::Display) -> Rendered {
     }
 }
 
+/// `get_front_page_template()`'s `frontpage_template` filter of the
+/// extensions, handed the file the theme has for the front page (`front-page.php`,
+/// or none), the type `frontpage` and the hierarchy. An empty answer leaves the
+/// front page template out, so the loader goes on to the home and index
+/// templates, as PHP's `template-loader.php` does for a filter that finds
+/// none; any other answer keeps the theme's own file (an extension names no
+/// file to run).
+fn frontpage_template(candidates: Vec<String>, has: impl Fn(&[String]) -> bool) -> Vec<String> {
+    const NAME: &str = "front-page";
+    if !candidates.iter().any(|name| name == NAME)
+        || !hyscribe_model::hooks::has_filter("frontpage_template")
+    {
+        return candidates;
+    }
+    let found = has(&[NAME.to_string()]);
+    let text = |bytes: &[u8]| hyscribe_phpser::Value::String(bytes.to_vec());
+    let located = if found {
+        b"front-page.php".to_vec()
+    } else {
+        Vec::new()
+    };
+    let hierarchy = hyscribe_phpser::Value::Array(vec![(
+        hyscribe_phpser::Key::Int(0),
+        text(b"front-page.php"),
+    )]);
+    let answer = hyscribe_model::hooks::apply_filters_taking_any(
+        "frontpage_template",
+        text(&located),
+        || vec![text(b"frontpage"), hierarchy],
+    );
+    if answer.is_empty() {
+        return candidates.into_iter().filter(|name| name != NAME).collect();
+    }
+    candidates
+}
+
 /// The document: the first template in `candidates` the theme has,
 /// rendered for `request` with the database read on this thread, and the
 /// head its blocks enqueued styles for; or for an embed, the embed page.
@@ -2735,6 +2812,8 @@ fn render_page(
         // A classic theme's page, as the template loader includes it; a
         // theme has `index.php`, the last of every request's candidates.
         let candidates = with_page_template(&reads, request, candidates);
+        let front = |candidates: &[String]| hyscribe_ext::locate(candidates, files).is_some();
+        let candidates = frontpage_template(candidates, front);
         let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         let global = classic_global_styles(site, &reads, running);
         running.theme.view_as(viewer);
@@ -2758,6 +2837,9 @@ fn render_page(
         lossy(&running.theme.end(printed)?)
     } else {
         let candidates = with_page_template(&reads, request, candidates);
+        let front =
+            |candidates: &[String]| block_template(&site.theme, &reads, candidates).is_some();
+        let candidates = frontpage_template(candidates, front);
         // Every block theme has an index template.
         let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
         if toolbar.is_some() {
@@ -2865,15 +2947,27 @@ fn classic_global_styles(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let same = |(j, u, s, _): &&ClassicStyled| (j, u, &s[..]) == (&json, &user, &supports[..]);
-    if let Some((_, _, _, global)) = built.as_ref().filter(same) {
+    // What the extensions' callbacks answer is theirs to answer on every request.
+    let filtered = theme_json_filtered(running);
+    if let Some((_, _, _, global)) = built.as_ref().filter(same).filter(|_| !filtered) {
         return global.clone();
     }
     let support = |feature: &str| running.theme.theme_support(feature);
     let files = (json.0.as_deref(), json.1.as_deref());
     let global = theme::classic_global_styles(files, user.as_deref(), &support);
     let global = Arc::new(global);
-    *built = Some((json, user, supports.to_vec(), global.clone()));
+    if !filtered {
+        *built = Some((json, user, supports.to_vec(), global.clone()));
+    }
     global
+}
+
+/// Whether an extension has a callback on `wp_theme_json_data_theme` or
+/// `wp_theme_json_data_user`, which core's resolver runs on every request.
+fn theme_json_filtered(running: &extensions::Running) -> bool {
+    ["wp_theme_json_data_theme", "wp_theme_json_data_user"]
+        .iter()
+        .any(|hook| running.request.attached(hook))
 }
 
 /// The embed sharing dialog's secret and ID suffix, as large as

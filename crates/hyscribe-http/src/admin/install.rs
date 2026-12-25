@@ -3,6 +3,7 @@
 //! Installing plugins from hs-admin with `EXTENSION_BROWSER_INSTALL` (ADR
 //! 0024's 2026-12-09 amendment); without the switch none of this answers.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use axum::http::{StatusCode, Uri};
@@ -13,7 +14,7 @@ use hyscribe_admin::login::Site as LoginSite;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::Request;
 use hyscribe_admin::plugin_install::{
-    Args, Came, Card, NO_KEYS, Said, Waiting, plugin_install, search_install_plugins,
+    Args, Asking, Came, Card, NO_KEYS, Said, Waiting, plugin_install, search_install_plugins,
     update as page,
 };
 use hyscribe_admin::plugins::option_array;
@@ -37,6 +38,9 @@ const UNREACHED: &str = "Installing from the plugin registry needs HTTP_OUTBOUND
 
 /// `wp_die()`'s message to a user who may not install plugins.
 const NOT_ALLOWED: &str = "Sorry, you are not allowed to install plugins on this site.";
+
+/// `wp_die()`'s message to a user who may not update plugins.
+const NOT_ALLOWED_TO_UPDATE: &str = "Sorry, you are not allowed to update plugins for this site.";
 
 /// Whether `uri` uploads a package, which the site then reads as a form
 /// with files.
@@ -191,10 +195,19 @@ pub(super) fn update(
         }
         (b"install-confirm", true) => ("install_plugins", "install-confirm".into()),
         (b"install-cancel", false) => ("install_plugins", "install-cancel".into()),
+        (b"upgrade-plugin", _) => {
+            let plugin = asked.request("plugin").map(Value::to_php_string);
+            let plugin = String::from_utf8_lossy(&plugin.unwrap_or_default()).into_owned();
+            ("update_extensions", format!("upgrade-plugin_{plugin}"))
+        }
         _ => return not_ported(),
     };
     if !admin.can(cap) {
-        return died(admin, StatusCode::INTERNAL_SERVER_ERROR, NOT_ALLOWED);
+        let said = match cap {
+            "update_extensions" => NOT_ALLOWED_TO_UPDATE,
+            _ => NOT_ALLOWED,
+        };
+        return died(admin, StatusCode::INTERNAL_SERVER_ERROR, said);
     }
     if let Err(refusal) = actions::referer(admin, asked, &nonce) {
         return refused(admin.reads.public(), refusal);
@@ -312,12 +325,153 @@ pub(super) fn update(
                 Err(why) => page(admin, request, (Came::Registry, ""), &Said::Stopped(&why)),
             }
         }
+        b"upgrade-plugin" => upgrade(
+            admin,
+            (&home, reached.as_ref()),
+            (asked, post),
+            request,
+            client,
+        ),
         _ => {
             browser::discard(&install.home, user);
             Answer::Redirect(admin.admin_url("plugin-install.php"))
         }
     };
     served(admin, answer)
+}
+
+/// `update.php?action=upgrade-plugin`: the registry's newer version of an
+/// extension, asked for with the password on a GET and made, by the same
+/// code as `hyscribe plugin update <id>`, on the POST that gives it. That
+/// code refuses an older version, a plugin installed from a local file and
+/// an update whose new required permissions would stop a running plugin,
+/// and leaves other new permissions pending (ADR 0032).
+fn upgrade(
+    admin: &Admin,
+    (home, reached): (&Home, Option<&Remote>),
+    (asked, post): (&Asked, bool),
+    request: &Request,
+    client: Option<IpAddr>,
+) -> Answer {
+    let stop = |why: &str, heading: &str| {
+        page(admin, request, (Came::Update, heading), &Said::Stopped(why))
+    };
+    let file = asked.request("plugin").map(Value::to_php_string);
+    let file = String::from_utf8_lossy(&file.unwrap_or_default()).into_owned();
+    let runtime = admin.site.extensions.as_deref();
+    let found = runtime.and_then(|runtime| hyscribe_ext::installed::find(runtime.plugins(), &file));
+    let Some(found) = found else {
+        return stop("it is not an installed extension", "");
+    };
+    let manifest = &found.manifest;
+    let heading = format!("{} {}", manifest.name, manifest.version);
+    let Some((folder, roots)) = admin
+        .site
+        .registry
+        .as_deref()
+        .filter(|(_, r)| !r.is_empty())
+    else {
+        return stop(NO_KEYS, &heading);
+    };
+    let kept = kept::shown(folder, roots, home.now);
+    let Ok(Some(index)) = kept else {
+        return stop(
+            "the plugin registry's kept index cannot be used, so no update is offered",
+            &heading,
+        );
+    };
+    let Some((_, offered)) = hyscribe_registry::install::offer(&found, &index) else {
+        return stop(
+            "the registry offers no other version of it: a plugin installed from a local file is replaced on the server",
+            &heading,
+        );
+    };
+    if !post {
+        let asking = Asking {
+            name: manifest.name.clone(),
+            versions: (manifest.version.clone(), offered.clone()),
+            file,
+        };
+        return page(
+            admin,
+            request,
+            (Came::Update, &heading),
+            &Said::Asking(&asking),
+        );
+    }
+    let password = asked.post("pwd").map(Value::to_php_string);
+    if !password_matches(admin, &password.unwrap_or_default(), client) {
+        return stop("the password is not yours: nothing was updated", &heading);
+    }
+    let Some(remote) = reached else {
+        return stop(UNREACHED, &heading);
+    };
+    let ids = [manifest.id.clone()];
+    let before = runtime.map(|runtime| hyscribe_ext::installed::granted_tables(runtime.plugins()));
+    let before = before.unwrap_or_default();
+    let which = hyscribe_registry::install::Update::Ids(&ids);
+    let allow = hyscribe_registry::install::Allow::default();
+    let done = Handle::current().block_on(hyscribe_registry::install::update(
+        remote, home, which, allow,
+    ));
+    match done {
+        Ok((text, false)) => {
+            let failed = Handle::current().block_on(settle_accounts(admin.site, &before));
+            if failed.is_empty() {
+                let said = Said::Updated(&text);
+                return page(admin, request, (Came::Update, &heading), &said);
+            }
+            let why = format!(
+                "{text}\n{}\nRun hyscribe plugin update {} on the server to settle them.",
+                failed.join("\n"),
+                manifest.id
+            );
+            stop(&why, &heading)
+        }
+        Ok((text, true)) => stop(&text, &heading),
+        Err(why) => stop(&why, &heading),
+    }
+}
+
+/// Settles the extensions' database accounts after an update, as the
+/// command's `settle_accounts` does (ADR 0025): an account whose tables
+/// changed, or whose extension does not run, is made again for what is
+/// approved and active now, or dropped. Answers a line for each that
+/// failed; where the site makes no accounts there is nothing to settle.
+async fn settle_accounts(
+    site: &crate::Site,
+    before: &BTreeMap<String, Option<hyscribe_ext::Tables>>,
+) -> Vec<String> {
+    let (Some(accounts), Some(runtime)) = (site.accounts.as_deref(), site.extensions.as_deref())
+    else {
+        return Vec::new();
+    };
+    let after = hyscribe_ext::installed::granted_tables(runtime.plugins());
+    let stale = hyscribe_ext::installed::stale_accounts(before, after);
+    // Unreadable, no plugin counts as active, so every account is dropped.
+    let active = super::delete::active_now(site).await.unwrap_or_default();
+    let mut failed = Vec::new();
+    for id in stale {
+        let installed = hyscribe_ext::installed::list(runtime.plugins());
+        let found = installed.into_iter().find(|found| found.manifest.id == id);
+        let on = found.as_ref().is_some_and(|found| {
+            let replaces = found.manifest.replaces.as_ref();
+            replaces.is_some_and(|file| active.contains(file))
+        });
+        let granted = found
+            .filter(|_| on)
+            .map(|found| hyscribe_ext::decisions::effective(&found));
+        let granted = granted.and_then(|granted| granted.ok().flatten());
+        let tables = granted
+            .map(|(grants, _)| grants.database)
+            .unwrap_or_default();
+        if let Err(why) = crate::extensions::account(accounts, &id, &tables).await {
+            failed.push(format!(
+                "{id}: its database account could not be settled: {why}"
+            ));
+        }
+    }
+    failed
 }
 
 /// The page of a package staged, or of why it was not.

@@ -50,7 +50,10 @@ pub use extension::{
     AdminPage, BarNode, Block, DashboardWidget, Endpoint, Extension, Extensions, Hook, MetaKey,
     Package, PageTemplate, Rewritten, Route, Rule, Setting, Tag, Taxonomy, TemplateFile, Widget,
 };
-pub use grants::{Grants, MAX_PENDING_EVENTS, ROLE_CEILING, kept_name, reserved};
+pub use grants::{
+    Grants, MAX_PENDING_EVENTS, MAX_PUBLIC_BYTES, MAX_PUBLIC_FILE, MAX_PUBLIC_FILES, PUBLIC_TYPES,
+    ROLE_CEILING, host_pattern, kept_name, reserved,
+};
 /// Whether `args` of a post type or taxonomy hold only slugs a registration
 /// takes (the fuzz target's way to the check).
 #[doc(hidden)]
@@ -68,10 +71,11 @@ pub use request::{Answer, Cookie, Credited, Header, Included, Queried, Report, R
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
-    DateCall, Found, ImageEdit, ImageSource, ImageTarget, Incoming, Index, Kept, KeptCall, Message,
-    NewPost, NotDone, ObjectKind, Opened, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal,
-    ScriptModule, SignedOn, Site, Store, Stored, Superglobals, TermCall, Termed, ThemeCall,
-    Unedited, Unkept, Unmade, Unread, UploadAsk, Uploaders,
+    DateCall, Found, ImageEdit, ImageSource, ImageTarget, Incoming, Index, Kept, KeptCall,
+    MAX_QUERY_LIST, Message, NewPost, NotDone, ObjectKind, Opened, OtherPost, Outgoing,
+    OwnTaxonomy, OwnType, Part, Post, Removal, ScriptModule, SignedOn, Site, Store, Stored,
+    Superglobals, TermCall, Termed, ThemeCall, Unedited, Unkept, Unmade, Unread, UploadAsk,
+    Uploaders,
 };
 pub use tables::Tables;
 

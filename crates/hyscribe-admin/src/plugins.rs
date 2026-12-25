@@ -134,6 +134,13 @@ const STALE: &str = "The update information from the plugin registry is out of d
 const FATAL: &str =
     "Plugin could not be activated because it triggered a <strong>fatal error</strong>.";
 
+/// The notice of a deletion refused because every plugin asked for is active.
+const NOT_WHILE_ACTIVE: &str = "You cannot delete a plugin while it is active on the main site.";
+
+/// The notices of a deletion that was done, for one plugin and for more.
+const DELETED: &str = "The selected plugin has been deleted.";
+const DELETED_MANY: &str = "The selected plugins have been deleted.";
+
 /// What a view of the screen asks for: the status shown and the notice
 /// an action sent back, with its classes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -178,7 +185,7 @@ impl Args {
     /// a search, a sort, a later page, another action's notice.
     pub fn parse(query: &str) -> Option<Args> {
         let (mut status, mut activate, mut deactivate) = ("all".to_string(), false, false);
-        let mut error = false;
+        let (mut error, mut main, mut deleted) = (false, false, None);
         let mut failure = Failure::default();
         for (name, value) in query_strings(query)? {
             match (name.as_str(), value.as_str()) {
@@ -190,19 +197,25 @@ impl Args {
                 ("activate", _) => activate = true,
                 ("deactivate", _) => deactivate = true,
                 ("error", given) if given != "resuming" => error = true,
+                ("main", _) => main = true,
+                ("deleted", given) => deleted = Some(given.parse::<i64>().unwrap_or_default()),
                 _ => return None,
             }
         }
         // `plugins.php` shows the first notice asked for, in this order.
         let done = |message| (message, "is-dismissible updated");
-        let notice = if error {
+        let notice = if error && main {
+            Some((NOT_WHILE_ACTIVE, "error"))
+        } else if error {
             Some((FATAL, "error"))
+        } else if let Some(count) = deleted {
+            Some(done(if count == 1 { DELETED } else { DELETED_MANY }))
         } else if activate {
             Some(done("Plugin activated."))
         } else {
             deactivate.then_some(done("Plugin deactivated."))
         };
-        let failure = (error && !failure.reason.is_empty()).then_some(failure);
+        let failure = (error && !main && !failure.reason.is_empty()).then_some(failure);
         Some(Args {
             status,
             notice,
@@ -466,6 +479,9 @@ impl Listing<'_> {
         if status != "inactive" {
             actions.push(("deactivate-selected", "Deactivate"));
         }
+        if self.site.can("delete_plugins") && status != "active" {
+            actions.push(("delete-selected", "Delete"));
+        }
         let extra = if status == "recently_activated" {
             "<div class=\"alignleft actions\"><input type=\"submit\" name=\"clear-recent-list\" id=\"clear-recent-list\" class=\"button\" value=\"Clear List\"  /></div>"
         } else {
@@ -681,6 +697,14 @@ fn nonce_link(site: &dyn PostsSite, url: &str, action: &str) -> String {
     link(&esc_html(&url))
 }
 
+/// The link of the row's Delete, which the bulk action's nonce vouches for.
+fn url_delete(status: &str, file: &str) -> String {
+    format!(
+        "plugins.php?action=delete-selected&amp;checked[]={}&amp;plugin_status={status}&amp;paged=1&amp;s=",
+        text(&urlencode(file.as_bytes()))
+    )
+}
+
 /// `single_row()` of `plugin` in the list of `status`, active or not, of
 /// `shown` columns, its row actions' ids kept unique across the rows in
 /// `ids`; with its update row after it.
@@ -737,7 +761,17 @@ fn single_row(
         &data,
         &status.as_bytes().to_vec(),
     ];
-    let actions = keyed(&[(action, link)]);
+    let mut row_links = vec![(action, link)];
+    if !active && site.can("delete_plugins") {
+        let delete = nonce_link(site, &url_delete(status, &plugin.file), "bulk-plugins");
+        let label = esc_attr(format!("Delete {name}").as_bytes());
+        let delete = format!(
+            "<a href=\"{delete}\" id=\"delete-{}\" class=\"delete\" aria-label=\"{label}\">Delete</a>",
+            esc_attr(id.as_bytes())
+        );
+        row_links.push(("delete", delete));
+    }
+    let actions = keyed(&row_links);
     let actions =
         hyscribe_model::hooks::apply_filters("plugin_action_links", actions, &filter_args);
     let hook = format!("plugin_action_links_{}", plugin.file);
@@ -808,7 +842,7 @@ fn single_row(
         row_actions(&actions, true),
         meta.join(" | "),
         grants(plugin, active)
-    ) + &update_row(plugin, &name, active, shown)
+    ) + &update_row(site, plugin, &name, active, shown)
 }
 
 /// `$plugin_data` as the row's filters are given it: the plugin's headers.
@@ -868,7 +902,13 @@ fn listed(links: &Value) -> Vec<(String, String)> {
 /// `wp_plugin_update_row()`'s markup for a user who may not update, the
 /// details link opening the plugin's site in a new tab (ADR 0024), then
 /// the command that updates it; for a revoked version, an error row.
-fn update_row(plugin: &Plugin, name: &str, active: bool, shown: usize) -> String {
+fn update_row(
+    site: &dyn PostsSite,
+    plugin: &Plugin,
+    name: &str,
+    active: bool,
+    shown: usize,
+) -> String {
     let Some(update) = &plugin.update else {
         return String::new();
     };
@@ -877,12 +917,30 @@ fn update_row(plugin: &Plugin, name: &str, active: bool, shown: usize) -> String
         Update::Offer(version) => {
             let version = esc_attr(version.as_bytes());
             let label = esc_attr(format!("View {name} version {version} details").as_bytes());
-            let said = format!(
-                "There is a new version of {name} available. <a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"{label}\">View version {version} details</a>.",
+            let details = format!(
+                "There is a new version of {name} available. <a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"{label}\">View version {version} details</a>",
                 text(&esc_url(plugin.plugin_uri.as_bytes()))
             );
-            let then =
-                format!(" Install it on the server with <code>hyscribe plugin update {id}</code>.");
+            // With the browser switch on, the update is made here, after the
+            // password; else it is the command's.
+            let (said, then) = if site.can("update_extensions") {
+                let url = format!(
+                    "update.php?action=upgrade-plugin&amp;plugin={}",
+                    text(&urlencode(plugin.file.as_bytes()))
+                );
+                let nonce = format!("upgrade-plugin_{}", plugin.file);
+                let url = nonce_link(site, &url, &nonce);
+                let link = format!(
+                    " or <a href=\"{url}\" class=\"update-link\" aria-label=\"Update {} now\">update now</a>.",
+                    esc_attr(name.as_bytes())
+                );
+                (details + &link, String::new())
+            } else {
+                let then = format!(
+                    " Install it on the server with <code>hyscribe plugin update {id}</code>."
+                );
+                (details + ".", then)
+            };
             ("notice-warning", said, then)
         }
         Update::Revoked(reason) => {

@@ -1066,3 +1066,15 @@ fn unhooked_actions_are_counted_by_every_way_of_firing_them() {
         .collect();
     assert_eq!(told, expected);
 }
+
+/// A theme's callback is run only by a dispatcher that has a theme: with
+/// none, or one that does not, nothing answers.
+#[test]
+fn a_comment_list_callback_is_answered_only_by_a_dispatcher_with_a_theme() {
+    let args = [Value::Int(1)];
+    assert_eq!(theme_callback(1, "wp_list_comments", &args), None);
+    let dispatcher: Arc<dyn Dispatch> = Arc::new(Counting(Mutex::new(Vec::new())));
+    scoped(&dispatcher, || {
+        assert_eq!(theme_callback(1, "wp_list_comments", &args), None);
+    });
+}

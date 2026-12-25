@@ -151,7 +151,10 @@ impl Dispatch for Recorder {
     }
 
     fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
-        self.action(hook, std::slice::from_ref(&value));
+        // The commenter's IP address reaches the callbacks of an extension
+        // with `[comments] client`; the golden is what the others are given.
+        let given = crate::actions::withheld(value.clone(), false);
+        self.action(hook, &[given]);
         let Value::Array(mut data) = value else {
             return value;
         };

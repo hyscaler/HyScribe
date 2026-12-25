@@ -31,9 +31,11 @@ fn grants() -> Grants {
         copy_from: set(&["editor"]),
         editable_roles: true,
         core_posts: set(&["page"]),
+        other_posts: set(&["post", "page"]),
         post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
         dynamic_hosts: true,
+        redirect_hosts: set(&["pay.example.com"]),
         schedules: set(&["wpcf7_minute=60"]),
         background: true,
         client: true,
@@ -74,6 +76,10 @@ fn grants() -> Grants {
         upload_folders: set(&[]),
         serve_folders: set(&["wpcf7_downloads"]),
         comment_types: set(&[]),
+        comment_client: true,
+        comment_status: true,
+        upload_sideload: true,
+        upload_write: set(&["css"]),
         upload_handle: set(&[]),
         set_cookies: set(&["wpcf7_*"]),
         script_cookies: set(&["wpcf7_seen"]),
@@ -138,10 +144,16 @@ fn hooks_around_the_checks_are_sensitive() {
         "user_request_key_expiration",
         "post_password_required",
         "wp_handle_upload",
+        "wp_check_filetype_and_ext",
         // It hands the extension what each page sends on a timer.
         "heartbeat_received",
         "login_head",
         "login_footer",
+        // The login and registration screens take an extension's markup.
+        "login_enqueue_scripts",
+        "register_form",
+        // Hs-admin's screens give it core's own scripts' tags.
+        "script_loader_tag",
     ];
     for hook in around {
         let mut named = grants();
@@ -847,15 +859,21 @@ fn lists_what_it_asks_for() {
             "Roles it copies",
             "Reads of roles",
             "WordPress posts it creates, or restores from the trash, on activation and upgrade",
+            "Posts of other types it creates for the person using it",
             "Requests it writes its posts in",
             "Sends requests to",
+            "Sends visitors to",
             "Sends requests to hosts the site names",
             "Cron recurrences it adds",
             "Runs its cron events in the background",
             "Reads of the request",
             "Constants it reads",
             "Images",
+            "Comment statuses it changes",
+            "Reads of comments",
             "Folders whose files it sends",
+            "Files it writes from bytes",
+            "Public files it writes",
             "Cookies it sets",
             "Cookies it lets scripts read",
             "Request headers it reads",
@@ -1707,6 +1725,75 @@ fn a_requests_files_are_kept_as_granted() {
     assert!(listed.contains(&("Files it keeps from requests of", who)));
 }
 
+/// A sideload needs `[uploads] sideload` and a folder of the manifest's or
+/// one below it, never the media library's own.
+#[test]
+fn a_sideload_needs_the_flag_and_a_folder() {
+    let off = Grants {
+        upload_folders: set(&["logs"]),
+        ..Grants::default()
+    };
+    let flag = "writing files from bytes is not in the manifest's [uploads] sideload";
+    assert_eq!(off.upload_sideload("logs"), Err(flag.to_string()));
+    let on = Grants {
+        upload_sideload: true,
+        ..off
+    };
+    assert_eq!(on.upload_sideload("logs"), Ok(()));
+    assert_eq!(on.upload_sideload("logs/2026"), Ok(()));
+    let named = "a sideload names one of the manifest's [uploads] folders";
+    assert_eq!(on.upload_sideload(""), Err(named.to_string()));
+    let outside = "other is not a folder the manifest's [uploads] grants";
+    assert_eq!(on.upload_sideload("other"), Err(outside.to_string()));
+    let listed = on.listed();
+    let said = (
+        "Files it writes from bytes",
+        vec![crate::grants::SIDELOAD.to_string()],
+    );
+    assert!(listed.contains(&said));
+}
+
+/// `[uploads] write` names types of a fixed few; a path is a file right
+/// inside a granted folder of a granted type.
+#[test]
+fn public_files_are_of_the_granted_types_in_the_granted_folders() {
+    let on = Grants {
+        upload_write: set(&["css", "json"]),
+        upload_folders: set(&["assets"]),
+        ..Grants::default()
+    };
+    assert_eq!(on.check(), Ok(()));
+    let said = Ok(("assets".to_string(), "a.css".to_string()));
+    assert_eq!(on.upload_public("assets/a.css"), said);
+    assert!(on.upload_public("assets/a.min.css").is_ok());
+    assert_eq!(on.upload_folder_names(), vec!["assets".to_string()]);
+    let js = "js files are not in the manifest's [uploads] write";
+    assert_eq!(on.upload_public("assets/a.js"), Err(js.to_string()));
+    for path in [
+        "assets/a.html",
+        "assets/a.svg",
+        "assets/a.xml",
+        "assets/a.php",
+        "assets/a",
+        "assets/.css",
+    ] {
+        assert!(on.upload_public(path).is_err(), "{path}");
+    }
+    assert!(on.upload_public("other/a.css").is_err());
+    assert!(on.upload_public("assets/sub/a.css").is_err());
+    let bad = Grants {
+        upload_write: set(&["css", "html"]),
+        ..Grants::default()
+    };
+    let why = "[uploads] write html is not one of css, js, json, txt, csv, map";
+    assert_eq!(bad.check(), Err(why.to_string()));
+    let said = (
+        "Public files it writes",
+        vec!["css".to_string(), "json".to_string()],
+    );
+    assert!(on.listed().contains(&said));
+}
+
 /// The cookies it sets are its own, spelled in letters, digits, `_` and
 /// `-`, and those scripts read are among them.
 #[test]
@@ -2404,4 +2491,240 @@ fn the_recurrences_a_manifest_adds_are_bounded() {
             "[hooks] schedules names more than {MAX_SCHEDULES} recurrences"
         ))
     );
+}
+
+/// `[capabilities] other_posts` names each type, never a wildcard, a type
+/// that holds files or settings, an own type or more than 16.
+#[test]
+fn other_posts_are_named_one_by_one() {
+    let mut grants = grants();
+    for name in ["*", "", "Post", "a b", "aaaaaaaaaaaaaaaaaaaaaa"] {
+        grants.other_posts = set(&[name]);
+        let why = grants.check().unwrap_err();
+        assert!(why.contains("is not a post type's name"), "{name}: {why}");
+    }
+    for name in ["attachment", "wp_template", "user_request", "nav_menu_item"] {
+        grants.other_posts = set(&[name]);
+        let why = grants.check().unwrap_err();
+        assert!(
+            why.contains("no extension inserts for a person"),
+            "{name}: {why}"
+        );
+    }
+    grants.post_types = set(&["ext_item"]);
+    grants.other_posts = set(&["ext_item"]);
+    assert!(
+        grants
+            .check()
+            .unwrap_err()
+            .contains("a post type of its own")
+    );
+    grants.other_posts = (0..17).map(|n| format!("type{n}")).collect();
+    assert!(grants.check().unwrap_err().contains("at most 16"));
+    grants.other_posts = set(&["post", "page", "product"]);
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(grants.other_post("product"), Ok(()));
+    assert!(grants.other_post("event").is_err());
+    assert!(grants.reads_others());
+    assert!(!crate::Grants::default().reads_others());
+}
+
+/// A pattern covers exactly one label under its domain, whatever the case,
+/// and nothing else.
+#[test]
+fn a_host_pattern_matches_one_label() {
+    let grants = Grants {
+        hosts: set(&["*.api.example.com", "www.example.org"]),
+        ..Grants::default()
+    };
+    for yes in [
+        "us1.api.example.com",
+        "US2.API.example.com",
+        "www.example.org",
+    ] {
+        assert!(grants.host(yes), "{yes}");
+    }
+    for no in [
+        "api.example.com",
+        "a.b.api.example.com",
+        ".api.example.com",
+        "xapi.example.com",
+        "us1.api.example.com.evil.test",
+        "example.com",
+        "evil-api.example.com",
+    ] {
+        assert!(!grants.host(no), "{no}");
+    }
+    assert_eq!(host_pattern("*.api.example.com"), Some("api.example.com"));
+    assert_eq!(host_pattern("*.cdninstagram.com"), Some("cdninstagram.com"));
+    for no in [
+        "www.example.com",
+        "*.com",
+        "*.co.uk",
+        "*.com.au",
+        "*.sub.github.io",
+        "*.x.herokuapp.com",
+        "*.github.io",
+        "*.",
+        "*.-a.example.com",
+    ] {
+        assert_eq!(host_pattern(no), None, "{no}");
+    }
+    assert_eq!(host_pattern("*.foo.co.uk"), Some("foo.co.uk"));
+    assert_eq!(host_pattern("*.co.example"), Some("co.example"));
+    assert_eq!(host_pattern("*.xgithub.io"), Some("xgithub.io"));
+    assert_eq!(host_pattern("*.a.edu"), Some("a.edu"));
+    for suffix in [
+        "*.ne.jp",
+        "*.go.kr",
+        "*.me.uk",
+        "*.ltd.uk",
+        "*.plc.uk",
+        "*.sch.uk",
+        "*.mil.br",
+        "*.gob.mx",
+        "*.gouv.fr",
+        "*.gen.in",
+        "*.firm.in",
+        "*.ind.in",
+        "*.nic.in",
+    ] {
+        assert_eq!(host_pattern(suffix), None, "{suffix}");
+    }
+    for shared in [
+        "azureedge.net",
+        "windows.net",
+        "googleusercontent.com",
+        "run.app",
+        "digitaloceanspaces.com",
+        "r2.dev",
+        "trycloudflare.com",
+        "ngrok-free.app",
+        "surge.sh",
+        "tumblr.com",
+    ] {
+        assert_eq!(host_pattern(&format!("*.{shared}")), None, "{shared}");
+        assert_eq!(host_pattern(&format!("*.x.{shared}")), None, "x.{shared}");
+    }
+    let listed = grants.listed();
+    let (_, hosts) = listed
+        .iter()
+        .find(|(heading, _)| *heading == "Sends requests to")
+        .unwrap();
+    assert!(hosts.contains(&"*.api.example.com (any one label under api.example.com)".to_string()));
+    assert!(hosts.contains(&"www.example.org".to_string()));
+}
+
+/// A redirect goes to `https://` and an approved host only, read as a
+/// browser reads the address: nothing in front of the host, nothing that a
+/// browser would turn into another one.
+#[test]
+fn a_redirect_goes_to_an_approved_https_host_only() {
+    let grants = Grants {
+        redirect_hosts: set(&["pay.example.com", "*.auth.example.org"]),
+        ..Grants::default()
+    };
+    for yes in [
+        "https://pay.example.com",
+        "https://pay.example.com/",
+        "https://PAY.example.com/a?b=c#d",
+        "https://pay.example.com?x=1",
+        "https://pay.example.com#frag",
+        "https://eu.auth.example.org/oauth?client=1&state=%2F",
+    ] {
+        assert!(grants.redirects_to(yes), "{yes}");
+    }
+    for no in [
+        "",
+        "/local",
+        "//pay.example.com/",
+        "http://pay.example.com/",
+        "HTTPS://pay.example.com/",
+        "https:pay.example.com",
+        "https://other.example.com/",
+        "https://pay.example.com.evil.test/",
+        "https://evil.test/pay.example.com",
+        "https://evil.test#@pay.example.com",
+        "https://evil.test?pay.example.com",
+        "https://user@pay.example.com/",
+        "https://pay.example.com@evil.test/",
+        "https://evil.test\\@pay.example.com/",
+        "https://pay.example.com\\.evil.test/",
+        "https://pay.example.com:8443/",
+        "https://pay.example.com./",
+        "https://pay.example.com /",
+        "https://pay.example.com\t/",
+        "https://pay.example.com\n/",
+        "https://pay.example.com/\0",
+        "https://pay.example.com/\u{e9}",
+        "https://pay%2eexample.com/",
+        "https://pay.example.com%2f.evil.test/",
+        "https://auth.example.org/",
+        "https://a.b.auth.example.org/",
+        "https://*.auth.example.org/",
+        "https://[::1]/",
+        "https://127.0.0.1/",
+        "https:///pay.example.com/",
+    ] {
+        assert!(!grants.redirects_to(no), "{no:?}");
+    }
+    assert!(!Grants::default().redirects_to("https://pay.example.com/"));
+}
+
+/// `[http] redirect_hosts` names hosts of two labels or more, no address,
+/// or a pattern of a domain.
+#[test]
+fn redirect_hosts_are_names_or_patterns() {
+    let with = |entry: &str| Grants {
+        redirect_hosts: set(&[entry]),
+        ..Grants::default()
+    };
+    for yes in [
+        "pay.example.com",
+        "a.b",
+        "*.auth.example.org",
+        "xn--e1afmkfd.test",
+    ] {
+        assert_eq!(with(yes).check(), Ok(()), "{yes}");
+    }
+    // A last label a browser reads as a number, or `0x` and hex digits.
+    for no in ["a.123", "a.0x7f", "a.0x", "1.2.3.0x4", "a.0X1"] {
+        assert!(with(no).check().is_err(), "{no}");
+    }
+    for yes in ["a.0xzz", "a.1a", "a.x1", "123.example"] {
+        assert_eq!(with(yes).check(), Ok(()), "{yes}");
+    }
+    for no in [
+        "localhost",
+        "127.0.0.1",
+        "1.2",
+        "*.com",
+        "*.co.uk",
+        "*",
+        "Pay.example.com",
+        "a..b",
+        "a b.test",
+        "https://a.test",
+        "a.test/",
+        "a.test:8080",
+        "",
+    ] {
+        let why = with(no).check().expect_err(no);
+        assert!(why.contains("redirect_hosts"), "{no}: {why}");
+    }
+    let listed = with("*.auth.example.org").listed();
+    let (_, shown) = listed
+        .iter()
+        .find(|(heading, _)| *heading == "Sends visitors to")
+        .unwrap();
+    assert_eq!(
+        shown,
+        &["*.auth.example.org (any one label under auth.example.org)"]
+    );
+    let listed = with("pay.example.com").listed();
+    let (_, shown) = listed
+        .iter()
+        .find(|(heading, _)| *heading == "Sends visitors to")
+        .unwrap();
+    assert_eq!(shown, &["pay.example.com"]);
 }

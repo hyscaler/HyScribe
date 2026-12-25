@@ -80,6 +80,7 @@ pub fn render_template(
     renderer.assets.global_presets = renderer.duotone.global_styles();
     renderer.assets.footer = renderer.duotone.footer();
     let content = site_smilies(site, &wptexturize(&rendered, &CORE_SHORTCODE_TAGS));
+    crate::content_tags::read_metadata(site, &content);
     let html = [
         b"<div class=\"wp-site-blocks\">".as_slice(),
         &replace(&content, b"]]>", b"]]&gt;"),
@@ -379,6 +380,7 @@ impl<'a> Renderer<'a> {
         crate::global::Global {
             post: self.context.post_id,
             in_the_loop: self.context.loading.in_the_loop,
+            in_the_content: self.context.loading.in_the_content,
         }
     }
 
@@ -435,11 +437,15 @@ impl Renderer<'_> {
         let styles = self.assets.styles.len();
         let scripts = self.assets.scripts.len();
         let modules = self.assets.modules.len();
-        let html = if self.context_filtered() {
-            self.render_filtered(block)
-        } else {
-            self.render_block(block)
-        };
+        // The global post and loop an extension's callbacks read as the block
+        // renders: those of the item of a query loop its inner blocks are in.
+        let html = crate::global::publishing(self.global(), || {
+            if self.context_filtered() {
+                self.render_filtered(block)
+            } else {
+                self.render_block(block)
+            }
+        });
         // A block that renders nothing dequeues what it and its inner
         // blocks enqueued.
         if php_trim(&html).is_empty() {

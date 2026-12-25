@@ -145,11 +145,16 @@ fn a_crop_is_written_beside_the_original_or_refused() {
         names(dir.path()),
         ["cropped-photo-1.jpg", "cropped-photo.jpg", "photo.jpg"]
     );
-    // A selection with no area, a file in the top folder and a missing file are not ported.
+    // A file in the uploads folder itself, on a site with no month folders,
+    // is cropped beside it.
+    std::fs::write(dir.path().join("top.jpg"), corpus("photo.jpg")).unwrap();
+    let top = uploads.cropped(&option, "top.jpg", rect).unwrap().unwrap();
+    assert_eq!(top.file, "cropped-top.jpg");
+    assert!(dir.path().join("cropped-top.jpg").is_file());
+    // A selection with no area and a missing file are not ported.
     for (file, rect) in [
         ("2026/12/photo.jpg", [0, 0, 0, 5, 0, 0]),
         ("2026/12/photo.jpg", [0, 0, 5, 0, 0, 0]),
-        ("photo.jpg", [0, 0, 5, 5, 0, 0]),
         ("2026/12/gone.jpg", [0, 0, 5, 5, 0, 0]),
     ] {
         let refused = uploads.cropped(&option, file, rect);
@@ -162,7 +167,7 @@ fn a_crop_is_written_beside_the_original_or_refused() {
 }
 
 /// The size a crop is scaled to is the request's own, so one over the image
-/// limits is refused before it is made, as is a selection beside the image.
+/// limits is refused before it is made; a selection beside the image is a blank canvas of it.
 #[test]
 fn a_crop_s_size_is_held_to_the_image_limits() {
     let (dir, mut uploads) = folder();
@@ -175,14 +180,41 @@ fn a_crop_s_size_is_held_to_the_image_limits() {
         [0, 0, 10, 10, u32::MAX, 1],
         [0, 0, 10, u32::MAX, 1, 0],
         [0, 0, u32::MAX, 10, 0, 1],
-        [width, 0, 5, 5, 0, 0],
-        [0, height, 5, 5, 0, 0],
-        [width, 0, 5, 5, 5, 5],
     ] {
         let refused = uploads.cropped(&option, file, rect).unwrap();
         assert!(refused.is_none(), "{rect:?}");
     }
+    // A selection beside the image is cropped blank only to a size asked for.
+    for rect in [
+        [width, 0, 5, 5, 0, 0],
+        [0, height, 5, 5, 0, 5],
+        [0, height, 5, 5, 5, 0],
+    ] {
+        let beside = uploads.cropped(&option, file, rect);
+        assert_eq!(beside.unwrap_err(), Stopped::Unported, "{rect:?}");
+    }
+    let huge = uploads.cropped(&option, file, [width, 0, 5, 5, 60_000, 60_000]);
+    assert!(huge.unwrap().is_none());
     assert_eq!(names(dir.path()), ["photo.jpg"]);
+    let blank = uploads
+        .cropped(&option, file, [width, 0, 5, 5, 4, 3])
+        .unwrap()
+        .unwrap();
+    let size = hyscribe_image::header::getimagesize(&blank.bytes).unwrap();
+    assert_eq!((size.width, size.height), (4, 3));
+    // Not for an image that is a palette or neither JPEG nor PNG.
+    for name in ["indexed.png", "still.gif"] {
+        std::fs::write(dir.path().join("2026/12").join(name), corpus(name)).unwrap();
+        let file = format!("2026/12/{name}");
+        let refused = uploads.cropped(&option, &file, [9999, 0, 5, 5, 4, 3]);
+        assert_eq!(refused.unwrap_err(), Stopped::Unported, "{name}");
+    }
+    std::fs::write(dir.path().join("2026/12/rgba.png"), corpus("rgba.png")).unwrap();
+    let clear = uploads.cropped(&option, "2026/12/rgba.png", [9999, 0, 5, 5, 4, 3]);
+    let clear = clear.unwrap().unwrap();
+    assert_eq!(clear.mime, "image/png");
+    let size = hyscribe_image::header::getimagesize(&clear.bytes).unwrap();
+    assert_eq!((size.width, size.height), (4, 3));
     // The last pixel is of the image, and a size within the limits is made.
     for (rect, made) in [
         ([width - 1, height - 1, 5, 5, 0, 0], (1, 1)),
@@ -235,4 +267,22 @@ fn a_link_out_of_the_uploads_is_not_followed() {
         assert!(saved.is_err(), "{escape}");
     }
     assert_eq!(names(dir.path()), ["link.jpg", "photo.jpg"]);
+}
+
+/// A folder that cannot be written to saves nothing.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_saves_nothing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (dir, uploads) = folder();
+    let month = dir.path().join("2026/12");
+    std::fs::set_permissions(&month, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let saved = uploads.saved_edit("2026/12/photo.jpg", save(turn()));
+    let unwritable = std::fs::write(month.join("probe"), b"x").is_err();
+    std::fs::set_permissions(&month, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A superuser writes anyway, and the save then succeeds.
+    match unwritable {
+        true => assert_eq!(saved.unwrap_err(), Failure::Message(classic::UNSAVED)),
+        false => assert!(saved.is_ok()),
+    }
 }

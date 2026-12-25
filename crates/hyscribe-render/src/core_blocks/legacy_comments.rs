@@ -9,10 +9,11 @@ use std::collections::{HashMap, HashSet};
 
 use hyscribe_kses::esc_url;
 use hyscribe_model::{Comment, Post};
-use hyscribe_phpser::{Value, is_empty_string, isset};
+use hyscribe_phpser::{Key, Value, is_empty_string, isset};
 
 use super::avatar::{Subject, get_avatar};
 use super::comment_form::legacy_comment_form;
+use super::comment_list::{self, Callbacks};
 use super::{
     Block, Context, align_class, comment_author, comment_author_link, comment_link_at,
     comment_text, comments_open, edit_comment_link, number_format, reply_link,
@@ -66,11 +67,17 @@ pub(crate) struct Thread {
     link_page: i64,
 }
 
-/// How `wp_list_comments()` lists: the avatars' size, and whether replies
-/// nest in an `ol` rather than a `ul`.
+/// How `wp_list_comments()` lists: the avatars' size, whether replies
+/// nest in an `ol` rather than a `ul`, whether pingbacks and trackbacks
+/// are the short `Pingback:` lines, and the theme's callbacks.
 pub(crate) struct Style {
     pub(crate) avatar: i64,
     pub(crate) ol: bool,
+    pub(crate) short_ping: bool,
+    /// `style` is `div`: items are divisions and replies do not nest in a list.
+    pub(crate) div: bool,
+    /// The theme's callbacks for the items and their ends.
+    pub(crate) callbacks: Option<Callbacks>,
 }
 
 impl Thread {
@@ -135,31 +142,96 @@ impl Thread {
             all: &self.all,
             held: &self.held,
             link_page: self.link_page,
+            paged: self.max_pages > 0,
             style,
         };
         list.walk(&top)
     }
 
-    /// `get_previous_comments_link( $label )`.
-    pub(crate) fn older(&self, context: &Context<'_>, label: &str) -> Option<String> {
-        let page = self.page.page;
-        (context.request.singular && page > 1).then(|| comments_link(context, page - 1, 0, label))
+    /// The comments of a post whose password was not given: none.
+    pub(crate) fn empty() -> Thread {
+        Thread {
+            all: Vec::new(),
+            held: HashSet::new(),
+            top: Vec::new(),
+            page: Cpage {
+                page: 0,
+                truthy: false,
+                set: false,
+            },
+            max_pages: 0,
+            link_page: 0,
+        }
     }
 
-    /// `get_next_comments_link( $label )`: a page count the comment query
-    /// did not make is 1, of a post with comments.
-    pub(crate) fn newer(&self, context: &Context<'_>, label: &str) -> Option<String> {
+    /// The `cpage` query var as the comment tags read it: the page, 1 for
+    /// none.
+    pub(crate) fn cpage_or_first(&self) -> i64 {
+        if self.page.truthy { self.page.page } else { 1 }
+    }
+
+    /// `get_comment_pages_count()`: none where the page shows no comments.
+    pub(crate) fn comment_pages(&self) -> i64 {
+        if self.top.is_empty() { 0 } else { self.pages() }
+    }
+
+    /// `get_previous_comments_link( $label )`.
+    pub(crate) fn older(&self, context: &Context<'_>, label: &str) -> Option<String> {
+        previous_link(context, self.page.page, label)
+    }
+
+    /// `get_next_comments_link( $label, $max_page )`: a page count the
+    /// comment query did not make is 1, of a post with comments.
+    pub(crate) fn newer(
+        &self,
+        context: &Context<'_>,
+        label: &str,
+        max_page: i64,
+    ) -> Option<String> {
         let next = if self.page.truthy { self.page.page } else { 1 } + 1;
-        let max = self.pages();
-        (context.request.singular && next <= max).then(|| comments_link(context, next, max, label))
+        let max = if max_page != 0 {
+            max_page
+        } else {
+            self.pages()
+        };
+        (context.request.singular && next <= max)
+            .then(|| comments_link(context, (next, max), label, "next_comments_link_attributes"))
     }
 }
 
-/// A comments page link, `max_page` 0 for the previous one.
-fn comments_link(context: &Context<'_>, page: i64, max_page: i64, label: &str) -> String {
+/// `get_previous_comments_link( $label )` from the page the request names:
+/// where no comments were set up that is `cpage` as it is.
+pub(crate) fn previous_link(context: &Context<'_>, page: i64, label: &str) -> Option<String> {
+    (context.request.singular && page > 1).then(|| {
+        comments_link(
+            context,
+            (page - 1, 0),
+            label,
+            "previous_comments_link_attributes",
+        )
+    })
+}
+
+/// The `cpage` query var as `get_previous_comments_link()` reads it with no
+/// comments set up.
+pub(crate) fn request_cpage(context: &Context<'_>) -> i64 {
+    cpage_var(context, 0).page
+}
+
+/// A comments page link of `(page, max_page)`, `max_page` 0 for the
+/// previous one.
+fn comments_link(
+    context: &Context<'_>,
+    (page, max_page): (i64, i64),
+    label: &str,
+    hook: &str,
+) -> String {
+    let attributes = hyscribe_model::hooks::apply_filters(hook, String::new(), &[]);
+    let label = crate::formatting::encode_ampersands(label.as_bytes(), false);
     format!(
-        "<a href=\"{}\" >{label}</a>",
-        String::from_utf8_lossy(&esc_url(&comments_pagenum_link(context, page, max_page)))
+        "<a href=\"{}\" {attributes}>{}</a>",
+        String::from_utf8_lossy(&esc_url(&comments_pagenum_link(context, page, max_page))),
+        String::from_utf8_lossy(&label)
     )
 }
 
@@ -180,7 +252,7 @@ fn comments_template(context: &Context<'_>, post: &Post) -> Vec<u8> {
         });
     } else {
         let previous = thread.older(context, "&laquo; Older Comments");
-        let next = thread.newer(context, "Newer Comments &raquo;");
+        let next = thread.newer(context, "Newer Comments &raquo;", 0);
         let nav = format!(
             "\t<div class=\"navigation\">\n\t\t<div class=\"alignleft\">{}</div>\n\t\t<div class=\"alignright\">{}</div>\n\t</div>",
             previous.unwrap_or_default(),
@@ -193,6 +265,9 @@ fn comments_template(context: &Context<'_>, post: &Post) -> Vec<u8> {
         let style = Style {
             avatar: 32,
             ol: false,
+            short_ping: false,
+            div: false,
+            callbacks: None,
         };
         out.push_str(&thread.list(context, &style));
         out.push_str(&format!("\t</ol>\n\n{nav}\n\n"));
@@ -278,17 +353,24 @@ struct List<'a, 'c> {
     held: &'a HashSet<u64>,
     /// The page `get_comment_link()` names, 0 for none.
     link_page: i64,
+    /// Whether the comments are in pages.
+    paged: bool,
     style: &'a Style,
 }
+
+/// The theme's callbacks and the arguments they are called with.
+type Calls<'a> = Option<(&'a Callbacks, Vec<(Key, Value)>)>;
 
 /// A step of the walk.
 enum Step<'a> {
     Show(&'a Comment, usize),
     CloseLevel,
-    CloseItem,
+    /// The end of a comment at a depth, whose replies were listed.
+    CloseItem(&'a Comment, usize),
 }
 
 const CLOSE_ITEM: &str = "</li><!-- #comment-## -->\n";
+const CLOSE_DIV: &str = "</div><!-- #comment-## -->\n";
 
 impl List<'_, '_> {
     /// `Walker_Comment::paged_walk()` over `top` and their replies, without
@@ -307,55 +389,152 @@ impl List<'_, '_> {
         }
         // `wp_list_comments()` starts its counts over.
         self.context.alternation.set((0, 0));
+        let listing = self.style.callbacks.as_ref().map(|calls| {
+            let limit = option("thread_comments_depth");
+            let depth = threaded.then_some(&limit[..]);
+            let reversed = option("comment_order") == b"desc";
+            let page = self.paged.then_some(self.link_page);
+            (calls, calls.args((depth, reversed), page))
+        });
+        let _scope = listing.as_ref().map(|_| comment_list::open());
+        let mut calls: Calls<'_> = listing;
         let mut out = String::new();
         let mut steps: Vec<Step> = top.iter().rev().map(|c| Step::Show(c, 0)).collect();
         while let Some(step) = steps.pop() {
             match step {
                 Step::Show(comment, depth) => {
                     let replies = children.get(&comment.id);
-                    let class = class_counting(
-                        self.context,
-                        comment,
-                        depth as u64 + 1,
-                        if replies.is_some() { "parent" } else { "" },
-                    );
-                    out.push_str(&self.item(comment, depth + 1, &class));
+                    out.push_str(&self.start(&mut calls, comment, depth, replies.is_some()));
                     let depth_i = i64::try_from(depth).unwrap_or(i64::MAX);
                     let nested = max_depth == 0 || max_depth > depth_i + 1;
                     match replies {
                         Some(replies) if nested => {
-                            out.push_str(if self.style.ol {
-                                "<ol class=\"children\">\n"
-                            } else {
-                                "<ul class=\"children\">\n"
-                            });
-                            steps.push(Step::CloseItem);
+                            if !self.style.div {
+                                out.push_str(if self.style.ol {
+                                    "<ol class=\"children\">\n"
+                                } else {
+                                    "<ul class=\"children\">\n"
+                                });
+                            }
+                            steps.push(Step::CloseItem(comment, depth));
                             steps.push(Step::CloseLevel);
                             steps.extend(replies.iter().rev().map(|c| Step::Show(c, depth + 1)));
                         }
                         // At the deepest level the replies follow in it.
                         Some(replies) => {
-                            out.push_str(CLOSE_ITEM);
+                            out.push_str(&self.end(&mut calls, comment, (depth, true)));
                             steps.extend(replies.iter().rev().map(|c| Step::Show(c, depth)));
                         }
-                        None => out.push_str(CLOSE_ITEM),
+                        None => out.push_str(&self.end(&mut calls, comment, (depth, false))),
                     }
                 }
+                Step::CloseLevel if self.style.div => {}
                 Step::CloseLevel => out.push_str(if self.style.ol {
                     "</ol><!-- .children -->\n"
                 } else {
                     "</ul><!-- .children -->\n"
                 }),
-                Step::CloseItem => out.push_str(CLOSE_ITEM),
+                Step::CloseItem(comment, depth) => {
+                    out.push_str(&self.end(&mut calls, comment, (depth, true)));
+                }
             }
         }
         out
+    }
+
+    /// `Walker_Comment::start_el()`: the theme's callback prints the item,
+    /// or core's markup does, for the rest of the list after a callback
+    /// that did not answer.
+    fn start(
+        &self,
+        calls: &mut Calls<'_>,
+        comment: &Comment,
+        depth: usize,
+        has_children: bool,
+    ) -> String {
+        let held = self.held.contains(&comment.id);
+        let printed = calls.as_ref().and_then(|(callbacks, args)| {
+            comment_list::start(comment, depth + 1, self.link_page);
+            let number = callbacks.item?;
+            let args = (
+                args.as_slice(),
+                i64::try_from(depth + 1).unwrap_or(i64::MAX),
+            );
+            Some(Callbacks::call(number, (comment, held, has_children), args))
+        });
+        match printed {
+            Some(Some(item)) => item,
+            fault => {
+                if fault.is_some() {
+                    *calls = None;
+                }
+                let parent = if has_children { "parent" } else { "" };
+                let class = class_counting(self.context, comment, depth as u64 + 1, parent);
+                self.item(comment, depth + 1, &class)
+            }
+        }
+    }
+
+    /// `Walker_Comment::end_el()`: the theme's end callback, or the item's
+    /// close; `depth` is the comment's, counting from 0.
+    fn end(
+        &self,
+        calls: &mut Calls<'_>,
+        comment: &Comment,
+        (depth, has_children): (usize, bool),
+    ) -> String {
+        let closing = if self.style.div {
+            CLOSE_DIV
+        } else {
+            CLOSE_ITEM
+        };
+        let Some((callbacks, args)) = calls.as_ref() else {
+            return closing.to_string();
+        };
+        comment_list::ending(depth + 1);
+        let Some(number) = callbacks.end else {
+            return closing.to_string();
+        };
+        let held = self.held.contains(&comment.id);
+        let args = (args.as_slice(), i64::try_from(depth).unwrap_or(i64::MAX));
+        Callbacks::call(number, (comment, held, has_children), args).unwrap_or_else(|| {
+            *calls = None;
+            closing.to_string()
+        })
+    }
+
+    /// The element of an item: `div` for that style, else `li`.
+    fn tag(&self) -> &'static str {
+        if self.style.div { "div" } else { "li" }
+    }
+
+    /// `Walker_Comment::ping()`, an `<li>` left open: the author's link of
+    /// a pingback or trackback.
+    fn ping(&self, comment: &Comment, class: &str) -> String {
+        let context = self.context;
+        let author = comment_author_link(context, comment);
+        let edit = edit_comment_link(
+            context,
+            comment,
+            ("Edit", "<span class=\"edit-link\">", "</span>"),
+        );
+        format!(
+            "\t\t<{tag} id=\"comment-{id}\" class=\"{class}\">\n\t\t\t<div class=\"comment-body\">\n\t\t\t\tPingback: {author} {edit}\t\t\t</div>\n\t\t",
+            tag = self.tag(),
+            id = comment.id,
+            author = String::from_utf8_lossy(&author),
+            edit = String::from_utf8_lossy(&edit),
+        )
     }
 
     /// `Walker_Comment::html5_comment()`, an `<li>` left open, for a comment
     /// at `depth`.
     fn item(&self, comment: &Comment, depth: usize, class: &str) -> String {
         let context = self.context;
+        if self.style.short_ping && matches!(&comment.comment_type[..], b"pingback" | b"trackback")
+        {
+            return self.ping(comment, class);
+        }
         let site = context.site;
         let commenter = &context.request.commenter;
         let show_pending = !is_empty_string(&commenter.author);
@@ -410,16 +589,32 @@ impl List<'_, '_> {
             )
         });
         format!(
-            "\t\t<li id=\"comment-{id}\" class=\"{class}\">\n\t\t\t<article id=\"div-comment-{id}\" class=\"comment-body\">\n\t\t\t\t<footer class=\"comment-meta\">\n\t\t\t\t\t<div class=\"comment-author vcard\">\n\t\t\t\t\t\t{avatar}\t\t\t\t\t\t<b class=\"fn\">{author}</b> <span class=\"says\">says:</span>\t\t\t\t\t</div><!-- .comment-author -->\n\n\t\t\t\t\t<div class=\"comment-metadata\">\n\t\t\t\t\t\t<a href=\"{href}\"><time datetime=\"{c}\">{date} at {time}</time></a>{edit}\t\t\t\t\t</div><!-- .comment-metadata -->\n\n\t\t\t\t\t{moderation}\t\t\t\t</footer><!-- .comment-meta -->\n\n\t\t\t\t<div class=\"comment-content\">\n\t\t\t\t\t{text}\t\t\t\t</div><!-- .comment-content -->\n\n\t\t\t\t{reply}\t\t\t</article><!-- .comment-body -->\n\t\t",
+            "\t\t<{tag} id=\"comment-{id}\" class=\"{class}\">\n\t\t\t<article id=\"div-comment-{id}\" class=\"comment-body\">\n\t\t\t\t<footer class=\"comment-meta\">\n\t\t\t\t\t<div class=\"comment-author vcard\">\n\t\t\t\t\t\t{avatar}\t\t\t\t\t\t<b class=\"fn\">{author}</b> <span class=\"says\">says:</span>\t\t\t\t\t</div><!-- .comment-author -->\n\n\t\t\t\t\t<div class=\"comment-metadata\">\n\t\t\t\t\t\t<a href=\"{href}\"><time datetime=\"{c}\">{date} at {time}</time></a>{edit}\t\t\t\t\t</div><!-- .comment-metadata -->\n\n\t\t\t\t\t{moderation}\t\t\t\t</footer><!-- .comment-meta -->\n\n\t\t\t\t<div class=\"comment-content\">\n\t\t\t\t\t{text}\t\t\t\t</div><!-- .comment-content -->\n\n\t\t\t\t{reply}\t\t\t</article><!-- .comment-body -->\n\t\t",
+            tag = self.tag(),
             id = comment.id,
             avatar = String::from_utf8_lossy(&avatar),
             author = String::from_utf8_lossy(&author),
             href = String::from_utf8_lossy(&esc_url(&link)),
-            c = when("c"),
-            date = when_in("date_format"),
-            time = when_in("time_format"),
+            c = String::from_utf8_lossy(&super::get_comment_time(
+                comment,
+                b"c",
+                when("c").into_bytes()
+            )),
+            date = String::from_utf8_lossy(&super::get_comment_date(
+                comment,
+                b"",
+                when_in("date_format").into_bytes()
+            )),
+            time = String::from_utf8_lossy(&super::get_comment_time(
+                comment,
+                b"",
+                when_in("time_format").into_bytes()
+            )),
             text = String::from_utf8_lossy(&text),
             edit = String::from_utf8_lossy(&edit),
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

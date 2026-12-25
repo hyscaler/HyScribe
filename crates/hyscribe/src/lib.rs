@@ -87,6 +87,31 @@ enum Command {
         #[command(subcommand)]
         command: StorageCommand,
     },
+    /// Replace an address in the core tables, as `wp search-replace` does,
+    /// for a site that moves to a new domain or to https: the content, meta,
+    /// options, widgets, menus and links, serialized values included. It
+    /// lists what it would change unless given `--apply`, and makes no
+    /// backup: dump the database first.
+    SearchReplace {
+        /// The address, or text, to find.
+        old: String,
+        /// What replaces it.
+        new: String,
+        /// Write the changes; without it nothing is written.
+        #[arg(long)]
+        apply: bool,
+        /// Only these core tables, with or without the prefix, comma
+        /// separated.
+        #[arg(long, value_delimiter = ',')]
+        tables: Vec<String>,
+        /// Leave these columns alone, comma separated.
+        #[arg(long, value_delimiter = ',')]
+        skip_columns: Vec<String>,
+        /// Also replace in the posts' `guid`, which WordPress says never to
+        /// change.
+        #[arg(long)]
+        include_guid: bool,
+    },
     /// Themes installed from `.hyx` packages: install and delete. The
     /// themes built into the binary take no part in these.
     Theme {
@@ -399,7 +424,7 @@ pub fn run(ctx: Context<'_>) -> u8 {
                     replace_local,
                 },
         } => refuse_root(euid).and_then(|()| {
-            let before = granted_tables(&home);
+            let before = hyscribe_ext::installed::granted_tables(&home.join("plugins"));
             let installed = if registry::is_file(&target) {
                 install_plugin(&home, &env, Path::new(&target), unsigned).map(Reply::text)
             } else {
@@ -418,7 +443,7 @@ pub fn run(ctx: Context<'_>) -> u8 {
                     allow,
                 },
         } => refuse_root(euid).and_then(|()| {
-            let before = granted_tables(&home);
+            let before = hyscribe_ext::installed::granted_tables(&home.join("plugins"));
             let asked = registry::Asked::Update(which(check, all, &ids));
             let updated = registry::command(&home, &env, &outbound(), asked, allow.allow(false));
             settle_accounts(&home, &env, &before);
@@ -440,7 +465,7 @@ pub fn run(ctx: Context<'_>) -> u8 {
                 approve_all,
                 refuse_optional,
             };
-            let before = granted_tables(&home);
+            let before = hyscribe_ext::installed::granted_tables(&home.join("plugins"));
             let decided = plugin_grants(&home.join("plugins"), &id, &asked);
             settle_accounts(&home, &env, &before);
             decided.map(Reply::text)
@@ -459,6 +484,27 @@ pub fn run(ctx: Context<'_>) -> u8 {
             command: ThemeCommand::Delete { id },
         } => refuse_root(euid)
             .and_then(|()| delete_theme(&home, &env, &id))
+            .map(Reply::text),
+        Command::SearchReplace {
+            old,
+            new,
+            apply,
+            tables,
+            skip_columns,
+            include_guid,
+        } => refuse_root(euid)
+            .and_then(|()| configured(&home, &env))
+            .and_then(|config| {
+                let args = search_replace::Args {
+                    old,
+                    new,
+                    apply,
+                    tables,
+                    skip_columns,
+                    include_guid,
+                };
+                search_replace::run(&config, &args)
+            })
             .map(Reply::text),
         Command::Cron {
             command: CronCommand::Run,
@@ -844,24 +890,6 @@ fn uninstall(
     ran.map_err(|why| format!("cannot run {id}'s uninstall: {why}{keep}"))
 }
 
-/// Each installed plugin with a `[database]` grant, and the tables it runs
-/// with (ADR 0032), none while it does not run.
-fn granted_tables(home: &Path) -> BTreeMap<String, Option<hyscribe_ext::Tables>> {
-    let installed = hyscribe_ext::installed::list(&home.join("plugins"));
-    let asking = installed
-        .into_iter()
-        .filter(|found| !found.manifest.grants.database.is_empty());
-    asking
-        .map(|found| {
-            let granted = hyscribe_ext::decisions::effective(&found).ok().flatten();
-            (
-                found.manifest.id,
-                granted.map(|(grants, _)| grants.database),
-            )
-        })
-        .collect()
-}
-
 /// Drops the database accounts of the installed plugins with a `[database]`
 /// grant that do not run, or whose tables changed since `before`, as an
 /// update or a decision leaves them (ADR 0025): their next activation or a
@@ -872,11 +900,8 @@ fn settle_accounts(
     env: &HashMap<String, String>,
     before: &BTreeMap<String, Option<hyscribe_ext::Tables>>,
 ) {
-    let after = granted_tables(home);
-    let changed = after
-        .into_iter()
-        .filter(|(id, tables)| tables.is_none() || before.get(id) != Some(tables));
-    let ids: Vec<String> = changed.map(|(id, _)| id).collect();
+    let after = hyscribe_ext::installed::granted_tables(&home.join("plugins"));
+    let ids = hyscribe_ext::installed::stale_accounts(before, after);
     if let (false, Ok(config)) = (ids.is_empty(), configured(home, env)) {
         for id in ids {
             let _ = drop_account(&config, &id);
@@ -1591,6 +1616,7 @@ mod cron;
 mod install_site;
 mod listen;
 mod registry;
+mod search_replace;
 mod setup;
 mod signed;
 mod storage;

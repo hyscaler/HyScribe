@@ -34,6 +34,18 @@ fn supported(context: &Context<'_>) -> Option<Post> {
     })
 }
 
+/// `get_the_author_meta( $field, $author_id )` of the user `id` whose stored
+/// `field` is `value`: through the `get_the_author_{$field}` filter of the
+/// extensions, handed the ID twice, as the string `get_post_field()` gives.
+fn author_meta(field: &str, value: Vec<u8>, id: u64) -> Vec<u8> {
+    let hook = format!("get_the_author_{field}");
+    if !hyscribe_model::hooks::has_filter(&hook) {
+        return value;
+    }
+    let id = Value::String(id.to_string().into_bytes());
+    hyscribe_model::hooks::apply_filters(&hook, value, &[&id, &id])
+}
+
 /// `name` linked to the author's posts in `target`, with `class` when
 /// given.
 fn author_link(
@@ -70,11 +82,12 @@ pub(super) fn post_author_name(context: &Context<'_>, block: &Block<'_>) -> Vec<
     let Some(post) = supported(context) else {
         return Vec::new();
     };
-    let mut name = context
+    let name = context
         .site
         .user(post.author)
         .map(|user| user.display_name)
         .unwrap_or_default();
+    let mut name = author_meta("display_name", name, post.author);
     if block.attribute("isLink").is_some_and(|v| !v.is_empty()) {
         let target = block
             .attribute("linkTarget")
@@ -100,10 +113,11 @@ pub(super) fn post_author(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let on = |name| block.attribute(name).is_some_and(|v| !v.is_empty());
     let text = |name| block.attribute(name).map(Value::to_php_string);
     let user = context.site.user(post.author);
-    let mut name = user
+    let name = user
         .as_ref()
         .map(|user| user.display_name.clone())
         .unwrap_or_default();
+    let mut name = author_meta("display_name", name, post.author);
     if on("isLink") && on("linkTarget") {
         let target = text("linkTarget").unwrap_or_default();
         name = author_link(context, &post, &target, "", &name);
@@ -135,7 +149,8 @@ pub(super) fn post_author(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     out.extend_from_slice(b"</p>");
     if on("showBio") {
         out.extend_from_slice(b"<p class=\"wp-block-post-author__bio\">");
-        out.extend(user.map(|user| user.description).unwrap_or_default());
+        let bio = user.map(|user| user.description).unwrap_or_default();
+        out.extend(author_meta("user_description", bio, post.author));
         out.extend_from_slice(b"</p>");
     }
     out.extend_from_slice(b"</div></div>");
@@ -153,6 +168,7 @@ pub(super) fn post_author_biography(context: &Context<'_>, block: &Block<'_>) ->
         .user(post.author)
         .map(|user| user.description)
         .unwrap_or_default();
+    let biography = author_meta("description", biography, post.author);
     if is_empty_string(&biography) {
         return Vec::new();
     }

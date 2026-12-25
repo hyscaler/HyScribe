@@ -185,6 +185,17 @@ fn answer(role: &Role, query: &str, browser: &Browser) -> Option<Answer> {
     )
 }
 
+/// The link to the Customizer needs `customize`, which an extension may deny
+/// to a user who reaches the screen.
+#[test]
+fn the_live_preview_needs_the_capability() {
+    let url = format!("{SITE}/hs-admin/widgets");
+    let request = request(&url, "/hs-admin/widgets", &BROWSER);
+    let link = |role| crate::page::live_preview(&Role(role), &request, "panel%5D=widgets");
+    assert_eq!(link("editor"), "");
+    assert!(link("administrator").contains("customize"));
+}
+
 /// Every page of `reference/widgets/golden.sh` as PHP answers it.
 #[test]
 fn the_widgets_screen_is_php_s() {

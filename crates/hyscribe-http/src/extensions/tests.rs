@@ -1868,6 +1868,71 @@ async fn users_are_written_through_wordpress_s_functions() {
     assert_eq!(read().await.0, b"robert");
 }
 
+/// The meta keys' collation ignores case and accents and the meta functions
+/// drop backslashes, so each of these spellings writes the row of a user's
+/// roles or sessions, on MariaDB and MySQL alike; no extension's write
+/// passes one on.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_spelling_of_a_user_s_roles_or_sessions_is_written() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, live) = scratch(Theme::new(false), None).await;
+    let rows = async || {
+        let mut write = writer.begin().await.unwrap();
+        let rows = write.object_meta(Meta::User, 1).await.unwrap();
+        let ids = write.object_meta_ids(Meta::User, 1).await.unwrap();
+        (rows, ids)
+    };
+    let before = rows().await;
+    let spellings = [
+        "wp_capabilities",
+        "WP_Capabilities",
+        "wp_capabilit\u{ed}es",
+        "wp_\u{ff43}apabilities",
+        "wp_capabilities ",
+        "w\\p_capabiliti\\es",
+        "wp_User_Level",
+        "wp_user_l\u{e9}vel",
+        "Session_Tokens",
+        "sess\u{ad}ion_tokens",
+        "s\\ession_tokens",
+        "_Application_Passwords",
+    ];
+    // Without the refusal, each of the first six takes the role's place.
+    let none = Value::String(Vec::new());
+    for key in &spellings[..6] {
+        let mut write = writer.begin().await.unwrap();
+        update_metadata(&mut write, Meta::User, 1, key, &text("x"), &none)
+            .await
+            .unwrap();
+        let after = write.object_meta(Meta::User, 1).await.unwrap();
+        assert_ne!(after, before.0, "{key:?}");
+        assert_eq!(after.len(), before.0.len(), "{key:?}");
+    }
+    for key in spellings {
+        let refused = format!("{key} is user meta no extension writes");
+        asked(&live, move |live| {
+            let user = ObjectKind::User;
+            assert_eq!(
+                live.add_meta(user, 1, key, text("x"), false),
+                Err(refused.clone())
+            );
+            assert_eq!(
+                live.update_meta(user, 1, key, text("x"), None),
+                Err(refused.clone())
+            );
+            assert_eq!(live.delete_meta(user, 1, key, None), Err(refused.clone()));
+            assert_eq!(live.update_user_option(key, text("x"), true), Err(refused));
+        })
+        .await;
+    }
+    assert_eq!(rows().await, before);
+    // A post's own field of such a name is no secret.
+    let added = asked(&live, |live| {
+        live.add_meta(ObjectKind::Post, 1, "Capabilities", text("x"), false)
+    });
+    assert!(added.await.unwrap().is_some());
+}
+
 /// A session file that cannot be removed must not leave a changed login,
 /// even if the extension commits its other writes after the error.
 #[tokio::test(flavor = "multi_thread")]

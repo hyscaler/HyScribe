@@ -106,11 +106,23 @@ pub fn secret_option(name: &str) -> bool {
 }
 
 /// User meta no grant serves: a user's sessions, application passwords and
-/// roles, `{$prefix}capabilities` and `{$prefix}user_level` of any prefix.
+/// roles, `{$prefix}capabilities` and `{$prefix}user_level` of any prefix,
+/// compared without case, as the meta keys' collation compares them.
 pub fn secret_user_meta(key: &str) -> bool {
-    matches!(key, "session_tokens" | "_application_passwords")
+    let key = key.to_ascii_lowercase();
+    matches!(key.as_str(), "session_tokens" | "_application_passwords")
         || key.ends_with("capabilities")
         || key.ends_with("user_level")
+}
+
+/// Whether no other spelling of `name` but its letters' case reaches its row:
+/// printable ASCII, since the collation ignores accents, widths and control
+/// characters; no space at an end, which padding or `trim()` drops; and no
+/// backslash, which `wp_unslash()` drops after the grant is checked.
+pub fn plain_name(name: &str) -> bool {
+    name.bytes()
+        .all(|b| (b' '..=b'~').contains(&b) && b != b'\\')
+        && name.trim() == name
 }
 
 /// Whether `grants` names `key`, or a prefix of it ending in `*`.

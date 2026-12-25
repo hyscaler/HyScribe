@@ -28,7 +28,9 @@ use crate::extension::{
     MetaKey, PageTemplate, Registered, Registrations, Route, Rule, Section, Tag, Taxonomy,
     TemplateFile, Widget,
 };
-use crate::grants::{CORE_SETTINGS_SCREENS, MAX_POST_STATUSES, relative, secret_user_meta};
+use crate::grants::{
+    CORE_SETTINGS_SCREENS, MAX_POST_STATUSES, plain_name, relative, secret_user_meta,
+};
 use crate::host::{Chain, InitRead, Lifecycle, Phase, State, Transaction};
 use crate::images;
 use crate::lists::{self, Unlisted, UserList};
@@ -662,7 +664,9 @@ const USER_FIELDS: [&str; 14] = [
 /// The user option `name`, granted as an option: never a field of the
 /// user's row, WordPress's own user meta or meta no extension reads.
 fn user_option_grant(state: &State, name: &str) -> Result<(), SdkError> {
-    if USER_FIELDS.contains(&name) || CORE_USER_META.contains(&name) || secret_user_meta(name) {
+    let mut own = USER_FIELDS.iter().chain(&CORE_USER_META);
+    let core = own.any(|held| held.eq_ignore_ascii_case(name));
+    if core || secret_user_meta(name) || !plain_name(name) {
         return Err(denied(format!("{name} is not a user option")));
     }
     state.grants.option(name).map_err(denied)
@@ -997,8 +1001,10 @@ fn meta_grant(state: &State, kind: ObjectKind, key: &str, write: bool) -> Result
     // WordPress's own user meta, and what it keeps under the table prefix.
     if kind == ObjectKind::User && write {
         let (prefix, _) = database(state)?;
-        let prefixed = !prefix.is_empty() && key.starts_with(&prefix);
-        if prefixed || CORE_USER_META.contains(&key) {
+        let start = key.get(..prefix.len()).unwrap_or_default();
+        let prefixed = !prefix.is_empty() && start.eq_ignore_ascii_case(&prefix);
+        let own = |held: &&str| held.eq_ignore_ascii_case(key);
+        if prefixed || CORE_USER_META.iter().any(own) {
             return Err(denied(format!("{key} is WordPress's own user meta")));
         }
     }

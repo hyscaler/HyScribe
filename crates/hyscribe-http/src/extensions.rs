@@ -1098,6 +1098,17 @@ fn listed(args: &[Value]) -> Value {
     Value::Array((0..).map(Key::Int).zip(args.iter().cloned()).collect())
 }
 
+/// Refuses a write to the user meta `key`, or the user option of its name,
+/// that would reach a session, a password or a role: the host's own check
+/// beside the grant's, on the key as it is given.
+fn open_meta(kind: ObjectKind, key: &str) -> Result<(), String> {
+    let closed = hyscribe_ext::sql::secret_user_meta(key) || !hyscribe_ext::sql::plain_name(key);
+    if kind == ObjectKind::User && closed {
+        return Err(format!("{key} is user meta no extension writes"));
+    }
+    Ok(())
+}
+
 fn or_empty(value: Option<Value>) -> Value {
     value.unwrap_or(Value::String(Vec::new()))
 }
@@ -1555,6 +1566,7 @@ impl hyscribe_ext::Site for Live {
         value: Value,
         unique: bool,
     ) -> Result<Option<u64>, String> {
+        open_meta(kind, key)?;
         let key = key.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { add_metadata(write, meta(kind), id, &key, &value, unique).await })
@@ -1569,6 +1581,7 @@ impl hyscribe_ext::Site for Live {
         value: Value,
         previous: Option<Value>,
     ) -> Result<bool, String> {
+        open_meta(kind, key)?;
         let (key, previous) = (key.to_string(), or_empty(previous));
         self.ask(Box::new(move |write| {
             Box::pin(async move {
@@ -1584,6 +1597,7 @@ impl hyscribe_ext::Site for Live {
         key: &str,
         value: Option<Value>,
     ) -> Result<bool, String> {
+        open_meta(kind, key)?;
         let (key, value) = (key.to_string(), or_empty(value));
         self.ask(Box::new(move |write| {
             Box::pin(
@@ -2081,6 +2095,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String> {
+        open_meta(ObjectKind::User, name)?;
         let (user, name) = (self.current(), name.to_string());
         self.ask(Box::new(move |write| {
             Box::pin(async move { update_user_option(write, user, (&name, &value), global).await })

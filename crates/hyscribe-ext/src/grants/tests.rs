@@ -1129,6 +1129,10 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
         "wp_2_capabilities",
         "wp_user_level",
         "wp_2_user_level",
+        "SESSION_Tokens",
+        "_Application_Passwords",
+        "WP_Capabilities",
+        "WP_User_Level",
     ] {
         assert!(secret_user_meta(key), "{key}");
         let never = Err(format!("{key} is user meta no extension reads"));
@@ -1146,6 +1150,61 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
         every.check(),
         Err("_application_passwords is user meta no extension reads".into())
     );
+}
+
+/// A name is matched as the database stores and compares it: a spelling its
+/// collation or `wp_unslash()` reads as another name is under no grant.
+#[test]
+fn a_name_that_reaches_another_row_is_under_no_grant() {
+    let prefixes = Grants {
+        meta: set(&["_form*"]),
+        user_meta: set(&["w*", "s*", "_*", "\\*", "Description"]),
+        options: set(&["acme_*"]),
+        ..Grants::default()
+    };
+    for key in [
+        "wp_capabilit\u{ed}es",
+        "wp_\u{ff43}apabilities",
+        "wp_capabilities ",
+        "w\\p_capabiliti\\es",
+        "\\wp_capabilitie\\s",
+        "sess\u{ad}ion_tokens",
+        "_application_passw\u{f6}rds",
+    ] {
+        let why = "is not printable ASCII without a backslash or a space at an end";
+        assert_eq!(
+            prefixes.user_meta(key),
+            Err(format!("user meta {key} {why}"))
+        );
+    }
+    assert_eq!(prefixes.user_meta("w a"), Ok(()));
+    let profile = Err("[users] profiles is not in the manifest".to_string());
+    assert_eq!(prefixes.user_meta("Description"), profile);
+    for name in [
+        "acme_user_rol\u{e9}s",
+        "acme_user_roles ",
+        "acme_\u{ad}x",
+        "acme_a\\b",
+    ] {
+        assert!(prefixes.option(name).is_err(), "{name:?}");
+    }
+    assert_eq!(prefixes.option("acme_a b"), Ok(()));
+    let slash = Err("meta key _form\\s holds a backslash".to_string());
+    assert_eq!(prefixes.meta("_form\\s"), slash);
+    assert_eq!(prefixes.meta("_form\u{e9}"), Ok(()));
+    for list in 0..3 {
+        let mut slashed = Grants::default();
+        [
+            &mut slashed.meta,
+            &mut slashed.read_meta,
+            &mut slashed.user_meta,
+        ]
+        .into_iter()
+        .nth(list)
+        .map(|keys| keys.insert("\\*".into()));
+        let refused = Err("meta key \\* holds a backslash".to_string());
+        assert_eq!(slashed.check(), refused);
+    }
 }
 
 /// `[users] write` names profile fields only, never what signs a user in,
@@ -2243,11 +2302,14 @@ fn no_grant_reaches_the_personal_data_requests() {
     assert!(checked(types("user_requests")).is_ok());
     let refused = checked(types("user_request")).unwrap_err();
     assert!(refused.starts_with("user_request holds personal data"));
+    assert_eq!(checked(types("User_Request")), Err(refused));
     for (key, open) in [
         ("_export_file_name", false),
         ("_export_data_raw", false),
         ("_wp_user_request_completed_timestamp", false),
         ("_exp*", false),
+        ("_EXPORT_File_Name", false),
+        ("_Exp*", false),
         ("_export_file_name*", false),
         ("_wp_user_notified", false),
         ("_export_file", true),

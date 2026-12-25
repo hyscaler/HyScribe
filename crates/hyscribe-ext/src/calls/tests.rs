@@ -2137,6 +2137,43 @@ fn user_options_refuse_wordpress_own_user_meta() {
     assert_eq!(get_user_option(state, "mine"), Ok(None));
 }
 
+/// Neither a user option nor a user's meta reaches WordPress's own by
+/// another spelling, which the database would take for the same row.
+#[test]
+fn other_spellings_of_wordpress_own_user_meta_are_refused() {
+    let text = || (crate::value::Kind::Text, 0, 0.0, "x".to_string());
+    let names = [
+        "Capabilities",
+        "User_Level",
+        "capabilitie\\s",
+        "User_Pass",
+        "LOCALE",
+    ];
+    let grants = crate::Grants {
+        options: strings(names),
+        user_meta: strings(["W*", "l*", "L*"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(grants);
+    let state = store.data();
+    for name in names {
+        let refused = || SdkError::Denied(format!("{name} is not a user option"));
+        assert_eq!(get_user_option(state, name), Err(refused()));
+        let update = (name.to_string(), text(), false);
+        assert_eq!(update_user_option(state, update), Err(refused()));
+    }
+    let update = |key: &str| {
+        let write = (ObjectKind::User, 1, key.to_string(), text(), None);
+        update_meta(state, write)
+    };
+    for key in ["Wp_Note", "LOCALE"] {
+        let own = SdkError::Denied(format!("{key} is WordPress's own user meta"));
+        assert_eq!(update(key), Err(own));
+    }
+    assert!(update("W").is_ok());
+    assert!(update("locale_note").is_ok());
+}
+
 /// A site that fails to read a role stops the copy and the sync before
 /// anything is written.
 #[test]

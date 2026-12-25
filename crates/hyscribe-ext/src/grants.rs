@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hyscribe_phpser::Value;
-pub(crate) use hyscribe_sqlcheck::secret_user_meta;
 use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
+pub(crate) use hyscribe_sqlcheck::{plain_name, secret_user_meta};
 
 use crate::Tables;
 use crate::site::Uploaders;
@@ -968,11 +968,12 @@ const REQUEST_META: [&str; 9] = [
 ];
 
 /// Whether the meta grant `grant`, a key or a prefix ending in `*`, reaches
-/// a key of [`REQUEST_META`].
+/// a key of [`REQUEST_META`], compared without case.
 fn reaches_request(grant: &str) -> bool {
+    let grant = grant.to_ascii_lowercase();
     match grant.strip_suffix('*') {
         Some(prefix) => REQUEST_META.iter().any(|key| key.starts_with(prefix)),
-        None => REQUEST_META.contains(&grant),
+        None => REQUEST_META.contains(&grant.as_str()),
     }
 }
 
@@ -1300,7 +1301,20 @@ impl Grants {
         {
             return Err("a meta grant names its keys or their prefix".into());
         }
-        if self.post_types.contains(REQUESTS) {
+        let mut keys = self
+            .meta
+            .iter()
+            .chain(&self.read_meta)
+            .chain(&self.user_meta);
+        if let Some(key) = keys.find(|key| !plain_name(key)) {
+            return Err(format!("meta key {key} holds a backslash"));
+        }
+        // The column's collation ignores case, so another spelling reads them too.
+        if self
+            .post_types
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(REQUESTS))
+        {
             return Err(format!(
                 "{REQUESTS} holds personal data requests: no extension reads or writes them"
             ));
@@ -1717,11 +1731,18 @@ impl Grants {
     fn option_granted(&self, name: &str) -> bool {
         // The exact name alone is what lets a manifest name a core option.
         self.options.contains(name)
-            || named(&self.options, name) && !secret_option(name) && !core_option(name)
+            || named(&self.options, name)
+                && plain_name(name)
+                && !secret_option(name)
+                && !core_option(name)
     }
 
     /// Writing the meta key `key`, by name or by a prefix ending in `*`.
     pub(crate) fn meta(&self, key: &str) -> Result<(), String> {
+        // The write drops the backslashes, so another key would be written.
+        allow(!key.contains('\\'), || {
+            format!("meta key {key} holds a backslash")
+        })?;
         allow(named(&self.meta, key), || {
             match named(&self.read_meta, key) {
                 true => format!("meta key {key} is read only in the manifest"),
@@ -1915,7 +1936,12 @@ impl Grants {
         allow(!secret_user_meta(key), || {
             format!("{key} is user meta no extension reads")
         })?;
-        if PROFILE_META.contains(&key) {
+        allow(plain_name(key), || {
+            format!(
+                "user meta {key} is not printable ASCII without a backslash or a space at an end"
+            )
+        })?;
+        if PROFILE_META.iter().any(|own| own.eq_ignore_ascii_case(key)) {
             return self.users(false);
         }
         allow(named(&self.user_meta, key), || {

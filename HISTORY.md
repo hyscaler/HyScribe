@@ -24,6 +24,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A load, Ajax or comment check hook that an extension fires itself no longer lets its callbacks answer the request
 - `user_request_action_confirmed_message` is a sensitive hook, and more domains whose names anyone may take are refused as host patterns
 - ADR 0040 and the words of its permission now say what the list of remote hosts does not hold: markup an extension prints itself, and an administrator's session on the site's own pages
+- A request whose extensions' calls panic while a page is open no longer holds the site through that page forever: a guard ends the page as the task unwinds, so the page and the site go with the request
 
 ## 2026-12-25: Bounds on texts a theme or an extension repeats
 

@@ -453,6 +453,7 @@ fn answer(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respon
         uri: request_uri(&asked.uri),
         ..Default::default()
     };
+    let _ended = running.theme.ended();
     running.theme.begin_request((shared, &request), None);
     let response = reply(shared, asked, now, handle);
     running.theme.end_request();

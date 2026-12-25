@@ -1856,7 +1856,7 @@ fn a_huge_total_costs_no_more_than_its_links() {
         .filter(|link| link.contains("\"page-numbers\""));
     assert_eq!(numbers.count(), 6);
     assert_eq!(links.len(), 11);
-    assert!(links[1].contains(">1</a>"), "{links:?}");
+    assert!(links[1].contains("href=\"/\">1</a>"), "{links:?}");
     assert!(links[2].contains("dots") && links[7].contains(",804</a>"));
     assert!(links[9].contains(",807</a>"), "{links:?}");
     let last = page_links(&[("total", int(max)), ("current", int(max))]).unwrap();

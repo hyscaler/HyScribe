@@ -487,7 +487,9 @@ fn record(
 /// The items whose decisions an update from `old` to `new` drops, so
 /// they wait for approval again: `limits` when the limits change, and each
 /// item `new` makes mandatory that `old` did not, which the owner approved
-/// as one they could later refuse. With no `old` manifest, all of those.
+/// as one they could later refuse, and the `rest.own_nonce` items when the
+/// nonce's action, which their approval names, changes. With no `old`
+/// manifest, all of those.
 pub fn renewed(old: Option<&Manifest>, new: &Manifest) -> BTreeSet<String> {
     let mut renewed = match old {
         Some(old) => &new.requires - &old.requires,
@@ -495,6 +497,10 @@ pub fn renewed(old: Option<&Manifest>, new: &Manifest) -> BTreeSet<String> {
     };
     if old.is_none_or(|old| old.limits != new.limits) {
         renewed.insert(items::LIMITS.to_owned());
+    }
+    if old.is_none_or(|old| old.grants.nonce_action != new.grants.nonce_action) {
+        let namespaces = new.grants.own_nonce.iter();
+        renewed.extend(namespaces.map(|namespace| format!("rest.own_nonce:{namespace}")));
     }
     renewed
 }

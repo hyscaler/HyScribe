@@ -548,7 +548,21 @@ fn an_update_renews_changed_limits_and_newly_required_items() {
     assert_eq!(renewed(Some(&old), &limited), set(&["limits"]));
     assert_eq!(
         renewed(None, &requiring),
-        set(&["hooks", "limits", "request.client"])
+        set(&[
+            "hooks",
+            "limits",
+            "request.client",
+            "rest.own_nonce:ext/store"
+        ])
+    );
+    // Its nonce's action is part of what was approved.
+    let action = "nonce_action = \"ext_store\"";
+    assert!(MANIFEST.contains(action));
+    let other = MANIFEST.replace(action, "nonce_action = \"ext_other\"");
+    let other = Manifest::parse(other.as_bytes()).unwrap();
+    assert_eq!(
+        renewed(Some(&old), &other),
+        set(&["rest.own_nonce:ext/store"])
     );
 }
 

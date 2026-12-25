@@ -803,14 +803,17 @@ const SENSITIVE: &[&str] = &[
 ];
 
 /// Sensitive hooks by prefix, and whether a name after it in the
-/// extension's own options grant is not: the option filters, and
-/// `rest_pre_insert_{$post_type}`, which changes a save after its checks.
-const PREFIXED: [(&str, bool); 5] = [
+/// extension's own options grant is not: the option filters,
+/// `rest_pre_insert_{$post_type}`, which changes a save after its checks, and
+/// `option_page_capability_{$option_page}`, which decides who saves a group
+/// of settings, core's among them.
+const PREFIXED: [(&str, bool); 6] = [
     ("pre_option_", true),
     ("option_", true),
     ("pre_update_option_", true),
     ("sanitize_option_", true),
     ("rest_pre_insert_", false),
+    ("option_page_capability_", false),
 ];
 
 /// The nonce actions `[rest] nonce_action` never names: core's REST nonce,

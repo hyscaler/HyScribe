@@ -133,6 +133,9 @@ fn hooks_around_the_checks_are_sensitive() {
         "rest_pre_insert_wp_template",
         "rest_pre_insert_ext_item",
         "rest_pre_insert_wpcf7",
+        // Who saves a group of settings: the site's, or a plugin's.
+        "option_page_capability_general",
+        "option_page_capability_wpcf7",
         "registration_errors",
         // Where a new account's password link is sent.
         "user_registration_email",

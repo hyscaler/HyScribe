@@ -110,8 +110,8 @@ fn weighs_colour_by_alpha() {
 #[test]
 fn filters_down_first_from_a_quarter_of_the_area() {
     let image = grey(200, 200, &[0; 40_000]);
-    assert!(!image.horizontal_first(53, 200));
-    assert!(image.horizontal_first(54, 200));
+    assert!(!horizontal_first((image.width, image.height), (53, 200)));
+    assert!(horizontal_first((image.width, image.height), (54, 200)));
 }
 
 #[test]

@@ -197,6 +197,34 @@ fn what_is_over_a_limit_is_an_error() {
     );
 }
 
+/// The picture between the two passes of a resize is held to the limits too,
+/// before it is made: a crop as tall as the image scaled to a wide strip is
+/// many times larger there than at either end.
+#[test]
+fn a_crop_scaled_to_another_shape_is_held_to_the_limits_between_its_passes() {
+    let png = corpus("rgb.png");
+    let limits = Limits {
+        memory: 6 << 20,
+        ..Limits::default()
+    };
+    let scaled = |size, to| {
+        let crop = Step::Crop {
+            from: (0, 0),
+            size,
+            to,
+        };
+        run(&png, &[crop], &limits, &NoHooks, soon()).map(|(_, size)| size)
+    };
+    let refused = Err(Stop::Error("image_resize_error"));
+    // Across first: 4000 by 300.
+    assert_eq!(scaled((1, 300), (4000, 1)), refused);
+    // Down first: 400 by 4000.
+    assert_eq!(scaled((400, 300), (1, 4000)), refused);
+    // The same sizes made of a cut that stays small between.
+    assert_eq!(scaled((1, 1), (4000, 1)), Ok((4000, 1)));
+    assert_eq!(scaled((400, 1), (1, 4000)), Ok((1, 4000)));
+}
+
 /// The pixels every step makes count, what it is made from or what it
 /// makes, whichever is more, and no step begins past the time.
 #[test]

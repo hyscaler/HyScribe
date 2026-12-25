@@ -8,7 +8,9 @@
 # body tag what `wp_handle_upload()` (`keep`, in a folder of its own in
 # `keep-folder`) or `media_handle_upload()` (`keep-media`) answered for each
 # file: its array as JSON, its attachment's URL and metadata, or PHP's error
-# (`keep-forged`: a name of no uploaded file), the uploads URL as %base% and
+# (`keep-forged`: a name of no uploaded file; `keep-sideload` and
+# `keep-sideload-filtered`: `wp_handle_sideload()`, the second with a
+# prefilter), the uploads URL as %base% and
 # the year and month folder as %ym%/. Into
 # crates/hyscribe-http/tests/golden/extension-keeps.tsv:
 #   state<TAB>hex(content type)<TAB>hex(body)<TAB>hex(body tag)
@@ -87,5 +89,17 @@ part file-2 shell.php application/x-php "$(text '<?php echo 1;')"
 send keep-media
 part file-1 notes.txt text/plain "$(text 'Plain notes.')"
 send keep-forged
+# wp_handle_sideload() into a folder of its own: a good file, bytes that are
+# not of the type their name says, and a name taken (numbered).
+part file-1 side.txt text/plain "$(text 'Sideloaded notes.')"
+send keep-sideload
+part file-1 fake.png image/png "$(text 'not a picture')"
+send keep-sideload
+# A prefilter that refuses (names starting bad) and one that renames (old).
+part file-1 bad.txt text/plain "$(text 'Refused notes.')"
+part file-2 old.txt text/plain "$(text 'Renamed notes.')"
+send keep-sideload-filtered
+part file-1 side.txt text/plain "$(text 'Sideloaded notes.')"
+send keep-sideload
 rm -f "$PNG" "$TMP.t"
 wc -l "$OUT"

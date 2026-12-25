@@ -12,6 +12,7 @@ use hyscribe_model::{Post, Term, User};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use super::inline_script::inline_script_tag;
+use super::menus::page_args;
 use super::navigation::paginate_links_tag;
 use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
@@ -331,7 +332,7 @@ impl Classic {
             },
             ("wp_print_inline_script_tag", 1 | 2) => inline_script_tag(&first, args.get(1))?,
             ("wp_list_comments", 0 | 1) => {
-                let given = args.first().and_then(Value::as_array).unwrap_or_default();
+                let given = &page_args(args.first())?[..];
                 let html5 = (scope.supports)("html5/comment-list");
                 let callbacks = Callbacks::of(given, html5)?;
                 let called = callbacks.is_some();

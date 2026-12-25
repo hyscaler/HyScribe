@@ -211,3 +211,40 @@ fn categories_are_listed_as_php_reads_the_arguments() {
         assert_eq!(found, Err(Unserved));
     }
 }
+
+/// `wp_list_comments()` reads a query string of arguments, as older themes
+/// give it: one it does not port is refused, not dropped.
+#[test]
+fn listed_comments_take_a_query_string() {
+    let list = |args: Value| {
+        on_few(&Few::default(), &single(), |page, scope| {
+            page.print(scope, ("wp_list_comments", &[args]))
+        })
+    };
+    assert_eq!(list(text("style=ol&avatar_size=48")), Ok(Vec::new()));
+    assert_eq!(
+        list(text("type=comment&callback=own_comment")),
+        Err(Unserved)
+    );
+    assert_eq!(list(text("reverse_top_level=1")), Err(Unserved));
+    assert_eq!(list(Value::Null), Ok(Vec::new()));
+}
+
+/// The comments pagination is a list where its `type` asks for one, and an
+/// array is taken as plain.
+#[test]
+fn a_comments_pagination_takes_its_type() {
+    let cases = golden("comments pagination");
+    assert_eq!(cases.len(), 4);
+    for (kind, php) in cases {
+        let args = map_of(&[
+            ("type", kind.clone()),
+            ("total", Value::Int(3)),
+            ("current", Value::Int(1)),
+        ]);
+        let shown = on_few(&Few::default(), &single(), |page, scope| {
+            page.get(scope, "get_the_comments_pagination", &[args])
+        });
+        assert_eq!(shown, Ok(php), "{kind:?}");
+    }
+}

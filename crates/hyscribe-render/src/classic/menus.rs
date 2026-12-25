@@ -16,7 +16,7 @@ use crate::term_template::{TermArgs, keyed_terms};
 
 /// `wp_parse_args( $args )` of what a tag is given: an array or a query
 /// string.
-fn page_args(given: Option<&Value>) -> Result<Vec<(Key, Value)>, Unserved> {
+pub(super) fn page_args(given: Option<&Value>) -> Result<Vec<(Key, Value)>, Unserved> {
     match given {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(entries)) => Ok(entries.clone()),

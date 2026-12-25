@@ -178,6 +178,9 @@ fn hooks_made_sensitive_are_those_0_2_8_took_as_plain() {
     let prefixes = set(&PREFIXED.map(|(prefix, _)| prefix));
     let made = &prefixes - &set(&PREFIXED_IN_0_2_8);
     assert_eq!(set(&PREFIXES_MADE_SENSITIVE), made);
+}
+
+/// What changes what the Customizer stores needs the sensitive grant.
 #[test]
 fn the_hooks_that_change_what_the_customizer_stores_are_sensitive() {
     let grants = grants();

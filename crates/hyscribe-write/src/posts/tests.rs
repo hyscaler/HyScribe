@@ -1377,7 +1377,8 @@ async fn other_post_types_are_refused() {
         let updated = wp_update_post(w, ctx, id, &|_| ()).await.map(drop);
         let trashed = wp_trash_post(w, ctx, id).await.map(drop);
         let deleted = wp_delete_post(w, ctx, id, true).await.map(drop);
-        let slug = wp_unique_post_slug(w, b"x".to_vec(), (id, "publish"), ("oembed_cache", None), 0);
+        let slug =
+            wp_unique_post_slug(w, b"x".to_vec(), (id, "publish"), ("oembed_cache", None), 0);
         let slug = slug.await.map(drop);
         let other = PostArgs {
             post_type: "oembed_cache".into(),

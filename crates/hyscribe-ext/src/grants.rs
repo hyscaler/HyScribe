@@ -2266,10 +2266,7 @@ impl Grants {
     /// extension's own: never a core or secret option, which only the exact
     /// name approved by an administrator reaches for a write.
     pub fn owns_option(&self, name: &str) -> bool {
-        named(&self.options, name)
-            && plain_name(name)
-            && !secret_option(name)
-            && !core_option(name)
+        named(&self.options, name) && plain_name(name) && !secret_option(name) && !core_option(name)
     }
 
     /// The option `name`, to read or write.

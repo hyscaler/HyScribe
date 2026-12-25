@@ -40,7 +40,7 @@ The MVP, a drop-in replacement for a default install, was met on 2026-11-20: HyS
 ## Known limits
 
 - Multisite and XML-RPC are not supported.
-- A site on a theme other than the built-in block themes is served with Ipsum, and classic themes are served only in part. The Customizer answers `501`.
+- A site on a theme other than the built-in block themes is served with Ipsum, and classic themes are served only in part. The Customizer serves the active classic theme, in part.
 - Eleven popular plugins are ported in part, each package listing what of its plugin it covers; other plugins are not ported, and extensions' arbitrary SQL beyond their grants is not supported.
-- PDF previews, some audio and video metadata and the Customizer answer `501`: the full list is in [operators/not-supported.md](operators/not-supported.md).
+- PDF previews, some audio and video metadata and parts of the Customizer answer `501`: the full list is in [operators/not-supported.md](operators/not-supported.md).
 - The macOS archives are not signed by Apple, and HyScribe has had no external security audit.

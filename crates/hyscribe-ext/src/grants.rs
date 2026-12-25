@@ -2544,7 +2544,6 @@ impl Grants {
     /// The user meta `key`: a profile's under `profiles`, its own under
     /// `[users] meta`, never a session, a password or a role.
     pub(crate) fn user_meta(&self, key: &str) -> Result<(), String> {
-        plain_key(key)?;
         allow(!secret_user_meta(key), || {
             format!("{key} is user meta no extension reads")
         })?;

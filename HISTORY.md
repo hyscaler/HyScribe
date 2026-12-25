@@ -22,8 +22,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An old BMP, whose sizes are JPEGs, is numbered past the sizes of a JPEG of the same name, a deliberate difference from PHP, which numbers it past files of its own type only: an upload never writes over another picture's files
 - An extension's callback on a sent message no longer holds the mail queue, a `date_query` takes at most eight clauses, and `hyscribe search-replace` leaves a value that would not fit its column whole and counted, and says when an `--apply` run stopped part way
 
-## 2026-12-25: Names in grants, and three more sensitive hooks
-
 ## 2026-12-25: Names in grants, and more sensitive hooks
 
 - User meta, options, post meta and post types are checked under the spelling the database uses: a name with a backslash, a space at an end or characters outside printable ASCII is refused for user meta and for options under a prefix, and names of WordPress's own are matched without case. The writes of user meta check the name again beside the grant

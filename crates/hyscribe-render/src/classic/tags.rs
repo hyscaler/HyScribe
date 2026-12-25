@@ -648,7 +648,12 @@ impl Classic {
             {
                 self.single_term_title(scope, args)
             }
-            ("term_description", []) => string(self.queried_term_description(request)),
+            ("term_description", [] | [_] | [_, _]) => {
+                match args.first().filter(|id| !id.is_empty()) {
+                    None => string(self.queried_term_description(request)),
+                    Some(id) => string(self.term_description_of(site, id.to_int())),
+                }
+            }
             ("get_the_author_posts_link", []) => string(self.author_posts_link(scope)),
             ("get_the_privacy_policy_link", [] | [_] | [_, _]) => {
                 string(self.privacy_policy_link(scope, args))

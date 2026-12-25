@@ -36,6 +36,8 @@ Last updated: 2026-12-25
 
 **Moving a site to a new address (2026-12-24).** `./hyscribe search-replace <old> <new>` replaces an address in the core tables as `wp search-replace` does: plain text, PHP serialized values (rewritten with correct lengths, also nested ones), and JSON escaped addresses. It reports rows and replacements per column and writes nothing without `--apply`; `guid` is left alone unless `--include-guid`; a serialized value that does not decode is left as it is and counted; it writes in transactions of 500 rows, refuses shadow mode, and empties the caches after. The rewriter is checked against PHP's own `unserialize()`, `serialize()` and `json_encode()` (`reference/search-replace/golden.php`) and has a fuzz target. Only the core tables are searched.
 
+**Theme headers and block-templates support under a classic theme (2026-12-25).** `wp_get_theme()` of an installed classic theme (public headers, `Author` included), `get_pagenum_link()` unescaped, `term_description( $id )`, `wp_kses_allowed_html()`, `number_format_i18n()` of a float, `is_multi_author()`, `current_theme_supports( 'block-templates' )` and the arguments of `custom-header` answer as PHP does.
+
 **Custom header tags for classic themes (2026-12-25).** The header image, its markup, the text colour and the header video URL tags follow PHP for a theme with `custom-header` support (recorded for Hello Elementor and Twenty Twenty-One with the support added by the oracle), over the theme's mods.
 
 **Login and logout tags for classic themes (2026-12-25).** `wp_login_url()`, `wp_registration_url()`, `wp_logout_url()`, `wp_loginout()`, `wp_register()` and `is_user_logged_in()` follow PHP for a classic theme; the logout link has the viewer's own nonce.

@@ -29,6 +29,7 @@ A 501 is a reason to keep PHP WordPress at hand: whatever answers 501 in HyScrib
 - A classic theme's `paginate_links()` and `the_posts_pagination()` under `/index.php/` permalinks answer 501; their previous and next links are served
 - A classic theme's custom background prints its style element in the head as `_custom_background_cb()` does, but a theme that names a callback of its own for it (`wp-head-callback`) prints nothing there, as that callback is not run
 - A classic theme's `wp_list_comments()` with a `callback` or `end-callback` of its own is served: the host runs the theme's callback for each comment of the page and closes the item as `Walker_Comment` does, but the comment tags the callback calls answer only for the comment being printed (its ID, author, URL, date, time, text, class, edit and reply links and avatar, never its address, IP or agent), with no WordPress filter run on them, and a list that also names `walker`, `max_depth`, `type`, `page`, `per_page`, `reverse_top_level`, `reverse_children` or `format` is not served
+- A classic theme's template tags that name the commenter or the visitor's session: `wp_get_current_commenter()` is not served (the commenter's cookies are WordPress's own and no manifest may read them; `comment_form()` shows them to the visitor), `get_header_video_settings()`, an uploaded random header image and the video markup of `the_custom_header_markup()` are not served, and a theme cannot register default headers
 
 ## Login (`/hs-login`)
 

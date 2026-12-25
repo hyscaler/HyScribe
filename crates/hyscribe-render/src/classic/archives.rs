@@ -7,7 +7,7 @@
 //! `comments_number()` and `the_privacy_policy_link()`. Their filters cross
 //! as the tags' own do.
 
-use hyscribe_kses::{esc_html, esc_url, strip_tags};
+use hyscribe_kses::{esc_html, esc_url, esc_url_raw, strip_tags};
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{Term, TermQuery};
 use hyscribe_phpser::Value;
@@ -21,7 +21,7 @@ use crate::formatting::{
 use crate::navigation::privacy_policy_url;
 use crate::permalinks::{author_posts_url, date_archive_link};
 use crate::post::the_title;
-use crate::query_pagination::{is_single, link, pagenum};
+use crate::query_pagination::{is_single, link, pagenum, pagenum_raw};
 use crate::site::{Archive, Request, Site, Taxonomy};
 
 /// A term's description through the `term_description` display filters, as
@@ -90,6 +90,23 @@ impl Classic {
         }
     }
 
+    /// `term_description( $id )`: the description of the term of that ID in
+    /// a category, a tag or a taxonomy of an extension, none to describe is
+    /// empty.
+    pub(super) fn term_description_of(&self, site: &dyn Site, id: i64) -> Vec<u8> {
+        let Ok(id) = u64::try_from(id) else {
+            return Vec::new();
+        };
+        let own = site
+            .taxonomies()
+            .iter()
+            .map(|taxonomy| taxonomy.name.as_str());
+        let mut names = ["category", "post_tag"].into_iter().chain(own);
+        names
+            .find_map(|taxonomy| site.term(id, taxonomy))
+            .map_or_else(Vec::new, |term| term_description(&term))
+    }
+
     /// `term_description()` of the queried term: none to describe is empty.
     pub(super) fn queried_term_description(&self, request: &Request) -> Vec<u8> {
         queried_term(request).map_or_else(Vec::new, term_description)
@@ -132,28 +149,27 @@ impl Classic {
         Ok(Value::String(filtered))
     }
 
-    /// `get_pagenum_link( $page )`, escaped: the link of a page of the
-    /// request's own address.
+    /// `get_pagenum_link( $page, $escape )`: the link of a page of the
+    /// request's own address, `esc_url()` of what the filter answers, or
+    /// `sanitize_url()` of it for an `$escape` that is false.
     pub(super) fn pagenum_link(
         &self,
         scope: &Scope<'_>,
         args: &[Value],
     ) -> Result<Value, Unserved> {
         let page = match args.first().map(Value::to_int) {
-            Some(page) if page >= 1 => u64::try_from(page).map_err(|_| Unserved)?,
-            _ => return Err(Unserved),
+            Some(page) => page,
+            None => return Err(Unserved),
         };
-        // Not escaped for an `$escape` that is false.
-        if args.get(1).is_some_and(Value::is_empty) {
-            return Err(Unserved);
-        }
-        let link = pagenum(scope.site, scope.request, page);
-        let page = page as i64;
-        Ok(Value::String(apply_filters(
-            "get_pagenum_link",
-            link,
-            &[&page],
-        )))
+        // `get_pagenum_link()` of a page before the first is the first's.
+        let first = u64::try_from(page.max(1)).map_err(|_| Unserved)?;
+        let escape = args.get(1).is_none_or(|escape| !escape.is_empty());
+        let link = pagenum_raw(scope.site, scope.request, first);
+        let link = apply_filters("get_pagenum_link", link, &[&page]);
+        Ok(Value::String(match escape {
+            true => esc_url(&link),
+            false => esc_url_raw(&link),
+        }))
     }
 
     /// `get_previous_posts_link()` or `get_next_posts_link()`: the link to

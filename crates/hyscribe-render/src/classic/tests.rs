@@ -25,12 +25,36 @@ struct Fixture {
     /// What the blocks asked the extensions to enqueue: styles, scripts and
     /// modules, a call each.
     enqueued: std::sync::Mutex<Vec<[Vec<String>; 3]>>,
+    /// Whether published posts have more than one author.
+    multi: bool,
+    /// The term queries asked of the site, in order.
+    asked: std::sync::Mutex<Vec<hyscribe_model::TermQuery>>,
+    /// The term of a tag whose description a tag asks for: its ID and text.
+    tag: Option<(u64, &'static [u8])>,
 }
 
 impl Site for Fixture {
     fn enqueue_extension_assets(&self, styles: &[String], scripts: &[String], modules: &[String]) {
         let call = [styles.to_vec(), scripts.to_vec(), modules.to_vec()];
         self.enqueued.lock().unwrap().push(call);
+    }
+
+    fn multi_author(&self) -> bool {
+        self.multi
+    }
+
+    fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
+        self.asked.lock().unwrap().push(query.clone());
+        Vec::new()
+    }
+
+    fn term(&self, id: u64, taxonomy: &str) -> Option<Term> {
+        let (own, text) = self.tag.filter(|(own, _)| *own == id)?;
+        (taxonomy == "post_tag").then(|| Term {
+            id: own,
+            description: text.to_vec(),
+            ..Term::default()
+        })
     }
 
     fn option(&self, name: &str) -> Option<Vec<u8>> {
@@ -1319,6 +1343,17 @@ fn text_helpers_answer_and_refuse() {
         Some(Ok(text("a@b.co")))
     );
     assert_eq!(call("is_email", &[text("a")]), Some(Ok(Value::Bool(false))));
+    assert_eq!(
+        call("wp_kses_allowed_html", &[text("strip")]),
+        Some(Ok(Value::Array(Vec::new())))
+    );
+    assert!(
+        matches!(call("wp_kses_allowed_html", &[]), Some(Ok(Value::Array(tags))) if tags.len() == 14)
+    );
+    assert_eq!(
+        call("wp_kses_allowed_html", &[text("a"), text("b")]),
+        Some(Err(Unserved))
+    );
     let number =
         |value: Value, decimals: i64| call("number_format_i18n", &[value, Value::Int(decimals)]);
     assert_eq!(
@@ -1328,10 +1363,55 @@ fn text_helpers_answer_and_refuse() {
     assert_eq!(number(text("-12"), 0), Some(Ok(text("-12"))));
     assert_eq!(number(Value::Bool(true), 0), Some(Ok(text("1"))));
     assert_eq!(number(Value::Null, 0), Some(Ok(text("0"))));
-    assert_eq!(number(text("1.5"), 0), Some(Err(Unserved)));
-    assert_eq!(number(text(""), 0), Some(Err(Unserved)));
-    assert_eq!(number(text("99999999999999999999"), 0), Some(Err(Unserved)));
-    assert_eq!(number(Value::Array(Vec::new()), 0), Some(Err(Unserved)));
+    // A float rounds half away from zero on its shortest form, as
+    // `number_format()` does; a numeric string is read as PHP reads it.
+    let float = |f: f64| Value::Float(hyscribe_phpser::Float::from_f64(f));
+    let cases = [
+        (float(1234.5), 0, "1,235"),
+        (float(2.5), 0, "3"),
+        (float(0.5), 0, "1"),
+        (float(1.005), 2, "1.01"),
+        (float(-1234.567), 2, "-1,234.57"),
+        (float(-0.001), 2, "0.00"),
+        (float(999.999), 2, "1,000.00"),
+        (float(99.5), 0, "100"),
+        (float(7.0), 3, "7.000"),
+        (float(0.125), 5, "0.12500"),
+        (float(1.0e20), 0, "100,000,000,000,000,000,000"),
+        (text("1.5"), 0, "2"),
+        (text("1e3"), 1, "1,000.0"),
+        (
+            text("99999999999999999999"),
+            0,
+            "100,000,000,000,000,000,000",
+        ),
+    ];
+    for (value, decimals, shown) in cases {
+        assert_eq!(
+            number(value.clone(), decimals),
+            Some(Ok(text(shown))),
+            "{value:?}"
+        );
+    }
+    // The most decimals asked for is capped.
+    let capped = number(float(1.5), 99);
+    assert_eq!(capped, Some(Ok(text(&format!("1.5{}", "0".repeat(19))))));
+    for refused in [
+        text(""),
+        text("-"),
+        text("1-2"),
+        text("abc"),
+        text("inf"),
+        float(f64::INFINITY),
+        float(f64::NAN),
+        Value::Array(Vec::new()),
+    ] {
+        assert_eq!(
+            number(refused.clone(), 0),
+            Some(Err(Unserved)),
+            "{refused:?}"
+        );
+    }
 }
 
 /// The login and logout tags: a visitor's links, a logged in viewer's logout
@@ -1739,4 +1819,312 @@ fn header_tags_follow_the_support_and_mods() {
     assert_eq!(got.0, Ok(Value::Bool(false)));
     assert_eq!(got.1, Ok(false));
     assert_eq!(fired[0].0, "get_header_image");
+}
+
+/// `is_multi_author()` reads PHP's transient while it stands, the site's
+/// posts otherwise, and runs its filter.
+#[test]
+fn multi_author_follows_the_transient_then_the_posts() {
+    let request = Request {
+        now: 1000,
+        ..Request::default()
+    };
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let is = |posts: bool, options: &[(&'static str, &'static [u8])]| {
+        let site = Fixture {
+            options: options.iter().copied().collect(),
+            multi: posts,
+            ..Fixture::default()
+        };
+        let scope = Scope {
+            theme: &theme,
+            site: &site,
+            request: &request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+            header: &|| None,
+            mods: &|_, default| Ok(default),
+        };
+        classic().is(&scope, "is_multi_author", &[])
+    };
+    assert_eq!(is(false, &[]), Ok(false));
+    assert_eq!(is(true, &[]), Ok(true));
+    // The stored answer wins, "0" being empty, until its timeout passes.
+    assert_eq!(is(true, &[("_transient_is_multi_author", b"0")]), Ok(false));
+    assert_eq!(is(false, &[("_transient_is_multi_author", b"1")]), Ok(true));
+    let late = ("_transient_timeout_is_multi_author", &b"2000"[..]);
+    assert_eq!(
+        is(false, &[("_transient_is_multi_author", b"1"), late]),
+        Ok(true)
+    );
+    // At its timeout the transient still stands.
+    let now = ("_transient_timeout_is_multi_author", &b"1000"[..]);
+    assert_eq!(
+        is(false, &[("_transient_is_multi_author", b"1"), now]),
+        Ok(true)
+    );
+    let past = ("_transient_timeout_is_multi_author", &b"999"[..]);
+    assert_eq!(
+        is(false, &[("_transient_is_multi_author", b"1"), past]),
+        Ok(false)
+    );
+    let (answer, fired) =
+        hyscribe_testkit::hooks::recorded(&[("is_multi_author", Value::Bool(true))], || {
+            is(false, &[])
+        });
+    assert_eq!(answer, Ok(true));
+    assert_eq!(fired[0].0, "is_multi_author");
+}
+
+/// `name( ...$args )` of the tags that answer a value, as the twentytwentyfive
+/// theme asks it.
+fn get(site: &Fixture, request: &Request, name: &str, args: &[Value]) -> Result<Value, Unserved> {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site,
+        request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    classic().get(&scope, name, args)
+}
+
+/// `get_pagenum_link( $page, $escape )`: `esc_url()` of the filter's answer,
+/// or `sanitize_url()` of it for a false `$escape`; a page before the first
+/// is the first's link, with the page as the filter was given it.
+#[test]
+fn pagenum_link_escapes_only_when_asked() {
+    let site = Fixture::default();
+    let request = Request {
+        uri: b"/?s=a&b=it's".to_vec(),
+        ..Request::default()
+    };
+    let link = |args: &[Value]| get(&site, &request, "get_pagenum_link", args);
+    let escaped = link(&[Value::Int(2)]);
+    assert_eq!(escaped, Ok(text("/?s=a&#038;b=it%27s&#038;paged=2")));
+    assert_eq!(link(&[Value::Int(2), Value::Bool(true)]), escaped);
+    assert_eq!(
+        link(&[Value::Int(2), Value::Bool(false)]),
+        Ok(text("/?s=a&b=it%27s&paged=2"))
+    );
+    assert_eq!(
+        link(&[Value::Int(-3), Value::Int(0)]),
+        link(&[Value::Int(1), Value::Int(0)])
+    );
+    assert_eq!(link(&[Value::Int(0)]), link(&[Value::Int(1)]));
+    assert_eq!(link(&[]), Err(Unserved));
+    // The commenter's cookies are not handed to a theme's tags.
+    let commenter = get(&site, &request, "wp_get_current_commenter", &[]);
+    assert_eq!(commenter, Err(Unserved));
+    // The filter takes the link unescaped and the page as given.
+    let (answered, fired) =
+        hyscribe_testkit::hooks::recorded(&[("get_pagenum_link", text("/x?a=1&b=2"))], || {
+            link(&[Value::Int(-3)])
+        });
+    assert_eq!(answered, Ok(text("/x?a=1&#038;b=2")));
+    assert_eq!(fired[0].2, [Value::Int(-3)]);
+}
+
+/// `term_description( $id )`: a tag's description through the display
+/// filters, empty for a term that is not there, an ID that is not positive
+/// and text; none given is the queried term's.
+#[test]
+fn term_description_of_an_id() {
+    let site = Fixture {
+        tag: Some((7, b"A \"tag\" text")),
+        ..Fixture::default()
+    };
+    let request = Request::default();
+    let described = |args: &[Value]| get(&site, &request, "term_description", args);
+    let shown = Ok(text("<p>A &#8220;tag&#8221; text</p>\n"));
+    assert_eq!(described(&[Value::Int(7)]), shown);
+    assert_eq!(described(&[text("7")]), shown);
+    assert_eq!(described(&[Value::Int(7), Value::Null]), shown);
+    for other in [Value::Int(8), Value::Int(-7), text("abc")] {
+        assert_eq!(described(&[other]), Ok(text("")));
+    }
+    for queried in [Value::Int(0), Value::Bool(false), Value::Null, text("")] {
+        assert_eq!(described(&[queried]), Ok(text("")));
+    }
+}
+
+/// `get_categories()` hands its `search` and `exclude` to the term query,
+/// and `exclude` goes unused with `include`.
+#[test]
+fn get_categories_passes_its_search_and_exclusions() {
+    let site = Fixture::default();
+    let request = Request::default();
+    let args = |pairs: &[(&str, Value)]| {
+        let pairs = pairs
+            .iter()
+            .map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value.clone()));
+        Value::Array(pairs.collect())
+    };
+    let ids = |ids: &[i64]| {
+        let ids = ids.iter().enumerate();
+        Value::Array(
+            ids.map(|(at, id)| (Key::Int(at as i64), Value::Int(*id)))
+                .collect(),
+        )
+    };
+    let listed = get(
+        &site,
+        &request,
+        "get_categories",
+        &[args(&[("search", text("blu")), ("exclude", ids(&[1, 2]))])],
+    );
+    assert_eq!(listed, Ok(Value::Array(Vec::new())));
+    let with_include = args(&[("include", ids(&[5])), ("exclude", ids(&[1]))]);
+    get(&site, &request, "get_categories", &[with_include]).unwrap();
+    let asked = site.asked.lock().unwrap();
+    assert_eq!(asked[0].search.as_deref(), Some("blu"));
+    assert_eq!(asked[0].exclude, [1, 2]);
+    assert_eq!(asked[1].search, None);
+    assert_eq!(
+        (asked[1].include.clone(), asked[1].exclude.clone()),
+        (vec![5], vec![])
+    );
+}
+
+/// `single_term_title()` of a post format archive reads its term, and
+/// `get_year_link()` and the others take a positive number only.
+#[test]
+fn format_titles_and_date_links_take_what_php_does() {
+    let site = Fixture::default();
+    let aside = Request {
+        archive: Some(Archive::Term(
+            Taxonomy::Format,
+            Some(Term {
+                name: b"Aside".to_vec(),
+                ..Term::default()
+            }),
+        )),
+        ..Request::default()
+    };
+    let title = |request: &Request| {
+        let args = [text(""), Value::Bool(false)];
+        get(&site, request, "single_term_title", &args)
+    };
+    assert_eq!(title(&aside), Ok(text("Aside")));
+    assert_eq!(title(&Request::default()), Ok(Value::Null));
+    let request = Request::default();
+    let link = |name: &str, numbers: &[i64]| {
+        let args: Vec<Value> = numbers.iter().copied().map(Value::Int).collect();
+        get(&site, &request, name, &args)
+    };
+    assert_eq!(link("get_year_link", &[0]), Err(Unserved));
+    assert_eq!(link("get_year_link", &[-5]), Err(Unserved));
+    assert_eq!(link("get_month_link", &[2026, 0]), Err(Unserved));
+    assert_eq!(link("get_day_link", &[2026, 3, 0]), Err(Unserved));
+    assert!(link("get_year_link", &[1]).is_ok());
+}
+
+/// `set_url_scheme()` of the header's image: a scheme of word characters is
+/// the request's, a protocol relative address `http`, and an address with no
+/// scheme before `://` is left as it is.
+#[test]
+fn header_urls_take_the_request_scheme_as_php_does() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let request = Request::default();
+    let site = Fixture::default();
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    let scheme = |url: &str| header::set_url_scheme(&scope, url.as_bytes());
+    assert_eq!(scheme("ftp://x.test/a"), b"http://x.test/a");
+    assert_eq!(scheme("//x.test/a"), b"http://x.test/a");
+    assert_eq!(scheme("://x.test/a"), b"://x.test/a");
+    assert_eq!(scheme("/a/b"), b"/a/b");
+    assert_eq!(scheme(" x_1://y "), b"http://y");
+}
+
+/// `get_avatar()` takes a user ID as a number or as digits, no more than five
+/// arguments, and `single_post_title()` and `single_term_title()` print only
+/// for a display that is not empty.
+#[test]
+fn avatar_ids_and_title_displays_are_taken_as_php_does() {
+    let site = Fixture::default();
+    let request = Request::default();
+    let avatar = |args: &[Value]| get(&site, &request, "get_avatar", args);
+    assert!(avatar(&[Value::Int(5)]).is_ok());
+    assert_eq!(avatar(&[text("5")]), avatar(&[Value::Int(5)]));
+    assert_eq!(avatar(&[text("")]), Err(Unserved));
+    assert_eq!(avatar(&[text("5x")]), Err(Unserved));
+    let five = [
+        Value::Int(5),
+        Value::Int(96),
+        text(""),
+        text(""),
+        Value::Null,
+    ];
+    assert!(avatar(&five).is_ok());
+    let six = [five.to_vec(), vec![Value::Null]].concat();
+    assert_eq!(avatar(&six), Err(Unserved));
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+    };
+    let titled = Request {
+        singular: true,
+        posts: vec![Post {
+            title: b"Hello".to_vec(),
+            ..post(4, "post")
+        }],
+        archive: Some(Archive::Term(
+            Taxonomy::Tag,
+            Some(Term {
+                name: b"Red".to_vec(),
+                ..Term::default()
+            }),
+        )),
+        ..Request::default()
+    };
+    let scope = Scope {
+        request: &titled,
+        ..scope
+    };
+    let tags = [
+        ("single_post_title", "> Hello"),
+        ("single_term_title", "> Red"),
+    ];
+    for (tag, shown) in tags {
+        let print = |args: &[Value]| classic().print(&scope, (tag, args));
+        let on = print(&[text("> "), Value::Bool(true)]);
+        assert_eq!(on, Ok(shown.into()), "{tag}");
+        // With a false display the tag answers a value, which a print gives.
+        let off = print(&[text("> "), Value::Bool(false)]);
+        assert_eq!(off, Ok(shown.into()), "{tag}");
+        assert_eq!(print(&[text("> "), text("")]), Ok(shown.into()), "{tag}");
+    }
 }

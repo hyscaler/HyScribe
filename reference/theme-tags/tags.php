@@ -128,6 +128,9 @@ add_filter(
 			$at = 'post:' . get_the_ID() . ':';
 			$put( $at . 'get_the_date', get_the_date() );
 			$put( $at . 'get_the_date:w3c', get_the_date( 'Y-m-d\TH:i:sP' ) );
+			$put( $at . 'get_the_date:empty', get_the_date( '' ) );
+			$put( $at . 'get_the_date:false', get_the_date( false ) );
+			$put( $at . 'get_the_date:null', get_the_date( null ) );
 			$put( $at . 'get_the_author', get_the_author() );
 			foreach ( array( 'description', 'ID', 'display_name', 'nicename', 'login', 'first_name', 'last_name', 'url' ) as $field ) {
 				$put( $at . "get_the_author_meta:$field", get_the_author_meta( $field ) );
@@ -196,12 +199,19 @@ add_filter(
 		$put( 'single_term_title', serialize( single_term_title( 'Term: ', false ) ) );
 		$print( 'single_term_title:print', fn() => single_term_title() );
 		$put( 'term_description', term_description() );
+		foreach ( array( 1, 2, 3, 999, 0, -1, '1', 'abc' ) as $term ) {
+			$put( "term_description:$term", serialize( term_description( $term ) ) );
+		}
 		$put( 'get_year_link', get_year_link( 2026 ) );
 		$put( 'get_month_link', get_month_link( 2026, 3 ) );
 		$put( 'get_day_link', get_day_link( 2026, 11, 2 ) );
 		foreach ( array( 1, 2, 5 ) as $page ) {
 			$put( "get_pagenum_link:$page", get_pagenum_link( $page ) );
 		}
+		foreach ( array( 1, 2, 5, 0, -3 ) as $page ) {
+			$put( "get_pagenum_link:$page:raw", get_pagenum_link( $page, false ) );
+		}
+		$put( 'get_pagenum_link:0', get_pagenum_link( 0 ) );
 		$put( 'get_previous_posts_link', serialize( get_previous_posts_link() ) );
 		$put( 'get_previous_posts_link:label', serialize( get_previous_posts_link( 'Back & forth' ) ) );
 		$put( 'get_next_posts_link', serialize( get_next_posts_link() ) );
@@ -389,10 +399,14 @@ add_filter(
 		foreach ( $emails as $at => $email ) {
 			$put( "is_email:$at", serialize( is_email( $email ) ) );
 		}
-		foreach ( array( 0, 5, 1234, 1234567, -9876543, '12', true ) as $at => $number ) {
+		foreach ( array( 0, 5, 1234, 1234567, -9876543, '12', true, 1234.5, 0.5, 2.5, 1.005, -1234.567, '1.5', 999.999, -0.001, 1.0E+20, '1e3', 7.0, 0.125 ) as $at => $number ) {
 			$put( "number_format_i18n:$at", number_format_i18n( $number ) );
 			$put( "number_format_i18n:$at:2", number_format_i18n( $number, 2 ) );
 		}
+		foreach ( array( '', 'post', 'data', 'strip', 'entities', 'user_description', 'pre_term_description', 'pre_user_description', 'nope', true, 0, array( 'b' => array(), 'a' => array( 'href' => true ) ) ) as $at => $context ) {
+			$put( "wp_kses_allowed_html:$at", md5( serialize( wp_kses_allowed_html( $context ) ) ) );
+		}
+		$put( 'wp_kses_allowed_html:none', md5( serialize( wp_kses_allowed_html() ) ) );
 		foreach ( array( 1, 750 ) as $user ) {
 			wp_set_current_user( $user );
 			while ( have_posts() ) {
@@ -423,6 +437,9 @@ add_filter(
 			$put( "get_theme_mod:$at", serialize( get_theme_mod( $name, $default ) ) );
 		}
 		$put( 'get_custom_logo', get_custom_logo() );
+		// PHP keeps the answer in a transient, which the oracle starts without.
+		delete_transient( 'is_multi_author' );
+		$put( 'is_multi_author', $bool( is_multi_author() ) );
 		// The custom header: first for a theme without one, then with the
 		// support below, over theme mods answered by filter.
 		$header_tags = function ( $case, $mods ) use ( $put, $print, $bool ) {

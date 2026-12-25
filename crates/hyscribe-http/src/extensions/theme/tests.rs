@@ -490,6 +490,15 @@ fn interface_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>
             at("get_the_date:w3c"),
             get("get_the_date", &["Y-m-d\\TH:i:sP"])
         );
+        // An empty format is the site's `date_format`.
+        for (name, format) in [
+            ("empty", text("")),
+            ("false", Value::Bool(false)),
+            ("null", Value::Null),
+        ] {
+            let call = ThemeCall::Get("get_the_date".into(), vec![format]);
+            put!(at(&format!("get_the_date:{name}")), call);
+        }
         put!(at("get_the_author"), get("get_the_author", &[]));
         let fields = [
             "description",
@@ -771,6 +780,22 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     );
     put!("single_term_title:print", print("single_term_title", &[]));
     put!("term_description", get("term_description", &[]));
+    for term in [
+        int(1),
+        int(2),
+        int(3),
+        int(999),
+        int(0),
+        int(-1),
+        text("1"),
+        text("abc"),
+    ] {
+        let at = format!(
+            "term_description:{}",
+            String::from_utf8_lossy(&term.to_php_string())
+        );
+        ser!(at, call("term_description", vec![term]));
+    }
     put!("get_year_link", call("get_year_link", vec![int(2026)]));
     put!(
         "get_month_link",
@@ -784,6 +809,14 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
         let at = format!("get_pagenum_link:{page}");
         put!(at, call("get_pagenum_link", vec![int(page)]));
     }
+    for page in [1, 2, 5, 0, -3] {
+        let at = format!("get_pagenum_link:{page}:raw");
+        put!(
+            at,
+            call("get_pagenum_link", vec![int(page), Value::Bool(false)])
+        );
+    }
+    put!("get_pagenum_link:0", call("get_pagenum_link", vec![int(0)]));
     ser!(
         "get_previous_posts_link",
         get("get_previous_posts_link", &[])
@@ -1344,6 +1377,25 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
         text("12"),
         Value::Bool(true),
     ];
+    let float = |float: f64| Value::Float(hyscribe_phpser::Float::from_f64(float));
+    let numbers = [
+        numbers.to_vec(),
+        vec![
+            float(1234.5),
+            float(0.5),
+            float(2.5),
+            float(1.005),
+            float(-1234.567),
+            text("1.5"),
+            float(999.999),
+            float(-0.001),
+            float(1.0e20),
+            text("1e3"),
+            float(7.0),
+            float(0.125),
+        ],
+    ]
+    .concat();
     for (at, number) in numbers.into_iter().enumerate() {
         put!(
             format!("number_format_i18n:{at}"),
@@ -1354,6 +1406,32 @@ fn helper_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
             call("number_format_i18n", vec![number, int(2)])
         );
     }
+    let contexts = [
+        text(""),
+        text("post"),
+        text("data"),
+        text("strip"),
+        text("entities"),
+        text("user_description"),
+        text("pre_term_description"),
+        text("pre_user_description"),
+        text("nope"),
+        Value::Bool(true),
+        int(0),
+        array(&[
+            ("b", Value::Array(Vec::new())),
+            ("a", array(&[("href", Value::Bool(true))])),
+        ]),
+    ];
+    // The lists are long: the hash of each, as `serialize()` writes it.
+    let hash = |args: Vec<Value>| {
+        let answer = serialized_answer(theme, call("wp_kses_allowed_html", args));
+        hyscribe_phpser::md5(&answer).into_bytes()
+    };
+    for (at, context) in contexts.into_iter().enumerate() {
+        out.push((format!("wp_kses_allowed_html:{at}"), hash(vec![context])));
+    }
+    out.push(("wp_kses_allowed_html:none".into(), hash(vec![])));
 }
 
 /// `get_search_form( $args )`, a theme's own `searchform.php` rendered as
@@ -1595,6 +1673,12 @@ fn header_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     }
 }
 
+/// `is_multi_author()`, which `tags.php` records before the header tags.
+fn out_multi(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    let multi = ThemeCall::Conditional("is_multi_author".into(), Vec::new());
+    out.push(("is_multi_author".into(), told(theme, multi)));
+}
+
 fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
     match answer {
         Ok(Value::Bool(false)) => b"false".to_vec(),
@@ -1703,6 +1787,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             // the page's other images used the first image's priority.
             let mut last = Vec::new();
             mod_tags(&theme, &mut last);
+            out_multi(&theme, &mut last);
             header_tags(&theme, &mut last);
             assert!(theme.end(Ok(Vec::new())).is_ok());
             // The edit links, as each user.
@@ -3065,6 +3150,33 @@ fn header_support_merges_as_core_does() {
     assert_eq!(get("header-text"), Some(Value::Bool(true)));
     assert_eq!(get("video-active-callback"), Some(text("is_front_page")));
     assert_eq!(get("__jit"), None);
+    // A header with a height and no width is flexible in the width only,
+    // and one that says so is left as it is.
+    let sized = Theme::default();
+    let call = ThemeCall::AddSupport(
+        "custom-header".into(),
+        vec![array(&[("height", Value::Int(200))])],
+    );
+    sized.answer(&call).unwrap();
+    let args = lock(&sized.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("flex-width"), Some(Value::Bool(true)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(false)));
+    let flexible = Theme::default();
+    let call = ThemeCall::AddSupport(
+        "custom-header".into(),
+        vec![array(&[
+            ("width", Value::Int(5)),
+            ("flex-width", Value::Bool(true)),
+            ("flex-height", Value::Bool(true)),
+        ])],
+    );
+    flexible.answer(&call).unwrap();
+    let args = lock(&flexible.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("flex-width"), Some(Value::Bool(true)));
+    assert_eq!(get("height"), Some(Value::Int(0)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(true)));
 }
 
 /// The archive and category tags refuse what they do not port, and give the
@@ -6328,6 +6440,7 @@ fn theme_supports_follow_the_setup() {
         CORE_SUPPORTS,
         ["core-block-patterns", "widgets-block-editor"]
     );
+    // `block-templates` follows a `theme.json`, which a page's head tells.
     assert_eq!(supports(&theme, &["block-templates"]), unserved);
     let list = |items: &[&str]| {
         let items = items.iter().enumerate();
@@ -6368,8 +6481,11 @@ fn theme_supports_follow_the_setup() {
     add("custom-header", Vec::new());
     add("custom-background", Vec::new());
     assert_eq!(supports(&theme, &["custom-header"]), yes);
-    assert_eq!(supports(&theme, &["custom-header", "uploads"]), unserved);
-    assert_eq!(supports(&theme, &["custom-header-uploads"]), unserved);
+    // The header's arguments, over the defaults core adds.
+    assert_eq!(supports(&theme, &["custom-header", "uploads"]), yes);
+    assert_eq!(supports(&theme, &["custom-header-uploads"]), yes);
+    assert_eq!(supports(&theme, &["custom-header", "video"]), no);
+    assert_eq!(supports(&theme, &["custom-header", "nope"]), no);
     assert_eq!(
         supports(&theme, &["custom-background", "default-color"]),
         unserved
@@ -6391,6 +6507,40 @@ fn theme_supports_follow_the_setup() {
     assert_eq!(supports(&theme, &["html5", "gallery"]), no);
     assert_eq!(supports(&theme, &["post-formats", "aside"]), no);
     assert_eq!(supports(&theme, &["align-wide"]), no);
+}
+
+/// `current_theme_supports( 'block-templates' )` under a classic theme:
+/// true when it added the feature or has a `theme.json`, as core's
+/// `wp_enable_block_templates()` decides, and false otherwise.
+#[tokio::test(flavor = "multi_thread")]
+async fn block_templates_follow_a_classic_theme_s_json() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let answer = |json: Option<&'static [u8]>, added: bool| {
+            let probe = Theme::default();
+            let support = |feature: &str| probe.theme_support(feature);
+            let global =
+                hyscribe_render::theme::classic_global_styles((json, None), None, &support);
+            let theme = Theme::default();
+            theme.classic();
+            if added {
+                let call = ThemeCall::AddSupport("block-templates".into(), Vec::new());
+                theme.answer(&call).unwrap();
+            }
+            theme.begin(
+                (&site, &request),
+                &[],
+                (&untitled(), Some(Arc::new(global))),
+            );
+            supports(&theme, &["block-templates"])
+        };
+        let (yes, no) = (Ok(Value::Bool(true)), Ok(Value::Bool(false)));
+        assert_eq!(answer(None, false), no);
+        assert_eq!(answer(Some(br#"{"version":3}"#), false), yes);
+        assert_eq!(answer(None, true), yes);
+    })
+    .await
+    .unwrap();
 }
 
 /// `remove_theme_support()` of a classic theme: a feature it added, with

@@ -21,7 +21,7 @@ use hyscribe_kses::{
     ALLOWED_PROTOCOLS, esc_attr, esc_html, safecss_filter_attr, url_host, url_scheme,
     wp_kses_bad_protocol, wp_kses_no_null_keep_slash_zero, wp_kses_normalize_entities,
 };
-use hyscribe_model::hooks::{CoreFilter, apply_filters_among_untyped, core_removed};
+use hyscribe_model::hooks::{CoreFilter, apply_filters, apply_filters_among_untyped, core_removed};
 use hyscribe_phpser::{Key, Value, is_empty_string, json_decode, php_trim};
 
 use crate::blocks::{Block, is_pcre_space, parse_blocks, serialize_blocks};
@@ -99,6 +99,96 @@ static COMMENT: LazyLock<AllowedHtml> = LazyLock::new(|| {
     span.insert(b"class".to_vec(), Rules::ANY);
     tags
 });
+
+/// `wp_kses_allowed_html( $context )`: the tags and attributes `$context`
+/// allows, as PHP's array, through the `wp_kses_allowed_html` filter. An
+/// array is taken as the list itself (`explicit`); `post` gains `form` when
+/// a filter allows `input` or `select` without it.
+pub fn wp_kses_allowed_html(context: &Value) -> Value {
+    let filter = |tags: Value, context: &[u8]| {
+        let context = context.to_vec();
+        apply_filters("wp_kses_allowed_html", tags, &[&context])
+    };
+    if let Value::Array(_) = context {
+        return filter(context.clone(), b"explicit");
+    }
+    let name = match context {
+        Value::Bool(true) => b"post".to_vec(),
+        other => other.to_php_string(),
+    };
+    let name = name.as_slice();
+    let list = |json: &[u8]| json_decode(json).unwrap_or(Value::Array(Vec::new()));
+    let post = || {
+        list(include_bytes!(
+            "../../../wordpress/wp-includes/kses-post.json"
+        ))
+    };
+    let data = || {
+        list(include_bytes!(
+            "../../../wordpress/wp-includes/kses-data.json"
+        ))
+    };
+    match name {
+        b"post" => {
+            let tags = filter(post(), name);
+            let has = |tags: &Value, tag: &str| matches!(lookup(tags, tag), Some(value) if *value != Value::Null);
+            if has(&tags, "form") || !(has(&tags, "input") || has(&tags, "select")) {
+                return tags;
+            }
+            let form = [
+                "action",
+                "accept",
+                "accept-charset",
+                "enctype",
+                "method",
+                "name",
+                "target",
+            ];
+            let form = form.map(|attribute| (Key::String(attribute.into()), Value::Bool(true)));
+            let mut tags = post();
+            if let Value::Array(entries) = &mut tags {
+                entries.push((Key::String("form".into()), Value::Array(form.to_vec())));
+            }
+            filter(tags, name)
+        }
+        b"user_description" | b"pre_term_description" | b"pre_user_description" => {
+            let mut tags = data();
+            if let Value::Array(entries) = &mut tags
+                && let Some((_, Value::Array(link))) = entries
+                    .iter_mut()
+                    .find(|(key, _)| key.to_php_string() == b"a")
+            {
+                for attribute in ["rel", "target"] {
+                    link.push((Key::String(attribute.into()), Value::Bool(true)));
+                }
+            }
+            filter(tags, name)
+        }
+        b"strip" => filter(Value::Array(Vec::new()), name),
+        b"entities" => {
+            let names = hyscribe_kses::ENTITY_NAMES.iter().enumerate();
+            let names = names.map(|(at, entity)| {
+                (
+                    Key::Int(at as i64),
+                    Value::String(entity.as_bytes().to_vec()),
+                )
+            });
+            filter(Value::Array(names.collect()), name)
+        }
+        _ => filter(data(), name),
+    }
+}
+
+/// `$array[ $key ]` of a PHP array.
+fn lookup<'a>(array: &'a Value, key: &str) -> Option<&'a Value> {
+    match array {
+        Value::Array(entries) => entries
+            .iter()
+            .find(|(own, _)| own.to_php_string() == key.as_bytes())
+            .map(|(_, value)| value),
+        _ => None,
+    }
+}
 
 /// A limit in an `$allowed_html` attribute entry.
 enum Check {

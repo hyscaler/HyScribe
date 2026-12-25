@@ -1848,7 +1848,10 @@ function hyscribe_test_bios() {
 }
 
 // While `ext_hooks` is `keep`, `keep-folder`, `keep-media`, `keep-parent` or
-// `keep-forged`: the files of the request kept in the uploads folder, as the
+// `keep-forged` (or `keep-sideload` and `keep-sideload-filtered`, which
+// sideload each file's bytes into `ext_uploads` with `wp_handle_sideload()`,
+// the second with a prefilter that refuses names starting `bad` and renames
+// those starting `old`): the files of the request kept in the uploads folder, as the
 // extension keeps them through the SDK's `uploads::handle_upload()` and
 // `media_handle_upload()`: `wp_handle_upload()`'s array (its `file` within
 // the uploads folder) as JSON, in the folder `ext_uploads` in `keep-folder`,
@@ -1870,7 +1873,8 @@ function hyscribe_test_keep( $mode ) {
 			'forged-2' => array_merge( $forged, array( 'tmp_name' => 'hyscribe-upload-9' ) ),
 		);
 	}
-	if ( 'keep-folder' === $mode ) {
+	$sideload = in_array( $mode, array( 'keep-sideload', 'keep-sideload-filtered' ), true );
+	if ( 'keep-folder' === $mode || $sideload ) {
 		$move = function ( $dirs ) {
 			$dirs['subdir'] = '/ext_uploads';
 			$dirs['path']   = $dirs['basedir'] . '/ext_uploads';
@@ -1878,6 +1882,19 @@ function hyscribe_test_keep( $mode ) {
 			return $dirs;
 		};
 		add_filter( 'upload_dir', $move );
+	}
+	// `keep-sideload-filtered`: a name starting `bad` is refused and one
+	// starting `old` renamed, as the extension's prefilter does.
+	$prefilter = function ( $file ) {
+		if ( 0 === strpos( $file['name'], 'bad' ) ) {
+			$file['error'] = 'Refused by the prefilter.';
+		} elseif ( 0 === strpos( $file['name'], 'old' ) ) {
+			$file['name'] = 'new-' . $file['name'];
+		}
+		return $file;
+	};
+	if ( 'keep-sideload-filtered' === $mode ) {
+		add_filter( 'wp_handle_sideload_prefilter', $prefilter );
 	}
 	require_once ABSPATH . 'wp-admin/includes/file.php';
 	require_once ABSPATH . 'wp-admin/includes/image.php';
@@ -1899,7 +1916,15 @@ function hyscribe_test_keep( $mode ) {
 			$shown[] = 'media ' . (string) wp_get_attachment_url( $id ) . ' ' . ( false === $meta ? '' : wp_json_encode( $meta, JSON_UNESCAPED_SLASHES ) );
 			continue;
 		}
-		$result = wp_handle_upload( $file, array( 'test_form' => false ) );
+		if ( $sideload ) {
+			// The bytes as the extension holds them, in a file of their own.
+			$tmp = wp_tempnam( $file['name'] );
+			copy( $file['tmp_name'], $tmp );
+			$file['tmp_name'] = $tmp;
+			$result           = wp_handle_sideload( $file, array( 'test_form' => false ) );
+		} else {
+			$result = wp_handle_upload( $file, array( 'test_form' => false ) );
+		}
 		if ( isset( $result['error'] ) ) {
 			$shown[] = 'error ' . $result['error'];
 			continue;
@@ -1910,9 +1935,10 @@ function hyscribe_test_keep( $mode ) {
 	if ( null !== $page ) {
 		$GLOBALS['post'] = $page;
 	}
-	if ( 'keep-folder' === $mode ) {
+	if ( 'keep-folder' === $mode || $sideload ) {
 		remove_filter( 'upload_dir', $move );
 	}
+	remove_filter( 'wp_handle_sideload_prefilter', $prefilter );
 	$text = str_replace( $dir['baseurl'], '%base%', implode( ' ; ', $shown ) );
 	return preg_replace( '#(?<=[/"])[0-9]{4}/[0-9]{2}/#', '%ym%/', $text );
 }
@@ -1923,7 +1949,7 @@ add_filter(
 		if ( 'context' === get_option( 'ext_hooks' ) ) {
 			return array_merge( $classes, $hyscribe_test_context() );
 		}
-		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged' ), true ) ) {
+		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged', 'keep-sideload', 'keep-sideload-filtered' ), true ) ) {
 			$classes[] = 'ext-kept-' . hyscribe_test_keep( get_option( 'ext_hooks' ) );
 			return $classes;
 		}

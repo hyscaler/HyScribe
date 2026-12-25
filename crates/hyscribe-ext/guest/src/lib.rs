@@ -1748,7 +1748,14 @@ fn body_class(args: Vec<Value>) -> Answer {
                 vec![format!("ext-list-{}", who_lists())]
             } else if matches!(
                 on,
-                "keep" | "keep-folder" | "keep-media" | "keep-parent" | "keep-forged" | "keep-repeat"
+                "keep"
+                    | "keep-folder"
+                    | "keep-media"
+                    | "keep-parent"
+                    | "keep-forged"
+                    | "keep-repeat"
+                    | "keep-sideload"
+                    | "keep-sideload-filtered"
             ) {
                 vec![format!("ext-kept-{}", keep(on))]
             } else {
@@ -4715,6 +4722,15 @@ fn keep(mode: &str) -> String {
                     Err(error) => format!("sdk {error:?}"),
                 }
             }
+            "keep-sideload" | "keep-sideload-filtered" => {
+                let name = file_field(&files, tmp, "name");
+                let bytes = superglobals::uploaded(tmp).unwrap_or_default();
+                match uploads::sideload("ext_uploads", &name, &bytes) {
+                    Ok(Ok(json)) => json,
+                    Ok(Err(error)) => format!("error {error}"),
+                    Err(error) => format!("sdk {error:?}"),
+                }
+            }
             _ => {
                 let folder = if mode == "keep-folder" { "ext_uploads" } else { "" };
                 match uploads::handle_upload(tmp, folder) {
@@ -4726,6 +4742,16 @@ fn keep(mode: &str) -> String {
         })
         .collect();
     masked(&shown.join(" ; ").replace("\\/", "/"), &upload_field("baseurl"))
+}
+
+/// The text of `field` of the file of `files` (`$_FILES` as JSON) whose
+/// `tmp_name` is `tmp`: the last `"field":"` before it.
+fn file_field(files: &str, tmp: &str, field: &str) -> String {
+    let at = files.find(&format!("\"tmp_name\":\"{tmp}\"")).unwrap_or(0);
+    let head = &files[..at];
+    let key = format!("\"{field}\":\"");
+    let start = head.rfind(&key).map_or(0, |at| at + key.len());
+    head[start..].split('"').next().unwrap_or_default().to_string()
 }
 
 /// `ext_uploads`: the files of the request, kept as the mode its argument

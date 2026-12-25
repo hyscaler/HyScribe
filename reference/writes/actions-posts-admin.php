@@ -483,6 +483,30 @@ return array(
 			);
 		},
 	),
+	// The same with the taxonomy's terms as a list, which a flat taxonomy
+	// reads as names.
+	'admin-own-post-inline-save-list' => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'publish' ) ), array( 970 => 'Bug' ) ),
+		'action' => function () use ( $posts_admin_inline ) {
+			$posts_admin_inline(
+				array(
+					'post_title'     => 'A ticket again',
+					'post_name'      => 'a-ticket-again',
+					'post_author'    => '1',
+					'post_password'  => '',
+					'_status'        => 'publish',
+					'screen'         => 'edit-ext_ticket',
+					'post_view'      => 'list',
+					'action'         => 'inline-save',
+					'post_type'      => 'ext_ticket',
+					'post_ID'        => '970',
+					'post_status'    => '',
+					'comment_status' => 'open',
+					'tax_input'      => array( 'ext_ticket_kind' => array( 'Crash', '', 'Bug' ) ),
+				)
+			);
+		},
+	),
 	'admin-own-lease-inline-save'  => array(
 		'setup'  => $posts_admin_own( array( 970 => array( 'ext_lease', 'publish' ) ) ),
 		'action' => function () use ( $posts_admin_inline ) {

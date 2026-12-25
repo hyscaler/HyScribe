@@ -540,6 +540,31 @@ async fn quick_edit_of_an_extension_s_posts_writes_as_php() {
     )
     .await;
     check(
+        "admin-own-post-inline-save-list",
+        async |conn| {
+            own_posts(
+                writer,
+                conn,
+                (&[(970, "ext_ticket", "publish")], &[(970, "Bug")]),
+            )
+            .await
+        },
+        async |conn, ()| {
+            let body = "post_title=A+ticket+again&post_name=a-ticket-again&post_author=1\
+                        &post_password=&_status=publish&screen=edit-ext_ticket&post_view=list\
+                        &action=inline-save&post_type=ext_ticket&post_ID=970&post_status=\
+                        &comment_status=open&tax_input[ext_ticket_kind][]=Crash\
+                        &tax_input[ext_ticket_kind][]=&tax_input[ext_ticket_kind][]=Bug";
+            // Another list's form is not one of this type's.
+            let elsewhere = body.replace("edit-ext_ticket", "edit-nope");
+            let asked = (1, "admin-ajax", Constants::default());
+            let refused = answered(writer, conn, asked, ("", &elsewhere)).await;
+            assert!(unported(&refused), "{refused:?}");
+            quick_edit(conn, body).await
+        },
+    )
+    .await;
+    check(
         "admin-own-lease-inline-save",
         async |conn| own_posts(writer, conn, (&[(970, "ext_lease", "publish")], &[])).await,
         async |conn, ()| {

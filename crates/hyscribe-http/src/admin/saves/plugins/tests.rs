@@ -1946,7 +1946,7 @@ async fn the_extension_s_admin_pages_are_php_s() {
         }
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 11);
+    assert_eq!(seen, 13);
     // The admin hooks (SDK 0.8): its head, notices, footer, assets and
     // the Plugins screen's links, on its page and core's screens.
     let mut write = writer.begin().await.unwrap();
@@ -2105,7 +2105,7 @@ async fn the_extension_s_admin_pages_are_php_s() {
         same(&compared(&php), &compared(&ours), variant);
         seen += 1;
     }
-    assert_eq!(seen, 20);
+    assert_eq!(seen, 22);
     // A page named like a file, shown for either of two capabilities (SDK
     // 0.9, x84file), as the administrator and an editor, and its load
     // action's CSV download (x84export): the two headers, then the body.

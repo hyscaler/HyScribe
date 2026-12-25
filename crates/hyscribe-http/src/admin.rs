@@ -646,12 +646,12 @@ fn extension_screen(
     let (ext, page) = pages.into_iter().find(|(_, page)| page.slug == slug)?;
     let pagenow = format!("{screen}.php");
     // `admin.php` sets `$typenow` from a `post_type` that exists, as under
-    // the menu of an extension's post type.
+    // the menu of an extension's post type; any other page is found by its
+    // slug alone.
     let get = hyscribe_phpser::parse_str(query.as_bytes());
     let kind = get.get_str("post_type").and_then(Value::as_bytes);
     let kind = kind.and_then(|kind| std::str::from_utf8(kind).ok());
-    let typenow = kind
-        .filter(|kind| screen == "edit" && hyscribe_admin::actions::post_type_known(admin, kind));
+    let typenow = kind.filter(|kind| hyscribe_admin::actions::post_type_known(admin, kind));
     let asked = Screen {
         pagenow: &pagenow,
         typenow: typenow.unwrap_or_default(),

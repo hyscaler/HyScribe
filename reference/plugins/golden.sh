@@ -213,7 +213,8 @@ for asked in administrator:options-general.php?page=hyscribe-test administrator:
   editor:admin.php?page=hyscribe-test-sub editor:options-general.php?page=hyscribe-test \
   administrator:admin.php?page=hyscribe-test-admin editor:admin.php?page=hyscribe-test-admin \
   editor:tools.php?page=hyscribe-test-admin editor:upload.php?page=hyscribe-test-admin \
-  administrator:tools.php?page=hyscribe-test; do
+  administrator:tools.php?page=hyscribe-test administrator:admin.php?page=hyscribe-test-top\&post_type=page \
+  administrator:admin.php?page=hyscribe-test-top\&post_type=nope; do
   role=${asked%%:*} path=${asked#*:}
   state x14page
   : > "$TMP"

@@ -933,10 +933,19 @@ async fn edit_post(
                     // `current_user_can( $taxonomy->cap->assign_terms )`.
                     if caps.can(&screen.assign_terms, &[]) {
                         let terms = match given {
-                            Value::Array(ids) => Value::Array(
-                                ids.iter()
-                                    .filter(|(_, id)| !id.is_empty())
-                                    .map(|(key, id)| (key.clone(), Value::Int(id.to_int())))
+                            // `array_filter()`, then IDs of a hierarchical taxonomy
+                            // and names of a flat one, as `wp_set_post_terms()` reads.
+                            Value::Array(list) => Value::Array(
+                                list.iter()
+                                    .filter(|(_, term)| !term.is_empty())
+                                    .map(|(key, term)| {
+                                        let term = if screen.hierarchical {
+                                            Value::Int(term.to_int())
+                                        } else {
+                                            term.clone()
+                                        };
+                                        (key.clone(), term)
+                                    })
                                     .collect(),
                             ),
                             Value::String(names) => Value::String(addslashes(names)),

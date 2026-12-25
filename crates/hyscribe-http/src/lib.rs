@@ -130,12 +130,6 @@ const SECURITY_HEADERS: [(&str, &str); 3] = [
 /// The options the `WP_HOME` and `WP_SITEURL` constants replace.
 const URL_CONSTANTS: [(&str, &str); 2] = [("home", "WP_HOME"), ("siteurl", "WP_SITEURL")];
 
-/// `wp_is_random_content_redirect_enabled()`: random content redirects are
-/// on, as the `wp_enable_random_content_redirect` filter leaves them.
-pub(crate) fn random_enabled() -> bool {
-    hyscribe_model::hooks::apply_filters("wp_enable_random_content_redirect", true, &[])
-}
-
 /// The random rules' `build`, run where a callback of an extension on one of
 /// their hooks may wait for the request's reads.
 fn built_where_callbacks_may_block(
@@ -844,7 +838,7 @@ impl Site {
         let taxonomy = |name| hyscribe_render::rewrite_rules::taxonomy_base(self.raw_option(name));
         let (category_base, tag_base) = (taxonomy("category_base"), taxonomy("tag_base"));
         let build = || {
-            let enabled = random_enabled();
+            let enabled = hyscribe_write::rewrite::random_enabled();
             self.compiled.rewriter(&rewrite::Settings {
                 structure: &self.option("permalink_structure"),
                 category_base: &category_base,

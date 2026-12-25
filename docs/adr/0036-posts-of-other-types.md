@@ -1,6 +1,6 @@
 # 0036: Posts of other types, written for the person using an extension
 
-- Status: Proposed
+- Status: Accepted (2026-12-25)
 - Date: 2026-12-24
 
 ## Context

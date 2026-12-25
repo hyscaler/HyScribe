@@ -66,7 +66,7 @@ fn extension(file: &[u8]) -> String {
 
 /// The type `wp_check_filetype( $file )` gives a file, none for a file of
 /// no known extension.
-pub(super) fn mime_of(file: &[u8]) -> &'static str {
+pub(crate) fn mime_of(file: &[u8]) -> &'static str {
     let ext = extension(file);
     MIME_TYPES
         .iter()
@@ -399,7 +399,7 @@ fn set_att(atts: &mut [(String, Value)], name: &str, value: &Value) {
 }
 
 /// `preg_match( '#^https?://(?:www\.)?(?:youtube\.com/watch|youtu\.be/)#', $src )`.
-fn is_youtube(src: &[u8]) -> bool {
+pub(crate) fn is_youtube(src: &[u8]) -> bool {
     let rest = src
         .strip_prefix(b"https://")
         .or_else(|| src.strip_prefix(b"http://"));

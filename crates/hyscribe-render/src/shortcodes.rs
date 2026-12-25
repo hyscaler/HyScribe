@@ -13,6 +13,8 @@ mod gallery;
 mod media;
 mod playlist;
 
+pub(crate) use media::{is_youtube, mime_of};
+
 use hyscribe_kses::{esc_attr, sanitize_html_class};
 use hyscribe_model::{Post, hooks};
 use hyscribe_phpser::{Key, Value, is_empty_string};

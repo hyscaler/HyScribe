@@ -19,7 +19,7 @@ use hyscribe_ext::{
 };
 use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::{Key, Value, json_encode};
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::classic::{Classic, Mods, Scope, Sidebar, Unserved};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
@@ -1032,6 +1032,11 @@ impl Theme {
                 self.printed(false)
             }
             ThemeCall::Print(name, args) if name == "wp_print_styles" => self.print_styles(args),
+            ThemeCall::Print(name, args)
+                if args.is_empty() && name == "the_custom_header_markup" =>
+            {
+                self.header_markup()
+            }
             ThemeCall::Print(name, args) => {
                 self.tag(&|classic, scope| classic.print(scope, (name, args)).map(Value::String))
             }
@@ -1280,6 +1285,33 @@ impl Theme {
             };
             tag(classic, &scope)
         })
+    }
+
+    /// `the_custom_header_markup()`: the header, and the script and settings
+    /// of a video the page may show, which a preview always may.
+    fn header_markup(&self) -> Result<Value, String> {
+        let markup = self.tag(&|classic, scope| {
+            let markup = classic.print(scope, ("the_custom_header_markup", &[]))?;
+            Ok(Value::String(markup))
+        })?;
+        let settings = self.tag(&|classic, scope| {
+            let shown = !markup.is_empty()
+                && classic.is(scope, "is_header_video_active", &[])?
+                && (scope.site.customize_preview()
+                    || classic.is(scope, "has_header_video", &[])?);
+            match shown {
+                true => classic.get(scope, "get_header_video_settings", &[]),
+                false => Ok(Value::Null),
+            }
+        })?;
+        if settings != Value::Null {
+            let settings = json_encode(&settings).unwrap_or_default();
+            let scripts = &mut lock(&self.0).scripts;
+            scripts.enqueue_script("wp-custom-header");
+            let name = "_wpCustomHeaderSettings";
+            scripts.localize_script("wp-custom-header", name, &lossy(&settings));
+        }
+        Ok(markup)
     }
 
     /// `wp_head()` or `wp_footer()` of the page, for a theme with a

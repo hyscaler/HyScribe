@@ -2,18 +2,18 @@
 
 //! The custom header tags of a classic theme: the header image and its
 //! markup, the text colour and the header video. They read the theme's own
-//! mods and what its `add_theme_support( 'custom-header' )` gave, never the
-//! Customizer. A random header, the default headers a theme registered, an
-//! uploaded image with its attachment and a video that must be shown with
-//! its script are not served.
+//! mods and what its `add_theme_support( 'custom-header' )` gave. A random
+//! header and the default headers a theme registered are not served. The
+//! host prints the header video's script and settings.
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw};
 use hyscribe_model::hooks::apply_filters;
-use hyscribe_phpser::{Key, Value, absint, lookup};
+use hyscribe_phpser::{Key, Maybe, Value, absint, lookup, maybe_unserialize};
 
 use super::{Classic, Scope, Unserved};
-use crate::attachment::attachment_url;
+use crate::attachment::{attachment_url, site_options, srcset, upload_baseurl};
 use crate::formatting::set_url_scheme;
+use crate::shortcodes::{is_youtube, mime_of};
 
 /// `get_theme_support( 'custom-header', $key )`: `false` for a theme that
 /// does not support one, or has no such argument.
@@ -42,6 +42,39 @@ fn data_entries(value: Value) -> Vec<(Key, Value)> {
         } => entries,
         _ => Vec::new(),
     }
+}
+
+/// The width and height of the custom header's data.
+fn dimensions(header: &[(Key, Value)]) -> (u64, u64) {
+    let size = |name| absint(lookup(header, name).unwrap_or(&Value::Int(0)));
+    (size("width"), size("height"))
+}
+
+/// The `alt` of the header image, and the `srcset` and `sizes` of one of the
+/// media library, attachment `id`.
+fn library_attributes(
+    scope: &Scope<'_>,
+    id: u64,
+    url: &[u8],
+    (width, height): (u64, u64),
+) -> Vec<(&'static str, Vec<u8>)> {
+    if id == 0 {
+        return vec![("alt", Vec::new())];
+    }
+    let alt = scope.site.post_meta(id, "_wp_attachment_image_alt");
+    let mut attributes = vec![("alt", alt.unwrap_or_default())];
+    let meta = scope.site.post_meta(id, "_wp_attachment_metadata");
+    let Maybe::Value(meta) = maybe_unserialize(&meta.unwrap_or_default()) else {
+        return attributes;
+    };
+    let base = upload_baseurl(&site_options(scope.site));
+    let size = (width.cast_signed(), height.cast_signed());
+    if let Some(srcset) = srcset(size, url, &meta, &base) {
+        attributes.push(("srcset", srcset.into_bytes()));
+        let sizes = format!("(max-width: {width}px) 100vw, {width}px");
+        attributes.push(("sizes", sizes.into_bytes()));
+    }
+    attributes
 }
 
 impl Classic {
@@ -122,13 +155,8 @@ impl Classic {
         if url.is_empty() {
             return Ok(Vec::new());
         }
-        // An image of the media library has its alternative text, `srcset`
-        // and `sizes` besides.
-        if lookup(&header, "attachment_id").is_some_and(|id| !id.is_empty()) {
-            return Err(Unserved);
-        }
-        let size = |name| absint(lookup(&header, name).unwrap_or(&Value::Int(0)));
-        let (width, height) = (size("width"), size("height"));
+        let (width, height) = dimensions(&header);
+        let id = lookup(&header, "attachment_id").map_or(0, absint);
         // The header image is in the viewport, as an image in a header.
         let mut loading = self.loop_loading();
         loading.in_header = true;
@@ -137,8 +165,13 @@ impl Classic {
             ("src", url.to_php_string()),
             ("width", width.to_string().into_bytes()),
             ("height", height.to_string().into_bytes()),
-            ("alt", Vec::new()),
         ];
+        attributes.extend(library_attributes(
+            scope,
+            id,
+            &url.to_php_string(),
+            (width, height),
+        ));
         for (name, value) in [
             ("decoding", optimization.decoding),
             ("loading", optimization.loading),
@@ -202,6 +235,57 @@ impl Classic {
         ))))
     }
 
+    /// `get_header_video_settings()`: what the header video's script reads.
+    fn header_video_settings(&self, scope: &Scope<'_>) -> Result<Value, Unserved> {
+        let header = self.custom_header(scope)?;
+        let video = self.header_video_url(scope)?;
+        let (width, height) = dimensions(&header);
+        let url = video.to_php_string();
+        let mime = if is_youtube(&url) {
+            "video/x-youtube"
+        } else {
+            mime_of(&url)
+        };
+        let object = |entries: Vec<(&str, Value)>| {
+            let entries = entries.into_iter();
+            let entries = entries.map(|(name, value)| (Key::String(name.into()), value));
+            Value::Array(entries.collect())
+        };
+        let l10n = object(vec![
+            ("pause", string(b"Pause")),
+            ("play", string(b"Play")),
+            ("pauseSpeak", string(b"Video is paused.")),
+            ("playSpeak", string(b"Video is playing.")),
+        ]);
+        let settings = object(vec![
+            ("mimeType", string(mime.as_bytes())),
+            ("posterUrl", self.header_image(scope)?),
+            ("videoUrl", video),
+            ("width", Value::Int(width.cast_signed())),
+            ("height", Value::Int(height.cast_signed())),
+            ("minWidth", Value::Int(900)),
+            ("minHeight", Value::Int(500)),
+            ("l10n", l10n),
+        ]);
+        Ok(apply_filters("header_video_settings", settings, &[]))
+    }
+
+    /// `get_custom_header_markup()`: the header in its container, which the
+    /// Customizer's preview keeps with nothing in it.
+    fn header_markup(&self, scope: &Scope<'_>) -> Result<Vec<u8>, Unserved> {
+        let custom = !self.header_image(scope)?.is_empty()
+            || !self.header_video_url(scope)?.is_empty() && self.header_video_active(scope)?;
+        if !custom && !scope.site.customize_preview() {
+            return Ok(Vec::new());
+        }
+        Ok([
+            &b"<div id=\"wp-custom-header\" class=\"wp-custom-header\">"[..],
+            &self.header_image_tag(scope)?,
+            b"</div>",
+        ]
+        .concat())
+    }
+
     /// `is_header_video_active()`.
     fn header_video_active(&self, scope: &Scope<'_>) -> Result<bool, Unserved> {
         if feature(scope, "video").is_empty() {
@@ -256,6 +340,8 @@ impl Classic {
             }
             ("get_header_image_tag", []) => self.header_image_tag(scope).map(Value::String),
             ("get_header_video_url", []) => self.header_video_url(scope),
+            ("get_header_video_settings", []) => self.header_video_settings(scope),
+            ("get_custom_header_markup", []) => self.header_markup(scope).map(Value::String),
             ("has_header_video", []) => self
                 .header_video_url(scope)
                 .map(|url| Value::Bool(!url.is_empty())),
@@ -300,25 +386,7 @@ impl Classic {
                     esc_url(&url.to_php_string())
                 }
             }),
-            ("the_custom_header_markup", []) => (|| -> Result<Vec<u8>, Unserved> {
-                let custom = !self.header_image(scope)?.is_empty()
-                    || !self.header_video_url(scope)?.is_empty()
-                        && self.header_video_active(scope)?;
-                if !custom {
-                    return Ok(Vec::new());
-                }
-                let tag = self.header_image_tag(scope)?;
-                // The video, if shown, needs its script and settings.
-                if self.header_video_active(scope)? && !self.header_video_url(scope)?.is_empty() {
-                    return Err(Unserved);
-                }
-                Ok([
-                    &b"<div id=\"wp-custom-header\" class=\"wp-custom-header\">"[..],
-                    &tag,
-                    b"</div>",
-                ]
-                .concat())
-            })(),
+            ("the_custom_header_markup", []) => self.header_markup(scope),
             _ => return None,
         })
     }

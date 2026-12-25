@@ -110,6 +110,9 @@ fn sensitive_hooks_by_name_and_by_option() {
     assert!(grants.is_sensitive("option_siteurl"));
     assert!(grants.is_sensitive("pre_option_siteurl"));
     assert!(grants.is_sensitive("pre_update_option_siteurl"));
+    assert!(grants.is_sensitive("sanitize_option_blogname"));
+    assert!(grants.is_sensitive("update_custom_css_data"));
+    assert!(!grants.is_sensitive("sanitize_option_wpcf7"));
     assert!(!grants.is_sensitive("option_wpcf7"));
     assert!(!grants.is_sensitive("pre_option_wpcf7"));
     assert!(!grants.is_sensitive("pre_update_option_wpcf7"));

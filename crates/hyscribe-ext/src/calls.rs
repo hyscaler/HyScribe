@@ -4712,7 +4712,9 @@ fn customize(
     if kind == CustomizeKind::Setting
         && args.get_str("type").and_then(Value::as_bytes) == Some(b"option".as_slice())
     {
-        let base = id.split('[').next().unwrap_or_default();
+        // The registry drops every `]` from the id, so the base is checked as kept.
+        let flat = id.replace(']', "");
+        let base = flat.split('[').next().unwrap_or_default();
         if !state.grants.owns_option(base) {
             return Err(denied(format!(
                 "option {base} is not one of the extension's own options"

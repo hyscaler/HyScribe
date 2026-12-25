@@ -233,6 +233,20 @@ impl Classic {
         if objects.is_empty() {
             return Ok(shaped(&[], &taxonomy, args));
         }
+        if args.fields == Fields::Count {
+            // `COUNT(*)` counts a term once for each object that has it.
+            let objects: std::collections::BTreeSet<u64> = objects.into_iter().collect();
+            let counts = objects.iter().map(|id| {
+                let query = TermQuery {
+                    taxonomy: taxonomy.clone(),
+                    objects: vec![*id],
+                    ..TermQuery::default()
+                };
+                scope.site.term_query(&query).len()
+            });
+            let count: usize = counts.sum();
+            return Ok(Value::String(count.to_string().into_bytes()));
+        }
         let query = TermQuery {
             taxonomy: taxonomy.clone(),
             objects,

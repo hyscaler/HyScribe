@@ -275,3 +275,22 @@ fn a_comments_pagination_takes_its_type() {
         assert_eq!(shown, Ok(php), "{kind:?}");
     }
 }
+
+/// A count of terms counts each post's own, as `COUNT(*)` over their
+/// relationships does.
+#[test]
+fn a_count_of_terms_counts_them_for_each_post() {
+    let cases = golden("term count");
+    assert_eq!(cases.len(), 2);
+    for (objects, php) in cases {
+        let args = [
+            objects.clone(),
+            text("category"),
+            map_of(&[("fields", text("count"))]),
+        ];
+        let count = on_few(&Few::default(), &single(), |page, scope| {
+            page.get(scope, "wp_get_object_terms", &args)
+        });
+        assert_eq!(count, Ok(php), "{objects:?}");
+    }
+}

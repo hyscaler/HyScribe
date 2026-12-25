@@ -1933,7 +1933,8 @@ fn pagenum_link_escapes_only_when_asked() {
             link(&[Value::Int(-3)])
         });
     assert_eq!(answered, Ok(text("/x?a=1&#038;b=2")));
-    assert_eq!(fired[0].2, [Value::Int(-3)]);
+    // `apply_filters( 'get_pagenum_link', $result )` hands the filter no more.
+    assert!(fired[0].2.is_empty());
 }
 
 /// `term_description( $id )`: a tag's description through the display

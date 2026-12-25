@@ -2100,18 +2100,11 @@ impl Grants {
     }
 
     /// The roles it creates accounts with, its own or a subscriber's, and
-    /// the fields of their account a user changes. A role is also a
-    /// capability of its user (`WP_User::get_role_caps()`), so one named as a
-    /// capability of WordPress's would give it.
+    /// the fields of their account a user changes.
     fn check_accounts(&self) -> Result<(), String> {
         if let Some(role) = self.unowned_role() {
             return Err(format!(
                 "{role} is not a role [users] create gives: it names one of [roles] names, or subscriber"
-            ));
-        }
-        if let Some(role) = self.user_creates.iter().find(|role| core_capability(role)) {
-            return Err(format!(
-                "{role} is WordPress's own capability: no account is created with a role of its name"
             ));
         }
         if let Some(field) = self

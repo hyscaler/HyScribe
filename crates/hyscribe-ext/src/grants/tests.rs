@@ -1271,8 +1271,6 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
         "wp_capabilit\u{ed}es",
         "wp_\u{ff43}apabilities",
         "wp_capabilities ",
-        "w\\p_capabiliti\\es",
-        "\\wp_capabilitie\\s",
         "sess\u{ad}ion_tokens",
         "_application_passw\u{f6}rds",
     ] {
@@ -1281,6 +1279,10 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
             prefixes.user_meta(key),
             Err(format!("user meta {key} {why}"))
         );
+    }
+    for key in ["w\\p_capabiliti\\es", "\\wp_capabilitie\\s"] {
+        assert_eq!(prefixes.user_meta(key), plain_key(key));
+        assert!(plain_key(key).is_err());
     }
     assert_eq!(prefixes.user_meta("w a"), Ok(()));
     let profile = Err("[users] profiles is not in the manifest".to_string());
@@ -1366,7 +1368,7 @@ fn users_are_written_as_granted() {
 #[test]
 fn accounts_are_made_as_granted() {
     let named = |creates: &[&str]| Grants {
-        roles: set(&["customer", "manage_options", "level_7"]),
+        roles: set(&["customer"]),
         user_creates: set(creates),
         ..Grants::default()
     };
@@ -1384,10 +1386,12 @@ fn accounts_are_made_as_granted() {
         assert_eq!(named(&[role]).check(), Err(why), "{role}");
     }
     for role in ["manage_options", "level_7"] {
+        let mut named = named(&[role]);
+        named.roles.insert(role.into());
         let why = format!(
-            "{role} is WordPress's own capability: no account is created with a role of its name"
+            "{role} is WordPress's own capability, which its role's users would hold: [roles] names its own"
         );
-        assert_eq!(named(&[role]).check(), Err(why), "{role}");
+        assert_eq!(named.check(), Err(why), "{role}");
     }
     let own = |field: &str| Grants {
         own_writes: set(&[field]),

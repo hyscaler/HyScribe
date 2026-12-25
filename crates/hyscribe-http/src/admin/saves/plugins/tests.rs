@@ -5743,6 +5743,7 @@ mod clients;
 /// what the page cache keeps of them.
 mod downloads;
 mod duplicates;
+mod form_checks;
 mod headers;
 mod lists;
 mod terms;

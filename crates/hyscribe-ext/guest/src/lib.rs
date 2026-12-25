@@ -205,6 +205,15 @@ hyscribe_sdk::callbacks! {
         NotesFlush => notes_flush,
         LoginScripts => login_scripts,
         RegisterForm => register_form_mark,
+        CheckField => check_field,
+        CheckTop => check_top,
+        CheckMiddle => check_middle,
+        CheckBottom => check_bottom,
+        CheckLogin => check_login,
+        CheckLost => check_lost,
+        CheckComment => check_comment,
+        CheckLow => check_low,
+        CheckRead => check_read,
         FooterNineteen => footer_nineteen,
         FooterTwentyOne => footer_twenty_one,
         ScriptsFive => scripts_five,
@@ -792,6 +801,109 @@ fn notes_flush(_: Vec<Value>) -> Answer {
 
 fn login_scripts(_: Vec<Value>) -> Answer {
     text("<!--ext-login_enqueue_scripts-->".into())
+}
+
+/// The field a CAPTCHA extension prints in the login, lost password and
+/// comment forms (the `checks` state).
+fn check_field(_: Vec<Value>) -> Answer {
+    text("<p class=\"ext-check\"><input type=\"text\" name=\"ext_check\" value=\"\" /></p>\n".into())
+}
+
+/// The markup `wp_login_form()` has so far, then a mark.
+fn check_part(args: &[Value], part: &str) -> Answer {
+    text(format!("{}<!--ext-login_form_{part}-->", first(args)))
+}
+
+fn check_top(args: Vec<Value>) -> Answer {
+    check_part(&args, "top")
+}
+
+fn check_middle(args: Vec<Value>) -> Answer {
+    check_part(&args, "middle")
+}
+
+fn check_bottom(args: Vec<Value>) -> Answer {
+    check_part(&args, "bottom")
+}
+
+/// Why the posted `ext_check` is refused: none when it is `ok`.
+fn check_refusal() -> Result<Option<&'static str>, String> {
+    let post = superglobals::post().map_err(why)?;
+    Ok(match json_field(&post, "ext_check").as_deref() {
+        None => Some("The check is missing."),
+        Some("ok") => None,
+        Some(_) => Some("The check failed."),
+    })
+}
+
+/// `authenticate` at 30: refuses a sign in with no right answer, and says
+/// nothing otherwise. It is handed the user core decided on so far.
+fn check_login(args: Vec<Value>) -> Answer {
+    let given = args.first().cloned().unwrap_or(Value::Null);
+    let decided = matches!(&given, Value::Json(json) if json.contains("\"errors\""));
+    let username = args.get(1).and_then(Value::text).unwrap_or_default();
+    if decided || username.is_empty() {
+        return Ok(given);
+    }
+    match check_refusal()? {
+        Some(reason) => {
+            let error = format!("<strong>Error:</strong> {reason}");
+            Ok(Value::Json(format!(
+                "{{\"errors\":{{\"ext_check\":[{}]}},\"error_data\":[]}}",
+                json::string(&error)
+            )))
+        }
+        None => Ok(given),
+    }
+}
+
+/// `lostpassword_errors`: adds the refusal to the errors core found.
+fn check_lost(args: Vec<Value>) -> Answer {
+    let given = args.first().cloned().unwrap_or(Value::Null);
+    match (&given, check_refusal()?) {
+        (Value::Json(json), _) if json.contains("\"errors\":{\"") => Ok(given),
+        (_, Some(reason)) => {
+            let error = format!("<strong>Error:</strong> {reason}");
+            Ok(Value::Json(format!(
+                "{{\"errors\":{{\"ext_check\":[{}]}},\"error_data\":[]}}",
+                json::string(&error)
+            )))
+        }
+        _ => Ok(given),
+    }
+}
+
+/// `pre_comment_on_post` in the `checks-low` state: a refusal with a status
+/// below 400, which the host does not take.
+fn check_low(_: Vec<Value>) -> Answer {
+    admin::wp_die("Too gentle.", "Comment Submission Failure", 200).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `authenticate` and `lostpassword_errors` in the `checks-read` state: an
+/// error whose message is what the extension reads of the request.
+fn check_read(args: Vec<Value>) -> Answer {
+    let (username, password) = (args.get(1), args.get(2));
+    let referer = superglobals::server("HTTP_REFERER").map_err(why)?;
+    let referer = String::from_utf8_lossy(&referer.unwrap_or_default()).into_owned();
+    let seen = format!(
+        "post={} get={} request={} referer={referer} args={username:?} {password:?}",
+        superglobals::post().map_err(why)?,
+        superglobals::get().map_err(why)?,
+        superglobals::request().map_err(why)?,
+    );
+    Ok(Value::Json(format!(
+        "{{\"errors\":{{\"ext_read\":[{}]}},\"error_data\":[]}}",
+        json::string(&seen)
+    )))
+}
+
+/// `pre_comment_on_post`: refuses a comment with no right answer.
+fn check_comment(_: Vec<Value>) -> Answer {
+    if let Some(reason) = check_refusal()? {
+        admin::wp_die(reason, "Comment Submission Failure", 403).map_err(why)?;
+    }
+    Ok(Value::Null)
 }
 
 fn register_form_mark(_: Vec<Value>) -> Answer {
@@ -9070,6 +9182,30 @@ impl Plugin for Guest {
             hooks::on_action("wp_footer", Cb::NotesFlush, 98, 0).map_err(why)?;
             hooks::on_action("login_enqueue_scripts", Cb::LoginScripts, 10, 0).map_err(why)?;
             hooks::on_action("register_form", Cb::RegisterForm, 10, 0).map_err(why)?;
+        }
+        if switched().as_deref() == Some("checks") {
+            for hook in ["login_form", "lostpassword_form", "comment_form"] {
+                hooks::on_action(hook, Cb::CheckField, 10, 0).map_err(why)?;
+            }
+            for (hook, callback) in [
+                ("login_form_top", Cb::CheckTop),
+                ("login_form_middle", Cb::CheckMiddle),
+                ("login_form_bottom", Cb::CheckBottom),
+            ] {
+                hooks::on_filter(hook, callback, 10, 2).map_err(why)?;
+            }
+            hooks::on_filter("authenticate", Cb::CheckLogin, 30, 3).map_err(why)?;
+            hooks::on_filter("lostpassword_errors", Cb::CheckLost, 10, 2).map_err(why)?;
+            hooks::on_action("pre_comment_on_post", Cb::CheckComment, 10, 1).map_err(why)?;
+        }
+        match switched().as_deref() {
+            Some("checks-fault") => hooks::on_filter("authenticate", Cb::Trap, 30, 3).map_err(why)?,
+            Some("checks-low") => hooks::on_action("pre_comment_on_post", Cb::CheckLow, 10, 1).map_err(why)?,
+            Some("checks-read") => {
+                hooks::on_filter("authenticate", Cb::CheckRead, 30, 3).map_err(why)?;
+                hooks::on_filter("lostpassword_errors", Cb::CheckRead, 10, 2).map_err(why)?;
+            }
+            _ => {}
         }
         if switched().as_deref() == Some("scripts-tagged") {
             hooks::on_filter("script_loader_tag", Cb::Traced, 10, 3).map_err(why)?;

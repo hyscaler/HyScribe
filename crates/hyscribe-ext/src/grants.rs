@@ -944,6 +944,18 @@ pub(crate) const API_KEYS: &str = "woocommerce_api_keys";
 pub(crate) const API_KEYS_WORDS: &str =
     "WooCommerce REST API keys: their user acts in the wc/ and wc- namespaces";
 
+/// The hooks whose answer decides a check of a form's submission: an
+/// extension's refusal there is refused on the server by `hyscribe plugin
+/// grants <id> --refuse hooks.sensitive:<hook>`, so no manifest may require
+/// one, or an extension that faults could not be turned off from the server.
+pub(crate) const FORM_CHECKS: [&str; 5] = [
+    "authenticate",
+    "lostpassword_errors",
+    "lostpassword_post",
+    "pre_comment_on_post",
+    "registration_errors",
+];
+
 /// The hooks that change who is logged in, what they may do, what is
 /// filtered, or that see passwords, keys or mail; that can answer a REST
 /// request before its checks or replace what they, an upload's or a save's
@@ -953,10 +965,16 @@ const SENSITIVE: &[&str] = &[
     "authenticate",
     "determine_current_user",
     "heartbeat_received",
+    "login_form",
+    "login_form_bottom",
+    "login_form_middle",
+    "login_form_top",
     "login_head",
     "login_enqueue_scripts",
     "login_footer",
     "lostpassword_errors",
+    "lostpassword_form",
+    "lostpassword_post",
     "lostpassword_user_data",
     "map_meta_cap",
     "password_reset",
@@ -964,6 +982,7 @@ const SENSITIVE: &[&str] = &[
     "post_password_required",
     "pre_wp_mail",
     "pre_comment_approved",
+    "pre_comment_on_post",
     "preprocess_comment",
     "register_form",
     "script_loader_tag",

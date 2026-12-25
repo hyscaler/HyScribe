@@ -51,6 +51,11 @@ fn extension_pages_are_php_s() {
         let [variant, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
             panic!("{line}");
         };
+        // A page asked under another menu (404) and one under a post type's
+        // menu are `hyscribe-http`'s to replay.
+        if status == "404" || path.contains("&post_type=") {
+            continue;
+        }
         let site = Role(Box::leak(format!("{variant}:{role}").into_boxed_str()));
         let (file, query) = path.split_once('?').unwrap();
         let slug = query.strip_prefix("page=").unwrap();

@@ -220,20 +220,22 @@ impl hyscribe_rest::Site for Rest<'_> {
     }
 
     fn can(&self, user: u64, cap: &str, args: &[Value]) -> bool {
+        let load = |user| {
+            let mut caps = Capabilities::load(&self.reads, self.site.db.prefix(), user);
+            hyscribe_rest::register_caps(&mut caps, &self.registered());
+            caps
+        };
         // Another user's, such as a comment's author.
         if user != self.user && user != 0 {
-            let caps = Capabilities::load(&self.reads, self.site.db.prefix(), user);
-            return caps.has_cap(&self.reads, cap, args);
+            return load(user).has_cap(&self.reads, cap, args);
         }
-        let caps = || {
-            self.caps
-                .get_or_init(|| Capabilities::load(&self.reads, self.site.db.prefix(), self.user))
-        };
         // Everyone exists, a visitor too (`WP_User::has_cap()`).
         if user == 0 {
             return cap == "exist";
         }
-        caps().has_cap(&self.reads, cap, args)
+        self.caps
+            .get_or_init(|| load(self.user))
+            .has_cap(&self.reads, cap, args)
     }
 
     fn public_users(&self) -> bool {

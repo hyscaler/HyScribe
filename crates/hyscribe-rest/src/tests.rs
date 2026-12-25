@@ -183,11 +183,7 @@ impl Site for Oracle {
             return cap == "exist";
         }
         let mut caps = Capabilities::load(self, "wp_", user);
-        for item in &self.registered {
-            if let Registered::PostType { name, args } = item {
-                caps.register_post_type(name, hyscribe_auth::caps::TypeCaps::registered(args));
-            }
-        }
+        crate::register_caps(&mut caps, &self.registered);
         caps.has_cap(self, cap, args)
     }
     fn terms(&self, query: &TermQuery) -> Vec<Term> {

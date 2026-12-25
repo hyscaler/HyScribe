@@ -3322,7 +3322,7 @@ pub(crate) fn dispatch(running: &Running) -> Arc<dyn Dispatch> {
 /// so a callback's work never holds the visitor. What it sends or answers
 /// goes nowhere, as PHP's headers are out by then, and what it faults is
 /// logged.
-pub(crate) fn shutdown(running: Running) {
+pub(crate) fn shutdown(running: Running, site: Arc<Site>) {
     if !running.request.attached("shutdown") {
         return;
     }
@@ -3330,6 +3330,8 @@ pub(crate) fn shutdown(running: Running) {
     let calls = dispatch(&running);
     let served = async move {
         tokio::task::block_in_place(|| running.request.action("shutdown", &[]));
+        // The callbacks read it, and nothing they reach keeps it.
+        drop(site);
         let reports = running.request.reports();
         log(
             reports.get(seen..).unwrap_or_default(),

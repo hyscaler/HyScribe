@@ -1288,7 +1288,7 @@ async fn current(
                 Some(running) => {
                     extensions::log(&running.request.reports(), &mut std::io::stderr());
                     let response = sending::finished(&asked, &running, identified, response);
-                    extensions::shutdown(running);
+                    extensions::shutdown(running, asked);
                     response
                 }
                 None => response,

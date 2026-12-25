@@ -3777,7 +3777,7 @@ async fn pretty_pages_match_php() {
     );
     assert_eq!(redirects.len(), 0, "{}", redirects.join("\n"));
     assert_eq!(attachments, 1);
-    assert_eq!(golden.lines().count(), 917);
+    assert_eq!(golden.lines().count(), 923);
 }
 
 /// A dispatcher turning `wp_enable_random_content_redirect` off.

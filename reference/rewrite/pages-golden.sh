@@ -57,12 +57,16 @@ POSTS_PATHS=(/sample-page/page/2/ '/?page_id=2&paged=2' '/?page_id=2&page=2' '/?
 DRAFT_PATHS=('/?pagename=privacy-policy' '/?page_id=3' /privacy-policy/ '/?pagename=privacy-policy&year=2025' '/?pagename=privacy-policy&s=zzz')
 SETUPS=('/%year%/%monthnum%/%day%/%postname%/|||' '/%postname%/|||' '/archives/%post_id%|||' '/index.php/%postname%/|||' '/%category%/%postname%/|||'
   '/%postname%/|topics|labels|2' '|||2' '/%postname%/|||0|2' '||||2' '/%postname%/|||0|3')
+# Under index permalinks only: a request for the front controller by its
+# own name, with a page number of the query.
+INDEX_PATHS=('/index.php?paged=2' '/index.php/?paged=3&foo=bar' '/index.php/?paged=2' '/index.php?p=1' '/index.php/?s=hello&paged=2' '/index.php?cat=1&paged=2')
 mkdir -p "$(dirname "$RAW")"
 : > "$OUT"
 : > "$RAW"
 for setup in "${SETUPS[@]}"; do
   paths=("${PATHS[@]}")
   case $setup in
+    '/index.php/%postname%/|||') paths+=("${INDEX_PATHS[@]}") ;;
     *'|'*'|'*'|'*'|2') paths+=("${POSTS_PATHS[@]}") ;;
     *'|'*'|'*'|'*'|3') paths+=("${DRAFT_PATHS[@]}") ;;
   esac

@@ -565,7 +565,7 @@ pub fn grants() -> Grants {
         options: names(
             "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log ext_boxes",
         ),
-        meta: names("_ext _ext_*"),
+        meta: names("_ext _ext_* ext_priority ext_labels ext_count ext_unshown"),
         read_meta: names("_ext _thumbnail_id"),
         post_types: names(
             "ext_item ext_note ext_item_named_too_long ext_stored ext_limited ext_product ext_gadget ext_doc ext_coupon ext_ticket ext_lease ext_closed",

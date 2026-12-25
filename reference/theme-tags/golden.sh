@@ -20,7 +20,9 @@
 # _tags=protected; then a post with a gallery and three images, and their
 # attachment pages (reference/theme-tags/media.sql, media.list; _tags=media);
 # then pages in levels (reference/theme-tags/pages.sql),
-# whose requests carry _tags=pages.
+# whose requests carry _tags=pages; then paging under /index.php/ permalinks:
+# six posts of which five in a category, four comments on one
+# (reference/theme-tags/paging.sql, paging.list; _tags=paging).
 #   reference/theme-tags/golden.sh [slug]   (default hello-elementor)
 # With `more` in place of the slug, records the calls of
 # reference/theme-tags/more.list with their arguments, in the state each of
@@ -60,7 +62,11 @@ remove() {
     DELETE FROM wp_posts WHERE ID BETWEEN 780 AND 787; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 780 AND 784; DELETE FROM wp_terms WHERE term_id BETWEEN 781 AND 784;
     DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id BETWEEN 791 AND 794; DELETE FROM wp_term_relationships WHERE term_taxonomy_id BETWEEN 791 AND 794;
     DELETE FROM wp_users WHERE ID BETWEEN 750 AND 752; DELETE FROM wp_usermeta WHERE umeta_id BETWEEN 750 AND 761;
-    DELETE FROM wp_posts WHERE ID BETWEEN 750 AND 757; DELETE FROM wp_posts WHERE ID = 965 OR ID BETWEEN 970 AND 974 OR ID BETWEEN 980 AND 983; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 985 AND 990; UPDATE wp_options SET option_value = '0' WHERE option_name = 'wp_attachment_pages_enabled'; DELETE FROM wp_comments WHERE comment_ID = 963; UPDATE wp_term_taxonomy SET description = '' WHERE term_taxonomy_id = 1;" | sql
+    DELETE FROM wp_posts WHERE ID BETWEEN 750 AND 757; DELETE FROM wp_posts WHERE ID = 965 OR ID BETWEEN 970 AND 974 OR ID BETWEEN 980 AND 983; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 985 AND 990; UPDATE wp_options SET option_value = '0' WHERE option_name = 'wp_attachment_pages_enabled'; DELETE FROM wp_comments WHERE comment_ID = 963; UPDATE wp_term_taxonomy SET description = '' WHERE term_taxonomy_id = 1;
+    DELETE FROM wp_posts WHERE ID BETWEEN 1101 AND 1106; DELETE FROM wp_comments WHERE comment_ID BETWEEN 1101 AND 1104;
+    DELETE FROM wp_terms WHERE term_id = 1101; DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id = 1101;
+    DELETE FROM wp_term_relationships WHERE object_id BETWEEN 1101 AND 1106;
+    UPDATE wp_term_taxonomy SET count = 1 WHERE term_taxonomy_id = 1;" | sql
 }
 cleanup() {
   rm -f "$HEADERS" "$BODY"
@@ -112,6 +118,9 @@ record "_tags=protected&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-
 remove
 sql < "$ROOT/reference/theme-tags/pages.sql"
 record "_tags=pages&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-tags/pages.list"
+remove
+sql < "$ROOT/reference/theme-tags/paging.sql"
+record "_tags=paging&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-tags/paging.list"
 remove
 sql < "$ROOT/reference/theme-tags/media.sql"
 record "_tags=media&template=$SLUG&stylesheet=$SLUG" "$ROOT/reference/theme-tags/media.list"

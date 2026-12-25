@@ -60,6 +60,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - With `EXTENSION_BROWSER_INSTALL=on`, a signed package of something already installed gets WordPress's "This plugin is already installed" comparison (and the theme's), then replaces it once the administrator confirms with their password. The Themes screen links to the form that takes a theme's package
 - Stricter than WordPress: only a later version, only from who signed the installed one, never one that would stop what runs or that names another parent theme (ADR 0024's 2026-12-25 amendment)
 - A replacement and a registry update made from the browser drop the page cache
+## 2026-12-25: Page links under index.php permalinks
+
+- A classic theme's `paginate_links()`, `the_posts_pagination()` and `paginate_comments_links()` are served on a site whose permalinks start with `/index.php/`, as PHP prints them: past the first page the numbers go through `index.php/` unless the first page's address has it already, the first page of the home is the bare home URL, and the request's query is kept on each link. Recorded against PHP on the home, a category, a search, a date archive and paged comments with `/index.php/%postname%/` and `/index.php/%year%/%monthnum%/%postname%/` (`reference/theme-tags/paging.list`).
 
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 

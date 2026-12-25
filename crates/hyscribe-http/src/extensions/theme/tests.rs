@@ -2351,19 +2351,19 @@ fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
 /// `reference/theme-tags/authors.list` with author archives on.
 #[tokio::test(flavor = "multi_thread")]
 async fn hello_s_tags_answer_as_php() {
-    tags_answer_as_php(GOLDEN, &hello_setup()).await;
+    tags_answer_as_php(GOLDEN, &hello_setup(), 206).await;
 }
 
 /// Twenty Twenty-One's template tags answer as PHP answers them, on the
 /// pages and with the content Hello's do.
 #[tokio::test(flavor = "multi_thread")]
 async fn twenty_twenty_one_s_tags_answer_as_php() {
-    tags_answer_as_php(TT1_GOLDEN, &tt1_setup()).await;
+    tags_answer_as_php(TT1_GOLDEN, &tt1_setup(), 158).await;
 }
 
-/// The tags of `golden`'s pages answer as PHP answered them, with the
-/// theme set up as `setup` says.
-async fn tags_answer_as_php(golden: &str, setup: &Setup) {
+/// The tags of `golden`'s `count` pages answer as PHP answered them, with
+/// the theme set up as `setup` says.
+async fn tags_answer_as_php(golden: &str, setup: &Setup, count: usize) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let content = with_content().await;
     let mut sites: HashMap<String, Arc<Site>> = HashMap::new();
@@ -2389,6 +2389,11 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
                 } else if fields[0].starts_with("_tags=pages") {
                     content_db(include_str!(
                         "../../../../../reference/theme-tags/pages.sql"
+                    ))
+                    .await
+                } else if fields[0].starts_with("_tags=paging") {
+                    content_db(include_str!(
+                        "../../../../../reference/theme-tags/paging.sql"
                     ))
                     .await
                 } else if fields[0].starts_with("_tags=media") {
@@ -2513,7 +2518,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         assert_eq!(expected.len(), got.len(), "{path}");
         pages += 1;
     }
-    assert_eq!(pages, 158);
+    assert_eq!(pages, count);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -6897,6 +6902,20 @@ async fn page_links_follow_pretty_permalinks() {
     let pages = print("the_posts_pagination", &[]);
     let calls = vec![previous(), next, pages];
     let answers = on_request(&site, request("/"), (true, true), calls).await;
+    // The page numbers go through `index.php` past the first page.
+    let link = |n: u64| match n {
+        1 => "http://127.0.0.1:8081/".to_string(),
+        n => format!("http://127.0.0.1:8081/index.php/page/{n}/"),
+    };
+    let numbers = String::from_utf8_lossy(&answers[2]).into_owned();
+    assert!(numbers.contains(&format!(
+        "<a class=\"page-numbers\" href=\"{}\">1</a>",
+        link(1)
+    )));
+    assert!(numbers.contains(&format!(
+        "<a class=\"page-numbers\" href=\"{}\">5</a>",
+        link(5)
+    )));
     assert_eq!(
         answers[..2],
         [

@@ -1343,17 +1343,17 @@ async fn other_post_types_are_refused() {
     let refused = rolled_back(async |w, ctx| {
         let post = existing(w, 1).await?;
         let other = PostFields {
-            post_type: "custom_css".into(),
+            post_type: "oembed_cache".into(),
             ..post
         };
         let id = w.insert_post(&other).await?;
         let updated = wp_update_post(w, ctx, id, &|_| ()).await.map(drop);
         let trashed = wp_trash_post(w, ctx, id).await.map(drop);
         let deleted = wp_delete_post(w, ctx, id, true).await.map(drop);
-        let slug = wp_unique_post_slug(w, b"x".to_vec(), (id, "publish"), "custom_css", 0);
+        let slug = wp_unique_post_slug(w, b"x".to_vec(), (id, "publish"), "oembed_cache", 0);
         let slug = slug.await.map(drop);
         let other = PostArgs {
-            post_type: "custom_css".into(),
+            post_type: "oembed_cache".into(),
             ..oracle_post("publish")
         };
         let inserted = wp_insert_post(w, ctx, other).await.map(drop);

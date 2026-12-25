@@ -276,6 +276,96 @@ fn a_comments_pagination_takes_its_type() {
     }
 }
 
+/// `post_type_supports()` of core's post types and of an extension's, whose
+/// `supports` it reads.
+#[test]
+fn post_types_support_what_they_registered() {
+    let supports = |site: &Few, kind: &Value, feature: &str| {
+        on_few(site, &single(), |page, scope| {
+            page.is(scope, "post_type_supports", &[kind.clone(), text(feature)])
+        })
+        .unwrap()
+    };
+    let every = [
+        "title",
+        "editor",
+        "author",
+        "thumbnail",
+        "excerpt",
+        "trackbacks",
+        "custom-fields",
+        "comments",
+        "revisions",
+        "post-formats",
+        "page-attributes",
+        "autosave",
+        "slug",
+        "nope",
+    ];
+    let cases = golden("supports");
+    assert_eq!(cases.len(), 16);
+    for (kind, features) in cases {
+        let features = features.as_array().unwrap();
+        let listed: Vec<Vec<u8>> = features.iter().map(|(_, f)| f.to_php_string()).collect();
+        for feature in every {
+            let has = listed.iter().any(|own| own == feature.as_bytes());
+            assert_eq!(
+                supports(&Few::default(), &kind, feature),
+                has,
+                "{kind:?} {feature}"
+            );
+        }
+    }
+    let registered = |given: &str| {
+        let args = json_decode(given.as_bytes()).unwrap();
+        let site = Few {
+            types: vec![crate::types::PostType::registered("book", &args)],
+            ..Few::default()
+        };
+        let has = every
+            .into_iter()
+            .filter(|f| supports(&site, &text("book"), f));
+        has.collect::<Vec<_>>()
+    };
+    let default = ["title", "editor", "autosave"];
+    assert_eq!(registered("{}"), default);
+    assert_eq!(registered(r#"{"supports":[]}"#), default);
+    assert_eq!(registered(r#"{"supports":false}"#), [""; 0]);
+    assert_eq!(registered(r#"{"supports":"title"}"#), [""; 0]);
+    assert_eq!(
+        registered(r#"{"supports":["title","excerpt"]}"#),
+        ["title", "excerpt"]
+    );
+    let noted = r#"{"supports":{"editor":{"notes":true},"0":"author"}}"#;
+    assert_eq!(registered(noted), ["editor", "author", "autosave"]);
+    let both = r#"{"supports":["autosave","editor"]}"#;
+    assert_eq!(registered(both), ["editor", "autosave"]);
+}
+
+/// `get_the_category_list()` of an extension's post type reads "Uncategorized"
+/// where the type has categories, and nothing where it has none.
+#[test]
+fn a_registered_type_lists_its_categories() {
+    let listed = |args: &str| {
+        let args = json_decode(args.as_bytes()).unwrap();
+        let site = Few {
+            types: vec![crate::types::PostType::registered("book", &args)],
+            ..Few::default()
+        };
+        let request = Request {
+            posts: vec![post(1, "book")],
+            ..single()
+        };
+        on_few(&site, &request, |page, scope| {
+            page.get(scope, "get_the_category_list", &[])
+        })
+    };
+    let own = r#"{"taxonomies":["genre","category"]}"#;
+    assert_eq!(listed(own), Ok(text("Uncategorized")));
+    assert_eq!(listed(r#"{"taxonomies":["genre"]}"#), Ok(text("")));
+    assert_eq!(listed("{}"), Ok(text("")));
+}
+
 /// A count of terms counts each post's own, as `COUNT(*)` over their
 /// relationships does.
 #[test]

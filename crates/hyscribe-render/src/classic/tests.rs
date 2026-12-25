@@ -1945,6 +1945,8 @@ impl Shelf {
             rewrite: None,
             randomable: false,
             label: Vec::new(),
+            supports: Vec::new(),
+            taxonomies: Vec::new(),
         };
         Shelf {
             types: vec![kind("secret", false), kind("book", true)],

@@ -214,6 +214,7 @@ impl Classic {
         if name == "post_type_supports" {
             return match args {
                 [post_type, feature] => Ok(post_type_supports(
+                    site,
                     &post_type.to_php_string(),
                     &feature.to_php_string(),
                 )),
@@ -893,35 +894,39 @@ pub(super) fn key_name(key: &Key) -> &[u8] {
     }
 }
 
-/// `post_type_supports()` of core's post types.
-fn post_type_supports(post_type: &[u8], feature: &[u8]) -> bool {
-    let features: &[&[u8]] = match post_type {
-        b"post" => &[
-            b"title",
-            b"editor",
-            b"author",
-            b"thumbnail",
-            b"excerpt",
-            b"trackbacks",
-            b"custom-fields",
-            b"comments",
-            b"revisions",
-            b"post-formats",
-        ],
-        b"page" => &[
-            b"title",
-            b"editor",
-            b"author",
-            b"thumbnail",
-            b"page-attributes",
-            b"custom-fields",
-            b"comments",
-            b"revisions",
-        ],
-        b"attachment" => &[b"title", b"author", b"comments"],
-        _ => &[],
+/// `post_type_supports()` of core's post types and an extension's.
+fn post_type_supports(site: &dyn Site, post_type: &[u8], feature: &[u8]) -> bool {
+    let features: &[u8] = match post_type {
+        b"post" => {
+            b"title editor author thumbnail excerpt trackbacks custom-fields comments revisions post-formats autosave"
+        }
+        b"page" => {
+            b"title editor author thumbnail page-attributes custom-fields comments revisions autosave"
+        }
+        b"attachment" => b"title author comments",
+        b"revision" => b"author",
+        b"nav_menu_item" | b"oembed_cache" | b"user_request" => b"title editor autosave",
+        b"custom_css" => b"title revisions",
+        b"customize_changeset" => b"title author",
+        b"wp_block" => b"title excerpt editor revisions custom-fields author autosave",
+        b"wp_template" | b"wp_template_part" => {
+            b"title slug excerpt editor revisions author autosave"
+        }
+        b"wp_global_styles" => b"title editor revisions",
+        b"wp_navigation" => b"title editor revisions autosave",
+        b"wp_font_family" | b"wp_font_face" => b"title",
+        _ => {
+            let own = registered(site, post_type);
+            return own.is_some_and(|own| own.supports.iter().any(|name| name == feature));
+        }
     };
-    features.contains(&feature)
+    features.split(|&b| b == b' ').any(|name| name == feature)
+}
+
+/// The post type an extension registered as `name`.
+fn registered<'a>(site: &'a dyn Site, name: &[u8]) -> Option<&'a crate::types::PostType> {
+    let mut types = site.post_types().iter();
+    types.find(|own| own.name.as_bytes() == name)
 }
 
 /// `get_the_tag_list( $before, $sep, $after )` of `post`: its tags
@@ -973,7 +978,9 @@ fn category_list(
     }
     let args: [&dyn std::any::Any; 2] = [&separator.to_vec(), &parents.to_vec()];
     // Of core's post types, only posts have categories.
-    if post.post_type != "post" {
+    let own = registered(site, post.post_type.as_bytes());
+    let has = own.is_some_and(|own| own.taxonomies.iter().any(|name| name == b"category"));
+    if post.post_type != "post" && !has {
         return Ok(apply_filters("the_category", Vec::new(), &args));
     }
     let categories = site.post_terms(post.id, "category");

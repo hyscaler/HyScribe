@@ -10,6 +10,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - ADR 0037 sets out the Customizer's port in stages (registration, the screen for core's sections, the Menus and Widgets panels with a theme's own controls) and the rules for its preview: values previewed for one user's request never reach another visitor or a cache. PHP's `get_theme_mod()` never reads a setting's registered default (only its own argument), so the registry serves the Customizer's screen, preview and saves, not the front end
 - The registry is built: `customize_register` can be fired, a theme's `customize::add` and `remove` calls are kept as PHP's manager keeps them, and a setting answers its type, capability, transport and default, its `sanitize()` and its `validate()` with its callback among the extensions' filters at priority 10. The test theme registers every kind and the tests check the order, replacement, removal, priorities and a callback that fails
+
 ## 2026-12-24: Extensions that extend extensions
 
 - Checked against what the host does: hooks already cross between extensions as text, numbers and JSON, each callee under its own grants, time and memory, never entered twice (so a loop ends at its first repeat), with its faults reported under its own slug. A parent's port applies a filter named after each component (a form tag, a widget's controls and render) and an add-on's port answers it, which covers the shapes of Contact Form 7, Elementor and Divi add-ons without a new call

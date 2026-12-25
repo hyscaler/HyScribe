@@ -4939,6 +4939,7 @@ async fn the_customizer_reads_its_request() {
     let (site, cookies) = logged_in(&db.name, dir.path()).await;
     let one = "aaaaaaaa-0000-4000-8000-000000000001";
     let three = "aaaaaaaa-0000-4000-8000-000000000003";
+    let ten = "aaaaaaaa-0000-4000-8000-000000000010";
     let asked = async |query: &str| {
         let response = get(
             &site,
@@ -4953,8 +4954,8 @@ async fn the_customizer_reads_its_request() {
     for (query, uuid) in [
         (format!("?customize_changeset_uuid={one}"), one),
         (
-            format!("?changeset_uuid={three}&customize_changeset_uuid={one}"),
-            three,
+            format!("?changeset_uuid={ten}&customize_changeset_uuid={one}"),
+            ten,
         ),
         (
             format!("?customize_changeset_uuid=&changeset_uuid={one}"),
@@ -4965,6 +4966,10 @@ async fn the_customizer_reads_its_request() {
         assert_eq!(status, 200, "{query}");
         assert!(page.contains(&format!("\"uuid\":\"{uuid}\"")), "{query}");
     }
+    // Another user's changeset is not opened, by its UUID or by adoption.
+    let (status, page) = asked(&format!("?changeset_uuid={three}")).await;
+    assert_eq!(status, 403);
+    assert!(page.contains("not allowed to edit this changeset"));
     // An empty preview name is none: the changeset PHP adopts is the latest.
     let (status, page) = asked("?customize_changeset_uuid=").await;
     assert_eq!(status, 200);

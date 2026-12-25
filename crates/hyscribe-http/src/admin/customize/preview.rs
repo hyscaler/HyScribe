@@ -87,6 +87,10 @@ impl Env for Previewed<'_> {
         self.inner.can(capability)
     }
 
+    fn owns_option(&self, entry: &Entry) -> bool {
+        self.inner.owns_option(entry)
+    }
+
     fn stylesheet(&self) -> String {
         self.inner.stylesheet()
     }

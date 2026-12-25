@@ -628,8 +628,9 @@ impl Changesets for Admin<'_> {
                 hyscribe_render::date::Zone::Utc,
             ),
             values: saved_values(&post.content, &stylesheet),
-            // `_wp_customize_changeset_post_meta_cap` maps `edit_post` to `customize`.
-            editable: MenuUser::can(self, "customize"),
+            // `_wp_customize_changeset_post_meta_cap` maps `edit_post` to `customize`;
+            // only the author opens it (ADR 0037), unlike PHP.
+            editable: MenuUser::can(self, "customize") && post.author == self.user.id,
             lock_user: lock,
             autosaved: saved
                 .is_some_and(|saved| saved.parent == post.id && saved.author == self.user.id),
@@ -641,6 +642,9 @@ impl Changesets for Admin<'_> {
             .reads
             .reads
             .wait(self.site.db.unpublished_changeset())?;
+        if found.author != self.user.id {
+            return None;
+        }
         let name = String::from_utf8_lossy(&found.name).into_owned();
         super::is_uuid(&name).then_some(name)
     }

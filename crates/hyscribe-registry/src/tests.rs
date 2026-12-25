@@ -70,11 +70,12 @@ pub(crate) fn package(version: &str, more: &str) -> Vec<u8> {
             ("extension.wasm", guest::component(), true),
         ]);
     }
-    // Not an option: a further action and shortcode.
+    // Not an option: a further hook, as action and filter, and shortcode.
     if more == "hooked" {
         let manifest = include_str!("../../hyscribe-ext/guest/hyscribe.ext.toml")
             .replace("version = \"0.1.0\"", &format!("version = \"{version}\""))
             .replace("actions = [\n", "actions = [\n  \"ext_added\",\n")
+            .replace("filters = [\n", "filters = [\n  \"ext_added\",\n")
             .replace("shortcodes = [", "shortcodes = [\"ext_new\", ");
         return hyscribe_testkit::hyx::zip(&[
             ("hyscribe.ext.toml", manifest.as_bytes(), true),

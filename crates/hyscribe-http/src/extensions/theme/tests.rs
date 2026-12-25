@@ -2351,19 +2351,19 @@ fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
 /// `reference/theme-tags/authors.list` with author archives on.
 #[tokio::test(flavor = "multi_thread")]
 async fn hello_s_tags_answer_as_php() {
-    tags_answer_as_php(GOLDEN, &hello_setup()).await;
+    tags_answer_as_php(GOLDEN, &hello_setup(), 276).await;
 }
 
 /// Twenty Twenty-One's template tags answer as PHP answers them, on the
 /// pages and with the content Hello's do.
 #[tokio::test(flavor = "multi_thread")]
 async fn twenty_twenty_one_s_tags_answer_as_php() {
-    tags_answer_as_php(TT1_GOLDEN, &tt1_setup()).await;
+    tags_answer_as_php(TT1_GOLDEN, &tt1_setup(), 158).await;
 }
 
-/// The tags of `golden`'s pages answer as PHP answered them, with the
-/// theme set up as `setup` says.
-async fn tags_answer_as_php(golden: &str, setup: &Setup) {
+/// The tags of `golden`'s `count` pages answer as PHP answered them, with
+/// the theme set up as `setup` says.
+async fn tags_answer_as_php(golden: &str, setup: &Setup, count: usize) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let content = with_content().await;
     let mut sites: HashMap<String, Arc<Site>> = HashMap::new();
@@ -2389,6 +2389,11 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
                 } else if fields[0].starts_with("_tags=pages") {
                     content_db(include_str!(
                         "../../../../../reference/theme-tags/pages.sql"
+                    ))
+                    .await
+                } else if fields[0].starts_with("_tags=paging") {
+                    content_db(include_str!(
+                        "../../../../../reference/theme-tags/paging.sql"
                     ))
                     .await
                 } else if fields[0].starts_with("_tags=media") {
@@ -2513,7 +2518,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
         assert_eq!(expected.len(), got.len(), "{path}");
         pages += 1;
     }
-    assert_eq!(pages, 158);
+    assert_eq!(pages, count);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -6897,6 +6902,20 @@ async fn page_links_follow_pretty_permalinks() {
     let pages = print("the_posts_pagination", &[]);
     let calls = vec![previous(), next, pages];
     let answers = on_request(&site, request("/"), (true, true), calls).await;
+    // The page numbers go through `index.php` past the first page.
+    let link = |n: u64| match n {
+        1 => "http://127.0.0.1:8081/".to_string(),
+        n => format!("http://127.0.0.1:8081/index.php/page/{n}/"),
+    };
+    let numbers = String::from_utf8_lossy(&answers[2]).into_owned();
+    assert!(numbers.contains(&format!(
+        "<a class=\"page-numbers\" href=\"{}\">1</a>",
+        link(1)
+    )));
+    assert!(numbers.contains(&format!(
+        "<a class=\"page-numbers\" href=\"{}\">5</a>",
+        link(5)
+    )));
     assert_eq!(
         answers[..2],
         [
@@ -8404,4 +8423,166 @@ async fn the_style_queue_answers_before_a_page_as_on_it() {
     })
     .await
     .unwrap();
+}
+
+/// Counts the theme JSON filters asked of an extension's dispatch, which
+/// answers them.
+struct JsonAsked {
+    inner: Arc<dyn hyscribe_model::hooks::Dispatch>,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl hyscribe_model::hooks::Dispatch for JsonAsked {
+    fn attached(&self, hook: &str) -> bool {
+        self.inner.attached(hook)
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        self.asked.lock().unwrap().push(hook.to_string());
+        self.inner.filter(hook, value, args)
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        self.inner.action(hook, args);
+    }
+}
+
+/// With an extension on the theme JSON hooks, a classic theme's global
+/// styles ask the theme filter once and the user filter once, as PHP does
+/// (`reference/plugins/trace-golden.sh`, its `classic` rows), on every
+/// request: the cache of the global styles is not used while the hooks are
+/// attached. With none attached the cache serves the second request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_asks_the_theme_json_hooks_as_php_does() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let golden = include_str!("../../../tests/golden/extension-trace.tsv");
+    let php = golden
+        .lines()
+        .find_map(|line| line.strip_prefix("classic\t/\t"))
+        .unwrap();
+    let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+    let php_asked: Vec<&str> = php
+        .match_indices("<!--ext-hk:wp_theme_json_data_")
+        .filter_map(|(at, _)| php.get(at + 11..)?.split(':').next())
+        .collect();
+    assert_eq!(
+        php_asked,
+        ["wp_theme_json_data_theme", "wp_theme_json_data_user"]
+    );
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'traced-more', 'auto')";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let running = crate::extensions::request(&site, false).unwrap();
+    let styles = async || {
+        let (site, running) = (site.clone(), running.clone());
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let dispatch = Arc::new(JsonAsked {
+                inner: crate::extensions::dispatch(&running),
+                asked: std::sync::Mutex::new(Vec::new()),
+            });
+            let seen: Arc<dyn hyscribe_model::hooks::Dispatch> = dispatch.clone();
+            let reads = crate::reads::Reads::new(&site, handle);
+            hyscribe_model::hooks::scoped(&seen, || {
+                crate::classic_global_styles(&site, &reads, &running)
+            });
+            dispatch.asked.lock().unwrap().clone()
+        })
+        .await
+        .unwrap()
+    };
+    for _ in 0..2 {
+        assert_eq!(styles().await, php_asked);
+    }
+}
+
+/// The site with the test plugin and theme, the plugin's `ext_hooks` set to
+/// `state` (none when empty) and `stylesheet` active, and the request the
+/// plugin runs.
+async fn site_running(
+    (stylesheet, state): (&str, &str),
+    dir: &std::path::Path,
+) -> (Arc<Site>, crate::extensions::Running) {
+    let hooks = if state.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; INSERT INTO wp_options (option_name, option_value, autoload) \
+            VALUES ('ext_hooks', '{state}', 'auto')"
+        )
+    };
+    let active = format!(
+        "UPDATE wp_options SET option_value = '{stylesheet}' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}}' \
+        WHERE option_name = 'active_plugins'{hooks}"
+    );
+    let db = content_db(&active).await;
+    let plugin = crate::extensions::tests::install(&dir.join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir).await;
+    let running = crate::extensions::request(&site, false).unwrap();
+    (site, running)
+}
+
+/// The block theme's global styles are resolved again only where an
+/// extension has a callback on the theme JSON hooks and the theme loaded is
+/// the active stylesheet's.
+#[tokio::test(flavor = "multi_thread")]
+async fn global_styles_are_resolved_again_where_the_theme_json_hooks_are_attached() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, running) = site_running(("twentytwentyfive", "traced-more"), dir.path()).await;
+    assert!(crate::theme_json_filtered(&running));
+    let again = site.resolved_again(&running).await.unwrap();
+    assert_eq!(again.slug(), site.theme.slug());
+    // Another stylesheet is active than the theme loaded.
+    let other = tempfile::tempdir().unwrap();
+    let (site, running) = site_running(("hyscribe-theme", "traced-more"), other.path()).await;
+    assert!(crate::theme_json_filtered(&running));
+    assert_ne!(site.option("stylesheet"), site.theme.slug());
+    assert!(site.resolved_again(&running).await.is_none());
+    // No callback on either hook.
+    let none = tempfile::tempdir().unwrap();
+    let (site, running) = site_running(("twentytwentyfive", ""), none.path()).await;
+    assert!(!crate::theme_json_filtered(&running));
+    assert!(site.resolved_again(&running).await.is_none());
+}
+
+/// A classic theme's global styles are built once while no extension has a
+/// callback on the theme JSON hooks, and again for each request while one
+/// has, the cache then left empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_s_global_styles_are_cached_unless_the_hooks_are_attached() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    for (state, cached) in [("", true), ("traced-more", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (site, running) = site_running(("hyscribe-theme", state), dir.path()).await;
+        let (site2, running2) = (site.clone(), running.clone());
+        let handle = tokio::runtime::Handle::current();
+        let (first, second) = tokio::task::spawn_blocking(move || {
+            let reads = crate::reads::Reads::new(&site2, handle);
+            let first = crate::classic_global_styles(&site2, &reads, &running2);
+            (
+                first,
+                crate::classic_global_styles(&site2, &reads, &running2),
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(Arc::ptr_eq(&first, &second), cached, "{state}");
+        let stored = site.classic_styled.lock().unwrap().is_some();
+        assert_eq!(stored, cached, "{state}");
+    }
 }

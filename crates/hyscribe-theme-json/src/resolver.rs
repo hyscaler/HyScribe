@@ -285,7 +285,7 @@ fn with_px(mut sizes: Value) -> Value {
 /// `blocks` first, as PHP does.
 pub(crate) fn theme_data(
     sources: &Sources<'_>,
-    support: ThemeSupport<'_>,
+    (support, block_theme): (ThemeSupport<'_>, bool),
     blocks: &mut Blocks,
 ) -> Value {
     let variations = partials(sources.theme_styles, blocks);
@@ -295,15 +295,18 @@ pub(crate) fn theme_data(
     blocks.register_styles(&styles);
     let data = sources.theme.map_or_else(latest, decode);
     let mut theme = theme_json::new(inject(data, &variations), Origin::Theme, blocks);
-    // `get_theme_data()` runs the filter for the templates' information and
-    // again for the template parts' areas, each over the theme's own data.
+    // A block theme's `get_theme_data()` runs the filter for the templates'
+    // information and again for the template parts' areas, each over the
+    // theme's own data; a classic theme's page asks it once.
     let first = filtered(
         theme.clone(),
         "wp_theme_json_data_theme",
         Origin::Theme,
         blocks,
     );
-    filtered(theme, "wp_theme_json_data_theme", Origin::Theme, blocks);
+    if block_theme {
+        filtered(theme, "wp_theme_json_data_theme", Origin::Theme, blocks);
+    }
     theme = first;
     // A child theme's `theme.json` is merged into its parent's.
     if let Some(parent) = sources.parent_theme {
@@ -352,12 +355,15 @@ fn filtered(data: Value, hook: &str, origin: Origin, blocks: &Blocks) -> Value {
 }
 
 /// `get_merged_data()`, and the block metadata it ends with.
-pub(crate) fn merged(sources: &Sources<'_>, support: ThemeSupport<'_>) -> (Value, Blocks) {
+pub(crate) fn merged(
+    sources: &Sources<'_>,
+    (support, block_theme): (ThemeSupport<'_>, bool),
+) -> (Value, Blocks) {
     let mut blocks = Blocks::new(sources.blocks, sources.block_styles);
     let mut result = theme_json::new(latest(), Origin::Theme, &blocks);
     theme_json::merge(&mut result, &core_data(sources.core, &blocks));
     theme_json::merge(&mut result, &block_data(sources.blocks, &blocks));
-    let theme = theme_data(sources, support, &mut blocks);
+    let theme = theme_data(sources, (support, block_theme), &mut blocks);
     theme_json::merge(&mut result, &theme);
     theme_json::merge(&mut result, &user_data(sources.user, &blocks));
     (result, blocks)

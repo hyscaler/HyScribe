@@ -119,7 +119,7 @@ async fn category_parents(write: &mut Write<'_>, id: u64) -> Result<Vec<u8>> {
 
 /// `get_page_uri()`: the page's name after those of its ancestors that
 /// have one, as `get_post_ancestors()` finds them, the page ending a loop.
-async fn page_uri(write: &mut Write<'_>, id: u64, page: &PostFields) -> Result<String> {
+pub(super) async fn page_uri(write: &mut Write<'_>, id: u64, page: &PostFields) -> Result<String> {
     let (mut ancestors, mut parent) = (vec![0, id], page.parent);
     let mut names = Vec::new();
     while !ancestors.contains(&parent) {

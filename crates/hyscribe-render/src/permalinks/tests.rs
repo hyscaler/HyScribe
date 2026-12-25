@@ -652,6 +652,24 @@ impl Site for Shop {
     }
 }
 
+/// A type has post formats where `supports` names them, as a value or as the
+/// key of the feature's own arguments.
+#[test]
+fn an_extension_s_type_supports_formats_by_value_or_key() {
+    for (args, formats) in [
+        (r#"{"supports":["title","post-formats"]}"#, true),
+        (r#"{"supports":{"post-formats":["aside"]}}"#, true),
+        (r#"{"supports":["title"]}"#, false),
+        (r#"{"supports":{"editor":["post-formats"]}}"#, false),
+        (r#"{"supports":false}"#, false),
+        ("{}", false),
+    ] {
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let kind = PostType::registered("ext_item", &args);
+        assert_eq!(kind.formats, formats, "{args:?}");
+    }
+}
+
 /// An extension's term with no query var is linked by `taxonomy` and
 /// `term`, and its archive's feeds, past the default one, by name.
 #[test]

@@ -283,10 +283,12 @@ hyscribe_sdk::callbacks! {
         Accounts => accounts_round,
         AjaxAccount => ajax_account,
         AjaxDuplicate => ajax_duplicate,
+        AjaxMay => ajax_may,
         Keep => keep_round,
         Nothing => nothing,
         Gone => gone,
         BoxPrint => box_print,
+        BoxesForm => boxes_form,
         BoxesAdd => boxes_add,
         BoxesAddPage => boxes_add_page,
         BoxesSave => boxes_save,
@@ -6626,6 +6628,30 @@ fn report_page() -> Result<(), SdkError> {
 /// The post types the admin screens of an extension's own types are shown
 /// for: capabilities of its own, a page's, and a type without a screen.
 fn screen_types() -> Result<(), SdkError> {
+    ticket_type()?;
+    content::register_post_type(
+        "ext_lease",
+        r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":false,"show_ui":true,"capability_type":"page","hierarchical":true,"supports":["title","page-attributes"],"menu_position":58}"#,
+    )?;
+    content::register_post_type("ext_closed", r#"{"public":true,"show_ui":false}"#)
+}
+
+/// The same types with REST items: a lease whose capabilities map to no
+/// others, in a hierarchy, and a type of core's categories.
+fn rest_types() -> Result<(), SdkError> {
+    ticket_type()?;
+    content::register_post_type(
+        "ext_lease",
+        r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":true,"show_in_rest":true,"rest_base":"ext-leases","capability_type":"lease","hierarchical":true,"supports":["title","editor","custom-fields","page-attributes","thumbnail","post-formats"]}"#,
+    )?;
+    content::register_post_type(
+        "ext_closed",
+        r#"{"public":true,"show_ui":false,"show_in_rest":true,"supports":["title"],"taxonomies":["category"]}"#,
+    )
+}
+
+/// The tickets and the taxonomy of their kinds.
+fn ticket_type() -> Result<(), SdkError> {
     content::register_taxonomy(
         "ext_ticket_kind",
         &["ext_ticket".to_string()],
@@ -6635,11 +6661,19 @@ fn screen_types() -> Result<(), SdkError> {
         "ext_ticket",
         r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#,
     )?;
-    content::register_post_type(
-        "ext_lease",
-        r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":false,"show_ui":true,"capability_type":"page","hierarchical":true,"supports":["title","page-attributes"],"menu_position":58}"#,
-    )?;
-    content::register_post_type("ext_closed", r#"{"public":true,"show_ui":false}"#)
+    // The tickets' meta in REST: a string, a list, an integer with a
+    // default, a protected key, and one not shown.
+    let shown = r#""show_in_rest":true"#;
+    for (key, args) in [
+        ("ext_priority", format!(r#"{{"type":"string","single":true,{shown}}}"#)),
+        ("ext_labels", format!(r#"{{"type":"string","single":false,{shown}}}"#)),
+        ("ext_count", format!(r#"{{"type":"integer","single":true,"default":3,{shown}}}"#)),
+        ("_ext_secret", format!(r#"{{"type":"string","single":true,{shown}}}"#)),
+        ("ext_unshown", r#"{"type":"string","single":true}"#.to_string()),
+    ] {
+        meta::register(ObjectKind::Post, "ext_ticket", key, &args)?;
+    }
+    Ok(())
 }
 
 /// The taxonomies the term screens are shown for: labels, capabilities,
@@ -7932,6 +7966,27 @@ fn ajax_duplicate(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// `wp_ajax_ext_may`: what the person may do with the post `id`, whether the
+/// host reads it to them, and whether they may hold its comment of that ID.
+fn ajax_may(_: Vec<Value>) -> Answer {
+    let id = int(&posted("id").unwrap_or_default());
+    let post = [Value::Int(id as i64)];
+    let mut may = Vec::new();
+    for cap in ["edit_post", "read_post", "delete_post"] {
+        may.push((cap, auth::can(cap, &post)));
+    }
+    let read = context::get("get_post", &post).map_err(why)?;
+    may.push(("get_post", matches!(read, Value::Json(_))));
+    may.push(("set_status", match comments::set_status(id, "hold") {
+        Ok(_) => true,
+        Err(SdkError::Denied(_)) => false,
+        Err(other) => return Err(why(other)),
+    }));
+    let may: Vec<(&str, &str)> = may.iter().map(|&(name, may)| (name, if may { "true" } else { "false" })).collect();
+    hyscribe_sdk::ajax::wp_send_json(&json::object(&may), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
 /// The posts activation writes and edits while `ext_hooks` is `edits`, as
 /// the PHP plugin does: revisions, slugs, the trash and deletes.
 fn edit_posts() -> Result<(), SdkError> {
@@ -8990,6 +9045,15 @@ fn help_round() -> Answer {
     ])
 }
 
+/// `admin_init`: the `ext_box_side` field of the request's form, kept in the
+/// option `ext_probe` where one is posted, as the PHP plugin keeps it.
+fn boxes_form(_: Vec<Value>) -> Answer {
+    if let Some(field) = posted("ext_box_side") {
+        options::set("ext_probe", &Value::Text(field), None).map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
 /// The meta boxes in the `on` state of `ext_boxes` (SDK 0.10): two in each
 /// context of the post editor, those of `init` and those its
 /// `add_meta_boxes` callbacks add.
@@ -9003,6 +9067,7 @@ fn meta_boxes_init() -> Result<(), SdkError> {
     let _ = admin::add_meta_box("ext_box_secret", "Secret", Cb::BoxPrint, &["secret".to_string()], ("side", ""));
     hooks::on_action("add_meta_boxes", Cb::BoxesAdd, 10, 2)?;
     hooks::on_action("add_meta_boxes_page", Cb::BoxesAddPage, 10, 1)?;
+    hooks::on_action("admin_init", Cb::BoxesForm, 10, 0)?;
     hooks::on_action("save_post", Cb::BoxesSave, 10, 3)
 }
 
@@ -9658,6 +9723,8 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_account", Cb::AjaxAccount),
             ("wp_ajax_ext_duplicate", Cb::AjaxDuplicate),
             ("wp_ajax_nopriv_ext_duplicate", Cb::AjaxDuplicate),
+            ("wp_ajax_ext_may", Cb::AjaxMay),
+            ("wp_ajax_nopriv_ext_may", Cb::AjaxMay),
             ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
             ("wp_ajax_heartbeat", Cb::AjaxDie),
@@ -9713,8 +9780,10 @@ impl Plugin for Guest {
         if screens {
             term_screens().map_err(why)?;
         }
-        if matches!(options::get("ext_screens"), Ok(Some(_))) {
-            screen_types().map_err(why)?;
+        match options::get("ext_screens") {
+            Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,
+            Ok(Some(_)) => screen_types().map_err(why)?,
+            _ => {}
         }
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;

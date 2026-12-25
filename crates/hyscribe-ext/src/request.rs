@@ -645,6 +645,16 @@ impl Request {
         replacing(running.flat_map(|e| e.taxonomies().iter().cloned()))
     }
 
+    /// The post meta keys the request's extensions registered, but a
+    /// disabled one's, in load order.
+    pub fn post_meta_keys(&self) -> Vec<crate::MetaKey> {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        running
+            .flat_map(|e| e.meta().iter().cloned())
+            .filter(|key| key.kind == crate::ObjectKind::Post)
+            .collect()
+    }
+
     /// The image sizes the request's extensions added, but a disabled
     /// one's, in load order.
     pub fn image_sizes(&self) -> Vec<AddedSize> {
@@ -1181,6 +1191,15 @@ impl hyscribe_model::hooks::Dispatch for Request {
 
     fn action(&self, hook: &str, args: &[Value]) {
         Request::action(self, hook, args);
+    }
+
+    fn post_types(&self) -> Vec<(String, Value)> {
+        Request::post_types(self)
+    }
+
+    fn taxonomies(&self) -> Vec<(String, Value)> {
+        let own = Request::taxonomies(self).into_iter();
+        own.map(|own| (own.name, own.args)).collect()
     }
 
     fn counted(&self, hook: &str, args: &[Value]) {

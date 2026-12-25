@@ -477,18 +477,21 @@ impl Site {
         Ok(Arc::clone(&styled.2))
     }
 
-    /// The active block theme's global styles resolved again with `dispatch`
-    /// answering the hooks, as core's resolver runs `wp_theme_json_data_theme`
-    /// and `wp_theme_json_data_user` on every request.
-    async fn resolved_again(
-        &self,
-        dispatch: &Arc<dyn hyscribe_model::hooks::Dispatch>,
-    ) -> Arc<Theme> {
+    /// The active block theme's global styles resolved again with the
+    /// extensions of `running` answering the hooks, as core's resolver runs
+    /// `wp_theme_json_data_theme` and `wp_theme_json_data_user` on every
+    /// request: none when no extension has a callback on either, or when the
+    /// theme loaded is not the active stylesheet's.
+    async fn resolved_again(&self, running: &extensions::Running) -> Option<Arc<Theme>> {
+        if !theme_json_filtered(running) || self.option("stylesheet") != self.theme.slug() {
+            return None;
+        }
         let user = self.styled.lock().await.1.clone();
         let slug = self.theme.slug();
-        Arc::new(hyscribe_model::hooks::scoped(dispatch, || {
+        let dispatch = extensions::dispatch(running);
+        Some(Arc::new(hyscribe_model::hooks::scoped(&dispatch, || {
             theme::load(slug, user.as_deref())
-        }))
+        })))
     }
 
     /// The site with the page cache `config` turns on in `cache`/pages/
@@ -1329,10 +1332,9 @@ async fn current(
 /// resolved again where an extension has a callback on the theme JSON hooks,
 /// and the extensions' rules among core's.
 async fn run_by(now: Site, running: &extensions::Running) -> Site {
-    let filtered = theme_json_filtered(running) && now.option("stylesheet") == now.theme.slug();
-    let theme = match filtered {
-        true => now.resolved_again(&extensions::dispatch(running)).await,
-        false => Arc::clone(&now.theme),
+    let theme = match now.resolved_again(running).await {
+        Some(theme) => theme,
+        None => Arc::clone(&now.theme),
     };
     let mut now = Site {
         running: Some(running.clone()),
@@ -1735,11 +1737,8 @@ async fn page(
     }
     // The request as made is `$_SERVER['REQUEST_URI']` and `$_GET`.
     let original = uri.clone();
-    // `WP_Query::parse_query()` empties a search given as an array, still a search.
     let get = parse_str(uri.query().unwrap_or_default().as_bytes());
-    if get.get_str("s").is_some_and(|s| s.as_array().is_some()) {
-        query.insert("s".into(), String::new());
-    }
+    arrays_in_query(&mut query, &get);
     // Before the REST API or a query.
     let rpc = under_folder(home_path(&siteurl), uri.path()) == Some("/xmlrpc.php");
     let entry = if rpc { Entry::XmlRpc } else { Entry::Page };
@@ -3024,7 +3023,19 @@ fn reserved(path: &str) -> bool {
 /// Whether query var `name` leaves an author archive ported: the author
 /// vars, paging, feeds, and names that are no query vars.
 fn author_alone(name: &str) -> bool {
-    ["author", "author_name", "paged", "feed", "random"].contains(&name)
+    // The sort of the list is the author archive's own to take.
+    [
+        "author",
+        "author_name",
+        "paged",
+        "feed",
+        "random",
+        "orderby",
+        "order",
+    ]
+    .contains(&name)
+        || name == ORDERBY_LIST
+        || name.starts_with("orderby[")
         || !rewrite::is_query_var(name)
 }
 
@@ -3731,6 +3742,87 @@ async fn author_archive(
     Ok((matched, excluded))
 }
 
+/// Where [`arrays_in_query`] keeps an `orderby` given as an array. Its own
+/// name holds a NUL, which no query var of the site has, and it is removed
+/// from the request's query first, so only that function sets it.
+const ORDERBY_LIST: &str = "orderby\0list";
+
+/// What the request's query as a map cannot hold, from `$_GET` as PHP reads
+/// it: `WP_Query::parse_query()` empties a search given as an array, still a
+/// search, and an `orderby` given as an array (`orderby[title]=asc`) goes to
+/// [`ORDERBY_LIST`] as `key=asc` or `key=desc` pairs in the order sent.
+pub(crate) fn arrays_in_query(query: &mut HashMap<String, String>, get: &Value) {
+    if get.get_str("s").is_some_and(|s| s.as_array().is_some()) {
+        query.insert("s".into(), String::new());
+    }
+    query.remove(ORDERBY_LIST);
+    if let Some(list) = get.get_str("orderby").and_then(Value::as_array) {
+        // parse_order(): only the string `ASC`, in any case, is ascending.
+        let pairs: Vec<String> = list
+            .iter()
+            .map(|(key, order)| {
+                let asc = matches!(order, Value::String(o) if o.eq_ignore_ascii_case(b"asc"));
+                let name: String = key
+                    .to_php_string()
+                    .iter()
+                    .map(|b| format!("%{b:02X}"))
+                    .collect();
+                format!("{name}={}", if asc { "asc" } else { "desc" })
+            })
+            .collect();
+        query.remove("orderby");
+        query.insert(ORDERBY_LIST.into(), pairs.join("&"));
+    }
+}
+
+/// The most sorting keys a request's `orderby` may name: each column counts
+/// once, as a repeated one sorts nothing more.
+const MAX_ORDER_KEYS: usize = 16;
+
+/// `orderby` and `order` as `WP_Query::get_posts()` reads them from a
+/// visitor's query vars: only the names `parse_orderby()` allows reach the
+/// SQL, as the same words of a block's query.
+fn visitor_order(
+    query: &HashMap<String, String>,
+    posts: &PostQuery,
+) -> Option<Vec<(OrderBy, bool)>> {
+    let ascending = query
+        .get("order")
+        .is_some_and(|order| order.eq_ignore_ascii_case("asc"));
+    let by = match query.get(ORDERBY_LIST) {
+        Some(list) => parse_str(list.as_bytes()),
+        None => match query
+            .get("orderby")
+            .filter(|by| !is_empty_string(by.as_bytes()))
+        {
+            Some(by) => Value::String(by.clone().into_bytes()),
+            // Without a sort the default order takes the direction asked,
+            // after a search's relevance.
+            None => {
+                return ascending.then(|| {
+                    let relevance = posts
+                        .order
+                        .iter()
+                        .take_while(|(by, _)| *by == OrderBy::Relevance);
+                    relevance.copied().chain([(OrderBy::Date, true)]).collect()
+                });
+            }
+        },
+    };
+    if by.as_bytes() == Some(b"none") {
+        return None;
+    }
+    let mut order = hyscribe_render::order_by(&by, ascending, posts);
+    let mut seen = Vec::new();
+    order.retain(|(column, _)| {
+        let fresh = !seen.contains(column);
+        seen.push(*column);
+        fresh
+    });
+    order.truncate(MAX_ORDER_KEYS);
+    Some(order)
+}
+
 /// The search, as parse_search() leaves it: without line breaks.
 fn shown_search(query: &HashMap<String, String>) -> Option<String> {
     // `parse_query()` empties a search over 1600 bytes.
@@ -3778,7 +3870,7 @@ fn post_query(
     } else {
         vec![]
     };
-    PostQuery {
+    let mut posts = PostQuery {
         // _post_format_request() sets the post format's post types over any
         // other; `WP::parse_request()` keeps a publicly queryable one, which
         // lists only its published posts; a search covers posts and pages.
@@ -3828,7 +3920,11 @@ fn post_query(
         limit: u32::try_from(per_page).unwrap_or(10),
         offset: u32::try_from(offset(paged, per_page)).unwrap_or(u32::MAX),
         ..PostQuery::default()
+    };
+    if let Some(order) = visitor_order(query, &posts) {
+        posts.order = order;
     }
+    posts
 }
 
 /// Where `redirect_canonical()` sends an invalid date: its month's or

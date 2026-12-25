@@ -142,7 +142,8 @@ fn parsed(context: &Context, request: &Value) -> Result<Sub, Halt> {
         .filter(|query| !Value::String(query.clone()).is_empty());
     let get = entries(query.map(|query| parse_str(&query)));
     let post = entries(request.get_str("body").cloned());
-    let Some(matched) = routes::match_request(&method, &path) else {
+    let own = || crate::posts::own_match(context, &method, &path);
+    let Some(matched) = routes::match_request(&method, &path).or_else(own) else {
         let headers = entries(request.get_str("headers").cloned());
         let sent = (post, get, &headers[..]);
         if let Some(batched) = plugins::batch_prepare(context, (&method, &path), sent) {
@@ -177,7 +178,11 @@ fn parsed(context: &Context, request: &Value) -> Result<Sub, Halt> {
         writing,
         checked,
     };
-    if !allows_batch(matched.regex, matched.endpoint) {
+    let batched = match crate::posts::like(matched.regex) {
+        Some(like) => allows_batch(like, matched.endpoint),
+        None => allows_batch(matched.regex, matched.endpoint),
+    };
+    if !batched {
         let message = "The requested route does not support batch requests.";
         let error = RestError::status("rest_batch_not_allowed", message, 400);
         return Ok(Sub::Routed(Box::new(routed(params, None, Err(error)))));

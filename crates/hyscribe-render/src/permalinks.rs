@@ -687,17 +687,27 @@ fn post_permalink_of(site: &dyn Site, links: &Permalinks, kind: &PostType, post:
     } else {
         String::from_utf8_lossy(&post.name).into_owned()
     };
+    registered_post_link((&home, links), kind, (post.id, &slug), shown).into_bytes()
+}
+
+/// `get_post_permalink()` of the post `id` of an extension's type, whose
+/// `slug` is its path in a hierarchical one: plain unless `shown`.
+pub fn registered_post_link(
+    (home, links): (&str, &Permalinks),
+    kind: &PostType,
+    (id, slug): (u64, &str),
+    shown: bool,
+) -> String {
     let name = &kind.name;
-    let link = match (&kind.rewrite, &kind.query_var) {
+    match (&kind.rewrite, &kind.query_var) {
         (Some(rewrite), _) if shown && links.pretty() => {
             let structure = rewrite.structure(name, links.front(), links.root());
-            let path = structure.replace(&format!("%{name}%"), &slug);
-            home_url(&home, &links.trailing(&path))
+            let path = structure.replace(&format!("%{name}%"), slug);
+            home_url(home, &links.trailing(&path))
         }
         (_, Some(var)) if shown => format!("{home}/?{var}={slug}"),
-        _ => format!("{home}/?post_type={name}&p={}", post.id),
-    };
-    link.into_bytes()
+        _ => format!("{home}/?post_type={name}&p={id}"),
+    }
 }
 
 /// `get_term_link()` of a term of an extension's taxonomy: its

@@ -129,6 +129,14 @@ pub trait Dispatch: Send + Sync {
     fn died(&self) -> Option<(String, String, u16)> {
         None
     }
+    /// The post types extensions registered, each with its arguments.
+    fn post_types(&self) -> Vec<(String, Value)> {
+        Vec::new()
+    }
+    /// The taxonomies extensions registered, each with its arguments.
+    fn taxonomies(&self) -> Vec<(String, Value)> {
+        Vec::new()
+    }
     /// The widget an extension registered with `register_widget()` as
     /// `id_base`, the last registered of a base: none for any other.
     fn widget_type(&self, _id_base: &str) -> Option<ExtWidget> {
@@ -242,6 +250,18 @@ fn current() -> Option<Arc<dyn Dispatch>> {
 /// The dispatcher on this thread, when an extension attached to `hook`.
 fn attached(hook: &str) -> Option<Arc<dyn Dispatch>> {
     current().filter(|dispatch| dispatch.attached(hook))
+}
+
+/// The post types the extensions of this thread's request registered, each
+/// with its arguments, which every capability check reads.
+pub fn post_types() -> Vec<(String, Value)> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.post_types())
+}
+
+/// The taxonomies the extensions of this thread's request registered, each
+/// with its arguments.
+pub fn taxonomies() -> Vec<(String, Value)> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.taxonomies())
 }
 
 /// Runs `run` with `dispatch`, or as plain calls without one.

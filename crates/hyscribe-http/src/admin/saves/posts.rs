@@ -7,7 +7,6 @@
 use hyscribe_admin::actions::{Asked, action};
 use hyscribe_admin::posts::Answer;
 use hyscribe_admin::revisions::RevisionArgs;
-use hyscribe_auth::caps::TypeCaps;
 use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Meta, PostFields, UserFields, Write};
 use hyscribe_phpser::{Key, Value, absint, add_query_arg, addslashes, lookup, remove_query_arg};
@@ -195,21 +194,14 @@ fn registered(site: &dyn Acting, name: &str) -> Result<Option<PostType>, Error> 
     own.map(crate::extensions::write_type).transpose()
 }
 
-/// What `current_user_can()` reads in the action, with the post types the
-/// extensions registered and their capabilities, and the post `post` if
+/// What `current_user_can()` reads in the action, and the post `post` if
 /// there is one.
 pub(super) async fn load_caps(
     write: &mut Write<'_>,
     (asked, site): (&Asked<'_>, &dyn Acting),
     post: Option<u64>,
 ) -> Result<Caps, DbError> {
-    let types = site.registered_post_types();
-    let types = types
-        .iter()
-        .map(|own| (own.name.clone(), TypeCaps::registered(&own.args)))
-        .collect();
-    let caps = Caps::load(write, asked.user, post, site.constants()).await?;
-    Ok(caps.with_types(types))
+    Caps::load(write, asked.user, post, site.constants()).await
 }
 
 /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post
@@ -1014,7 +1006,8 @@ pub(super) fn inline_save<'a>(
         let id = id_of(data.get("post_ID"));
         let screen = data.get("screen").and_then(Value::as_bytes);
         let post = existing(write, id).await?;
-        let own = registered(site, &post.post_type)?.is_some();
+        let kind = registered(site, &post.post_type)?;
+        let own = kind.is_some();
         let own_list = format!("edit-{}", post.post_type);
         let listed = matches!(screen, Some(b"edit-post" | b"edit-page"))
             || (own && screen == Some(own_list.as_bytes()));
@@ -1064,8 +1057,14 @@ pub(super) fn inline_save<'a>(
         if data.filled("post_name") && ["draft", "pending"].contains(&post.status.as_str()) {
             let name = data.text("post_name").unwrap_or_default();
             let unique = (id, "publish");
-            let name =
-                wp_unique_post_slug(write, name, unique, &post.post_type, post.parent).await?;
+            let name = wp_unique_post_slug(
+                write,
+                name,
+                unique,
+                (&post.post_type, kind.as_ref()),
+                post.parent,
+            )
+            .await?;
             data.set("post_name", Value::String(name));
         }
         match edit_post(write, (asked, site), (&post, id), data).await? {
@@ -1228,10 +1227,6 @@ pub(super) fn editpost<'a>(
             if data.get(name).is_none() {
                 data.set(name, Value::String(b"closed".to_vec()));
             }
-        }
-        // Only extensions with boxes on this type read the fields the save hooks see.
-        if loader {
-            site.saving_meta_boxes(&post.post_type);
         }
         if let Some(message) = edit_post(write, (asked, site), (&post, id), data).await? {
             return Err(Stop::Died(Answer::Died(message)));
@@ -1502,4 +1497,4 @@ async fn bulk_edit_posts(
 }
 
 #[cfg(test)]
-pub(in crate::admin) mod tests;
+pub(crate) mod tests;

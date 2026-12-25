@@ -54,6 +54,23 @@ fn keyed(target: &str, pairs: &[(&str, &str)]) -> Option<Key> {
     )
 }
 
+/// A list sorted by a visitor's `orderby` or `order` is never kept, so two
+/// orders are never mixed up and the sorts a visitor can ask for take no
+/// room.
+#[test]
+fn sorted_lists_are_not_keyed() {
+    for target in [
+        "/?orderby=title",
+        "/?order=asc",
+        "/category/x/?orderby=title&order=asc",
+        "/?orderby%5Btitle%5D=asc",
+        "/?s=a&orderby=title",
+    ] {
+        assert!(keyed(target, &[]).is_none(), "{target}");
+    }
+    assert!(keyed("/?cat=1&paged=2", &[]).is_some());
+}
+
 /// Only visitors' plain requests for content have a key.
 #[test]
 fn only_visitors_plain_requests_are_keyed() {

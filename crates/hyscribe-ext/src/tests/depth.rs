@@ -49,9 +49,18 @@ fn a_ninth_call_inside_the_others_is_refused() {
     let [report] = &reports[..] else {
         panic!("{reports:?}");
     };
-    assert_eq!(report.hook, "ext_dive");
+    // The tenth is refused after it, untold.
+    assert_eq!((&*report.extension, &*report.hook), ("ext-8", "ext_dive"));
     let why = "extensions call one another more than 8 deep";
     assert_eq!(report.fault, Fault::Refused(why.into()));
+}
+
+/// The tests' own threads and runtimes get the stack of the server's.
+#[test]
+fn cargo_gives_the_tests_the_same_stack() {
+    let config = include_str!("../../../../.cargo/config.toml");
+    let stack = format!("RUST_MIN_STACK = \"{THREAD_STACK}\"");
+    assert!(config.contains(&stack), "{stack}");
 }
 
 /// Tokio's default of 2 MiB does not hold them: the process aborts, so the

@@ -253,7 +253,7 @@ An upload from hs-admin was verified against the key list kept in `registry/` ho
 
 ## Amendment: deleting and updating from hs-admin (2026-12-24)
 
-Status: Proposed. Deleting a plugin, updating a plugin from the registry and deleting a theme are built; updating a theme and updating from a signed upload stay out, as the registry carries no theme updates.
+Status: Proposed. Deleting a plugin, updating a plugin from the registry and deleting a theme are built; updating a plugin or a theme from a signed upload is the 2026-12-25 amendment below.
 
 The Plugins screen printed no Delete link and no update link, as under WordPress's `DISALLOW_FILE_MODS`, so an administrator who may install from the browser still needed the command line to remove or update an extension (GitHub issue 97). The same switch now covers them, with gates that grow no wider than the install's.
 
@@ -276,7 +276,7 @@ Without the password, a session can open the confirmation page and cancel it, an
 - **What it checks.** The page offers an update only for an installed extension whose files came from the registry, from the key list and index kept on the site, through the command's own `offer`. The confirmation asks for the password, checked as a login checks it, and a POST runs the command's own `update` for that one id: the key list and index fetched fresh, the package verified against the registry's keys, no downgrade, a plugin installed from a local file, unsigned or by a trusted key never touched, and the old files kept until the new ones are in place. Nothing else is read from the request.
 - **Permissions.** An update that asks for a new required permission, which would stop a running plugin as the command stops it, is refused and left to `hyscribe plugin update --allow-new-grants`; any other new permission stays pending until approved on the Permissions screen (ADR 0032), as with the command.
 - **Database accounts.** After the update the service settles the extension's account as the command does, with the same functions (`granted_tables` and `stale_accounts` of `hyscribe_ext::installed`): where the tables it runs with changed or it does not run, the account is made again for what is approved and active now, or dropped. If that fails the page says so and names `hyscribe plugin update <id>`.
-- **What stays out.** An update from a signed upload is not offered, and a registry update of a theme does not exist (themes install from a package file with `hyscribe theme install`), so updating a theme from the browser is not built (owner decision).
+- **What stays out.** A registry update of a theme does not exist, as the registry carries no theme updates; a theme is updated from a signed upload (the 2026-12-25 amendment).
 - **Why the gates hold.** A stolen session without the password can open the page and cancel it. With the password it can install the newest signed version the registry offers of an extension already there, which the operator's own `hyscribe plugin update` would install too, and it cannot widen what the extension is allowed to do.
 
 ### Deleting a theme
@@ -293,3 +293,31 @@ The Themes screen prints a Delete link in an installed theme's overlay and `them
 - **Writers take turns.** `registry/` has a lock like the install's, an operating system lock that goes with its process. It is held from the check of the serials to the last file written, so a slower fetch cannot put older files over newer ones. Marking a revocation takes the install's lock and reads the extension again under it, so a version swapped in meanwhile is not marked for the one it replaced.
 - **Activation and deletion take turns.** Activating a plugin from hs-admin and deleting one, from hs-admin or with `hyscribe plugin delete`, hold a second lock of `plugins/`: the activation until `active_plugins` is committed, the deletion from its look at that option to the removal. No `uninstall` runs for a plugin activated in between.
 - **An older file is named.** `hyscribe plugin install <file>` still installs an older version over a newer one, and now says so in one line. It compares the versions' leading numbers only.
+
+## Amendment: replacing a plugin or a theme with an upload (2026-12-25)
+
+Status: Proposed. Built.
+
+WordPress answers an uploaded package of something already installed with a comparison of the two and a link, "Replace current with uploaded". HyScribe answers with the same comparison, under the same switch as the installs, and replaces only on a second request with the password.
+
+- **Where it is.** A plugin's package goes through the form of Add Plugins. A theme's has a form of its own, `update.php?action=upgrade-theme`, linked beside the heading of the Themes screen when an installed theme package is there, as Add Themes is not ported; it posts to PHP's `update.php?action=upload-theme`. A new theme is never installed from the browser.
+- **The requests.** Each action checks its capability, then its nonce, where it acts:
+
+  | Action | Capability | Nonce |
+  | --- | --- | --- |
+  | `upload-plugin` | `upload_plugins` | `plugin-upload` (PHP's) |
+  | `overwrite-plugin` (POST) | `update_extensions` | `overwrite-plugin` |
+  | `upload-plugin-cancel-overwrite` | `upload_plugins` | `plugin-upload-cancel-overwrite` (PHP's) |
+  | `upgrade-theme` | `update_extension_themes` | `upgrade-theme` |
+  | `upload-theme` (POST) | `update_extension_themes` | `theme-upload` (PHP's) |
+  | `overwrite-theme` (POST) | `update_extension_themes` | `overwrite-theme` |
+  | `upload-theme-cancel-overwrite` | `update_extension_themes` | `theme-upload-cancel-overwrite` (PHP's) |
+
+  `update_extension_themes` is HyScribe's own, mapped to `update_themes` plus `administrator` with the switch. PHP's `install_themes`, `upload_themes` and `update_themes` stay unmapped, so nothing else WordPress shows to users with them appears.
+- **The password.** PHP's link replaces at once. Here the comparison holds a form with the package's SHA-256 and the user's password, checked as a login checks it; a wrong one drops the package that waits.
+- **Who signed it.** The package verifies as any upload does, then its signer is compared with the installed one's `origin.txt`: a package signed by the registry's keys replaces only what those keys signed, one by a trusted key only what the same trusted key signed. What was installed unsigned, or whose origin cannot be read, is replaced only on the server.
+- **The version.** Only a later version replaces, compared as dotted numbers. PHP lets an administrator downgrade after a warning; HyScribe refuses, and refuses a version that is not dotted numbers, or the same version again.
+- **Permissions.** A running plugin is not replaced by a version with a required permission its decisions do not approve; an optional new one stays pending (ADR 0032). A running theme, approved whole, is replaced only when its grants, limits and requirements are the same.
+- **What else must agree.** The kind, the id, the plugin file a plugin stands in for and the parent a theme names (`Template`), as the option `template` keeps the parent it was activated with.
+- **When it is checked.** At the upload, and again at the replacement against what is then installed, under the lock of the folder. The component is loaded before the files are swapped, and a failure puts the old folder back.
+- **After it.** The kept pages of the page cache are dropped, for a registry update from the browser too, and the plugin's database account is settled as after any update.

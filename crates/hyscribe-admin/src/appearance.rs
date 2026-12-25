@@ -477,6 +477,7 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
         THEMES,
         &[
             ("count", shown.len().to_string()),
+            ("update", update_link(site, &shown)),
             (
                 "notice",
                 themes_notice(site, asked, active && parent) + &waiting + &pending,
@@ -495,6 +496,24 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
     ) + NOTICES
         + UPDATE_ROWS;
     Answer::from_page(themes_page(site, request, &content, &settings))
+}
+
+/// HyScribe's link to the form that updates an installed theme from its
+/// package, where PHP links to Add Themes; none without one or the right to.
+fn update_link(site: &dyn PostsSite, shown: &[&Listed]) -> String {
+    let installed = shown.iter().any(|theme| theme.package.is_some());
+    if !installed || !site.can("update_extension_themes") {
+        return String::new();
+    }
+    let nonce = site.nonce("upgrade-theme");
+    let url = BarSite::admin_url(
+        site,
+        &format!("update.php?action=upgrade-theme&_wpnonce={nonce}"),
+    );
+    format!(
+        "\t<a href=\"{}\" class=\"page-title-action\">Update Theme</a>\n",
+        escaped(url.as_bytes())
+    )
 }
 
 /// The admin page of the Themes screen around `content`, the theme

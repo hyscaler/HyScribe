@@ -1375,7 +1375,7 @@ async fn other_post_types_are_refused() {
         let updated = wp_update_post(w, ctx, id, &|_| ()).await.map(drop);
         let trashed = wp_trash_post(w, ctx, id).await.map(drop);
         let deleted = wp_delete_post(w, ctx, id, true).await.map(drop);
-        let slug = wp_unique_post_slug(w, b"x".to_vec(), (id, "publish"), "custom_css", 0);
+        let slug = wp_unique_post_slug(w, b"x".to_vec(), (id, "publish"), ("custom_css", None), 0);
         let slug = slug.await.map(drop);
         let other = PostArgs {
             post_type: "custom_css".into(),
@@ -2996,8 +2996,8 @@ async fn list_actions_match_php() {
     // Quick Edit's slug of a draft, made unique as if it were published.
     let slugs = rolled_back(async |w, _| {
         let slug = || b"hello-world".to_vec();
-        let taken = wp_unique_post_slug(w, slug(), (0, "publish"), "post", 0).await?;
-        let free = wp_unique_post_slug(w, slug(), (1, "publish"), "post", 0).await?;
+        let taken = wp_unique_post_slug(w, slug(), (0, "publish"), ("post", None), 0).await?;
+        let free = wp_unique_post_slug(w, slug(), (1, "publish"), ("post", None), 0).await?;
         Ok((taken, free))
     })
     .await;
@@ -3006,7 +3006,7 @@ async fn list_actions_match_php() {
         (b"hello-world-2".to_vec(), b"hello-world".to_vec())
     );
     let other = rolled_back(async |w, _| {
-        wp_unique_post_slug(w, b"x".to_vec(), (0, "publish"), "attachment", 0).await
+        wp_unique_post_slug(w, b"x".to_vec(), (0, "publish"), ("attachment", None), 0).await
     })
     .await;
     assert_eq!(other.unwrap(), b"x");

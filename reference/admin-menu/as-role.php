@@ -11,7 +11,8 @@
 // show. A variant named x30... is an owner's .env with
 // EXTENSION_BROWSER_INSTALL=on: plugins may be installed and uploaded, and
 // every other change of files is refused as hs-admin refuses it. A variant
-// named x30del also lets plugins and themes be deleted.
+// named x30del also lets plugins and themes be deleted, and x30over also
+// lets themes be uploaded.
 if ( 0 === strpos( $_COOKIE['hyscribe_variant'] ?? '', 'x30' ) ) {
 	add_filter(
 		'file_mod_allowed',
@@ -27,6 +28,9 @@ if ( 0 === strpos( $_COOKIE['hyscribe_variant'] ?? '', 'x30' ) ) {
 			$mods = array( 'edit_files', 'edit_plugins', 'edit_themes', 'update_plugins', 'delete_plugins', 'update_themes', 'delete_themes', 'install_themes', 'upload_themes', 'update_core', 'update_php', 'install_languages', 'update_languages' );
 			if ( 0 === strpos( $_COOKIE['hyscribe_variant'] ?? '', 'x30del' ) ) {
 				$mods = array_diff( $mods, array( 'delete_plugins', 'delete_themes' ) );
+			}
+			if ( 'x30over' === ( $_COOKIE['hyscribe_variant'] ?? '' ) ) {
+				$mods = array_diff( $mods, array( 'install_themes', 'upload_themes' ) );
 			}
 			return in_array( $cap, $mods, true ) ? array( 'do_not_allow' ) : $caps;
 		},

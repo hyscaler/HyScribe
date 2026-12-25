@@ -98,6 +98,13 @@ pub struct ShortcodeBounds {
     pub until: std::time::Instant,
 }
 
+impl ShortcodeBounds {
+    fn late(&self) -> bool {
+        let now = std::time::Instant::now();
+        self.until.saturating_duration_since(now).is_zero()
+    }
+}
+
 impl Renderer<'_> {
     /// `do_shortcode( $content )` within `bounds`, or which of them it passed.
     pub(crate) fn do_shortcode_within(
@@ -109,9 +116,7 @@ impl Renderer<'_> {
         let expanded = self.do_shortcode(content);
         match self.shortcode_bounds.take() {
             Some(left) if left.room == 0 => Err("the shortcodes made too much"),
-            Some(left) if std::time::Instant::now() >= left.until => {
-                Err("the shortcodes ran past the call's time")
-            }
+            Some(left) if left.late() => Err("the shortcodes ran past the call's time"),
             _ => Ok(expanded),
         }
     }
@@ -119,7 +124,7 @@ impl Renderer<'_> {
     /// Whether [`Renderer::do_shortcode_within`]'s bounds let one more run.
     fn may_expand(&self) -> bool {
         self.shortcode_bounds
-            .is_none_or(|left| left.room > 0 && std::time::Instant::now() < left.until)
+            .is_none_or(|left| left.room > 0 && !left.late())
     }
 
     /// `do_shortcode( $content )`.

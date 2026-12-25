@@ -630,8 +630,8 @@ impl CapabilityData for LoginReads<'_> {
         })
     }
 
-    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
-        None
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        self.reads.wait(self.site.db.post_meta(id, key))
     }
 
     fn comment_post(&self, id: u64) -> Option<u64> {

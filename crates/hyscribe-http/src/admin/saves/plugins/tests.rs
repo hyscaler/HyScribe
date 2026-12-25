@@ -913,6 +913,16 @@ async fn served(
     served_with(database, writer, dir, MANIFEST).await
 }
 
+/// The test extension installed in a folder of its own, all it asks for
+/// approved.
+pub(crate) fn approved() -> tempfile::TempDir {
+    let (plugins, folder) = plugins();
+    std::fs::write(folder.join("hyscribe.ext.toml"), MANIFEST).unwrap();
+    let found = hyscribe_ext::installed::list(plugins.path()).remove(0);
+    crate::extensions::tests::approve_every(&found);
+    plugins
+}
+
 /// [`served`] with the test extension's manifest replaced by `manifest`.
 async fn served_with(
     database: &str,
@@ -3149,6 +3159,135 @@ async fn rest_body(
     let response = response.await.unwrap();
     assert_eq!(response.status(), 200, "{target}");
     crate::admin::tests::page_of(response).await
+}
+
+/// An extension's post types on `wp/v2/ext-tickets` over the real site: a
+/// user without the type's capabilities (an author) is refused a draft, a
+/// private and a trashed ticket item by item, in the view and edit contexts,
+/// and the comments of each, as PHP refuses them (`reference/rest/own-posts.list`);
+/// a visitor is told to log in, and the administrator reads them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_unread_tickets_are_refused_over_the_real_site() {
+    use crate::admin::tests::{SAVES, nonce_of, session_nonce};
+    use crate::tests::private_views;
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let posts = include_str!("../../../../../../reference/rest/own-posts.sql");
+    let posts = posts.split("\n-- cleanup\n").next().unwrap();
+    // The administrator holds the tickets' capabilities in its role, as
+    // the host reads them (the stand-in extension's filter is not run).
+    let caps = crate::admin::saves::tests::types::TICKET_CAPS;
+    let held: String = caps
+        .iter()
+        .map(|cap| format!("s:{}:\"{cap}\";b:1;", cap.len()))
+        .collect();
+    let held = format!("a:{}:{{s:13:\"administrator\";b:1;{held}}}", caps.len() + 1);
+    let grant = format!(
+        "UPDATE wp_usermeta SET meta_value = '{held}' WHERE user_id = 1 AND meta_key = 'wp_capabilities';"
+    );
+    let sql = [
+        include_str!("../../../../../../reference/rest/users.sql"),
+        grant.as_str(),
+        posts,
+        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_screens', '1', 'off');",
+    ]
+    .join("\n");
+    let mut conn = crate::admin::media::tests::connect(&config).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    hyscribe_db::cache::flush(&config);
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (site, admin, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &admin, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &admin).await.status(), 302);
+    let (site, _) =
+        crate::admin::tests::logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    let site = site
+        .with_extensions(plugins.path(), plugins.path())
+        .with_writer(open().await);
+    let site = std::sync::Arc::new(site);
+    let editor = private_views::logged_in(&site, "editor").await;
+    let editor_nonce = nonce_of(&site, &editor, 701, "wp_rest").await;
+    let author = private_views::logged_in(&site, "author").await;
+    let author_nonce = nonce_of(&site, &author, 702, "wp_rest").await;
+    let admin_nonce = nonce_of(&site, &admin, 1, "wp_rest").await;
+    let ask = async |target: &str, cookies: &str, nonce: &str| {
+        let mut request = axum::http::Request::builder()
+            .uri(target)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
+        if !cookies.is_empty() {
+            request = request
+                .header(axum::http::header::COOKIE, cookies)
+                .header("x-wp-nonce", nonce);
+        }
+        let request = request.body(axum::body::Body::empty()).unwrap();
+        let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request)
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        (status, crate::admin::tests::page_of(response).await)
+    };
+    for id in [9802, 9803, 9804] {
+        for query in ["", "&context=edit"] {
+            let target = format!("/?rest_route=/wp/v2/ext-tickets/{id}{query}");
+            let (status, body) = ask(&target, "", "").await;
+            assert_eq!(status, 401, "visitor {target}");
+            assert!(body.contains("rest_forbidden"), "{body}");
+            // An editor can edit others' posts, but not these without the
+            // capabilities of their type.
+            for (who, cookies, nonce) in [
+                ("author", &author, &author_nonce),
+                ("editor", &editor, &editor_nonce),
+            ] {
+                let (status, body) = ask(&target, cookies, nonce).await;
+                assert_eq!(status, 403, "{who} {target}");
+                assert!(body.contains("rest_forbidden"), "{body}");
+                assert!(!body.contains("\"title\""), "{body}");
+            }
+            let (status, body) = ask(&target, &admin, &admin_nonce).await;
+            assert_eq!(status, 200, "administrator {target}: {body}");
+        }
+    }
+    // The meta the extension registered for its type, as PHP shows it,
+    // to a visitor of a published ticket and in edit context.
+    let meta = r#""meta":{"ext_priority":"high","ext_labels":["a","b"],"ext_count":7,"_ext_secret":"s","footnotes":""}"#;
+    for (cookies, nonce, query) in [
+        ("", "", ""),
+        (admin.as_str(), admin_nonce.as_str(), "&context=edit"),
+    ] {
+        let target = format!("/?rest_route=/wp/v2/ext-tickets/9801{query}");
+        let (status, body) = ask(&target, cookies, nonce).await;
+        assert_eq!(status, 200, "{target}");
+        assert!(body.contains(meta), "{body}");
+    }
+    let target = "/?rest_route=/wp/v2/comments&post=9802";
+    let (status, body) = ask(target, &author, &author_nonce).await;
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("rest_cannot_read_post"), "{body}");
+    let (status, body) = ask("/?rest_route=/wp/v2/comments/9802", &author, &author_nonce).await;
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("rest_cannot_read"), "{body}");
+    let (status, body) = ask("/?rest_route=/wp/v2/comments/9802", &admin, &admin_nonce).await;
+    assert_eq!(status, 200, "{body}");
 }
 
 /// The `meta` interface reads users' meta as the `[users]` reads show users
@@ -5931,6 +6070,7 @@ mod duplicates;
 mod form_checks;
 mod headers;
 mod lists;
+mod own_caps;
 mod switched;
 mod terms;
 

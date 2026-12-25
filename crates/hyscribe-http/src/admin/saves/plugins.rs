@@ -467,4 +467,4 @@ pub(in crate::admin) async fn keep_recent(write: &mut Write<'_>, now: i64) -> Re
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

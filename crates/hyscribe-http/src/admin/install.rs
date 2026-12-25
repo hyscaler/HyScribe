@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Installing plugins from hs-admin with `EXTENSION_BROWSER_INSTALL` (ADR
-//! 0024's 2026-12-09 amendment); without the switch none of this answers.
+//! Installing plugins and updating plugins and themes from hs-admin with
+//! `EXTENSION_BROWSER_INSTALL` (ADR 0024's amendments from 2026-12-09 on);
+//! without the switch none of this answers.
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -10,15 +11,19 @@ use axum::http::{StatusCode, Uri};
 use axum::response::Response;
 use hyscribe_admin::actions::{self, Asked};
 use hyscribe_admin::admin_bar::BarSite;
+use hyscribe_admin::appearance::{HEADER_BYTES, file_data};
 use hyscribe_admin::login::Site as LoginSite;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::Request;
 use hyscribe_admin::plugin_install::{
-    Args, Asking, Came, Card, NO_KEYS, Said, Waiting, plugin_install, search_install_plugins,
-    update as page,
+    Args, Asking, Came, Card, Compared, NO_KEYS, Replacing, Said, Waiting, plugin_install,
+    search_install_plugins, update as page,
 };
 use hyscribe_admin::plugins::option_array;
 use hyscribe_admin::posts::{Answer, PostsSite};
+use hyscribe_ext::hyx::Hyx;
+use hyscribe_ext::installed::{Installed, read_at_most};
+use hyscribe_ext::manifest::{Kind, Manifest};
 use hyscribe_ext::origin::Signer;
 use hyscribe_ext::signature::MAX_BYTES;
 use hyscribe_phpser::{Key, Value, add_query_arg, addslashes, lookup, parse_str};
@@ -42,12 +47,29 @@ const NOT_ALLOWED: &str = "Sorry, you are not allowed to install plugins on this
 /// `wp_die()`'s message to a user who may not update plugins.
 const NOT_ALLOWED_TO_UPDATE: &str = "Sorry, you are not allowed to update plugins for this site.";
 
+/// `wp_die()`'s message to a user who may not upload themes.
+const NO_THEMES: &str = "Sorry, you are not allowed to install themes on this site.";
+
+/// `wp_die()`'s message to a user who may not update themes.
+const NO_THEME_UPDATES: &str = "Sorry, you are not allowed to update themes for this site.";
+
+/// The capability to replace an installed extension of `kind`.
+fn updates(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Plugin => "update_extensions",
+        Kind::Theme => "update_extension_themes",
+    }
+}
+
 /// Whether `uri` uploads a package, which the site then reads as a form
 /// with files.
 pub(crate) fn takes_package(site: &Site, uri: &Uri) -> bool {
     site.browser_install.is_some()
         && uri.path() == "/hs-admin/update"
-        && action(uri.query().unwrap_or_default()).as_deref() == Some("upload-plugin")
+        && matches!(
+            action(uri.query().unwrap_or_default()).as_deref(),
+            Some("upload-plugin" | "upload-theme")
+        )
 }
 
 /// `$_GET['action']` of `query`.
@@ -186,8 +208,48 @@ pub(super) fn update(
 ) -> Response {
     let action = lookup(asked.get, "action").map(Value::to_php_string);
     let action = action.unwrap_or_default();
+    let roots = admin.site.registry.as_deref();
+    let home = Home {
+        home: &install.home,
+        roots: roots.map_or(&[][..], |(_, roots)| roots),
+        now: u64::try_from(admin.reads.now).unwrap_or_default(),
+    };
+    // Where an upload's registry signature is checked, the key list is
+    // fetched again first when the site reaches the registry.
+    let reached = match (&install.registry, admin.site.fetch.as_deref()) {
+        (Some(base), Some(client)) => Remote::new(client, base).ok(),
+        _ => None,
+    };
+    let doing = Doing {
+        install,
+        home,
+        reached,
+        request,
+        client,
+    };
+    match (action.as_slice(), post) {
+        (b"upload-plugin", true) => return doing.upload(admin, (asked, files), Kind::Plugin),
+        (b"upload-theme", true) => return doing.upload(admin, (asked, files), Kind::Theme),
+        (b"overwrite-plugin", true) => return doing.overwrite(admin, asked, Kind::Plugin),
+        (b"overwrite-theme", true) => return doing.overwrite(admin, asked, Kind::Theme),
+        (b"upload-plugin-cancel-overwrite", false) => {
+            return doing.cancel(admin, asked, Kind::Plugin);
+        }
+        (b"upload-theme-cancel-overwrite", false) => {
+            return doing.cancel(admin, asked, Kind::Theme);
+        }
+        (b"upgrade-theme", false) => {
+            let gate = (updates(Kind::Theme), "upgrade-theme", NO_THEME_UPDATES);
+            if let Some(refusal) = unchecked(admin, asked, gate) {
+                return refusal;
+            }
+            let form = page(admin, request, (Came::UpdateTheme, ""), &Said::Choose);
+            return served(admin, form);
+        }
+        _ => {}
+    }
+    let Doing { home, reached, .. } = doing;
     let (cap, nonce) = match (action.as_slice(), post) {
-        (b"upload-plugin", true) => ("upload_plugins", "plugin-upload".to_string()),
         (b"install-plugin", false) => {
             let plugin = asked.request("plugin").map(Value::to_php_string);
             let plugin = String::from_utf8_lossy(&plugin.unwrap_or_default()).into_owned();
@@ -202,75 +264,15 @@ pub(super) fn update(
         }
         _ => return not_ported(),
     };
-    if !admin.can(cap) {
-        let said = match cap {
-            "update_extensions" => NOT_ALLOWED_TO_UPDATE,
-            _ => NOT_ALLOWED,
-        };
-        return died(admin, StatusCode::INTERNAL_SERVER_ERROR, said);
-    }
-    if let Err(refusal) = actions::referer(admin, asked, &nonce) {
-        return refused(admin.reads.public(), refusal);
-    }
-    let home = Home {
-        home: &install.home,
-        roots: admin
-            .site
-            .registry
-            .as_deref()
-            .map_or(&[][..], |(_, roots)| roots),
-        now: u64::try_from(admin.reads.now).unwrap_or_default(),
+    let said = match cap {
+        "update_extensions" => NOT_ALLOWED_TO_UPDATE,
+        _ => NOT_ALLOWED,
     };
+    if let Some(refusal) = unchecked(admin, asked, (cap, &nonce, said)) {
+        return refusal;
+    }
     let user = admin.user.id;
-    // Where an upload's registry signature is checked, the key list is
-    // fetched again first when the site reaches the registry.
-    let reached = match (&install.registry, admin.site.fetch.as_deref()) {
-        (Some(base), Some(client)) => Remote::new(client, base).ok(),
-        _ => None,
-    };
     let answer = match action.as_slice() {
-        b"upload-plugin" => {
-            let file = |field: &str| files.iter().find(|(name, _)| name == field.as_bytes());
-            let Some((_, package)) = file("pluginzip").filter(|(_, sent)| !sent.name.is_empty())
-            else {
-                return died(
-                    admin,
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Please select a file",
-                );
-            };
-            let name = String::from_utf8_lossy(&package.name).into_owned();
-            if !name.to_lowercase().ends_with(".hyx") {
-                return died(
-                    admin,
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Only .hyx packages may be uploaded.",
-                );
-            }
-            if let Some(error) = &package.error {
-                return died(admin, StatusCode::INTERNAL_SERVER_ERROR, error);
-            }
-            // Shown only: the package is kept under a name of HyScribe's.
-            let shown = name.rsplit(['/', '\\']).next().unwrap_or_default();
-            let signature = file("pluginsig").map(|(_, sent)| sent);
-            let signature = signature.filter(|sent| sent.error.is_none() && !sent.bytes.is_empty());
-            let staged = match signature {
-                Some(sent) if sent.bytes.len() as u64 <= MAX_BYTES => {
-                    Handle::current().block_on(browser::stage_upload(
-                        reached.as_ref(),
-                        &home,
-                        &install.trusted,
-                        user,
-                        (&package.bytes, &sent.bytes),
-                    ))
-                }
-                _ => {
-                    browser::discard(&install.home, user);
-                    Err("no signature was uploaded with the package: choose its .hyx.minisig file too".into())
-                }
-            };
-            shown_staged(admin, request, Came::Upload(shown), "", staged)
-        }
         b"install-plugin" => {
             let plugin = asked
                 .request("plugin")
@@ -340,6 +342,236 @@ pub(super) fn update(
     served(admin, answer)
 }
 
+/// PHP's refusal without the capability `cap` (`said`), then without the
+/// nonce of `action`.
+fn unchecked(
+    admin: &Admin,
+    asked: &Asked,
+    (cap, action, said): (&str, &str, &str),
+) -> Option<Response> {
+    if !admin.can(cap) {
+        return Some(died(admin, StatusCode::INTERNAL_SERVER_ERROR, said));
+    }
+    let refusal = actions::referer(admin, asked, action).err()?;
+    Some(refused(admin.reads.public(), refusal))
+}
+
+/// What the uploads and replacements of a request work with.
+struct Doing<'a> {
+    install: &'a BrowserInstall,
+    home: Home<'a>,
+    reached: Option<Remote<'a>>,
+    request: &'a Request<'a>,
+    client: Option<IpAddr>,
+}
+
+impl Doing<'_> {
+    /// `update.php?action=upload-plugin` and `upload-theme`: the package
+    /// verified and staged, then the page that asks for the password.
+    fn upload(
+        &self,
+        admin: &Admin,
+        (asked, files): (&Asked, &[(Vec<u8>, Sent)]),
+        kind: Kind,
+    ) -> Response {
+        let (gate, fields) = match kind {
+            Kind::Plugin => (
+                ("upload_plugins", "plugin-upload", NOT_ALLOWED),
+                ("pluginzip", "pluginsig"),
+            ),
+            Kind::Theme => (
+                (updates(kind), "theme-upload", NO_THEMES),
+                ("themezip", "themesig"),
+            ),
+        };
+        if let Some(refusal) = unchecked(admin, asked, gate) {
+            return refusal;
+        }
+        let stop = |why: &str| died(admin, StatusCode::INTERNAL_SERVER_ERROR, why);
+        let file = |field: &str| files.iter().find(|(name, _)| name == field.as_bytes());
+        let Some((_, package)) = file(fields.0).filter(|(_, sent)| !sent.name.is_empty()) else {
+            return stop("Please select a file");
+        };
+        let name = String::from_utf8_lossy(&package.name).into_owned();
+        if !name.to_lowercase().ends_with(".hyx") {
+            return stop("Only .hyx packages may be uploaded.");
+        }
+        if let Some(error) = &package.error {
+            return stop(error);
+        }
+        // Shown only: the package is kept under a name of HyScribe's.
+        let shown = name.rsplit(['/', '\\']).next().unwrap_or_default();
+        let came = match kind {
+            Kind::Plugin => Came::Upload(shown),
+            Kind::Theme => Came::UploadTheme(shown),
+        };
+        let signature = file(fields.1).map(|(_, sent)| sent);
+        let signature = signature.filter(|sent| sent.error.is_none() && !sent.bytes.is_empty());
+        let user = admin.user.id;
+        let staged = match signature {
+            Some(sent) if sent.bytes.len() as u64 <= MAX_BYTES => {
+                Handle::current().block_on(browser::stage_upload(
+                    self.reached.as_ref(),
+                    &self.home,
+                    &self.install.trusted,
+                    user,
+                    (&package.bytes, &sent.bytes),
+                    (kind, &same_parent),
+                ))
+            }
+            _ => {
+                browser::discard(&self.install.home, user);
+                Err(
+                    "no signature was uploaded with the package: choose its .hyx.minisig file too"
+                        .into(),
+                )
+            }
+        };
+        served(admin, shown_staged(admin, self.request, came, "", staged))
+    }
+
+    /// `overwrite-plugin` and `overwrite-theme`, where PHP's link replaces at
+    /// once: the staged upload replaces the installed extension.
+    fn overwrite(&self, admin: &Admin, asked: &Asked, kind: Kind) -> Response {
+        let (nonce, said, came) = match kind {
+            Kind::Plugin => ("overwrite-plugin", NOT_ALLOWED_TO_UPDATE, Came::Update),
+            Kind::Theme => ("overwrite-theme", NO_THEME_UPDATES, Came::UpdateTheme),
+        };
+        if let Some(refusal) = unchecked(admin, asked, (updates(kind), nonce, said)) {
+            return refusal;
+        }
+        let tell = |heading: &str, said: &Said| {
+            served(admin, page(admin, self.request, (came, heading), said))
+        };
+        let field = |name| {
+            asked
+                .post(name)
+                .map(Value::to_php_string)
+                .unwrap_or_default()
+        };
+        let user = admin.user.id;
+        if !password_matches(admin, &field("pwd"), self.client) {
+            browser::discard(&self.install.home, user);
+            let why = "the password is not yours: nothing was updated, upload the package again";
+            return tell("", &Said::Stopped(why));
+        }
+        let sha256 = String::from_utf8_lossy(&field("package")).into_owned();
+        let before = granted(admin.site);
+        let done = Handle::current().block_on(browser::replace_staged(
+            self.reached.as_ref(),
+            &self.home,
+            &self.install.trusted,
+            (user, &sha256),
+            (kind, &same_parent),
+        ));
+        let manifest = match done {
+            Ok(manifest) => manifest,
+            Err(why) => return tell("", &Said::Stopped(&why)),
+        };
+        let heading = format!("{} {}", manifest.id, manifest.version);
+        match settled(admin.site, &before, &manifest.id) {
+            Ok(()) if kind == Kind::Theme => tell(
+                &heading,
+                &Said::Updated(
+                    "Updating the theme&#8230;\nRemoving the old version of the theme&#8230;",
+                ),
+            ),
+            Ok(()) => tell(
+                &heading,
+                &Said::Updated("Updating the plugin&#8230;\nRemoving the current plugin&#8230;"),
+            ),
+            Err(why) => {
+                let why = format!("{heading} is installed.\n{why}");
+                tell(&heading, &Said::Stopped(&why))
+            }
+        }
+    }
+
+    /// `upload-plugin-cancel-overwrite` and `upload-theme-cancel-overwrite`:
+    /// what waits removed, then the screen the upload came from.
+    fn cancel(&self, admin: &Admin, asked: &Asked, kind: Kind) -> Response {
+        let (gate, back) = match kind {
+            Kind::Plugin => (
+                (
+                    "upload_plugins",
+                    "plugin-upload-cancel-overwrite",
+                    NOT_ALLOWED,
+                ),
+                "plugin-install.php",
+            ),
+            Kind::Theme => (
+                (updates(kind), "theme-upload-cancel-overwrite", NO_THEMES),
+                "themes.php",
+            ),
+        };
+        if let Some(refusal) = unchecked(admin, asked, gate) {
+            return refusal;
+        }
+        browser::discard(&self.install.home, admin.user.id);
+        served(admin, Answer::Redirect(admin.admin_url(back)))
+    }
+}
+
+/// Refuses a theme whose package names another parent than the installed one:
+/// the option `template` keeps the parent it was activated with.
+fn same_parent(old: &Installed, new: &Hyx) -> Result<(), String> {
+    let parent = |style: &[u8]| file_data(style, "Template");
+    let theirs = new.file(STYLE).unwrap_or_default();
+    if old.manifest.kind == Kind::Theme && parent(&style_of(old)) != parent(theirs) {
+        return Err(format!(
+            "{} {} has another parent theme, so it is installed only on the server",
+            new.manifest.id, new.manifest.version
+        ));
+    }
+    Ok(())
+}
+
+/// The file of a theme's headers.
+const STYLE: &str = "public/style.css";
+
+/// The headers of the installed theme `old`, empty for a plugin.
+fn style_of(old: &Installed) -> Vec<u8> {
+    read_at_most(&old.folder.join(STYLE), HEADER_BYTES as u64).unwrap_or_default()
+}
+
+/// The name, version and author of an extension: a theme's headers name it,
+/// its manifest a plugin. The version is always the manifest's, which counts.
+fn compared(manifest: &Manifest, style: &[u8]) -> Compared {
+    let header = |name| String::from_utf8_lossy(&file_data(style, name)).into_owned();
+    let (name, author) = match manifest.kind {
+        Kind::Plugin => (manifest.name.clone(), manifest.author.clone()),
+        Kind::Theme => (header("Theme Name"), header("Author")),
+    };
+    [name, manifest.version.clone(), author]
+}
+
+/// The tables the extensions run with, read before an update.
+fn granted(site: &Site) -> BTreeMap<String, Option<hyscribe_ext::Tables>> {
+    let runtime = site.extensions.as_deref();
+    let granted = runtime.map(|runtime| hyscribe_ext::installed::granted_tables(runtime.plugins()));
+    granted.unwrap_or_default()
+}
+
+/// What follows an update of `id`: the kept pages dropped, as the new files
+/// may print others, and the database accounts settled, or why not.
+fn settled(
+    site: &Site,
+    before: &BTreeMap<String, Option<hyscribe_ext::Tables>>,
+    id: &str,
+) -> Result<(), String> {
+    if let Some(cache) = &site.page_cache {
+        cache.purge();
+    }
+    let failed = Handle::current().block_on(settle_accounts(site, before));
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{}\nRun hyscribe plugin update {id} on the server to settle them.",
+        failed.join("\n")
+    ))
+}
+
 /// `update.php?action=upgrade-plugin`: the registry's newer version of an
 /// extension, asked for with the password on a GET and made, by the same
 /// code as `hyscribe plugin update <id>`, on the POST that gives it. That
@@ -407,27 +639,22 @@ fn upgrade(
         return stop(UNREACHED, &heading);
     };
     let ids = [manifest.id.clone()];
-    let before = runtime.map(|runtime| hyscribe_ext::installed::granted_tables(runtime.plugins()));
-    let before = before.unwrap_or_default();
+    let before = granted(admin.site);
     let which = hyscribe_registry::install::Update::Ids(&ids);
     let allow = hyscribe_registry::install::Allow::default();
     let done = Handle::current().block_on(hyscribe_registry::install::update(
         remote, home, which, allow,
     ));
     match done {
-        Ok((text, false)) => {
-            let failed = Handle::current().block_on(settle_accounts(admin.site, &before));
-            if failed.is_empty() {
-                let said = Said::Updated(&text);
-                return page(admin, request, (Came::Update, &heading), &said);
-            }
-            let why = format!(
-                "{text}\n{}\nRun hyscribe plugin update {} on the server to settle them.",
-                failed.join("\n"),
-                manifest.id
-            );
-            stop(&why, &heading)
-        }
+        Ok((text, false)) => match settled(admin.site, &before, &manifest.id) {
+            Ok(()) => page(
+                admin,
+                request,
+                (Came::Update, &heading),
+                &Said::Updated(&text),
+            ),
+            Err(why) => stop(&format!("{text}\n{why}"), &heading),
+        },
         Ok((text, true)) => stop(&text, &heading),
         Err(why) => stop(&why, &heading),
     }
@@ -501,6 +728,19 @@ fn shown_staged(
                 asks: staged.asks,
                 sha256: staged.sha256,
             };
+            if let Some(old) = &staged.over {
+                let versions = (
+                    compared(&old.manifest, &style_of(old)),
+                    compared(&staged.manifest, &staged.style),
+                );
+                let replacing = Replacing { waiting, versions };
+                return page(
+                    admin,
+                    request,
+                    (came, &heading),
+                    &Said::Replacing(&replacing),
+                );
+            }
             page(admin, request, (came, &heading), &Said::Waiting(&waiting))
         }
         Err(why) => page(admin, request, (came, named), &Said::Stopped(&why)),

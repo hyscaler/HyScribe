@@ -8,7 +8,10 @@
 use hyscribe_db::Write;
 use hyscribe_render::formatting::normalize_whitespace;
 
-use super::{Context, Error, PostArgs, Result, existing, hooks, insert, update_args};
+use super::{
+    Context, Error, PostArgs, PostType, Result, existing, hooks, insert, prepare, store,
+    update_args,
+};
 use crate::options::{Meta, add_metadata, get_metadata};
 
 /// The revisioned fields an autosave request gives: `post_title`,
@@ -90,19 +93,24 @@ async fn locked(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
 /// `change` without a revision, for its author's draft no one else holds;
 /// else the user's autosave (`create_post_autosave()`) with the `fields`
 /// given. The ID of what was written, or of the autosave left as it was.
+/// The post's type is described by `registered` where an extension
+/// registered it.
 pub async fn wp_create_post_autosave(
     write: &mut Write<'_>,
     ctx: &Context,
     id: u64,
     fields: &Revisioned,
     change: &dyn Fn(&mut PostArgs),
+    registered: Option<&PostType>,
 ) -> Result<u64> {
     let post = existing(write, id).await?;
     let draft = matches!(post.status.as_str(), "draft" | "auto-draft");
     if draft && post.author == ctx.user && !locked(write, ctx, id).await? {
         let args = update_args(write, ctx, id, change).await?;
         // `wp_save_post_revision()` does nothing while `DOING_AUTOSAVE`.
-        return insert(write, ctx, args, None).await.map(|(id, ..)| id);
+        let prepared = prepare(write, ctx, args, None, registered).await?;
+        let stored = store(write, ctx, prepared, (&[], true)).await;
+        return stored.map(|(id, ..)| id);
     }
     let different = fields.fields().iter().any(|(value, of)| {
         value

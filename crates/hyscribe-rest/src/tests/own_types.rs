@@ -1228,7 +1228,8 @@ fn a_request_reads_the_registrations_once() {
     for route in routes {
         let before = reads();
         assert_eq!(ask(&site, "administrator", "GET", route).status, 200);
-        assert_eq!(reads() - before, 1, "{route}");
+        // One more is `within()`'s, which makes the request's dispatcher.
+        assert_eq!(reads() - before, 2, "{route}");
     }
 }
 
@@ -1401,4 +1402,318 @@ fn own_types_answer_as_php() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// The default install with `reference/rest/own-posts.sql`, the
+/// administrator holding `caps` as well.
+fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracle {
+    let mut content =
+        content::default_install_with(include_str!("../../../../reference/rest/own-posts.sql"));
+    let caps = std::iter::once("administrator")
+        .chain(caps.iter().copied())
+        .map(|cap| (Key::String(cap.as_bytes().to_vec()), Value::Bool(true)))
+        .collect();
+    content
+        .usermeta
+        .retain(|(user, name, _)| !(*user == 1 && name == "wp_capabilities"));
+    content
+        .usermeta
+        .push((1, "wp_capabilities".into(), encode(&Value::Array(caps))));
+    Oracle {
+        registered,
+        metas: own_meta(),
+        ..Oracle::over(Box::leak(Box::new(content)), pretty)
+    }
+}
+
+/// The post meta of `reference/rest/own-posts.php`.
+fn own_meta() -> Vec<crate::RegisteredMeta> {
+    let meta = |subtype: &str, key: &str, args: &str| crate::RegisteredMeta {
+        subtype: subtype.into(),
+        key: key.into(),
+        args: json(args),
+    };
+    let shown = r#""show_in_rest":true"#;
+    vec![
+        meta(
+            "ext_ticket",
+            "ext_priority",
+            &format!(r#"{{"type":"string","single":true,{shown}}}"#),
+        ),
+        meta(
+            "ext_note",
+            "ext_priority",
+            &format!(r#"{{"type":"string","single":true,{shown}}}"#),
+        ),
+        meta(
+            "ext_ticket",
+            "ext_labels",
+            &format!(r#"{{"type":"string","single":false,{shown}}}"#),
+        ),
+        meta(
+            "ext_ticket",
+            "ext_count",
+            &format!(r#"{{"type":"integer","single":true,"default":3,{shown}}}"#),
+        ),
+        meta(
+            "ext_ticket",
+            "_ext_secret",
+            &format!(r#"{{"type":"string","single":true,{shown}}}"#),
+        ),
+        meta(
+            "ext_ticket",
+            "ext_unshown",
+            r#"{"type":"string","single":true}"#,
+        ),
+    ]
+}
+
+/// The post types of `reference/rest/own-posts.php` on `wp/v2/<rest_base>`
+/// answer as PHP does for a visitor and each role: the reads of items.
+#[test]
+fn own_posts_answer_as_php() {
+    let golden = include_str!("../../tests/golden/own-posts.tsv");
+    let cases = rest_cases(golden);
+    assert_eq!(cases.len(), 6 * 50);
+    let registered = vec![
+        taxonomy(
+            "ext_ticket_kind",
+            &["ext_ticket"],
+            r#"{"show_in_rest":true,"labels":{"name":"Kinds","singular_name":"Kind"},"capabilities":{"assign_terms":"ext_none_cap"}}"#,
+        ),
+        post_type(
+            "ext_ticket",
+            r#"{"labels":{"name":"Tickets","singular_name":"Ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments","thumbnail"],"taxonomies":["ext_ticket_kind"]}"#,
+        ),
+        post_type(
+            "ext_note",
+            r#"{"public":true,"show_in_rest":true,"supports":["title"]}"#,
+        ),
+        post_type(
+            "ext_fields",
+            r#"{"public":true,"show_in_rest":true,"supports":["title","custom-fields"]}"#,
+        ),
+        post_type(
+            "ext_private",
+            r#"{"public":false,"show_ui":true,"show_in_rest":true,"supports":["title"]}"#,
+        ),
+        post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#),
+    ];
+    let caps = [
+        "edit_tickets",
+        "edit_others_tickets",
+        "delete_tickets",
+        "publish_tickets",
+        "read_private_tickets",
+        "delete_private_tickets",
+        "delete_published_tickets",
+        "delete_others_tickets",
+        "edit_private_tickets",
+        "edit_published_tickets",
+    ];
+    let over = |pretty| posts_site(registered.clone(), &caps, pretty);
+    let sites = (over(false), over(true));
+    let types: Vec<hyscribe_render::types::PostType> = registered
+        .iter()
+        .filter_map(|item| match item {
+            Registered::PostType { name, args } => {
+                Some(hyscribe_render::types::PostType::registered(name, args))
+            }
+            Registered::Taxonomy { .. } => None,
+        })
+        .collect();
+    super::site::OWN_TYPES.set(Box::leak(types.into_boxed_slice()));
+    let taxonomies: Vec<hyscribe_render::types::Taxonomy> = registered
+        .iter()
+        .filter_map(|item| match item {
+            Registered::Taxonomy {
+                name,
+                object_types,
+                args,
+            } => Some(hyscribe_render::types::Taxonomy::registered(
+                name,
+                object_types,
+                args,
+            )),
+            Registered::PostType { .. } => None,
+        })
+        .collect();
+    super::site::OWN_TAXONOMIES.set(Box::leak(taxonomies.into_boxed_slice()));
+    let mut failures = Vec::new();
+    for case in &cases {
+        let site = if case.flag("pretty") {
+            &sites.1
+        } else {
+            &sites.0
+        };
+        let served = serve_with(site, case);
+        let mut php = case.headers.clone();
+        php.sort();
+        let body = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        if served.status != case.status
+            || rest_headers(&served.headers) != php
+            || served.body != case.body
+        {
+            failures.push(
+                format!(
+                    "{} {} {} {}\n  php {} {}\n  our {} {}",
+                    case.who,
+                    case.method,
+                    case.target,
+                    case.flags,
+                    case.status,
+                    body(&case.body),
+                    served.status,
+                    body(&served.body)
+                ) + &format!(
+                    "\n  headers {php:?}\n  ours {:?}",
+                    rest_headers(&served.headers)
+                ),
+            );
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} differ\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// Embedding the terms of an extension's taxonomy is not ported: PHP's
+/// answer would hold them, so the request answers 501, not a 404 inside.
+#[test]
+fn embedding_own_terms_is_not_ported() {
+    let site = posts_site(
+        vec![
+            taxonomy(
+                "ext_ticket_kind",
+                &["ext_ticket"],
+                r#"{"show_in_rest":true}"#,
+            ),
+            post_type(
+                "ext_ticket",
+                r#"{"public":true,"show_in_rest":true,"taxonomies":["ext_ticket_kind"],"supports":["title"]}"#,
+            ),
+        ],
+        &[],
+        false,
+    );
+    let served = ask(
+        &site,
+        "visitor",
+        "GET",
+        "/?rest_route=/wp/v2/ext_ticket&_embed",
+    );
+    assert_eq!(served.status, 501);
+    let served = ask(&site, "visitor", "GET", "/?rest_route=/wp/v2/ext_ticket");
+    assert_eq!(served.status, 200);
+}
+
+/// A `rest_base` with a slash is the type's, not core posts', and a type
+/// registered under another base answers its own route only.
+#[test]
+fn a_base_with_a_slash_is_served_as_its_type() {
+    let ticket = |base: &str| {
+        let args = format!(
+            r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}","supports":["title"]}}"#
+        );
+        posts_site(vec![post_type("ext_ticket", &args)], &[], false)
+    };
+    let site = ticket("shop/orders");
+    let (status, body) = get(&site, "visitor", "/?rest_route=/wp/v2/shop/orders/9801");
+    assert_eq!(status, 200);
+    assert_eq!(body.get_str("type"), Some(&text("ext_ticket")));
+    let (status, body) = get(&site, "visitor", "/?rest_route=/wp/v2/shop/orders");
+    assert_eq!(status, 200);
+    assert_eq!(body.as_array().unwrap().len(), 2);
+    let (status, _) = get(&site, "visitor", "/?rest_route=/wp/v2/shop");
+    assert_eq!(status, 404);
+    // The registration changes between requests: the old base is gone.
+    let other = ticket("tickets");
+    let (status, _) = get(&other, "visitor", "/?rest_route=/wp/v2/shop/orders/9801");
+    assert_eq!(status, 404);
+    let (status, body) = get(&other, "visitor", "/?rest_route=/wp/v2/tickets/9801");
+    assert_eq!(status, 200);
+    assert_eq!(body.get_str("type"), Some(&text("ext_ticket")));
+}
+
+/// A registration is kept once: the same fields give the same type, other
+/// fields of the same name another.
+#[test]
+fn a_registration_is_kept_once() {
+    use crate::posts::Own;
+    let fields = json(r#"{"rest_base":"kept-once","supports":{"title":true}}"#);
+    let other = json(r#"{"rest_base":"kept-twice","supports":{"title":true}}"#);
+    let first = Own::of("ext_kept", &fields, Vec::new());
+    assert!(std::ptr::eq(
+        first,
+        Own::of("ext_kept", &fields, Vec::new())
+    ));
+    assert!(!std::ptr::eq(
+        first,
+        Own::of("ext_kept", &other, Vec::new())
+    ));
+    assert!(!std::ptr::eq(
+        first,
+        Own::of("ext_other", &fields, Vec::new())
+    ));
+}
+
+/// A type under another namespace is not served on `wp/v2`.
+#[test]
+fn a_type_of_another_namespace_is_not_on_wp_v2() {
+    let site = posts_site(
+        vec![post_type(
+            "ext_ticket",
+            r#"{"public":true,"show_in_rest":true,"rest_namespace":"shop/v1","rest_base":"orders","supports":["title"]}"#,
+        )],
+        &[],
+        false,
+    );
+    for route in ["/wp/v2/orders", "/wp/v2/orders/9801", "/wp/v2/ext_ticket"] {
+        let (status, _) = get(&site, "visitor", &format!("/?rest_route={route}"));
+        assert_eq!(status, 404, "{route}");
+    }
+}
+
+/// The types a request reads are its own site's: the next request on the
+/// thread, of a site with other registrations or none, never sees them,
+/// also after a panic, and a type under a route core serves does not take
+/// it over.
+#[test]
+fn a_request_never_sees_the_registrations_of_the_one_before() {
+    let ticket = |base: &str| {
+        let args = format!(
+            r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}","supports":["title"]}}"#
+        );
+        posts_site(vec![post_type("ext_ticket", &args)], &[], false)
+    };
+    let route = |base: &str| format!("/?rest_route=/wp/v2/{base}/9801");
+    let with = ticket("tickets");
+    assert_eq!(get(&with, "visitor", &route("tickets")).0, 200);
+    // A site with none.
+    let none = posts_site(Vec::new(), &[], false);
+    assert_eq!(get(&none, "visitor", &route("tickets")).0, 404);
+    // Another base.
+    let other = ticket("orders");
+    assert_eq!(get(&other, "visitor", &route("tickets")).0, 404);
+    assert_eq!(get(&other, "visitor", &route("orders")).0, 200);
+    // After a panic in the middle of a request.
+    let panicked = std::panic::catch_unwind(|| {
+        let site = ticket("tickets");
+        let _ = ask(&site, "visitor", "GET", &route("tickets"));
+        panic!("a request that fails");
+    });
+    assert!(panicked.is_err());
+    assert_eq!(get(&none, "visitor", &route("tickets")).0, 404);
+    // An early refusal before any route is read.
+    let refused = ask(&with, "visitor", "POST", &route("tickets"));
+    assert_eq!(refused.status, 401);
+    assert_eq!(get(&none, "visitor", &route("tickets")).0, 404);
+    // A type on core's `posts` route leaves core's controller alone.
+    let posts = ticket("posts");
+    let (status, body) = get(&posts, "visitor", "/?rest_route=/wp/v2/posts/1");
+    assert_eq!(status, 200);
+    assert_eq!(body.get_str("type"), Some(&text("post")));
 }

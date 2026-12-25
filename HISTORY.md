@@ -56,6 +56,41 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Issues 111, 112 and 113: `register_default_headers()`, random header images, `get_header_video_settings()` with the video's script, several taxonomies and every `fields` value of `wp_get_object_terms()`, the text and filters of the adjacent image links, and the array form of `get_post_gallery()` answer as WordPress 7.2 does. They are called by name through the `template` interface, so the SDK does not change
 - Decided: `wp_get_current_commenter()` stays refused to extensions, as it reads personal data from WordPress's own comment cookies. A random header, a header's text and sizes and a gallery's addresses leave out an image the visitor may not see, where PHP does not check
 
+## 2026-12-25: An upload replaces an installed plugin or theme
+
+- With `EXTENSION_BROWSER_INSTALL=on`, a signed package of something already installed gets WordPress's "This plugin is already installed" comparison (and the theme's), then replaces it once the administrator confirms with their password. The Themes screen links to the form that takes a theme's package
+- Stricter than WordPress: only a later version, only from who signed the installed one, never one that would stop what runs or that names another parent theme (ADR 0024's 2026-12-25 amendment)
+- A replacement and a registry update made from the browser drop the page cache
+
+## 2026-12-25: A visitor's orderby and order
+
+- The public query vars `orderby` and `order` sort the main query of the home, category, date, author and search lists as `WP_Query` reads them: only the names `parse_orderby()` allows reach the SQL, a list of them sorts in the order sent (each once, at most 16), `orderby[title]=asc` takes a direction per key, and `order=asc` alone sorts the date order the other way. An author archive takes both vars, which it answered 404 with. A sorted list is never kept by the page cache. Recorded against PHP in `reference/theme-tags/ordering.list`. Left different: `orderby=none` and an `orderby` array with no allowed key (PHP leaves the database's order, which its plan chooses), and `RAND(n)` (the sequence follows the rows the plan scans), and `/index.php?paged=1`, which PHP serves where HyScribe redirects.
+
+## 2026-12-25: Page links under index.php permalinks
+
+- A classic theme's `paginate_links()`, `the_posts_pagination()` and `paginate_comments_links()` are served on a site whose permalinks start with `/index.php/`, as PHP prints them: past the first page the numbers go through `index.php/` unless the first page's address has it already, the first page of the home is the bare home URL, and the request's query is kept on each link. Recorded against PHP on the home, a category, a search, a date archive and paged comments with `/index.php/%postname%/` and `/index.php/%year%/%monthnum%/%postname%/` (`reference/theme-tags/paging.list`).
+
+## 2026-12-25: Writes of an extension's post types over REST
+
+- The posts of a type an extension registers with `show_in_rest` are created, changed, trashed, deleted and autosaved over REST, and their revisions read, by the controller of posts and pages. Each check follows the type's own `capability_type` and `map_meta_cap`: the goldens recorded from PHP hold an editor with none of the type's capabilities, a user with only those, and an author on their own and others' posts, and are replayed over the whole site with the test extension running.
+- Scheduling such a post answers 501, as cron does not publish an extension's types yet and the post would never appear.
+
+## 2026-12-25: Reads of an extension's post types
+
+- The meta an extension registers for its type with `show_in_rest` is shown in `meta` as PHP shows it: in registration order, cast to its type, the default where unset, a list when not single. A request takes its registrations afresh and never a previous request's on the same thread.
+
+- The registration of a post type an extension makes with `show_in_rest` is carried beside the type enum of the posts controller, so its reads follow the controller's code for posts and pages rather than a copy of it. Replayed goldens recorded from PHP with a stand-in plugin cover a visitor and each role.
+- A request that would embed the terms of an extension's taxonomy answers 501, as that taxonomy's terms route is not served yet.
+
+## 2026-12-25: The meta box form is withheld from the first hook on
+
+- The editor's `meta-box-loader` save withheld its form from extensions without an `[admin] meta_boxes` grant for the post's type only once the save began, so an `admin_init` callback read it before. The type is now read from the stored post before any hook runs; a form for a post that does not exist reaches no extension. A deliberate difference from PHP, where every plugin reads `$_POST` (ADR 0041, corrected)
+
+## 2026-12-25: The capabilities of an extension's post types hold everywhere
+
+- Loading a user's capabilities registers the post types of the request's extensions itself, so no caller can leave it out. Before, only hs-admin's screens and saves did, and a check made elsewhere (an extension's `auth::can`, its reads and status changes, the front end's private view) read a type with its own capabilities as one with a post's. Recorded against PHP in `reference/own-caps`
+- A post in the trash is checked by the status it was trashed from, as `map_meta_cap()` checks it, on the front end and in the login's reads too
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

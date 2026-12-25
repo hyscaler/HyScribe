@@ -696,7 +696,7 @@ fn users_are_read_through_the_site_reads() {
 /// The sample slug of a post whose title makes a number is the suffix
 /// `wp_unique_post_slug()` gave the saved post so the link reads no date
 /// archive, unless the post already answers to the number itself. A page's
-/// slug goes through no such check, and the link keeps its token.
+/// number always gets it, and the link keeps its token.
 #[test]
 fn numeric_sample_slugs_keep_their_suffix() {
     let oracle = Oracle {
@@ -738,9 +738,12 @@ fn numeric_sample_slugs_keep_their_suffix() {
     assert_eq!(slug(&post("1169", "1169-2", "post")), b"1169-2");
     // The post already answers to the number, so nothing changes.
     assert_eq!(slug(&post("1169", "1169", "post")), b"1169");
-    // A page's number only reads as a page number, which the check of
-    // a date archive leaves out.
-    assert_eq!(slug(&post("1169", "1169-2", "page")), b"1169");
+    // A page's number would read as a page of its parent, with the
+    // pagination base too, whatever the page answers to.
+    assert_eq!(slug(&post("1169", "1169", "page")), b"1169-2");
+    assert_eq!(slug(&post("page12", "other", "page")), b"page12-2");
+    assert_eq!(slug(&post("page", "other", "page")), b"page");
+    assert_eq!(slug(&post("page12", "other", "post")), b"page12");
     // A page's link keeps its token, under the ancestors' path it has.
     let page = crate::posts::prepare::sample_permalink(&context, &post("About", "about", "page")).0;
     assert_eq!(page, b"http://127.0.0.1:8081/%pagename%/");

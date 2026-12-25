@@ -13,7 +13,7 @@ use hyscribe_phpser::{Key, Maybe, Value, isset, json_decode, lookup, maybe_unser
 const REGISTRY: &[u8] = include_bytes!("../../../wordpress/wp-includes/capabilities.json");
 
 /// The capabilities that would change code or files on the server.
-const FILE_MODS: [&str; 16] = [
+const FILE_MODS: [&str; 17] = [
     "edit_files",
     "edit_plugins",
     "edit_themes",
@@ -23,6 +23,7 @@ const FILE_MODS: [&str; 16] = [
     "install_plugins",
     "upload_plugins",
     "update_themes",
+    "update_extension_themes",
     "delete_themes",
     "install_themes",
     "upload_themes",
@@ -62,6 +63,25 @@ pub struct OwnCaps {
 }
 
 impl OwnCaps {
+    /// `(object) array_merge( $defaults, $args['capabilities'] )`, as
+    /// `WP_Taxonomy::set_props()` makes them of `register_taxonomy()`'s.
+    pub fn registered(args: &Value) -> OwnCaps {
+        let given = args.get_str("capabilities");
+        let cap = |key: &str, default: &str| {
+            let given = given.and_then(|caps| caps.get_str(key));
+            given.filter(|cap| isset(Some(cap))).map_or_else(
+                || default.into(),
+                |cap| String::from_utf8_lossy(&cap.to_php_string()).into_owned(),
+            )
+        };
+        OwnCaps {
+            manage_terms: cap("manage_terms", "manage_categories"),
+            edit_terms: cap("edit_terms", "manage_categories"),
+            delete_terms: cap("delete_terms", "manage_categories"),
+            assign_terms: cap("assign_terms", "edit_posts"),
+        }
+    }
+
     /// The capability `name` (`manage_terms` and so on), empty for another.
     pub fn get(&self, name: &str) -> &str {
         match name {
@@ -76,11 +96,6 @@ impl OwnCaps {
 
 /// The site data capability checks read.
 pub trait CapabilityData {
-    /// The capabilities of the taxonomy `taxonomy` when an extension
-    /// registered it, else `None`.
-    fn own_taxonomy_caps(&self, _taxonomy: &str) -> Option<OwnCaps> {
-        None
-    }
     /// `get_option( $name )`, as stored.
     fn option(&self, name: &str) -> Option<Vec<u8>>;
     /// `get_user_meta( $user_id, $key, true )`, as stored.
@@ -263,14 +278,18 @@ pub fn taxonomy_cap(taxonomy: &str, name: &str) -> Option<String> {
     Some(tax.name(name))
 }
 
+/// The capabilities of the taxonomy `taxonomy` when an extension of the
+/// request registered it, else `None`.
+pub fn own_taxonomy_caps(taxonomy: &str) -> Option<OwnCaps> {
+    let own = hyscribe_model::hooks::taxonomies();
+    let (_, args) = own.into_iter().find(|(name, _)| name == taxonomy)?;
+    Some(OwnCaps::registered(&args))
+}
+
 /// [`taxonomy_cap`] for a taxonomy core registers or an extension did.
-pub fn taxonomy_cap_of(
-    data: &(impl CapabilityData + ?Sized),
-    taxonomy: &str,
-    name: &str,
-) -> Option<String> {
+pub fn taxonomy_cap_of(taxonomy: &str, name: &str) -> Option<String> {
     taxonomy_cap(taxonomy, name).or_else(|| {
-        let own = data.own_taxonomy_caps(taxonomy)?;
+        let own = own_taxonomy_caps(taxonomy)?;
         Some(own.get(name).to_string())
     })
 }
@@ -320,7 +339,9 @@ pub struct User {
 
 impl User {
     /// `new WP_User( $id )`: its `{prefix}capabilities`, roles first, then
-    /// its own capabilities over them. No user has none.
+    /// its own capabilities over them. No user has none. It knows the post
+    /// types the request's extensions registered, so no check of theirs
+    /// falls to core's capabilities.
     pub fn load(data: &dyn CapabilityData, prefix: &str, id: u64) -> User {
         if id == 0 || !data.user_exists(id) {
             return User::default();
@@ -343,11 +364,15 @@ impl User {
             merge(&mut allcaps, granted);
         }
         merge(&mut allcaps, &caps);
-        User {
+        let mut user = User {
             id,
             allcaps,
             ..User::default()
+        };
+        for (name, args) in hyscribe_model::hooks::post_types() {
+            user.register_post_type(&name, TypeCaps::registered(&args));
         }
+        user
     }
 
     /// Keep the request's post types and their meta capability aliases
@@ -500,9 +525,11 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
         "install_plugins" | "upload_plugins" => Some("install_plugins"),
         "delete_plugins" => Some("delete_plugins"),
         "delete_themes" => Some("delete_themes"),
-        // HyScribe's own: updating an extension from hs-admin, which
-        // `update_plugins` (the Updates screens) never stands for.
+        // HyScribe's own: updating an extension or a theme from hs-admin,
+        // which `update_plugins` and `update_themes` (the Updates screens)
+        // never stand for.
         "update_extensions" => Some("install_plugins"),
+        "update_extension_themes" => Some("update_themes"),
         _ => None,
     };
     if let Some(primitive) = browser.filter(|_| data.constant("EXTENSION_BROWSER_INSTALL")) {
@@ -673,7 +700,7 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
             let Some(taxonomy) = taxonomy else {
                 return deny();
             };
-            let Some(tax_cap) = taxonomy_cap_of(data, &taxonomy, &format!("{cap}s")) else {
+            let Some(tax_cap) = taxonomy_cap_of(&taxonomy, &format!("{cap}s")) else {
                 return deny();
             };
             // A registered term capability cannot recursively name a term check.

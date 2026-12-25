@@ -438,14 +438,14 @@ async fn act(
             }
             "post-update-quiet" => {
                 let change = |args: &mut PostArgs| args.title = b"Quiet".to_vec();
-                let (id, before) = wp_update_post_quietly(write, ctx, 1, &change)
+                let (id, before) = wp_update_post_quietly(write, ctx, 1, &change, None)
                     .await
                     .map_err(boxed)?;
                 let value = Value::String(b"v".to_vec());
                 update_metadata(write, Meta::Post, id, "_ext", &value, &Value::Null)
                     .await
                     .map_err(boxed)?;
-                wp_after_insert_post(write, ctx, id, &before).await
+                wp_after_insert_post(write, ctx, (id, &before), None).await
             }
             "post-publish-draft" => {
                 let change = |args: &mut PostArgs| args.status = "publish".into();

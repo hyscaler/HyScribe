@@ -140,6 +140,10 @@ pub trait Site {
     fn post_meta(&self, post: u64, key: &str) -> Option<Vec<u8>> {
         self.reads().post_meta(post, key)
     }
+    /// `get_post_meta( $post, $key, false )`: every value, in stored order.
+    fn post_meta_all(&self, post: u64, key: &str) -> Vec<Vec<u8>> {
+        self.reads().post_meta_all(post, key)
+    }
     /// The IDs of the revisions of `post`, newest first.
     fn revisions(&self, post: u64) -> Vec<u64>;
     /// Whether the public users endpoint answers visitors as WordPress
@@ -194,6 +198,22 @@ pub trait Site {
     fn registered(&self) -> Vec<Registered> {
         vec![]
     }
+    /// The post meta keys the active extensions registered with
+    /// `register_meta()`, in the order registered.
+    fn registered_meta(&self) -> Vec<RegisteredMeta> {
+        vec![]
+    }
+}
+
+/// `register_meta( 'post', $key, $args )`, as an extension made it.
+#[derive(Clone, Debug)]
+pub struct RegisteredMeta {
+    /// `object_subtype`, empty for every post type.
+    pub subtype: String,
+    /// `$meta_key`.
+    pub key: String,
+    /// `$args`, decoded.
+    pub args: Value,
 }
 
 /// A post type or taxonomy an extension registered, as
@@ -1185,7 +1205,8 @@ pub(crate) fn self_link_with(
 /// `get`: the methods allowed, as `rest_send_allow_header()` gives them,
 /// when the route is ported, its parameters valid and it allows any.
 fn core_hints(context: &Context, route: &[u8], get: Vec<(Key, Value)>) -> Option<Value> {
-    let matched = routes::match_request("GET", route)?;
+    let matched =
+        routes::match_request("GET", route).or_else(|| posts::own_match(context, "GET", route))?;
     let (permissions, endpoint) = ported(&matched)?;
     let mut params = Params {
         route: matched.regex,
@@ -1225,10 +1246,16 @@ fn dispatch(
     resumed: Option<(Pending, Outcome)>,
 ) -> Result<Response, Halt> {
     params.method = method.to_string();
+    // The registrations of this request, never a previous one's.
+    posts::own_kinds(context);
     if method == "OPTIONS" {
         // `rest_handle_options_request()`: the description of the first
         // route matched, with its URL parameters unchecked.
         let Some(matched) = routes::described(route) else {
+            // The schema of an extension's type is not described.
+            if posts::own_match(context, "GET", route).is_some() {
+                return Err(Halt::NotPorted);
+            }
             if let Some(described) = plugins::options(context, route, &params) {
                 return described;
             }
@@ -1257,7 +1284,9 @@ fn dispatch(
             &params,
         ));
     }
-    let Some(matched) = routes::match_request(method, route) else {
+    let found =
+        routes::match_request(method, route).or_else(|| posts::own_match(context, method, route));
+    let Some(matched) = found else {
         // The extensions' routes, after core's (ADR 0022).
         if let Some(answered) = plugins::dispatch(context, (method, route), (params, refused)) {
             return answered;

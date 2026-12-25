@@ -49,7 +49,7 @@ use hyscribe_admin::users::{
     DeleteArgs, ListedUser, UserArgs, UserQuery, UsersSite, delete_users, user_order, users,
 };
 use hyscribe_admin::widgets::{WidgetsSite, classic_screen, widgets};
-use hyscribe_auth::caps::{CapPost, CapabilityData, OwnCaps, User as Capabilities, roles_with};
+use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_with};
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
 use hyscribe_phpser::{
@@ -326,7 +326,7 @@ impl<'a> Admin<'a> {
     /// logging them in for the extensions.
     fn reading(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
         let caps = Capabilities::load(reads, site.db.prefix(), user.id);
-        let mut admin = Admin {
+        Admin {
             caps,
             reads,
             site,
@@ -351,11 +351,7 @@ impl<'a> Admin<'a> {
             shared: None,
             again: None,
             form_shown: true,
-        };
-        for kind in admin.own_types() {
-            admin.caps.register_post_type(&kind.name, kind.caps);
         }
-        admin
     }
 
     /// Each user's `{prefix}capabilities`, by user ID.
@@ -460,17 +456,6 @@ impl<'a> Admin<'a> {
 
 /// The admin's capability checks, with the posts and comments they name.
 impl CapabilityData for Admin<'_> {
-    fn own_taxonomy_caps(&self, taxonomy: &str) -> Option<OwnCaps> {
-        let screen = MenuUser::own_taxonomies(self)
-            .into_iter()
-            .find(|screen| screen.name == taxonomy)?;
-        Some(OwnCaps {
-            manage_terms: screen.manage_terms,
-            edit_terms: screen.edit_terms,
-            delete_terms: screen.delete_terms,
-            assign_terms: screen.assign_terms,
-        })
-    }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         CapabilityData::option(self.reads, name)
     }
@@ -3120,6 +3105,23 @@ fn ajax_answer(
     refused(reads.public(), refusal)
 }
 
+/// The type of the post whose meta box fields the request saves, as the
+/// editor's `meta-box-loader` form does: empty when there is no such post,
+/// so that no extension reads the form.
+fn meta_box_save(reads: &LoginReads<'_>, asking: &Asking) -> Option<String> {
+    let query = asking.uri.query().unwrap_or_default();
+    let get = parse_str(query.as_bytes());
+    let saves = asking.post
+        && asking.uri.path() == "/hs-admin/post"
+        && get.get_str("meta-box-loader").is_some();
+    saves.then(|| {
+        let form = asking.form.and_then(Value::as_array).unwrap_or_default();
+        let id = saves::id_of(lookup(form, "post_ID"));
+        let post = reads.reads.wait(reads.site.db.post(id));
+        post.map(|post| post.post_type).unwrap_or_default()
+    })
+}
+
 fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Response {
     let site: &Site = shared;
     let (uri, headers, post) = (asking.uri, asking.headers, asking.post);
@@ -3144,6 +3146,10 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
             Some((files, uploads)) => (files.clone(), uploads.clone()),
             None => (Value::Array(Vec::new()), Vec::new()),
         };
+        // Before the first hook of the request that can read the form.
+        if let Some(post_type) = meta_box_save(&reads, asking) {
+            running.request.saving_meta_boxes(&post_type);
+        }
         let mut globals = crate::extensions::globals(site, held, (uri, form), files);
         let passwords = crate::extensions::admin_passwords(asking.uri.path());
         crate::extensions::withhold(&mut globals, passwords);

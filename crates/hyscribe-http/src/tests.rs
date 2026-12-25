@@ -2797,6 +2797,76 @@ async fn search_feeds_are_not_sorted_by_relevance() {
     );
 }
 
+/// A visitor's `orderby` and `order` sort the main query as `WP_Query` reads
+/// them: only its known names reach the SQL, a list of them in the order
+/// sent, each once, and an array in its own directions.
+#[tokio::test]
+async fn query_vars_sort_the_main_query() {
+    let site = fixture_site(None).await;
+    let order = |pairs: &[(&str, &str)]| {
+        let query = pairs
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        post_query(&site, &query, false, vec![], false).order
+    };
+    let asked = |orderby: &str, by: &str| order(&[("orderby", orderby), ("order", by)]);
+    assert_eq!(asked("title", ""), [(OrderBy::Title, false)]);
+    assert_eq!(asked("title", "ASC"), [(OrderBy::Title, true)]);
+    assert_eq!(asked("title", "sideways"), [(OrderBy::Title, false)]);
+    assert_eq!(asked("bogus", "asc"), [(OrderBy::Date, true)]);
+    assert_eq!(asked("rand", "asc"), [(OrderBy::Random, true)]);
+    assert_eq!(asked("RAND(5)", "desc"), [(OrderBy::Seeded(5), false)]);
+    assert_eq!(
+        asked("title date title name ID", "asc"),
+        [
+            (OrderBy::Title, true),
+            (OrderBy::Date, true),
+            (OrderBy::Name, true),
+            (OrderBy::Id, true)
+        ]
+    );
+    // A sort does not drop for the search's relevance, and an empty `orderby`
+    // does not take the place of the default.
+    let search = [("s", "a"), ("orderby", "title")];
+    assert_eq!(order(&search), [(OrderBy::Title, false)]);
+    assert_eq!(
+        order(&[("s", "a"), ("orderby", "")]),
+        [(OrderBy::Relevance, false), (OrderBy::Date, false)]
+    );
+    // Without a sort, the direction asked is the date's, after relevance.
+    assert_eq!(order(&[("order", "asc")]), [(OrderBy::Date, true)]);
+    assert!(order(&[("order", "desc")]).is_empty());
+    assert_eq!(
+        order(&[("s", "a"), ("order", "asc")]),
+        [(OrderBy::Relevance, false), (OrderBy::Date, true)]
+    );
+    // At most as many keys as the cap, whatever the query holds.
+    let many = (0..400)
+        .map(|n| format!("rand({n})"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(asked(&many, "").len(), 16);
+    // An array, as `arrays_in_query()` leaves it from `$_GET`.
+    let mut query = HashMap::from([("orderby".to_string(), "x".to_string())]);
+    let get = hyscribe_phpser::parse_str(
+        b"orderby[title]=asc&orderby[date]=DESC&orderby[bogus]=asc&orderby[ID]",
+    );
+    arrays_in_query(&mut query, &get);
+    assert_eq!(
+        post_query(&site, &query, false, vec![], false).order,
+        [
+            (OrderBy::Title, true),
+            (OrderBy::Date, false),
+            (OrderBy::Id, false)
+        ]
+    );
+    // A request cannot set the array itself.
+    let mut query = HashMap::from([(ORDERBY_LIST.to_string(), "date=asc".to_string())]);
+    arrays_in_query(&mut query, &hyscribe_phpser::parse_str(b"orderby=title"));
+    assert!(!query.contains_key(ORDERBY_LIST));
+}
+
 /// A repeated search answers both its page and its count from the object
 /// cache, including when the first page is short enough to give the count.
 #[tokio::test]
@@ -3777,7 +3847,7 @@ async fn pretty_pages_match_php() {
     );
     assert_eq!(redirects.len(), 0, "{}", redirects.join("\n"));
     assert_eq!(attachments, 1);
-    assert_eq!(golden.lines().count(), 917);
+    assert_eq!(golden.lines().count(), 923);
 }
 
 /// A dispatcher turning `wp_enable_random_content_redirect` off.

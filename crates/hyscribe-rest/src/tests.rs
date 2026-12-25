@@ -50,6 +50,8 @@ pub(crate) struct Oracle {
     plugins: Option<&'static dyn Plugins>,
     /// The active extensions' post types and taxonomies, if any.
     registered: Vec<Registered>,
+    /// The post meta keys they registered.
+    metas: Vec<crate::RegisteredMeta>,
     /// How many times the registrations were read.
     registered_reads: std::sync::atomic::AtomicUsize,
 }
@@ -72,6 +74,7 @@ impl Oracle {
             salts: true,
             plugins: None,
             registered: Vec::new(),
+            metas: Vec::new(),
             registered_reads: Default::default(),
         }
     }
@@ -84,6 +87,34 @@ const ROLES: [(&str, u64); 5] = [
     ("contributor", 703),
     ("subscriber", 704),
 ];
+
+/// What `run` gives in a request of `site`'s extensions, whose types its
+/// capability checks read from the request as the host's do.
+fn within<R>(site: &dyn Site, run: impl FnOnce() -> R) -> R {
+    let (mut types, mut taxonomies) = (Vec::new(), Vec::new());
+    for item in site.registered() {
+        match item {
+            Registered::PostType { name, args } => types.push((name, args)),
+            Registered::Taxonomy { name, args, .. } => taxonomies.push((name, args)),
+        }
+    }
+    if types.is_empty() && taxonomies.is_empty() {
+        return run();
+    }
+    hyscribe_model::hooks::scoped(&hyscribe_testkit::hooks::registered(types, taxonomies), run)
+}
+
+fn serve(site: &dyn Site, request: &Request) -> Served {
+    within(site, || crate::serve(site, request))
+}
+
+fn answer(site: &dyn Site, request: &Request) -> Answer {
+    within(site, || crate::answer(site, request))
+}
+
+fn written(site: &dyn Site, request: &Request, pending: Pending, outcome: Outcome) -> Answer {
+    within(site, || crate::written(site, request, pending, outcome))
+}
 
 impl CapabilityData for Oracle {
     fn option(&self, name: &str) -> Option<Vec<u8>> {
@@ -137,6 +168,9 @@ impl Site for Oracle {
         self.registered_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.registered.clone()
+    }
+    fn registered_meta(&self) -> Vec<crate::RegisteredMeta> {
+        self.metas.clone()
     }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         if self.fixture.pretty && name == "permalink_structure" {
@@ -269,7 +303,17 @@ impl Site for Oracle {
     /// under `/%postname%/`.
     fn comment_link(&self, comment: &Comment) -> String {
         let post = Site::post(self, comment.post_id);
+        let own = |post: &Post| {
+            site::OWN_TYPES
+                .get()
+                .iter()
+                .any(|kind| kind.name == post.post_type)
+        };
         let link = post.map_or(String::new(), |post| {
+            if own(&post) {
+                let link = hyscribe_render::permalinks::permalink(&self.fixture, &post);
+                return String::from_utf8_lossy(&link).into_owned();
+            }
             match (self.fixture.pretty, post.post_type.as_str()) {
                 (true, _) => format!("{SITE}/{}/", String::from_utf8_lossy(&post.name)),
                 (false, "page") => format!("{SITE}/?page_id={}", post.id),

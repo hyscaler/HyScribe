@@ -1967,7 +1967,9 @@ fn extension_styles_print_as_their_tags() {
     };
     assert!(printed.starts_with(&tag("a")), "{printed}");
     assert!(
-        printed[tag("a").len()..].starts_with(&tag("b")),
+        printed
+            .get(tag("a").len()..)
+            .is_some_and(|rest| rest.starts_with(&tag("b"))),
         "{printed}"
     );
     assert!(printed.contains("<style id=\"b-inline-css\">"), "{printed}");

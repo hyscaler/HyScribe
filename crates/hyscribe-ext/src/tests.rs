@@ -716,6 +716,10 @@ impl Site for TestSite {
                 Value::Bool(name == "is_home" && !readable("post"))
             }
             ContextCall::Get(name, _) if name == "is_plugin_inactive" => Value::String(vec![0xff]),
+            ContextCall::Get(name, _) if name == "get_post" => {
+                let password = self.option("ext_copied_password").unwrap_or_default();
+                Value::Array(vec![(Key::String("post_password".into()), password)])
+            }
             // A token's HMAC, as hex.
             ContextCall::Get(name, _) if name == "hmac_sha256_salt" => text(&"0a".repeat(32)),
             ContextCall::Get(name, _) if name == "get_the_excerpt" => {
@@ -765,14 +769,19 @@ impl Site for TestSite {
                 fails(&content)?;
                 text(&format!("{content} {}", tags.join(",")))
             }
-            ContextCall::DoShortcode(content) => {
+            ContextCall::DoShortcode(content, _) => {
                 let content = String::from_utf8_lossy(content);
                 fails(&content)?;
+                if content == "busy" {
+                    let began = Instant::now();
+                    while began.elapsed() < Duration::from_millis(20) {}
+                }
                 let Some(shared) = held(&self.nest).as_ref().and_then(std::sync::Weak::upgrade)
                 else {
                     return Ok(text(&format!("done {content}")));
                 };
                 let request = Request(shared);
+                self.note(format!("spent {}", request.0.spent() > Times::default()));
                 let words: Vec<&str> = content.split_whitespace().collect();
                 let mut answers = Vec::new();
                 for (at, word) in words.iter().enumerate() {
@@ -3126,6 +3135,28 @@ fn an_admin_page_s_load_action_dies_or_redirects() -> Result<(), Fault> {
     Ok(())
 }
 
+/// Core's name on a hook an extension fires itself answers no request: an
+/// answer left by it would end the request's other hooks, checks included.
+#[test]
+fn a_load_action_an_extension_fires_answers_nothing() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "die");
+    let request = loaded.request(&site);
+    let load = "load-toplevel_page_hyscribe-test-top";
+    request.filter("ext_refire", text(load), &[]);
+    let why = "answered on load-* or pre_comment_on_post only";
+    let reports = request.reports();
+    let refused =
+        |report: &Report| report.hook == load && format!("{:?}", report.fault).contains(why);
+    assert!(
+        !reports.is_empty() && reports.iter().all(refused),
+        "{reports:?}"
+    );
+    assert_eq!(request.answer(), None);
+    Ok(())
+}
+
 /// A form posted to a page (SDK 0.9) is read in its load action: its own
 /// nonce and the user's capability checked, a note saved with a settings
 /// error the page prints, and a redirect back unless the form stays.
@@ -5178,6 +5209,7 @@ fn an_action_nobody_hooks_counts_for_did_action() -> Result<(), Fault> {
 
 mod admin;
 mod database;
+mod depth;
 mod main_query;
 mod pages;
 mod theme;
@@ -5785,6 +5817,8 @@ fn nested_shortcodes_stop_at_the_fourth_level() -> Result<(), Fault> {
     assert_eq!(answer, Some(text("<u>1 done</u>")));
     assert_eq!(*held(&site.nested), [true, true, true]);
     assert_eq!(request.0.nested_made(), 3);
+    // The outer call still ran when the host was asked.
+    assert!(site.logged().contains(&"spent true".to_owned()));
     assert_eq!(request.reports(), Vec::new());
     Ok(())
 }
@@ -5803,7 +5837,7 @@ fn no_further_instance_is_made_without_nesting() -> Result<(), Fault> {
 
 /// All levels spend the one ledger: tags fanned out over three levels run
 /// as many times as the same tags one after another, and the request's
-/// budget ends them, the extension answering all the same.
+/// budget ends them all, the call that expands them included.
 #[test]
 fn nested_shortcodes_spend_the_requests_budget_together() -> Result<(), Fault> {
     let limits = Limits {
@@ -5826,7 +5860,7 @@ fn nested_shortcodes_spend_the_requests_budget_together() -> Result<(), Fault> {
     let level = "plain ".repeat(20) + "nest ";
     let content = format!("{level}{level}{level}{level}plain");
     let answer = request.shortcode("ext", nest_atts(), text(&content));
-    assert!(answer.is_some());
+    assert_eq!(answer, None);
     let ran = held(&site.nested).iter().filter(|ok| **ok).count();
     // The outer call and every nested one: the same total as one level, give
     // or take the first call of each further instance.

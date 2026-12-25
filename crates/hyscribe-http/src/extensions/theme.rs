@@ -10,12 +10,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
 use hyscribe_ext::{
-    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, CustomizeKind, Part, ScriptModule,
-    Store, TemplateFile, ThemeCall, Unread, locate,
+    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, CustomizeKind, MAX_EXPANDED, Part,
+    ScriptModule, Store, TemplateFile, ThemeCall, Unread, locate,
 };
 use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
@@ -26,7 +27,7 @@ use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
 use hyscribe_render::head::{DocumentTitle, PageModule};
 use hyscribe_render::merge_store;
-use hyscribe_render::rest::Rendering;
+use hyscribe_render::rest::{Rendering, ShortcodeBounds};
 use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Site as _;
 use hyscribe_render::site::{ExtensionModules, Interactivity, Request};
@@ -722,13 +723,17 @@ impl Theme {
     /// `do_shortcode( $content )` as a REST request renders it, for a
     /// visitor: core's tags and the extensions', each of them in an instance
     /// of its own while it runs.
-    fn do_shortcode(&self, content: &[u8]) -> Result<Vec<u8>, Unread> {
+    fn do_shortcode(&self, content: &[u8], left: Duration) -> Result<Vec<u8>, Unread> {
+        let bounds = ShortcodeBounds {
+            room: MAX_EXPANDED,
+            until: Instant::now() + left,
+        };
         self.reading(|site, reading| {
             let request = Request::default();
             let mut rendering = Rendering::new(&site.theme, reading, &request);
-            Ok(hyscribe_render::global::kept(|| {
-                rendering.do_shortcode(content)
-            }))
+            let expanded =
+                hyscribe_render::global::kept(|| rendering.do_shortcode(content, bounds));
+            expanded.map_err(str::to_owned).map_err(Unread::Failed)
         })
     }
 
@@ -1846,8 +1851,8 @@ impl Theme {
                 let tags: Vec<&[u8]> = CORE_SHORTCODE_TAGS.iter().copied().chain(own).collect();
                 Ok(Value::String(strip_shortcodes(content, &tags)))
             }
-            ContextCall::DoShortcode(content) => self
-                .do_shortcode(content)
+            ContextCall::DoShortcode(content, left) => self
+                .do_shortcode(content, *left)
                 .map(Value::String)
                 .map_err(|(Unread::Failed(why) | Unread::Hidden(why))| why),
             ContextCall::Conditional(name, args) if name == "current_theme_supports" => {

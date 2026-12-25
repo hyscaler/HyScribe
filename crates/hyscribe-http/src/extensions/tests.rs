@@ -4071,6 +4071,8 @@ fn the_secrets_of_the_login_screens_are_left_out() {
         (text("pwd"), Value::String(b"secret".to_vec())),
         (text("log"), Value::String(b"admin".to_vec())),
         (text("rp_key"), Value::String(b"k".to_vec())),
+        (text("post_password"), Value::String(b"p".to_vec())),
+        (text("confirm_key"), Value::String(b"c".to_vec())),
         (Key::Int(3), Value::String(b"kept".to_vec())),
     ]);
     let Value::Array(left) = without_secrets(fields) else {

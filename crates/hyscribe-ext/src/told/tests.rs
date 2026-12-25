@@ -344,3 +344,45 @@ fn the_lost_password_hooks_are_told_a_user_by_grant() {
     let told = told(&grants(false, false, &[]), "lostpassword_post", &given).unwrap();
     assert_eq!(*told, given);
 }
+
+/// A post's password is in no hook's argument without `[database] personal`,
+/// at any depth, and stays in a row a filter answers without it.
+#[test]
+fn a_post_s_password_goes_under_personal_alone() {
+    let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    let object = |properties| Value::Object {
+        class: "WP_Post".into(),
+        properties,
+    };
+    let entries = |value: Value| value.as_array().unwrap().to_vec();
+    let whole = json(r#"{"ID":1,"post_password":"s","post_name":"n"}"#);
+    let left = json(r#"{"ID":1,"post_name":"n"}"#);
+    let args = [
+        text("page"),
+        object(entries(whole.clone())),
+        Value::Array(vec![(Key::Int(0), object(entries(whole.clone())))]),
+    ];
+    let without = [
+        text("page"),
+        object(entries(left.clone())),
+        Value::Array(vec![(Key::Int(0), object(entries(left.clone())))]),
+    ];
+    let mut grants = Grants::default();
+    for hook in ["add_meta_boxes", "ext_any", "wp_insert_post_data"] {
+        assert_eq!(told(&grants, hook, &args).unwrap()[..], without, "{hook}");
+    }
+    let row = |grants: &Grants, given: &Value, answer: &str| {
+        let answer = answered(grants, "wp_insert_post_data", given, json(answer));
+        String::from_utf8(hyscribe_phpser::json_encode(&answer).unwrap()).unwrap()
+    };
+    let back = r#"{"ID":2,"post_password":"s","post_name":"n"}"#;
+    assert_eq!(row(&grants, &whole, r#"{"ID":2,"post_name":"n"}"#), back);
+    assert_eq!(row(&grants, &whole, "[]"), r#"{"post_password":"s"}"#);
+    let set = r#"{"post_password":"t"}"#;
+    assert_eq!(row(&grants, &whole, set), set);
+    assert_eq!(row(&grants, &left, "[1]"), "[1]");
+    assert_eq!(row(&grants, &whole, "false"), "false");
+    grants.database.personal = true;
+    assert_eq!(told(&grants, "add_meta_boxes", &args).unwrap()[..], args);
+    assert_eq!(row(&grants, &whole, "[1]"), "[1]");
+}

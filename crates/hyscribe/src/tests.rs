@@ -3405,6 +3405,7 @@ fn plugin_delete_drops_the_account() {
 }
 
 mod cache;
+mod stack;
 
 /// Browser installs read the trusted keys and the registry only with the
 /// switch on, and a key that does not read stops the start.

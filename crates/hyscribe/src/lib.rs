@@ -13,6 +13,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Config, ConfigError, Mode};
+pub use hyscribe_ext::THREAD_STACK;
 use hyscribe_ext::installed::Vouch;
 use hyscribe_service::{Paths, Spawn, Status};
 
@@ -860,6 +861,14 @@ fn deletion(kind: &str, id: &str, had_folder: bool, packages: usize) -> String {
     }
 }
 
+/// A runtime whose threads have the stack extensions' calls need.
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(THREAD_STACK)
+        .build()
+}
+
 /// The extension's `uninstall` export, in an action as the main user, with
 /// the `active` plugin files.
 fn uninstall(
@@ -870,10 +879,7 @@ fn uninstall(
 ) -> Result<(), String> {
     let id = &found.manifest.id;
     let keep = format!("; run it again with --keep-data to delete {id} without its uninstall");
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(failed("cannot start the runtime".into()));
+    let runtime = runtime().map_err(failed("cannot start the runtime".into()));
     let ran = runtime.and_then(|runtime| {
         runtime.block_on(async {
             match hyscribe_db::Writer::open(&config.database, config.mode).await {
@@ -1160,10 +1166,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
     let seen = signal.clone();
     let sessions_dir = site.paths.home().join("sessions");
     let site_paths = &site.paths;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(failed("cannot start the runtime".into()));
+    let runtime = runtime().map_err(failed("cannot start the runtime".into()));
     let home = site.paths.home();
     runtime.and_then(|runtime| {
         runtime.block_on(async {

@@ -86,7 +86,40 @@ fn extension_shortcode(
     answer.map(|answer| answer.to_php_string())
 }
 
+/// What `do_shortcode()` may take: the bytes its shortcodes make, at every
+/// depth, and when the last of them may start.
+#[derive(Clone, Copy, Debug)]
+pub struct ShortcodeBounds {
+    /// The bytes left.
+    pub room: usize,
+    /// When no further shortcode runs.
+    pub until: std::time::Instant,
+}
+
 impl Renderer<'_> {
+    /// `do_shortcode( $content )` within `bounds`, or which of them it passed.
+    pub(crate) fn do_shortcode_within(
+        &mut self,
+        content: &[u8],
+        bounds: ShortcodeBounds,
+    ) -> Result<Vec<u8>, &'static str> {
+        self.shortcode_bounds = Some(bounds);
+        let expanded = self.do_shortcode(content);
+        match self.shortcode_bounds.take() {
+            Some(left) if left.room == 0 => Err("the shortcodes made too much"),
+            Some(left) if std::time::Instant::now() >= left.until => {
+                Err("the shortcodes ran past the call's time")
+            }
+            _ => Ok(expanded),
+        }
+    }
+
+    /// Whether [`Renderer::do_shortcode_within`]'s bounds let one more run.
+    fn may_expand(&self) -> bool {
+        self.shortcode_bounds
+            .is_none_or(|left| left.room > 0 && std::time::Instant::now() < left.until)
+    }
+
     /// `do_shortcode( $content )`.
     pub(crate) fn do_shortcode(&mut self, content: &[u8]) -> Vec<u8> {
         self.run_shortcodes(content, None)
@@ -161,7 +194,14 @@ impl Renderer<'_> {
         let content = escape_brackets_in_elements(content);
         self.shortcode_depth += 1;
         let content = replace_shortcodes(&content, &tags, &mut |shortcode| {
-            self.do_shortcode_tag(shortcode, &registered, only.is_some())
+            if !self.may_expand() {
+                return shortcode.whole.to_vec();
+            }
+            let output = self.do_shortcode_tag(shortcode, &registered, only.is_some());
+            if let Some(left) = &mut self.shortcode_bounds {
+                left.room = left.room.saturating_sub(output.len());
+            }
+            output
         });
         self.shortcode_depth -= 1;
         unescape_invalid_shortcodes(&content)

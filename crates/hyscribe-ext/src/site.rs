@@ -443,6 +443,9 @@ pub enum ThemeCall {
     Uncustomize(CustomizeKind, String),
 }
 
+/// The most `do_shortcode()` reads, and the most its shortcodes make.
+pub const MAX_EXPANDED: usize = 8 << 20;
+
 /// A call of the `context` interface (SDK 0.6) the site answers, from the
 /// page a request renders as a theme's calls are answered.
 #[derive(Clone, Debug, PartialEq)]
@@ -455,8 +458,9 @@ pub enum ContextCall {
     /// active extensions' own.
     StripShortcodes(Vec<u8>, Vec<String>),
     /// `do_shortcode( $content )` over core's tags and every active
-    /// extension's, as a visitor's request renders it.
-    DoShortcode(Vec<u8>),
+    /// extension's, as a visitor's request renders it: at most
+    /// [`MAX_EXPANDED`] bytes made, in the time given.
+    DoShortcode(Vec<u8>, std::time::Duration),
     /// `wp_hash( $data, $scheme )` with a scheme of the extension's own,
     /// which its manifest grants.
     Hash(Vec<u8>, String),

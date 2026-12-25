@@ -25,11 +25,17 @@ pub const TICK: Duration = Duration::from_millis(1);
 
 /// The Wasm stack of a call, wasmtime's default, set here so the limits
 /// hold it in one place.
-const STACK: usize = 512 << 10;
+pub(crate) const STACK: usize = 512 << 10;
 
 /// The longest a call lasts, its host calls included: a request's own
 /// limit (`REQUEST_TIME_LIMIT`).
 const WALL: Duration = Duration::from_secs(30);
+
+/// No bound on a request's calls together: a call that is a request's only one.
+const UNBOUNDED: Times = Times {
+    ran: Duration::MAX,
+    wall: Duration::MAX,
+};
 
 /// The most elements a table may grow to.
 const TABLE: usize = 10_000;
@@ -188,6 +194,8 @@ pub(crate) struct State {
     pub(crate) meter: Meter,
     /// What the current call may use.
     budget: Times,
+    /// What all of the extension's calls in the request may use together.
+    pub(crate) whole: Times,
     /// The site's table prefix, once a statement asked for it.
     pub(crate) prefix: Option<String>,
     /// The users who asks may see, once a statement over their rows asked.
@@ -258,6 +266,7 @@ impl State {
             sited: AtomicUsize::new(0),
             meter: Meter::new(clock),
             budget: Times::default(),
+            whole: UNBOUNDED,
             prefix: None,
             readers: None,
             answers: (DEFAULT.db_rows(), DEFAULT.db_bytes()),
@@ -287,7 +296,7 @@ impl State {
     /// ran its budget, or a wall time ceiling (its own, or `WALL`) stalls it.
     fn left(&mut self) -> u64 {
         let (used, whole) = self.meter.check();
-        let left = self.budget.less(used);
+        let left = self.less(used);
         let wall = ticks(left.wall.min(WALL.saturating_sub(whole)));
         self.stalled = wall == 0 && ticks(left.ran) > 0;
         wall.min(ticks(left.ran))
@@ -297,7 +306,19 @@ impl State {
 impl State {
     /// What is left of the current call's own time.
     pub(crate) fn time_left(&self) -> Duration {
-        self.budget.less(self.meter.used()).ran
+        self.all_left().ran
+    }
+
+    /// What is left of the current call's own time on both clocks.
+    pub(crate) fn all_left(&self) -> Times {
+        self.less(self.meter.used())
+    }
+
+    /// What is left of the call's budget after `used`, and of the request's
+    /// after all of the extension's calls.
+    fn less(&self, used: Times) -> Times {
+        let whole = self.whole.less(self.meter.spent());
+        self.budget.less(used).min(whole)
     }
 }
 

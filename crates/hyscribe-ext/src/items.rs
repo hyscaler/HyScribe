@@ -337,7 +337,11 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             ),
             None => format!("https pages of {name}, where it redirects a visitor"),
         },
-        "assets.remote_hosts" => remote_words(name, "on every visitor's pages", "visitors"),
+        "assets.remote_hosts" => remote_words(
+            name,
+            "on the site's pages, where it runs for every visitor and can act as a signed in one, an administrator included",
+            "visitors",
+        ),
         "assets.remote_admin_hosts" => remote_words(
             name,
             "in hs-admin, where it runs with an administrator's session and can act as the administrator",
@@ -699,6 +703,6 @@ fn remote_words(name: &str, where_: &str, who: &str) -> String {
         None => (name.to_string(), ""),
     };
     format!(
-        "loads scripts and styles of {what}{owners} {where_}: that code is not this extension's and can change at any time, and that site is told who visits and which page they are on, as {who} load it"
+        "loads scripts and styles of {what}{owners} {where_}: that code is not this extension's and can change at any time, and that site is told who visits and which page they are on, as {who} load it; markup the extension prints itself is not held to this list"
     )
 }

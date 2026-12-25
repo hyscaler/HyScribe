@@ -16,7 +16,8 @@ fn ms(ran: u64, wall: u64) -> Times {
 
 fn spend(request: &Request, spent: Times) {
     if let Some(ledger) = request.0.ledgers.first() {
-        lock(ledger).spent = spent;
+        lock(ledger).spent = Spent::default();
+        lock(ledger).spent.add(spent);
     }
 }
 
@@ -34,19 +35,19 @@ fn a_call_gets_what_is_left_of_the_budget() -> Result<(), Fault> {
     let request = loaded.request(&TestSite::new());
     let extension = &request.0.extensions.list[0];
     assert_eq!(
-        request.0.budget(extension, request.0.ledger(0)),
+        request.0.budget(extension, &request.0.ledger(0)),
         ms(50, 500)
     );
     // What is left of the request's, less than the call's own, on each
     // clock apart: wall time at ten times the budget.
     spend(&request, ms(240, 2_100));
     assert_eq!(
-        request.0.budget(extension, request.0.ledger(0)),
+        request.0.budget(extension, &request.0.ledger(0)),
         ms(10, 400)
     );
     spend(&request, ms(240, 240));
     assert_eq!(
-        request.0.budget(extension, request.0.ledger(0)),
+        request.0.budget(extension, &request.0.ledger(0)),
         ms(10, 500)
     );
     assert_eq!(
@@ -554,15 +555,15 @@ fn a_cron_event_runs_in_the_background_envelope() -> Result<(), Fault> {
     let page = loaded.request(&TestSite::new());
     let extension = &page.0.extensions.list[0];
     assert!(extension.grants.background);
-    assert_eq!(page.0.budget(extension, page.0.ledger(0)), ms(50, 500));
+    assert_eq!(page.0.budget(extension, &page.0.ledger(0)), ms(50, 500));
     let event = loaded.request(&TestSite::new()).in_background();
     assert_eq!(
-        event.0.budget(extension, event.0.ledger(0)),
+        event.0.budget(extension, &event.0.ledger(0)),
         ms(30_000, 60_000)
     );
     spend(&event, ms(1_000, 2_000));
     assert_eq!(
-        event.0.budget(extension, event.0.ledger(0)),
+        event.0.budget(extension, &event.0.ledger(0)),
         ms(29_000, 58_000)
     );
     // The same extension without the grant.
@@ -585,7 +586,7 @@ fn a_cron_event_runs_in_the_background_envelope() -> Result<(), Fault> {
     let site: Arc<dyn crate::Site> = TestSite::new();
     let event = Request::new(&host, &set, site).in_background();
     let extension = &event.0.extensions.list[0];
-    assert_eq!(event.0.budget(extension, event.0.ledger(0)), ms(50, 500));
+    assert_eq!(event.0.budget(extension, &event.0.ledger(0)), ms(50, 500));
     Ok(())
 }
 

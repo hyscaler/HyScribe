@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Bounds and secrets of extension hooks, after a security review
+
+- Extensions that call one another nest at most 8 deep on a thread, and every thread that runs them has the stack for it: before, a few extensions with deep Wasm stacks could overflow a thread's 2 MiB and end the server
+- `do_shortcode()` for an extension reads at most 8 MiB, stops once its shortcodes made that much or the call's time is over, and is charged to that call; a request's time budget counts the calls still running
+- An extension never reads the fields `post_password` and `confirm_key` on the login screens, and is handed a post's password only with `[database] personal`; without it, `get_post()` refuses a post that has one
+- A load, Ajax or comment check hook that an extension fires itself no longer lets its callbacks answer the request
+- `user_request_action_confirmed_message` is a sensitive hook, and more domains whose names anyone may take are refused as host patterns
+- ADR 0040 and the words of its permission now say what the list of remote hosts does not hold: markup an extension prints itself, and an administrator's session on the site's own pages
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call
@@ -17,6 +26,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The RSS widget and the Navigation Menu widget print as PHP's `widget()` does, with `rss_widget_feed_link` and `widget_nav_menu_args` for extensions. The RSS widget shares the RSS block's feed cache and outbound fetch; the Navigation Menu widget shares `wp_nav_menu()`'s renderer and its rules for draft, private and deleted items.
 - REST requests fire `wp_loaded` and `rest_api_init` and the `parse_request` callbacks below priority 10 for extensions that hook them, in PHP's order.
 - `do_shortcode()` inside an extension's own shortcode callback runs through the host (`format::do_shortcode`, a by-name `context.get`, no WIT change): the callee runs in a further instance of the extension, up to four levels, so one component is never entered twice. Guest memory is not shared between those instances.
+
 ## 2026-12-25: Checks tightened after a security review
 
 - The Plugins and Themes screens' deletions (`EXTENSION_BROWSER_INSTALL`) check their capability and nonce themselves. Before, a request that was also the Screen Options form, or one from a user with `edit_theme_options` and no `switch_themes`, reached the deletion past other checks; the password was still asked, but the user's own was enough. No release had it

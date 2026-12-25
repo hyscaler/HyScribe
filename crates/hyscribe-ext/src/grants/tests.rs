@@ -145,6 +145,8 @@ fn hooks_around_the_checks_are_sensitive() {
         "lostpassword_user_data",
         "password_reset_expiration",
         "user_request_key_expiration",
+        // It prints on the login screen that confirms a request.
+        "user_request_action_confirmed_message",
         "post_password_required",
         "wp_handle_upload",
         "wp_check_filetype_and_ext",
@@ -2572,6 +2574,11 @@ fn a_host_pattern_matches_one_label() {
         "*.sub.github.io",
         "*.x.herokuapp.com",
         "*.github.io",
+        "*.b-cdn.net",
+        "*.azurestaticapps.net",
+        "*.project.supabase.co",
+        "*.uk.com",
+        "*.eu.org",
         "*.",
         "*.-a.example.com",
     ] {

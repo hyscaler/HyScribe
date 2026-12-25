@@ -37,8 +37,72 @@ const CHECKS: [&str; 3] = [
 /// `args` of `hook` as the extension holding `grants` is given them: a login
 /// under `[users] logins`, a profile's columns under `profiles`, and user
 /// meta as `[users] meta` names it. None where it is not told at all: a
-/// change of user meta it does not read.
+/// change of user meta it does not read. A post's password goes under
+/// `[database] personal` alone, on any hook.
 pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<Cow<'a, [Value]>> {
+    let told = told_of_users(grants, hook, args)?;
+    if grants.database.personal || !told.iter().any(holds_password) {
+        return Some(told);
+    }
+    Some(Cow::Owned(told.iter().map(without_password).collect()))
+}
+
+/// The column of a post's password.
+const PASSWORD: &[u8] = b"post_password";
+
+fn names_password(key: &Key) -> bool {
+    matches!(key, Key::String(name) if name == PASSWORD)
+}
+
+/// The entries of an array or an object.
+fn entries_of(value: &Value) -> &[(Key, Value)] {
+    match value {
+        Value::Array(entries) => entries,
+        Value::Object { properties, .. } => properties,
+        _ => &[],
+    }
+}
+
+/// Whether `value` holds a post's password, at any depth.
+fn holds_password(value: &Value) -> bool {
+    let entries = entries_of(value).iter();
+    entries
+        .into_iter()
+        .any(|(key, value)| names_password(key) || holds_password(value))
+}
+
+/// `value` without the posts' passwords, at any depth.
+fn without_password(value: &Value) -> Value {
+    let kept = |entries: &[(Key, Value)]| {
+        let entries = entries.iter().filter(|(key, _)| !names_password(key));
+        entries
+            .map(|(key, value)| (key.clone(), without_password(value)))
+            .collect()
+    };
+    match value {
+        Value::Array(entries) => Value::Array(kept(entries)),
+        Value::Object { class, properties } => Value::Object {
+            class: class.clone(),
+            properties: kept(properties),
+        },
+        other => other.clone(),
+    }
+}
+
+/// `answer` with the password of `given` where it was, unless the answer
+/// sets one: `wp_insert_post_data` answers the whole row it was handed.
+fn with_password(given: &Value, answer: &mut Value) {
+    let mut held = entries_of(given).iter().enumerate();
+    let held = held.find(|(_, (key, _))| names_password(key));
+    if let (Some((at, password)), Value::Array(entries)) = (held, answer)
+        && !entries.iter().any(|(key, _)| names_password(key))
+    {
+        entries.insert(at.min(entries.len()), password.clone());
+    }
+}
+
+/// What the grants of users and comments leave of `args`.
+fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<Cow<'a, [Value]>> {
     if let Some(name) = hyscribe_model::hooks::saved_option(hook, args) {
         grants.option_read(std::str::from_utf8(name).ok()?).ok()?;
         return Some(Cow::Borrowed(args));
@@ -113,9 +177,13 @@ const PREPROCESS_COMMENT: &str = "preprocess_comment";
 /// What the extension holding `grants` answered the filter `hook` handed
 /// `given`: whole, but for a `preprocess_comment` that gives the comment
 /// another type, which stays as it was unless `[comments] types` names the
-/// new one, and for the commenter's address, which stays as it was unless
-/// `[comments] client` shows it to the extension.
+/// new one, for the commenter's address, which stays as it was unless
+/// `[comments] client` shows it to the extension, and for a post's password
+/// it was not handed, put back.
 pub(crate) fn answered(grants: &Grants, hook: &str, given: &Value, mut answer: Value) -> Value {
+    if !grants.database.personal {
+        with_password(given, &mut answer);
+    }
     const KIND: &str = "comment_type";
     let Value::Array(entries) = &mut answer else {
         return answer;

@@ -4,7 +4,7 @@ Last updated: 2026-12-25
 
 ## Current phase
 
-**Bounds on what a theme's numbers cost (2026-12-25).** `paginate_links()` and the page number blocks visit only the numbers they print, so a huge total costs nothing, and a call for more links than a page can hold is refused.
+**Bounds on what a theme's numbers cost (2026-12-25).** `paginate_links()` and the page number blocks visit only the numbers they print, so a huge total costs nothing, and a call for more links than a page can hold is refused. The page list filters are handed a page with a password without its content and excerpt.
 
 **A theme's comment callbacks (2026-12-25).** `wp_list_comments()` with a theme's `callback` and `end-callback` (given by the number of an extension callback) runs them for each comment the visitor sees, as `Walker_Comment` does: the comment, PHP's parsed arguments and the depth go in, what the callback prints is taken and the item closed as PHP closes it, the comment tags answer for the comment being printed (no address, IP or agent leaves the host), and a callback that faults leaves core's markup for the rest of the list. Recorded against PHP in `reference/comment-callback` (ordered and unordered lists, `div` style, an end callback, nested replies, a pingback, a trackback, a held comment of the visitor's own, paged and reversed lists).
 

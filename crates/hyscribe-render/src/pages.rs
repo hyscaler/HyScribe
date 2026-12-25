@@ -112,6 +112,20 @@ const PAGE_QUERY: [&str; 9] = [
     "post_status",
 ];
 
+/// The page as the filters of a list are handed it: a list names pages the
+/// visitor may not have opened, so one with a password crosses without its
+/// content and excerpt.
+fn handed_page(page: &Post) -> Value {
+    if page.password.is_empty() {
+        return wp_post(page);
+    }
+    wp_post(&Post {
+        content: Vec::new(),
+        excerpt: Vec::new(),
+        ..page.clone()
+    })
+}
+
 /// `wp_list_pages( $args )` with `echo` false, and what it filters: `None`
 /// for an argument that picks other pages, another walker or an order the
 /// host does not make.
@@ -173,7 +187,7 @@ pub(crate) fn list_pages(context: &Context<'_>, given: &[(Key, Value)]) -> Optio
         pages
             .iter()
             .enumerate()
-            .map(|(at, page)| (Key::Int(at as i64), wp_post(page)))
+            .map(|(at, page)| (Key::Int(at as i64), handed_page(page)))
             .collect(),
     );
     let all = Value::Array(args);
@@ -400,7 +414,7 @@ impl Walker<'_> {
             classes.push("current_page_parent".into());
         }
         let handed: [&dyn Any; 4] = [
-            &wp_post(page),
+            &handed_page(page),
             &(depth as i64),
             &Value::Array(self.args.clone()),
             &(self.current as i64),

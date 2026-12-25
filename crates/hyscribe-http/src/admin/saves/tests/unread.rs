@@ -77,6 +77,12 @@ impl ActionSite for Unread {
     fn user_option(&self, _: &str) -> Option<Vec<u8>> {
         unreachable!()
     }
+    fn stylesheet(&self) -> String {
+        unreachable!()
+    }
+    fn changeset(&self, _: &str) -> Option<(u64, String)> {
+        unreachable!()
+    }
     fn classic_widgets_screen(&self) -> bool {
         unreachable!()
     }

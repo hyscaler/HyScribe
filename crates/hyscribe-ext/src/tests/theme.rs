@@ -10,13 +10,21 @@ use crate::manifest::Kind as Of;
 /// What the test theme asks for.
 fn theme_grants() -> Grants {
     Grants {
-        filters: ["ext_theme", "ext_theme_head"].map(String::from).into(),
+        filters: [
+            "ext_theme",
+            "ext_theme_head",
+            "customize_sanitize_hyscribe_text",
+            "customize_validate_hyscribe_text",
+        ]
+        .map(String::from)
+        .into(),
         actions: [
             "wp_enqueue_scripts",
             "wp_head",
             "wp_footer",
             "after_setup_theme",
             "widgets_init",
+            "customize_register",
         ]
         .map(String::from)
         .into(),
@@ -330,6 +338,30 @@ fn a_theme_renders_once_at_a_time_and_a_plugin_never() -> Result<(), Fault> {
     assert_eq!(
         request.render("index.php"),
         Err(Fault::Refused("no theme".into()))
+    );
+    Ok(())
+}
+
+/// A callback the theme handed the host by number runs in the theme, with
+/// the comment, the arguments and the depth: a `wp_list_comments()`
+/// callback. A request with no theme runs none.
+#[test]
+fn a_theme_s_callback_runs_by_number() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = theme(Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let listed = 14;
+    let args = [text("comment"), text("args"), Value::Int(2)];
+    let printed = request.theme_callback(listed, "wp_list_comments", &args);
+    let expected = r#"[Text("comment"), Text("args"), Int(2)]"#;
+    assert_eq!(printed, Some(text(expected)));
+    // A number the theme does not have.
+    assert_eq!(request.theme_callback(99, "wp_list_comments", &args), None);
+    let plugins = load(&["ext"], Limits::default())?;
+    let request = plugins.request(&TestSite::new());
+    assert_eq!(
+        request.theme_callback(listed, "wp_list_comments", &args),
+        None
     );
     Ok(())
 }

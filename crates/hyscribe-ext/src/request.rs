@@ -394,6 +394,15 @@ impl Request {
             .position(|extension| *extension.slug == *slug)
     }
 
+    /// The callback `callback` of the extension `slug`, which it handed the
+    /// host by number (a Customizer setting's `sanitize_callback`, ADR 0037),
+    /// run with `args` as a call of `hook`: its answer, None when the
+    /// extension is not in the request, was not called or did not answer.
+    pub fn callback(&self, slug: &str, callback: u32, hook: &str, args: &[Value]) -> Option<Value> {
+        let ext = self.index(slug)?;
+        self.0.call(ext, callback, hook, args, Registered::Other)
+    }
+
     /// Whether any extension has a callback on `hook`: the host's own
     /// lookup, no crossing.
     pub fn attached(&self, hook: &str) -> bool {
@@ -1108,6 +1117,11 @@ impl hyscribe_model::hooks::Dispatch for Request {
             name: widget.name.clone(),
             class_name: widget.class_name.clone(),
         })
+    }
+
+    fn theme_callback(&self, number: u32, hook: &str, args: &[Value]) -> Option<Value> {
+        let (ext, ..) = self.0.theme()?;
+        self.0.call(ext, number, hook, args, Registered::Other)
     }
 
     fn render_widget(&self, id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {

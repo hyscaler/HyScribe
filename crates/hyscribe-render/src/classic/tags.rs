@@ -17,6 +17,7 @@ use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
 use crate::content::wp_link_pages;
+use crate::core_blocks::comment_list::{self, Callbacks};
 use crate::core_blocks::{
     Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
 };
@@ -310,18 +311,27 @@ impl Classic {
             },
             ("wp_print_inline_script_tag", 1 | 2) => inline_script_tag(&first, args.get(1))?,
             ("wp_list_comments", 0 | 1) => {
+                let given = args.first().and_then(Value::as_array).unwrap_or_default();
+                let html5 = (scope.supports)("html5/comment-list");
+                let callbacks = Callbacks::of(given, html5)?;
+                let called = callbacks.is_some();
                 let mut style = Style {
                     avatar: 32,
                     ol: false,
                     short_ping: false,
+                    div: false,
+                    callbacks,
                 };
-                for (key, value) in args.first().and_then(Value::as_array).unwrap_or_default() {
+                for (key, value) in given {
                     match (key_name(key), value) {
                         (b"style", Value::String(kind)) if kind == b"ol" || kind == b"ul" => {
                             style.ol = kind == b"ol";
                         }
+                        (b"style", Value::String(kind)) if kind == b"div" => style.div = true,
                         (b"avatar_size", size) => style.avatar = size.to_int(),
                         (b"short_ping", flag) => style.short_ping = !flag.is_empty(),
+                        // The callbacks and the theme's own arguments reach its callbacks.
+                        _ if called => {}
                         _ => return Err(Unserved),
                     }
                 }
@@ -439,6 +449,11 @@ impl Classic {
             ("single_post_title", 0..=2) if args.get(1).is_none_or(|d| !d.is_empty()) => {
                 self.single_post_title(scope, args).to_php_string()
             }
+            // The tags of the comment a list's callback is printing.
+            (name, _) if comment_list::prints(name) => {
+                let post = self.post(request).ok_or(Unserved)?;
+                comment_list::print(&self.renderer(scope, post).context, name, args)?
+            }
             ("single_term_title", 0..=2) if args.get(1).is_none_or(|d| !d.is_empty()) => {
                 self.single_term_title(scope, args).to_php_string()
             }
@@ -467,6 +482,10 @@ impl Classic {
         let (site, request) = (scope.site, scope.request);
         let string = Value::String;
         Ok(match (name, args) {
+            (name, _) if comment_list::gets(name, args) => {
+                let post = self.post(request).ok_or(Unserved)?;
+                comment_list::get(&self.renderer(scope, post).context, name, args)?
+            }
             ("get_bloginfo", [show]) => string(get_bloginfo(site, show, false)?),
             ("get_bloginfo", [show, filter]) => {
                 let display = filter.to_php_string() == b"display";

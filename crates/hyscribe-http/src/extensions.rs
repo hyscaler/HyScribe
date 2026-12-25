@@ -65,6 +65,7 @@ use crate::uploads::attach::save;
 
 mod accounts;
 mod attachments;
+mod customize;
 mod dates;
 mod helpers;
 pub(crate) mod main_query;
@@ -1923,17 +1924,23 @@ impl hyscribe_ext::Site for Live {
         self.2.enqueue_media(post)
     }
 
-    fn theme(&self, _: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
-        use hyscribe_ext::ThemeCall::{RemoveMod, SetMod};
-        if !matches!(call, SetMod(..) | RemoveMod(_)) {
-            return self.2.answer(call);
+    fn theme(&self, slug: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
+        use hyscribe_ext::ThemeCall::{Customize, RemoveMod, SetMod, Uncustomize};
+        match call {
+            Customize(kind, id, args, callbacks) => {
+                self.2.customize_add(slug, (*kind, id, args, callbacks))
+            }
+            Uncustomize(kind, id) => Ok(Value::Bool(self.2.customize_remove(*kind, id))),
+            SetMod(..) | RemoveMod(_) => self.2.write_mod(call, &|stylesheet, name, mods| {
+                let (theme, mods) = ((stylesheet.to_string(), name.to_string()), mods.to_vec());
+                self.ask(Box::new(move |write| {
+                    Box::pin(
+                        async move { write_theme_mods(write, (&theme.0, &theme.1), &mods).await },
+                    )
+                }))
+            }),
+            _ => self.2.answer(call),
         }
-        self.2.write_mod(call, &|stylesheet, name, mods| {
-            let (theme, mods) = ((stylesheet.to_string(), name.to_string()), mods.to_vec());
-            self.ask(Box::new(move |write| {
-                Box::pin(async move { write_theme_mods(write, (&theme.0, &theme.1), &mods).await })
-            }))
-        })
     }
 
     fn context(
@@ -3508,6 +3515,16 @@ pub(crate) fn after_setup_theme(theme: &theme::Theme) {
         hooks::do_action("widgets_init", &[]);
         hooks::do_action("init", &[]);
     });
+}
+
+/// `customize_register`, fired where PHP's manager fires it on `wp_loaded`
+/// (ADR 0037): the Customizer's own requests, never an ordinary page. The
+/// theme's callbacks add their entries to the request's registry through the
+/// `customize` calls, and the hook has no argument, `$wp_customize` being
+/// the request's.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn customize_register() {
+    tokio::task::block_in_place(|| hooks::do_action("customize_register", &[]));
 }
 
 /// `running`'s request as the dispatcher of the hooks fired within it.

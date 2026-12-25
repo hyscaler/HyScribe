@@ -534,6 +534,13 @@ impl ActionSite for Admin<'_> {
     fn classic_widgets_screen(&self) -> bool {
         classic_screen(self)
     }
+    fn stylesheet(&self) -> String {
+        let stylesheet = self.reads.reads.option("stylesheet").unwrap_or_default();
+        String::from_utf8_lossy(&stylesheet).into_owned()
+    }
+    fn changeset(&self, uuid: &str) -> Option<(u64, String)> {
+        self.reads.reads.wait(self.site.db.changeset(uuid))
+    }
     fn registered_settings(&self) -> Vec<(String, String)> {
         let running = self.site.running.as_ref();
         let settings = running.map(|running| running.request.settings());

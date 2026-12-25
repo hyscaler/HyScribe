@@ -1,4 +1,5 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // PHP's answers to POST wp/v2/media/<id>/edit, a JSON object a line: the case, the file, the request, the status, the
 // error code or the answer's fields, the new attachment's row, meta and files.
 // Run in the PHP container over a fresh db.sh up with `permalink_structure` set to /%postname%/, with the image corpus (crates/hyscribe-image/tests/corpus) in /tmp/imgedit and an

@@ -1,4 +1,5 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The canvas Imagick makes of an image turned by an angle that is no quarter turn, as WP_Image_Editor_Imagick::rotate()
 // calls it (`rotateImage( 'none', 360 - $angle )`): angle, width, height, and the size it makes. Plain PHP with Imagick, no
 // database: `docker run --rm --network none -v "$PWD/reference/media-edit:/w" -w /w wordpress:7.2-php8.4-apache php turn-sizes.php

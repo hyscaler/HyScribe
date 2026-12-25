@@ -815,6 +815,9 @@ fn delete_plugin(
     keep_data: bool,
 ) -> Result<String, String> {
     let folders = (home.join("plugins"), home.join("packages"));
+    // No activation comes between the look at `active_plugins`, the
+    // uninstall and the removal.
+    let _held = hyscribe_ext::installed::lock_activation(&folders.0)?;
     let installed = hyscribe_ext::installed::list(&folders.0);
     let installed = installed.into_iter().find(|found| found.manifest.id == id);
     let schema = |found: &&hyscribe_ext::installed::Installed| {

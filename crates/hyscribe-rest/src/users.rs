@@ -459,7 +459,11 @@ fn has_posts(context: &Context, author: u64) -> bool {
     if authors_hidden(context) {
         return false;
     }
-    let types: Vec<(String, bool)> = shown_in_rest()
+    let types: Vec<(String, bool)> = context
+        .catalog()
+        .types
+        .iter()
+        .filter(|(_, fields)| matches!(fields, Value::Array(_)))
         .map(|(name, fields)| {
             let cap = fields.get_path(&["capabilities", "read_private_posts"]);
             let cap = String::from_utf8_lossy(&cap.map(Value::to_php_string).unwrap_or_default())

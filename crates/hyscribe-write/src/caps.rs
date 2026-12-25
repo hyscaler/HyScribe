@@ -20,9 +20,6 @@ pub struct Caps {
     /// The post and its trashed status, if loaded.
     post: Option<(CapPost, Option<Vec<u8>>)>,
     constants: Constants,
-    /// The post types extensions registered, which `map_meta_cap()` reads
-    /// as it does core's.
-    types: Vec<(String, TypeCaps)>,
 }
 
 impl Caps {
@@ -73,30 +70,24 @@ impl Caps {
             capabilities,
             post: loaded,
             constants,
-            types: Vec::new(),
         })
     }
 
-    /// The same checks with the post types extensions registered, each with
-    /// its capabilities.
-    #[must_use]
-    pub fn with_types(mut self, types: Vec<(String, TypeCaps)>) -> Caps {
-        self.types = types;
-        self
-    }
-
-    /// The user, with the registered post types.
     fn current(&self) -> User {
-        let mut user = User::load(self, &self.prefix, self.user);
-        for (name, caps) in &self.types {
-            user.register_post_type(name, caps.clone());
-        }
-        user
+        User::load(self, &self.prefix, self.user)
     }
 
     /// `current_user_can( $cap, ...$args )`.
     pub fn can(&self, cap: &str, args: &[Value]) -> bool {
         self.current().has_cap(self, cap, args)
+    }
+
+    /// `current_user_can( 'read_post', $id )` of a post of the type `name`,
+    /// whose capabilities are `caps`, in a request of extensions or not.
+    pub(crate) fn can_read(&self, (name, caps): (&str, &TypeCaps), id: u64) -> bool {
+        let mut user = self.current();
+        user.register_post_type(name, caps.clone());
+        user.has_cap(self, "read_post", &[Value::Int(id.cast_signed())])
     }
 
     /// The capability `name` (`edit_posts`, `publish_posts` and so on) of

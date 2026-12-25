@@ -142,6 +142,12 @@ pub(crate) fn match_request(method: &str, path: &[u8]) -> Option<Matched> {
     None
 }
 
+/// The endpoints' methods of the route `regex` of the table.
+pub(crate) fn methods_of(regex: &str) -> Option<&'static [Vec<String>]> {
+    let found = table().routes.iter().find(|route| route.regex == regex);
+    found.map(|route| &route.endpoints[..])
+}
+
 /// The first of the endpoints, each by its methods, that serves `method`,
 /// HEAD served by GET's where it has none of its own.
 pub(crate) fn serving<'a>(

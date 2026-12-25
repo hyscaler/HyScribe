@@ -49,7 +49,7 @@ use hyscribe_admin::users::{
     DeleteArgs, ListedUser, UserArgs, UserQuery, UsersSite, delete_users, user_order, users,
 };
 use hyscribe_admin::widgets::{WidgetsSite, classic_screen, widgets};
-use hyscribe_auth::caps::{CapPost, CapabilityData, OwnCaps, User as Capabilities, roles_with};
+use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_with};
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
 use hyscribe_phpser::{
@@ -326,7 +326,7 @@ impl<'a> Admin<'a> {
     /// logging them in for the extensions.
     fn reading(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
         let caps = Capabilities::load(reads, site.db.prefix(), user.id);
-        let mut admin = Admin {
+        Admin {
             caps,
             reads,
             site,
@@ -351,11 +351,7 @@ impl<'a> Admin<'a> {
             shared: None,
             again: None,
             form_shown: true,
-        };
-        for kind in admin.own_types() {
-            admin.caps.register_post_type(&kind.name, kind.caps);
         }
-        admin
     }
 
     /// Each user's `{prefix}capabilities`, by user ID.
@@ -460,17 +456,6 @@ impl<'a> Admin<'a> {
 
 /// The admin's capability checks, with the posts and comments they name.
 impl CapabilityData for Admin<'_> {
-    fn own_taxonomy_caps(&self, taxonomy: &str) -> Option<OwnCaps> {
-        let screen = MenuUser::own_taxonomies(self)
-            .into_iter()
-            .find(|screen| screen.name == taxonomy)?;
-        Some(OwnCaps {
-            manage_terms: screen.manage_terms,
-            edit_terms: screen.edit_terms,
-            delete_terms: screen.delete_terms,
-            assign_terms: screen.assign_terms,
-        })
-    }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         CapabilityData::option(self.reads, name)
     }

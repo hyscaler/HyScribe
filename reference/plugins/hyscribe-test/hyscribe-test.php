@@ -169,7 +169,10 @@
  *   `ext_ticket` (capabilities of its own, which holders of
  *   `edit_others_posts` are given, revisions, comments, the editor's REST
  *   items and a taxonomy, `ext_ticket_kind`), `ext_lease` (a page's
- *   capabilities, no REST items) and `ext_closed` (public, without a screen)
+ *   capabilities, no REST items) and `ext_closed` (public, without a screen);
+ *   when the option is `rest`, `ext_lease` has REST items, a hierarchy and
+ *   capabilities that map to no others, `ext_closed` REST items and core's
+ *   categories, and no one is given the tickets' capabilities
  * - comments of the type `ext_private` are left out of every comment query
  *   and comment feed, as WooCommerce leaves out its order notes (the
  *   manifest's `[comments] private_types`)
@@ -313,6 +316,34 @@ function hyscribe_test_screen_types() {
 			'taxonomies'      => array( 'ext_ticket_kind' ),
 		)
 	);
+	if ( 'rest' === get_option( 'ext_screens' ) ) {
+		register_post_type(
+			'ext_lease',
+			array(
+				'labels'          => array(
+					'name'          => 'Leases',
+					'singular_name' => 'Lease',
+				),
+				'public'          => true,
+				'show_in_rest'    => true,
+				'rest_base'       => 'ext-leases',
+				'capability_type' => 'lease',
+				'hierarchical'    => true,
+				'supports'        => array( 'title', 'editor', 'custom-fields', 'page-attributes', 'thumbnail', 'post-formats' ),
+			)
+		);
+		register_post_type(
+			'ext_closed',
+			array(
+				'public'       => true,
+				'show_ui'      => false,
+				'show_in_rest' => true,
+				'supports'     => array( 'title' ),
+				'taxonomies'   => array( 'category' ),
+			)
+		);
+		return;
+	}
 	register_post_type(
 		'ext_lease',
 		array(
@@ -341,7 +372,7 @@ function hyscribe_test_screen_types() {
 add_filter(
 	'user_has_cap',
 	function ( $allcaps ) {
-		if ( ! get_option( 'ext_screens' ) || empty( $allcaps['edit_others_posts'] ) ) {
+		if ( in_array( get_option( 'ext_screens' ), array( false, 'rest' ), true ) || empty( $allcaps['edit_others_posts'] ) ) {
 			return $allcaps;
 		}
 		foreach ( array( 'edit_tickets', 'edit_others_tickets', 'delete_tickets', 'publish_tickets', 'read_private_tickets', 'delete_private_tickets', 'delete_published_tickets', 'delete_others_tickets', 'edit_private_tickets', 'edit_published_tickets' ) as $cap ) {
@@ -6290,6 +6321,25 @@ $hyscribe_test_duplicate_ajax = function () {
 };
 add_action( 'wp_ajax_ext_duplicate', $hyscribe_test_duplicate_ajax );
 add_action( 'wp_ajax_nopriv_ext_duplicate', $hyscribe_test_duplicate_ajax );
+
+// The Ajax action ext_may: what the person may do with a post and with the
+// comment of the same ID, a post read only where they may edit it, as the
+// host reads it to the extension.
+$hyscribe_test_may_ajax = function () {
+	$id  = absint( $_POST['id'] ?? 0 );
+	$may = array();
+	foreach ( array( 'edit_post', 'read_post', 'delete_post' ) as $cap ) {
+		$may[ $cap ] = current_user_can( $cap, $id );
+	}
+	$may['get_post']   = current_user_can( 'edit_post', $id );
+	$may['set_status'] = current_user_can( 'edit_comment', $id );
+	if ( $may['set_status'] ) {
+		wp_set_comment_status( $id, 'hold' );
+	}
+	wp_send_json( $may );
+};
+add_action( 'wp_ajax_ext_may', $hyscribe_test_may_ajax );
+add_action( 'wp_ajax_nopriv_ext_may', $hyscribe_test_may_ajax );
 
 function hyscribe_test_duplicate( $id, $status, $author ) {
 	$source = get_post( $id );

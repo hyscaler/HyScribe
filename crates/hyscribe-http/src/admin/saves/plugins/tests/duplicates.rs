@@ -29,7 +29,7 @@ const LOGINS: [(&str, &str); 5] = [
 ];
 
 /// The cookies of `login`, signed in at `/hs-login`.
-async fn logged_in(site: &Arc<Site>, login: &str) -> String {
+pub(super) async fn logged_in(site: &Arc<Site>, login: &str) -> String {
     let form = format!("log={login}&pwd=reference-only-password");
     let request = axum::http::Request::builder()
         .method("POST")

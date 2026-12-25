@@ -101,6 +101,28 @@ impl Catalog {
         }
     }
 
+    /// The taxonomies shown in REST of the post type `name`: their names and
+    /// REST bases.
+    pub(crate) fn rest_taxonomies(&self, name: &str) -> Vec<(String, String)> {
+        let listed = self
+            .types
+            .iter()
+            .find(|(key, _)| key.to_php_string() == name.as_bytes())
+            .map(|(_, fields)| strings(fields.get_str("taxonomies")))
+            .unwrap_or_default();
+        listed
+            .into_iter()
+            .filter_map(|taxonomy| {
+                let (_, fields) = self
+                    .taxonomies
+                    .iter()
+                    .find(|(key, _)| key.to_php_string() == taxonomy.as_bytes())?;
+                let base = fields.get_str("rest_base")?.to_php_string();
+                Some((taxonomy, String::from_utf8_lossy(&base).into_owned()))
+            })
+            .collect()
+    }
+
     /// `current_user_can( $cap )` for a capability a type or taxonomy names.
     pub(crate) fn allows(&self, context: &Context, cap: &str) -> bool {
         !self.meta_caps.iter().any(|meta| meta == cap) && context.can(cap)

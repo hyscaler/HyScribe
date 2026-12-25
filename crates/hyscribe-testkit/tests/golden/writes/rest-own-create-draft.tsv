@@ -1,0 +1,30 @@
+# The rows PHP WordPress writes for the action rest-own-create-draft (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-25 03:24:28 to 2026-12-25 03:24:28 UTC.
+# %wp_posts:1% is 970.
+# %wp_posts:2% is 9823.
+# %wp_terms:1% is 9804.
+# %wp_term_taxonomy:1% is 9804.
+# %wp_options:1% is 137.
+wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%
+wp_posts	%wp_posts:2%	+	comment_count	0
+wp_posts	%wp_posts:2%	+	comment_status	open
+wp_posts	%wp_posts:2%	+	guid	http://127.0.0.1:8081/?post_type=ext_ticket&p=%wp_posts:2%
+wp_posts	%wp_posts:2%	+	menu_order	0
+wp_posts	%wp_posts:2%	+	ping_status	closed
+wp_posts	%wp_posts:2%	+	pinged	
+wp_posts	%wp_posts:2%	+	post_author	1
+wp_posts	%wp_posts:2%	+	post_content	
+wp_posts	%wp_posts:2%	+	post_content_filtered	
+wp_posts	%wp_posts:2%	+	post_date	%now%
+wp_posts	%wp_posts:2%	+	post_date_gmt	0000-00-00 00:00:00
+wp_posts	%wp_posts:2%	+	post_excerpt	
+wp_posts	%wp_posts:2%	+	post_mime_type	
+wp_posts	%wp_posts:2%	+	post_modified	%now%
+wp_posts	%wp_posts:2%	+	post_modified_gmt	0000-00-00 00:00:00
+wp_posts	%wp_posts:2%	+	post_name	a-ext_ticket
+wp_posts	%wp_posts:2%	+	post_parent	0
+wp_posts	%wp_posts:2%	+	post_password	
+wp_posts	%wp_posts:2%	+	post_status	draft
+wp_posts	%wp_posts:2%	+	post_title	A REST draft
+wp_posts	%wp_posts:2%	+	post_type	ext_ticket
+wp_posts	%wp_posts:2%	+	to_ping	

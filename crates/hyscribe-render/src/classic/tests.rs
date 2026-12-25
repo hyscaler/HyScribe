@@ -2227,6 +2227,7 @@ impl Shelf {
             archive_feeds: false,
             rewrite: None,
             randomable: false,
+            formats: false,
             label: Vec::new(),
             supports: Vec::new(),
             taxonomies: Vec::new(),

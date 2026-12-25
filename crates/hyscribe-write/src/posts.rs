@@ -274,18 +274,19 @@ pub async fn wp_insert_post(write: &mut Write<'_>, ctx: &Context, args: PostArgs
 
 /// `wp_after_insert_post( $post, true, $post_before )` of a post already
 /// updated: its action, then the revision `wp_save_post_revision_on_insert()`
-/// makes where the post differs from its last, footnotes included.
+/// makes where the post differs from its last, footnotes included. The
+/// post's type is described by `registered` where an extension registered it.
 pub async fn wp_after_insert_post(
     write: &mut Write<'_>,
     ctx: &Context,
-    id: u64,
-    before: &PostFields,
+    (id, before): (u64, &PostFields),
+    registered: Option<&PostType>,
 ) -> Result<()> {
     let post = existing(write, id).await?;
     let value = fired::post_for(write, id, &["wp_after_insert_post"]).await?;
     fired::after_insert(write, (id, &value), true, Some(before)).await?;
     // The post was just written, so `insert()` took its type.
-    let kind = Kind::of(&post.post_type).unwrap_or(Kind::Post);
+    let kind = Kind::of_registered(&post.post_type, registered).unwrap_or(Kind::Post);
     hooks::save_revision(write, ctx, kind, id).await
 }
 
@@ -320,16 +321,18 @@ async fn update(
 
 /// `wp_update_post( $postarr, true, false )`: the post updated without its
 /// after hooks, which the caller fires with [`wp_after_insert_post`] and
-/// the post as it was before, also returned.
+/// the post as it was before, also returned. The post's type is described
+/// by `registered` where an extension registered it.
 pub async fn wp_update_post_quietly(
     write: &mut Write<'_>,
     ctx: &Context,
     id: u64,
     change: &dyn Fn(&mut PostArgs),
+    registered: Option<&PostType>,
 ) -> Result<(u64, PostFields)> {
     let before = existing(write, id).await?;
     let args = update_args(write, ctx, id, change).await?;
-    let prepared = prepare(write, ctx, args, None, None).await?;
+    let prepared = prepare(write, ctx, args, None, registered).await?;
     let (id, ..) = store(write, ctx, prepared, (&[], false)).await?;
     Ok((id, before))
 }
@@ -415,15 +418,16 @@ pub async fn wp_insert_attachment(
     Ok(id)
 }
 
-/// `wp_unique_post_slug( $slug, $id, $status, $post_type, $parent )`.
+/// `wp_unique_post_slug( $slug, $id, $status, $post_type, $parent )`, the
+/// type described by `registered` where an extension registered it.
 pub async fn wp_unique_post_slug(
     write: &mut Write<'_>,
     slug: Vec<u8>,
     (id, status): (u64, &str),
-    post_type: &str,
+    (post_type, registered): (&str, Option<&PostType>),
     parent: u64,
 ) -> Result<Vec<u8>> {
-    let kind = Kind::of(post_type)?;
+    let kind = Kind::of_registered(post_type, registered)?;
     slug::unique(write, slug, id, (status, kind, post_type), parent).await
 }
 
@@ -1021,9 +1025,7 @@ async fn store(
     fired::load(write, id).await?;
     if before.is_none() && fields.guid.is_empty() {
         let guid = match &registered {
-            Some(registered) => {
-                registered::guid(write, &ctx.home, (id, &fields), registered).await?
-            }
+            Some(registered) => registered::guid(write, ctx, (id, &fields), registered).await?,
             None => link::permalink(write, ctx, id, &fields).await?,
         };
         write.set_post_guid(id, &guid).await?;

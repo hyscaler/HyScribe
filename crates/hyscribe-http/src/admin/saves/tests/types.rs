@@ -39,7 +39,7 @@ pub(in crate::admin) fn kind_screen() -> hyscribe_admin::own_taxonomies::Taxonom
 }
 
 /// The shop's types, and the types of the `ext_screens` state.
-pub(in crate::admin) fn registered() -> Vec<OwnType> {
+pub(crate) fn registered() -> Vec<OwnType> {
     vec![
         own(
             "ext_product",
@@ -60,6 +60,13 @@ pub(in crate::admin) fn registered() -> Vec<OwnType> {
         ),
         own("ext_closed", r#"{"public":true,"show_ui":false}"#),
     ]
+}
+
+/// The dispatcher of a request whose extension registered them, which the
+/// capability checks read.
+pub(in crate::admin) fn request() -> std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> {
+    let own = registered().into_iter().map(|own| (own.name, own.args));
+    hyscribe_testkit::hooks::registered(own.collect(), Vec::new())
 }
 
 /// The same as the admin shows them.

@@ -192,6 +192,7 @@ pub(crate) fn properties(kind: Kind) -> &'static Properties {
         Kind::Navigation => NAVIGATION,
         Kind::MenuItem => super::menu_items::PROPERTIES,
         Kind::Attachment => ATTACHMENT,
+        Kind::Own(own) => own.properties,
     }
 }
 
@@ -236,9 +237,13 @@ fn int(n: u64) -> Value {
 /// `get_sample_permalink( $post->ID, $post->post_title, '' )`: the link
 /// with the slug left as a token, and the slug made from the title.
 pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<u8>) {
-    let token: &[u8] = match post.post_type.as_str() {
-        "page" => b"%pagename%",
-        _ => b"%postname%",
+    let kind = Kind::of_name(context, &post.post_type);
+    let own = matches!(kind, Some(Kind::Own(_)));
+    // The structure of an extension's type ends in `%pagename%` there.
+    let token: &[u8] = if post.post_type == "page" || own {
+        b"%pagename%"
+    } else {
+        b"%postname%"
     };
     // Drafts are faked as published and private posts are read in the edit
     // context; a trashed post's link stays plain.
@@ -251,8 +256,26 @@ pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<
         name: token.to_vec(),
         ..post.clone()
     };
+    let plain = context
+        .site
+        .option("permalink_structure")
+        .is_none_or(|structure| structure.is_empty());
     let link = match post.post_type.as_str() {
         "attachment" => crate::media::attachment_link(context, post, true),
+        // An extension's type on plain permalinks links as it is: its query
+        // var with the slug once published, else its ID.
+        _ if plain && own => {
+            let readable = post.status == "private";
+            let shown = Post {
+                status: if readable {
+                    "publish".into()
+                } else {
+                    post.status.clone()
+                },
+                ..post.clone()
+            };
+            permalink(context.site.reads(), &shown)
+        }
         // Only a hierarchical type has ancestors in its path; for the rest
         // the link holds no such path and stays as it is.
         _ => hyscribe_render::permalinks::sample_page_link(
@@ -279,6 +302,13 @@ pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<
                 .unwrap_or_default(),
         )
     {
+        slug.extend_from_slice(b"-2");
+    }
+    // A number is a page of the parent in a hierarchy, with or without the
+    // pagination base.
+    let number = slug.strip_prefix(b"page").unwrap_or(&slug);
+    let number = !number.is_empty() && number.iter().all(u8::is_ascii_digit);
+    if number && (post.post_type == "page" || kind.is_some_and(Kind::hierarchical)) {
         slug.extend_from_slice(b"-2");
     }
     // The `editable_slug` filter's `urldecode()`.
@@ -528,7 +558,8 @@ fn prepared(
             text(format.unwrap_or_else(|| b"standard".to_vec())),
         );
     }
-    if has("meta") && kind == Kind::Attachment {
+    let bare = kind == Kind::Attachment || matches!(kind, Kind::Own(_)) && !footnotes(kind);
+    if has("meta") && bare {
         put("meta", Value::Array(Vec::new()));
     } else if has("meta") {
         // The `footnotes` meta is a string, as registered.
@@ -620,6 +651,14 @@ fn prepared(
     Ok(response)
 }
 
+/// Whether `footnotes` is registered as meta of the type: it supports the
+/// editor, custom fields and revisions.
+pub(crate) fn footnotes(kind: Kind) -> bool {
+    ["editor", "custom-fields", "revisions"]
+        .iter()
+        .all(|feature| kind.supports(feature))
+}
+
 /// A pattern's `wp_pattern_sync_status`, if its enum takes it.
 pub(crate) fn sync_status(context: &Context, id: u64) -> Option<Vec<u8>> {
     let status = context.site.post_meta(id, "wp_pattern_sync_status");
@@ -674,12 +713,8 @@ pub(super) fn links(context: &Context, kind: Kind, post: &Post, response: &mut R
             );
         }
     }
-    if kind == Kind::Page && post.parent != 0 {
-        response.add_link_with(
-            "up",
-            rest(&format!("/wp/v2/pages/{}", post.parent)),
-            embeddable(),
-        );
+    if kind.hierarchical() && post.parent != 0 {
+        response.add_link_with("up", rest(&format!("{base}/{}", post.parent)), embeddable());
     }
     let featured =
         meta(context, post.id, "_thumbnail_id").map_or(0, |id| id.to_int().max(0).unsigned_abs());
@@ -764,7 +799,14 @@ pub(super) fn actions(
         }
     }
     for (taxonomy, base) in kind.taxonomies() {
-        let fields = crate::taxonomies::shown(taxonomy).unwrap_or(&Value::Null);
+        let catalog = context.catalog();
+        let own = catalog
+            .taxonomies
+            .iter()
+            .find(|(key, _)| key.to_php_string() == taxonomy.as_bytes());
+        let fields = crate::taxonomies::shown(taxonomy)
+            .or(own.map(|(_, fields)| fields))
+            .unwrap_or(&Value::Null);
         let hierarchical = fields.get_str("hierarchical") == Some(&Value::Bool(true));
         let create = if hierarchical {
             "edit_terms"

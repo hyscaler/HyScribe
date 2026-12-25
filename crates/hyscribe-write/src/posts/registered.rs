@@ -4,13 +4,19 @@
 //! registered, in two steps around `wp_insert_post_data`, whose hooks the
 //! caller fires, and its trash, untrash and delete.
 
+use hyscribe_auth::caps::TypeCaps;
 use hyscribe_db::{PostFields, Write};
 use hyscribe_phpser::{Key, Value, lookup, stripslashes, wp_slash};
+use hyscribe_render::permalinks::{Permalinks, registered_post_link};
+use hyscribe_render::types;
+
+use crate::caps::Caps;
 
 use crate::terms::Registered;
 
 use super::{
-    Context, Error, Kind, PostArgs, Result, existing, hooks, prepare, store, trash, update_args,
+    Context, Error, Kind, PostArgs, Result, existing, hooks, link, prepare, store, trash,
+    update_args,
 };
 
 /// What `wp_insert_post()` reads of a registered type's shape and supports.
@@ -30,10 +36,10 @@ pub struct Traits {
 pub struct PostType {
     name: String,
     pub(super) traits: Traits,
-    /// `query_var`: the type's name, or none.
-    query_var: Option<Vec<u8>>,
-    /// `rewrite` is not `false`.
-    rewrite: bool,
+    /// Its query var and rewrite, which its posts' links take.
+    link: types::PostType,
+    /// Its capabilities, which reading a private post of it asks.
+    caps: TypeCaps,
     /// The taxonomies registered for it.
     taxonomies: Vec<Registered>,
     /// The post statuses the extension registered, besides core's draft,
@@ -59,11 +65,9 @@ impl PostType {
             Some(_) => return Err(Error::Unported("supports neither an array nor false")),
         };
         let supported = |feature: &[u8]| supports.iter().any(|given| given == feature);
-        let query_var = match lookup(entries, "query_var") {
-            None | Some(Value::Bool(true)) => Some(name.as_bytes().to_vec()),
-            Some(Value::Bool(false)) => None,
-            Some(_) => return Err(Error::Unported("a query_var other than true or false")),
-        };
+        if !matches!(lookup(entries, "query_var"), None | Some(Value::Bool(_))) {
+            return Err(Error::Unported("a query_var other than true or false"));
+        }
         Ok(PostType {
             name: name.to_string(),
             traits: Traits {
@@ -75,8 +79,8 @@ impl PostType {
                 trackbacks: supported(b"trackbacks"),
                 revisions: supported(b"revisions"),
             },
-            query_var,
-            rewrite: lookup(entries, "rewrite") != Some(&Value::Bool(false)),
+            link: types::PostType::registered(name, args),
+            caps: TypeCaps::registered(args),
             taxonomies: Vec::new(),
             statuses: Vec::new(),
         })
@@ -105,6 +109,15 @@ impl PostType {
     #[must_use]
     pub fn with_statuses(self, statuses: Vec<String>) -> PostType {
         PostType { statuses, ..self }
+    }
+
+    /// The type with `private` and `auto-draft` as well, which core's own
+    /// screens and REST controllers give any type's posts.
+    #[must_use]
+    pub fn with_core_statuses(mut self) -> PostType {
+        self.statuses
+            .extend(["private", "auto-draft"].map(String::from));
+        self
     }
 
     /// Whether the type's posts may have `status`: a draft, pending,
@@ -371,31 +384,35 @@ pub async fn wp_remove_registered_post(
     }
 }
 
-/// `get_post_permalink( $id )` of a post of `post_type` with plain links:
-/// its query variable for a published post, else its type and ID.
+/// `get_post_permalink( $id )` of a post of `post_type`: its permastruct or
+/// query variable for a published post, or a private one the user acting may
+/// read, else its type and ID.
 pub(super) async fn guid(
     write: &mut Write<'_>,
-    home: &[u8],
+    ctx: &Context,
     (id, post): (u64, &PostFields),
     post_type: &PostType,
 ) -> Result<Vec<u8>> {
-    let published = post.status == "publish";
     let structure = write.option_value("permalink_structure").await?;
-    if published && post_type.rewrite && structure.is_some_and(|structure| !structure.is_empty()) {
-        return Err(Error::Unported("a pretty link of an extension's post type"));
-    }
-    let query = match &post_type.query_var {
-        Some(var) if published => {
-            if post_type.traits.hierarchical && post.parent != 0 {
-                return Err(Error::Unported(
-                    "a link of a post of an extension's type with a parent",
-                ));
-            }
-            [var, &b"="[..], &post.name].concat()
+    let structure = String::from_utf8_lossy(&structure.unwrap_or_default()).into_owned();
+    // `wp_force_plain_post_permalink()`.
+    let shown = match post.status.as_str() {
+        "publish" => true,
+        "private" => {
+            let caps = Caps::load(write, ctx.user, Some(id), ctx.constants).await?;
+            caps.can_read((&post_type.name, &post_type.caps), id)
         }
-        _ => format!("post_type={}&p={id}", post.post_type).into_bytes(),
+        _ => false,
     };
-    Ok([home, &b"/?"[..], &query].concat())
+    let slug = if post_type.traits.hierarchical {
+        link::page_uri(write, id, post).await?
+    } else {
+        String::from_utf8_lossy(&post.name).into_owned()
+    };
+    let home = String::from_utf8_lossy(&ctx.home);
+    let links = Permalinks::new(&structure, "", "");
+    let link = registered_post_link((&home, &links), &post_type.link, (id, &slug), shown);
+    Ok(link.into_bytes())
 }
 
 #[cfg(test)]

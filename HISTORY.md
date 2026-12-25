@@ -69,6 +69,21 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A classic theme's `paginate_links()`, `the_posts_pagination()` and `paginate_comments_links()` are served on a site whose permalinks start with `/index.php/`, as PHP prints them: past the first page the numbers go through `index.php/` unless the first page's address has it already, the first page of the home is the bare home URL, and the request's query is kept on each link. Recorded against PHP on the home, a category, a search, a date archive and paged comments with `/index.php/%postname%/` and `/index.php/%year%/%monthnum%/%postname%/` (`reference/theme-tags/paging.list`).
 
+## 2026-12-25: Writes of an extension's post types over REST
+
+- The posts of a type an extension registers with `show_in_rest` are created, changed, trashed, deleted and autosaved over REST, and their revisions read, by the controller of posts and pages. Each check follows the type's own `capability_type` and `map_meta_cap`: the goldens recorded from PHP hold an editor with none of the type's capabilities, a user with only those, and an author on their own and others' posts, and are replayed over the whole site with the test extension running.
+- Scheduling such a post answers 501, as cron does not publish an extension's types yet and the post would never appear.
+
+## 2026-12-25: Reads of an extension's post types
+
+- The registration of a post type an extension makes with `show_in_rest` is carried beside the type enum of the posts controller, so its reads follow the controller's code for posts and pages rather than a copy of it. Replayed goldens recorded from PHP with a stand-in plugin cover a visitor and each role.
+- A request that would embed the terms of an extension's taxonomy answers 501, as that taxonomy's terms route is not served yet.
+
+## 2026-12-25: The capabilities of an extension's post types hold everywhere
+
+- Loading a user's capabilities registers the post types of the request's extensions itself, so no caller can leave it out. Before, only hs-admin's screens and saves did, and a check made elsewhere (an extension's `auth::can`, its reads and status changes, the front end's private view) read a type with its own capabilities as one with a post's. Recorded against PHP in `reference/own-caps`
+- A post in the trash is checked by the status it was trashed from, as `map_meta_cap()` checks it, on the front end and in the login's reads too
+
 ## 2026-12-25: Bounds on page links, and pages with a password in list filters
 
 - `paginate_links()`, `paginate_comments_links()`, `the_posts_pagination()` and the page number blocks walk only the numbers that print. A theme's own `total`, `end_size`, `mid_size` and `show_all`, or a block's own middle size, no longer decide how long the host works: at most 100,000 links and 8 MiB in a call

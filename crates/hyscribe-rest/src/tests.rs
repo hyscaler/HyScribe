@@ -85,6 +85,34 @@ const ROLES: [(&str, u64); 5] = [
     ("subscriber", 704),
 ];
 
+/// What `run` gives in a request of `site`'s extensions, whose types its
+/// capability checks read from the request as the host's do.
+fn within<R>(site: &dyn Site, run: impl FnOnce() -> R) -> R {
+    let (mut types, mut taxonomies) = (Vec::new(), Vec::new());
+    for item in site.registered() {
+        match item {
+            Registered::PostType { name, args } => types.push((name, args)),
+            Registered::Taxonomy { name, args, .. } => taxonomies.push((name, args)),
+        }
+    }
+    if types.is_empty() && taxonomies.is_empty() {
+        return run();
+    }
+    hyscribe_model::hooks::scoped(&hyscribe_testkit::hooks::registered(types, taxonomies), run)
+}
+
+fn serve(site: &dyn Site, request: &Request) -> Served {
+    within(site, || crate::serve(site, request))
+}
+
+fn answer(site: &dyn Site, request: &Request) -> Answer {
+    within(site, || crate::answer(site, request))
+}
+
+fn written(site: &dyn Site, request: &Request, pending: Pending, outcome: Outcome) -> Answer {
+    within(site, || crate::written(site, request, pending, outcome))
+}
+
 impl CapabilityData for Oracle {
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         self.content.options.get(name).cloned()
@@ -269,7 +297,17 @@ impl Site for Oracle {
     /// under `/%postname%/`.
     fn comment_link(&self, comment: &Comment) -> String {
         let post = Site::post(self, comment.post_id);
+        let own = |post: &Post| {
+            site::OWN_TYPES
+                .get()
+                .iter()
+                .any(|kind| kind.name == post.post_type)
+        };
         let link = post.map_or(String::new(), |post| {
+            if own(&post) {
+                let link = hyscribe_render::permalinks::permalink(&self.fixture, &post);
+                return String::from_utf8_lossy(&link).into_owned();
+            }
             match (self.fixture.pretty, post.post_type.as_str()) {
                 (true, _) => format!("{SITE}/{}/", String::from_utf8_lossy(&post.name)),
                 (false, "page") => format!("{SITE}/?page_id={}", post.id),

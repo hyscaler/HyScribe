@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The REST items of the post types reference/rest/own-posts.php registers, for
+# reference/rest/golden.sh (method, target, flags), over own-posts.sql.
+GET	/?rest_route=/wp/v2/ext-tickets
+GET	/?rest_route=/wp/v2/ext-tickets&context=edit
+GET	/?rest_route=/wp/v2/ext-tickets&context=embed
+GET	/?rest_route=/wp/v2/ext-tickets&status=any
+GET	/?rest_route=/wp/v2/ext-tickets&status=draft,private
+GET	/?rest_route=/wp/v2/ext-tickets&status=trash
+GET	/?rest_route=/wp/v2/ext-tickets&per_page=1&page=2
+GET	/?rest_route=/wp/v2/ext-tickets&search=two
+GET	/?rest_route=/wp/v2/ext-tickets&author=702
+GET	/?rest_route=/wp/v2/ext-tickets&orderby=title&order=asc
+GET	/?rest_route=/wp/v2/ext-tickets&slug=ticket-one
+GET	/?rest_route=/wp/v2/ext-tickets&ext_ticket_kind=9801
+GET	/?rest_route=/wp/v2/ext-tickets&_fields=id,title,link,_links.self
+GET	/?rest_route=/wp/v2/ext-tickets/9801
+GET	/?rest_route=/wp/v2/ext-tickets/9801&context=edit
+GET	/?rest_route=/wp/v2/ext-tickets/9801&context=embed
+GET	/?rest_route=/wp/v2/ext-tickets/9801&_fields=title.rendered,ext_ticket_kind,meta
+GET	/?rest_route=/wp/v2/ext-tickets/9802
+GET	/?rest_route=/wp/v2/ext-tickets/9802&context=edit
+GET	/?rest_route=/wp/v2/ext-tickets/9803
+GET	/?rest_route=/wp/v2/ext-tickets/9803&context=edit
+GET	/?rest_route=/wp/v2/ext-tickets/9804
+GET	/?rest_route=/wp/v2/ext-tickets/9805
+GET	/?rest_route=/wp/v2/ext-tickets/9999
+HEAD	/?rest_route=/wp/v2/ext-tickets
+GET	/wp-json/wp/v2/ext-tickets	pretty
+GET	/?rest_route=/wp/v2/ext_note
+GET	/?rest_route=/wp/v2/ext_note&context=edit
+GET	/?rest_route=/wp/v2/ext_note/9805
+GET	/?rest_route=/wp/v2/ext_note/9805&context=edit
+GET	/?rest_route=/wp/v2/ext_note/9805&_embed
+GET	/?rest_route=/wp/v2/ext_fields/9808
+GET	/?rest_route=/wp/v2/ext_hidden
+GET	/?rest_route=/wp/v2/ext_hidden/9806
+GET	/wp-json/wp/v2/ext-tickets/9801?context=edit	pretty
+GET	/wp-json/wp/v2/ext-tickets/9802?context=edit	pretty
+GET	/wp-json/wp/v2/ext_note/9805?context=edit	pretty
+GET	/?rest_route=/wp/v2/ext-tickets&_embed=author
+GET	/?rest_route=/wp/v2/ext-tickets/9801&_embed=author,replies
+GET	/?rest_route=/wp/v2/ext_private/9809
+GET	/?rest_route=/wp/v2/comments&post=9801
+GET	/?rest_route=/wp/v2/comments&post=9802
+GET	/?rest_route=/wp/v2/comments&post=9806
+GET	/?rest_route=/wp/v2/comments/9801
+GET	/?rest_route=/wp/v2/comments/9802
+GET	/?rest_route=/wp/v2/comments/9806
+GET	/?rest_route=/wp/v2/users/702
+GET	/?rest_route=/wp/v2/posts/1&context=edit
+GET	/wp-json/wp/v2/posts/1?context=edit	pretty
+GET	/wp-json/wp/v2/pages/2?context=edit	pretty

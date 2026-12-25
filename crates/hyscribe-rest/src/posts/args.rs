@@ -99,14 +99,7 @@ pub(super) fn collection(kind: Kind) -> Vec<Arg> {
             "status",
             statuses_schema(kind),
             false,
-            Sanitize::Site(match kind {
-                Kind::Post => |context, value| statuses(context, value, Kind::Post),
-                Kind::Page => |context, value| statuses(context, value, Kind::Page),
-                Kind::Block => |context, value| statuses(context, value, Kind::Block),
-                Kind::Navigation => |context, value| statuses(context, value, Kind::Navigation),
-                Kind::MenuItem => |context, value| statuses(context, value, Kind::MenuItem),
-                Kind::Attachment => |context, value| statuses(context, value, Kind::Attachment),
-            }),
+            Sanitize::Status(kind),
         ),
     ]);
     if kind == Kind::Attachment {
@@ -120,7 +113,7 @@ pub(super) fn collection(kind: Kind) -> Vec<Arg> {
     }
     for (_, base) in kind.taxonomies() {
         args.push(typed(base, &limit_schema(true)));
-        args.push(typed(exclude_name(base), &limit_schema(false)));
+        args.push(typed(kind.exclude(base), &limit_schema(false)));
     }
     if kind == Kind::MenuItem {
         args.push(typed("menu_order", r#"{"type":"integer"}"#));
@@ -176,8 +169,45 @@ pub(crate) fn save(kind: Kind) -> Vec<Arg> {
     if kind != Kind::Attachment {
         args.push(value("password", r#"{"type":"string"}"#));
     }
-    if kind == Kind::Page {
+    if kind.hierarchical() {
         args.push(value("parent", INTEGER));
+    }
+    if let Kind::Own(_) = kind {
+        // Each in the order `get_item_schema()` adds them.
+        let supported = [
+            ("title", vec![given("title")]),
+            ("editor", vec![given("content")]),
+            ("author", vec![value("author", INTEGER)]),
+            ("excerpt", vec![given("excerpt")]),
+            ("thumbnail", vec![value("featured_media", INTEGER)]),
+            (
+                "comments",
+                vec![value("comment_status", OPEN), value("ping_status", OPEN)],
+            ),
+            ("page-attributes", vec![value("menu_order", INTEGER)]),
+            ("post-formats", vec![value("format", FORMATS)]),
+            (
+                "custom-fields",
+                vec![arg(
+                    "meta",
+                    if super::prepare::footnotes(kind) {
+                        FOOTNOTES_META
+                    } else {
+                        r#"{"type":"object","properties":{}}"#
+                    },
+                    true,
+                    Sanitize::IsArray,
+                )],
+            ),
+        ];
+        let supported = supported
+            .into_iter()
+            .filter(|(feature, _)| kind.supports(feature));
+        args.extend(supported.flat_map(|(_, given)| given));
+        args.push(template());
+        let taxonomies = kind.taxonomies().iter();
+        args.extend(taxonomies.map(|(_, base)| value(base, IDS)));
+        return args;
     }
     args.push(given("title"));
     // Attachments have a description and a caption in their place.
@@ -200,10 +230,7 @@ pub(crate) fn save(kind: Kind) -> Vec<Arg> {
     }
     match kind {
         Kind::Page => args.push(value("menu_order", INTEGER)),
-        Kind::Post => args.push(value(
-            "format",
-            r#"{"type":"string","enum":["standard","aside","chat","gallery","link","image","quote","status","video","audio"]}"#,
-        )),
+        Kind::Post => args.push(value("format", FORMATS)),
         _ => {}
     }
     match kind {
@@ -214,12 +241,7 @@ pub(crate) fn save(kind: Kind) -> Vec<Arg> {
     if kind == Kind::Post {
         args.push(value("sticky", r#"{"type":"boolean"}"#));
     }
-    args.push(arg(
-        "template",
-        r#"{"type":"string"}"#,
-        false,
-        Sanitize::Validated(super::write::check_template),
-    ));
+    args.push(template());
     match kind {
         Kind::Post => args.extend([value("categories", IDS), value("tags", IDS)]),
         Kind::Block => args.push(value("wp_pattern_category", IDS)),
@@ -237,6 +259,19 @@ pub(crate) fn save(kind: Kind) -> Vec<Arg> {
         _ => {}
     }
     args
+}
+
+/// `get_post_format_slugs()`.
+const FORMATS: &str = r#"{"type":"string","enum":["standard","aside","chat","gallery","link","image","quote","status","video","audio"]}"#;
+
+/// The `template` every type takes.
+fn template() -> Arg {
+    arg(
+        "template",
+        r#"{"type":"string"}"#,
+        false,
+        Sanitize::Validated(super::write::check_template),
+    )
 }
 
 /// An attachment's `caption` or `description`: an object of a `raw` text,
@@ -287,7 +322,7 @@ fn limit_schema(include: bool) -> String {
 /// `sanitize_post_statuses()`: `wp_parse_slug_list()`, each status but
 /// the type's default allowed only to those who can edit the type's posts, or
 /// read its private ones for `private`.
-fn statuses(context: &Context, statuses: &Value, kind: Kind) -> Checked<Value> {
+pub(crate) fn statuses(context: &Context, statuses: &Value, kind: Kind) -> Checked<Value> {
     let parsed = crate::schema::parse_slug_list(statuses);
     let schema = json_decode(statuses_schema(kind).as_bytes()).unwrap_or_default();
     let default = schema.get_str("default").map(Value::to_php_string);

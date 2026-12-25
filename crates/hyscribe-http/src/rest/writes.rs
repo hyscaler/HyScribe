@@ -28,10 +28,11 @@ use hyscribe_write::options::{
     update_option,
 };
 use hyscribe_write::posts::{
-    AttachmentDeleted, Context, PostArgs, Revisioned, get_user_global_styles_post_id, stick_post,
-    unstick_post, wp_after_insert_post, wp_create_post_autosave, wp_delete_attachment,
-    wp_delete_post, wp_insert_post, wp_trash_post, wp_unique_post_slug, wp_update_post,
-    wp_update_post_quietly,
+    AttachmentDeleted, Context, PostArgs, PostType, Prepared, Removal, Revisioned,
+    get_user_global_styles_post_id, stick_post, unstick_post, wp_after_insert_post,
+    wp_create_post_autosave, wp_delete_attachment, wp_delete_post, wp_insert_post,
+    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_trash_post,
+    wp_unique_post_slug, wp_update_post, wp_update_post_data, wp_update_post_quietly,
 };
 use hyscribe_write::terms::{
     Deletion, Taxonomy, TermArgs, TermError, TermList, TermRef, wp_delete_term, wp_insert_term,
@@ -92,7 +93,9 @@ fn made(
     if deleting && uploads.is_none() {
         return Err(Error::Unported("an attachment without an uploads folder"));
     }
-    let done = handle.block_on(async { act(writer.begin().await, plan, &ctx, &outbox).await })?;
+    let own = own_types(site);
+    let done =
+        handle.block_on(async { act(writer.begin().await, plan, (&ctx, &own), &outbox).await })?;
     // Only once the rows are committed: a file never goes with a row that stays.
     match (done, uploads) {
         (Outcome::Deleted(id, files), Some(uploads)) => {
@@ -174,6 +177,69 @@ pub(super) fn context(site: &Site, plan: &Plan, now: i64) -> Context {
     }
 }
 
+/// The post types the request's extensions registered, as their posts' writes
+/// take them; one the writes do not take keeps why. A type whose taxonomy
+/// has a default term is not ported, as PHP gives that term to its posts.
+fn own_types(site: &Site) -> Vec<(String, Result<PostType, Error>)> {
+    let Some(running) = &site.running else {
+        return Vec::new();
+    };
+    let taxonomies = running.request.taxonomies();
+    let defaults = |name: &String| {
+        taxonomies.iter().any(|taxonomy| {
+            let default = taxonomy.args.get_str("default_term");
+            taxonomy.object_types.contains(name) && default.is_some_and(|term| !term.is_empty())
+        })
+    };
+    let types = running.request.own_types().into_iter();
+    types
+        .map(|own| {
+            let taken = match defaults(&own.name) {
+                true => Err(Error::Unported("a taxonomy with a default term")),
+                false => taken(&own),
+            };
+            (own.name, taken)
+        })
+        .collect()
+}
+
+/// A type an extension registered with the statuses core gives any post.
+pub(super) fn taken(own: &hyscribe_ext::OwnType) -> Result<PostType, Error> {
+    crate::extensions::write_type(own).map(PostType::with_core_statuses)
+}
+
+/// The posts' context and the extensions' post types a write acts with.
+pub(super) type Acting<'a> = (&'a Context, &'a [(String, Result<PostType, Error>)]);
+
+/// The type `name` where an extension registered it.
+fn own_type<'a>((_, own): Acting<'a>, name: &str) -> Result<Option<&'a PostType>, Error> {
+    match own.iter().find(|(own, _)| own == name) {
+        None => Ok(None),
+        Some((_, Ok(own))) => Ok(Some(own)),
+        Some((_, Err(_))) => Err(Error::Unported("a post type the writes do not take")),
+    }
+}
+
+/// `wp_trash_post()` or `wp_delete_post()` of post `id`, whichever type it is
+/// of: false for the post that is not there.
+async fn removed(
+    write: &mut Write<'_>,
+    acting: Acting<'_>,
+    (id, removal): (u64, Removal),
+) -> Result<bool, Error> {
+    let ctx = acting.0;
+    let post = write.post(id).await?;
+    let own = match &post {
+        Some(post) => own_type(acting, &post.post_type)?,
+        None => None,
+    };
+    match (own, removal) {
+        (Some(own), removal) => wp_remove_registered_post(write, ctx, id, removal, own).await,
+        (None, Removal::Trash) => wp_trash_post(write, ctx, id).await,
+        (None, _) => wp_delete_post(write, ctx, id, true).await,
+    }
+}
+
 /// Shadow mode's refusal, `wp_die()`'s JSON as a REST request gets it.
 pub(super) fn read_only() -> Served {
     let error = format!(
@@ -196,11 +262,11 @@ pub(super) fn read_only() -> Served {
 pub(super) async fn act(
     write: Result<Write<'_>, DbError>,
     plan: &Plan,
-    ctx: &Context,
+    acting: Acting<'_>,
     outbox: &Outbox,
 ) -> Result<Outcome, Error> {
     let mut write = write?;
-    let outcome = match written(&mut write, plan, ctx, outbox).await {
+    let outcome = match written(&mut write, plan, acting, outbox).await {
         Ok(outcome @ (Outcome::Written(_) | Outcome::Cached(_) | Outcome::Deleted(..))) => {
             write.commit().await.map(|()| outcome).map_err(Into::into)
         }
@@ -220,24 +286,30 @@ pub(super) async fn act(
 async fn written(
     write: &mut Write<'_>,
     plan: &Plan,
-    ctx: &Context,
+    acting: Acting<'_>,
     outbox: &Outbox,
 ) -> Result<Outcome, Error> {
+    let ctx = acting.0;
     let done = |written: bool, id: u64| match written {
         true => Outcome::Written(id),
         false => Outcome::Refused("rest_cannot_delete"),
     };
     match &plan.write {
         hyscribe_rest::Write::Save(save) | hyscribe_rest::Write::Autosave(save) => {
-            let slug = slug(write, save).await?;
+            let own = own_type(acting, &save.post_type)?;
+            let slug = slug(write, save, own).await?;
             match plan.write {
-                hyscribe_rest::Write::Save(_) => saved(write, save, slug, ctx).await,
-                _ => autosaved(write, save, slug, ctx).await,
+                hyscribe_rest::Write::Save(_) => saved(write, save, slug, (ctx, own)).await,
+                _ => autosaved(write, save, slug, (ctx, own)).await,
             }
         }
-        hyscribe_rest::Write::Trash(id) => Ok(done(wp_trash_post(write, ctx, *id).await?, *id)),
+        hyscribe_rest::Write::Trash(id) => {
+            let trashed = removed(write, acting, (*id, Removal::Trash)).await?;
+            Ok(done(trashed, *id))
+        }
         hyscribe_rest::Write::Delete(id) => {
-            Ok(done(wp_delete_post(write, ctx, *id, true).await?, *id))
+            let deleted = removed(write, acting, (*id, Removal::Delete(true))).await?;
+            Ok(done(deleted, *id))
         }
         hyscribe_rest::Write::DeleteAttachment(id) => {
             let deleted = wp_delete_attachment(write, ctx, *id, true).await?;
@@ -599,14 +671,18 @@ fn fields(save: &Save, slug: Option<&Vec<u8>>, args: &mut PostArgs) {
 }
 
 /// The slug `save` gives, made unique where the controller does.
-async fn slug(write: &mut Write<'_>, save: &Save) -> Result<Option<Vec<u8>>, Error> {
+async fn slug(
+    write: &mut Write<'_>,
+    save: &Save,
+    own: Option<&PostType>,
+) -> Result<Option<Vec<u8>>, Error> {
     let mut slug = save.slug.clone();
     if let (Some(parent), Some(name)) = (save.unique_slug, &slug) {
         let unique = wp_unique_post_slug(
             write,
             name.clone(),
             (save.id, "publish"),
-            &save.post_type,
+            (&save.post_type, own),
             parent,
         );
         slug = Some(unique.await?);
@@ -619,7 +695,7 @@ async fn autosaved(
     write: &mut Write<'_>,
     save: &Save,
     slug: Option<Vec<u8>>,
-    ctx: &Context,
+    (ctx, own): (&Context, Option<&PostType>),
 ) -> Result<Outcome, Error> {
     let revisioned = Revisioned {
         title: save.title.clone(),
@@ -627,7 +703,7 @@ async fn autosaved(
         excerpt: save.excerpt.clone(),
     };
     let change = |args: &mut PostArgs| fields(save, slug.as_ref(), args);
-    match wp_create_post_autosave(write, ctx, save.id, &revisioned, &change).await {
+    match wp_create_post_autosave(write, ctx, save.id, &revisioned, &change, own).await {
         Ok(id) => Ok(Outcome::Written(id)),
         Err(Error::Refused("empty_content")) => Ok(Outcome::Refused("empty_content")),
         Err(Error::InvalidText(last_error)) => Ok(Outcome::InvalidText(last_error)),
@@ -635,12 +711,22 @@ async fn autosaved(
     }
 }
 
+/// The ID of an extension's post once `prepared` is stored.
+async fn stored(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    prepared: Result<Prepared, Error>,
+) -> Result<u64, Error> {
+    let (id, _) = wp_insert_registered_post(write, ctx, prepared?, &[]).await?;
+    Ok(id)
+}
+
 /// `create_item()` or `update_item()` from `wp_insert_post()` on.
 async fn saved(
     write: &mut Write<'_>,
     save: &Save,
     slug: Option<Vec<u8>>,
-    ctx: &Context,
+    (ctx, own): (&Context, Option<&PostType>),
 ) -> Result<Outcome, Error> {
     // The controller fires the after hooks, which save the revision, once the
     // meta is written.
@@ -652,15 +738,24 @@ async fn saved(
             ..PostArgs::default()
         };
         fields(save, slug.as_ref(), &mut args);
-        wp_insert_post(write, ctx, args).await
+        match own {
+            None => wp_insert_post(write, ctx, args).await,
+            Some(own) => {
+                let prepared = wp_insert_post_data(write, ctx, args, own).await;
+                stored(write, ctx, prepared).await
+            }
+        }
     } else {
         let change = |args: &mut PostArgs| fields(save, slug.as_ref(), args);
         if deferred {
-            let quiet = wp_update_post_quietly(write, ctx, save.id, &change).await;
+            let quiet = wp_update_post_quietly(write, ctx, save.id, &change, own).await;
             quiet.map(|(id, before)| {
                 post_before = Some(before);
                 id
             })
+        } else if let Some(own) = own {
+            let prepared = wp_update_post_data(write, ctx, save.id, &change, own).await;
+            stored(write, ctx, prepared).await
         } else {
             wp_update_post(write, ctx, save.id, &change).await
         }
@@ -671,6 +766,15 @@ async fn saved(
         Err(Error::InvalidText(last_error)) => return Ok(Outcome::InvalidText(last_error)),
         Err(err) => return Err(err),
     };
+    // Cron does not know the extensions' types, so it would never publish it.
+    if own.is_some()
+        && write
+            .post(id)
+            .await?
+            .is_some_and(|post| post.status == "future")
+    {
+        return Err(Error::Unported("scheduling a post of an extension's type"));
+    }
     match save.sticky {
         Some(true) => stick_post(write, id).await?,
         Some(false) => unstick_post(write, id).await?,
@@ -705,6 +809,12 @@ async fn saved(
             wp_set_object_terms(write, id, &terms, taxonomy, false).await?;
         }
     }
+    for (taxonomy, ids) in &save.registered_terms {
+        let taxonomy = own.and_then(|own| own.taxonomy(taxonomy.as_bytes()));
+        let taxonomy = taxonomy.ok_or(Error::Unported("the terms of a taxonomy of core's"))?;
+        let terms: Vec<TermRef> = ids.iter().map(|&id| TermRef::Id(id)).collect();
+        wp_set_object_terms(write, id, &terms, taxonomy, false).await?;
+    }
     for (key, value) in &save.meta {
         match value {
             Value::Null => {
@@ -718,7 +828,7 @@ async fn saved(
         }
     }
     if let Some(before) = &post_before {
-        wp_after_insert_post(write, ctx, id, before).await?;
+        wp_after_insert_post(write, ctx, (id, before), own).await?;
     }
     if let Some(alt) = &save.alt_text {
         let alt = Value::String(alt.clone());

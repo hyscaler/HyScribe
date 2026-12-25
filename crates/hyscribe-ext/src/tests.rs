@@ -1878,6 +1878,7 @@ fn the_context_reaches_the_site_and_escapes() -> Result<(), Fault> {
         r#"Ok(Text("wp_hash(d,auth)")) Ok(Text("wp_hash(d,1)"))"#,
         r#"Ok(false) Ok(false) Ok("determine_locale()") Ok(false)"#,
         r#"Ok(Some("restore_previous_locale()"))"#,
+        r#"Ok("http://a%20b&c") Err(SdkError::Denied("esc_url is not a context read an extension may make"))"#,
     ];
     assert_eq!(round(&request, "ext_context"), expected.join(" "));
     let asked = held(&site.log).clone();
@@ -2000,6 +2001,9 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         r#"Err(SdkError::Invalid("post__in is at most 256 entries"))"#,
         r#"Err(SdkError::Invalid("the terms of a tax_query clause is at most 256 entries"))"#,
         r#"Err(SdkError::Invalid("tax_query is at most 256 entries"))"#,
+        "Ok(([1, 2], 3, 1))",
+        "Ok(([1, 2], 3, 1))",
+        "Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Denied("taxonomy secret_tax is not in the manifest's [taxonomies] read"))"#,
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,

@@ -550,8 +550,8 @@ impl settings::Reads for Front<'_> {
 }
 
 /// Whether a core setting's value is laid over what the page reads: what
-/// `update()` stores, and the header image, which `update()` leaves to its
-/// data.
+/// `update()` stores or removes, and the header image, which `update()`
+/// leaves to its data.
 fn previewable(core: &settings::Core) -> bool {
     core.id == "header_image" || matches!(core.update, Update::Store | Update::RemoveMod)
 }
@@ -1149,3 +1149,6 @@ pub(crate) fn go_live(site: &Site) {
         running.theme.forget_mods();
     }
 }
+
+#[cfg(test)]
+mod tests;

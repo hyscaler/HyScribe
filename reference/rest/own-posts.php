@@ -18,6 +18,7 @@ add_action(
 					'name'          => 'Kinds',
 					'singular_name' => 'Kind',
 				),
+				'capabilities' => array( 'assign_terms' => 'ext_none_cap' ),
 				'show_in_rest' => true,
 			)
 		);
@@ -51,6 +52,15 @@ add_action(
 				'public'       => true,
 				'show_in_rest' => true,
 				'supports'     => array( 'title', 'custom-fields' ),
+			)
+		);
+		register_post_type(
+			'ext_private',
+			array(
+				'public'       => false,
+				'show_ui'      => true,
+				'show_in_rest' => true,
+				'supports'     => array( 'title' ),
 			)
 		);
 		register_post_type(

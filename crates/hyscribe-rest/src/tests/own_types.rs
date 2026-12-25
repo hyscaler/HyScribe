@@ -1430,12 +1430,12 @@ fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracl
 fn own_posts_answer_as_php() {
     let golden = include_str!("../../tests/golden/own-posts.tsv");
     let cases = rest_cases(golden);
-    assert_eq!(cases.len(), 6 * 37);
+    assert_eq!(cases.len(), 6 * 50);
     let registered = vec![
         taxonomy(
             "ext_ticket_kind",
             &["ext_ticket"],
-            r#"{"show_in_rest":true,"labels":{"name":"Kinds","singular_name":"Kind"}}"#,
+            r#"{"show_in_rest":true,"labels":{"name":"Kinds","singular_name":"Kind"},"capabilities":{"assign_terms":"ext_none_cap"}}"#,
         ),
         post_type(
             "ext_ticket",
@@ -1448,6 +1448,10 @@ fn own_posts_answer_as_php() {
         post_type(
             "ext_fields",
             r#"{"public":true,"show_in_rest":true,"supports":["title","custom-fields"]}"#,
+        ),
+        post_type(
+            "ext_private",
+            r#"{"public":false,"show_ui":true,"show_in_rest":true,"supports":["title"]}"#,
         ),
         post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#),
     ];
@@ -1560,4 +1564,54 @@ fn embedding_own_terms_is_not_ported() {
     assert_eq!(served.status, 501);
     let served = ask(&site, "visitor", "GET", "/?rest_route=/wp/v2/ext_ticket");
     assert_eq!(served.status, 200);
+}
+
+/// A `rest_base` with a slash is the type's, not core posts', and a type
+/// registered under another base answers its own route only.
+#[test]
+fn a_base_with_a_slash_is_served_as_its_type() {
+    let ticket = |base: &str| {
+        let args = format!(
+            r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}","supports":["title"]}}"#
+        );
+        posts_site(vec![post_type("ext_ticket", &args)], &[], false)
+    };
+    let site = ticket("shop/orders");
+    let (status, body) = get(&site, "visitor", "/?rest_route=/wp/v2/shop/orders/9801");
+    assert_eq!(status, 200);
+    assert_eq!(body.get_str("type"), Some(&text("ext_ticket")));
+    let (status, body) = get(&site, "visitor", "/?rest_route=/wp/v2/shop/orders");
+    assert_eq!(status, 200);
+    assert_eq!(body.as_array().unwrap().len(), 2);
+    let (status, _) = get(&site, "visitor", "/?rest_route=/wp/v2/shop");
+    assert_eq!(status, 404);
+    // The registration changes between requests: the old base is gone.
+    let other = ticket("tickets");
+    let (status, _) = get(&other, "visitor", "/?rest_route=/wp/v2/shop/orders/9801");
+    assert_eq!(status, 404);
+    let (status, body) = get(&other, "visitor", "/?rest_route=/wp/v2/tickets/9801");
+    assert_eq!(status, 200);
+    assert_eq!(body.get_str("type"), Some(&text("ext_ticket")));
+}
+
+/// A registration is kept once: the same fields give the same type, other
+/// fields of the same name another.
+#[test]
+fn a_registration_is_kept_once() {
+    use crate::posts::Own;
+    let fields = json(r#"{"rest_base":"kept-once","supports":{"title":true}}"#);
+    let other = json(r#"{"rest_base":"kept-twice","supports":{"title":true}}"#);
+    let first = Own::of("ext_kept", &fields, Vec::new());
+    assert!(std::ptr::eq(
+        first,
+        Own::of("ext_kept", &fields, Vec::new())
+    ));
+    assert!(!std::ptr::eq(
+        first,
+        Own::of("ext_kept", &other, Vec::new())
+    ));
+    assert!(!std::ptr::eq(
+        first,
+        Own::of("ext_other", &fields, Vec::new())
+    ));
 }

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# The test add-on's manifest: a form tag and a widget for the test
+# extension, each a filter named after the component (ADR 0035), the same
+# as tests/guest/mod.rs gives the host's tests.
+
+[extension]
+kind = "plugin"
+id = "hyscribe-test-addon"
+version = "0.1.0"
+sdk = "0.10"
+replaces = "hyscribe-test-addon/hyscribe-test-addon.php"
+replaces_versions = ">=0.1"
+compatibility = "full"
+license = "Apache-2.0 OR MIT"
+name = "HyScribe Test Add-on"
+description = "Adds a form tag and a widget to the HyScribe Test extension."
+author = "HyScribe"
+author_uri = "https://hyscribe.com/"
+plugin_uri = "https://hyscribe.com/plugins/hyscribe-test-addon/"
+
+[hooks]
+filters = [
+  "ext_form_tag_render_stars", "ext_form_tag_render_boom",
+  "ext_widget_controls_banner", "ext_widget_render_banner",
+]

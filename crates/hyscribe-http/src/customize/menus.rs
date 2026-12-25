@@ -19,7 +19,7 @@ pub(crate) const CAPABILITY: &str = "edit_theme_options";
 
 /// A setting of the panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Menus {
+pub enum Menus {
     /// `nav_menu_locations[{location}]`, a theme mod.
     Location,
     /// `nav_menu[{id}]`, a menu, new where the ID is below zero.
@@ -95,7 +95,7 @@ impl Menus {
 
     /// `sanitize()` up to its filters, which see only what is an array for a
     /// menu or an item: any other answer is final.
-    pub(crate) fn sanitize(self, reads: &dyn Reads, value: &Value) -> Sanitized {
+    pub fn sanitize(self, reads: &dyn Reads, value: &Value) -> Sanitized {
         match (self, value) {
             (Menus::Location, Value::Null) => Sanitized::Null,
             (Menus::Location, _) => Sanitized::Value(value.clone()),

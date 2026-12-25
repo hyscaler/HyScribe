@@ -44,6 +44,7 @@ mod widgets;
 
 /// What the fuzz targets reach.
 pub mod fuzzing {
+    pub use crate::schema::{sanitize_value_from_schema, validate_value_from_schema};
     pub use crate::url_details::details;
 }
 

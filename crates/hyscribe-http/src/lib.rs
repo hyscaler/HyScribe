@@ -103,7 +103,11 @@ pub struct BrowserInstall {
 #[doc(hidden)]
 pub mod fuzzing {
     pub use crate::comment_post::{address as forwarded_address, read_form};
-    pub use crate::customize_preview::{changeset_values, posted_values};
+    pub use crate::customize::menus::Menus;
+    pub use crate::customize::settings::{Attachment, Core, Reads, Sanitized, core};
+    pub use crate::customize_preview::{
+        Asked as CustomizeAsked, changeset_values, own_url, posted_values,
+    };
     pub use crate::files::http_date;
     pub use crate::login::cookies;
     pub use crate::multipart::{

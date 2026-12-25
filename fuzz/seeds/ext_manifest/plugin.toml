@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# The test extension's manifest: the grants its calls are checked against,
+# the same as tests/guest/mod.rs gives the host's tests.
+
+[extension]
+kind = "plugin"
+id = "hyscribe-test"
+version = "0.1.0"
+sdk = "0.10"
+replaces = "hyscribe-test/hyscribe-test.php"
+replaces_versions = ">=0.1"
+compatibility = "full"
+license = "Apache-2.0 OR MIT"
+name = "HyScribe Test"
+description = "Drives every call of the extension SDK for HyScribe's tests."
+author = "HyScribe"
+author_uri = "https://hyscribe.com/"
+plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
+
+[capabilities]
+options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars", "ext_admin", "ext_permalinks", "ext_endpoints", "ext_clients", "ext_term_screens", "ext_screens", "ext_mail_log", "ext_boxes"]
+hash_schemes = ["ext_scheme"]
+image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
+block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_product_cat", "page-ext-cart", "404", "ext-landing"]
+block_template_parts = ["checkout-header", "mini-cart", "footer-note", "nested-part", "loop-part", "site-part"]
+post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc", "ext_coupon", "ext_ticket", "ext_lease", "ext_closed"]
+core_posts = ["page"]
+other_posts = ["post", "page"]
+post_writes = ["rest", "page", "admin"]
+mail = true
+images = true
+filesystem = ["uploads/ext"]
+guest_nonces = ["ext_guest"]
+salt_hmac = true
+
+serve_folders = ["ext_downloads", "ext_uploads"]
+
+[hooks]
+actions = [
+  "ext_action", "ext_event", "parse_request", "template_redirect", "wp_loaded", "wp", "shutdown", "wp_head", "rest_api_init", "save_post_ext_item", "save_post", "admin_init", "add_meta_boxes", "add_meta_boxes_page",
+  "wp_enqueue_scripts", "enqueue_block_assets", "admin_enqueue_scripts", "enqueue_block_editor_assets", "admin_head", "admin_notices", "all_admin_notices",
+  "admin_footer", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
+  "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_ext_files", "wp_ajax_heartbeat",
+  "load-toplevel_page_hyscribe-test-top", "load-options-permalink.php", "load-toplevel_page_hyscribe-test-file",
+  "admin_print_styles-toplevel_page_hyscribe-test-top", "admin_print_scripts-toplevel_page_hyscribe-test-top",
+  "admin_head-toplevel_page_hyscribe-test-top", "admin_print_footer_scripts-toplevel_page_hyscribe-test-top",
+  "admin_footer-toplevel_page_hyscribe-test-top", "admin_head-plugins.php", "admin_footer-plugins.php",
+  "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
+  "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account", "wp_ajax_ext_duplicate", "wp_ajax_nopriv_ext_duplicate", "wp_ajax_ext_may", "wp_ajax_nopriv_ext_may",
+  "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
+  "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
+  "comment_form_logged_in_after", "comment_post", "ext_tally_count", "ext_tally_set", "publish_post", "publish_page",
+  "manage_ext_product_posts_custom_column", "manage_ext_coupon_posts_custom_column",
+  "restrict_manage_posts", "quick_edit_custom_box", "bulk_edit_custom_box",
+  "restrict_manage_users", "pre_get_posts", "init", "wp_body_open", "wp_footer", "wp_print_footer_scripts",
+  "wp_ajax_ext_hooks", "wp_ajax_nopriv_ext_hooks",
+]
+filters = [
+  "the_content", "pre_render_block", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
+  "ext_options", "ext_cron", "ext_echo", "ext_meta", "ext_query", "ext_mail",
+  "ext_auth", "ext_assets", "ext_interactivity", "script_module_data_ext/live", "ext_fire", "ext_chain", "ext_remove", "ext_current",
+  "ext_bad_json", "ext_error", "ext_stack", "ext_dive", "ext_refire", "ext_count", "ext_gone", "ext_nest", "ext_form", "ext_widget",
+  "get_archives_link", "get_comment_date", "get_comment_time", "attachment_link", "emoji_svg_url",
+  "wp_list_categories", "widget_tag_cloud_args", "widget_custom_html_content", "embed_defaults", "wp_resource_hints",
+  "wp_get_attachment_metadata", "frontpage_template", "get_the_author_display_name", "get_the_author_description",
+  "get_the_author_user_description", "wp_get_custom_css", "wp_theme_json_data_theme", "wp_theme_json_data_user",
+  "body_class", "admin_footer_text", "ext_transients", "ext_roles", "ext_http",
+  "ext_slow", "ext_core", "ext_context", "wp_sitemaps_enabled", "ext_rewrite", "ext_kept",
+  "pre_get_document_title", "document_title_separator", "document_title_parts",
+  "document_title", "wp_robots",
+  "ext_posts", "ext_users", "ext_accounts", "ext_superglobals", "ext_uploads", "ext_reads", "ext_db", "ext_sql", "ext_fields",
+  "render_block", "render_block_core/site-title", "the_password_form",
+  "render_block_context", "block_type_metadata", "block_type_metadata_settings", "hooked_block_types", "hooked_block_hyscribe-test/hooked",
+  "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
+  "nav_menu_item_id", "nav_menu_item_title", "nav_menu_link_attributes",
+  "walker_nav_menu_start_el", "nav_menu_submenu_css_class", "wp_nav_menu_items", "wp_nav_menu_objects", "nav_menu_item_args",
+  "pre_get_avatar", "pre_get_avatar_data", "get_avatar_data", "get_avatar_url", "get_avatar",
+  "wp_nav_menu", "plugin_action_links_hyscribe-test/hyscribe-test.php", "plugin_row_meta", "views_users", "user_row_actions", "illegal_user_logins", "ext_lookups", "ext_random", "ext_constants",
+  "comment_form_default_fields", "comment_form_defaults", "comment_form_fields",
+  "comment_form_field_comment", "comment_form_field_author", "comment_form_field_ext",
+  "comment_form_logged_in", "comment_form_submit_button", "comment_form_submit_field",
+  "comment_id_fields", "cancel_comment_reply_link", "posts_where", "posts_join", "posts_orderby", "posts_clauses",
+  "ext_headers", "ext_part", "template_include", "wp_headers", "rest_exposed_cors_headers", "rest_allowed_cors_headers",
+  "upload_dir", "wp_unique_filename",
+  "manage_ext_product_posts_columns", "manage_ext_coupon_posts_columns",
+  "manage_edit-ext_product_sortable_columns", "list_table_primary_column", "post_row_actions",
+  "bulk_actions-edit-ext_product", "views_edit-ext_product", "disable_months_dropdown",
+  "excerpt_length", "excerpt_more", "the_content_more_link", "get_calendar",
+  "get_the_archive_title", "get_the_archive_title_prefix",
+]
+shortcodes = ["ext", "ext_gone"]
+schedules = ["ext_week=604800", "ext_minute=60"]
+background = true
+sensitive = ["login_head", "login_footer", "map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment", "wp_mail", "pre_wp_mail", "wp_mail_from", "wp_mail_from_name", "wp_mail_content_type", "wp_mail_charset", "wp_mail_succeeded", "wp_mail_failed", "script_loader_tag", "login_enqueue_scripts", "register_form", "login_form", "login_form_top", "login_form_middle", "login_form_bottom", "lostpassword_form", "lostpassword_errors", "authenticate", "pre_comment_on_post"]
+
+[widgets]
+registers = ["ext_widget", "ext_w1", "ext_w2", "ext_w3", "ext_w4", "ext_w5", "ext_w6", "ext_w7", "ext_w8", "ext_w9", "ext_w10", "ext_w11", "ext_w12", "ext_w13", "ext_w14", "ext_w15", "ext_w16"]
+
+[post_statuses]
+registers = ["ext_hold", "ext_closed"]
+
+[templates]
+own = ["templates/ext-archive.php"]
+pages = ["ext_shop_page"]
+theme_part = true
+
+[init]
+reads = true
+
+[options]
+read = ["users_can_register"]
+
+[constants]
+read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
+
+[uploads]
+files = ["ext-placeholder.png"]
+folders = ["ext_uploads", "ext-logs"]
+handle = ["users", "visitors"]
+sideload = true
+write = ["css", "js", "json", "txt", "csv", "map"]
+
+[meta]
+keys = ["_ext", "_ext_*", "ext_priority", "ext_labels", "ext_count", "ext_unshown"]
+read = ["_ext", "_thumbnail_id"]
+
+[taxonomies]
+read = ["category", "post_tag"]
+write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag", "ext_cat_plain", "ext_cat_off", "ext_flat_path", "ext_cat", "ext_odd", "ext_brand", "ext_label", "ext_private", "ext_hidden", "ext_tally", "ext_tally_set", "ext_ticket_kind"]
+
+[rest]
+namespaces = ["ext/v1", "ext/store", "ext-batch/v1"]
+own_nonce = ["ext/store"]
+nonce_action = "ext_store"
+
+[transients]
+names = ["ext_cache", "ext_tmp_*"]
+site = ["ext_site*"]
+
+[roles]
+names = ["ext_base", "ext_manager", "ext_fail", "ext_shop", "ext_customer"]
+capabilities = ["ext_cap", "ext_edit", "ext_manage", "ext_probe", "ext_bad", "read", "view_site_health_checks"]
+core_capabilities = [
+  "level_9", "level_8", "level_7", "level_6", "level_5", "level_4", "level_3", "level_2", "level_1",
+  "level_0", "read", "read_private_pages", "read_private_posts", "edit_posts", "edit_pages",
+  "edit_published_posts", "edit_published_pages", "edit_private_pages", "edit_private_posts",
+  "edit_others_posts", "edit_others_pages", "publish_posts", "publish_pages", "delete_posts",
+  "delete_pages", "delete_private_pages", "delete_private_posts", "delete_published_pages",
+  "delete_published_posts", "delete_others_posts", "delete_others_pages", "manage_categories",
+  "manage_links", "moderate_comments", "upload_files", "export", "import", "list_users",
+  "edit_theme_options",
+]
+copy_from = ["author", "administrator"]
+editable = true
+
+[http]
+hosts = ["api.test", "redirect.test"]
+redirect_hosts = ["pay.example.com", "*.auth.example.org"]
+dynamic = true
+
+[request]
+client = true
+cookies = ["ext_pref", "ext_c_*"]
+set_cookies = ["ext_pref", "ext_c_*"]
+script_cookies = ["ext_c_*"]
+
+[headers]
+read = ["Nonce", "Cart-Token"]
+send = [
+  "Cache-Control", "Cart-Token", "Nonce", "Vary", "X-Ext-Count", "X-Ext-Given", "X-Ext-Page", "X-Ext-Sent", "X-Ext-Visit",
+  "X-Robots-Tag",
+]
+
+[comments]
+private_types = ["ext_private"]
+types = ["review", "ext_review"]
+status = true
+
+[admin]
+dashboard_widgets = ["ext_widget", "ext_widget_side", "ext_widget_late"]
+bar_nodes = ["ext-bar", "ext-bar-child", "ext-bar-late", "ext-bar-admin"]
+core_settings = ["permalink"]
+meta_boxes = ["post", "page"]
+
+[users]
+profiles = true
+logins = true
+queries = true
+capabilities = true
+meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
+write = ["user_nicename", "user_url", "first_name", "last_name", "nickname", "description"]
+login_write = true
+create = ["ext_customer", "ext_shop", "subscriber"]
+own = ["first_name", "last_name", "display_name", "user_email", "user_pass"]
+sign_in = true
+sessions = true
+log_out = true
+
+[database]
+own = ["ext_log", "ext_lookup"]
+read = ["posts", "comments", "options", "usermeta", "users"]
+write = ["ext_fields", "postmeta"]
+indexes = ["comments.ext_idx_type(comment_type,comment_post_ID)"]

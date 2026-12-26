@@ -507,8 +507,13 @@ impl Editor<'_> {
                 referer.as_deref(),
             )
         };
-        footer.push_str(&assets.templates);
-        footer.push_str(LOCAL_STORAGE);
+        // The media library loads with the page for a featured image, else with
+        // the editor's Add Media button.
+        footer.push_str(&if self.featured() {
+            assets.templates.clone() + LOCAL_STORAGE
+        } else {
+            LOCAL_STORAGE.to_string() + &assets.templates
+        });
         let tables = usize::from(comments) + usize::from(boxes.listed("commentsdiv"));
         footer.push_str(&list_args(&kind.name, tables));
         self.printed_page(

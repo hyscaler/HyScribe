@@ -41,7 +41,7 @@ use crate::manifest::replaced_folder;
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::supports::{self, Change};
-use crate::value::{Lifted, lift, lift_all, lower};
+use crate::value::{Lifted, TEXT, TOO_LARGE, Uncrossed, lift, lift_all, lower, lower_within};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Message,
@@ -6269,8 +6269,21 @@ fn superglobal(state: &State, global: Global) -> Result<String, SdkError> {
     };
     let withheld = saving.is_some_and(|kind| !reads(&kind));
     let value = if withheld { &empty } else { value };
-    let json = json_encode(value).map(|json| String::from_utf8_lossy(&json).into_owned());
-    json.ok_or(SdkError::Failed("not UTF-8, which cannot cross".into()))
+    let why = |why| match why {
+        Uncrossed::Unencodable => "not UTF-8, which cannot cross".into(),
+        Uncrossed::TooLarge => format!("the request's data is {TOO_LARGE}"),
+    };
+    let crossing = lower_within(value, state.room);
+    crossing
+        .map(|(crossing, _)| crossing.into_json())
+        .map_err(|e| SdkError::Failed(why(e)))
+}
+
+/// The bytes of the request's file `name`: none for a file it did not send,
+/// or one larger than the extension has room for.
+fn uploaded(state: &State, name: &str) -> Option<Vec<u8>> {
+    let bytes = state.site().ok()?.uploaded(name)?;
+    (bytes.len() <= state.room / TEXT).then_some(bytes)
 }
 
 /// `$_COOKIE[ $name ]` of a cookie the manifest names (SDK 0.8): none when
@@ -6890,7 +6903,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "post" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Post)),
             func_wrap "files" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Files)),
             func_wrap "uploaded" => |cx: Cx<'_>, (name,): (String,)| {
-                Ok((cx.data().site().ok().and_then(|site| site.uploaded(&name)),))
+                Ok((uploaded(cx.data(), &name),))
             },
         }),
     ];

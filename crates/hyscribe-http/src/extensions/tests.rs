@@ -4498,12 +4498,13 @@ async fn a_post_of_another_type_the_writes_do_not_take_is_not_made() {
         (Some(registered), "query_var"),
         (None, "a type other than post and page"),
     ] {
-        let other = hyscribe_ext::OtherPost {
+        let other = SavedPost {
             post_type: "ext_item".into(),
             registered,
             publish: true,
             category: None,
             tags: None,
+            terms: Vec::new(),
         };
         let made = asked(&live, move |live| {
             let title = hyscribe_phpser::json_decode(br#"{"post_title":"Made"}"#).unwrap();

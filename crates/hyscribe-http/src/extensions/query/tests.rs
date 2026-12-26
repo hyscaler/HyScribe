@@ -790,3 +790,20 @@ fn a_date_query_is_a_variable() {
     let sticky = asked_by(&VISITOR, r#"{"date_query":{"year":2024}}"#, "[5]");
     assert_eq!(sticky.unwrap().query.sticky, [5]);
 }
+
+/// A second list that is no list, or a text that is no UTF-8, is not
+/// served, wherever it stands among the others.
+#[test]
+fn lists_and_texts_that_cannot_be_read_are_not_served() {
+    for args in [
+        r#"{"post__not_in":"1,2"}"#,
+        r#"{"post_parent__not_in":5}"#,
+        r#"{"post_parent__in":[1],"post_parent__not_in":"5"}"#,
+        r#"{"author__not_in":"2"}"#,
+        r#"{"post_name__in":[1]}"#,
+    ] {
+        assert_eq!(asked(args), None, "{args}");
+    }
+    let bytes = Value::String(b"image/\xff".to_vec());
+    assert_eq!(mime_types(Some(&bytes)), None);
+}

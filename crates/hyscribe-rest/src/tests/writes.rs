@@ -636,6 +636,36 @@ fn an_auth_callback_that_cannot_be_asked_refuses_the_meta() {
     }
 }
 
+/// The meta of an extension's post is asked for once it is written, as
+/// `map_meta_cap()` maps `edit_post`: a published one takes the published
+/// capability, and only another's private one takes the private.
+#[test]
+fn a_meta_is_written_as_the_new_status_and_author_allow() {
+    let written = |caps: &[&str], body: &str| {
+        let ticket = super::own_types::post_type(
+            "ext_ticket",
+            r#"{"public":true,"show_in_rest":true,"rest_base":"tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","author","custom-fields"]}"#,
+        );
+        let caps = [&["edit_tickets", "publish_tickets"], caps].concat();
+        let site = super::own_types::posts_site(vec![ticket], &caps, false);
+        let asked = Asked::new("administrator", "POST", "/wp/v2/tickets", body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(9801));
+        let Some(Write::Save(save)) = plan.map(|plan| plan.write) else {
+            panic!("not planned: {body} {}", text_of(&served));
+        };
+        (save.registered_meta.len(), served.status)
+    };
+    let published = r#"{"title":"x","status":"publish","meta":{"ext_priority":"n"}}"#;
+    assert_eq!(written(&[], published), (0, 403));
+    assert_eq!(written(&["edit_published_tickets"], published), (1, 201));
+    let private = r#"{"title":"x","status":"private","meta":{"ext_priority":"n"}}"#;
+    assert_eq!(written(&[], private), (1, 201));
+    let other = r#"{"title":"x","status":"private","author":702,"meta":{"ext_priority":"n"}}"#;
+    let others = "edit_others_tickets";
+    assert_eq!(written(&[others], other), (0, 403));
+    assert_eq!(written(&[others, "edit_private_tickets"], other), (1, 201));
+}
+
 /// An autosave given a meta that revisions keep, which PHP compares with the
 /// post's, is not ported; one given any other meta is planned.
 #[test]

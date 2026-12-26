@@ -1264,6 +1264,7 @@ async fn only_an_attachment_is_restored_as_inherit() {
     let ctx = admin();
     for (attachment, answer, restored) in [
         (true, "ext_unknown", "inherit"),
+        (true, "auto-draft", "inherit"),
         (true, "private", "private"),
         (false, "ext_unknown", "draft"),
         (false, "inherit", "draft"),

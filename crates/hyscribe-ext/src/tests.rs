@@ -4508,6 +4508,27 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A type another extension registered is not the asking one's to write,
+/// though its manifest grants the name as well.
+#[test]
+fn posts_of_a_type_another_extension_registered_are_refused() -> Result<(), Fault> {
+    let mut loaded = load(&["ext", "second"], Limits::default())?;
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    let second = Arc::get_mut(&mut extensions.list[1]).unwrap();
+    let types = &mut second.registered.post_types;
+    types.retain(|(name, _)| name != "ext_item");
+    assert!(!types.is_empty());
+    let chain = extensions.chains.get_mut("ext_posts").unwrap();
+    chain.retain(|(ext, _)| *ext == 1);
+    let site = TestSite::new();
+    let answered = round(&loaded.request(&site), "ext_posts");
+    let refused = r#"Err(SdkError::Invalid("a post type the extension registered"))"#;
+    assert!(answered.starts_with(refused), "{answered}");
+    let logged = site.logged();
+    assert!(!logged.iter().any(|line| line.starts_with("insert ")));
+    Ok(())
+}
+
 /// The post and term writes of a request are served where the manifest's
 /// `post_writes` names the kind, as in an action, and refused where it does
 /// not.

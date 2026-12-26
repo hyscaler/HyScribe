@@ -65,8 +65,8 @@ pub(super) fn submit_box(editor: &Editor, revisions: Option<(usize, u64)>) -> St
     } else {
         format!("{stamp}<b>{}</b>", super::at(&date))
     };
-    let undated = editor.new
-        || ["draft", "pending"].contains(&status) && [UNDATED, ""].contains(&&*post.date_gmt);
+    let undated =
+        ["draft", "pending"].contains(&status) && [UNDATED, ""].contains(&&*post.date_gmt);
     let fields = touch_time((!undated).then_some(post.date.as_str()), zone, now, false);
     let checked = |choice: &str| {
         let checked = if visibility == choice {

@@ -357,11 +357,7 @@ impl Editor<'_> {
         let referer = wp_get_referer(site, opened.referer, request.uri);
         let referer_url = referer.as_deref().unwrap_or_default();
         let comments = kind.supports("comments");
-        let reply = if comments {
-            comment_reply(site, Some(2), (false, "single"), 1, content.is_none())
-        } else {
-            String::new()
-        };
+        let reply = comment_reply(site, Some(2), (false, "single"), 1, content.is_none());
         let (reply, trash_notice) = reply.split_once("\t</form>\n\t").unwrap_or_default();
         let columns = site.user_option(&format!("screen_layout_{}", kind.name));
         let one = columns.is_some_and(|c| Value::String(c).to_int() == 1);

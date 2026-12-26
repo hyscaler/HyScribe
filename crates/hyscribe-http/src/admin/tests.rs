@@ -5220,3 +5220,20 @@ async fn a_theme_s_registrations_reach_the_customizer() {
         "c[\"hyscribe_text\"] = {\"settings\":{\"default\":\"hyscribe_text\"},\"type\":\"text\""
     ));
 }
+
+/// The cookie that tells the editor's script the post was saved lives a day,
+/// and answers only the script's own for that post.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_saved_post_s_cookie_lives_a_day() {
+    let names = crate::login::Names::new(&*oracle_site().await);
+    let saved = |sent: &str| {
+        let sent = [(b"wp-saving-post".to_vec(), sent.as_bytes().to_vec())];
+        saved_cookie(&sent, 7, 1_000_000, (&names, false))
+    };
+    assert_eq!(
+        saved("7-check").unwrap(),
+        "wp-saving-post=7-saved; expires=Tue, 13 Jan 1970 13:46:40 GMT; Max-Age=86400; \
+         path=/hs-admin"
+    );
+    assert_eq!(saved("8-check"), None);
+}

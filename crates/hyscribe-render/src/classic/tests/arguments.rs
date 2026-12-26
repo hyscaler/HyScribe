@@ -693,6 +693,16 @@ fn comment_pages_are_linked_from_two_on() {
         });
         assert_eq!(links, Ok(php), "{args:?}");
     }
+    let (args, php) = golden("comment pages of an archive").remove(0);
+    let archive = Request {
+        singular: false,
+        archive: Some(Archive::Author(1, None)),
+        ..single()
+    };
+    let links = on_few(&Few::default(), &archive, |page, scope| {
+        page.get(scope, "paginate_comments_links", &[args])
+    });
+    assert_eq!(links, Ok(php));
 }
 
 /// `paginate_links()` and `the_posts_pagination()` over their arguments:
@@ -822,5 +832,59 @@ fn the_header_image_is_the_one_chosen() {
         let expected = php[1].1.as_array().unwrap().iter();
         let expected: Vec<_> = expected.map(|(k, v)| (k.clone(), as_ours(v))).collect();
         assert_eq!(properties, expected, "{input:?}");
+    }
+}
+
+/// The navigation around the page links is labelled as its heading reads
+/// where no label is given.
+#[test]
+fn a_pagination_is_labelled_as_its_heading() {
+    let request = Request {
+        uri: b"/?a=1&b=2&paged=5".to_vec(),
+        paged: 5,
+        max_pages: 2,
+        ..Request::default()
+    };
+    let cases = golden("labelled pagination");
+    assert_eq!(cases.len(), 5);
+    for (args, php) in cases {
+        let shown = on_few(&Few::default(), &request, |page, scope| {
+            page.print(scope, ("the_posts_pagination", std::slice::from_ref(&args)))
+        });
+        assert_eq!(shown.map(Value::String), Ok(php), "{args:?}");
+    }
+}
+
+/// `wp_trim_words()` takes no `$more` as its default and leaves an argument
+/// past its own aside.
+#[test]
+fn trimmed_words_take_their_arguments() {
+    let cases = golden("wp_trim_words");
+    assert_eq!(cases.len(), 3);
+    for (args, php) in cases {
+        let given = args.as_array().unwrap().iter();
+        let given: Vec<Value> = given.map(|(_, value)| value.clone()).collect();
+        assert_eq!(text_tag("wp_trim_words", &given), Some(Ok(php)), "{args:?}");
+    }
+}
+
+/// `get_categories()` answers strings for names, and an argument it does not
+/// port is refused; so is a title asked for as a value that PHP would print.
+#[test]
+fn names_are_texts_and_what_is_not_ported_is_refused() {
+    let get = |name: &str, args: &[Value]| {
+        on_few(&Few::default(), &single(), |page, scope| {
+            page.get(scope, name, args)
+        })
+    };
+    let names = golden("categories").into_iter();
+    let mut names = names.filter(|(args, _)| args.get_str("fields") == Some(&text("names")));
+    let (args, php) = names.next().unwrap();
+    assert_eq!(get("get_categories", &[args]), Ok(php));
+    let unported = map_of(&[("slug", text("zed"))]);
+    assert_eq!(get("get_categories", &[unported]), Err(Unserved));
+    for name in ["single_post_title", "single_term_title"] {
+        assert_eq!(get(name, &[text(""), Value::Bool(true)]), Err(Unserved));
+        assert_eq!(get(name, &[text("")]), Err(Unserved));
     }
 }

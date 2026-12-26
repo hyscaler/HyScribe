@@ -9,6 +9,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `WP_Query` for an extension takes nested groups in `tax_query` and `date_query`, their other operators and comparisons, and `s` without a post type, which searches the types the extension may read; the bounds on clauses, terms and time stay
 - `wp_authenticate_user`, `wp_login_failed`, `login_errors` and `resetpass_form` run on the login screens as sensitive hooks, and none is handed a password
 - The Widgets screen follows `use_widgets_block_editor` and has its accessibility mode. `widgets::register_form` gives an extension's widget its form, which the screen lists, shows and saves
+- Tests over PHP's recorded answers reach more of the theme tags, menus and scheduled posts. They found that `wp_list_pages()` and `wp_page_menu()` read only a comma separated `exclude`: a list with spaces, or an array, is read as WordPress reads it now, and `wp_trim_words()` leaves an argument past its own aside
+
 ## 2026-12-25: A first plugin, and documentation held to the code
 
 - `docs/extensions/rust/first-plugin.md` builds one plugin from the manifest to a signed package, with a plain and a sensitive hook, settings, an admin page, a REST route, a post type, a table and a scheduled job. Tests build and load its plugin and check the guide's code against it

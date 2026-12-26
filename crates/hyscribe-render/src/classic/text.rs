@@ -28,7 +28,7 @@ pub const TEXT_TAGS: [&str; 5] = [
 /// not a string, or arguments PHP would fail on, are not served.
 pub fn text_tag(name: &str, args: &[Value]) -> Option<Result<Value, Unserved>> {
     let answer = match (name, args) {
-        ("wp_trim_words", [Value::String(text), rest @ ..]) if rest.len() < 3 => {
+        ("wp_trim_words", [Value::String(text), rest @ ..]) => {
             let num = rest.first().map_or(55, Value::to_int);
             let more = match rest.get(1) {
                 None | Some(Value::Null) => b"&hellip;".to_vec(),

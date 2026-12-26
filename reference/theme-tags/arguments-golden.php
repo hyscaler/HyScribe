@@ -250,6 +250,8 @@ foreach ( array( 1, 2, 3 ) as $total ) {
 	$args = array( 'total' => $total, 'current' => 1, 'echo' => false );
 	put( 'comment pages', $args, paginate_comments_links( $args ) );
 }
+query_posts( 'author=1' );
+put( 'comment pages of an archive', $args, paginate_comments_links( $args ) );
 
 foreach ( array(
 	array( 1, array() ),
@@ -268,6 +270,19 @@ foreach ( array(
 	$wp_query->set( 'paged', 5 );
 	put( 'page links', $case, paginate_links( $case[1] ) );
 	put( 'posts pagination', $case, get_the_posts_pagination( $case[1] ) );
+}
+foreach ( array(
+	array( 'screen_reader_text' => 'S' ),
+	array( 'screen_reader_text' => 'S', 'aria_label' => '' ),
+	array( 'screen_reader_text' => 'S', 'aria_label' => 'L' ),
+	array( 'aria_label' => 'L' ),
+	array( 'screen_reader_text' => '' ),
+) as $args ) {
+	$wp_query->max_num_pages = 2;
+	put( 'labelled pagination', $args, get_the_posts_pagination( $args ) );
+}
+foreach ( array( array( 'a b c', 2 ), array( 'a b c', 2, null ), array( 'a b c', 2, '!', 'more' ) ) as $args ) {
+	put( 'wp_trim_words', $args, wp_trim_words( ...$args ) );
 }
 
 $wpdb->query( 'START TRANSACTION' );

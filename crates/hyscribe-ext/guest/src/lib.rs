@@ -308,6 +308,8 @@ hyscribe_sdk::callbacks! {
         BoxesAdd => boxes_add,
         BoxesAddPage => boxes_add_page,
         BoxesSave => boxes_save,
+        Classic => classic_hook,
+        LabelBox => label_box,
     }
 }
 
@@ -10571,6 +10573,208 @@ fn boxes_form(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// The option `ext_classic` (SDK 0.10): the hooks of the classic editor's
+/// screen and what each does, as the PHP plugin reads them.
+fn classic_spec() -> Vec<(String, String)> {
+    match options::get("ext_classic") {
+        Ok(Some(Value::Text(spec))) => entries(&spec),
+        _ => Vec::new(),
+    }
+}
+
+/// The members of a JSON object, or a list's items without a name, each
+/// value as it is written.
+fn entries(json: &str) -> Vec<(String, String)> {
+    let object = json.starts_with('{');
+    let inside = json.get(1..json.len().saturating_sub(1)).unwrap_or("");
+    let (mut depth, mut quoted, mut escaped, mut from) = (0u32, false, false, 0);
+    let mut parts = Vec::new();
+    for (at, c) in inside.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&inside[from..at]);
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    if !inside.is_empty() {
+        parts.push(&inside[from..]);
+    }
+    let named = |part: &str| {
+        let value = member_end(part);
+        let name = parse_json(&part[..value]).map(|name| name.text());
+        (name.unwrap_or_default(), part[value + 1..].to_string())
+    };
+    let unnamed = |part: &&str| (String::new(), part.to_string());
+    match object {
+        true => parts.into_iter().map(named).collect(),
+        false => parts.iter().map(unnamed).collect(),
+    }
+}
+
+/// Where the name of an object's member ends.
+fn member_end(part: &str) -> usize {
+    let mut escaped = false;
+    let end = part.char_indices().skip(1).find(|(_, c)| {
+        let ends = *c == '"' && !escaped;
+        escaped = *c == '\\' && !escaped;
+        ends
+    });
+    end.map_or(0, |(at, _)| at + 1)
+}
+
+/// The classic editor's hooks the option names, then the type's features
+/// and the taxonomy with a meta box of its own.
+fn classic_init() -> Result<(), SdkError> {
+    for (hook, spec) in classic_spec() {
+        match hook.as_str() {
+            "@supports" => {
+                for (_, feature) in entries(&spec) {
+                    let feature = feature.trim_matches('"');
+                    content::add_post_type_support("ext_record", feature)?;
+                }
+            }
+            "@taxonomy" => {
+                hooks::on_action("ext_label_box", Cb::LabelBox, 10, 2)?;
+                content::register_taxonomy("ext_label", &["ext_record".to_string()], &spec)?;
+            }
+            "media_buttons" | "dbx_post_advanced" | "do_meta_boxes" => {
+                hooks::on_action(&hook, Cb::Classic, 10, 3)?;
+            }
+            _ => hooks::on_filter(&hook, Cb::Classic, 10, 4)?,
+        }
+    }
+    Ok(())
+}
+
+/// What an argument is in a text: an object's ID or name, an array's length.
+fn told(arg: &Value) -> String {
+    match arg {
+        Value::Json(json) => {
+            let id = member(json, "ID");
+            let name = if id.is_empty() {
+                member(json, "name")
+            } else {
+                id
+            };
+            match name.is_empty() {
+                true => entries(json).len().to_string(),
+                false => name.trim_matches('"').to_string(),
+            }
+        }
+        Value::Bool(true) => "yes".into(),
+        Value::Bool(false) => "no".into(),
+        Value::Int(n) => n.to_string(),
+        Value::Text(text) => text.clone(),
+        _ => String::new(),
+    }
+}
+
+/// What the hook running does by the option `ext_classic`.
+fn classic_hook(args: Vec<Value>) -> Answer {
+    let hook = hooks::current().unwrap_or_default();
+    let Some((_, spec)) = classic_spec().into_iter().find(|(name, _)| *name == hook) else {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    };
+    let value = args.first().cloned().unwrap_or(Value::Null);
+    if hook == "dbx_post_advanced" || hook == "do_meta_boxes" {
+        return classic_boxes(&hook, &spec, &args);
+    }
+    let scalar = match &value {
+        Value::Bool(true) => "1".into(),
+        Value::Bool(false) | Value::Json(_) => String::new(),
+        value => told(value),
+    };
+    let expand = |raw: &str| {
+        let mut text = raw.to_string();
+        for n in 1..=3 {
+            let arg = args.get(n).map(told).unwrap_or_default();
+            text = text.replace(&format!("%{n}"), json::string(&arg).trim_matches('"'));
+        }
+        text.replace("%v", json::string(&scalar).trim_matches('"'))
+    };
+    match (spec.as_bytes().first(), &value) {
+        (Some(b'"'), _) => text(parse_json(&expand(&spec)).map_or(String::new(), |t| t.text())),
+        (Some(b'['), Value::Json(list)) => {
+            let mut items = entries(list);
+            items.extend(
+                entries(&spec)
+                    .into_iter()
+                    .map(|(_, raw)| (String::new(), expand(&raw))),
+            );
+            let items: Vec<String> = items.into_iter().map(|(_, raw)| raw).collect();
+            Ok(Value::Json(format!("[{}]", items.join(","))))
+        }
+        (Some(b'{'), Value::Json(object)) => {
+            let mut members = entries(object);
+            for (name, raw) in entries(&spec) {
+                let at = members.iter().position(|(known, _)| *known == name);
+                match (at, raw.as_str()) {
+                    (Some(at), "null") => drop(members.remove(at)),
+                    (Some(at), _) => members[at].1 = expand(&raw),
+                    (None, "null") => {}
+                    (None, _) => members.push((name, expand(&raw))),
+                }
+            }
+            let members = members.iter();
+            let members = members.map(|(name, raw)| format!("{}:{raw}", json::string(name)));
+            let members: Vec<String> = members.collect();
+            Ok(Value::Json(format!("{{{}}}", members.join(","))))
+        }
+        (Some(b't'), _) => Ok(Value::Bool(true)),
+        (Some(b'f'), _) => Ok(Value::Bool(false)),
+        _ => Ok(spec.parse().map_or(Value::Json(spec), Value::Int)),
+    }
+}
+
+/// `dbx_post_advanced` and `do_meta_boxes`: the boxes the option adds there
+/// and takes out.
+fn classic_boxes(hook: &str, spec: &str, args: &[Value]) -> Answer {
+    let context = args.get(1).and_then(Value::text).unwrap_or_default();
+    let kind = match args.first() {
+        Some(Value::Text(kind)) if hook == "do_meta_boxes" => kind.clone(),
+        post => member(&json_of(post), "post_type").trim_matches('"').into(),
+    };
+    for (_, added) in entries(spec) {
+        let words: Vec<&str> = added.trim_matches('"').split(' ').collect();
+        let [when, id, place, priority] = words[..] else {
+            return Err("a box of four words".into());
+        };
+        if when != "-" && when != context {
+            continue;
+        }
+        let kinds = [kind.clone()];
+        if priority == "gone" {
+            admin::remove_meta_box(id, &kinds, place).map_err(why)?;
+        } else {
+            let title = format!("Ext {id}");
+            admin::add_meta_box(id, &title, Cb::BoxPrint, &kinds, (place, priority))
+                .map_err(why)?;
+        }
+    }
+    Ok(Value::Null)
+}
+
+/// `ext_label`'s `meta_box_cb`, handed the post and the box.
+fn label_box(args: Vec<Value>) -> Answer {
+    let (post, shown) = (json_of(args.first()), json_of(args.get(1)));
+    let said = |name: &str| member(&shown, name).trim_matches('"').to_string();
+    text(format!(
+        "<p>{} of post {}: {} {}</p><input type=\"text\" name=\"tax_input[ext_label]\" value=\"\" />",
+        format::esc_html(&said("title")),
+        member(&post, "ID"),
+        said("id"),
+        said("taxonomy")
+    ))
+}
+
 /// The meta boxes in the `on` state of `ext_boxes` (SDK 0.10): two in each
 /// context of the post editor, those of `init` and those its
 /// `add_meta_boxes` callbacks add.
@@ -11537,6 +11741,7 @@ impl Plugin for Guest {
             }
             _ => {}
         }
+        classic_init().map_err(why)?;
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
         // An API client's routes, in a namespace whose keys the host checks.

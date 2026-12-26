@@ -8,7 +8,7 @@ use hyscribe_render::comment_author_of;
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::post::admin_title;
 
-use super::{CommentQuery, CommentsSite, comment_order, comment_types, editor_css};
+use super::{CommentQuery, CommentsSite, comment_order, comment_types};
 use crate::admin_bar::{BarSite, html_excerpt};
 use crate::dashboard::RecentComment;
 use crate::list_table::{fill, wp_nonce_field};
@@ -16,6 +16,7 @@ use crate::menu::{Screen, link};
 use crate::page::{HelpTab, Page, Request, admin_page};
 use crate::posts::{Answer, touch_time};
 use crate::text;
+use crate::wp_editor::{self, WpEditor, editor_css};
 
 const PAGE: &str = include_str!("edit.html");
 
@@ -164,11 +165,8 @@ pub fn comment_edit(site: &dyn CommentEditSite, id: u64, request: &Request) -> O
     } else {
         String::new()
     };
-    let content = text(&esc_textarea(&comment.content));
-    let editor = format!(
-        "<div id=\"wp-content-wrap\" class=\"wp-core-ui wp-editor-wrap html-active\">{}<div id=\"wp-content-editor-container\" class=\"wp-editor-container\"><div id=\"qt_content_toolbar\" class=\"quicktags-toolbar hide-if-no-js\"></div><textarea class=\"wp-editor-area\" rows=\"20\" cols=\"40\" name=\"content\" id=\"content\">{content}</textarea></div>\n</div>\n",
-        editor_css(site)
-    );
+    let content = esc_textarea(&comment.content);
+    let editor = comment_editor().markup((&editor_css(site), true), content, Vec::new);
     let checked = |value: &str| {
         if approved == value {
             " checked='checked'"
@@ -292,13 +290,14 @@ fn delete_link(site: &dyn CommentEditSite, id: u64, referer: Option<&[u8]>) -> S
     )
 }
 
+/// The editor of the comment's text.
+fn comment_editor() -> WpEditor {
+    wp_editor::plain("content", Vec::new(), false)
+}
+
 /// The admin page of the comment edit form around `content`.
 fn edit_page(site: &dyn CommentEditSite, request: &Request<'_>, content: &str) -> Option<String> {
-    // The editor is the form's `content`, not the reply form's.
-    let editor = super::editor_footer(site).replace(
-        "'replycontent':{id:\"replycontent\"",
-        "'content':{id:\"content\"",
-    );
+    let editor = wp_editor::footer(site, &[&comment_editor()], None).html;
     let page = Page {
         screen: Screen {
             pagenow: "comment.php",

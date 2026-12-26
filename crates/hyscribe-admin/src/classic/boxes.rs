@@ -4,10 +4,12 @@
 //! core's as the type supports them, then the extensions'.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_textarea};
-use hyscribe_model::{Post, Term};
-use hyscribe_phpser::{is_empty_string, php_trim};
+use hyscribe_model::hooks::apply_filters_taking_any;
+use hyscribe_model::{Post, PostQuery, Term};
+use hyscribe_phpser::{Value, is_empty_string, php_trim};
 use hyscribe_render::date::{self, Zone, stored_unix};
-use hyscribe_render::{comments_open_at, user_avatar};
+use hyscribe_render::post::post_format_string;
+use hyscribe_render::{comments_open_at, dropdown_pages, user_avatar};
 
 use super::fields::fields_box;
 use super::submit::submit_box;
@@ -21,7 +23,10 @@ use crate::media::attachment::{
 };
 use crate::own_taxonomies::TaxLabels;
 use crate::own_types::{OwnTaxonomy, TermsBox};
-use crate::posts::{ExtBox, page_options, published, shown, term_options, terms_checklist};
+use crate::page::object;
+use crate::posts::{
+    ExtBox, default_template, post_format, printed, shown, term_options, terms_checklist,
+};
 use crate::text;
 
 const CATEGORIES: &str = include_str!("categories.html");
@@ -58,6 +63,7 @@ impl Core {
             title: title.into(),
             context: context.into(),
             priority: priority.into(),
+            early: false,
         });
         self.insides.push((id.into(), inside));
     }
@@ -90,7 +96,13 @@ pub(super) fn boxes(editor: &Editor, trash_notice: &str) -> Option<Boxes> {
                     registered.retain(|b| b.id != own.id);
                     core.insides.retain(|(id, _)| *id != own.id);
                 }
-                registered.push(own);
+                // Added before core's boxes for comments, the slug and the author.
+                let late = ["commentstatusdiv", "commentsdiv", "slugdiv", "authordiv"];
+                let before = registered
+                    .iter()
+                    .position(|b| late.contains(&b.id.as_str()))
+                    .filter(|_| own.early);
+                registered.insert(before.unwrap_or(registered.len()), own);
             }
         }
     }
@@ -111,7 +123,7 @@ fn side(editor: &Editor, core: &mut Core) -> Option<()> {
     let (site, post, kind) = (editor.site, editor.post, &editor.kind);
     let latest = editor.revisions.first().map(|latest| latest.id);
     let latest = latest
-        .filter(|_| kind.supports("revisions") && !editor.new)
+        .filter(|_| kind.supports("revisions") && editor.history && !editor.new)
         .filter(|_| editor.revisions.len() > 1)
         .map(|latest| (editor.revisions.len(), latest));
     if latest.is_some() {
@@ -122,16 +134,21 @@ fn side(editor: &Editor, core: &mut Core) -> Option<()> {
         );
     }
     core.add(("submitdiv", "Publish"), "side", submit_box(editor, latest));
+    let formats = site.post_formats();
+    if !formats.is_empty() && kind.supports("post-formats") {
+        core.add(("formatdiv", "Format"), "side", format_box(editor, formats));
+    }
     for taxonomy in kind.taxonomies() {
-        let inside = match taxonomy.terms_box {
-            Some(TermsBox::Categories) => categories_box(editor, &taxonomy),
-            Some(TermsBox::Tags) => tags_box(editor, &taxonomy),
-            None => continue,
-        };
         let id = if taxonomy.hierarchical {
             format!("{}div", taxonomy.name)
         } else {
             format!("tagsdiv-{}", taxonomy.name)
+        };
+        let inside = match &taxonomy.terms_box {
+            Some(TermsBox::Categories) => categories_box(editor, &taxonomy),
+            Some(TermsBox::Tags) => tags_box(editor, &taxonomy),
+            Some(TermsBox::Own(action)) => own_terms_box(editor, &taxonomy, (&id, action)),
+            None => continue,
         };
         core.add((&id, &taxonomy.label), "side", inside);
     }
@@ -158,6 +175,33 @@ fn side(editor: &Editor, core: &mut Core) -> Option<()> {
         );
     }
     Some(())
+}
+
+/// `post_format_meta_box()`: the theme's `formats`, and the post's own.
+fn format_box(editor: &Editor, formats: &[&str]) -> String {
+    let own = post_format(editor.site, editor.post);
+    let chosen = own.as_deref().unwrap_or("0");
+    let radio = |(format, icon, value): (&str, &str, &str)| {
+        format!(
+            "<input type=\"radio\" name=\"post_format\" class=\"post-format\" id=\"post-format-{value}\" value=\"{value}\" {} /> <label for=\"post-format-{value}\" class=\"post-format-icon post-format-{icon}\">{}</label>\n",
+            if chosen == format {
+                " checked='checked'"
+            } else {
+                ""
+            },
+            post_format_string(icon.as_bytes())
+        )
+    };
+    let other = own.as_deref().filter(|own| !formats.contains(own));
+    let listed = formats.iter().copied().chain(other).map(|format| {
+        let value = esc_attr(format.as_bytes());
+        format!("\t\t\t\t\t\t<br />{}", radio((format, &value, &value)))
+    });
+    format!(
+        "\t\t<div id=\"post-formats-select\">\n\t\t<fieldset>\n\t\t\t<legend class=\"screen-reader-text\">\n\t\t\t\tPost Formats\t\t\t</legend>\n\t\t\t{}{}\t\t\t\t\t</fieldset>\n\t</div>\n\t\t\t",
+        radio(("0", "standard", "0")),
+        listed.collect::<String>()
+    )
 }
 
 /// The boxes under the editor.
@@ -383,6 +427,19 @@ fn categories_box(editor: &Editor, taxonomy: &OwnTaxonomy) -> String {
     )
 }
 
+/// What the callback on `action` prints in the box `id` of its `taxonomy`,
+/// handed the post and the box as `do_meta_boxes()` hands them.
+fn own_terms_box(editor: &Editor, taxonomy: &OwnTaxonomy, (id, action): (&str, &str)) -> String {
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let shown = object(vec![
+        ("id", string(id)),
+        ("title", string(&taxonomy.label)),
+        ("callback", string(action)),
+        ("args", object(vec![("taxonomy", string(&taxonomy.name))])),
+    ]);
+    printed(action, &[editor.hook_post.clone(), shown])
+}
+
 /// `post_tags_meta_box()`.
 fn tags_box(editor: &Editor, taxonomy: &OwnTaxonomy) -> String {
     let site = editor.site;
@@ -413,18 +470,39 @@ fn tags_box(editor: &Editor, taxonomy: &OwnTaxonomy) -> String {
     )
 }
 
+/// The select of the post's parent, as the `page_attributes_dropdown_pages_args`
+/// callbacks ask for it; as core does where they ask for what is not theirs.
+fn parents_dropdown(editor: &Editor) -> String {
+    let (site, post, kind) = (editor.site, editor.post, &editor.kind);
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let args = [
+        ("post_type", string(&kind.name)),
+        ("exclude_tree", Value::Int(post.id.cast_signed())),
+        ("selected", Value::Int(post.parent.cast_signed())),
+        ("name", string("parent_id")),
+        ("show_option_none", string("(no parent)")),
+        ("sort_column", string("menu_order, post_title")),
+        ("echo", Value::Int(0)),
+    ];
+    let args = object(args.into());
+    let query = |query: &PostQuery| site.list_posts(query).0;
+    let dropdown = |args: &Value| dropdown_pages(&query, &kind.name, args.as_array()?);
+    let hook = "page_attributes_dropdown_pages_args";
+    let asked = apply_filters_taking_any(hook, args.clone(), || vec![editor.hook_post.clone()]);
+    dropdown(&asked)
+        .or_else(|| dropdown(&args))
+        .unwrap_or_default()
+}
+
 /// `page_attributes_meta_box()`, `templates` those of the type.
 fn attributes_box(editor: &Editor, templates: &[(String, String)]) -> String {
     let (site, post, kind) = (editor.site, editor.post, &editor.kind);
     let mut out = String::new();
     if kind.hierarchical() {
-        // The children of a post left out are left out too.
-        let mut pages = published(site, kind);
-        pages.retain(|page| page.id != post.id);
-        let options = page_options(&pages, &post.parent.to_string());
-        if !options.is_empty() {
+        let parents = parents_dropdown(editor);
+        if !parents.is_empty() {
             out.push_str(&format!(
-                "<p class=\"post-attributes-label-wrapper parent-id-label-wrapper\"><label class=\"post-attributes-label\" for=\"parent_id\">Parent</label></p>\n\t\t\t<select name='parent_id' id='parent_id'>\n\t<option value=\"\">(no parent)</option>\n{options}</select>\n\t\t\t"
+                "<p class=\"post-attributes-label-wrapper parent-id-label-wrapper\"><label class=\"post-attributes-label\" for=\"parent_id\">Parent</label></p>\n\t\t\t{parents}\t\t\t"
             ));
         }
     }
@@ -446,7 +524,8 @@ fn attributes_box(editor: &Editor, templates: &[(String, String)]) -> String {
             })
             .collect();
         out.push_str(&format!(
-            "<p class=\"post-attributes-label-wrapper page-template-label-wrapper\"><label class=\"post-attributes-label\" for=\"page_template\">Template</label>\n\t\t</p>\n<select name=\"page_template\" id=\"page_template\">\n\t\t<option value=\"default\">Default template</option>\n\t\t{options}</select>\n"
+            "<p class=\"post-attributes-label-wrapper page-template-label-wrapper\"><label class=\"post-attributes-label\" for=\"page_template\">Template</label>\n\t\t</p>\n<select name=\"page_template\" id=\"page_template\">\n\t\t<option value=\"default\">{}</option>\n\t\t{options}</select>\n",
+            default_template(b"meta-box")
         ));
     }
     out.push('\t');

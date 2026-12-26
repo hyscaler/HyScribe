@@ -645,6 +645,25 @@ pub fn count_unattached(hook: &str, args: impl FnOnce() -> Vec<Value>) {
     }
 }
 
+/// `wp_revisions_to_keep( $post )` of a post of `post_type`, a type with
+/// revisions where `supported`, its filters run by `apply`: below 0 for all.
+pub fn revisions_to_keep(
+    post_type: &str,
+    supported: bool,
+    mut apply: impl FnMut(&str, Value) -> Value,
+) -> i64 {
+    let kept = Value::Int(if supported { -1 } else { 0 });
+    let kept = apply("wp_revisions_to_keep", kept);
+    apply(&format!("wp_{post_type}_revisions_to_keep"), kept).to_int()
+}
+
+/// `wp_revisions_enabled( $post )`, as [`revisions_to_keep`] answers it for
+/// a page or a REST route, with `post` the object its filters are handed.
+pub fn revisions_enabled(post_type: &str, supported: bool, post: impl Fn() -> Value) -> bool {
+    let apply = |hook: &str, kept| apply_filters_taking_any(hook, kept, || vec![post()]);
+    revisions_to_keep(post_type, supported, apply) != 0
+}
+
 /// `has_action( $hook )` of the extensions' callbacks.
 pub fn has_action(hook: &str) -> bool {
     attached(hook).is_some()

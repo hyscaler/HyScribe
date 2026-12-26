@@ -281,6 +281,57 @@ pub(super) fn wp_query(
     })
 }
 
+/// What the filtered `args` of the link dialog's query ask for, of the user
+/// `user`, with the site's `category_children` and `start_of_week` options
+/// as stored; `None` when it is not served, a `tax_query` among it.
+pub(crate) fn link_query(
+    args: &Value,
+    user: u64,
+    (children, start_of_week): &(Vec<u8>, Vec<u8>),
+) -> Option<PostQuery> {
+    let mut entries = args.as_array()?.to_vec();
+    let named = |key: &Key, name: &str| *key == Key::String(name.into());
+    let unused = [
+        "suppress_filters",
+        "update_post_term_cache",
+        "update_post_meta_cache",
+    ];
+    entries.retain(|(key, _)| !unused.iter().any(|name| named(key, name)));
+    for (key, value) in &mut entries {
+        if named(key, "tax_query") {
+            return None;
+        }
+        if named(key, "author") {
+            let id = value.to_int();
+            let list = if id.is_negative() {
+                "author__not_in"
+            } else {
+                "author__in"
+            };
+            *key = Key::String(list.into());
+            let ids = Some(id.saturating_abs()).filter(|id| *id != 0);
+            let ids = ids.map(|id| (Key::Int(0), Value::Int(id)));
+            *value = Value::Array(ids.into_iter().collect());
+        }
+    }
+    let asker = Asker {
+        admin: true,
+        user,
+        private_posts: false,
+        private_pages: false,
+        // The dialog lists published posts, whatever status is asked for.
+        statuses: Vec::new(),
+    };
+    let children = match hyscribe_phpser::maybe_unserialize(children) {
+        hyscribe_phpser::Maybe::Value(children) => children,
+        _ => Value::Null,
+    };
+    let week = Value::String(start_of_week.clone()).to_int();
+    let options = (&b"10"[..], &Value::Null, &children, week);
+    let asked = wp_query(&Value::Array(entries), &asker, options, &|_| None)?;
+    Some(asked.query)
+}
+
 /// [`terms::Asked::archive`] of a clause at the top of a `tax_query`; a
 /// nested query makes no archive.
 fn archive_of(clause: &Clause<terms::Asked>) -> Option<bool> {

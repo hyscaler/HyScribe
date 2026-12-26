@@ -1132,3 +1132,33 @@ fn a_user_list_compares_meta_as_text() {
     let either = either.unwrap().unwrap();
     assert_eq!((either.any, either.clauses.len()), (true, 2));
 }
+
+/// What a filter leaves of the link dialog's query: the flags of its caches
+/// say nothing, an author may be left out, and a `tax_query` is not served.
+#[test]
+fn the_link_dialog_s_query_is_read() {
+    let tree = b"a:2:{i:2;a:1:{i:0;i:5;}i:5;a:1:{i:0;i:7;}}".to_vec();
+    let options = (tree, b"1".to_vec());
+    let linked = |args: &str| {
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        link_query(&args, 1, &options)
+    };
+    let flags = r#"{"suppress_filters":true,"update_post_term_cache":false,"update_post_meta_cache":false,"posts_per_page":20}"#;
+    let whole = linked(flags).unwrap();
+    assert_eq!(whole.limit, 20);
+    let author = |id: &str| {
+        let query = linked(&format!(r#"{{"author":{id}}}"#)).unwrap();
+        (query.authors, query.excluded_authors)
+    };
+    assert_eq!(author("3"), (vec![3], vec![]));
+    assert_eq!(author("\"-3\""), (vec![], vec![3]));
+    assert_eq!(author("0"), (vec![], vec![]));
+    let category = linked(r#"{"cat":2}"#).unwrap().terms;
+    assert_eq!(
+        category.first().map(|filter| &*filter.terms),
+        Some(&[2, 5, 7][..])
+    );
+    assert_eq!(linked(r#"{"tax_query":[]}"#), None);
+    assert_eq!(linked(r#"{"wp_link":1}"#), None);
+    assert_eq!(link_query(&Value::Null, 1, &options), None);
+}

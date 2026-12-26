@@ -13,7 +13,7 @@ use hyscribe_render::formatting::convert_chars;
 use hyscribe_render::{comment_avatar, number_format, wp_trim_words};
 
 use crate::admin_bar::{BarSite, Browser};
-use crate::comments::{comment_classes, comment_reply, comment_views, editor_footer};
+use crate::comments::{comment_classes, comment_reply, comment_views};
 use crate::icons::wp_get_icon;
 use crate::list_table::{checked, fill, view_list, wp_nonce_field};
 use crate::look::{porting_mailto, release_url};
@@ -692,7 +692,13 @@ fn recent_comments(
             0,
         )));
     }
-    out.push_str(&comment_reply(site, None, (false, "dashboard"), -1, true));
+    out.push_str(&comment_reply(
+        site,
+        None,
+        (false, "dashboard"),
+        -1,
+        (true, false),
+    ));
     out.push_str("\t</div>");
     out
 }
@@ -1097,7 +1103,7 @@ fn dashboard_page(
     let admin_footer = "<script>\nvar list_args = {\"class\":\"WP_Comments_List_Table\",\"screen\":{\"id\":\"dashboard\",\"base\":\"dashboard\"}};\n</script>\n".repeat(tables);
     let (styles, scripts, script_data) = dashboard_assets(site, request.browser);
     let footer_scripts = if tables > 0 {
-        editor_footer(site)
+        crate::wp_editor::footer(site, &[&crate::wp_editor::reply(false)], None).html
     } else {
         String::new()
     };

@@ -605,6 +605,11 @@ fn known(reads: &Reads<'_>, name: &str) -> Option<Known> {
         .find(|known| known.name == name)
 }
 
+/// `get_taxonomy( $name )`, null for none.
+pub(crate) fn taxonomy_object(reads: &Reads<'_>, name: &str) -> Value {
+    known(reads, name).map_or(Value::Null, taxonomy_value)
+}
+
 /// The taxonomy as the fields of `WP_Taxonomy` the host reads: its
 /// `label` and `singular_name` are those of its `labels`.
 fn taxonomy_value(taxonomy: Known) -> Value {

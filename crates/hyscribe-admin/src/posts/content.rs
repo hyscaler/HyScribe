@@ -440,9 +440,11 @@ pub(crate) fn list(posts: Vec<Post>, query: &PostQuery) -> (Vec<Post>, u64) {
                 && query
                     .month
                     .is_none_or(|m| month.ends_with(&format!("-{m:02}")))
-                && query.statuses.iter().any(|filter| {
-                    filter.status == post.status && filter.author.is_none_or(|a| a == post.author)
-                })
+                && (query.statuses.is_empty() && post.status == "publish"
+                    || query.statuses.iter().any(|filter| {
+                        filter.status == post.status
+                            && filter.author.is_none_or(|a| a == post.author)
+                    }))
                 && (query.authors.is_empty() || query.authors.contains(&post.author))
                 && query
                     .search

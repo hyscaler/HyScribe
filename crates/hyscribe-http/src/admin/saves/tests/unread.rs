@@ -132,6 +132,9 @@ impl Acting for Unread {
         let args = args.iter().map(|(name, value)| format!("&{name}={value}"));
         Some(format!("{SITE}/?p={id}{}", args.collect::<String>()))
     }
+    fn on_site(&self, _: &[u8], _: &str) -> String {
+        unreachable!()
+    }
     fn attachment_page(&self, id: u64) -> Vec<u8> {
         format!("{SITE}/file-{id}/").into_bytes()
     }

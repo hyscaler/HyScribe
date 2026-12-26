@@ -49,6 +49,8 @@ pub struct ExtBox {
     pub context: String,
     /// `high`, `core`, `default`, `low` or `sorted`.
     pub priority: String,
+    /// Whether core registers its comments', slug and author's boxes after it.
+    pub early: bool,
 }
 
 /// What the posts list asks of the site about its posts.
@@ -458,11 +460,7 @@ fn inline_data(site: &dyn PostsSite, kind: &PostType, post: &Post) -> String {
         ));
     }
     if kind.supports("post-formats") {
-        let format = site
-            .post_terms(post, "post_format")
-            .first()
-            .map(|term| text(&term.slug).replacen("post-format-", "", 1))
-            .unwrap_or_default();
+        let format = post_format(site, post).unwrap_or_default();
         out.push_str(&format!(
             "<div class=\"post_format\">{}</div>",
             esc_html(format.as_bytes())
@@ -470,6 +468,13 @@ fn inline_data(site: &dyn PostsSite, kind: &PostType, post: &Post) -> String {
     }
     out.push_str("</div>");
     out
+}
+
+/// `get_post_format( $post )` of a post whose type has formats.
+pub(crate) fn post_format(site: &dyn PostsSite, post: &Post) -> Option<String> {
+    let terms = site.post_terms(post, "post_format");
+    let format = text(&terms.first()?.slug).replace("post-format-", "");
+    Some(format).filter(|format| !is_empty_string(format.as_bytes()))
 }
 
 /// `get_post_ancestors( $post )`: its parent's ID, then theirs, until one
@@ -506,9 +511,22 @@ pub fn lock_holder(site: &dyn PostsSite, post: &Post) -> Option<User> {
     (time != 0 && time > now - window && user.id != site.user_id()).then_some(user)
 }
 
-/// `get_preview_post_link( $post, $args )` of a post linked at `permalink`,
-/// in the admin's scheme, which is HTTPS with an HTTPS site URL.
+/// `get_preview_post_link( $post, $args )` of `post`, linked at `permalink`,
+/// with the `preview_post_link` filters.
 pub fn preview_link(
+    site: &dyn PostsSite,
+    post: &Post,
+    permalink: &str,
+    args: &[(&[u8], Option<&[u8]>)],
+) -> Vec<u8> {
+    let link = Value::String(preview_address(site, permalink, args));
+    let given = || vec![hook_post(post)];
+    hooks::apply_filters_taking_any("preview_post_link", link, given).to_php_string()
+}
+
+/// The link [`preview_link`] filters: in the admin's scheme, which is HTTPS
+/// with an HTTPS site URL.
+pub fn preview_address(
     site: &dyn PostsSite,
     permalink: &str,
     args: &[(&[u8], Option<&[u8]>)],
@@ -690,7 +708,7 @@ fn post_row_actions(site: &dyn PostsSite, kind: &PostType, post: &Post, excerpt:
     let viewable = kind.viewable();
     if viewable && ["pending", "draft", "future"].contains(&post.status.as_str()) {
         if can_edit {
-            let preview = preview_link(site, &site.permalink(post), &[]);
+            let preview = preview_link(site, post, &site.permalink(post), &[]);
             push(
                 "view",
                 format!(
@@ -773,9 +791,20 @@ pub(crate) fn filtered_entries(
     entries(&answer).unwrap_or(pairs)
 }
 
+/// The name of the default template where `context` is, with the
+/// `default_page_template_title` filters.
+pub(crate) fn default_template(context: &[u8]) -> String {
+    let title = hooks::apply_filters(
+        "default_page_template_title",
+        Value::String(b"Default template".to_vec()),
+        &[&Value::String(context.to_vec())],
+    );
+    esc_html(&title.to_php_string())
+}
+
 /// `post` as a hook of the admin gives it to extensions, without its
 /// password, a secret none is handed.
-pub(crate) fn hook_post(post: &Post) -> Value {
+pub fn hook_post(post: &Post) -> Value {
     wp_post(&Post {
         password: Vec::new(),
         ..post.clone()
@@ -1398,6 +1427,10 @@ fn inline_edit(
             )
         })
         .collect();
+    let default_title = match templates.is_empty() {
+        true => String::new(),
+        false => default_template(b"quick-edit"),
+    };
     let formats = if kind.supports("post-formats") {
         site.post_formats()
     } else {
@@ -1477,6 +1510,7 @@ fn inline_edit(
                 ("parent", parent_dropdown(&options, bulk)),
                 ("menu_order", "0".into()),
                 ("templates", template_options.clone()),
+                ("default_template", default_title.clone()),
                 ("flat_items", tags.clone()),
                 ("statuses", status_options(can_publish, bulk)),
                 ("format_options", format_options(formats)),

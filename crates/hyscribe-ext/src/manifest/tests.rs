@@ -1162,6 +1162,20 @@ fn hooks_made_sensitive_move_for_earlier_sdks() {
         refused(&later),
         "login_footer is a sensitive hook: name it under [hooks] sensitive"
     );
+    let kept = |sdk: &str| {
+        let text = plugin(
+            "[hooks]\nfilters = ['wp_revisions_to_keep', 'wp_book_revisions_to_keep', 'revisions_to_keep']\n",
+        );
+        text.replace("sdk = \"0.1\"", &format!("sdk = \"{sdk}\""))
+    };
+    let read = Manifest::parse(kept("0.9").as_bytes()).unwrap();
+    let made = set(&["wp_book_revisions_to_keep", "wp_revisions_to_keep"]);
+    assert_eq!(read.made_sensitive, made);
+    assert_eq!(read.grants.filters, set(&["revisions_to_keep"]));
+    assert_eq!(
+        refused(&kept("0.10")),
+        "wp_book_revisions_to_keep is a sensitive hook: name it under [hooks] sensitive"
+    );
     // SDK 0.10 made more sensitive.
     let form = |sdk: &str| {
         let text = plugin("[hooks]\nactions = ['login_enqueue_scripts']\n");

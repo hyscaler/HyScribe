@@ -642,6 +642,55 @@ fn excerpts_need_no_content() {
     assert_eq!(served("visitor", "/wp/v2/posts/94", false, &[]).status, 501);
 }
 
+/// The filters of a post's revisions and of its preview's address: revisions
+/// turned off are none, and an autosave's link is the callback's.
+#[test]
+fn the_revisions_filters_run() {
+    use hyscribe_testkit::hooks::recorded;
+    let ask = |answers: &[(&str, Value)], target: &str| {
+        let case = RestCase {
+            who: "administrator".into(),
+            method: "GET".into(),
+            target: format!("/?rest_route={target}"),
+            flags: String::new(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: Vec::new(),
+        };
+        let (served, _) = recorded(answers, || serve_case(&case, false, true));
+        assert_eq!(served.status, 200, "{target}");
+        body_of(served)
+    };
+    let off = [("wp_revisions_to_keep", Value::Int(0))];
+    let history = "/wp/v2/posts/1&_fields=_links";
+    assert!(!ask(&[], history).contains("\"count\":0"));
+    assert!(ask(&[], history).contains("predecessor-version"));
+    let none = ask(&off, history);
+    assert!(
+        none.contains("\"version-history\":[{\"count\":0,"),
+        "{none}"
+    );
+    assert!(!none.contains("predecessor-version"), "{none}");
+    let revisions = "/wp/v2/posts/1/revisions&_fields=id";
+    assert_ne!(ask(&[], revisions), "[]");
+    assert_eq!(ask(&off, revisions), "[]");
+    let post = hyscribe_model::Post {
+        password: b"secret".to_vec(),
+        ..Default::default()
+    };
+    let handed = crate::posts::without_password(&post);
+    let Value::Object { properties, .. } = handed else {
+        panic!("{handed:?}");
+    };
+    let password = hyscribe_phpser::lookup(&properties, "post_password");
+    assert_eq!(password, Some(&Value::String(Vec::new())));
+    let link = [("preview_post_link", Value::String(b"/own".to_vec()))];
+    let autosaves = "/wp/v2/posts/1/autosaves&context=edit&_fields=preview_link";
+    let shown = ask(&link, autosaves);
+    assert!(shown.contains("\"preview_link\":\"\\/own\""), "{shown}");
+}
+
 /// One such post leaves a list it is in not ported, and so does its
 /// revision the list of revisions.
 #[test]

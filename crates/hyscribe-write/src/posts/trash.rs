@@ -343,7 +343,7 @@ pub(crate) async fn delete_term_menu_items(
 /// `wp_delete_post( $id, true )` of one post of `kind`, its revisions
 /// deleted where PHP's `wp_delete_post_revision()` deletes them, and the
 /// terms of the taxonomies an extension registered for its type.
-async fn delete_one(
+pub(super) async fn delete_one(
     write: &mut Write<'_>,
     ctx: &Context,
     (id, kind): (u64, Kind),

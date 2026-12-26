@@ -100,6 +100,9 @@ impl Acting for Unfiltered {
     fn preview_url(&self, _: u64, _: &[(&str, String)]) -> Option<String> {
         unreachable!()
     }
+    fn on_site(&self, _: &[u8], _: &str) -> String {
+        unreachable!()
+    }
     fn attachment_page(&self, _: u64) -> Vec<u8> {
         unreachable!()
     }

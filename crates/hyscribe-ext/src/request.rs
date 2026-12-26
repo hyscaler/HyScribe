@@ -1057,25 +1057,31 @@ impl Request {
 
     /// The meta boxes of the editor of a post of `post_type` (SDK 0.10), as
     /// `register_and_do_post_meta_boxes()` leaves them for the extensions:
-    /// those added in `init`, then what the
-    /// callbacks of `add_meta_boxes` and `add_meta_boxes_{$post_type}`, run
-    /// over `post` (the post object), add and remove, `add_meta_box()`'s
-    /// moves of a box by its ID applied.
+    /// what the callbacks of `dbx_post_advanced` add, those added in `init`,
+    /// then what the callbacks of `add_meta_boxes`,
+    /// `add_meta_boxes_{$post_type}` and `do_meta_boxes`, run over `post` (the
+    /// post object), add and remove, `add_meta_box()`'s moves of a box by its
+    /// ID applied.
     pub fn meta_boxes(&self, post_type: &str, post: &Value) -> Vec<MetaBox> {
         lock(&self.0.box_events).clear();
         let list = self.0.extensions.list.iter().enumerate();
-        let mut events: Vec<(usize, BoxEvent)> = list
-            .flat_map(|(ext, extension)| {
-                let held = extension.meta_box_events().iter();
-                held.map(move |event| (ext, event.clone()))
-            })
-            .collect();
+        let added = list.flat_map(|(ext, extension)| {
+            let held = extension.meta_box_events().iter();
+            held.map(move |event| (ext, event.clone()))
+        });
+        self.action("dbx_post_advanced", std::slice::from_ref(post));
+        let mut events: Vec<(usize, BoxEvent)> = std::mem::take(&mut *lock(&self.0.box_events));
+        events.extend(added);
         let type_name = Value::String(post_type.as_bytes().to_vec());
-        self.action("add_meta_boxes", &[type_name, post.clone()]);
+        self.action("add_meta_boxes", &[type_name.clone(), post.clone()]);
         self.action(
             &format!("add_meta_boxes_{post_type}"),
             std::slice::from_ref(post),
         );
+        for context in ["normal", "advanced", "side"] {
+            let context = Value::String(context.into());
+            self.action("do_meta_boxes", &[type_name.clone(), context, post.clone()]);
+        }
         events.append(&mut lock(&self.0.box_events));
         let resolved = crate::boxes::resolve(events, post_type);
         let boxes = resolved.iter().map(|(_, found)| found.clone()).collect();

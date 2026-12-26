@@ -86,7 +86,9 @@ return array(
 			delete_site_transient( 'update_core' );
 		},
 	),
+	// A site whose version is current: PHP writes nothing.
 	'admin-upgrade-current'           => array(
+		'nothing' => true,
 		'prepare' => $upgrade_base,
 		'setup'  => $upgrade_run,
 		'action' => $upgrade_run,

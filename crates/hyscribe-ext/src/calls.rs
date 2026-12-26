@@ -5705,8 +5705,11 @@ fn post_type_key(name: &str) -> bool {
     (1..=20).contains(&name.len()) && name.bytes().all(known)
 }
 
-/// Takes `events` of the meta boxes: registered in `init`, or added in an
-/// `add_meta_boxes` or `add_meta_boxes_{$post_type}` callback.
+/// The action amid core's own meta boxes, before those of the comments.
+const EARLY_BOXES: &str = "dbx_post_advanced";
+
+/// Takes `events` of the meta boxes: registered in `init`, or added in a
+/// callback of the actions the editor's boxes are registered on.
 fn record_boxes(state: &mut State, events: Vec<BoxEvent>) -> Result<(), SdkError> {
     if events.is_empty() {
         return Ok(());
@@ -5730,12 +5733,13 @@ fn record_boxes(state: &mut State, events: Vec<BoxEvent>) -> Result<(), SdkError
         return Ok(());
     }
     let (_, shared, me) = state.live()?;
-    let on = shared
-        .current()
-        .is_some_and(|hook| hook.starts_with("add_meta_boxes"));
+    let on = shared.current().is_some_and(|hook| {
+        hook.starts_with("add_meta_boxes") || hook == "do_meta_boxes" || hook == EARLY_BOXES
+    });
     if !on {
         return Err(SdkError::Denied(
-            "added in init, or on add_meta_boxes or add_meta_boxes_{$post_type}".into(),
+            "added in init, or on add_meta_boxes, add_meta_boxes_{$post_type}, do_meta_boxes or dbx_post_advanced"
+                .into(),
         ));
     }
     shared.add_box_events(me, events).map_err(SdkError::Invalid)
@@ -5781,6 +5785,8 @@ fn add_meta_box(
     if screens.is_empty() || screens.len() > 8 || !screens.iter().all(|kind| post_type_key(kind)) {
         return invalid("a meta box is on one to eight post types");
     }
+    let live = state.live().ok();
+    let early = live.is_some_and(|(_, shared, _)| shared.current().as_deref() == Some(EARLY_BOXES));
     let mut events = Vec::new();
     for screen in screens {
         let added = BoxEvent::Add(MetaBox {
@@ -5790,6 +5796,7 @@ fn add_meta_box(
             screen: screen.clone(),
             context: context.clone(),
             priority: priority.clone(),
+            early,
         });
         let seen = events.contains(&added);
         if state.admit(|grants| grants.meta_box(&screen))? && !seen {

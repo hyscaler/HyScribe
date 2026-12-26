@@ -30,6 +30,7 @@ use crate::posts::{
     view_mode_fields,
 };
 use crate::text;
+use crate::wp_editor::{self, editor_css, reply};
 
 /// What the comments list asks of the site beyond the dashboard's.
 pub trait CommentsSite: DashboardSite {
@@ -360,49 +361,17 @@ const VIEWS: [(&str, &[&str]); 6] = [
 ];
 
 const REPLY: &str = include_str!("comments/reply.html");
-const EDITOR: &str = include_str!("comments/editor.html");
-
-/// The editor's styles, which `wp_editor()` prints with the page's first.
-pub(crate) fn editor_css(site: &dyn DashboardSite) -> String {
-    let url = format!(
-        "{}/wp-includes/css/editor.min.css?ver={}",
-        site.site_url(),
-        crate::dashboard::VERSION.trim()
-    );
-    format!(
-        "<link rel='stylesheet' id='editor-buttons-css' href='{}' media='all' />\n",
-        String::from_utf8_lossy(&esc_url(url.as_bytes()))
-    )
-}
-
-/// `_WP_Editors::editor_js()` and the link dialog of the reply form.
-pub(crate) fn editor_footer(site: &dyn DashboardSite) -> String {
-    EDITOR
-        .replace("%site_url%", &site.site_url())
-        .replace("%nonce%", &site.nonce("internal-linking"))
-}
-
-/// The link dialog `_WP_Editors::wp_link_dialog()` prints, which the block
-/// editor's default editor prints too.
-pub(crate) fn link_dialog(site: &dyn crate::page::PageSite) -> String {
-    let at = EDITOR.find(LINK_DIALOG).unwrap_or_default();
-    let dialog = EDITOR.get(at..).unwrap_or_default();
-    dialog.replace("%nonce%", &site.nonce("internal-linking"))
-}
-
-/// Where the link dialog starts in the editor's footer.
-const LINK_DIALOG: &str = "<div id=\"wp-link-backdrop\"";
-
 /// `wp_comment_reply( $position, $checkbox, $mode )` and
 /// `wp_comment_trashnotice()`: in a table row of `colspan` columns, or in
 /// the dashboard's `<div>`s without one; `styled` when its editor is the
-/// page's first, which prints the editor's styles.
+/// page's first, which prints the editors' styles, and with `media` when
+/// its media buttons would work.
 pub(crate) fn comment_reply(
     site: &dyn DashboardSite,
     colspan: Option<usize>,
     (checkbox, mode): (bool, &str),
     position: i8,
-    styled: bool,
+    (styled, media): (bool, bool),
 ) -> String {
     let (open, close) = match colspan {
         Some(columns) => (
@@ -416,18 +385,19 @@ pub(crate) fn comment_reply(
             "</div></div>",
         ),
     };
+    let css = if styled {
+        editor_css(site)
+    } else {
+        String::new()
+    };
     crate::list_table::fill(
         REPLY,
         &[
             ("open", open),
             ("close", close.into()),
             (
-                "editor_css",
-                if styled {
-                    editor_css(site)
-                } else {
-                    String::new()
-                },
+                "editor",
+                reply(media).markup((&css, styled), Vec::new(), Vec::new),
             ),
             ("position", position.to_string()),
             ("checkbox", u8::from(checkbox).to_string()),
@@ -1219,7 +1189,7 @@ impl ListedPost {
             .filter(|(post, ..)| site.can_post("read_post", post))
             .map(|(post, label, href)| match post.status.as_str() {
                 "draft" => {
-                    let preview = preview_link(site, &href, &[]);
+                    let preview = preview_link(site, post, &href, &[]);
                     let preview = String::from_utf8_lossy(&preview).into_owned();
                     (label, preview, Some(post.id))
                 }
@@ -1365,7 +1335,7 @@ pub fn edit_comments(
             Some(listing.column_count()),
             (true, "detail"),
             -1,
-            true
+            (true, false)
         )
     );
     let screen_options = screen_options(
@@ -1440,7 +1410,7 @@ fn comments_page(
         admin_head: "",
         // `_js_vars()` of the list table, which loads its pages by Ajax.
         admin_footer: "<script>\nvar list_args = {\"class\":\"WP_Comments_List_Table\",\"screen\":{\"id\":\"edit-comments\",\"base\":\"edit-comments\"}};\n</script>\n",
-        footer_scripts: &editor_footer(site),
+        footer_scripts: &wp_editor::footer(site, &[&reply(false)], None).html,
         content,
         canonical: request.canonical,
         origin: request.origin,

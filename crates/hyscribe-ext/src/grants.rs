@@ -1133,7 +1133,8 @@ pub(crate) const FORM_CHECKS: [&str; 6] = [
 /// The hooks that change who is logged in, what they may do, what is
 /// filtered, or that see passwords, keys or mail; that can answer a REST
 /// request before its checks or replace what they, an upload's or a save's
-/// let through; or whose answer decides a check: a grant of their own.
+/// let through; that send the editor elsewhere or choose the posts it lists;
+/// or whose answer decides a check: a grant of their own.
 const SENSITIVE: &[&str] = &[
     "after_password_reset",
     "authenticate",
@@ -1155,12 +1156,15 @@ const SENSITIVE: &[&str] = &[
     "map_meta_cap",
     "password_reset",
     "password_reset_expiration",
+    "page_attributes_dropdown_pages_args",
     "post_password_required",
     "pre_wp_mail",
     "pre_comment_approved",
     "pre_comment_on_post",
     "preprocess_comment",
+    "preview_post_link",
     "random_password",
+    "redirect_post_location",
     "register_form",
     "script_loader_tag",
     "update_custom_css_data",
@@ -1191,6 +1195,7 @@ const SENSITIVE: &[&str] = &[
     "wp_insert_post_data",
     "wp_kses_allowed_html",
     "wp_kses_force_legacy_parser",
+    "wp_link_query_args",
     "wp_login_failed",
     "wp_mail",
     "wp_mail_charset",
@@ -1208,7 +1213,7 @@ const SENSITIVE: &[&str] = &[
 /// ([`Grants::made_sensitive`]).
 const MADE_SENSITIVE: [(&str, &[&str]); 2] =
     [("0.9", &MADE_SENSITIVE_9), ("0.10", &MADE_SENSITIVE_10)];
-const MADE_SENSITIVE_10: [&str; 20] = [
+const MADE_SENSITIVE_10: [&str; 24] = [
     "customize_changeset_save_data",
     "login_enqueue_scripts",
     "login_errors",
@@ -1218,8 +1223,11 @@ const MADE_SENSITIVE_10: [&str; 20] = [
     "login_form_top",
     "lostpassword_form",
     "lostpassword_post",
+    "page_attributes_dropdown_pages_args",
     "pre_comment_approved",
     "pre_comment_on_post",
+    "preview_post_link",
+    "redirect_post_location",
     "register_form",
     "resetpass_form",
     "script_loader_tag",
@@ -1227,6 +1235,7 @@ const MADE_SENSITIVE_10: [&str; 20] = [
     "wp_authenticate_user",
     "wp_check_filetype_and_ext",
     "wp_insert_attachment_data",
+    "wp_link_query_args",
     "wp_login_failed",
     "wp_untrash_post_status",
 ];
@@ -1257,6 +1266,12 @@ const PREFIXED: [(&str, bool); 6] = [
     ("rest_pre_insert_", false),
     ("option_page_capability_", false),
 ];
+
+/// `wp_revisions_to_keep` and `wp_{$post_type}_revisions_to_keep`, whose
+/// answer deletes a post's older revisions: sensitive since SDK 0.10.
+fn deletes_revisions(hook: &str) -> bool {
+    hook.starts_with("wp_") && hook.ends_with("_revisions_to_keep")
+}
 
 /// The ids of the Customizer settings core stores, whose
 /// `customize_sanitize_{id}` filters answer what is stored.
@@ -1460,6 +1475,7 @@ impl Grants {
     /// Whether `hook` needs the sensitive grant for this extension.
     pub fn is_sensitive(&self, hook: &str) -> bool {
         SENSITIVE.contains(&hook)
+            || deletes_revisions(hook)
             || hook
                 .strip_prefix("customize_sanitize_")
                 .is_some_and(|id| CUSTOMIZER_CORE.iter().any(|core| id.starts_with(core)))
@@ -1487,7 +1503,8 @@ impl Grants {
         let made = plain.filter(|hook| {
             let hook = hook.as_str();
             let prefixed = prefixes.clone().any(|p| hook.starts_with(p));
-            (later(hook) || prefixed) && self.is_sensitive(hook)
+            let deletes = deletes_revisions(hook) && !since(sdk, "0.10");
+            (later(hook) || prefixed || deletes) && self.is_sensitive(hook)
         });
         let made: BTreeSet<String> = made.cloned().collect();
         self.actions.retain(|hook| !made.contains(hook));

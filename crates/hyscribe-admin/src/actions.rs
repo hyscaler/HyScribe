@@ -47,6 +47,11 @@ pub trait ActionSite: CapabilityData {
     fn registered_types(&self) -> Vec<crate::own_types::OwnType>;
     /// `wp_is_post_autosave( $id )`.
     fn autosave(&self, id: u64) -> bool;
+    /// `wp_revisions_enabled( $id )`, of a type with revisions where
+    /// `supported`.
+    fn revisions_enabled(&self, _id: u64, supported: bool) -> bool {
+        supported
+    }
 }
 
 /// `post_type_exists( $name )`, core's types and the extensions'.
@@ -445,8 +450,10 @@ fn restore(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     }
     let own = site.registered_types();
     let own = own.iter().find(|own| own.name == post.post_type);
-    let off = own.is_some_and(|own| !own.supports("revisions"));
-    if off && !site.autosave(revision.id) || site.lock_holder(post.id).is_some() {
+    let supported = own.is_none_or(|own| own.supports("revisions"));
+    if !site.revisions_enabled(post.id, supported) && !site.autosave(revision.id)
+        || site.lock_holder(post.id).is_some()
+    {
         return None;
     }
     Some(referer(

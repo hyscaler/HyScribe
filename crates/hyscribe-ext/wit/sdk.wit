@@ -550,8 +550,9 @@ interface admin {
     add-dashboard-widget: func(id: string, name: string, callback: u32, capability: string, context: string, priority: string) -> result<_, sdk-error>;
 
     /// `add_meta_box( $id, $title, $callback, $screen, $context, $priority )`
-    /// (0.10), in `init` or in an `add_meta_boxes` or `add_meta_boxes_{$post_type}`
-    /// callback, which the host fires where `register_and_do_post_meta_boxes()`
+    /// (0.10), in `init` or in a callback of `add_meta_boxes`,
+    /// `add_meta_boxes_{$post_type}`, `do_meta_boxes` or `dbx_post_advanced`,
+    /// which the host fires where `register_and_do_post_meta_boxes()`
     /// does as the post editor's page is made. `screens` are post types of the
     /// manifest's `[admin] meta_boxes`, the ones the editor serves; `context`
     /// is `normal`, `side` or `advanced` and `priority` `high`, `core`,

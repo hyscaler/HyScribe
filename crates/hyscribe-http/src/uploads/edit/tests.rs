@@ -378,6 +378,7 @@ async fn rows(outer: &mut Connection, id: u64) -> Vec<(String, Vec<u8>)> {
 /// statement that fails, the file left where the insert does, as PHP leaves it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_edit_s_actions_write_its_rows_and_stop_whole() {
+    let _alone = hyscribe_testkit::writes::turn().await;
     use sqlx::Connection as _;
     let site = crate::tests::oracle_site().await;
     let writer = hyscribe_db::Writer::open(&fixture_database(), Mode::Primary)

@@ -81,6 +81,8 @@ pub(crate) mod theme;
 mod url_posts;
 mod urls;
 pub(crate) use accounts::Visit;
+pub(crate) use query::link_query;
+pub(crate) use reads::taxonomy_object;
 pub(crate) use theme::{Failed, Theme};
 
 /// What a sign in name's change answers where no login sessions are kept

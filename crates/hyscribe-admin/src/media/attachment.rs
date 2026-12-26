@@ -23,7 +23,7 @@ use super::image::{attachment_image, attachment_url, image_src, metadata};
 use super::{MEDIA_SCRIPTS, MEDIA_STYLES, MediaSite, enqueue_media, size_format};
 use crate::admin_bar::{BarSite, BarView};
 use crate::assets::cookie_path;
-use crate::comments::{CommentsSite, comment_reply, editor_css, editor_footer};
+use crate::comments::{CommentsSite, comment_reply};
 use crate::dashboard::{Widget, listed, postbox, postbox_labels, sorted};
 use crate::editor::form::rich_editing;
 use crate::list_table::{fill, wp_referer_field};
@@ -33,6 +33,7 @@ use crate::page::{HelpTab, Page, Request, admin_page, wp_admin_notice};
 use crate::posts::{Answer, PostsSite, lock_holder, preview_link};
 use crate::profile::{ProfileSite, wp_get_referer};
 use crate::text;
+use crate::wp_editor::{self, WpEditor, editor_css, entry, string};
 
 const FORM: &str = include_str!("attachment.html");
 
@@ -142,6 +143,15 @@ impl AttachmentArgs {
             referer,
         })
     }
+}
+
+/// The editor of the attachment's description.
+fn description_editor() -> WpEditor {
+    let more = vec![
+        entry("textarea_name", string("content")),
+        entry("textarea_rows", Value::Int(5)),
+    ];
+    wp_editor::plain("attachment_content", more, false)
 }
 
 /// `get_post_status()` of an attachment: its parent's (before the Trash,
@@ -817,7 +827,7 @@ fn lock_dialog(
         args.push((b"preview_id", Some(id.as_bytes())));
         args.push((b"preview_nonce", Some(nonce.as_bytes())));
     }
-    let preview = preview_link(site, view, &args);
+    let preview = preview_link(site, post, view, &args);
     let take_over = BarSite::admin_url(
         site,
         &format!(
@@ -990,7 +1000,7 @@ fn page(
             .collect(),
     };
     let closed = listed(site, "closedpostboxes_attachment");
-    let reply = comment_reply(site, Some(2), (false, "single"), 1, false);
+    let reply = comment_reply(site, Some(2), (false, "single"), 1, (false, false));
     let (reply, trash_notice) = reply.split_once("\t</form>\n\t").unwrap_or_default();
     let boxes = form.meta_boxes(&hidden, trash_notice, slug_shown)?;
     let labels = boxes.iter().filter(|b| b.id != "submitdiv");
@@ -1280,7 +1290,6 @@ impl Form<'_> {
                     "caption",
                     String::from_utf8_lossy(&esc_textarea(&post.excerpt)).into_owned(),
                 ),
-                ("editor_css", editor_css(site)),
                 (
                     "displayed",
                     if plays_by_type(post) {
@@ -1291,8 +1300,8 @@ impl Form<'_> {
                     .into(),
                 ),
                 (
-                    "description",
-                    String::from_utf8_lossy(&description).into_owned(),
+                    "editor",
+                    description_editor().markup((&editor_css(site), true), description, Vec::new),
                 ),
                 ("boxes", containers),
             ],
@@ -1387,11 +1396,8 @@ impl Form<'_> {
         assets: &Assets,
     ) -> Option<String> {
         let (site, post, request) = (self.site, self.post, self.request);
-        let editor = editor_footer(site).replacen(
-            "qtInit: {",
-            "qtInit: {'attachment_content':{id:\"attachment_content\",buttons:\"strong,em,link,block,del,ins,img,ul,ol,li,code,close\"},",
-            1,
-        );
+        let editors = [&description_editor(), &wp_editor::reply(false)];
+        let editor = wp_editor::footer(site, &editors, None).html;
         let shown_title = admin_title(post);
         let title = if is_empty_string(&shown_title) {
             "Edit Media".to_string()

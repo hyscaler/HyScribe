@@ -556,6 +556,12 @@ impl ActionSite for Admin<'_> {
     fn autosave(&self, id: u64) -> bool {
         PostsSite::post(self, id).is_some_and(|post| hyscribe_admin::revisions::is_autosave(&post))
     }
+    fn revisions_enabled(&self, id: u64, supported: bool) -> bool {
+        PostsSite::post(self, id).is_some_and(|post| {
+            let handed = || hyscribe_admin::posts::hook_post(&post);
+            hyscribe_model::hooks::revisions_enabled(&post.post_type, supported, handed)
+        })
+    }
     fn registered_settings(&self) -> Vec<(String, String)> {
         let running = self.site.running.as_ref();
         let settings = running.map(|running| running.request.settings());
@@ -1184,6 +1190,7 @@ impl PostsSite for Admin<'_> {
                 title: added.title,
                 context: added.context,
                 priority: added.priority,
+                early: added.early,
             })
             .collect()
     }

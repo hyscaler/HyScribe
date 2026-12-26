@@ -709,15 +709,25 @@ fn expanded(names: &[String], all: &BTreeSet<String>) -> BTreeSet<String> {
     items
 }
 
-/// `hyscribe plugin grants <id>` and `hyscribe theme grants <id>`: the items
-/// of the extension in `folder` decided as asked, by the operator (user 0),
-/// then each listed with where it stands.
-fn grants((folder, kind): (&Path, Kind), id: &str, asked: &Granting) -> Result<String, String> {
+/// `hyscribe plugin grants <id>` and `hyscribe theme grants <id>`.
+fn grants(at: (&Path, Kind), id: &str, asked: &Granting) -> Result<String, String> {
+    let found = hyscribe_ext::installed::read(at.0, id, at.1);
+    let found = found.ok_or_else(|| format!("{id} is not an installed {}", at.1.word()))?;
+    granted(at, &found, asked)
+}
+
+/// The items of `found`, read from `folder`, decided as asked by the
+/// operator (user 0), then each listed with where it stands. Decided only
+/// while the manifest is the one listed: nothing when another came in since.
+fn granted(
+    (folder, kind): (&Path, Kind),
+    found: &hyscribe_ext::installed::Installed,
+    asked: &Granting,
+) -> Result<String, String> {
     use hyscribe_ext::decisions::{self, State};
-    let found = hyscribe_ext::installed::read(folder, id, kind);
-    let found = found.ok_or_else(|| format!("{id} is not an installed {}", kind.word()))?;
+    let id = &found.manifest.id;
     let mandatory = hyscribe_ext::items::mandatory(&found.manifest);
-    let (states, _) = decisions::states(&found);
+    let (states, _) = decisions::states(found);
     let all = states.keys().cloned().collect();
     let pending: BTreeSet<String> = states
         .iter()
@@ -756,7 +766,7 @@ fn grants((folder, kind): (&Path, Kind), id: &str, asked: &Granting) -> Result<S
         let deciding = decisions::Asked {
             approve: &approve,
             refuse: &refuse,
-            seen: None,
+            seen: Some(&found.sha256),
             user: 0,
             at: decisions::now(),
         };
@@ -767,11 +777,11 @@ fn grants((folder, kind): (&Path, Kind), id: &str, asked: &Granting) -> Result<S
         ));
     }
     // Its folder read anew: the decisions just written.
-    let (states, unread) = decisions::states(&found);
+    let (states, unread) = decisions::states(found);
     if let Some(why) = unread {
         text.push_str(&format!("{why}: every permission counts as refused.\n"));
     }
-    let bound = decisions::bound(&found);
+    let bound = decisions::bound(found);
     for (item, state) in &states {
         let page = item
             .strip_prefix(decisions::PAGES)
@@ -794,7 +804,7 @@ fn grants((folder, kind): (&Path, Kind), id: &str, asked: &Granting) -> Result<S
         ));
     }
     // The hosts the operator named, which the manifest does not list.
-    for (item, decided) in decisions::named_hosts(&found) {
+    for (item, decided) in decisions::named_hosts(found) {
         let state = match decided.decision {
             decisions::Decision::Approve => "approved",
             decisions::Decision::Refuse => "refused",
@@ -804,7 +814,7 @@ fn grants((folder, kind): (&Path, Kind), id: &str, asked: &Granting) -> Result<S
             item.trim_start_matches("http.hosts:")
         ));
     }
-    match hyscribe_ext::decisions::effective(&found) {
+    match hyscribe_ext::decisions::effective(found) {
         Err(why) => text.push_str(&format!("It does not run: {why}.\n")),
         Ok(None) => text.push_str("It does not run until its permissions are decided.\n"),
         Ok(Some(_)) => {}

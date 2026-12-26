@@ -1891,6 +1891,22 @@ fn plugin_grants() {
         "{}",
         unread.out
     );
+    // Decided for the manifest listed alone: another came in since.
+    let plugins = home.path().join("plugins");
+    let folder = (plugins.as_path(), Kind::Plugin);
+    let listed = hyscribe_ext::installed::read(&plugins, "hyscribe-test", Kind::Plugin).unwrap();
+    let own = plugins.join("hyscribe-test/hyscribe.ext.toml");
+    let text = std::fs::read_to_string(&own).unwrap();
+    std::fs::write(&own, text.replace("0.1.0", "0.1.1")).unwrap();
+    let asked = Granting {
+        approve: vec!["hooks".into()],
+        ..Granting::default()
+    };
+    let stale = granted(folder, &listed, &asked).unwrap_err();
+    assert_eq!(stale, hyscribe_ext::decisions::STALE);
+    let record = std::fs::read_to_string(plugins.join("hyscribe-test/grants.txt")).unwrap();
+    assert_eq!(record, "x");
+    std::fs::write(&own, text).unwrap();
     // A decision writes the file anew.
     let decided = grants(&["hyscribe-test", "--approve", "hooks"]);
     assert_eq!(decided.code, 0, "{}", decided.err);

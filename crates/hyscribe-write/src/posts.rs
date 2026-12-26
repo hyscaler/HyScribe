@@ -735,10 +735,8 @@ pub async fn wp_restore_post_revision(
     // The `wp_restore_post_revision` action: wp_restore_post_revision_meta().
     let none = Value::String(Vec::new());
     delete_metadata(write, Meta::Post, id, "footnotes", &none, false).await?;
-    for value in get_metadata(write, Meta::Post, revision_id, "footnotes").await? {
-        let value = hooks::slash(value);
-        add_metadata(write, Meta::Post, id, "footnotes", &value, false).await?;
-    }
+    let footnotes = get_metadata(write, Meta::Post, revision_id, "footnotes").await?;
+    hooks::copy_footnotes(write, ctx, footnotes, id).await?;
     Ok(id)
 }
 

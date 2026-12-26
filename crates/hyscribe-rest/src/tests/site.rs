@@ -422,9 +422,10 @@ impl Site for Fixture {
         self.data().meta.get(&key).cloned()
     }
 
-    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Vec<u8>> {
+    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Option<Vec<u8>>> {
         let key = (post_id, key.as_bytes().to_vec());
-        self.data().meta_all.get(&key).cloned().unwrap_or_default()
+        let all = self.data().meta_all.get(&key).cloned().unwrap_or_default();
+        all.into_iter().map(Some).collect()
     }
 
     fn query(&self, query: &PostQuery) -> Vec<Post> {

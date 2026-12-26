@@ -155,9 +155,12 @@ async fn export_reads() {
     assert_eq!(db.export_post_terms(1, &["post_tag"]).await.unwrap(), []);
     assert_eq!(db.export_post_terms(1, &[]).await.unwrap(), []);
     assert_eq!(db.export_post_terms(2, &["category"]).await.unwrap(), []);
-    assert_eq!(db.term_meta(category).await.unwrap(), []);
+    assert_eq!(
+        db.object_meta(crate::Meta::Term, category).await.unwrap(),
+        []
+    );
     assert!(
-        db.export_comment_meta(1)
+        db.object_meta(crate::Meta::Comment, 1)
             .await
             .unwrap()
             .iter()
@@ -194,7 +197,7 @@ async fn export_reads_thumbnails_and_meta() {
     );
     let terms = named("wordpress_terms").await;
     assert_eq!(
-        terms.export_comment_meta(3).await.unwrap(),
+        terms.object_meta(crate::Meta::Comment, 3).await.unwrap(),
         [
             (b"_wp_trash_meta_status".to_vec(), Some(b"1".to_vec())),
             (
@@ -987,8 +990,8 @@ async fn every_query() -> Vec<DbError> {
         db.export_terms(&["category"]).await.unwrap_err(),
         db.export_post_terms(1, &["category"]).await.unwrap_err(),
         db.export_authors(&[]).await.unwrap_err(),
-        db.term_meta(1).await.unwrap_err(),
-        db.export_comment_meta(1).await.unwrap_err(),
+        db.object_meta(crate::Meta::Term, 1).await.unwrap_err(),
+        db.object_meta(crate::Meta::Comment, 1).await.unwrap_err(),
         db.export_comments(1).await.unwrap_err(),
         db.export_posts(&[1]).await.unwrap_err(),
         db.pending_comments_of(&[1]).await.unwrap_err(),
@@ -3671,8 +3674,8 @@ async fn null_meta_is_read_as_php_reads_it() {
     assert_eq!(db.export_thumbnail_ids(&[1]).await.unwrap(), [7]);
     assert_eq!(db.users_meta("k").await.unwrap(), [(1, Vec::new())]);
     let rows = [(key, None), (Vec::new(), Some(b"x".to_vec()))];
-    assert_eq!(db.term_meta(1).await.unwrap(), rows);
-    assert_eq!(db.export_comment_meta(1).await.unwrap(), rows);
+    assert_eq!(db.object_meta(crate::Meta::Term, 1).await.unwrap(), rows);
+    assert_eq!(db.object_meta(crate::Meta::Comment, 1).await.unwrap(), rows);
     let mut write = writer.begin().await.unwrap();
     for meta in [
         crate::Meta::Post,

@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-26: Metadata whose value is NULL
+
+- Fixed: one row of metadata with NULL for its value, which the database allows and plugins such as WooCommerce store, failed every page that read it with a 500. It reads as in PHP now: a single value is like one that is not set, a list of values keeps it
+- The REST API shows such a value as `null` and writes over it as WordPress does, down to the 500 PHP answers when a list's NULL is taken off before another of its values
+- An export holds the metadata rows without a key too, and a personal data export has the group of a location stored as NULL, as PHP writes them
+- The REST API answers the editor for an attachment without a file, with `null` for its size as PHP does; it answered 501
+- A revision and an autosave copy NULL `footnotes` as an empty text for a user who may not post unfiltered HTML
+
 ## 2026-12-26: Fewer database calls for extensions, and the tags a plugin's template uses
 
 - What an extension reads of options, transients, posts and metadata is read once a request, as PHP's object cache keeps it, and starts no action of its own ([ADR 0026](docs/adr/0026-object-cache.md), amendment, Proposed). Writes are seen at once

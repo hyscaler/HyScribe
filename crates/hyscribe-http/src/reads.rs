@@ -592,9 +592,12 @@ impl RenderSite for Reads<'_> {
             .map(|post| post.id)
     }
 
-    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Vec<u8>> {
-        let values = self.wait(self.site.db.post_meta_all(post_id, key));
-        values.into_iter().map(Option::unwrap_or_default).collect()
+    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Option<Vec<u8>>> {
+        if let Some(primed) = self.primed.borrow().get(&post_id) {
+            let of_key = primed.meta.iter().filter(|(k, _)| k == key.as_bytes());
+            return of_key.map(|(_, value)| value.clone()).collect();
+        }
+        self.wait(self.site.db.post_meta_all(post_id, key))
     }
 
     fn query(&self, query: &PostQuery) -> Vec<Post> {

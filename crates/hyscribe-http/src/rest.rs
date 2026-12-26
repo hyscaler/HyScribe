@@ -364,6 +364,11 @@ impl hyscribe_rest::Site for Rest<'_> {
         CapabilityData::user_meta(&self.reads, id, key)
     }
 
+    fn user_meta_all(&self, id: u64, key: &str) -> Vec<Option<Vec<u8>>> {
+        let values = self.site.db.meta_values(hyscribe_db::Meta::User, id, key);
+        self.reads.reads.wait(values)
+    }
+
     fn user_registered(&self, id: u64) -> String {
         self.reads.reads.wait(self.site.db.user_registered(id))
     }

@@ -287,14 +287,17 @@ impl<T: Source> Site for T {
     }
 
     fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
-        self.post_meta_all(post_id, key).into_iter().next()
+        self.post_meta_all(post_id, key)
+            .into_iter()
+            .next()
+            .flatten()
     }
 
-    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Vec<u8>> {
+    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Option<Vec<u8>>> {
         self.dump()
             .table("wp_postmeta")
             .filter(|row| number(&row[1]) == post_id && text(&row[2]) == key.as_bytes())
-            .map(|row| text(&row[3]))
+            .map(|row| Some(text(&row[3])))
             .collect()
     }
 

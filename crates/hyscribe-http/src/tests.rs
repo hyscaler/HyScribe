@@ -1405,11 +1405,17 @@ async fn reads_give_every_post_meta_value() {
     let handle = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         let reads = Reads::new(&site, handle);
-        assert_eq!(
-            reads.post_meta_all(2, "_wp_page_template"),
-            [b"default".to_vec()]
-        );
-        assert!(reads.post_meta_all(1, "_thumbnail_id").is_empty());
+        for primed in [false, true] {
+            if primed {
+                let posts = [1, 2].map(|id| reads.post(id).unwrap());
+                reads.prime(&posts);
+            }
+            assert_eq!(
+                reads.post_meta_all(2, "_wp_page_template"),
+                [Some(b"default".to_vec())]
+            );
+            assert!(reads.post_meta_all(1, "_thumbnail_id").is_empty());
+        }
     })
     .await
     .unwrap();

@@ -53,3 +53,4 @@ administrator	nomail	action=wp-privacy-erase-personal-data&id=7713&eraser=1&page
 administrator	-	action=wp-privacy-erase-personal-data&id=7714&eraser=1&page=1&security=%nonce%
 administrator	-	action=wp-privacy-erase-personal-data&id=7712&eraser=1&page=1&security=%nonce%
 administrator	-	action=wp-privacy-erase-personal-data&id=7712&eraser=1&page=2&security=%nonce%
+administrator	-	action=wp-privacy-export-personal-data&id=7718&exporter=1&page=1&sendAsEmail=false&security=%nonce%

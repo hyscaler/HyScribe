@@ -666,6 +666,32 @@ fn a_meta_is_written_as_the_new_status_and_author_allow() {
     assert_eq!(written(&[others, "edit_private_tickets"], other), (1, 201));
 }
 
+/// A list whose empty value is taken off before another one answers PHP's
+/// error, once what it could is written.
+#[test]
+fn a_list_php_stops_writing_answers_its_error() {
+    let args = r#"{"type":"string","single":false,"show_in_rest":true}"#;
+    let rows = "INSERT INTO `wp_postmeta` VALUES (901,1,'ext_note',''),(902,1,'ext_note','a');";
+    let content = Box::leak(Box::new(super::content::default_install_with(rows)));
+    let site = super::Oracle {
+        metas: vec![RegisteredMeta {
+            subtype: String::new(),
+            key: "ext_note".into(),
+            args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
+        }],
+        ..super::Oracle::over(content, false)
+    };
+    for (given, status) in [("a", 200), ("b", 500)] {
+        let body = format!(r#"{{"meta":{{"ext_note":["{given}"]}}}}"#);
+        let asked = Asked::new("administrator", "POST", "/wp/v2/posts/1", &body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        assert!(plan.is_some());
+        assert_eq!(served.status, status, "{given}");
+        let error = text_of(&served).contains("rest_meta_database_error");
+        assert_eq!(error, status == 500, "{given}");
+    }
+}
+
 /// An autosave given a meta that revisions keep, which PHP compares with the
 /// post's, is not ported; one given any other meta is planned.
 #[test]
@@ -1094,15 +1120,11 @@ fn navigation_and_patterns_save_their_fields() {
             .any(|arg| arg.name == "meta");
         assert_eq!(ours, php, "{base}");
     }
-    // Media and menu items are not written, and a format is checked
-    // against its schema.
-    for (method, target, body) in [
-        ("POST", "/wp/v2/media", ""),
-        ("DELETE", "/wp/v2/menu-items/1&force=1", ""),
-    ] {
-        let served = answered("administrator", method, target, body);
-        assert_eq!(served.status, 501, "{target}");
-    }
+    // Menu items are not written, and a format is checked against its
+    // schema.
+    let target = "/wp/v2/menu-items/1&force=1";
+    let served = answered("administrator", "DELETE", target, "");
+    assert_eq!(served.status, 501, "{target}");
     let format = answered("administrator", "POST", "/wp/v2/posts", r#"{"format":"x"}"#);
     assert!(text_of(&format).contains("rest_invalid_param"));
 }
@@ -1606,9 +1628,9 @@ fn other_types_plan_no_delete() {
 }
 
 /// An upload to the media collection plans its fields, refuses a parent
-/// that is a revision or an attachment and answers 501 for the fields not
-/// ported; once written it answers the attachment with `201`, or the
-/// upload's refusal.
+/// that is a revision or an attachment and answers 501 for a file by its
+/// URL and for a text it cannot read; once written it answers the
+/// attachment with `201`, or the upload's refusal.
 #[test]
 fn uploads_plan_their_fields() {
     let body = r#"{"title":"T","caption":{"raw":"C"},"description":"D","alt_text":"A","post":1}"#;
@@ -1630,6 +1652,10 @@ fn uploads_plan_their_fields() {
     assert_eq!(served.status, 201, "{}", text_of(&served));
     let location = served.headers.iter().find(|(name, _)| name == "Location");
     assert!(location.is_some_and(|(_, url)| url.ends_with("/wp/v2/media/95")));
+    // Without a file it has no size.
+    let sized = Asked::new("administrator", "POST", "/wp/v2/media&_fields=filesize", "");
+    let served = on(&site, &sized, Outcome::Written(95)).1;
+    assert_eq!(text_of(&served), r#"{"filesize":null}"#);
     let refused = Outcome::Failed("rest_upload_no_data", "No data supplied.".into(), 400);
     let (_, served) = on(&site, &asked, refused);
     assert_eq!(served.status, 400);
@@ -1656,18 +1682,6 @@ fn uploads_plan_their_fields() {
         );
     }
     for body in [
-        r#"{"date":"2026-01-02T03:04:05"}"#,
-        r#"{"date_gmt":"2026-01-02T03:04:05"}"#,
-        r#"{"slug":"a"}"#,
-        r#"{"status":"private"}"#,
-        r#"{"author":1}"#,
-        r#"{"comment_status":"closed"}"#,
-        r#"{"ping_status":"closed"}"#,
-        r#"{"meta":{}}"#,
-        r#"{"template":""}"#,
-        r#"{"featured_media":0}"#,
-        r#"{"generate_sub_sizes":false}"#,
-        r#"{"convert_format":false}"#,
         r#"{"url":"http://example.test/a.jpg"}"#,
         r#"{"title":{"raw":5}}"#,
         r#"{"caption":{"raw":5}}"#,
@@ -1676,8 +1690,6 @@ fn uploads_plan_their_fields() {
         let served = answered("administrator", "POST", "/wp/v2/media", body);
         assert_eq!(served.status, 501, "{body}");
     }
-    let asked = Asked::new("administrator", "POST", "/wp/v2/media&slug=a", "");
-    assert_eq!(on(&site, &asked, Outcome::Written(95)).1.status, 501);
 }
 
 /// A role given twice is added once, as `add_role()` skips a role the user

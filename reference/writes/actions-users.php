@@ -331,6 +331,34 @@ return array(
 			update_metadata( 'post', 1, 'oracle_null', null );
 		},
 	),
+	// What the meta functions answer over rows whose value is NULL, kept as a
+	// row of its own, and the rows they leave.
+	'meta-null-rows'         => array(
+		'setup'  => function () {
+			foreach ( array( 'to_x', 'to_empty', 'from', 'gone', 'kept', 'every', 'read' ) as $key ) {
+				add_metadata( 'post', 1, "oracle_$key", null );
+			}
+			add_metadata( 'post', 1, 'oracle_from', 'v' );
+			add_metadata( 'post', 1, 'oracle_read', 'v' );
+			add_metadata( 'post', 2, 'oracle_every', 'v' );
+		},
+		'action' => function () {
+			$said = array(
+				get_metadata( 'post', 1, 'oracle_read', true ),
+				get_metadata( 'post', 1, 'oracle_read' ),
+				metadata_exists( 'post', 1, 'oracle_read' ),
+				update_metadata( 'post', 1, 'oracle_to_x', 'x' ),
+				update_metadata( 'post', 1, 'oracle_to_empty', '' ),
+				update_metadata( 'post', 1, 'oracle_from', 'w', 'v' ),
+				update_metadata( 'post', 1, 'oracle_kept', 'w', 'v' ),
+				add_metadata( 'post', 1, 'oracle_kept', 'w', true ),
+				delete_metadata( 'post', 1, 'oracle_kept', 'w' ),
+				delete_metadata( 'post', 1, 'oracle_gone' ),
+				delete_metadata( 'post', 0, 'oracle_every', null, true ),
+			);
+			add_metadata( 'post', 1, 'oracle_said', $said );
+		},
+	),
 	'meta-delete'            => array(
 		'setup'  => function () {
 			add_metadata( 'post', 1, 'oracle_del', 'a' );

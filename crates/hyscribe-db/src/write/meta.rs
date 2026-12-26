@@ -372,7 +372,7 @@ impl crate::Db {
 /// An object's metadata rows, keys and values.
 pub(crate) type Metadata = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 
-pub(crate) fn metadata(rows: &[crate::Record]) -> Result<Metadata, DbError> {
+fn metadata(rows: &[crate::Record]) -> Result<Metadata, DbError> {
     rows.iter()
         .map(|row| {
             let mut c = Columns::new(row);

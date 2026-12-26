@@ -417,11 +417,15 @@ pub(crate) fn fields(
         put("filename", name.unwrap_or(Value::Null));
     }
     if wants("filesize") {
-        // A size the metadata lacks PHP reads from the file.
+        // A size the metadata lacks PHP reads from the file, if it has one.
         let size = meta.as_ref().and_then(|meta| meta.get_str("filesize"));
         let size = size.filter(|size| size.is_numeric() && size.to_float() > 0.0);
-        let size = size.ok_or_else(RestError::not_ported)?;
-        put("filesize", Value::Int(size.to_int()));
+        let size = match size {
+            Some(size) => Value::Int(size.to_int()),
+            None if is_empty_string(&file) => Value::Null,
+            None => return Err(RestError::not_ported()),
+        };
+        put("filesize", size);
     }
     if image {
         if wants("exif_orientation") {

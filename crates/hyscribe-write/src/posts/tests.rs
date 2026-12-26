@@ -611,6 +611,28 @@ async fn updates_match_php() {
         async |conn, id| update(conn, id, |args| args.title = b"A renamed post".to_vec()).await,
     )
     .await;
+    check(
+        "update-post-with-null-footnotes",
+        async |conn| {
+            let id = insert_post(writer, conn, oracle_post("publish")).await?;
+            act(writer, conn, &admin(), async |w, _| {
+                Ok(w.add_meta(hyscribe_db::Meta::Post, id, "footnotes", None)
+                    .await?)
+            })
+            .await?;
+            Ok(id)
+        },
+        async |conn, id| {
+            update(conn, id, |args| args.title = b"A renamed post".to_vec()).await?;
+            act(writer, conn, &admin(), async |w, ctx| {
+                let revision = w.revision_ids(id).await?[0];
+                wp_restore_post_revision(w, ctx, revision, None).await
+            })
+            .await
+            .map(drop)
+        },
+    )
+    .await;
 }
 
 #[tokio::test]

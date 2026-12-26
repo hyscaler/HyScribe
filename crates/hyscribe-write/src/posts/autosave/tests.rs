@@ -7,6 +7,7 @@
 use hyscribe_phpser::Value;
 
 use super::*;
+use crate::options::add_metadata;
 use crate::posts::{Context, wp_insert_post};
 use crate::tests::{admin, rolled_back};
 
@@ -142,6 +143,32 @@ async fn autosaves_are_one_per_user() {
         );
         let copied = get_metadata(w, Meta::Post, autosave, "footnotes").await;
         assert_eq!(copied.unwrap(), vec![notes]);
+    })
+    .await;
+}
+
+/// NULL footnotes are copied as they are for a user who may post unfiltered
+/// HTML, and as an empty text for any other.
+#[tokio::test]
+async fn null_footnotes_are_copied_by_who_saves() {
+    rolled_back(async |w| {
+        let post = PostArgs {
+            title: b"Published".to_vec(),
+            status: "publish".into(),
+            ..PostArgs::default()
+        };
+        let id = wp_insert_post(w, &admin(), post).await.unwrap();
+        for (unfiltered_html, copy) in [(true, Value::Null), (false, text(""))] {
+            let ctx = Context {
+                unfiltered_html,
+                ..admin()
+            };
+            crate::posts::hooks::copy_footnotes(w, &ctx, vec![Value::Null], id)
+                .await
+                .unwrap();
+            let kept = get_metadata(w, Meta::Post, id, "footnotes").await.unwrap();
+            assert_eq!(kept.last(), Some(&copy));
+        }
     })
     .await;
 }

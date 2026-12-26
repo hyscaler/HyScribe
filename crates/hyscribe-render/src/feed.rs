@@ -805,7 +805,10 @@ fn atom_enclosure(context: &Context<'_>, post: &Post) -> Vec<u8> {
     let site = context.site;
     let hooks = site.hooks();
     let fields = site.post_meta_all(post.id, "enclosure");
-    let links = fields.iter().map(|field| atom_enclosure_link(field));
+    let links = fields
+        .iter()
+        .flatten()
+        .map(|field| atom_enclosure_link(field));
     links.flat_map(|link| hooks.atom_enclosure(link)).collect()
 }
 
@@ -976,7 +979,10 @@ fn enclosure(context: &Context<'_>, post: &Post) -> Vec<u8> {
     let site = context.site;
     let hooks = site.hooks();
     let fields = site.post_meta_all(post.id, "enclosure");
-    let elements = fields.iter().map(|field| enclosure_element(field));
+    let elements = fields
+        .iter()
+        .flatten()
+        .map(|field| enclosure_element(field));
     elements
         .flat_map(|element| hooks.rss_enclosure(element))
         .collect()

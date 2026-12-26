@@ -1226,34 +1226,6 @@ impl Db {
         Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
     }
 
-    /// `export_wp()`'s meta of a term, in the order stored.
-    pub async fn term_meta(
-        &self,
-        term_id: u64,
-    ) -> Result<Vec<(Vec<u8>, Option<Vec<u8>>)>, DbError> {
-        let rows = Sql::new(
-            "SELECT meta_key, meta_value FROM {prefix}termmeta WHERE term_id = ? ORDER BY meta_id",
-        )
-        .and(term_id)
-        .all(self)
-        .await?;
-        write::meta::metadata(&rows)
-    }
-
-    /// `export_wp()`'s meta of a comment, in the order stored.
-    pub async fn export_comment_meta(
-        &self,
-        comment_id: u64,
-    ) -> Result<Vec<(Vec<u8>, Option<Vec<u8>>)>, DbError> {
-        let rows = Sql::new(
-            "SELECT meta_key, meta_value FROM {prefix}commentmeta WHERE comment_id = ? ORDER BY meta_id",
-        )
-        .and(comment_id)
-        .all(self)
-        .await?;
-        write::meta::metadata(&rows)
-    }
-
     /// `export_wp()`'s comments of a post: every one that is no spam,
     /// in the order stored, each with the `comment_approved` the export
     /// echoes.

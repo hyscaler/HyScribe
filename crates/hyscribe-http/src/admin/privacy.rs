@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use hyscribe_admin::actions::Asked;
 use hyscribe_admin::tools::personal_data::{About, datum, grouped, list, pair, report};
-use hyscribe_db::{Write, Writer};
+use hyscribe_db::{Meta, Write, Writer};
 use hyscribe_kses::{esc_html, esc_url};
 use hyscribe_model::UserField;
 use hyscribe_model::hooks::do_action;
@@ -390,8 +390,9 @@ fn user(admin: &Admin, email: &[u8]) -> Exported {
         Maybe::Value(value) => value,
         _ => Value::Null,
     };
-    if let Some(location) = meta("community-events-location") {
-        let location = stored(Some(location));
+    let location = db.meta_values(Meta::User, user.id, "community-events-location");
+    if let Some(location) = reads.wait(location).into_iter().next() {
+        let location = stored(location);
         let part = |name: &str| location.get_str(name).cloned().unwrap_or_default();
         let parts = pairs(vec![
             ("City", part("description")),

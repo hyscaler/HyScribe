@@ -266,16 +266,18 @@ fn meta_update(
     };
     let key = format!("{}persisted_preferences", context.site.table_prefix());
     let schema = json_decode(PREFERENCES.as_bytes()).unwrap_or_default();
-    let stored = user.and_then(|user| context.site.user_meta(user, &key));
-    let stored = stored.as_deref().map(crate::unserialized);
+    let rows = user.map(|user| context.site.user_meta_all(user, &key));
+    let rows = rows.unwrap_or_default();
+    let stored = rows.first().and_then(Option::as_deref);
+    let stored = stored.map(crate::unserialized);
     if *given == Value::Null {
-        let current = stored.clone().unwrap_or_else(|| text(""));
+        let current = stored.unwrap_or_else(|| text(""));
         if validate_value_from_schema(&current, &schema, "").is_err() {
             let message = "The persisted_preferences property has an invalid stored value, and cannot be updated to null.";
             let error = meta_refused("rest_invalid_stored_value", message, (500, Value::Null));
             return (None, Some(error));
         }
-        let delete = stored.map(|_| Preferences { key, value: None });
+        let delete = (!rows.is_empty()).then_some(Preferences { key, value: None });
         return (delete, None);
     }
     // The schema has nothing the validator leaves out, so its refusal is PHP's.

@@ -529,13 +529,7 @@ fn prepared(
         );
     }
     if has("meta") {
-        // The `footnotes` meta is a string, as registered.
-        let footnote = text(
-            context
-                .site
-                .post_meta(post.id, "footnotes")
-                .unwrap_or_default(),
-        );
+        let footnote = shown_footnotes(context, post.id);
         let mut meta = registered_meta(context, kind.name(), post.id);
         if kind != Kind::Attachment && (!matches!(kind, Kind::Own(_)) || footnotes(kind)) {
             meta.push(("footnotes".into(), footnote));
@@ -708,6 +702,18 @@ pub(super) fn single(meta: &crate::RegisteredMeta) -> bool {
     meta.args.get_str("single") == Some(&Value::Bool(true))
 }
 
+/// A meta value as `get_metadata()` gives it before it is unserialized.
+fn stored(value: Option<Vec<u8>>) -> Value {
+    value.map_or(Value::Null, text)
+}
+
+/// The `footnotes` meta of the post `id`, a string as registered: null where
+/// the row holds a NULL, which is no string.
+pub(crate) fn shown_footnotes(context: &Context, id: u64) -> Value {
+    let rows = context.site.post_meta_all(id, "footnotes");
+    rows.into_iter().next().map_or_else(|| text(""), stored)
+}
+
 /// The registered meta of the post `id` as `WP_REST_Post_Meta_Fields` shows
 /// it: a single value cast to its type (the `default` where the key is not
 /// set, else the type's empty value) or a list of them.
@@ -717,7 +723,7 @@ fn registered_meta(context: &Context, post_type: &str, id: u64) -> Vec<(String, 
         .map(|(meta, kind)| {
             let schema = meta_schema(meta, kind);
             let rows = context.site.post_meta_all(id, &meta.key);
-            let rows = rows.into_iter().map(text);
+            let rows = rows.into_iter().map(stored);
             // `get_metadata()` gives a key with no row its default.
             let mut values: Vec<Value> = rows.collect();
             if values.is_empty() {

@@ -1069,6 +1069,13 @@ fn avatar_block_of(user: u64, comment: Option<hyscribe_model::Comment>) -> Strin
 }
 
 fn avatar_block_in(markup: &str, comment: Option<hyscribe_model::Comment>) -> String {
+    with_avatars(comment, |context| render_markup(context, markup.as_bytes()))
+}
+
+fn with_avatars(
+    comment: Option<hyscribe_model::Comment>,
+    run: impl FnOnce(&Context<'_>) -> Vec<u8>,
+) -> String {
     let theme = twentytwentyfive();
     let site = Fixture {
         options: HashMap::from([
@@ -1094,7 +1101,7 @@ fn avatar_block_in(markup: &str, comment: Option<hyscribe_model::Comment>) -> St
         passwords: Default::default(),
         cookie_checks: Default::default(),
     };
-    String::from_utf8(render_markup(&context, markup.as_bytes())).unwrap()
+    String::from_utf8(run(&context)).unwrap()
 }
 
 fn commenter(kind: &str, user_id: u64) -> hyscribe_model::Comment {
@@ -1479,6 +1486,19 @@ fn a_default_avatar_is_not_told_to_be_displayed() {
     });
     let told = fired[0].2[1].get_str("force_display");
     assert_eq!(told, Some(&Value::Bool(false)));
+}
+
+/// A classic theme's tag prints the avatar and tells the callbacks its ID.
+#[test]
+fn a_theme_s_avatar_is_an_image_of_the_id_it_names() {
+    let look = (&b"Wapuu"[..], "face", "");
+    let run = || with_avatars(None, |context| user_tag_avatar(context, 99, 48, look));
+    let plain = run();
+    assert!(plain.starts_with("<img alt='Wapuu'"), "{plain}");
+    assert!(plain.contains(" face' height='48' width='48'"), "{plain}");
+    let (hooked, fired) = hyscribe_testkit::hooks::recorded(&[], run);
+    assert_eq!(hooked, plain);
+    assert_eq!(fired[0].2[0], Value::Int(99));
 }
 
 /// The avatar block tells the callbacks the user ID it names as it is.

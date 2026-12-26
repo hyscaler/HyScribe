@@ -1949,6 +1949,31 @@ async fn a_first_write_that_deadlocks_runs_again() {
     assert_eq!(saved_option(&writer, "blogname").await, "other");
 }
 
+/// Any other error of a first write is answered as it is: a new transaction
+/// would commit the one that is open.
+#[tokio::test]
+async fn a_first_write_with_another_error_does_not_run_again() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&db).await;
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    let mut conn = writer.pool.acquire().await.unwrap();
+    for sql in [
+        "START TRANSACTION",
+        "UPDATE wp_options SET option_value = 'open' WHERE option_name = 'blogname'",
+    ] {
+        sqlx::raw_sql(sql).execute(&mut *conn).await.unwrap();
+    }
+    let twice = "INSERT INTO wp_options (option_name, option_value) VALUES ('siteurl', '')";
+    let err = super::first_write(&mut conn, sqlx::query(twice), 0).await;
+    assert!(err.unwrap_err().to_string().contains("Duplicate entry"));
+    sqlx::raw_sql("ROLLBACK").execute(&mut *conn).await.unwrap();
+    assert_ne!(saved_option(&writer, "blogname").await, "open");
+}
+
 /// An action that already wrote, or locked a row it read, lost that to the
 /// deadlock: it fails as a whole.
 #[tokio::test]

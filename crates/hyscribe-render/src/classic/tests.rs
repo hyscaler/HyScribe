@@ -65,7 +65,8 @@ impl Site for Fixture {
 
     fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
         self.asked.lock().unwrap().push(query.clone());
-        let by = |term: &Term| query.slugs.contains(&term.slug) || query.names.contains(&term.name);
+        let among = |given: &[Vec<u8>], own: &Vec<u8>| given.is_empty() || given.contains(own);
+        let by = |term: &Term| among(&query.slugs, &term.slug) && among(&query.names, &term.name);
         let own = self.terms.iter();
         own.filter(|(taxonomy, term)| *taxonomy == query.taxonomy && by(term))
             .map(|(_, term)| term.clone())

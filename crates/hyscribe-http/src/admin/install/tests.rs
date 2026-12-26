@@ -2144,6 +2144,10 @@ async fn an_update_settles_the_extension_s_account() {
             on("ext_lookup").await && on("ext_log").await,
             "made at start"
         );
+        let secret = format!(
+            "SELECT CAST(CRC32(authentication_string) AS SIGNED) FROM mysql.user WHERE User = '{name}'"
+        );
+        let password = granted_rows(&root, &secret).await;
         let (_, page) = test.upgrade(FILE, PASSWORD).await;
         assert!(
             page.contains("<p>Plugin updated successfully.</p>"),
@@ -2154,6 +2158,8 @@ async fn an_update_settles_the_extension_s_account() {
             "the account stays for what is approved"
         );
         assert_eq!(on("ext_lookup").await, !fewer, "fewer tables: {fewer}");
+        let kept = granted_rows(&root, &secret).await == password;
+        assert_eq!(kept, !fewer, "the account's password, fewer: {fewer}");
     }
 }
 

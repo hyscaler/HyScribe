@@ -54,9 +54,8 @@ fn untimed(page: &str) -> String {
 }
 
 /// What hs-admin does not port: an argument given as an array, a synced
-/// pattern's revisions, whose type may turn them off (their restore goes
-/// on to a write, here shadow mode's refusal), a revision by a user gone,
-/// and a draft with only autosaves, whose current PHP gets wrong.
+/// pattern's revisions, a revision by a user gone, and a draft with only
+/// autosaves, whose current PHP gets wrong.
 const UNPORTED: [&str; 4] = [
     "revision[]=1303",
     "revision=1324",
@@ -75,8 +74,7 @@ async fn answered(site: &Arc<Site>, cookies: &str, query: &str) -> String {
     }
 }
 
-/// Each role's revisions screens and refusals are PHP's; a restore whose
-/// checks pass answers as shadow mode answers a write.
+/// Each role's revisions screens and refusals are PHP's.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_revisions_screen_is_php_s() {
     let _saves = SAVES.lock().await;
@@ -102,13 +100,6 @@ async fn the_revisions_screen_is_php_s() {
             compared += 1;
             if UNPORTED.contains(&query) {
                 assert!(ours.starts_with("501\t"), "{query}");
-                continue;
-            }
-            if query == "action=restore&revision=1324" {
-                assert!(
-                    ours.starts_with("403\t") && ours.contains(READ_ONLY),
-                    "{query}"
-                );
                 continue;
             }
             let php = with_values(&php, &ours);

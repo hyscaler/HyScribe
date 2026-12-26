@@ -1,11 +1,11 @@
 # The rows PHP WordPress writes for the action admin-plugins-activate-statuses (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-12-23 01:13:24 to 2026-12-23 01:13:24 UTC.
-# %wp_posts:1% is 5.
-# %wp_posts:2% is 6.
-# %wp_options:1% is 135.
-# %wp_options:2% is 136.
-# %wp_options:3% is 137.
-# %wp_options:4% is 138.
+# %now% and %unix% stand for times from 2026-12-26 07:26:28 to 2026-12-26 07:26:28 UTC.
+# %wp_posts:1% is 1008.
+# %wp_posts:2% is 1009.
+# %wp_options:1% is 310.
+# %wp_options:2% is 311.
+# %wp_options:3% is 312.
+# %wp_options:4% is 313.
 wp_options	active_plugins	~	option_value	a:0:{}	a:1:{i:0;s:31:"hyscribe-test/hyscribe-test.php";}
 wp_options	ext_active	+	autoload	auto
 wp_options	ext_active	+	option_id	%wp_options:2%
@@ -22,7 +22,7 @@ wp_options	recently_activated	+	option_value	a:1:{i:0;b:0;}
 wp_posts	%wp_posts:1%	+	ID	%wp_posts:1%
 wp_posts	%wp_posts:1%	+	comment_count	0
 wp_posts	%wp_posts:1%	+	comment_status	closed
-wp_posts	%wp_posts:1%	+	guid	http://127.0.0.1:8081/?post_type=ext_note&#038;p=%wp_posts:1%
+wp_posts	%wp_posts:1%	+	guid	http://127.0.0.1:8081/?post_type=ext_note&#38;p=%wp_posts:1%
 wp_posts	%wp_posts:1%	+	menu_order	0
 wp_posts	%wp_posts:1%	+	ping_status	closed
 wp_posts	%wp_posts:1%	+	pinged	

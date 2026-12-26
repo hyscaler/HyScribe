@@ -403,6 +403,8 @@ pub(crate) struct Posting {
     pub(crate) uploads: Option<Arc<crate::Uploads>>,
     /// The login sessions, which a sign in name's change ends.
     pub(crate) sessions: Option<Arc<Sessions>>,
+    /// `is_admin()` of the request they write in.
+    pub(crate) is_admin: bool,
 }
 
 impl Posting {
@@ -417,6 +419,7 @@ impl Posting {
             shown: site.shown(),
             uploads: site.uploads.clone(),
             sessions: site.sessions.clone(),
+            is_admin: false,
         }
     }
 }
@@ -434,7 +437,7 @@ impl Posting {
             unfiltered_html: caps.can("unfiltered_html", &[]),
             constants: self.constants,
             now: crate::now(),
-            is_admin: false,
+            is_admin: self.is_admin,
         })
     }
 }
@@ -2943,7 +2946,7 @@ impl hyscribe_ext::Site for Live {
             unfiltered_html: kept.who.unfiltered_html,
             constants: kept.site.constants,
             now: crate::now(),
-            is_admin: false,
+            is_admin: self.2.admin(),
         };
         let actions = crate::uploads::attach::Actions::Pool(&kept.writer);
         let made = tokio::task::block_in_place(|| {
@@ -3134,7 +3137,10 @@ impl Live {
         }
         // What a page view wrote is not a page to keep.
         self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(Posting::of(&site, self.current()))
+        Ok(Posting {
+            is_admin: self.2.admin(),
+            ..Posting::of(&site, self.current())
+        })
     }
 
     /// The uploads folder of an action's extensions: `failed` elsewhere,
@@ -3463,6 +3469,8 @@ pub async fn uninstall(
         shown: Shown::default(),
         uploads: None,
         sessions: None,
+        // PHP deletes a plugin from its Plugins screen.
+        is_admin: true,
     };
     let made = Acted::new(
         &mut write,
@@ -3528,6 +3536,7 @@ pub async fn cron_extensions(
         shown: Shown::default(),
         uploads: None,
         sessions: None,
+        is_admin: false,
     };
     Ok(Cron {
         hooks: runtime.cron_hooks(&active),

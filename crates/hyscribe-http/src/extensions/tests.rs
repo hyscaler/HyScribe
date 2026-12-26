@@ -1482,6 +1482,7 @@ pub(super) fn posting() -> Posting {
         shown: Shown::default(),
         uploads: None,
         sessions: None,
+        is_admin: false,
     }
 }
 

@@ -72,6 +72,28 @@ async fn a_table_the_transaction_wrote_is_read_in_it() {
     assert_eq!(name(&request).await, before);
 }
 
+/// What a transaction wrote stays out of the object cache, which other
+/// requests read, and the cache does not answer within it.
+#[tokio::test]
+async fn the_object_cache_neither_answers_nor_keeps_a_read_within() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = crate::cache::tests::caching().await;
+    let name = async || db.option("blogname").await.unwrap().unwrap();
+    let before = name().await;
+    assert_eq!(name().await, before);
+    let stats = db.cache_stats();
+    assert!(stats.hits > 0 && stats.entries > 0);
+    let held = held(Arc::new(writer().await), Duration::from_secs(30)).await;
+    {
+        let _within = Within::new(held.clone());
+        assert_eq!(name().await, b"Mine");
+    }
+    let within = db.cache_stats();
+    assert_eq!((within.hits, within.entries), (stats.hits, stats.entries));
+    assert_eq!(name().await, before);
+    held.take().unwrap().rollback().await;
+}
+
 /// A read past the transaction's time fails, and so does each after it: the
 /// site as it was is not answered for what the transaction wrote.
 #[tokio::test]

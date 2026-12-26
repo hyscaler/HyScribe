@@ -62,6 +62,10 @@ async fn a_classic_view_fails_with_its_statement() {
     let mut write = writer.begin_on(conn).await.unwrap();
     assert_eq!(write.post(id).await.unwrap().unwrap().status, "auto-draft");
     drop(write);
+    let autosave = "UPDATE wp_posts SET post_type = 'revision', post_status = 'inherit', \
+                    post_parent = 1, post_name = '1-autosave-v1' WHERE ID = ?";
+    let autosave = sqlx::query(autosave).bind(id).execute(&mut *conn).await;
+    assert_eq!(autosave.unwrap().rows_affected(), 1);
     let spent = View {
         spent: Some(id),
         ..view(false, false)

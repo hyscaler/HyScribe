@@ -113,7 +113,7 @@ fn form(id: u64, more: &str) -> String {
 
 /// The classic editor's actions save nothing where one of their statements
 /// fails, and answer as PHP does what each request asks for.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
     let _turn = turn().await;
     let writer = &writer().await;

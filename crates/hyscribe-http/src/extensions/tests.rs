@@ -3627,6 +3627,25 @@ fn an_event_s_mail_outbox_holds_fifty_messages_and_two_mebibytes() {
     );
 }
 
+/// A request's host functions, mailing through `mailer`.
+async fn mailing(mailer: Mailer) -> Arc<Live> {
+    let site = crate::tests::classic::site_on(&fixture_database(), "").await;
+    Arc::new(Live(
+        Through::Own(None, site.db.clone(), None, Handle::current()),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        Some(Mailing::Now(Arc::new(mailer), Handle::current())),
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+        None,
+    ))
+}
+
 /// A request's mail is queued: a relay that never answers keeps nobody
 /// waiting, and a message past what one request sends is PHP's false.
 #[tokio::test(flavor = "multi_thread")]
@@ -3646,21 +3665,7 @@ async fn a_request_s_mail_waits_for_no_relay() {
         b"http://example.test",
         Arc::new(hyscribe_mail::NoHooks),
     );
-    let site = crate::tests::classic::site_on(&fixture_database(), "").await;
-    let live = Arc::new(Live(
-        Through::Own(None, site.db.clone(), None, Handle::current()),
-        None,
-        Arc::new(Theme::new(false)),
-        Arc::default(),
-        Arc::default(),
-        Some(Mailing::Now(Arc::new(mailer), Handle::current())),
-        None,
-        Arc::default(),
-        None,
-        Arc::default(),
-        None,
-        None,
-    ));
+    let live = mailing(mailer).await;
     let message = Message {
         to: vec!["a@example.test".into()],
         subject: "Order".into(),
@@ -3678,6 +3683,52 @@ async fn a_request_s_mail_waits_for_no_relay() {
     wanted.push(Ok(false));
     assert_eq!(sent.await, wanted);
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+/// The `List-Unsubscribe` headers an extension gives `mail::send` stay on its
+/// message, from a request and from a cron event.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_mail_says_how_to_unsubscribe() {
+    #[derive(Default)]
+    struct Kept(std::sync::Mutex<Vec<Option<hyscribe_mail::Unsubscribe>>>);
+
+    impl hyscribe_mail::Hooks for Kept {
+        fn phpmailer_init(&self, message: &hyscribe_mail::Outgoing) -> Option<bool> {
+            self.0.lock().unwrap().push(message.unsubscribe.clone());
+            Some(true)
+        }
+    }
+
+    let kept = Arc::new(Kept::default());
+    let mailer = || {
+        let off = hyscribe_config::Mail {
+            smtp: None,
+            from: None,
+        };
+        Mailer::new(&off, b"http://example.test", kept.clone()).0
+    };
+    let message = Message {
+        to: vec!["a@example.test".into()],
+        subject: "News".into(),
+        body: "Hello".into(),
+        headers: vec![
+            "List-Unsubscribe: <https://example.test/u?t=1>".into(),
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click".into(),
+        ],
+        attachments: Vec::new(),
+    };
+    let queued = wp_mail_args(&message).unwrap();
+    let live = mailing(mailer()).await;
+    assert_eq!(
+        asked(&live, move |live| live.mail(&message)).await,
+        Ok(true)
+    );
+    send_all(&Arc::new(mailer()), vec![(None, queued)]).await;
+    let wanted = Some(hyscribe_mail::Unsubscribe {
+        addresses: "<https://example.test/u?t=1>".into(),
+        one_click: true,
+    });
+    assert_eq!(*kept.0.lock().unwrap(), [wanted.clone(), wanted]);
 }
 
 /// A cron event's messages are submitted one after another, in their queued

@@ -307,7 +307,7 @@ async fn the_golden_messages_reach_the_relay() {
             "{line}"
         );
         assert_eq!(body(data), trimmed(&crlf(&mail.message)), "{line}");
-        let parsed = parse(&mail.headers).unwrap();
+        let parsed = parse(&mail.headers, false).unwrap();
         let name = parsed.from_name.unwrap_or_else(|| b"WordPress".to_vec());
         let from = shown(&Recipient {
             name: String::from_utf8(name).unwrap(),
@@ -336,6 +336,115 @@ async fn the_golden_messages_reach_the_relay() {
             .lines
             .contains(&"EHLO www.example.test".to_string())
     );
+}
+
+/// The lines of `data`'s head that name a list header, unfolded.
+fn list_headers(data: &str) -> Vec<String> {
+    let head = data.split("\r\n\r\n").next().unwrap();
+    let head = head.replace("\r\n ", " ");
+    head.split("\r\n")
+        .filter(|line| line.to_ascii_lowercase().starts_with("list-"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// An extension's `List-Unsubscribe` headers leave as PHPMailer writes them
+/// for a relay (`reference/mail/unsubscribe.php`), and `ours` names what
+/// leaves where PHP sends a value that no mail app may act on.
+#[tokio::test]
+async fn an_extension_s_unsubscribe_headers_reach_the_relay() {
+    const LINK: &str = "List-Unsubscribe: <https://example.test/u?t=a1b2>";
+    const POST: &str = "List-Unsubscribe-Post: List-Unsubscribe=One-Click";
+    let ours = |case: &str| -> Option<Vec<&str>> {
+        Some(match case {
+            "mailto-one-click" => vec!["List-Unsubscribe: <mailto:leave@example.test>"],
+            "lower-case" | "repeated-case" => vec![POST, LINK],
+            "two-https" => {
+                vec!["List-Unsubscribe: <https://example.test/u?t=a1b2>, <https://example.test/b>"]
+            }
+            "post-other" | "post-case" => vec![LINK],
+            "repeated-bad" | "http" | "bare" | "folded" | "post-alone" | "empty" => vec![],
+            _ => return None,
+        })
+    };
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let mailer = mailer(&plain(port), Arc::new(NoHooks));
+    let golden = include_str!("../../tests/golden/unsubscribe.tsv");
+    let (mut same, mut stricter) = (0, 0);
+    for line in golden.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [case, "smtp", headers, raw] = fields[..] else {
+            continue;
+        };
+        let atts = mail(b"a@example.test", b"Hi", &unescape(headers));
+        assert!(mailer.wp_mail(atts.clone(), "extension", true).await);
+        // Another kind of message never carries them.
+        assert!(mailer.wp_mail(atts, "wp_update_user", true).await);
+        let told = told.lock().unwrap();
+        let [.., sent, core] = &told.data[..] else {
+            panic!("{case}");
+        };
+        assert_eq!(list_headers(core), [] as [&str; 0], "{case}");
+        let mut sent = list_headers(sent);
+        let mut php = list_headers(&String::from_utf8(unescape(raw)).unwrap());
+        sent.sort();
+        php.sort();
+        match ours(case) {
+            Some(ours) => {
+                assert_ne!(sent, php, "{case}");
+                assert_eq!(sent, ours, "{case}");
+                stricter += 1;
+            }
+            None => {
+                assert_eq!(sent, php, "{case}");
+                same += 1;
+            }
+        }
+    }
+    assert_eq!((same, stricter), (8, 12));
+}
+
+/// Adds the headers to a message in the `wp_mail` filter, as a list.
+struct Unsubscribing;
+
+impl hyscribe_model::hooks::Dispatch for Unsubscribing {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_mail"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        _: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let headers = br#"{"headers":["List-Unsubscribe: <https://example.test/u>","List-Unsubscribe-Post: List-Unsubscribe=One-Click"]}"#;
+        hyscribe_phpser::json_decode(headers).unwrap()
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+/// The `wp_mail` filter gives an extension's message the headers, and a
+/// message of the site's own none.
+#[tokio::test]
+async fn the_wp_mail_filter_adds_unsubscribe_headers_to_an_extension_s_mail() {
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let mailer = mailer(&plain(port), Arc::new(ExtHooks));
+    for kind in ["extension", "wp_update_user"] {
+        let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Unsubscribing);
+        let send = mailer.wp_mail(mail(b"a@example.test", b"Hi", b""), kind, true);
+        assert!(hyscribe_model::hooks::within(Some(dispatch), send).await);
+    }
+    let told = told.lock().unwrap();
+    assert_eq!(
+        list_headers(&told.data[0]),
+        [
+            "List-Unsubscribe: <https://example.test/u>",
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click"
+        ]
+    );
+    assert_eq!(list_headers(&told.data[1]), [] as [&str; 0]);
 }
 
 /// A recipient as the library writes it.
@@ -463,6 +572,7 @@ async fn the_filters_run_in_wordpress_order() {
         from: "site@example.test".into(),
         from_name: "Me".into(),
         to,
+        unsubscribe: None,
         reply_to: Vec::new(),
         subject: "Hi (filtered)".into(),
         body: "Line one\r\nline two\n".into(),

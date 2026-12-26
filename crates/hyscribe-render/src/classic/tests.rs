@@ -1644,6 +1644,7 @@ fn login_and_logout_tags_follow_the_viewer() {
             header: &|| None,
             default_headers: &[],
             mods: &|_, default| Ok(default),
+            global: None,
         };
         classic().print(&scope, (name, args))
     };
@@ -1826,6 +1827,7 @@ fn header_tags_read_the_library_and_the_preview() {
             header: &|| Some(support.clone()),
             default_headers: &[],
             mods: &read,
+            global: None,
         };
         let mut page = classic();
         if name == "is_customize_preview" {

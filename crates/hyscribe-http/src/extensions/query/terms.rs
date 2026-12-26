@@ -162,15 +162,15 @@ fn clause(entry: &[(Key, Value)], registered: Registered<'_>) -> Option<Asked> {
         return None;
     }
     let ids = || unique(given.iter().map(|id| absint(id)));
-    let texts = |read: fn(&[u8]) -> Option<Vec<u8>>| {
-        let texts = given.iter().map(|text| read(&text.to_php_string()));
-        texts.collect::<Option<Vec<_>>>().map(unique)
-    };
+    let texts = || given.iter().map(|text| text.to_php_string());
     let terms = match get("field").map(Value::to_php_string).as_deref() {
         None | Some(b"term_id") => Terms::Ids(ids()),
         Some(b"term_taxonomy_id") => Terms::TaxonomyIds(ids()),
-        Some(b"slug") => Terms::Slugs(texts(|slug| Some(sanitize_title(slug)))?),
-        Some(b"name") => Terms::Names(texts(|name| plain_name(name).ok().map(|()| name.to_vec()))?),
+        Some(b"slug") => Terms::Slugs(unique(texts().map(|slug| sanitize_title(&slug)))),
+        Some(b"name") => {
+            let names = texts().map(|name| plain_name(&name).ok().map(|()| name));
+            Terms::Names(unique(names.collect::<Option<Vec<_>>>()?))
+        }
         Some(_) => return None,
     };
     Some(Asked {

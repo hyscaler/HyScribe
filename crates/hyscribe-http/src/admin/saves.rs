@@ -152,9 +152,7 @@ pub(crate) trait Acting: ActionSite {
         Vec::new()
     }
     /// The taxonomies the extensions registered.
-    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
-        Vec::new()
-    }
+    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen>;
     /// The post types the extensions registered, with their taxonomies and
     /// the post statuses registered, as their posts' writes read them.
     fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType>;

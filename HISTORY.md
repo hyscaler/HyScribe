@@ -2,8 +2,9 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-26: The order of a Customizer setting's own checks
+## 2026-12-26: The order of a Customizer setting's own checks, and a query's time
 
+- Fixed: an extension's query is timed from its own statements, so a busy site no longer answers 500 for a query that had not run
 - Fixed: a Customizer setting's own sanitize or validate callback runs after a plugin's filters of the same priority, as in PHP; it ran before them. A recording of PHP covers the order
 
 ## 2026-12-25: The hooks an update adds wait for approval, and a theme's permissions

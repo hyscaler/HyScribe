@@ -117,7 +117,9 @@ impl Acting for Unread {
         Vec::new()
     }
     fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType> {
-        super::types::registered()
+        let mut types = super::types::registered();
+        types.push(super::types::unwritable());
+        types
     }
     fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
         vec![super::types::kind_screen()]

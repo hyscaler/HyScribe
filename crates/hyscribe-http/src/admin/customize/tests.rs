@@ -70,6 +70,8 @@ struct Fake {
     library: bool,
     /// Whether the media library cannot give their models.
     unported: bool,
+    /// The IDs of the attachments whose model the library cannot give.
+    unported_for: Vec<&'static str>,
     /// The Additional CSS post's content, none where its post is not ported.
     css: Option<&'static str>,
     /// Whether the extension owns no option.
@@ -96,6 +98,7 @@ impl Fake {
             plain_editor: false,
             library: false,
             unported: false,
+            unported_for: Vec::new(),
             css: Some(""),
             no_options: false,
         }
@@ -193,7 +196,7 @@ fn library() -> Vec<(String, Value)> {
 impl Env for Fake {
     fn attachment_js(&self, value: &Value) -> Fetched {
         let wanted = text_of(value);
-        if self.unported {
+        if self.unported || self.unported_for.contains(&wanted.as_str()) {
             return Fetched::Unported;
         }
         match library().into_iter().find(|(id, _)| *id == wanted) {
@@ -294,10 +297,6 @@ impl Env for Fake {
             }
             _ => value,
         }
-    }
-
-    fn dirty(&self, _id: &str) -> bool {
-        false
     }
 
     fn posted(&self, id: &str, value: &Value) -> Posted {
@@ -1161,6 +1160,13 @@ fn stored_media_and_other_unported_values_are_not_served() {
         script(&site).is_none(),
         "an unported attachment of a header"
     );
+    // So is one that a single control reads: the video, the background and
+    // the header image each leave the pane out.
+    for (id, control) in [("903", "video"), ("904", "background"), ("905", "header")] {
+        let mut site = variant("c48tt1med");
+        site.unported_for.push(id);
+        assert!(script(&site).is_none(), "an unported {control}");
+    }
     // A header image of a file whose attachment is gone has none.
     let mut site = variant("c48tt1med");
     site.mods.insert(
@@ -1543,8 +1549,18 @@ fn a_changeset_s_values_are_read_as_php_reads_them() {
             pair("blogname ", text("x")),
         ]
     );
-    let twice = r#"{"a":{"value":1,"type":"option"},"a":{"value":2,"type":"option"}}"#;
-    assert_eq!(read(twice), [pair("a", Value::Int(2))]);
+    // A theme mod's bare id can meet another setting's: the later value is
+    // kept where the id first stood.
+    let twice = r#"{
+        "a":{"value":1,"type":"option"},
+        "b":{"value":3,"type":"option"},
+        "twentytwentyfive::a":{"value":2,"type":"theme_mod"},
+        "":{"value":4,"type":"theme_mod"}
+    }"#;
+    assert_eq!(
+        read(twice),
+        [pair("a", Value::Int(2)), pair("b", Value::Int(3))]
+    );
     assert!(read("not json").is_empty() && read("[]").is_empty());
 }
 
@@ -1560,6 +1576,12 @@ fn the_previewed_site_answers_as_the_site_does() {
         preview: super::preview::Preview::default(),
     };
     assert!(!previewed.has_pages());
+    // What a changeset's value makes of a setting is the site's own answer.
+    let value = text("Posted");
+    let posted = previewed.posted("blogname", &value);
+    assert_eq!(posted, site.posted("blogname", &value));
+    assert!(matches!(posted, Posted::Known { .. }));
+    assert!(!site.dirty("blogname"));
     let found = previewed.attachment(905).unwrap();
     assert_eq!((found.mime.as_str(), found.size), ("image/jpeg", 21_000));
     assert!(previewed.attachment(1).is_none());
@@ -1694,4 +1716,57 @@ fn an_address_s_attachment_is_looked_up_for_the_controls_that_do() {
     site.options.insert("site_icon", wall);
     let icon = control(&site, "site_icon");
     assert!(icon.contains("\"attachment\":null"), "{icon}");
+}
+
+/// A control's input attributes may be named by a number, and a name that is
+/// not text leaves the pane out.
+#[test]
+fn input_attributes_are_named_by_numbers_or_by_text() {
+    let attrs = |name: Option<Key>| {
+        let mut registry = registry(&[SECTION, SETTING]);
+        let mut args = vec![("section", text("s1"))];
+        if let Some(name) = name {
+            args.push(("input_attrs", Value::Array(vec![(name, text("v"))])));
+        }
+        registry
+            .add("theme", (Control, "c1", &assoc(args), &[]))
+            .unwrap();
+        script(&with(registry))
+    };
+    let plain = attrs(None).unwrap();
+    let numbered = attrs(Some(Key::Int(5))).unwrap();
+    assert_ne!(numbered, plain);
+    assert!(attrs(Some(Key::String(b"a\xff".to_vec()))).is_none());
+}
+
+/// A setting inside a stored mod takes its default where the mod is not
+/// stored or is no array, and its value where the key is set.
+#[test]
+fn a_setting_inside_a_mod_reads_its_keys() {
+    let value = |site: &Fake, id: &str| {
+        let shown = script(site).unwrap();
+        let start = format!("s[\"{id}\"] = ");
+        let line = shown.lines().find(|line| line.starts_with(&start));
+        line.unwrap().to_string()
+    };
+    let mut site = variant("c48own2");
+    assert!(value(&site, "own_group[title]").contains("Stored"));
+    assert!(value(&site, "own_group[none]").contains("\"value\":\"dflt\""));
+    site.mods.insert("own_group", text("not an array"));
+    assert!(value(&site, "own_group[title]").contains("\"value\":\"Group\""));
+    site.mods.remove("own_group");
+    assert!(value(&site, "own_group[title]").contains("\"value\":\"Group\""));
+}
+
+/// What a changeset's value makes of a setting kept as a theme mod.
+#[test]
+fn a_posted_theme_mod_is_kept_as_one() {
+    let site = variant("c48tt1med");
+    let posted = site.posted("background_color", &text("ff0000"));
+    let known = Posted::Known {
+        store: Store::Mod,
+        name: "background_color".into(),
+        value: Some(text("ff0000")),
+    };
+    assert_eq!(posted, known);
 }

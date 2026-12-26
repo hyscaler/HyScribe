@@ -18,7 +18,7 @@ use hyscribe_write::posts::Context;
 use hyscribe_write::themes::{nav_menu_locations, set_nav_menu_locations};
 
 use super::super::{Acting, read, terms};
-use super::{Entries, Saved, key_of, object, put, to_store, value_of};
+use super::{Entries, Saved, key_of, object, put, sanitized, value_of};
 use crate::customize::chain::Site;
 use crate::customize::menus::{field, location};
 
@@ -60,7 +60,7 @@ impl Update {
 }
 
 /// The code of a `WP_Error`.
-fn code(err: MenuError) -> Result<&'static str, Error> {
+pub(super) fn code(err: MenuError) -> Result<&'static str, Error> {
     match err {
         MenuError::NotAnItem => Ok("update_nav_menu_item_failed"),
         MenuError::InvalidMenu => Ok("invalid_menu_id"),
@@ -133,22 +133,24 @@ impl<'a> Publishing<'a> {
 
     /// `$setting->save()` up to its update, of a setting another one needs:
     /// its value, or the code of the error, `missing` or `refused`.
-    async fn needed(
+    fn needed(
         &self,
         write: &mut Write<'_>,
         ctx: &Context,
         (id, base): (&str, &str),
         (missing, refused): (&'static str, &'static str),
-    ) -> Result<Result<Value, &'static str>, Error> {
+    ) -> Result<Value, &'static str> {
         let Some(saved) = self.settings.iter().find(|saved| saved.id == id) else {
-            return Ok(Err(missing));
+            return Err(missing);
         };
-        let stored = read(|| to_store(self.site, self.chain, (saved, ctx.user)))?;
-        let Some((_, value)) = stored else {
-            return Ok(Err(refused));
-        };
+        let setting = self.chain.find(id).known();
+        let value = read(|| {
+            let found = setting.as_ref();
+            found.and_then(|found| sanitized(self.site, self.chain, found, (saved, ctx.user)))
+        });
+        let value = value.ok_or(refused)?;
         do_action(write, &format!("customize_save_{base}"), vec![Value::Null]);
-        Ok(Ok(value))
+        Ok(value)
     }
 
     /// `update()` of the menu `named`, which happens once.
@@ -207,16 +209,11 @@ impl<'a> Publishing<'a> {
     ) -> Result<(), Error> {
         for (name, _) in self.site.registered_menus() {
             let setting = format!("nav_menu_locations[{name}]");
-            let mut settings = self.settings.iter();
-            let Some(at) = settings.position(|saved| saved.id == setting) else {
+            let mut settings = self.settings.iter_mut();
+            let given = |saved: &&mut Saved| saved.id == setting && saved.value.to_int() == named;
+            let Some(saved) = settings.find(given) else {
                 continue;
             };
-            let Some(saved) = self.settings.get_mut(at) else {
-                continue;
-            };
-            if saved.value.to_int() != named {
-                continue;
-            }
             let menu = Value::Int(id);
             saved.value = menu.clone();
             let args = vec![menu.clone(), Value::Null];
@@ -224,7 +221,7 @@ impl<'a> Publishing<'a> {
             let args = vec![value_of(&setting), menu, Value::Null];
             do_action(write, "customize_post_value_set", args);
             let names = (&*setting, "nav_menu_locations");
-            if let Ok(menu) = self.needed(write, ctx, names, ("", "")).await? {
+            if let Ok(menu) = self.needed(write, ctx, names, ("", "")) {
                 self.store_location(write, &setting, menu).await?;
             }
         }
@@ -269,10 +266,7 @@ impl<'a> Publishing<'a> {
                     "unexpected_nav_menu_item_setting",
                     "nav_menu_item_setting_failure",
                 );
-                match self
-                    .needed(write, ctx, (&id, "nav_menu_item"), codes)
-                    .await?
-                {
+                match self.needed(write, ctx, (&id, "nav_menu_item"), codes) {
                     Ok(value) => next = Some((parent, value)),
                     Err(code) => {
                         self.fail(at, code);
@@ -280,9 +274,9 @@ impl<'a> Publishing<'a> {
                     }
                 }
             }
-            under.push((at, menu, parent, value));
+            under.push(((at, named), menu, parent, value));
         }
-        while let Some((at, menu, parent, value)) = under.pop() {
+        while let Some(((at, named), menu, parent, value)) = under.pop() {
             let parent = match parent {
                 0.. => Some(parent),
                 _ => {
@@ -296,10 +290,9 @@ impl<'a> Publishing<'a> {
                 continue;
             };
             let item = menu_item(&value, parent);
-            if let Some(update) = self.updates.get_mut(at) {
-                let ids = (menu, update.named.max(0));
-                update.saved(wp_update_nav_menu_item(write, ctx, ids, &item).await)?;
-            }
+            let made = wp_update_nav_menu_item(write, ctx, (menu, named.max(0)), &item).await;
+            let update = self.updates.get_mut(at);
+            update.map(|update| update.saved(made)).transpose()?;
         }
         Ok(())
     }
@@ -323,7 +316,7 @@ impl<'a> Publishing<'a> {
         }
         let id = format!("nav_menu[{menu}]");
         let codes = ("unexpected_nav_menu_setting", "nav_menu_setting_failure");
-        let value = match self.needed(write, ctx, (&id, "nav_menu"), codes).await? {
+        let value = match self.needed(write, ctx, (&id, "nav_menu"), codes) {
             Ok(value) => value,
             Err(code) => return Ok(Err(code)),
         };
@@ -355,11 +348,11 @@ impl<'a> Publishing<'a> {
         write: &mut Write<'_>,
         response: &mut Entries,
     ) -> Result<(), Error> {
-        let mut lists: Vec<(&str, Entries)> = Vec::new();
+        let (mut items, mut menus) = (Entries::new(), Entries::new());
         for update in &self.updates {
             let (list, id, previous) = match update.item {
-                true => ("nav_menu_item_updates", "post_id", "previous_post_id"),
-                false => ("nav_menu_updates", "term_id", "previous_term_id"),
+                true => (&mut items, "post_id", "previous_post_id"),
+                false => (&mut menus, "term_id", "previous_term_id"),
             };
             let mut row = object(vec![
                 (id, Value::Int(update.id)),
@@ -374,20 +367,24 @@ impl<'a> Publishing<'a> {
                 };
                 row.push((key_of(b"saved_value"), saved));
             }
-            let at = lists.iter().position(|(known, _)| *known == list);
-            let at = at.unwrap_or_else(|| {
-                lists.push((list, Vec::new()));
-                if !update.item {
-                    // The widgets that show a new menu, none of which are saved yet.
-                    lists.push(("widget_nav_menu_updates", Vec::new()));
-                }
-                lists.len() - if update.item { 1 } else { 2 }
-            });
-            if let Some((_, rows)) = lists.get_mut(at) {
-                let next = i64::try_from(rows.len()).unwrap_or(i64::MAX);
-                rows.push((Key::Int(next), Value::Array(row)));
-            }
+            let next = i64::try_from(list.len()).unwrap_or(i64::MAX);
+            list.push((Key::Int(next), Value::Array(row)));
         }
+        let listed = |rows: &Entries| !rows.is_empty();
+        let items = Some(items).filter(listed);
+        let items = items.map(|rows| ("nav_menu_item_updates", rows));
+        // The widgets that show a new menu, none of which are saved yet.
+        let menus = Some(menus).filter(listed).into_iter().flat_map(|rows| {
+            [
+                ("nav_menu_updates", rows),
+                ("widget_nav_menu_updates", Entries::new()),
+            ]
+        });
+        // The list of what was updated first comes first.
+        let lists: Vec<(&str, Entries)> = match self.updates.first() {
+            Some(first) if first.item => items.into_iter().chain(menus).collect(),
+            _ => menus.chain(items).collect(),
+        };
         let lists = lists
             .into_iter()
             .map(|(name, rows)| (name, Value::Array(rows)));

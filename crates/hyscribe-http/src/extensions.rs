@@ -1800,7 +1800,6 @@ impl hyscribe_ext::Site for Live {
         if args.is_empty() {
             return Ok(Found::default());
         }
-        let deadline = std::time::Instant::now() + time;
         let asker = query::Asker {
             admin: self.2.admin(),
             user: self.4.user(),
@@ -1815,6 +1814,8 @@ impl hyscribe_ext::Site for Live {
                 let sticky = read.get_option("sticky_posts").await?;
                 let tree = read.get_option("category_children").await?;
                 let week = read.get_option("start_of_week").await?.to_int();
+                // The site's own reads before are the host's time.
+                let deadline = std::time::Instant::now() + time;
                 let per_page = per_page.to_php_string();
                 let registered = |name: &str| match name {
                     "category" => Some(true),
@@ -3585,9 +3586,7 @@ impl cron::Extensions for Cron {
             };
             // The types are those registered on `init`.
             let init: Run = Box::new(|request| {
-                if request.attached("init") {
-                    request.action("init", &[]);
-                }
+                request.action("init", &[]);
                 None
             });
             acted.run(write, init).await;
@@ -3628,9 +3627,7 @@ impl cron::Extensions for Cron {
                 // `wp-cron.php` loads WordPress, which fires `init`, before it runs
                 // an event; each event has an instance of its extensions.
                 let run: Run = Box::new(move |request| {
-                    if request.attached("init") {
-                        request.action("init", &[]);
-                    }
+                    request.action("init", &[]);
                     request.action(&hook, &args);
                     None
                 });

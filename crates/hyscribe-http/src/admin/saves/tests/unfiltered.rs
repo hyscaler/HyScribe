@@ -118,6 +118,9 @@ impl Acting for Unfiltered {
     fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType> {
         Vec::new()
     }
+    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
+        Vec::new()
+    }
     fn constants(&self) -> hyscribe_config::Constants {
         hyscribe_config::Constants {
             disallow_unfiltered_html: false,

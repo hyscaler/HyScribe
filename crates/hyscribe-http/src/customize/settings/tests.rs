@@ -604,3 +604,28 @@ fn a_header_video_may_be_8_mb() {
     let video = setting("header_video").validate(&plain(), &Value::Int(10));
     assert!(video.is_empty(), "{video:?}");
 }
+
+/// The helpers that build the table of core's settings, run outside its
+/// constant: a theme mod with the defaults, an option kept under
+/// `manage_options`, and a background setting's support and default.
+#[test]
+fn the_helpers_of_core_s_settings_build_their_kinds() {
+    use std::hint::black_box;
+    let base = base(black_box("any_mod"));
+    assert_eq!(base.id, "any_mod");
+    assert!(matches!(base.kind, Kind::ThemeMod));
+    assert_eq!(base.capability, "edit_theme_options");
+    assert!(base.supports.is_empty());
+    let option = option(black_box("any_option"), Default::Option("any_option"));
+    assert!(matches!(option.kind, Kind::Option));
+    assert_eq!(option.capability, "manage_options");
+    assert!(matches!(option.default, Default::Option("any_option")));
+    let background = background(black_box("background_x"), black_box("default-x"));
+    assert_eq!(background.supports, ["custom-background"]);
+    assert!(matches!(
+        background.default,
+        Default::Support("custom-background", "default-x")
+    ));
+    assert!(matches!(background.sanitize, Sanitize::Background));
+    assert!(matches!(background.kind, Kind::ThemeMod));
+}

@@ -115,6 +115,9 @@ fn an_item_is_sanitized() {
         "attr_title":"t","description":"d","classes":"a b","xfn":"c d","status":"draft",
         "original_title":"o","nav_menu_term_id":-9,"_invalid":true}"#;
     assert_eq!(sanitized(item, given), json(kept));
+    // A status that is given as publish stays publish.
+    let published = sanitized(item, r#"{"status":"publish"}"#);
+    assert_eq!(published.get_str("status"), Some(&json("\"publish\"")));
     let refused = item.sanitize(&Stub(true), &json(r#"{"url":"javascript:x"}"#));
     let problem = ("invalid_url".into(), "Invalid URL.".into());
     assert_eq!(refused, Sanitized::Invalid(vec![problem]));

@@ -168,3 +168,27 @@ fn other_files_do_not_hide_the_public_ones() {
     let changed = uploads.put_public(("assets", "z0.css"), b"c", &granted());
     assert_eq!(changed.unwrap(), many);
 }
+
+/// A link put in the folder's place once the file was found fails the
+/// deletion, and the file it leads to stays.
+#[cfg(unix)]
+#[test]
+fn a_folder_replaced_by_a_link_is_not_deleted_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let put = uploads.put_public(("assets", "a.css"), b"a", &granted());
+    assert_eq!(put.unwrap(), Put::Written);
+    let theirs = outside.path().join("a.css");
+    std::fs::write(&theirs, b"theirs").unwrap();
+    let (moved, to) = (dir.path().join("moved"), outside.path().to_path_buf());
+    super::super::tests::on_making(Some(Box::new(move |folder| {
+        std::fs::rename(folder, &moved).unwrap();
+        symlink(&to, folder).unwrap();
+    })));
+    let deleted = uploads.delete_public(("assets", "a.css"));
+    super::super::tests::on_making(None);
+    assert!(deleted.is_err());
+    assert_eq!(std::fs::read(theirs).unwrap(), b"theirs");
+    assert!(dir.path().join("moved/a.css").exists());
+}

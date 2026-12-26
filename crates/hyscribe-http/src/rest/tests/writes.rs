@@ -844,7 +844,6 @@ async fn media_writes_are_php_s() {
                 is_admin: false,
                 constants: hyscribe_config::Constants::default(),
                 now: now(),
-                is_admin: false,
             };
             let shown = |err: hyscribe_write::Error| format!("{err:?}");
             let mut write = writer

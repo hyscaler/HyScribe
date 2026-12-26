@@ -139,7 +139,6 @@ fn visitor(site: &Site) -> Context {
         is_admin: false,
         constants: site.constants,
         now: crate::now(),
-        is_admin: false,
     }
 }
 

@@ -418,8 +418,6 @@ pub(crate) struct Posting {
     pub(crate) uploads: Option<Arc<crate::Uploads>>,
     /// The login sessions, which a sign in name's change ends.
     pub(crate) sessions: Option<Arc<Sessions>>,
-    /// `is_admin()` of the request they write in.
-    pub(crate) is_admin: bool,
 }
 
 impl Posting {
@@ -436,7 +434,6 @@ impl Posting {
             shown: site.shown(),
             uploads: site.uploads.clone(),
             sessions: site.sessions.clone(),
-            is_admin: false,
         }
     }
 }
@@ -455,7 +452,6 @@ impl Posting {
             is_admin: self.is_admin,
             constants: self.constants,
             now: crate::now(),
-            is_admin: self.is_admin,
         })
     }
 }
@@ -3050,7 +3046,6 @@ impl hyscribe_ext::Site for Live {
             is_admin: self.2.admin(),
             constants: kept.site.constants,
             now: crate::now(),
-            is_admin: self.2.admin(),
         };
         let actions = crate::uploads::attach::Actions::Pool(&kept.writer);
         let made = tokio::task::block_in_place(|| {
@@ -3563,7 +3558,8 @@ pub async fn uninstall(
     let home = String::from_utf8_lossy(&home.unwrap_or_default()).into_owned();
     let posting = Posting {
         user: 0,
-        is_admin: false,
+        // PHP deletes a plugin from its Plugins screen.
+        is_admin: true,
         admin: format!("{home}/hs-admin/"),
         home,
         constants,
@@ -3571,8 +3567,6 @@ pub async fn uninstall(
         shown: Shown::default(),
         uploads: None,
         sessions: None,
-        // PHP deletes a plugin from its Plugins screen.
-        is_admin: true,
     };
     let made = Acted::new(
         &mut write,
@@ -3639,7 +3633,6 @@ pub async fn cron_extensions(
         shown: Shown::default(),
         uploads: None,
         sessions: None,
-        is_admin: false,
     };
     Ok(Cron {
         hooks: runtime.cron_hooks(&active),

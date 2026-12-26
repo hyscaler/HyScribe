@@ -53,7 +53,7 @@ impl Site for Few {
         &self.types
     }
 
-    fn date_counts(&self, _: Period) -> Vec<DateCount> {
+    fn date_counts(&self, _: &str, _: Period) -> Vec<DateCount> {
         self.counts.clone()
     }
 

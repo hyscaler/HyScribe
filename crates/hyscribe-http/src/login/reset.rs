@@ -258,7 +258,6 @@ pub(super) fn confirm(
         is_admin: false,
         constants: reads.site.constants,
         now: reads.now,
-        is_admin: false,
     };
     let confirmed = reads.reads.block_on(async {
         let mut write = writer.begin().await?;

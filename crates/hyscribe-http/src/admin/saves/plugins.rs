@@ -58,7 +58,6 @@ fn posting(asked: &Asked, site: &dyn Acting) -> Posting {
         shown: site.shown(),
         uploads: site.uploads(),
         sessions: site.sessions(),
-        is_admin: true,
     }
 }
 

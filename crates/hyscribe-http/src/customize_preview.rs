@@ -624,7 +624,6 @@ fn settings(
         is_admin: false,
         constants: site.constants,
         now: 0,
-        is_admin: false,
     };
     let front = Front { site, running, ctx };
     let chain = chain::Site {

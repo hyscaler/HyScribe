@@ -97,7 +97,6 @@ async fn context(write: &mut Write<'_>, constants: Constants, now: i64) -> Resul
         is_admin: false,
         constants,
         now,
-        is_admin: false,
     })
 }
 

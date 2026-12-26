@@ -68,9 +68,6 @@ pub struct Context {
     pub constants: Constants,
     /// `time()`.
     pub now: i64,
-    /// `is_admin()`: a request of the admin, where the `post_guid` filters
-    /// have two more.
-    pub is_admin: bool,
 }
 
 /// `get_post_field( 'guid', $post_id )` in the display context, which an
@@ -724,7 +721,9 @@ pub async fn wp_restore_post_revision(
     };
     let id = match registered {
         Some(kind) => {
-            let prepared = wp_update_post_data(write, ctx, revision.parent, &change, kind).await?;
+            let mut prepared =
+                wp_update_post_data(write, ctx, revision.parent, &change, kind).await?;
+            prepared.filter(write);
             wp_insert_registered_post(write, ctx, prepared, &[])
                 .await?
                 .0

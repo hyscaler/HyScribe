@@ -312,7 +312,6 @@ pub trait Reads {
             is_admin: false,
             constants: Constants::default(),
             now: 0,
-            is_admin: false,
         }
     }
 }

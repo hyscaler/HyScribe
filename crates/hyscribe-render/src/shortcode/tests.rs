@@ -176,3 +176,33 @@ fn image_sources_are_those_quoted() {
         assert_eq!(sources(none), [""; 0], "{none}");
     }
 }
+
+/// As many attributes as a post holds parse in linear time, each name kept
+/// once and the words under the next free number.
+#[test]
+fn many_attributes_parse_in_linear_time() {
+    let many = 200_000;
+    let named: String = (0..many).map(|n| format!("a{n}=x ")).collect();
+    let words = "w ".repeat(many);
+    let atts = shortcode_parse_atts(format!("{named}A0=y 7=z {words}").as_bytes());
+    assert_eq!(atts.len(), 2 * many + 1);
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    assert_eq!(atts[0], (Key::String(b"a0".to_vec()), text(b"y")));
+    assert_eq!(atts[many], (Key::Int(7), text(b"z")));
+    assert_eq!(atts[many + 1], (Key::Int(8), text(b"w")));
+    assert_eq!(atts.last(), Some(&(Key::Int(7 + many as i64), text(b"w"))));
+    let lower = shortcode_parse_atts(b"5=a 2=b w 6=c");
+    let keys: Vec<Key> = lower.into_iter().map(|(key, _)| key).collect();
+    assert_eq!(keys, [5, 2, 6].map(Key::Int));
+}
+
+/// The spaces after a closing tag are read once, however many opening tags
+/// look for the paragraph's end there.
+#[test]
+fn spaces_after_a_closing_tag_are_read_once() {
+    let many = 300_000;
+    let text = format!("{}[/a]{}x", "<p>[a]".repeat(many), " ".repeat(many));
+    assert!(shortcode_unautop(text.as_bytes(), &[b"a"]) == text.as_bytes());
+    let closed = b"<p>[a]<p>[a]x[/a] \n</p>";
+    assert_eq!(shortcode_unautop(closed, &[b"a"]), b"[a]<p>[a]x[/a]");
+}

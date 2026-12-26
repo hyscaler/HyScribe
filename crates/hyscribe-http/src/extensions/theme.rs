@@ -511,6 +511,8 @@ struct Page {
     /// Whether it is the request's alone, before a page renders: its
     /// `template_redirect`, or a REST request.
     request_only: bool,
+    /// When the page is no longer waited for.
+    until: Instant,
 }
 
 struct Progress {
@@ -715,6 +717,12 @@ impl Theme {
     pub(crate) fn site(&self) -> Option<Arc<Site>> {
         let site = lock(&self.0).site.clone();
         site.and_then(|(site, _)| site.upgrade())
+    }
+
+    /// Whether the page being rendered is no longer waited for.
+    pub(super) fn page_expired(&self) -> bool {
+        let page = lock(&self.0).page.clone();
+        page.is_some_and(|page| !page.request_only && Instant::now() >= page.until)
     }
 
     /// The request's site, where one is read.
@@ -1251,6 +1259,7 @@ impl Theme {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
         let mut classic = lock(&page.progress).classic.clone();
         let mut reads = Reads::new(&page.site, page.handle.clone());
+        reads.wait_until(page.until);
         reads.read_page_as(page.viewer.clone());
         reads.with_theme(self);
         let answer = tag(&mut classic, &reads, &page);
@@ -1390,6 +1399,7 @@ impl Theme {
         };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         let mut reads = Reads::new(&page.site, page.handle.clone());
+        reads.wait_until(page.until);
         reads.read_page_as(page.viewer.clone());
         reads.with_theme(self);
         let background = match head && supported("custom-background") {
@@ -2316,6 +2326,7 @@ impl Theme {
             blocks: Mutex::new(false),
             viewer,
             request_only,
+            until: site.deadline(),
         });
         let mut state = lock(&self.0);
         state.page = Some(page.clone());

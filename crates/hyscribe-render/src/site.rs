@@ -54,6 +54,12 @@ pub trait Site {
         Viewer::default()
     }
 
+    /// Whether the request's time is up, so that rendering stops: nobody
+    /// waits for its answer any more.
+    fn out_of_time(&self) -> bool {
+        false
+    }
+
     /// `is_admin()`: what the editor's screen preloads renders in the admin.
     fn is_admin(&self) -> bool {
         false

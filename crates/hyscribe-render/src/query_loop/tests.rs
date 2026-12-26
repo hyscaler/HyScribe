@@ -410,3 +410,62 @@ fn own_queries_follow_the_user() {
         assert_eq!(query.statuses, readable);
     }
 }
+
+/// A site of fifty posts whose request runs out of time after some blocks.
+struct Crowd {
+    install: DefaultInstall,
+    left: std::cell::Cell<u32>,
+}
+
+impl crate::site::Site for Crowd {
+    fn out_of_time(&self) -> bool {
+        let left = self.left.get();
+        self.left.set(left.saturating_sub(1));
+        left == 0
+    }
+
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.install.option(name)
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        self.install.home_url()
+    }
+
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.install.post(id)
+    }
+
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.install.post_terms(post_id, taxonomy)
+    }
+
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.install.post_meta(post_id, key)
+    }
+
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        vec![self.install.post(1).unwrap(); 50]
+    }
+}
+
+/// Loops in loops multiply: a few of an author's cost more than any request
+/// has, so rendering stops with the request.
+#[test]
+fn nested_loops_stop_with_the_request() {
+    let theme = twentytwentyfive();
+    let site = Crowd {
+        install: DefaultInstall {
+            home: b"http://example.test".to_vec(),
+        },
+        left: std::cell::Cell::new(1_000),
+    };
+    let nested = (0..12).fold("<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->".into(), |inner, _| {
+        format!(
+            r#"<!-- wp:query {{"query":{{"perPage":50}}}} --><!-- wp:post-template -->{inner}<!-- /wp:post-template --><!-- /wp:query -->"#
+        )
+    });
+    let html = render_content(&theme, &site, &Request::default(), nested.as_bytes());
+    let shown = html.windows(6).filter(|w| w == b">x</p>").count();
+    assert!((900..1_000).contains(&shown), "{shown}");
+}

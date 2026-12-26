@@ -8728,6 +8728,30 @@ async fn a_classic_theme_s_global_styles_are_cached_unless_the_hooks_are_attache
     }
 }
 
+/// A classic theme's tags stop with the request, which fails the page.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_past_the_request_s_time_fail_the_page() {
+    for (limit, ends) in [(Duration::from_secs(30), true), (Duration::ZERO, false)] {
+        let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+            .ok()
+            .unwrap();
+        let site = Arc::new(site.with_time_limit(limit));
+        let request = Request {
+            posts: site.db.post(1).await.unwrap().into_iter().collect(),
+            ..Request::default()
+        };
+        let ended = tokio::task::spawn_blocking(move || {
+            let theme = Theme::default();
+            theme.classic();
+            theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+            let _ = theme.answer(&ThemeCall::ThePost);
+            let _ = theme.answer(&print("the_content", &[]));
+            theme.end(Ok(Vec::new())).is_ok()
+        });
+        assert_eq!(ended.await.unwrap(), ends, "{limit:?}");
+    }
+}
+
 /// A panic between [`Theme::begin_request`] and its end still ends the
 /// page: the guard drops it as the task unwinds, so the page and the site
 /// it held go with the request instead of staying held by the cycle of

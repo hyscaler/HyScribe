@@ -133,6 +133,50 @@ fn copying_past_the_budget_leaves_the_markup_alone() {
     }
 }
 
+/// `data-wp-each` templates inside one another, each over `items` numbers.
+fn nested_lists(depth: usize, items: usize) -> String {
+    let list = vec!["1"; items].join(",");
+    [
+        format!(r#"<div data-wp-interactive="t" data-wp-context='{{"a":[{list}]}}'>"#),
+        r#"<template data-wp-each="context.a">"#.repeat(depth),
+        "<i>x</i>".into(),
+        "</template>".repeat(depth),
+        "</div>".into(),
+    ]
+    .concat()
+}
+
+/// Templates nested past [`MAX_NESTED`] are left as they are, before they
+/// take the stack.
+#[test]
+fn templates_nested_too_deep_are_left_alone() {
+    let shown = |depth| {
+        let html = process_directives(nested_lists(depth, 1).as_bytes()).html;
+        String::from_utf8(html).unwrap().matches("<i").count()
+    };
+    assert_eq!(shown(1), 2);
+    assert_eq!(shown(MAX_NESTED) - 1, shown(MAX_NESTED - 1));
+    assert_eq!(shown(MAX_NESTED + 1), 1);
+    assert_eq!(shown(2_000), 1);
+    // Items beside one another are not deeper.
+    let beside = process_directives(nested_lists(1, 2 * MAX_NESTED).as_bytes()).html;
+    let shown = String::from_utf8(beside).unwrap().matches(">x</i>").count();
+    assert_eq!(shown, 2 * MAX_NESTED + 1);
+}
+
+/// Lists inside lists stop at the budget, where they would double for each.
+#[test]
+fn lists_inside_lists_stop_at_the_budget() {
+    let few = process_directives(nested_lists(4, 2).as_bytes()).html;
+    assert_eq!(
+        String::from_utf8(few).unwrap().matches(">x</i>").count(),
+        31
+    );
+    let many = nested_lists(40, 2);
+    let html = process_directives(many.as_bytes()).html;
+    assert!(html.len() < 4 * MAX_COPIED_BYTES, "{}", html.len());
+}
+
 /// A child context copies its parent's: `"t"`, `"s"` and the string.
 #[test]
 fn processing_stops_just_past_the_budget() {

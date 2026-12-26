@@ -24,6 +24,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `_delete_option_fresh_site()`, the pings and the scheduled publication run at WordPress's priorities among an extension's callbacks of `publish_post`, `publish_page` and `future_post`
 - A file an extension keeps is moved, so a second call finds none, and each file of a field such as `photos[]` can be kept. A batch sent to the REST API as any JSON media type is read as JSON
 
+## 2026-12-26: Rendering stops with its request
+
+- A page, a feed, a classic theme's tags and a REST answer stop rendering and reading once `REQUEST_TIME_LIMIT` has passed. What was cut short is never served or cached, and nothing is written from it: no navigation menu, embed or feed cache, and no database call of an extension on the page
+- Embeds, `[embed]` and `[caption]` attributes, "Read more" blocks, images, iframes and bare `www.` addresses are found in a time that grows with the length of the post, with the same output as before. Adding many classes to one tag does too
+- Limits PHP does not have: a URL over 8,190 bytes is not matched with the oEmbed providers, `data-wp-each` templates run at most 64 deep, and the HTML processor stops a document of thousands of open elements with as many closing tags of none
+- A category named several times in one address is asked for once, and the calendar shows a month for any number given as a month or year
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 
 - `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent

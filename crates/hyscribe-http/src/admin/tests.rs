@@ -5236,9 +5236,8 @@ async fn a_lock_holder_has_no_avatar_where_avatars_are_off() {
     let response = get(&site, uri, "127.0.0.1:8081", &cookies).await;
     assert_eq!(response.status(), StatusCode::OK);
     let page = page_of(response).await;
-    let at = page.find("\"lockUser\":").unwrap();
-    let held = &page[at..];
-    let held = &held[..held.find('}').unwrap()];
+    let (_, held) = page.split_once("\"lockUser\":").unwrap();
+    let (held, _) = held.split_once('}').unwrap();
     assert!(held.contains("\"id\":2") && held.contains("Second User"), "{held}");
     assert!(!held.contains("avatar"), "{held}");
 }

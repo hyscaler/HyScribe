@@ -280,6 +280,10 @@ fn a_clause_sorts_by_its_name() {
     assert_eq!(order(missing, "a"), None);
     let twice = r#"{"a":{"key":"_a"},"b":{"a":{"key":"_b"}}}"#;
     assert_eq!(order(twice, "a"), None);
+    // An empty name is none, as PHP names such a clause itself.
+    let query = hyscribe_phpser::json_decode(br#"{"":{"key":"_a"}}"#).unwrap();
+    let asked = meta::asked(|name| (name == "meta_query").then_some(&query));
+    assert_eq!(asked.flatten().unwrap().order(b""), Some(None));
 }
 
 /// `meta_key` and its value make a clause before those of a `meta_query`,
@@ -307,7 +311,10 @@ fn a_meta_key_is_the_first_clause() {
         clauses: vec![key(), Clause::Group(either)],
     };
     assert_eq!(meta(both), Some(Some(both_met)));
-    assert_eq!(meta(r#"{"meta_value":null}"#), Some(None));
+    for none in ["null", "\"\"", "[]"] {
+        let empty = format!(r#"{{"meta_value":{none}}}"#);
+        assert_eq!(meta(&empty), Some(None), "{none}");
+    }
     for unserved in [
         r#"{"meta_value":"x"}"#,
         r#"{"meta_value":0}"#,
@@ -479,6 +486,7 @@ fn other_meta_clauses_are_not_served() {
         r#"[{"key":"_k","compare":"=","value":["a"]}]"#,
         r#"[{"key":"_k","compare":"BETWEEN","value":"1"}]"#,
         r#"[{"key":"_k","compare":"BETWEEN","value":{"a":1,"b":2}}]"#,
+        r#"[{"key":"_k","value":{"1":"a"}}]"#,
         r#"[{"key":"_k","value":[null]}]"#,
         r#"[{"key":"_k","compare":"IN","value":true}]"#,
         r#"[{"key":" _k","compare":"NOT EXISTS"}]"#,

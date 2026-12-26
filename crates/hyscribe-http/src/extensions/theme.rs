@@ -1126,13 +1126,7 @@ impl Theme {
         stored: bool,
         answer: &mut dyn FnMut(&Mods, &Reads<'_>) -> Result<T, Unserved>,
     ) -> Result<T, String> {
-        let (site, handle) = self.mods_site()?;
-        let apart = stored && site.previewed_live();
-        let site = if apart {
-            Arc::new(site.without_preview())
-        } else {
-            site
-        };
+        let (site, handle, apart) = self.mods_apart(stored)?;
         tokio::task::block_in_place(|| {
             let reads = Reads::new(&site, handle);
             let answered = match self.held(&site, &reads, apart) {
@@ -1141,6 +1135,16 @@ impl Theme {
             };
             reads.finish().map_err(super::failed)?;
             answered.map_err(|Unserved| UNSERVED.to_string())
+        })
+    }
+
+    /// The site to read the mods with, and whether it leaves out a live
+    /// preview, as it does for the mods as `stored`.
+    fn mods_apart(&self, stored: bool) -> Result<(Arc<Site>, Handle, bool), String> {
+        let (site, handle) = self.mods_site()?;
+        Ok(match stored && site.previewed_live() {
+            true => (Arc::new(site.without_preview()), handle, true),
+            false => (site, handle, false),
         })
     }
 

@@ -184,16 +184,19 @@ async fn core_stands_among_the_filters_at_priority_ten() {
     };
     let args = [text("hyscribe_text")];
     let hook = "customize_sanitize_hyscribe_text";
-    let mark = |value: Value| {
+    let mut mark = |value: Value| {
         text(&format!(
             "{}C",
             String::from_utf8_lossy(&value.to_php_string())
         ))
     };
-    let filtered = chain.filtered(hook, (text("v"), &args), mark);
+    let filtered = chain.filtered(hook, (text("v"), &args), &mut mark);
     assert_eq!(filtered, text("v5C20"));
     let hook = "customize_sanitize_nothing_attached";
-    assert_eq!(chain.filtered(hook, (text("v"), &args), mark), text("vC"));
+    assert_eq!(
+        chain.filtered(hook, (text("v"), &args), &mut mark),
+        text("vC")
+    );
 }
 
 /// A theme's setting whose sanitize callback answers nothing is null.

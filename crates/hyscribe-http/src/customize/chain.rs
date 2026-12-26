@@ -123,7 +123,7 @@ impl<'a> Site<'a> {
         &self,
         hook: &str,
         (value, args): (Value, &[Value]),
-        mut core: impl FnMut(Value) -> Value,
+        core: &mut dyn FnMut(Value) -> Value,
     ) -> Value {
         let Some(request) = self.running.map(|running| &running.request) else {
             return core(value);
@@ -220,21 +220,21 @@ impl Setting<'_> {
                     done => return done,
                 };
                 let given = (value, args.as_slice());
-                return answer(site.filtered(&hook, given, |value| menus.callback(value)));
+                return answer(site.filtered(&hook, given, &mut |value| menus.callback(value)));
             }
             Setting::Theme(setting, request) => {
                 return answer(setting.sanitize(request, value.clone()));
             }
         };
         let error = RefCell::new(None);
-        let answered = site.filtered(&hook, (value.clone(), &args), |value| {
-            match core.sanitize(site.reads, &value) {
-                Sanitized::Value(value) => value,
-                Sanitized::Null => Value::Null,
-                Sanitized::Invalid(problems) => {
-                    *error.borrow_mut() = Some(problems);
-                    Value::Null
-                }
+        let answered = site.filtered(&hook, (value.clone(), &args), &mut |value| match core
+            .sanitize(site.reads, &value)
+        {
+            Sanitized::Value(value) => value,
+            Sanitized::Null => Value::Null,
+            Sanitized::Invalid(problems) => {
+                *error.borrow_mut() = Some(problems);
+                Value::Null
             }
         });
         match error.into_inner() {
@@ -295,7 +295,7 @@ impl Setting<'_> {
                         items.map(|(text, at)| (Key::Int(at), Value::String(text.into_bytes())));
                     Value::Array(items.collect())
                 };
-                let answered = site.filtered(&hook, (list(Vec::new()), &args), |so_far| {
+                let answered = site.filtered(&hook, (list(Vec::new()), &args), &mut |so_far| {
                     let mut texts = messages(&so_far);
                     texts.extend(own.iter().map(|(_, message)| message.clone()));
                     list(texts)

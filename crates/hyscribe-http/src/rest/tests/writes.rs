@@ -1365,8 +1365,8 @@ async fn own_routes_are_described_as_php_s() {
 }
 
 /// The meta the test extension registers for its tickets, written over REST
-/// (`reference/rest/own-meta.list`): what PHP takes, and what it refuses once
-/// the post is written.
+/// (`reference/rest/own-meta.list`): what PHP takes, what it refuses once the
+/// post is written, and what it makes of rows whose value is NULL.
 #[tokio::test(flavor = "multi_thread")]
 async fn own_meta_is_written_as_php_s() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-meta.tsv");
@@ -1375,7 +1375,17 @@ async fn own_meta_is_written_as_php_s() {
     let constants = hyscribe_config::Constants::default();
     let over = (None, constants, Some(plugins.path()));
     let answered = answers_from(golden, state, &[], over).await;
-    assert_eq!(answered, (6 * 45, 0));
+    assert_eq!(answered, (6 * 58, 0));
+}
+
+/// Core's meta whose value is NULL, read and written over
+/// (`reference/rest/null-meta.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn null_meta_is_shown_and_written_as_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/null-meta.tsv");
+    let state = include_str!("../../../../../reference/rest/null-meta.sql");
+    let answered = writes_match_php(golden, state, &[]).await;
+    assert_eq!(answered, (6 * 26, 0));
 }
 
 /// The scheduled tickets of the test extension, and its type with core's

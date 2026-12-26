@@ -335,6 +335,32 @@ return array(
 			);
 		},
 	),
+	// Footnotes whose value is NULL, copied to the revision and back.
+	'update-post-with-null-footnotes'        => array(
+		'setup'  => function () use ( $posts_insert ) {
+			global $wpdb;
+			$id = $posts_insert( array() );
+			$wpdb->insert(
+				$wpdb->postmeta,
+				array(
+					'post_id'    => $id,
+					'meta_key'   => 'footnotes',
+					'meta_value' => null,
+				)
+			);
+			wp_cache_delete( $id, 'post_meta' );
+			return $id;
+		},
+		'action' => function ( $id ) use ( $posts_update ) {
+			$posts_update(
+				array(
+					'ID'         => $id,
+					'post_title' => 'A renamed post',
+				)
+			);
+			wp_restore_post_revision( array_key_first( wp_get_post_revisions( $id ) ) );
+		},
+	),
 	'trash-post-with-comments'               => array(
 		'setup'  => $posts_with_comments,
 		'action' => function ( $id ) {

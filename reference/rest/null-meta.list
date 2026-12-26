@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Core's meta with NULL for a value, as a plugin may leave it, which
+# reference/rest/golden.sh records as null-meta.tsv over null-meta.sql:
+# preferences and profile fields of users, footnotes, a template and a
+# featured image of a post and a page, a pattern's sync status and an
+# attachment's file and alternative text, read and written over. Each as
+# every identity, the database put back after each write.
+GET	/?rest_route=/wp/v2/users/me&context=edit	
+GET	/?rest_route=/wp/v2/users/1	
+GET	/?rest_route=/wp/v2/users/702&context=edit	
+POST	/?rest_route=/wp/v2/users/me	json,restore	{"meta":{"persisted_preferences":{}}}
+POST	/?rest_route=/wp/v2/users/me	json,restore	{"meta":{"persisted_preferences":{"core":{"editorMode":"visual"},"_modified":"2026-11-18T10:00:00.000Z"}}}
+POST	/?rest_route=/wp/v2/users/me	json,restore	{"meta":{"persisted_preferences":null}}
+POST	/?rest_route=/wp/v2/users/me	json,restore	{"nickname":"","description":"d"}
+GET	/?rest_route=/wp/v2/posts/9731	
+GET	/?rest_route=/wp/v2/posts/9731&context=edit	
+GET	/?rest_route=/wp/v2/posts&_fields=id,meta,featured_media&include[]=9731	
+POST	/?rest_route=/wp/v2/posts/9731	json,restore	{"meta":{"footnotes":""}}
+POST	/?rest_route=/wp/v2/posts/9731	json,restore	{"meta":{"footnotes":null}}
+POST	/?rest_route=/wp/v2/posts/9731	json,restore	{"meta":{"footnotes":"[{\"content\":\"Kept\",\"id\":\"k\"}]"}}
+POST	/?rest_route=/wp/v2/posts/9731	json,restore	{"title":"Renamed"}
+POST	/?rest_route=/wp/v2/posts/9731	json,restore	{"featured_media":0,"template":""}
+POST	/?rest_route=/wp/v2/posts/9731/autosaves	json,restore	{"content":"Changed"}
+GET	/?rest_route=/wp/v2/pages/9734&context=edit	
+POST	/?rest_route=/wp/v2/pages/9734	json,restore	{"template":""}
+GET	/?rest_route=/wp/v2/blocks/9732&context=edit	
+POST	/?rest_route=/wp/v2/blocks/9732	json,restore	{"meta":{"wp_pattern_sync_status":"unsynced"}}
+POST	/?rest_route=/wp/v2/blocks/9732	json,restore	{"meta":{"footnotes":null}}
+GET	/?rest_route=/wp/v2/media/9733&context=edit	
+POST	/?rest_route=/wp/v2/media/9733	json,restore	{"alt_text":""}
+POST	/?rest_route=/wp/v2/media/9733	json,restore	{"alt_text":"A picture"}
+GET	/?rest_route=/wp/v2/comments/1&context=edit	
+GET	/?rest_route=/wp/v2/categories/1&context=edit	

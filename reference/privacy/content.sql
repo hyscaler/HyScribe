@@ -70,3 +70,13 @@ INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES
   (7705, '_export_file_url', 'http://127.0.0.1:8081/old.zip'),
   (7714, '_wp_user_notified', '1');
 UPDATE wp_options SET option_value = 'A &amp; B "site"' WHERE option_name = 'blogname';
+INSERT INTO wp_users (ID, user_login, user_pass, user_nicename, user_email, user_url, user_registered,
+  user_activation_key, user_status, display_name) VALUES
+  (708, 'unset', 'x', 'unset', 'unset@example.test', '', '2026-10-01 10:00:00', '', 0, 'unset');
+INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES
+  (708, 'nickname', NULL), (708, 'first_name', NULL), (708, 'last_name', 'Last'), (708, 'description', NULL),
+  (708, 'community-events-location', NULL), (708, 'session_tokens', NULL), (708, 'wp_capabilities', NULL);
+INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_modified, post_modified_gmt, post_content, post_title,
+  post_excerpt, post_status, post_password, post_name, to_ping, pinged, post_content_filtered, post_type, post_mime_type, guid,
+  comment_status, ping_status) VALUES
+  (7718, 0, @old, @old, @old, @old, '[]', 'unset@example.test', '', 'request-confirmed', 'key', 'export_personal_data', '', '', '', 'user_request', '', '', 'closed', 'closed');

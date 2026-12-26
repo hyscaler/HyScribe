@@ -124,6 +124,11 @@ pub trait Site {
     }
     /// `get_user_meta( $id, $key, true )`, if stored.
     fn user_meta(&self, id: u64, key: &str) -> Option<Vec<u8>>;
+    /// `get_user_meta( $id, $key, false )`: every value, in stored order,
+    /// `None` for a NULL.
+    fn user_meta_all(&self, id: u64, key: &str) -> Vec<Option<Vec<u8>>> {
+        self.user_meta(id, key).into_iter().map(Some).collect()
+    }
     /// The user's `user_registered`.
     fn user_registered(&self, id: u64) -> String;
     /// The user's `allcaps`: its roles' capabilities and its own.
@@ -143,8 +148,9 @@ pub trait Site {
     fn post_meta(&self, post: u64, key: &str) -> Option<Vec<u8>> {
         self.reads().post_meta(post, key)
     }
-    /// `get_post_meta( $post, $key, false )`: every value, in stored order.
-    fn post_meta_all(&self, post: u64, key: &str) -> Vec<Vec<u8>> {
+    /// `get_post_meta( $post, $key, false )`: every value, in stored order,
+    /// `None` for a NULL.
+    fn post_meta_all(&self, post: u64, key: &str) -> Vec<Option<Vec<u8>>> {
         self.reads().post_meta_all(post, key)
     }
     /// The IDs of the revisions of `post`, newest first.

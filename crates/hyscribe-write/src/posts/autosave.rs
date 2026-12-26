@@ -14,7 +14,7 @@ use super::{
     Context, Error, PostArgs, PostType, Result, existing, hooks, insert, prepare, store,
     update_args, wp_delete_post,
 };
-use crate::options::{Meta, add_metadata, get_metadata};
+use crate::options::{Meta, get_metadata};
 
 /// The revisioned fields an autosave request gives: `post_title`,
 /// `post_content` and `post_excerpt`, where it gives them.
@@ -196,10 +196,8 @@ async fn put_autosave(
     fields.set(&mut args);
     let (revision, ..) = insert(write, ctx, args, None).await?;
     // `_wp_put_post_revision`: wp_save_revisioned_meta_fields().
-    for value in get_metadata(write, Meta::Post, id, "footnotes").await? {
-        let value = hooks::slash(value);
-        add_metadata(write, Meta::Post, revision, "footnotes", &value, false).await?;
-    }
+    let footnotes = get_metadata(write, Meta::Post, id, "footnotes").await?;
+    hooks::copy_footnotes(write, ctx, footnotes, revision).await?;
     Ok(revision)
 }
 

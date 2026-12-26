@@ -331,11 +331,25 @@ pub(super) async fn save_revision(
         ..PostArgs::default()
     };
     let (revision, ..) = super::insert(write, ctx, args, None).await?;
-    // wp_save_revisioned_meta_fields(), through _wp_copy_post_meta()'s
-    // wp_slash().
+    // wp_save_revisioned_meta_fields().
+    copy_footnotes(write, ctx, footnotes, revision).await
+}
+
+/// `_wp_copy_post_meta()` of a post's or a revision's `footnotes` to `post`,
+/// with its `wp_slash()`: a NULL is an empty text where
+/// `_wp_filter_post_meta_footnotes()` filters what the user writes.
+pub(super) async fn copy_footnotes(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    footnotes: Vec<Value>,
+    post: u64,
+) -> Result<()> {
     for value in footnotes {
-        let value = slash(value);
-        add_metadata(write, Meta::Post, revision, "footnotes", &value, false).await?;
+        let value = match value {
+            Value::Null if !ctx.unfiltered_html => Value::String(Vec::new()),
+            value => slash(value),
+        };
+        add_metadata(write, Meta::Post, post, "footnotes", &value, false).await?;
     }
     Ok(())
 }

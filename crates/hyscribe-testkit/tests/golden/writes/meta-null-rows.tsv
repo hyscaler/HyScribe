@@ -1,0 +1,32 @@
+# The rows PHP WordPress writes for the action meta-null-rows (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-26 16:55:33 to 2026-12-26 16:55:33 UTC.
+# %wp_postmeta:1% is 3.
+# %wp_postmeta:2% is 4.
+# %wp_postmeta:3% is 5.
+# %wp_postmeta:4% is 6.
+# %wp_postmeta:5% is 7.
+# %wp_postmeta:6% is 8.
+# %wp_postmeta:7% is 9.
+# %wp_postmeta:8% is 10.
+# %wp_postmeta:9% is 11.
+# %wp_postmeta:10% is 12.
+# %wp_postmeta:11% is 13.
+wp_postmeta	%wp_postmeta:1%	~	meta_value	\N	x
+wp_postmeta	%wp_postmeta:10%	-	meta_id	%wp_postmeta:10%
+wp_postmeta	%wp_postmeta:10%	-	meta_key	oracle_every
+wp_postmeta	%wp_postmeta:10%	-	meta_value	v
+wp_postmeta	%wp_postmeta:10%	-	post_id	2
+wp_postmeta	%wp_postmeta:11%	+	meta_id	%wp_postmeta:11%
+wp_postmeta	%wp_postmeta:11%	+	meta_key	oracle_said
+wp_postmeta	%wp_postmeta:11%	+	meta_value	a:11:{i:0;s:0:"";i:1;a:2:{i:0;N;i:1;s:1:"v";}i:2;b:1;i:3;b:1;i:4;b:1;i:5;b:1;i:6;b:0;i:7;b:0;i:8;b:0;i:9;b:1;i:10;b:1;}
+wp_postmeta	%wp_postmeta:11%	+	post_id	1
+wp_postmeta	%wp_postmeta:2%	~	meta_value	\N	
+wp_postmeta	%wp_postmeta:4%	-	meta_id	%wp_postmeta:4%
+wp_postmeta	%wp_postmeta:4%	-	meta_key	oracle_gone
+wp_postmeta	%wp_postmeta:4%	-	meta_value	\N
+wp_postmeta	%wp_postmeta:4%	-	post_id	1
+wp_postmeta	%wp_postmeta:6%	-	meta_id	%wp_postmeta:6%
+wp_postmeta	%wp_postmeta:6%	-	meta_key	oracle_every
+wp_postmeta	%wp_postmeta:6%	-	meta_value	\N
+wp_postmeta	%wp_postmeta:6%	-	post_id	1
+wp_postmeta	%wp_postmeta:8%	~	meta_value	v	w

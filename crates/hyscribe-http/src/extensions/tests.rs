@@ -2776,7 +2776,10 @@ async fn a_page_out_of_time_writes_nothing() {
             live.set_transient("ext_page", text("cut"), 60, false)
         });
         assert_eq!(set.await, kept);
+        // Every other call asks the site this before it runs.
+        assert_eq!(hyscribe_ext::Site::page_over(&*live), !own);
         live.2.end_request();
+        assert!(!hyscribe_ext::Site::page_over(&*live));
     }
 }
 

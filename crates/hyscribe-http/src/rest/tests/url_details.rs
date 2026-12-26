@@ -335,6 +335,9 @@ async fn rendering_fetches_and_caches_through_the_site() {
             let answer = reads.remote_get(page, &Get::new(&reads));
             assert_eq!(answer.is_some(), made < 50, "{made}");
         }
+        // The blocks see the same count.
+        let reads = crate::reads::Reads::new(&site, handle.clone());
+        assert!(!reads.fetches().unwrap().count());
         let next = handle.block_on(again.reloaded()).unwrap();
         let reads = crate::reads::Reads::new(&next, handle);
         assert!(reads.remote_get(page, &Get::new(&reads)).is_some());

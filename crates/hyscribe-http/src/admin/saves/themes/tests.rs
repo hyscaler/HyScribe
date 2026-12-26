@@ -453,6 +453,10 @@ async fn an_installed_theme_is_switched_to_and_from() {
         )
         .is_some_and(|theme| theme.approved)
     );
+    // The approval is the whole manifest, with no decision item by item.
+    let folder = dir.path().join("themes/hyscribe-theme");
+    assert!(folder.join(hyscribe_ext::installed::APPROVED).exists());
+    assert!(!folder.join(hyscribe_ext::decisions::FILE).exists());
     assert_eq!(option("current_theme").await, "HyScribe Theme");
     // The next load runs the theme's setup, then the follow up, and is
     // served with what it wrote: the widgets carried to the theme's sidebar.

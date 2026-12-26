@@ -2325,7 +2325,16 @@ async fn an_upload_replaces_a_plugin_once_confirmed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_replaces_a_theme_once_confirmed() {
     use hyscribe_ext::manifest::Kind;
-    let test = Test::new(ON).await;
+    // A write to the shared fixture by another test would empty this cache.
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let test = Test::over(&db.name, ON).await;
     let (_, screen) = test.get("/hs-admin/themes").await;
     assert!(!screen.contains("upgrade-theme"), "{screen}");
     let style = "/*\nTheme Name: HyScribe Theme\n*/";

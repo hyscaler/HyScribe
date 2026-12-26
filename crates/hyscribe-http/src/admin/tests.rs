@@ -779,7 +779,8 @@ async fn searches_find_protected_posts() {
 /// The attachment edit screen of `reference/attachment-edit/golden.sh`
 /// where the database holds no edit lock: a missing post is PHP's `404`;
 /// an attachment, whose view would write the user's lock, another post
-/// and any other argument answer 501, with a referer sent or not.
+/// and any other argument answer 501, with a referer sent or not, but for
+/// taking the lock over, which PHP refuses without its nonce.
 #[tokio::test(flavor = "multi_thread")]
 async fn attachment_edit_screen_is_php_s() {
     let dir = tempfile::tempdir().unwrap();
@@ -802,12 +803,14 @@ async fn attachment_edit_screen_is_php_s() {
         "/hs-admin/post?post=555&action=edit",
         "/hs-admin/post?post=0&action=edit",
         "/hs-admin/post?post=611",
-        "/hs-admin/post?post=611&action=edit&get-post-lock=1",
         "/hs-admin/post?post[]=611&action=edit",
     ] {
         let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
     }
+    let taking = "/hs-admin/post?post=611&action=edit&get-post-lock=1";
+    let response = get(&site, taking, "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let request = axum::http::Request::builder()
         .uri("/hs-admin/post?post=611&action=edit")
         .header(header::HOST, "127.0.0.1:8081")

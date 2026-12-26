@@ -240,6 +240,12 @@ pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<
     let link = if post.post_type == "attachment" {
         crate::media::attachment_link(context, post, true)
     } else {
+        // The edit context, the only one with a sample, reads a private post.
+        let readable = (post.status == "private").then(|| Post {
+            status: "publish".into(),
+            ..post.clone()
+        });
+        let post = readable.as_ref().unwrap_or(post);
         hyscribe_render::permalinks::sample_link(context.site.reads(), post)
     };
     let slug = hyscribe_render::formatting::sanitize_title(&post.title);

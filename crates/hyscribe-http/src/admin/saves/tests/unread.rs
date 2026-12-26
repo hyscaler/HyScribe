@@ -92,6 +92,9 @@ impl ActionSite for Unread {
     fn registered_types(&self) -> Vec<hyscribe_admin::own_types::OwnType> {
         super::types::shown()
     }
+    fn autosave(&self, _: u64) -> bool {
+        false
+    }
 }
 
 impl Acting for Unread {

@@ -104,6 +104,86 @@ fn the_publish_box_names_what_core_knows() {
     assert!(shown.contains(">Delete permanently</a>"));
 }
 
+/// A post's address shows where its type is public, not where only its
+/// pages are.
+#[test]
+fn a_type_that_is_not_public_has_no_permalink_shown() {
+    let shows = |kind: &str| {
+        let post = Post {
+            post_type: kind.into(),
+            ..ticket("publish")
+        };
+        let site = Role("mixed:administrator");
+        page(&site, &post, &Opened::default()).contains("id=\"edit-slug-box\"")
+    };
+    assert!(shows("ext_item"));
+    assert!(!shows("ext_door"));
+}
+
+/// Prints the name of each of the hooks where it is fired, given the post.
+struct Printer(&'static [&'static str], Value);
+
+impl hooks::Dispatch for Printer {
+    fn attached(&self, hook: &str) -> bool {
+        self.0.contains(&hook)
+    }
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+    fn printing(
+        &self,
+        hook: &str,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        if !self.attached(hook) {
+            return core(None);
+        }
+        assert_eq!(args, std::slice::from_ref(&self.1), "{hook}");
+        format!("[{hook}]").into_bytes()
+    }
+}
+
+/// The form's hooks print where `edit-form-advanced.php` and its boxes fire
+/// them, each given the post.
+#[test]
+fn the_form_s_hooks_print_in_place() {
+    const HOOKS: [&str; 12] = [
+        "post_edit_form_tag",
+        "edit_form_top",
+        "edit_form_before_permalink",
+        "edit_form_after_title",
+        "edit_form_after_editor",
+        "submitpost_box",
+        "post_submitbox_minor_actions",
+        "post_submitbox_misc_actions",
+        "post_submitbox_start",
+        "page_attributes_misc_attributes",
+        "edit_form_advanced",
+        "dbx_post_sidebar",
+    ];
+    let lease = Post {
+        post_type: "ext_lease".into(),
+        ..ticket("publish")
+    };
+    let printer: std::sync::Arc<dyn hooks::Dispatch> =
+        std::sync::Arc::new(Printer(&HOOKS, hook_post(&lease)));
+    let shown = hooks::scoped(&printer, || {
+        page(&Role("e5own:administrator"), &lease, &Opened::default())
+    });
+    let mut at = Vec::new();
+    for hook in HOOKS {
+        let found: Vec<usize> = shown
+            .match_indices(&format!("[{hook}]"))
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(found.len(), 1, "{hook}");
+        at.extend(found);
+    }
+    assert!(at.is_sorted(), "{at:?}");
+}
+
 /// `add_meta_box()` with the id of a box already there keeps core's in the
 /// `core` priority, moves it to another place or takes its own.
 #[test]

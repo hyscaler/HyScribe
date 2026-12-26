@@ -46,9 +46,7 @@ pub trait ActionSite: CapabilityData {
     /// The post types the extensions registered, as the admin shows them.
     fn registered_types(&self) -> Vec<crate::own_types::OwnType>;
     /// `wp_is_post_autosave( $id )`.
-    fn autosave(&self, _id: u64) -> bool {
-        false
-    }
+    fn autosave(&self, id: u64) -> bool;
 }
 
 /// `post_type_exists( $name )`, core's types and the extensions'.

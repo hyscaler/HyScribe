@@ -10,7 +10,7 @@ use hyscribe_render::number_format;
 use super::Editor;
 use crate::admin_bar::BarSite;
 use crate::list_table::fill;
-use crate::posts::{printed, shown, touch_time};
+use crate::posts::{shown, touch_time};
 use crate::text;
 
 const SUBMIT: &str = include_str!("submit.html");
@@ -95,7 +95,7 @@ pub(super) fn submit_box(editor: &Editor, revisions: Option<(usize, u64)>) -> St
     );
     let (count, latest) = revisions.unwrap_or_default();
     let latest = BarSite::admin_url(site, &format!("revision.php?revision={latest}"));
-    let hook = |name| printed(name, std::slice::from_ref(&editor.hook_post));
+    let hook = |name| editor.printed(name);
     fill(
         &shown(SUBMIT, &kept),
         &[

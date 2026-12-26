@@ -603,4 +603,10 @@ fn an_extension_s_types_are_refused_as_in_php() {
     assert_eq!(item, classic("ext_item"));
     let sheet = target(&mixed, "post-new.php", "post_type=ext_sheet");
     assert_eq!(sheet, blocks("ext_sheet"));
+    // A filter that asks for blocks where the type has none is not served.
+    let forced = editing_with(
+        vec![("use_block_editor_for_post", Value::Bool(true))],
+        || target(&mixed, "post-new.php", "post_type=ext_item"),
+    );
+    assert_eq!(forced, None);
 }

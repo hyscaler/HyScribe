@@ -271,6 +271,10 @@ pub(crate) struct BlockType {
     pub(crate) metadata: Value,
 }
 
+/// A block type as [`Extensions::block`] finds it: its extension's place, the
+/// extension, the type and the block it was registered with.
+type OwnBlock<'a> = (usize, &'a Extension, &'a BlockType, &'a Block);
+
 /// The block types of `blocks`, read from the `block.json` in each folder
 /// of the extension's own `folder`: those with a file that is JSON, an
 /// array of at most [`MAX_BLOCK_JSON`] bytes, and a valid name.
@@ -1131,6 +1135,26 @@ impl Extensions {
     #[cfg(test)]
     pub(crate) fn list(&self) -> &[Arc<Extension>] {
         &self.list
+    }
+
+    /// The block type `name` with its extension, that extension's place and
+    /// the block it registered it with, the first registered of a name.
+    pub(crate) fn block(&self, name: &str) -> Option<OwnBlock<'_>> {
+        let place = self.block_names.get(name).copied();
+        let found = place.and_then(|(ext, n)| self.list.get(ext).map(|e| (ext, &**e, n)));
+        let found = found.and_then(|(ext, e, n)| e.block_types.get(n).map(|block| (ext, e, block)));
+        found.and_then(|(ext, e, block)| {
+            let registered = e.registered.blocks.get(block.index);
+            registered.map(|registered| (ext, e, block, registered))
+        })
+    }
+
+    /// The widget registered last as `id_base` with its extension and that
+    /// extension's place.
+    pub(crate) fn widget(&self, id_base: &str) -> Option<(usize, &Extension, &Widget)> {
+        let place = self.widget_names.get(id_base).copied();
+        let found = place.and_then(|(ext, n)| self.list.get(ext).map(|e| (ext, &**e, n)));
+        found.and_then(|(ext, e, n)| e.registered.widgets.get(n).map(|widget| (ext, e, widget)))
     }
 
     /// The registration of a chain's entry.

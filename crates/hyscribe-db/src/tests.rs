@@ -1213,6 +1213,19 @@ async fn tls_modes_check_the_server_as_asked() {
     assert!(connect(SslMode::VerifyCa, missing).await.is_err());
 }
 
+/// A term of an object whose row has the object's columns but not the term's
+/// is an error, not a term of nothing.
+#[tokio::test]
+async fn an_object_term_row_without_its_term_fails_to_decode() {
+    let db = fixture().await;
+    let row = sqlx::query("SELECT 'category' AS taxonomy, 1 AS term_taxonomy_id, 2 AS object_id")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    let error = object_term(&Record::of(&row)).unwrap_err().to_string();
+    assert!(error.contains("term_id"), "{error}");
+}
+
 /// Integers decode by the type and signedness the server reports, which
 /// MariaDB and MySQL give differently, and one out of range is an error.
 #[tokio::test]

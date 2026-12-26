@@ -54,6 +54,35 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     }
     let coloured = page(&Role("poptions:administrator"), &Browser::default(), &frame);
     assert!(coloured.contains("css/colors/ocean/colors.min.css"));
+    // The live theme on a phone, on a site without an icon.
+    let phone = Browser {
+        mobile_hint: Some(b"?1"),
+        ..Browser::default()
+    };
+    let live = Frame {
+        embed_responsive: false,
+        ios: true,
+        theme_active: true,
+        header_templates: false,
+        ..frame
+    };
+    let shown = page(&Role("administrator"), &phone, &live);
+    for expected in [
+        "wp-customizer js mobile ios locale-en-us",
+        "value=\"Publish\"",
+        "<link rel=\"icon\" href=\"/favicon.ico\" sizes=\"32x32\" />",
+    ] {
+        assert!(shown.contains(expected), "missing {expected}");
+    }
+    for unexpected in ["wp-embed-responsive\"", "id=\"tmpl-header-choice\""] {
+        assert!(!shown.contains(unexpected), "{unexpected}");
+    }
+    let iconed = page(&Role("h9icon:administrator"), &Browser::default(), &frame);
+    assert!(iconed.contains("rel=\"apple-touch-icon\""), "{iconed}");
+    assert!(!iconed.contains("/favicon.ico"));
+    // The scheme WordPress builds into core has no stylesheet of its own.
+    let fresh = page(&Role("pfresh:administrator"), &Browser::default(), &frame);
+    assert!(!fresh.contains("css/colors/"), "{fresh}");
     let bare = Frame {
         widgets: None,
         ..frame

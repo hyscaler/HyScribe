@@ -1470,8 +1470,17 @@ async fn an_extension_s_post_query_runs_in_the_time_left() {
     assert!(!site.is_empty() && total >= 2);
     assert_eq!(db.posts_by(&query, later).await.unwrap(), site);
     assert_eq!(db.count_posts_by(&query, later).await.unwrap(), total);
+    // Without sticky posts nothing is selected after the first page.
+    let plain = PostQuery {
+        sticky: Vec::new(),
+        ..query.clone()
+    };
+    let first = db.posts(&plain).await.unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(db.posts_by(&plain, later).await.unwrap(), first);
     let mut write = writer.begin().await.unwrap();
     assert_eq!(write.query_posts_by(&query, later).await.unwrap(), site);
+    assert_eq!(write.query_posts_by(&plain, later).await.unwrap(), first);
     assert_eq!(
         write.count_query_posts_by(&query, later).await.unwrap(),
         total
@@ -1498,11 +1507,12 @@ async fn an_extension_s_post_query_runs_in_the_time_left() {
         .unwrap();
     let mut write = writer.begin().await.unwrap();
     let started = Instant::now();
-    let soon = started + Duration::from_millis(100);
-    let cut = db.posts_by(&query, soon).await;
-    let cut_count = db.count_posts_by(&query, soon).await;
-    let cut_write = write.query_posts_by(&query, soon).await;
-    let cut_counted = write.count_query_posts_by(&query, soon).await;
+    // Each has time left when it starts, so each is cut while it waits.
+    let soon = || Instant::now() + Duration::from_millis(100);
+    let cut = db.posts_by(&query, soon()).await;
+    let cut_count = db.count_posts_by(&query, soon()).await;
+    let cut_write = write.query_posts_by(&query, soon()).await;
+    let cut_counted = write.count_query_posts_by(&query, soon()).await;
     sqlx::raw_sql("UNLOCK TABLES")
         .execute(&mut *locker)
         .await

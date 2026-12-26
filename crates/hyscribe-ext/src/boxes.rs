@@ -42,9 +42,10 @@ fn add(slots: &mut Vec<Slot>, ext: usize, bx: MetaBox) {
             if slot.entry.is_some() && slot.priority == "default" {
                 let mut moved = slots.remove(at);
                 "core".clone_into(&mut moved.priority);
-                if let Some((_, held)) = moved.entry.as_mut() {
-                    "core".clone_into(&mut held.priority);
-                }
+                moved.entry = moved.entry.map(|(owner, held)| {
+                    let priority = "core".to_string();
+                    (owner, MetaBox { priority, ..held })
+                });
                 slots.push(moved);
             }
             return;

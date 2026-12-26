@@ -1927,8 +1927,8 @@ pub mod context {
     /// `theme::set_content_width`: none
     /// where it set none.
     pub fn content_width() -> Result<Option<u32>, SdkError> {
-        let width = get("content_width", &[])?;
-        Ok(width.int().and_then(|width| u32::try_from(width).ok()))
+        let width = get("content_width", &[]);
+        width.map(|width| width.int().and_then(|width| u32::try_from(width).ok()))
     }
 
     /// `get_registered_nav_menus()`: the theme's menu locations and their

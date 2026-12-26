@@ -239,12 +239,37 @@ fn categories_are_listed_as_php_reads_the_arguments() {
     for refused in [
         ("include", object),
         ("taxonomy", array_of(vec![text("category"), text("genre")])),
+        ("type", text("link")),
+        ("fields", text("count")),
+        ("walker", text("Walker_X")),
     ] {
         let found = on_few(&Few::default(), &request, |page, scope| {
             page.get(scope, "get_categories", &[map_of(&[refused])])
         });
         assert_eq!(found, Err(Unserved));
     }
+    let under = |parent: Value| {
+        on_few(&Few::default(), &request, |page, scope| {
+            page.get(scope, "get_categories", &[map_of(&[("parent", parent)])])
+        })
+    };
+    let fields = |fields: &str| {
+        on_few(&Few::default(), &request, |page, scope| {
+            let args = map_of(&[("fields", text(fields))]);
+            page.get(scope, "get_categories", &[args])
+        })
+    };
+    let each = |list: Result<Value, Unserved>, read: &dyn Fn(&Value) -> Option<Value>| {
+        let list = list.unwrap();
+        let list = list.as_array().unwrap().iter();
+        list.map(|(_, term)| read(term)).collect::<Vec<_>>()
+    };
+    let whole = each(fields("all"), &|term| property(term, "name").cloned());
+    assert!(!whole.is_empty() && !whole.contains(&None));
+    assert_eq!(each(fields("names"), &|name| Some(name.clone())), whole);
+    // A parent no category has, and an empty one, which asks for none.
+    assert_eq!(under(Value::Int(-1)), Ok(Value::Array(Vec::new())));
+    assert_ne!(under(text("")), Ok(Value::Array(Vec::new())));
 }
 
 /// `paginate_links()` starts from the address without a trailing slash where
@@ -326,6 +351,11 @@ fn a_comments_pagination_takes_its_type() {
         });
         assert_eq!(shown, Ok(php), "{kind:?}");
     }
+    let one = map_of(&[("total", Value::Int(1))]);
+    let shown = on_few(&Few::default(), &single(), |page, scope| {
+        page.get(scope, "get_the_comments_pagination", &[one])
+    });
+    assert_eq!(shown, Ok(text("")));
 }
 
 /// `post_type_supports()` of core's post types and of an extension's, whose

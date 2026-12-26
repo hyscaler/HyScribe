@@ -246,6 +246,11 @@ impl Own {
 /// The post types extensions registered that this controller serves, each
 /// shown in REST under `wp/v2` and not core's.
 pub(crate) fn own_kinds(context: &Context) -> Vec<Kind> {
+    own_types(context).into_iter().map(Kind::Own).collect()
+}
+
+/// The [`Own`] of each of [`own_kinds`].
+fn own_types(context: &Context) -> Vec<&'static Own> {
     let catalog = context.catalog();
     let mut found = Vec::new();
     for (name, fields) in &catalog.types {
@@ -253,7 +258,7 @@ pub(crate) fn own_kinds(context: &Context) -> Vec<Kind> {
         let core = crate::types::registered(&name);
         let namespace = fields.get_str("rest_namespace");
         let plain = namespace.is_some_and(|namespace| namespace.to_php_string() == b"wp/v2");
-        if core || !plain || !matches!(fields, Value::Array(_)) {
+        if core || !plain {
             continue;
         }
         // Core's routes come first in PHP, so a type under a core base has none.
@@ -270,17 +275,9 @@ pub(crate) fn own_kinds(context: &Context) -> Vec<Kind> {
         if crate::routes::methods_of(&own.routes.0).is_some() {
             continue;
         }
-        found.push(Kind::Own(own));
+        found.push(own);
     }
-    CURRENT.with_borrow_mut(|current| {
-        *current = found
-            .iter()
-            .filter_map(|kind| match kind {
-                Kind::Own(own) => Some(*own),
-                _ => None,
-            })
-            .collect();
-    });
+    CURRENT.with_borrow_mut(|current| current.clone_from(&found));
     found
 }
 
@@ -429,22 +426,19 @@ pub(crate) fn own_match(
     method: &str,
     path: &[u8],
 ) -> Option<crate::routes::Matched> {
-    let kinds = own_kinds(context);
-    kinds.into_iter().find_map(|kind| {
-        let Kind::Own(own) = kind else { return None };
+    own_types(context).into_iter().find_map(|own| {
         let items = [
             ("/wp/v2/posts", own.routes.0.as_str()),
             ("/wp/v2/posts/(?P<id>[\\d]+)", own.routes.1.as_str()),
         ];
         let history = own.history.iter().map(|(like, regex)| (*like, &**regex));
-        let (like, regex) = items.into_iter().chain(history).find(|(_, regex)| {
-            hyscribe_phpser::Pattern::caseless(&format!("^{regex}$"))
-                .and_then(|pattern| crate::routes::named(&pattern, path))
-                .is_some()
-        })?;
-        let pattern = hyscribe_phpser::Pattern::caseless(&format!("^{regex}$"))?;
-        let params = crate::routes::named(&pattern, path)?;
-        let methods = crate::routes::methods_of(like)?;
+        let (like, regex, params) =
+            items.into_iter().chain(history).find_map(|(like, regex)| {
+                let pattern = hyscribe_phpser::Pattern::caseless(&format!("^{regex}$"))?;
+                Some((like, regex, crate::routes::named(&pattern, path)?))
+            })?;
+        // Each is like a route of core's posts, whose methods the table holds.
+        let methods = crate::routes::methods_of(like).unwrap_or_default();
         let endpoint = crate::routes::serving(methods.iter(), method)?;
         Some(crate::routes::Matched {
             regex,

@@ -2376,6 +2376,16 @@ fn plugin_delete() {
     install();
     assert_eq!(delete("hyscribe-test", &[]).code, 0);
     assert!(!folder.exists() && !kept.exists());
+    // A `plugins` that is no folder cannot be locked, so nothing is deleted.
+    let odd = tempfile::tempdir().unwrap();
+    std::fs::write(odd.path().join("plugins"), "").unwrap();
+    let locked = run_with(&["plugin", "delete", "hyscribe-test"], &[], odd.path());
+    assert_eq!(locked.code, 1);
+    assert!(
+        locked.err.starts_with("error: cannot lock "),
+        "{}",
+        locked.err
+    );
     // Only a kept package left: no folder is claimed deleted.
     std::fs::write(&kept, &package_bytes).unwrap();
     let done = delete("hyscribe-test", &[]);
@@ -4002,6 +4012,13 @@ fn search_replace_moves_the_addresses_of_a_site() {
             && failed.err.contains("The run stopped part way"),
         "{}",
         failed.err
+    );
+    saves_with(&["DROP TABLE wp_links".into()]);
+    let unread = search(&[old, new, "--tables", "links"], &primary);
+    assert!(
+        unread.err.starts_with("error: link_url: ") && unread.err.contains("wp_links"),
+        "{}",
+        unread.err
     );
     saves_with(&[
         "UPDATE wp_options SET option_value = '1' WHERE option_name = 'db_version'".into(),

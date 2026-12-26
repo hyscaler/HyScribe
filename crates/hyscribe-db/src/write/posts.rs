@@ -257,10 +257,10 @@ impl Write<'_> {
         let found = self.selected(posts_sql(query, None)).await?;
         let (posts, missing, rest) = sticky(query, found);
         let stickies = match missing {
-            Some(missing) => self.selected(posts_sql(&missing, None)).await?,
-            None => Vec::new(),
+            Some(missing) => self.selected(posts_sql(&missing, None)).await,
+            None => Ok(Vec::new()),
         };
-        Ok(posts.into_iter().chain(stickies).chain(rest).collect())
+        stickies.map(|stickies| posts.into_iter().chain(stickies).chain(rest).collect())
     }
 
     /// `found_posts` of `query` as the action sees it, as

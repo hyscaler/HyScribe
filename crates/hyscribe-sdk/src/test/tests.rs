@@ -2160,6 +2160,15 @@ fn basics_are_the_host_s() {
         state.values.insert("content_width".into(), Value::Int(800));
     });
     assert_eq!(context::content_width(), Ok(Some(800)));
+    // A width that is no `u32` is none.
+    for width in [-1, 4_294_967_296] {
+        host.state(|state| {
+            state
+                .values
+                .insert("content_width".into(), Value::Int(width));
+        });
+        assert_eq!(context::content_width(), Ok(None), "{width}");
+    }
     let menus = Value::Json("{\"primary\":\"Primary\"}".into());
     host.state(|state| {
         state
@@ -3146,6 +3155,35 @@ fn taxonomies_cross_by_name() {
     assert_eq!(none, Ok(Value::Bool(false)));
     let below = reads::get_term_children(3, "category");
     assert_eq!(below, Ok(json("[4,5]")));
+}
+
+/// The post types the manifest reads cross by name and by their filters.
+#[test]
+fn post_types_cross_by_name() {
+    let host = host();
+    let json = |json: &str| Value::Json(json.into());
+    let values = [
+        (
+            "get_post_type_object[Text(\"book\")]",
+            json("{\"name\":\"book\"}"),
+        ),
+        ("get_post_type_object[Text(\"nope\")]", Value::Bool(false)),
+        (
+            "get_post_types[Json(\"{\\\"public\\\":true}\"), Text(\"names\")]",
+            json("{\"book\":\"book\"}"),
+        ),
+    ];
+    host.state(|state| {
+        let values = values.map(|(name, value)| (name.to_string(), value));
+        state.values.extend(values);
+    });
+    let book = reads::get_post_type_object("book");
+    assert_eq!(book, Ok(json("{\"name\":\"book\"}")));
+    let none = reads::get_post_type_object("nope");
+    assert_eq!(none, Ok(Value::Bool(false)));
+    assert!(reads::get_post_type_object("unserved").is_err());
+    let names = reads::get_post_types("{\"public\":true}", "names");
+    assert_eq!(names, Ok(json("{\"book\":\"book\"}")));
 }
 
 /// Any user's capabilities cross as a bool, the user as a PHP integer.

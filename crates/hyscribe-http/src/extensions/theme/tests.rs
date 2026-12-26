@@ -3519,6 +3519,20 @@ async fn the_comment_tags_serve_the_comment_being_listed() {
                 ),
             ),
             (
+                "reply-print-other",
+                ThemeCall::Print(
+                    "comment_reply_link".into(),
+                    vec![reply(&[]), Value::Int(999)],
+                ),
+            ),
+            (
+                "avatar-other",
+                ThemeCall::Get(
+                    "get_avatar".into(),
+                    vec![array(&[("comment_ID", Value::Int(999))])],
+                ),
+            ),
+            (
                 "avatar-user",
                 ThemeCall::Get("get_avatar".into(), vec![Value::Int(1)]),
             ),
@@ -3595,6 +3609,8 @@ async fn the_comment_tags_serve_the_comment_being_listed() {
         "reply-text",
         "reply-post",
         "reply-other",
+        "reply-print-other",
+        "avatar-other",
         "avatar-many",
         "text-other",
     ] {
@@ -4848,7 +4864,8 @@ async fn page_site(state: &str, bound: Option<u64>) -> (Arc<Site>, tempfile::Tem
         UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
         WHERE option_name = 'active_plugins'; \
         INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
-        ('ext_catalog', '1', 'auto'), ('ext_template', 'templates/ext-archive.php', 'auto')";
+        ('ext_catalog', '1', 'auto'), ('ext_note', 'html5', 'auto'), \
+        ('ext_template', 'templates/ext-archive.php', 'auto')";
     let content = include_str!("../../../../../reference/plugins/templates.sql");
     let db = content_db(&format!("{content}\n{active};\n{state}")).await;
     let dir = tempfile::tempdir().unwrap();
@@ -8636,6 +8653,7 @@ async fn a_theme_s_customizer_registrations_are_collected() {
 }
 
 mod preview;
+mod unserved;
 
 /// `current_theme_supports-{$feature}` is handed the arguments asked and what
 /// the theme added the feature with, and its answer is the answer; a feature

@@ -19,7 +19,7 @@ use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, Size, attachment_image};
 use crate::core_blocks::comment_list::{self, ListArgs};
-use crate::core_blocks::{Look, Thread, comments_open_at, open_comment_form, tag_avatar};
+use crate::core_blocks::{Context, Look, Thread, comments_open_at, open_comment_form, tag_avatar};
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, repeats, wptexturize};
 use crate::global::{Global, publishing};
 use crate::media::Loading;
@@ -51,6 +51,18 @@ fn has_attachment_template(scope: &Scope<'_>) -> bool {
     }
     files.extend([format!("{kind}.php"), "attachment.php".to_string()]);
     files.iter().any(|file| (scope.has_template)(file))
+}
+
+/// `comments_open()` of `post`.
+pub(super) fn comments_open(site: &dyn Site, request: &Request, post: &Post) -> bool {
+    let option = |name: &str| site.option(name).unwrap_or_default();
+    let close = (
+        &*option("close_comments_for_old_posts"),
+        &*option("close_comments_days_old"),
+    );
+    let at = (&*post.comment_status, &*post.post_type, &*post.date_gmt);
+    let open = comments_open_at(close, at, request.now);
+    apply_filters("comments_open", open, &[&(post.id as i64)])
 }
 
 /// The post types whose edit screen is `post.php`.
@@ -202,16 +214,7 @@ impl Classic {
         Ok(match name {
             "has_tag" => !site.post_terms(post.id, "post_tag").is_empty(),
             "has_category" => !site.post_terms(post.id, "category").is_empty(),
-            "comments_open" => {
-                let option = |name: &str| site.option(name).unwrap_or_default();
-                let close = (
-                    &*option("close_comments_for_old_posts"),
-                    &*option("close_comments_days_old"),
-                );
-                let at = (&*post.comment_status, &*post.post_type, &*post.date_gmt);
-                let open = comments_open_at(close, at, request.now);
-                apply_filters("comments_open", open, &[&(post.id as i64)])
-            }
+            "comments_open" => comments_open(site, request, post),
             _ => return Err(Unserved),
         })
     }
@@ -226,6 +229,12 @@ impl Classic {
         let (site, request) = (scope.site, scope.request);
         let text = |at: usize| args.get(at).map(Value::to_php_string);
         let first = text(0).unwrap_or_default();
+        // The tags of the comment a list's callback is printing.
+        if let Some(current) = comment_list::printing(name) {
+            return self.of_listed(scope, |context| {
+                comment_list::print(context, &current, (name, args))
+            });
+        }
         Ok(match (name, args.len()) {
             ("bloginfo", 1) => get_bloginfo(site, &Value::String(first), true)?,
             ("esc_url", 1) => esc_url(&first),
@@ -340,11 +349,11 @@ impl Classic {
                 if echo { markup } else { Vec::new() }
             }
             ("wp_loginout", 0..=2) => {
-                let (link, display) = self.loginout(scope, args)?;
+                let (link, display) = self.loginout(scope, args);
                 if display { link } else { Vec::new() }
             }
             ("wp_register", 0..=3) => {
-                let (link, display) = self.register_link(scope, args)?;
+                let (link, display) = self.register_link(scope, args);
                 if display { link } else { Vec::new() }
             }
             ("comments_popup_link", 0..=5) => self.comments_popup_link(scope, args)?,
@@ -399,11 +408,6 @@ impl Classic {
                 Vec::new()
             }
             ("single_post_title", 0..=2) => self.single_post_title(scope, args).to_php_string(),
-            // The tags of the comment a list's callback is printing.
-            (name, _) if comment_list::prints(name) => {
-                let post = self.post(request).ok_or(Unserved)?;
-                comment_list::print(&self.renderer(scope, post).context, name, args)?
-            }
             ("single_term_title", 0..=2) => self.single_term_title(scope, args).to_php_string(),
             ("the_author_meta", 1 | 2) => {
                 let given = args.get(1).unwrap_or(&Value::Bool(false));
@@ -438,11 +442,12 @@ impl Classic {
     ) -> Result<Value, Unserved> {
         let (site, request) = (scope.site, scope.request);
         let string = Value::String;
+        if let Some(current) = comment_list::answering(name, args) {
+            return self.of_listed(scope, |context| {
+                comment_list::get(context, &current, (name, args))
+            });
+        }
         Ok(match (name, args) {
-            (name, _) if comment_list::gets(name, args) => {
-                let post = self.post(request).ok_or(Unserved)?;
-                comment_list::get(&self.renderer(scope, post).context, name, args)?
-            }
             ("get_bloginfo", [show]) => string(get_bloginfo(site, show, false)?),
             ("get_bloginfo", [show, filter]) => {
                 let display = filter.to_php_string() == b"display";
@@ -534,11 +539,11 @@ impl Classic {
             ("wp_registration_url", []) => string(self.registration_url(scope)),
             ("wp_logout_url", [] | [_]) => string(self.logout_url(scope, args)?),
             ("wp_loginout", [] | [_] | [_, _]) => {
-                let (link, display) = self.loginout(scope, args)?;
+                let (link, display) = self.loginout(scope, args);
                 if display { Value::Null } else { string(link) }
             }
             ("wp_register", [] | [_] | [_, _] | [_, _, _]) => {
-                let (link, display) = self.register_link(scope, args)?;
+                let (link, display) = self.register_link(scope, args);
                 if display { Value::Null } else { string(link) }
             }
             ("get_comment_pages_count", []) => Value::Int(self.comment_pages_count()),
@@ -586,7 +591,7 @@ impl Classic {
             ("get_year_link" | "get_month_link" | "get_day_link", _) => {
                 self.date_link(scope, name, args)?
             }
-            ("get_pagenum_link", [_] | [_, _]) => self.pagenum_link(scope, args)?,
+            ("get_pagenum_link", [_] | [_, _]) => self.pagenum_link(scope, args),
             ("get_previous_posts_link", [] | [_]) => self
                 .posts_link(scope, args, false)
                 .map_or(Value::Null, string),
@@ -790,6 +795,17 @@ impl Classic {
         };
         let hook = format!("get_the_author_{}", String::from_utf8_lossy(&field));
         Ok(apply_filters(&hook, value, &[&id, given]))
+    }
+
+    /// What `tag` answers over the global post, for the comment a list's
+    /// callback is printing.
+    fn of_listed<T>(
+        &self,
+        scope: &Scope<'_>,
+        tag: impl FnOnce(&Context<'_>) -> Result<T, Unserved>,
+    ) -> Result<T, Unserved> {
+        let post = self.needs_post(scope.request)?;
+        tag(&self.renderer(scope, post).context)
     }
 
     /// `get_the_archive_description()`: an author's is `$authordata`'s, as is;

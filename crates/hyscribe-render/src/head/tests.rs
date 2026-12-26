@@ -1821,6 +1821,27 @@ fn a_repeated_hint_keeps_one_link() {
     );
 }
 
+/// A filter that answers no list hints at nothing, for each relation.
+#[test]
+fn an_answer_that_is_no_list_hints_at_nothing() {
+    let (html, fired) = hyscribe_testkit::hooks::recorded(
+        &[(
+            "wp_resource_hints",
+            Value::String(b"https://cdn.test".to_vec()),
+        )],
+        || {
+            String::from_utf8(hints::resource_hints(
+                &[b"cdn.test".to_vec()],
+                ("wp_head", 2),
+            ))
+            .unwrap()
+        },
+    );
+    assert_eq!(html, "");
+    // Each relation is still asked.
+    assert_eq!(fired.len(), 4);
+}
+
 /// Each other site once, in the order first met; the site's own host and
 /// addresses without a host are not hinted at.
 #[test]

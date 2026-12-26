@@ -1367,4 +1367,12 @@ async fn a_theme_mod_is_removed_as_php_removes_it() {
         assert_eq!(mods(write).await, Value::Bool(false));
     })
     .await;
+    fails_at_each_step(
+        async |write: &mut Write<'_>| {
+            let set = set_theme_mod(write, FIVE, "drop", Value::Int(2)).await;
+            set.unwrap();
+        },
+        async |write, ()| remove_theme_mod(write, FIVE, "drop").await,
+    )
+    .await;
 }

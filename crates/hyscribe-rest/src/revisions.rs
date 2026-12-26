@@ -54,12 +54,18 @@ const UNFILTERED_PARTS: &Properties = &[
 
 /// The endpoints of the route `regex`, if one of these.
 pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
-    let core = ["posts", "pages", "blocks", "navigation", "menu-items"];
-    let own = posts::history_kind(regex).map(Kind::base);
-    let route = core
-        .into_iter()
-        .chain(own)
-        .find_map(|base| regex.strip_prefix(&format!("/wp/v2/{base}/")))?;
+    let core = [
+        Kind::Post,
+        Kind::Page,
+        Kind::Block,
+        Kind::Navigation,
+        Kind::MenuItem,
+    ];
+    let mut kinds = core.into_iter().chain(posts::history_kind(regex));
+    let (kind, route) = kinds.find_map(|kind| {
+        let route = regex.strip_prefix(&format!("/wp/v2/{}/", kind.base()));
+        route.map(|route| (kind, route))
+    })?;
     let get = |args, permission, callback| Endpoint {
         args,
         permission,
@@ -86,7 +92,7 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
                 autosaves,
             ),
             Endpoint {
-                args: [vec![parent()], posts::args::save(Kind::of(regex).ok()?)].concat(),
+                args: [vec![parent()], posts::args::save(kind)].concat(),
                 permission: create_permission,
                 callback: None,
             },
@@ -138,28 +144,29 @@ fn collection_args() -> Vec<Arg> {
     ]
 }
 
-/// `get_parent()`: the post of the route's type with the ID `name` gives.
-fn get_parent(context: &Context, params: &Params, name: &str) -> Result<Post, RestError> {
+/// `get_parent()`: the route's type and its post with the ID `name` gives.
+fn get_parent(context: &Context, params: &Params, name: &str) -> Result<(Kind, Post), RestError> {
     let kind = Kind::of(params.route)?;
     let id = params.get(name).map_or(0, Value::to_int);
     let found = context.site.post(id.unsigned_abs());
     found
         .filter(|post| post.post_type == kind.name())
+        .map(|post| (kind, post))
         .ok_or_else(|| {
             RestError::status("rest_post_invalid_parent", "Invalid post parent ID.", 404)
         })
 }
 
-/// The parent the user may edit, or why not.
+/// Whether the user may edit the parent, or why not.
 fn editable_parent(
     context: &Context,
     params: &Params,
     name: &str,
     message: &str,
-) -> Result<Post, RestError> {
-    let parent = get_parent(context, params, name)?;
+) -> Result<(), RestError> {
+    let (_, parent) = get_parent(context, params, name)?;
     if context.can_for("edit_post", parent.id) {
-        return Ok(parent);
+        return Ok(());
     }
     Err(context.forbidden("rest_cannot_read", message))
 }
@@ -168,13 +175,13 @@ fn editable_parent(
 /// revision and autosave check too.
 fn items_permission(context: &Context, params: &Params) -> Result<(), RestError> {
     let message = "Sorry, you are not allowed to view revisions of this post.";
-    editable_parent(context, params, "parent", message).map(|_| ())
+    editable_parent(context, params, "parent", message)
 }
 
 /// `get_items_permissions_check()` of the autosaves.
 fn autosaves_permission(context: &Context, params: &Params) -> Result<(), RestError> {
     let message = "Sorry, you are not allowed to view autosaves of this post.";
-    editable_parent(context, params, "id", message).map(|_| ())
+    editable_parent(context, params, "id", message)
 }
 
 /// `create_item_permissions_check()` of the autosaves: the parent's
@@ -259,8 +266,7 @@ fn query(params: &Params, parent: &Post) -> PostQuery {
 
 /// `get_items()` of the revisions.
 fn revisions(context: &Context, params: &Params) -> Result<Response, RestError> {
-    // The permission check found the parent.
-    let parent = get_parent(context, params, "parent").unwrap_or_default();
+    let (kind, parent) = get_parent(context, params, "parent")?;
     posts::order_errors(params)?;
     let query = query(params, &parent);
     let reads = context.site.reads();
@@ -288,12 +294,8 @@ fn revisions(context: &Context, params: &Params) -> Result<Response, RestError> 
             400,
         ));
     }
-    let mut response = list(context, params, &found, None)?;
-    let base = format!(
-        "/wp/v2/{}/{}/revisions",
-        Kind::of(params.route)?.base(),
-        parent.id
-    );
+    let mut response = list(context, (params, kind), &found, None)?;
+    let base = format!("/wp/v2/{}/{}/revisions", kind.base(), parent.id);
     paginate(
         &mut response,
         (total, pages, page),
@@ -307,7 +309,7 @@ fn revisions(context: &Context, params: &Params) -> Result<Response, RestError> 
 /// preview links of an autosave's `parent`.
 fn list(
     context: &Context,
-    params: &Params,
+    of: (&Params, Kind),
     found: &[Post],
     parent: Option<&Post>,
 ) -> Result<Response, RestError> {
@@ -316,14 +318,16 @@ fn list(
     let items = found
         .iter()
         .filter(|_| !context.head)
-        .map(|revision| Ok(prepare(context, params, revision, parent, &mut rendering)?.into_data()))
+        .map(|revision| {
+            prepare(context, of, revision, parent, &mut rendering).map(Response::into_data)
+        })
         .collect::<Result<Vec<Value>, RestError>>()?;
     Ok(Response::new(crate::response::list(items), 200))
 }
 
 /// `get_item()` of a revision.
 fn revision(context: &Context, params: &Params) -> Result<Response, RestError> {
-    let parent = get_parent(context, params, "parent").unwrap_or_default();
+    let (kind, parent) = get_parent(context, params, "parent")?;
     let revision = get_revision(context, params)?;
     if revision.parent != parent.id {
         let message = format!(
@@ -336,19 +340,19 @@ fn revision(context: &Context, params: &Params) -> Result<Response, RestError> {
             404,
         ));
     }
-    single(context, params, &revision, None)
+    single(context, (params, kind), &revision, None)
 }
 
 /// One revision prepared.
 fn single(
     context: &Context,
-    params: &Params,
+    of: (&Params, Kind),
     revision: &Post,
     parent: Option<&Post>,
 ) -> Result<Response, RestError> {
     let request = render_request(context);
     let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);
-    prepare(context, params, revision, parent, &mut rendering)
+    prepare(context, of, revision, parent, &mut rendering)
 }
 
 /// `wp_get_post_revisions()` of `parent`, newest first.
@@ -379,17 +383,17 @@ fn is_autosave(revision: &Post, parent: u64) -> bool {
 
 /// `get_items()` of the autosaves: every one, by any author.
 fn autosaves(context: &Context, params: &Params) -> Result<Response, RestError> {
-    let parent = get_parent(context, params, "id").unwrap_or_default();
+    let (kind, parent) = get_parent(context, params, "id")?;
     let found: Vec<Post> = all_revisions(context, &parent)
         .into_iter()
         .filter(|revision| is_autosave(revision, parent.id))
         .collect();
-    list(context, params, &found, Some(&parent))
+    list(context, (params, kind), &found, Some(&parent))
 }
 
 /// `get_item()` of an autosave: the parent's newest, whatever the ID.
 fn autosave(context: &Context, params: &Params) -> Result<Response, RestError> {
-    let parent = get_parent(context, params, "parent").unwrap_or_default();
+    let (kind, parent) = get_parent(context, params, "parent")?;
     let name = format!("{}-autosave-v1", parent.id);
     let mut found = all_revisions(context, &parent)
         .into_iter()
@@ -401,7 +405,7 @@ fn autosave(context: &Context, params: &Params) -> Result<Response, RestError> {
             404,
         ));
     };
-    single(context, params, &autosave, Some(&parent))
+    single(context, (params, kind), &autosave, Some(&parent))
 }
 
 /// `prepare_date_response()`: none for an unset GMT date.
@@ -417,7 +421,7 @@ fn date(gmt: &str, local: &str) -> Value {
 /// `preview_link` when `parent` is given.
 fn prepare(
     context: &Context,
-    params: &Params,
+    (params, kind): (&Params, Kind),
     revision: &Post,
     parent: Option<&Post>,
     rendering: &mut Rendering,
@@ -425,7 +429,6 @@ fn prepare(
     if context.head {
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
-    let kind = Kind::of(params.route)?;
     let properties = revision_properties(kind);
     let own_properties = crate::posts::prepare::properties(kind);
     let fields = fields_for_response(params, &properties);
@@ -636,13 +639,14 @@ fn finish_autosave(
     outcome: Outcome,
 ) -> Result<Response, RestError> {
     // `wp_update_post()` refuses an empty draft with an error of no status.
-    let Outcome::Written(id) = outcome else {
+    let (Outcome::Written(id), Ok(kind)) = (outcome, Kind::of(params.route)) else {
         return Err(RestError::not_ported());
     };
     params.set("context", text("edit"));
-    let parent = get_parent(context, params, "id").unwrap_or_default();
+    let parent = get_parent(context, params, "id").map(|(_, parent)| parent);
+    let parent = parent.unwrap_or_default();
     let autosave = context.site.post(id).unwrap_or_default();
-    let response = single(context, params, &autosave, Some(&parent));
+    let response = single(context, (params, kind), &autosave, Some(&parent));
     let args: [&dyn std::any::Any; 2] = [&autosave, params];
     response.map(|response| {
         let response = crate::hooks::apply_filters("rest_prepare_revision", response, &args);

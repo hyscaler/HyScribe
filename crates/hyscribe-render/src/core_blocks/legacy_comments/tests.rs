@@ -72,7 +72,8 @@ fn the_end_of_an_item_has_its_own_depth() {
         let _list = comment_list::open();
         comment_list::start(comment, 3, 0);
         assert_eq!(list.end(&mut true, comment, (1, false)), CLOSE_ITEM);
-        let class = comment_list::print(list.context, "comment_class", &[]).unwrap();
+        let ended = comment_list::printing("comment_class").unwrap();
+        let class = comment_list::print(list.context, &ended, ("comment_class", &[])).unwrap();
         String::from_utf8(class).unwrap()
     });
     assert!(class.contains(" depth-2\""), "{class}");

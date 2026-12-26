@@ -188,8 +188,8 @@ fn the_tags_name_the_current_comment_only() {
             assert!(answer_of(context, name, &extra).is_err(), "{name}");
         }
         // The link's second argument is its page, none for null.
-        assert!(get(context, "get_comment_link", &other).is_err());
-        let link = |args: &[Value]| get(context, "get_comment_link", args).ok();
+        assert!(answer_of(context, "get_comment_link", &other).is_err());
+        let link = |args: &[Value]| answer_of(context, "get_comment_link", args).ok();
         assert!(link(&[]).is_some());
         assert_eq!(link(&extra), link(&[]));
         assert_eq!(link(&[Value::Null, Value::Null, Value::Null]), None);

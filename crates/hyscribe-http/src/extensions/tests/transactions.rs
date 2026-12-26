@@ -390,6 +390,18 @@ async fn another_s_transaction_takes_no_statement_from_outside_it() {
     }
 }
 
+/// Reads look into a transaction only while one is open, or lost.
+#[test]
+fn no_open_transaction_holds_a_written_table() {
+    use hyscribe_db::Holder as _;
+    let lent = |opened: Opened| Lent {
+        opened: Arc::new(std::sync::Mutex::new(opened)),
+        beside: std::sync::Mutex::default(),
+    };
+    assert!(!lent(Opened::Closed).wrote(Tables::ALL));
+    assert!(lent(Opened::Lost).wrote(Tables::ALL));
+}
+
 /// WordPress's own functions tell an extension what it wrote in its open
 /// transaction; undone, they tell what the site has.
 #[tokio::test(flavor = "multi_thread")]

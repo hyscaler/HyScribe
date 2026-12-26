@@ -206,6 +206,9 @@ async fn the_extension_s_lists_are_php_s() {
         "ext_product_cat=a%2Fb",
         "ext_product_cat=%FF",
         "taxonomy=%FF",
+        // Vars of core's and of a type, which the list does not filter by.
+        "second=1",
+        "ext_product=blue-shirt",
     ] {
         let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
         assert_eq!(live(&site, &uri, &cookies).await.status(), 501, "{query}");

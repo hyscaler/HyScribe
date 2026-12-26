@@ -26,6 +26,7 @@ $cases = array(
 	'content-markup'     => array( 'comment_content' => "A <b title=\"\xff\">bold\xff</b> <script>x\xff()</script>text" ),
 	'content-only'       => array( 'comment_content' => "\xff\xfe" ),
 	'content-long'       => array( 'comment_content' => str_repeat( 'b', 65540 ) ),
+	'content-long-markup' => array( 'comment_content' => str_repeat( 'b', 65530 ) . '<a href="http://example.test/">x</a>' ),
 	'content-long-utf8'  => array( 'comment_content' => str_repeat( "\xc3\xa9", 32770 ) ),
 	'author'             => array( 'comment_author' => "Ann \xff Lee" ),
 	'author-long'        => array( 'comment_author' => $long ),

@@ -693,3 +693,20 @@ async fn a_categorised_registered_post_keeps_its_categories() {
     .unwrap();
     assert_eq!(kept, [vec![1], vec![1], vec![1], vec![1]]);
 }
+
+/// The block editor on a new post of an extension's type writes that type's
+/// auto-draft and hands back its ID.
+#[tokio::test]
+async fn a_new_post_of_the_type_is_its_auto_draft() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let post_type = PostType::registered("ext_item", &args("{}")).unwrap();
+    let post_type = post_type.with_core_statuses();
+    let made = rolled_back(async |w, ctx| {
+        let edited = crate::posts::Edited::NewOf(&post_type);
+        let (id, _) = crate::posts::block_editor_view(w, ctx, edited, None).await?;
+        let post = w.post(id).await?;
+        Ok(post.map(|post| (post.post_type, post.status)))
+    });
+    let expected = ("ext_item".to_string(), "auto-draft".to_string());
+    assert_eq!(made.await.unwrap(), Some(expected));
+}

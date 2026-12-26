@@ -627,3 +627,25 @@ async fn an_attachment_whose_files_are_not_ported_stops_the_job() {
     })
     .await;
 }
+
+/// A core type is no extension's, and one nobody registers, or whose posts
+/// are not written, is refused.
+#[test]
+fn a_post_s_type_is_core_s_an_extension_s_or_refused() {
+    let of = |name: &str| PostType::registered(name, &Value::Array(Vec::new()));
+    let own = [
+        ("ext_first".to_string(), of("ext_first")),
+        ("ext_ticket".to_string(), of("ext_ticket")),
+        ("ext_refused".to_string(), Err(Error::Unported("refused"))),
+    ];
+    for core in ["post", "page"] {
+        assert!(registered(&own, core).unwrap().is_none(), "{core}");
+    }
+    for (name, its) in &own[..2] {
+        let found = registered(&own, name).unwrap().unwrap();
+        assert!(std::ptr::eq(found, its.as_ref().unwrap()), "{name}");
+    }
+    for name in ["ext_refused", "ext_gone", ""] {
+        assert!(registered(&own, name).is_err(), "{name}");
+    }
+}

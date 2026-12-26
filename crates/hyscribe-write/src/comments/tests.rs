@@ -1496,5 +1496,5 @@ async fn a_comment_the_database_refuses_is_stripped_as_php_strips_it() {
         assert_eq!(seen[1].join(","), said, "{case} {answer}");
         checked += 1;
     }
-    assert_eq!(checked, 60);
+    assert_eq!(checked, 63);
 }

@@ -136,3 +136,36 @@ fn printed_tags_not_ported_are_not_served() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A page of links that would be longer or more than a page may hold, and a
+/// link to the posts around one whose excluded terms are more than a link
+/// takes, are not served.
+#[test]
+fn links_past_the_bounds_of_a_page_are_not_served() {
+    let paged = &|request: &mut Request| request.max_pages = 5;
+    let long = map_of(&[("base", text("%_%")), ("format", text(&"x".repeat(70_000)))]);
+    let many_pages = map_of(&[
+        ("total", Value::Int(1 << 40)),
+        ("show_all", Value::Bool(true)),
+    ]);
+    for args in [long, many_pages] {
+        for tag in ["the_posts_pagination", "paginate_links"] {
+            let printed = on_posts(&[9], paged, |page, scope| {
+                page.print(scope, (tag, std::slice::from_ref(&args)))
+            });
+            assert_eq!(printed, Err(Unserved), "{tag}");
+        }
+        let got = on_posts(&[9], paged, |page, scope| {
+            page.get(scope, "paginate_links", std::slice::from_ref(&args))
+        });
+        assert_eq!(got, Err(Unserved));
+    }
+    let excluded = map_of(&[("excluded_terms", many())]);
+    let printed = on_posts(&[9], &|_| {}, |page, scope| {
+        page.print(
+            scope,
+            ("the_post_navigation", std::slice::from_ref(&excluded)),
+        )
+    });
+    assert_eq!(printed, Err(Unserved));
+}

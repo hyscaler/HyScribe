@@ -276,6 +276,28 @@ fn the_comment_page_tags_answer_as_php_does() {
             let answer = String::from_utf8(answer.unwrap()).unwrap();
             assert_eq!(answer, shown, "{uri} {tag} {args:?}");
         }
+        // Arguments that are none of PHP's, or links past the bounds of a
+        // page, are not served.
+        let many = Value::Array(vec![
+            (Key::String("total".into()), Value::Int(1 << 40)),
+            (Key::String("show_all".into()), Value::Bool(true)),
+        ]);
+        for tag in ["the_comments_navigation", "the_comments_pagination"] {
+            let args = [Value::Int(1)];
+            assert_eq!(page.print(&scope, (tag, &args)), Err(Unserved), "{tag}");
+        }
+        assert_eq!(
+            page.get(&scope, "get_the_comments_navigation", &[Value::Int(1)]),
+            Err(Unserved)
+        );
+        assert_eq!(
+            page.print(&scope, ("paginate_comments_links", &[many.clone()])),
+            Err(Unserved)
+        );
+        assert_eq!(
+            page.get(&scope, "paginate_comments_links", &[many]),
+            Err(Unserved)
+        );
     }
 }
 

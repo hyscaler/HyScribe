@@ -2,11 +2,16 @@
 
 //! What the Customizer's screen reads of the site.
 
+use std::collections::HashMap;
+
 use hyscribe_admin::admin_bar::BarSite;
 use hyscribe_admin::assets::Urls;
 use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::nav_menus::customize as nav_menus;
 use hyscribe_admin::page::PageSite;
 use hyscribe_admin::posts::PostsSite;
+use hyscribe_admin::widgets::{Customized, customized};
+use hyscribe_auth::caps::post_type_cap;
 use hyscribe_ext::CustomizeKind;
 use hyscribe_kses::{parse_url, str_replace};
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
@@ -15,7 +20,9 @@ use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::site::Site as _;
 
 use super::super::Admin;
+use super::menus::{Changes, previewing};
 use crate::customize::chain::{Lookup, Setting, Site};
+use crate::customize::menus::Menus;
 use crate::customize::settings::{Attachment, Reads, Sanitized};
 use crate::extensions::customize::Entry;
 
@@ -80,6 +87,17 @@ pub(crate) trait Env: Reads {
     fn attachment_js(&self, value: &Value) -> Fetched;
     /// `attachment_url_to_postid( $url )`: 0 for none.
     fn attachment_id(&self, url: &str) -> u64;
+    /// The Widgets panel with the values `posted` for its settings, on the
+    /// screen at `uri`; none where the theme has none or it is not ported.
+    fn widgets(
+        &self,
+        _posted: &[(String, Option<Value>)],
+        _shown: (&str, bool),
+    ) -> Option<Customized> {
+        None
+    }
+    /// The Menus panel of the site with `options` and `changes` over it.
+    fn menus(&self, options: &HashMap<String, Value>, changes: &Changes) -> nav_menus::Customized;
 }
 
 /// The changesets of the site, which the screen's own request opens.
@@ -121,6 +139,10 @@ pub(crate) enum Store {
     Option,
     Mod,
     CustomCss,
+    /// A setting of the Widgets panel.
+    Widget,
+    /// A setting of the Menus panel.
+    Menus(Menus),
 }
 
 /// What `$wp_customize->post_value()` makes of a changeset's value.
@@ -153,11 +175,13 @@ pub(crate) fn post_value(
     };
     let (found, store) = match site.find(id) {
         Lookup::Missing => return Posted::Missing,
-        Lookup::Unported(_) | Lookup::Known(Setting::Menus(_)) => return Posted::Unported,
+        Lookup::Unported(_) => return Posted::Unported,
         Lookup::Known(found) => {
-            let store = match found.kind().as_str() {
-                "theme_mod" => Store::Mod,
-                "custom_css" => Store::CustomCss,
+            let store = match (&found, found.kind().as_str()) {
+                (Setting::Widget(_), _) => Store::Widget,
+                (Setting::Menus(menus), _) => Store::Menus(*menus),
+                (_, "theme_mod") => Store::Mod,
+                (_, "custom_css") => Store::CustomCss,
                 _ => Store::Option,
             };
             (found, store)
@@ -338,9 +362,52 @@ impl Reads for Admin<'_> {
     fn attachment(&self, _id: u64) -> Option<Attachment> {
         None
     }
+
+    fn classic_theme(&self) -> bool {
+        let running = self.site.running.as_ref();
+        running.is_some_and(|running| running.theme.is_classic())
+    }
+
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        super::super::saves::Acting::wp_hash(self, data)
+    }
+
+    fn unfiltered_html(&self) -> bool {
+        MenuUser::can(self, "unfiltered_html")
+    }
+
+    fn created_post(&self, id: u64) -> bool {
+        let post = self.reads.reads.post(id);
+        let post = post.filter(|post| matches!(post.status.as_str(), "auto-draft" | "draft"));
+        post.is_some_and(|post| {
+            let publish = post_type_cap(&post.post_type, "publish_posts");
+            publish.is_some_and(|cap| MenuUser::can(self, &cap))
+                && PostsSite::can_post(self, "edit_post", &post)
+        })
+    }
+
+    fn image_sizes(&self) -> Vec<String> {
+        let added = super::super::saves::Acting::added_image_names(self);
+        let core = hyscribe_render::IMAGE_SIZES.map(String::from).into_iter();
+        core.chain(added).collect()
+    }
 }
 
 impl Env for Admin<'_> {
+    fn widgets(
+        &self,
+        posted: &[(String, Option<Value>)],
+        shown: (&str, bool),
+    ) -> Option<Customized> {
+        customized(self, posted, shown)
+    }
+
+    fn menus(&self, options: &HashMap<String, Value>, changes: &Changes) -> nav_menus::Customized {
+        previewing(self, (options, changes), |admin| {
+            nav_menus::customized(admin, &changes.settings)
+        })
+    }
+
     fn attachment_js(&self, value: &Value) -> Fetched {
         let id = match value {
             Value::Int(id) => *id,

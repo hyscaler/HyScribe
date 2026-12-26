@@ -332,7 +332,11 @@ impl<'a> Admin<'a> {
 
     /// The user and what they may do, as the admin reads them, without
     /// logging them in for the extensions.
-    fn reading(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
+    pub(crate) fn reading(
+        reads: &'a LoginReads<'a>,
+        site: &'a Site,
+        user: hyscribe_model::User,
+    ) -> Admin<'a> {
         let caps = Capabilities::load(reads, site.db.prefix(), user.id);
         Admin {
             caps,
@@ -1685,6 +1689,22 @@ impl MenusSite for Admin<'_> {
     fn registered_menus(&self) -> Vec<(String, String)> {
         let running = self.site.running.as_ref();
         running.map_or_else(Vec::new, |running| running.theme.menus())
+    }
+    fn previewed_menus(&self, terms: Vec<Term>) -> Vec<Term> {
+        let Some(previewed) = self.site.previewed_menus() else {
+            return terms;
+        };
+        let mut terms = previewed.over(terms);
+        terms.sort_by(|a, b| a.name.cmp(&b.name));
+        terms
+    }
+    fn previewed_items(&self) -> &[hyscribe_render::site::PreviewedItem] {
+        RenderSite::previewed_items(&self.reads.reads)
+    }
+    fn previewed_setting(&self, id: &str) -> Option<Value> {
+        let shown = &self.site.previewed_menus()?.shown;
+        let found = shown.iter().find(|(known, _)| known == id);
+        found.map(|(_, value)| value.clone())
     }
 }
 

@@ -86,8 +86,18 @@ fn unfiltered_logo(
     loading: &Loading,
     options: &ImageOptions<'_>,
 ) -> Vec<u8> {
+    let home = esc_url(&[&site.home_url()[..], b"/"].concat());
     let Some(id) = logo(site, stylesheet) else {
-        return Vec::new();
+        if !site.customize_preview() {
+            return Vec::new();
+        }
+        // The Customizer's frame needs the element to put a logo in.
+        return [
+            &b"<a href=\""[..],
+            &home,
+            b"\" class=\"custom-logo-link\" style=\"display:none;\"><img class=\"custom-logo\" alt=\"\" /></a>",
+        ]
+        .concat();
     };
     let mut attr: Vec<(&str, Vec<u8>)> =
         vec![("class", b"custom-logo".to_vec()), ("loading", Vec::new())];
@@ -117,7 +127,6 @@ fn unfiltered_logo(
         .concat();
     }
     let current = !request.is_paged() && request.is_site_home(site);
-    let home = esc_url(&[&site.home_url()[..], b"/"].concat());
     [
         b"<a href=\"".as_slice(),
         &home,

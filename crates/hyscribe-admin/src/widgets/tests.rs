@@ -153,6 +153,7 @@ impl WidgetsSite for Role {
         let classic = self.variant().starts_with("w84")
             || ["lnclassic", "lnhead", "lnoptions"].contains(&self.variant());
         match feature {
+            "customize-selective-refresh-widgets" => self.variant() == "w84xrefresh",
             "custom-background" => classic || headed,
             "custom-header" => headed,
             "widgets" => classic,
@@ -516,7 +517,7 @@ fn an_extension_s_widgets_are_listed_after_core_s() {
         assert_eq!(kind("told").description, "&lt;b&gt;");
         assert_eq!(kind("told").name, "<i>My</i> & pages");
         assert_eq!(kind("pages").name, "Pages");
-        let listed = |role| all_widgets(&Role(role));
+        let listed = |role| all_widgets(&|name| Role(role).option(name));
         let bare = listed("w84tt1:administrator").unwrap();
         let count = |base: &str| bare.iter().filter(|w| w.base == base).count();
         assert_eq!(

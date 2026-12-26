@@ -10,6 +10,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Theme mods are not kept from a failed read, and a query's first reads end with the request
 - A feed that failed is asked for once a page, and a page makes at most 50 outbound fetches
 
+## 2026-12-25: The Customizer's Menus panel and the refresh of menus and widgets
+
+- The Customizer offers the Menus panel of WordPress 7.2, with its search, its lists of items and its new pages and posts, which follow their changeset (ADR 0037's amendment)
+- The preview names what is active, refreshes a single menu or widget, and fires `customize_preview_init`; the screen fires `customize_controls_enqueue_scripts`
+- An extension's widget registered with its form has its control, its settings and its `update-widget` answer in the Widgets panel, as PHP gives the plugin the test extension stands in for
+- Not offered: the Widgets panel over the block widgets editor, and new posts of an extension's type (docs/operators/not-supported.md)
+
 ## 2026-12-26: What a request may hand to an extension
 
 - The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file to 4 MiB (docs/EXTENSIONS.md)
@@ -274,6 +281,20 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The links PHP prints are back, now that the screen is served: the Appearance menu's Customize, Header and Background, the command palette's, the toolbar's on the front end, the Themes screen's Customize of the active classic theme, the welcome panel's and the Menus and Widgets screens' Manage with Live Preview. They were left out of hs-admin and, by `reference/admin-look`, of the PHP recordings, whose scripts with a classic theme were run again
 - `customize?theme=<active theme>`, which the Themes screen links, opens the Customizer as PHP does; another theme still answers 501, so its Live Preview is not printed. The toolbar's and the Themes screen's links to the Header and Background screens of before the Customizer stay left out, as those screens are not built
 - The toolbar's link carries the page's address on the site's own host, where PHP takes the host the request names
+
+## 2026-12-25: The Customizer saves widgets
+
+- `customize_save` stores `sidebars_widgets[...]` and `widget_<class>[<number>]` settings with PHP's encoding: an instance is taken when its `wp_hash()` signature matches, compared in constant time, and only then unserialized, by the bounded parser; the raw instance the block editor sends is taken for the core classes
+- Decided against PHP: a raw instance from a user who may not post unfiltered HTML goes through its class's `update()`, so a Custom HTML or Text widget stores no script PHP would let through. An instance that is no array is refused
+- The preview lays the same settings over the options for its one request, and gives the frame each registered widget's instance signed and each sidebar's list, as PHP does
+- `update-widget` checks its nonce and `edit_theme_options`, runs the class's `update()` over the stored instance and answers the instance signed with its form; a signed instance sent back is checked like a saved one
+- `/hs-admin/customize` prints the Widgets panel for a classic theme without the block widgets editor, before core's sections as PHP numbers them. PHP's first view of the panel stores the previewed settings of a class whose option was empty; HyScribe stores nothing on a view
+- An Ajax action that no check names is refused now, where it used to be handed on: `update-widget` without the Customizer's parameters reached its handler unchecked. It answers 400 (PHP dies there for a logged in user), and the handler checks the nonce and the capability itself
+
+## 2026-12-25: Selective refresh in the Customizer's preview
+
+- The frame refreshes the custom logo, the custom header and a theme's own partials without reloading, checked against PHP's recorded answers. Decided against PHP: partials render only with a verified nonce and never for another author's changeset, and one request is bounded (100 partials, 200 containers, 4 MiB)
+- `header_video`, `external_header_video` and `header_image_data` are previewed, a header image of the media library prints its alternative text, `srcset` and `sizes`, and a header video prints its script and settings, on the site as in the preview
 
 ## 2026-12-25: The Customizer's preview
 

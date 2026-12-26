@@ -101,7 +101,13 @@ impl ActionSite for Unread {
 }
 
 impl Acting for Unread {
+    fn adopted_changeset(&self) -> Option<String> {
+        unreachable!()
+    }
     fn widget_form(&self, _: &str, _: Option<(&str, &Value)>, _: &[u8]) -> Option<String> {
+        unreachable!()
+    }
+    fn customizer_form(&self, _: &str, _: (&str, &Value), _: &[u8]) -> Option<String> {
         unreachable!()
     }
     fn feed_link(&self, _: &[u8]) -> Result<Vec<u8>, Vec<u8>> {

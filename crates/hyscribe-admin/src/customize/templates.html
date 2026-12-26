@@ -54,6 +54,50 @@
 			<ul class="accordion-sub-container control-panel-content"></ul>
 		</li>
 				</script>
+				<script type="text/html" id="tmpl-customize-panel-nav_menus-content">
+					<li class="panel-meta customize-info accordion-section <# if ( ! data.description ) { #> cannot-expand<# } #>">
+			<button type="button" class="customize-panel-back" tabindex="-1">
+				<span class="screen-reader-text">
+					Back				</span>
+			</button>
+			<div class="accordion-section-title">
+				<span class="preview-notice">
+					You are customizing <strong class="panel-title">{{ data.title }}</strong>				</span>
+				<button type="button" class="customize-help-toggle dashicons dashicons-editor-help" aria-expanded="false">
+					<span class="screen-reader-text">
+						Help					</span>
+				</button>
+				<button type="button" class="customize-screen-options-toggle" aria-expanded="false">
+					<span class="screen-reader-text">
+						Menu Options					</span>
+				</button>
+			</div>
+			<# if ( data.description ) { #>
+			<div class="description customize-panel-description">{{{ data.description }}}</div>
+			<# } #>
+			<div id="screen-options-wrap">
+				
+<form id='adv-settings' method='post'>
+		<fieldset class="metabox-prefs">
+		<legend>Show advanced menu properties</legend>
+		%menu_columns%		</fieldset>
+		
+<input type="hidden" id="screenoptionnonce" name="screenoptionnonce" value="%menu_nonce%" />
+</form>
+			</div>
+		</li>
+				<li class="customize-control-title customize-section-title-nav_menus-heading">Menus</li>
+				</script>
+		<script type="text/html" id="tmpl-customize-panel-nav_menus">
+					<li id="accordion-panel-{{ data.id }}" class="accordion-section control-section control-panel control-panel-{{ data.type }}">
+			<h3 class="accordion-section-title">
+				<button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="{{ data.id }}-content">
+					{{ data.title }}
+				</button>
+			</h3>
+			<ul class="accordion-sub-container control-panel-content" id="{{ data.id }}-content"></ul>
+		</li>
+				</script>
 				<script type="text/html" id="tmpl-customize-section-default">
 					<li id="accordion-section-{{ data.id }}" class="accordion-section control-section control-section-{{ data.type }}">
 			<h3 class="accordion-section-title">
@@ -969,6 +1013,133 @@
 			<# } #>
 		</div>
 				</script>
+				<script type="text/html" id="tmpl-customize-control-nav_menu-content">
+					<p class="new-menu-item-invitation">
+			Time to add some links! Click &#8220;Add Items&#8221; to start putting pages, categories, and custom links in your menu. Add as many things as you would like.		</p>
+		<div class="customize-control-nav_menu-buttons">
+			<button type="button" class="button-link reorder-toggle" aria-label="Reorder menu items" aria-describedby="reorder-items-desc-{{ data.menu_id }}">
+				<span class="reorder">Reorder</span>
+				<span class="reorder-done">Done</span>
+			</button>
+			<button type="button" class="button add-new-menu-item" aria-label="Add or remove menu items" aria-expanded="false" aria-controls="available-menu-items">
+				Add Items			</button>
+		</div>
+		<p class="screen-reader-text" id="reorder-items-desc-{{ data.menu_id }}">
+			When in reorder mode, additional controls to reorder menu items will be available in the items list above.		</p>
+				</script>
+				<script type="text/html" id="tmpl-customize-control-nav_menu_name-content">
+					<label>
+			<# if ( data.label ) { #>
+				<span class="customize-control-title">{{ data.label }}</span>
+			<# } #>
+			<input type="text" class="menu-name-field live-update-section-title"
+				<# if ( data.description ) { #>
+					aria-describedby="{{ data.section }}-description"
+				<# } #>
+				/>
+		</label>
+		<# if ( data.description ) { #>
+			<p id="{{ data.section }}-description">{{ data.description }}</p>
+		<# } #>
+				</script>
+				<script type="text/html" id="tmpl-customize-control-nav_menu_locations-content">
+					%menu_locations%</script>
+				<script type="text/html" id="tmpl-customize-control-nav_menu_auto_add-content">
+					<# var elementId = _.uniqueId( 'customize-nav-menu-auto-add-control-' ); #>
+		<span class="customize-control-title">Menu Options</span>
+		<span class="customize-inside-control-row">
+			<input id="{{ elementId }}" type="checkbox" class="auto_add" />
+			<label for="{{ elementId }}">
+				Automatically add new top-level pages to this menu			</label>
+		</span>
+				</script>
+				<script type="text/html" id="tmpl-customize-control-nav_menu_item-content">
+					<div class="menu-item-bar">
+			<div class="menu-item-handle">
+				<span class="item-type" aria-hidden="true">{{ data.item_type_label }}</span>
+				<span class="item-title" aria-hidden="true">
+					<span class="spinner"></span>
+					<span class="menu-item-title<# if ( ! data.title && ! data.original_title ) { #> no-title<# } #>">{{ data.title || data.original_title || wp.customize.Menus.data.l10n.untitled }}</span>
+					<# if ( 0 === data.depth ) { #>
+						<span class="is-submenu" style="display: none;">sub item</span>
+					<# } else { #>
+						<span class="is-submenu">sub item</span>
+					<# } #>
+				</span>
+				<span class="item-controls">
+					<button type="button" class="button-link item-edit" aria-expanded="false"><span class="screen-reader-text">
+					<# if ( 0 === data.depth ) { #>
+						Edit {{ data.title || data.original_title || wp.customize.Menus.data.l10n.untitled }} ({{ data.item_type_label }}, 0 of 0)					<# } else if ( 1 === data.depth ) { #>
+						Edit {{ data.title || data.original_title || wp.customize.Menus.data.l10n.untitled }} ({{ data.item_type_label }}, sub-item 0 of 0 under )					<# } else { #>
+						Edit {{ data.title || data.original_title || wp.customize.Menus.data.l10n.untitled }} ({{ data.item_type_label }}, sub-item 0 of 0 under , level {{data.depth}})					<# } #>
+					</span><span class="toggle-indicator" aria-hidden="true"></span></button>
+					<button type="button" class="button-link item-delete submitdelete deletion"><span class="screen-reader-text">
+					Remove Menu Item: {{ data.title || data.original_title || wp.customize.Menus.data.l10n.untitled }} ({{ data.item_type_label }})					</span></button>
+				</span>
+			</div>
+		</div>
+
+		<div class="menu-item-settings" id="menu-item-settings-{{ data.menu_item_id }}">
+			<# if ( 'custom' === data.item_type ) { #>
+			<p class="field-url description description-thin">
+				<label for="edit-menu-item-url-{{ data.menu_item_id }}">
+					URL<br />
+					<input class="widefat code edit-menu-item-url" type="text" id="edit-menu-item-url-{{ data.menu_item_id }}" name="menu-item-url" />
+				</label>
+			</p>
+		<# } #>
+			<p class="description description-thin">
+				<label for="edit-menu-item-title-{{ data.menu_item_id }}">
+					Navigation Label<br />
+					<input type="text" id="edit-menu-item-title-{{ data.menu_item_id }}" placeholder="{{ data.original_title }}" class="widefat edit-menu-item-title" name="menu-item-title" />
+				</label>
+			</p>
+			<p class="field-link-target description description-thin">
+				<label for="edit-menu-item-target-{{ data.menu_item_id }}">
+					<input type="checkbox" id="edit-menu-item-target-{{ data.menu_item_id }}" class="edit-menu-item-target" value="_blank" name="menu-item-target" />
+					Open link in a new tab				</label>
+			</p>
+			<p class="field-title-attribute field-attr-title description description-thin">
+				<label for="edit-menu-item-attr-title-{{ data.menu_item_id }}">
+					Title Attribute<br />
+					<input type="text" id="edit-menu-item-attr-title-{{ data.menu_item_id }}" class="widefat edit-menu-item-attr-title" name="menu-item-attr-title" />
+				</label>
+			</p>
+			<p class="field-css-classes description description-thin">
+				<label for="edit-menu-item-classes-{{ data.menu_item_id }}">
+					CSS Classes<br />
+					<input type="text" id="edit-menu-item-classes-{{ data.menu_item_id }}" class="widefat code edit-menu-item-classes" name="menu-item-classes" />
+				</label>
+			</p>
+			<p class="field-xfn description description-thin">
+				<label for="edit-menu-item-xfn-{{ data.menu_item_id }}">
+					Link Relationship (XFN)<br />
+					<input type="text" id="edit-menu-item-xfn-{{ data.menu_item_id }}" class="widefat code edit-menu-item-xfn" name="menu-item-xfn" />
+				</label>
+			</p>
+			<p class="field-description description description-thin">
+				<label for="edit-menu-item-description-{{ data.menu_item_id }}">
+					Description<br />
+					<textarea id="edit-menu-item-description-{{ data.menu_item_id }}" class="widefat edit-menu-item-description" rows="3" cols="20" name="menu-item-description">{{ data.description }}</textarea>
+					<span class="description">The description will be displayed in the menu if the active theme supports it.</span>
+				</label>
+			</p>
+
+			
+			<div class="menu-item-actions description-thin submitbox">
+				<# if ( ( 'post_type' === data.item_type || 'taxonomy' === data.item_type ) && '' !== data.original_title ) { #>
+				<p class="link-to-original">
+					Original: <a class="original-link" href="{{ data.url }}">{{ data.original_title }}</a>				</p>
+				<# } #>
+
+				<button type="button" class="button-link button-link-delete item-delete submitdelete deletion">Remove</button>
+				<span class="spinner"></span>
+			</div>
+			<input type="hidden" name="menu-item-db-id[{{ data.menu_item_id }}]" class="menu-item-data-db-id" value="{{ data.menu_item_id }}" />
+			<input type="hidden" name="menu-item-parent-id[{{ data.menu_item_id }}]" class="menu-item-data-parent-id" value="{{ data.parent }}" />
+		</div><!-- .menu-item-settings-->
+		<ul class="menu-item-transport"></ul>
+				</script>
 		
 		<script type="text/html" id="tmpl-customize-control-default-content">
 			<#
@@ -1198,6 +1369,106 @@
 				</span>
 			<# } ); #>
 		</script>
+				<script type="text/html" id="tmpl-available-menu-item">
+			<li id="menu-item-tpl-{{ data.id }}" class="menu-item-tpl" data-menu-item-id="{{ data.id }}">
+				<div class="menu-item-bar">
+					<div class="menu-item-handle">
+						<span class="item-type" aria-hidden="true">{{ data.type_label }}</span>
+						<span class="item-title" aria-hidden="true">
+							<span class="menu-item-title<# if ( ! data.title ) { #> no-title<# } #>">{{ data.title || wp.customize.Menus.data.l10n.untitled }}</span>
+						</span>
+						<button type="button" class="button-link item-add">
+							<span class="screen-reader-text">
+							Add to menu: {{ data.title || wp.customize.Menus.data.l10n.untitled }} ({{ data.type_label }})							</span>
+						</button>
+					</div>
+				</div>
+			</li>
+		</script>
+
+		<script type="text/html" id="tmpl-menu-item-reorder-nav">
+			<div class="menu-item-reorder-nav">
+				<button type="button" class="menus-move-up">Move up</button><button type="button" class="menus-move-down">Move down</button><button type="button" class="menus-move-left">Move one level up</button><button type="button" class="menus-move-right">Move one level down</button>			</div>
+		</script>
+
+		<script type="text/html" id="tmpl-nav-menu-delete-button">
+			<div class="menu-delete-item">
+				<button type="button" class="button-link button-link-delete">
+					Delete Menu				</button>
+			</div>
+		</script>
+
+		<script type="text/html" id="tmpl-nav-menu-submit-new-button">
+			<p id="customize-new-menu-submit-description">Click &#8220;Next&#8221; to start adding links to your new menu.</p>
+			<button id="customize-new-menu-submit" type="button" class="button" aria-describedby="customize-new-menu-submit-description">Next</button>
+		</script>
+
+		<script type="text/html" id="tmpl-nav-menu-locations-header">
+			<span class="customize-control-title customize-section-title-menu_locations-heading">{{ data.l10n.locationsTitle }}</span>
+			<p class="customize-control-description customize-section-title-menu_locations-description">{{ data.l10n.locationsDescription }}</p>
+		</script>
+
+		<script type="text/html" id="tmpl-nav-menu-create-menu-section-title">
+			<p class="add-new-menu-notice">
+				It does not look like your site has any menus yet. Want to build one? Click the button to start.			</p>
+			<p class="add-new-menu-notice">
+				You&#8217;ll create a menu, assign it a location, and add menu items like links to pages and categories. If your theme has multiple menu areas, you might need to create more than one.			</p>
+			<h3>
+				<button type="button" class="button customize-add-menu-button">
+					Create New Menu				</button>
+			</h3>
+		</script>
+				<div id="available-menu-items" class="accordion-container">
+			<div class="customize-section-title">
+				<button type="button" class="customize-section-back" tabindex="-1">
+					<span class="screen-reader-text">
+						Back					</span>
+				</button>
+				<h3>
+					<span class="customize-action">
+						Customizing &#9656; Menus					</span>
+					Add Menu Items				</h3>
+			</div>
+			<div id="available-menu-items-search" class="accordion-section cannot-expand">
+				<div class="accordion-section-title">
+					<label for="menu-items-search">Search Menu Items</label>
+					<input type="text" id="menu-items-search" aria-describedby="menu-items-search-desc" />
+					<p class="screen-reader-text" id="menu-items-search-desc">
+						The search results will be updated as you type.					</p>
+					<span class="spinner"></span>
+					<div class="search-icon" aria-hidden="true"></div>
+					<button type="button" class="clear-results"><span class="screen-reader-text">
+						Clear Results					</span></button>
+				</div>
+				<ul class="accordion-section-content available-menu-items-list" data-type="search"></ul>
+			</div>
+					<div id="new-custom-menu-item" class="accordion-section">
+			<h4 class="accordion-section-title">
+				<button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="new-custom-menu-item-content">
+					Custom Links					<span class="toggle-indicator" aria-hidden="true"></span>
+				</button>
+			</h4>
+			<div class="accordion-section-content customlinkdiv" id="new-custom-menu-item-content">
+				<input type="hidden" value="custom" id="custom-menu-item-type" name="menu-item[-1][menu-item-type]" />
+				<p id="menu-item-url-wrap" class="wp-clearfix">
+					<label class="howto" for="custom-menu-item-url">URL</label>
+					<input id="custom-menu-item-url" name="menu-item[-1][menu-item-url]" type="text" class="code menu-item-textbox" placeholder="https://">
+					<span id="custom-url-error" class="error-message" style="display: none;">Please provide a valid link.</span>
+				</p>
+				<p id="menu-item-name-wrap" class="wp-clearfix">
+					<label class="howto" for="custom-menu-item-name">Link Text</label>
+					<input id="custom-menu-item-name" name="menu-item[-1][menu-item-title]" type="text" class="regular-text menu-item-textbox">
+					<span id="custom-name-error" class="error-message" style="display: none;">The link text cannot be empty.</span>
+				</p>
+				<p class="button-controls">
+					<span class="add-to-menu">
+						<input type="submit" class="button submit-add-to-menu right" value="Add to Menu" name="add-custom-menu-item" id="custom-menu-item-submit">
+						<span class="spinner"></span>
+					</span>
+				</p>
+			</div>
+		</div>
+%menu_items%				</div><!-- #available-menu-items -->
 			<script type="text/html" id="tmpl-customize-themes-details-view">
 		<div class="theme-backdrop"></div>
 		<div class="theme-wrap wp-clearfix" role="document">

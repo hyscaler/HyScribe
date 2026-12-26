@@ -3826,6 +3826,12 @@ pub(crate) fn customize_register() {
     tokio::task::block_in_place(|| hooks::do_action("customize_register", &[]));
 }
 
+/// `customize_preview_init`, once the preview's values apply (ADR 0037); it
+/// has no argument, as [`customize_register`]'s.
+pub(crate) fn customize_preview_init() {
+    tokio::task::block_in_place(|| hooks::do_action("customize_preview_init", &[]));
+}
+
 /// `running`'s request as the dispatcher of the hooks fired within it.
 pub(crate) fn dispatch(running: &Running) -> Arc<dyn Dispatch> {
     running.request.clone()

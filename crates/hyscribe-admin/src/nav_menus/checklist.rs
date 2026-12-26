@@ -470,7 +470,7 @@ fn term_item(site: &dyn MenusSite, term: &Term, taxonomy: &str) -> Item {
 }
 
 /// `WP_Query`'s `s` of published posts, as a logged in user searches.
-fn search(searched: &[u8]) -> PostQuery {
+pub(super) fn search(searched: &[u8]) -> PostQuery {
     let searched = text(searched);
     PostQuery {
         search: search_terms(&searched),

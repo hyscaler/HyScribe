@@ -24,10 +24,13 @@ use crate::page::{
 use crate::posts::{Answer, PostsSite};
 use crate::text;
 
+mod customize;
+pub use customize::{Customized, Form, Shelf, customized, form_in_customizer, registered};
+
 const INACTIVE: &[u8] = b"wp_inactive_widgets";
 /// What `wp_enqueue_media()` and `wp_enqueue_editor()` enqueue once the
 /// head is printed.
-const LATE_SCRIPTS: [&str; 7] = [
+pub(crate) const LATE_SCRIPTS: [&str; 7] = [
     "mce-view",
     "image-edit",
     "quicktags",
@@ -234,10 +237,9 @@ struct Listed {
 
 /// `$wp_registered_widgets`, the extensions' after core's; `None` as for
 /// [`registered_widgets`].
-fn all_widgets(site: &dyn WidgetsSite) -> Option<Vec<Listed>> {
-    let option = |name: &str| site.option(name);
+fn all_widgets(option: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<Listed>> {
     let mut all = Vec::new();
-    for widget in registered_widgets(&option)? {
+    for widget in registered_widgets(option)? {
         all.push(Listed {
             id: widget.id,
             base: widget.base.into(),
@@ -250,7 +252,7 @@ fn all_widgets(site: &dyn WidgetsSite) -> Option<Vec<Listed>> {
         // A widget never saved has no option yet, which PHP would store.
         let stored = option(&format!("widget_{base}")).is_some();
         let settings = match stored {
-            true => widget_settings(&option, &base)?,
+            true => widget_settings(option, &base)?,
             false => Vec::new(),
         };
         let numbered = settings
@@ -271,6 +273,22 @@ fn all_widgets(site: &dyn WidgetsSite) -> Option<Vec<Listed>> {
         }));
     }
     Some(all)
+}
+
+/// The class and number of each widget registered over the options `option`
+/// reads, and whether it only stands for a class without an instance; `None`
+/// as for [`registered_widgets`].
+pub fn registered_ids(
+    option: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Option<Vec<((String, String), bool)>> {
+    let all = all_widgets(option)?.into_iter();
+    let ids = all.map(|widget| {
+        (
+            (widget.base, text(&widget.number)),
+            widget.instance.is_none(),
+        )
+    });
+    Some(ids.collect())
 }
 
 /// A sidebar as the screen lists it.
@@ -294,8 +312,7 @@ struct Widgets {
 
 /// `wp_get_sidebars_widgets()` in the admin; `None` for a value that is
 /// not an array of lists.
-fn sidebars_widgets(site: &dyn WidgetsSite) -> Option<Vec<(Key, Value)>> {
-    let stored = site.option("sidebars_widgets");
+fn sidebars_widgets(stored: Option<Vec<u8>>) -> Option<Vec<(Key, Value)>> {
     let stored = match stored.as_deref().map(maybe_unserialize) {
         None => Vec::new(),
         Some(Maybe::Value(Value::Array(stored))) => stored,
@@ -317,8 +334,9 @@ impl Widgets {
     /// The widgets of `site`; `None` where the screen would store them and
     /// has not.
     fn of(site: &dyn WidgetsSite) -> Option<Widgets> {
-        let registered = all_widgets(site)?;
-        let stored = sidebars_widgets(site)?;
+        let option = |name: &str| site.option(name);
+        let registered = all_widgets(&option)?;
+        let stored = sidebars_widgets(option("sidebars_widgets"))?;
         let mut areas: Vec<Area> = site.sidebars().into_iter().map(area).collect();
         let mut current = stored.clone();
         if current.is_empty() {
@@ -516,42 +534,36 @@ pub fn saved_form(
     form(site, base, number, instance, rich)
 }
 
-/// The widgets' form controls and the scripts their classes enqueue.
-fn page(
-    site: &dyn WidgetsSite,
-    request: &Request,
-    content: &str,
-    accessible: bool,
-) -> Option<String> {
-    let profile = crate::admin_bar::BarSite::admin_url(site, "profile.php");
-    let custom_html = HELP_CUSTOM_HTML.replace("%profile%", &profile);
-    let help = [
-        HelpTab {
-            id: "overview",
-            title: "Overview",
-            content: HELP_OVERVIEW,
-        },
-        HelpTab {
-            id: "removing-reusing",
-            title: "Removing and Reusing",
-            content: HELP_REMOVING,
-        },
-        HelpTab {
-            id: "missing-widgets",
-            title: "Missing Widgets",
-            content: HELP_MISSING,
-        },
-        HelpTab {
-            id: "custom_html_widget",
-            title: "Custom HTML Widget",
-            content: &custom_html,
-        },
-    ];
+/// The scripts the widget classes enqueue for their forms, past the media
+/// library's.
+pub(crate) const FORM_SCRIPTS: [&str; 10] = [
+    "media-audio-widget",
+    "media-image-widget",
+    "media-gallery-widget",
+    "media-video-widget",
+    "text-widgets",
+    "code-editor",
+    "htmlhint",
+    "csslint",
+    "htmlhint-kses",
+    "custom-html-widgets",
+];
+/// The stylesheets they enqueue once the head is printed.
+pub(crate) const FORM_STYLES: [&str; 3] = ["editor-buttons", "wp-codemirror", "code-editor"];
+
+/// What the widgets' forms add to a page beside their scripts.
+pub(crate) struct Needs {
+    /// The inline scripts after some of them.
+    pub(crate) after: Vec<(&'static str, String)>,
+    /// The editors' and the classes' templates, printed after the scripts.
+    pub(crate) footer: String,
+}
+
+pub(crate) fn needs(site: &dyn PostsSite, browser: &Browser) -> Needs {
     let upload = crate::admin_bar::BarSite::admin_url(site, "upload.php");
-    let (media_templates, media_data) = enqueue_media(site, request.browser, None);
     let site_url = crate::assets::Urls::site_url(site);
     let settings = CODE_EDITOR.replace("%site_url%", &site_url);
-    let mut after: Vec<(&str, String)> = MEDIA_AFTER
+    let mut after: Vec<(&'static str, String)> = MEDIA_AFTER
         .iter()
         .map(|(handle, script)| (*handle, script.replace("%upload%", &upload)))
         .collect();
@@ -589,9 +601,45 @@ fn page(
             ),
         ],
     );
-    let rich = crate::editor::form::rich_editing(site, request.browser);
+    let rich = crate::editor::form::rich_editing(site, browser);
     let editor = crate::editor::page::default_editor(rich).replace("%site_url%", &site_url);
     let footer = format!("{editor}{}{templates}", crate::comments::link_dialog(site));
+    Needs { after, footer }
+}
+
+/// The widgets' form controls and the scripts their classes enqueue.
+fn page(
+    site: &dyn WidgetsSite,
+    request: &Request,
+    content: &str,
+    accessible: bool,
+) -> Option<String> {
+    let profile = crate::admin_bar::BarSite::admin_url(site, "profile.php");
+    let custom_html = HELP_CUSTOM_HTML.replace("%profile%", &profile);
+    let help = [
+        HelpTab {
+            id: "overview",
+            title: "Overview",
+            content: HELP_OVERVIEW,
+        },
+        HelpTab {
+            id: "removing-reusing",
+            title: "Removing and Reusing",
+            content: HELP_REMOVING,
+        },
+        HelpTab {
+            id: "missing-widgets",
+            title: "Missing Widgets",
+            content: HELP_MISSING,
+        },
+        HelpTab {
+            id: "custom_html_widget",
+            title: "Custom HTML Widget",
+            content: &custom_html,
+        },
+    ];
+    let (media_templates, media_data) = enqueue_media(site, request.browser, None);
+    let needs = needs(site, request.browser);
     let mut scripts = Vec::new();
     if !accessible {
         scripts.push("admin-widgets");
@@ -599,22 +647,10 @@ fn page(
             scripts.push("jquery-touch-punch");
         }
     }
-    scripts.extend([
-        MEDIA_SCRIPTS[0],
-        MEDIA_SCRIPTS[1],
-        "media-audio-widget",
-        "media-image-widget",
-        "media-gallery-widget",
-        "media-video-widget",
-        "text-widgets",
-        "code-editor",
-        "htmlhint",
-        "csslint",
-        "htmlhint-kses",
-        "custom-html-widgets",
-    ]);
+    scripts.extend(&MEDIA_SCRIPTS[..2]);
+    scripts.extend(FORM_SCRIPTS);
     let mut styles = MEDIA_STYLES.to_vec();
-    styles.extend(["editor-buttons", "wp-codemirror", "code-editor"]);
+    styles.extend(FORM_STYLES);
     let page = Page {
         screen: Screen {
             pagenow: "widgets.php",
@@ -633,11 +669,11 @@ fn page(
         scripts: &scripts,
         late_scripts: &LATE_SCRIPTS,
         script_data: &media_data,
-        script_after: &after,
+        script_after: &needs.after,
         late_styles: &styles,
         admin_head: "",
         admin_footer: &media_templates,
-        footer_scripts: &footer,
+        footer_scripts: &needs.footer,
         content,
         canonical: request.canonical,
         origin: request.origin,
@@ -695,8 +731,11 @@ fn screen(
         widgets,
         uri: request.uri,
         rich,
+        wrap: WRAP,
     };
-    out.push_str(&controls.available(counter));
+    for (_, control) in controls.available(counter) {
+        out.push_str(&control);
+    }
     out.push_str("\t\t\t</div>\n\t\t\t<br class='clear' />\n\t\t</div>\n\t\t<br class=\"clear\" />\n\t</div>\n\n");
     let left = |area: &&Area| {
         let orphan = area.id.to_php_string().starts_with(b"orphaned_widgets");
@@ -771,7 +810,18 @@ struct Controls<'a> {
     uri: &'a str,
     /// `user_can_richedit()`.
     rich: bool,
+    /// What `wp_widget_control()` prints before the form and its content,
+    /// and after each.
+    wrap: [&'static str; 4],
 }
+
+/// The markup around a widget's form on the screen.
+const WRAP: [&str; 4] = [
+    "<form method=\"post\">",
+    "\t<div class=\"widget-content\">",
+    "\t</div>",
+    "</form>",
+];
 
 /// How a widget's control is shown.
 enum Shown<'a> {
@@ -779,26 +829,29 @@ enum Shown<'a> {
     Template(String),
     /// In `sidebar`, at `key` of its list.
     Placed(&'a Key, Key),
+    /// In a control of the Customizer, which names no sidebar.
+    Customized,
 }
 
 impl Controls<'_> {
     /// `wp_list_widgets()`: one widget of each class, by name; a class's
     /// template has no instance, so its form is always printed.
-    fn available(&self, counter: &mut usize) -> String {
+    fn available(&self, counter: &mut usize) -> Vec<(&Listed, String)> {
         let name = |widget: &Listed| Kind::of(&widget.base).map(|kind| kind.name);
         let named = self.widgets.registered.iter();
         let named = named.map(|widget| (name(widget).unwrap_or_default(), widget));
         let mut sorted: Vec<(String, &Listed)> = named.collect();
         sorted.sort_by(|(a, _), (b, _)| strnatcasecmp(a.as_bytes(), b.as_bytes()));
         let mut done: Vec<&str> = Vec::new();
-        let mut out = String::new();
+        let mut out = Vec::new();
         for (_, widget) in sorted {
             if done.contains(&widget.base.as_str()) {
                 continue;
             }
             done.push(&widget.base);
             let shown = Shown::Template(self.next_number(&widget.base));
-            out.push_str(&self.control(widget, &shown, counter).unwrap_or_default());
+            let control = self.control(widget, &shown, counter);
+            out.push((widget, control.unwrap_or_default()));
         }
         out
     }
@@ -869,9 +922,19 @@ impl Controls<'_> {
                 "",
                 "",
             ),
+            Shown::Customized => (
+                text(&widget.id),
+                vec![("editwidget", text(&widget.id)), ("key", "-1".into())],
+                "",
+                "",
+            ),
         };
+        let [before, before_content, after_content, after] = self.wrap;
         let (number, instance) = form_of(widget, matches!(shown, Shown::Template(_)));
-        let form = form(self.site, &widget.base, &number, &instance, self.rich)?;
+        let mut form = form(self.site, &widget.base, &number, &instance, self.rich)?;
+        if self.wrap == customize::WRAP {
+            form = form_in_customizer(self.site, &widget.base, &instance, form);
+        }
         let args: Vec<(&[u8], Option<&[u8]>)> = query
             .iter()
             .map(|(name, value)| (name.as_bytes(), Some(value.as_bytes())))
@@ -881,7 +944,7 @@ impl Controls<'_> {
         let (width, height) = kind.size;
         let widget_number = instance_number(widget);
         Some(format!(
-            "<div id='widget-{counter}_{id}' class='widget'>\t<div class=\"widget-top\">\n\t<div class=\"widget-title-action\">\n\t\t<button type=\"button\" class=\"widget-action hide-if-no-js\" aria-expanded=\"false\">\n\t\t\t<span class=\"screen-reader-text edit\">\n\t\t\t\tEdit widget: {title}\t\t\t</span>\n\t\t\t<span class=\"screen-reader-text add\">\n\t\t\t\tAdd widget: {title}\t\t\t</span>\n\t\t\t<span class=\"toggle-indicator\" aria-hidden=\"true\"></span>\n\t\t</button>\n\t\t<a class=\"widget-control-edit hide-if-js\" href=\"{href}\">\n\t\t\t<span class=\"edit\">Edit</span>\n\t\t\t<span class=\"add\">Add</span>\n\t\t\t<span class=\"screen-reader-text\">{title}</span>\n\t\t</a>\n\t</div>\n\t<div class=\"widget-title\"><h3>{title}<span class=\"in-widget-title\"></span></h3></div>\n\t</div>\n\n\t<div class=\"widget-inside\">\n\t<form method=\"post\">\t<div class=\"widget-content\">\t{form}\t</div>\t<input type=\"hidden\" name=\"widget-id\" class=\"widget-id\" value=\"{id}\" />\n\t<input type=\"hidden\" name=\"id_base\" class=\"id_base\" value=\"{base}\" />\n\t<input type=\"hidden\" name=\"widget-width\" class=\"widget-width\" value=\"{width}\" />\n\t<input type=\"hidden\" name=\"widget-height\" class=\"widget-height\" value=\"{height}\" />\n\t<input type=\"hidden\" name=\"widget_number\" class=\"widget_number\" value=\"{widget_number}\" />\n\t<input type=\"hidden\" name=\"multi_number\" class=\"multi_number\" value=\"{multi}\" />\n\t<input type=\"hidden\" name=\"add_new\" class=\"add_new\" value=\"{add}\" />\n\n\t<div class=\"widget-control-actions\">\n\t\t<div class=\"alignleft\">\n\t\t\t<button type=\"button\" class=\"button-link button-link-delete widget-control-remove\">Delete</button>\n\t\t\t<span class=\"widget-control-close-wrapper\">\n\t\t\t\t| <button type=\"button\" class=\"button-link widget-control-close\">Done</button>\n\t\t\t</span>\n\t\t</div>\n\t\t<div class=\"alignright\">\n\t\t\t<input type=\"submit\" name=\"savewidget\" id=\"widget-{id}-savewidget\" class=\"button button-primary widget-control-save right\" value=\"Save\"  />\t\t\t<span class=\"spinner\"></span>\n\t\t</div>\n\t</div>\n\t</form>\t</div>\n\n\t<div class=\"widget-description\">\n\t{}\n\t</div>\n\t</div>",
+            "<div id='widget-{counter}_{id}' class='widget'>\t<div class=\"widget-top\">\n\t<div class=\"widget-title-action\">\n\t\t<button type=\"button\" class=\"widget-action hide-if-no-js\" aria-expanded=\"false\">\n\t\t\t<span class=\"screen-reader-text edit\">\n\t\t\t\tEdit widget: {title}\t\t\t</span>\n\t\t\t<span class=\"screen-reader-text add\">\n\t\t\t\tAdd widget: {title}\t\t\t</span>\n\t\t\t<span class=\"toggle-indicator\" aria-hidden=\"true\"></span>\n\t\t</button>\n\t\t<a class=\"widget-control-edit hide-if-js\" href=\"{href}\">\n\t\t\t<span class=\"edit\">Edit</span>\n\t\t\t<span class=\"add\">Add</span>\n\t\t\t<span class=\"screen-reader-text\">{title}</span>\n\t\t</a>\n\t</div>\n\t<div class=\"widget-title\"><h3>{title}<span class=\"in-widget-title\"></span></h3></div>\n\t</div>\n\n\t<div class=\"widget-inside\">\n\t{before}{before_content}\t{form}{after_content}\t<input type=\"hidden\" name=\"widget-id\" class=\"widget-id\" value=\"{id}\" />\n\t<input type=\"hidden\" name=\"id_base\" class=\"id_base\" value=\"{base}\" />\n\t<input type=\"hidden\" name=\"widget-width\" class=\"widget-width\" value=\"{width}\" />\n\t<input type=\"hidden\" name=\"widget-height\" class=\"widget-height\" value=\"{height}\" />\n\t<input type=\"hidden\" name=\"widget_number\" class=\"widget_number\" value=\"{widget_number}\" />\n\t<input type=\"hidden\" name=\"multi_number\" class=\"multi_number\" value=\"{multi}\" />\n\t<input type=\"hidden\" name=\"add_new\" class=\"add_new\" value=\"{add}\" />\n\n\t<div class=\"widget-control-actions\">\n\t\t<div class=\"alignleft\">\n\t\t\t<button type=\"button\" class=\"button-link button-link-delete widget-control-remove\">Delete</button>\n\t\t\t<span class=\"widget-control-close-wrapper\">\n\t\t\t\t| <button type=\"button\" class=\"button-link widget-control-close\">Done</button>\n\t\t\t</span>\n\t\t</div>\n\t\t<div class=\"alignright\">\n\t\t\t<input type=\"submit\" name=\"savewidget\" id=\"widget-{id}-savewidget\" class=\"button button-primary widget-control-save right\" value=\"Save\"  />\t\t\t<span class=\"spinner\"></span>\n\t\t</div>\n\t</div>\n\t{after}\t</div>\n\n\t<div class=\"widget-description\">\n\t{}\n\t</div>\n\t</div>",
             kind.description,
             base = widget.base,
         ))

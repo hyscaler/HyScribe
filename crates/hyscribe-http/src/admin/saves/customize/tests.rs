@@ -18,10 +18,13 @@ use tokio::runtime::Handle;
 
 use super::*;
 use crate::admin::Admin;
+use crate::admin::saves::Handler;
 use crate::admin::saves::tests::{acted, asked, fields};
 use crate::admin::tests::SAVES;
 use crate::extensions::theme::tests::{content_db, with_test_theme};
 use crate::login::LoginReads;
+
+mod widgets;
 
 /// What PHP answered each case, `next_changeset_uuid` masked.
 const ANSWERS: &str = include_str!("../../../../tests/golden/customize-answers.tsv");
@@ -69,6 +72,8 @@ impl Rig {
         let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
         let mut site = crate::Site { running, ..site };
         site.constants.disallow_unfiltered_html = !unfiltered;
+        let salt = |name| (name, hyscribe_config::Secret::new(name));
+        site.salts = ["AUTH_KEY", "AUTH_SALT"].map(salt).to_vec();
         Rig {
             db,
             site,
@@ -85,6 +90,16 @@ impl Rig {
         user: u64,
         post: &[(Key, Value)],
     ) -> Result<Ajax, Error> {
+        self.sent(conn, (save, user), post).await
+    }
+
+    /// [`Rig::send`] to another handler.
+    async fn sent(
+        &self,
+        conn: &mut Connection,
+        (handler, user): (Handler<Ajax>, u64),
+        post: &[(Key, Value)],
+    ) -> Result<Ajax, Error> {
         let reads = LoginReads::new(&self.site, Handle::current(), 0);
         let admin = read(|| {
             let row = reads.reads.wait(self.site.db.user(user)).unwrap();
@@ -96,7 +111,7 @@ impl Rig {
             form: None,
             ..asked("/hs-admin/admin-ajax", &[], post)
         };
-        acted(&self.writer, conn, (save, &admin), &asked).await
+        acted(&self.writer, conn, (handler, &admin), &asked).await
     }
 }
 
@@ -530,6 +545,9 @@ async fn every_draft_save_is_php_s() {
 /// The menus the oracle's cases start from.
 const MENUS: &str = include_str!("../../../../../../reference/writes/customize-menus.sql");
 
+/// The posts made for the menus of a changeset.
+const CREATED: &str = include_str!("../../../../../../reference/writes/customize-created.sql");
+
 /// The test theme registers the locations `primary` and `footer`.
 const LOCATIONS: &str = "INSERT INTO wp_options (option_name, option_value, autoload) \
     VALUES ('ext_note', 'menus', 'on');";
@@ -644,19 +662,45 @@ const MENU_CASES: &[(&str, u32, &str)] = &[
         228,
         r#"{"nav_menu_item[-1]":{"type":"custom","title":"Orphan","url":"http://example.test/orphan","nav_menu_term_id":0,"position":1}}"#,
     ),
+    (
+        "created",
+        231,
+        r#"{"nav_menus_created_posts":[8101,8102,8103,8104,2,999999],"nav_menu_item[-1]":{"type":"post_type","object":"page","object_id":8101,"title":"Sample page","nav_menu_term_id":802,"position":2}}"#,
+    ),
+    (
+        "created-draft",
+        232,
+        r#"{"nav_menus_created_posts":[8101,8103,2,999999]}"#,
+    ),
+    (
+        "created-auto",
+        233,
+        r#"{"nav_menus_created_posts":[8101,8103,2]}"#,
+    ),
+    ("created-trash", 234, "[]"),
 ];
+
+/// A site of its own database whose theme has the recordings' locations.
+async fn menus_rig() -> Rig {
+    let rig = Rig::new(LOCATIONS).await;
+    let running = rig.site.running.clone().unwrap();
+    running.theme.read_from(&Arc::new(rig.site.clone()));
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
+    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    rig
+}
 
 /// The Menus panel's settings saved as PHP saves them: the locations, the
 /// menus and their items, new ones by their placeholder IDs.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_menu_save_is_php_s() {
     let _saves = SAVES.lock().await;
-    let rig = Rig::new(LOCATIONS).await;
-    let running = rig.site.running.clone().unwrap();
-    running.theme.read_from(&Arc::new(rig.site.clone()));
-    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
-    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    let mut rig = menus_rig().await;
     for (name, n, values) in MENU_CASES {
+        let created = name.starts_with("created");
+        if created {
+            rig = menus_rig().await;
+        }
         let case = format!("customize-menus-{name}");
         let values = hyscribe_phpser::json_decode(values.as_bytes()).unwrap();
         let data = values.as_array().unwrap().iter().map(|(id, value)| {
@@ -664,11 +708,18 @@ async fn every_menu_save_is_php_s() {
             (id.clone(), params)
         });
         let data = json_encode(&Value::Array(data.collect())).unwrap();
-        let status = if *name == "draft" { "draft" } else { "publish" };
+        let status = match *name {
+            "draft" | "created-draft" => Some("draft"),
+            "created-auto" => None,
+            _ => Some("publish"),
+        };
         let data = String::from_utf8(data).unwrap();
-        let post = saving(*n, Some(status), &data, &[]);
+        let post = saving(*n, status, &data, &[]);
         let setup = async |conn: &mut Connection| {
             conn.execute(sqlx::raw_sql(MENUS)).await.unwrap();
+            if created {
+                conn.execute(sqlx::raw_sql(CREATED)).await.unwrap();
+            }
             Ok(())
         };
         let action = async |conn: &mut Connection, ()| {
@@ -677,7 +728,47 @@ async fn every_menu_save_is_php_s() {
             assert_eq!(without_ids(&sent), php_answer(&case), "{case}");
             Ok(())
         };
-        let report = check_writes(&rig.db, &case, setup, action).await;
+        // The check of these posts reads what is committed, as an earlier
+        // request left it.
+        let report = match created {
+            true => check_writes_after_kept(&rig.db, &case, setup, action).await,
+            false => check_writes(&rig.db, &case, setup, action).await,
+        };
+        report.unwrap_or_else(|err| panic!("{case}: {err}"));
+    }
+}
+
+/// The posts the panel makes for a changeset's menus.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_made_for_a_menu_is_php_s() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    for (name, n, title) in [
+        ("page", 235, "New & <i>page</i> \\ it's"),
+        ("post", 236, "Post"),
+    ] {
+        let params = object(vec![
+            ("post_type", Value::String(name.into())),
+            ("post_title", Value::String(title.into())),
+        ]);
+        let params = (Key::String(b"params".to_vec()), Value::Array(params));
+        let uuid = field("customize_changeset_uuid", &uuid(n));
+        let post = [uuid, params];
+        let action = async |conn: &mut Connection, ()| {
+            let sent = rig.sent(conn, (create_post, 1), &post).await;
+            let Ok(Ajax::Json(sent)) = sent else {
+                return Err(format!("{:?}", sent.err()));
+            };
+            let query = if name == "page" { "page_id" } else { "p" };
+            let id = sent.split("\"post_id\":").nth(1).unwrap();
+            let id = id.split(',').next().unwrap();
+            let end = format!("\\/?{query}={id}\"}}}}");
+            assert!(sent.starts_with("{\"success\":true,"), "{sent}");
+            assert!(sent.ends_with(&end), "{sent}");
+            Ok(())
+        };
+        let case = format!("customize-menus-insert-{name}");
+        let report = check_writes(&rig.db, &case, async |_| Ok(()), action).await;
         report.unwrap_or_else(|err| panic!("{case}: {err}"));
     }
 }
@@ -863,7 +954,7 @@ async fn what_is_not_ported_is_refused_before_it_writes() {
     let cases: Vec<(&str, Post)> = vec![
         ("a schedule", status(40, "future")),
         ("a menu", publishing(42, &one("nav_menu[0]"), &[])),
-        ("a widget", publishing(43, &one("widget_text[2]"), &[])),
+        ("a widget", publishing(43, &one("widget_text"), &[])),
         (
             "Additional CSS of another theme",
             publishing(44, &one("custom_css[other-theme]"), &[]),
@@ -1203,7 +1294,14 @@ async fn core_settings_read_the_site_as_a_save_does() {
     });
     let ctx = context(1, "", "", rig.site.constants);
     let reading = Reading(&admin, &ctx);
-    assert_eq!(reading.option("blogname"), Value::Bool(false));
+    assert_eq!(
+        read(|| reading.option("blogname")),
+        word("HyScribe Default Install")
+    );
+    assert_eq!(
+        read(|| reading.option("no_such_option")),
+        Value::Bool(false)
+    );
     assert!(!reading.supports(&["x"]));
     assert!(!reading.supports(&["custom-units"]));
     let units = hyscribe_ext::ThemeCall::AddSupport("custom-units".into(), Vec::new());
@@ -1225,6 +1323,7 @@ async fn core_settings_read_the_site_as_a_save_does() {
     // A site with no extensions runs none and supports nothing.
     let bare = crate::admin::saves::tests::unread::Unread::default();
     assert!(Acting::running(&bare).is_none());
+    assert!(Acting::wp_hash(&bare, b"data").is_none());
     assert_eq!(bare.theme_support_args("custom-logo"), Value::Bool(false));
 }
 
@@ -1853,4 +1952,78 @@ async fn a_new_menu_goes_where_the_user_may_put_it() {
 /// The number `name` holds in the array `value`.
 fn field_of(value: &Value, name: &str) -> i64 {
     value.get_str(name).map_or(0, Value::to_int)
+}
+
+/// A post made for a menu without a changeset named goes with the one the
+/// manager adopts, or a new one's, and its title keeps the HTML its user may post.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_made_without_a_changeset_goes_with_the_adopted_one() {
+    let _saves = SAVES.lock().await;
+    let params = object(vec![
+        ("post_type", Value::String(b"page".to_vec())),
+        (
+            "post_title",
+            Value::String(b"A <script>1</script> page".to_vec()),
+        ),
+    ]);
+    let post = [(Key::String(b"params".to_vec()), Value::Array(params))];
+    for (unfiltered, held) in [(false, true), (true, false)] {
+        let draft = changeset(240, "draft", 1);
+        let rig = Rig::open(if held { &draft } else { "" }, unfiltered).await;
+        let mut conn = connect(&rig.db).await;
+        let sent = rig.sent(&mut conn, (create_post, 1), &post).await;
+        assert!(matches!(sent, Ok(Ajax::Json(_))));
+        let made = "SELECT p.post_title, m.meta_value FROM wp_posts p \
+            JOIN wp_postmeta m ON m.post_id = p.ID \
+            WHERE m.meta_key = '_customize_changeset_uuid'";
+        let made: Vec<(String, String)> = sqlx::query_as(made).fetch_all(&mut conn).await.unwrap();
+        let [(title, named)] = &made[..] else {
+            panic!("{made:?}");
+        };
+        assert_eq!(title.contains("<script>"), unfiltered, "{title}");
+        assert_eq!(*named == uuid(240), held, "{named}");
+        assert_eq!(named.len(), 36);
+    }
+}
+
+/// The screen and the save agree on what their user may do: post any HTML,
+/// and show a draft made for a menu that is theirs to edit and to publish.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_screen_and_the_save_read_the_same_user() {
+    let _saves = SAVES.lock().await;
+    let posts = "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES \
+            (902, 'wp_capabilities', 'a:1:{s:11:\"contributor\";b:1;}'); \
+        INSERT INTO wp_users (ID, user_login, user_pass, user_nicename, user_email, user_registered, display_name) \
+            VALUES (902, 'cz-drafts', '', 'cz-drafts', 'cz-drafts@example.test', '2026-01-01 00:00:00', 'cz-drafts'); \
+        INSERT INTO wp_posts (ID, post_author, post_status, post_type, post_title, post_content, \
+            post_excerpt, to_ping, pinged, post_content_filtered) VALUES \
+            (811, 901, 'auto-draft', 'post', 'A', '', '', '', '', ''), \
+            (812, 902, 'draft', 'post', 'B', '', '', '', '', ''), \
+            (813, 901, 'publish', 'post', 'C', '', '', '', '', '');";
+    for unfiltered in [true, false] {
+        let rig = Rig::open(posts, unfiltered).await;
+        for (user, may) in [
+            (1, [true, true, false]),
+            (AUTHOR, [true, false, false]),
+            (902, [false, false, false]),
+        ] {
+            let reads = LoginReads::new(&rig.site, Handle::current(), 0);
+            read(|| {
+                let row = reads.reads.wait(rig.site.db.user(user)).unwrap();
+                let admin = Admin::new(&reads, &rig.site, row);
+                let ctx = context(user, "", "", rig.site.constants);
+                let reading = Reading(&admin, &ctx);
+                let both: [&dyn Reads; 2] = [&admin, &reading];
+                for of in both {
+                    assert_eq!(of.unfiltered_html(), unfiltered && user == 1, "{user}");
+                    let made = [811, 812, 813].map(|id| of.created_post(id));
+                    assert_eq!(made, may, "{user}");
+                    let sizes = of.image_sizes();
+                    for size in ["thumbnail", "medium_large", "2048x2048"] {
+                        assert!(sizes.iter().any(|known| known == size), "{sizes:?}");
+                    }
+                }
+            });
+        }
+    }
 }

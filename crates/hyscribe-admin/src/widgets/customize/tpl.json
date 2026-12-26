@@ -1,0 +1,4 @@
+{
+ "widgetReorderNav": "<div class=\"widget-reorder-nav\"><span class=\"move-widget\" tabindex=\"0\">Move to another area&hellip;</span><span class=\"move-widget-down\" tabindex=\"0\">Move down</span><span class=\"move-widget-up\" tabindex=\"0\">Move up</span></div>",
+ "moveWidgetArea": "<div class=\"move-widget-area\">\n\t\t\t\t<p class=\"description\">Select an area to move this widget into:</p>\n\t\t\t\t<ul class=\"widget-area-select\">\n\t\t\t\t\t<% _.each( sidebars, function ( sidebar ){ %>\n\t\t\t\t\t\t<li class=\"\" data-id=\"<%- sidebar.id %>\" tabindex=\"0\">\n\t\t\t\t\t\t\t<div><strong><%- sidebar.name %></strong></div>\n\t\t\t\t\t\t\t<div><%- sidebar.description %></div>\n\t\t\t\t\t\t</li>\n\t\t\t\t\t<% }); %>\n\t\t\t\t</ul>\n\t\t\t\t<div class=\"move-widget-actions\">\n\t\t\t\t\t<button class=\"move-widget-btn button\" type=\"button\">Move</button>\n\t\t\t\t</div>\n\t\t\t</div>"
+}

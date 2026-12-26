@@ -6,12 +6,13 @@
 //! `dynamic_sidebar_params`, `dynamic_sidebar`, `widget_display_callback`)
 //! cross to no extension yet.
 
+use hyscribe_kses::{esc_attr, esc_html};
 use hyscribe_model::Post;
 use hyscribe_model::hooks::{apply_filters, do_action};
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::{Key, Value, json_encode};
 
 use super::{Classic, Scope, Unserved};
-use crate::formatting::{sanitize_title, sprintf, within};
+use crate::formatting::{after_tag_name, sanitize_title, sprintf, within};
 use crate::site::Site;
 use crate::widgets::{Args, Placed, sidebars_widgets};
 
@@ -115,6 +116,9 @@ fn index_of(index: &Value) -> Vec<u8> {
 
 /// What `sidebars_widgets` stores for the sidebar `index`.
 fn stored(site: &dyn Site, index: &[u8]) -> Option<Value> {
+    if let Some(id) = site.previewing().and_then(|page| page.only(index)) {
+        return Some(Value::Array(vec![(Key::Int(0), Value::String(id))]));
+    }
     let key = Key::from_php_string(index.to_vec());
     let all = sidebars_widgets(site);
     all.into_iter()
@@ -123,10 +127,69 @@ fn stored(site: &dyn Site, index: &[u8]) -> Option<Value> {
 }
 
 /// `is_active_sidebar( $index )`.
-pub(super) fn is_active_sidebar(site: &dyn Site, index: &Value) -> bool {
+pub(super) fn is_active_sidebar((site, sidebars): (&dyn Site, &[Sidebar]), index: &Value) -> bool {
     let index = index_of(index);
+    tally(site, sidebars, &index);
     let active = stored(site, &index).is_some_and(|ids| !ids.is_empty());
     apply_filters("is_active_sidebar", active, &[&index])
+}
+
+/// Tells a preview of the sidebar `index`, where it is registered.
+fn tally(site: &dyn Site, sidebars: &[Sidebar], index: &[u8]) {
+    let known = sidebars.iter().any(|sidebar| sidebar.id == index);
+    if let Some(page) = site.previewing().filter(|_| known) {
+        page.sidebar(index);
+    }
+}
+
+/// What the preview refreshes the widgets of one printing of a sidebar by:
+/// `selective_refresh_init()` of `WP_Customize_Widgets`.
+struct Refreshed<'a> {
+    index: &'a [u8],
+    /// `sidebar_instance_number`.
+    number: i64,
+    comments: bool,
+}
+
+impl<'a> Refreshed<'a> {
+    fn new(scope: &Scope<'_>, index: &'a [u8]) -> Option<Refreshed<'a>> {
+        let supported = (scope.supports)("customize-selective-refresh-widgets");
+        let page = scope.site.previewing().filter(|_| supported)?;
+        let (number, comments) = page.begins(index);
+        Some(Refreshed {
+            index,
+            number,
+            comments,
+        })
+    }
+
+    /// The comment at one `end` of the sidebar.
+    fn comment(&self, end: &str) -> String {
+        if !self.comments {
+            return String::new();
+        }
+        let (index, number) = (esc_html(self.index), self.number);
+        format!("\n<!--dynamic_sidebar_{end}:{index}:{number}-->\n")
+    }
+
+    /// `filter_dynamic_sidebar_params()`: the format `before` with the
+    /// attributes the widget `id` is found by.
+    fn before(&self, before: &[u8], id: &[u8]) -> Option<Vec<u8>> {
+        let text = |bytes: &[u8]| Value::String(bytes.to_vec());
+        let context = [
+            ("sidebar_id", text(self.index)),
+            ("sidebar_instance_number", Value::Int(self.number)),
+        ];
+        let context = context.map(|(name, value)| (Key::String(name.into()), value));
+        let context = json_encode(&Value::Array(context.into())).unwrap_or_default();
+        let attributes = format!(
+            "  data-customize-partial-id=\"{}\" data-customize-partial-type=\"widget\" data-customize-partial-placement-context=\"{}\" data-customize-widget-id=\"{}\"",
+            esc_attr(&[b"widget[", id, b"]"].concat()),
+            esc_attr(&context),
+            esc_attr(id)
+        );
+        after_tag_name(before, &attributes.replace('%', "%%"))
+    }
 }
 
 impl Classic {
@@ -152,16 +215,23 @@ impl Classic {
             .and_then(Value::as_array)
             .filter(|ids| !ids.is_empty());
         let (Some(sidebar), Some(ids)) = (sidebar, ids) else {
-            for action in ["dynamic_sidebar_before", "dynamic_sidebar_after"] {
-                do_action(action, &[&index, &false]);
-            }
+            do_action("dynamic_sidebar_before", &[&index, &false]);
+            let refreshed = Refreshed::new(scope, &index);
+            do_action("dynamic_sidebar_after", &[&index, &false]);
+            tally(scope.site, scope.sidebars, &index);
             apply_filters("dynamic_sidebar_has_widgets", false, &[&index]);
-            return Ok(Vec::new());
+            let ends = refreshed
+                .map(|refreshed| refreshed.comment("before") + &refreshed.comment("after"));
+            return Ok(ends.unwrap_or_default().into_bytes());
         };
         let before = sprintf(&sidebar.before_sidebar, &[&sidebar.id, &sidebar.class]);
         let mut out = before.ok_or(Unserved)?;
         do_action("dynamic_sidebar_before", &[&index, &true]);
-        let args = Args {
+        let refreshed = Refreshed::new(scope, &index);
+        if let Some(refreshed) = &refreshed {
+            out.extend(refreshed.comment("before").into_bytes());
+        }
+        let mut args = Args {
             before_widget: sidebar.before_widget.clone(),
             after_widget: sidebar.after_widget.clone(),
             before_title: sidebar.before_title.clone(),
@@ -174,9 +244,18 @@ impl Classic {
         let mut renderer = self.renderer(scope, &post);
         let mut did_one = false;
         for (_, id) in ids {
-            match renderer.sidebar_widget(&id.to_php_string(), &args) {
+            let id = id.to_php_string();
+            let marked = refreshed.as_ref();
+            let marked = marked.and_then(|page| page.before(&sidebar.before_widget, &id));
+            if let Some(marked) = marked {
+                args.before_widget = marked;
+            }
+            match renderer.sidebar_widget(&id, &args) {
                 Placed::Unregistered => {}
                 Placed::Shown(widget) => {
+                    if let Some(page) = scope.site.previewing() {
+                        page.widget(&id);
+                    }
                     out.extend(widget);
                     did_one = true;
                     if !within(out.len(), 0) {
@@ -189,6 +268,10 @@ impl Classic {
         self.kept(&renderer);
         out.extend_from_slice(&sidebar.after_sidebar);
         do_action("dynamic_sidebar_after", &[&index, &true]);
+        if let Some(refreshed) = &refreshed {
+            out.extend(refreshed.comment("after").into_bytes());
+        }
+        tally(scope.site, scope.sidebars, &index);
         apply_filters("dynamic_sidebar_has_widgets", did_one, &[&index]);
         Ok(out)
     }

@@ -106,6 +106,7 @@ pub mod fuzzing {
     pub use crate::comment_post::{address as forwarded_address, read_form};
     pub use crate::customize::menus::Menus;
     pub use crate::customize::settings::{Attachment, Core, Reads, Sanitized, core};
+    pub use crate::customize_preview::partials::asked_partials;
     pub use crate::customize_preview::{
         Asked as CustomizeAsked, changeset_values, own_url, posted_values,
     };
@@ -1861,6 +1862,9 @@ async fn page(
             customize_preview::Begun::Refused(refused) => return refused,
             customize_preview::Begun::Previewing => {
                 customize_preview::go_live(&site);
+                if site.running.is_some() {
+                    extensions::customize_preview_init();
+                }
                 true
             }
             customize_preview::Begun::Ordinary => false,
@@ -1977,10 +1981,24 @@ async fn page(
             (page.request.postpass, page.request.referer) =
                 login::postpass_request(&site, &headers);
             page.request.agent = front::agent(&headers);
-            let mut rendered =
-                render(&site, requested(*page, &original, &uri), viewer.clone()).await;
+            let page = requested(*page, &original, &uri);
+            let partials = viewer.as_ref().filter(|_| previewed).and_then(|viewer| {
+                let asked = (&page.request, &page.title);
+                customize_preview::partials::answer(&site, asked, viewer)
+            });
+            if let Some(partials) = partials {
+                return partials;
+            }
+            let mut rendered = render(&site, page, viewer.clone()).await;
             if previewed {
-                rendered.document = customize_preview::dress(&site, rendered.document);
+                let document = std::mem::take(&mut rendered.document);
+                let dressed = viewer
+                    .as_ref()
+                    .map(|viewer| customize_preview::dress(&site, viewer, document));
+                match dressed.transpose() {
+                    Ok(dressed) => rendered.document = dressed.unwrap_or_default(),
+                    Err(err) => rendered = database_error(&site, &err),
+                }
             }
             let mut response = html(rendered);
             if embed {

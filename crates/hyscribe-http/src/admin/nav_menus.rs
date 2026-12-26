@@ -10,7 +10,9 @@ use hyscribe_admin::admin_bar::{BarSite, Browser};
 use hyscribe_admin::nav_menus::{Done, Shown, metabox, quick_search, refused as refusal, view};
 use hyscribe_admin::page::{self, REMOVABLE};
 use hyscribe_db::{DbError, Write};
-use hyscribe_phpser::{Value, nav_menu_data_sets, remove_query_arg, wp_expand_nav_menu_post_data};
+use hyscribe_phpser::{
+    Key, Value, json_encode, nav_menu_data_sets, remove_query_arg, wp_expand_nav_menu_post_data,
+};
 use hyscribe_write::Error;
 use hyscribe_write::menus::delete_orphaned_menu_items;
 use tokio::runtime::Handle;
@@ -19,8 +21,8 @@ use super::saves::nav_menus::{Outcome, handler};
 use super::saves::screen::update_user_meta;
 use super::saves::{self, dashboard::context};
 use super::{
-    Admin, HTML, LoginSite as _, READ_ONLY, ajax_text, denied, failed, refused, screen_headers,
-    served, views,
+    Admin, HTML, JSON, LoginSite as _, READ_ONLY, ajax_text, denied, failed, refused,
+    screen_headers, served, views,
 };
 use crate::Site;
 use crate::login::LoginReads;
@@ -169,11 +171,31 @@ async fn keep(
     write.commit().await.map_err(Error::from)
 }
 
+/// The items the Customizer's panel adds to a menu, listed or searched for.
+fn items(admin: &Admin, asked: &Asked, search: bool) -> Response {
+    let Some(answer) = super::customize::menu_items(admin, asked, search) else {
+        return ajax_text(StatusCode::NOT_IMPLEMENTED, HTML, Vec::new());
+    };
+    let (success, data) = match answer {
+        Ok(data) => (true, data),
+        Err(data) => (false, data),
+    };
+    let name = |name: &str| Key::String(name.as_bytes().to_vec());
+    let body = Value::Array(vec![
+        (name("success"), Value::Bool(success)),
+        (name("data"), data),
+    ]);
+    let json = json_encode(&body).unwrap_or_default();
+    ajax_text(StatusCode::OK, JSON, json)
+}
+
 /// The answer to an Ajax read of the screen's boxes, past its checks.
 pub(super) fn read(admin: &Admin, asked: &Asked, action: &[u8]) -> Option<Response> {
     let body = match action {
         b"menu-get-metabox" => metabox(admin, asked),
         b"menu-quick-search" => quick_search(admin, asked).into_bytes(),
+        b"load-available-menu-items-customizer" => return Some(items(admin, asked, false)),
+        b"search-available-menu-items-customizer" => return Some(items(admin, asked, true)),
         _ => return None,
     };
     Some(ajax_text(StatusCode::OK, HTML, body))

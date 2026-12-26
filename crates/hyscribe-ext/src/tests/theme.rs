@@ -16,6 +16,10 @@ fn theme_grants() -> Grants {
             "customize_sanitize_hyscribe_text",
             "customize_sanitize_hyscribe_typed",
             "customize_validate_hyscribe_text",
+            "customize_dynamic_partial_args",
+            "customize_partial_render",
+            "customize_partial_render_hyscribe_dynamic",
+            "customize_render_partials_response",
         ]
         .map(String::from)
         .into(),
@@ -26,6 +30,8 @@ fn theme_grants() -> Grants {
             "after_setup_theme",
             "widgets_init",
             "customize_register",
+            "customize_controls_enqueue_scripts",
+            "customize_preview_init",
         ]
         .map(String::from)
         .into(),

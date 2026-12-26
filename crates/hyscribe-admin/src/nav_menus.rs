@@ -9,13 +9,13 @@ use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url, strip_tags};
 use hyscribe_model::hooks::{do_action_printing, has_action};
 use hyscribe_model::{OrderBy, Post, PostQuery, Term, TermFilter, TermOrder, TermQuery};
 use hyscribe_phpser::{
-    Key, Maybe, Value, absint, add_query_arg, addslashes, is_empty_string, json_encode, lookup,
-    maybe_unserialize, remove_query_arg, stripslashes,
+    Key, Maybe, Value, absint, add_query_arg, addslashes, is_empty_string, json_decode,
+    json_encode, lookup, maybe_unserialize, remove_query_arg, stripslashes, wp_array_set,
 };
 use hyscribe_render::formatting::{CORE_SHORTCODE_TAGS, wptexturize};
 use hyscribe_render::kses::wp_kses_data;
 use hyscribe_render::post::{POST_FORMATS, admin_title};
-use hyscribe_render::site::NavMenuItem;
+use hyscribe_render::site::{NavMenuItem, PreviewedItem};
 use hyscribe_render::{
     nav_menu_item_fields, post_type_label, search_count, search_terms, taxonomy_label,
     wp_trim_words,
@@ -33,6 +33,7 @@ use crate::text;
 use crate::widgets::WidgetsSite;
 
 mod checklist;
+pub mod customize;
 mod walk;
 
 use checklist::{Boxes, boxes};
@@ -86,6 +87,13 @@ const HIDDEN_COLUMNS: [&str; 5] = [
 pub trait MenusSite: WidgetsSite + TermsSite {
     /// `get_registered_nav_menus()`: each location with its description.
     fn registered_menus(&self) -> Vec<(String, String)>;
+    /// `terms` as the Customizer's preview changes the menus.
+    fn previewed_menus(&self, terms: Vec<Term>) -> Vec<Term>;
+    /// The items the Customizer's preview changes.
+    fn previewed_items(&self) -> &[PreviewedItem];
+    /// The value the Customizer's preview gives the setting `id` of a menu or
+    /// an item, none for one it leaves.
+    fn previewed_setting(&self, id: &str) -> Option<Value>;
 }
 
 /// Whether the Appearance menu lists the screen: a theme with menus or
@@ -147,11 +155,11 @@ fn action_url(site: &dyn MenusSite, args: &[(&str, &[u8])], action: &str) -> Str
 
 /// `wp_get_nav_menus()`: by name.
 fn menus(site: &dyn MenusSite) -> Vec<Term> {
-    site.list_terms(&TermQuery {
+    site.previewed_menus(site.list_terms(&TermQuery {
         taxonomy: "nav_menu".into(),
         order: Some((TermOrder::Name, false)),
         ..TermQuery::default()
-    })
+    }))
 }
 
 /// `wp_get_nav_menu_object( $menu )` among `menus`: by ID, slug or name.
@@ -333,7 +341,7 @@ impl View {
     /// The screen's page.
     pub fn page(&self, site: &dyn MenusSite, asked: &Asked, request: &Request) -> Answer {
         let edited = menu(&self.menus, self.selected);
-        let items = edited.map(|menu| menu_items(site, menu));
+        let items = edited.map(|menu| menu_items(site, menu, true));
         // The other tab's body is named for the menu's depth too.
         let (markup, depth) = match &items {
             Some(items) => to_edit(site, items, asked.get("edit-menu-item")),
@@ -649,23 +657,12 @@ impl View {
                     esc_attr(&addslashes(&use_location.unwrap_or_default())),
                 ),
                 ("no_menus", style(self.first)),
-                ("auto_add", checked(self.auto_adds(site)).into()),
+                ("auto_add", checked(auto_adds(site, self.selected)).into()),
                 ("places", self.places()),
                 ("delete", html(esc_url(delete.as_bytes()))),
                 ("selected_id", selected_id),
             ],
         )
-    }
-
-    /// Whether new pages are added to the menu.
-    fn auto_adds(&self, site: &dyn MenusSite) -> bool {
-        let options = PostsSite::option(site, "nav_menu_options").unwrap_or_default();
-        let Maybe::Value(options) = maybe_unserialize(&options) else {
-            return false;
-        };
-        let menus = options.get_str("auto_add").and_then(Value::as_array);
-        let selected = Value::Int(self.selected);
-        menus.is_some_and(|menus| menus.iter().any(|(_, menu)| *menu == selected))
     }
 
     /// The boxes that put the menu at each location of the theme.
@@ -690,6 +687,16 @@ impl View {
         });
         places.collect()
     }
+}
+
+/// Whether new pages are added to the menu `id`.
+fn auto_adds(site: &dyn MenusSite, id: i64) -> bool {
+    let options = PostsSite::option(site, "nav_menu_options").unwrap_or_default();
+    let Maybe::Value(options) = maybe_unserialize(&options) else {
+        return false;
+    };
+    let menus = options.get_str("auto_add").and_then(Value::as_array);
+    menus.is_some_and(|menus| menus.iter().any(|(_, menu)| *menu == Value::Int(id)))
 }
 
 /// Core's boxes in the order the screen shows them: ID and title.
@@ -803,6 +810,8 @@ struct Item {
     order: i64,
     invalid: bool,
     draft: bool,
+    /// Whether it has a title of its own.
+    titled: bool,
     /// Whether it is a menu's item, whose list box is named for its object.
     own: bool,
     /// `front_or_home`.
@@ -811,11 +820,12 @@ struct Item {
     original: Option<Vec<u8>>,
 }
 
-/// `wp_get_nav_menu_items( $menu, array( 'post_status' => 'any' ) )`.
-fn menu_items(site: &dyn MenusSite, menu: &Term) -> Vec<Item> {
+/// `wp_get_nav_menu_items( $menu )` of the published items or of `any`
+/// status, with the preview's changes.
+fn menu_items(site: &dyn MenusSite, menu: &Term, any: bool) -> Vec<Item> {
     let query = PostQuery {
         post_types: vec!["nav_menu_item".into()],
-        statuses_out: Some(vec!["trash".into(), "auto-draft".into()]),
+        statuses_out: any.then(|| vec!["trash".into(), "auto-draft".into()]),
         terms: vec![TermFilter {
             taxonomy: "nav_menu".into(),
             terms: vec![menu.id],
@@ -826,13 +836,40 @@ fn menu_items(site: &dyn MenusSite, menu: &Term) -> Vec<Item> {
         ..PostQuery::default()
     };
     let (posts, _) = site.list_posts(&query);
-    let items = posts.iter().zip(1..);
+    let mut items: Vec<Item> = posts.iter().map(|post| menu_item(site, post)).collect();
+    let number = |items: &mut [Item]| {
+        for (item, order) in items.iter_mut().zip(1..) {
+            item.order = order;
+        }
+    };
+    number(&mut items);
+    let previewed = site.previewed_items();
+    if previewed.is_empty() {
+        return items;
+    }
+    for change in previewed {
+        let at = items.iter().position(|item| item.id == change.post.id);
+        let item = (change.menu == Some(menu.id)).then(|| {
+            let meta = |key: &str| {
+                let mut meta = change.meta.iter();
+                let found = meta.find(|(known, _)| *known == key);
+                found.map(|(_, value)| value.clone()).unwrap_or_default()
+            };
+            item_of(site, &change.post, &meta)
+        });
+        match (at, item) {
+            (Some(at), Some(item)) => {
+                items.splice(at..=at, [item]);
+            }
+            (Some(at), None) => {
+                items.remove(at);
+            }
+            (None, item) => items.extend(item),
+        }
+    }
+    items.sort_by_key(|item| item.order);
+    number(&mut items);
     items
-        .map(|(post, order)| Item {
-            order,
-            ..menu_item(site, post)
-        })
-        .collect()
 }
 
 /// `#%d (no title)`.
@@ -842,10 +879,12 @@ fn untitled(id: i64) -> Vec<u8> {
 
 /// `wp_setup_nav_menu_item()` of a menu's item in the admin.
 fn menu_item(site: &dyn MenusSite, post: &Post) -> Item {
-    let meta = |key: &str| {
-        let key = format!("_menu_item_{key}");
-        site.meta(post, &key).unwrap_or_default()
-    };
+    item_of(site, post, &|key| site.meta(post, key).unwrap_or_default())
+}
+
+/// `wp_setup_nav_menu_item()` of `post` with the `stored` meta.
+fn item_of(site: &dyn MenusSite, post: &Post, stored: &dyn Fn(&str) -> Vec<u8>) -> Item {
+    let meta = |key: &str| stored(&format!("_menu_item_{key}"));
     let (kind, object, object_id) = (meta("type"), meta("object"), meta("object_id"));
     let id = Value::String(object_id.clone()).to_int();
     let name = text(&object);
@@ -871,6 +910,7 @@ fn menu_item(site: &dyn MenusSite, post: &Post) -> Item {
         order: post.menu_order,
         draft: post.status == "draft",
         own: true,
+        titled: !post.title.is_empty(),
         listed: admin_title(post),
         ..Item::default()
     };

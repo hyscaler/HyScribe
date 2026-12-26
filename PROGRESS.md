@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**The posts of extensions' types (2026-12-25).** The cron publishes the scheduled ones and empties their trash, the REST API schedules them, and the front end lists the private ones to the users who may read them.
+
 **Closer to PHP (2026-12-25).** Paged lists asked for by `paged` redirect as PHP's do, a comment the database refuses is stripped and tried again, and a theme's last mod takes the Site Logo along.
 
 **Save callbacks in the admin and the REST API (2026-12-25).** The `wp_insert_post_data` callbacks of an extension run where the site saves a post, a page or an extension's post itself, as PHP runs them: Quick Edit, Bulk Edit, Quick Draft, the forms, the REST API and the Trash.

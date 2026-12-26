@@ -60,7 +60,7 @@ $posts_admin_inline = function ( $fields ) use ( $admin_run ) {
 // The post types of the test extension's `ext_screens` state, registered as
 // its `init` does (this runs after `init`), whose option gives the administrator
 // the capabilities of the tickets, and the posts
-// `$posts` of them (type and status), in their order, and a term of
+// `$posts` of them (type, status and a date), in their order, and a term of
 // `ext_ticket_kind` of the names `$kind` gives some of them.
 $posts_admin_own = function ( $posts, $kind = array() ) {
 	return function () use ( $posts, $kind ) {
@@ -77,7 +77,7 @@ $posts_admin_own = function ( $posts, $kind = array() ) {
 					'post_status'  => 'trash' === $status ? 'publish' : $status,
 					'post_type'    => $post[0],
 					'post_author'  => 1,
-				)
+				) + ( isset( $post[2] ) ? array( 'post_date' => $post[2] ) : array() )
 			);
 			if ( isset( $kind[ $id ] ) ) {
 				$term = wp_insert_term( $kind[ $id ], 'ext_ticket_kind' );
@@ -131,6 +131,35 @@ $posts_admin_quick = function ( $id ) {
 	}
 	return $fields;
 };
+
+// Quick Edit of the ticket 970 to `$status` at `$date` (year, month, day).
+$posts_admin_own_dated = function ( $status, $date ) use ( $posts_admin_inline ) {
+	$fields = array(
+		'post_title'     => 'A ticket again',
+		'post_name'      => 'a-ticket-again',
+		'post_author'    => '1',
+		'post_password'  => '',
+		'_status'        => $status,
+		'screen'         => 'edit-ext_ticket',
+		'post_view'      => 'list',
+		'action'         => 'inline-save',
+		'post_type'      => 'ext_ticket',
+		'post_ID'        => '970',
+		'edit_date'      => 'true',
+		'post_status'    => '',
+		'comment_status' => 'open',
+		'aa'             => $date[0],
+		'mm'             => $date[1],
+		'jj'             => $date[2],
+		'hh'             => '10',
+		'mn'             => '30',
+		'ss'             => '00',
+	);
+	$posts_admin_inline( $fields );
+};
+
+// A scheduled ticket, 970, with a kind.
+$posts_admin_own_future = $posts_admin_own( array( 970 => array( 'ext_ticket', 'future', '2030-01-01 10:00:00' ) ), array( 970 => 'Bug' ) );
 
 // revision.php's restore case for the revision `$id`, over its request.
 $revision_restore = function ( $id ) use ( $admin_block, $admin_run ) {
@@ -479,6 +508,113 @@ return array(
 					'post_status' => 'trash',
 				)
 			);
+		},
+	),
+	// The scheduled tickets of the lists: trashed, restored and deleted, one
+	// at a time and in bulk, edited in bulk, and scheduled, moved and
+	// published by Quick Edit's date.
+	'admin-own-future-trash'       => array(
+		'setup'  => $posts_admin_own_future,
+		'action' => fn() => $posts_admin_post( 970, 'trash' ),
+	),
+	'admin-own-future-untrash'     => array(
+		'setup'  => function () use ( $posts_admin_own_future ) {
+			$posts_admin_own_future();
+			wp_trash_post( 970 );
+		},
+		'action' => fn() => $posts_admin_post( 970, 'untrash' ),
+	),
+	'admin-own-future-delete'      => array(
+		'setup'  => $posts_admin_own_future,
+		'action' => fn() => $posts_admin_post( 970, 'delete' ),
+	),
+	'admin-own-future-bulk-trash'  => array(
+		'setup'  => $posts_admin_own(
+			array(
+				970 => array( 'ext_ticket', 'future', '2030-01-01 10:00:00' ),
+				971 => array( 'ext_ticket', 'future', '2031-01-01 10:00:00' ),
+			)
+		),
+		'action' => fn() => $posts_admin_edit(
+			array(
+				'post_type' => 'ext_ticket',
+				'action'    => 'trash',
+				'post'      => array( '970', '971' ),
+			)
+		),
+	),
+	'admin-own-future-bulk-edit'   => array(
+		'setup'  => $posts_admin_own_future,
+		'action' => fn() => $posts_admin_edit(
+			array(
+				'post_type'      => 'ext_ticket',
+				'action'         => 'edit',
+				'bulk_edit'      => 'Update',
+				'post'           => array( '970' ),
+				'post_author'    => '-1',
+				'comment_status' => 'closed',
+				'ping_status'    => '',
+				'_status'        => '-1',
+			)
+		),
+	),
+	'admin-own-future-bulk-publish' => array(
+		'setup'  => $posts_admin_own_future,
+		'action' => fn() => $posts_admin_edit(
+			array(
+				'post_type'      => 'ext_ticket',
+				'action'         => 'edit',
+				'bulk_edit'      => 'Update',
+				'post'           => array( '970' ),
+				'post_author'    => '-1',
+				'comment_status' => '',
+				'ping_status'    => '',
+				'_status'        => 'publish',
+			)
+		),
+	),
+	'admin-own-inline-schedule'    => array(
+		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'publish' ) ) ),
+		'action' => fn() => $posts_admin_own_dated( 'publish', array( '2030', '02', '03' ) ),
+	),
+	'admin-own-inline-reschedule'  => array(
+		'setup'  => $posts_admin_own_future,
+		'action' => fn() => $posts_admin_own_dated( 'future', array( '2030', '02', '03' ) ),
+	),
+	'admin-own-inline-due'         => array(
+		'setup'  => $posts_admin_own_future,
+		'action' => fn() => $posts_admin_own_dated( 'future', array( '2026', '01', '02' ) ),
+	),
+	// The cron's jobs over tickets: one whose time has passed is published,
+	// and one a long time in the trash deleted.
+	'cron-own-publish'             => array(
+		'setup'  => function () use ( $posts_admin_own_future ) {
+			global $wpdb;
+			$posts_admin_own_future();
+			$date = '2026-01-01 10:00:00';
+			$wpdb->update(
+				$wpdb->posts,
+				array(
+					'post_date'     => $date,
+					'post_date_gmt' => $date,
+				),
+				array( 'ID' => 970 )
+			);
+			clean_post_cache( 970 );
+		},
+		'action' => function () {
+			wp_set_current_user( 0 );
+			do_action( 'publish_future_post', 970 );
+		},
+	),
+	'cron-own-scheduled-delete'    => array(
+		'setup'  => function () use ( $posts_admin_own ) {
+			$posts_admin_own( array( 970 => array( 'ext_ticket', 'trash' ) ), array( 970 => 'Bug' ) )();
+			update_post_meta( 970, '_wp_trash_meta_time', 1767225600 );
+		},
+		'action' => function () {
+			wp_set_current_user( 0 );
+			do_action( 'wp_scheduled_delete' );
 		},
 	),
 	// Quick Edit of a ticket, by the fields its list sends: a new title and

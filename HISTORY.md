@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The cron reaches the posts of extensions' types
+
+- A scheduled post of a type an active extension registers is published, and its old posts in the trash and old auto-drafts are deleted with their terms, checked against PHP's rows. Before, one such post stopped the job, so core's scheduled posts and trash waited with it
+- An event that fails no longer holds back the other events of its hook in the same run. A post of a type no active extension registers is left as it is, a deliberate difference from PHP, as what its extension keeps with it is not known
+- The REST API schedules posts of extensions' types, and the scheduled ones are checked against PHP in the lists' Trash, restore, delete, bulk edit and Quick Edit
+
 ## 2026-12-25: The Site Logo goes with a theme's last mod
 
 - Deleting the attachment behind a header or background image that is the last mod of a theme that supports a custom logo deletes the Site Logo option too, as PHP does

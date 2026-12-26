@@ -388,7 +388,7 @@ pub async fn wp_delete_post(
 
 /// [`wp_delete_post`] of a post of a type `registered` describes where an
 /// extension registered it.
-pub(super) async fn delete(
+pub(crate) async fn delete(
     write: &mut Write<'_>,
     ctx: &Context,
     (id, force): (u64, bool),

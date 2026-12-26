@@ -3535,6 +3535,27 @@ impl Cron {
     }
 }
 
+/// `init`, which `wp-cron.php` fires as it loads WordPress, before any event.
+fn init(request: &Request) {
+    if request.attached("init") {
+        request.action("init", &[]);
+    }
+}
+
+impl Cron {
+    /// A request of the active extensions with no user, whose calls run in
+    /// `write`: each event has its own.
+    async fn acted(&self, write: &mut Write<'_>, outbox: Option<Arc<Outbox>>) -> Option<Acted> {
+        let make = |live| {
+            let (request, reports) = self.runtime.request(&self.active, None, live);
+            log(&reports, &mut std::io::stderr());
+            request.map(Request::in_background).ok_or(())
+        };
+        let made = Acted::mailing(write, make, self.posting.clone(), outbox);
+        made.await.ok()
+    }
+}
+
 impl cron::Extensions for Cron {
     fn answers(&self, hook: &str) -> bool {
         self.hooks.answers(hook)
@@ -3542,6 +3563,24 @@ impl cron::Extensions for Cron {
 
     fn schedules(&self) -> Vec<cron::Schedule> {
         self.hooks.schedules()
+    }
+
+    fn post_types<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+    ) -> Pin<Box<dyn Future<Output = cron::PostTypes> + 'a>> {
+        Box::pin(async move {
+            let Some(mut acted) = self.acted(write, None).await else {
+                return Vec::new();
+            };
+            let run: Run = Box::new(|request| {
+                init(request);
+                None
+            });
+            acted.run(write, run).await;
+            log(&acted.reports(), &mut std::io::stderr());
+            crate::rest::writes::own_types(&acted.request)
+        })
     }
 
     /// The hook's callbacks, each bounded by its extension's limits; one
@@ -3568,24 +3607,10 @@ impl cron::Extensions for Cron {
     ) -> Pin<Box<dyn Future<Output = Result<(), hyscribe_write::Error>> + 'a>> {
         Box::pin(async move {
             let outbox = self.mailer.as_ref().map(|_| Arc::new(Outbox::default()));
-            let made = Acted::mailing(
-                write,
-                |live| {
-                    let (request, reports) = self.runtime.request(&self.active, None, live);
-                    log(&reports, &mut std::io::stderr());
-                    request.map(hyscribe_ext::Request::in_background).ok_or(())
-                },
-                self.posting.clone(),
-                outbox.clone(),
-            );
-            if let Ok(mut acted) = made.await {
+            if let Some(mut acted) = self.acted(write, outbox.clone()).await {
                 let hook = hook.to_string();
-                // `wp-cron.php` loads WordPress, which fires `init`, before it runs
-                // an event; each event has an instance of its extensions.
                 let run: Run = Box::new(move |request| {
-                    if request.attached("init") {
-                        request.action("init", &[]);
-                    }
+                    init(request);
                     request.action(&hook, &args);
                     None
                 });

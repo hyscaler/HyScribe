@@ -254,7 +254,8 @@ pub(crate) type OwnPosts<'a> = (&'a [(u64, &'a str, &'a str)], &'a [(u64, &'a st
 
 /// The administrator holds what the test extension gives it in its
 /// `ext_screens` state, and the posts `posts` of its types are in: their
-/// type and status (`trash` for one trashed after), by ID, and a term of
+/// type and status (`trash` for one trashed after, `future` for 970 in 2030,
+/// 971 in 2031), by ID, and a term of
 /// `ext_ticket_kind` named for the posts `kinds` names, as
 /// `$posts_admin_own()` makes them.
 pub(crate) async fn own_posts(
@@ -270,11 +271,14 @@ pub(crate) async fn own_posts(
             let own = crate::admin::saves::tests::types::registered();
             let kind = own.iter().find(|own| own.name == name).unwrap();
             let kind = crate::extensions::write_type(kind)?;
-            let post = oracle_post(
+            let mut post = oracle_post(
                 id,
                 &format!("A {name}"),
                 (if status == "trash" { "publish" } else { status }, name),
             );
+            if status == "future" {
+                post.date = format!("{}-01-01 10:00:00", id + 1060);
+            }
             let prepared = wp_insert_post_data(w, ctx, post, &kind).await?;
             wp_insert_registered_post(w, ctx, prepared, &[]).await?;
             if let Some((_, name)) = kinds.iter().find(|(post, _)| *post == id) {
@@ -445,6 +449,204 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
         async |conn, ()| edit(conn, "post_type=ext_ticket&action=delete&post[]=970").await,
     )
     .await;
+}
+
+/// The scheduled posts of an extension's type: trashed, restored, deleted
+/// and edited in its list, and scheduled, moved and published by Quick
+/// Edit's date, as PHP writes them.
+#[tokio::test]
+async fn an_extension_s_scheduled_posts_are_written_as_php_s() {
+    let _turn = turn().await;
+    let writer = &writer().await;
+    let bug = [(970, "Bug")];
+    let ticket = |id, status| (id, "ext_ticket", status);
+    let one = [ticket(970, "future")];
+    let post_php = [
+        ("admin-own-future-trash", "trash"),
+        ("admin-own-future-untrash", "untrash"),
+        ("admin-own-future-delete", "delete"),
+    ];
+    for (golden, action) in post_php {
+        let setup = async |conn: &mut Connection| {
+            own_posts(writer, conn, (&one, &bug)).await?;
+            if action == "untrash" {
+                let own = crate::admin::saves::tests::types::registered();
+                let kind = own.iter().find(|own| own.name == "ext_ticket").unwrap();
+                let kind = crate::extensions::write_type(kind).unwrap();
+                self::setup(writer, conn, async |w, ctx| {
+                    wp_remove_registered_post(w, ctx, 970, Removal::Trash, &kind).await
+                })
+                .await?;
+            }
+            Ok(())
+        };
+        check(golden, setup, async |conn, ()| {
+            let query = format!("post=970&action={action}");
+            let asked = (1, "post", Constants::default());
+            let answer = answered(writer, conn, asked, (&query, "")).await?;
+            assert!(matches!(answer, Answer::Redirect(_)), "{answer:?}");
+            Ok(())
+        })
+        .await;
+    }
+    let edit = "post_type=ext_ticket&action=edit&bulk_edit=Update&post[]=970&post_author=-1\
+                &ping_status=";
+    let both = [ticket(970, "future"), ticket(971, "future")];
+    let lists = [
+        (
+            "admin-own-future-bulk-trash",
+            (&both[..], &[][..]),
+            "post_type=ext_ticket&action=trash&post[]=970&post[]=971".to_string(),
+        ),
+        (
+            "admin-own-future-bulk-edit",
+            (&one, &bug),
+            format!("{edit}&comment_status=closed&_status=-1"),
+        ),
+        (
+            "admin-own-future-bulk-publish",
+            (&one, &bug),
+            format!("{edit}&comment_status=&_status=publish"),
+        ),
+    ];
+    for (golden, posts, query) in lists {
+        let setup = async |conn: &mut Connection| own_posts(writer, conn, posts).await;
+        check(golden, setup, async |conn, ()| {
+            let asked = (1, "edit", Constants::default());
+            let answer = answered(writer, conn, asked, (&query, "")).await?;
+            assert!(matches!(answer, Answer::Redirect(_)), "{answer:?}");
+            Ok(())
+        })
+        .await;
+    }
+    let published = [ticket(970, "publish")];
+    let inline = [
+        (
+            "admin-own-inline-schedule",
+            (&published, &[][..]),
+            ("publish", "aa=2030&mm=02&jj=03"),
+        ),
+        (
+            "admin-own-inline-reschedule",
+            (&one, &bug),
+            ("future", "aa=2030&mm=02&jj=03"),
+        ),
+        (
+            "admin-own-inline-due",
+            (&one, &bug),
+            ("future", "aa=2026&mm=01&jj=02"),
+        ),
+    ];
+    for (golden, (posts, kinds), (status, date)) in inline {
+        let setup = async |conn: &mut Connection| own_posts(writer, conn, (posts, kinds)).await;
+        check(golden, setup, async |conn, ()| {
+            let body = format!(
+                "post_title=A+ticket+again&post_name=a-ticket-again&post_author=1\
+                 &post_password=&_status={status}&screen=edit-ext_ticket&post_view=list\
+                 &action=inline-save&post_type=ext_ticket&post_ID=970&edit_date=true\
+                 &post_status=&comment_status=open&{date}&hh=10&mn=30&ss=00"
+            );
+            let asked = (1, "admin-ajax", Constants::default());
+            let answer = answered(writer, conn, asked, ("", &body)).await?;
+            assert_eq!(answer, Answer::Page(String::new()));
+            Ok(())
+        })
+        .await;
+    }
+}
+
+/// The extensions of a cron that registers the test extension's types.
+struct Registering;
+
+impl hyscribe_write::cron::Extensions for Registering {
+    fn answers(&self, _: &str) -> bool {
+        false
+    }
+
+    fn schedules(&self) -> Vec<hyscribe_write::cron::Schedule> {
+        Vec::new()
+    }
+
+    fn fire<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+        _: &'a str,
+        _: Vec<Value>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), hyscribe_write::Error>> + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn post_types<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = hyscribe_write::cron::PostTypes> + 'a>> {
+        let own = crate::admin::saves::tests::types::registered().into_iter();
+        let own = own.map(|own| {
+            let taken = crate::extensions::write_type(&own);
+            (own.name, taken)
+        });
+        let own = own.collect();
+        Box::pin(async { own })
+    }
+
+    fn settle(&self, _: bool) -> std::pin::Pin<Box<dyn Future<Output = ()> + '_>> {
+        Box::pin(async {})
+    }
+}
+
+/// The cron publishes a scheduled ticket whose time has come and deletes one
+/// a long time in the trash with its terms, as PHP does.
+#[tokio::test]
+async fn the_cron_s_jobs_write_an_extension_s_posts_as_php() {
+    use hyscribe_write::cron::{Event, Hook, Job, run};
+    let _turn = turn().await;
+    let writer = &writer().await;
+    let jobs = [
+        (
+            "cron-own-publish",
+            ("future", Job::PublishFuturePost),
+            "UPDATE wp_posts SET post_date = '2026-01-01 10:00:00', \
+             post_date_gmt = '2026-01-01 10:00:00' WHERE ID = 970",
+        ),
+        (
+            "cron-own-scheduled-delete",
+            ("trash", Job::ScheduledDelete),
+            "UPDATE wp_postmeta SET meta_value = '1767225600' \
+             WHERE post_id = 970 AND meta_key = '_wp_trash_meta_time'",
+        ),
+    ];
+    for (golden, (status, job), moved) in jobs {
+        let setup = async |conn: &mut Connection| {
+            let posts = [(970, "ext_ticket", status)];
+            own_posts(writer, conn, (&posts, &[(970, "Bug")])).await?;
+            let moved = sqlx::query(moved).execute(&mut *conn).await;
+            moved.map(drop).map_err(|err| format!("{err:?}"))
+        };
+        check(golden, setup, async |conn, ()| {
+            self::setup(writer, conn, async |w, ctx| {
+                let ctx = hyscribe_write::posts::Context {
+                    user: 0,
+                    ..ctx.clone()
+                };
+                let event = Event {
+                    at: 0,
+                    hook: Hook::Core(job),
+                    args: Value::Array(vec![(Key::Int(0), Value::Int(970))]),
+                    recurrence: None,
+                };
+                let exports = std::path::Path::new("/nowhere");
+                run(
+                    w,
+                    (&ctx, exports.into()),
+                    &event,
+                    (Some(&Registering), None),
+                )
+                .await
+            })
+            .await
+        })
+        .await;
+    }
 }
 
 /// Quick Edit of a post and of a page writes PHP's rows.

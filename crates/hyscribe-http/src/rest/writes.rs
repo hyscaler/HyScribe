@@ -93,7 +93,7 @@ fn made(
     if deleting && uploads.is_none() {
         return Err(Error::Unported("an attachment without an uploads folder"));
     }
-    let own = own_types(site);
+    let own = (site.running.as_ref()).map_or_else(Vec::new, |running| own_types(&running.request));
     let done =
         handle.block_on(async { act(writer.begin().await, plan, (&ctx, &own), &outbox).await })?;
     // Only once the rows are committed: a file never goes with a row that stays.
@@ -180,18 +180,15 @@ pub(super) fn context(site: &Site, plan: &Plan, now: i64) -> Context {
 /// The post types the request's extensions registered, as their posts' writes
 /// take them; one the writes do not take keeps why. A type whose taxonomy
 /// has a default term is not ported, as PHP gives that term to its posts.
-fn own_types(site: &Site) -> Vec<(String, Result<PostType, Error>)> {
-    let Some(running) = &site.running else {
-        return Vec::new();
-    };
-    let taxonomies = running.request.taxonomies();
+pub(crate) fn own_types(request: &hyscribe_ext::Request) -> Vec<(String, Result<PostType, Error>)> {
+    let taxonomies = request.taxonomies();
     let defaults = |name: &String| {
         taxonomies.iter().any(|taxonomy| {
             let default = taxonomy.args.get_str("default_term");
             taxonomy.object_types.contains(name) && default.is_some_and(|term| !term.is_empty())
         })
     };
-    let types = running.request.own_types().into_iter();
+    let types = request.own_types().into_iter();
     types
         .map(|own| {
             let taken = match defaults(&own.name) {
@@ -767,15 +764,6 @@ async fn saved(
         Err(Error::InvalidText(last_error)) => return Ok(Outcome::InvalidText(last_error)),
         Err(err) => return Err(err),
     };
-    // Cron does not know the extensions' types, so it would never publish it.
-    if own.is_some()
-        && write
-            .post(id)
-            .await?
-            .is_some_and(|post| post.status == "future")
-    {
-        return Err(Error::Unported("scheduling a post of an extension's type"));
-    }
     match save.sticky {
         Some(true) => stick_post(write, id).await?,
         Some(false) => unstick_post(write, id).await?,

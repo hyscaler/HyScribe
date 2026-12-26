@@ -1287,12 +1287,8 @@ async fn own_post_writes_are_php_s() {
     let plugins = crate::admin::saves::plugins::tests::approved();
     let constants = hyscribe_config::Constants::default();
     let over = (None, constants, Some(plugins.path()));
-    let later = r#"{"title":"Later","status":"future","date_gmt":"2030-01-01T00:00:00Z"}"#;
     let closed = "/?rest_route=/wp/v2/ext_closed/9815 ";
-    let unported = [
-        (later, &["administrator", "author", "contributor"][..]),
-        (closed, &["administrator", "editor"][..]),
-    ];
+    let unported = [(closed, &["administrator", "editor"][..])];
     let answered = answers_from(golden, state, &unported, over).await;
     assert_eq!(answered, (6 * 74, 17));
 }
@@ -1380,6 +1376,16 @@ async fn own_posts_are_written_as_php_s() {
             "draft",
             saved(Save {
                 status: Some("publish".into()),
+                ..save(970)
+            }),
+        ),
+        (
+            "rest-own-schedule",
+            "draft",
+            saved(Save {
+                status: Some("publish".into()),
+                date: Some(("2030-01-02 03:04:05".into(), "2030-01-02 03:04:05".into())),
+                edit_date: true,
                 ..save(970)
             }),
         ),

@@ -18,14 +18,15 @@ use hyscribe_phpser::{Key, Value, encode, md5, strnatcasecmp, unserialize};
 
 use crate::Error;
 use crate::options::{Autoload, update_option};
-use crate::posts::Context;
+use crate::posts::{Context, PostType};
 
 mod jobs;
 mod wp_cron;
 
 use jobs::{
-    check_and_publish_future_post, wp_delete_auto_drafts, wp_privacy_delete_old_export_files,
-    wp_privacy_personal_data_cleanup_requests, wp_scheduled_delete,
+    OwnTypes, check_and_publish_future_post, wp_delete_auto_drafts,
+    wp_privacy_delete_old_export_files, wp_privacy_personal_data_cleanup_requests,
+    wp_scheduled_delete,
 };
 pub use wp_cron::{Begun, Ran, begun, microtime, wp_cron};
 
@@ -107,6 +108,9 @@ impl Hook {
     }
 }
 
+/// The post types extensions registered, each as its posts' writes take it.
+pub type PostTypes = Vec<(String, Result<PostType>)>;
+
 /// The active extensions, as the cron runs their events.
 pub trait Extensions {
     /// Whether an active extension answers the events of `hook`.
@@ -121,6 +125,12 @@ pub trait Extensions {
         hook: &'a str,
         args: Vec<Value>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
+    /// The post types the extensions register on `init`, by name; one whose
+    /// posts are not written keeps why.
+    fn post_types<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+    ) -> Pin<Box<dyn Future<Output = PostTypes> + 'a>>;
 
     /// The event's action is over, `committed` or not: what the callbacks
     /// asked of the world outside the database (mail) goes out only when it
@@ -653,17 +663,18 @@ pub async fn run(
             };
         }
     };
+    let mut own = OwnTypes::of(extensions);
     match job {
         Job::PublishFuturePost => {
             // do_action_ref_array() passes the arguments' values in order.
             let first = event.args.as_array().and_then(<[_]>::first);
             let post = first.map_or(0, |(_, post)| post.to_int());
             let post = u64::try_from(post).unwrap_or(0);
-            check_and_publish_future_post(write, ctx, post).await
+            check_and_publish_future_post(write, ctx, post, &mut own).await
         }
-        Job::ScheduledDelete => wp_scheduled_delete(write, ctx, uploads.files).await,
+        Job::ScheduledDelete => wp_scheduled_delete(write, ctx, uploads.files, &mut own).await,
         Job::DeleteExpiredTransients => Ok(write.delete_expired_transients(ctx.now).await?),
-        Job::AutoDraftDelete => wp_delete_auto_drafts(write, ctx).await,
+        Job::AutoDraftDelete => wp_delete_auto_drafts(write, ctx, &mut own).await,
         Job::DeleteOldExportFiles => {
             wp_privacy_delete_old_export_files(uploads.exports, ctx.now);
             Ok(())

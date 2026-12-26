@@ -84,6 +84,7 @@ return array(
 	'rest-own-meta-data'      => $own_write( 'publish', 'POST', '/970', array( 'content' => 'Noted.', 'meta' => array( 'footnotes' => '[]' ) ), array(), true ),
 	'rest-own-trash-data'     => $own_write( 'publish', 'DELETE', '/970', array(), array(), true ),
 	'rest-own-publish'        => $own_write( 'draft', 'PATCH', '/970', array( 'status' => 'publish' ) ),
+	'rest-own-schedule'       => $own_write( 'draft', 'POST', '/970', array( 'status' => 'publish', 'date' => '2030-01-02T03:04:05' ) ),
 	'rest-own-trash'          => $own_write( 'publish', 'DELETE', '/970' ),
 	'rest-own-delete'         => $own_write( 'publish', 'DELETE', '/970', array(), array( 'force' => 'true' ) ),
 	'rest-own-autosave'       => $own_write( 'publish', 'POST', '/970/autosaves', array( 'title' => 'Autosaved', 'content' => 'Its content, later.' ) ),

@@ -377,3 +377,27 @@ async fn a_view_without_a_theme_writes_no_styles_or_mods() {
         assert_eq!(write.option_value(name).await.unwrap(), None);
     }
 }
+
+/// `post-new.php` of an extension's type writes an auto-draft of the type
+/// and schedules the daily deletion of old ones.
+#[tokio::test]
+async fn a_new_post_of_an_extension_s_type_is_its_auto_draft() {
+    let none = Value::Array(Vec::new());
+    let post_type = PostType::registered("ext_item", &none).unwrap();
+    let post_type = post_type.with_core_statuses();
+    crate::tests::rolled_back(async |w| {
+        let hook = "wp_scheduled_auto_draft_delete";
+        cron::wp_clear_scheduled_hook(w, hook, &none).await.unwrap();
+        let (id, _) = block_editor_view(w, &admin(), Edited::NewOf(&post_type), None)
+            .await
+            .unwrap();
+        let post = w.post(id).await.unwrap().unwrap();
+        assert_eq!(
+            (post.post_type.as_str(), post.status.as_str(), &*post.title),
+            ("ext_item", "auto-draft", &b"Auto Draft"[..])
+        );
+        let next = cron::wp_next_scheduled(w, hook, &none).await.unwrap();
+        assert!(next.is_some());
+    })
+    .await;
+}

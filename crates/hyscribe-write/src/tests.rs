@@ -147,6 +147,12 @@ async fn check_read(mut read: crate::Read<'_, '_>) {
     assert!(read.posts(&none).await.unwrap().is_empty());
     assert_eq!(read.count_posts(&published).await.unwrap(), 2);
     assert_eq!(read.count_posts(&none).await.unwrap(), 0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let posts = read.posts_by(&published, deadline).await.unwrap();
+    let mut ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2]);
+    assert_eq!(read.count_posts_by(&published, deadline).await.unwrap(), 2);
     let collate = "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci";
     assert_eq!(read.database(), ("wp_".to_string(), collate.to_string()));
 }

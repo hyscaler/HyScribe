@@ -7224,6 +7224,9 @@ async fn a_template_s_loop_and_comments_are_bounded() {
         assert_eq!(get("have_posts", vec![Value::Int(1)]), unserved());
         assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(true)));
         assert!(get("the_post", Vec::new()).is_ok());
+        assert!(get("rewind_posts", Vec::new()).is_ok());
+        assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(true)));
+        assert!(get("the_post", Vec::new()).is_ok());
         assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(false)));
         assert!(get("rewind_posts", Vec::new()).is_ok());
         assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(true)));

@@ -248,6 +248,19 @@ async fn a_title_that_is_no_text_is_refused() {
     assert!(matches!(gone, Err(Error::Refused("invalid_post"))));
 }
 
+/// A database error at any statement ends the insert.
+#[tokio::test]
+async fn database_errors_end_an_insert() {
+    crate::tests::fails_at_each_step(
+        async |_: &mut Write<'_>| (),
+        async |w: &mut Write<'_>, ()| {
+            let inserted = insert(w, &admin(), "draft", (UUID, b"", b"{}")).await;
+            inserted.map(drop)
+        },
+    )
+    .await;
+}
+
 /// The auto-drafts of the user that were not dismissed are, the newest
 /// first and not the one just saved; another user's are left.
 #[tokio::test]

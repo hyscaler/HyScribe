@@ -89,6 +89,9 @@ async fn run_with(conn: &mut MySqlConnection, sql: &'static str, id: u64) -> Res
     done.map(drop).map_err(sql_error)
 }
 
+/// Ends its own connection.
+const KILL: &str = "KILL CONNECTION_ID()";
+
 /// A setup running `sql`. Its type, and [`then`]'s, is the same for every
 /// `sql`, so one instance of the generic helpers sees every path.
 fn steps(
@@ -96,7 +99,11 @@ fn steps(
 ) -> impl AsyncFnOnce(&mut MySqlConnection) -> Result<(), String> {
     async move |conn: &mut MySqlConnection| {
         for sql in sql {
-            run(conn, sql).await?;
+            let ran = run(conn, sql).await;
+            // The connection goes before the server answers.
+            if *sql != KILL {
+                ran?;
+            }
         }
         Ok(())
     }
@@ -332,7 +339,7 @@ async fn reports_failures() {
         .await
         .unwrap();
     // Killing its own connection fails the statement too.
-    run(&mut conn, "KILL CONNECTION_ID()").await.unwrap_err();
+    run(&mut conn, KILL).await.unwrap_err();
     let gone = changed_rows(&mut conn, steps(&[]), then(RENAME)).await;
     assert!(gone.is_err(), "{gone:?}");
 }
@@ -340,14 +347,10 @@ async fn reports_failures() {
 #[tokio::test]
 async fn reports_database_errors_after_the_start() {
     // The setup succeeds with the connection gone, so the snapshot after it fails.
-    let kill = async |conn: &mut MySqlConnection| {
-        drop(run(conn, "KILL CONNECTION_ID()").await);
-        Ok(())
-    };
     let mut conn = MySqlConnection::connect_with(&options(&crate::fixture_database()))
         .await
         .unwrap();
-    let report = changed_rows(&mut conn, kill, async |_, ()| Ok(())).await;
+    let report = changed_rows(&mut conn, steps(&[KILL]), then(&[])).await;
     assert!(report.is_err(), "{report:?}");
 }
 
@@ -835,12 +838,12 @@ fn a_setting_saved_within_the_run_is_masked_in_a_changeset() {
 fn the_custom_css_post_is_masked_only_when_the_action_made_it() {
     let mods = b"a:1:{s:18:\"custom_css_post_id\";i:7;}".as_slice();
     let made = |id: &[u8]| (id == b"7").then(|| b"%wp_posts:1%".to_vec());
-    let masked = css_masked(mods, made);
+    let masked = css_masked(mods, &made);
     assert_eq!(masked, b"a:1:{s:18:\"custom_css_post_id\";i:%wp_posts:1%;}");
-    assert_eq!(css_masked(mods, |_| None), mods);
-    assert_eq!(css_masked(b"a:0:{}", made), b"a:0:{}");
+    assert_eq!(css_masked(mods, &|_| None), mods);
+    assert_eq!(css_masked(b"a:0:{}", &made), b"a:0:{}");
     let unnumbered = b"a:1:{s:18:\"custom_css_post_id\";b:0;}".as_slice();
-    assert_eq!(css_masked(unnumbered, made), unnumbered);
+    assert_eq!(css_masked(unnumbered, &made), unnumbered);
 }
 
 /// A setup kept in the database fails with the database, and so does the
@@ -864,14 +867,15 @@ async fn a_kept_setup_reports_its_failures() {
     let failed = changed_rows_after_kept(&mut conn, steps(&[]), action).await;
     assert!(failed.unwrap_err().contains("wp_no_such_table"));
     // With the connection gone after the setup, no transaction can begin.
-    let kill = async |conn: &mut MySqlConnection| {
-        drop(run(conn, "KILL CONNECTION_ID()").await);
-        Ok(())
-    };
     let mut conn = connect().await;
-    let gone = changed_rows_after_kept(&mut conn, kill, then(&[])).await;
+    let gone = changed_rows_after_kept(&mut conn, steps(&[KILL]), then(&[])).await;
     assert!(gone.is_err(), "{gone:?}");
     let mut conn = connect().await;
     let kept = changed_rows_after_kept(&mut conn, steps(&[]), then(RENAME)).await;
     assert!(kept.is_ok(), "{kept:?}");
+    // The rolled back rows are locked until the connection goes.
+    conn.close().await.unwrap();
+    let db = crate::fixture_database();
+    let checked = check_writes_after_kept(&db, "update-option", steps(&[]), then(RENAME));
+    assert_eq!(checked.await, Ok(()));
 }

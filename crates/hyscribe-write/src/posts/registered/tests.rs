@@ -60,8 +60,22 @@ async fn database_errors_end_every_step() {
             };
             given.registered_terms = vec![(kind, Value::String(b"Red".to_vec()))];
             let prepared = wp_insert_post_data(w, &admin(), given, &post_type).await?;
-            wp_insert_registered_post(w, &admin(), prepared, &[]).await?;
+            let (id, _) = wp_insert_registered_post(w, &admin(), prepared, &[]).await?;
+            let removal = Removal::Delete(true);
+            wp_remove_registered_post(w, &admin(), id, removal, &post_type).await?;
             Ok(())
+        },
+    )
+    .await;
+    // A private post's link asks whether the person may read it.
+    let post_type = post_type.with_core_statuses();
+    crate::tests::fails_at_each_step(
+        async |_| (),
+        async |w, ()| {
+            let given = item("private", b"A");
+            let prepared = wp_insert_post_data(w, &admin(), given, &post_type).await?;
+            let written = wp_insert_registered_post(w, &admin(), prepared, &[]).await;
+            written.map(drop)
         },
     )
     .await;

@@ -1429,8 +1429,17 @@ async fn an_extension_s_post_query_runs_in_the_time_left() {
     assert!(!site.is_empty() && total >= 2);
     assert_eq!(db.posts_by(&query, later).await.unwrap(), site);
     assert_eq!(db.count_posts_by(&query, later).await.unwrap(), total);
+    // Without sticky posts nothing is selected after the first page.
+    let plain = PostQuery {
+        sticky: Vec::new(),
+        ..query.clone()
+    };
+    let first = db.posts(&plain).await.unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(db.posts_by(&plain, later).await.unwrap(), first);
     let mut write = writer.begin().await.unwrap();
     assert_eq!(write.query_posts_by(&query, later).await.unwrap(), site);
+    assert_eq!(write.query_posts_by(&plain, later).await.unwrap(), first);
     assert_eq!(
         write.count_query_posts_by(&query, later).await.unwrap(),
         total

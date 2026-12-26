@@ -20,7 +20,7 @@ use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, Size, attachment_image};
 use crate::core_blocks::comment_list::{self, Callbacks};
 use crate::core_blocks::{
-    Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
+    Context, Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
 };
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, repeats, wptexturize};
 use crate::global::{Global, publishing};
@@ -262,9 +262,9 @@ impl Classic {
         let first = text(0).unwrap_or_default();
         // The tags of the comment a list's callback is printing.
         if let Some(current) = comment_list::printing(name) {
-            let post = self.needs_post(request)?;
-            let context = &self.renderer(scope, post).context;
-            return comment_list::print(context, &current, (name, args));
+            return self.of_listed(scope, |context| {
+                comment_list::print(context, &current, (name, args))
+            });
         }
         Ok(match (name, args.len()) {
             ("bloginfo", 1) => get_bloginfo(site, &Value::String(first), true)?,
@@ -448,16 +448,7 @@ impl Classic {
                 between(title, (text(0), text(1)))
             }
             ("the_archive_description", 0..=2) => {
-                // An author's is `$authordata`'s, as is; a term's goes
-                // through the display filters.
-                let description = match &request.archive {
-                    Some(Archive::Author(_, queried)) => self
-                        .authordata(site, request, queried)
-                        .map_or_else(Vec::new, |user| user.description),
-                    Some(Archive::PostType(name, _)) => registered(site, name.as_bytes())
-                        .map_or_else(Vec::new, |own| described(&own.description)),
-                    _ => self.queried_term_description(request),
-                };
+                let description = self.archive_description(site, request);
                 let description = apply_filters("get_the_archive_description", description, &[]);
                 between(description, (text(0), text(1)))
             }
@@ -507,9 +498,9 @@ impl Classic {
         let (site, request) = (scope.site, scope.request);
         let string = Value::String;
         if let Some(current) = comment_list::answering(name, args) {
-            let post = self.needs_post(request)?;
-            let context = &self.renderer(scope, post).context;
-            return comment_list::get(context, &current, (name, args));
+            return self.of_listed(scope, |context| {
+                comment_list::get(context, &current, (name, args))
+            });
         }
         Ok(match (name, args) {
             ("get_bloginfo", [show]) => string(get_bloginfo(site, show, false)?),
@@ -794,6 +785,30 @@ impl Classic {
         };
         let hook = format!("get_the_author_{}", String::from_utf8_lossy(&field));
         Ok(apply_filters(&hook, value, &[&id, given]))
+    }
+
+    /// What `tag` answers over the global post, for the comment a list's
+    /// callback is printing.
+    fn of_listed<T>(
+        &self,
+        scope: &Scope<'_>,
+        tag: impl FnOnce(&Context<'_>) -> Result<T, Unserved>,
+    ) -> Result<T, Unserved> {
+        let post = self.needs_post(scope.request)?;
+        tag(&self.renderer(scope, post).context)
+    }
+
+    /// `get_the_archive_description()` before its filter: an author's is
+    /// `$authordata`'s, as is; a term's goes through the display filters.
+    fn archive_description(&self, site: &dyn Site, request: &Request) -> Vec<u8> {
+        match &request.archive {
+            Some(Archive::Author(_, queried)) => self
+                .authordata(site, request, queried)
+                .map_or_else(Vec::new, |user| user.description),
+            Some(Archive::PostType(name, _)) => registered(site, name.as_bytes())
+                .map_or_else(Vec::new, |own| described(&own.description)),
+            _ => self.queried_term_description(request),
+        }
     }
 
     /// `get_the_archive_title()`: `Archives` outside an archive.

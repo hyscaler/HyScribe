@@ -51,7 +51,14 @@ pub(crate) fn own(context: &Context, regex: &str) -> Value {
             put(&mut described, &taxonomy, list(vec![text(name)]));
             (described, like)
         }
-        None => return post_type(context, regex).unwrap_or_default(),
+        None => {
+            let history = crate::posts::history_kind(regex);
+            let kind = history.or_else(|| crate::posts::own_route(regex).map(|(kind, _)| kind));
+            let named = kind.zip(crate::posts::like(regex));
+            let described = named
+                .map(|(kind, like)| post_type(context, regex, (kind, like, history.is_some())));
+            return described.unwrap_or_default();
+        }
     };
     self_link(described, base, regex)
 }
@@ -112,17 +119,14 @@ fn replaced(value: &Value, pairs: &[(&str, &str)]) -> Value {
     }
 }
 
-/// The description of a route of an extension's post type, its revisions or
-/// its autosaves.
-fn post_type(context: &Context, regex: &str) -> Option<Value> {
-    let history = crate::posts::history_kind(regex);
-    let kind = history.or_else(|| crate::posts::own_route(regex).map(|(kind, _)| kind));
-    let (kind, like) = kind.zip(crate::posts::like(regex))?;
+/// The description of the route `regex` of an extension's post type `kind`,
+/// like core's `like`; `history` for its revisions or autosaves.
+fn post_type(context: &Context, regex: &str, (kind, like, history): (Kind, &str, bool)) -> Value {
     let mut described = core(like);
     let title = text(kind.name());
     let title = match history {
-        Some(_) => text(format!("{}-revision", kind.name())),
-        None => title,
+        true => text(format!("{}-revision", kind.name())),
+        false => title,
     };
     put(&mut described, &["schema", "title"], title);
     // A page's description has what a post's lacks.
@@ -147,12 +151,12 @@ fn post_type(context: &Context, regex: &str) -> Option<Value> {
         endpoint
     });
     // A revision's own arguments are core's, whatever its post.
-    let revision = history.is_some() && like.ends_with("(?P<id>[\\d]+)");
+    let revision = history && like.ends_with("(?P<id>[\\d]+)");
     let endpoints = match revision {
         true => listed.clone(),
         false => list(endpoints.collect()),
     };
-    if history.is_none() {
+    if !history {
         let read = |of: &Value| of.get_path(&["schema", "properties"]).cloned();
         let [post, page] = [&described, &pages].map(|of| read(of).unwrap_or_default());
         let has = |name: &&str| prepare::properties(kind).iter().any(|(own, _)| own == name);
@@ -170,7 +174,7 @@ fn post_type(context: &Context, regex: &str) -> Option<Value> {
     }
     put(&mut described, &["endpoints"], endpoints);
     let base = format!("/wp/v2/{}", kind.base());
-    Some(self_link(described, "/wp/v2/posts", &base))
+    self_link(described, "/wp/v2/posts", &base)
 }
 
 /// The arguments or properties `names` of `kind`, as core describes a post's

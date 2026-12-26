@@ -4510,6 +4510,9 @@ fn a_post_of_another_type_is_written_for_the_person() {
         Ok(7)
     );
     refused(r#"{"post_type":"post","post_author":4}"#, "author");
+    // A parent the person may read is one.
+    test_site.set_caps(&["read_post"]);
+    assert_eq!(insert(r#"{"post_type":"post","post_parent":45}"#), Ok(7));
     let notes = test_site.logged();
     assert!(notes.iter().any(|note| note.contains("OtherPost {")));
     assert!(notes.iter().any(|note| note.contains("publish: true")));
@@ -4744,6 +4747,10 @@ fn the_terms_of_a_copy_are_bounded() {
         insert_post(state, thumbnail),
         Err(SdkError::Invalid(_))
     ));
+    assert_eq!(read_grants(state, "get_post", &[]), Ok(()));
+    let children = [Value::Int(0), Value::String(b"category".to_vec())];
+    let denied = read_grants(state, "get_term_children", &children);
+    assert!(matches!(denied, Err(SdkError::Denied(_))), "{denied:?}");
     // Without any grant for another type the source is not read.
     let none = crate::Grants::default();
     let (store, _request, _site) = live_over(none, crate::tests::TestSite::new());

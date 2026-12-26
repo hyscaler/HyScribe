@@ -1420,8 +1420,18 @@ fn posts_site_with(
     pretty: bool,
     edit: impl FnOnce(&mut content::Content),
 ) -> Oracle {
-    let mut content =
-        content::default_install_with(include_str!("../../../../reference/rest/own-posts.sql"));
+    let content = content::default_install_with(OWN_POSTS);
+    posts_site_over(content, (registered, caps, pretty), edit)
+}
+
+const OWN_POSTS: &str = include_str!("../../../../reference/rest/own-posts.sql");
+
+/// As [`posts_site_with`], over `content`.
+fn posts_site_over(
+    mut content: content::Content,
+    (registered, caps, pretty): (Vec<Registered>, &[&str], bool),
+    edit: impl FnOnce(&mut content::Content),
+) -> Oracle {
     let caps = std::iter::once("administrator")
         .chain(caps.iter().copied())
         .map(|cap| (Key::String(cap.as_bytes().to_vec()), Value::Bool(true)))
@@ -2146,9 +2156,15 @@ fn ticket() -> Registered {
 
 /// The meta a write of the ticket 9802 plans, and its error once written.
 fn ticket_meta(site: &Oracle, meta: &str) -> (Vec<(String, MetaWrite)>, Option<Value>) {
+    meta_of(site, 9802, meta)
+}
+
+/// As [`ticket_meta`], of the ticket `id`.
+fn meta_of(site: &Oracle, id: u64, meta: &str) -> (Vec<(String, MetaWrite)>, Option<Value>) {
     let body = format!(r#"{{"meta":{meta}}}"#);
-    let asked = Asked::new("administrator", "POST", "/wp/v2/ext_ticket/9802", &body);
-    let (plan, _) = on(site, &asked, Outcome::Written(9802));
+    let route = format!("/wp/v2/ext_ticket/{id}");
+    let asked = Asked::new("administrator", "POST", &route, &body);
+    let (plan, _) = on(site, &asked, Outcome::Written(id));
     let Some(Write::Save(save)) = plan.map(|plan| plan.write) else {
         panic!("no save for {meta}");
     };
@@ -2178,6 +2194,59 @@ fn a_ticket_s_meta_is_deleted_or_refused() {
     let error = error.unwrap();
     assert_eq!(error.get_str("code"), Some(&text("rest_cannot_update")));
     assert_eq!(error.get_path(&["data", "status"]), Some(&Value::Int(403)));
+}
+
+/// The meta stored for a ticket is changed row by row, and only where it
+/// changes; a value its schema refuses, and one no one may write, is told
+/// once the post is written.
+#[test]
+fn a_ticket_s_stored_meta_changes_as_its_schema_allows() {
+    let odd = OWN_POSTS.replace("'ext_count','7'", "'ext_count','many'");
+    let content = content::default_install_with(&odd);
+    let site = posts_site_over(content, (vec![ticket()], &[], false), |_| ());
+    let written = |meta: &str| meta_of(&site, 9801, meta);
+    let name = |key: &str| key.to_string();
+    let deleted = vec![(name("ext_priority"), MetaWrite::Delete)];
+    assert_eq!(written(r#"{"ext_priority":null}"#), (deleted, None));
+    assert_eq!(written(r#"{"ext_priority":"high"}"#), (vec![], None));
+    let rows = MetaWrite::Rows {
+        remove: vec![text("a")],
+        add: vec![text("c")],
+    };
+    let changed = vec![(name("ext_labels"), rows)];
+    assert_eq!(written(r#"{"ext_labels":["b","c"]}"#), (changed, None));
+    for (meta, code, status) in [
+        (r#"{"ext_count":null}"#, "rest_invalid_stored_value", 500),
+        (
+            r#"{"ext_labels":["a",null]}"#,
+            "rest_invalid_stored_value",
+            500,
+        ),
+        (r#"{"ext_count":"x"}"#, "rest_invalid_type", 400),
+        (r#"{"_ext_secret":null}"#, "rest_cannot_delete", 403),
+        (r#"{"_ext_secret":"x"}"#, "rest_cannot_update", 403),
+    ] {
+        let (writes, error) = written(meta);
+        assert_eq!(writes, [], "{meta}");
+        let error = error.unwrap();
+        assert_eq!(error.get_str("code"), Some(&text(code)), "{meta}");
+        let told = error.get_path(&["data", "status"]);
+        assert_eq!(told, Some(&Value::Int(status)), "{meta}");
+    }
+}
+
+/// A batch takes a write of an extension's type as it takes one of a post.
+#[test]
+fn a_batch_reaches_an_extension_s_type() {
+    let site = posts_site(vec![ticket()], &[], false);
+    let body = r#"{"requests":[{"method":"DELETE","path":"/wp/v2/ext_ticket/9801"}]}"#;
+    let asked = Asked::new("visitor", "POST", "/batch/v1", body);
+    let (plan, served) = on(&site, &asked, Outcome::Written(9801));
+    assert!(plan.is_none());
+    assert_eq!(served.status, 207);
+    let body = json_decode(&served.body).unwrap();
+    let answer = body.get_path(&["responses", "0", "body", "code"]);
+    assert_eq!(answer, Some(&text("rest_cannot_delete")));
 }
 
 /// Meta of a type REST answers have no value for here, or of none, is left

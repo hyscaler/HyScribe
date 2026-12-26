@@ -559,9 +559,12 @@ fn prepared(
         );
     }
     let registered = registered_meta(context, kind.name(), post.id);
-    let bare = registered.is_empty()
-        && (kind == Kind::Attachment || matches!(kind, Kind::Own(_)) && !footnotes(kind));
-    if has("meta") && bare {
+    let footnoted = match kind {
+        Kind::Attachment => false,
+        Kind::Own(_) => footnotes(kind),
+        _ => true,
+    };
+    if has("meta") && registered.is_empty() && !footnoted {
         put("meta", Value::Array(Vec::new()));
     } else if has("meta") {
         // The `footnotes` meta is a string, as registered.
@@ -572,7 +575,7 @@ fn prepared(
                 .unwrap_or_default(),
         );
         let mut meta = registered;
-        if kind != Kind::Attachment && (!matches!(kind, Kind::Own(_)) || footnotes(kind)) {
+        if footnoted {
             meta.push(("footnotes".into(), footnote));
         }
         if let Some(ignored) = root_ignored {

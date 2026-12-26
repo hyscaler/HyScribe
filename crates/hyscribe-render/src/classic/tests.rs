@@ -2419,6 +2419,7 @@ impl Site for Shelf {
                 ..Term::default()
             }],
             (1, "category") => vec![term(5, "Cat")],
+            (1, "genre") => vec![term(6, "Novel")],
             _ => Vec::new(),
         }
     }

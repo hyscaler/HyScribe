@@ -132,6 +132,10 @@ impl Classic {
         }
         let paging = main_paging(scope, &args)?;
         let links = paginated(paginate_links(&args, &paging)?, &kind).to_php_string();
+        // The theme's own `total` may leave one page.
+        if links.is_empty() {
+            return Ok(Vec::new());
+        }
         let text = |name| arg(&args, name).to_php_string();
         navigation_markup(
             &links,

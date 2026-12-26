@@ -637,7 +637,7 @@ fn menus_masked(value: &[u8], token: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Vec<u
 
 /// `value`, a theme's mods, with the ID of its `custom_css` post as the token
 /// of the post if the action made it.
-fn css_masked(value: &[u8], token: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Vec<u8> {
+fn css_masked(value: &[u8], token: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Vec<u8> {
     let marker = b"s:18:\"custom_css_post_id\";";
     let Some(at) = value.windows(marker.len()).position(|w| w == marker) else {
         return value.to_vec();
@@ -691,7 +691,7 @@ fn masked(masks: &Masks, table: &Table, rows: &BTreeMap<Vec<u8>, Row>) -> BTreeM
                         ("meta_value", _) if linked => post(masked),
                         ("meta_value", _) if edited => id_of("wp_terms", masked),
                         ("option_value", Some(option)) if holds_menus(option) => {
-                            let masked = css_masked(&masked, |id| {
+                            let masked = css_masked(&masked, &|id| {
                                 masks.new.get(&("wp_posts", id.to_vec())).cloned()
                             });
                             menus_masked(&masked, |id| {

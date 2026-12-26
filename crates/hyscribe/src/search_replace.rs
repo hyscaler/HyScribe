@@ -49,21 +49,23 @@ pub(crate) fn run(config: &Config, args: &Args) -> Result<String, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(crate::failed("cannot start the runtime".into()))?;
-    let found = runtime.block_on(async {
-        let writer = Writer::open(&config.database, config.mode).await;
-        let writer = writer.map_err(|err| format!("cannot open the writer: {err}"))?;
-        let Some(writer) = writer else {
-            return Err(
-                "shadow mode writes nothing: set MODE=primary to search and replace".into(),
-            );
-        };
-        let mut found = Vec::new();
-        for column in columns {
-            let scanned = scan(&writer, column, &replacer, args.apply).await;
-            found.push((column, scanned.map_err(|err| stopped(err, args.apply))?));
-        }
-        Ok::<_, String>(found)
+        .map_err(crate::failed("cannot start the runtime".into()));
+    let found = runtime.and_then(|runtime| {
+        runtime.block_on(async {
+            let writer = Writer::open(&config.database, config.mode).await;
+            let writer = writer.map_err(|err| format!("cannot open the writer: {err}"))?;
+            let Some(writer) = writer else {
+                return Err(
+                    "shadow mode writes nothing: set MODE=primary to search and replace".into(),
+                );
+            };
+            let mut found = Vec::new();
+            for column in columns {
+                let scanned = scan(&writer, column, &replacer, args.apply).await;
+                found.push((column, scanned.map_err(|err| stopped(err, args.apply))?));
+            }
+            Ok::<_, String>(found)
+        })
     });
     if args.apply {
         hyscribe_db::cache::flush(&config.database);
@@ -148,11 +150,12 @@ async fn scan(
             }
         }
         // A dry run drops its transaction, which rolls back.
-        if apply {
-            write.commit().await.map_err(failed)?;
-        }
-        if !more {
-            return Ok(found);
+        let ended = match apply {
+            true => write.commit().await,
+            false => Ok(()),
+        };
+        if ended.is_err() || !more {
+            return ended.map(|()| found).map_err(failed);
         }
     }
 }

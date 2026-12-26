@@ -757,6 +757,11 @@ async fn customizer_auto_add_keeps_the_other_menus() {
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
+    crate::tests::fails_at_each_step(
+        async |_: &mut Write<'_>| (),
+        async |write, ()| set_auto_add(write, 9, true).await,
+    )
+    .await;
 }
 
 /// A menu the Customizer saves keeps the description and parent it gives,

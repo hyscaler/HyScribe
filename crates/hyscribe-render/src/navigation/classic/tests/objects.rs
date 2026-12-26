@@ -449,6 +449,37 @@ fn what_is_not_ported_is_not_written() {
     assert!(matches!(previewed("category"), Conversion::Made(_)));
 }
 
+/// An item the Customizer previews takes the place of the menu's, and one
+/// it takes away, or moves to another menu, is left out.
+#[test]
+fn a_previewed_item_replaces_or_removes_the_menu_s() {
+    let previewed = |id: u64, menu: Option<u64>| PreviewedItem {
+        menu,
+        post: hyscribe_model::Post {
+            id,
+            title: b"Previewed".to_vec(),
+            post_type: "nav_menu_item".into(),
+            status: "publish".into(),
+            ..hyscribe_model::Post::default()
+        },
+        meta: vec![
+            ("_menu_item_type", b"custom".to_vec()),
+            ("_menu_item_object", b"custom".to_vec()),
+            ("_menu_item_object_id", id.to_string().into_bytes()),
+            ("_menu_item_menu_item_parent", b"0".to_vec()),
+            ("_menu_item_url", b"https://previewed.test/".to_vec()),
+        ],
+    };
+    let mut site = Menus::default();
+    site.menu(2, "Menu", "menu");
+    site.link(2, 1, 0, TWITTER);
+    site.link(2, 2, 0, DOCS);
+    site.previewed = vec![previewed(1, Some(2)), previewed(2, None)];
+    let content = String::from_utf8(made(&site).content).unwrap();
+    assert!(content.contains("https://previewed.test/"), "{content}");
+    assert_eq!(content.matches("wp:navigation-link").count(), 1);
+}
+
 /// The two filters of `wp_get_nav_menus()` and `wp_get_nav_menu_items()`
 /// run with the arguments WordPress gives them.
 #[test]

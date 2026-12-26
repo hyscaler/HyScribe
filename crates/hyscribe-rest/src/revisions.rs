@@ -642,10 +642,9 @@ fn finish_autosave(
     outcome: Outcome,
 ) -> Result<Response, RestError> {
     // `wp_update_post()` refuses an empty draft with an error of no status.
-    let Outcome::Written(id) = outcome else {
+    let (Outcome::Written(id), Ok(kind)) = (outcome, Kind::of(params.route)) else {
         return Err(RestError::not_ported());
     };
-    let kind = Kind::of(params.route)?;
     params.set("context", text("edit"));
     let parent = get_parent(context, params, "id").map(|(_, parent)| parent);
     let parent = parent.unwrap_or_default();

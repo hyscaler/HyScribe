@@ -107,12 +107,13 @@ fn nothing_to_save_no_metadata_and_no_image_are_errors() {
 fn the_sizes_are_named_after_the_file_saved() {
     let bytes = corpus("rgb.png");
     let none = names(&[]);
-    let sizes = [SubSize {
-        name: "thumbnail".into(),
-        width: 150,
-        height: 150,
+    // The second is the picture's own size, of which none is made.
+    let sizes = [("thumbnail", 150, 150), ("own", 300, 400)].map(|(name, width, height)| SubSize {
+        name: name.into(),
+        width,
+        height,
         crop: Crop::centre(),
-    }];
+    });
     let mut turned = job(&bytes, Edit::History(vec![Change::Rotate(90)]), &none);
     turned.sizes = &sizes;
     let done = run(&turned).unwrap();

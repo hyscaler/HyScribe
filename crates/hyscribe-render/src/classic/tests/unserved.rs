@@ -244,6 +244,81 @@ fn tags_of_a_post_are_refused_without_one() {
     assert_eq!(got, Err(Unserved));
 }
 
+/// The tags of the comment being listed answer for it over the global post.
+#[test]
+fn tags_of_a_listed_comment_answer_over_a_post() {
+    let _list = comment_list::open();
+    let comment = hyscribe_model::Comment {
+        id: 7,
+        ..hyscribe_model::Comment::default()
+    };
+    comment_list::start(&comment, 1, 0);
+    let (printed, got) = on_posts(&[9], &|_| {}, |page, scope| {
+        let printed = page.print(scope, ("comment_ID", &[]));
+        (printed, page.get(scope, "get_comment_ID", &[]))
+    });
+    assert_eq!(printed, Ok(b"7".to_vec()));
+    assert_eq!(got, Ok(text("7")));
+}
+
+/// A post next to another in a taxonomy an extension registered is found for
+/// a post of the types it is registered for, and for no other.
+#[test]
+fn an_extension_s_taxonomy_joins_adjacent_posts_of_its_types() {
+    let adjacent = |id: u64| {
+        let args = [
+            Value::Bool(true),
+            text(""),
+            Value::Bool(true),
+            text("genre"),
+        ];
+        let got = on_posts(&[id], &|_| {}, |page, scope| {
+            page.get(scope, "get_adjacent_post", &args)
+        });
+        property(&got.unwrap(), "ID").cloned()
+    };
+    assert_eq!(adjacent(1), Some(Value::Int(1)));
+    assert_eq!(adjacent(9), None);
+}
+
+/// The default header a theme registers with its default image is the
+/// custom header, and a video of the site's own is its attachment's URL.
+#[test]
+fn a_header_is_a_default_one_and_a_video_an_attachment() {
+    let pictures = |name: &str| {
+        map_of(&[
+            ("url", text(&format!("%s/{name}.png"))),
+            ("thumbnail_url", text(&format!("%s/{name}-small.png"))),
+        ])
+    };
+    let registered = [
+        (Key::String(b"other".to_vec()), pictures("other")),
+        (Key::String(b"own".to_vec()), pictures("own")),
+    ];
+    let support = map_of(&[("default-image", text("%s/own.png"))]);
+    let (header, video) = on_posts(&[9], &|_| {}, |page, scope| {
+        let Value::Array(support) = &support else {
+            panic!("a list")
+        };
+        let scope = Scope {
+            header: &|| Some(support.clone()),
+            default_headers: &registered,
+            mods: &|name, default| match name {
+                "header_video" => Ok(Value::Int(16)),
+                _ => Ok(default),
+            },
+            ..*scope
+        };
+        let header = page.get(&scope, "get_custom_header", &[]);
+        (header, page.get(&scope, "get_header_video_url", &[]))
+    });
+    let header = header.unwrap();
+    let small = property(&header, "thumbnail_url").unwrap().to_php_string();
+    assert!(small.ends_with(b"/own-small.png"), "{header:?}");
+    let video = video.unwrap().to_php_string();
+    assert!(video.ends_with(b"/2026/11/i16.png"), "{video:?}");
+}
+
 /// A theme's texts that repeat a comment count or a date past what a page
 /// may hold are refused where the link is made, the next post's too.
 #[test]

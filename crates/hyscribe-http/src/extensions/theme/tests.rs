@@ -3256,6 +3256,20 @@ async fn the_comment_tags_serve_the_comment_being_listed() {
                 ),
             ),
             (
+                "reply-print-other",
+                ThemeCall::Print(
+                    "comment_reply_link".into(),
+                    vec![reply(&[]), Value::Int(999)],
+                ),
+            ),
+            (
+                "avatar-other",
+                ThemeCall::Get(
+                    "get_avatar".into(),
+                    vec![array(&[("comment_ID", Value::Int(999))])],
+                ),
+            ),
+            (
                 "avatar-user",
                 ThemeCall::Get("get_avatar".into(), vec![Value::Int(1)]),
             ),
@@ -3332,6 +3346,8 @@ async fn the_comment_tags_serve_the_comment_being_listed() {
         "reply-text",
         "reply-post",
         "reply-other",
+        "reply-print-other",
+        "avatar-other",
         "avatar-many",
         "text-other",
     ] {
@@ -8243,6 +8259,7 @@ async fn a_theme_s_customizer_registrations_are_collected() {
 }
 
 mod preview;
+mod unserved;
 
 /// `current_theme_supports-{$feature}` is handed the arguments asked and what
 /// the theme added the feature with, and its answer is the answer; a feature

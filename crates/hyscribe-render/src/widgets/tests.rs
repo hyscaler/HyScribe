@@ -1408,6 +1408,38 @@ fn the_html_widgets_filter_is_handed_the_whole_instance() {
     assert_eq!(given[0], whole);
 }
 
+/// A core widget in markup `sprintf()` refuses keeps a sidebar from being
+/// served, and one whose settings are `false` prints nothing.
+#[test]
+fn a_core_widget_needs_markup_and_settings() {
+    use crate::widgets::{Args, Placed};
+    let stored = b"a:3:{i:2;b:0;i:3;a:0:{}s:12:\"_multiwidget\";i:1;}";
+    let site = Widgets {
+        install: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: vec![("widget_search".into(), stored.to_vec())],
+    };
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    let mut placed = |id: &[u8], before: &[u8]| {
+        let args = Args {
+            before_widget: before.to_vec(),
+            ..Args::default()
+        };
+        renderer.sidebar_widget(id, &args)
+    };
+    assert!(matches!(
+        placed(b"search-3", b"<li %3$s>"),
+        Placed::NotPorted
+    ));
+    assert!(matches!(placed(b"search-2", b"<li>"), Placed::Shown(shown) if shown.is_empty()));
+    assert!(
+        matches!(placed(b"search-3", b"<li>"), Placed::Shown(shown) if shown.starts_with(b"<li>"))
+    );
+}
+
 /// The audio and video widgets print nothing where they stand alone and
 /// keep a sidebar from being served.
 #[test]

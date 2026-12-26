@@ -8,6 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The pages widget reads its excluded pages as WordPress 7.2 does: `x10` in the list excludes nothing, where 7.1 left out page 10 (recorded again)
 - `get_avatar()` takes a user ID, an address or a hashed address, with its default image, alternative text and list of arguments
 - `wp_get_archives()` takes `post_type`, on its links too; a type without public pages lists nothing, as in PHP
+- A list of pages, categories or menu items with none at the top starts from the first one whose parent is not listed, as WordPress 7.2 does, where it started from the first
 - `is_customize_preview()` is true in the Customizer's preview and nowhere else
 - The word counter of the media edit screen leaves out the extensions' shortcodes too, as the media library does
 

@@ -5,6 +5,7 @@
 
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 use hyscribe_kses::{esc_attr, esc_url};
 use hyscribe_model::hooks::{apply_filters, apply_filters_among, has_filter};
@@ -392,12 +393,10 @@ impl Walker<'_> {
             }
             return output;
         }
-        // Without a top level page, those sharing the first's parent are
-        // the top level.
         let top_parent = if pages.iter().any(|page| page.parent == 0) {
             0
         } else {
-            pages.first().map_or(0, |page| page.parent)
+            walk_root(pages, |page| (page.id, page.parent)).unwrap_or(0)
         };
         let mut children: Vec<(u64, Vec<&Post>)> = Vec::new();
         let mut top = Vec::new();
@@ -691,6 +690,19 @@ pub(crate) fn add_child<T>(children: &mut Vec<(u64, Vec<T>)>, parent: u64, item:
         Some((_, siblings)) => siblings.push(item),
         None => children.push((parent, vec![item])),
     }
+}
+
+/// The parent whose children `Walker::walk()` takes as the top level of
+/// `items` where none is top level: that of the first item whose parent is
+/// not listed, else the first's. `node` is an item's ID and its parent's.
+pub(crate) fn walk_root<'a, T, K: Eq + Hash>(
+    items: &'a [T],
+    node: impl Fn(&'a T) -> (K, K),
+) -> Option<K> {
+    let listed: HashSet<K> = items.iter().map(|item| node(item).0).collect();
+    let mut parents = items.iter().map(|item| node(item).1);
+    let first = items.first().map(|item| node(item).1);
+    parents.find(|parent| !listed.contains(parent)).or(first)
 }
 
 #[cfg(test)]

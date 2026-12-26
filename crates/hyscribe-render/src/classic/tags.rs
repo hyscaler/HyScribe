@@ -115,10 +115,7 @@ impl Classic {
         if matches!(first, Value::Array(_) | Value::Object { .. }) {
             return Err(Unserved);
         }
-        let size = match args.get(1) {
-            None | Some(Value::Null) => 96,
-            Some(size) => size.to_int(),
-        };
+        let size = args.get(1).map_or(96, Value::to_int);
         let default = args.get(2).cloned().unwrap_or(Value::String(Vec::new()));
         let alt = args.get(3).map(Value::to_php_string).unwrap_or_default();
         let given = match args.get(4) {

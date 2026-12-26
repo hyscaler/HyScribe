@@ -163,7 +163,6 @@ get	get_avatar	[750, 300]
 get	get_avatar	[750, 64, "", "", null]
 get	get_avatar	[750, 64, "", "", ""]
 get	get_avatar	[750, 64, null, null]
-print	get_avatar	[750]
 watch	pre_get_avatar
 watch	pre_get_avatar_data
 watch	get_avatar_url

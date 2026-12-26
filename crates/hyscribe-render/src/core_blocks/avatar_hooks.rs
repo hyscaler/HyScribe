@@ -186,7 +186,12 @@ fn data(spec: &Spec<'_>, given: Args) -> Args {
     if get(&args, "default").is_none_or(Value::is_empty) {
         put(&mut args, "default", site_default(spec));
     }
-    match field(&args, "default").to_php_string().as_slice() {
+    let default = match field(&args, "default") {
+        // A `switch` compares loosely, and true is as good as its first case.
+        Value::Bool(true) => b"mm".to_vec(),
+        default => default.to_php_string(),
+    };
+    match default.as_slice() {
         b"mm" | b"mystery" | b"mysteryman" => put(&mut args, "default", text("mm")),
         b"gravatar_default" => put(&mut args, "default", Value::Bool(false)),
         _ => {}

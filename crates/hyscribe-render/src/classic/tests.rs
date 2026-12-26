@@ -3952,6 +3952,11 @@ fn avatar_ids_and_title_displays_are_taken_as_php_does() {
     assert_ne!(avatar(&[text("5x")]), avatar(&[text("")]));
     assert!(avatar(&[text("")]).is_ok());
     assert_eq!(avatar(&[Value::Array(Vec::new())]), Err(Unserved));
+    let given = |more: &[Value]| avatar(&[&[Value::Int(5)], more].concat());
+    assert_eq!(given(&[Value::Null]), given(&[Value::Int(0)]));
+    let default = |default| given(&[Value::Int(64), default]);
+    assert_eq!(default(Value::Bool(true)), default(text("mm")));
+    assert_ne!(default(Value::Bool(true)), default(text("1")));
     let five = [
         Value::Int(5),
         Value::Int(96),

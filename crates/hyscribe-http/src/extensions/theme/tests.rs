@@ -4023,13 +4023,10 @@ async fn archive_and_category_tags_refuse_and_filter() {
         let get = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
         let unserved = Err(UNSERVED.to_string());
         let quiet = ("echo", Value::Bool(false));
-        assert_eq!(
-            get(
-                "wp_get_archives",
-                vec![array(&[("post_type", text("page")), quiet.clone()])]
-            ),
-            unserved
-        );
+        let of_pages = array(&[("post_type", text("page")), quiet.clone()]);
+        let pages = get("wp_get_archives", vec![of_pages]).unwrap();
+        let link = String::from_utf8(pages.to_php_string()).unwrap();
+        assert!(link.contains("&#038;post_type=page'>October 2026</a>"));
         assert_eq!(get("wp_get_archives", vec![Value::Int(1)]), unserved);
         for bad in [
             vec![("type", text("link"))],

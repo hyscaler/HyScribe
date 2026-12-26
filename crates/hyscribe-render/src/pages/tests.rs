@@ -163,6 +163,23 @@ fn depth_decides_what_is_listed() {
     assert_eq!(none, "");
 }
 
+/// Without a top level item the walk starts from the first one whose parent
+/// is not listed, and in a circle of parents from the first.
+#[test]
+fn a_walk_without_a_top_level_starts_at_a_parent_not_listed() {
+    let root = |items: &[(u64, u64)]| walk_root(items, |&item| item);
+    assert_eq!(root(&[(12, 11), (11, 10), (15, 9)]), Some(10));
+    assert_eq!(root(&[(1, 2), (2, 1)]), Some(2));
+    assert_eq!(root(&[]), None);
+    let html = listed(&[
+        ("include", text("11,12")),
+        ("sort_column", text("ID")),
+        ("sort_order", text("DESC")),
+    ]);
+    let (child, grand) = (html.find("page-item-11"), html.find("page-item-12"));
+    assert!(child < grand && html.contains("<ul class='children'>"));
+}
+
 /// The title item wraps the list, an untitled page is named by its ID, a
 /// date follows by its argument and `item_spacing` keeps or drops the
 /// white space.

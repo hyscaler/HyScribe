@@ -259,7 +259,8 @@ fn page_links_follow_the_permalinks() {
 }
 
 /// `wp_list_comments()` reads a query string of arguments, as older themes
-/// give it: one it does not port is refused, not dropped.
+/// give it; an argument it does not port, and a page of its own with no
+/// comments set up, are refused, not dropped.
 #[test]
 fn listed_comments_take_a_query_string() {
     let list = |args: Value| {
@@ -272,7 +273,23 @@ fn listed_comments_take_a_query_string() {
         list(text("type=comment&callback=own_comment")),
         Err(Unserved)
     );
-    assert_eq!(list(text("reverse_top_level=1")), Err(Unserved));
+    assert_eq!(list(text("reverse_top_level=1&type=pings")), Ok(Vec::new()));
+    for args in [
+        "per_page=2",
+        "page=2",
+        "walker=x",
+        "cpage=2",
+        "reply_text=Answer",
+        "style[]=ol",
+        "type[]=pings",
+    ] {
+        assert_eq!(list(text(args)), Err(Unserved), "{args}");
+    }
+    assert_eq!(list(text("own=x&walker=")), Ok(Vec::new()));
+    let numbered = Value::Array(vec![(Key::Int(0), text("x"))]);
+    assert_eq!(list(numbered), Err(Unserved));
+    // The number of a callback that is none.
+    assert_eq!(list(map_of(&[("callback", Value::Int(-1))])), Err(Unserved));
     assert_eq!(list(Value::Null), Ok(Vec::new()));
 }
 

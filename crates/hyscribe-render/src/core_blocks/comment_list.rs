@@ -23,22 +23,19 @@ use crate::classic::Unserved;
 use crate::comments::get_comment_class;
 use crate::date;
 
-/// The keys of the arguments that `wp_list_comments()` reads and the list
-/// does not port: a theme giving one gets core's markup, or not served.
-const UNPORTED: [&str; 9] = [
-    "walker",
-    "max_depth",
-    "type",
-    "page",
-    "per_page",
-    "reverse_top_level",
-    "reverse_children",
-    "format",
-    "echo",
+/// The arguments core's own items hand on to `comment_reply_link()`, whose
+/// texts are core's in English: a theme giving one is not served.
+const REPLY_TEXTS: [&str; 5] = [
+    "reply_text",
+    "reply_to_text",
+    "login_text",
+    "respond_id",
+    "show_reply_to_text",
 ];
 
-/// The callbacks a list was given, by number, and its arguments.
-pub(crate) struct Callbacks {
+/// The arguments of `wp_list_comments()`: the theme's callbacks, by number,
+/// and everything it gave.
+pub(crate) struct ListArgs {
     /// `$args['callback']`, which prints each comment's item.
     pub(crate) item: Option<u32>,
     /// `$args['end-callback']`, which prints the end of each.
@@ -49,85 +46,99 @@ pub(crate) struct Callbacks {
     html5: bool,
 }
 
-impl Callbacks {
-    /// The callbacks among the `given` arguments, none when the list has
-    /// neither; with one, an argument the list does not port is not served.
-    pub(crate) fn of(given: &[(Key, Value)], html5: bool) -> Result<Option<Callbacks>, Unserved> {
-        let (mut item, mut end) = (None, None);
-        for (key, value) in given {
-            let slot = match key {
-                Key::String(name) if name == b"callback" => &mut item,
-                Key::String(name) if name == b"end-callback" => &mut end,
-                _ => continue,
-            };
-            let Value::Int(number) = value else {
-                return Err(Unserved);
-            };
-            *slot = Some(u32::try_from(*number).map_err(|_| Unserved)?);
-        }
-        if item.is_none() && end.is_none() {
-            return Ok(None);
-        }
-        let unported = given.iter().any(|(key, _)| match key {
-            Key::String(name) => UNPORTED.iter().any(|known| known.as_bytes() == &name[..]),
-            Key::Int(_) => true,
-        });
-        if unported {
-            return Err(Unserved);
-        }
-        Ok(Some(Callbacks {
-            item,
-            end,
+impl ListArgs {
+    /// The `given` arguments of a list; a walker, which is an object, and a
+    /// value of the wrong type are not served.
+    pub(crate) fn of(given: &[(Key, Value)], html5: bool) -> Result<ListArgs, Unserved> {
+        let list = ListArgs {
+            item: callback(given, "callback")?,
+            end: callback(given, "end-callback")?,
             given: given.to_vec(),
             html5,
-        }))
+        };
+        for (key, value) in given {
+            let Key::String(name) = key else {
+                return Err(Unserved);
+            };
+            let refused = match &name[..] {
+                b"walker" => !value.is_empty(),
+                b"style" | b"type" => !matches!(value, Value::String(_)),
+                b"cpage" => true,
+                name => {
+                    list.item.is_none() && REPLY_TEXTS.iter().any(|text| text.as_bytes() == name)
+                }
+            };
+            if refused {
+                return Err(Unserved);
+            }
+        }
+        Ok(list)
     }
 
-    /// `$args` as `wp_list_comments()` parses them for a list on comment
-    /// `page` (none unpaged); `threaded` holds the depth option of a site
-    /// that nests replies, `reversed` whether the newest comments come first.
-    pub(crate) fn args(
-        &self,
-        (threaded, reversed): (Option<&[u8]>, bool),
-        page: Option<i64>,
-    ) -> Vec<(Key, Value)> {
+    /// No arguments, for a theme with HTML5 comment lists.
+    pub(crate) fn html5() -> ListArgs {
+        ListArgs {
+            item: None,
+            end: None,
+            given: Vec::new(),
+            html5: true,
+        }
+    }
+
+    /// The argument `name`, or its default.
+    pub(crate) fn field(&self, name: &str) -> Value {
+        let found = self.given.iter().find(|(key, _)| *key == key_of(name));
+        found.map_or_else(|| self.default(name), |(_, value)| value.clone())
+    }
+
+    /// Whether the argument `name` is on.
+    pub(crate) fn on(&self, name: &str) -> bool {
+        !self.field(name).is_empty()
+    }
+
+    fn default(&self, name: &str) -> Value {
         let string = |text: &str| Value::String(text.as_bytes().to_vec());
-        let given = |name: &str, default: Value| {
-            let found = self.given.iter().find(|(key, _)| *key == key_of(name));
-            found.map_or(default, |(_, value)| value.clone())
-        };
-        let max_depth = threaded.map_or(Value::Int(-1), |depth| Value::String(depth.to_vec()));
-        let format = if self.html5 { "html5" } else { "xhtml" };
-        let mut args = vec![
-            (key_of("walker"), Value::Null),
-            (key_of("max_depth"), max_depth),
-            (key_of("style"), given("style", string("ul"))),
-            (key_of("callback"), given("callback", Value::Null)),
-            (key_of("end-callback"), given("end-callback", Value::Null)),
-            (key_of("type"), string("all")),
-            (key_of("page"), Value::Int(0)),
-            (key_of("per_page"), Value::Int(0)),
-            (key_of("avatar_size"), given("avatar_size", Value::Int(32))),
-            (key_of("reverse_top_level"), Value::Bool(reversed)),
-            (key_of("reverse_children"), string("")),
-            (key_of("format"), string(format)),
-            (
-                key_of("short_ping"),
-                given("short_ping", Value::Bool(false)),
-            ),
-            (key_of("echo"), Value::Bool(true)),
+        match name {
+            "style" => string("ul"),
+            "type" => string("all"),
+            "avatar_size" => Value::Int(32),
+            "format" if self.html5 => string("html5"),
+            "format" => string("xhtml"),
+            "short_ping" => Value::Bool(false),
+            "echo" => Value::Bool(true),
+            "max_depth" | "page" | "per_page" | "reverse_children" => string(""),
+            _ => Value::Null,
+        }
+    }
+
+    /// `$args` as `wp_list_comments()` hands them on, with what it `made`
+    /// of some of them.
+    pub(crate) fn parsed(&self, made: Vec<(&str, Value)>) -> Vec<(Key, Value)> {
+        const KNOWN: [&str; 14] = [
+            "walker",
+            "max_depth",
+            "style",
+            "callback",
+            "end-callback",
+            "type",
+            "page",
+            "per_page",
+            "avatar_size",
+            "reverse_top_level",
+            "reverse_children",
+            "format",
+            "short_ping",
+            "echo",
         ];
-        let own = |key: &Key| args.iter().any(|(known, _)| known == key);
-        let extra: Vec<_> = self.given.iter().filter(|(key, _)| !own(key)).collect();
-        let extra: Vec<(Key, Value)> = extra.into_iter().cloned().collect();
-        args.extend(extra);
-        if let Some(page) = page {
-            let cpage = if page == 0 {
-                string("")
-            } else {
-                Value::Int(page)
-            };
-            args.push((key_of("cpage"), cpage));
+        let known = KNOWN.map(|name| (key_of(name), self.field(name)));
+        let mut args = known.to_vec();
+        let own = |key: &Key| KNOWN.iter().any(|name| *key == key_of(name));
+        args.extend(self.given.iter().filter(|(key, _)| !own(key)).cloned());
+        for (name, value) in made {
+            match args.iter_mut().find(|(key, _)| *key == key_of(name)) {
+                Some(found) => found.1 = value,
+                None => args.push((key_of(name), value)),
+            }
         }
         args
     }
@@ -149,6 +160,44 @@ impl Callbacks {
         let answer = theme_callback(number, "wp_list_comments", &given)?;
         let printed = answer.as_bytes()?;
         Some(String::from_utf8_lossy(printed).into_owned())
+    }
+}
+
+/// The number of the callback `name` among the `given` arguments, none for
+/// an empty one.
+fn callback(given: &[(Key, Value)], name: &str) -> Result<Option<u32>, Unserved> {
+    match given.iter().find(|(key, _)| *key == key_of(name)) {
+        Some((_, Value::Int(number))) => u32::try_from(*number).map(Some).map_err(|_| Unserved),
+        Some((_, value)) if !value.is_empty() => Err(Unserved),
+        _ => Ok(None),
+    }
+}
+
+/// The page `get_comment_link( $comment, $args )` names inside a list, 0
+/// for none; `listed` is the one it names without arguments.
+pub(crate) fn link_page(context: &Context<'_>, args: &[(Key, Value)], listed: i64) -> i64 {
+    let option = |name| context.site.option(name).unwrap_or_default();
+    let field = |name: &str| {
+        let found = args.iter().find(|(key, _)| *key == key_of(name));
+        found.map(|(_, value)| value)
+    };
+    let none = Value::String(Vec::new());
+    if is_empty_string(&option("page_comments")) {
+        return 0;
+    }
+    if let Some(page) = field("cpage").filter(|page| **page != Value::Null) {
+        return page.to_int();
+    }
+    let unpaged = match field("per_page").unwrap_or(&none) {
+        given if *given == none => is_empty_string(&option("comments_per_page")),
+        given => given.is_empty(),
+    };
+    match field("page").unwrap_or(&none) {
+        _ if unpaged => 0,
+        page if *page == none => listed,
+        // The first page of the oldest comments is the post's own.
+        Value::Int(1) if option("default_comments_page") == b"oldest" => 0,
+        page => page.to_int(),
     }
 }
 
@@ -186,7 +235,7 @@ struct Current {
     comment: Comment,
     /// `$comment_depth`: 1 for a top-level comment.
     depth: usize,
-    /// The page `get_comment_link()` names, 0 for none.
+    /// The page `get_comment_link()` names without arguments, 0 for none.
     link_page: i64,
 }
 
@@ -382,8 +431,17 @@ pub(crate) fn get(context: &Context<'_>, name: &str, args: &[Value]) -> Result<V
         "get_comment_text" if args.len() <= 1 && names(args.first(), &current) => {
             text(comment.content.clone())
         }
-        "get_comment_link" if args.len() <= 1 && names(args.first(), &current) => {
-            text(comment_link_at(context, comment, current.link_page))
+        "get_comment_link" if args.len() <= 2 && names(args.first(), &current) => {
+            // `$args` that are no array are the page.
+            let page = match args.get(1) {
+                None => current.link_page,
+                Some(Value::Array(args)) => link_page(context, args, current.link_page),
+                Some(page) => {
+                    let args = [(key_of("page"), page.clone())];
+                    link_page(context, &args, current.link_page)
+                }
+            };
+            text(comment_link_at(context, comment, page))
         }
         "get_comment_type" if args.len() <= 1 && names(args.first(), &current) => {
             let kind = if comment.comment_type.is_empty() {

@@ -211,6 +211,11 @@ pub trait Site {
         None
     }
 
+    /// The `nickname` of the user `id`, empty for none.
+    fn nickname(&self, _id: u64) -> Vec<u8> {
+        Vec::new()
+    }
+
     /// `wp_hash( $data )`, `None` without the salts it signs with.
     fn wp_hash(&self, _data: &[u8]) -> Option<String> {
         None

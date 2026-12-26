@@ -35,23 +35,23 @@ fn item(kind: &str, short_ping: bool) -> String {
         comment_type: kind.as_bytes().to_vec(),
         ..Comment::default()
     };
-    let style = Style {
-        avatar: 32,
-        ol: false,
-        short_ping,
-        div: false,
-        callbacks: None,
-    };
     let held = HashSet::new();
     let list = List {
         context: &context,
-        all: std::slice::from_ref(&comment),
         held: &held,
         link_page: 0,
-        paged: false,
-        style: &style,
+        listed_page: 0,
+        args: &[],
+        max_depth: 5,
+        avatar: Some(32),
+        ol: false,
+        div: false,
+        short_ping,
+        html5: true,
+        item: None,
+        end: None,
     };
-    list.item(&comment, 0, "pingback even thread-even depth-1")
+    list.own_item(&comment, 1, false)
 }
 
 /// `wp_list_comments( array( 'short_ping' => true ) )` prints a pingback or

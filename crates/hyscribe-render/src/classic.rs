@@ -9,7 +9,7 @@
 use std::cell::OnceCell;
 
 use hyscribe_model::hooks::{Core, apply_filters, do_action_printing};
-use hyscribe_model::{Post, Term};
+use hyscribe_model::{Post, Term, User};
 use hyscribe_phpser::{Key, Value, is_empty_string, rawurlencode};
 
 use crate::attachment::ImageOptions;
@@ -264,12 +264,8 @@ impl Classic {
                 Some(Ok(Value::Bool(answer))) => answer,
                 _ => return Err(Unserved),
             },
-            // On an author's archive, naming an author is not ported.
-            "is_author" => match request.archive {
-                Some(Archive::Author(..)) if args.first().is_some_and(|a| !a.is_empty()) => {
-                    return Err(Unserved);
-                }
-                Some(Archive::Author(..)) => true,
+            "is_author" => match &request.archive {
+                Some(Archive::Author(_, user)) => names_author(site, user.as_ref(), given),
                 _ => false,
             },
             // The front end, in English.
@@ -308,11 +304,11 @@ impl Classic {
         let theme = (self.theme.0.as_str(), self.theme.1.as_str());
         Ok(match name {
             "language_attributes" => language_attributes(site, args.first()),
-            // `$css_class` is not ported.
-            "body_class" if args.first().is_none_or(Value::is_empty) => {
+            "body_class" => {
                 let background = (scope.custom_background)()?;
                 let embeds = supports("responsive-embeds");
-                let classes = body_classes(site, request, theme, (embeds, background));
+                let given = body_class_given(args.first());
+                let classes = body_classes(site, request, theme, (embeds, background), &given);
                 [&b"class=\""[..], &classes, b"\""].concat()
             }
             "wp_body_open" => {
@@ -500,6 +496,38 @@ fn strings(arg: &Value) -> Vec<Vec<u8>> {
         Value::Array(values) => values.iter().map(|(_, v)| v.to_php_string()).collect(),
         one => vec![one.to_php_string()],
     }
+}
+
+/// `get_body_class()`'s `$css_class`: an array's values, or a text split
+/// at its blanks, where a leading one leaves an empty class as in PHP.
+fn body_class_given(given: Option<&Value>) -> Vec<Vec<u8>> {
+    match given.filter(|given| !given.is_empty()) {
+        None => Vec::new(),
+        Some(classes @ Value::Array(_)) => strings(classes),
+        Some(text) => {
+            let text = text.to_php_string();
+            let words = text.split(|b| b.is_ascii_whitespace() || *b == b'\x0b');
+            let words: Vec<&[u8]> = words.collect();
+            let ends = [0, words.len() - 1];
+            let kept = words.iter().enumerate();
+            let kept = kept.filter(|(at, word)| !word.is_empty() || ends.contains(at));
+            kept.map(|(_, word)| word.to_vec()).collect()
+        }
+    }
+}
+
+/// Whether `is_author( $author )` names the archive's `user`: nothing named,
+/// or its ID, nickname or nicename.
+fn names_author(site: &dyn Site, user: Option<&User>, arg: Option<&Value>) -> bool {
+    let Some(arg) = arg.filter(|arg| !arg.is_empty()) else {
+        return true;
+    };
+    let named = strings(arg);
+    user.is_some_and(|user| {
+        named.contains(&user.id.to_string().into_bytes())
+            || named.contains(&user.nicename)
+            || named.contains(&site.nickname(user.id))
+    })
 }
 
 /// Whether `is_single( $post )` or `is_page( $page )` names the queried

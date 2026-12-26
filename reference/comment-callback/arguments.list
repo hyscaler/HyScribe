@@ -1,0 +1,64 @@
+# The lists of `reference/comment-callback/golden.sh arguments`: a name and
+# the arguments of wp_list_comments() as JSON.
+none	{}
+empty-text	""
+text	"style=ol&type=comment&per_page=2&avatar_size=48"
+ul	{"style": "ul"}
+other-style	{"style": "dl"}
+no-avatar	{"avatar_size": 0}
+no-avatar-text	{"avatar_size": "0"}
+avatar	{"avatar_size": 48}
+div-xhtml	{"style": "div", "avatar_size": 0}
+html5	{"format": "html5"}
+html5-div	{"format": "html5", "style": "div", "avatar_size": 0}
+other-format	{"format": "x"}
+short-ping	{"short_ping": true}
+short-ping-html5	{"short_ping": 1, "format": "html5", "style": "div"}
+comments	{"type": "comment"}
+pings	{"type": "pings", "short_ping": true}
+pingbacks	{"type": "pingback"}
+trackbacks	{"type": "trackback", "style": "ol"}
+all	{"type": "all"}
+no-type	{"type": ""}
+other-type	{"type": "review"}
+depth-1	{"max_depth": 1}
+depth-2	{"max_depth": 2}
+depth-3	{"max_depth": "3", "style": "ol"}
+depth-0	{"max_depth": 0}
+flat	{"max_depth": -1}
+depth-minus-2	{"max_depth": -2}
+depth-empty	{"max_depth": ""}
+per-page	{"per_page": 2}
+per-page-1	{"per_page": 2, "page": 1}
+per-page-2	{"per_page": 2, "page": 2}
+per-page-3	{"per_page": 2, "page": 3}
+last-page	{"per_page": 3, "page": 2}
+past-the-end	{"per_page": 2, "page": 99}
+page-minus	{"per_page": 2, "page": -1}
+per-page-minus	{"per_page": -2}
+page-alone	{"page": 2}
+page-zero	{"page": 0, "per_page": "2"}
+per-page-zero	{"per_page": 0, "page": 2}
+page-same	{"page": 1, "per_page": 2}
+comments-paged	{"type": "comment", "per_page": 3}
+comments-last	{"type": "comment", "per_page": 3, "page": 2}
+pings-paged	{"type": "pings", "per_page": 1, "page": 2}
+type-none-paged	{"type": "review", "per_page": 2}
+flat-paged	{"max_depth": -1, "per_page": 3, "page": 2}
+flat-reversed	{"max_depth": -1, "per_page": 3, "page": 2, "reverse_top_level": true}
+reversed	{"reverse_top_level": true}
+not-reversed	{"reverse_top_level": false}
+reversed-null	{"reverse_top_level": null}
+children-reversed	{"reverse_children": true}
+both-reversed	{"reverse_top_level": 1, "reverse_children": "1", "per_page": 2, "page": 2}
+reversed-first	{"reverse_top_level": 1, "per_page": 2, "page": 1}
+callback	{"callback": 1}
+callback-page	{"callback": 1, "per_page": 2, "page": 2, "style": "ol", "type": "comment", "own": "x"}
+callback-first	{"callback": 1, "per_page": 2}
+callback-all	{"max_depth": "2", "callback": 1, "end-callback": 2, "reverse_top_level": 0, "reverse_children": true, "format": "html5", "echo": 1, "short_ping": true, "avatar_size": 60, "type": "all", "per_page": "", "page": "", "walker": null}
+callback-depth-null	{"callback": 1, "max_depth": null}
+end-callback	{"end-callback": 2, "per_page": 2, "page": 1, "avatar_size": 0}
+callback-null	{"callback": null, "end-callback": "", "walker": "", "own": 1, "avatar_size": 0}
+returned	{"echo": false, "avatar_size": 0}
+returned-callback	{"echo": 0, "callback": 1, "per_page": 2}
+returned-none	{"echo": false, "type": "review"}

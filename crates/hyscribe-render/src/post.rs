@@ -292,18 +292,20 @@ pub(crate) fn page_template_slug(site: &dyn Site, post: u64) -> Option<Vec<u8>> 
 /// `get_template()` and `stylesheet` as `get_stylesheet()`, which differs
 /// for a child theme.
 pub fn body_class(site: &dyn Site, request: &Request, theme: (&str, &str)) -> Vec<u8> {
-    body_classes(site, request, theme, (true, false))
+    body_classes(site, request, theme, (true, false), &[])
 }
 
 /// `body_class()`'s classes, escaped and joined; `responsive_embeds` is
 /// whether the theme supports them, as block themes do, and
 /// `custom_background` whether it supports a custom background that was
-/// changed from its default.
+/// changed from its default. `given` are the classes the theme adds, its
+/// `$css_class`.
 pub fn body_classes(
     site: &dyn Site,
     request: &Request,
     (template, stylesheet): (&str, &str),
     (responsive_embeds, custom_background): (bool, bool),
+    given: &[Vec<u8>],
 ) -> Vec<u8> {
     let mut classes: Vec<Vec<u8>> = Vec::new();
     let mut push = |class: &[u8]| classes.push(class.to_vec());
@@ -504,10 +506,9 @@ pub fn body_classes(
             .concat(),
         );
     }
-    let escaped = classes.iter().map(|class| esc_attr(class).into_bytes());
-    // No caller passes `$css_class`.
-    let none: Vec<Vec<u8>> = Vec::new();
-    let filtered = apply_filters("body_class", escaped.collect::<Vec<_>>(), &[&none]);
+    let all = classes.iter().chain(given);
+    let escaped: Vec<_> = all.map(|class| esc_attr(class).into_bytes()).collect();
+    let filtered = apply_filters("body_class", escaped, &[&given.to_vec()]);
     let mut unique: Vec<Vec<u8>> = Vec::with_capacity(filtered.len());
     for class in filtered {
         if !unique.contains(&class) {

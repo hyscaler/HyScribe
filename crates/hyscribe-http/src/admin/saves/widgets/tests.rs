@@ -77,6 +77,17 @@ impl Stage {
         options.remove("theme_mods_hyscribe-theme");
         options
     }
+
+    async fn activate(&self, plugin: &str) {
+        let item = (Key::Int(0), Value::String(plugin.as_bytes().to_vec()));
+        let value = hyscribe_phpser::bin2hex(&encode(&Value::Array(vec![item])));
+        let sql = format!(
+            "UPDATE wp_options SET option_value = UNHEX('{value}') \
+             WHERE option_name = 'active_plugins'"
+        );
+        run_sql(&self.db, sql).await.unwrap();
+        hyscribe_db::cache::flush(&self.db);
+    }
 }
 
 /// The test theme installed in `dir` and approved.
@@ -165,7 +176,7 @@ async fn an_extension_s_widget_is_saved_as_php_saves_it() {
     let cases = include_str!("../../../../../../reference/widgets/own.list");
     let plugins = crate::admin::saves::plugins::tests::approved();
     let active = Some("hyscribe-test/hyscribe-test.php");
-    saves_are_php_s((cases, golden), (plugins.path(), active), 13).await;
+    saves_are_php_s((cases, golden), (plugins.path(), active), 16).await;
 }
 
 /// The `cases` of an administrator, `count` of them, over the site with the
@@ -179,14 +190,7 @@ async fn saves_are_php_s(
     let _saves = SAVES.lock().await;
     let stage = Stage::new().await;
     if let Some(plugin) = active {
-        let item = (Key::Int(0), Value::String(plugin.as_bytes().to_vec()));
-        let value = hyscribe_phpser::bin2hex(&encode(&Value::Array(vec![item])));
-        let sql = format!(
-            "UPDATE wp_options SET option_value = UNHEX('{value}') \
-             WHERE option_name = 'active_plugins'"
-        );
-        run_sql(&stage.db, sql).await.unwrap();
-        hyscribe_db::cache::flush(&stage.db);
+        stage.activate(plugin).await;
     }
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies) = themed_with(&stage, dir.path(), plugins).await;
@@ -250,15 +254,8 @@ async fn saves_are_php_s(
         let same = match (answer[2], body) {
             ("200", "-") => {
                 let ours = shown(&page);
-                // `saves-golden.sh` left the new widget's nonce unmasked.
-                let expected = if name == "own-add-new" {
-                    let from = "value=\"ded9d7b594\"";
-                    let to = "value=\"%nonce:save-delete-widget-ext_widget-3%\"";
-                    shown(&php).replace(from, to)
-                } else {
-                    shown(&php).to_string()
-                };
-                with_values(&expected, ours) == ours
+                let expected = shown(&php);
+                with_values(expected, ours) == ours
             }
             // A refused form's page is `wp_die()`'s, compared elsewhere.
             ("403", _) if target == "widgets.php" => true,
@@ -638,11 +635,26 @@ async fn an_extension_widget_s_form_is_refused() {
 /// `reference/customize/widgets-golden.sh` recorded PHP's.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_customizer_s_panel_is_php_s() {
+    let plugins = tempfile::tempdir().unwrap();
+    panel_is_php_s(plugins.path(), &["stored", "changeset"]).await;
+}
+
+/// The panel with the test extension's widget in the sidebar beside core's.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_widget_has_its_form_in_the_customizer() {
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    panel_is_php_s(plugins.path(), &["own"]).await;
+}
+
+async fn panel_is_php_s(plugins: &std::path::Path, cases: &[&str]) {
     let _saves = SAVES.lock().await;
     let stage = Stage::new().await;
     stage.set("-").await;
+    if cases == ["own"] {
+        stage.activate("hyscribe-test/hyscribe-test.php").await;
+    }
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies) = themed(&stage, dir.path()).await;
+    let (site, cookies) = themed_with(&stage, dir.path(), plugins).await;
     let sql = include_str!("../../../../../../reference/customize-preview/widgets.sql");
     run_sql(&stage.db, sql.to_string()).await.unwrap();
     hyscribe_db::cache::flush(&stage.db);
@@ -650,10 +662,21 @@ async fn the_customizer_s_panel_is_php_s() {
     let golden = golden.replace("/wp-admin/customize.php", "/hs-admin/customize");
     let changeset = "?changeset_uuid=c0ffee00-0000-4000-8000-000000000301";
     let mut failures = Vec::new();
-    for (case, query) in [("stored", ""), ("changeset", changeset)] {
-        if case == "changeset" {
-            let sql = include_str!("../../../../../../reference/customize/widgets.sql");
+    for &case in cases {
+        let (query, sql) = match case {
+            "changeset" => (
+                changeset,
+                include_str!("../../../../../../reference/customize/widgets.sql"),
+            ),
+            "own" => (
+                "",
+                include_str!("../../../../../../reference/customize/widgets-own.sql"),
+            ),
+            _ => ("", ""),
+        };
+        if !sql.is_empty() {
             run_sql(&stage.db, sql.to_string()).await.unwrap();
+            hyscribe_db::cache::flush(&stage.db);
         }
         let uri = format!("/hs-admin/customize{query}");
         let answer = live(&site, &uri, &cookies, None).await;

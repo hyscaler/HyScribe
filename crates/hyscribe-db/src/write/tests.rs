@@ -2170,6 +2170,14 @@ async fn queries_posts_inside_an_action() {
         let value = Some(value.as_bytes());
         write.add_meta(Meta::Post, post, "_k", value).await.unwrap();
     }
+    for (post, value) in [(1, "9.6"), (1, "1"), (2, "10"), (991, "-2")] {
+        let value = Some(value.as_bytes());
+        write.add_meta(Meta::Post, post, "_n", value).await.unwrap();
+    }
+    for (post, value) in [(1, "2026-03-01 09:00:00"), (2, "2026-01-05 21:30:00")] {
+        let value = Some(value.as_bytes());
+        write.add_meta(Meta::Post, post, "_d", value).await.unwrap();
+    }
     let any = PostQuery {
         limit: 10,
         order: vec![(OrderBy::Id, true)],
@@ -2222,14 +2230,6 @@ async fn queries_posts_inside_an_action() {
             ..any.clone()
         };
         assert_eq!(ids(query).await, found);
-    }
-    for (post, value) in [(1, "9.6"), (1, "1"), (2, "10"), (991, "-2")] {
-        let value = Some(value.as_bytes());
-        write.add_meta(Meta::Post, post, "_n", value).await.unwrap();
-    }
-    for (post, value) in [(1, "2026-03-01 09:00:00"), (2, "2026-01-05 21:30:00")] {
-        let value = Some(value.as_bytes());
-        write.add_meta(Meta::Post, post, "_d", value).await.unwrap();
     }
     let of = |key: &str, test, cast| MetaClause {
         key: key.into(),

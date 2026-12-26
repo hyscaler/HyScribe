@@ -3750,7 +3750,7 @@ async fn the_extension_s_links_and_reads_are_php_s() {
     };
     // MySQL's own line of a state and group stands in for the shared one.
     let own = |line: &&str| {
-        let named = &line[..line.rfind('\t').unwrap()];
+        let (named, _) = line.rsplit_once('\t').unwrap();
         ties.lines().find(|tie| tie.starts_with(named))
     };
     let golden: Vec<&str> = golden

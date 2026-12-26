@@ -291,7 +291,10 @@ fn the_comment_page_tags_answer_as_php_does() {
             Err(Unserved)
         );
         assert_eq!(
-            page.print(&scope, ("paginate_comments_links", &[many.clone()])),
+            page.print(
+                &scope,
+                ("paginate_comments_links", std::slice::from_ref(&many))
+            ),
             Err(Unserved)
         );
         assert_eq!(

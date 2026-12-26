@@ -1770,6 +1770,35 @@ fn the_taxonomies_kept_are_bounded() {
     assert!(of("ext_zone_big", &"b".repeat(most), "").is_some());
 }
 
+/// The bounds themselves: the last registration that fits and the first
+/// that does not, by name, in all and in bytes.
+#[test]
+fn a_registration_is_kept_while_there_is_room() {
+    use crate::posts::room;
+    assert!(room((31, 1023), 16 << 10));
+    assert!(!room((32, 1023), 16 << 10));
+    assert!(!room((31, 1024), 16 << 10));
+    assert!(!room((31, 1023), (16 << 10) + 1));
+}
+
+/// A taxonomy's terms are served under its own base, in the requests of the
+/// site that registered it.
+#[test]
+fn a_taxonomy_is_served_where_it_is_registered() {
+    let zone = |base: &str| {
+        let args = format!(r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}"}}"#);
+        posts_site(vec![taxonomy("ext_zone", &["post"], &args)], &[], false)
+    };
+    let status =
+        |site: &Oracle, base: &str| get(site, "visitor", &format!("/?rest_route=/wp/v2/{base}")).0;
+    let zones = zone("zones");
+    assert_eq!(status(&zones, "zones"), 200);
+    assert_eq!(status(&zones, "areas"), 404);
+    assert_eq!(status(&zone("areas"), "zones"), 404);
+    let none = posts_site(Vec::new(), &[], false);
+    assert_eq!(status(&none, "zones"), 404);
+}
+
 /// A type under another namespace is not served on `wp/v2`.
 #[test]
 fn a_type_of_another_namespace_is_not_on_wp_v2() {

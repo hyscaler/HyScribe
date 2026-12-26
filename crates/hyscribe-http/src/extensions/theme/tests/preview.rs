@@ -1227,9 +1227,11 @@ async fn a_changeset_that_cannot_be_read_is_an_error() {
     let admin = world.login("admin").await;
     let uri = format!("/?page_id=2&customize_changeset_uuid={UUID}");
     for broken in [
-        // The changeset is found, but not read whole.
-        "ALTER TABLE wp_posts DROP COLUMN post_excerpt",
-        "RENAME TABLE wp_posts TO wp_posts_gone",
+        // The changeset is found, but not read whole, then not found out.
+        "ALTER TABLE wp_posts MODIFY post_excerpt TEXT NULL; \
+         UPDATE wp_posts SET post_excerpt = NULL WHERE ID = 9801",
+        "ALTER TABLE wp_posts MODIFY post_status VARCHAR(20) NULL; \
+         UPDATE wp_posts SET post_status = NULL WHERE ID = 9801",
     ] {
         hyscribe_testkit::writes::run_sql(&world.db, broken.into())
             .await

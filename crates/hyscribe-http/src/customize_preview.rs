@@ -1231,9 +1231,7 @@ pub(crate) fn wanted(
 /// The render begins: the previewed values apply from here on, to the mods
 /// the request has read too.
 pub(crate) fn go_live(site: &Site) {
-    if let Some(overlay) = site.overlay.get() {
-        overlay.go_live();
-    }
+    site.overlay.get().into_iter().for_each(Overlay::go_live);
     if let Some(running) = &site.running {
         running.theme.forget_mods();
     }

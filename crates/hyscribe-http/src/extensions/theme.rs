@@ -2525,9 +2525,10 @@ fn style_css(state: &State, (kind, slug): (&str, &str), handle: &str) -> Option<
         .iter()
         .find(|(known, _)| known == handle)?;
     let root = match kind {
-        "themes" => state.folder.as_ref()?,
-        _ => state.plugins.as_ref()?,
+        "themes" => &state.folder,
+        _ => &state.plugins,
     };
+    let root = root.as_ref()?;
     let at = root.join(slug).join("public").join(file);
     let limit = hyscribe_render::head::INLINE_LIMIT as u64;
     let bytes = hyscribe_ext::installed::read_at_most(&at, limit).ok()?;

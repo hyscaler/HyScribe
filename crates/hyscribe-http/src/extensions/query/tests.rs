@@ -807,3 +807,20 @@ fn lists_and_texts_that_cannot_be_read_are_not_served() {
     let bytes = Value::String(b"image/\xff".to_vec());
     assert_eq!(mime_types(Some(&bytes)), None);
 }
+
+/// A search that is no UTF-8 is not served.
+#[test]
+fn a_search_of_bytes_is_refused() {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let search = |text: &[u8]| {
+        let mut query = PostQuery::default();
+        let entries = [
+            (key("post_type"), Value::String(b"post".to_vec())),
+            (key("s"), Value::String(text.to_vec())),
+        ];
+        let searched = super::search(&mut query, &entries, false);
+        (searched, query.search)
+    };
+    assert_eq!(search(b"a"), (Some(true), vec!["a".to_string()]));
+    assert_eq!(search(b"a\xff"), (None, Vec::new()));
+}

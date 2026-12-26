@@ -2927,3 +2927,37 @@ async fn a_deletion_that_cannot_read_what_is_active_deletes_nothing() {
     assert!(page.contains("cannot read stylesheet: "), "{page}");
     assert!(home.join("themes/hyscribe-theme").exists());
 }
+
+/// A plugin made for an SDK without `uninstall` is deleted with nothing run:
+/// no writer is needed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_of_an_older_sdk_is_deleted_without_an_uninstall() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let test = deleting(installed, false, false).await;
+    let folder = test.home().join("plugins/hyscribe-test");
+    let page = page_of(test.delete_form(one, PASSWORD).await).await;
+    assert!(page.contains("shadow mode writes nothing"), "{page}");
+    assert!(folder.exists());
+    let older = r#"[extension]
+kind = "plugin"
+id = "hyscribe-test"
+version = "0.1.0"
+sdk = "0.6"
+replaces = "hyscribe-test/hyscribe-test.php"
+replaces_versions = ">=0.1"
+compatibility = "full"
+license = "Apache-2.0 OR MIT"
+name = "HyScribe Test"
+description = "An older one."
+author = "HyScribe"
+"#;
+    std::fs::write(folder.join(hyscribe_ext::manifest::FILE), older).unwrap();
+    let to = location(test.delete_form(one, PASSWORD).await).await;
+    assert!(to.contains("deleted=1"), "{to}");
+    assert!(!folder.exists());
+}

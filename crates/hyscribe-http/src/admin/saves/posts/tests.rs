@@ -1446,6 +1446,7 @@ async fn posts_of_a_type_the_writes_do_not_take_are_refused() {
     let quick = quick(950, "screen=edit-ext_unwritable&post_title=Changed");
     let bulk = "action=edit&bulk_edit=Update&post_type=ext_unwritable&post_author=-1\
                 &comment_status=closed&ping_status=&_status=draft&sticky=-1&post_format=-1&post[]=950";
+    let mixed = bulk.replace("post_type=ext_unwritable", "post_type=post");
     for asked in [
         ("post", "post=950&action=trash", ""),
         (
@@ -1454,6 +1455,8 @@ async fn posts_of_a_type_the_writes_do_not_take_are_refused() {
             "",
         ),
         ("edit", bulk, ""),
+        // Sent from the list of posts, as only a made up request names it.
+        ("edit", mixed.as_str(), ""),
         ("admin-ajax", "", quick.as_str()),
     ] {
         let (answer, kept) = tried(1, &row, asked, read).await;

@@ -1748,3 +1748,58 @@ async fn an_item_that_needs_a_refused_setting_is_not_made() {
     let made: i64 = sqlx::query_scalar(made).fetch_one(&mut conn).await.unwrap();
     assert_eq!(made, 0);
 }
+
+/// A new menu goes only to the locations that name it, and to none where the
+/// user may not save the location.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_menu_goes_where_the_user_may_put_it() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new(LOCATIONS).await;
+    let running = rig.site.running.clone().unwrap();
+    running.theme.read_from(&Arc::new(rig.site.clone()));
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
+    within(Some(crate::extensions::dispatch(&running)), setup).await;
+    let reads = LoginReads::new(&rig.site, Handle::current(), 0);
+    let admin = read(|| {
+        let row = reads.reads.wait(rig.site.db.user(1)).unwrap();
+        Admin::new(&reads, &rig.site, row)
+    });
+    for (user, placed) in [(1, true), (0, false)] {
+        let ctx = context(user, "http://example.test", "", admin.constants());
+        let reading = Reading(&admin, &ctx);
+        let chain = Site {
+            reads: &reading,
+            running: rig.site.running.as_ref(),
+            stylesheet: "hyscribe-theme",
+        };
+        let mut write = rig.writer.begin().await.unwrap();
+        let settings = saved_settings(
+            br#"{"nav_menu_locations[primary]":{"value":-5}}"#,
+            "hyscribe-theme",
+        );
+        let theme = ("hyscribe-theme", "HyScribe Theme");
+        let publishing = Publishing::new(&mut write, (&admin, &chain), theme, settings);
+        let mut publishing = publishing.await.unwrap();
+        let menu = json_decode(br#"{"name":"Made"}"#).unwrap();
+        let saved = publishing.menu(&mut write, &ctx, (-5, &menu));
+        saved.await.unwrap();
+        let mut response = Vec::new();
+        publishing.amend(&mut write, &mut response).await.unwrap();
+        let Some(Value::Array(menus)) = lookup(&response, "nav_menu_updates") else {
+            panic!("{response:?}");
+        };
+        let id = field_of(&menus[0].1, "term_id");
+        assert!(id > 0);
+        let mods = write.option_value("theme_mods_hyscribe-theme").await;
+        let mods = String::from_utf8(mods.unwrap().unwrap_or_default()).unwrap();
+        let primary = format!("s:7:\"primary\";i:{id};");
+        assert_eq!(mods.contains(&primary), placed, "{mods}");
+        assert!(!mods.contains("footer"), "{mods}");
+        drop(write);
+    }
+}
+
+/// The number `name` holds in the array `value`.
+fn field_of(value: &Value, name: &str) -> i64 {
+    value.get_str(name).map_or(0, Value::to_int)
+}

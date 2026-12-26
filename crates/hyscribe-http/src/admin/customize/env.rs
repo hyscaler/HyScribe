@@ -16,7 +16,7 @@ use hyscribe_render::site::Site as _;
 
 use super::super::Admin;
 use crate::customize::chain::{Lookup, Setting, Site};
-use crate::customize::settings::{Attachment, Kind as Storage, Reads, Sanitized};
+use crate::customize::settings::{Attachment, Reads, Sanitized};
 use crate::extensions::customize::Entry;
 
 /// The site as the screen sees it: the reads of core's settings and what
@@ -155,13 +155,9 @@ pub(crate) fn post_value(
         Lookup::Missing => return Posted::Missing,
         Lookup::Unported(_) | Lookup::Known(Setting::Menus(_)) => return Posted::Unported,
         Lookup::Known(found) => {
-            let store = match &found {
-                Setting::Core(core) => match core.kind {
-                    Storage::ThemeMod => Store::Mod,
-                    Storage::Option => Store::Option,
-                    Storage::CustomCss => Store::CustomCss,
-                },
-                Setting::Theme(..) if found.kind() == "theme_mod" => Store::Mod,
+            let store = match found.kind().as_str() {
+                "theme_mod" => Store::Mod,
+                "custom_css" => Store::CustomCss,
                 _ => Store::Option,
             };
             (found, store)

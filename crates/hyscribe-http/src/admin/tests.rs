@@ -5289,3 +5289,22 @@ async fn unknown_types_and_boxes_have_no_editor_and_no_print() {
     .unwrap();
     assert_eq!(seen, [(None, None), (None, None)]);
 }
+
+/// A changeset named by what is no UUID is not locked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_without_a_uuid_is_not_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = logged_in("wordpress", dir.path()).await;
+    let user = site.db.user(1).await.unwrap().unwrap();
+    let handle = Handle::current();
+    let locked = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, now());
+        let admin = Admin::new(&reads, &site, user);
+        assert!(hyscribe_admin::menu::MenuUser::can(&admin, "customize"));
+        let get = hyscribe_phpser::parse_str(b"changeset_uuid=none");
+        super::customize::lock_target(&admin, &get)
+    })
+    .await
+    .unwrap();
+    assert_eq!(locked, None);
+}

@@ -301,6 +301,11 @@ async fn quick_edit_answers_the_row_of_its_own_list() {
     assert!(row.contains("id=\"post-2\""), "{row}");
     assert!(row.contains("<div class=\"menu_order\">3</div>"), "{row}");
     assert!(!row.contains("column-categories"), "{row}");
+    // The list is the one the request names, as in PHP, not the post's own.
+    let post = "screen=edit-page&post_type=post&post_ID=1&post_title=Hello&post_name=hello-world";
+    let row = quick(post).await;
+    assert!(row.contains("id=\"post-1\""), "{row}");
+    assert!(!row.contains("column-categories"), "{row}");
     let term = "SELECT CAST(t.term_id AS CHAR) FROM wp_terms AS t \
                 INNER JOIN wp_term_taxonomy AS tt ON tt.term_id = t.term_id \
                 WHERE tt.taxonomy = 'ext_product_cat' AND t.slug = 'shirts'";

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use hyscribe_admin::customize::Enqueue;
 use hyscribe_phpser::{Key, Value};
 
-use super::env::{Changeset, Env, Fetched, Posted, merged, post_value};
+use super::env::{Changeset, Env, Fetched, Posted, Store, merged, post_value};
 use super::model::{Inputs, pane};
 use crate::customize::settings::{Attachment, Reads};
 use crate::extensions::customize::{Entry, Registry};
@@ -1652,4 +1652,17 @@ fn a_setting_inside_a_mod_reads_its_keys() {
     assert!(value(&site, "own_group[title]").contains("\"value\":\"Group\""));
     site.mods.remove("own_group");
     assert!(value(&site, "own_group[title]").contains("\"value\":\"Group\""));
+}
+
+/// What a changeset's value makes of a setting kept as a theme mod.
+#[test]
+fn a_posted_theme_mod_is_kept_as_one() {
+    let site = variant("c48tt1med");
+    let posted = site.posted("background_color", &text("ff0000"));
+    let known = Posted::Known {
+        store: Store::Mod,
+        name: "background_color".into(),
+        value: Some(text("ff0000")),
+    };
+    assert_eq!(posted, known);
 }

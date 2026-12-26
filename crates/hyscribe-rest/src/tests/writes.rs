@@ -672,6 +672,20 @@ fn an_autosave_of_a_revisioned_meta_is_not_ported() {
     assert_eq!(status("", given), (true, 200));
 }
 
+/// An autosave of a core post given a template or any meta is not ported; an
+/// empty template, which PHP leaves as it is, is planned.
+#[test]
+fn an_autosave_of_a_template_or_a_core_meta_is_not_ported() {
+    let status = |given: &str| {
+        let route = "/wp/v2/posts/1/autosaves";
+        answered("administrator", "POST", route, given).status
+    };
+    assert_eq!(status(r#"{"title":"x"}"#), 200);
+    assert_eq!(status(r#"{"title":"x","template":""}"#), 200);
+    assert_eq!(status(r#"{"title":"x","template":"wide"}"#), 501);
+    assert_eq!(status(r#"{"title":"x","meta":{"ext_other":"n"}}"#), 501);
+}
+
 /// The `footnotes` of a post's `meta` are kept as
 /// `_wp_filter_post_meta_footnotes()` leaves them, whole for a user who may
 /// post unfiltered HTML; `null` deletes them; a value PHP refuses once the

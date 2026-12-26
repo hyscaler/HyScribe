@@ -16,6 +16,24 @@ fn linked(content: &str) -> Option<String> {
     attachment_links(content.as_bytes(), HOME, &link).map(|fixed| text(&fixed))
 }
 
+/// A link is the shortest text up to a closing tag that holds a character at
+/// least, whole when its address stands last.
+#[test]
+fn an_attachment_s_link_is_read_whole() {
+    let link = "<a rel=\"wp-att-7\" href=\"http://site.test/?attachment_id=7\">";
+    let fixed = "<a rel=\"wp-att-7\" href=\"http://site.test/file-7/\">";
+    assert_eq!(
+        linked(&format!("- {link}b</a>")),
+        Some(format!("- {fixed}b</a>"))
+    );
+    let empty = "</a> <a href=\"#\">c</a> ";
+    assert_eq!(
+        linked(&format!("- {link}{empty}{link}d</a>")),
+        Some(format!("- {fixed}{empty}{fixed}d</a>"))
+    );
+    assert_eq!(linked(&format!("- {link}</a>")), None);
+}
+
 /// `_fix_attachment_links()` gives a link its attachment's permalink only
 /// where `href` and `rel` name the same attachment of the site.
 #[test]

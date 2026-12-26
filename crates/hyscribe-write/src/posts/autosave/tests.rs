@@ -210,3 +210,37 @@ async fn a_failed_statement_stops_the_autosave() {
     }
     assert!(budget > 10);
 }
+
+/// The classic editor's autosave is written over the user's own, which goes
+/// once its fields are the post's; the first is written whatever they are,
+/// and a quote always differs, as PHP compares it slashed.
+#[tokio::test]
+async fn the_classic_editor_s_autosave_goes_when_it_equals_its_post() {
+    rolled_back(async |w| {
+        let post = PostArgs {
+            title: b"It's".to_vec(),
+            content: b"Words".to_vec(),
+            status: "publish".into(),
+            author: Some(1),
+            ..PostArgs::default()
+        };
+        let id = wp_insert_post(w, &admin(), post).await.unwrap();
+        let mut save = async |title: Option<&str>, content: &str| {
+            let fields = Revisioned {
+                title: title.map(|title| title.as_bytes().to_vec()),
+                content: Some(content.as_bytes().to_vec()),
+                excerpt: None,
+            };
+            wp_create_editor_autosave(w, &admin(), id, &fields)
+                .await
+                .unwrap()
+        };
+        let first = save(None, "Words").await.unwrap();
+        assert!(first > id);
+        assert_eq!(save(None, "Other").await, Some(first));
+        assert_eq!(save(Some("It's"), "Words").await, Some(first));
+        assert_eq!(save(None, "Words").await, None);
+        assert!(w.post(first).await.unwrap().is_none());
+    })
+    .await;
+}

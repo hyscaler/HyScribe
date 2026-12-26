@@ -5161,7 +5161,14 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
             read_grants(state, &name, &args)?;
             let copying = matches!(name.as_str(), "get_post" | "get_post_custom_keys");
             let post = name == "get_post";
-            let readable = |post_type: &str| match copying {
+            let source = match (name.as_str(), args.first()) {
+                ("get_the_terms", Some(id)) => others::source(state, site, id)?,
+                _ => None,
+            };
+            if source == Some(false) {
+                return Ok(Value::Bool(false));
+            }
+            let readable = |post_type: &str| match copying || source.is_some() {
                 true => others::readable(state, post_type),
                 false => state.readable(site, post_type).is_ok(),
             };

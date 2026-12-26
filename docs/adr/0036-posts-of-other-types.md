@@ -54,7 +54,7 @@ With `change_posts`, `posts::update`, `trash`, `untrash` and `delete` take a pos
 
 - `context::get( "get_post", [ $id ] )` answers the post's fields (`WP_Post` names) only where the post's type is named in `other_posts` (or is the extension's own) and the person acting holds `edit_post` for it. For any other post, a visitor, an action and the cron it answers as it answers no post, so a refusal never shows that a post is there
 - `context::get( "get_post_custom_keys", [ $id ] )` lists, of such a post, the meta keys the custom fields screen would show (not those starting with `_`), and `meta::get` of the post kind reads those keys without a `[meta] keys` entry, for such a post and the person's own edit rights. Protected keys still need the manifest
-- Terms of the source are read with `get_the_terms` under `[taxonomies] read`, as before
+- Terms of the source are read with `get_the_terms` under `[taxonomies] read`. Where the type is not one read for anyone (a post, a page or an attachment, or the extension's own), they are read as the fields are: for the signed in person who holds `edit_post` for the post, and `false`, as for a post without terms, to anyone else
 
 ### What it does not give
 

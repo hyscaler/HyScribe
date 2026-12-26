@@ -8,6 +8,8 @@
 //! or a cron event, and does no more than that person's own screens and REST
 //! routes would let them do.
 
+use std::sync::Arc;
+
 use hyscribe_auth::caps::{TypeCaps, post_type_cap};
 use hyscribe_phpser::{Key, Value, lookup};
 
@@ -85,6 +87,26 @@ fn protected(key: &str) -> bool {
 /// manifest names in `other_posts`, and the extension's own.
 pub(super) fn readable(state: &State, post_type: &str) -> bool {
     state.grants.other_post(post_type).is_ok() || state.grants.post_type(post_type).is_ok()
+}
+
+/// Whether the terms of the post `id`, of a type read for the person acting
+/// alone, are shown to them, as its fields are: where they may edit it. None
+/// for a post whose type is read for anyone, and for no post.
+pub(super) fn source(
+    state: &State,
+    site: &Arc<dyn Site>,
+    id: &Value,
+) -> Result<Option<bool>, SdkError> {
+    let id = match id {
+        Value::Int(id @ 1..) if !state.grants.other_posts.is_empty() => id.cast_unsigned(),
+        _ => return Ok(None),
+    };
+    let post = site.post(id).map_err(failed)?.filter(|post| {
+        let kind = &post.post_type;
+        state.readable(site, kind).is_err() && state.grants.other_post(kind).is_ok()
+    });
+    let person = site.serving().is_some() && site.current_user() != 0;
+    Ok(post.map(|post| person && may(site.as_ref(), "edit_post", &post)))
 }
 
 /// Whether the request is a person's: a REST route, a page, a form post or

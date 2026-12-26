@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-26: A post's GUID after a save in hs-admin
+
+- A post saved in hs-admin keeps its GUID as PHP's admin writes it: `is_admin()` strips the tags of `post_guid` and passes it through kses, so an ampersand is stored as `&#38;`, where a save elsewhere stores `&#038;`. The write oracle records the saves of a plugin's posts in hs-admin with `is_admin()` true
+- An extension with `other_posts` reads the terms of a post of another extension's type with `get_the_terms`, in the taxonomies its manifest reads, where the person using it may edit that post
+
 ## 2026-12-25: Extensions check uploaded files
 
 - [ADR 0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md) (proposed): `wp_handle_upload` reaches extensions as a sensitive hook that refuses a file or renames it in its folder, the host checking the new name against the file's bytes. `[uploads] contents`, a permission of its own, reads those bytes in the callback, bounded. SVG stays refused

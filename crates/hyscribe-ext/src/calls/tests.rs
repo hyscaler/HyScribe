@@ -4896,6 +4896,49 @@ fn a_post_of_another_type_is_changed_for_the_person() {
     assert_eq!(site.logged(), ["Untrash 45 of page"]);
 }
 
+/// The terms of a copy's source, of a type read for the person alone, are
+/// read where that person may edit it, and answer as for no post elsewhere.
+#[test]
+fn the_terms_of_a_source_are_read_for_who_may_edit_it() {
+    let grants = |other: &[&str]| crate::Grants {
+        other_posts: strings_of(other),
+        read_taxonomies: strings(["brand"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants(&["secret"]), test_site.clone());
+    let terms = |state: &State, id: i64| {
+        let args = vec![Value::Int(id), Value::String(b"brand".to_vec())];
+        context_get(state, "get_the_terms".into(), args)
+    };
+    let answered = |readable| Ok(Value::Array(vec![(Key::Int(0), Value::Bool(readable))]));
+    let none = Ok(Value::Bool(false));
+    let state = store.data();
+    test_site.set_caps(&["edit_post"]);
+    test_site.set_user(2);
+    assert_eq!(terms(state, 3), none, "in an action");
+    test_site.set_option("ext_serving", "admin");
+    assert_eq!(terms(state, 3), answered(true));
+    // A type read for anyone, and no post, are left to the site.
+    for id in [1, 0, 12] {
+        assert_eq!(terms(state, id), answered(false), "{id}");
+    }
+    assert_eq!(terms(state, 99), Err(failed(crate::tests::FAIL.into())));
+    test_site.set_caps(&[]);
+    assert_eq!(terms(state, 3), none, "a person who may not edit it");
+    test_site.set_caps(&["edit_post"]);
+    test_site.set_user(0);
+    assert_eq!(terms(state, 3), none, "a visitor");
+    let (store, _request, _site) = live_over(grants(&["page"]), test_site.clone());
+    assert_eq!(terms(store.data(), 3), answered(false), "not named");
+    let (store, _request, _site) = live_over(grants(&[]), test_site);
+    assert_eq!(
+        terms(store.data(), 99),
+        answered(false),
+        "no grant, no read"
+    );
+}
+
 /// The terms, authors and meta of a copy are bounded, and a source's reads
 /// need the grant.
 #[test]

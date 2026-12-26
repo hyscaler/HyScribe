@@ -736,6 +736,9 @@ impl Site for TestSite {
                 let password = self.option("ext_copied_password").unwrap_or_default();
                 Value::Array(vec![(Key::String("post_password".into()), password)])
             }
+            ContextCall::Get(name, _) if name == "get_the_terms" => {
+                Value::Array(vec![(Key::Int(0), Value::Bool(readable("secret")))])
+            }
             // A search asks for the types not left out of searches.
             ContextCall::Get(name, args)
                 if name == "get_post_types"

@@ -705,6 +705,24 @@ async fn refusals_write_nothing() {
             matches!(&undecided, Ok(Answer::Redirect(sent)) if *sent == to),
             "{undecided:?}"
         );
+        // So do decisions that do not read, and they stay as they are. No
+        // permission is required, so the plugin would run with all refused.
+        assert!(!MANIFEST.contains("requires"));
+        let damaged = "hyscribe-grants 1\npackage hyscribe-test 0.1.0\n";
+        std::fs::write(folder.join(decisions::FILE), damaged).unwrap();
+        let unread = answer(
+            (&writer, &mut *conn),
+            b"activate",
+            &format!("plugin={FILE}"),
+            path.clone(),
+        )
+        .await;
+        assert!(
+            matches!(&unread, Ok(Answer::Redirect(sent)) if *sent == to),
+            "{unread:?}"
+        );
+        let kept = std::fs::read_to_string(folder.join(decisions::FILE)).unwrap();
+        assert_eq!(kept, damaged);
         Ok(())
     };
     // Nothing is written: the golden of one that writes tells no rows apart.

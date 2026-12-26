@@ -9,6 +9,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An installed theme's permissions are decided as a plugin's after its activation: on `/hs-admin/theme-permissions`, linked from the Themes screen, or with `hyscribe theme grants`. A hook that became sensitive can be approved for a theme, and a theme's update that asks for something it can do without no longer stops it (proposed in ADR 0032)
 - Fixed: the update of a plugin approved whole by an earlier version wrote down the hooks made sensitive since as approved; they stay undecided
 - `grants.txt` is never written larger than it is read
+- Fixed: activating a plugin whose `grants.txt` does not read opens its Permissions screen and leaves the file as it is, as for a theme; it could run with everything refused, its earlier approvals written over
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 
 - `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent

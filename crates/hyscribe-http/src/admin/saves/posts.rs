@@ -1151,7 +1151,7 @@ async fn attachment_status(write: &mut Write<'_>, id: u64) -> Result<String, Err
 
 /// The fields `edit_post()` reads that are not ported: a request sending one
 /// is refused, as it would be saved otherwise than PHP saves it.
-const UNPORTED_FIELDS: [&str; 12] = [
+const UNPORTED_FIELDS: [&str; 14] = [
     "meta",
     "deletemeta",
     "addmeta",
@@ -1164,6 +1164,8 @@ const UNPORTED_FIELDS: [&str; 12] = [
     "advanced",
     "pending",
     "visibility",
+    "tags_input",
+    "_thumbnail_id",
 ];
 
 /// `post.php?action=editpost`: an attachment as its edit screen sends it, or

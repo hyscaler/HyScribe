@@ -2717,6 +2717,7 @@ async fn a_deletion_that_cannot_be_made_says_why() {
         let test = deleting_with(installed, true, sql).await;
         if !lock.is_empty() {
             let link = test.home().join("plugins").join(lock);
+            let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink("nowhere", link).unwrap();
         }
         let page = page_of(test.delete_form(one, PASSWORD).await).await;
@@ -2771,6 +2772,7 @@ async fn a_theme_deletion_that_cannot_be_made_says_why() {
         format!("/hs-admin/themes?action=delete&stylesheet=hyscribe-theme&_wpnonce={nonce}")
     };
     let test = deleting_with(themes, false, "").await;
+    let _ = std::fs::remove_file(test.home().join("themes/.install.lock"));
     std::os::unix::fs::symlink("nowhere", test.home().join("themes/.install.lock")).unwrap();
     let nonce = test.nonce("delete-theme_hyscribe-theme").await;
     let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");

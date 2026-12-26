@@ -69,3 +69,24 @@ fn what_an_update_stores_is_laid() {
     assert!(!previewable(core("header_image_data")));
     assert!(previewable(settings::core("custom_css[t]", "t").unwrap()));
 }
+
+/// `noindex` joins the robots meta of a page, or adds one before the head
+/// ends; a meta left open is no meta, so one is added.
+#[test]
+fn noindex_joins_the_robots_meta_or_adds_one() {
+    let meta = "<meta name='robots' content='max-image-preview:large' />";
+    let joined = "<meta name='robots' content='max-image-preview:large, noindex, follow' />";
+    assert_eq!(super::noindex(format!("<head>{meta}</head>")), format!("<head>{joined}</head>"));
+    let added = "<head><meta name='robots' content='noindex, follow' />\n</head>";
+    assert_eq!(super::noindex("<head></head>".into()), added);
+    let open = "<head><meta name='robots' content='max-image</head>";
+    let said = "<head><meta name='robots' content='max-image<meta name='robots' content='noindex, follow' />\n</head>";
+    assert_eq!(super::noindex(open.into()), said);
+}
+
+/// A page of a site that previews nothing is served as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_without_a_preview_is_not_dressed() {
+    let site = crate::tests::oracle_site().await;
+    assert_eq!(super::dress(&site, "<html></html>".into()), "<html></html>");
+}

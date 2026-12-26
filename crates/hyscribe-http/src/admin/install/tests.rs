@@ -2817,6 +2817,7 @@ async fn a_theme_deletion_that_cannot_be_made_says_why() {
     run("RENAME TABLE wp_options TO wp_options_gone")
         .await
         .unwrap();
+    let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");
     let answer = test.post_raw(&uri(&nonce), body).await;
     run("RENAME TABLE wp_options_gone TO wp_options")
         .await

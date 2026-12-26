@@ -644,3 +644,32 @@ fn an_extension_s_block_styles_follow_the_theme_s() {
         {\"name\":\"own\",\"label\":\"\\u003C/Own\\u003E\"} );\n";
     assert_eq!(script("bstyle:administrator"), format!("{plain}{own}"));
 }
+
+/// `isDefault` is printed when a style sets it, and a theme's own styles
+/// give way to those of an extension theme.
+#[test]
+fn a_block_style_says_whether_it_is_the_default() {
+    let script = |set: &str| {
+        let style = format!(r#"{{"name":"a","label":"A"{set}}}"#);
+        let style = hyscribe_phpser::json_decode(style.as_bytes()).unwrap();
+        let site = crate::tests::Role("default:administrator");
+        let added = vec![("core/code".to_string(), style)];
+        page::block_styles_script(site.active_theme(), (true, added))
+    };
+    for (set, shown) in [
+        ("", ""),
+        (r#","is_default":null"#, ""),
+        (r#","is_default":false"#, r#","isDefault":false"#),
+        (r#","is_default":true"#, r#","isDefault":true"#),
+    ] {
+        let made = script(set);
+        let lines = made.lines().map(str::trim);
+        let lines: Vec<&str> = lines
+            .filter(|line| line.contains("registerBlockStyle"))
+            .collect();
+        let shown = format!(
+            "wp.blocks.registerBlockStyle( 'core/code', {{\"name\":\"a\",\"label\":\"A\"{shown}}} );"
+        );
+        assert_eq!(lines, [shown.as_str()], "{set}");
+    }
+}

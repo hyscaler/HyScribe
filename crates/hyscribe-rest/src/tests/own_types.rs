@@ -118,6 +118,7 @@ fn site_without_registered_objects_uses_default() {
         deny: &[],
     };
     assert!(Site::registered(&plain).is_empty());
+    assert_eq!(plain.extension_block_styles(), (false, Vec::new()));
     let base = Oracle::over(content::default_install(), false);
     let empty = with(Vec::new(), false);
     for route in [
@@ -2093,4 +2094,29 @@ fn own_entities_and_templates_follow_catalog() {
     ];
     let expected_tax: Vec<Vec<u8>> = expected_tax.into_iter().map(<[u8]>::to_vec).collect();
     assert_eq!(tax, expected_tax);
+}
+
+/// An extension's block styles are those of their own block, after the
+/// theme's or in their place.
+#[test]
+fn a_block_type_lists_the_block_styles_of_extensions() {
+    let styles = |block_styles, block: &str| {
+        let site = Oracle {
+            block_styles,
+            ..Oracle::over(content::default_install(), false)
+        };
+        let target = format!("/?rest_route=/wp/v2/block-types/core/{block}&_fields=styles");
+        let (_, body) = get(&site, "administrator", &target);
+        let listed = body.get_str("styles").and_then(Value::as_array).unwrap();
+        let named = |(_, style): &(Key, Value)| style.get_str("name").unwrap().to_php_string();
+        listed.iter().map(named).collect::<Vec<_>>()
+    };
+    let own = || vec![("core/list".to_string(), json(r#"{"name":"own"}"#))];
+    let plain = styles((false, Vec::new()), "list");
+    assert!(!plain.is_empty());
+    let added = [plain.clone(), vec![b"own".to_vec()]].concat();
+    assert_eq!(styles((false, own()), "list"), added);
+    assert_eq!(styles((true, own()), "list"), [b"own"]);
+    let other = styles((false, Vec::new()), "separator");
+    assert_eq!(styles((false, own()), "separator"), other);
 }

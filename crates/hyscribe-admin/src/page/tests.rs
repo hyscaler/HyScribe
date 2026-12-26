@@ -831,3 +831,8 @@ fn the_first_media_enqueue_wins() {
     let html = render(&site, &own);
     assert!(!html.contains("tmpl-extension-media"));
 }
+
+#[test]
+fn a_site_without_extensions_has_no_block_styles_of_theirs() {
+    assert_eq!(site().extension_block_styles(), (false, Vec::new()));
+}

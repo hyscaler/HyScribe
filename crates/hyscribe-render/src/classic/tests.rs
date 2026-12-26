@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use hyscribe_model::{Post, PostQuery, Term, TermOfObject};
+use hyscribe_model::{DateCount, Period, Post, PostQuery, Term, TermOfObject};
 use hyscribe_phpser::{Key, lookup, parse_str};
 
 use super::*;
@@ -2424,6 +2424,17 @@ impl Site for Shelf {
         }
     }
 
+    fn date_counts(&self, _: Period) -> Vec<DateCount> {
+        let count = |month| DateCount {
+            year: 2026,
+            month,
+            day: 1,
+            week: 1,
+            posts: 1,
+        };
+        [2, 1].map(count).to_vec()
+    }
+
     fn post_meta(&self, post: u64, key: &str) -> Option<Vec<u8>> {
         match (post, key) {
             (1, "_thumbnail_id") => Some(b"7".to_vec()),
@@ -4283,6 +4294,12 @@ fn author_meta_follows_its_arguments_and_filters() {
         Ok(text("nicename"))
     );
     assert_eq!(got(&[text("login"), Value::Int(1)]), Ok(text("login")));
+    assert_eq!(got(&[text("ID")]), Ok(Value::Int(1)));
+    assert_eq!(got(&[text("display_name")]), Ok(text("First Author")));
+    assert_eq!(got(&[text("first_name")]), Ok(text("First")));
+    assert_eq!(got(&[text("last_name")]), Ok(text("Last")));
+    let outside = classic().get(&scope, "get_the_author_meta", &[text("ID")]);
+    assert_eq!(outside, Ok(text("")));
     assert_eq!(printed(&[text("description")]), Ok(b"Bio one".to_vec()));
     assert_eq!(
         printed(&[text("description"), Value::Int(2)]),

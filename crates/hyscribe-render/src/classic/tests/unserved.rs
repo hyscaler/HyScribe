@@ -60,6 +60,8 @@ fn refused_values(on_post: bool) -> Vec<(&'static str, Vec<Value>)> {
         ("wp_get_object_terms", vec![many(), text("category")]),
         ("get_the_date", vec![text(""), array()]),
         ("get_post_thumbnail_id", vec![array()]),
+        ("get_permalink", vec![array()]),
+        ("get_the_post_thumbnail", vec![array()]),
         (
             "get_the_post_thumbnail_url",
             vec![array(), text("thumbnail")],
@@ -187,6 +189,42 @@ fn links_past_the_bounds_of_a_page_are_not_served() {
         )
     });
     assert_eq!(printed, Err(Unserved));
+}
+
+/// A theme's own total of one page leaves no links and no navigation, and
+/// fewer pages than none around the current one are two.
+#[test]
+fn a_page_s_links_follow_the_theme_s_own_total_and_size() {
+    let paged = &|request: &mut Request| request.max_pages = 9;
+    let links = |name: &str, value: i64| {
+        let args = map_of(&[(name, Value::Int(value))]);
+        on_posts(&[9], paged, |page, scope| {
+            page.print(scope, ("the_posts_pagination", &[args]))
+        })
+    };
+    assert_eq!(links("total", 1), Ok(Vec::new()));
+    assert_eq!(links("mid_size", -1), links("mid_size", 2));
+    assert_ne!(links("mid_size", -1), links("mid_size", 1));
+}
+
+/// Archives are listed the latest first unless the theme asks otherwise,
+/// and no link leads to the comments of a page without a post.
+#[test]
+fn archives_take_an_order_and_comment_links_a_post() {
+    let listed = |order: &str| {
+        let args = map_of(&[("echo", Value::Int(0)), ("order", text(order))]);
+        let list = on_posts(&[9], &|_| {}, |page, scope| {
+            page.get(scope, "wp_get_archives", &[args])
+        });
+        let list = String::from_utf8(list.unwrap().to_php_string()).unwrap();
+        list.find("January 2026").unwrap() < list.find("February 2026").unwrap()
+    };
+    assert!(listed("ASC"));
+    assert!(!listed("DESC"));
+    let previous = on_posts(&[], &|_| {}, |page, scope| {
+        page.get(scope, "get_previous_comments_link", &[])
+    });
+    assert_eq!(previous, Ok(Value::Null));
 }
 
 /// The tags of a post's terms have no terms for a post none names, as

@@ -175,6 +175,8 @@ fn the_list_is_wrapped_and_dated() {
     assert!(created.contains("Top</a> 2026</li>"));
     let discard = listed(&[("title_li", text("")), ("item_spacing", text("discard"))]);
     assert!(!discard.contains('\n') && !discard.contains('\t'));
+    let other = |spacing: &str| listed(&[("item_spacing", text(spacing))]);
+    assert_eq!(other("wide"), other("preserve"));
     let spans = listed(&[
         ("title_li", text("")),
         ("depth", Value::Int(1)),

@@ -66,6 +66,9 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     for unexpected in ["wp-embed-responsive\"", "id=\"tmpl-header-choice\""] {
         assert!(!shown.contains(unexpected), "{unexpected}");
     }
+    let iconed = page(&Role("h9icon:administrator"), &Browser::default(), &frame);
+    assert!(iconed.contains("rel=\"apple-touch-icon\""), "{iconed}");
+    assert!(!iconed.contains("/favicon.ico"));
     // The scheme WordPress builds into core has no stylesheet of its own.
     let fresh = page(&Role("pfresh:administrator"), &Browser::default(), &frame);
     assert!(!fresh.contains("css/colors/"), "{fresh}");

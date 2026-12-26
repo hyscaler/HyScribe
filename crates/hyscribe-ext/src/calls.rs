@@ -5248,10 +5248,12 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
         "user_can" => state.grants.user_capabilities().map_err(denied),
         // The post types are checked where the post is read, with the
         // person's own `edit_post`.
-        "get_post" | "get_post_custom_keys" if state.grants.reads_others() => Ok(()),
-        "get_post" | "get_post_custom_keys" => Err(denied(
-            "[capabilities] other_posts is not in the manifest".into(),
-        )),
+        "get_post" | "get_post_custom_keys" => match state.grants.reads_others() {
+            true => Ok(()),
+            false => Err(denied(
+                "[capabilities] other_posts is not in the manifest".into(),
+            )),
+        },
         "get_user_by" => match args.first().map(Value::to_php_string).as_deref() {
             Some(b"login") => state.grants.users(true).map_err(denied),
             Some(b"email") if !state.grants.database.personal => {

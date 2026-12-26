@@ -202,21 +202,54 @@ async fn export_reads_thumbnails_and_meta() {
     );
 }
 
-/// The statements of a busy page stay prepared: none is closed to make room,
-/// which over TCP delays the next.
+/// Over TCP, a statement never waits behind the closing of another: a
+/// connection prepares a busy page's without closing one, and closes them
+/// once it is back in its pool. Of every pool, encrypted or not.
 #[tokio::test]
-async fn a_connection_keeps_the_statements_of_a_page() {
-    let db = Db::connect(&fixture_config()).await.unwrap();
-    let mut conn = db.pool.acquire().await.unwrap();
-    for column in 0..200 {
-        let sql = format!("SELECT {column}");
-        let query = sqlx::query(sqlx::AssertSqlSafe(sql));
-        query.execute(&mut *conn).await.unwrap();
+async fn no_statement_waits_behind_a_closed_one() {
+    use crate::dialect::{Access, Dialect, MySql};
+    let secure = Database {
+        ssl_mode: hyscribe_config::SslMode::Required,
+        ..fixture_config()
+    };
+    for (config, access) in [
+        (fixture_config(), Access::Account),
+        (fixture_config(), Access::Write),
+        (secure, Access::Read),
+    ] {
+        let pool = MySql::connect(&config, access).await.unwrap();
+        for uses in 0..3 {
+            let started = std::time::Instant::now();
+            for statement in 0..300 {
+                let sql = format!("SELECT {uses} + {statement}");
+                let query = sqlx::query(sqlx::AssertSqlSafe(sql));
+                query.execute(&pool).await.unwrap();
+            }
+            // Behind 300 closed ones it takes over 12 seconds.
+            let took = started.elapsed();
+            assert!(took < std::time::Duration::from_secs(6), "{took:?}");
+        }
+        let mut conn = pool.acquire().await.unwrap();
+        let kept = sqlx::Connection::cached_statements_size(&*conn);
+        assert!(kept <= 257, "{kept}");
+        for statement in 0..600 {
+            let sql = format!("SELECT {statement} + 0.5");
+            let query = sqlx::query(sqlx::AssertSqlSafe(sql));
+            query.execute(&mut *conn).await.unwrap();
+        }
+        assert!(sqlx::Connection::cached_statements_size(&*conn) >= 600);
+        drop(conn);
+        let waited = async {
+            loop {
+                let conn = pool.acquire().await.unwrap();
+                if sqlx::Connection::cached_statements_size(&*conn) <= 257 {
+                    break;
+                }
+            }
+        };
+        let waited = tokio::time::timeout(std::time::Duration::from_secs(5), waited).await;
+        assert!(waited.is_ok());
     }
-    let closed = sqlx::query("SHOW SESSION STATUS LIKE 'Com_stmt_close'");
-    let row = closed.fetch_one(&mut *conn).await.unwrap();
-    let closed = Record::of(&row);
-    assert_eq!(closed.cell(1).unwrap().1, Some(&b"0"[..]));
 }
 
 pub(crate) fn fixture_config() -> Database {

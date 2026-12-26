@@ -1058,11 +1058,11 @@ fn get_meta(
 ) -> Result<Vec<Lifted>, SdkError> {
     // A custom field of a post the person acting may edit, which their
     // own screen shows, needs no key in the manifest.
-    if others::screen_meta(state, kind, id, &key) {
-        let values = state.site()?.get_meta(kind, id, &key).map_err(failed)?;
-        return values.iter().map(crossed).collect();
+    if let Err(refused) = meta_grant(state, kind, &key, false)
+        && !others::screen_meta(state, kind, id, &key)
+    {
+        return Err(refused);
     }
-    meta_grant(state, kind, &key, false)?;
     let site = state.site()?;
     if kind == ObjectKind::User && !site.shows_user_meta(id).map_err(failed)? {
         return Ok(Vec::new());
@@ -1935,12 +1935,21 @@ fn theme_part(
     state: &State,
     (kind, name): (ThemePart, Option<String>),
 ) -> Result<Vec<u8>, SdkError> {
-    let (_, shared, _) = state.live()?;
-    state.grants.theme_part().map_err(denied)?;
-    let (kind, slug) = match kind {
+    let part = match kind {
         ThemePart::Header => (Part::Header, "header"),
         ThemePart::Footer => (Part::Footer, "footer"),
     };
+    printed_part(state, part, name)
+}
+
+/// A part of the active theme as its instance prints it.
+fn printed_part(
+    state: &State,
+    (kind, slug): (Part, &str),
+    name: Option<String>,
+) -> Result<Vec<u8>, SdkError> {
+    let (_, shared, _) = state.live()?;
+    state.grants.theme_part().map_err(denied)?;
     if name.as_ref().is_some_and(|name| name.len() > MAX_PART_NAME) {
         return Err(SdkError::Invalid(format!(
             "a part's name is at most {MAX_PART_NAME} bytes"
@@ -1955,6 +1964,12 @@ fn theme_part(
     shared
         .render(&file)
         .map_err(|fault| failed(format!("{fault:?}")))
+}
+
+/// `plugin-templates.get-sidebar`: `get_sidebar( $name )` as the active
+/// theme prints it.
+fn get_sidebar(state: &State, (name,): (Option<String>,)) -> Result<Vec<u8>, SdkError> {
+    printed_part(state, (Part::Sidebar, "sidebar"), name)
 }
 
 /// `widgets.registered-sidebars`, as JSON.
@@ -3214,9 +3229,19 @@ fn end(state: &mut State, commit: bool) -> Result<(), SdkError> {
 /// `work`'s answer, its time counted as the call's, which ends here when that
 /// was the last of it: the epoch ticker may lag (on macOS it does).
 fn charged<T>(state: &mut State, work: impl FnOnce(&mut State) -> T) -> wasmtime::Result<T> {
+    charged_of(state, work, |_| None)
+}
+
+/// [`charged`], but for an answer `own` says took less than the whole.
+fn charged_of<T>(
+    state: &mut State,
+    work: impl FnOnce(&mut State) -> T,
+    own: impl FnOnce(&T) -> Option<Duration>,
+) -> wasmtime::Result<T> {
     let began = state.meter.wall();
     let answer = work(state);
     let took = state.meter.wall().saturating_sub(began);
+    let took = own(&answer).map_or(took, |own| own.min(took));
     state.meter.charge(Times {
         ran: took,
         wall: took,
@@ -3445,7 +3470,12 @@ fn query_db(
         let writes = InitRead::Writes(state.slug.to_string(), site.writes(&state.slug));
         state.init_reads.push(writes);
     }
-    let answer = charged(state, |state| site.statement(&state.slug, &checked, bounds))?;
+    // A distant or busy server's round trips are the host's, not the call's.
+    let answer = charged_of(
+        state,
+        |state| site.statement(&state.slug, &checked, bounds),
+        |answer| answer.as_ref().ok().map(|answer| answer.took),
+    )?;
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
     Ok(match answer {
@@ -4875,7 +4905,10 @@ fn editor_style(state: &State, files: Vec<String>) -> Result<(), SdkError> {
     let named: Vec<&str> = files.iter().map(String::as_str).collect();
     within(MAX_NAME, "an editor style's file", &named)?;
     listed(files.len(), "an editor style's files")?;
-    if let Some(file) = files.iter().find(|file| !relative(file)) {
+    if let Some(file) = files
+        .iter()
+        .find(|file| !relative(file.strip_prefix("./").unwrap_or(file)))
+    {
         return Err(SdkError::Invalid(format!(
             "{file} is not a file inside public/"
         )));
@@ -5305,6 +5338,9 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
         // Each answer lists only the taxonomies it may read.
         "get_taxonomies" | "get_object_taxonomies" => Ok(()),
         "user_can" => state.grants.user_capabilities().map_err(denied),
+        "comments_template" | "wp_list_comments" | "paginate_comments_links" | "comment_form" => {
+            state.grants.comment_display().map_err(denied)
+        }
         // The post types are checked where the post is read, with the
         // person's own `edit_post`.
         "get_post" | "get_post_custom_keys" if state.grants.reads_others() => Ok(()),
@@ -5374,6 +5410,17 @@ const SIGNED: usize = 8 << 10;
 /// its escaping and text helpers, the page being rendered and the posts of
 /// types read by `readable`. Any other name is refused (deny by default).
 const UNGRANTED: &[&str] = &[
+    "have_posts",
+    "the_post",
+    "rewind_posts",
+    "wp_reset_postdata",
+    "paginate_links",
+    "get_pagenum_link",
+    "max_num_pages",
+    "found_posts",
+    "get_the_password_form",
+    "wptexturize",
+    "make_clickable",
     "content_width",
     "get_registered_nav_menus",
     "not_handled_page",
@@ -5435,7 +5482,9 @@ fn no_posts(_: &str) -> bool {
 /// `context.conditional` (SDK 0.6), answered by the site.
 fn context_is(state: &State, name: String, args: Vec<Lifted>) -> Result<bool, SdkError> {
     let call = ContextCall::Conditional(name, lifted_all(args)?);
-    let answer = state.site()?.context(&call, &no_posts).map_err(failed)?;
+    let site = state.site()?;
+    let readable = |post_type: &str| state.readable(site, post_type).is_ok();
+    let answer = site.context(&call, &readable).map_err(failed)?;
     Ok(answer == Value::Bool(true))
 }
 
@@ -6710,6 +6759,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "plugin-templates", 8, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_page_template(cx.data_mut(), args)),
             func_wrap "theme-part" => |cx: Cx<'_>, args| answer(theme_part(cx.data(), args)),
+            func_wrap "get-sidebar" => |cx: Cx<'_>, args| answer(get_sidebar(cx.data(), args)),
         }),
         interface!(linker, "random", 7, {
             func_wrap "random-bytes" => |_: Cx<'_>, (length,): (u32,)| answer(random::random_bytes(length)),

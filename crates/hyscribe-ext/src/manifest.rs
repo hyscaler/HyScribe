@@ -30,7 +30,7 @@ pub const SDK: [&str; 10] = [
 ];
 
 /// The first SDK with host patterns in `[http] hosts`, `[http]
-/// redirect_hosts`, `[comments] client`, `comments.set-status`,
+/// redirect_hosts`, `[comments] client` and `display`, `comments.set-status`,
 /// `uploads.sideload`, `uploads.put-file` and `uploads.delete-file` (ADR
 /// 0034). A manifest naming any of them under an earlier SDK is refused, so
 /// a HyScribe that predates them says which version the package needs
@@ -285,6 +285,7 @@ impl Manifest {
                 serve_folders: capabilities.names("serve_folders"),
                 comment_types: comments.names("types"),
                 comment_client: comments.flag("client"),
+                comment_display: comments.flag("display"),
                 comment_status: comments.flag("status"),
                 upload_handle: uploads.names("handle"),
                 upload_sideload: uploads.flag("sideload"),
@@ -547,6 +548,9 @@ impl Manifest {
         }
         if self.grants.comment_client && !since(&self.sdk, SDK_10) {
             return Err(format!("[comments] client needs SDK {SDK_10} or later"));
+        }
+        if self.grants.comment_display && !since(&self.sdk, SDK_10) {
+            return Err(format!("[comments] display needs SDK {SDK_10} or later"));
         }
         if self.grants.upload_sideload && !since(&self.sdk, SDK_10) {
             return Err(format!("[uploads] sideload needs SDK {SDK_10} or later"));

@@ -275,6 +275,8 @@ impl Classic {
             // The front end, in English.
             "is_rtl" => false,
             "is_customize_preview" => site.customize_preview(),
+            "wp_is_json_request" if args.is_empty() => request.agent.json,
+            "$is_IE" if args.is_empty() => request.agent.ie,
             "has_nav_menu" => match args {
                 [location] => {
                     let location = location.to_php_string();

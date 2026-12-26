@@ -378,6 +378,12 @@ fn database_time_counts_in_the_budget() -> Result<(), Fault> {
         let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
         assert_eq!(faults, [Fault::Timeout], "{asked}");
     }
+    // What the host waited for beside the statement is not the call's.
+    let site = TestSite::new();
+    site.set_option("ext_sql", "far");
+    let request = loaded.request(&site);
+    assert_ne!(sql(&request, query, &[]), query);
+    assert!(request.reports().is_empty());
     Ok(())
 }
 

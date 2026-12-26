@@ -14,7 +14,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::cache::{Changes, Site, Table, lock};
+use crate::cache::{Changes, Site, Table, Tables, lock};
 use crate::dialect::{Access, Dialect};
 use crate::record::Record;
 use crate::{Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, db_error, ids_or_none, list};
@@ -29,6 +29,7 @@ mod upgrade;
 
 pub use api_keys::ApiKey;
 pub use meta::Meta;
+pub(crate) use meta::Metadata;
 pub use search_replace::{SEARCH_COLUMNS, SearchColumn};
 pub use terms::TermRow;
 
@@ -272,6 +273,9 @@ pub struct Write<'w> {
     pub(crate) savepoints: Vec<Cached>,
     /// What the action's statements wrote, which its commit announces.
     pub(crate) changes: Changes,
+    /// The core tables it wrote, without those an extension's statement on
+    /// a table of its own leaves alone.
+    pub(crate) core: Tables,
 }
 
 /// An action's transaction: its own, from the pool, or a savepoint in the
@@ -493,6 +497,7 @@ impl<'w> Write<'w> {
                 failed: None,
                 held: false,
                 changes: Changes::default(),
+                core: Tables::NONE,
                 posts: Cached::new(),
                 savepoints: Vec::new(),
             }),
@@ -690,6 +695,7 @@ impl<'w> Write<'w> {
         table: Table,
         query: Query,
     ) -> Result<<Backend as sqlx::Database>::QueryResult, DbError> {
+        self.core = self.core.with(table);
         let writer = self.writer.clone();
         #[cfg(debug_assertions)]
         let query = marked(table, query, writer.prefix.as_str());

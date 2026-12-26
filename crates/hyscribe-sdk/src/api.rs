@@ -2280,6 +2280,12 @@ pub mod plugin_templates {
     pub fn theme_part(kind: ThemePartKind, name: Option<&str>) -> Result<Vec<u8>, SdkError> {
         wit::theme_part(kind, name)
     }
+
+    /// `get_sidebar( $name )` as the active theme prints it (`[templates]
+    /// theme_part`, SDK 0.10).
+    pub fn get_sidebar(name: Option<&str>) -> Result<Vec<u8>, SdkError> {
+        wit::get_sidebar(name)
+    }
 }
 
 /// Random values from the host's CSPRNG and the machine's clock, served in

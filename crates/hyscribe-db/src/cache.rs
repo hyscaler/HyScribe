@@ -21,7 +21,7 @@ use crate::record::Record;
 use crate::{Bind, Sql};
 
 /// A WordPress core table, by its name without the prefix.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Table {
     /// `posts`.
     Posts,
@@ -353,7 +353,7 @@ const SECRETS: [&str; 7] = [
 ];
 
 /// Whether `text` names a secret, in any case.
-fn named(text: &[u8]) -> bool {
+pub(crate) fn named(text: &[u8]) -> bool {
     let lower = text.to_ascii_lowercase();
     SECRETS
         .iter()
@@ -1186,4 +1186,4 @@ pub fn flush(config: &Database) {
 mod tests;
 
 #[cfg(test)]
-mod checks;
+pub(crate) mod checks;

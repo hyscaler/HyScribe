@@ -36,6 +36,9 @@
 # bare classic theme of reference/appearance/classic, put in the container for
 # the run, over pages.sql and reference/pages/authors.sql, into
 # theme-tags-lists.tsv; no pinned theme is needed.
+# With `ports`, the calls of reference/theme-tags/ports.list, for Twenty
+# Twenty-One over media.sql, protected.sql and ports.sql, into
+# theme-tags-ports.tsv.
 # HYSCRIBE_PHP_HOST names the host the requests ask for (127.0.0.1:8081 on a
 # private port, where PHP answers as its home address says).
 # The theme is active through the options of each request
@@ -53,7 +56,7 @@ if [ "$RECORD" = more ]; then
 elif [ "$RECORD" = lists ]; then
   SLUG=hyscribe-classic-fixture
   PLUGIN=more.php
-elif [ "$RECORD" = author ]; then
+elif [ "$RECORD" = author ] || [ "$RECORD" = ports ]; then
   SLUG=twentytwentyone
   PLUGIN=more.php
 fi
@@ -122,7 +125,8 @@ if [ "$PLUGIN" = more.php ]; then
     sql < "$ROOT/reference/theme-tags/pages.sql"
   else
     sql < "$ROOT/reference/theme-tags/media.sql"
-    sql < "$ROOT/reference/theme-tags/more.sql"
+    [ "$RECORD" = more ] || sql < "$ROOT/reference/theme-tags/protected.sql"
+    sql < "$ROOT/reference/theme-tags/$RECORD.sql"
   fi
   PAGES=$(mktemp)
   awk -F '\t' '$1 == "page" { printf "_case=%d\t%s\n", ++n, $2 }' "$LIST" > "$PAGES"

@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use hyscribe_db::DbError;
 use hyscribe_ext::lists::{MOST, UserList, ascending, only, page};
 use hyscribe_kses::{esc_attr, strip_tags};
 use hyscribe_model::hooks::apply_filters;
@@ -27,6 +28,7 @@ use hyscribe_render::post::the_title;
 use hyscribe_render::site::Site as _;
 use hyscribe_render::term_template::{TermArgs, keyed_terms, wp_term};
 use hyscribe_render::types::Taxonomy;
+use hyscribe_write::Read;
 use tokio::runtime::Handle;
 
 use super::UNSERVED;
@@ -828,22 +830,32 @@ fn user_query(asked: &[(Key, Value)], readable: Readable<'_>) -> Result<UserQuer
 
 /// The users `asked` for, for a person who may list users: as `get_users()`
 /// answers them, or with the total as `WP_User_Query` holds them.
-pub(super) fn listed((site, reads): (&Site, &Reads<'_>), asked: &UserList) -> Value {
-    let prefix = site.db.prefix();
-    let query = UserQuery {
+pub(super) async fn listed(read: Read<'_, '_>, asked: UserList) -> Result<Value, DbError> {
+    let query = |prefix: &str| UserQuery {
         caps_key: format!("{prefix}capabilities"),
         ..asked.query.clone()
     };
-    let found = site.db.listed_users(&query, asked.counted, asked.time);
-    let (users, total) = reads.wait(found);
-    let defined = reads.option(&format!("{prefix}user_roles"));
+    let roles = |prefix: &str| format!("{prefix}user_roles");
+    let (counted, time) = (asked.counted, asked.time);
+    let ((users, total), defined) = match read {
+        Read::Shadow(db) => {
+            let found = db.listed_users(&query(db.prefix()), counted, time).await?;
+            (found, db.option(&roles(db.prefix())).await?)
+        }
+        Read::Action(write) => {
+            let query = query(write.prefix());
+            let found = write.listed_users(&query, counted, time).await?;
+            let roles = roles(write.prefix());
+            (found, write.option_value(&roles).await?)
+        }
+    };
     let defined = entries(defined);
     let shown = |user: &ListedUser| account(user, &defined, (asked.login, asked.email));
     let users = list(users.iter().map(shown));
-    match asked.counted {
+    Ok(match counted {
         true => object(vec![("results", users), ("total_users", int(total))]),
         false => users,
-    }
+    })
 }
 
 /// A user as a list for who may list users tells of them: the profile, when

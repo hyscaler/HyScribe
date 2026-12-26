@@ -152,3 +152,44 @@ async fn a_file_answer_is_a_download() {
     let refused = response(&site, file("a.txt"), Vec::new(), &twice).unwrap();
     assert_eq!(refused.status(), 416);
 }
+
+/// `$is_IE` in the order `wp-includes/vars.php` looks for browsers, and
+/// `wp_is_json_request()`; a page for either is never a shared copy.
+#[test]
+fn a_request_s_browser_and_json_are_told_as_php_tells_them() {
+    let told = |name: header::HeaderName, value: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(name, HeaderValue::from_str(value).unwrap());
+        super::agent(&headers)
+    };
+    for (agent, ie) in [
+        ("Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1)", true),
+        (
+            "Mozilla/5.0 (Windows NT 10.0; Trident/7.0; rv:11.0) like Gecko",
+            true,
+        ),
+        ("Mozilla/4.0 (compatible; MSIE 5.23; Mac_PowerPC)", true),
+        ("Mozilla/4.0 (compatible; MSIE 8.0; Linux)", false),
+        ("Mozilla/5.0 (Trident/7.0; Mac)", false),
+        (
+            "Mozilla/5.0 (Windows NT 10.0) AppleWebKit Chrome/120 Safari/537",
+            false,
+        ),
+        ("Mozilla/4.0 (MSIE 8.0; Windows; chromeframe/12)", true),
+        ("Mozilla/4.0 (MSIE 8.0; Windows) Safari", false),
+        ("Opera/9.8 (MSIE 8.0; Windows)", false),
+        ("Mozilla/5.0 (Windows NT 10.0) MSIE Edg/120", false),
+        ("Lynx/2.8 MSIE Win", false),
+        ("Mozilla/5.0 MSIE Win OPR/1", false),
+        ("", false),
+    ] {
+        let told = told(header::USER_AGENT, agent);
+        assert_eq!((told.ie, told.json), (ie, false), "{agent}");
+    }
+    let json = told(header::ACCEPT, "application/json");
+    assert_eq!((json.ie, json.json), (false, true));
+    assert_eq!(
+        super::agent(&HeaderMap::new()),
+        hyscribe_render::site::Agent::default()
+    );
+}

@@ -589,6 +589,18 @@ pub struct Request {
     /// The query vars: `$_GET` with what the path gives under pretty
     /// permalinks.
     pub vars: Value,
+    /// What its headers say of the program that asks.
+    pub agent: Agent,
+}
+
+/// What a page may read of the program that asks for it. The page cache
+/// serves no request with either set, so an answer without them is shared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Agent {
+    /// `wp_is_json_request()`.
+    pub json: bool,
+    /// `$is_IE`.
+    pub ie: bool,
 }
 
 /// A logged in user as `comment_form()` shows them.

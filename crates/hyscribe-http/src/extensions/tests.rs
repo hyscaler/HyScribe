@@ -653,7 +653,7 @@ async fn a_request_writes_its_posts_as_its_user() {
     assert_eq!(asked(&page, |live| live.serving()).await, Some("rest"));
     let change = json(&format!(r#"{{"ID":{id},"post_title":"B"}}"#));
     // The admin has two more filters of a GUID.
-    let (again, of) = (change.clone(), own.clone());
+    let (again, of) = (change.clone(), saved(&own));
     let updated = asked(&screen, move |live| live.update_post(&again, &of)).await;
     assert_eq!(updated, Ok(id));
     let guid = site.db.post(id).await.unwrap().unwrap().guid;

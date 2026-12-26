@@ -730,9 +730,9 @@ async fn publish<'a>(
         do_action(write, &format!("customize_save_{base}"), vec![Value::Null]);
         if let Lookup::Known(Setting::Menus(menus)) = chain.find(&id) {
             let caps = Caps::load(write, user, None, site.constants()).await?;
+            // `can_publish` is asked of a pending post, which no item is.
             let ctx = Context {
                 user,
-                can_publish: caps.can_type("publish_posts", "nav_menu_item"),
                 unfiltered_html: caps.can("unfiltered_html", &[]),
                 ..ctx.clone()
             };

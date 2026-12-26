@@ -78,11 +78,7 @@ exclude_re = [
     "hyscribe-admin/src/page\\.rs:.*replace PageSite::extension_editor_styles -> Vec<\\(Vec<u8>, String\\)> with vec!\\[\\]",
     # hyscribe-http Acting::added_image_sizes: the default of no sizes is what an empty answer is.
     "hyscribe-http/src/admin/saves\\.rs:.*replace Acting::added_image_sizes -> Vec<.*> with vec!\\[\\]",
-    # hyscribe-http customize publish: `can_publish` is read of a pending post, which a menu item never is.
-    "hyscribe-http/src/admin/saves/customize\\.rs:.*delete field can_publish from struct Context expression",
     # hyscribe-http Publishing: a menu's or item's setting is never numbered 0 (`menus::find` leaves it out), so < and <= agree, as > and >= do.
     "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace < with <= in Update::saved",
     "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace > with >= in Publishing<'a>::(menu|item)",
-    # hyscribe-http settings of a preview: `begin()` lets in only who has the capability, and a theme that registered a location supports menus, so both sides are true.
-    "hyscribe-http/src/customize_preview\\.rs:678:27: replace && with \\|\\| in settings",
 ]

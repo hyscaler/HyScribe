@@ -1673,3 +1673,25 @@ async fn a_changeset_is_autosaved_for_its_user_alone() {
         .unwrap();
     }
 }
+
+/// A stored address no attachment has shows none, not the default one, and
+/// only a background or a header is looked up by its address.
+#[test]
+fn an_address_s_attachment_is_looked_up_for_the_controls_that_do() {
+    let control = |site: &Fake, id: &str| {
+        let start = format!("c[\"{id}\"] = ");
+        let script = script(site).unwrap();
+        let line = script.lines().find(|line| line.starts_with(&start));
+        line.unwrap().to_string()
+    };
+    let mut site = variant("c48tt1bgdef");
+    let elsewhere = text("http://example.com/elsewhere.jpg");
+    site.mods.insert("background_image", elsewhere);
+    let background = control(&site, "background_image");
+    assert!(background.contains("\"attachment\":null"), "{background}");
+    let mut site = variant("c48icon");
+    let wall = "http://127.0.0.1:8081/wp-content/uploads/2026/05/wall.jpg";
+    site.options.insert("site_icon", wall);
+    let icon = control(&site, "site_icon");
+    assert!(icon.contains("\"attachment\":null"), "{icon}");
+}

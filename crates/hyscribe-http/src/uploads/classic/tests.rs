@@ -234,6 +234,14 @@ fn a_crop_s_size_is_held_to_the_image_limits() {
     assert!(uploads.cropped(&option, file, strip).unwrap().is_none());
     let short = [0, 0, 1, 1, width * 5, 1];
     assert!(uploads.cropped(&option, file, short).unwrap().is_some());
+    // A selection past an edge leaves the part inside the image alone.
+    for past in [
+        [0, height - 1, 1, height, width * 5, 1],
+        [width - 1, 0, width * 2, 1, 1, width / 2],
+    ] {
+        let made = uploads.cropped(&option, file, past).unwrap();
+        assert!(made.is_some(), "{past:?}");
+    }
     uploads.limits.memory = memory;
     uploads.limits.width = 19;
     let over = uploads.cropped(&option, file, [0, 0, 10, 10, 20, 10]);

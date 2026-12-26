@@ -160,3 +160,43 @@ async fn the_widgets_ask_who_manages_options_and_what_html5_the_theme_has() {
     .await
     .unwrap();
 }
+
+/// The html5 kinds and the other sites of the scripts in the queue are those
+/// of the theme the page is read with.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_theme_s_kinds_and_hosts_are_read() {
+    use hyscribe_ext::{Asset, AssetKind, ThemeCall};
+    use hyscribe_phpser::Key;
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let site = Site::load(db, None, None).await.unwrap();
+    let theme = crate::extensions::Theme::new(false);
+    let list = Value::Array(vec![(
+        Key::Int(0),
+        Value::String(b"navigation-widgets".to_vec()),
+    )]);
+    theme
+        .answer(&ThemeCall::AddSupport("html5".into(), vec![list]))
+        .unwrap();
+    let far = Asset {
+        kind: AssetKind::Script,
+        handle: "far".into(),
+        src: "https://cdn.example.com/a.js".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: "true".into(),
+    };
+    theme
+        .register_remote_asset("plug", &far, true, false)
+        .unwrap();
+    theme.enqueue(AssetKind::Script, "far").unwrap();
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = Reads::new(&site, handle);
+        assert!(RenderSite::extension_hosts(&reads).is_empty());
+        reads.with_theme(&theme);
+        assert!(RenderSite::html5_supports(&reads, "navigation-widgets"));
+        assert_eq!(RenderSite::extension_hosts(&reads), [b"cdn.example.com"]);
+    })
+    .await
+    .unwrap();
+}

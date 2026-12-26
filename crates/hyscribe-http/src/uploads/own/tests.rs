@@ -152,11 +152,19 @@ fn other_files_do_not_hide_the_public_ones() {
     }
     let full = Put::Full("the extension keeps as many public files as it may");
     assert_eq!(put(("assets", "over.css")), full);
-    // Past the entries the count looks through.
-    for n in 0..MAX_ENTRIES {
+    // As many entries as the count looks through, then one more.
+    let fill = |n: usize| {
         std::fs::write(dir.path().join(format!("assets/b{n:05}.png")), b"x").unwrap();
-    }
+    };
+    (2 * MAX_FILES + 50..MAX_ENTRIES).for_each(fill);
+    assert_eq!(
+        uploads
+            .put_public(("assets", "z0.css"), b"b", &granted())
+            .unwrap(),
+        Put::Written
+    );
+    fill(MAX_ENTRIES);
     let many = Put::Full("a folder holds too many files to count");
-    let changed = uploads.put_public(("assets", "z0.css"), b"b", &granted());
+    let changed = uploads.put_public(("assets", "z0.css"), b"c", &granted());
     assert_eq!(changed.unwrap(), many);
 }

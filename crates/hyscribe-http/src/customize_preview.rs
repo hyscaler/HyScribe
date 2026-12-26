@@ -674,8 +674,8 @@ fn settings(
     }
     let changed = menus::Previewed::new(&chain, &values, viewer.seen.user);
     if let Some(running) = running {
-        let can = viewer.can_now(site, handle, CAPABILITY, 0);
-        let allowed = can && !running.theme.theme_support("menus").is_empty();
+        // A theme with a location supports menus, which it cannot take back.
+        let allowed = viewer.can_now(site, handle, CAPABILITY, 0);
         let locations = running.theme.menus();
         for (id, given) in &values {
             let location = crate::customize::menus::location(id);

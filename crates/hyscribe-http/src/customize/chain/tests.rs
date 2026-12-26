@@ -141,6 +141,18 @@ fn a_value_is_judged_as_core_judges_it() {
     );
     assert_eq!(markup.len(), 1);
     assert_eq!(markup[0].0, "illegal_markup");
+    // Another core callback's message keeps its code as well.
+    let video = settings::core("external_header_video", "child").unwrap();
+    let video = Setting::Core(video);
+    let wrong = video.validate(&site, "external_header_video", &text("not a video"));
+    let said = "Please enter a valid YouTube URL.";
+    assert_eq!(wrong, vec![("invalid_url".to_string(), said.to_string())]);
+    let right = text("https://www.youtube.com/watch?v=abc");
+    assert!(
+        video
+            .validate(&site, "external_header_video", &right)
+            .is_empty()
+    );
 }
 
 /// The messages of an extension's validity, whatever it answers.

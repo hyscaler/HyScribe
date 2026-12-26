@@ -145,6 +145,14 @@ fn messages(validity: &Value) -> Vec<String> {
     }
 }
 
+/// What a sanitize chain answered: null is a value that is never applied.
+fn answer(answered: Value) -> Sanitized {
+    match answered {
+        Value::Null => Sanitized::Null,
+        value => Sanitized::Value(value),
+    }
+}
+
 impl Setting<'_> {
     /// `$setting->type`.
     pub(crate) fn kind(&self) -> String {
@@ -202,16 +210,10 @@ impl Setting<'_> {
                     done => return done,
                 };
                 let given = (value, args.as_slice());
-                return match site.filtered(&hook, given, |value| menus.callback(value)) {
-                    Value::Null => Sanitized::Null,
-                    value => Sanitized::Value(value),
-                };
+                return answer(site.filtered(&hook, given, |value| menus.callback(value)));
             }
             Setting::Theme(setting, request) => {
-                return match setting.sanitize(request, value.clone()) {
-                    Value::Null => Sanitized::Null,
-                    value => Sanitized::Value(value),
-                };
+                return answer(setting.sanitize(request, value.clone()));
             }
         };
         let error = RefCell::new(None);
@@ -225,10 +227,9 @@ impl Setting<'_> {
                 }
             }
         });
-        match (error.into_inner(), answered) {
-            (Some(problems), _) => Sanitized::Invalid(problems),
-            (None, Value::Null) => Sanitized::Null,
-            (None, value) => Sanitized::Value(value),
+        match error.into_inner() {
+            Some(problems) => Sanitized::Invalid(problems),
+            None => answer(answered),
         }
     }
 

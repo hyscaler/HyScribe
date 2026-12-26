@@ -296,10 +296,6 @@ impl Env for Fake {
         }
     }
 
-    fn dirty(&self, _id: &str) -> bool {
-        false
-    }
-
     fn posted(&self, id: &str, value: &Value) -> Posted {
         post_value(self, None, self.theme, (id, value))
     }
@@ -1530,8 +1526,18 @@ fn a_changeset_s_values_are_read_as_php_reads_them() {
             pair("blogname ", text("x")),
         ]
     );
-    let twice = r#"{"a":{"value":1,"type":"option"},"a":{"value":2,"type":"option"}}"#;
-    assert_eq!(read(twice), [pair("a", Value::Int(2))]);
+    // A theme mod's bare id can meet another setting's: the later value is
+    // kept where the id first stood.
+    let twice = r#"{
+        "a":{"value":1,"type":"option"},
+        "b":{"value":3,"type":"option"},
+        "twentytwentyfive::a":{"value":2,"type":"theme_mod"},
+        "":{"value":4,"type":"theme_mod"}
+    }"#;
+    assert_eq!(
+        read(twice),
+        [pair("a", Value::Int(2)), pair("b", Value::Int(3))]
+    );
     assert!(read("not json").is_empty() && read("[]").is_empty());
 }
 
@@ -1547,6 +1553,12 @@ fn the_previewed_site_answers_as_the_site_does() {
         preview: super::preview::Preview::default(),
     };
     assert!(!previewed.has_pages());
+    // What a changeset's value makes of a setting is the site's own answer.
+    let value = text("Posted");
+    let posted = previewed.posted("blogname", &value);
+    assert_eq!(posted, site.posted("blogname", &value));
+    assert!(matches!(posted, Posted::Known { .. }));
+    assert!(!site.dirty("blogname"));
     let found = previewed.attachment(905).unwrap();
     assert_eq!((found.mime.as_str(), found.size), ("image/jpeg", 21_000));
     assert!(previewed.attachment(1).is_none());

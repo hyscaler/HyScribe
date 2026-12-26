@@ -69,8 +69,10 @@ pub(crate) trait Env: Reads {
     /// What the setting `id` makes of a value a changeset holds for it.
     fn posted(&self, id: &str, value: &Value) -> Posted;
     /// Whether the changeset holds a value for the setting `id`, which the
-    /// pane shows as dirty.
-    fn dirty(&self, id: &str) -> bool;
+    /// pane shows as dirty; none for a site that holds no changeset.
+    fn dirty(&self, _id: &str) -> bool {
+        false
+    }
     /// `wp_get_custom_css_post( $stylesheet )`'s `post_content`, empty for
     /// none; none where the post is not ported.
     fn custom_css(&self, stylesheet: &str) -> Option<Vec<u8>>;
@@ -204,16 +206,19 @@ pub(super) fn saved_values(content: &[u8], stylesheet: &str) -> Vec<(String, Val
         let kind = params.get_str("type").map(Value::to_php_string);
         let id = if kind.as_deref() == Some(b"theme_mod") {
             // `/^(?P<stylesheet>.+?)::(?P<setting_id>.+)$/`.
-            let Some((name, rest)) = id.char_indices().skip(1).find_map(|(at, _)| {
-                let rest = id.get(at..)?.strip_prefix("::")?;
-                Some((id.get(..at)?, rest))
-            }) else {
+            // The name has at least one character: the first "::" after it.
+            let mut chars = id.chars();
+            let split = chars.next().and_then(|first| {
+                let (middle, rest) = chars.as_str().split_once("::")?;
+                Some((format!("{first}{middle}"), rest.to_string()))
+            });
+            let Some((name, rest)) = split else {
                 continue;
             };
             if name != stylesheet || rest.is_empty() {
                 continue;
             }
-            rest.to_string()
+            rest
         } else {
             id
         };
@@ -412,10 +417,6 @@ impl Env for Admin<'_> {
             }
             None => value,
         }
-    }
-
-    fn dirty(&self, _id: &str) -> bool {
-        false
     }
 
     fn posted(&self, id: &str, value: &Value) -> Posted {

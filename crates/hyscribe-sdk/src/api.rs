@@ -1486,7 +1486,8 @@ pub mod admin {
     /// (SDK 0.10): a box in the editor of each post type in `screens`, each
     /// one of the manifest's `[admin] meta_boxes`. Added in `init`, or in the
     /// callback of `add_meta_boxes`, `add_meta_boxes_{$post_type}`,
-    /// `do_meta_boxes` or `dbx_post_advanced`, which the host fires as the editor's page is made. `context` is `normal`,
+    /// `do_meta_boxes` or `dbx_post_advanced`, which the host fires as the
+    /// editor's page is made. `context` is `normal`,
     /// `side` or `advanced` and `priority` `high`, `core`, `default` or `low`,
     /// each empty for core's default. The callback gets the post's ID and
     /// the box's ID and answers the markup the box prints, fields included,

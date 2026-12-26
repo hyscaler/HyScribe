@@ -33,11 +33,16 @@ struct Few {
     structure: Vec<u8>,
     types: Vec<crate::types::PostType>,
     counts: Vec<DateCount>,
+    below: Option<Term>,
 }
 
 impl Site for Few {
     fn option(&self, name: &str) -> Option<Vec<u8>> {
-        (name == "permalink_structure").then(|| self.structure.clone())
+        match name {
+            "permalink_structure" => Some(self.structure.clone()),
+            "default_comments_page" => Some(b"newest".to_vec()),
+            _ => None,
+        }
     }
 
     fn home_url(&self) -> Vec<u8> {
@@ -90,6 +95,7 @@ impl Site for Few {
         });
         terms
             .into_iter()
+            .chain(self.below.clone())
             .filter(|_| taxonomy == "category")
             .collect()
     }
@@ -118,6 +124,7 @@ impl Site for Few {
             let of = |object: &u64| term.id == 1 || (term.id == 3 && *object == 1);
             (query.include.is_empty() || query.include.contains(&term.id))
                 && !query.exclude.contains(&term.id)
+                && query.parent.is_none_or(|parent| term.parent == parent)
                 && (query.objects.is_empty() || query.objects.iter().any(of))
         });
         terms
@@ -477,7 +484,7 @@ fn an_empty_archive_heading_prints_nothing() {
 #[test]
 fn numbers_print_as_php_formats_them() {
     let cases = golden("number");
-    assert_eq!(cases.len(), 29);
+    assert_eq!(cases.len(), 30);
     for (args, php) in cases {
         let given: Vec<Value> = args
             .as_array()
@@ -617,4 +624,203 @@ fn a_gallery_is_handed_the_post_as_its_id() {
         .filter(|(hook, _)| hook == "post_gallery")
         .map(|(_, mut args)| args.remove(0));
     assert_eq!(array_of(handed.collect()), php);
+}
+
+/// `comments_popup_link()` in each state of the post: only one without
+/// comments that takes neither comments nor pings is off.
+#[test]
+fn the_comment_link_follows_the_state_of_the_post() {
+    let cases = golden("comments link");
+    assert_eq!(cases.len(), 24);
+    for (input, php) in cases {
+        let given = |at: usize| input.as_array().unwrap()[at].1.clone();
+        let status = |at: usize| String::from_utf8(given(at).to_php_string()).unwrap();
+        let mut request = single();
+        request.posts[0].comment_count = given(0).to_int();
+        request.posts[0].comment_status = status(1);
+        request.posts[0].ping_status = status(2);
+        let args = [
+            text("None"),
+            text("One"),
+            text("Many"),
+            given(3),
+            text("Off"),
+        ];
+        let link = on_few(&Few::default(), &request, |page, scope| {
+            page.print(scope, ("comments_popup_link", &args))
+        });
+        assert_eq!(link.map(Value::String), Ok(php), "{input:?}");
+    }
+}
+
+/// `get_previous_comments_link()` takes an empty label as none, and links
+/// from a single post only.
+#[test]
+fn older_comments_are_linked_from_a_single_post() {
+    let cases = golden("older comments");
+    assert_eq!(cases.len(), 6);
+    for (input, php) in cases {
+        let given = |at: usize| input.as_array().unwrap()[at].1.clone();
+        let vars = given(0).to_php_string();
+        let singular = vars.starts_with(b"p=");
+        let request = Request {
+            uri: [b"/?", &vars[..]].concat(),
+            post: Some(1),
+            vars: hyscribe_phpser::parse_str(&vars),
+            singular,
+            archive: (!singular).then_some(Archive::Author(1, None)),
+            ..single()
+        };
+        let link = on_few(&Few::default(), &request, |page, scope| {
+            page.get(scope, "get_previous_comments_link", &[given(1)])
+        });
+        assert_eq!(link, Ok(php), "{input:?}");
+    }
+}
+
+/// `paginate_comments_links()` links two pages and more.
+#[test]
+fn comment_pages_are_linked_from_two_on() {
+    let cases = golden("comment pages");
+    assert_eq!(cases.len(), 3);
+    for (args, php) in cases {
+        let links = on_few(&Few::default(), &single(), |page, scope| {
+            page.get(
+                scope,
+                "paginate_comments_links",
+                std::slice::from_ref(&args),
+            )
+        });
+        assert_eq!(links, Ok(php), "{args:?}");
+    }
+}
+
+/// `paginate_links()` and `the_posts_pagination()` over their arguments:
+/// the pages in the middle, the arguments added and the kind of list.
+#[test]
+fn page_links_follow_their_arguments() {
+    for (kind, tag) in [
+        ("page links", "paginate_links"),
+        ("posts pagination", "the_posts_pagination"),
+    ] {
+        let cases = golden(kind);
+        assert_eq!(cases.len(), 9);
+        for (input, php) in cases {
+            let given = input.as_array().unwrap();
+            let request = Request {
+                uri: b"/?a=1&b=2&paged=5".to_vec(),
+                paged: 5,
+                max_pages: given[0].1.to_int().unsigned_abs(),
+                ..Request::default()
+            };
+            let links = on_few(&Few::default(), &request, |page, scope| {
+                let args = std::slice::from_ref(&given[1].1);
+                match tag {
+                    "paginate_links" => page.get(scope, tag, args),
+                    _ => page.print(scope, (tag, args)).map(Value::String),
+                }
+            });
+            assert_eq!(links, Ok(php), "{tag} {input:?}");
+        }
+    }
+}
+
+/// `wp_get_archives()` lists up to its `limit`, all for an empty one.
+#[test]
+fn archives_stop_at_the_limit() {
+    let cases = golden("archives up to");
+    assert_eq!(cases.len(), 3);
+    for (input, php) in cases {
+        let given = input.as_array().unwrap();
+        let number = |at: usize| given[at].1.to_int().unsigned_abs();
+        let counts = [(number(0), number(1)), (2020, 2)].map(|(year, month)| DateCount {
+            year,
+            month,
+            day: 1,
+            week: 1,
+            posts: 1,
+        });
+        let site = Few {
+            counts: counts.to_vec(),
+            ..Few::default()
+        };
+        let args = map_of(&[("limit", given[2].1.clone()), ("echo", Value::Int(0))]);
+        let links = on_few(&site, &single(), |page, scope| {
+            page.get(scope, "wp_get_archives", &[args])
+        });
+        assert_eq!(links, Ok(php), "{input:?}");
+    }
+}
+
+/// `get_categories()` takes an empty string as no `parent`, and any other as
+/// the ID of one.
+#[test]
+fn categories_are_listed_under_a_parent() {
+    let site = Few {
+        below: Some(Term {
+            parent: 1,
+            ..term(4, "Below")
+        }),
+        ..Few::default()
+    };
+    let cases = golden("categories under");
+    assert_eq!(cases.len(), 6);
+    for (args, php) in cases {
+        let found = on_few(&site, &single(), |page, scope| {
+            page.get(scope, "get_categories", std::slice::from_ref(&args))
+        });
+        let named = found.unwrap().as_array().unwrap().to_vec();
+        let name = |term: Value| property(&term, "name").unwrap().clone();
+        let names: Vec<Value> = named.into_iter().map(|(_, term)| name(term)).collect();
+        // Categories of the site the recording does not have.
+        let own = [text("Aaa empty"), text("Zed")];
+        let names = names.into_iter().filter(|name| !own.contains(name));
+        let mut names: Vec<Value> = names.collect();
+        names.sort_by_key(Value::to_php_string);
+        assert_eq!(array_of(names), php, "{args:?}");
+    }
+}
+
+/// `get_header_image()` and `get_custom_header()` as the theme's support and
+/// the site's choice say: a random one, the default one or its own.
+#[test]
+fn the_header_image_is_the_one_chosen() {
+    let known = map_of(&[
+        ("url", text("%s/a.jpg")),
+        ("thumbnail_url", text("%s/a-t.jpg")),
+    ]);
+    let registered = map_of(&[("a", known)]);
+    let theme = b"/wp-content/themes/";
+    // The addresses of PHP's theme, as those of the test's.
+    let as_ours = |php: &Value| {
+        let shown = php.to_php_string();
+        let file = shown.windows(theme.len()).any(|part| part == theme);
+        let name = shown.rsplit(|&b| b == b'/').next().unwrap_or_default();
+        let name = String::from_utf8_lossy(name);
+        match file {
+            true => text(&format!("http://s.test/wp-content/themes/parent/{name}")),
+            false => php.clone(),
+        }
+    };
+    let cases = golden("header");
+    assert_eq!(cases.len(), 24);
+    for (input, php) in cases {
+        let given = input.as_array().unwrap();
+        let property = |name: &'static str| (name, given[0].1.get_str(name).unwrap().clone());
+        let names = ["random-default", "default-image", "width", "height"];
+        let support = names.map(property);
+        let mods = [("header_image", given[1].1.clone())];
+        let (image, header) = with_headers(&[], (&support, &mods), &registered, |page, scope| {
+            let mut get = |name| page.get(scope, name, &[]).unwrap();
+            (get("get_header_image"), get("get_custom_header"))
+        });
+        let php = php.as_array().unwrap();
+        assert_eq!(image, as_ours(&php[0].1), "{input:?}");
+        let Value::Object { properties, .. } = header else {
+            panic!("{header:?}")
+        };
+        let expected = php[1].1.as_array().unwrap().iter();
+        let expected: Vec<_> = expected.map(|(k, v)| (k.clone(), as_ours(v))).collect();
+        assert_eq!(properties, expected, "{input:?}");
+    }
 }

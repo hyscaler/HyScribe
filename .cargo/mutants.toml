@@ -65,6 +65,10 @@ exclude_re = [
     "hyscribe-http/src/uploads/serve\\.rs:\\d+:41: replace > with >= in <impl hyper::body::Body for Streamed>::poll_frame",
     # render rewrite rules: an extension's post type archive rules are already in the top rules, where the extend of the bottom rules keeps the earlier ones.
     "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace match guard top with true in rules",
+    # render number_format_i18n: Rust reads no number without a digit or, with one, of other characters than those checked for.
+    "hyscribe-render/src/classic/text\\.rs:\\d+:\\d+: replace && with \\|\\| in numeric",
+    # render number_format_i18n: zero, the one value `<=` adds, fails the second half of the condition.
+    "hyscribe-render/src/classic/text\\.rs:\\d+:\\d+: replace < with <= in round_half_up",
     # render rewrite rules: the page and permalink endpoint masks name different bits, so `|` and `^` join them alike.
     "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace \\| with \\^ in Rewrite<'_>::generate",
     # hyscribe-image run: the time an edit has is compared with a clock, which no input makes equal to the nanosecond.

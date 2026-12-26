@@ -599,3 +599,22 @@ async fn a_categorised_registered_post_keeps_its_categories() {
     .unwrap();
     assert_eq!(kept, [vec![1], vec![1], vec![1], vec![1]]);
 }
+
+/// `post-new.php` of an extension's type edits a new auto-draft of it, as
+/// `get_default_post_to_edit()` inserts it.
+#[tokio::test]
+async fn a_new_post_of_an_extension_s_type_is_an_auto_draft() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind = PostType::registered("ext_item", &args(REVISIONED)).unwrap();
+    let kind = kind.with_core_statuses();
+    let post = rolled_back(async |w, ctx| {
+        let edited = crate::posts::Edited::NewOf(&kind);
+        let (id, _) = crate::posts::block_editor_view(w, ctx, edited, None).await?;
+        Ok(w.post(id).await?)
+    });
+    let post = post.await.unwrap().unwrap();
+    assert_eq!(
+        (&*post.post_type, &*post.status, &*post.title),
+        ("ext_item", "auto-draft", &b"Auto Draft"[..])
+    );
+}

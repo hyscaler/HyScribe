@@ -915,3 +915,116 @@ async fn a_recurrence_an_extension_adds_is_scheduled_and_run() {
     .await;
     assert_eq!(recurring.0.0.into_inner().unwrap().len(), 1);
 }
+
+/// Extensions that register the post type `ext_book`, filed under categories,
+/// after one that is not ported, and count how often they were asked.
+struct Books {
+    args: Vec<(String, Value)>,
+    asked: std::sync::Mutex<usize>,
+}
+
+impl Extensions for Books {
+    fn answers(&self, _: &str) -> bool {
+        false
+    }
+
+    fn schedules(&self) -> Vec<Schedule> {
+        Vec::new()
+    }
+
+    fn fire<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+        _: &'a str,
+        _: Vec<Value>,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn registrations<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+    ) -> Pin<Box<dyn Future<Output = Registrations> + 'a>> {
+        *self.asked.lock().unwrap() += 1;
+        let (name, args) = book();
+        let types = vec![
+            ("ext_film".to_string(), Err(Error::Unported("a type"))),
+            (name.clone(), PostType::registered(&name, &args)),
+        ];
+        let args = self.args.clone();
+        Box::pin(async { Registrations { args, types } })
+    }
+
+    fn settle(&self, _: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
+        Box::pin(async {})
+    }
+}
+
+fn book() -> (String, Value) {
+    let args = hyscribe_phpser::json_decode(br#"{"taxonomies":["category"]}"#).unwrap();
+    ("ext_book".to_string(), args)
+}
+
+/// A scheduled post of an extension's type is published with that type, and
+/// its category counts it as `_update_post_term_count()` does, whether the
+/// job or the thread's dispatcher knows the type; a job that writes no posts
+/// does not ask for the types.
+#[tokio::test]
+async fn a_scheduled_post_of_an_extension_s_type_is_published() {
+    use crate::posts::{PostArgs, wp_insert_post_data, wp_insert_registered_post};
+    use crate::terms::{Taxonomy, TermRef, wp_set_object_terms};
+    async fn in_category(w: &mut Write<'_>) -> i64 {
+        w.term_in("category", 1).await.unwrap().unwrap().count
+    }
+    for by_the_job in [true, false] {
+        let books = Books {
+            args: by_the_job.then(book).into_iter().collect(),
+            asked: std::sync::Mutex::default(),
+        };
+        let thread: Option<Arc<dyn Dispatch>> = match by_the_job {
+            true => None,
+            false => Some(Arc::new(Known(vec![book()]))),
+        };
+        rolled_back(async |w| {
+            let (name, args) = book();
+            let kind = PostType::registered(&name, &args).unwrap();
+            let given = PostArgs {
+                post_type: name,
+                ..crate::posts::tests::future_post()
+            };
+            let prepared = wp_insert_post_data(w, &admin(), given, &kind).await;
+            let inserted = wp_insert_registered_post(w, &admin(), prepared.unwrap(), &[]).await;
+            let (id, _) = inserted.unwrap();
+            wp_set_object_terms(w, id, &[TermRef::Id(1)], Taxonomy::Category, false)
+                .await
+                .unwrap();
+            assert_eq!(w.post(id).await.unwrap().unwrap().status, "future");
+            assert_eq!(in_category(w).await, 1);
+            let due = Context {
+                now: 1_893_492_000,
+                ..cron()
+            };
+            let mut job = async |job, args| {
+                let event = Event {
+                    at: due.now,
+                    hook: Hook::Core(job),
+                    args,
+                    recurrence: None,
+                };
+                let folder = no_uploads();
+                let context = (&due, folder.as_path().into());
+                run(w, context, &event, (Some(&books), None)).await.unwrap();
+            };
+            within(thread, async {
+                job(Job::DeleteExpiredTransients, self::args(None)).await;
+                assert_eq!(*books.asked.lock().unwrap(), 0);
+                job(Job::PublishFuturePost, self::args(Some(id))).await;
+                assert_eq!(*books.asked.lock().unwrap(), 1);
+            })
+            .await;
+            assert_eq!(w.post(id).await.unwrap().unwrap().status, "publish");
+            assert_eq!(in_category(w).await, 2);
+        })
+        .await;
+    }
+}

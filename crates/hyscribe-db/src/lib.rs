@@ -311,6 +311,26 @@ fn term_id(row: &Record) -> Result<u64, DbError> {
     c.finish(id)
 }
 
+fn object_term(row: &Record) -> Result<TermOfObject, DbError> {
+    let mut c = Columns::new(row);
+    let read = (
+        c.text("taxonomy"),
+        c.integer::<u64>("term_taxonomy_id"),
+        c.integer::<u64>("object_id"),
+    );
+    let (taxonomy, taxonomy_id, object) = c.finish(read)?;
+    Ok(TermOfObject {
+        taxonomy,
+        taxonomy_id,
+        object,
+        term: term(row)?,
+    })
+}
+
+fn multiple_authors(rows: &[Record]) -> Result<bool, DbError> {
+    Ok(rows_of(rows, "post_author")?.len() > 1)
+}
+
 fn date_count(row: &Record) -> Result<DateCount, DbError> {
     let mut c = Columns::new(row);
     let count = DateCount {
@@ -2136,23 +2156,7 @@ impl Db {
         let mut sql = term_where(Sql::new(select), query);
         order_terms(&mut sql, query);
         let rows = self.all(sql).await?;
-        rows.iter()
-            .map(|row| {
-                let mut c = Columns::new(row);
-                let read = (
-                    c.text("taxonomy"),
-                    c.integer::<u64>("term_taxonomy_id"),
-                    c.integer::<u64>("object_id"),
-                );
-                let (taxonomy, taxonomy_id, object) = c.finish(read)?;
-                Ok(TermOfObject {
-                    taxonomy,
-                    taxonomy_id,
-                    object,
-                    term: term(row)?,
-                })
-            })
-            .collect()
+        rows.iter().map(object_term).collect()
     }
 
     /// The published posts in each term of `taxonomy`, as `(term ID, post
@@ -2272,7 +2276,7 @@ impl Db {
             "SELECT DISTINCT post_author FROM {prefix}posts \
              WHERE post_type = 'post' AND post_status = 'publish' LIMIT 2",
         );
-        Ok(rows_of(&sql.all(self).await?, "post_author")?.len() > 1)
+        multiple_authors(&sql.all(self).await?)
     }
 
     /// `get_calendar()`'s reads of the month `month` of `year`, which has

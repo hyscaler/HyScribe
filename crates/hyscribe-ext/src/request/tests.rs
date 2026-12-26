@@ -690,6 +690,92 @@ fn option_actions_count_only_for_extensions_that_can_read_the_option() -> Result
 }
 
 #[test]
+fn missing_block_registrations_answer_none() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+
+    let args = [Value::Null, Value::Null, Value::Null];
+    let mut loaded = load(&["ext"], Limits::default())?;
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    Arc::get_mut(&mut extensions.list[0])
+        .unwrap()
+        .registered
+        .blocks
+        .clear();
+    let request = loaded.request(&TestSite::new());
+    assert_eq!(request.block(0, 0, args.clone()), None);
+    assert_eq!(request.block_assets("hyscribe-test/card"), None);
+
+    let mut loaded = load(&["ext"], Limits::default())?;
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    Arc::get_mut(&mut extensions.list[0])
+        .unwrap()
+        .block_types
+        .clear();
+    let request = loaded.request(&TestSite::new());
+    assert_eq!(request.block_assets("hyscribe-test/card"), None);
+    Ok(())
+}
+
+#[test]
+fn live_meta_boxes_and_help_tabs_keep_their_limits() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let event = |n: usize| {
+        BoxEvent::Add(crate::MetaBox {
+            id: format!("box{n}"),
+            title: "Box".into(),
+            callback: 1,
+            screen: "post".into(),
+            context: "normal".into(),
+            priority: "default".into(),
+        })
+    };
+    let events = (0..=MAX_META_BOXES).map(event).collect();
+    let full = Err("an extension adds at most 16 meta boxes".to_string());
+    assert_eq!(request.0.add_box_events(0, events), full);
+    assert!(lock(&request.0.box_events).is_empty());
+
+    lock(&request.0.help).page = Some(0);
+    let tab = |n: usize| HelpTab {
+        id: format!("tab{n}"),
+        title: format!("Tab {n}"),
+        content: "Content".into(),
+        priority: 10,
+    };
+    for n in 0..MAX_HELP_TABS {
+        assert_eq!(request.0.set_help(0, Some(tab(n)), None), Ok(()));
+    }
+    let full = Err("a page has at most 16 help tabs".to_string());
+    assert_eq!(request.0.set_help(0, Some(tab(MAX_HELP_TABS)), None), full);
+    let mut replacement = tab(0);
+    replacement.title = "Replacement".into();
+    assert_eq!(request.0.set_help(0, Some(replacement), None), Ok(()));
+    let (tabs, _) = request.help();
+    assert_eq!(tabs.len(), MAX_HELP_TABS);
+    assert_eq!(tabs[0].title, "Replacement");
+    Ok(())
+}
+
+#[test]
+fn rendering_and_lifecycle_calls_refuse_excess_depth() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let _entered: Vec<_> = (0..crate::depth::DEPTH)
+        .map(|_| crate::depth::enter().unwrap())
+        .collect();
+    let refused = || Fault::Refused("extensions call one another more than 8 deep".into());
+    let included = crate::Included {
+        ext: 0,
+        callback: 0,
+        file: "templates/ext-archive.php".into(),
+    };
+    assert_eq!(request.render_template(&included), Err(refused()));
+    assert_eq!(request.activate(0), Err(refused()));
+    assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+#[test]
 fn a_split_action_counts_from_the_start_even_without_a_listener() -> Result<(), Fault> {
     use hyscribe_model::hooks::{Dispatch, do_action_between, scoped};
 

@@ -1897,7 +1897,8 @@ impl Shared {
         // A slot held is the extension running: it is never entered twice.
         let slot = pools
             .iter()
-            .find_map(|slots| slots.get(ext)?.try_lock().ok());
+            .filter_map(|slots| slots.get(ext))
+            .find_map(|slot| slot.try_lock().ok());
         let (Some(extension), Some(mut slot)) = (self.extensions.list.get(ext), slot) else {
             return None;
         };

@@ -2877,6 +2877,8 @@ async fn the_search_replace_statements_read_and_write_each_column() {
     assert_eq!(rows[0].1, b"50%_|x");
     let many = write.rows_holding(title, literal("a"), 0, 1).await.unwrap();
     assert_eq!(many.len(), 1);
+    write.fail_after(0);
+    assert!(write.rows_holding(title, welcome, 0, 10).await.is_err());
 }
 
 /// Comments of every type and status, as `reference/comment-types/golden.sh`

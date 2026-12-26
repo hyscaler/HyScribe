@@ -126,30 +126,34 @@ impl Classic {
         args: &[Value],
     ) -> Result<Value, Unserved> {
         let number = |at: usize| match args.get(at).map(Value::to_int) {
-            Some(n) if n > 0 => u64::try_from(n).map_err(|_| Unserved),
+            Some(n) if n > 0 => Ok(n),
             _ => Err(Unserved),
         };
         let year = number(0)?;
-        let (link, hook, given) = match (name, args.len()) {
-            ("get_year_link", 1) => (date_archive_link(scope.site, year, None), "year_link", 1),
+        let filtered = match (name, args.len()) {
+            ("get_year_link", 1) => {
+                let link = date_archive_link(scope.site, year.cast_unsigned(), None);
+                apply_filters("year_link", link, &[&year])
+            }
             ("get_month_link", 2) => {
                 let month = number(1)?;
-                let link = date_archive_link(scope.site, year, Some((month, None)));
-                (link, "month_link", 2)
+                let link = date_archive_link(
+                    scope.site,
+                    year.cast_unsigned(),
+                    Some((month.cast_unsigned(), None)),
+                );
+                apply_filters("month_link", link, &[&year, &month])
             }
             ("get_day_link", 3) => {
                 let (month, day) = (number(1)?, number(2)?);
-                let link = date_archive_link(scope.site, year, Some((month, Some(day))));
-                (link, "day_link", 3)
+                let link = date_archive_link(
+                    scope.site,
+                    year.cast_unsigned(),
+                    Some((month.cast_unsigned(), Some(day.cast_unsigned()))),
+                );
+                apply_filters("day_link", link, &[&year, &month, &day])
             }
             _ => return Err(Unserved),
-        };
-        let numbers: Vec<i64> = args.iter().take(given).map(Value::to_int).collect();
-        let filtered = match numbers.as_slice() {
-            [y] => apply_filters(hook, link, &[y]),
-            [y, m] => apply_filters(hook, link, &[y, m]),
-            [y, m, d] => apply_filters(hook, link, &[y, m, d]),
-            _ => link,
         };
         Ok(Value::String(filtered))
     }
@@ -167,7 +171,7 @@ impl Classic {
             None => return Err(Unserved),
         };
         // `get_pagenum_link()` of a page before the first is the first's.
-        let first = u64::try_from(page.max(1)).map_err(|_| Unserved)?;
+        let first = page.max(1).cast_unsigned();
         let escape = args.get(1).is_none_or(|escape| !escape.is_empty());
         let link = pagenum_raw(scope.site, scope.request, first);
         let link = apply_filters("get_pagenum_link", link, &[&page]);

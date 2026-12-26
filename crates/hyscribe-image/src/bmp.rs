@@ -156,8 +156,9 @@ pub(crate) fn read(b: &[u8]) -> Option<Info> {
         alpha,
     };
     let held = matches!(compression, RLE4 | RLE8) || {
-        let rows = info.stride().checked_mul(u64::from(height))?;
-        u64::try_from(b.len() - offset).ok()? >= rows
+        // Below 2^64: a row is under 2^33 bytes, and there are at most 2^31.
+        let rows = info.stride() * u64::from(height);
+        (b.len() - offset) as u64 >= rows
     };
     held.then_some(info)
 }
@@ -248,7 +249,7 @@ impl Info {
                 }
             }
             _ => {
-                let stride = usize::try_from(self.stride()).ok()?;
+                let stride = usize::try_from(self.stride()).unwrap_or(usize::MAX);
                 for row in data.chunks_exact(stride).take(height) {
                     rows.push(self.row(row)?);
                 }
@@ -342,9 +343,8 @@ impl Info {
         let nibbles = self.compression == RLE4;
         let (mut x, mut file_row, mut at) = (0usize, 0usize, 0usize);
         let mut put = |x: usize, file_row: usize, index: u8| {
-            if let Some(to) = indexes.get_mut((height - 1 - file_row) * width + x) {
-                *to = index;
-            }
+            let at = (height - 1 - file_row) * width + x;
+            indexes.get_mut(at).into_iter().for_each(|to| *to = index);
         };
         // Only the pixels a run has in its row are made: two bytes of a file
         // may name 255 past the edge.

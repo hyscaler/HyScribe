@@ -267,6 +267,23 @@ fn actions_run_core_before_callbacks_of_each_priority() -> Result<(), Fault> {
 }
 
 #[test]
+fn rendering_refuses_excess_depth() -> Result<(), Fault> {
+    let loaded = theme(Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let _entered: Vec<_> = (0..crate::depth::DEPTH)
+        .map(|_| crate::depth::enter().unwrap())
+        .collect();
+    assert_eq!(
+        request.render("index.php"),
+        Err(Fault::Refused(
+            "extensions call one another more than 8 deep".into()
+        ))
+    );
+    assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+#[test]
 fn host_calls_are_left_out_of_rendering_time() -> Result<(), Fault> {
     let limits = Limits {
         call_ms: 20,

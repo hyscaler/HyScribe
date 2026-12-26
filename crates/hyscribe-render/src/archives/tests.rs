@@ -50,6 +50,17 @@ impl Site for Structured {
     }
 }
 
+/// The archive format keeps a custom format's original name for its filter.
+#[test]
+fn archive_format_names() {
+    use super::Format;
+
+    assert_eq!(Format::Link.name(b"other"), b"link");
+    assert_eq!(Format::Option.name(b"other"), b"option");
+    assert_eq!(Format::Html.name(b"other"), b"html");
+    assert_eq!(Format::Custom.name(b"other"), b"other");
+}
+
 /// Every case of `reference/archives/golden.sh`.
 #[test]
 fn matches_php() {

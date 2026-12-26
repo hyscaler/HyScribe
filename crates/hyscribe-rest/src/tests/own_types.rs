@@ -2235,6 +2235,56 @@ fn a_ticket_s_stored_meta_changes_as_its_schema_allows() {
     }
 }
 
+/// Data given for a code before its last is kept beside it, as the errors
+/// after the first are, and only then.
+#[test]
+fn an_error_keeps_the_data_given_before() {
+    let odd = OWN_POSTS.replace("'ext_count','7'", "'ext_count','many'");
+    let content = content::default_install_with(&odd);
+    let site = posts_site_over(content, (vec![ticket()], &[], false), |_| ());
+    let kept = |meta: &str| {
+        let error = meta_of(&site, 9801, meta).1.unwrap();
+        let errors = error.get_str("additional_errors");
+        let errors = errors.map(|errors| errors.as_array().unwrap().len());
+        (error.get_str("additional_data").cloned(), errors)
+    };
+    assert_eq!(kept(r#"{"ext_count":null}"#), (None, None));
+    let both = kept(r#"{"ext_count":null,"ext_labels":["a",null]}"#);
+    assert_eq!(both, (Some(json(r#"[{"status":500}]"#)), Some(1)));
+}
+
+/// The description of an extension's post names its own taxonomy, has the
+/// links of what the type supports and none of the arguments it does not.
+#[test]
+fn a_description_is_of_the_type_s_own_supports_and_taxonomies() {
+    let kinds = taxonomy(
+        "ext_kind",
+        &["ext_ticket"],
+        r#"{"show_in_rest":true,"hierarchical":true}"#,
+    );
+    let site = posts_site(vec![ticket(), kinds], &[], false);
+    let target = "/?rest_route=/wp/v2/ext_ticket/9801";
+    let served = ask(&site, "visitor", "OPTIONS", target);
+    let described = json_decode(&served.body).unwrap();
+    let args = described.get_path(&["endpoints", "1", "args"]).unwrap();
+    let properties = described.get_path(&["schema", "properties"]).unwrap();
+    for own in [args, properties] {
+        assert_eq!(own.get_str("sticky"), None);
+        let terms = own.get_path(&["ext_kind", "description"]).unwrap();
+        let said = String::from_utf8(terms.to_php_string()).unwrap();
+        assert!(said.contains("in the ext_kind taxonomy"), "{said}");
+    }
+    let kind = properties.get_path(&["slug", "type"]);
+    assert_eq!(kind, Some(&text("string")));
+    let meta = properties.get_path(&["meta", "properties"]).unwrap();
+    assert!(meta.get_str("ext_priority").is_some(), "{meta:?}");
+    let links = described.get_path(&["schema", "links"]).unwrap();
+    let links = links.as_array().unwrap().iter();
+    let actions: Vec<_> = links.filter_map(|(_, link)| link.get_str("rel")).collect();
+    let publish = text("https://api.w.org/action-publish");
+    assert!(actions.contains(&&publish), "{actions:?}");
+}
+
 /// A batch takes a write of an extension's type as it takes one of a post.
 #[test]
 fn a_batch_reaches_an_extension_s_type() {

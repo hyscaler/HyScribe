@@ -299,6 +299,129 @@ fn tags_of_a_listed_comment_answer_over_a_post() {
     assert_eq!(got, Ok(text("7")));
 }
 
+/// Each tag of a listed comment answers for it, named or not, and refuses
+/// another comment and more arguments than it takes.
+#[test]
+fn each_tag_of_a_listed_comment_takes_its_own_arguments() {
+    let _list = comment_list::open();
+    let comment = hyscribe_model::Comment {
+        id: 7,
+        post_id: 9,
+        author: b"Ann".to_vec(),
+        author_url: b"https://ann.test".to_vec(),
+        date: "2026-11-03 10:20:00".into(),
+        content: b"Hi".to_vec(),
+        ..hyscribe_model::Comment::default()
+    };
+    comment_list::start(&comment, 1, 0);
+    let said = |name: &str, args: &[Value]| {
+        on_posts(&[9], &|_| {}, |page, scope| {
+            if name.starts_with("get_") {
+                let value = page.get(scope, name, args)?;
+                Ok(value.to_php_string())
+            } else {
+                page.print(scope, (name, args))
+            }
+        })
+        .map(|said| String::from_utf8(said).unwrap())
+    };
+    let (own, other) = (Value::Int(7), Value::Int(8));
+    let link = "<a href=\"https://ann.test\" class=\"url\" rel=\"ugc external nofollow\">Ann</a>";
+    for (name, expected) in [
+        ("comment_author", "Ann"),
+        ("comment_author_link", link),
+        ("comment_author_url", "https://ann.test"),
+        ("comment_text", "<p>Hi</p>\n"),
+        ("get_comment_author", "Ann"),
+        ("get_comment_author_link", link),
+        ("get_comment_author_url", "https://ann.test"),
+        ("get_comment_text", "Hi"),
+        ("get_comment_link", "/?page_id=9#comment-7"),
+        ("get_comment_type", "comment"),
+    ] {
+        for args in [&[][..], std::slice::from_ref(&own)] {
+            assert_eq!(said(name, args).as_deref(), Ok(expected), "{name}");
+        }
+        for args in [&[other.clone()][..], &[own.clone(), Value::Null]] {
+            assert_eq!(said(name, args), Err(Unserved), "{name} {args:?}");
+        }
+    }
+    let none = |count: usize| vec![Value::Null; count];
+    for (name, most, expected) in [
+        ("comment_ID", 0, "7"),
+        ("comment_time", 1, "10-20"),
+        ("comment_date", 2, "2026/11"),
+        ("get_comment_ID", 0, "7"),
+        ("get_comment_time", 1, "10-20"),
+        ("get_comment_date", 2, "2026/11"),
+        ("comment_reply_link", 3, ""),
+    ] {
+        for count in [0, most] {
+            let shown = said(name, &none(count));
+            assert_eq!(shown.as_deref(), Ok(expected), "{name}");
+        }
+        assert_eq!(said(name, &none(most + 1)), Err(Unserved), "{name}");
+    }
+    for count in [0, 3] {
+        let class = said("comment_class", &none(count)).unwrap();
+        assert!(class.starts_with("class=\"comment "), "{class}");
+    }
+    let hidden = [Value::Null, Value::Null, Value::Null, Value::Bool(false)];
+    assert_eq!(said("comment_class", &hidden).as_deref(), Ok(""));
+    assert_eq!(said("comment_class", &none(5)), Err(Unserved));
+    let avatar = [map_of(&[("comment_ID", own)]), Value::Int(48), Value::Null];
+    // The site shows no avatars, which is `false`.
+    assert_eq!(said("get_avatar", &avatar[..2]).as_deref(), Ok(""));
+    assert_eq!(said("get_avatar", &avatar), Err(Unserved));
+    // A tag of the page answers in a list too.
+    assert_eq!(
+        said("get_bloginfo", &[text("charset")]).as_deref(),
+        Ok("UTF-8")
+    );
+}
+
+/// A post closed to comments and pings links to none only while it has
+/// none; its conditionals say what it is open to and filed under.
+#[test]
+fn a_closed_post_without_comments_has_no_comments_link() {
+    let popup = |count: i64, comments: &'static str, pings: &'static str| {
+        let edit = move |request: &mut Request| {
+            let post = &mut request.posts[0];
+            post.comment_count = count;
+            post.comment_status = comments.into();
+            post.ping_status = pings.into();
+        };
+        let (shown, open) = on_posts(&[9], &edit, |page, scope| {
+            let shown = page.print(scope, ("comments_popup_link", &[]));
+            (shown, page.is(scope, "comments_open", &[]))
+        });
+        assert_eq!(open, Ok(comments == "open"));
+        shown.unwrap().starts_with(b"<a href=")
+    };
+    assert!(!popup(0, "closed", "closed"));
+    assert!(popup(0, "closed", "open"));
+    assert!(popup(0, "open", "closed"));
+    assert!(popup(1, "closed", "closed"));
+    for (id, filed) in [(1, true), (9, false)] {
+        let answer = on_posts(&[id], &|_| {}, |page, scope| {
+            page.is(scope, "has_category", &[])
+        });
+        assert_eq!(answer, Ok(filed), "{id}");
+    }
+}
+
+/// The tags of a post's terms take no more arguments than PHP's.
+#[test]
+fn the_tags_of_terms_refuse_more_arguments() {
+    let given = [Value::Int(9), text("category"), Value::Null, Value::Null];
+    for name in ["wp_get_object_terms", "wp_get_post_terms"] {
+        let answer =
+            |args: &[Value]| on_posts(&[9], &|_| {}, |page, scope| page.get(scope, name, args));
+        assert!(answer(&given[..3]).is_ok(), "{name}");
+        assert_eq!(answer(&given), Err(Unserved), "{name}");
+    }
+}
+
 /// A post next to another in a taxonomy an extension registered is found for
 /// a post of the types it is registered for, and for no other.
 #[test]

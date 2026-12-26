@@ -237,6 +237,20 @@ fn categories_are_listed_as_php_reads_the_arguments() {
             page.get(scope, "get_categories", &[map_of(&[("parent", parent)])])
         })
     };
+    let fields = |fields: &str| {
+        on_few(&Few::default(), &request, |page, scope| {
+            let args = map_of(&[("fields", text(fields))]);
+            page.get(scope, "get_categories", &[args])
+        })
+    };
+    let each = |list: Result<Value, Unserved>, read: &dyn Fn(&Value) -> Option<Value>| {
+        let list = list.unwrap();
+        let list = list.as_array().unwrap().iter();
+        list.map(|(_, term)| read(term)).collect::<Vec<_>>()
+    };
+    let whole = each(fields("all"), &|term| property(term, "name").cloned());
+    assert!(!whole.is_empty() && !whole.contains(&None));
+    assert_eq!(each(fields("names"), &|name| Some(name.clone())), whole);
     // A parent no category has, and an empty one, which asks for none.
     assert_eq!(under(Value::Int(-1)), Ok(Value::Array(Vec::new())));
     assert_ne!(under(text("")), Ok(Value::Array(Vec::new())));

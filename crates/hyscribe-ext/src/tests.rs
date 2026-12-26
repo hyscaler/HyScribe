@@ -5988,6 +5988,40 @@ fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
     Ok(())
 }
 
+/// The boxes the callbacks of `dbx_post_advanced` add are the early ones, and
+/// those of `do_meta_boxes` are not.
+#[test]
+fn the_classic_editor_s_actions_add_meta_boxes() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let site = TestSite::new();
+    site.set_option(
+        "ext_classic",
+        r#"{"dbx_post_advanced":["- ext_box_dbx normal core"],"do_meta_boxes":["side ext_box_do side low"]}"#,
+    );
+    let site: Arc<dyn Site> = site;
+    let prepared = host.prepare(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.10",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let one = Arc::new(prepared.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![one]));
+    let request = Request::new(&host, &extensions, site);
+    let post = Value::Object {
+        class: b"WP_Post".to_vec(),
+        properties: vec![(Key::String("post_type".into()), text("ext_record"))],
+    };
+    let boxes = request.meta_boxes("ext_record", &post);
+    let boxes: Vec<(&str, bool)> = boxes.iter().map(|b| (&*b.id, b.early)).collect();
+    assert_eq!(boxes, [("ext_box_dbx", true), ("ext_box_do", false)]);
+    Ok(())
+}
+
 /// A meta box prints what its callback answers, and is left out when that is
 /// past the most a callback may print.
 #[test]

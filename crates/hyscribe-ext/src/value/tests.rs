@@ -143,3 +143,59 @@ fn values_share_the_guest_s_room() {
     assert_eq!(lower_all(&two, 9).err(), Some(Uncrossed::TooLarge));
     assert_eq!(lower_all(&two, 10).map(|all| all.len()), Ok(2));
 }
+
+/// A text is handed over without the bytes that are not UTF-8, a key with
+/// U+FFFD for each, and what comes back as it was handed gets its bytes back.
+#[test]
+fn bytes_that_are_not_utf_8_are_left_out_and_put_back() {
+    let text = |bytes: &[u8]| Value::String(bytes.to_vec());
+    let key = |bytes: &[u8]| Key::String(bytes.to_vec());
+    for whole in [Value::Null, Value::Int(1), text("a\u{e9}".as_bytes())] {
+        assert_eq!(stored(&whole), None);
+        assert_eq!(stored(&Value::Array(vec![(key(b"a"), whole)])), None);
+    }
+    assert_eq!(stored(&text(b"a\xffb\xc3")), Some(text(b"ab")));
+    let given = Value::Array(vec![
+        (key(b"a\xff"), text(b"one")),
+        (key(b"a"), text(b"t\xffwo")),
+        (key(b"in"), Value::Array(vec![(Key::Int(0), text(b"\xff"))])),
+    ]);
+    let told = stored(&given).unwrap();
+    let handed = |a: &[u8], inner: &[u8]| {
+        Value::Array(vec![
+            (key("a\u{fffd}".as_bytes()), text(b"one")),
+            (key(b"a"), text(a)),
+            (key(b"in"), Value::Array(vec![(Key::Int(0), text(inner))])),
+        ])
+    };
+    assert_eq!(told, handed(b"two", b""));
+    assert_eq!(restored(&given, &told, told.clone()), given);
+    let changed = |a: &[u8], inner: &[u8]| {
+        Value::Array(vec![
+            (key(b"a\xff"), text(b"one")),
+            (key(b"a"), text(a)),
+            (key(b"in"), Value::Array(vec![(Key::Int(0), text(inner))])),
+        ])
+    };
+    let answer = restored(&given, &told, handed(b"new", b""));
+    assert_eq!(answer, changed(b"new", b"\xff"));
+    let answer = restored(&given, &told, handed(b"two", b"new"));
+    assert_eq!(answer, changed(b"t\xffwo", b"new"));
+    let added = Value::Array(vec![(key(b"b"), text(b"two"))]);
+    assert_eq!(restored(&given, &told, added.clone()), added);
+    assert_eq!(restored(&given, &told, Value::Int(2)), Value::Int(2));
+    let (given, told) = (text(b"a\xff"), text(b"a"));
+    assert_eq!(restored(&given, &told, text(b"b")), text(b"b"));
+    assert_eq!(restored(&given, &told, added.clone()), added);
+
+    let object = |name: &[u8], item: &[u8]| Value::Object {
+        class: "stdClass".into(),
+        properties: vec![(key(name), text(item))],
+    };
+    assert_eq!(stored(&object(b"a", b"b")), None);
+    assert_eq!(stored(&object(b"a", b"b\xff")), Some(object(b"a", b"b")));
+
+    assert_eq!(stored_all(&[Value::Int(1), text(b"a")]), None);
+    let all = stored_all(&[Value::Int(1), text(b"a\xff")]);
+    assert_eq!(all, Some(vec![Value::Int(1), text(b"a")]));
+}

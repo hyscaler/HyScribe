@@ -195,6 +195,35 @@ async fn a_request_renders_a_bounded_output() {
     assert!(body.contains(r#"-->",false,false],"hyscribe_silent":[false]}"#));
 }
 
+/// A request that rendered just as many bytes as it may renders its next
+/// partial, and one byte more answers `false`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_byte_a_request_may_render_is_the_limit() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = refresh_world("").await;
+    let admin = world.login("admin").await;
+    let rendered = async |text: usize, contexts: &str| {
+        let customized = format!(r#"{{"hyscribe_text":"{}"}}"#, "a".repeat(text));
+        let partials = format!(r#"{{"hyscribe_mod":[{contexts}]}}"#);
+        let (status, body) = refreshed(&world, &admin, (&at(UUID), &customized, &partials)).await;
+        assert_eq!(status, 200);
+        let answer = hyscribe_phpser::json_decode(body.as_bytes()).unwrap();
+        let contents = answer
+            .get_str("data")
+            .and_then(|data| data.get_str("contents"));
+        let ours = contents.and_then(|contents| contents.get_str("hyscribe_mod"));
+        let ours = ours.and_then(Value::as_array).unwrap();
+        let bytes = |html: &Value| html.as_bytes().map(<[u8]>::len);
+        ours.iter().map(|(_, html)| bytes(html)).collect::<Vec<_>>()
+    };
+    let around = rendered(1, "1").await[0].unwrap() - 1;
+    let quarter = 1 << 20;
+    let full = rendered(quarter - around, "1,2,3,4,5").await;
+    assert_eq!(full, [Some(quarter); 5]);
+    let over = rendered(quarter - around, "1,2,3,44,5").await;
+    assert_eq!(over[3..], [Some(quarter + 1), None]);
+}
+
 /// A value the setting's callback makes null is invalid, and a header video
 /// is measured by its file.
 #[tokio::test(flavor = "multi_thread")]

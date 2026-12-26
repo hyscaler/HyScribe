@@ -831,3 +831,48 @@ async fn a_widget_without_its_form_is_not_customized() {
     })
     .await;
 }
+
+/// Only core's RSS widget has its `url` fetched: an extension's field of
+/// that name is its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_widget_fetches_no_address() {
+    use hyscribe_render::outbound::MAX_FETCHES;
+
+    let _saves = SAVES.lock().await;
+    let stage = Stage::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = themed(&stage, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let client = hyscribe_fetch::Client::new(
+        hyscribe_fetch::RootCertStore::empty(),
+        Arc::new(crate::rest::tests::url_details::Pages::default()),
+        Arc::new(()),
+    );
+    let site = site
+        .with_fetch(Some(client))
+        .with_feed_hosts(&["nowhere.invalid".to_string()]);
+    let running = crate::extensions::request(&site, false).unwrap();
+    let site = Arc::new(crate::Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Promo(Some(None)));
+    within(Some(dispatch), async {
+        let sent = |base: &str| {
+            // One of each widget's own, as a failed fetch is not made again.
+            let url = format!("http://nowhere.invalid/{base}");
+            format!("nonce=%nonce%&widget-id={base}-3&widget-{base}[3][url]={url}")
+        };
+        let answer = acted_on(&site, &stage, ("w84all", &sent("promo")), customize).await;
+        let Err(Error::Unported(why)) = answer else {
+            panic!("a widget that keeps no instance was saved");
+        };
+        assert_eq!(why, "an extension's widget that keeps no instance");
+        let answer = acted_on(&site, &stage, ("w84all", &sent("rss")), customize).await;
+        assert!(answer.is_ok());
+        let left = std::iter::from_fn(|| site.fetches.count().then_some(())).count();
+        assert_eq!(left, MAX_FETCHES - 1);
+    })
+    .await;
+}

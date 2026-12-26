@@ -83,4 +83,6 @@ exclude_re = [
     # hyscribe-http Publishing: a menu's or item's setting is never numbered 0 (`menus::find` leaves it out), so < and <= agree, as > and >= do.
     "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace < with <= in Update::saved",
     "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace > with >= in Publishing<'a>::(menu|item)",
+    # hyscribe-write rows_filtered: it only spares an unfiltered save the building of `$postarr`, which `prepare` then drops.
+    "posts/registered\\.rs:.*replace rows_filtered -> bool with true",
 ]

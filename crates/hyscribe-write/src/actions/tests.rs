@@ -1210,6 +1210,113 @@ async fn secrets_and_missing_posts_fire_nothing() {
     assert!(recorder.0.lock().unwrap().is_empty());
 }
 
+/// On one hook alone: keeps what each call was given after its value and
+/// answers with its own value where it has one.
+struct Single(&'static str, Option<Value>, Mutex<Vec<Vec<Value>>>);
+
+impl Dispatch for Single {
+    fn attached(&self, hook: &str) -> bool {
+        hook == self.0
+    }
+
+    fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+        self.2.lock().unwrap().push(args.to_vec());
+        self.1.clone().unwrap_or(value)
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `wp_insert_attachment_data` is handed the file with the rest of
+/// `$postarr`, before and after its sanitizing, and none for an update.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attachment_s_filter_is_handed_its_file() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let single = Arc::new(Single("wp_insert_attachment_data", None, Mutex::default()));
+    let dispatch: Arc<dyn Dispatch> = single.clone();
+    let ctx = admin();
+    hooks::within(Some(dispatch), async {
+        let inserted = wp_insert_attachment(&mut write, &ctx, picture(), "picture.jpg");
+        let id = inserted.await.unwrap();
+        let change = |args: &mut PostArgs| args.title = b"Changed".to_vec();
+        wp_update_post(&mut write, &ctx, id, &change).await.unwrap();
+    })
+    .await;
+    let given = single.2.lock().unwrap();
+    let told = |call: usize, arg: usize, name: &str| given[call][arg].get_str(name).cloned();
+    assert_eq!(given.len(), 2);
+    for arg in [0, 1] {
+        assert_eq!(told(0, arg, "file"), Some(text_value("picture.jpg")));
+        assert_eq!(told(0, arg, "post_title"), Some(text_value("Picture")));
+        assert_eq!(told(1, arg, "file"), Some(Value::Bool(false)));
+        assert_eq!(told(1, arg, "post_title"), Some(text_value("Changed")));
+    }
+}
+
+/// An attachment is restored as `inherit` and a post is not, whatever
+/// `wp_untrash_post_status` answers besides the statuses served.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_attachment_is_restored_as_inherit() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let ctx = admin();
+    for (attachment, answer, restored) in [
+        (true, "ext_unknown", "inherit"),
+        (true, "private", "private"),
+        (false, "ext_unknown", "draft"),
+        (false, "inherit", "draft"),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        let id = match attachment {
+            true => wp_insert_attachment(&mut write, &ctx, picture(), "picture.jpg").await,
+            false => Ok(1),
+        };
+        let id = id.unwrap();
+        assert!(wp_trash_post(&mut write, &ctx, id).await.unwrap());
+        let answer = Some(text_value(answer));
+        let dispatch: Arc<dyn Dispatch> =
+            Arc::new(Single("wp_untrash_post_status", answer, Mutex::default()));
+        let untrashed = hooks::within(Some(dispatch), async {
+            wp_untrash_post(&mut write, &ctx, id, false).await
+        });
+        assert!(untrashed.await.unwrap());
+        let post = write.post(id).await.unwrap().unwrap();
+        assert_eq!(post.status, restored);
+    }
+}
+
+/// A post that leaves a status not counted for one of two that are has its
+/// terms counted, and one that moves between the two has not.
+#[tokio::test(flavor = "multi_thread")]
+async fn terms_are_counted_where_one_status_counts() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let ctx = admin();
+    let id = wp_insert_post(&mut write, &ctx, draft()).await.unwrap();
+    let recorder = Arc::new(Recorder(
+        Mutex::default(),
+        false,
+        case_answer("post-counted-private"),
+    ));
+    let dispatch: Arc<dyn Dispatch> = recorder.clone();
+    let mut counted = Vec::new();
+    hooks::within(Some(dispatch), async {
+        for status in ["private", "publish", "draft"] {
+            recorder.0.lock().unwrap().clear();
+            let change = |args: &mut PostArgs| args.status = status.into();
+            wp_update_post(&mut write, &ctx, id, &change).await.unwrap();
+            let fired = recorder.0.lock().unwrap();
+            let count = |line: &&String| line.starts_with("update_term_count\t");
+            counted.push(fired.iter().filter(count).count());
+        }
+    })
+    .await;
+    assert_eq!(counted, [1, 0, 1]);
+}
+
 /// Answers a `sanitize_option_` filter with what it was handed and the
 /// option as the firing write holds it, read in that write.
 struct Sanitizing;

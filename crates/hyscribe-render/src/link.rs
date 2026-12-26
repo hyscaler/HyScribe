@@ -266,6 +266,29 @@ mod tests {
         assert_eq!(single("revision"), None);
     }
 
+    /// Each route's filter is handed the route and an object of its name.
+    #[test]
+    fn the_items_route_is_filtered_by_what_it_is_of() {
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        let answers = [
+            ("rest_route_for_post_type_items", text("/ext/v1/a")),
+            ("rest_route_for_taxonomy_items", text("/ext/v1/b")),
+        ];
+        for (taxonomy, name, (hook, answer)) in [
+            (false, "post", &answers[0]),
+            (true, "category", &answers[1]),
+        ] {
+            let route = || items_route(taxonomy, name, "/wp/v2/items".into());
+            let (filtered, fired) = hyscribe_testkit::hooks::recorded(&answers, route);
+            assert_eq!(text(&filtered), *answer);
+            assert_eq!(fired.len(), 1);
+            assert_eq!(fired[0].0, *hook);
+            assert_eq!(fired[0].1, text("/wp/v2/items"));
+            assert_eq!(fired[0].2[0].get_str("name"), Some(&text(name)));
+            assert_eq!(route(), "/wp/v2/items");
+        }
+    }
+
     /// Only a singular request's post has a shortlink, the home page's for
     /// the page on the front.
     #[test]

@@ -74,14 +74,9 @@ pub(super) fn read(admin: &Admin, asked: &Asked, action: &[u8]) -> Option<Respon
         b"wp-link-ajax" => {
             let search = asked.post("term").or(asked.post("search"));
             let page = asked.post("page").map_or(1, absint);
-            let types = admin.own_types();
-            let own = types.iter().flat_map(|kind| &kind.taxonomies);
-            let own: Vec<(String, bool)> = own
-                .map(|taxonomy| (taxonomy.name.clone(), taxonomy.hierarchical))
-                .collect();
             let option = |name: &str| admin.option(name).unwrap_or_default();
             let options = (option("category_children"), option("start_of_week"));
-            let parse = |args: &Value| link_query(args, admin.user_id(), &options, &own);
+            let parse = |args: &Value| link_query(args, admin.user_id(), &options);
             html(ajax::links_json(
                 admin,
                 sent(search).as_deref(),

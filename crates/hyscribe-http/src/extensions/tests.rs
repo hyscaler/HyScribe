@@ -49,6 +49,7 @@ pub(crate) fn approve_page(found: &hyscribe_ext::installed::Installed, page: u64
     };
     let plugins = found.folder.parent().unwrap();
     let pages = std::collections::BTreeMap::from([(item, page)]);
+    let plugins = (plugins, hyscribe_ext::manifest::Kind::Plugin);
     decisions::decide_pages(plugins, &found.manifest.id, asked, &pages).unwrap();
 }
 

@@ -335,8 +335,8 @@ async fn new_grants_need_allowing() {
     assert!(installed::list(&plugins).remove(0).approved);
 }
 
-/// Hooks and shortcodes an update adds are named, though the permission
-/// that covers them stays as it was decided.
+/// Hooks and shortcodes an update adds are named and wait for approval,
+/// each a permission of its own, and stop nothing.
 #[tokio::test]
 async fn an_update_names_the_hooks_it_adds() {
     let hooked = Release {
@@ -348,9 +348,16 @@ async fn an_update_names_the_hooks_it_adds() {
     test.install("hyscribe-test", Some("0.1.0"), allow)
         .await
         .unwrap();
+    let plugins = test.folder.path().join("plugins");
+    approve_every(&installed::list(&plugins).remove(0));
     let updated = test.update(Update::All, allow).await.unwrap();
-    let said = "\nIt asks for no new permission.\nIt adds the hooks ext_added.\nIt adds the shortcodes ext_new.\n";
+    let said = "\nIt asks for 2 new permission(s), withheld until decided with `hyscribe plugin grants hyscribe-test` or on its Permissions screen:\n  hooks.added-shortcode:ext_new: Shortcodes an update added, ext_new\n  hooks.added:ext_added: Hooks an update added, ext_added\n";
     assert!(updated.ends_with(said), "{updated}");
+    // It runs on without them.
+    let found = installed::list(&plugins).remove(0);
+    assert!(found.approved);
+    let (states, _) = decisions::states(&found);
+    assert_eq!(states["hooks.added:ext_added"], decisions::State::Pending);
 }
 
 #[tokio::test]

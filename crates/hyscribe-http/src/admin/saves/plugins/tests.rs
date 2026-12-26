@@ -3744,6 +3744,20 @@ async fn the_extension_s_links_and_reads_are_php_s() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let config = crate::extensions::tests::reads_content().await;
     let golden = include_str!("../../../../tests/golden/extension-reads.tsv");
+    let ties = match hyscribe_testkit::mysql() {
+        true => include_str!("../../../../tests/golden/extension-reads-mysql.tsv"),
+        false => "",
+    };
+    // MySQL's own line of a state and group stands in for the shared one.
+    let own = |line: &&str| {
+        let named = &line[..line.rfind('\t').unwrap()];
+        ties.lines().find(|tie| tie.starts_with(named))
+    };
+    let golden: Vec<&str> = golden
+        .lines()
+        .map(|line| own(&line).unwrap_or(line))
+        .collect();
+    let golden = &golden.join("\n");
     let states = ["plain", "pretty"];
     assert_eq!(
         replayed_reads(&config, (golden, &states), false, &[])

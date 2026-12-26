@@ -3,7 +3,6 @@
 # keys come back in another order on MySQL, as they do to PHP there. They
 # go once their goldens are also recorded over MySQL.
 admin::media::tests::media_reads_match_php
-admin::saves::plugins::tests::the_extension_s_links_and_reads_are_php_s
 admin::tests::media_screens_are_php_s
 extensions::theme::tests::hello_s_tags_answer_as_php
 extensions::theme::tests::twenty_twenty_one_s_tags_answer_as_php

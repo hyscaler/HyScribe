@@ -160,7 +160,7 @@ sideload = false                        # SDK 0.10: it keeps bytes it holds as a
 write = ["css", "json"]                 # SDK 0.10: types of public files it writes into its folders: css, js, json, txt, csv, map
 
 [users]                                 # SDK 0.6
-profiles = true                         # display names, nicenames, URLs, biographies, contact methods and published posts: personal data
+profiles = true                         # display names, nicenames, URLs, biographies, contact methods, registration dates and published posts: personal data
 logins = false                          # the names users sign in with, beside profiles
 queries = false                         # SDK 0.9: lists and searches every user while the person acting may list users, beside profiles
 capabilities = false                    # SDK 0.9: what any user may do, users::user_can (private to the user)

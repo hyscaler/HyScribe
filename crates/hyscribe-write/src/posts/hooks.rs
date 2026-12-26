@@ -344,7 +344,19 @@ pub(super) async fn save_revision(
     };
     let (revision, ..) = super::insert(write, ctx, args, None).await?;
     // wp_save_revisioned_meta_fields().
-    copy_footnotes(write, ctx, footnotes, revision).await
+    copy_footnotes(write, ctx, footnotes, revision).await?;
+    let Ok(keep) = usize::try_from(keep) else {
+        return Ok(());
+    };
+    // The oldest go, but an autosave, which is counted.
+    let revisions = write.revision_ids(id).await?;
+    for &revision in revisions.iter().skip(keep).rev() {
+        let old = super::existing(write, revision).await?;
+        if !old.name.windows(8).any(|w| w == b"autosave") {
+            super::trash::delete_one(write, ctx, (revision, Kind::Revision), &[]).await?;
+        }
+    }
+    Ok(())
 }
 
 /// `_wp_copy_post_meta()` of a post's or a revision's `footnotes` to `post`,
@@ -362,17 +374,6 @@ pub(super) async fn copy_footnotes(
             value => slash(value),
         };
         add_metadata(write, Meta::Post, post, "footnotes", &value, false).await?;
-    }
-    let Ok(keep) = usize::try_from(keep) else {
-        return Ok(());
-    };
-    // The oldest go, but an autosave, which is counted.
-    let revisions = write.revision_ids(id).await?;
-    for &revision in revisions.iter().skip(keep).rev() {
-        let old = super::existing(write, revision).await?;
-        if !old.name.windows(8).any(|w| w == b"autosave") {
-            super::trash::delete_one(write, ctx, (revision, Kind::Revision), &[]).await?;
-        }
     }
     Ok(())
 }

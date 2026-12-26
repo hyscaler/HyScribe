@@ -21,7 +21,7 @@ fn permissions(activate: bool) -> Permissions {
     Permissions {
         name: "HyScribe <Test>".into(),
         version: "0.1.0".into(),
-        file: FILE.into(),
+        whose: Whose::Plugin(FILE.into()),
         sha256: "ab".repeat(32),
         items: vec![
             Permission {
@@ -182,13 +182,49 @@ fn an_editor_is_refused() {
 fn the_url_and_nonce_name_the_plugin() {
     let site = Role("x30on:administrator");
     assert_eq!(
-        url(&site, FILE, true),
+        url(&site, &Whose::Plugin(FILE.into()), true),
         "http://127.0.0.1:8081/hs-admin/plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php&activate=1"
     );
     assert_eq!(
-        nonce_action(FILE),
+        nonce_action(&Whose::Plugin(FILE.into())),
         "plugin-permissions_hyscribe-test/hyscribe-test.php"
     );
+}
+
+/// A theme's screen is under Appearance, names the theme throughout and is
+/// for who may switch themes.
+#[test]
+fn a_theme_has_the_same_screen() {
+    let theme = Permissions {
+        whose: Whose::Theme("hyscribe-theme".into()),
+        stopped: Some("hooks is required".into()),
+        names_hosts: true,
+        ..permissions(true)
+    };
+    let page = shown(&theme, Said::Nothing);
+    for part in [
+        "<title>Theme Permissions &lsaquo;",
+        "<p>A theme runs with the permissions approved on this screen.",
+        "<strong>This theme does not run:</strong> hooks is required.",
+        "action=\"http://127.0.0.1:8081/hs-admin/theme-permissions?theme=hyscribe-theme&#038;activate=1\"",
+        "Required by this theme</span>",
+        "Hosts this theme may send requests to",
+        "class=\"wp-has-submenu wp-has-current-submenu wp-menu-open menu-top menu-icon-appearance",
+    ] {
+        assert!(page.contains(part), "{part}\n{page}");
+    }
+    assert!(!page.contains("this plugin"), "{page}");
+    assert_eq!(
+        nonce_action(&theme.whose),
+        "theme-permissions_hyscribe-theme"
+    );
+    let editor = super::plugin_permissions(
+        &Role("x30on:editor"),
+        &request(SITE, "/", &BROWSER),
+        &theme,
+        Said::Nothing,
+    );
+    assert!(matches!(editor, Answer::Denied(_)), "{editor:?}");
 }
 
 /// A page's permission posts the page it was shown holding, and one

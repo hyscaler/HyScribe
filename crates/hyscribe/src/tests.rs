@@ -2508,6 +2508,84 @@ fn theme_install() {
     assert!(root.err.contains("refusing to run as root"), "{}", root.err);
 }
 
+/// `hyscribe theme grants` decides a theme's permissions as `plugin grants`
+/// does a plugin's, and an update of either lists the hooks it added until
+/// each is decided, `--approve-all` and `<list>:*` included.
+#[test]
+fn an_update_s_hooks_are_listed_and_decided() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let run = |args: &[&str]| {
+        let done = run_with(args, &[], home);
+        assert_eq!(done.code, 0, "{}", done.err);
+        done.out
+    };
+    let plugin = include_str!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let plugin_package = |manifest: &str| {
+        hyscribe_testkit::hyx::zip(&[
+            ("hyscribe.ext.toml", manifest.as_bytes(), true),
+            ("extension.wasm", guest::component(), true),
+        ])
+    };
+    type Package<'a> = &'a dyn Fn(&str) -> Vec<u8>;
+    let kinds: [(&str, &str, &str, Package<'_>); 2] = [
+        ("plugin", "hyscribe-test", plugin, &plugin_package),
+        ("theme", "hyscribe-theme", THEME, &theme_package),
+    ];
+    for (kind, id, manifest, package) in kinds {
+        let put = |manifest: &str| {
+            let file = home.join("package.hyx");
+            std::fs::write(&file, package(manifest)).unwrap();
+            run(&[kind, "install", "--unsigned", file.to_str().unwrap()])
+        };
+        let first = put(manifest);
+        assert!(!first.contains("not decided yet"), "{first}");
+        let listed = run(&[kind, "grants", id]);
+        assert!(listed.contains("pending  hooks: Hooks, "), "{listed}");
+        let undecided = "It does not run until its permissions are decided.\n";
+        assert!(listed.ends_with(undecided), "{listed}");
+        let all = run(&[kind, "grants", id, "--approve-all"]);
+        assert!(!all.contains("\npending "), "{all}");
+        let more = manifest.replace("actions = [", "actions = [\"ext_new\", \"ext_newer\", ");
+        assert_ne!(more, manifest);
+        let more = more.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+        let updated = put(&more);
+        let waiting = "Of these 2 permission(s) are not decided yet, and withheld until they are:\n  hooks.added:ext_new: Hooks an update added, ext_new\n  hooks.added:ext_newer: Hooks an update added, ext_newer\n";
+        assert!(updated.contains(waiting), "{updated}");
+        assert!(
+            updated.contains(&format!("`hyscribe {kind} grants {id}`")),
+            "{updated}"
+        );
+        let refused = run(&[kind, "grants", id, "--refuse", "hooks.added:ext_new"]);
+        let line = "\nrefused  hooks.added:ext_new: Hooks an update added, ext_new\n";
+        assert!(refused.contains(line), "{refused}");
+        let line = "\npending  hooks.added:ext_newer: Hooks an update added, ext_newer\n";
+        assert!(refused.contains(line), "{refused}");
+        // An approve-all decides the pending one alone.
+        let all = run(&[kind, "grants", id, "--approve-all"]);
+        assert!(all.contains("\napproved hooks.added:ext_newer: "), "{all}");
+        assert!(all.contains("\nrefused  hooks.added:ext_new: "), "{all}");
+        let list = run(&[kind, "grants", id, "--approve", "hooks.added:*"]);
+        assert!(list.contains("\napproved hooks.added:ext_new: "), "{list}");
+        // The same version again asks nothing more.
+        let again = put(&more);
+        assert!(!again.contains("not decided yet"), "{again}");
+        let missing = run_with(&[kind, "grants", "other"], &[], home);
+        assert_eq!(
+            missing.err,
+            format!("error: other is not an installed {kind}\n")
+        );
+        let root = run_as(
+            &[kind, "grants", id],
+            site_env(home),
+            home,
+            0,
+            child_server(),
+        );
+        assert!(root.err.contains("refusing to run as root"), "{}", root.err);
+    }
+}
+
 /// `hyscribe theme delete` reads the options `stylesheet` and `template`
 /// and refuses the active theme and its parent, deleting nothing; it never
 /// writes the database, and a plugin's kept package of the same id is not

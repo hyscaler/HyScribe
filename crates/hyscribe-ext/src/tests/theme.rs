@@ -14,6 +14,7 @@ fn theme_grants() -> Grants {
             "ext_theme",
             "ext_theme_head",
             "customize_sanitize_hyscribe_text",
+            "customize_sanitize_hyscribe_typed",
             "customize_validate_hyscribe_text",
         ]
         .map(String::from)

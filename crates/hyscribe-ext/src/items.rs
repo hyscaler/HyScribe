@@ -17,6 +17,15 @@ use crate::{Grants, Limits, Manifest, Tables};
 /// item; sensitive hooks are an item each.
 pub const HOOKS: &str = "hooks";
 
+/// The key of an item for one action or filter an update added to an
+/// extension whose [`HOOKS`] were approved before (`hooks.added:wp_footer`):
+/// that approval does not cover it, so it waits for one of its own. It is
+/// no item of the manifest, only of the decisions, and needs `hooks` too.
+const ADDED_HOOK: &str = "hooks.added";
+
+/// The key of an item for a shortcode an update added, the same way.
+const ADDED_SHORTCODE: &str = "hooks.added-shortcode";
+
 /// The `[limits]` table as one item, mandatory whenever the manifest asks
 /// for more than the defaults.
 pub const LIMITS: &str = "limits";
@@ -168,6 +177,8 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 /// by the key before its `:`, in the order the screens show them.
 pub const HEADINGS: &[(&str, &str)] = &[
     (HOOKS, "Hooks"),
+    (ADDED_HOOK, "Hooks an update added"),
+    (ADDED_SHORTCODE, "Shortcodes an update added"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
     ("options.read", "Options it only reads"),
@@ -432,10 +443,43 @@ pub fn host_item(item: &str) -> Option<&str> {
     crate::grants::host_name(host).then_some(host)
 }
 
-/// Whether the decisions on `manifest` may hold `item`: one it asks for, or
+/// Whether `item` is of a hook or shortcode an update added.
+pub fn added_hook(item: &str) -> bool {
+    let key = item.split_once(':').map(|(key, _)| key);
+    key.is_some_and(|key| [ADDED_HOOK, ADDED_SHORTCODE].contains(&key))
+}
+
+/// The plain hooks and the shortcodes of `grants`, each named as the item it
+/// is once an update adds it. An action and a filter of one name are one
+/// hook, as in WordPress.
+pub fn hooks(grants: &Grants) -> BTreeSet<String> {
+    let hooks = grants.actions.union(&grants.filters);
+    let hooks = hooks.map(|hook| format!("{ADDED_HOOK}:{hook}"));
+    let tags = grants.shortcodes.iter();
+    hooks
+        .chain(tags.map(|tag| format!("{ADDED_SHORTCODE}:{tag}")))
+        .collect()
+}
+
+/// `manifest` without the hooks and shortcodes the items `withheld` name.
+pub(crate) fn without(manifest: &Manifest, withheld: &BTreeSet<String>) -> Manifest {
+    let mut manifest = manifest.clone();
+    let grants = &mut manifest.grants;
+    let kept = |key: &str, name: &str| !withheld.contains(&format!("{key}:{name}"));
+    grants.actions.retain(|hook| kept(ADDED_HOOK, hook));
+    grants.filters.retain(|hook| kept(ADDED_HOOK, hook));
+    grants.shortcodes.retain(|tag| kept(ADDED_SHORTCODE, tag));
+    manifest
+}
+
+/// Whether the decisions on `manifest` may hold `item`: one it asks for, one
+/// of its hooks where an update added it, or
 /// a host of an extension that asks for the owner to name hosts
 /// (`[http] dynamic`), whose own item is the manifest's.
 pub fn allows(manifest: &Manifest, item: &str) -> bool {
+    if added_hook(item) {
+        return hooks(&manifest.grants).contains(item);
+    }
     of(manifest).contains(item) || (manifest.grants.dynamic_hosts && host_item(item).is_some())
 }
 
@@ -445,7 +489,7 @@ pub fn allows(manifest: &Manifest, item: &str) -> bool {
 pub fn named(item: &str) -> bool {
     match item.split_once(':') {
         Some((key, name)) => {
-            LISTS.iter().any(|(listed, _)| *listed == key)
+            (LISTS.iter().any(|(listed, _)| *listed == key) || added_hook(item))
                 && (1..=255).contains(&name.len())
                 && name.bytes().all(|b| b.is_ascii_graphic())
         }

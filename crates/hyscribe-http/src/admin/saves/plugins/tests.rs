@@ -705,6 +705,24 @@ async fn refusals_write_nothing() {
             matches!(&undecided, Ok(Answer::Redirect(sent)) if *sent == to),
             "{undecided:?}"
         );
+        // So do decisions that do not read, and they stay as they are. No
+        // permission is required, so the plugin would run with all refused.
+        assert!(!MANIFEST.contains("requires"));
+        let damaged = "hyscribe-grants 1\npackage hyscribe-test 0.1.0\n";
+        std::fs::write(folder.join(decisions::FILE), damaged).unwrap();
+        let unread = answer(
+            (&writer, &mut *conn),
+            b"activate",
+            &format!("plugin={FILE}"),
+            path.clone(),
+        )
+        .await;
+        assert!(
+            matches!(&unread, Ok(Answer::Redirect(sent)) if *sent == to),
+            "{unread:?}"
+        );
+        let kept = std::fs::read_to_string(folder.join(decisions::FILE)).unwrap();
+        assert_eq!(kept, damaged);
         Ok(())
     };
     // Nothing is written: the golden of one that writes tells no rows apart.
@@ -7145,4 +7163,35 @@ async fn the_extension_s_interactivity_prints_as_php_s() {
     )
     .await;
     assert_eq!(seen, 3);
+}
+
+/// An activation waits for its lock, and answers an error where there is
+/// none to take; no other action needs it.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_activation_takes_its_lock() {
+    use crate::admin::tests::{SAVES, send, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins) =
+        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
+    // A folder in the lock's place cannot be opened as a file.
+    std::fs::create_dir(plugins.path().join(".activation.lock")).unwrap();
+    for (action, status) in [("deactivate", 302), ("activate", 500)] {
+        let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
+        let uri = format!(
+            "/hs-admin/plugins?action={action}&plugin=hyscribe-test%2Fhyscribe-test.php&_wpnonce={nonce}"
+        );
+        let response = send(&site, "GET", &uri, &cookies, None).await;
+        assert_eq!(response.status(), status, "{action}");
+    }
 }

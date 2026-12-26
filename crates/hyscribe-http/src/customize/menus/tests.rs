@@ -121,3 +121,13 @@ fn an_item_is_sanitized() {
     assert_eq!(sanitized(item, "false"), Value::Bool(false));
     assert_eq!(item.sanitize(&Stub(true), &json("1")), Sanitized::Null);
 }
+
+#[test]
+fn a_published_item_stays_published() {
+    let status = |given: &str| {
+        let item = sanitized(Menus::Item(1), given);
+        item.get_str("status").cloned()
+    };
+    assert_eq!(status(r#"{"status":"publish"}"#), Some(json("\"publish\"")));
+    assert_eq!(status(r#"{"status":"draft"}"#), Some(json("\"draft\"")));
+}

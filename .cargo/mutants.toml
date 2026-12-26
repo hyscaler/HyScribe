@@ -78,4 +78,9 @@ exclude_re = [
     "hyscribe-ext/src/asset_file\\.rs:.*replace \\|\\| with && in Reader<'_>::number",
     # hyscribe-admin PageSite::extension_editor_styles: the default of no styles is what an empty answer is.
     "hyscribe-admin/src/page\\.rs:.*replace PageSite::extension_editor_styles -> Vec<\\(Vec<u8>, String\\)> with vec!\\[\\]",
+    # hyscribe-http Acting::added_image_sizes: the default of no sizes is what an empty answer is.
+    "hyscribe-http/src/admin/saves\\.rs:.*replace Acting::added_image_sizes -> Vec<.*> with vec!\\[\\]",
+    # hyscribe-http Publishing: a menu's or item's setting is never numbered 0 (`menus::find` leaves it out), so < and <= agree, as > and >= do.
+    "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace < with <= in Update::saved",
+    "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace > with >= in Publishing<'a>::(menu|item)",
 ]

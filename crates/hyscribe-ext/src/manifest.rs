@@ -106,6 +106,16 @@ pub enum Kind {
     Theme,
 }
 
+impl Kind {
+    /// The kind in a sentence.
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Plugin => "plugin",
+            Kind::Theme => "theme",
+        }
+    }
+}
+
 /// A manifest as read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {

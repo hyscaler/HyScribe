@@ -131,6 +131,27 @@ fn an_unapproved_theme_says_what_activating_it_allows() {
     assert!(!page.contains("Activating the theme"));
 }
 
+/// A theme with a permission undecided links to its permissions screen, the
+/// active one and one that is not.
+#[test]
+fn a_theme_with_a_permission_undecided_links_to_its_screen() {
+    let path = "/hs-admin/themes";
+    let canonical = format!("{SITE}{path}");
+    let role = Role("x36decided:administrator");
+    let Answer::Page(ours) = themes(&role, &request(&canonical, path, &BROWSER), Notice::None)
+    else {
+        panic!("no page");
+    };
+    for (slug, label) in [
+        ("hyscribe-classic-fixture-child", "Decide its permissions"),
+        ("hyscribe-classic-fixture", "Review its permissions"),
+    ] {
+        let link =
+            format!("<a href=\"{SITE}/hs-admin/theme-permissions?theme={slug}\">{label}</a>");
+        assert_eq!(ours.matches(&link).count(), 1, "{link}\n{ours}");
+    }
+}
+
 /// The dashboard with an active theme or parent the site does not have.
 #[test]
 fn the_dashboard_of_a_missing_theme_is_php_s() {

@@ -384,7 +384,7 @@ impl Env for Admin<'_> {
         let reads = &self.reads.reads;
         let kept = self.theme_mod("custom_css_post_id");
         let by_id = match kept {
-            Some(Value::Int(id)) if id > 0 => reads.post(id.cast_unsigned()),
+            Some(Value::Int(id)) => u64::try_from(id).ok().and_then(|id| reads.post(id)),
             _ => None,
         };
         if let Some(post) = by_id {

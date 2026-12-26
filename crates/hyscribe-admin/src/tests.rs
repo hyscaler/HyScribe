@@ -523,10 +523,10 @@ impl Role {
             }
             ("kid5", "stylesheet") => self.theme_slug().as_bytes(),
             (variant, "stylesheet" | "template") if variant.starts_with("w84") => b"twentytwentyone",
-            ("x36active", "stylesheet" | "template") | ("x36child" | "x36wait", "template") => {
+            ("x36active", "stylesheet" | "template") | ("x36child" | "x36wait" | "x36decided", "template") => {
                 b"hyscribe-classic-fixture"
             }
-            ("x36child" | "x36wait", "stylesheet") => b"hyscribe-classic-fixture-child",
+            ("x36child" | "x36wait" | "x36decided", "stylesheet") => b"hyscribe-classic-fixture-child",
             ("a5auto", "auto_update_themes") => b"a:1:{i:0;s:16:\"twentytwentyfive\";}",
             ("j9parent", "template") => b"gone",
             ("g9gone" | "g9noswitch" | "g9nooptions", "stylesheet" | "template")
@@ -1604,6 +1604,8 @@ impl PageSite for Role {
             package: crate::plugins::Plugin {
                 approved: !(self.variant() == "x36wait" && slug.ends_with("child"))
                     && self.variant() != "x36pending",
+                decided: self.variant() == "x36decided",
+                pending: usize::from(self.variant() == "x36decided"),
                 origin: if self.variant() == "x36pending" {
                     crate::plugins::Origin::Unsigned
                 } else {

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The site owner's decisions on a plugin's grant items (ADR 0032), kept in
-//! `plugins/<id>/grants.txt`: each item approved or refused, when, and by
-//! whom. An item of the manifest with no decision is pending, and pending
-//! is withheld as refused is. Read strictly: a file that does not read
-//! counts as every item refused. Written whole, under the install lock.
+//! The site owner's decisions on the grant items of a plugin or theme
+//! (ADR 0032), kept in its folder's `grants.txt`: each item approved or
+//! refused, when, and by whom. An item of the manifest with no decision is
+//! pending, and pending is withheld as refused is. Read strictly: a file
+//! that does not read counts as every item refused. Written whole, under
+//! the install lock.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -18,7 +19,7 @@ use crate::installed::{self, APPROVED, Installed};
 use crate::manifest::{self, Kind, Manifest};
 use crate::{Grants, Limits, faults, items, signature};
 
-/// The file's name in the plugin's folder; a package cannot hold one.
+/// The file's name in the extension's folder; a package cannot hold one.
 pub const FILE: &str = "grants.txt";
 
 /// The first line, which names the format.
@@ -32,8 +33,7 @@ pub const PAGES: &str = "templates.pages:";
 pub const MAX_BYTES: u64 = 64 << 10;
 
 /// Why a save is refused when the manifest changed since the form showed it.
-pub const STALE: &str =
-    "the plugin was updated since its permissions were shown: look at them again";
+pub const STALE: &str = "an update came in since these permissions were shown: look at them again";
 
 /// An owner's decision on one item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +77,10 @@ pub struct Decisions {
     /// The page each approved [`PAGES`] item was approved for, `0` for none:
     /// an option that holds another page since takes nothing.
     pub pages: BTreeMap<String, u64>,
+    /// The hooks an update added ([`items::added_hook`]) that wait for a
+    /// decision (`pending <item>`): the approval of [`items::HOOKS`] is older
+    /// than they are. Of every other item, having no line says it is pending.
+    pub undecided: BTreeSet<String>,
 }
 
 /// Where an item of the installed manifest stands.
@@ -109,15 +113,25 @@ impl Decisions {
         let mut lines = text.split('\n');
         (lines.next() == Some(HEADER)).then_some(())?;
         let package = lines.next()?.strip_prefix("package ")?;
-        let [id, version, sha256, file] = package.split(' ').collect::<Vec<_>>()[..] else {
-            return None;
+        let (id, version, sha256, file) = match package.split(' ').collect::<Vec<_>>()[..] {
+            [id, version, sha256, file] => (id, version, sha256, Some(file)),
+            // A theme stands in for no plugin file.
+            [id, version, sha256] => (id, version, sha256, None),
+            _ => return None,
         };
         let named = manifest::slug(id) && manifest::version(version) && sha256_hex(sha256);
-        (named && manifest::replaced_folder(file).is_some()).then_some(())?;
+        (named && file.is_none_or(|file| manifest::replaced_folder(file).is_some()))
+            .then_some(())?;
         let mut items = BTreeMap::new();
         let mut pages = BTreeMap::new();
+        let mut undecided = BTreeSet::new();
         for line in lines {
             let fields = line.split(' ').collect::<Vec<_>>();
+            if let ["pending", item] = fields[..] {
+                (items::added_hook(item) && items::named(item)).then_some(())?;
+                undecided.insert(item.to_owned()).then_some(())?;
+                continue;
+            }
             if let ["page", item, page] = fields[..] {
                 (item.starts_with(PAGES) && items::named(item)).then_some(())?;
                 let page = faults::seconds(page)?;
@@ -149,25 +163,40 @@ impl Decisions {
                 .is_some_and(|decided| decided.decision == Decision::Approve)
         };
         pages.keys().all(approved).then_some(())?;
+        let open = |item: &String| !items.contains_key(item);
+        undecided.iter().all(open).then_some(())?;
         let package = (id.to_owned(), version.to_owned(), sha256.to_owned());
-        let package = (package.0, package.1, package.2, file.to_owned());
+        let package = (
+            package.0,
+            package.1,
+            package.2,
+            file.unwrap_or_default().to_owned(),
+        );
         Some(Decisions {
             package,
             items,
             pages,
+            undecided,
         })
     }
 
     /// The file as it is written.
     pub fn text(&self) -> String {
         let (id, version, sha256, file) = &self.package;
-        let mut text = format!("{HEADER}\npackage {id} {version} {sha256} {file}\n");
+        let mut text = format!("{HEADER}\npackage {id} {version} {sha256}");
+        if !file.is_empty() {
+            let _ = write!(text, " {file}");
+        }
+        text.push('\n');
         for (item, decided) in &self.items {
             let word = decided.decision.word();
             let _ = writeln!(text, "{word} {item} {} {}", decided.at, decided.user);
         }
         for (item, page) in &self.pages {
             let _ = writeln!(text, "page {item} {page}");
+        }
+        for item in &self.undecided {
+            let _ = writeln!(text, "pending {item}");
         }
         text
     }
@@ -177,6 +206,26 @@ impl Decisions {
         let approved = self.items.iter();
         let approved = approved.filter(|(_, decided)| decided.decision == Decision::Approve);
         approved.map(|(item, _)| item.clone()).collect()
+    }
+
+    /// Each hook an update added, decided or not.
+    fn added(&self) -> BTreeSet<String> {
+        let decided = self.items.keys().filter(|item| items::added_hook(item));
+        decided.chain(&self.undecided).cloned().collect()
+    }
+
+    /// Writes the file in `folder`, and removes the whole approval of an
+    /// earlier version, which it replaces. One larger than is read again is
+    /// refused, as it would count as every item refused.
+    fn write(&self, folder: &Path) -> std::io::Result<()> {
+        let text = self.text();
+        if text.len() as u64 > MAX_BYTES {
+            return Err(std::io::Error::other(format!(
+                "{FILE} would be larger than {MAX_BYTES} bytes"
+            )));
+        }
+        installed::replace(&folder.join(FILE), text.as_bytes())?;
+        installed::gone(fs::remove_file(folder.join(APPROVED)))
     }
 }
 
@@ -230,32 +279,22 @@ pub fn read(folder: &Path) -> Result<Option<Decisions>, String> {
     }
 }
 
-/// The items approved of `installed`'s manifest: none at all when it was
-/// never approved. A folder an earlier version approved whole, with its
-/// `approved.ext.toml` and no `grants.txt`, has every item of that copy
-/// approved but the [`renewed`] ones, as if the copy were the old version.
-pub fn approved(installed: &Installed) -> Result<Option<BTreeSet<String>>, String> {
-    let manifest = &installed.manifest;
-    let kept = |approved: BTreeSet<String>| {
-        let mut approved = approved;
-        approved.retain(|item| items::allows(manifest, item));
-        Some(approved)
-    };
-    match read(&installed.folder)? {
-        Some(decisions) => Ok(kept(decisions.approved())),
-        None => Ok(migrated(installed).and_then(kept)),
-    }
+/// The decisions on `installed`: its file, or its whole approval read as
+/// decisions made at `at` ([`copied`]); none when it was never approved.
+fn decided(installed: &Installed, at: u64) -> Result<Option<Decisions>, String> {
+    let read = read(&installed.folder)?;
+    Ok(read.or_else(|| copied(&installed.folder, &installed.manifest, at)))
 }
 
-/// The items `approved.ext.toml` approves, read as [`approved`] reads it:
-/// not the hooks made sensitive since, which that approval showed as plain.
-fn migrated(installed: &Installed) -> Option<BTreeSet<String>> {
-    let copy = installed::manifest_in(&installed.folder, APPROVED)?;
-    let mut approved = &items::of(&copy) - &renewed(Some(&copy), &installed.manifest);
-    for hook in &copy.made_sensitive {
-        approved.remove(&format!("hooks.sensitive:{hook}"));
-    }
-    Some(approved)
+/// The items approved of `installed`'s manifest: none at all when it was
+/// never approved.
+pub fn approved(installed: &Installed) -> Result<Option<BTreeSet<String>>, String> {
+    let decisions = decided(installed, 0)?;
+    Ok(decisions.map(|decisions| {
+        let mut approved = decisions.approved();
+        approved.retain(|item| items::allows(&installed.manifest, item));
+        approved
+    }))
 }
 
 /// The page an option holds: its ID when the stored value is exactly that
@@ -282,14 +321,27 @@ pub fn bound(installed: &Installed) -> BTreeMap<String, u64> {
         .collect()
 }
 
-/// What the plugin `installed` runs with: the grants and limits of its
-/// approved items, none when it was never approved, and an error naming a
-/// mandatory item that is not approved. Decisions that do not read count
-/// as every item refused.
+/// What `installed` runs by: its manifest without the hooks an update added
+/// that are not approved, and the items approved; none when it was never
+/// approved. Decisions that do not read count as every item refused.
+pub(crate) fn runs(installed: &Installed) -> Option<(Manifest, BTreeSet<String>)> {
+    let manifest = &installed.manifest;
+    let Ok(decisions) = decided(installed, 0) else {
+        return Some((manifest.clone(), BTreeSet::new()));
+    };
+    let decisions = decisions?;
+    let mut approved = decisions.approved();
+    let withheld = &decisions.added() - &approved;
+    approved.retain(|item| items::allows(manifest, item));
+    Some((items::without(manifest, &withheld), approved))
+}
+
+/// What `installed` runs with: the grants and limits of its approved
+/// items, none when it was never approved, and an error naming a mandatory
+/// item that is not approved.
 pub fn effective(installed: &Installed) -> Result<Option<(Grants, Limits)>, String> {
-    let approved = approved(installed).unwrap_or_else(|_| Some(BTreeSet::new()));
-    let granted = approved
-        .map(|approved| items::granted(&installed.manifest, &approved))
+    let granted = runs(installed)
+        .map(|(manifest, approved)| items::granted(&manifest, &approved))
         .transpose()?;
     Ok(granted.map(|(mut grants, limits)| {
         grants.page_ids = bound(installed);
@@ -297,33 +349,35 @@ pub fn effective(installed: &Installed) -> Result<Option<(Grants, Limits)>, Stri
     }))
 }
 
-/// Each item of `installed`'s manifest with where it stands, and why its
-/// decisions do not read if they do not, when every item counts as refused.
+/// Each item of `installed`'s manifest, and each hook an update added to it,
+/// with where it stands, and why its decisions do not read if they do not,
+/// when every item counts as refused.
 pub fn states(installed: &Installed) -> (BTreeMap<String, State>, Option<String>) {
-    let all = items::of(&installed.manifest);
-    let each = |state: &dyn Fn(&str) -> State| {
-        let all = all.iter();
-        all.map(|item| (item.clone(), state(item))).collect()
+    let manifest = &installed.manifest;
+    let mut all = items::of(manifest);
+    let decisions = match decided(installed, 0) {
+        Err(why) => {
+            let refused = all.into_iter().map(|item| (item, State::Refused));
+            return (refused.collect(), Some(why));
+        }
+        Ok(decisions) => decisions,
     };
-    match read(&installed.folder) {
-        Err(why) => (each(&|_| State::Refused), Some(why)),
-        Ok(Some(decisions)) => {
-            let state = |item: &str| match decisions.items.get(item) {
-                Some(decided) if decided.decision == Decision::Approve => State::Approved,
-                Some(_) => State::Refused,
-                None => State::Pending,
-            };
-            (each(&state), None)
-        }
-        Ok(None) => {
-            let migrated = migrated(installed).unwrap_or_default();
-            let state = |item: &str| match migrated.contains(item) {
-                true => State::Approved,
-                false => State::Pending,
-            };
-            (each(&state), None)
-        }
-    }
+    let added = decisions.as_ref().map(Decisions::added).unwrap_or_default();
+    all.extend(
+        added
+            .into_iter()
+            .filter(|item| items::allows(manifest, item)),
+    );
+    let state = |item: String| {
+        let decided = decisions.as_ref().and_then(|made| made.items.get(&item));
+        let state = match decided.map(|decided| decided.decision) {
+            Some(Decision::Approve) => State::Approved,
+            Some(Decision::Refuse) => State::Refused,
+            None => State::Pending,
+        };
+        (item, state)
+    };
+    (all.into_iter().map(state).collect(), None)
 }
 
 /// The hosts the site's owner named for `installed`, which asks to have
@@ -335,7 +389,8 @@ pub fn named_hosts(installed: &Installed) -> BTreeMap<String, Decided> {
         return BTreeMap::new();
     };
     let hosts = decisions.items.into_iter();
-    let hosts = hosts.filter(|(item, _)| items::allows(manifest, item));
+    let hosts =
+        hosts.filter(|(item, _)| manifest.grants.dynamic_hosts && items::host_item(item).is_some());
     let own = items::of(manifest);
     hosts.filter(|(item, _)| !own.contains(item)).collect()
 }
@@ -376,25 +431,25 @@ pub fn manifest_sha256(installed: &Installed) -> Result<String, String> {
 /// the file is written. Held under the install lock, so no install swaps
 /// the plugin in between. It answers the decisions written.
 pub fn decide(plugins: &Path, id: &str, asked: Asked<'_>) -> Result<Decisions, String> {
-    decide_pages(plugins, id, asked, &BTreeMap::new())
+    decide_pages((plugins, Kind::Plugin), id, asked, &BTreeMap::new())
 }
 
-/// [`decide`], with the page each approved [`PAGES`] item is approved for,
-/// by the item's name: the page its option holds as the decider was shown
-/// it. An approved item with none is approved for no page, which takes no
+/// [`decide`] for the plugin or theme `id` in `folder`, with the page each
+/// approved [`PAGES`] item is approved for, by the item's name: the page its
+/// option holds as the decider was shown it. An approved item with none is approved for no page, which takes no
 /// template until it is approved again with one. Approved items not named
 /// in `asked` keep the page they were approved for.
 pub fn decide_pages(
-    plugins: &Path,
+    (folder, kind): (&Path, Kind),
     id: &str,
     asked: Asked<'_>,
     pages: &BTreeMap<String, u64>,
 ) -> Result<Decisions, String> {
     let _lock =
-        installed::lock(plugins).map_err(|e| format!("cannot lock {}: {e}", plugins.display()))?;
-    let installed = installed::read(plugins, id, Kind::Plugin)
-        .filter(|_| !link(&plugins.join(id)))
-        .ok_or_else(|| format!("{id} is not an installed plugin"))?;
+        installed::lock(folder).map_err(|e| format!("cannot lock {}: {e}", folder.display()))?;
+    let installed = installed::read(folder, id, kind)
+        .filter(|_| !link(&folder.join(id)))
+        .ok_or_else(|| format!("{id} is not an installed {}", kind.word()))?;
     manifest_sha256(&installed).and_then(|sha256| record(&installed, asked, pages, sha256))
 }
 
@@ -410,8 +465,14 @@ fn record(
         return Err(STALE.into());
     }
     let manifest = &installed.manifest;
-    let named = asked.approve.iter().chain(asked.refuse);
-    if let Some(item) = named.clone().find(|item| !items::allows(manifest, item)) {
+    // One that does not read is decided anew.
+    let made = decided(installed, asked.at).unwrap_or_default();
+    let added = made.as_ref().map(Decisions::added).unwrap_or_default();
+    let asks = |item: &&String| {
+        items::allows(manifest, item) && (!items::added_hook(item) || added.contains(*item))
+    };
+    let mut named = asked.approve.iter().chain(asked.refuse);
+    if let Some(item) = named.find(|item| !asks(item)) {
         return Err(format!("{item} is not a permission {id} asks for"));
     }
     if let Some(item) = asked.approve.intersection(asked.refuse).next() {
@@ -423,30 +484,11 @@ fn record(
             "{item} is required by {id}: it does not run without it, so it cannot be refused"
         ));
     }
-    let mut kept_pages = BTreeMap::new();
-    let mut decided = match read(&installed.folder) {
-        Ok(Some(decisions)) => {
-            kept_pages = decisions.pages;
-            decisions.items
-        }
-        // An earlier whole approval is kept as the decisions of today.
-        Ok(None) => migrated(installed)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|item| {
-                let decision = Decision::Approve;
-                let decided = Decided {
-                    decision,
-                    at: asked.at,
-                    user: 0,
-                };
-                (item, decided)
-            })
-            .collect(),
-        // Decided anew over a file that does not read.
-        Err(_) => BTreeMap::new(),
-    };
+    let (mut decided, mut kept_pages, mut undecided) = made
+        .map(|made| (made.items, made.pages, made.undecided))
+        .unwrap_or_default();
     decided.retain(|item, _| items::allows(manifest, item));
+    undecided.retain(|item| items::allows(manifest, item));
     let (user, at) = (asked.user, asked.at);
     for (items, decision) in [
         (asked.approve, Decision::Approve),
@@ -454,6 +496,7 @@ fn record(
     ] {
         for item in items {
             decided.insert(item.clone(), Decided { decision, at, user });
+            undecided.remove(item);
         }
     }
     for item in asked.approve.iter().filter(|item| item.starts_with(PAGES)) {
@@ -482,11 +525,11 @@ fn record(
         ),
         items: decided,
         pages: kept_pages,
+        undecided,
     };
     let folder = &installed.folder;
-    let written = installed::replace(&folder.join(FILE), decisions.text().as_bytes());
-    let removed = written.and_then(|()| installed::gone(fs::remove_file(folder.join(APPROVED))));
-    removed.map_err(|e| format!("cannot write {}: {e}", folder.join(FILE).display()))?;
+    let written = decisions.write(folder);
+    written.map_err(|e| format!("cannot write {}: {e}", folder.join(FILE).display()))?;
     Ok(decisions)
 }
 
@@ -511,21 +554,44 @@ pub fn renewed(old: Option<&Manifest>, new: &Manifest) -> BTreeSet<String> {
     renewed
 }
 
+/// The hooks and shortcodes an update from `old` to `new` adds, each as the
+/// item the owner is asked to decide, when `approved` held the items they
+/// had approved: none where [`items::HOOKS`] is not approved or is
+/// [`renewed`], as deciding it covers them, nor one approved already while
+/// it was a sensitive hook.
+pub fn added_hooks(
+    approved: &BTreeSet<String>,
+    old: Option<&Manifest>,
+    new: &Manifest,
+) -> BTreeSet<String> {
+    if !approved.contains(items::HOOKS) || renewed(old, new).contains(items::HOOKS) {
+        return BTreeSet::new();
+    }
+    let had = old.map(|old| items::hooks(&old.grants)).unwrap_or_default();
+    let mut added = &items::hooks(&new.grants) - &had;
+    added.retain(|item| {
+        let hook = item.split_once(':').map_or("", |(_, hook)| hook);
+        !approved.contains(&format!("hooks.sensitive:{hook}"))
+    });
+    added
+}
+
 /// What an update keeps of the decisions carried into `staging`, its new
 /// folder before the swap: those of [`renewed`] items and of items `new`
 /// lacks are dropped, so an item a later version asks for again waits for
-/// approval. A plugin's `approved.ext.toml` is written as decisions here, as
-/// a later update could no longer tell what this one dropped.
+/// approval, and the [`added_hooks`] wait where the hooks were approved. A
+/// whole approval is written as decisions here, as a later update could no
+/// longer tell what this one dropped or added.
 pub(crate) fn carry(staging: &Path, old: Option<&Manifest>, new: &Manifest) -> std::io::Result<()> {
-    let (mut decisions, copied) = match (read(staging), old) {
-        (Ok(Some(decisions)), _) => (decisions, false),
-        (Ok(None), Some(old)) if new.kind == Kind::Plugin => match copied(staging, old) {
+    let (mut decisions, copied) = match read(staging) {
+        Ok(Some(decisions)) => (decisions, false),
+        Ok(None) => match old.and_then(|old| copied(staging, old, now())) {
             Some(decisions) => (decisions, true),
             None => return Ok(()),
         },
-        _ => return Ok(()),
+        Err(_) => return Ok(()),
     };
-    let before = decisions.items.len();
+    let before = decisions.clone();
     let renewed = renewed(old, new);
     // A host the old manifest listed is not one the owner named.
     let lacked = &old.map(items::of).unwrap_or_default() - &items::of(new);
@@ -535,23 +601,37 @@ pub(crate) fn carry(staging: &Path, old: Option<&Manifest>, new: &Manifest) -> s
     decisions
         .pages
         .retain(|item, _| decisions.items.contains_key(item));
-    if !copied && decisions.items.len() == before {
+    decisions.undecided.retain(|item| items::allows(new, item));
+    let added = added_hooks(&before.approved(), old, new);
+    decisions.undecided.extend(added);
+    if !copied && decisions == before {
         return Ok(());
     }
-    installed::replace(&staging.join(FILE), decisions.text().as_bytes())?;
-    installed::gone(fs::remove_file(staging.join(APPROVED)))
+    decisions.write(staging)
 }
 
-/// The decisions `approved.ext.toml` in `folder` stands for while `manifest`
-/// is installed, read as [`approved`] reads it, under the copy's own package.
-fn copied(folder: &Path, manifest: &Manifest) -> Option<Decisions> {
+/// The decisions `approved.ext.toml` in `folder`, the whole approval of a
+/// theme's activation or of an earlier version, stands for while `manifest`
+/// is installed, made at `at` under the copy's own package: every item of
+/// the copy but the [`renewed`] ones, as if the copy were the old version,
+/// and but the hooks made sensitive since, which it showed as plain.
+fn copied(folder: &Path, manifest: &Manifest, at: u64) -> Option<Decisions> {
     let bytes = installed::read_at_most(&folder.join(APPROVED), manifest::MAX_BYTES).ok()?;
     let copy = Manifest::parse(&bytes).ok()?;
     let mut items = &items::of(&copy) - &renewed(Some(&copy), manifest);
+    for hook in &copy.made_sensitive {
+        items.remove(&format!("hooks.sensitive:{hook}"));
+    }
     items.retain(|item| items::allows(manifest, item));
+    // A plugin ran with the hooks of its installed version, so they count
+    // as decided; a theme did not run until all of them were approved.
+    let undecided = match manifest.kind {
+        Kind::Theme => added_hooks(&items, Some(&copy), manifest),
+        Kind::Plugin => BTreeSet::new(),
+    };
     let decided = Decided {
         decision: Decision::Approve,
-        at: now(),
+        at,
         user: 0,
     };
     let pages = items.iter().filter(|item| item.starts_with(PAGES));
@@ -564,6 +644,7 @@ fn copied(folder: &Path, manifest: &Manifest) -> Option<Decisions> {
         ),
         pages: pages.map(|item| (item.clone(), 0)).collect(),
         items: items.into_iter().map(|item| (item, decided)).collect(),
+        undecided,
     })
 }
 

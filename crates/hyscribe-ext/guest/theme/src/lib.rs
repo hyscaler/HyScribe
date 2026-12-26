@@ -231,6 +231,11 @@ fn register(_: Vec<Value>) -> Answer {
     )
     .map_err(why)?;
     customize::add(CustomizeKind::Setting, "hyscribe_plain", "{}", &[]).map_err(why)?;
+    if options::get("ext_note").map_err(why)? == Some(Value::Text("typed".into())) {
+        let typed = r#"{"type":"hyscribe","default":"typed"}"#;
+        let sanitize = [("sanitize_callback", number(Cb::Sanitize))];
+        customize::add(CustomizeKind::Setting, "hyscribe_typed", typed, &sanitize).map_err(why)?;
+    }
     // An option the manifest does not name is refused.
     let own = r#"{"type":"option","capability":"manage_options","default":null}"#;
     if customize::add(CustomizeKind::Setting, "default_role", own, &[]).is_ok() {
@@ -313,9 +318,14 @@ fn after(args: Vec<Value>) -> Answer {
 }
 
 /// The setting's `validate_callback`: `bad` is not valid. Also the
-/// section's `active_callback`, which answers the same.
+/// section's `active_callback`, which answers the same. `named` is refused
+/// by the setting's id.
 fn check(args: Vec<Value>) -> Answer {
     let value = args.get(1).and_then(Value::text);
+    if value == Some("named") {
+        let id = args.get(2).and_then(Value::text).unwrap_or_default();
+        return Ok(Value::Json(format!(r#"["Not {id}."]"#)));
+    }
     let bad = value == Some("bad");
     Ok(Value::Json(
         if bad { r#"["Too bad."]"# } else { "[]" }.into(),
@@ -395,6 +405,7 @@ impl Plugin for TestTheme {
         hooks::on_action("customize_register", Cb::Register, 10, 0).map_err(why)?;
         hooks::on_filter("customize_sanitize_hyscribe_text", Cb::Before, 5, 2).map_err(why)?;
         hooks::on_filter("customize_sanitize_hyscribe_text", Cb::After, 20, 2).map_err(why)?;
+        hooks::on_filter("customize_sanitize_hyscribe_typed", Cb::Before, 10, 2).map_err(why)?;
         hooks::on_filter("customize_validate_hyscribe_text", Cb::Notes, 20, 3).map_err(why)?;
         theme::templates(&[
             file("index.php", None, &[]),

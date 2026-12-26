@@ -49,6 +49,7 @@ pub(crate) fn approve_page(found: &hyscribe_ext::installed::Installed, page: u64
     };
     let plugins = found.folder.parent().unwrap();
     let pages = std::collections::BTreeMap::from([(item, page)]);
+    let plugins = (plugins, hyscribe_ext::manifest::Kind::Plugin);
     decisions::decide_pages(plugins, &found.manifest.id, asked, &pages).unwrap();
 }
 
@@ -1397,6 +1398,9 @@ fn what_is_not_served_yet() {
         placement: String::new(),
     };
     assert_eq!(live.register_asset("ext", &asset), Ok(()));
+    let remote = live.register_remote_asset("ext", &asset, false, false);
+    let unapproved = "its host is not approved for this kind of page".to_string();
+    assert_eq!(remote, Err(unapproved));
     let no_page = Err("no page is being rendered".to_string());
     assert_eq!(live.enqueue(AssetKind::Style, "h"), Ok(()));
     let module = hyscribe_ext::ScriptModule {
@@ -3232,6 +3236,14 @@ async fn the_cron_publishes_an_extension_s_posts_as_php() {
         };
         let none = none.registrations(&mut write).await;
         assert!(none.args.is_empty() && none.types.is_empty());
+        // PHP gives the posts of `ext_item` its taxonomy's default term.
+        let types = cron.registrations(&mut write).await.types;
+        let item = types.iter().find(|(name, _)| name == "ext_item");
+        let why = match item {
+            Some((_, Err(err))) => format!("{err:?}"),
+            _ => panic!("ext_item is taken"),
+        };
+        assert!(why.contains("a taxonomy with a default term"), "{why}");
         let ctx = Context {
             user: 0,
             can_publish: false,
@@ -4370,4 +4382,44 @@ fn the_secrets_of_the_login_screens_are_left_out() {
         let one = Value::Array(vec![(Key::String(name.to_vec()), Value::Int(1))]);
         assert_eq!(without(one, &SECRET_FIELDS), Value::Array(Vec::new()));
     }
+}
+
+/// A post to copy is asked of the database for the person of a page alone:
+/// over tables that do not exist, a visitor, an ID that is none and an action
+/// are answered before any read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_read_for_the_person_of_a_page_alone() {
+    let site = crate::tests::missing_tables(Default::default()).await;
+    let person = || {
+        let viewer = Viewer::default();
+        viewer.log_in(1, true);
+        viewer
+    };
+    let visitor = reading(Viewer::default(), None, None).await;
+    let signed_in = reading(person(), None, None).await;
+    let acting = reading(person(), Some(posting()), None).await;
+    for live in [&visitor, &signed_in, &acting] {
+        live.2.read_from(&site);
+    }
+    let asked = tokio::task::spawn_blocking(move || {
+        for (live, id) in [(&visitor, 1), (&signed_in, 0), (&acting, 1)] {
+            let got = context_get(live, "get_post", &[Value::Int(id)]);
+            assert_eq!(got, Ok(Value::Null), "{id}");
+        }
+        assert!(context_get(&signed_in, "get_post", &[Value::Int(1)]).is_err());
+    });
+    asked.await.unwrap();
+}
+
+/// A page an extension inserts is one whatever its fields leave out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_inserted_as_a_page() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(false), Some(posting())).await;
+    let inserted = asked(&live, |live| {
+        let fields = hyscribe_phpser::json_decode(br#"{"post_title":"Shop"}"#).unwrap();
+        let id = live.insert_post(&fields, &NewPost::Page).unwrap();
+        live.post(id).unwrap().unwrap()
+    });
+    assert_eq!(inserted.await.post_type, "page");
 }

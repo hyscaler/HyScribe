@@ -11,6 +11,18 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A classic theme may call `post_password_required`, `get_the_password_form`, `has_block`, `wp_get_attachment_caption`, `wp_get_post_parent_id`, `wp_get_attachment_metadata`, `get_query_var( 'order' )`, `wptexturize`, `make_clickable`, `wp_kses`, `wp_is_json_request` and `$is_IE`. A page asked for as JSON or by Internet Explorer is never a shared copy
 - A plugin's page template runs the main query's loop and prints its paging, a password form, a post's comments and the comment form, and the theme's sidebar (SDK 0.10). Comments need the new permission `[comments] display`
 - The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
+## 2026-12-26: The order of a Customizer setting's own checks
+
+- Fixed: a Customizer setting's own sanitize or validate callback runs after a plugin's filters of the same priority, as in PHP; it ran before them. A recording of PHP covers the order
+
+## 2026-12-25: The hooks an update adds wait for approval, and a theme's permissions
+
+- Decided by the owner: when a plugin's update adds hooks it did not have, an administrator approves them again. Each added action, filter or shortcode is a permission of its own, pending from the update on; the plugin runs without it until it is approved on the Permissions screen or with `hyscribe plugin grants`. Before, an update only named them (ADR 0032, amended)
+- The hooks of the versions installed now count as approved, so updating HyScribe stops and asks nothing. A hook decided once is not asked again; one that an update drops and a later one brings back is
+- An installed theme's permissions are decided as a plugin's after its activation: on `/hs-admin/theme-permissions`, linked from the Themes screen, or with `hyscribe theme grants`. A hook that became sensitive can be approved for a theme, and a theme's update that asks for something it can do without no longer stops it (proposed in ADR 0032)
+- Fixed: the update of a plugin approved whole by an earlier version wrote down the hooks made sensitive since as approved; they stay undecided
+- `grants.txt` is never written larger than it is read
+- Fixed: activating a plugin whose `grants.txt` does not read opens its Permissions screen and leaves the file as it is, as for a theme; it could run with everything refused, its earlier approvals written over
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 
 - `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent

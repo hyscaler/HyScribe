@@ -1621,6 +1621,8 @@ async fn a_plugin_is_updated_once_confirmed() {
     let newer = Setup { newer: true, ..ON };
     let test = Test::new(newer).await;
     install_from_registry(&test);
+    let found = hyscribe_ext::installed::find(&test.home().join("plugins"), FILE).unwrap();
+    crate::extensions::tests::approve_every(&found);
     let (_, screen) = test.get("/hs-admin/plugins").await;
     let row = "There is a new version of HyScribe Test available. <a href=\"https://hyscribe.com/plugins/hyscribe-test/\"";
     assert!(screen.contains(row), "{screen}");
@@ -1676,8 +1678,8 @@ async fn a_plugin_is_updated_once_confirmed() {
     assert_eq!(status, StatusCode::OK);
     for part in [
         "<p>Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key ",
-        "<p>It asks for no new permission.</p>",
-        "<p>It adds the shortcodes ext_new.</p>",
+        "<p>It asks for 1 new permission(s), withheld until decided with `hyscribe plugin grants hyscribe-test` or on its Permissions screen:</p>",
+        "hooks.added-shortcode:ext_new: Shortcodes an update added, ext_new",
         "<p>Plugin updated successfully.</p>",
     ] {
         assert!(page.contains(part), "{part}\n{page}");
@@ -2144,6 +2146,10 @@ async fn an_update_settles_the_extension_s_account() {
             on("ext_lookup").await && on("ext_log").await,
             "made at start"
         );
+        let secret = format!(
+            "SELECT CAST(CRC32(authentication_string) AS SIGNED) FROM mysql.user WHERE User = '{name}'"
+        );
+        let password = granted_rows(&root, &secret).await;
         let (_, page) = test.upgrade(FILE, PASSWORD).await;
         assert!(
             page.contains("<p>Plugin updated successfully.</p>"),
@@ -2154,6 +2160,8 @@ async fn an_update_settles_the_extension_s_account() {
             "the account stays for what is approved"
         );
         assert_eq!(on("ext_lookup").await, !fewer, "fewer tables: {fewer}");
+        let kept = granted_rows(&root, &secret).await == password;
+        assert_eq!(kept, !fewer, "the account's password, fewer: {fewer}");
     }
 }
 

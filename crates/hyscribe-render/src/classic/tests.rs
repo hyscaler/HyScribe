@@ -2431,6 +2431,8 @@ struct Shelf {
     taxonomies: Vec<crate::types::Taxonomy>,
     /// The site's `gmt_offset`, none for UTC.
     offset: Option<&'static [u8]>,
+    /// Whether the archives hold January and February 2026.
+    dated: bool,
 }
 
 impl Shelf {
@@ -2458,6 +2460,7 @@ impl Shelf {
             types: vec![kind("secret", false), kind("book", true)],
             pretty: false,
             offset: None,
+            dated: false,
             taxonomies: vec![crate::types::Taxonomy {
                 name: "genre".into(),
                 object_types: vec!["post".into()],
@@ -2601,7 +2604,8 @@ impl Site for Shelf {
             week: 1,
             posts: 1,
         };
-        [2, 1].map(count).to_vec()
+        let months: &[u64] = if self.dated { &[2, 1] } else { &[] };
+        months.iter().map(|&month| count(month)).collect()
     }
 
     fn post_meta(&self, post: u64, key: &str) -> Option<Vec<u8>> {

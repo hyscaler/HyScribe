@@ -1254,7 +1254,9 @@ async fn a_core_job_over_posts_runs_with_extensions() {
         })
         .await;
     }
-    assert!(plain.0.lock().unwrap().is_empty());
+    // They were asked for their types, and nothing else was called.
+    let asked = plain.0.lock().unwrap().clone();
+    assert_eq!(asked, [("registrations".to_string(), Vec::new())]);
 }
 
 /// The dispatcher of a core job knows the types and runs no callback.

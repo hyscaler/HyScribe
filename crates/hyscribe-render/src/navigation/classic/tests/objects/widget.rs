@@ -96,11 +96,11 @@ impl Dispatch for Flagged {
                 put(&mut given, "fallback_cb", string("wp_page_menu"));
                 put(&mut given, "menu", string("Empty"));
             }
-            // Pages chosen by an author, and a callback of the plugin's own.
+            // Pages chosen by their meta, and a callback of the plugin's own.
             "args-pages" => {
                 put(&mut given, "fallback_cb", string("wp_page_menu"));
                 put(&mut given, "menu", string("Empty"));
-                put(&mut given, "authors", string("1"));
+                put(&mut given, "meta_key", string("k"));
             }
             "args-callback" => {
                 put(&mut given, "fallback_cb", string("own_menu"));

@@ -46,7 +46,7 @@ fn refused_values(on_post: bool) -> Vec<(&'static str, Vec<Value>)> {
         ("get_categories", vec![bad()]),
         ("wp_logout_url", vec![]),
         ("get_avatar", vec![]),
-        ("get_avatar", vec![text("99999999999999999999999999")]),
+        ("get_avatar", vec![array()]),
         (
             "wp_get_post_terms",
             vec![Value::Int(9), text("category"), bad()],
@@ -213,7 +213,11 @@ fn a_page_s_links_follow_the_theme_s_own_total_and_size() {
 fn archives_take_an_order_and_comment_links_a_post() {
     let listed = |order: &str| {
         let args = map_of(&[("echo", Value::Int(0)), ("order", text(order))]);
-        let list = on_posts(&[9], &|_| {}, |page, scope| {
+        let dated = Shelf {
+            dated: true,
+            ..Shelf::new()
+        };
+        let list = on_site(dated, &|_| {}, &[9], &|_| false, |page, scope| {
             page.get(scope, "wp_get_archives", &[args])
         });
         let list = String::from_utf8(list.unwrap().to_php_string()).unwrap();

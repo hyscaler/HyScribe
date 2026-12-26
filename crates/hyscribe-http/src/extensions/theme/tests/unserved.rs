@@ -117,7 +117,7 @@ async fn arguments_not_ported_and_endless_texts_are_refused() {
         got("get_categories", std::slice::from_ref(&odd)),
         got("wp_logout_url", &[]),
         got("wp_logout_url", &[text("/")]),
-        got("get_avatar", &[text("99999999999999999999999999")]),
+        got("get_avatar", &[]),
         got("get_comments_number_text", &counts),
         got("get_year_link", &[Value::Int(0)]),
         got(

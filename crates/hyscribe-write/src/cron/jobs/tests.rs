@@ -628,25 +628,32 @@ async fn an_attachment_whose_files_are_not_ported_stops_the_job() {
     .await;
 }
 
-/// A post that is due and of a type that is not ported is not published, and
-/// the job says why.
+/// A due post of an extension's type whose posts are not written is not
+/// published, and the job says why.
 #[tokio::test]
 async fn a_due_post_of_a_type_not_ported_is_refused() {
+    use crate::posts::{wp_insert_post_data, wp_insert_registered_post};
     rolled_back(async |w| {
-        let admin = admin();
-        let id = crate::posts::wp_insert_post(w, &admin, future_post());
-        let id = id.await.unwrap();
+        let kind = PostType::registered("ext_refused", &Value::Array(Vec::new())).unwrap();
+        let given = PostArgs {
+            post_type: "ext_refused".into(),
+            ..future_post()
+        };
+        let prepared = wp_insert_post_data(w, &admin(), given, &kind).await;
+        let inserted = wp_insert_registered_post(w, &admin(), prepared.unwrap(), &[]).await;
+        let (id, _) = inserted.unwrap();
         let due = Context {
             now: 1_893_492_000,
             ..cron()
         };
-        let types = vec![("post".to_string(), Err(Error::Unported("a type")))];
-        let refused = check_and_publish_future_post(w, &due, id, &types).await;
-        assert!(
-            matches!(refused, Err(Error::Unported("a type"))),
-            "{refused:?}"
-        );
+        let own = [("ext_refused".to_string(), Err(Error::Unported("a type")))];
+        let refused = check_and_publish_future_post(w, &due, id, &own).await;
+        assert!(matches!(refused, Err(Error::Unported(_))), "{refused:?}");
         assert_eq!(w.post(id).await.unwrap().unwrap().status, "future");
+        let own = [("ext_refused".to_string(), Ok(kind))];
+        let published = check_and_publish_future_post(w, &due, id, &own).await;
+        assert!(published.is_ok(), "{published:?}");
+        assert_eq!(w.post(id).await.unwrap().unwrap().status, "publish");
     })
     .await;
 }

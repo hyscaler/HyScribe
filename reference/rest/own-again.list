@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Post types and taxonomies an extension registers twice, and the filters of
+# what they are registered with and of the routes of their items, which
+# reference/rest/golden.sh records as own-again.tsv over own-again.sql: the
+# features and links a type keeps, those a taxonomy loses, and the links of
+# posts, terms, types and searches under the routes the filters answer.
+GET	/?rest_route=/wp/v2/types&context=edit	
+GET	/?rest_route=/wp/v2/types/ext_ticket&context=edit	
+GET	/?rest_route=/wp/v2/types/ext_lease&context=edit	
+GET	/?rest_route=/wp/v2/types/ext_closed&context=edit	
+GET	/?rest_route=/wp/v2/types/post&context=edit	
+GET	/?rest_route=/wp/v2/types/attachment	
+GET	/?rest_route=/wp/v2/taxonomies&context=edit	
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_ticket	
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_lease	
+GET	/?rest_route=/wp/v2/taxonomies/ext_ticket_kind	
+GET	/?rest_route=/wp/v2/taxonomies/ext_label	
+GET	/?rest_route=/wp/v2/taxonomies/ext_hidden	
+GET	/?rest_route=/wp/v2/taxonomies/category	
+GET	/?rest_route=/wp/v2/ext-tickets	
+GET	/?rest_route=/wp/v2/ext-tickets/9801	
+GET	/?rest_route=/wp/v2/ext-tickets/9802&context=edit	
+GET	/?rest_route=/wp/v2/ext_lease/9803	
+GET	/?rest_route=/wp/v2/ext_lease/9803&context=edit	
+GET	/?rest_route=/wp/v2/ext-shut	
+GET	/?rest_route=/wp/v2/ext-shut/9804&_embed	
+GET	/?rest_route=/wp/v2/ext_closed	
+GET	/?rest_route=/wp/v2/posts/1	
+GET	/?rest_route=/wp/v2/posts&per_page=1	
+GET	/?rest_route=/wp/v2/pages/2	
+GET	/?rest_route=/wp/v2/ext_ticket_kind/9801	
+GET	/?rest_route=/wp/v2/ext_label	
+GET	/?rest_route=/wp/v2/ext_label/9811	
+GET	/?rest_route=/wp/v2/ext_hidden/9821	
+GET	/?rest_route=/wp/v2/categories/1	
+GET	/?rest_route=/wp/v2/statuses/publish	
+GET	/?rest_route=/wp/v2/search&search=Shut	
+GET	/?rest_route=/wp/v2/comments/1	
+OPTIONS	/?rest_route=/wp/v2/ext-tickets	
+OPTIONS	/?rest_route=/wp/v2/ext-shut	
+POST	/?rest_route=/wp/v2/ext-shut	json,restore	{"title":"New","status":"publish"}

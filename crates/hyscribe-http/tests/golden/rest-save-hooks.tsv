@@ -48,3 +48,40 @@ media-create-plain	added_post_meta	_wp_attachment_metadata
 media-update	added_post_meta	_wp_attachment_image_alt
 media-update	wp_after_insert_post	true Before
 media-update-title	wp_after_insert_post	true Before
+template-create	set_object_terms	wp_theme
+template-create	save_post	wp_template false
+template-create	wp_after_insert_post	false null
+template-create	wp_after_insert_post	false null
+template-customise	set_object_terms	wp_theme
+template-customise	added_post_meta	origin
+template-customise	save_post	wp_template false
+template-customise	wp_after_insert_post	false null
+template-customise	wp_after_insert_post	false null
+template-update	save_post	wp_template true
+template-update	wp_after_insert_post	true Pages
+template-update	save_post	revision false
+template-update	wp_after_insert_post	false null
+template-update	wp_after_insert_post	true Pages
+part-create	set_object_terms	wp_theme
+part-create	set_object_terms	wp_template_part_area
+part-create	save_post	wp_template_part false
+part-create	wp_after_insert_post	false null
+part-create	wp_after_insert_post	false null
+menu-item-create	save_post	nav_menu_item false
+menu-item-create	added_post_meta	_menu_item_type
+menu-item-create	added_post_meta	_menu_item_menu_item_parent
+menu-item-create	added_post_meta	_menu_item_object_id
+menu-item-create	added_post_meta	_menu_item_object
+menu-item-create	added_post_meta	_menu_item_target
+menu-item-create	added_post_meta	_menu_item_classes
+menu-item-create	added_post_meta	_menu_item_xfn
+menu-item-create	added_post_meta	_menu_item_url
+menu-item-create	added_post_meta	_menu_item_orphaned
+menu-item-create	wp_after_insert_post	false null
+menu-item-update	save_post	nav_menu_item true
+menu-item-update	wp_after_insert_post	true Before
+menu-item-update	wp_after_insert_post	true Before
+styles-update	save_post	wp_global_styles true
+styles-update	wp_after_insert_post	true Custom Styles
+styles-update	save_post	revision false
+styles-update	wp_after_insert_post	false null

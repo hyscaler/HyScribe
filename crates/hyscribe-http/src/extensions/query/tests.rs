@@ -12,6 +12,7 @@ const VISITOR: Asker = Asker {
     user: 0,
     private_posts: false,
     private_pages: false,
+    statuses: Vec::new(),
 };
 
 fn asked_by(asker: &Asker, args: &str, sticky: &str) -> Option<Asked> {
@@ -100,6 +101,7 @@ fn default_statuses_follow_who_asks() {
     assert_eq!(statuses(&reader, types), Some(expected));
     let pages = Asker {
         private_pages: true,
+        statuses: Vec::new(),
         ..reader
     };
     let page = statuses(&pages, r#"{"post_type":"page"}"#).unwrap();
@@ -134,6 +136,40 @@ fn explicit_statuses_as_wp_query_reads_them() {
     // An empty one is no `post_status`; other values are not served.
     assert_eq!(read(r#""""#).0, [filter("publish", None, Some("post"))]);
     assert_eq!(asked(r#"{"post_status":5}"#), None);
+    // One an extension registered is read by name, and left out of `any`
+    // unless it is searched.
+    let own = |name: &str, searched| OwnStatus {
+        name: name.into(),
+        public: false,
+        searched,
+    };
+    let asker = Asker {
+        statuses: vec![own("ext_hold", false), own("ext_open", true)],
+        ..VISITOR
+    };
+    let read = |status: &str| {
+        let args = format!(r#"{{"post_status":"{status}"}}"#);
+        let query = asked_by(&asker, &args, "[]").unwrap().query;
+        (query.statuses, query.statuses_out)
+    };
+    assert_eq!(
+        read("ext_open,publish,ext_gone"),
+        (
+            vec![
+                filter("publish", None, None),
+                filter("ext_open", None, None)
+            ],
+            None
+        )
+    );
+    assert_eq!(
+        read("any"),
+        (Vec::new(), out(&["trash", "auto-draft", "ext_hold"]))
+    );
+    assert_eq!(
+        read("any,ext_hold"),
+        (Vec::new(), out(&["trash", "auto-draft"]))
+    );
     assert_eq!(asked(r#"{"post_status":[5]}"#), None);
 }
 

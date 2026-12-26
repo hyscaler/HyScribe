@@ -14,7 +14,7 @@ use hyscribe_write::options::{Meta, update_metadata};
 use hyscribe_write::posts::{PostArgs, wp_insert_attachment};
 use sqlx::Connection as _;
 
-use super::writes::{fresh, planned, saves, saves_conn, saves_site};
+use super::writes::{fresh, fresh_with, planned, saves, saves_conn, saves_site, styles_rows};
 use crate::mail::tests::outbox;
 use crate::uploads::attach::Actions;
 use crate::uploads::{Sent, Who};
@@ -67,13 +67,24 @@ impl Dispatch for Saves {
     }
 }
 
+/// A fresh database with the global styles post the site editor's first view
+/// writes.
+async fn styled() {
+    let mut sql = styles_rows();
+    sql.push(
+        "UPDATE wp_posts SET post_title = 'Custom Styles', post_content = \
+         '{\"version\":3,\"isGlobalStylesUserThemeJSON\":true}' WHERE ID = 4;",
+    );
+    fresh_with(&sql.join("\n")).await;
+}
+
 /// The REST API's saves fire `wp_after_insert_post` where PHP's do: after
 /// the terms, the template and the meta, for an upload before its metadata,
 /// and for an attachment changed after its alt text.
 #[tokio::test(flavor = "multi_thread")]
 async fn rest_saves_fire_their_after_hooks_as_php() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    fresh().await;
+    styled().await;
     let dir = tempfile::tempdir().unwrap();
     let site = saves_site(dir.path()).await;
     let writer = Writer::open(&saves(), Mode::Primary).await;
@@ -135,8 +146,57 @@ async fn rest_saves_fire_their_after_hooks_as_php() {
         ),
         ("media-update-title", &media, r#"{"title":"After"}"#),
     ];
+    let page = "templates/twentytwentyfive//page";
+    let content = r#"{"content":"<!-- wp:post-title /-->"}"#;
+    let linked = r#"{"title":"Before","url":"http://example.test/","status":"publish"}"#;
+    let saves = saves.map(|(case, route, body)| (case, route.to_string(), body));
+    let mut saves = saves.to_vec();
+    saves.extend([
+        (
+            "template-create",
+            "templates".into(),
+            r#"{"slug":"ext-landing","title":"Landing","content":"<!-- wp:post-title /-->"}"#,
+        ),
+        ("template-customise", page.into(), content),
+        ("template-update", page.into(), r#"{"title":"After"}"#),
+        (
+            "part-create",
+            "template-parts".into(),
+            r#"{"slug":"ext-part","title":"Part","area":"header","content":"<!-- wp:site-title /-->"}"#,
+        ),
+        (
+            "menu-item-create",
+            "menu-items".into(),
+            r#"{"title":"Link","url":"http://example.test/","status":"publish"}"#,
+        ),
+        ("menu-item-update", "menu-items".into(), r#"{"title":"After"}"#),
+        (
+            "styles-update",
+            "global-styles/4".into(),
+            r#"{"title":"After"}"#,
+        ),
+    ]);
     let mut ours = Vec::new();
-    for (case, route, body) in saves {
+    for (case, mut route, body) in saves {
+        // What the update changes, saved before it.
+        let before = match case {
+            "template-update" => Some((page, content)),
+            "menu-item-update" => Some(("menu-items", linked)),
+            _ => None,
+        };
+        if let Some((target, body)) = before {
+            let target = format!("/?rest_route=/wp/v2/{target}");
+            let pending = planned(&site, "POST", &target, body).await;
+            let write = writer.begin_on(&mut conn).await;
+            let acting = (&ctx, &[][..], &[][..]);
+            let run = crate::rest::writes::act(write, &pending.plan, acting, outbox());
+            assert!(matches!(run.await.unwrap(), Outcome::Written(_)), "{case}");
+        }
+        if case == "menu-item-update" {
+            let item = "SELECT MAX(ID) FROM wp_posts WHERE post_type = 'nav_menu_item'";
+            let item: (u64,) = sqlx::query_as(item).fetch_one(&mut conn).await.unwrap();
+            route = format!("menu-items/{}", item.0);
+        }
         let fired = Arc::new(Saves::default());
         let mut outer = conn.begin().await.unwrap();
         if route.is_empty() {

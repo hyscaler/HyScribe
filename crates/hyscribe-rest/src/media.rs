@@ -6,6 +6,7 @@
 //! (a size missing from the metadata, an original image's dimensions)
 //! answers 501.
 
+use hyscribe_render::link::item_route;
 use std::sync::LazyLock;
 
 use hyscribe_image::subsizes::{SubSize, image_resize_dimensions, registered_image_subsizes};
@@ -477,7 +478,7 @@ pub(crate) fn edit_root_link(
         return;
     }
     let route = crate::types::items_route(&root.post_type)
-        .map_or_else(|| "/".to_string(), |route| format!("{route}/{}", root.id));
+        .map_or_else(|| "/".to_string(), |route| item_route(&route, root.id));
     response.add_link_with(
         "https://api.w.org/edit-root",
         context.rest_url(&route),
@@ -496,7 +497,7 @@ pub(crate) fn attached_to(
         return;
     };
     let route = crate::types::items_route(&parent.post_type)
-        .map_or_else(|| "/".to_string(), |route| format!("{route}/{}", parent.id));
+        .map_or_else(|| "/".to_string(), |route| item_route(&route, parent.id));
     response.add_link_with(
         "https://api.w.org/attached-to",
         context.rest_url(&route),

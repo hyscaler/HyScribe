@@ -11,7 +11,7 @@ use hyscribe_phpser::{Key, Value, json_decode};
 use crate::fields::{
     Properties, as_objects, fields_for_response, filter_by_context, is_field_included, links_wanted,
 };
-use crate::own_types::items_route as own_items_route;
+use crate::own_types::{fields_name, items_route as own_items_route};
 use crate::request::{Arg, Params, Sanitize};
 use crate::response::{Response, RestError, object, text};
 use crate::{Context, Endpoint};
@@ -71,13 +71,14 @@ pub(crate) fn viewable(name: &str) -> bool {
 /// `rest_get_route_for_post_type_items()`: the route of a post type shown
 /// in REST.
 pub(crate) fn items_route(name: &str) -> Option<String> {
-    post_type(name).map(own_items_route)
+    post_type(name).map(|fields| own_items_route(false, name, fields))
 }
 
 /// [`items_route`] of a post type of the request's registrations: core's
 /// or an extension's shown in REST.
 pub(crate) fn items_route_of(context: &Context, name: &str) -> Option<String> {
-    context.catalog().post_type(name).map(own_items_route)
+    let fields = context.catalog().post_type(name);
+    fields.map(|fields| own_items_route(false, name, fields))
 }
 
 /// The `edit_posts` capability of a post type shown in REST.
@@ -240,7 +241,7 @@ fn prepare(context: &Context, params: &Params, fields: &Value) -> Response {
     let mut response = Response::new(Value::Array(data), 200);
     if links_wanted(&wanted) {
         response.add_link("collection", context.rest_url("/wp/v2/types"));
-        let items = own_items_route(fields);
+        let items = own_items_route(false, &fields_name(fields), fields);
         response.add_link("https://api.w.org/items", context.rest_url(&items));
     }
     response

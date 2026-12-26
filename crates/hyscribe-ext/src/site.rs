@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyscribe_model::image_steps::Step;
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Value, lookup};
 use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, CoreIndex, Shown, Unanswered};
 use wasmtime::component::{ComponentType, Lift, Lower};
 
@@ -61,7 +61,33 @@ pub struct OwnType {
     /// The taxonomies whose `$object_type` names it.
     pub taxonomies: Vec<OwnTaxonomy>,
     /// The post statuses the extension registered, which its posts may have.
-    pub statuses: Vec<String>,
+    pub statuses: Vec<OwnStatus>,
+}
+
+/// A post status an extension registered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnStatus {
+    /// `$post_status`.
+    pub name: String,
+    /// Its `public` argument, which a new post's GUID follows.
+    pub public: bool,
+    /// Whether a query of `any` status reads it: not `exclude_from_search`.
+    pub searched: bool,
+}
+
+impl OwnStatus {
+    /// `register_post_status( $name, $args )`, with its defaults: a status
+    /// without `public` is internal, so left out of searches.
+    pub(crate) fn registered((name, args): &(String, Value)) -> OwnStatus {
+        let entries = args.as_array().unwrap_or_default();
+        let given = |key| lookup(entries, key).map(|value| !value.is_empty());
+        let public = given("public");
+        OwnStatus {
+            name: name.clone(),
+            public: public == Some(true),
+            searched: !given("exclude_from_search").unwrap_or(public.is_none()),
+        }
+    }
 }
 
 /// A taxonomy the calling extension registered, as its term writes read it.
@@ -596,10 +622,11 @@ pub trait Site: Send + Sync {
     fn shown_users(&self) -> Result<Shown, String>;
     /// Whether a post type is public, so any extension may read it.
     fn public_post_type(&self, post_type: &str) -> bool;
-    /// `new WP_Query( $args )`; its post types are checked already. Its
-    /// statements run in `time` together, past which the query fails, never
-    /// answers a part of the posts.
-    fn query(&self, args: &Value, time: Duration) -> Result<Found, String>;
+    /// `new WP_Query( $args )`, `statuses` those the extensions registered;
+    /// its post types are checked already. Its statements run in `time`
+    /// together, past which the query fails, never answers a part of the
+    /// posts.
+    fn query(&self, args: &Value, statuses: &[OwnStatus], time: Duration) -> Result<Found, String>;
     /// `get_post( $id )`.
     fn post(&self, id: u64) -> Result<Option<Post>, String>;
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a

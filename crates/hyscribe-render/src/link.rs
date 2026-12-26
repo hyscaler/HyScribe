@@ -3,8 +3,8 @@
 //! `get_permalink()` and the other links WordPress builds, with plain
 //! permalinks, the default install's setting.
 
-use hyscribe_model::{Post, Term};
-use hyscribe_phpser::{Value, absint};
+use hyscribe_model::{Post, Term, hooks};
+use hyscribe_phpser::{Key, Value, absint};
 
 use crate::permalinks::Permalinks;
 use crate::site::{Archive, Request, Taxonomy};
@@ -51,6 +51,32 @@ pub fn rest_links(
     (rest_url(home, links, "/"), route)
 }
 
+/// `rest_route_for_post_type_items` or, of a taxonomy, its
+/// `rest_route_for_taxonomy_items` over the route of the items of `name`. A
+/// callback is handed the type or taxonomy with its `name` alone.
+pub fn items_route(taxonomy: bool, name: &str, route: String) -> String {
+    let hook = if taxonomy {
+        "rest_route_for_taxonomy_items"
+    } else {
+        "rest_route_for_post_type_items"
+    };
+    if !hooks::has_filter(hook) {
+        return route;
+    }
+    let name = Value::String(name.as_bytes().to_vec());
+    let object = Value::Array(vec![(Key::String(b"name".to_vec()), name)]);
+    hooks::apply_filters(hook, route, &[&object])
+}
+
+/// `rest_get_route_for_post()` and `rest_get_route_for_term()` below the
+/// route of the items: none where that is empty.
+pub fn item_route(items: &str, id: impl std::fmt::Display) -> String {
+    match items {
+        "" => String::new(),
+        items => format!("{items}/{id}"),
+    }
+}
+
 /// `rest_get_queried_resource_route()`: the route of a singular request's
 /// post, of a category or tag archive's term, or of an author archive's
 /// user, by `get_queried_object_id()`. Post formats have none.
@@ -62,13 +88,20 @@ fn queried_resource_route(request: &Request) -> Option<String> {
             "attachment" => "media",
             _ => return None,
         };
-        return Some(format!("/wp/v2/{base}/{}", post.id));
+        let items = items_route(false, &post.post_type, format!("/wp/v2/{base}"));
+        return Some(item_route(&items, post.id)).filter(|route| !route.is_empty());
     }
+    let of_term = |taxonomy: &str, route: &str, id: u64| {
+        let items = items_route(true, taxonomy, route.to_string());
+        Some(item_route(&items, id)).filter(|route| !route.is_empty())
+    };
     match &request.archive {
         Some(Archive::Term(Taxonomy::Category, Some(term))) => {
-            Some(format!("/wp/v2/categories/{}", term.id))
+            of_term("category", "/wp/v2/categories", term.id)
         }
-        Some(Archive::Term(Taxonomy::Tag, Some(term))) => Some(format!("/wp/v2/tags/{}", term.id)),
+        Some(Archive::Term(Taxonomy::Tag, Some(term))) => {
+            of_term("post_tag", "/wp/v2/tags", term.id)
+        }
         Some(Archive::Author(id, _)) => Some(format!("/wp/v2/users/{id}")),
         _ => None,
     }

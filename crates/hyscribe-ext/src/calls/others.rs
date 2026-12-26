@@ -12,9 +12,9 @@ use hyscribe_phpser::{Key, Value, lookup};
 
 use hyscribe_sqlcheck::{plain_name, secret_user_meta};
 
-use super::{OwnType, SdkError, Site, State, denied, failed, own_taxonomy_of, postarr, wrote};
-use crate::extension::Registrations;
+use super::{OwnStatus, OwnType, SdkError, Site, State, denied, failed, postarr, wrote};
 use crate::grants::plain_key;
+use crate::resolved::Resolved;
 use crate::{NewPost, ObjectKind, OtherPost};
 
 /// The statuses a post is inserted with for a person.
@@ -99,35 +99,19 @@ fn type_cap(registered: Option<&OwnType>, post_type: &str, key: &str) -> String 
     }
 }
 
-/// The type `name` of another extension, with the taxonomies and statuses
-/// it registered for it, among what the extensions registered. An extension's
-/// own types are never named in `other_posts`, so none is found here.
-pub(super) fn registered_in<'a>(
-    others: impl Iterator<Item = &'a Registrations>,
+/// The type `name` of another extension, with the taxonomies registered for
+/// it and the statuses extensions registered. An extension's own types are
+/// never named in `other_posts`, so none is found here.
+pub(super) fn registered_in(
+    resolved: &Resolved,
+    statuses: Vec<OwnStatus>,
     name: &str,
 ) -> Result<Option<OwnType>, SdkError> {
     if name == "post" || name == "page" {
         return Ok(None);
     }
-    for registered in others {
-        let Some((_, args)) = registered.post_types.iter().find(|(own, _)| own == name) else {
-            continue;
-        };
-        let taxonomies = registered.taxonomies.iter();
-        let taxonomies =
-            taxonomies.filter(|taxonomy| taxonomy.object_types.iter().any(|t| t == name));
-        return Ok(Some(OwnType {
-            name: name.to_string(),
-            args: args.clone(),
-            taxonomies: taxonomies.map(own_taxonomy_of).collect(),
-            statuses: registered
-                .post_statuses
-                .iter()
-                .map(|(status, _)| status.clone())
-                .collect(),
-        }));
-    }
-    Err(SdkError::Invalid(
+    let found = resolved.own_type(name, statuses);
+    found.map(Some).ok_or(SdkError::Invalid(
         "a post type of WordPress or of another extension".into(),
     ))
 }
@@ -251,12 +235,7 @@ pub(super) fn insert(
     let site = site.as_ref();
     state.grants.other_post(post_type).map_err(denied)?;
     person(state, site)?;
-    let all = shared
-        .extensions
-        .list
-        .iter()
-        .map(|extension| &extension.registered);
-    let registered = registered_in(all, post_type)?;
+    let registered = registered_in(&shared.resolved(), shared.statuses(), post_type)?;
     insert_for(state, site, registered, postarr_value, post_type)
 }
 

@@ -33,7 +33,9 @@ use crate::posts::{
     Context, PostArgs, stick_post, wp_delete_post, wp_insert_post, wp_publish_post,
 };
 use crate::posts::{
-    wp_after_insert_post, wp_trash_post, wp_untrash_post, wp_update_post, wp_update_post_quietly,
+    PostType, wp_after_insert_post, wp_insert_attachment, wp_insert_post_data,
+    wp_insert_registered_post, wp_trash_post, wp_untrash_post, wp_update_post,
+    wp_update_post_quietly,
 };
 use crate::terms::{
     Taxonomy, TermArgs, TermList, wp_delete_term, wp_insert_term, wp_set_post_terms, wp_update_term,
@@ -57,10 +59,19 @@ fn save_action(hook: &str) -> bool {
         "trashed_post",
         "untrash_post",
         "untrashed_post",
+        "pre_untrash_post",
+        "wp_untrash_post_status",
+        "wp_insert_attachment_data",
         "clean_post_cache",
         "created_term",
         "edited_term",
         "delete_term",
+        "edit_terms",
+        "edited_terms",
+        "edit_term_taxonomy",
+        "edited_term_taxonomy",
+        "update_term_count",
+        "update_post_term_count_statuses",
         "set_object_terms",
         "user_register",
         "profile_update",
@@ -139,22 +150,59 @@ fn save_action(hook: &str) -> bool {
     FIXED.contains(&hook) || meta || typed || moved || termed
 }
 
-/// Records the save actions and `preprocess_comment` fired, each with its
-/// arguments as JSON, and answers the filter with the golden's changes when
-/// told to.
+/// Records the save actions and filters fired, each with its arguments as
+/// JSON, and answers `preprocess_comment` with the golden's changes when told
+/// to, and the filter of a case that has an answer of its own with it.
 #[derive(Default)]
-struct Recorder(Mutex<Vec<String>>, bool);
+struct Recorder(Mutex<Vec<String>>, bool, Option<(&'static str, Value)>);
+
+/// What the case `name` answers a filter with.
+fn case_answer(name: &str) -> Option<(&'static str, Value)> {
+    let list = |statuses: &[&str]| {
+        let statuses = statuses.iter().zip(0..);
+        Value::Array(
+            statuses
+                .map(|(status, n)| (Key::Int(n), text_value(status)))
+                .collect(),
+        )
+    };
+    let counted = "update_post_term_count_statuses";
+    match name {
+        "post-untrash-refused" => Some(("pre_untrash_post", Value::Bool(false))),
+        "post-untrash-pending" => Some(("wp_untrash_post_status", text_value("pending"))),
+        "post-counted-private" => Some((counted, list(&["publish", "private"]))),
+        "post-counted-draft" => Some((counted, list(&["pending"]))),
+        "post-counted-none" => Some((counted, list(&[]))),
+        _ => None,
+    }
+}
+
+/// `args` as the golden is compared: an attachment's row and whether it is
+/// an update, as `$postarr` carries more of PHP's here.
+fn compared(hook: &str, mut args: Vec<Value>) -> Vec<Value> {
+    if hook == "wp_insert_attachment_data" {
+        args.drain(1..3);
+        if let Some(Value::Array(row)) = args.first_mut() {
+            row[0].1 = Value::Int(row[0].1.to_int());
+        }
+    }
+    args
+}
 
 impl Dispatch for Recorder {
     fn attached(&self, hook: &str) -> bool {
         save_action(hook)
     }
 
-    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
         // The commenter's IP address reaches the callbacks of an extension
         // with `[comments] client`; the golden is what the others are given.
-        let given = crate::actions::withheld(value.clone(), false);
-        self.action(hook, &[given]);
+        let given = std::iter::once(&value).chain(args);
+        let given = given.map(|arg| crate::actions::withheld(arg.clone(), false));
+        self.action(hook, &compared(hook, given.collect()));
+        if let Some((_, answer)) = self.2.as_ref().filter(|(on, _)| *on == hook) {
+            return answer.clone();
+        }
         let Value::Array(mut data) = value else {
             return value;
         };
@@ -214,11 +262,11 @@ fn withheld(line: &str) -> String {
         return String::new();
     };
     // `WP_Internal_Pointers` is a callback of the admin's own, which this
-    // write does not run.
-    if json.contains("dismissed_wp_pointers") {
+    // write does not run, and `_ext_saved` one of the plugin's.
+    if json.contains("dismissed_wp_pointers") || json.contains("\"_ext_saved\"") {
         return String::new();
     }
-    format!("{case}\t{hook}\t{}", json_list(args))
+    format!("{case}\t{hook}\t{}", json_list(compared(hook, args)))
 }
 
 /// Arguments as the JSON list the golden keeps.
@@ -307,6 +355,22 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
         "user-insert-update" | "user-delete" | "user-delete-reassign" => {
             wp_insert_user(write, &oracle_user()).await.unwrap()
         }
+        "post-untrash" | "post-untrash-undo" | "post-untrash-refused" | "post-untrash-pending" => {
+            u64::from(wp_trash_post(write, ctx, 1).await.unwrap())
+        }
+        "post-counted-draft" => wp_insert_post(write, ctx, draft()).await.unwrap(),
+        "attachment-update" | "attachment-untrash" => {
+            let id = wp_insert_attachment(write, ctx, picture(), "picture.jpg");
+            let id = id.await.unwrap();
+            if name == "attachment-untrash" {
+                assert!(wp_trash_post(write, ctx, id).await.unwrap());
+            }
+            id
+        }
+        "type-shown-status-pretty" | "type-hidden-status" => {
+            let pretty = write.update_option("permalink_structure", b"/%postname%/");
+            pretty.await.unwrap()
+        }
         "page-untrash" => u64::from(wp_trash_post(write, ctx, 2).await.unwrap()),
         "post-delete-trashed" => u64::from(wp_trash_post(write, ctx, 1).await.unwrap()),
         "meta-update" | "meta-update-previous" | "meta-delete" => {
@@ -384,6 +448,16 @@ fn draft() -> PostArgs {
     }
 }
 
+/// The attachment the cases insert.
+fn picture() -> PostArgs {
+    PostArgs {
+        title: b"Picture".to_vec(),
+        content: b"Text".to_vec(),
+        mime_type: "image/jpeg".into(),
+        ..PostArgs::default()
+    }
+}
+
 /// A case's action, with `recorder` on the save actions.
 async fn act(
     name: &str,
@@ -452,6 +526,58 @@ async fn act(
                 wp_update_post(write, ctx, state, &change).await.map(drop)
             }
             "page-trash" => wp_trash_post(write, ctx, 2).await.map(drop),
+            "post-untrash" | "post-untrash-pending" => {
+                assert!(wp_untrash_post(write, ctx, 1, false).await.map_err(boxed)?);
+                Ok(())
+            }
+            "post-untrash-refused" => {
+                assert!(!wp_untrash_post(write, ctx, 1, false).await.map_err(boxed)?);
+                Ok(())
+            }
+            "post-untrash-undo" => wp_untrash_post(write, ctx, 1, true).await.map(drop),
+            "post-counted-private" => {
+                let change = |args: &mut PostArgs| args.status = "private".into();
+                wp_update_post(write, ctx, 1, &change).await.map(drop)
+            }
+            "post-counted-draft" => {
+                let change = |args: &mut PostArgs| args.status = "pending".into();
+                wp_update_post(write, ctx, state, &change).await.map(drop)
+            }
+            "post-counted-none" => {
+                let alpha = TermList::Text(b"alpha");
+                let set = wp_set_post_terms(write, 1, alpha, Taxonomy::PostTag, false);
+                return set.await.map(drop).map_err(boxed);
+            }
+            "attachment-insert" => {
+                let inserted = wp_insert_attachment(write, ctx, picture(), "picture.jpg");
+                inserted.await.map(drop)
+            }
+            "attachment-update" => {
+                let change = |args: &mut PostArgs| args.title = b"Changed".to_vec();
+                wp_update_post(write, ctx, state, &change).await.map(drop)
+            }
+            "attachment-untrash" => wp_untrash_post(write, ctx, state, false).await.map(drop),
+            "type-shown-status" | "type-shown-status-pretty" | "type-hidden-status" => {
+                let args = hyscribe_phpser::json_decode(br#"{"public":true}"#).unwrap();
+                let own = PostType::registered("ext_item", &args).map_err(boxed)?;
+                let status = vec!["ext_shown".to_string()];
+                let shown = match name {
+                    "type-hidden-status" => Vec::new(),
+                    _ => status.clone(),
+                };
+                let own = own.with_statuses(status).with_public_statuses(shown);
+                let item = PostArgs {
+                    title: b"Item".to_vec(),
+                    status: "ext_shown".into(),
+                    post_type: "ext_item".into(),
+                    ..PostArgs::default()
+                };
+                let prepared = wp_insert_post_data(write, ctx, item, &own);
+                let prepared = prepared.await.map_err(boxed)?;
+                wp_insert_registered_post(write, ctx, prepared, &[])
+                    .await
+                    .map(drop)
+            }
             "page-untrash" => wp_untrash_post(write, ctx, 2, false).await.map(drop),
             "page-delete" => wp_delete_post(write, ctx, 2, true).await.map(drop),
             "page-delete-children" => wp_delete_post(write, ctx, 2, true).await.map(drop),
@@ -797,7 +923,7 @@ async fn save_actions_fail_at_each_step() {
             let mut write = writer.begin().await.unwrap();
             let state = setup(name, &mut write, &ctx).await;
             write.fail_after(budget);
-            let recorder = Arc::new(Recorder::default());
+            let recorder = Arc::new(Recorder(Mutex::default(), false, case_answer(name)));
             match act(name, &mut write, (&ctx, state), &recorder).await {
                 Ok(()) => break,
                 Err(err) => {
@@ -826,7 +952,11 @@ async fn writes_fire_php_s_save_actions() {
         number_from(&db, 1000).await;
         let ctx = admin();
         let start = ctx.now;
-        let recorder = Arc::new(Recorder(Mutex::default(), name == "comment-preprocess"));
+        let recorder = Arc::new(Recorder(
+            Mutex::default(),
+            name == "comment-preprocess",
+            case_answer(name),
+        ));
         let mut write = writer.begin().await.unwrap();
         let state = setup(name, &mut write, &ctx).await;
         act(name, &mut write, (&ctx, state), &recorder)

@@ -13,7 +13,7 @@ use crate::options::{
 };
 
 use super::{Context, Error, Kind, PostType, Result, fired, hooks, site, update};
-use crate::terms::{Registered, TermRef, wp_remove_object_terms};
+use crate::terms::{Registered, Taxonomy, TermRef, wp_remove_object_terms};
 use crate::{actions, cron};
 
 const TRASH_STATUS: &str = "_wp_trash_meta_status";
@@ -174,6 +174,41 @@ fn status_action(write: &mut Write<'_>, hook: &str, id: u64, previous: &Value) {
     actions::do_action(write, hook, args);
 }
 
+/// The filter that may stop a post's restoring.
+const PRE_UNTRASH: &str = "pre_untrash_post";
+
+/// The filter of the status a post is restored with.
+const UNTRASH_STATUS: &str = "wp_untrash_post_status";
+
+/// The statuses core's posts are restored with where an extension answers.
+const RESTORED: [&str; 5] = ["draft", "pending", "private", "publish", "future"];
+
+/// The status post `id` is restored with, `status` unless `previous` asks
+/// for the one it was `trashed` from, as [`UNTRASH_STATUS`] leaves it where
+/// its answer is `served`.
+fn untrash_status(
+    write: &mut Write<'_>,
+    (id, status): (u64, &str),
+    (previous, trashed): (bool, &[u8]),
+    served: impl Fn(&str) -> bool,
+) -> String {
+    let undone = Value::String(trashed.to_vec());
+    let kept = match previous {
+        true => String::from_utf8_lossy(trashed).into_owned(),
+        false => status.to_string(),
+    };
+    if !actions::fired(UNTRASH_STATUS) {
+        return kept;
+    }
+    let args = vec![Value::Int(id.cast_signed()), undone.clone()];
+    // The screen adds its callback as it runs, so after an extension's of 10.
+    let core = previous.then_some((11, undone));
+    let given = Value::String(status.as_bytes().to_vec());
+    let answer = actions::apply_filters_around(write, UNTRASH_STATUS, given, args, core);
+    let answer = String::from_utf8_lossy(&answer.to_php_string()).into_owned();
+    if served(&answer) { answer } else { kept }
+}
+
 /// `wp_untrash_post( $id )`: whether the post left the trash, as a draft,
 /// or with the status it was trashed from when `previous`, as the
 /// trashed notice's Undo asks (`wp_untrash_post_set_previous_status()`).
@@ -214,12 +249,21 @@ pub(super) async fn untrash(
     let stored = get_metadata(write, Meta::Post, id, TRASH_STATUS).await?;
     let stored = stored.first().map(Value::to_php_string).unwrap_or_default();
     let trashed_from = Value::String(stored.clone());
+    if actions::fired(PRE_UNTRASH) {
+        let asked = vec![fired::get_post(write, id).await?, trashed_from.clone()];
+        let check = actions::apply_filters(write, PRE_UNTRASH, Value::Null, asked);
+        if check != Value::Null {
+            return Ok(!check.is_empty());
+        }
+    }
     status_action(write, "untrash_post", id, &trashed_from);
-    let status = if previous {
-        String::from_utf8_lossy(&stored).into_owned()
-    } else {
-        "draft".to_string()
+    let attachment = post.post_type == "attachment";
+    let served = |status: &str| match registered {
+        Some(own) => own.serves(status),
+        None => RESTORED.contains(&status) || attachment && status == "inherit",
     };
+    let status = if attachment { "inherit" } else { "draft" };
+    let status = untrash_status(write, (id, status), (previous, &stored), served);
     delete_post_meta(write, id, TRASH_STATUS).await?;
     delete_post_meta(write, id, TRASH_TIME).await?;
     let restored = |args: &mut super::PostArgs| args.status.clone_from(&status);
@@ -626,7 +670,7 @@ pub async fn wp_delete_attachment(
     let files = attachment_files(&file, &meta, &backups)?;
     // delete_attachment: _delete_attachment_theme_mod().
     delete_attachment_theme_mod(write, id, (&file, &post.guid)).await?;
-    site::delete_object_terms(write, id, &["category", "post_tag"]).await?;
+    site::delete_object_terms(write, id, &[Taxonomy::Category, Taxonomy::PostTag]).await?;
     let thumbnail = Value::String(id.to_string().into_bytes());
     delete_metadata(write, Meta::Post, 0, "_thumbnail_id", &thumbnail, true).await?;
     // `_wp_delete_edit_root_attachment_id()`, on `delete_attachment`.

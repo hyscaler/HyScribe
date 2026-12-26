@@ -58,7 +58,7 @@ async fn stored(sql: &'static str, id: u64) -> String {
 }
 
 /// [`fresh`] with a list's `state`, its statements before `-- cleanup`.
-async fn fresh_with(state: &str) {
+pub(super) async fn fresh_with(state: &str) {
     load_default_install(&saves()).await.unwrap();
     let mut conn = saves_conn().await;
     let users = include_str!("../../../../../reference/rest/users.sql");
@@ -67,6 +67,22 @@ async fn fresh_with(state: &str) {
         .execute(&mut conn)
         .await
         .unwrap();
+}
+
+/// The rows of the global styles post 4 and its term, of the site editor's
+/// saves.
+pub(super) fn styles_rows() -> Vec<&'static str> {
+    let edits = include_str!("../../../../../reference/site-edits/content.sql");
+    let rows = [
+        "`wp_posts` VALUES (4,",
+        "`wp_terms` VALUES (2,",
+        "`wp_term_taxonomy` VALUES (2,",
+        "`wp_term_relationships` VALUES (4,",
+    ];
+    let of_styles = |line: &&str| rows.iter().any(|start| line.contains(start));
+    let styles: Vec<_> = edits.lines().filter(of_styles).collect();
+    assert_eq!(styles.len(), 4);
+    styles
 }
 
 /// [`fresh_with`] over the Theme Test Data of `dump`.
@@ -1317,6 +1333,20 @@ async fn own_terms_are_php_s() {
     let over = (None, constants, Some(plugins.path()));
     let answered = answers_from(golden, state, &[], over).await;
     assert_eq!(answered, (6 * 96, 0));
+}
+
+/// Types and taxonomies the test extension registers twice, past the filters
+/// of their arguments and of the routes of their items, answer as PHP's
+/// (`reference/rest/own-again.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn own_types_registered_again_are_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-again.tsv");
+    let state = include_str!("../../../../../reference/rest/own-again.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 35, 0));
 }
 
 /// What the editor of an extension's types asks before it opens, as
@@ -3920,21 +3950,7 @@ async fn site_editor_saves_leave_php_s_rows() {
     let edits = include_str!("../../../../../reference/site-edits/content.sql");
     fresh_with(edits).await;
     let php = site_rows().await;
-    let styles: Vec<String> = edits
-        .lines()
-        .filter(|line| {
-            [
-                "`wp_posts` VALUES (4,",
-                "`wp_terms` VALUES (2,",
-                "`wp_term_taxonomy` VALUES (2,",
-                "`wp_term_relationships` VALUES (4,",
-            ]
-            .iter()
-            .any(|start| line.contains(start))
-        })
-        .map(String::from)
-        .collect();
-    assert_eq!(styles.len(), 4);
+    let styles = styles_rows();
     // The global styles post as the site editor's first view writes it.
     let first = r#"UPDATE wp_posts SET post_content = '{"version":3,"isGlobalStylesUserThemeJSON":true}' WHERE ID = 4;"#;
     fresh_with(&[styles.join("\n").as_str(), first].join("\n")).await;

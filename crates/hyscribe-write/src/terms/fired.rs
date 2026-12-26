@@ -48,6 +48,37 @@ pub(super) fn wp_term(row: &TermRow, taxonomy: TaxonomyRef<'_>) -> Value {
     }
 }
 
+/// `get_taxonomy()` as the count's filter hands it on: a `WP_Taxonomy` with
+/// its name, its object types and whether it is hierarchical.
+pub(super) fn wp_taxonomy(taxonomy: TaxonomyRef<'_>) -> Value {
+    let types = taxonomy.counted().into_iter().zip(0..);
+    let types = types.map(|(name, n)| (Key::Int(n), text(name.as_bytes())));
+    let properties = [
+        ("name", text(taxonomy.name().as_bytes())),
+        ("object_type", Value::Array(types.collect())),
+        ("hierarchical", Value::Bool(taxonomy.hierarchical())),
+    ];
+    let properties = properties.map(|(name, value)| (Key::String(name.into()), value));
+    Value::Object {
+        class: b"WP_Taxonomy".to_vec(),
+        properties: properties.into(),
+    }
+}
+
+/// The action of a term's row `$hook( $id, $taxonomy, $args )`.
+pub(super) async fn row<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    hook: &str,
+    id: u64,
+    taxonomy: TaxonomyRef<'_>,
+    args: &Value,
+) {
+    if fired(hook) {
+        let args = vec![int(id), text(taxonomy.name().as_bytes()), args.clone()];
+        fire(steps, hook, args).await;
+    }
+}
+
 /// `wp_insert_term()`'s `$args` as its actions see them: the defaults,
 /// the name and taxonomy, sanitized for the database.
 pub(super) fn inserted_args(

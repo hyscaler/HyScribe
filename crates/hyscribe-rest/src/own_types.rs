@@ -4,6 +4,7 @@
 //! `WP_Post_Type`, `WP_Taxonomy` and their REST controllers expose them.
 
 use hyscribe_phpser::{Key, Value, lookup};
+use hyscribe_render::link;
 
 use crate::response::{list, object, text};
 use crate::{Context, Registered, Site};
@@ -242,9 +243,15 @@ fn strings(value: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
+/// The name of a type or taxonomy shown as `fields`.
+pub(crate) fn fields_name(fields: &Value) -> String {
+    let slug = fields.get_str("slug").map(Value::to_php_string);
+    String::from_utf8_lossy(&slug.unwrap_or_default()).into_owned()
+}
+
 /// `rest_get_route_for_post_type_items()` and
-/// `rest_get_route_for_taxonomy_items()`, without their filters.
-pub(crate) fn items_route(fields: &Value) -> String {
+/// `rest_get_route_for_taxonomy_items()` of `name`, registered as `fields`.
+pub(crate) fn items_route(taxonomy: bool, name: &str, fields: &Value) -> String {
     let namespace = fields
         .get_str("rest_namespace")
         .filter(|value| !value.is_empty())
@@ -254,11 +261,12 @@ pub(crate) fn items_route(fields: &Value) -> String {
         .get_str("rest_base")
         .map(Value::to_php_string)
         .unwrap_or_default();
-    format!(
+    let route = format!(
         "/{}/{}",
         String::from_utf8_lossy(&namespace),
         String::from_utf8_lossy(&base)
-    )
+    );
+    link::items_route(taxonomy, name, route)
 }
 
 fn post_type(name: &str, args: &Value) -> Value {

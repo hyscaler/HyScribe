@@ -22,8 +22,8 @@ use hyscribe_ext::sql::{
 };
 use hyscribe_ext::{
     Asset, AssetKind, Begun, Caps, DateCall, Found, Grants, Incoming, Kept, KeptCall, Message,
-    NewPost, NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Post, Removal, Report, Request,
-    SignedOn, Superglobals, TermCall, Termed, Unkept, Unmade, UploadAsk,
+    NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Post, Removal, Report,
+    Request, SignedOn, Superglobals, TermCall, Termed, Unkept, Unmade, UploadAsk,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -1120,7 +1120,12 @@ fn meta_input(postarr: &Value) -> Vec<(String, Value)> {
 pub(crate) fn write_type(own: &OwnType) -> Result<PostType, hyscribe_write::Error> {
     let post_type = PostType::registered(&own.name, &own.args)?;
     let post_type = post_type.with_taxonomies(own.taxonomies.iter().map(registered).collect());
-    Ok(post_type.with_statuses(own.statuses.clone()))
+    let names = |statuses: &mut dyn Iterator<Item = &OwnStatus>| -> Vec<String> {
+        statuses.map(|status| status.name.clone()).collect()
+    };
+    let shown = names(&mut own.statuses.iter().filter(|status| status.public));
+    let post_type = post_type.with_statuses(names(&mut own.statuses.iter()));
+    Ok(post_type.with_public_statuses(shown))
 }
 
 /// The names of a post's meta its custom fields screen shows (the ones not
@@ -1812,7 +1817,12 @@ impl hyscribe_ext::Site for Live {
     }
 
     /// `new WP_Query( $args )`, which queries nothing for empty arguments.
-    fn query(&self, args: &Value, time: std::time::Duration) -> Result<Found, String> {
+    fn query(
+        &self,
+        args: &Value,
+        statuses: &[OwnStatus],
+        time: std::time::Duration,
+    ) -> Result<Found, String> {
         if args.is_empty() {
             return Ok(Found::default());
         }
@@ -1821,6 +1831,7 @@ impl hyscribe_ext::Site for Live {
             user: self.4.user(),
             private_posts: self.4.can("read_private_posts", &[]),
             private_pages: self.4.can("read_private_pages", &[]),
+            statuses: statuses.to_vec(),
         };
         let args = args.clone();
         let own = self.2.site_handle().ok().map(|(site, _)| site);

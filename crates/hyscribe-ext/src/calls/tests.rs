@@ -193,7 +193,8 @@ fn types_are_bounded_and_registered_again_in_place() {
     assert_eq!(kind(state, "t3", r#"{"public":true}"#), Ok(()));
     let registered = &state.registered;
     assert_eq!(registered.post_types.len(), 64);
-    assert_eq!(registered.order.len(), 64);
+    // Registered again, it is one more in the order.
+    assert_eq!(registered.order.len(), 65);
     assert_eq!(registered.post_types[3].0, "t3");
     assert_eq!(
         json_encode(&registered.post_types[3].1),
@@ -213,7 +214,7 @@ fn types_are_bounded_and_registered_again_in_place() {
     let registered = &state.registered;
     assert_eq!(registered.taxonomies.len(), 1024);
     assert_eq!(registered.taxonomies[1023].name, "t1023");
-    assert_eq!(registered.order.len(), 1088);
+    assert_eq!(registered.order.len(), 65 + 1025);
     assert_eq!(registered.taxonomies[5].name, "t5");
     assert_eq!(
         json_encode(&registered.taxonomies[5].args),
@@ -2093,7 +2094,7 @@ fn taxonomies_whose_term_writes_are_ported() {
     );
     assert_eq!(
         ported(&taxonomy(vec![]), (&["ext_note"], &[])),
-        unported("a taxonomy of post types the extension did not register")
+        unported("a taxonomy of post types no extension registered")
     );
 }
 
@@ -4566,43 +4567,29 @@ fn the_custom_fields_of_an_editable_post_are_read() {
     );
 }
 
-/// A type another extension registered is found with its taxonomies and
-/// statuses; WordPress's own and unknown ones are not.
+/// A type another extension registered is found with the statuses given;
+/// WordPress's own and unknown ones are not.
 #[test]
 fn a_type_of_another_extension_is_found() {
-    use crate::extension::{Registrations, Taxonomy};
-    let mut other = Registrations::default();
-    other
-        .post_types
-        .push(("product".into(), Value::Array(Vec::new())));
-    other.taxonomies.push(Taxonomy {
-        name: "brand".into(),
-        object_types: vec!["product".into()],
-        args: Value::Array(Vec::new()),
-    });
-    other.taxonomies.push(Taxonomy {
-        name: "tag".into(),
-        object_types: vec!["review".into()],
-        args: Value::Array(Vec::new()),
-    });
-    other
-        .post_statuses
-        .push(("on_hold".into(), Value::Array(Vec::new())));
-    let empty = Registrations::default();
-    let both = [&empty, &other];
-    assert_eq!(others::registered_in(both.into_iter(), "post"), Ok(None));
-    assert_eq!(others::registered_in(both.into_iter(), "page"), Ok(None));
-    let found = others::registered_in(both.into_iter(), "product")
-        .unwrap()
-        .unwrap();
-    assert_eq!(found.name, "product");
-    let brands: Vec<&str> = found.taxonomies.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(brands, ["brand"]);
-    assert_eq!(found.statuses, ["on_hold"]);
-    assert!(matches!(
-        others::registered_in(both.into_iter(), "review"),
-        Err(SdkError::Invalid(_))
-    ));
+    let loaded = crate::tests::load(&["ext"], crate::Limits::default()).unwrap();
+    let request = loaded.request(&crate::tests::TestSite::new());
+    let resolved = request.0.resolved();
+    let statuses = || {
+        vec![crate::OwnStatus {
+            name: "on_hold".into(),
+            public: false,
+            searched: false,
+        }]
+    };
+    let find = |name| others::registered_in(&resolved, statuses(), name);
+    assert_eq!(find("post"), Ok(None));
+    assert_eq!(find("page"), Ok(None));
+    let found = find("ext_item").unwrap().unwrap();
+    assert_eq!(found.name, "ext_item");
+    let kinds: Vec<&str> = found.taxonomies.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(kinds, ["ext_kind", "ext_cat", "ext_odd"]);
+    assert_eq!(found.statuses, statuses());
+    assert!(matches!(find("review"), Err(SdkError::Invalid(_))));
 }
 
 /// A post of another extension's type is written with that type's own
@@ -4623,7 +4610,11 @@ fn a_post_of_a_registered_type_is_written_for_the_person() {
         name: "product".into(),
         args: Value::Array(Vec::new()),
         taxonomies: Vec::new(),
-        statuses: vec!["on_hold".into()],
+        statuses: vec![crate::OwnStatus {
+            name: "on_hold".into(),
+            public: false,
+            searched: false,
+        }],
     };
     let insert = |postarr: &str| {
         let postarr = json(postarr).unwrap();
@@ -5273,6 +5264,25 @@ fn post_type_support_is_for_the_extension_s_own_types() {
         call(state, "book", "autosave", Change::Remove),
         invalid("autosave is removed from a type that does not support editor")
     );
+    // Registered again, a type keeps its features, and these are counted.
+    let again = |state: &mut State| {
+        let args = r#"{"supports":["author"]}"#;
+        register_post_type(state, ("book".into(), args.into()))
+    };
+    assert_eq!(again(state), Ok(()));
+    let args = &state.registered.post_types[0].1;
+    let kept = lookup(args.as_array().unwrap(), "supports").unwrap();
+    let kept = kept.as_array().unwrap().iter();
+    let kept: Vec<_> = kept.map(|(_, name)| name.to_php_string()).collect();
+    assert!(kept.contains(&b"excerpt".to_vec()) && kept.contains(&b"author".to_vec()));
+    while state.registered.again < MAX_AGAIN {
+        assert_eq!(again(state), Ok(()));
+    }
+    let past = invalid(
+        "an extension registers types and taxonomies again, and changes features, at most 256 times",
+    );
+    assert_eq!(again(state), past);
+    assert_eq!(call(state, "book", "title", Change::Add), past);
     // Not the type of another, nor core's.
     let other = call(state, "magazine", "title", Change::Remove);
     assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");

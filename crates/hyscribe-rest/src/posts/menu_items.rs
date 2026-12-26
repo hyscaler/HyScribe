@@ -7,6 +7,7 @@ use hyscribe_kses::strip_tags;
 use hyscribe_model::{Post, TermQuery};
 use hyscribe_phpser::{Key, Value, absint};
 use hyscribe_render::formatting::{CORE_SHORTCODE_TAGS, wptexturize};
+use hyscribe_render::link::item_route;
 use hyscribe_render::post::{admin_title, sanitize_html_class};
 use hyscribe_render::wp_trim_words;
 
@@ -251,6 +252,6 @@ fn object_link(context: &Context, item: &Item, response: &mut Response) {
     };
     let kind = String::from_utf8_lossy(&item.kind).into_owned();
     let attributes = vec![(kind.as_str(), text(ty)), ("embeddable", Value::Bool(true))];
-    let href = context.rest_url(&format!("{route}/{id}"));
+    let href = context.rest_url(&item_route(&route, id));
     response.add_link_with("https://api.w.org/menu-item-object", href, attributes);
 }

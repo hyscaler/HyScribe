@@ -7,6 +7,7 @@ use hyscribe_db::Writer;
 use hyscribe_phpser::json_decode;
 
 use super::*;
+use crate::terms::Taxonomy;
 use crate::tests::{ONE_AT_A_TIME, admin, connection, writer};
 
 fn args(json: &str) -> Value {
@@ -106,8 +107,11 @@ fn types_read_as_register_post_type_sets_them() {
     let keyed = traits(r#"{"supports":{"editor":{"a":1},"x":"title","y":"trackbacks"}}"#);
     assert_eq!((keyed.empty_refused, keyed.trackbacks), (false, true));
     for (named, taxonomies) in [
-        ("post_tag", &["post_tag"][..]),
-        (r#"category","post_tag"#, &["category", "post_tag"]),
+        ("post_tag", &[Taxonomy::PostTag][..]),
+        (
+            r#"category","post_tag"#,
+            &[Taxonomy::Category, Taxonomy::PostTag],
+        ),
         ("ext_kind", &[]),
     ] {
         let read = traits(&format!(r#"{{"taxonomies":["{named}"]}}"#));

@@ -135,20 +135,23 @@ pub(super) fn plugins(
     if files.iter().any(|file| invalid_path(file)) {
         return back("");
     }
+    let Some(runtime) = admin.site.extensions.as_deref() else {
+        return back("");
+    };
     let (listing, _) = admin.site.installed_plugins(admin.reads.now);
-    let present: Vec<(&Plugin, bool)> = files
-        .iter()
-        .filter_map(|file| {
-            let plugin = listing.iter().find(|plugin| &plugin.file == file)?;
-            let runtime = admin.site.extensions.as_deref()?;
-            let found = hyscribe_ext::installed::find(runtime.plugins(), file)?;
-            let data = hyscribe_ext::manifest::since(
-                &found.manifest.sdk,
-                hyscribe_ext::manifest::DATABASE,
-            );
-            Some((plugin, data))
-        })
-        .collect();
+    let mut present: Vec<(&Plugin, bool)> = Vec::new();
+    let mut founds = Vec::new();
+    for file in &files {
+        let plugin = listing.iter().find(|plugin| &plugin.file == file);
+        let found = hyscribe_ext::installed::find(runtime.plugins(), file);
+        // The listing is the runtime's own: a plugin in it is found.
+        if let Some((plugin, found)) = plugin.zip(found) {
+            let sdk = &found.manifest.sdk;
+            let data = hyscribe_ext::manifest::since(sdk, hyscribe_ext::manifest::DATABASE);
+            present.push((plugin, data));
+            founds.push(found);
+        }
+    }
     if present.is_empty() {
         return back("");
     }
@@ -169,8 +172,8 @@ pub(super) fn plugins(
     if !post || !password_matches(admin, &password.unwrap_or_default(), client) {
         return asking(Some(WRONG_PASSWORD));
     }
-    for (plugin, _) in &present {
-        let gone = Handle::current().block_on(delete_one(admin, install, &plugin.file));
+    for found in &founds {
+        let gone = Handle::current().block_on(delete_one(admin, install, (runtime, found)));
         if let Err(why) = gone {
             let why = esc_html(why.as_bytes());
             return asking(Some(&format!(
@@ -184,14 +187,12 @@ pub(super) fn plugins(
 
 /// The extension that stands in for `file` uninstalled, as the command does
 /// it, and removed with its kept packages.
-async fn delete_one(admin: &Admin<'_>, install: &BrowserInstall, file: &str) -> Result<(), String> {
+async fn delete_one(
+    admin: &Admin<'_>,
+    install: &BrowserInstall,
+    (runtime, found): (&hyscribe_ext::Runtime, &hyscribe_ext::installed::Installed),
+) -> Result<(), String> {
     let site = admin.site;
-    let runtime = site
-        .extensions
-        .as_deref()
-        .ok_or("no extension is running")?;
-    let found =
-        hyscribe_ext::installed::find(runtime.plugins(), file).ok_or("it is not installed")?;
     let id = found.manifest.id.clone();
     let folders = (install.home.join("plugins"), install.home.join("packages"));
     // No activation comes between this look, the uninstall and the removal.
@@ -204,7 +205,7 @@ async fn delete_one(admin: &Admin<'_>, install: &BrowserInstall, file: &str) -> 
     if hyscribe_ext::manifest::since(&found.manifest.sdk, hyscribe_ext::manifest::DATABASE) {
         let writer = site.writer.as_deref();
         let writer = writer.ok_or("shadow mode writes nothing, so its uninstall cannot run")?;
-        crate::uninstall(writer, runtime, &found, &active, site.constants)
+        crate::uninstall(writer, runtime, found, &active, site.constants)
             .await
             .map_err(|why| format!("cannot run its uninstall: {why}"))?;
         if let Some(accounts) = site.accounts.as_deref() {
@@ -309,7 +310,10 @@ async fn active_theme(site: &crate::Site) -> Result<(String, String), String> {
         let stored = stored.map_err(|err| format!("cannot read {name}: {err}"))?;
         Ok::<_, String>(String::from_utf8_lossy(&stored.unwrap_or_default()).into_owned())
     };
-    Ok((read("stylesheet").await?, read("template").await?))
+    let stylesheet = read("stylesheet").await?;
+    read("template")
+        .await
+        .map(|template| (stylesheet, template))
 }
 
 /// `wp_ajax_delete_theme()` where the site deletes with a password: the

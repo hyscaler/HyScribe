@@ -1195,6 +1195,15 @@ const FILE: &str = "hyscribe-test/hyscribe-test.php";
 /// test extension installed and approved, inactive, and a writer so that
 /// its `uninstall` can run.
 async fn deleting(setup: Setup, writer: bool, active: bool) -> Test {
+    let option = format!(
+        "UPDATE wp_options SET option_value = 'a:1:{{i:0;s:{}:\"{FILE}\";}}' WHERE option_name = 'active_plugins'",
+        FILE.len()
+    );
+    deleting_with(setup, writer, if active { &option } else { "" }).await
+}
+
+/// [`deleting`] where `sql` is run over the default install first.
+async fn deleting_with(setup: Setup, writer: bool, sql: &str) -> Test {
     let db = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
@@ -1202,14 +1211,9 @@ async fn deleting(setup: Setup, writer: bool, active: bool) -> Test {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    if active {
-        let option = format!(
-            "UPDATE wp_options SET option_value = 'a:1:{{i:0;s:{}:\"{FILE}\";}}' WHERE option_name = 'active_plugins'",
-            FILE.len()
-        );
-        hyscribe_testkit::writes::run_sql(&db, option)
-            .await
-            .unwrap();
+    if !sql.is_empty() {
+        let run = hyscribe_testkit::writes::run_sql(&db, sql.to_string());
+        run.await.unwrap();
     }
     let test = Test::over(&db.name, setup).await;
     if !writer {
@@ -2649,4 +2653,174 @@ async fn an_update_says_when_its_account_cannot_be_settled() {
         assert!(page.contains(run), "{upload}: {page}");
         assert_eq!(version_installed(&test), "0.2.0", "{upload}");
     }
+}
+
+/// A site that runs no extensions deletes no plugin, and one whose
+/// `active_plugins` is missing or holds no file names none active.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deletion_reads_the_active_plugins_as_the_command_does() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let to = "http://127.0.0.1:8081/hs-admin/plugins?plugin_status=all&paged=1&s=";
+    // No extensions run: nothing is listed, so nothing is deleted.
+    let test = deleting_with(installed, true, "").await;
+    let site = Arc::try_unwrap(test.site).ok().unwrap();
+    let test = Test {
+        site: Arc::new(crate::Site {
+            extensions: None,
+            ..site
+        }),
+        ..test
+    };
+    assert_eq!(go(&test, one).await, to);
+    assert!(test.home().join("plugins/hyscribe-test").exists());
+    // No option, or a list of no file name, leaves no plugin active.
+    for sql in [
+        "DELETE FROM wp_options WHERE option_name = 'active_plugins'",
+        "UPDATE wp_options SET option_value = 'a:1:{i:0;i:5;}' WHERE option_name = 'active_plugins'",
+    ] {
+        let test = deleting_with(installed, true, sql).await;
+        let to = location(test.delete_form(one, PASSWORD).await).await;
+        assert!(to.contains("deleted=1"), "{sql}: {to}");
+        assert!(!test.home().join("plugins/hyscribe-test").exists(), "{sql}");
+    }
+}
+
+/// A deletion that cannot be made says why and leaves the plugin: an
+/// `active_plugins` that is no list, an `uninstall` that fails, a lock that
+/// cannot be taken and a table that cannot be read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deletion_that_cannot_be_made_says_why() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let refuse = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'refuse', 'off')";
+    let no_list =
+        "UPDATE wp_options SET option_value = 's:3:\"abc\";' WHERE option_name = 'active_plugins'";
+    for (sql, lock, said) in [
+        (refuse, "", "cannot run its uninstall: its uninstall failed"),
+        (
+            no_list,
+            "",
+            "active_plugins is not a list, so no plugin can be told inactive",
+        ),
+        ("", ".activation.lock", "cannot lock "),
+        ("", ".install.lock", "cannot lock "),
+    ] {
+        let test = deleting_with(installed, true, sql).await;
+        if !lock.is_empty() {
+            let link = test.home().join("plugins").join(lock);
+            std::os::unix::fs::symlink("nowhere", link).unwrap();
+        }
+        let page = page_of(test.delete_form(one, PASSWORD).await).await;
+        let said = format!("Plugin could not be deleted due to an error: {said}");
+        assert!(page.contains(&said), "{said}\n{page}");
+        assert!(test.home().join("plugins/hyscribe-test").exists());
+    }
+    // Where its accounts are made, the extension's goes with it.
+    let root = hyscribe_config::Database {
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let test = deleting_with(installed, false, "").await;
+    let writer = hyscribe_db::Writer::open(&root, hyscribe_config::Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let accounts = writer.accounts(&root).await.unwrap();
+    let site = Arc::try_unwrap(test.site).ok().unwrap();
+    let (site, _) = site
+        .with_writer(Some(writer))
+        .with_accounts(Some(accounts))
+        .await;
+    let test = Test {
+        site: Arc::new(site),
+        ..test
+    };
+    let to = location(test.delete_form(one, PASSWORD).await).await;
+    assert!(to.contains("deleted=1"), "{to}");
+    // A table that cannot be read stops the deletion.
+    let test = deleting_with(installed, true, "").await;
+    let run = |sql: &str| hyscribe_testkit::writes::run_sql(&root, sql.to_string());
+    run("RENAME TABLE wp_options TO wp_options_gone")
+        .await
+        .unwrap();
+    let page = page_of(test.delete_form(one, PASSWORD).await).await;
+    run("RENAME TABLE wp_options_gone TO wp_options")
+        .await
+        .unwrap();
+    assert!(page.contains("cannot read active_plugins: "), "{page}");
+    assert!(test.home().join("plugins/hyscribe-test").exists());
+}
+
+/// A theme's deletion that cannot be made says why, a table that cannot be
+/// read is a server error, and the Ajax answer names what the user may not
+/// do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_deletion_that_cannot_be_made_says_why() {
+    let _saves = SAVES.lock().await;
+    let themes = Setup { theme: true, ..ON };
+    let uri = |nonce: &str| {
+        format!("/hs-admin/themes?action=delete&stylesheet=hyscribe-theme&_wpnonce={nonce}")
+    };
+    let test = deleting_with(themes, false, "").await;
+    std::os::unix::fs::symlink("nowhere", test.home().join("themes/.install.lock")).unwrap();
+    let nonce = test.nonce("delete-theme_hyscribe-theme").await;
+    let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");
+    let page = page_of(test.post_raw(&uri(&nonce), body.clone()).await).await;
+    let said = "Theme could not be deleted due to an error: cannot lock ";
+    assert!(page.contains(said), "{page}");
+    assert!(test.home().join("themes/hyscribe-theme").exists());
+    // The Ajax answers for no slug, and a slug of other characters than a slug's.
+    let updates = test.nonce("updates").await;
+    let form = "application/x-www-form-urlencoded";
+    for (slug, said) in [
+        ("", "No theme specified."),
+        ("a%21b%3F", "stylesheet=ab&amp;_wpnonce="),
+        ("a_b-c", "stylesheet=a_b-c&amp;_wpnonce="),
+    ] {
+        let body = format!("action=delete-theme&slug={slug}&_ajax_nonce={updates}");
+        let (_, json) = test
+            .post_body("/hs-admin/admin-ajax", form, body.into_bytes())
+            .await;
+        assert!(json.contains(said), "{slug}: {json}");
+    }
+    // A user who may not delete themes is told so.
+    let users = include_str!("../../../../../reference/rest/users.sql");
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::run_sql(&db, users.to_string())
+        .await
+        .unwrap();
+    let mut test = Test::over(&db.name, themes).await;
+    test.cookies = signed_in(&test.site, "editor").await;
+    let updates = nonce_of(&test.site, &test.cookies, 701, "updates").await;
+    let body = format!("action=delete-theme&slug=hyscribe-theme&_ajax_nonce={updates}");
+    let (_, json) = test
+        .post_body("/hs-admin/admin-ajax", form, body.into_bytes())
+        .await;
+    let said = "Sorry, you are not allowed to delete themes on this site.";
+    assert!(json.contains(said), "{json}");
+    // A table that cannot be read is a server error.
+    let test = deleting_with(themes, false, "").await;
+    let nonce = test.nonce("delete-theme_hyscribe-theme").await;
+    let run = |sql: &str| hyscribe_testkit::writes::run_sql(&db, sql.to_string());
+    run("RENAME TABLE wp_options TO wp_options_gone")
+        .await
+        .unwrap();
+    let answer = test.post_raw(&uri(&nonce), body).await;
+    run("RENAME TABLE wp_options_gone TO wp_options")
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(page_of(answer).await.contains("cannot read stylesheet: "));
 }

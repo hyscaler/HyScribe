@@ -1060,6 +1060,7 @@ impl hyscribe_model::hooks::Dispatch for Classes {
                 id_base: id_base.into(),
                 name: "Ext Widget".into(),
                 class_name: "widget_ext".into(),
+                description: String::new(),
             }
         })
     }

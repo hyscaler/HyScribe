@@ -12,6 +12,7 @@ use hyscribe_db::{DbError, TermRow};
 use hyscribe_phpser::{Key, Value, php_trim, stripslashes};
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::kses::wp_kses_data;
+use hyscribe_render::types;
 
 use crate::options::{add_named, delete_named};
 use crate::steps::{Steps, step};
@@ -76,15 +77,19 @@ impl Taxonomy {
     }
 
     /// The post types `_update_post_term_count()` counts of the taxonomy
-    /// named `name`.
-    pub(crate) fn counted(name: &str) -> &'static [&'static str] {
-        match name {
+    /// named `name`: core's, then those extensions registered with it.
+    pub(crate) fn counted(name: &str) -> Vec<String> {
+        let core: &[&str] = match name {
             "wp_theme" => &["wp_template", "wp_template_part", "wp_global_styles"],
             "wp_pattern_category" => &["wp_block"],
             "wp_template_part_area" => &["wp_template_part"],
             "nav_menu" => &["nav_menu_item"],
             _ => &["post"],
-        }
+        };
+        let own = hyscribe_model::hooks::post_types().into_iter();
+        let own = own.filter(|(_, args)| types::names_taxonomy(args, name.as_bytes()));
+        let core = core.iter().map(ToString::to_string);
+        core.chain(own.map(|(own, _)| own)).collect()
     }
 
     fn hierarchical(self) -> bool {
@@ -148,12 +153,10 @@ impl<'a> TaxonomyRef<'a> {
     }
 
     /// The post types its counts count.
-    fn counted(self) -> Vec<&'a str> {
+    fn counted(self) -> Vec<String> {
         match self {
-            TaxonomyRef::Core(taxonomy) => Taxonomy::counted(taxonomy.name()).to_vec(),
-            TaxonomyRef::Registered(taxonomy) => {
-                taxonomy.object_types.iter().map(String::as_str).collect()
-            }
+            TaxonomyRef::Core(taxonomy) => Taxonomy::counted(taxonomy.name()),
+            TaxonomyRef::Registered(taxonomy) => taxonomy.object_types.clone(),
         }
     }
 }

@@ -12,11 +12,11 @@ use hyscribe_phpser::{Key, Maybe, Value, addslashes, json_decode, json_encode, m
 use hyscribe_render::{IMAGE_SIZES, core_widgets};
 use hyscribe_rest::{Updating, update_widget, widget_feed_url};
 use hyscribe_write::Error;
-use hyscribe_write::actions::{apply_filters, do_action, fired};
+use hyscribe_write::actions::{apply_filters, do_action, fired, update_widget as own_update};
 use hyscribe_write::options::get_option;
 use hyscribe_write::widgets::{
-    clear_inactive, delete_instance, get_settings, place, registered_widgets, save_instance,
-    set_sidebars_widgets, stored_sidebars, without,
+    clear_inactive, delete_instance, first_settings, get_settings, place, registered_widgets,
+    save_instance, set_sidebars_widgets, stored_sidebars, without,
 };
 
 use super::super::object;
@@ -76,18 +76,22 @@ fn class(asked: &Asked) -> Option<&'static str> {
 }
 
 /// The `id_base` of the widget class an extension registered that
-/// `$_POST['id_base']` names, if any: its form is the extension's, which no
-/// save can run, so only moving and removing its widgets is ported.
+/// `$_POST['id_base']` names, if any.
 fn extension(asked: &Asked) -> Option<String> {
     let base = String::from_utf8(field(asked, "id_base")).ok()?;
     class(asked).is_none().then_some(())?;
     hooks::widget_type(&base).map(|_| base)
 }
 
-/// What stands in the way of saving a widget's own form: the form of an
-/// extension's widget, which nothing here runs.
-fn own_form() -> Error {
-    Error::Unported("the form of an extension's widget")
+/// Makes ready to save an instance of an extension's widget `base`: its
+/// first settings are stored as PHP stores them when it registers it.
+/// Refused for a widget without a form, whose fields nothing here takes.
+async fn open_form(write: &mut Write<'_>, base: &str) -> Result<(), Error> {
+    let forms = hooks::widget_forms();
+    if !forms.iter().any(|own| own.id_base == base) {
+        return Err(Error::Unported("a widget registered without its form"));
+    }
+    first_settings(write, base).await
 }
 
 /// `preg_match( '/__i__|%i%/', key( $fields ) )` of an array.
@@ -168,9 +172,16 @@ async fn made(
         sizes: &sizes,
         feed,
     };
-    let instance = update_widget(base, &new, old.clone(), &with)
-        .ok_or(Error::Unported("widget fields PHP does not take"))?;
-    let mut instance = Value::Array(instance);
+    let mut instance = match core_widgets().any(|core| core == base) {
+        true => update_widget(base, &new, old.clone(), &with)
+            .map(Value::Array)
+            .ok_or(Error::Unported("widget fields PHP does not take"))?,
+        false => own_update(write, base, [new.clone(), Value::Array(old.clone())])
+            .filter(|kept| matches!(kept, Value::Array(_) | Value::Bool(false)))
+            .ok_or(Error::Unported(
+                "an extension's widget that keeps no instance",
+            ))?,
+    };
     let hook = "widget_update_callback";
     if fired(hook) {
         let class = Value::String(base.as_bytes().to_vec());
@@ -217,13 +228,14 @@ pub(super) fn save_form<'a>(
     Box::pin(async move {
         let base = class(asked);
         let own = extension(asked);
+        let of = base.or(own.as_deref());
         let widget = addslashes(&field(asked, "widget-id"));
         let removes = filled(asked, "removewidget");
-        if own.is_some() && !removes {
-            return Err(own_form().into());
+        if let Some(base) = own.as_deref().filter(|_| !removes) {
+            open_form(write, base).await?;
         }
         // A deletion sends no instance, so it fetches no feed.
-        let saved = base.filter(|_| !removes);
+        let saved = of.filter(|_| !removes);
         let sent = saved.and_then(|base| sent(asked, numbered(asked, base).as_ref()));
         let feed = match (&sent, base) {
             (Some((number, fields)), Some("rss")) => read(|| feed(site, number, fields)),
@@ -240,12 +252,12 @@ pub(super) fn save_form<'a>(
                 return Ok(Answer::Redirect(site.admin_url("widgets.php?error=0")));
             }
             deleted(write, asked, &widget, &sidebar);
-            if let Some(base) = base.or(own.as_deref()) {
+            if let Some(base) = of {
                 delete_instance(write, base, &widget).await?;
             }
             set(&mut sidebars, sidebar, widgets);
         } else {
-            if let (Some(base), Some(sent)) = (base, sent) {
+            if let (Some(base), Some(sent)) = (of, sent) {
                 update(write, site, base, sent, feed).await?;
             }
             let position = format!("{}_position", text(&sidebar.to_php_string()));
@@ -312,11 +324,12 @@ pub(super) fn save<'a>(
     Box::pin(async move {
         let base = class(asked);
         let own = extension(asked);
+        let of = base.or(own.as_deref());
         let mut widget = field(asked, "widget-id");
         let id_base = field(asked, "id_base");
         let deletes = filled(asked, "delete_widget");
-        if own.is_some() && !deletes {
-            return Err(own_form().into());
+        if let Some(base) = own.as_deref().filter(|_| !deletes) {
+            open_form(write, base).await?;
         }
         let fields = asked.post(&format!("widget-{}", text(&id_base)));
         let mut sent = (!deletes).then(|| sent(asked, fields)).flatten();
@@ -347,14 +360,14 @@ pub(super) fn save<'a>(
             let mut widgets = widgets_of(&sidebars, &sidebar)?;
             without(&mut widgets, &widget);
             deleted(write, asked, &widget, &sidebar);
-            if let Some(base) = base.or(own.as_deref()) {
+            if let Some(base) = of {
                 delete_instance(write, base, &widget).await?;
             }
             set(&mut sidebars, sidebar, widgets);
             set_sidebars_widgets(write, sidebars).await?;
             return Ok(Ajax::Text(format!("deleted:{}", text(&widget))));
         }
-        if let (Some(base), Some(sent)) = (base, sent) {
+        if let (Some(base), Some(sent)) = (of, sent) {
             update(write, site, base, sent, feed).await?;
         }
         let Some(shown) = registered.filter(|_| !filled(asked, "add_new")) else {
@@ -409,8 +422,9 @@ pub(super) fn customize<'a>(
             matches!(number, Key::Int(0..)).then_some((base, number))
         });
         let (base, number) = id.ok_or(Error::Unported("a widget without a number"))?;
-        let base = core_widgets().find(|class| *class == base);
-        let base = base.ok_or(Error::Unported("a widget of no core class"))?;
+        if core_widgets().all(|class| class != base) {
+            open_form(write, base).await?;
+        }
         let mut fields = asked.post(&format!("widget-{base}")).cloned();
         if matches!(&fields, Some(Value::Array(fields)) if is_template(fields)) {
             return Ok(Ajax::Json(error("template_widget_not_updatable")));

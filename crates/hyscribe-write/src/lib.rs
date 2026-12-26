@@ -151,6 +151,17 @@ impl Read<'_, '_> {
         }
     }
 
+    /// The `term_id` and `term_taxonomy_id` of the terms `query` selects.
+    pub async fn term_ids(
+        &mut self,
+        query: &hyscribe_model::TermQuery,
+    ) -> Result<Vec<(u64, u64)>, DbError> {
+        match self {
+            Self::Shadow(db) => db.term_ids(query).await,
+            Self::Action(write) => write.term_ids(query).await,
+        }
+    }
+
     /// The table prefix and SQL character set clause for this site.
     pub fn database(&self) -> (String, String) {
         let collate = match self {

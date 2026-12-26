@@ -6,11 +6,12 @@
 //! serialized and signed with `wp_hash()`, and only what the site signed is
 //! read back.
 
+use hyscribe_admin::widgets::registered_ids;
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value, base64_decode, base64_encode, encode, hash_equals, unserialize};
+use hyscribe_render::core_widgets;
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_render::link::host;
-use hyscribe_render::{core_widgets, registered_widgets};
 use hyscribe_rest::{Updating, update_widget};
 
 use super::settings::{Reads, Sanitized};
@@ -67,7 +68,7 @@ pub(crate) fn named(id: &str) -> Option<Result<Widget, &'static str>> {
     })
 }
 
-fn is_core(base: &str) -> bool {
+pub(crate) fn is_core(base: &str) -> bool {
     core_widgets().any(|known| known == base)
 }
 
@@ -142,18 +143,16 @@ pub(crate) fn js_instance(reads: &dyn Reads, base: &str, value: Value) -> Value 
     Value::Array(fields.collect())
 }
 
-/// The core widgets registered while the instances `posted` are previewed,
-/// their class and number, from the options `option` reads: each stored
-/// instance and each posted one, else the class's first.
+/// The widgets registered while the instances `posted` are previewed, their
+/// class and number, from the options `option` reads: each stored instance
+/// and each posted one, else the class's first.
 pub(crate) fn registered(
     option: &dyn Fn(&str) -> Option<Vec<u8>>,
     posted: &[(String, String)],
 ) -> Vec<(String, String)> {
     let mut found = posted.to_vec();
-    for widget in registered_widgets(option).unwrap_or_default() {
-        let number = String::from_utf8_lossy(&widget.number).into_owned();
-        let known = (widget.base.to_string(), number);
-        let first = widget.instance.is_none() && posted.iter().any(|(base, _)| *base == known.0);
+    for (known, first) in registered_ids(option).unwrap_or_default() {
+        let first = first && posted.iter().any(|(base, _)| *base == known.0);
         if !first && !found.contains(&known) {
             found.push(known);
         }

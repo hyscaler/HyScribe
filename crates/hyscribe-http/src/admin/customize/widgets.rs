@@ -12,7 +12,7 @@ use super::env::Env;
 use super::model::{int, object, s};
 use super::own::{Item, Placed};
 use super::preview::Posted;
-use crate::customize::widgets::{Widget, js_instance};
+use crate::customize::widgets::{Widget, is_core, js_instance};
 
 const DESCRIPTION: &str = "Widgets are independent sections of content that can be placed into widgetized areas provided by your theme (commonly called sidebars).";
 
@@ -83,15 +83,17 @@ fn settings(env: &dyn Env, shown: &Customized, posted: &Posted) -> Vec<(String, 
             ids.push(id);
         }
     }
-    // Every core class can be refreshed by itself, and so can a sidebar.
-    let transport = match env.supports(&["customize-selective-refresh-widgets"]) {
-        true => "postMessage",
-        false => "refresh",
-    };
+    let refreshes = env.supports(&["customize-selective-refresh-widgets"]);
     let setting = |id: String| {
         let instance = shown.instances.iter().find(|(base, number, _)| {
             id.strip_prefix("widget_") == Some(&format!("{base}[{number}]"))
         });
+        // Every core class can be refreshed by itself, and so can a sidebar.
+        let alone = instance.is_none_or(|(base, _, _)| is_core(base));
+        let transport = match refreshes && alone {
+            true => "postMessage",
+            false => "refresh",
+        };
         let value = match instance {
             Some((base, _, value)) => js_instance(env, base, value.clone()),
             None => {
@@ -194,10 +196,10 @@ fn widget(section: &str, shelf: &Shelf, form: &Form, instance: i64) -> Item {
     control(
         (&id, "widget_form", section),
         (form.priority, instance),
-        (form.name, false, ""),
+        (&form.name, false, ""),
         vec![
             ("widget_id", s(&form.id)),
-            ("widget_id_base", s(form.base)),
+            ("widget_id_base", s(&form.base)),
             ("sidebar_id", s(&shelf.id)),
             ("width", int(width)),
             ("height", int(height)),

@@ -36,6 +36,8 @@ async fn each_statement_can_fail() {
     fails_at_each_step(setup, async |write, ()| {
         let shown = retrieve(write, "twentytwentyfive", vec![key("sidebar-1")]).await?;
         let instance = Value::Array(vec![(key("content"), string("x"))]);
+        first_settings(write, "ext_first").await?;
+        first_settings(write, "ext_first").await?;
         save_instance(write, "block", Some((Key::Int(2), instance))).await?;
         delete_instance(write, "block", b"block-3").await?;
         assert_eq!(stored_sidebars(write).await?, shown);
@@ -109,6 +111,16 @@ async fn settings_php_would_convert_are_not_ported() {
         store(write, "widget_text", template).await;
         let settings = get_settings(write, "text").await.unwrap();
         assert_eq!(settings, [(Key::Int(3), list(&["y"]))]);
+        // A class's first settings are written once and kept as they are after.
+        first_settings(write, "ext_first").await.unwrap();
+        assert_eq!(get_option(write, "widget_ext_first").await.unwrap(), marked);
+        let one = Value::Array(vec![
+            (Key::Int(2), list(&["kept"])),
+            (key("_multiwidget"), Value::Int(1)),
+        ]);
+        store(write, "widget_ext_first", one.clone()).await;
+        first_settings(write, "ext_first").await.unwrap();
+        assert_eq!(get_option(write, "widget_ext_first").await.unwrap(), one);
     })
     .await;
 }

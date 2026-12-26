@@ -117,9 +117,9 @@ enum Transport {
 
 /// A setting of core, as `register_controls()` adds it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Core {
+pub struct Core {
     /// Its id.
-    pub(crate) id: &'static str,
+    pub id: &'static str,
     /// Where it is stored.
     pub(crate) kind: Kind,
     /// What `update()` does.
@@ -289,7 +289,7 @@ pub(crate) fn custom_css_id(stylesheet: &str) -> String {
 }
 
 /// What the site answers to the reads a core setting makes.
-pub(crate) trait Reads {
+pub trait Reads {
     /// `get_option( $name )`.
     fn option(&self, name: &str) -> Value;
     /// `current_theme_supports( ...$args )`.
@@ -339,21 +339,21 @@ pub(crate) trait Reads {
 
 /// The parts of an attachment the settings read.
 #[derive(Clone, Debug)]
-pub(crate) struct Attachment {
+pub struct Attachment {
     /// `get_post_mime_type()`.
-    pub(crate) mime: String,
+    pub mime: String,
     /// `get_attached_file()`.
-    pub(crate) file: String,
+    pub file: String,
     /// `filesize()` of it.
-    pub(crate) size: u64,
+    pub size: u64,
 }
 
 /// A message with its `WP_Error` code.
-pub(crate) type Problem = (String, String);
+pub type Problem = (String, String);
 
 /// What a sanitize callback answers.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Sanitized {
+pub enum Sanitized {
     /// The value, as it is to be stored.
     Value(Value),
     /// `null`: the value is invalid and never applied.
@@ -364,7 +364,7 @@ pub(crate) enum Sanitized {
 
 /// The core setting `id`, with the Additional CSS of the active
 /// `stylesheet`.
-pub(crate) fn core(id: &str, stylesheet: &str) -> Option<&'static Core> {
+pub fn core(id: &str, stylesheet: &str) -> Option<&'static Core> {
     if id == custom_css_id(stylesheet) {
         return Some(&CUSTOM_CSS);
     }
@@ -466,7 +466,7 @@ impl Core {
 
     /// The callback `sanitize_callback` names, applied to `value`; for
     /// [`Sanitize::HeaderImageData`] the check that runs before the filters.
-    pub(crate) fn sanitize(&self, reads: &dyn Reads, value: &Value) -> Sanitized {
+    pub fn sanitize(&self, reads: &dyn Reads, value: &Value) -> Sanitized {
         let value = value.clone();
         match self.sanitize {
             Sanitize::None => Sanitized::Value(value),
@@ -486,7 +486,7 @@ impl Core {
     }
 
     /// The messages of the validate callback for `value`, none where valid.
-    pub(crate) fn validate(&self, reads: &dyn Reads, value: &Value) -> Vec<Problem> {
+    pub fn validate(&self, reads: &dyn Reads, value: &Value) -> Vec<Problem> {
         match self.validate {
             Validate::None => Vec::new(),
             Validate::HeaderVideo => header_video(reads, value),

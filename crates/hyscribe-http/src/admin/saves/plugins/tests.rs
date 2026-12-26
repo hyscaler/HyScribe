@@ -3195,7 +3195,7 @@ async fn an_extension_s_unread_tickets_are_refused_over_the_real_site() {
         include_str!("../../../../../../reference/rest/users.sql"),
         grant.as_str(),
         posts,
-        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_screens', '1', 'off');",
+        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_screens', 'terms', 'off');",
     ]
     .join("\n");
     let mut conn = crate::admin::media::tests::connect(&config).await;
@@ -3703,7 +3703,7 @@ async fn the_extension_s_links_and_reads_are_php_s() {
         replayed_reads(&config, (golden, &states), false, &[])
             .await
             .0,
-        16
+        20
     );
 }
 
@@ -5221,6 +5221,23 @@ async fn a_block_s_assets_and_the_block_hooks_reach_page_views() {
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         std::fs::write(at, text).unwrap();
     }
+    // The block of asset files, each script's `.asset.php` beside its
+    // `block.json` and not served.
+    let data = "../../reference/plugins/hyscribe-test/blocks/data";
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join(data);
+    std::fs::create_dir_all(folder.join("blocks/data")).unwrap();
+    std::fs::create_dir_all(folder.join("public/blocks/data")).unwrap();
+    for file in std::fs::read_dir(data).unwrap() {
+        let file = file.unwrap();
+        let name = file.file_name().into_string().unwrap();
+        let own = name.ends_with(".php") || name.ends_with(".json");
+        let to = if own {
+            "blocks/data"
+        } else {
+            "public/blocks/data"
+        };
+        std::fs::copy(file.path(), folder.join(to).join(name)).unwrap();
+    }
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -5246,7 +5263,84 @@ async fn a_block_s_assets_and_the_block_hooks_reach_page_views() {
         assert_eq!(block_spans(&page), php_spans.1, "spans of {path}");
         pages += 1;
     }
-    assert_eq!(pages, 6);
+    assert_eq!(pages, 7);
+    let (path, php) = php_block_assets("files").remove(0);
+    let page = page_of(live(&site, &path, "").await).await;
+    assert_eq!(file_tags(&page), php, "files of {path}");
+
+    // The block editor's canvas, and the screen around it.
+    let (path, php) = php_block_assets("canvas").remove(0);
+    let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+    let page = page_of(live(&site, &asked, &cookies).await).await;
+    let (_, settings) = page.split_once("\"__unstableResolvedAssets\":").unwrap();
+    let canvas = hyscribe_phpser::json_decode(json_object(settings).as_bytes()).unwrap();
+    let ours = ["styles", "scripts"].map(|part| {
+        let part = canvas.get_str(part).unwrap().to_php_string();
+        String::from_utf8(part).unwrap()
+    });
+    let php = hyscribe_testkit::hs_admin_page(&php);
+    assert_eq!(ours.join("\n--\n"), php);
+    let (_, php) = php_block_assets("editor").remove(0);
+    let own = |line: &&str| {
+        let ids = [
+            "ext-ba-",
+            "hyscribe-test-assets-style-css",
+            "hyscribe-test-data-",
+        ];
+        if line.contains("ResolvedAssets") {
+            return false;
+        }
+        ids.iter()
+            .any(|id| line.contains(&format!("id='{id}")) || line.contains(&format!("id=\"{id}")))
+    };
+    let ours: String = page
+        .lines()
+        .filter(own)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(ours, hyscribe_testkit::hs_admin_page(&php));
+}
+
+/// The JSON object `text` starts with.
+fn json_object(text: &str) -> &str {
+    let (mut depth, mut quoted, mut escaped) = (0, false, false);
+    let ends = |(_, byte): &(usize, u8)| {
+        match (quoted, byte) {
+            _ if escaped => escaped = false,
+            (true, b'\\') => escaped = true,
+            (_, b'"') => quoted = !quoted,
+            (false, b'{') => depth += 1,
+            (false, b'}') => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    };
+    let end = text.bytes().enumerate().find(ends).unwrap().0;
+    text.get(..=end).unwrap()
+}
+
+/// The script tags, preloads and import map of a page that
+/// `block-assets-golden.sh` keeps as `files`.
+fn file_tags(page: &str) -> String {
+    let mut found = Vec::new();
+    let mut rest = page;
+    while let Some(at) = ["<script", "<link rel=\"modulepreload\""]
+        .iter()
+        .filter_map(|start| rest.find(start))
+        .min()
+    {
+        rest = rest.get(at..).unwrap();
+        let tag = rest.get(..=rest.find('>').unwrap()).unwrap();
+        let ids = ["ext-", "hyscribe-test", "wp-hooks"];
+        if tag.contains("wp-importmap") {
+            let end = rest.find("</script>").unwrap() + "</script>".len();
+            found.push(rest.get(..end).unwrap());
+        } else if tag.contains("modulepreload") || ids.iter().any(|id| tag.contains(id)) {
+            found.push(tag);
+        }
+        rest = rest.get(tag.len()..).unwrap();
+    }
+    found.join("\n")
 }
 
 /// The delta golden's `SHOW CREATE TABLE` of the test extension's table, as

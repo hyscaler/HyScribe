@@ -33,7 +33,7 @@ pub struct Customized {
     /// The markup of the widgets to add.
     pub templates: String,
     /// The instances of the widgets registered: class, number and value.
-    pub instances: Vec<(&'static str, i64, Value)>,
+    pub instances: Vec<(String, i64, Value)>,
     /// The IDs of the widgets registered.
     pub registered: Vec<Vec<u8>>,
     /// `$sidebars_widgets`: each sidebar's widgets.
@@ -63,11 +63,11 @@ pub struct Form {
     /// The widget's ID.
     pub id: String,
     /// Its class.
-    pub base: &'static str,
+    pub base: String,
     /// The number in the ID.
     pub number: i64,
     /// Its class's name.
-    pub name: &'static str,
+    pub name: String,
     /// Its place in the sidebar.
     pub priority: i64,
     /// The width and height of its form.
@@ -154,12 +154,7 @@ pub fn registered(site: &dyn WidgetsSite) -> Option<Registered> {
         return None;
     }
     let option = |name: &str| site.option(name);
-    for base in hyscribe_render::core_widgets() {
-        let name = format!("widget_{base}");
-        eprintln!("DBG2 {name} {:?}", option(&name).map(|v| String::from_utf8_lossy(&v).into_owned()));
-    }
-    eprintln!("DBG2 sw {:?}", option("sidebars_widgets").map(|v| String::from_utf8_lossy(&v).into_owned()));
-    let registered = registered_widgets(&option)?;
+    let registered = all_widgets(&option)?;
     let stored = sidebars_widgets(option("sidebars_widgets"))?;
     let areas = site.sidebars();
     let placed = areas.iter().map(|sidebar| {
@@ -182,14 +177,17 @@ pub fn registered(site: &dyn WidgetsSite) -> Option<Registered> {
 }
 
 /// `get_selective_refreshable_widgets()`: every core class, where the theme
-/// supports it.
-fn refreshed(site: &dyn WidgetsSite, widgets: &[RegisteredWidget]) -> Value {
+/// supports it, and no extension's, which registers without the option.
+fn refreshed(site: &dyn WidgetsSite, widgets: &[Listed]) -> Value {
     if !site.supports("customize-selective-refresh-widgets") {
         return Value::Array(Vec::new());
     }
-    let mut bases: Vec<&'static str> = widgets.iter().map(|widget| widget.base).collect();
+    let mut bases: Vec<&str> = widgets.iter().map(|widget| widget.base.as_str()).collect();
     bases.dedup();
-    let bases = bases.into_iter().map(|base| (base, Value::Bool(true)));
+    let core = |base: &str| core_widgets().any(|known| known == base);
+    let bases = bases
+        .into_iter()
+        .map(|base| (base, Value::Bool(core(base))));
     crate::page::object(bases.collect())
 }
 
@@ -201,7 +199,7 @@ fn registered_sidebars(areas: &[Sidebar]) -> Value {
     )
 }
 
-fn registered_json(widgets: &[RegisteredWidget]) -> Value {
+fn registered_json(widgets: &[Listed]) -> Value {
     let widgets = widgets.iter().map(|widget| {
         let id = Key::String(widget.id.clone());
         (id, Value::Array(registration(widget)))
@@ -221,7 +219,7 @@ pub fn customized(
         return None;
     }
     let option = |name: &str| previewed(site, name, posted);
-    let registered = registered_widgets(&option)?;
+    let registered = all_widgets(&option)?;
     let stored = sidebars_widgets(option("sidebars_widgets"))?;
     let widgets = Widgets {
         registered,
@@ -265,11 +263,11 @@ pub fn customized(
         let (content, after) = rest.rsplit_once(WRAP[2])?;
         let form = Form {
             id: text(&widget.id),
-            base: widget.base,
+            base: widget.base.clone(),
             number: setting_number(widget),
-            name: Kind::of(widget.base).name,
+            name: Kind::of(&widget.base)?.name,
             priority,
-            size: size_of(widget.base),
+            size: size_of(&widget.base),
             control: [before, WRAP[1], WRAP[2].trim_start(), after].concat(),
             content: content.trim().to_string(),
         };
@@ -283,7 +281,7 @@ pub fn customized(
     });
     let templates = TEMPLATES.replace("%widgets%", &templates.collect::<String>());
     let shown = available.iter().map(|(widget, _)| {
-        let next = controls.next_number(widget.base);
+        let next = controls.next_number(&widget.base);
         available_widget(widget, Value::String(next.into()).to_int())
     });
     let empty = Value::Array(Vec::new());
@@ -300,7 +298,7 @@ pub fn customized(
     ]);
     let instances = widgets.registered.iter().map(|widget| {
         let instance = widget.instance.clone().unwrap_or(empty.clone());
-        (widget.base, setting_number(widget), instance)
+        (widget.base.clone(), setting_number(widget), instance)
     });
     Some(Customized {
         settings: text(&json_hex_tag(&settings)),
@@ -313,12 +311,12 @@ pub fn customized(
 }
 
 /// The number `parse_widget_id()` reads in the ID of `widget`.
-fn setting_number(widget: &RegisteredWidget) -> i64 {
+fn setting_number(widget: &Listed) -> i64 {
     Value::String(widget.number.clone()).to_int()
 }
 
 fn size_of(base: &str) -> (i64, i64) {
-    let (width, height) = Kind::of(base).size();
+    let (width, height) = Kind::of(base).map(|kind| kind.size).unwrap_or_default();
     let int = |text: &str| Value::String(text.into()).to_int();
     (int(width), int(height))
 }
@@ -328,27 +326,42 @@ fn items(values: impl Iterator<Item = Value>) -> Value {
 }
 
 /// `$wp_registered_widgets[ $id ]` without its callback.
-fn registration(widget: &RegisteredWidget) -> Vec<(Key, Value)> {
-    let kind = Kind::of(widget.base);
+fn registration(widget: &Listed) -> Vec<(Key, Value)> {
     let word = |text: &str| Value::String(text.as_bytes().to_vec());
-    let class = match widget.base {
-        "archives" => "archive",
-        "recent-posts" => "recent_entries",
-        "recent-comments" => "recent_comments",
-        base => base,
-    };
+    let base = widget.base.as_str();
+    let kind = Kind::of(base);
+    let (name, description) = kind
+        .map(|kind| (kind.name, kind.description))
+        .unwrap_or_default();
     let number = Value::String(instance_number(widget).into_bytes()).to_int();
     let params = crate::page::object(vec![("number", Value::Int(number))]);
     let mut fields = vec![
-        ("name", word(kind.name)),
+        ("name", word(&name)),
         ("id", Value::String(widget.id.clone())),
         ("params", items(std::iter::once(params))),
-        ("classname", word(&format!("widget_{class}"))),
-        ("customize_selective_refresh", Value::Bool(true)),
-        ("description", word(kind.description)),
-        ("show_instance_in_rest", Value::Bool(true)),
     ];
-    if let Some(media) = widget.base.strip_prefix("media_") {
+    let own = hooks::widget_type(base).filter(|_| core_widgets().all(|core| core != base));
+    if let Some(own) = own {
+        fields.extend([
+            ("classname", word(&own.class_name)),
+            ("customize_selective_refresh", Value::Bool(false)),
+            ("description", word(&own.description)),
+        ]);
+    } else {
+        let class = match base {
+            "archives" => "archive",
+            "recent-posts" => "recent_entries",
+            "recent-comments" => "recent_comments",
+            base => base,
+        };
+        fields.extend([
+            ("classname", word(&format!("widget_{class}"))),
+            ("customize_selective_refresh", Value::Bool(true)),
+            ("description", word(&description)),
+            ("show_instance_in_rest", Value::Bool(true)),
+        ]);
+    }
+    if let Some(media) = base.strip_prefix("media_") {
         let media = if media == "gallery" { "image" } else { media };
         fields.push(("mime_type", word(media)));
     }
@@ -359,16 +372,16 @@ fn registration(widget: &RegisteredWidget) -> Vec<(Key, Value)> {
 }
 
 /// The widget's entry in `availableWidgets`, numbered `next` when added.
-fn available_widget(widget: &RegisteredWidget, next: i64) -> Value {
+fn available_widget(widget: &Listed, next: i64) -> Value {
     let word = |text: &str| Value::String(text.as_bytes().to_vec());
-    let (width, height) = size_of(widget.base);
+    let (width, height) = size_of(&widget.base);
     let mut fields = registration(widget);
     let model = [
         ("temp_id", word(&format!("{}-__i__", widget.base))),
         ("is_multi", Value::Bool(true)),
         ("multi_number", Value::Int(next)),
         ("is_disabled", Value::Bool(false)),
-        ("id_base", word(widget.base)),
+        ("id_base", word(&widget.base)),
         ("transport", word("refresh")),
         ("width", Value::Int(width)),
         ("height", Value::Int(height)),

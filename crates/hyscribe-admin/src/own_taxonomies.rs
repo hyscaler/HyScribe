@@ -56,6 +56,10 @@ pub struct TaxLabels {
     pub items_list: String,
     /// `back_to_items`.
     pub back_to_items: String,
+    /// `item_link`, where the extension gives one.
+    pub item_link: Option<String>,
+    /// `item_link_description`, where the extension gives one.
+    pub item_link_description: Option<String>,
 }
 
 const NAME_FIELD: &str = "The name is how it appears on your site.";
@@ -107,6 +111,8 @@ impl TaxLabels {
                 both("Tags list navigation", "Categories list navigation"),
             ),
             items_list: pick("items_list", both("Tags list", "Categories list")),
+            item_link: label("item_link"),
+            item_link_description: label("item_link_description"),
             back_to_items: pick(
                 "back_to_items",
                 both("&larr; Go to Tags", "&larr; Go to Categories"),
@@ -132,6 +138,10 @@ pub struct TaxonomyScreen {
     pub quick_edit: bool,
     /// `publicly_queryable`: `is_taxonomy_viewable()`.
     pub viewable: bool,
+    /// `show_in_nav_menus`.
+    pub in_nav_menus: bool,
+    /// `show_in_rest`.
+    pub show_in_rest: bool,
     /// `query_var` as the admin sets it: none when `false`.
     pub query_var: Option<String>,
     /// `cap->manage_terms`.
@@ -168,6 +178,8 @@ impl TaxonomyScreen {
             show_in_menu: truthy(args, "show_in_menu", show_ui),
             quick_edit: truthy(args, "show_in_quick_edit", show_ui),
             viewable: truthy(args, "publicly_queryable", public),
+            in_nav_menus: truthy(args, "show_in_nav_menus", public),
+            show_in_rest: truthy(args, "show_in_rest", false),
             query_var: match given(args, "query_var") {
                 Some(Value::Bool(false)) => None,
                 None | Some(Value::Bool(true)) => Some(name.into()),

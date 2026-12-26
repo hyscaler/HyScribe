@@ -406,6 +406,22 @@ pub(crate) struct Posting {
 }
 
 impl Posting {
+    /// What `user` writes with on `site`, 0 for no user.
+    fn of(site: &Site, user: u64) -> Posting {
+        Posting {
+            user,
+            home: site.home.clone(),
+            admin: format!("{}/hs-admin/", site.home),
+            constants: site.constants,
+            secret: site.secret_key(),
+            shown: site.shown(),
+            uploads: site.uploads.clone(),
+            sessions: site.sessions.clone(),
+        }
+    }
+}
+
+impl Posting {
     /// The posts' context, `kses_init()` asking whether the user may post
     /// unfiltered HTML.
     async fn context(&self, write: &mut Write<'_>, can_publish: bool) -> Result<Context, DbError> {
@@ -1792,6 +1808,7 @@ impl hyscribe_ext::Site for Live {
             private_pages: self.4.can("read_private_pages", &[]),
         };
         let args = args.clone();
+        let own = self.2.site_handle().ok().map(|(site, _)| site);
         let asked: ReadWork<_, _> = Box::new(move |mut read| {
             Box::pin(async move {
                 let per_page = read.get_option("posts_per_page").await?;
@@ -1799,10 +1816,27 @@ impl hyscribe_ext::Site for Live {
                 let tree = read.get_option("category_children").await?;
                 let week = read.get_option("start_of_week").await?.to_int();
                 let per_page = per_page.to_php_string();
-                match query::wp_query(&args, &asker, (&per_page, &sticky, &tree, week)) {
-                    Some(asked) => found_posts(&mut read, asked, deadline).await.map(Some),
-                    None => Ok(None),
+                let registered = |name: &str| match name {
+                    "category" => Some(true),
+                    "post_tag" | "post_format" => Some(false),
+                    name => own
+                        .as_ref()
+                        .and_then(|site| site.rewriter.taxonomy(name))
+                        .map(|known| known.hierarchical),
+                };
+                let options = (&per_page[..], &sticky, &tree, week);
+                let Some(mut asked) = query::wp_query(&args, &asker, options, &registered) else {
+                    return Ok(None);
+                };
+                if let Some(tax) = asked.tax.take() {
+                    let held = asked.query.terms.iter().map(|filter| filter.terms.len());
+                    let mut left = query::MAX_TERMS.saturating_sub(held.sum());
+                    match query::terms::looked_up(&mut read, &tax, &mut left).await? {
+                        Some(tests) => asked.query.tax = tests,
+                        None => return Ok(None),
+                    }
                 }
+                found_posts(&mut read, asked, deadline).await.map(Some)
             })
         });
         self.read(asked)
@@ -2804,14 +2838,7 @@ impl hyscribe_ext::Site for Live {
         let handled =
             kept.uploads
                 .handle_in(&kept.site, kept.sent, (&time, kept.who), (false, folder));
-        match handled {
-            Ok(handled) => Ok(Ok(hyscribe_ext::Stored {
-                file: handled.file,
-                url: String::from_utf8_lossy(&handled.url).into_owned(),
-                mime: handled.mime,
-            })),
-            Err(refused) => refusal(refused),
-        }
+        handled.map_or_else(refusal, |handled| Ok(Ok(stored(handled))))
     }
 
     /// A public file of an extension's own folders, written as the host
@@ -2867,14 +2894,7 @@ impl hyscribe_ext::Site for Live {
         );
         let time = crate::uploads::attach::upload_time(&site, None, crate::now());
         let handled = uploads.handle_in(&site, sent, (&time, who), (true, Some(folder)));
-        match handled {
-            Ok(handled) => Ok(Ok(hyscribe_ext::Stored {
-                file: handled.file,
-                url: String::from_utf8_lossy(&handled.url).into_owned(),
-                mime: handled.mime,
-            })),
-            Err(refused) => refusal(refused),
-        }
+        handled.map_or_else(refusal, |handled| Ok(Ok(stored(handled))))
     }
 
     /// `media_handle_upload()` of a file of the request: the same checks and
@@ -2962,6 +2982,15 @@ fn kept_answer(
             Ok(Ok(id))
         }
         Err(refused) => refusal(refused),
+    }
+}
+
+/// A file the uploads took, as the extension is told of it.
+fn stored(handled: crate::uploads::Handled) -> hyscribe_ext::Stored {
+    hyscribe_ext::Stored {
+        file: handled.file,
+        url: String::from_utf8_lossy(&handled.url).into_owned(),
+        mime: handled.mime,
     }
 }
 
@@ -3103,16 +3132,7 @@ impl Live {
         }
         // What a page view wrote is not a page to keep.
         self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(Posting {
-            user: self.current(),
-            home: site.home.clone(),
-            admin: format!("{}/hs-admin/", site.home),
-            constants: site.constants,
-            secret: site.secret_key(),
-            shown: site.shown(),
-            uploads: site.uploads.clone(),
-            sessions: site.sessions.clone(),
-        })
+        Ok(Posting::of(&site, self.current()))
     }
 
     /// The uploads folder of an action's extensions: `failed` elsewhere,
@@ -3386,16 +3406,7 @@ async fn upgrading(
     upgrade: &hyscribe_ext::Upgrade,
 ) -> Result<(), String> {
     let mut write = writer.begin().await.map_err(failed)?;
-    let posting = Posting {
-        user: 0,
-        home: site.home.clone(),
-        admin: format!("{}/hs-admin/", site.home),
-        constants: site.constants,
-        secret: site.secret_key(),
-        shown: site.shown(),
-        uploads: site.uploads.clone(),
-        sessions: site.sessions.clone(),
-    };
+    let posting = Posting::of(site, 0);
     let made = Acted::new(
         &mut write,
         |live| {
@@ -3542,6 +3553,17 @@ impl Cron {
         self.mailer = Some(Arc::new(mailer));
         self
     }
+
+    /// A background request of the active extensions, its calls in `write`
+    /// and its mail kept in `outbox`; an error where none is active.
+    async fn acted(&self, write: &mut Write<'_>, outbox: Option<Arc<Outbox>>) -> Result<Acted, ()> {
+        let make = |live| {
+            let (request, reports) = self.runtime.request(&self.active, None, live);
+            log(&reports, &mut std::io::stderr());
+            request.map(hyscribe_ext::Request::in_background).ok_or(())
+        };
+        Acted::mailing(write, make, self.posting.clone(), outbox).await
+    }
 }
 
 impl cron::Extensions for Cron {
@@ -3553,9 +3575,30 @@ impl cron::Extensions for Cron {
         self.hooks.schedules()
     }
 
-    /// The hook's callbacks, each bounded by its extension's limits; one
-    /// that faults is reported and the event counts as run, as a fatal
-    /// error in a PHP callback leaves it unscheduled.
+    fn registrations<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+    ) -> Pin<Box<dyn Future<Output = cron::Registrations> + 'a>> {
+        Box::pin(async move {
+            let Ok(mut acted) = self.acted(write, None).await else {
+                return cron::Registrations::default();
+            };
+            // The types are those registered on `init`.
+            let init: Run = Box::new(|request| {
+                if request.attached("init") {
+                    request.action("init", &[]);
+                }
+                None
+            });
+            acted.run(write, init).await;
+            log(&acted.reports(), &mut std::io::stderr());
+            cron::Registrations {
+                args: Dispatch::post_types(&*acted.request),
+                types: crate::rest::writes::types_of(&acted.request),
+            }
+        })
+    }
+
     fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
         Box::pin(async move {
             let pending = {
@@ -3569,6 +3612,9 @@ impl cron::Extensions for Cron {
         })
     }
 
+    /// The hook's callbacks, each bounded by its extension's limits; one
+    /// that faults is reported and the event counts as run, as a fatal
+    /// error in a PHP callback leaves it unscheduled.
     fn fire<'a>(
         &'a self,
         write: &'a mut Write<'_>,
@@ -3577,17 +3623,7 @@ impl cron::Extensions for Cron {
     ) -> Pin<Box<dyn Future<Output = Result<(), hyscribe_write::Error>> + 'a>> {
         Box::pin(async move {
             let outbox = self.mailer.as_ref().map(|_| Arc::new(Outbox::default()));
-            let made = Acted::mailing(
-                write,
-                |live| {
-                    let (request, reports) = self.runtime.request(&self.active, None, live);
-                    log(&reports, &mut std::io::stderr());
-                    request.map(hyscribe_ext::Request::in_background).ok_or(())
-                },
-                self.posting.clone(),
-                outbox.clone(),
-            );
-            if let Ok(mut acted) = made.await {
+            if let Ok(mut acted) = self.acted(write, outbox.clone()).await {
                 let hook = hook.to_string();
                 // `wp-cron.php` loads WordPress, which fires `init`, before it runs
                 // an event; each event has an instance of its extensions.
@@ -3677,7 +3713,7 @@ pub(crate) fn dispatch(running: &Running) -> Arc<dyn Dispatch> {
 /// so a callback's work never holds the visitor. What it sends or answers
 /// goes nowhere, as PHP's headers are out by then, and what it faults is
 /// logged.
-pub(crate) fn shutdown(running: Running) {
+pub(crate) fn shutdown(running: Running, site: Arc<Site>) {
     if !running.request.attached("shutdown") {
         return;
     }
@@ -3685,6 +3721,8 @@ pub(crate) fn shutdown(running: Running) {
     let calls = dispatch(&running);
     let served = async move {
         tokio::task::block_in_place(|| running.request.action("shutdown", &[]));
+        // The callbacks read it, and nothing they reach keeps it.
+        drop(site);
         let reports = running.request.reports();
         log(
             reports.get(seen..).unwrap_or_default(),

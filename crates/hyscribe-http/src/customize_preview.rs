@@ -189,7 +189,7 @@ pub(crate) struct Chrome {
 }
 
 /// What a request's manager keys say.
-pub(crate) struct Asked {
+pub struct Asked {
     uuid: String,
     channel: Option<String>,
     theme: Vec<u8>,
@@ -206,7 +206,7 @@ impl Asked {
     /// `_wp_customize_include()`'s test: a changeset UUID in the query or
     /// the form, named by `sanitize_key()`. The posted values and nonce are
     /// the form's alone.
-    pub(crate) fn of(
+    pub fn of(
         query: &HashMap<String, String>,
         (form, post): (&Value, bool),
         uri: &axum::http::Uri,
@@ -237,7 +237,7 @@ impl Asked {
 }
 
 /// `remove_query_arg()` of the keys the manager adds, over the request URI.
-fn own_url(uri: &axum::http::Uri) -> String {
+pub fn own_url(uri: &axum::http::Uri) -> String {
     const REMOVABLE: [&str; 4] = [
         "customize_theme",
         "customize_changeset_uuid",

@@ -556,6 +556,72 @@ fn sanitize_text_field_matches_php() {
     assert_eq!(golden.lines().count(), 1535);
 }
 
+/// Random strings of `characters`, 60,000 of up to 40.
+fn random(characters: &[u8]) -> impl Iterator<Item = Vec<u8>> {
+    let mut state = 1_u32;
+    (0..60_000).map(move |n| {
+        (0..n % 41)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                characters[(state >> 16) as usize % characters.len()]
+            })
+            .collect()
+    })
+}
+
+/// PHP's rounds, each taking one octet off wherever it is, then the spaces
+/// left collapsed again.
+#[test]
+fn octets_go_as_in_rounds() {
+    let collapsed =
+        |text: &[u8]| hyscribe_phpser::php_trim(&hyscribe_kses::collapse_breaks(text)).to_vec();
+    for text in random(b"%%%%4aFgx \n\0") {
+        let mut rounds = collapsed(&text);
+        while let Some(octet) = rounds
+            .windows(3)
+            .find(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
+            .map(<[u8]>::to_vec)
+        {
+            rounds = replace(&rounds, &octet, b"");
+        }
+        assert_eq!(sanitize_text_field(&text), collapsed(&rounds), "{text:?}");
+    }
+}
+
+/// `/&.+?;/` tried at each character in turn.
+#[test]
+fn entities_go_as_the_pattern_finds_them() {
+    for text in random(b"&&&&;;;ab\n") {
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < text.len() {
+            let line = text[at..].split(|&b| b == b'\n').next().unwrap();
+            let end = line.iter().skip(2).position(|&b| b == b';');
+            match end.filter(|_| text[at] == b'&') {
+                Some(end) => at += end + 3,
+                None => {
+                    out.push(text[at]);
+                    at += 1;
+                }
+            }
+        }
+        assert_eq!(without_entities(&text), out, "{text:?}");
+    }
+}
+
+/// The names and texts a visitor may post are as long as a body: a search
+/// of the rest at each character would take many minutes.
+#[test]
+fn a_whole_body_is_sanitized_in_one_pass() {
+    let long = 2 << 20;
+    let nested = [b"%".repeat(long / 3), b"41".repeat(long / 3)].concat();
+    assert_eq!(sanitize_text_field(&nested), b"");
+    let (letters, entities) = (b"a".repeat(long), b"&".repeat(long));
+    assert_eq!(sanitize_user(&letters), letters);
+    assert_eq!(sanitize_user(&entities), entities);
+    assert_eq!(sanitize_title(&[&entities[..], b"\xff"].concat()), b"");
+}
+
 #[test]
 fn sanitize_user_matches_php() {
     let golden = include_str!("../../tests/golden/sanitize-user.tsv");

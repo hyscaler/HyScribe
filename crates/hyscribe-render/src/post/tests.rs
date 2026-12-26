@@ -577,3 +577,58 @@ fn a_paged_post_type_archive_has_its_class() {
     let class = String::from_utf8(body_class(&Bare, &request, ("t", "t"))).unwrap();
     assert!(class.contains(" paged-2 post-type-paged-2 "), "{class}");
 }
+
+/// A post of an extension's type has the classes of the core taxonomies its
+/// own registration names, not those another type names.
+#[test]
+fn a_type_s_own_taxonomies_give_its_classes() {
+    struct Typed(Vec<crate::types::PostType>);
+    impl Site for Typed {
+        fn option(&self, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+        fn home_url(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn post(&self, _: u64) -> Option<Post> {
+            None
+        }
+        fn post_terms(&self, _: u64, taxonomy: &str) -> Vec<Term> {
+            let news = Term {
+                id: 7,
+                slug: b"news".to_vec(),
+                ..Term::default()
+            };
+            Vec::from_iter((taxonomy == "category").then_some(news))
+        }
+        fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+        fn query(&self, _: &PostQuery) -> Vec<Post> {
+            Vec::new()
+        }
+        fn post_types(&self) -> &[crate::types::PostType] {
+            &self.0
+        }
+    }
+    let named = json_decode(br#"{"public":true,"taxonomies":["post_tag","category"]}"#).unwrap();
+    let tagged = json_decode(br#"{"public":true,"taxonomies":["post_tag"]}"#).unwrap();
+    let names = crate::types::names_taxonomy;
+    assert!(names(&named, b"category") && !names(&named, b"post_format"));
+    assert!(!names(&tagged, b"category"));
+    let site = Typed(vec![
+        crate::types::PostType::registered("ext_named", &named),
+        crate::types::PostType::registered("ext_tagged", &tagged),
+    ]);
+    let has = |post_type: &str| {
+        let post = Post {
+            id: 9,
+            post_type: post_type.into(),
+            ..Post::default()
+        };
+        let class = post_class(&site, Some(&Request::default()), "", &post);
+        String::from_utf8(class).unwrap().contains("category-news")
+    };
+    assert!(has("ext_named"));
+    assert!(!has("ext_tagged"));
+}

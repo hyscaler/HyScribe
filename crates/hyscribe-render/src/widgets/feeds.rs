@@ -256,7 +256,7 @@ impl Renderer<'_> {
         let key = |name: &str| Key::String(name.as_bytes().to_vec());
         let mut given = vec![
             (key("fallback_cb"), text(b"")),
-            (key("menu"), wp_term(&menu)),
+            (key("menu"), wp_term("nav_menu", &menu)),
         ];
         if self.html5_navigation() {
             let label = php_trim(&strip_tags(&title)).to_vec();
@@ -287,7 +287,7 @@ impl Renderer<'_> {
         let given = apply_filters_among_with(
             "widget_nav_menu_args",
             Value::Array(given),
-            || vec![wp_term(&menu), wrappers(), instance.clone()],
+            || vec![wp_term("nav_menu", &menu), wrappers(), instance.clone()],
             Vec::new(),
         );
         let args_of = NavMenuArgs::parse(site, &given);

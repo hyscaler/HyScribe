@@ -199,7 +199,7 @@ fn the_pages_are_php_s() {
             (
                 "blocks",
                 "wp.blocks.unstable__bootstrapServerSideBlockDefinitions(",
-                server_block_settings(site.active_theme()),
+                server_block_settings(site.active_theme(), None),
             ),
         ];
         for (part, marker, value) in pieces {

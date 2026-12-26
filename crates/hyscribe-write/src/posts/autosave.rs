@@ -106,7 +106,7 @@ pub async fn wp_create_post_autosave(
     let post = existing(write, id).await?;
     let draft = matches!(post.status.as_str(), "draft" | "auto-draft");
     if draft && post.author == ctx.user && !locked(write, ctx, id).await? {
-        let args = update_args(write, ctx, id, change).await?;
+        let args = update_args(write, ctx, id, change, registered).await?;
         // `wp_save_post_revision()` does nothing while `DOING_AUTOSAVE`.
         let prepared = prepare(write, ctx, args, None, registered).await?;
         let stored = store(write, ctx, prepared, (&[], true)).await;
@@ -145,7 +145,7 @@ pub async fn wp_create_post_autosave(
                 kept.date = String::new();
                 kept.date_gmt = String::new();
             };
-            let args = update_args(write, ctx, old, &change).await?;
+            let args = update_args(write, ctx, old, &change, None).await?;
             insert(write, ctx, args, None).await.map(|(id, ..)| id)
         }
         None => {

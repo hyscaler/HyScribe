@@ -1107,6 +1107,7 @@ impl hyscribe_model::hooks::Dispatch for Promo {
             id_base: "promo".into(),
             name: "Promo".into(),
             class_name: "widget_promo".into(),
+            description: String::new(),
         })
     }
 }

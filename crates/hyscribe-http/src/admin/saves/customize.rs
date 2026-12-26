@@ -474,14 +474,10 @@ struct Kept {
     data: Entries,
 }
 
-/// The changeset `id` of `status` as a save finds it, or the answer of one
+/// The changeset `id` as a save finds it once its row is locked, or the answer of one
 /// already published, or what is left to a later port.
-async fn kept(
-    write: &mut Write<'_>,
-    ctx: &Context,
-    (id, status): (u64, String),
-) -> Result<Result<Kept, Ajax>, Error> {
-    let (author, _, _) = changeset::stored(write, id).await?;
+async fn kept(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<Result<Kept, Ajax>, Error> {
+    let (author, status, content) = changeset::stored(write, id).await?;
     if author != ctx.user {
         return Err(Error::Unported("a changeset of another user"));
     }
@@ -499,7 +495,6 @@ async fn kept(
     if changeset::has_autosaves(write, id).await? {
         return Err(Error::Unported("a changeset with autosaves"));
     }
-    let (_, _, content) = changeset::stored(write, id).await?;
     match json_decode(&content) {
         Some(Value::Array(data)) => Ok(Ok(Kept { id, status, data })),
         _ => Err(Error::Unported("a changeset PHP cannot read as settings")),
@@ -531,7 +526,7 @@ pub(super) fn save<'a>(
             )
         };
         let kept = match existing {
-            Some(existing) => match kept(write, &ctx, existing).await? {
+            Some((id, _)) => match kept(write, &ctx, id).await? {
                 Ok(kept) => Some(kept),
                 Err(answer) => return Err(Stop::Died(answer)),
             },

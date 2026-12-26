@@ -261,3 +261,6 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     bytes.extend(b"</div>\n</body>\n</html>\n");
     String::from_utf8_lossy(&bytes).into_owned()
 }
+
+#[cfg(test)]
+mod tests;

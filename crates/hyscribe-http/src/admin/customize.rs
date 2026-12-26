@@ -135,7 +135,7 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
         blogname: &blogname,
         site_title: &pane.title,
         block_theme: hyscribe_admin::page::has_block_theme(admin),
-        embed_responsive: true,
+        embed_responsive: hyscribe_admin::widgets::block_editor(admin),
         ios,
         theme_active: true,
         title_template: "Customize: %s",

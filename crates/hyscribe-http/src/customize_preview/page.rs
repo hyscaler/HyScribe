@@ -161,12 +161,6 @@ pub(super) fn panels(site: &Site, viewer: &Viewer, told: &mut Told) -> Result<St
 /// `_wpWidgetCustomizerPreviewSettings`, nothing for a theme without widgets.
 fn widgets_script(site: &Site, admin: &Admin, told: &mut Told) -> String {
     let page = site.overlay.get().and_then(Overlay::page);
-    eprintln!(
-        "DBG page {} supports {} reg {}",
-        page.is_some(),
-        hyscribe_admin::widgets::WidgetsSite::supports(admin, "widgets"),
-        registered(admin).is_some()
-    );
     let (Some(page), Some(widgets)) = (page, registered(admin)) else {
         return String::new();
     };

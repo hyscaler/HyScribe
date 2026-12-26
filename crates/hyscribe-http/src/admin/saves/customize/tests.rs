@@ -840,6 +840,51 @@ async fn a_changeset_is_published_once() {
     report.unwrap();
 }
 
+/// A changeset another request publishes while a save of it waits is not
+/// written again: the save reads its status once its row is its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_published_meanwhile_is_not_saved_again() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new(&changeset(18, "draft", 1)).await;
+    let mut other = connect(&rig.db).await;
+    let mut other = other.begin().await.unwrap();
+    let published = format!(
+        "UPDATE wp_posts SET post_status = 'trash' WHERE post_name = '{}'",
+        uuid(18)
+    );
+    let sql = sqlx::raw_sql(sqlx::AssertSqlSafe(published));
+    other.execute(sql).await.unwrap();
+    let post = saving(18, Some("draft"), r#"{"blogname":{"value":"Late"}}"#, &[]);
+    let reads = LoginReads::new(&rig.site, Handle::current(), 0);
+    let admin = read(|| {
+        let row = reads.reads.wait(rig.site.db.user(1)).unwrap();
+        Admin::new(&reads, &rig.site, row)
+    });
+    let asked = Asked {
+        user: 1,
+        now: crate::now(),
+        ..asked("/hs-admin/admin-ajax", &[], &post)
+    };
+    let sent = super::super::act(rig.writer.begin().await, save, &asked, &admin);
+    let publish = async {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        other.commit().await.unwrap();
+    };
+    let (sent, ()) = tokio::join!(sent, publish);
+    assert_eq!(
+        masked(&sent.unwrap()),
+        php_answer("customize-second-publish")
+    );
+    let mut conn = connect(&rig.db).await;
+    let row = "SELECT post_status, post_content FROM wp_posts WHERE post_name = ?";
+    let row: (String, String) = sqlx::query_as(row)
+        .bind(uuid(18))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(row, ("trash".into(), "{}".into()));
+}
+
 /// The user's other auto-drafts are dismissed, and only theirs that were not.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_users_auto_drafts_are_dismissed() {

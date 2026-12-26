@@ -125,3 +125,9 @@ customize-rss	w84all	administrator	admin-ajax.php	action=update-widget&wp_custom
 customize-no-id	-	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=	update-widget	nonce
 customize-bad-nonce	-	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=block-2	save-sidebar-widgets	nonce
 customize-editor	-	editor	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=block-2	update-widget	nonce
+# The links of the accessibility mode
+access-on	-	administrator	widgets.php?widgets-access=on	-	widgets-access	_wpnonce
+access-off	-	administrator	widgets.php?widgets-access=off	-	widgets-access	_wpnonce
+access-odd	-	administrator	widgets.php?widgets-access=x	-	widgets-access	_wpnonce
+access-bad-nonce	-	administrator	widgets.php?widgets-access=on	-	save-sidebar-widgets	_wpnonce
+access-editor	-	editor	widgets.php?widgets-access=on	-	widgets-access	_wpnonce

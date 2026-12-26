@@ -1,0 +1,1 @@
+window.extDataEditor = 1;

@@ -23,7 +23,7 @@ Security comes first ([ADR 0006](adr/0006-security-first.md)). Data compatibilit
 
 The page head names HyScribe in its generator tag (`<meta name="generator" content="HyScribe <version>" />`) instead of WordPress, and leaves out the RSD tag while XML-RPC is off. The REST API and oEmbed discovery tags and `Link` headers match PHP, and the endpoints they point to are served.
 
-The compatibility report lists each such difference for the site being scanned.
+[operators/not-supported.md](operators/not-supported.md) lists the other differences.
 
 ## Database
 
@@ -73,10 +73,10 @@ The redirect of a failed plugin activation carries two parameters more than PHP'
 | Area | Requirement |
 | --- | --- |
 | Password hashes | Verify legacy MD5, phpass portable (`$P$`), and the bcrypt `$wp` format introduced in WordPress 6.8 (old hashes survive upgrades to 7.x until the user next logs in); new hashes in the format WordPress 7.x writes |
-| Cookies | `wordpress_logged_in_*` and `wordpress_sec_*` cookies valid across PHP WordPress and HyScribe when both use the same salts |
-| Sessions | `session_tokens` usermeta format |
+| Cookies | WordPress's cookie format under HyScribe's own names (`hyscribe_*`), so a login does not carry over between PHP WordPress and HyScribe ([ADR 0011](adr/0011-login-sessions-in-files.md)) |
+| Sessions | Files in `sessions/`; the `session_tokens` user meta of PHP WordPress is left as it is |
 | Roles and caps | `{prefix}user_roles` option, per-user `{prefix}capabilities` and `{prefix}user_level` meta |
-| Application passwords | Stored and verified compatibly |
+| Application passwords | Not served; the stored ones are left as they are |
 | Nonces | Same lifetime and tick semantics |
 
 ## Files

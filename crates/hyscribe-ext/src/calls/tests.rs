@@ -1222,6 +1222,7 @@ fn declared() -> crate::Grants {
         capabilities: names(&["ext_c", "ext_d"]),
         copy_from: names(&["author"]),
         image_sizes: names(&["img"]),
+        widgets: names(&["w"]),
         post_statuses: names(&["s"]),
         database: crate::Tables {
             own: names(&["log"]),
@@ -1317,8 +1318,9 @@ fn a_withheld_registration_is_dropped() {
     );
     let crop = || (crate::value::Kind::Boolean, 1, 0.0, String::new());
     assert_eq!(add_image_size(state, ("img".into(), 1, 1, crop())), Ok(()));
+    assert_eq!(register_widget_form(state, ("w".into(), 1, 2)), Ok(()));
     let registered = &state.registered;
-    assert!(registered.image_sizes.is_empty());
+    assert!(registered.image_sizes.is_empty() && registered.widgets.is_empty());
     assert!(registered.hooks.is_empty() && registered.routes.is_empty());
     assert!(registered.shortcodes.is_empty() && registered.post_types.is_empty());
     assert!(registered.taxonomies.is_empty() && registered.meta.is_empty());
@@ -1341,6 +1343,10 @@ fn a_withheld_registration_is_dropped() {
     assert_eq!(
         add_image_size(state, ("big".into(), 1, 1, crop())),
         denied("image size big is not in the manifest")
+    );
+    assert_eq!(
+        register_widget_form(state, ("q".into(), 1, 2)),
+        denied("widget q is not in the manifest")
     );
     let other = (ObjectKind::Post, "post".into(), "n".into(), "{}".into());
     assert_eq!(
@@ -2858,7 +2864,7 @@ fn a_read_in_init_needs_its_grant_and_a_site() {
     let clock = crate::clock::machine();
     let store = |init_reads| {
         let grants = crate::Grants {
-            transients: strings(["ext_cache"]),
+            transients: strings(["ext_cache", "other_cache"]),
             init_reads,
             ..crate::Grants::default()
         };
@@ -2881,6 +2887,17 @@ fn a_read_in_init_needs_its_grant_and_a_site() {
     assert_eq!(
         alone.data().init_reads,
         vec![InitRead::Transient("ext_cache".into(), false, None)]
+    );
+    for n in 0..1024 {
+        alone
+            .data_mut()
+            .init_reads
+            .push(InitRead::Option(format!("o{n}"), None));
+    }
+    let full = SdkError::Invalid("init reads at most 1024 options and transients".into());
+    assert_eq!(
+        get_transient(alone.data_mut(), ("other_cache".into(), false)),
+        Err(full)
     );
 }
 
@@ -3405,6 +3422,14 @@ fn a_remote_asset_reaches_the_site_only_from_an_approved_host() {
     ] {
         assert_eq!(register_asset(state, asset(src)), Ok(()));
     }
+    let failed = Asset {
+        handle: "remote_fail".into(),
+        ..asset("https://cdn.example.com/fail.css")
+    };
+    assert_eq!(
+        register_asset(state, failed),
+        Err(SdkError::Failed(crate::tests::FAIL.into()))
+    );
     for src in [
         "https://other.example.com/a.css",
         "https://cdn.example.com@evil.test/a.css",
@@ -4300,19 +4325,35 @@ fn strings_of(names: &[&str]) -> std::collections::BTreeSet<String> {
     names.iter().map(|name| name.to_string()).collect()
 }
 
+#[test]
+fn a_comment_status_write_requires_the_live_request() {
+    let grants = crate::Grants {
+        comment_status: true,
+        ..crate::Grants::default()
+    };
+    let (store, request, _site) = live_store(grants);
+    let state = store.data();
+    assert_eq!(set_comment_status(state, (3, "approve".into())), Ok(true));
+    drop(request);
+    assert_eq!(
+        set_comment_status(state, (3, "approve".into())),
+        Err(SdkError::Failed("the request ended".into()))
+    );
+}
+
 /// An insert of a post of another type, for the person acting: refused for
 /// a visitor, in an action and without the grant, and held to what the
 /// person may do.
 #[test]
 fn a_post_of_another_type_is_written_for_the_person() {
     let grants = crate::Grants {
-        other_posts: strings(["post", "page"]),
+        other_posts: strings(["post", "page", "product"]),
         post_writes: strings(["rest"]),
         meta: strings(["_ext_kept"]),
         ..crate::Grants::default()
     };
     let test_site = crate::tests::TestSite::new();
-    let (store, _request, _site) = live_over(grants, test_site.clone());
+    let (store, request, _site) = live_over(grants, test_site.clone());
     let state = store.data();
     let insert = |postarr: &str| insert_post(state, postarr);
     let denied = |why: &str| matches!(insert_post(state, r#"{"post_type":"post","post_title":"T"}"#), Err(SdkError::Denied(found)) if found.contains(why));
@@ -4420,6 +4461,10 @@ fn a_post_of_another_type_is_written_for_the_person() {
     invalid(r#"{"post_type":"post","tax_input":{"category":5}}"#);
     invalid(r#"{"post_type":"post","meta_input":{"_thumbnail_id":"x"}}"#);
     invalid(r#"{"post_type":"post","meta_input":{"_thumbnail_id":1}}"#);
+    assert!(matches!(
+        insert(r#"{"post_type":"post","meta_input":{"_thumbnail_id":99}}"#),
+        Err(SdkError::Failed(_))
+    ));
     invalid(r#"{"post_type":"post","meta_input":5}"#);
     invalid(r#"{"post_type":"post","post_parent":"x"}"#);
     invalid(r#"{"post_type":"post","ID":4}"#);
@@ -4452,6 +4497,11 @@ fn a_post_of_another_type_is_written_for_the_person() {
     let notes = test_site.logged();
     assert!(notes.iter().any(|note| note.contains("OtherPost {")));
     assert!(notes.iter().any(|note| note.contains("publish: true")));
+    drop(request);
+    assert_eq!(
+        insert(r#"{"post_type":"post"}"#),
+        Err(SdkError::Failed("the request ended".into()))
+    );
 }
 
 /// A custom field of a post the person may edit is read without a key in
@@ -4465,7 +4515,7 @@ fn the_custom_fields_of_an_editable_post_are_read() {
         ..crate::Grants::default()
     };
     let test_site = crate::tests::TestSite::new();
-    let (store, _request, _site) = live_over(grants, test_site.clone());
+    let (store, request, _site) = live_over(grants, test_site.clone());
     let state = store.data();
     let shown = |kind, id, key: &str| others::screen_meta(state, kind, id, key);
     assert!(!shown(ObjectKind::Post, 1, "color"));
@@ -4482,9 +4532,22 @@ fn the_custom_fields_of_an_editable_post_are_read() {
     // The read goes through for the person, and is denied once nobody acts.
     let read = || get_meta(state, (ObjectKind::Post, 1, "color".into()));
     assert_eq!(read(), Ok(Vec::new()));
+    assert!(matches!(
+        get_meta(state, (ObjectKind::Post, 1, "color_fail".into())),
+        Err(SdkError::Failed(_))
+    ));
+    assert!(matches!(
+        others::editable(state, 99),
+        Err(SdkError::Failed(_))
+    ));
     test_site.set_user(0);
     assert!(!shown(ObjectKind::Post, 1, "color"));
     assert!(matches!(read(), Err(SdkError::Denied(_))));
+    drop(request);
+    assert_eq!(
+        others::editable(state, 1),
+        Err(SdkError::Failed("the request ended".into()))
+    );
 }
 
 /// A type another extension registered is found with its taxonomies and
@@ -5000,7 +5063,7 @@ fn meta_boxes_are_refused_outside_their_hooks() {
         meta_boxes: strings(["post"]),
         ..crate::Grants::default()
     };
-    let (mut store, _request, _site) = live_store(grants);
+    let (mut store, request, _site) = live_store(grants);
     let state = store.data_mut();
     let denied = Err(SdkError::Denied(
         "added in init, or on add_meta_boxes or add_meta_boxes_{$post_type}".into(),
@@ -5013,6 +5076,11 @@ fn meta_boxes_are_refused_outside_their_hooks() {
     assert_eq!(
         remove_meta_box(state, ("a".into(), screens, "side".into())),
         denied
+    );
+    drop(request);
+    assert_eq!(
+        add_meta_box(state, meta_box("a", &["post"], "", "")),
+        Err(SdkError::Failed("the request ended".into()))
     );
 }
 
@@ -5123,4 +5191,180 @@ fn post_type_support_is_for_the_extension_s_own_types() {
     let state = store.data_mut();
     assert_eq!(call(state, "t", "title", Change::Add), Ok(()));
     assert!(state.registered.post_types.is_empty());
+}
+
+/// The memory limit holds for all of a store's memories together, and the
+/// table limit for all of its tables.
+#[test]
+fn memories_and_tables_are_bounded_together() {
+    use wasmtime::ResourceLimiter;
+    let mut store = in_init();
+    let state = store.data_mut();
+    let half = 1 << 19;
+    assert!(state.memory_growing(0, half, None).unwrap());
+    assert!(!state.memory_growing(0, half + 1, None).unwrap());
+    assert!(state.over);
+    // The refused one holds nothing, and a memory that grows counts once.
+    assert!(state.memory_growing(0, half / 2, None).unwrap());
+    assert!(!state.over);
+    assert!(state.memory_growing(half / 2, half, None).unwrap());
+    assert!(!state.memory_growing(half, half + 1, None).unwrap());
+    assert!(state.table_growing(0, 6000, None).unwrap());
+    assert!(!state.table_growing(0, 4001, None).unwrap());
+    assert!(state.table_growing(6000, 10_000, None).unwrap());
+    assert!(!state.table_growing(0, 1, None).unwrap());
+    let counts = (state.instances(), state.tables(), state.memories());
+    assert_eq!(counts, (256, 256, 16));
+}
+
+/// A chain is kept once a call however often it is asked for, one with no
+/// step of others not at all, and its hook's name is bounded.
+#[test]
+fn chains_are_kept_once() {
+    let loaded = crate::tests::load(&["ext", "ext-b"], crate::Limits::default()).unwrap();
+    let request = loaded.request(&crate::tests::TestSite::new());
+    let (mut store, _own, site) = live_store(crate::Grants::default());
+    let state = store.data_mut();
+    state.phase = Phase::Live {
+        site,
+        shared: Arc::downgrade(&request.0),
+        me: 0,
+    };
+    let (token, links) = chain(state, "ext_chain".into()).unwrap();
+    assert_eq!(chain(state, "ext_chain".into()), Ok((token, links)));
+    assert_eq!(state.chains.len(), 1);
+    let (other, _) = chain(state, "ext_action".into()).unwrap();
+    assert_ne!(other, token);
+    assert_eq!(state.chains.len(), 2);
+    assert_eq!(
+        chain(state, "none".into()).map(|(_, links)| links.len()),
+        Ok(0)
+    );
+    assert_eq!(
+        chain(state, "x".repeat(256)).map(|(_, links)| links.len()),
+        Ok(0)
+    );
+    assert_eq!(state.chains.len(), 2);
+    let long = SdkError::Invalid("a hook name is at most 256 bytes".into());
+    assert_eq!(chain(state, "x".repeat(257)), Err(long));
+    // Removing a callback between others' steps changes the chain's steps, so
+    // asking again keeps a new token instead of returning the old steps.
+    let hooks = request.0.extensions.list()[0].hooks();
+    let own = |h: &&Hook| h.hook == "ext_chain" && h.priority == 20;
+    let second = hooks.iter().find(own).unwrap();
+    assert!(remove(state, ("ext_chain".into(), second.callback, 20)));
+    let (merged, links) = chain(state, "ext_chain".into()).unwrap();
+    assert_ne!(merged, token);
+    assert_eq!(links.len(), 2);
+    assert_eq!(state.chains.len(), 3);
+    assert_eq!(chain(state, "ext_chain".into()), Ok((merged, links)));
+    assert_eq!(state.chains.len(), 3);
+    let arg = (crate::value::Kind::Text, 0, 0.0, "x".to_string());
+    let ran = run_step(state, (merged, 0, vec![arg])).unwrap();
+    assert_eq!(ran.3, "x1@ext-b2@ext-b");
+}
+
+#[test]
+fn a_read_of_init_is_kept_once_and_bounded() {
+    let mut store = granted_in_init();
+    let state = store.data_mut();
+    let read = |n: usize| InitRead::Option(format!("o{n}"), None);
+    for n in 0..1024 {
+        assert_eq!(keep_read(state, "o", read(n)), Ok(()));
+        assert_eq!(keep_read(state, "o", read(n)), Ok(()));
+    }
+    assert_eq!(state.init_reads.len(), 1024);
+    let full = || SdkError::Invalid("init reads at most 1024 options and transients".into());
+    assert_eq!(get_option(state, "o"), Err(full()));
+    assert_eq!(keep_read(state, "o", read(1024)), Err(full()));
+    assert_eq!(keep_read(state, "o", read(1023)), Ok(()));
+    let long = SdkError::Invalid("the name of what init reads is at most 256 bytes".into());
+    assert_eq!(keep_read(state, &"o".repeat(257), read(0)), Err(long));
+}
+
+#[test]
+fn the_keys_and_the_address_of_a_query_are_bounded() {
+    let store = in_init();
+    let get = |name: &str, keys: usize, uri: usize| {
+        let keys = (0..keys).map(|n| (Key::Int(n as i64), Value::Int(1)));
+        let args = vec![Value::Array(keys.collect()), Value::String(vec![b'a'; uri])];
+        context_get(store.data(), name.into(), args).map(drop)
+    };
+    let keys = || SdkError::Invalid("the keys of a query holds at most 256 entries".into());
+    let address = || SdkError::Invalid("a URL is at most 8 KiB".into());
+    for name in ["add_query_arg", "remove_query_arg"] {
+        assert_eq!(get(name, 256, 8192), Ok(()), "{name}");
+        assert_eq!(get(name, 257, 1), Err(keys()), "{name}");
+        assert_eq!(get(name, 1, 8193), Err(address()), "{name}");
+    }
+}
+
+/// A request takes 2 MiB of calls about scripts and styles from an
+/// extension, a short one counted as 1 KiB.
+#[test]
+fn asset_calls_are_bounded_together() {
+    let (store, _request, _) = live_store(crate::Grants::default());
+    let state = store.data();
+    let held = || state.asset_code.load(Ordering::Relaxed);
+    let is = || AssetCall::Is(AssetKind::Script, "h".into(), "enqueued".into());
+    assert!(asset_call(state, is()).is_ok());
+    assert_eq!(held(), 1024);
+    let code = "x".repeat((2 << 20) - 2048 - 1);
+    assert!(asset_site(state, &["h", &code]).is_ok());
+    assert_eq!(held(), (2 << 20) - 1024);
+    let full = || {
+        SdkError::Invalid("a request takes at most 2097152 bytes of script and style calls, each counted as at least 1024".into())
+    };
+    assert_eq!(asset_code(state, &[&"x".repeat(1025)]), Err(full()));
+    assert_eq!(asset_code(state, &["x"]), Ok(()));
+    let script = || (AssetKind::Script, "h".to_string());
+    let (kind, handle) = script();
+    assert_eq!(
+        asset_call(state, AssetCall::Dequeue(kind, handle)),
+        Err(full())
+    );
+    let (kind, handle) = script();
+    assert_eq!(
+        asset_call(state, AssetCall::Deregister(kind, handle)),
+        Err(full())
+    );
+    assert_eq!(asset_call(state, is()), Err(full()));
+    assert_eq!(localize(state, "h".into(), "n".into(), "{}"), Err(full()));
+    let module = (
+        "m".into(),
+        String::new(),
+        Vec::new(),
+        None,
+        false,
+        String::new(),
+    );
+    assert_eq!(register_module(state, module), Err(full()));
+    assert_eq!(asset_site(state, &["h"]).err(), Some(full()));
+}
+
+/// A module's dependencies and version count with its name.
+#[test]
+fn a_script_module_counts_all_its_texts() {
+    let (store, _request, _) = live_store(crate::Grants::default());
+    let deps = vec![("d".repeat(1000), false), ("e".repeat(1000), true)];
+    let version = Some("1".repeat(48));
+    let module = (
+        "m".into(),
+        "a.js".into(),
+        deps,
+        version,
+        false,
+        String::new(),
+    );
+    assert_eq!(register_module(store.data(), module), Ok(()));
+    assert_eq!(store.data().asset_code.load(Ordering::Relaxed), 2053);
+}
+
+#[test]
+fn an_error_of_a_guest_is_cut_between_characters() {
+    assert_eq!(crate::request::cut("é".repeat(2048)).len(), 4096);
+    assert_eq!(
+        crate::request::cut(format!("x{}", "é".repeat(2048))).len(),
+        4095
+    );
 }

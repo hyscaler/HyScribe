@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The terms of the taxonomies an extension registers, read and written, which
+# reference/rest/golden.sh records as own-terms.tsv over own-terms.sql: flat
+# kinds with core's capabilities, hierarchical labels with their own under
+# another base, a taxonomy not in REST, and the terms embedded in a ticket.
+# Each request is sent as every identity, the database put back after a write.
+GET	/?rest_route=/wp/v2/ext_ticket_kind	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&context=edit	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&context=embed	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&hide_empty=true	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&orderby=count&order=desc	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&include=9802,9801&orderby=include	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&exclude=9801	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&search=que	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&slug=bug,question	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&per_page=1&page=2	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&offset=1	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&post=9801	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&post=9803	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&post=9815	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&post=999	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&parent=9801	
+GET	/?rest_route=/wp/v2/ext_ticket_kind&_fields=id,name,_links.self	
+HEAD	/?rest_route=/wp/v2/ext_ticket_kind	
+GET	/?rest_route=/wp/v2/ext_ticket_kind/9801	
+GET	/?rest_route=/wp/v2/ext_ticket_kind/9801&context=edit	
+GET	/?rest_route=/wp/v2/ext_ticket_kind/9801&context=embed	
+GET	/?rest_route=/wp/v2/ext_ticket_kind/9801&_embed	
+GET	/?rest_route=/wp/v2/ext_ticket_kind/9811	
+GET	/?rest_route=/wp/v2/ext_ticket_kind/999	
+GET	/?rest_route=/wp/v2/ext_ticket_kind/0	
+GET	/?rest_route=/wp/v2/ext-labels	
+GET	/?rest_route=/wp/v2/ext-labels&context=edit	
+GET	/?rest_route=/wp/v2/ext-labels&hide_empty=true	
+GET	/?rest_route=/wp/v2/ext-labels&parent=9811	
+GET	/?rest_route=/wp/v2/ext-labels&parent=0	
+GET	/?rest_route=/wp/v2/ext-labels&per_page=1&page=2	
+GET	/?rest_route=/wp/v2/ext-labels&offset=1	
+GET	/?rest_route=/wp/v2/ext-labels&post=9801	
+GET	/?rest_route=/wp/v2/ext-labels&orderby=id&order=desc	
+GET	/?rest_route=/wp/v2/ext-labels/9811	
+GET	/?rest_route=/wp/v2/ext-labels/9812	
+GET	/?rest_route=/wp/v2/ext-labels/9812&context=edit	
+GET	/?rest_route=/wp/v2/ext-labels/9812&_embed	
+GET	/?rest_route=/wp/v2/ext-labels/9801	
+GET	/?rest_route=/wp/v2/ext_label	
+GET	/?rest_route=/wp/v2/ext_hidden	
+GET	/?rest_route=/wp/v2/ext_hidden/9821	
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_ticket	
+GET	/?rest_route=/wp/v2/taxonomies/ext_label&_embed	
+GET	/?rest_route=/wp/v2/categories/1	
+GET	/?rest_route=/wp/v2/categories&post=9815	
+GET	/?rest_route=/wp/v2/ext-tickets/9801&_embed	
+GET	/?rest_route=/wp/v2/ext-tickets&_embed=wp:term&_fields=id,_links,_embedded	
+GET	/?rest_route=/wp/v2/ext-tickets&_embed=wp:term	
+GET	/?rest_route=/wp/v2/ext-tickets&ext-labels=9811	
+GET	/?rest_route=/wp/v2/ext-tickets&ext-labels_exclude=9812	
+GET	/?rest_route=/wp/v2/ext-tickets/9801&context=edit	
+GET	/wp-json/wp/v2/ext_ticket_kind	pretty
+GET	/wp-json/wp/v2/ext-labels/9812	pretty
+POST	/?rest_route=/wp/v2/ext_ticket_kind	json,restore	{"name":"News","description":"<b>Fresh</b> <script>x()</script>","slug":"the news"}
+POST	/?rest_route=/wp/v2/ext_ticket_kind	json,restore	{"name":"Bug"}
+POST	/?rest_route=/wp/v2/ext_ticket_kind	json,restore	{"name":"Kid","parent":9801}
+POST	/?rest_route=/wp/v2/ext_ticket_kind	json,restore	{}
+POST	/?rest_route=/wp/v2/ext_ticket_kind	json,restore	{"name":"  "}
+POST	/?rest_route=/wp/v2/ext_ticket_kind	json,restore	{"name":"Bad","slug":["a"]}
+POST	/?rest_route=/wp/v2/ext_ticket_kind	form,restore	name=By+form&slug=Formed
+POST	/?rest_route=/wp/v2/ext_ticket_kind/9801	json,restore	{"name":"Defect","description":"Desc"}
+PUT	/?rest_route=/wp/v2/ext_ticket_kind/9801	json,restore	{"slug":"question"}
+POST	/?rest_route=/wp/v2/ext_ticket_kind/9801	json,restore	{}
+POST	/?rest_route=/wp/v2/ext_ticket_kind/9811	json,restore	{"name":"Not a kind"}
+POST	/?rest_route=/wp/v2/ext_ticket_kind/999	json,restore	{"name":"Gone"}
+POST	/?rest_route=/wp/v2/ext-labels	json,restore	{"name":"South","description":"Warm"}
+POST	/?rest_route=/wp/v2/ext-labels	json,restore	{"name":"Quay","parent":9812}
+POST	/?rest_route=/wp/v2/ext-labels	json,restore	{"name":"Orphan","parent":999}
+POST	/?rest_route=/wp/v2/ext-labels	json,restore	{"name":"Wrong","parent":9801}
+POST	/?rest_route=/wp/v2/ext-labels	json,restore	{"name":"Harbour","parent":9811}
+POST	/?rest_route=/wp/v2/ext-labels	json,restore	{"name":"Harbour","parent":0}
+POST	/?rest_route=/wp/v2/ext-labels/9813	json,restore	{"parent":9811}
+PATCH	/?rest_route=/wp/v2/ext-labels/9812	json,restore	{"parent":0,"name":"Port"}
+POST	/?rest_route=/wp/v2/ext-labels/9811	json,restore	{"parent":9812}
+DELETE	/?rest_route=/wp/v2/ext_ticket_kind/9801	restore
+DELETE	/?rest_route=/wp/v2/ext_ticket_kind/9801&force=true	restore
+DELETE	/?rest_route=/wp/v2/ext_ticket_kind/9811&force=true	restore
+DELETE	/?rest_route=/wp/v2/ext_ticket_kind/999&force=1	restore
+DELETE	/?rest_route=/wp/v2/ext-labels/9811&force=true	restore
+DELETE	/?rest_route=/wp/v2/ext-labels/9812	restore
+DELETE	/?rest_route=/wp/v2/ext-labels/9813&force=1	restore
+POST	/?rest_route=/wp/v2/ext_hidden	json,restore	{"name":"No route"}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"ext-labels":[9812,9813],"ext_ticket_kind":[]}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Labelled","ext-labels":[9811]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/wp/v2/ext_ticket_kind","body":{"name":"In a batch"}},{"path":"/wp/v2/ext-labels","body":{"name":"Under","parent":9811}}]}
+GET	/?rest_route=/wp/v2/ext-leases&parent=9810	
+GET	/?rest_route=/wp/v2/ext-leases&parent_exclude=9810	
+GET	/?rest_route=/wp/v2/ext-leases&menu_order=0	
+GET	/?rest_route=/wp/v2/ext-leases&menu_order=5	
+GET	/?rest_route=/wp/v2/ext-leases&orderby=menu_order&order=asc	
+GET	/?rest_route=/wp/v2/ext-leases&format=standard	
+GET	/?rest_route=/wp/v2/ext-leases&format=aside	
+GET	/?rest_route=/wp/v2/ext-leases&format=nope	
+GET	/?rest_route=/wp/v2/ext-tickets&orderby=menu_order	
+GET	/?rest_route=/wp/v2/ext-tickets&parent=9810	

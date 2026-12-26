@@ -130,12 +130,21 @@ fn shown(page: &str) -> &str {
 /// The stage's site with the test theme running, and an administrator's
 /// cookies.
 async fn themed(stage: &Stage, dir: &std::path::Path) -> (Arc<crate::Site>, String) {
+    themed_with(stage, dir, &dir.join("plugins")).await
+}
+
+/// [`themed`] with the extensions of `plugins`.
+async fn themed_with(
+    stage: &Stage,
+    dir: &std::path::Path,
+    plugins: &std::path::Path,
+) -> (Arc<crate::Site>, String) {
     approved_theme(dir);
     let (site, cookies) = logged_in(&stage.db.name, dir).await;
     let site = Arc::try_unwrap(site).ok().unwrap();
     let writer = Writer::open(&stage.db, Mode::Primary).await.unwrap();
     let site = site.with_writer(writer);
-    let site = site.with_extensions(&dir.join("plugins"), &dir.join("themes"));
+    let site = site.with_extensions(plugins, &dir.join("themes"));
     (Arc::new(site), cookies)
 }
 
@@ -144,13 +153,46 @@ async fn themed(stage: &Stage, dir: &std::path::Path) -> (Arc<crate::Site>, Stri
 /// screen's view.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_save_is_php_s() {
+    let plugins = tempfile::tempdir().unwrap();
+    saves_are_php_s((CASES, GOLDEN), (plugins.path(), None), 117).await;
+}
+
+/// The widget of the test extension on the screen, in its form without
+/// JavaScript and saved, as PHP serves the plugin it stands in for.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_widget_is_saved_as_php_saves_it() {
+    let golden = include_str!("../../../../tests/golden/widget-saves-own.tsv");
+    let cases = include_str!("../../../../../../reference/widgets/own.list");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let active = Some("hyscribe-test/hyscribe-test.php");
+    saves_are_php_s((cases, golden), (plugins.path(), active), 13).await;
+}
+
+/// The `cases` of an administrator, `count` of them, over the site with the
+/// extensions of `plugins` (activating `active` when given), against
+/// `golden`.
+async fn saves_are_php_s(
+    (cases, golden): (&str, &str),
+    (plugins, active): (&std::path::Path, Option<&str>),
+    count: usize,
+) {
     let _saves = SAVES.lock().await;
     let stage = Stage::new().await;
+    if let Some(plugin) = active {
+        let item = (Key::Int(0), Value::String(plugin.as_bytes().to_vec()));
+        let value = hyscribe_phpser::bin2hex(&encode(&Value::Array(vec![item])));
+        let sql = format!(
+            "UPDATE wp_options SET option_value = UNHEX('{value}') \
+             WHERE option_name = 'active_plugins'"
+        );
+        run_sql(&stage.db, sql).await.unwrap();
+        hyscribe_db::cache::flush(&stage.db);
+    }
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies) = themed(&stage, dir.path()).await;
+    let (site, cookies) = themed_with(&stage, dir.path(), plugins).await;
     let mut failures = Vec::new();
     let mut compared = 0;
-    for case in CASES.lines().filter(|line| !line.starts_with('#')) {
+    for case in cases.lines().filter(|line| !line.starts_with('#')) {
         let [name, state, role, target, body, action, field] =
             case.split('\t').collect::<Vec<_>>()[..]
         else {
@@ -162,7 +204,7 @@ async fn every_save_is_php_s() {
         }
         compared += 1;
         let mut expected = stage.set(state).await;
-        let rows = GOLDEN
+        let rows = golden
             .lines()
             .map(|line| line.split('\t').collect::<Vec<_>>());
         let rows: Vec<Vec<&str>> = rows.filter(|row| row[1] == name).collect();
@@ -171,6 +213,16 @@ async fn every_save_is_php_s() {
         }
         let uri = format!("/hs-admin/{}", target.replace(".php", ""));
         let response = if body == "-" {
+            let uri = match action {
+                "-" => uri,
+                action => {
+                    let nonce = session_nonce(&site, &cookies, action).await;
+                    let clear = "DELETE FROM wp_usermeta WHERE meta_key LIKE 'wp\\_user-settings%'";
+                    run_sql(&stage.db, clear.into()).await.unwrap();
+                    hyscribe_db::cache::flush(&stage.db);
+                    format!("{uri}&{field}={nonce}")
+                }
+            };
             live(&site, &uri, &cookies, None).await
         } else {
             let nonce = session_nonce(&site, &cookies, action).await;
@@ -178,6 +230,18 @@ async fn every_save_is_php_s() {
             live(&site, &uri, &cookies, Some(form)).await
         };
         let answer = rows.iter().find(|row| row[0] == "answer").unwrap();
+        if let Some(row) = rows.iter().find(|row| row[0] == "settings") {
+            let set = response.headers().get_all(header::SET_COOKIE).iter();
+            let set = set.filter_map(|cookie| cookie.to_str().ok()?.split(';').next());
+            let set = set.filter(|cookie| cookie.starts_with("wp-settings-1="));
+            let db = hyscribe_db::Db::connect(&stage.db).await.unwrap();
+            let kept = db.user_meta(1, "wp_user-settings").await.unwrap();
+            let kept = String::from_utf8(kept.unwrap_or_default()).unwrap();
+            let ours = [name.to_string(), kept, set.collect()];
+            if ours != row[1..] {
+                failures.push(format!("{ours:?}\n  php: {row:?}"));
+            }
+        }
         let sent = response.headers().contains_key(header::LOCATION);
         let to = sent.then(|| location(&response).to_string());
         let status = response.status().as_u16().to_string();
@@ -186,7 +250,15 @@ async fn every_save_is_php_s() {
         let same = match (answer[2], body) {
             ("200", "-") => {
                 let ours = shown(&page);
-                with_values(shown(&php), ours) == ours
+                // `saves-golden.sh` left the new widget's nonce unmasked.
+                let expected = if name == "own-add-new" {
+                    let from = "value=\"ded9d7b594\"";
+                    let to = "value=\"%nonce:save-delete-widget-ext_widget-3%\"";
+                    shown(&php).replace(from, to)
+                } else {
+                    shown(&php).to_string()
+                };
+                with_values(&expected, ours) == ours
             }
             // A refused form's page is `wp_die()`'s, compared elsewhere.
             ("403", _) if target == "widgets.php" => true,
@@ -207,7 +279,7 @@ async fn every_save_is_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(compared, 113);
+    assert_eq!(compared, count);
 }
 
 /// What `handler` answers `post` over `state`, once every statement short
@@ -504,8 +576,9 @@ async fn the_customizer_s_form_checks_who_asks() {
     assert!(refused(answer));
 }
 
-/// The class `promo`, which an extension registered.
-pub(crate) struct Promo;
+/// The class `promo`, which an extension registered, and what its
+/// `update()` answers when it has a form.
+pub(crate) struct Promo(pub(crate) Option<Option<Value>>);
 
 impl Dispatch for Promo {
     fn attached(&self, _: &str) -> bool {
@@ -523,17 +596,27 @@ impl Dispatch for Promo {
             id_base: "promo".into(),
             name: "Promo".into(),
             class_name: "widget_promo".into(),
+            description: String::new(),
         })
+    }
+
+    fn widget_forms(&self) -> Vec<hyscribe_model::hooks::ExtWidget> {
+        let own = self.widget_type("promo").filter(|_| self.0.is_some());
+        own.into_iter().collect()
+    }
+
+    fn update_widget(&self, _: &str, _: [Value; 2]) -> Option<Value> {
+        self.0.clone().flatten()
     }
 }
 
-/// An extension's widget has no form to save: saving it is refused, never
-/// answered as saved, while removing it goes through.
+/// An extension's widget without a form is not saved, never answered as
+/// saved, while removing it goes through.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_extension_widget_s_form_is_refused() {
     let _saves = SAVES.lock().await;
     let stage = Stage::new().await;
-    let dispatch: Arc<dyn Dispatch> = Arc::new(Promo);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Promo(None));
     within(Some(dispatch), async {
         let form = "widget-id=promo-2&id_base=promo&sidebar=sidebar-1&widget-promo[2][x]=1";
         let refused = |answer: Result<(), Error>| matches!(answer, Err(Error::Unported(_)));
@@ -650,4 +733,37 @@ async fn the_customizer_s_panel_is_php_s() {
         assert_eq!(seen.len(), php.len(), "{case}");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The first save of an extension's widget makes its option as PHP does
+/// when it registers the class; an `update()` that did not run, or answers
+/// neither an instance nor `false`, keeps nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_save_of_an_extension_s_widget_makes_its_option() {
+    let _saves = SAVES.lock().await;
+    let stage = Stage::new().await;
+    let form = "widget-id=promo-2&id_base=promo&sidebar=sidebar-1&widget-promo[2][x]=1";
+    let one = Value::Array(vec![(Key::Int(0), Value::Int(1))]);
+    for (answer, stored) in [
+        (
+            Some(one),
+            Some("a:2:{i:2;a:1:{i:0;i:1;}s:12:\"_multiwidget\";i:1;}"),
+        ),
+        (
+            Some(Value::Bool(false)),
+            Some("a:1:{s:12:\"_multiwidget\";i:1;}"),
+        ),
+        (Some(Value::Int(1)), None),
+        (None, None),
+    ] {
+        let dispatch: Arc<dyn Dispatch> = Arc::new(Promo(Some(answer)));
+        within(Some(dispatch), async {
+            let saved = acted(&stage, ("-", form), save_form).await;
+            assert_eq!(saved.is_ok(), stored.is_some());
+            let options = widgets(&stage.writer).await;
+            let ours = options.get("widget_promo").cloned();
+            assert_eq!(ours, stored.map(|text| text.as_bytes().to_vec()));
+        })
+        .await;
+    }
 }

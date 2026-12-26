@@ -1,11 +1,11 @@
 # 0037: The Customizer
 
-- Status: Proposed. All four stages are built, but for what docs/operators/not-supported.md lists
+- Status: Proposed. All four stages are built, but for what [not-supported.md](../operators/not-supported.md) lists
 - Date: 2026-12-24
 
 ## Context
 
-ADR 0023 decided that the Customizer is ported (screen, preview, publish) and left drafts, scheduling, theme previews, lock takeover, shared preview links and starter content out. Nothing of it is built: every Customizer request answers 501, hs-admin links to none of it, and the admin actions refuse its flags (`wp_customize`, `customize_changeset_uuid`). Issue 48 is what is left of the missing classic screens (classic menus and widgets are served), and issue 79 reports that a theme's `customize_register` callbacks are never called, so the SDK's `customize` interface has no host behind it.
+ADR 0023 decided that the Customizer is ported (screen, preview, publish) and left drafts, scheduling, theme previews, lock takeover, shared preview links and starter content out. When this was written nothing of it was built: every Customizer request answered 501, hs-admin linked to none of it, and the admin actions refused its flags (`wp_customize`, `customize_changeset_uuid`). Issue 48 is what is left of the missing classic screens (classic menus and widgets are served), and issue 79 reports that a theme's `customize_register` callbacks are never called, so the SDK's `customize` interface has no host behind it.
 
 ### What WordPress does
 
@@ -17,7 +17,7 @@ ADR 0023 decided that the Customizer is ported (screen, preview, publish) and le
 
 ## Decision
 
-The Customizer is served in four stages, each complete, tested against PHP and committed by itself. A stage that is not built answers as the Customizer does today.
+The Customizer is served in four stages, each complete, tested against PHP and committed by itself. A stage that is not built answers 501.
 
 ### Stage 1: this ADR
 

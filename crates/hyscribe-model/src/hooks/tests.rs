@@ -75,6 +75,7 @@ fn plain_calls_without_a_dispatcher() {
     );
     scoped(&dispatch, || do_action("unattached", &[]));
     assert_eq!(seen(&fixed), Vec::new());
+    assert_eq!(dispatch.block_assets("core/paragraph"), None);
 }
 
 #[test]
@@ -770,6 +771,12 @@ fn a_dispatcher_runs_no_blocks_by_default() {
     assert!(bare.block_type("ext/card").is_none());
     assert!(bare.block_hooks().is_empty());
     assert!(bare.widget_type("ext_widget").is_none());
+    assert!(bare.widget_forms().is_empty() && bare.block_names().is_empty());
+    assert!(bare.widget_form("w", "2", &Value::Null).is_none());
+    assert!(
+        bare.update_widget("w", [Value::Null, Value::Null])
+            .is_none()
+    );
     assert!(bare.post_types().is_empty() && bare.taxonomies().is_empty());
     assert!(
         bare.render_widget("ext_widget", [Value::Null, Value::Null])
@@ -825,11 +832,28 @@ impl Dispatch for Blocks {
             id_base: id_base.into(),
             name: "Ext".into(),
             class_name: "widget_ext".into(),
+            description: "d".into(),
         })
     }
 
     fn render_widget(&self, id_base: &str, _: [Value; 2]) -> Option<Vec<u8>> {
         (id_base == "ext_widget").then(|| b"printed".to_vec())
+    }
+
+    fn widget_forms(&self) -> Vec<ExtWidget> {
+        self.widget_type("ext_widget").into_iter().collect()
+    }
+
+    fn widget_form(&self, id_base: &str, number: &str, _: &Value) -> Option<Vec<u8>> {
+        Some(format!("{id_base}-{number}").into_bytes())
+    }
+
+    fn update_widget(&self, _: &str, [new, _]: [Value; 2]) -> Option<Value> {
+        Some(new)
+    }
+
+    fn block_names(&self) -> Vec<String> {
+        vec!["ext/card".into()]
     }
 }
 
@@ -839,6 +863,9 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
     assert!(block_type("ext/card").is_none() && block_hooks().is_empty());
     assert!(render_block("ext/card", [Value::Null, Value::Null, Value::Null]).is_none());
     assert!(widget_type("ext_widget").is_none());
+    assert!(widget_forms().is_empty() && block_names().is_empty());
+    assert!(widget_form("w", "2", &Value::Null).is_none());
+    assert!(update_widget("w", [Value::Null, Value::Null]).is_none());
     assert!(post_types().is_empty() && taxonomies().is_empty());
     assert!(render_widget("ext_widget", [Value::Null, Value::Null]).is_none());
     let dispatch: Arc<dyn Dispatch> = Arc::new(Blocks);
@@ -862,6 +889,11 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
             Some("widget_ext".into())
         );
         assert!(widget_type("other").is_none());
+        assert_eq!(widget_forms().len(), 1);
+        assert_eq!(widget_form("w", "2", &Value::Null), Some(b"w-2".to_vec()));
+        let kept = update_widget("w", [Value::Int(1), Value::Int(2)]);
+        assert_eq!(kept, Some(Value::Int(1)));
+        assert_eq!(block_names(), ["ext/card"]);
         assert_eq!(post_types(), [("ext_ticket".into(), Value::Int(1))]);
         assert_eq!(taxonomies(), [("ext_kind".into(), Value::Int(2))]);
         let both = [Value::Null, Value::Null];

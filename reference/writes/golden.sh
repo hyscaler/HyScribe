@@ -34,7 +34,7 @@ tar -C "$ROOT/crates/hyscribe-image/tests/corpus" -cf - . | "$DOCKER" exec -i "$
 # The front end comment posts' cases and answers (actions-comment-post.php).
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/comment-post-cases.list" < "$ROOT/reference/comment-post/cases.list"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/comment-post.tsv" < "$ROOT/crates/hyscribe-http/tests/golden/comment-post.tsv"
-for state in site-writes template-writes autosaves editor-saves editor-meta comment-notes users; do
+for state in site-writes template-writes autosaves editor-saves editor-meta comment-notes users own-more; do
   "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/$state.sql" < "$ROOT/reference/rest/$state.sql"
 done
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/customize-menus.sql" < "$ROOT/reference/writes/customize-menus.sql"

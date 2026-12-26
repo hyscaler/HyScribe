@@ -456,7 +456,7 @@ async fn act(
             "page-delete" => wp_delete_post(write, ctx, 2, true).await.map(drop),
             "page-delete-children" => wp_delete_post(write, ctx, 2, true).await.map(drop),
             "post-delete-revisions" => wp_delete_post(write, ctx, 1, true).await.map(drop),
-            "post-publish-future" => wp_publish_post(write, ctx, state).await,
+            "post-publish-future" => wp_publish_post(write, ctx, state, None).await,
             "post-delete-trashed" => wp_delete_post(write, ctx, 1, true).await.map(drop),
             "post-trash" => wp_trash_post(write, ctx, 1).await.map(drop),
             "post-delete" => wp_delete_post(write, ctx, 1, true).await.map(drop),
@@ -1411,7 +1411,7 @@ async fn menu_side_effects_run_at_priority_ten() {
     let added = MenuHooks::new("transition_post_status", page, None);
     let dispatch: Arc<dyn Dispatch> = added.clone();
     hooks::within(Some(dispatch), async {
-        wp_publish_post(&mut write, &ctx, page).await.unwrap();
+        wp_publish_post(&mut write, &ctx, page, None).await.unwrap();
     })
     .await;
     assert_eq!(
@@ -1825,4 +1825,44 @@ async fn a_split_action_with_no_callback_counts_in_its_first_part() {
         *counting.0.lock().unwrap(),
         [("ext_split".to_string(), vec![Value::Int(1)])]
     );
+}
+
+/// An extension widget's `update()` runs inside the write's action and
+/// answers what the dispatcher answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn widget_updates_run_inside_an_action() {
+    struct Updating;
+    impl Dispatch for Updating {
+        fn attached(&self, _: &str) -> bool {
+            false
+        }
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+        fn update_widget(&self, id_base: &str, [new, old]: [Value; 2]) -> Option<Value> {
+            (id_base == "ext_widget")
+                .then_some(Value::Array(vec![(Key::Int(0), new), (Key::Int(1), old)]))
+        }
+    }
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Updating);
+    hooks::within(Some(dispatch), async {
+        let pair = [Value::Int(2), Value::Int(1)];
+        let kept = crate::actions::update_widget(&mut write, "ext_widget", pair.clone());
+        assert_eq!(
+            kept,
+            Some(Value::Array(vec![
+                (Key::Int(0), Value::Int(2)),
+                (Key::Int(1), Value::Int(1)),
+            ]))
+        );
+        assert_eq!(
+            crate::actions::update_widget(&mut write, "other", pair),
+            None
+        );
+    })
+    .await;
 }

@@ -6,57 +6,26 @@ use super::*;
 use crate::codec::decode as decode_image;
 use crate::header::image_type;
 use crate::hooks::NoHooks;
-use crate::tests::{corpus, golden, similarity};
-
-/// The default install's sizes.
-fn sizes() -> Vec<SubSize> {
-    let option = |name: &str| {
-        let value: &[u8] = match name {
-            "thumbnail_size_w" | "thumbnail_size_h" => b"150",
-            "thumbnail_crop" => b"1",
-            "medium_size_w" | "medium_size_h" => b"300",
-            "medium_large_size_w" => b"768",
-            "medium_large_size_h" => b"0",
-            "large_size_w" | "large_size_h" => b"1024",
-            _ => b"",
-        };
-        value.to_vec()
-    };
-    registered_image_subsizes(&option, &[])
-}
+use crate::tests::{blank, corpus, golden, similarity, sizes};
 
 /// The metadata with each `filesize` checked against PHP's and blanked:
 /// within half and double for JPEG, PNG and GIF; any for WebP (lossless
 /// here, ADR 0015), and for 16 bit PNGs and CMYK JPEGs, which ImageMagick
 /// writes as they are and HyScribe at 8 bits (ADR 0015) and in RGB.
 fn banded(ours: &Value, php: &Value, name: &str) -> (Value, Value) {
-    fn blank(value: &Value) -> Value {
-        match value {
-            Value::Array(entries) => Value::Array(
-                entries
-                    .iter()
-                    .map(|(k, v)| match k {
-                        Key::String(s) if s == b"filesize" => (k.clone(), Value::Null),
-                        _ => (k.clone(), blank(v)),
-                    })
-                    .collect(),
-            ),
-            other => other.clone(),
-        }
-    }
-    fn sizes(value: &Value, out: &mut Vec<i64>) {
+    fn weights(value: &Value, out: &mut Vec<i64>) {
         if let Value::Array(entries) = value {
             for (k, v) in entries {
                 match (k, v) {
                     (Key::String(s), Value::Int(n)) if s == b"filesize" => out.push(*n),
-                    _ => sizes(v, out),
+                    _ => weights(v, out),
                 }
             }
         }
     }
     let (mut a, mut b) = (Vec::new(), Vec::new());
-    sizes(ours, &mut a);
-    sizes(php, &mut b);
+    weights(ours, &mut a);
+    weights(php, &mut b);
     // The first is the upload's own, unless it was scaled or turned.
     let skip = usize::from(ours.get_str("original_image").is_none());
     for (ours, php) in a.iter().zip(&b).skip(skip) {

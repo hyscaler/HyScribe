@@ -263,7 +263,13 @@ fn lookup(context: &Context, params: &Params, kind: Kind) -> Result<Response, Re
     let slug = params.text("slug");
     let is_custom = params.get("is_custom") == Some(&Value::Bool(true));
     let prefix = params.get("template_prefix").map(Value::to_php_string);
-    let hierarchy = hierarchy(&slug, is_custom, &prefix.unwrap_or_default());
+    let catalog = context.catalog();
+    let hierarchy = hierarchy(
+        &slug,
+        is_custom,
+        &prefix.unwrap_or_default(),
+        (&catalog.types, &catalog.taxonomies),
+    );
     // Each time with the hierarchy's first slug off, until one has content.
     let mut found = Ok(None);
     for start in 0..hierarchy.len() {

@@ -114,7 +114,7 @@ fn the_frame_is_given_signed_instances() {
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let dispatch: std::sync::Arc<dyn hooks::Dispatch> =
-        std::sync::Arc::new(crate::admin::saves::widgets::tests::Promo);
+        std::sync::Arc::new(crate::admin::saves::widgets::tests::Promo(None));
     let listed = runtime.block_on(hooks::within(Some(dispatch), promo));
     assert_eq!(listed, json(r#"["promo-2","text-2"]"#));
     let none = Widget::Sidebar.for_js(&FILTERED, &[], Value::Null);

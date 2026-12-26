@@ -4156,3 +4156,127 @@ fn avatar_ids_and_title_displays_are_taken_as_php_does() {
         }
     }
 }
+
+/// `get_the_author_meta()` and `the_author_meta()` read the page's authors
+/// and run both `get_the_author_{$field}` and `the_author_{$field}`; other
+/// users and private fields are not served.
+#[test]
+fn author_meta_follows_its_arguments_and_filters() {
+    let user = |id, name: &[u8], bio: &[u8]| hyscribe_model::User {
+        id,
+        display_name: name.to_vec(),
+        nicename: b"nicename".to_vec(),
+        login: b"login".to_vec(),
+        email: b"u@example.test".to_vec(),
+        url: b"https://example.test".to_vec(),
+        first_name: b"First".to_vec(),
+        last_name: b"Last".to_vec(),
+        description: bio.to_vec(),
+    };
+    let site = Fixture {
+        users: vec![
+            user(1, b"First Author", b"Bio one"),
+            user(2, b"Second Author", b"Bio two"),
+            user(9, b"Hidden Author", b"Secret"),
+        ],
+        ..Fixture::default()
+    };
+    let request = Request {
+        posts: vec![
+            Post {
+                author: 1,
+                ..post(10, "post")
+            },
+            Post {
+                author: 2,
+                ..post(11, "post")
+            },
+        ],
+        ..Request::default()
+    };
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        default_headers: &[],
+        mods: &|_, default| Ok(default),
+    };
+    // The tags read `$authordata`, which the loop's first post sets up;
+    // outside a loop PHP answers the empty string.
+    let page = || {
+        let mut page = classic();
+        page.the_post();
+        page
+    };
+    let got = |args: &[Value]| page().get(&scope, "get_the_author_meta", args);
+    let printed = |args: &[Value]| page().print(&scope, ("the_author_meta", args));
+    assert_eq!(got(&[text("description")]), Ok(text("Bio one")));
+    assert_eq!(
+        got(&[text("description"), Value::Bool(false)]),
+        Ok(text("Bio one"))
+    );
+    assert_eq!(
+        got(&[text("description"), Value::Int(0)]),
+        Ok(text("Bio one"))
+    );
+    assert_eq!(
+        got(&[text("description"), Value::Int(1)]),
+        Ok(text("Bio one"))
+    );
+    assert_eq!(
+        got(&[text("description"), Value::Int(2)]),
+        Ok(text("Bio two"))
+    );
+    assert_eq!(
+        got(&[text("url"), Value::Int(2)]),
+        Ok(text("https://example.test"))
+    );
+    assert_eq!(
+        got(&[text("nicename"), Value::Int(1)]),
+        Ok(text("nicename"))
+    );
+    assert_eq!(got(&[text("login"), Value::Int(1)]), Ok(text("login")));
+    assert_eq!(printed(&[text("description")]), Ok(b"Bio one".to_vec()));
+    assert_eq!(
+        printed(&[text("description"), Value::Int(2)]),
+        Ok(b"Bio two".to_vec())
+    );
+    // Unshown users, non-empty non-integers and private fields are unserved.
+    assert_eq!(got(&[text("description"), Value::Int(9)]), Err(Unserved));
+    assert_eq!(got(&[text("description"), text("1")]), Err(Unserved));
+    for private in [
+        "user_email",
+        "email",
+        "user_pass",
+        "pass",
+        "activation_key",
+        "status",
+        "nickname",
+    ] {
+        assert_eq!(got(&[text(private)]), Err(Unserved), "{private}");
+        assert_eq!(printed(&[text(private)]), Err(Unserved), "{private}");
+    }
+    // `the_author_meta()` runs `get_the_author_{mapped}` then `the_author_{raw}`.
+    let answers = [
+        ("get_the_author_user_url", text("got-url")),
+        ("the_author_url", text("shown-url")),
+    ];
+    let (out, fired) =
+        hyscribe_testkit::hooks::recorded(&answers, || printed(&[text("url"), Value::Int(2)]));
+    assert_eq!(out, Ok(b"shown-url".to_vec()));
+    assert_eq!(fired.len(), 2);
+    assert_eq!(fired[0].0, "get_the_author_user_url");
+    assert_eq!(fired[0].1, text("https://example.test"));
+    assert_eq!(fired[0].2, [Value::Int(2), Value::Int(2)]);
+    assert_eq!(fired[1].0, "the_author_url");
+    assert_eq!(fired[1].1, text("got-url"));
+    assert_eq!(fired[1].2, [Value::Int(2)]);
+}

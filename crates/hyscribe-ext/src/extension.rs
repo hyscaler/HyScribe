@@ -225,6 +225,9 @@ pub struct Widget {
     pub description: String,
     /// The callback that prints `widget( $args, $instance )`.
     pub render: u32,
+    /// The callbacks of `form( $instance )` and
+    /// `update( $new_instance, $old_instance )`, if registered.
+    pub form: Option<(u32, u32)>,
 }
 
 /// A template file of a plugin's package and the callback that prints it

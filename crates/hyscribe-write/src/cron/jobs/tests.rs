@@ -641,7 +641,7 @@ async fn a_due_post_of_a_type_not_ported_is_refused() {
             ..cron()
         };
         let types = vec![("post".to_string(), Err(Error::Unported("a type")))];
-        let refused = check_and_publish_future_post(w, &due, id, types).await;
+        let refused = check_and_publish_future_post(w, &due, id, &types).await;
         assert!(
             matches!(refused, Err(Error::Unported("a type"))),
             "{refused:?}"

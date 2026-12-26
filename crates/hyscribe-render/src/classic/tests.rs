@@ -2593,7 +2593,7 @@ impl Site for Shelf {
         }
     }
 
-    fn date_counts(&self, _: Period) -> Vec<DateCount> {
+    fn date_counts(&self, _: &str, _: Period) -> Vec<DateCount> {
         let count = |month| DateCount {
             year: 2026,
             month,

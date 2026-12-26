@@ -470,7 +470,7 @@ fn screen_vars(
     archive: bool,
     args: &ListArgs,
     page: &ScreenQuery,
-) -> (Vec<(String, Value)>, Vec<String>) {
+) -> (Vec<(String, Value)>, BTreeSet<String>) {
     let text = |text: &str| Value::String(text.as_bytes().to_vec());
     let (orderby, order) = &page.order;
     // A tree lists every post.

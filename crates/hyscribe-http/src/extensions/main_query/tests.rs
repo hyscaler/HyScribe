@@ -51,13 +51,16 @@ fn a_list_screen_tells_its_query_as_the_main_one() {
         .to_vec()
     };
     let plain = told(false, 1, PostQuery::default());
-    assert_eq!(plain, (vars(20), vec!["is_main_query".to_owned()]));
+    assert_eq!(
+        plain,
+        (vars(20), BTreeSet::from(["is_main_query".to_owned()]))
+    );
     let tree = PostQuery {
         limit: u32::MAX,
         ..PostQuery::default()
     };
     let archive = ["is_main_query", "is_post_type_archive", "is_archive"];
-    let archive = archive.map(str::to_owned).to_vec();
+    let archive = BTreeSet::from(archive.map(str::to_owned));
     assert_eq!(told(true, 1, tree), (vars(-1), archive));
     let filtered = PostQuery {
         search: vec![Default::default()],
@@ -75,7 +78,7 @@ fn a_list_screen_tells_its_query_as_the_main_one() {
         "is_tax",
         "is_archive",
     ];
-    let flags = flags.map(str::to_owned).to_vec();
+    let flags = BTreeSet::from(flags.map(str::to_owned));
     assert_eq!(told(false, 2, filtered), (vars(20), flags));
 }
 

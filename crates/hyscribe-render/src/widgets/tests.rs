@@ -1293,3 +1293,70 @@ fn the_tag_cloud_widget_filter_is_handed_its_arguments() {
     );
     assert!(calls[0].1[1].as_array().is_some());
 }
+
+use hyscribe_phpser::Value;
+
+/// An extension that answers `widget_tag_cloud_args` with arguments of its own.
+struct Sizing(Value);
+
+impl hyscribe_model::hooks::Dispatch for Sizing {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "widget_tag_cloud_args"
+    }
+
+    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+        self.0.clone()
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The sizes, the number and the count an answer of `widget_tag_cloud_args`
+/// sets are the cloud's, and a taxonomy it names that is none leaves no cloud.
+#[test]
+fn the_tag_cloud_widget_takes_the_sizes_and_number_of_the_filters_answer() {
+    use hyscribe_model::hooks::scoped;
+    use hyscribe_phpser::Key;
+
+    let golden = include_str!("../../tests/golden/tag-cloud-widget.tsv");
+    let line = golden
+        .lines()
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .find(|f| !unhex(f[2]).is_empty())
+        .unwrap();
+    let site = Tagged {
+        site: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        terms: golden_terms(&unhex(line[1])),
+    };
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let markup = unhex(line[0]);
+    let render = |answer: Vec<(&str, Value)>| {
+        let answer = answer
+            .into_iter()
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value))
+            .collect();
+        let extension: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+            std::sync::Arc::new(Sizing(Value::Array(answer)));
+        let html = scoped(&extension, || {
+            Renderer::new(&theme, &site, &request).render(&markup)
+        });
+        String::from_utf8(html).unwrap()
+    };
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let plain = render(vec![("taxonomy", text("post_tag"))]);
+    let sized = render(vec![
+        ("taxonomy", text("post_tag")),
+        ("smallest", text("10")),
+        ("largest", text("30")),
+        ("number", Value::Int(1)),
+        ("show_count", Value::Bool(true)),
+    ]);
+    assert_ne!(plain, sized);
+    assert!(sized.contains("font-size: "), "{sized}");
+    assert!(sized.matches("<a ").count() <= 1, "{sized}");
+    let none = render(vec![("taxonomy", text("no_such_taxonomy"))]);
+    assert!(!none.contains("tag-cloud-link"), "{none}");
+}

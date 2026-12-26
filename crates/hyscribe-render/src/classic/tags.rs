@@ -18,8 +18,8 @@ use super::navigation::paginate_links_tag;
 use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, Size, attachment_image};
-use crate::core_blocks::comment_list::{self, Callbacks};
-use crate::core_blocks::{Look, Style, Thread, comments_open_at, open_comment_form, tag_avatar};
+use crate::core_blocks::comment_list::{self, ListArgs};
+use crate::core_blocks::{Look, Thread, comments_open_at, open_comment_form, tag_avatar};
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, repeats, wptexturize};
 use crate::global::{Global, publishing};
 use crate::media::Loading;
@@ -307,37 +307,8 @@ impl Classic {
             },
             ("wp_print_inline_script_tag", 1 | 2) => inline_script_tag(&first, args.get(1))?,
             ("wp_list_comments", 0 | 1) => {
-                let given = &page_args(args.first())?[..];
-                let html5 = (scope.supports)("html5/comment-list");
-                let callbacks = Callbacks::of(given, html5)?;
-                let called = callbacks.is_some();
-                let mut style = Style {
-                    avatar: 32,
-                    ol: false,
-                    short_ping: false,
-                    div: false,
-                    callbacks,
-                };
-                for (key, value) in given {
-                    match (key_name(key), value) {
-                        (b"style", Value::String(kind)) if kind == b"ol" || kind == b"ul" => {
-                            style.ol = kind == b"ol";
-                        }
-                        (b"style", Value::String(kind)) if kind == b"div" => style.div = true,
-                        (b"avatar_size", size) => style.avatar = size.to_int(),
-                        (b"short_ping", flag) => style.short_ping = !flag.is_empty(),
-                        // The callbacks and the theme's own arguments reach its callbacks.
-                        _ if called => {}
-                        _ => return Err(Unserved),
-                    }
-                }
-                // Comments are only set up over a global post.
-                let (Some(thread), Some(post)) = (&self.comments, self.post(request)) else {
-                    return Ok(Vec::new());
-                };
-                thread
-                    .list(&self.renderer(scope, post).context, &style)
-                    .into_bytes()
+                let (list, echo) = self.list_comments(scope, args.first())?;
+                list.filter(|_| echo).unwrap_or_default()
             }
             ("the_comments_navigation", 0 | 1) => self.comments_navigation(scope, args.first())?,
             ("the_comments_pagination", 0 | 1) => self.comments_pagination(scope, args.first())?,
@@ -546,6 +517,10 @@ impl Classic {
                 let (markup, echo) = self.list_pages(scope, args.first())?;
                 if echo { Value::Null } else { string(markup) }
             }
+            ("wp_list_comments", [] | [_]) => {
+                let (list, echo) = self.list_comments(scope, args.first())?;
+                list.filter(|_| !echo).map_or(Value::Null, string)
+            }
             ("get_categories", [] | [_]) => self.categories(scope, args.first())?,
             ("wp_get_archives", [] | [_]) => {
                 let (markup, echo) = self.archives(scope, args.first())?;
@@ -689,6 +664,29 @@ impl Classic {
     pub fn type_of(&self, scope: &Scope<'_>, given: Option<&Value>) -> Option<String> {
         let post = self.named_post(scope, given).ok().flatten();
         post.map(|post| post.post_type)
+    }
+
+    /// `wp_list_comments( $args )`: the list, none for no comments, and
+    /// whether it is printed (the `echo` argument) rather than returned.
+    fn list_comments(
+        &mut self,
+        scope: &Scope<'_>,
+        given: Option<&Value>,
+    ) -> Result<(Option<Vec<u8>>, bool), Unserved> {
+        let html5 = (scope.supports)("html5/comment-list");
+        let list = ListArgs::of(&page_args(given)?, html5)?;
+        let echo = list.on("echo");
+        // Comments are only set up over a global post; without them PHP
+        // looks a page of its own up, which is not ported.
+        let (Some(thread), Some(post)) = (&self.comments, self.post(scope.request)) else {
+            let own = list.on("page") || list.on("per_page");
+            return if own { Err(Unserved) } else { Ok((None, echo)) };
+        };
+        let (html, page) = thread.list(&self.renderer(scope, post).context, &list);
+        if let Some(thread) = &mut self.comments {
+            thread.turn_to(page);
+        }
+        Ok((html.map(String::into_bytes), echo))
     }
 
     /// `get_edit_post_link()` of the global post, none for a user who may

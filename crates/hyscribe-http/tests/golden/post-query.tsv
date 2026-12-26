@@ -1,0 +1,146 @@
+{"meta_key":"price"}	{"ids":[905,906,904,903,902,901],"found":6,"pages":1}
+{"meta_key":" price "}	{"ids":[905,906,904,903,902,901],"found":6,"pages":1}
+{"meta_key":""}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"meta_key":"0"}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"meta_key":"PRICE"}	{"ids":[905,906,904,903,902,901],"found":6,"pages":1}
+{"meta_key":"none"}	{"ids":[905],"found":0,"pages":0}
+{"meta_key":"price","meta_value":"9"}	{"ids":[905,902],"found":1,"pages":1}
+{"meta_key":"price","meta_value":9}	{"ids":[905,902],"found":1,"pages":1}
+{"meta_key":"price","meta_value":" 9 "}	{"ids":[905,902],"found":1,"pages":1}
+{"meta_key":"color","meta_value":""}	{"ids":[905,904,903,902,901],"found":5,"pages":1}
+{"meta_key":"color","meta_value":"red"}	{"ids":[905,902,901],"found":2,"pages":1}
+{"meta_key":"color","meta_value":"red","meta_compare":"!="}	{"ids":[905,904,903,901],"found":4,"pages":1}
+{"meta_key":"color","meta_value":"","meta_compare":"!="}	{"ids":[905,904,903,902,901],"found":5,"pages":1}
+{"meta_key":"color","meta_value":"red","meta_compare":"like"}	{"ids":[905,902,901],"found":3,"pages":1}
+{"meta_key":"color","meta_value":"red","meta_compare":"NOT LIKE"}	{"ids":[905,904,903,901],"found":3,"pages":1}
+{"meta_key":"color","meta_value":"^r","meta_compare":"REGEXP"}	{"ids":[905,902,901],"found":2,"pages":1}
+{"meta_key":"color","meta_value":"^r","meta_compare":"NOT REGEXP"}	{"ids":[905,904,903,901],"found":4,"pages":1}
+{"meta_key":"color","meta_value":["red","green"]}	{"ids":[905,903,902,901],"found":3,"pages":1}
+{"meta_key":"color","meta_value":["red","green"],"meta_compare":"NOT IN"}	{"ids":[905,904,901],"found":3,"pages":1}
+{"meta_key":"color","meta_value":"red, green","meta_compare":"IN"}	{"ids":[905,903,902,901],"found":3,"pages":1}
+{"meta_key":"color","meta_value":",red","meta_compare":"IN"}	{"ids":[905,904,902,901],"found":3,"pages":1}
+{"meta_key":"color","meta_value":[]}	{"ids":[905,904,903,902,901],"found":5,"pages":1}
+{"meta_key":"color","meta_compare":"NOT EXISTS"}	{"ids":[905,1,908,906],"found":3,"pages":1}
+{"meta_key":"color","meta_compare":"NOT EXISTS","meta_value":"red"}	{"ids":[905,1,908,906],"found":3,"pages":1}
+{"meta_key":"color","meta_compare":"EXISTS"}	{"ids":[905,904,903,902,901],"found":5,"pages":1}
+{"meta_key":"color","meta_compare":"EXISTS","meta_value":"red"}	{"ids":[905,902,901],"found":2,"pages":1}
+{"meta_key":"price","meta_value":"10","meta_compare":">"}	{"ids":[905,906,904,903,902],"found":4,"pages":1}
+{"meta_key":"price","meta_value":"10","meta_compare":">="}	{"ids":[905,906,904,903,902,901],"found":5,"pages":1}
+{"meta_key":"price","meta_value":"10","meta_compare":"<"}	{"ids":[905],"found":1,"pages":1}
+{"meta_key":"price","meta_value":"10","meta_compare":"<="}	{"ids":[905,901],"found":2,"pages":1}
+{"meta_key":"price","meta_value":10,"meta_compare":">","meta_type":"NUMERIC"}	{"ids":[905,903],"found":1,"pages":1}
+{"meta_key":"price","meta_value":10,"meta_compare":">=","meta_type":"numeric"}	{"ids":[905,903,901],"found":2,"pages":1}
+{"meta_key":"price","meta_value":10,"meta_compare":"<","meta_type":"SIGNED"}	{"ids":[905,906,904,902],"found":4,"pages":1}
+{"meta_key":"price","meta_value":10,"meta_compare":"<=","meta_type":"UNSIGNED"}	{"ids":[905,906,904,902,901],"found":4,"pages":1}
+{"meta_key":"price","meta_value":"9.4","meta_compare":">","meta_type":"DECIMAL"}	{"ids":[905,904,903,901],"found":3,"pages":1}
+{"meta_key":"price","meta_value":"9.4","meta_compare":">","meta_type":"DECIMAL(10,2)"}	{"ids":[905,904,903,901],"found":3,"pages":1}
+{"meta_key":"price","meta_value":"9.4","meta_compare":">","meta_type":"DECIMAL(10, 2)"}	{"ids":[905,904,903,901],"found":3,"pages":1}
+{"meta_key":"price","meta_value":[9,50],"meta_compare":"BETWEEN","meta_type":"NUMERIC"}	{"ids":[905,904,902,901],"found":3,"pages":1}
+{"meta_key":"price","meta_value":"9,50","meta_compare":"BETWEEN","meta_type":"NUMERIC"}	{"ids":[905,904,902,901],"found":3,"pages":1}
+{"meta_key":"price","meta_value":[9,50],"meta_compare":"NOT BETWEEN","meta_type":"NUMERIC"}	{"ids":[905,906,903],"found":3,"pages":1}
+{"meta_key":"price","meta_value":[9,100],"meta_type":"NUMERIC"}	{"ids":[905,904,903,902],"found":3,"pages":1}
+{"meta_key":"price","meta_value":"1","meta_compare":"LIKE","meta_type":"NUMERIC"}	{"ids":[905,903,901],"found":2,"pages":1}
+{"meta_key":"price","meta_value":"9","meta_type":"money"}	{"ids":[905,902],"found":1,"pages":1}
+{"meta_key":"day","meta_value":"2026-02-01","meta_compare":">=","meta_type":"DATE"}	{"ids":[905,904,902,901],"found":3,"pages":1}
+{"meta_key":"day","meta_value":"2026-03-01 00:00:00","meta_compare":">","meta_type":"DATETIME"}	{"ids":[905,904],"found":1,"pages":1}
+{"meta_key":"clock","meta_value":"10:00:00","meta_compare":">","meta_type":"TIME"}	{"ids":[905,903,901],"found":2,"pages":1}
+{"meta_compare":"LIKE","meta_type":"NUMERIC"}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"meta_key":"price","orderby":"meta_value"}	{"ids":[905,906,904,902,903,901],"found":6,"pages":1}
+{"meta_key":"price","orderby":"meta_value","order":"ASC"}	{"ids":[905,901,903,902,904,906],"found":6,"pages":1}
+{"meta_key":"price","orderby":"meta_value_num"}	{"ids":[905,903,901,904,902,906],"found":6,"pages":1}
+{"meta_key":"price","orderby":"meta_value_num","order":"ASC"}	{"ids":[905,906,902,904,901,903],"found":6,"pages":1}
+{"meta_key":"price","orderby":"price","order":"ASC"}	{"ids":[905,901,903,902,904,906],"found":6,"pages":1}
+{"meta_key":" price","orderby":"meta_value_num price","order":"ASC"}	{"ids":[905,906,902,904,901,903],"found":6,"pages":1}
+{"meta_key":"price","orderby":"meta_value","meta_type":"DECIMAL(10,2)","order":"ASC"}	{"ids":[905,906,902,904,901,903],"found":6,"pages":1}
+{"meta_key":"price","orderby":{"meta_value_num":"DESC","title":"ASC"}}	{"ids":[905,903,901,904,902,906],"found":6,"pages":1}
+{"meta_key":"price","orderby":{"title":"ASC","meta_value_num":"DESC"}}	{"ids":[905,906,904,903,902,901],"found":6,"pages":1}
+{"meta_key":"price","orderby":"title","order":"ASC"}	{"ids":[905,906,904,903,902,901],"found":6,"pages":1}
+{"meta_key":"price","orderby":"post__in","post__in":[904,901,903]}	{"ids":[905,904,901,903],"found":3,"pages":1}
+{"meta_key":"price","orderby":"menu_order"}	{"ids":[905,901,902,903,904,906],"found":6,"pages":1}
+{"meta_key":"price","orderby":"meta_value_num","posts_per_page":2,"paged":2,"order":"ASC"}	{"ids":[902,904],"found":6,"pages":3}
+{"meta_key":"price","meta_value":"5","meta_compare":">","meta_type":"NUMERIC","orderby":"meta_value_num","order":"ASC"}	{"ids":[905,902,904,901,903],"found":4,"pages":1}
+{"meta_key":"day","orderby":"meta_value title","meta_type":"DATETIME","order":"ASC"}	{"ids":[905,903,902,901,904],"found":4,"pages":1}
+{"meta_key":"clock","orderby":"meta_value","meta_type":"TIME","order":"ASC"}	{"ids":[905,902,901,903],"found":3,"pages":1}
+{"meta_key":"color","meta_value":"blue","orderby":"meta_value"}	{"ids":[905,901],"found":1,"pages":1}
+{"meta_key":"date","orderby":"date","order":"ASC"}	{"ids":[905,903,904],"found":3,"pages":1}
+{"meta_key":"date","orderby":"post_date","order":"ASC"}	{"ids":[905,903,904],"found":3,"pages":1}
+{"orderby":"meta_value","order":"ASC"}	{"ids":[905,901,902,903,904,906,908,1],"found":8,"pages":1}
+{"orderby":"meta_value_num"}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"meta_key":"price","meta_query":[{"key":"color","value":"red"}],"orderby":"meta_value_num"}	{"ids":[905,901,902],"found":2,"pages":1}
+{"meta_key":"price","orderby":"meta_value_num","meta_query":{"relation":"OR","0":{"key":"color","value":"red"},"1":{"key":"day","value":"2025-12-31"}}}	{"ids":[905,903,901,902],"found":3,"pages":1}
+{"meta_query":[{"key":"price","value":[5,60],"compare":"BETWEEN","type":"NUMERIC"}],"orderby":"meta_value_num","order":"ASC"}	{"ids":[905,902,904,901],"found":3,"pages":1}
+{"meta_query":{"cost":{"key":"price","type":"NUMERIC"},"tint":{"key":"color"}},"orderby":{"tint":"ASC","cost":"DESC"}}	{"ids":[905,904,903,901,902],"found":5,"pages":1}
+{"meta_query":{"cost":{"key":"price","type":"NUMERIC"},"date":{"key":"date"}},"orderby":"date","order":"ASC"}	{"ids":[905,903,904],"found":3,"pages":1}
+{"meta_query":{"a":{"key":"price"},"b":{"in":{"key":"date"}}},"orderby":"in","order":"ASC"}	{"ids":[905,903,904],"found":3,"pages":1}
+{"meta_query":[{"relation":"OR","0":{"key":"color","value":"green"},"1":{"key":"color","compare":"NOT EXISTS"}},{"key":"price"}]}	{"ids":[905,906,903],"found":2,"pages":1}
+{"meta_query":{"relation":"OR","0":{"key":"date","compare":"NOT EXISTS"},"1":{"key":"date","value":"a"}}}	{"ids":[905,1,908,906,902,901],"found":6,"pages":1}
+{"meta_query":{"relation":"OR","0":[{"key":"price","value":"10"},{"key":"color","value":"blue"}],"1":{"key":"day","value":"2025","compare":"LIKE"}}}	{"ids":[905,903,901],"found":2,"pages":1}
+{"meta_query":[[],[[]],{"key":"date"}]}	{"ids":[905,904,903],"found":3,"pages":1}
+{"meta_query":[{"key":"color","compare":"NOT EXISTS"},{"key":"price","compare":"NOT EXISTS"}]}	{"ids":[905,1,908],"found":2,"pages":1}
+{"meta_query":[{"key":"price","value":"9","compare":"!="},{"key":"color","value":"red","compare":"!="}]}	{"ids":[905,904,903,901],"found":4,"pages":1}
+{"category_name":"news"}	{"ids":[905,904,902,901],"found":4,"pages":1}
+{"category_name":"local"}	{"ids":[904,902],"found":2,"pages":1}
+{"category_name":"News"}	{"ids":[905,904,902,901],"found":4,"pages":1}
+{"category_name":"news/local"}	{"ids":[904,902],"found":2,"pages":1}
+{"category_name":"news/local/"}	{"ids":[904,902],"found":2,"pages":1}
+{"category_name":"local,sport"}	{"ids":[904,903,902],"found":3,"pages":1}
+{"category_name":" sport , local "}	{"ids":[904,903,902],"found":3,"pages":1}
+{"category_name":"local+sport"}	{"ids":[904],"found":1,"pages":1}
+{"category_name":"local++sport"}	{"ids":[904],"found":1,"pages":1}
+{"category_name":"news+missing"}	{"ids":[],"found":0,"pages":0}
+{"category_name":"missing"}	{"ids":[],"found":0,"pages":0}
+{"category_name":""}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"category_name":"0"}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"category_name":"sport,"}	{"ids":[904,903],"found":2,"pages":1}
+{"category_name":"news","tag":"red"}	{"ids":[905,902,901],"found":3,"pages":1}
+{"category_name":"news","tag":"red","meta_key":"price","orderby":"meta_value_num"}	{"ids":[901,902,905],"found":3,"pages":1}
+{"category_name":"news","tax_query":[{"taxonomy":"post_tag","field":"slug","terms":"blue"}]}	{"ids":[901],"found":1,"pages":1}
+{"category_name":"sport","tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","field":"slug","terms":"red"}}}	{"ids":[905,904,903,902,901],"found":5,"pages":1}
+{"category_name":"sport","cat":902}	{"ids":[904],"found":1,"pages":1}
+{"category_name":"sport","ignore_sticky_posts":true}	{"ids":[904,903],"found":2,"pages":1}
+{"tag":"red"}	{"ids":[905,902,901],"found":3,"pages":1}
+{"tag":"Red"}	{"ids":[905,902,901],"found":3,"pages":1}
+{"tag":"green tea"}	{"ids":[],"found":0,"pages":0}
+{"tag":"green-tea"}	{"ids":[906],"found":1,"pages":1}
+{"tag":"red,blue"}	{"ids":[905,903,902,901],"found":4,"pages":1}
+{"tag":"red, blue"}	{"ids":[905,903,902,901],"found":4,"pages":1}
+{"tag":"red+blue"}	{"ids":[901],"found":1,"pages":1}
+{"tag":"red blue"}	{"ids":[901],"found":1,"pages":1}
+{"tag":"red,"}	{"ids":[905,902,901],"found":3,"pages":1}
+{"tag":"red+"}	{"ids":[],"found":0,"pages":0}
+{"tag":"missing"}	{"ids":[],"found":0,"pages":0}
+{"tag":"0"}	{"ids":[],"found":0,"pages":0}
+{"tag":""}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"tag":"red","cat":901}	{"ids":[905,902,901],"found":3,"pages":1}
+{"tag":"0","cat":901}	{"ids":[905,904,902,901],"found":4,"pages":1}
+{"tag_slug__in":["red","green-tea"]}	{"ids":[906,905,902,901],"found":4,"pages":1}
+{"tag_slug__and":["red","blue"]}	{"ids":[901],"found":1,"pages":1}
+{"tag_slug__and":["red","missing"]}	{"ids":[],"found":0,"pages":0}
+{"tag_slug__in":[]}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"tag__and":[911,912]}	{"ids":[901],"found":1,"pages":1}
+{"tag__and":[911]}	{"ids":[905,902,901],"found":3,"pages":1}
+{"category__and":[902,903]}	{"ids":[904],"found":1,"pages":1}
+{"category__and":[901]}	{"ids":[905,901],"found":2,"pages":1}
+{"category__and":[901,902]}	{"ids":[],"found":0,"pages":0}
+{"cat":-901}	{"ids":[905,1,908,906,903],"found":4,"pages":1}
+{"cat":"901,-902"}	{"ids":[905,901],"found":2,"pages":1}
+{"cat":"-901,-903"}	{"ids":[905,1,908,906],"found":3,"pages":1}
+{"cat":[901,903]}	{"ids":[905,904,903,902,901],"found":5,"pages":1}
+{"cat":["-901"]}	{"ids":[905,1,908,906,903],"found":4,"pages":1}
+{"author":1}	{"ids":[1,906,903,901],"found":4,"pages":1}
+{"author":"1,2"}	{"ids":[1,906,904,903,902,901],"found":6,"pages":1}
+{"author":"-1"}	{"ids":[908,905,904,902],"found":4,"pages":1}
+{"author":"1,-2"}	{"ids":[1,908,906,905,903,901],"found":6,"pages":1}
+{"author":-3}	{"ids":[1,906,904,903,902,901],"found":6,"pages":1}
+{"author":"0"}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"author":""}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"author":","}	{"ids":[1,908,906,905,904,903,902,901],"found":8,"pages":1}
+{"author":[1]}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":1}
+{"author":1,"author__in":[2]}	{"ids":[1,906,904,903,902,901],"found":6,"pages":1}
+{"author":"-1","author__not_in":[2]}	{"ids":[908,905],"found":2,"pages":1}
+{"author":1,"post_type":["post","page"]}	{"ids":[1,2,906,903,901],"found":5,"pages":1}
+{"showposts":2}	{"ids":[905,1,908],"found":8,"pages":4}
+{"showposts":2,"posts_per_page":5}	{"ids":[905,1,908],"found":8,"pages":4}
+{"showposts":0,"posts_per_page":3}	{"ids":[905,1,908,906],"found":8,"pages":3}
+{"showposts":-1}	{"ids":[905,1,908,906,904,903,902,901],"found":8,"pages":0}
+{"showposts":"3","paged":2,"suppress_filters":true,"cache_results":false,"update_post_meta_cache":false,"update_post_term_cache":false}	{"ids":[905,904,903],"found":8,"pages":3}

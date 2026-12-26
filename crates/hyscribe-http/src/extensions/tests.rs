@@ -122,6 +122,47 @@ pub(crate) async fn content_reads(content: &str) -> Database {
     theme::tests::content_db(content).await
 }
 
+/// `WP_Query`'s answer to each case of `reference/post-query/golden.sh`: the
+/// posts in order, how many and the pages, over either database.
+#[tokio::test(flavor = "multi_thread")]
+async fn posts_are_listed_as_wp_query_lists_them() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let content = include_str!("../../../../reference/post-query/content.sql");
+    let config = content_reads(content).await;
+    hyscribe_db::cache::flush(&config);
+    let db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let asker = query::Asker {
+        admin: false,
+        user: 0,
+        private_posts: false,
+        private_pages: false,
+    };
+    let registered = |name: &str| match name {
+        "category" => Some(true),
+        "post_tag" => Some(false),
+        _ => None,
+    };
+    let golden = include_str!("../../tests/golden/post-query.tsv");
+    let mut wrong = Vec::new();
+    for line in golden.lines() {
+        let (args, php) = line.split_once('\t').unwrap();
+        let asked = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let mut read = Read::Shadow(&db);
+        let time = std::time::Duration::from_secs(60);
+        let found = posts_asked(&mut read, &asked, &asker, &registered, time).await;
+        let ours = found.unwrap().map(|found| {
+            let ids: Vec<u64> = found.posts.iter().map(|post| post.id).collect();
+            let (total, pages) = (found.total, found.max_pages);
+            format!(r#"{{"ids":{ids:?},"found":{total},"pages":{pages}}}"#).replace(' ', "")
+        });
+        if ours.as_deref() != Some(php) {
+            wrong.push(format!("{args}\n  PHP {php}\n  ours {ours:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(golden.lines().count(), 146);
+}
+
 /// The read session of the scratch database.
 pub(super) async fn reader() -> hyscribe_db::Db {
     hyscribe_db::Db::connect(&saves()).await.unwrap()

@@ -1298,6 +1298,42 @@ async fn within<T>(
     read.await.unwrap_or_else(|_| Err(DbError::out_of_time()))
 }
 
+/// The posts of `new WP_Query( $args )`; `None` when it is not served.
+async fn posts_asked(
+    read: &mut Read<'_, '_>,
+    args: &Value,
+    asker: &query::Asker,
+    registered: query::terms::Registered<'_>,
+    (until, time): (std::time::Instant, std::time::Duration),
+) -> Result<Option<Found>, DbError> {
+    // The site's own reads are the host's time, not the query's, and end with
+    // the request's.
+    let options = async {
+        let per_page = read.get_option("posts_per_page").await?;
+        let sticky = read.get_option("sticky_posts").await?;
+        let tree = read.get_option("category_children").await?;
+        let week = read.get_option("start_of_week").await?.to_int();
+        Ok((per_page, sticky, tree, week))
+    };
+    let (per_page, sticky, tree, week) = within(until, options).await?;
+    let deadline = until.min(std::time::Instant::now() + time);
+    let per_page = per_page.to_php_string();
+    let options = (&per_page[..], &sticky, &tree, week);
+    let Some(mut asked) = query::wp_query(args, asker, options, registered) else {
+        return Ok(None);
+    };
+    if let Some(tax) = asked.tax.take() {
+        let held = asked.query.terms.iter().map(|filter| filter.terms.len());
+        let mut left = query::MAX_TERMS.saturating_sub(held.sum());
+        let terms = query::terms::looked_up(read, &tax, &mut left);
+        match within(until, terms).await? {
+            Some(tests) => asked.query.tax = tests,
+            None => return Ok(None),
+        }
+    }
+    found_posts(read, asked, deadline).await.map(Some)
+}
+
 /// `query`'s posts, `found_posts` and `max_num_pages` as `WP_Query` sets
 /// them: none counted when it found no post or was told not to, every
 /// post found without paging.
@@ -1925,18 +1961,6 @@ impl hyscribe_ext::Site for Live {
         let until = self.2.waited_until();
         let asked: ReadWork<_, _> = Box::new(move |mut read| {
             Box::pin(async move {
-                // The site's own reads are the host's time, not the query's,
-                // and end with the request's.
-                let options = async {
-                    let per_page = read.get_option("posts_per_page").await?;
-                    let sticky = read.get_option("sticky_posts").await?;
-                    let tree = read.get_option("category_children").await?;
-                    let week = read.get_option("start_of_week").await?.to_int();
-                    Ok((per_page, sticky, tree, week))
-                };
-                let (per_page, sticky, tree, week) = within(until, options).await?;
-                let deadline = until.min(std::time::Instant::now() + time);
-                let per_page = per_page.to_php_string();
                 let registered = |name: &str| match name {
                     "category" => Some(true),
                     "post_tag" | "post_format" => Some(false),
@@ -1945,20 +1969,7 @@ impl hyscribe_ext::Site for Live {
                         .and_then(|site| site.rewriter.taxonomy(name))
                         .map(|known| known.hierarchical),
                 };
-                let options = (&per_page[..], &sticky, &tree, week);
-                let Some(mut asked) = query::wp_query(&args, &asker, options, &registered) else {
-                    return Ok(None);
-                };
-                if let Some(tax) = asked.tax.take() {
-                    let held = asked.query.terms.iter().map(|filter| filter.terms.len());
-                    let mut left = query::MAX_TERMS.saturating_sub(held.sum());
-                    let terms = query::terms::looked_up(&mut read, &tax, &mut left);
-                    match within(until, terms).await? {
-                        Some(tests) => asked.query.tax = tests,
-                        None => return Ok(None),
-                    }
-                }
-                found_posts(&mut read, asked, deadline).await.map(Some)
+                posts_asked(&mut read, &args, &asker, &registered, (until, time)).await
             })
         });
         self.read(asked)

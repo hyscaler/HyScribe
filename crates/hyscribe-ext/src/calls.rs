@@ -16,7 +16,7 @@ use hyscribe_kses::{
 use hyscribe_model::block_templates::{self, RegisteredPart, RegisteredTemplate};
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
-    Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
+    Key, Value, add_query_arg, json_decode, json_encode, lookup, php_trim, remove_query_arg,
 };
 use hyscribe_sqlcheck::{
     Bounds, CheckedStatement, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
@@ -1496,7 +1496,8 @@ fn post_types(args: &Value) -> Result<Vec<String>, SdkError> {
 /// The meta keys a query names, `meta_key` and each `key` at any depth of
 /// `meta_query`, granted: a meta query reads values as `get_metadata()` does.
 fn meta_keys(state: &State, args: &[(Key, Value)]) -> Result<(), SdkError> {
-    if let Some(key) = lookup(args, "meta_key") {
+    // An empty one names no key.
+    if let Some(key) = lookup(args, "meta_key").filter(|key| !key.is_empty()) {
         meta_key(state, key)?;
     }
     lookup(args, "meta_query").map_or(Ok(()), |clauses| meta_clauses(state, clauses))
@@ -1513,7 +1514,7 @@ fn meta_clauses(state: &State, clauses: &Value) -> Result<(), SdkError> {
     Ok(())
 }
 
-/// A clause's `key`: a name, or a list of them.
+/// A clause's `key`: a name, read as the query trims it, or a list of them.
 fn meta_key(state: &State, key: &Value) -> Result<(), SdkError> {
     let keys = match key {
         Value::Array(keys) => keys.iter().map(|(_, key)| key).collect(),
@@ -1525,7 +1526,7 @@ fn meta_key(state: &State, key: &Value) -> Result<(), SdkError> {
         };
         state
             .grants
-            .meta_read(&String::from_utf8_lossy(key))
+            .meta_read(&String::from_utf8_lossy(php_trim(key)))
             .map_err(denied)?;
     }
     Ok(())
@@ -1578,7 +1579,7 @@ fn name_searched(
 }
 
 /// The query variables that take a list of IDs, slugs or terms.
-const QUERY_LISTS: [&str; 11] = [
+const QUERY_LISTS: [&str; 16] = [
     "post__in",
     "post__not_in",
     "post_parent__in",
@@ -1590,6 +1591,11 @@ const QUERY_LISTS: [&str; 11] = [
     "category__not_in",
     "tag__in",
     "tag__not_in",
+    "tag_slug__in",
+    "tag_slug__and",
+    "category__and",
+    "tag__and",
+    "cat",
 ];
 
 /// A list of a query variable is at most [`crate::MAX_QUERY_LIST`] entries,

@@ -3,7 +3,10 @@
 //! How the query variables are read; the queries' answers are PHP's in
 //! `reference/rest/extension.list`.
 
-use hyscribe_model::{DateCheck, DateCompare, DateUnit, OrderBy};
+use hyscribe_model::{
+    DateCheck, DateCompare, DateUnit, MetaCast, MetaClause, MetaCompare, MetaQuery, MetaTest,
+    OrderBy,
+};
 
 use super::*;
 
@@ -267,12 +270,109 @@ fn the_order_as_wp_query_reads_it() {
         with_meta(r#"{"title":"ASC"}"#),
         Some(vec![(OrderBy::Title, true)])
     );
-    assert_eq!(with_meta(r#""meta_value""#), None);
-    assert_eq!(with_meta(r#"{"_k":"ASC"}"#), None);
+    let by = |by, ascending| Some(vec![(by, ascending)]);
+    assert_eq!(with_meta(r#""meta_value""#), by(OrderBy::Meta(0), false));
+    assert_eq!(
+        with_meta(r#""meta_value_num""#),
+        by(OrderBy::MetaNumber(0), false)
+    );
+    assert_eq!(with_meta(r#"{"_k":"ASC"}"#), by(OrderBy::Meta(0), true));
+    assert_eq!(with_meta(r#""_other""#), by(OrderBy::Date, false));
+    assert_eq!(with_meta(r#""rand""#), by(OrderBy::Random, true));
     assert_eq!(
         order(r#"{"orderby":"meta_value"}"#),
         Some(vec![(OrderBy::Date, false)])
     );
+}
+
+/// A clause of a meta query sorts by its name, its place counted in depth;
+/// one not every post found has a row of, or that shares its name, does not.
+#[test]
+fn a_clause_sorts_by_its_name() {
+    let order = |meta: &str, by: &str| {
+        let args = format!(r#"{{"meta_query":{meta},"orderby":"{by}"}}"#);
+        asked(&args).map(|asked| asked.query.order)
+    };
+    let by = |by| Some(vec![(by, false)]);
+    let nested = r#"{"a":{"key":"_a"},"b":{"title":{"key":"_b"},"ID":{"key":"_c"}}}"#;
+    assert_eq!(order(nested, "a"), by(OrderBy::Meta(0)));
+    assert_eq!(order(nested, "_a"), by(OrderBy::Meta(0)));
+    assert_eq!(order(nested, "title"), by(OrderBy::Meta(1)));
+    assert_eq!(order(nested, "ID"), by(OrderBy::Id));
+    assert_eq!(order(nested, "b"), by(OrderBy::Date));
+    assert_eq!(order(nested, "_b"), by(OrderBy::Date));
+    for alias in ["mt1", "wp_postmeta", "wp_postmeta-1"] {
+        assert_eq!(order(nested, alias), None, "{alias}");
+    }
+    assert_eq!(order(nested, "mtx"), by(OrderBy::Date));
+    let either = r#"{"relation":"OR","a":{"key":"_a"},"b":{"key":"_b"}}"#;
+    assert_eq!(order(either, "a"), None);
+    assert_eq!(order(either, "b"), None);
+    assert_eq!(order(either, "meta_value"), None);
+    assert_eq!(order(either, "date"), by(OrderBy::Date));
+    let one = r#"{"relation":"OR","a":{"key":"_a"}}"#;
+    assert_eq!(order(one, "a"), by(OrderBy::Meta(0)));
+    let missing = r#"{"a":{"key":"_a","compare":"NOT EXISTS"}}"#;
+    assert_eq!(order(missing, "a"), None);
+    let twice = r#"{"a":{"key":"_a"},"b":{"a":{"key":"_b"}}}"#;
+    assert_eq!(order(twice, "a"), None);
+    // An empty name is none, as PHP names such a clause itself.
+    let query = hyscribe_phpser::json_decode(br#"{"":{"key":"_a"}}"#).unwrap();
+    let asked = meta::asked(|name| (name == "meta_query").then_some(&query));
+    assert_eq!(asked.flatten().unwrap().order(b""), Some(None));
+}
+
+/// `meta_key` and its value make a clause before those of a `meta_query`,
+/// both to be met; a value without a key is not served.
+#[test]
+fn a_meta_key_is_the_first_clause() {
+    let meta = |args: &str| asked(args).map(|asked| asked.query.meta);
+    let key = || Clause::One(clause("_k", None));
+    let alone = MetaQuery {
+        any: false,
+        clauses: vec![key()],
+    };
+    assert_eq!(meta(r#"{"meta_key":"_k"}"#), Some(Some(alone)));
+    let both =
+        r#"{"meta_key":"_k","meta_query":{"relation":"OR","0":{"key":"_a"},"1":{"key":"_b"}}}"#;
+    let either = MetaQuery {
+        any: true,
+        clauses: vec![
+            Clause::One(clause("_a", None)),
+            Clause::One(clause("_b", None)),
+        ],
+    };
+    let both_met = MetaQuery {
+        any: false,
+        clauses: vec![key(), Clause::Group(either)],
+    };
+    assert_eq!(meta(both), Some(Some(both_met)));
+    for none in ["null", "\"\"", "[]"] {
+        let empty = format!(r#"{{"meta_value":{none}}}"#);
+        assert_eq!(meta(&empty), Some(None), "{none}");
+    }
+    for unserved in [
+        r#"{"meta_value":"x"}"#,
+        r#"{"meta_value":0}"#,
+        r#"{"meta_key":["_a"]}"#,
+        r#"{"meta_key":5}"#,
+        r#"{"meta_key":"_k","meta_value":true}"#,
+        r#"{"meta_key":"_k","meta_compare":["="]}"#,
+        r#"{"meta_key":"_k","meta_compare_key":"LIKE"}"#,
+        r#"{"meta_key":"_k","meta_type_key":"BINARY"}"#,
+        r#"{"meta_key":"_k","meta_query":[{"value":"x"}]}"#,
+    ] {
+        assert_eq!(meta(unserved), None, "{unserved}");
+    }
+    let clauses = |n: usize| vec![r#"{"key":"_a"}"#; n].join(",");
+    let held = |n| {
+        meta(&format!(
+            r#"{{"meta_key":"_k","meta_query":[{}]}}"#,
+            clauses(n)
+        ))
+    };
+    assert!(held(59).is_some());
+    assert_eq!(held(60), None);
 }
 
 fn meta(clauses: &str) -> Option<Option<MetaQuery>> {
@@ -283,7 +383,64 @@ fn meta(clauses: &str) -> Option<Option<MetaQuery>> {
 fn clause(key: &str, value: Option<(MetaCompare, &str)>) -> MetaClause {
     MetaClause {
         key: key.into(),
-        value: value.map(|(compare, value)| (compare, value.into())),
+        test: value.map_or(MetaTest::Exists, |(compare, value)| {
+            MetaTest::Is(compare, value.into())
+        }),
+        cast: MetaCast::Char,
+    }
+}
+
+/// Lists, ranges, no row and casts.
+#[test]
+fn meta_values_are_compared_as_lists_and_ranges_by_type() {
+    let one = |fields: &str| {
+        let meta = meta(&format!(r#"[{{"key":"_k",{fields}}}]"#))?.unwrap();
+        let clause = meta.first_order()[0].clone();
+        Some((clause.test, clause.cast))
+    };
+    let texts = |values: &[&str]| values.iter().map(|v| v.to_string()).collect();
+    let within = |yes, values: &[&str]| Some((MetaTest::In(yes, texts(values)), MetaCast::Char));
+    assert_eq!(one(r#""value":["a",5]"#), within(true, &["a", "5"]));
+    assert_eq!(
+        one(r#""compare":"not in","value":"a,, b\n""#),
+        within(false, &["a", "b", ""])
+    );
+    assert_eq!(one(r#""compare":"IN","value":7"#), within(true, &["7"]));
+    let long = |n: usize| format!(r#""value":[{}]"#, vec!["1"; n].join(","));
+    assert!(one(&long(hyscribe_ext::MAX_QUERY_LIST)).is_some());
+    assert_eq!(one(&long(hyscribe_ext::MAX_QUERY_LIST + 1)), None);
+    let between = |yes, low: &str, high: &str| {
+        let test = MetaTest::Between(yes, [low.into(), high.into()]);
+        Some((test, MetaCast::Signed))
+    };
+    assert_eq!(
+        one(r#""compare":"BETWEEN","value":[1,2,3],"type":"NUMERIC""#),
+        between(true, "1", "2")
+    );
+    assert_eq!(
+        one(r#""compare":"NOT BETWEEN","value":"1 2","type":"signed""#),
+        between(false, "1", "2")
+    );
+    assert_eq!(
+        one(r#""compare":"NOT EXISTS","value":true"#),
+        Some((MetaTest::Missing, MetaCast::Char))
+    );
+    let casts = [
+        ("CHAR", MetaCast::Char),
+        ("money", MetaCast::Char),
+        ("UNSIGNED", MetaCast::Unsigned),
+        ("date", MetaCast::Date),
+        ("DATETIME", MetaCast::DateTime),
+        ("TIME", MetaCast::Time),
+        ("DECIMAL", MetaCast::Decimal(10, 0)),
+        ("DECIMAL(65)", MetaCast::Decimal(65, 0)),
+        ("DECIMAL(5,5)", MetaCast::Decimal(5, 5)),
+        ("DECIMAL(40, 30)", MetaCast::Decimal(40, 30)),
+    ];
+    for (name, cast) in casts {
+        let fields = format!(r#""compare":">=","value":" 1 ","type":"{name}""#);
+        let test = MetaTest::Is(MetaCompare::AtLeast, "1".into());
+        assert_eq!(one(&fields), Some((test, cast)), "{name}");
     }
 }
 
@@ -292,12 +449,19 @@ fn clause(key: &str, value: Option<(MetaCompare, &str)>) -> MetaClause {
 /// trimmed, `relation` `OR` in any case.
 #[test]
 fn meta_clauses_as_wp_meta_query_reads_them() {
-    let one = |fields: &str| meta(&format!("[{{{fields}}}]")).map(|meta| meta.unwrap().clauses);
+    let one = |fields: &str| {
+        let meta = meta(&format!("[{{{fields}}}]"))?.unwrap();
+        Some(meta.first_order().into_iter().cloned().collect::<Vec<_>>())
+    };
     let compared = [
         (r#""compare":"=""#, MetaCompare::Equal),
         (r#""compare":"exists""#, MetaCompare::Equal),
         (r#""compare":"~""#, MetaCompare::Equal),
         (r#""compare":"!=""#, MetaCompare::NotEqual),
+        (r#""compare":">""#, MetaCompare::More),
+        (r#""compare":">=""#, MetaCompare::AtLeast),
+        (r#""compare":"<""#, MetaCompare::Less),
+        (r#""compare":"<=""#, MetaCompare::AtMost),
         (r#""compare":"like""#, MetaCompare::Like),
         (r#""compare":"NOT LIKE""#, MetaCompare::NotLike),
         (r#""compare":"REGEXP""#, MetaCompare::Regexp),
@@ -326,8 +490,8 @@ fn meta_clauses_as_wp_meta_query_reads_them() {
     let either = MetaQuery {
         any: true,
         clauses: vec![
-            clause("_a", None),
-            clause("_c", Some((MetaCompare::Equal, "x"))),
+            Clause::One(clause("_a", None)),
+            Clause::One(clause("_c", Some((MetaCompare::Equal, "x")))),
         ],
     };
     assert_eq!(meta(both), Some(Some(either)));
@@ -336,28 +500,51 @@ fn meta_clauses_as_wp_meta_query_reads_them() {
     assert_eq!(meta("[]"), Some(None));
     assert_eq!(meta(r#""x""#), Some(None));
     assert_eq!(meta(r#"{"relation":"AND"}"#), Some(None));
+    assert_eq!(meta("[[],[[]]]"), Some(None));
+    let nested = |depth: usize| {
+        let (open, close) = ("[".repeat(depth), "]".repeat(depth));
+        meta(&format!(r#"{open}{{"key":"_k"}}{close}"#))
+    };
+    assert!(nested(4).unwrap().is_some());
+    assert_eq!(nested(5), None);
+    let many = |n: usize| meta(&format!("[{}]", vec![r#"{"key":"_k"}"#; n].join(",")));
+    assert!(many(60).is_some());
+    assert_eq!(many(61), None);
 }
 
-/// What `get_sql_for_clause()` reads otherwise is not served: other
-/// comparisons, casts and key comparisons, lists, null and other values,
-/// nested queries, clauses with no key and a list as `relation`.
+/// What `get_sql_for_clause()` reads otherwise is not served:
+/// casts and key comparisons, lists where one value is compared, null and
+/// other values, a range of one, clauses with no key and a list as
+/// `relation`.
 #[test]
 fn other_meta_clauses_are_not_served() {
     let unserved = [
-        r#"[{"key":"_k","compare":"IN","value":"a"}]"#,
-        r#"[{"key":"_k","value":["a"]}]"#,
         r#"[{"key":"_k","compare":"=","value":["a"]}]"#,
-        r#"[{"key":"_k","compare":"NOT EXISTS"}]"#,
-        r#"[{"key":"_k","compare":">","value":"1"}]"#,
-        r#"[{"key":"_k","compare":"BETWEEN","value":"1,2"}]"#,
+        r#"[{"key":"_k","compare":"BETWEEN","value":"1"}]"#,
+        r#"[{"key":"_k","compare":"BETWEEN","value":{"a":1,"b":2}}]"#,
+        r#"[{"key":"_k","value":{"1":"a"}}]"#,
+        r#"[{"key":"_k","value":[null]}]"#,
+        r#"[{"key":"_k","compare":"IN","value":true}]"#,
+        r#"[{"key":" _k","compare":"NOT EXISTS"}]"#,
+        r#"[{"key":"_k","compare":["="]}]"#,
+        r#"[{"key":"_k","compare":"REGEXP","value":"1","type":"NUMERIC"}]"#,
+        r#"[{"key":"_k","compare":"NOT REGEXP","value":"1","type":"DATE"}]"#,
+        r#"[{"key":"_k","type":["DATE"]}]"#,
+        r#"[{"key":"_k","type":"BINARY"}]"#,
+        r#"[{"key":"_k","type":"NUMERIC(10,2)"}]"#,
+        r#"[{"key":"_k","type":"DECIMAL(66)"}]"#,
+        r#"[{"key":"_k","type":"DECIMAL(0)"}]"#,
+        r#"[{"key":"_k","type":"DECIMAL(5,6)"}]"#,
+        r#"[{"key":"_k","type":"DECIMAL(40,31)"}]"#,
+        r#"[{"key":"_k","type":"DECIMAL(5,)"}]"#,
+        r#"[{"key":"_k","type":"DECIMAL(+5)"}]"#,
+        r#"[{"key":"_k","type":"DECIMAL(5"}]"#,
         r#"[{"key":"_k","value":null}]"#,
         r#"[{"key":"_k","value":true}]"#,
-        r#"[{"key":"_k","type":"NUMERIC"}]"#,
         r#"[{"key":"_k","compare_key":"LIKE"}]"#,
         r#"[{"key":"_k","type_key":"BINARY"}]"#,
         r#"[{"key":["_a","_b"]}]"#,
         r#"[{"value":"x"}]"#,
-        r#"[[{"key":"_k"}]]"#,
         r#"{"relation":["OR"],"a":{"key":"_k"}}"#,
     ];
     for clauses in unserved {
@@ -417,8 +604,8 @@ fn sticky_posts_as_the_home_query_puts_them() {
 }
 
 /// `cat`: its categories with their children, as `parse_tax_query()` reads
-/// a list cleaned of all but digits, commas and minus signs; a category
-/// left out, or an array, is not served.
+/// a list or a text cleaned of all but digits, commas and minus signs, those
+/// below 0 left out.
 #[test]
 fn categories_with_their_children() {
     let terms = |args: &str| query(args).terms;
@@ -442,8 +629,15 @@ fn categories_with_their_children() {
     ] {
         assert_eq!(terms(none), Vec::<TermFilter>::new(), "{none}");
     }
-    assert_eq!(asked(r#"{"cat":"1,-2"}"#), None);
-    assert_eq!(asked(r#"{"cat":[1]}"#), None);
+    assert_eq!(terms(r#"{"cat":[1,"3"]}"#), [category(&[1, 3])]);
+    let out = TermFilter {
+        exclude: true,
+        ..category(&[2, 5, 7])
+    };
+    assert_eq!(terms(r#"{"cat":"1,-2"}"#), [category(&[1]), out]);
+    let long = |n: usize| asked(&format!(r#"{{"cat":[{}]}}"#, vec!["0"; n].join(",")));
+    assert!(long(hyscribe_ext::MAX_QUERY_LIST).is_some());
+    assert_eq!(long(hyscribe_ext::MAX_QUERY_LIST + 1), None);
 }
 
 /// `tag_id`, `absint()`ed: a tag by its ID; 0 asks for none; an array is
@@ -470,6 +664,32 @@ fn archives_put_no_sticky_post_first() {
     assert_eq!(sticky(r#"{"cat":"0"}"#), [5]);
     assert_eq!(sticky(r#"{"cat":2}"#), Vec::<u64>::new());
     assert_eq!(sticky(r#"{"tag_id":3}"#), Vec::<u64>::new());
+    assert_eq!(sticky(r#"{"cat":-2}"#), [5]);
+    assert_eq!(sticky(r#"{"author":"0"}"#), [5]);
+    assert_eq!(sticky(r#"{"author":2}"#), Vec::<u64>::new());
+    assert_eq!(sticky(r#"{"tag":"x"}"#), Vec::<u64>::new());
+}
+
+/// A value of another kind than the variable takes, a term of 0 and a list
+/// past the bound are not served.
+#[test]
+fn slugs_and_lists_of_another_kind_are_not_served() {
+    let long = vec![r#""a""#; hyscribe_ext::MAX_QUERY_LIST + 1].join(",");
+    for args in [
+        r#"{"category_name":["a"]}"#.to_owned(),
+        r#"{"category_name":true}"#.to_owned(),
+        r#"{"tag":["a"]}"#.to_owned(),
+        r#"{"tag":false}"#.to_owned(),
+        r#"{"tag_slug__in":"a"}"#.to_owned(),
+        r#"{"tag_slug__and":[1]}"#.to_owned(),
+        r#"{"tag__and":"1"}"#.to_owned(),
+        r#"{"category__and":[1,0]}"#.to_owned(),
+        r#"{"showposts":[1]}"#.to_owned(),
+        format!(r#"{{"tag_slug__in":[{long}]}}"#),
+    ] {
+        assert_eq!(asked(&args), None, "{args}");
+    }
+    assert!(asked(r#"{"tag":null}"#).is_some());
 }
 
 /// `post__in` and `post__not_in`: the IDs `absint()`ed, in the order given

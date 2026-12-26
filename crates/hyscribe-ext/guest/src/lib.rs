@@ -9531,7 +9531,7 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts("5")),
         &ids(raw_query::posts("{")),
         &ids(raw_query::posts(
-            r#"{"meta_query":[{"key":"_ext_hash"},{"relation":"OR","x":{"key":["_ext","_ext_a"]}}],"meta_key":"_ext"}"#,
+            r#"{"meta_query":[{"key":"_ext_hash"},{"relation":"OR","x":{"key":["_ext","_ext_a"]}}],"meta_key":" _ext "}"#,
         )),
         &ids(raw_query::posts(
             r#"{"meta_query":{"a":{"b":{"key":"_secret"}}}}"#,

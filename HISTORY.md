@@ -10,12 +10,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Theme mods are not kept from a failed read, and a query's first reads end with the request
 - A feed that failed is asked for once a page, and a page makes at most 50 outbound fetches
 
-## 2026-12-25: The Customizer's Menus panel and the refresh of menus and widgets
-
-- The Customizer offers the Menus panel of WordPress 7.2, with its search, its lists of items and its new pages and posts, which follow their changeset (ADR 0037's amendment)
-- The preview names what is active, refreshes a single menu or widget, and fires `customize_preview_init`; the screen fires `customize_controls_enqueue_scripts`
-- An extension's widget registered with its form has its control, its settings and its `update-widget` answer in the Widgets panel, as PHP gives the plugin the test extension stands in for
-- Not offered: the Widgets panel over the block widgets editor, and new posts of an extension's type (docs/operators/not-supported.md)
 ## 2026-12-26: Post types registered again, and the filters of registrations
 
 - A post type an extension registers again keeps its features and taxonomies, as in PHP. A taxonomy registered again starts anew. An extension may register again and change features at most 256 times together
@@ -53,6 +47,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
 
 ## 2026-12-26: The order of a Customizer setting's own checks
+## 2026-12-26: Comment lists by their arguments, and queries by a custom field, a slug or an author
+
+- `wp_list_comments()` of a classic theme is served with every argument but a walker of its own and other reply texts, with a callback or without: the style, type, format, short pings, avatar size, depth, page, comments a page and both reversals (`reference/comment-callback/golden.sh arguments`, 63 lists over 15 pages of comments)
+- Fixed: a classic theme that does not declare HTML5 comment lists gets WordPress's XHTML markup for them, where it got the HTML5 one
+- `body_class()` takes classes, a text or an array, and `is_author()` an ID, a nicename, a nickname or a list, only where author archives are on; PHP compares the nickname, not the display name
+- `WP_Query` of a theme or an extension takes `meta_key` with its value, comparison and type, every comparison, nested clauses and an order by a clause's value, `category_name`, `tag`, the lists of slugs, terms a post must all have, `author`, categories left out and `showposts`; the main query takes the same meta variables in `pre_get_posts`. Each meta key needs the grant that reading it needs
 
 ## 2026-12-26: The order of a Customizer setting's own checks, and a query's time
 
@@ -60,6 +60,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a Customizer setting's own sanitize or validate callback runs after a plugin's filters of the same priority, as in PHP; it ran before them. A recording of PHP covers the order
 - Fixed: the REST API's `edit` context leaves the raw content of attachments and of an extension's own post types as it is stored. It ran the block hooks over it, which WordPress does for posts, pages, patterns and navigation menus only, so an editor could be given a changed text to save
 - Fixed: `get_avatar()` with `force_display` in a classic theme prints the avatar where the site shows none
+
+## 2026-12-25: The Customizer's Menus panel and the refresh of menus and widgets
+
+- The Customizer offers the Menus panel of WordPress 7.2, with its search, its lists of items and its new pages and posts, which follow their changeset (ADR 0037's amendment)
+- The preview names what is active, refreshes a single menu or widget, and fires `customize_preview_init`; the screen fires `customize_controls_enqueue_scripts`
+- An extension's widget registered with its form has its control, its settings and its `update-widget` answer in the Widgets panel, as PHP gives the plugin the test extension stands in for
+- Not offered: the Widgets panel over the block widgets editor, and new posts of an extension's type (docs/operators/not-supported.md)
 
 ## 2026-12-25: The hooks an update adds wait for approval, and a theme's permissions
 

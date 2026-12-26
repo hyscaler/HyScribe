@@ -718,6 +718,11 @@ impl RenderSite for Reads<'_> {
         self.memo(&self.users, id, || self.wait(self.site.db.user(id)))
     }
 
+    fn nickname(&self, id: u64) -> Vec<u8> {
+        let nickname = self.wait(self.site.db.user_meta(id, "nickname"));
+        nickname.unwrap_or_default()
+    }
+
     fn date_counts(&self, post_type: &str, period: Period) -> Vec<DateCount> {
         self.memo(&self.date_counts, (post_type.to_owned(), period), || {
             self.wait(self.site.db.date_counts(post_type, period))

@@ -54,6 +54,7 @@ impl Reads for Site {
             7 => ("image/png", "/up/a.png", 10),
             8 => ("video/mp4", "/up/a.mp4", 9 * 1024 * 1024),
             9 => ("video/ogg", "/up/a.ogv", 5),
+            10 => ("video/mp4", "/up/b.mp4", 8 * 1024 * 1024),
             _ => return None,
         };
         Some(Attachment {
@@ -480,4 +481,126 @@ fn a_format_is_filled_as_sprintf_fills_it() {
     for (format, filled) in cases {
         assert_eq!(fill(format, &args), filled, "{}", string(format));
     }
+}
+
+/// Every setting has the arguments `register_controls()` of WordPress 7.2
+/// gives it, no more and no fewer.
+#[test]
+fn each_setting_has_php_s_arguments() {
+    use super::Default::{Empty, Number, Support};
+    let mods = "edit_theme_options";
+    let feature = "custom-background";
+    let named = |id: &'static str| Core {
+        id,
+        kind: Kind::ThemeMod,
+        update: Update::Store,
+        capability: mods,
+        supports: &[],
+        default: Empty,
+        sanitize: Sanitize::None,
+        validate: Validate::None,
+        hashed_for_js: false,
+        registered: Registered::Always,
+        transport: Transport::Refresh,
+    };
+    let option = |id, default| {
+        let mut option = named(id);
+        option.kind = Kind::Option;
+        option.capability = "manage_options";
+        option.default = default;
+        option
+    };
+    let supported = |id, supports, sanitize| {
+        let mut setting = named(id);
+        setting.supports = supports;
+        setting.sanitize = sanitize;
+        setting
+    };
+    let background = |id, key| {
+        let mut setting = supported(id, &["custom-background"], Sanitize::Background);
+        setting.default = Support(feature, key);
+        setting.transport = Transport::Background;
+        setting
+    };
+
+    let mut active = named("active_theme");
+    active.capability = "switch_themes";
+    active.update = Update::Nothing;
+    let mut text = supported(
+        "header_text",
+        &["custom-logo", "header-text"],
+        Sanitize::Absint,
+    );
+    text.default = Number(1);
+    text.registered = Registered::NoHeaderText;
+    let mut icon = option("site_icon", Empty);
+    icon.transport = Transport::PostMessage;
+    let mut logo = supported("custom_logo", &["custom-logo"], Sanitize::Absint);
+    logo.transport = Transport::PostMessage;
+    let header = &["custom-header", "header-text"];
+    let mut color = supported("header_textcolor", header, Sanitize::HeaderTextcolor);
+    color.default = Support("custom-header", "default-text-color");
+    color.hashed_for_js = true;
+    let mut behind = background("background_color", "default-color");
+    behind.sanitize = Sanitize::HexNoHash;
+    behind.hashed_for_js = true;
+    let video = &["custom-header", "video"];
+    let mut file = supported("header_video", video, Sanitize::Absint);
+    file.validate = Validate::HeaderVideo;
+    file.transport = Transport::PostMessage;
+    let mut linked = supported("external_header_video", video, Sanitize::ExternalVideo);
+    linked.validate = Validate::ExternalHeaderVideo;
+    linked.transport = Transport::PostMessage;
+    let mut image = supported("header_image", &["custom-header"], Sanitize::None);
+    image.default = Default::HeaderImage;
+    image.update = Update::Nothing;
+    image.transport = Transport::HeaderVideo;
+    let data = Sanitize::HeaderImageData;
+    let mut data = supported("header_image_data", &["custom-header"], data);
+    data.update = Update::HeaderImage;
+    data.transport = Transport::HeaderVideo;
+    let mut thumb = background("background_image_thumb", "");
+    thumb.default = Empty;
+    thumb.update = Update::RemoveMod;
+    thumb.transport = Transport::Refresh;
+
+    let expected = [
+        active,
+        option("blogname", Default::Option("blogname")),
+        option("blogdescription", Default::Option("blogdescription")),
+        text,
+        icon,
+        logo,
+        color,
+        behind,
+        file,
+        linked,
+        image,
+        data,
+        background("background_image", "default-image"),
+        thumb,
+        background("background_preset", "default-preset"),
+        background("background_position_x", "default-position-x"),
+        background("background_position_y", "default-position-y"),
+        background("background_size", "default-size"),
+        background("background_repeat", "default-repeat"),
+        background("background_attachment", "default-attachment"),
+        option("show_on_front", Default::Option("show_on_front")),
+        option("page_on_front", Empty),
+        option("page_for_posts", Empty),
+    ];
+    assert_eq!(format!("{CORE:#?}"), format!("{expected:#?}"));
+    let mut css = named("custom_css");
+    css.kind = Kind::CustomCss;
+    css.capability = "edit_css";
+    css.validate = Validate::CustomCss;
+    css.transport = Transport::PostMessage;
+    assert_eq!(format!("{CUSTOM_CSS:?}"), format!("{css:?}"));
+}
+
+/// A header video of exactly 8 MB is not too large.
+#[test]
+fn a_header_video_may_be_8_mb() {
+    let video = setting("header_video").validate(&plain(), &Value::Int(10));
+    assert!(video.is_empty(), "{video:?}");
 }

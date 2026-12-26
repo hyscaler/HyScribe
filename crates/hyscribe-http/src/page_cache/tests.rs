@@ -1972,3 +1972,21 @@ async fn searches_are_counted_too() {
     assert_eq!(cache.lock().searches.1, share / 10 * 9);
     assert_eq!(cache.held().0, share / 10 * 9);
 }
+
+/// A body that fits only without its gzip copy is never a hit, so it is
+/// served without the header a hit varies by.
+#[tokio::test]
+async fn a_page_too_large_with_its_gzip_copy_does_not_vary() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 24);
+    let body = vec![b'x'; MAX_ENTRY];
+    let answer = Answer {
+        body: body.clone(),
+        ..Answer::default()
+    };
+    let app = app(&cache, answer, &Arc::new(AtomicUsize::new(0)));
+    let served = get(&app, "GET", "/", &[]).await;
+    assert!(served.body == body);
+    assert!(!served.headers.contains_key("vary"));
+    assert_eq!(cache.held().0, 0);
+}

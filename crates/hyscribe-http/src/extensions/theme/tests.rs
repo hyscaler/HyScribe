@@ -4496,17 +4496,21 @@ async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
     assert!(!wanted.is_empty());
     assert_eq!(from_reads, wanted);
     assert_eq!(from_admin, wanted);
-    let named = tokio::task::spawn_blocking({
+    let (named, saved) = tokio::task::spawn_blocking({
         let seen = Arc::clone(&site);
         move || {
             let login = crate::login::LoginReads::new(&seen, tokio::runtime::Handle::current(), 0);
             let admin = crate::admin::Admin::new(&login, &seen, hyscribe_model::User::default());
-            crate::admin::saves::Acting::added_image_names(&admin)
+            (
+                crate::admin::saves::Acting::added_image_names(&admin),
+                names(crate::admin::saves::Acting::added_image_sizes(&admin)),
+            )
         }
     })
     .await
     .unwrap();
     assert_eq!(named, wanted);
+    assert_eq!(saved, wanted);
     let none = Site {
         running: None,
         ..Arc::try_unwrap(site).ok().unwrap()
@@ -5109,7 +5113,23 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
         assert!(printed(head(&tinted, core)));
         assert_eq!(head(&legacy, plain), Err(UNSERVED.into()));
         let pattern = vec![("default-color", text("%3$s"))];
-        assert_eq!(head(&bare, pattern), Err(UNSERVED.into()));
+        assert_eq!(head(&bare, pattern.clone()), Err(UNSERVED.into()));
+        // The footer has no background to work out.
+        let theme = Theme::default();
+        let support = ThemeCall::AddSupport("custom-background".into(), vec![array(&pattern)]);
+        assert_eq!(theme.answer(&support), Ok(Value::Null));
+        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
+            (None, None),
+            None,
+            &|_: &str| Value::Bool(false),
+        ));
+        theme.begin(
+            (&bare, &request),
+            &hello_files(),
+            (&untitled(), Some(global)),
+        );
+        let footer = ThemeCall::Print("wp_footer".into(), Vec::new());
+        assert!(theme.answer(&footer).is_ok());
     });
 }
 
@@ -8729,4 +8749,52 @@ async fn a_panicking_request_frees_the_site_its_page_held() {
     })
     .await
     .unwrap();
+}
+
+/// The editor is given the stylesheets a theme's `add_editor_style()` named,
+/// each with its address on the site.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_is_given_the_theme_s_editor_styles() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, folder) = with_test_theme(&db, dir.path()).await;
+    std::fs::create_dir_all(folder.join("public")).unwrap();
+    std::fs::write(folder.join("public/own.css"), "p{color:red}").unwrap();
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, true).unwrap();
+    running.theme.support("editor-styles");
+    let named = ThemeCall::EditorStyle(vec!["own.css".into()]);
+    running.theme.answer(&named).unwrap();
+    let site = Site {
+        running: Some(running),
+        ..site
+    };
+    let styles = tokio::task::spawn_blocking(move || {
+        let login = crate::login::LoginReads::new(&site, tokio::runtime::Handle::current(), 0);
+        let admin = crate::admin::Admin::new(&login, &site, hyscribe_model::User::default());
+        hyscribe_admin::page::PageSite::extension_editor_styles(&admin)
+    });
+    let address = "http://127.0.0.1:8081/wp-content/themes/hyscribe-theme/own.css";
+    assert_eq!(
+        styles.await.unwrap(),
+        [(b"p{color:red}".to_vec(), address.to_string())]
+    );
+}
+
+/// A theme registers 100 default headers and no more.
+#[test]
+fn default_headers_are_bounded() {
+    let theme = Theme::default();
+    let register = |from: usize, to: usize| {
+        let names: Vec<String> = (from..to).map(|n| format!("h{n}")).collect();
+        let headers: Vec<(&str, Value)> = names.iter().map(|n| (n.as_str(), text("x"))).collect();
+        let call = ThemeCall::Get("register_default_headers".into(), vec![array(&headers)]);
+        theme.answer(&call)
+    };
+    assert_eq!(register(0, 100), Ok(Value::Null));
+    let refused = "a theme registers at most 100 default headers".to_string();
+    assert_eq!(register(100, 101), Err(refused));
 }

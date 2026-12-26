@@ -825,3 +825,26 @@ async fn bulk_actions_die_as_php_dies() {
         Ok(Answer::Died(message))
     );
 }
+
+/// The editor's save of its meta boxes is refused whole with a field of the
+/// classic form that is not ported.
+#[tokio::test]
+async fn a_meta_box_save_refuses_what_is_not_ported() {
+    let _turn = turn().await;
+    let save = async |field: &str| {
+        let body = format!("post_ID=804&action=editpost{field}");
+        let asked = ("post", &b"editpost"[..], "meta-box-loader=1", body.as_str());
+        tried(1, &[], asked, None).await
+    };
+    for field in [
+        "_format_link=x",
+        "id3_artist=x",
+        "attachments[1]=x",
+        "meta[1][key]=x",
+    ] {
+        let answer = save(&format!("&{field}")).await;
+        assert!(unported(&answer), "{field}: {answer:?}");
+    }
+    let answer = save("").await;
+    assert!(!unported(&answer), "{answer:?}");
+}

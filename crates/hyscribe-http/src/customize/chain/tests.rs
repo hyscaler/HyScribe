@@ -268,3 +268,113 @@ async fn a_theme_setting_that_sanitizes_to_nothing_is_null() {
     assert!(matches!(chain.find("default_role"), Lookup::Missing));
     assert!(matches!(chain.find("mailserver_pass"), Lookup::Missing));
 }
+
+/// A deleted menu and markup in the Additional CSS are answered before the
+/// extensions' filters; a menu's fields, a location and any other setting's
+/// problems pass through them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_final_answer_skips_the_filters() {
+    use crate::extensions::theme::tests::{content_db, with_test_theme};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let running = crate::extensions::request(&site, true);
+    let reads = Stub(true);
+    let chain = Site {
+        reads: &reads,
+        running: running.as_ref(),
+        stylesheet: "child",
+    };
+    let filtered = "hyscribe_text";
+    let sanitized =
+        |menus, id: &str, value: &Value| match Setting::Menus(menus).sanitize(&chain, id, value) {
+            Sanitized::Value(value) => value,
+            _ => panic!("{id}"),
+        };
+    let deleted = Value::Bool(false);
+    let menu = Value::Array(vec![(Key::String(b"name".to_vec()), text("Main"))]);
+    assert_eq!(sanitized(Menus::Menu(3), filtered, &deleted), deleted);
+    assert_eq!(sanitized(Menus::Menu(3), filtered, &menu), text("520"));
+    assert_eq!(sanitized(Menus::Location, "plain", &deleted), Value::Int(0));
+
+    let validated = |core: &str, value: &str| {
+        let setting = Setting::Core(settings::core(core, "child").unwrap());
+        setting.validate(&chain, filtered, &text(value))
+    };
+    let problem = |code: &str, text: &str| (code.to_string(), text.to_string());
+    let worse = [problem(INVALID, "Worse.")];
+    let css = "custom_css[child]";
+    assert_eq!(validated(css, "worse"), worse);
+    assert_eq!(validated(css, "</style>")[0].0, "illegal_markup");
+    let video = "external_header_video";
+    assert_eq!(validated(video, "worse"), worse);
+    let wrong = [problem("invalid_url", "Please enter a valid YouTube URL.")];
+    assert_eq!(validated(video, "https://example.com/"), wrong);
+}
+
+/// A setting's callbacks are given its id after the value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_s_callbacks_are_told_its_id() {
+    use crate::extensions::theme::tests::{content_db, with_test_theme};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let running = crate::extensions::request(&site, true).unwrap();
+    let calls = crate::extensions::dispatch(&running);
+    hooks::within(Some(calls), async {
+        crate::extensions::customize_register();
+    })
+    .await;
+    let setting = running.theme.setting("hyscribe_text").unwrap();
+    let answered = setting.validate(&running.request, &text("named"));
+    assert_eq!(answered, ["Not hyscribe_text."]);
+}
+
+/// A plugin's filter of the priority of a setting's own callbacks runs before
+/// them, as PHP's does (`reference/customize/order-golden.php`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_s_own_callback_follows_the_filters_of_its_priority() {
+    use crate::extensions::theme::tests::{content_db, with_test_theme};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'typed', 'on');";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let running = crate::extensions::request(&site, true).unwrap();
+    let calls = crate::extensions::dispatch(&running);
+    hooks::within(Some(calls), async {
+        crate::extensions::customize_register();
+    })
+    .await;
+    let reads = Stub(true);
+    let chain = Site {
+        reads: &reads,
+        running: Some(&running),
+        stylesheet: "child",
+    };
+    let hooked = "hyscribe_typed";
+    for line in include_str!("../../../tests/golden/customize-order.tsv").lines() {
+        let [id, value, php] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let own = running.theme.setting(id);
+        let setting = match own {
+            Some(own) => Setting::Theme(own, &running.request),
+            None => Setting::Core(settings::core(id, "child").unwrap()),
+        };
+        let Sanitized::Value(value) = setting.sanitize(&chain, hooked, &text(value)) else {
+            panic!("{id}");
+        };
+        let php = hyscribe_phpser::json_decode(php.as_bytes()).unwrap();
+        assert_eq!(value, php, "{id}");
+    }
+}

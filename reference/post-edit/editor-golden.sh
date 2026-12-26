@@ -21,17 +21,26 @@
 # plugin the test extension stands in for (reference/plugins/hyscribe-test, a
 # must-use plugin for those cases, its `ext_boxes` option set by cookie), the
 # second with the user's box order and closed boxes (SDK 0.10).
+# With the argument `own` it records instead the editor of the post types the
+# same plugin registers, over reference/rest/own-terms.sql, which it adds and
+# deletes, with their capabilities given to holders of edit_others_posts, as
+# post-editor-own.tsv; a refusal is one row, `refused`, its status and page.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 MU=/var/www/html/wp-content/mu-plugins
-OUT="$ROOT/crates/hyscribe-admin/tests/golden/post-editor.tsv"
+OWN="${1:-}"
+OUT="$ROOT/crates/hyscribe-admin/tests/golden/post-editor${OWN:+-$OWN}.tsv"
+DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
+CONTENT="$ROOT/reference/rest/own-terms.sql"
+sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
 TMP=$(mktemp -d)
 cleanup() {
   rm -rf "$TMP"
-  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-boxes.php" "$MU/hyscribe-test"
+  [ -z "$OWN" ] || sed -n '/^-- cleanup$/,$p' "$CONTENT" | sql
+  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-boxes.php" "$MU/hyscribe-own.php" "$MU/hyscribe-test"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
@@ -43,9 +52,13 @@ CHROME='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) C
 record() {
   local case=$1 target=$2 role=$3 agent=$4 variant=${5:-}
   status=$(curl -s -H "Host: ${HYSCRIBE_PHP_HOST:-127.0.0.1:8081}" -o "$TMP/page" -w '%{http_code}' -A "$agent" -b "hyscribe_role=$role; hyscribe_variant=$variant${BOXES:+; hyscribe_boxes=$BOXES}" "$BASE/wp-admin/$target")
+  if [ -n "$OWN" ] && [ "$status" != 200 ]; then
+    printf '%s\trefused\t%s\n' "$case" "$({ printf '%s\t' "$status"; cat "$TMP/page"; } | od -An -v -tx1 | tr -d ' \n')" >> "$OUT"
+    return
+  fi
   [ "$status" = 200 ] || { echo "PHP answered $status for $target as $role" >&2; exit 1; }
   [ -z "${RAW:-}" ] || cp "$TMP/page" "$RAW/$case.html"
-  id=$(grep -oP "initializeEditor\( 'editor', \"[a-z]+\", \K[0-9]+" "$TMP/page")
+  id=$(grep -oP "initializeEditor\( 'editor', \"[a-z_]+\", \K[0-9]+" "$TMP/page")
   # User 1's nonces, without a session as the requests have none.
   "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); foreach ( array_slice( $argv, 1 ) as $action ) { echo wp_create_nonce( $action ), "\t", $action, "\n"; }' \
     "lock-post_$id" "update-post_$id" meta-box-loader meta-box-order closedpostboxes samplepermalink \
@@ -56,6 +69,45 @@ record() {
     ext_box_ext_box_normal_core ext_box_ext_box_page_side > "$TMP/nonces"
   php "$ROOT/reference/post-edit/editor-parts.php" "$TMP/page" "$TMP/nonces" "$case" ${RAW:+"$RAW"} >> "$OUT"
 }
+if [ -n "$OWN" ]; then
+  "$DOCKER" exec "$NAME" mkdir -p "$MU/hyscribe-test"
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-test/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-own.php" <<'PHP'
+<?php
+define( 'DISABLE_WP_CRON', true );
+require __DIR__ . '/hyscribe-test/hyscribe-test.php';
+add_filter(
+	'user_has_cap',
+	function ( $allcaps ) {
+		foreach ( empty( $allcaps['edit_others_posts'] ) ? array() : array( 'ext_ticket', 'ext_lease' ) as $type ) {
+			foreach ( (array) ( get_post_type_object( $type )->cap ?? array() ) as $cap ) {
+				$allcaps[ $cap ] = true;
+			}
+		}
+		return $allcaps;
+	}
+);
+PHP
+  sed '/^-- cleanup$/,$d' "$CONTENT" | sql
+  sleep 3
+  for role in administrator editor; do
+    record "new-ticket-$role" 'post-new.php?post_type=ext_ticket' "$role" "$DESKTOP"
+    record "edit-ticket-$role" 'post.php?post=9801&action=edit' "$role" "$DESKTOP"
+  done
+  record edit-draft-administrator 'post.php?post=9803&action=edit' administrator "$DESKTOP"
+  record edit-private-administrator 'post.php?post=9805&action=edit' administrator "$DESKTOP"
+  record new-lease-administrator 'post-new.php?post_type=ext_lease' administrator "$DESKTOP"
+  record edit-lease-editor 'post.php?post=9811&action=edit' editor "$DESKTOP"
+  for role in author subscriber; do
+    record "new-ticket-$role" 'post-new.php?post_type=ext_ticket' "$role" "$DESKTOP"
+    record "edit-ticket-$role" 'post.php?post=9801&action=edit' "$role" "$DESKTOP"
+  done
+  record edit-trashed-administrator 'post.php?post=9806&action=edit' administrator "$DESKTOP"
+  record new-closed-administrator 'post-new.php?post_type=ext_closed' administrator "$DESKTOP"
+  record edit-closed-administrator 'post.php?post=9815&action=edit' administrator "$DESKTOP"
+  wc -l "$OUT"
+  exit 0
+fi
 for role in administrator editor author contributor; do
   record "new-post-$role" post-new.php "$role" "$DESKTOP"
 done

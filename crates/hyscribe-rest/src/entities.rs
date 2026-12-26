@@ -55,7 +55,7 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
 
 /// `get_required_capability()`: the capability reading an entity needs, or
 /// `None` for an entity not registered or not shown in REST.
-pub(crate) fn capability(kind: &[u8], name: &[u8]) -> Option<String> {
+pub(crate) fn capability(context: &Context, kind: &[u8], name: &[u8]) -> Option<String> {
     let name = String::from_utf8_lossy(name);
     let cap = |fields: Option<&Value>, key: &str| {
         let cap = fields.and_then(|fields| fields.get_path(&["capabilities", key]));
@@ -63,8 +63,8 @@ pub(crate) fn capability(kind: &[u8], name: &[u8]) -> Option<String> {
             .map(|cap| String::from_utf8_lossy(cap).into_owned())
     };
     match kind {
-        b"postType" => cap(crate::types::post_type(&name), "edit_posts"),
-        b"taxonomy" => cap(crate::taxonomies::shown(&name), "manage_terms"),
+        b"postType" => cap(context.catalog().post_type(&name), "edit_posts"),
+        b"taxonomy" => cap(context.catalog().taxonomy(&name), "manage_terms"),
         b"root" => Some("manage_options".into()),
         _ => Some("edit_posts".into()),
     }
@@ -75,7 +75,7 @@ fn permission(
     params: &Params,
     (invalid, cannot): (&'static str, &str),
 ) -> Result<(), RestError> {
-    let Some(cap) = capability(&params.text("kind"), &params.text("name")) else {
+    let Some(cap) = capability(context, &params.text("kind"), &params.text("name")) else {
         let message = "Invalid entity kind or name.";
         return Err(RestError::status(invalid, message, 404));
     };
@@ -122,11 +122,22 @@ fn modules_value(modules: Modules, ids: &str) -> Value {
     crate::response::list(modules.into_iter().map(item).collect())
 }
 
-fn supports(post_type: &str, feature: &str) -> bool {
+fn supports(context: &Context, post_type: &str, feature: &str) -> bool {
     matches!(
-        crate::types::supports(post_type, feature),
+        context
+            .catalog()
+            .post_type(post_type)
+            .and_then(|fields| fields.get_path(&["supports", feature])),
         Some(value) if *value != Value::Bool(false)
     )
+}
+
+fn viewable(context: &Context, name: &str) -> bool {
+    let fields = context
+        .catalog()
+        .post_type(name)
+        .and_then(|fields| fields.get_str("viewable"));
+    fields == Some(&Value::Bool(true))
 }
 
 /// `current_theme_supports( $feature )` of what the theme adds.
@@ -180,7 +191,7 @@ fn post_type_names() -> Vec<String> {
 
 /// `register_core_entity_actions()` for one post type.
 fn core_actions(context: &Context, name: &str) -> Vec<(&'static str, String)> {
-    let fields = crate::types::post_type(name);
+    let fields = context.catalog().post_type(name);
     let can_create = fields
         .and_then(|fields| fields.get_path(&["capabilities", "create_posts"]))
         .and_then(Value::as_bytes)
@@ -193,12 +204,10 @@ fn core_actions(context: &Context, name: &str) -> Vec<(&'static str, String)> {
         templates(context, &query, Kind::Template).is_ok_and(|found| !found.is_empty())
     };
     let can_set_homepage = name == "page" && context.can("manage_options") && !front_page();
+    let has = |feature| supports(context, name, feature);
     let applies = [
-        ("post_type_supports/view-post", crate::types::viewable(name)),
-        (
-            "post_type_supports/view-post-revisions",
-            supports(name, "revisions"),
-        ),
+        ("post_type_supports/view-post", viewable(context, name)),
+        ("post_type_supports/view-post-revisions", has("revisions")),
         (
             "wp_template_part/duplicate-template-part",
             name == "wp_template_part" && can_create && block_theme(context),
@@ -207,11 +216,8 @@ fn core_actions(context: &Context, name: &str) -> Vec<(&'static str, String)> {
             "wp_block/duplicate-pattern",
             name == "wp_block" && can_create,
         ),
-        ("post_type_supports/rename-post", supports(name, "title")),
-        (
-            "post_type_supports/order-pages",
-            supports(name, "page-attributes"),
-        ),
+        ("post_type_supports/rename-post", has("title")),
+        ("post_type_supports/order-pages", has("page-attributes")),
         ("wp_block/export-pattern", name == "wp_block"),
         ("post_type_supports/restore", true),
         ("post_type_supports/reset-post", true),
@@ -360,38 +366,37 @@ impl Registry {
 /// The fields `wp_register_core_post_type_supports_fields()` gives a post
 /// type.
 fn default_fields(context: &Context, name: &str) -> Vec<String> {
-    let notes = crate::comments::supports_notes(name);
-    let hierarchical = crate::types::post_type(name)
-        .and_then(|fields| fields.get_str("hierarchical"))
-        == Some(&Value::Bool(true));
+    let fields = context.catalog().post_type(name);
+    let editor = fields.and_then(|fields| fields.get_path(&["supports", "editor"]));
+    let notes = crate::comments::supports_notes_in(editor);
+    let hierarchical = fields.and_then(|fields| fields.get_str("hierarchical"));
+    let hierarchical = hierarchical == Some(&Value::Bool(true));
     let formats = theme_supports(context, "post-formats");
+    let has = |feature| supports(context, name, feature);
     let applies = [
-        ("author", supports(name, "author")),
-        ("comment_status", supports(name, "comments")),
+        ("author", has("author")),
+        ("comment_status", has("comments")),
         ("date", true),
-        (
-            "discussion",
-            supports(name, "comments") || supports(name, "trackbacks"),
-        ),
-        ("excerpt", supports(name, "excerpt")),
+        ("discussion", has("comments") || has("trackbacks")),
+        ("excerpt", has("excerpt")),
         (
             "featured_media",
-            supports(name, "thumbnail") && theme_supports(context, "post-thumbnails"),
+            has("thumbnail") && theme_supports(context, "post-thumbnails"),
         ),
-        ("format", supports(name, "post-formats") && formats),
+        ("format", has("post-formats") && formats),
         ("last_edited_date", true),
         ("notesCount", notes),
-        ("parent", hierarchical && supports(name, "page-attributes")),
+        ("parent", hierarchical && has("page-attributes")),
         ("password", true),
-        ("ping_status", supports(name, "trackbacks")),
-        ("post-content-info", supports(name, "editor")),
+        ("ping_status", has("trackbacks")),
+        ("post-content-info", has("editor")),
         ("publish_date", true),
         ("scheduled_date", true),
-        ("slug", crate::types::viewable(name)),
+        ("slug", viewable(context, name)),
         ("status", true),
         ("sticky", name == "post"),
         ("template", true),
-        ("title", supports(name, "title")),
+        ("title", has("title")),
     ];
     applies
         .into_iter()

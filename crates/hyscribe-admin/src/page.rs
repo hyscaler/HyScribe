@@ -154,6 +154,19 @@ pub trait PageSite: BarSite + Urls {
     /// What the extensions' `admin_enqueue_scripts` callbacks registered
     /// and enqueued, added to `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
+    /// `wp_enqueue_registered_block_scripts_and_styles()` in a block editor:
+    /// enqueues what the extensions' block types name for it.
+    fn enqueue_block_types(&self) {}
+    /// Marks the start and end of `enqueue_block_assets` on a block editor
+    /// screen.
+    fn block_assets_phase(&self, _running: bool) {}
+    /// What the extensions' block types and their callbacks on
+    /// `enqueue_block_assets` enqueue in the editor's canvas, added to
+    /// `assets`; answers the block types' styles of the editor alone, which
+    /// come after the theme's.
+    fn canvas_assets(&self, _assets: &mut Assets) -> Vec<String> {
+        Vec::new()
+    }
     /// The stylesheets an extension theme's `add_editor_style()` named that
     /// the block editor loads, each the CSS and the address it is served at.
     fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
@@ -740,6 +753,11 @@ fn enqueue(
     // `admin-header.php` does `admin_enqueue_scripts`.
     if block_editor {
         do_action("enqueue_block_editor_assets", &[]);
+        // `wp_common_block_scripts_and_styles()` on `admin_enqueue_scripts`.
+        site.enqueue_block_types();
+        site.block_assets_phase(true);
+        do_action("enqueue_block_assets", &[]);
+        site.block_assets_phase(false);
     }
     // The extensions' callbacks run after those of `default-filters.php`
     // and before those of `admin-filters.php`, which load after them.

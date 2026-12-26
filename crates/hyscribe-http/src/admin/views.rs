@@ -17,14 +17,14 @@ use hyscribe_admin::media::AttachmentArgs;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::posts::{PostsSite, lock_holder};
 use hyscribe_admin::site_editor;
-use hyscribe_admin::widgets::to_retrieve;
+use hyscribe_admin::widgets::{classic_screen, to_retrieve};
 use hyscribe_db::{DbError, Write, Writer};
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_write::Error;
 use hyscribe_write::cron::{admin_events_scheduled, schedule_admin_events};
 use hyscribe_write::options::settings_errors_shown;
-use hyscribe_write::posts::{Context, Edited, block_editor_view, site_editor_view};
+use hyscribe_write::posts::{Context, Edited, PostType, block_editor_view, site_editor_view};
 use tokio::runtime::Handle;
 
 use super::saves::dashboard::{context, quick_press_draft, welcome};
@@ -103,10 +103,22 @@ pub(super) fn plan(
             .is_some_and(|referer| !referer.is_empty());
     let mode = get
         .get_str("mode")
-        .filter(|mode| list && !sent_back && !mode.is_empty());
-    let synced = sync(&found, mode.map(Value::to_php_string).as_deref(), now);
+        .filter(|mode| list && !sent_back && !mode.is_empty())
+        .map(|mode| match &mode.to_php_string()[..] {
+            b"excerpt" => ("posts_list_mode", "excerpt"),
+            _ => ("posts_list_mode", "list"),
+        });
+    // Past the check of its nonce; a refused user or theme sets nothing.
+    let access = get
+        .get_str("widgets-access")
+        .filter(|_| path == "/hs-admin/widgets" && sets_access(admin))
+        .map(|access| match &access.to_php_string()[..] {
+            b"on" => ("widgets_access", "on"),
+            _ => ("widgets_access", "off"),
+        });
+    let synced = sync(&found, mode.or(access), now);
     let read = synced
-        .mode
+        .set
         .as_ref()
         .or(synced.cookie.as_ref().filter(|_| !list));
     if let Some(read) = read {
@@ -148,6 +160,11 @@ pub(super) fn plan(
             .flatten(),
         widgets: path == "/hs-admin/widgets" && to_retrieve(&*admin, query),
     }
+}
+
+/// Whether the Widgets screen reaches its accessibility mode's setting.
+fn sets_access(admin: &Admin) -> bool {
+    admin.can("edit_theme_options") && classic_screen(admin)
 }
 
 /// The attachment `post.php?action=edit` names that the user may edit and
@@ -209,7 +226,7 @@ fn answered_before(admin: &Admin, target: &Target, preloads: &Preloads) -> bool 
     };
     let stylesheet = admin.site.editor_stylesheet();
     let edit_theme = admin.can("edit_theme_options");
-    let paths = preload_paths(&post, 0, edit_theme, &stylesheet);
+    let paths = preload_paths(&post, &admin.own_types(), 0, edit_theme, &stylesheet);
     unwritten_answered(paths, preloads)
 }
 
@@ -310,17 +327,30 @@ async fn schedule(write: Result<Write<'_>, DbError>, now: i64) -> Result<(), Err
     }
 }
 
+/// The type of the new post `target` asks for, where an extension registered
+/// it.
+fn new_type(site: &Site, target: &Target) -> Result<Option<PostType>, Error> {
+    let Target::New(kind) = target else {
+        return Ok(None);
+    };
+    let own = crate::rest::writes::own_types(site).into_iter();
+    let mut own = own.filter(|(name, _)| name == kind);
+    own.next().map(|(_, own)| own).transpose()
+}
+
 /// The block editor's first view of `target`, written from `write` and
-/// committed: the post's ID and the global styles post's.
+/// committed: the post's ID and the global styles post's. `own` is a new
+/// post's type where an extension registered it.
 async fn editor_written(
     write: Result<Write<'_>, DbError>,
     ctx: &Context,
     target: &Target,
     theme: Option<(&str, &str)>,
+    own: Option<&PostType>,
 ) -> Result<(u64, u64), Error> {
     let mut write = write?;
     let edited = match target {
-        Target::New(post_type) => Edited::New(post_type),
+        Target::New(post_type) => own.map_or(Edited::New(post_type), Edited::NewOf),
         Target::Edit(post) => Edited::Existing(post.id),
     };
     let ids = block_editor_view(&mut write, ctx, edited, theme).await?;
@@ -378,9 +408,15 @@ pub(super) fn viewed(
     // theme mods for it.
     let fallback = admin.site.theme_fallback();
     if let Some(target) = &view.editor {
-        let own = (!fallback).then_some(theme);
-        let viewed = handle
-            .block_on(async { editor_written(writer.begin().await, &ctx, target, own).await });
+        let theme = (!fallback).then_some(theme);
+        let own = match new_type(admin.site, target) {
+            Ok(own) => own,
+            Err(err) => return failed(admin, err),
+        };
+        let own = own.as_ref();
+        let viewed = handle.block_on(async {
+            editor_written(writer.begin().await, &ctx, target, theme, own).await
+        });
         match viewed {
             Ok((id, styles)) => {
                 admin.edited = Some((id, styles, format!("{}:{}", ctx.now, ctx.user)));
@@ -416,10 +452,10 @@ pub(super) fn viewed(
     let page = response.status() == StatusCode::OK;
     // The Customizer's lock is kept with the refusal PHP answers after it.
     let kept = page
-        || response.status() == StatusCode::FOUND && view.synced.mode.is_some()
+        || response.status() == StatusCode::FOUND && view.synced.set.is_some()
         || view.changeset.is_some() && response.status() == StatusCode::FORBIDDEN;
     // Only a page, or `?mode=`'s redirect, is kept.
-    let after = view.synced.mode.is_some()
+    let after = view.synced.set.is_some()
         || view.synced.newer.is_some()
         || view.welcome.is_some()
         || view.settings

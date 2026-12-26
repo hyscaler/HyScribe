@@ -77,15 +77,7 @@ pub(crate) fn items_route(name: &str) -> Option<String> {
 /// [`items_route`] of a post type of the request's registrations: core's
 /// or an extension's shown in REST.
 pub(crate) fn items_route_of(context: &Context, name: &str) -> Option<String> {
-    let catalog = context.catalog();
-    let found = catalog
-        .types
-        .iter()
-        .find(|(key, _)| key.to_php_string() == name.as_bytes());
-    match found {
-        Some((_, fields @ Value::Array(_))) => Some(own_items_route(fields)),
-        _ => None,
-    }
+    context.catalog().post_type(name).map(own_items_route)
 }
 
 /// The `edit_posts` capability of a post type shown in REST.
@@ -173,18 +165,16 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
 /// any post type shown in REST, as the editors' registries check: the first
 /// is the post type `post`'s own.
 pub(crate) fn can_edit_any(context: &Context) -> bool {
-    shown_in_rest().any(|(_, fields)| edit_cap(fields).is_some_and(|cap| context.can(&cap)))
+    context
+        .catalog()
+        .types
+        .iter()
+        .any(|(_, fields)| can_edit(context, fields))
 }
 
 /// `get_items_permissions_check()`.
 fn items_permission(context: &Context, params: &Params) -> Result<(), RestError> {
-    if !wants_edit(params)
-        || context
-            .catalog()
-            .types
-            .iter()
-            .any(|(_, fields)| can_edit(context, fields))
-    {
+    if !wants_edit(params) || can_edit_any(context) {
         return Ok(());
     }
     Err(cannot_edit("rest_cannot_view", context))

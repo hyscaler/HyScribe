@@ -3,9 +3,10 @@
 //! The login screen, `wp-login.php`'s login action, at `/hs-login`.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, parse_url, str_contains, url_query};
-use hyscribe_model::hooks::{Core, do_action_printing};
+use hyscribe_model::hooks::{Core, apply_filters, do_action_printing};
 use hyscribe_phpser::{Value, addslashes, is_empty_string, parse_str, urlencode};
 use hyscribe_render::formatting::sanitize_user;
+use hyscribe_render::kses::wp_kses_post;
 
 use crate::assets::{Assets, Urls, inline_script, site_icon_tags};
 use crate::look::{login_style, mark_icon};
@@ -676,7 +677,8 @@ impl Frame<'_> {
         bytes
     }
 
-    /// `login_header()`'s errors, then its messages.
+    /// `login_header()`'s errors, as the `login_errors` filter leaves them,
+    /// then its messages.
     fn notices(&self) -> String {
         let mut out = String::new();
         let errors: Vec<&str> = self
@@ -691,13 +693,20 @@ impl Frame<'_> {
             .filter(|e| e.info)
             .map(|e| format!("<p>{}</p>", e.text))
             .collect();
-        if let [only] = errors.as_slice() {
+        if !errors.is_empty() {
+            let list = if let [only] = errors.as_slice() {
+                format!("<p>{only}</p>")
+            } else {
+                let items: String = errors.iter().map(|e| format!("<li>{e}</li>")).collect();
+                format!("<ul class=\"login-error-list\">{items}</ul>")
+            };
+            let list = apply_filters("login_errors", list, &[]);
+            // `wp_admin_notice()`'s `wp_kses_post()`; no notice embeds a PDF.
+            let list = wp_kses_post(list.as_bytes(), b"");
             out.push_str(&format!(
-                "<div class=\"notice notice-error\" id=\"login_error\"><p>{only}</p></div>"
+                "<div class=\"notice notice-error\" id=\"login_error\">{}</div>",
+                String::from_utf8_lossy(&list)
             ));
-        } else if !errors.is_empty() {
-            let items: String = errors.iter().map(|e| format!("<li>{e}</li>")).collect();
-            out.push_str(&format!("<div class=\"notice notice-error\" id=\"login_error\"><ul class=\"login-error-list\">{items}</ul></div>"));
         }
         if !messages.is_empty() {
             out.push_str(&format!(

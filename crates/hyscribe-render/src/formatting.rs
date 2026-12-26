@@ -13,6 +13,7 @@
 use hyscribe_phpser::{Value, php_trim, rawurlencode, urldecode};
 
 use crate::site::Site;
+use crate::template::replace;
 
 /// The shortcodes WordPress core registers, in registration order.
 pub const CORE_SHORTCODE_TAGS: [&[u8]; 7] = [
@@ -376,7 +377,7 @@ pub(crate) fn repeats(count: usize, bytes: usize) -> bool {
 pub(crate) fn expand(text: &[u8], name: &[u8], value: &[u8]) -> Option<Vec<u8>> {
     let named = text.windows(name.len()).filter(|at| *at == name).count();
     let bytes = named.saturating_mul(value.len());
-    within(bytes, text.len() + value.len()).then(|| crate::template::replace(text, name, value))
+    within(bytes, text.len() + value.len()).then(|| replace(text, name, value))
 }
 
 /// `sprintf()` of `%s`, `%n$s` and `%%`; `None` for any other conversion
@@ -492,11 +493,6 @@ fn replace_matches(s: &[u8], mut pattern: impl FnMut(&[u8], usize) -> Match) -> 
     }
     out.extend_from_slice(s.get(copied..).unwrap_or_default());
     (out, count)
-}
-
-/// `str_replace()` of one string.
-fn replace(s: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
-    replace_matches(s, |s, i| has(s, i, from).then(|| (from.len(), to.to_vec()))).0
 }
 
 /// [`replace`] of a text that has `from`; `None` for one without it.
@@ -982,7 +978,7 @@ pub fn ent2ncr(text: &[u8]) -> Vec<u8> {
         let (_, code) = entities::NAMED.iter().find(|(n, _)| *n == name)?;
         Some(format!("&#{code};").into_bytes())
     };
-    references(&crate::template::replace(text, b"|", b"&#124;"), named)
+    references(&replace(text, b"|", b"&#124;"), named)
 }
 
 /// `html_entity_decode( $text, ENT_COMPAT )`: HTML 4.01's named entities
@@ -1355,7 +1351,7 @@ pub fn sanitize_title_with_dashes(title: &[u8], save: bool) -> Vec<u8> {
     if save {
         for (searches, with) in TITLE_REPLACEMENTS {
             for search in searches {
-                text = replace_all(&text, search, with);
+                text = replace(&text, search, with);
             }
         }
     }
@@ -1461,24 +1457,6 @@ pub fn wp_truncate_slug(slug: &[u8], length: usize) -> Vec<u8> {
         slug.pop();
     }
     slug
-}
-
-/// `str_replace( $search, $with, $subject )` for one search string.
-fn replace_all(subject: &[u8], search: &[u8], with: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(subject.len());
-    let mut rest = subject;
-    for _ in 0..=subject.len() {
-        match rest.windows(search.len()).position(|w| w == search) {
-            Some(at) => {
-                out.extend_from_slice(rest.get(..at).unwrap_or_default());
-                out.extend_from_slice(with);
-                rest = rest.get(at + search.len()..).unwrap_or_default();
-            }
-            None => break,
-        }
-    }
-    out.extend_from_slice(rest);
-    out
 }
 
 /// `capital_P_dangit()` as the `the_content` filter runs it: only after a

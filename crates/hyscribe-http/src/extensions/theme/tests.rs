@@ -2534,13 +2534,28 @@ async fn tags_with_their_arguments_answer_as_php() {
         include_str!("../../../../../reference/theme-tags/media.sql"),
         include_str!("../../../../../reference/theme-tags/more.sql")
     );
+    let options = "template=hello-elementor&stylesheet=hello-elementor";
+    replays((golden, cases), content, options).await;
+}
+
+/// `the_author_meta()` and `get_the_author_meta()` answer a theme as PHP
+/// answered it (`reference/theme-tags/golden.sh author`), through the
+/// filters of the field.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_author_s_fields_print_as_php_s() {
+    let golden = include_str!("../../../tests/golden/theme-tags-author.tsv");
+    let cases = include_str!("../../../../../reference/theme-tags/author.list");
+    let content = include_str!("../../../../../reference/pages/authors.sql");
+    let options = "template=twentytwentyone&stylesheet=twentytwentyone";
+    replays((golden, cases), content, options).await;
+}
+
+/// The rows of `golden` are what each page of `cases` records over
+/// `content` with `options`.
+async fn replays((golden, cases): (&str, &str), content: &str, options: &str) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let content = content_db(content).await;
-    let site = site_on(
-        &content,
-        "template=hello-elementor&stylesheet=hello-elementor",
-    )
-    .await;
+    let site = site_on(&content, options).await;
     let mut lines = golden.lines();
     let (mut failures, mut compared) = (Vec::new(), 0);
     for case in cases.split("page\t").skip(1) {
@@ -6578,6 +6593,11 @@ async fn sidebars_and_meta_follow_their_arguments() {
         get("get_the_category_list", &[", ", "", "x"]),
         get("get_template_directory_uri", &["x"]),
         get("get_the_author_meta", &["nickname"]),
+        get("get_the_author_meta", &["user_email"]),
+        print("the_author_meta", &["user_pass"]),
+        ThemeCall::Print("the_author_meta".into(), vec![text("url"), text("1")]),
+        // No page shows user 999's posts.
+        ThemeCall::Print("the_author_meta".into(), vec![text("url"), Value::Int(999)]),
         ThemeCall::Get(
             "get_author_posts_url".into(),
             vec![Value::Int(1), text("x")],
@@ -7636,6 +7656,90 @@ fn admin_script_data_is_replayed_apart_from_the_module_dependencies() {
     assert!(printed.contains(" defer"), "{printed}");
 }
 
+/// The editor's canvas starts with the screen's registered assets and an
+/// empty queue, and closing it puts the screen's queue and media back;
+/// adding a style's `path` on an admin screen is taken only during
+/// `enqueue_block_assets`, inside `public/`, and checks registered styles
+/// alone.
+#[test]
+fn canvas_keeps_registered_assets_and_restores_the_screen_s_queue() {
+    let theme = Theme::new(true);
+    let make = |kind, handle: &str, src: &str| Asset {
+        kind,
+        handle: handle.into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: Some("1".into()),
+        placement: String::new(),
+    };
+    theme
+        .register_asset("plug", &make(AssetKind::Style, "kept-style", "a.css"))
+        .unwrap();
+    theme
+        .register_asset("plug", &make(AssetKind::Script, "kept-script", "a.js"))
+        .unwrap();
+    theme.enqueue(AssetKind::Style, "kept-style").unwrap();
+    theme.enqueue_media(Some(7)).unwrap();
+    let path = |handle, file| theme.add_data(AssetKind::Style, handle, ("path", file));
+    assert!(path("kept-style", "a.css").is_err());
+    theme.set_block_assets(true);
+    assert!(path("kept-style", "../a.css").is_err());
+    assert_eq!(path("kept-style", "a.css"), Ok(true));
+    assert_eq!(path("kept-script", "a.css"), Ok(false));
+    assert_eq!(path("missing", "a.css"), Ok(false));
+    theme.set_block_assets(false);
+    assert!(path("kept-style", "a.css").is_err());
+    let page = theme.open_canvas();
+    assert_eq!(theme.media(), None);
+    theme
+        .register_asset("plug", &make(AssetKind::Style, "canvas-only", "c.css"))
+        .unwrap();
+    theme.enqueue(AssetKind::Style, "canvas-only").unwrap();
+    theme.enqueue(AssetKind::Script, "kept-script").unwrap();
+    let mut canvas_styles = Assets::new();
+    theme.admin_assets(&mut canvas_styles, true);
+    assert_eq!(
+        canvas_styles.is(false, "kept-style", "registered"),
+        Some(true)
+    );
+    assert_eq!(
+        canvas_styles.is(false, "kept-style", "enqueued"),
+        Some(false)
+    );
+    assert_eq!(
+        canvas_styles.is(false, "canvas-only", "enqueued"),
+        Some(true)
+    );
+    let mut canvas_scripts = Assets::new();
+    theme.admin_assets(&mut canvas_scripts, false);
+    assert_eq!(
+        canvas_scripts.is(true, "kept-script", "enqueued"),
+        Some(true)
+    );
+    theme.close_canvas(page);
+    assert_eq!(theme.media(), Some(Some(7)));
+    let mut screen_styles = Assets::new();
+    theme.admin_assets(&mut screen_styles, true);
+    assert_eq!(
+        screen_styles.is(false, "kept-style", "enqueued"),
+        Some(true)
+    );
+    assert_eq!(
+        screen_styles.is(false, "canvas-only", "registered"),
+        Some(false)
+    );
+    let mut screen_scripts = Assets::new();
+    theme.admin_assets(&mut screen_scripts, false);
+    assert_eq!(
+        screen_scripts.is(true, "kept-script", "registered"),
+        Some(true)
+    );
+    assert_eq!(
+        screen_scripts.is(true, "kept-script", "enqueued"),
+        Some(false)
+    );
+}
+
 /// A script of another site is registered where its host is approved for
 /// the kind of page asked, printed with the address as given (and `ver`
 /// joined as `add_query_arg()` joins it), and refused where it is not.
@@ -8622,4 +8726,27 @@ async fn tags_past_the_request_s_time_fail_the_page() {
         });
         assert_eq!(ended.await.unwrap(), ends, "{limit:?}");
     }
+}
+
+/// A panic between [`Theme::begin_request`] and its end still ends the
+/// page: the guard drops it as the task unwinds, so the page and the site
+/// it held go with the request instead of staying held by the cycle of
+/// the page, the site and the theme's own running extensions.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panicking_request_frees_the_site_its_page_held() {
+    let (site, request) = hello_page("/").await;
+    let weak = Arc::downgrade(&site);
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ended = theme.ended();
+            theme.begin_request((&site, &request), None);
+            panic!("a call of the page fails the request")
+        }));
+        assert!(caught.is_err());
+        drop(site);
+        assert!(weak.upgrade().is_none());
+    })
+    .await
+    .unwrap();
 }

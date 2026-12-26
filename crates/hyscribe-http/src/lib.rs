@@ -103,7 +103,11 @@ pub struct BrowserInstall {
 #[doc(hidden)]
 pub mod fuzzing {
     pub use crate::comment_post::{address as forwarded_address, read_form};
-    pub use crate::customize_preview::{changeset_values, posted_values};
+    pub use crate::customize::menus::Menus;
+    pub use crate::customize::settings::{Attachment, Core, Reads, Sanitized, core};
+    pub use crate::customize_preview::{
+        Asked as CustomizeAsked, changeset_values, own_url, posted_values,
+    };
     pub use crate::files::http_date;
     pub use crate::login::cookies;
     pub use crate::multipart::{
@@ -129,12 +133,6 @@ const SECURITY_HEADERS: [(&str, &str); 3] = [
 
 /// The options the `WP_HOME` and `WP_SITEURL` constants replace.
 const URL_CONSTANTS: [(&str, &str); 2] = [("home", "WP_HOME"), ("siteurl", "WP_SITEURL")];
-
-/// `wp_is_random_content_redirect_enabled()`: random content redirects are
-/// on, as the `wp_enable_random_content_redirect` filter leaves them.
-pub(crate) fn random_enabled() -> bool {
-    hyscribe_model::hooks::apply_filters("wp_enable_random_content_redirect", true, &[])
-}
 
 /// The random rules' `build`, run where a callback of an extension on one of
 /// their hooks may wait for the request's reads.
@@ -844,7 +842,7 @@ impl Site {
         let taxonomy = |name| hyscribe_render::rewrite_rules::taxonomy_base(self.raw_option(name));
         let (category_base, tag_base) = (taxonomy("category_base"), taxonomy("tag_base"));
         let build = || {
-            let enabled = random_enabled();
+            let enabled = hyscribe_write::rewrite::random_enabled();
             self.compiled.rewriter(&rewrite::Settings {
                 structure: &self.option("permalink_structure"),
                 category_base: &category_base,
@@ -1377,7 +1375,7 @@ async fn current(
                 Some(running) => {
                     extensions::log(&running.request.reports(), &mut std::io::stderr());
                     let response = sending::finished(&asked, &running, identified, response);
-                    extensions::shutdown(running);
+                    extensions::shutdown(running, asked);
                     response
                 }
                 None => response,
@@ -2279,6 +2277,7 @@ fn over<T>(
         Outcome::Feed(page, _) => Some((true, page)),
         _ => None,
     };
+    let _ended = running.theme.ended();
     if let Some((feed, page)) = found {
         let (routed, original) = asked.uri;
         let request = Request {
@@ -2857,6 +2856,7 @@ fn render_page(
         }
         // The extensions' `context` calls answer over the page (SDK 0.6).
         let theme = running.map(|running| &running.theme);
+        let _ended = theme.map(|theme| theme.ended());
         if let Some(theme) = theme {
             theme.print_as(viewer.clone());
             theme.begin_blocks((site, request));
@@ -3105,7 +3105,8 @@ fn reserved(path: &str) -> bool {
 }
 
 /// Whether query var `name` leaves an author archive ported: the author
-/// vars, paging, feeds, and names that are no query vars.
+/// vars, paging, feeds, and names that are no query vars, as an `orderby`
+/// given as an array is.
 fn author_alone(name: &str) -> bool {
     // The sort of the list is the author archive's own to take.
     [
@@ -3118,8 +3119,6 @@ fn author_alone(name: &str) -> bool {
         "order",
     ]
     .contains(&name)
-        || name == ORDERBY_LIST
-        || name.starts_with("orderby[")
         || !rewrite::is_query_var(name)
 }
 

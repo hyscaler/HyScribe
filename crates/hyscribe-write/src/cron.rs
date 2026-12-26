@@ -12,13 +12,15 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use hyscribe_db::Write;
+use hyscribe_model::hooks::{Dispatch, within};
 use hyscribe_phpser::{Key, Value, encode, md5, strnatcasecmp, unserialize};
 
 use crate::Error;
 use crate::options::{Autoload, update_option};
-use crate::posts::Context;
+use crate::posts::{Context, PostType};
 
 mod jobs;
 mod wp_cron;
@@ -122,11 +124,48 @@ pub trait Extensions {
         args: Vec<Value>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
 
+    /// The post types the active extensions register, which a job that
+    /// writes posts knows as PHP does once `init` has run.
+    fn registrations<'a>(
+        &'a self,
+        _write: &'a mut Write<'_>,
+    ) -> Pin<Box<dyn Future<Output = Registrations> + 'a>> {
+        Box::pin(async { Registrations::default() })
+    }
+
     /// The event's action is over, `committed` or not: what the callbacks
     /// asked of the world outside the database (mail) goes out only when it
     /// committed, so a rolled back event, which is due again, sends nothing
     /// twice.
     fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>>;
+}
+
+/// The post types of the active extensions, for a job of core's.
+#[derive(Default)]
+pub struct Registrations {
+    /// Each type with its arguments, whose posts a term's count includes.
+    pub args: Vec<(String, Value)>,
+    /// Each type as its posts are written, an error for one not ported.
+    pub types: Vec<(String, Result<PostType>)>,
+}
+
+/// The dispatcher of a core job: it knows the types and runs no callback.
+struct Known(Vec<(String, Value)>);
+
+impl Dispatch for Known {
+    fn attached(&self, _hook: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _hook: &str, value: Value, _args: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _hook: &str, _args: &[Value]) {}
+
+    fn post_types(&self) -> Vec<(String, Value)> {
+        self.0.clone()
+    }
 }
 
 /// The host's Site Health checks, which read the machine HyScribe runs on
@@ -653,26 +692,45 @@ pub async fn run(
             };
         }
     };
-    match job {
-        Job::PublishFuturePost => {
-            // do_action_ref_array() passes the arguments' values in order.
-            let first = event.args.as_array().and_then(<[_]>::first);
-            let post = first.map_or(0, |(_, post)| post.to_int());
-            let post = u64::try_from(post).unwrap_or(0);
-            check_and_publish_future_post(write, ctx, post).await
+    let posts = matches!(
+        job,
+        Job::PublishFuturePost | Job::ScheduledDelete | Job::AutoDraftDelete
+    );
+    let registered = match extensions {
+        Some(extensions) if posts => extensions.registrations(write).await,
+        _ => Registrations::default(),
+    };
+    let known: Option<Arc<dyn Dispatch>> = match registered.args {
+        args if args.is_empty() => None,
+        args => Some(Arc::new(Known(args))),
+    };
+    let done = async {
+        match job {
+            Job::PublishFuturePost => {
+                // do_action_ref_array() passes the arguments' values in order.
+                let first = event.args.as_array().and_then(<[_]>::first);
+                let post = first.map_or(0, |(_, post)| post.to_int());
+                let post = u64::try_from(post).unwrap_or(0);
+                check_and_publish_future_post(write, ctx, post, registered.types).await
+            }
+            Job::ScheduledDelete => wp_scheduled_delete(write, ctx, uploads.files).await,
+            Job::DeleteExpiredTransients => Ok(write.delete_expired_transients(ctx.now).await?),
+            Job::AutoDraftDelete => wp_delete_auto_drafts(write, ctx).await,
+            Job::DeleteOldExportFiles => {
+                wp_privacy_delete_old_export_files(uploads.exports, ctx.now);
+                Ok(())
+            }
+            Job::CleanupRequests => wp_privacy_personal_data_cleanup_requests(write, ctx).await,
+            Job::SiteHealthCheck => match host {
+                Some(host) => host.check(write).await,
+                None => Err(Error::Unported("the Site Health check with no host")),
+            },
         }
-        Job::ScheduledDelete => wp_scheduled_delete(write, ctx, uploads.files).await,
-        Job::DeleteExpiredTransients => Ok(write.delete_expired_transients(ctx.now).await?),
-        Job::AutoDraftDelete => wp_delete_auto_drafts(write, ctx).await,
-        Job::DeleteOldExportFiles => {
-            wp_privacy_delete_old_export_files(uploads.exports, ctx.now);
-            Ok(())
-        }
-        Job::CleanupRequests => wp_privacy_personal_data_cleanup_requests(write, ctx).await,
-        Job::SiteHealthCheck => match host {
-            Some(host) => host.check(write).await,
-            None => Err(Error::Unported("the Site Health check with no host")),
-        },
+    };
+    match known {
+        // None leaves the hooks of the thread as they are.
+        None => done.await,
+        known => within(known, done).await,
     }
 }
 

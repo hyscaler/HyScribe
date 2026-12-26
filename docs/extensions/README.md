@@ -8,7 +8,7 @@ Every extension talks to the host through one interface, the WIT package in [cra
 
 | Language | Plugins | Themes |
 | --- | --- | --- |
-| Rust | [Writing a plugin in Rust](rust/plugins.md) | [Writing a theme in Rust](rust/themes.md) |
+| Rust | [Your first plugin](rust/first-plugin.md), [Writing a plugin in Rust](rust/plugins.md) | [Writing a theme in Rust](rust/themes.md) |
 | Ruby | [Writing a plugin in Ruby](ruby/plugins.md) | [Themes in Ruby](ruby/plugins.md#17-themes-in-ruby) |
 | C and C++ | [Writing a plugin in C](c/plugins.md) | [Themes in C](c/plugins.md#17-themes-in-c) |
 | JavaScript and TypeScript | [Writing a plugin in JavaScript](javascript/plugins.md) | [Themes in JavaScript](javascript/plugins.md#20-themes-in-javascript) |
@@ -23,6 +23,7 @@ Other languages can target the same WIT interface; a language gets a row when it
 
 ## Reference
 
+- [permissions.md](permissions.md): the permission each SDK call needs, written from the source
 - [docs/EXTENSIONS.md](../EXTENSIONS.md): the manifest, the SDK surface with its WordPress equivalents, the lifecycle and the grants
 - [docs/PORTING.md](../PORTING.md): how existing WordPress plugins are ported
 - [ADR 0022](../adr/0022-extension-host.md) (the host, limits and the package format), [ADR 0023](../adr/0023-classic-themes.md) (classic themes), [ADR 0024](../adr/0024-registry-and-package-signing.md) (the registry and package signing) and [ADR 0025](../adr/0025-database-access-for-extensions.md) (database access) and [ADR 0035](../adr/0035-extensions-extending-extensions.md) (add-ons)

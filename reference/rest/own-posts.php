@@ -117,6 +117,38 @@ add_action(
 				'single' => true,
 			)
 		);
+		// Booleans as their rows read, one with no row, a value its schema
+		// refuses, a key of every type and one registered again.
+		$shown = array(
+			'single'       => true,
+			'show_in_rest' => true,
+		);
+		foreach ( array( 'ext_yes', 'ext_no', 'ext_word', 'ext_odd', 'ext_void', 'ext_unset' ) as $key ) {
+			register_post_meta( 'ext_fields', $key, array( 'type' => 'boolean' ) + $shown );
+		}
+		register_post_meta( 'ext_fields', 'ext_off', array( 'type' => 'boolean', 'show_in_rest' => false ) + $shown );
+		foreach ( array( 'ext_shaped', 'ext_bare' ) as $key ) {
+			register_post_meta(
+				'ext_fields',
+				$key,
+				array(
+					'type'         => 'string',
+					'show_in_rest' => array( 'schema' => array( 'enum' => array( 'a', 'b' ) ) ),
+				) + $shown
+			);
+		}
+		register_post_meta(
+			'ext_fields',
+			'ext_many',
+			array(
+				'type'         => 'integer',
+				'single'       => false,
+				'show_in_rest' => true,
+			)
+		);
+		register_meta( 'post', 'ext_again', array( 'type' => 'string' ) + $shown );
+		register_meta( 'post', 'ext_all', array( 'type' => 'string' ) + $shown );
+		register_post_meta( 'ext_fields', 'ext_again', array( 'type' => 'integer' ) + $shown );
 	}
 );
 add_filter(

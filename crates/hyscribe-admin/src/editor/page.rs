@@ -3,6 +3,7 @@
 //! The block editor's page, `edit-form-blocks.php` with the admin around
 //! it: its REST preload paths, and the page once their answers are known.
 
+use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, json_encode};
 use hyscribe_render::head::json_hex_tag;
@@ -11,9 +12,10 @@ use hyscribe_render::theme::Theme;
 
 use super::form::{self, Editing};
 use super::settings;
-use crate::admin_bar::{BarSite, BarView};
+use crate::admin_bar::{About, BarSite, BarView};
 use crate::assets::{Assets, Urls};
 use crate::menu::Screen;
+use crate::own_types::OwnType;
 use crate::page::{Extras, Page, Request, admin_page_with};
 use crate::posts::PostsSite;
 
@@ -21,26 +23,32 @@ use crate::posts::PostsSite;
 pub(crate) const INDEX_FIELDS: &str = "description,generate_animated_image_subsizes,gmt_offset,home,image_max_bit_depth,image_sizes,image_size_threshold,image_strip_meta,name,site_icon,site_icon_url,site_logo,timezone_string,url,page_for_posts,page_on_front,show_on_front";
 
 /// `rest_get_route_for_post_type_items()` of the post types the page names.
-fn items_route(post_type: &str) -> &'static str {
-    match post_type {
+fn items_route(post_type: &str, own: &[OwnType]) -> String {
+    let route = match post_type {
         "attachment" => "/wp/v2/media",
         "page" => "/wp/v2/pages",
         "wp_block" => "/wp/v2/blocks",
         "wp_template" => "/wp/v2/templates",
-        _ => "/wp/v2/posts",
-    }
+        kind => own
+            .iter()
+            .find(|own| own.name == kind)
+            .map_or("/wp/v2/posts", |own| own.items_route.as_str()),
+    };
+    route.to_string()
 }
 
 /// `edit-form-blocks.php`'s `$preload_paths` for `post`: each method and
 /// path. `styles` is the theme's global styles post, `edit_theme` whether
-/// the user may edit the theme's options.
+/// the user may edit the theme's options, `own` the extensions' post types.
 pub fn preload_paths(
     post: &Post,
+    own: &[OwnType],
     styles: u64,
     edit_theme: bool,
     stylesheet: &str,
 ) -> Vec<(&'static str, String)> {
     let kind = &post.post_type;
+    let items_route = |kind: &str| items_route(kind, own);
     let route = format!("{}/{}", items_route(kind), post.id);
     let mut lookup = if kind == "page" {
         "page".to_string()
@@ -59,10 +67,10 @@ pub fn preload_paths(
         get(format!("{route}?context=edit")),
         get(format!("/wp/v2/types/{kind}?context=edit")),
         get("/wp/v2/users/me".into()),
-        options(items_route("attachment")),
-        options(items_route("page")),
-        options(items_route("wp_block")),
-        options(items_route("wp_template")),
+        options(&items_route("attachment")),
+        options(&items_route("page")),
+        options(&items_route("wp_block")),
+        options(&items_route("wp_template")),
         get(format!("{route}/autosaves?context=edit")),
         get("/wp/v2/settings".into()),
         options("/wp/v2/settings"),
@@ -80,7 +88,7 @@ pub fn preload_paths(
         get(format!("/wp/v2/templates/lookup?slug={lookup}")),
         get("/wp/v2/templates/lookup?slug=front-page".into()),
         get("/wp/v2/taxonomies?context=edit".into()),
-        options(items_route(kind)),
+        options(&items_route(kind)),
         // `useViewConfig` asks for the form of the post type only.
         get(format!(
             "/wp/v2/view-config?kind=postType&name={kind}&_fields=form"
@@ -229,33 +237,34 @@ pub fn editor_page(
     let post = editing.post;
     let custom = form::custom_settings(site, editing);
     let settings = settings::get_block_editor_settings(site, custom, settings::Editor::Post(post));
-    let edits = form::initial_edits(post);
+    let kind = form::kind_of(site, post);
+    let labels = kind.labels();
+    let edits = form::initial_edits(&kind, post);
     let placed = super::boxes::place(site, post);
-    let after = form::scripts_after(site.active_theme(), (&settings, &edits), post, &placed);
+    let after = form::scripts_after(site, (&settings, &edits), post, &placed);
+    let featured = kind.supports("thumbnail").then_some(Value::Int(-1));
     let (templates, media) =
-        crate::media::enqueue_media(site, request.browser, Some((post.id, Value::Int(-1))));
+        crate::media::enqueue_media(site, request.browser, Some((post.id, featured)));
     // `wp_heartbeat_set_suspension()`: the editors keep the heartbeat.
     let heartbeat = format!(
         "var heartbeatSettings = {{\"nonce\":\"{}\",\"suspension\":\"disable\"}};",
         site.nonce("heartbeat-nonce")
     );
     let mut script_data = media.to_vec();
-    // `wp_enqueue_media()` names a page's labels where a post's are.
-    if post.post_type == "page" {
+    // `wp_enqueue_media()` names the type's labels where a post's are.
+    if post.post_type != "post" {
+        let quoted = |label: &str| crate::page::json(&crate::page::text(label));
+        let insert = quoted(&labels.insert_into_item);
+        let uploaded = quoted(&labels.uploaded_to_this_item);
         for (_, data) in &mut script_data {
             *data = data
-                .replace("\"Insert into post\"", "\"Insert into page\"")
-                .replace("\"Uploaded to this post\"", "\"Uploaded to this page\"");
+                .replace("\"Insert into post\"", &insert)
+                .replace("\"Uploaded to this post\"", &uploaded);
         }
     }
     script_data.push(("heartbeat", heartbeat));
     let new = post.status == "auto-draft";
-    let kind = if post.post_type == "page" {
-        "Page"
-    } else {
-        "Post"
-    };
-    let mut title = format!("{} {kind}", if new { "Add" } else { "Edit" });
+    let mut title = form::heading(&labels, post);
     // `admin-header.php` names the post edited.
     let shown = admin_title(post);
     if !new && !is_empty_string(&shown) {
@@ -313,27 +322,29 @@ pub fn editor_page(
     let content = format!("\n{}", body.strip_suffix('\n').unwrap_or(&body));
     // `wp_admin_bar_edit_menu()`: a draft's preview, else the post.
     let link = site.permalink(post);
-    let view = (!new && site.can_post("read_post", post)).then(|| match post.status.as_str() {
+    let (link, about) = match post.status.as_str() {
         "draft" => {
             let preview = add_query_arg(&[(b"preview", Some(b"true"))], link.as_bytes());
-            (
-                format!("Preview {kind}"),
-                String::from_utf8_lossy(&preview).into_owned(),
-            )
+            let preview = String::from_utf8_lossy(&preview).into_owned();
+            (preview, About::Preview(post.id))
         }
-        _ => (format!("View {kind}"), link),
-    });
-    let (parent, add) = match post.post_type.as_str() {
-        "page" => ("edit.php?post_type=page", "post-new.php?post_type=page"),
-        _ => ("edit.php", "post-new.php"),
+        _ => (link, About::View),
     };
+    let label = esc_html(labels.view_item.as_bytes());
+    let viewed = !new && kind.in_admin_bar() && site.can_post("read_post", post);
+    let view = viewed.then_some(BarView {
+        title: &label,
+        href: &link,
+        about,
+    });
+    let (parent, add) = (kind.file("edit.php"), kind.file("post-new.php"));
     let page = Page {
         screen: Screen {
             pagenow: if new { "post-new.php" } else { "post.php" },
             typenow: &post.post_type,
             taxonomy: "",
-            parent_file: Some(parent),
-            submenu_file: Some(if new { add } else { parent }),
+            parent_file: Some(&parent),
+            submenu_file: Some(if new { &add } else { &parent }),
             plugin_page: None,
         },
         id: &post.post_type,
@@ -353,7 +364,7 @@ pub fn editor_page(
         content: &content,
         canonical: request.canonical,
         origin: request.origin,
-        view: view.as_ref().map(|(label, url)| BarView::view(label, url)),
+        view,
     };
     admin_page_with(site, &page, request.browser, &extras)
 }

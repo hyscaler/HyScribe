@@ -444,7 +444,7 @@ pub trait Site {
     /// The other sites the scripts and styles the extensions enqueued come
     /// from, `wp_dependencies_unique_hosts()`; none by default.
     fn extension_hosts(&self) -> Vec<Vec<u8>> {
-        Vec::new()
+        vec![]
     }
 
     /// The stylesheets the extensions enqueued on a block theme's page, in

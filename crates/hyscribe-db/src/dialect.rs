@@ -21,6 +21,13 @@ pub(crate) enum DatePart {
     Hour,
     Minute,
     Second,
+    DayOfYear,
+    /// 1 for Sunday.
+    DayOfWeek,
+    /// 1 for Monday.
+    Weekday,
+    /// `_wp_mysql_week()`, weeks starting on this day.
+    Week(i64),
 }
 
 /// An engine's SQL for what standard SQL lacks or answers differently.
@@ -67,9 +74,14 @@ pub(crate) trait Dialect {
     /// `start_of_week`.
     fn week(sql: &mut Sql, date: &'static str, start_of_week: i64);
 
-    /// The condition that `date` written with the format `format` equals the
-    /// number `time`, as `WP_Date_Query` compares a time.
-    fn formatted_time(sql: &mut Sql, date: &'static str, format: String, time: String);
+    /// The condition that `date` written with a format compares by `operator`
+    /// to the number of a time, as `WP_Date_Query` compares a time.
+    fn formatted_time(
+        sql: &mut Sql,
+        date: &'static str,
+        operator: &'static str,
+        numbers: (String, String),
+    );
 
     /// The date `date` as text, `YYYY-MM-DD hh:mm:ss`.
     fn date_text(sql: &mut Sql, date: &'static str);
@@ -288,6 +300,9 @@ impl Dialect for MySql {
     }
 
     fn date_part(sql: &mut Sql, part: DatePart, date: &'static str) {
+        if let DatePart::Week(start_of_week) = part {
+            return Self::week(sql, date, start_of_week);
+        }
         sql.dialect(match part {
             DatePart::Year => "YEAR(",
             DatePart::Month => "MONTH(",
@@ -295,6 +310,9 @@ impl Dialect for MySql {
             DatePart::Hour => "HOUR(",
             DatePart::Minute => "MINUTE(",
             DatePart::Second => "SECOND(",
+            DatePart::DayOfYear => "DAYOFYEAR(",
+            DatePart::DayOfWeek => "DAYOFWEEK(",
+            DatePart::Weekday | DatePart::Week(_) => "1 + WEEKDAY(",
         });
         sql.push(date);
         sql.push(")");
@@ -321,10 +339,17 @@ impl Dialect for MySql {
         }
     }
 
-    fn formatted_time(sql: &mut Sql, date: &'static str, format: String, time: String) {
+    fn formatted_time(
+        sql: &mut Sql,
+        date: &'static str,
+        operator: &'static str,
+        (format, time): (String, String),
+    ) {
         sql.dialect("DATE_FORMAT(");
         sql.push(date);
-        sql.dialect(", ?) = CAST(? AS DECIMAL(65, 6))");
+        sql.dialect(", ?)");
+        sql.push(operator);
+        sql.dialect("CAST(? AS DECIMAL(65, 6))");
         sql.bind(Bind::Text(format));
         sql.bind(Bind::Text(time));
     }

@@ -18,14 +18,8 @@ use hyscribe_write::posts::{
     wp_untrash_post, wp_update_post,
 };
 
-use super::posts::{Data, context, mentions};
+use super::posts::{Data, context, existing, mentions};
 use super::{Acting, Ajax, Saving, Stop, referer, text};
-
-/// The attachment the request names, which its checks found.
-async fn existing(write: &mut Write<'_>, id: u64) -> Result<hyscribe_db::PostFields, Error> {
-    let post = write.post(id).await?;
-    post.ok_or(Error::Unported("a post gone since its checks"))
-}
 
 /// The action's context with the `attachment` post type's capabilities.
 pub(super) async fn attachments_context(

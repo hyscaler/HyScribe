@@ -391,6 +391,12 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             json(r#"{"post_type":"ext_item","post_title":"B","post_status":"publish"}"#);
         let pretty = online.insert_post(&published, &public);
         set("permalink_structure", "");
+        let invalid = Value::Array(vec![
+            (Key::String(b"post_type".to_vec()), text("ext_item")),
+            (Key::String(b"post_title".to_vec()), text("Bad")),
+            (Key::String(b"guid".to_vec()), Value::String(vec![0xff])),
+        ]);
+        let stopped = online.insert_post(&invalid, &public);
         let own = OwnType {
             name: "ext_item".into(),
             args: json(r#"{"public":true}"#),
@@ -464,9 +470,13 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             date(DateCall::FromGmt("1970-01-01 00:00:00".into(), "H".into())),
         ]);
         lang("");
-        ((posts, pretty, times), (edits, options, dates), terms)
+        (
+            (posts, [pretty, stopped], times),
+            (edits, options, dates),
+            terms,
+        )
     });
-    let ((posts, pretty, times), (edits, options, dates), terms) = answers.await.unwrap();
+    let ((posts, more, times), (edits, options, dates), terms) = answers.await.unwrap();
     let error = |code: &str| Ok(Termed::Error(code.into(), 0));
     let [shoes, boots] = [&terms[0], &terms[1]].map(|ids| match ids {
         Ok(Termed::Ids(term_id, _)) => *term_id,
@@ -520,7 +530,12 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         |result: &Result<u64, String>| result.as_ref().is_err_and(|e| e.starts_with("Unported"));
     assert!(unported(&posts[0]) && unported(&posts[1]), "{posts:?}");
     assert!(posts[2].as_ref().is_ok_and(|id| *id > 0), "{posts:?}");
-    assert!(unported(&pretty), "{pretty:?}");
+    let [pretty, stopped] = more;
+    let pretty = pretty.unwrap();
+    let saved = reader.post(pretty).await.unwrap().unwrap();
+    assert_eq!(saved.guid, b"http://127.0.0.1:8081/ext_item/b/");
+    let err = stopped.unwrap_err();
+    assert!(err.starts_with("InvalidText"), "{err}");
     let now = crate::now();
     let int = |answer: &Result<Value, String>| match answer {
         Ok(Value::Int(n)) => *n,
@@ -1740,6 +1755,28 @@ async fn a_query_fails_with_its_statement() {
         failed += usize::from(ask(Some(budget), paged).await.is_err());
     }
     assert!(failed >= 4, "{failed}");
+    // A `tax_query` runs its lookups inside the action, failing with it or
+    // past the shared term bound.
+    let taxed = r#"{"tax_query":[{"taxonomy":"category","terms":[1]}]}"#;
+    let mut tax_failed = 0;
+    for budget in 0.. {
+        match ask(Some(budget), taxed).await {
+            Ok(found) => {
+                assert_eq!(found, (1, 1));
+                break;
+            }
+            Err(_) => tax_failed += 1,
+        }
+    }
+    assert!(tax_failed >= 5, "{tax_failed}");
+    let unknown = r#"{"post_type":"post","tax_query":[{"taxonomy":"ext_none","terms":[1]}]}"#;
+    assert_eq!(ask(None, unknown).await, Ok((0, 0)));
+    let ids: Vec<String> = (1..=255).map(|n| n.to_string()).collect();
+    let full = format!(
+        r#"{{"category__in":[{}],"tax_query":[{{"taxonomy":"category","terms":[1,2]}}]}}"#,
+        ids.join(",")
+    );
+    assert_eq!(ask(None, &full).await, Err(UNSERVED.to_string()));
     assert_eq!(ask(None, r#"{"s":"x"}"#).await, Err(UNSERVED.to_string()));
 }
 
@@ -3037,6 +3074,90 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
         Ok(())
     };
     hyscribe_testkit::writes::check_writes(&fixture_database(), "cron-extension", setup, action)
+        .await
+        .unwrap();
+}
+
+/// The cron publishes the scheduled posts of an extension's types as PHP
+/// does, a type on core's categories filed under the default one; the type
+/// is not known without the extension.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cron_publishes_an_extension_s_posts_as_php() {
+    use hyscribe_write::cron::{Extensions, run, wp_get_ready_cron_jobs, wp_schedule_single_event};
+    let _turn = crate::admin::saves::tests::turn().await;
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let now = crate::now();
+    let setup = async |conn: &mut hyscribe_db::Connection| {
+        let state = include_str!("../../../../reference/rest/own-more.sql");
+        let rows = state.lines().filter(|row| row.starts_with("INSERT INTO `"));
+        let missed = [
+            "UPDATE wp_posts SET post_status = 'future', post_date = '2026-01-01 10:00:00', \
+             post_date_gmt = '2026-01-01 10:00:00' WHERE ID IN (9812, 9815)",
+            "DELETE FROM wp_term_relationships WHERE object_id = 9815",
+        ];
+        for sql in rows.chain(missed) {
+            let sql = sqlx::AssertSqlSafe(sql);
+            sqlx::raw_sql(sql).execute(&mut *conn).await.unwrap();
+        }
+        let mut write = writer.begin_on(conn).await.unwrap();
+        for id in [9812, 9815] {
+            let (at, id) = ((now, 1_767_261_600), listed(&[Value::Int(id)]));
+            wp_schedule_single_event(&mut write, at, "publish_future_post", &id)
+                .await
+                .unwrap();
+        }
+        for (name, value) in [
+            ("active_plugins", listed(&[text(FILE)])),
+            ("ext_screens", text("terms")),
+        ] {
+            update_option(&mut write, name, &value, None).await.unwrap();
+        }
+        write.commit().await.unwrap();
+        Ok::<(), String>(())
+    };
+    let action = async |conn: &mut hyscribe_db::Connection, ()| {
+        let mut write = writer.begin_on(conn).await.unwrap();
+        let given = (hyscribe_config::Constants::default(), None, None);
+        let cron = cron_extensions(&mut write, runtime.clone(), given).await;
+        let cron = cron.unwrap();
+        let given = (hyscribe_config::Constants::default(), None, None);
+        let none = Cron {
+            active: Vec::new(),
+            ..cron_extensions(&mut write, runtime.clone(), given)
+                .await
+                .unwrap()
+        };
+        let none = none.registrations(&mut write).await;
+        assert!(none.args.is_empty() && none.types.is_empty());
+        let ctx = Context {
+            user: 0,
+            can_publish: false,
+            home: b"http://127.0.0.1:8081".to_vec(),
+            upload_host: b"127.0.0.1:8081".to_vec(),
+            unfiltered_html: false,
+            constants: hyscribe_config::Constants::default(),
+            now,
+        };
+        let uploads = dir.path().join("uploads");
+        let due = wp_get_ready_cron_jobs(&mut write, now, (Some(&cron), None)).await;
+        let due = due.unwrap().into_iter();
+        let mut due: Vec<_> = due.filter(|event| event.at == 1_767_261_600).collect();
+        due.sort_by_key(|event| event.args.as_array().unwrap()[0].1.to_int());
+        assert_eq!(due.len(), 2);
+        let on = (&ctx, uploads.as_path().into());
+        for event in due {
+            run(&mut write, on, &event, (Some(&cron), None))
+                .await
+                .unwrap();
+        }
+        write.commit().await.unwrap();
+        Ok(())
+    };
+    hyscribe_testkit::writes::check_writes(&fixture_database(), "cron-own-publish", setup, action)
         .await
         .unwrap();
 }

@@ -746,7 +746,7 @@ async fn the_editor_s_preloads_are_answered() {
                 ..Post::default()
             };
             let paths =
-                hyscribe_admin::editor::page::preload_paths(&post, 0, true, "twentytwentyfive");
+                hyscribe_admin::editor::page::preload_paths(&post, &[], 0, true, "twentytwentyfive");
             let missing: Vec<&str> = paths
                 .iter()
                 .filter(|(method, path)| {

@@ -2,6 +2,35 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: More of the hooks, queries and widgets a plugin uses
+
+- `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent
+- The filters `the_author_{$field}` and `get_the_author_{$field}` run, and `reads::the_author_meta()` answers an extension the public fields of an author; the private ones stay refused without their permission
+- `WP_Query` for an extension takes nested groups in `tax_query` and `date_query`, their other operators and comparisons, and `s` without a post type, which searches the types the extension may read; the bounds on clauses, terms and time stay
+- `wp_authenticate_user`, `wp_login_failed`, `login_errors` and `resetpass_form` run on the login screens as sensitive hooks, and none is handed a password
+- The Widgets screen follows `use_widgets_block_editor` and has its accessibility mode. `widgets::register_form` gives an extension's widget its form, which the screen lists, shows and saves
+## 2026-12-25: A first plugin, and documentation held to the code
+
+- `docs/extensions/rust/first-plugin.md` builds one plugin from the manifest to a signed package, with a plain and a sensitive hook, settings, an admin page, a REST route, a post type, a table and a scheduled job. Tests build and load its plugin and check the guide's code against it
+- `docs/extensions/permissions.md` lists the permission each SDK call needs. `scripts/sdk-permissions.py` writes it from the source, and CI fails when it is out of date
+- Claims that were wrong are corrected, among them two-factor login, an audit log, HSTS and login cookies shared with PHP WordPress, which HyScribe does not have, and files read from the old `wp-content/themes`, which it does not read
+## 2026-12-25: Bounds on what an extension makes the host hold
+
+- An extension's `SELECT`, `UPDATE` or `DELETE` names at most 61 tables, which is all MySQL and MariaDB join: thousands of them with hundreds of conditions kept the one checker thread busy for minutes, and every extension's database calls waited for it
+- `SELECT P.*` for a table named `p` is refused: a server that ignores the case of names ran it without the hiding of commenters' addresses and posts' passwords
+- The memory limit holds for all the linear memories of an instance together, and the table limit for all its tables: before, each was held to the limit alone
+- What a call leaves with the host is bounded: a chain of a hook's callbacks is kept once a call, an option or transient `init` reads is kept once, a request keeps 256 errors of extensions, cut at 4 KiB, and an extension's calls about scripts and styles come to at most 2 MiB a request
+- `add_query_arg()` and `remove_query_arg()` take at most 256 keys and an address of 8 KiB
+- A list of users asked for with a very long `include`, `exclude` or list of roles is refused at once: each entry was compared to every one before it, so one call held a thread for minutes
+## 2026-12-25: The post types and taxonomies of extensions in the editor and the REST API
+
+- The block editor opens for a post type an extension registers with `show_in_rest`, on `post-new` and `post?action=edit`, with the type's own labels, panels, views and capabilities as PHP gives them; a new post starts as an auto-draft
+- `wp/v2/<rest_base>` serves the terms of an extension's taxonomies, read and written under the taxonomy's own capabilities, and `_embed` brings a post's terms
+- Meta an extension registers is written over REST with the post. As in PHP, a key that is refused leaves the other keys and the post written, and the answer names each refusal. A meta shows null where its stored value does not fit its schema, and a key registered for every type shows on core's types and each of the extension's own types
+- A post of an extension's type can be scheduled, and the cron publishes it
+- An extension's type may use core's categories and tags: a published post takes the default category, and the counts of a term include such posts. A taxonomy that registers a default term is still refused, as PHP writes that term when it registers the taxonomy
+- A REST route of no known post type is refused instead of being served as the posts' route
+
 ## 2026-12-25: Bounds and secrets of extension hooks, after a security review
 
 - Extensions that call one another nest at most 8 deep on a thread, and every thread that runs them has the stack for it: before, a few extensions with deep Wasm stacks could overflow a thread's 2 MiB and end the server
@@ -10,6 +39,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A load, Ajax or comment check hook that an extension fires itself no longer lets its callbacks answer the request
 - `user_request_action_confirmed_message` is a sensitive hook, and more domains whose names anyone may take are refused as host patterns
 - ADR 0040 and the words of its permission now say what the list of remote hosts does not hold: markup an extension prints itself, and an administrator's session on the site's own pages
+- A request whose extensions' calls panic while a page is open no longer holds the site through that page forever: a guard ends the page as the task unwinds, so the page and the site go with the request
 
 ## 2026-12-25: Bounds on texts a theme or an extension repeats
 
@@ -21,8 +51,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A crop scaled to another shape is held to the image limits between the two passes that make it, not only at its two ends: a 10 by 32,000 strip scaled to 32,000 by 10 no longer asks for 32,000 by 32,000 samples. This covers an extension's image steps and the `crop-image` action. A run in an RLE BMP costs no more than the pixels it has in its row
 - An old BMP, whose sizes are JPEGs, is numbered past the sizes of a JPEG of the same name, a deliberate difference from PHP, which numbers it past files of its own type only: an upload never writes over another picture's files
 - An extension's callback on a sent message no longer holds the mail queue, a `date_query` takes at most eight clauses, and `hyscribe search-replace` leaves a value that would not fit its column whole and counted, and says when an `--apply` run stopped part way
-
-## 2026-12-25: Names in grants, and three more sensitive hooks
 
 ## 2026-12-25: Names in grants, and more sensitive hooks
 
@@ -50,7 +78,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Template tags over a theme's own arguments
 
 - PHP's answers for arguments the pages of `reference/theme-tags/golden.sh` do not give are recorded by `reference/theme-tags/arguments-golden.php`, and the tags that differed are fixed: an array as a thumbnail's size, the `include`, `exclude` and `taxonomy` of `get_categories()`, the `type` of `the_comments_pagination()`, a query string given to `wp_list_comments()`, `show_reply_to_text` and an escaped `add_below` of a reply link, the first page's link under permalinks without a trailing slash (the page number blocks' too), a count of several posts' terms, `post_type_supports()`, an archive's heading that reads `0`, and the digits of `number_format_i18n()`
-- `paginate_links()` and `the_posts_pagination()` are served under `/index.php/` permalinks, and a post type's archive shows the description it registered
+- A post type's archive shows the description it registered
 
 ## 2026-12-25: The remaining header, gallery and term tags of classic themes
 
@@ -79,7 +107,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Reads of an extension's post types
 
 - The meta an extension registers for its type with `show_in_rest` is shown in `meta` as PHP shows it: in registration order, cast to its type, the default where unset, a list when not single. A request takes its registrations afresh and never a previous request's on the same thread.
-
 - The registration of a post type an extension makes with `show_in_rest` is carried beside the type enum of the posts controller, so its reads follow the controller's code for posts and pages rather than a copy of it. Replayed goldens recorded from PHP with a stand-in plugin cover a visitor and each role.
 - A request that would embed the terms of an extension's taxonomy answers 501, as that taxonomy's terms route is not served yet.
 
@@ -125,7 +152,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-24: The Customizer's screen refuses as PHP does
 
-- `/hs-admin/customize` answers a user who cannot customize with PHP's 403 and an invalid `changeset_uuid` with its 500, as recorded by `reference/customize/golden.sh`; for an administrator the page itself is not built yet and the screen answers 501, and no menu, toolbar or Themes link leads to it.
+- `/hs-admin/customize` answers a user who cannot customize with PHP's 403 and an invalid `changeset_uuid` with its 500, as recorded by `reference/customize/golden.sh`.
 
 ## 2026-12-25: The Customizer's save
 
@@ -146,7 +173,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - The RSS widget and the Navigation Menu widget print as PHP's `widget()` does, with `rss_widget_feed_link` and `widget_nav_menu_args` for extensions. The RSS widget shares the RSS block's feed cache and outbound fetch; the Navigation Menu widget shares `wp_nav_menu()`'s renderer and its rules for draft, private and deleted items.
 - REST requests fire `wp_loaded` and `rest_api_init` and the `parse_request` callbacks below priority 10 for extensions that hook them, in PHP's order.
-- `do_shortcode()` inside an extension's own shortcode callback runs through the host (`format::do_shortcode`, a by-name `context.get`, no WIT change): the callee runs in a further instance of the extension, up to four levels, so one component is never entered twice. Guest memory is not shared between those instances.
+- `do_shortcode()` inside an extension's own shortcode callback runs through the host (`format::do_shortcode`, a by-name `context.get`, no WIT change): the callee runs in a further instance of the extension, at most three levels deep, so one component is never entered twice. Guest memory is not shared between those instances.
 
 ## 2026-12-25: Checks tightened after a security review
 
@@ -224,7 +251,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The checks of `edit.php`, `post.php` and the write layer knew core's types only. They now take the type's own capabilities as `map_meta_cap()` resolves them, on the server, in one place for reads and writes; a type with `show_ui` false, or one no active extension registers, answers as PHP answers an unknown type and its posts are not touched.
 - Trash, Restore, Delete, Empty Trash, bulk actions, Quick Edit and Bulk Edit of such posts write what PHP writes (recorded with the write oracle through the stand-in plugin: the `admin-own-*` actions), including the revision a trash leaves for a type that supports them and the removal of the type's own taxonomy terms on delete. A Quick Edit honours `show_in_quick_edit` and the capability that assigns each taxonomy's terms.
 - A page below a post type's menu (`edit.php?post_type=<name>`) is registered by an extension that registered the type, is reached with the type as `typenow`, marks its menu item current, prints no admin prefetch links, and a page not registered under its parent answers 404 as 7.2 does.
-- The block editor, the `wp/v2/<rest_base>` items, autosaves and revisions of such types are not built.
+- The edit screens of such types (`post-new` and `post?action=edit`) are not built.
 
 ## 2026-12-24: Meta boxes and help tabs for extensions
 
@@ -239,9 +266,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Updating and deleting plugins and themes from the browser
 
 - A new capability of HyScribe's own, `update_extensions`, maps to the administrator role while `EXTENSION_BROWSER_INSTALL=on` (`update_plugins` stays unmapped, so core's update screens do not appear). An offered update shows "update now" in the Plugins row, on a page that asks for the password and then runs the command's own `update` for that id: signature and key list as at an install, no downgrade, an update that would stop a running plugin for a new required permission refused, other new permissions pending (ADR 0032). The service settles the extension's database account after the update with the command's own functions, now shared in `hyscribe_ext::installed`.
-- `delete_themes` maps the same way. Themes shows Delete for an installed theme, `themes.php?action=delete` asks for the password, and the active theme and its parent are never deleted (the options are read again before the removal, as `active_plugins` now is before a plugin deletion). Updating a theme and updating from a signed upload stay proposed in ADR 0024's amendment.
+- `delete_themes` maps the same way. Themes shows Delete for an installed theme, `themes.php?action=delete` asks for the password, and the active theme and its parent are never deleted (the options are read again before the removal, as `active_plugins` now is before a plugin deletion).
 - `delete_plugins` maps to the administrator role only while `EXTENSION_BROWSER_INSTALL=on`, as `install_plugins` does. The Plugins screen then prints Delete (row and bulk action), PHP's own `bulk-plugins` nonce guards it, and the confirmation page also asks for the password, checked within the login limits and only from a POST.
-- Only installed, inactive extensions are deleted, through the command's own removal after the extension's `uninstall`. Updating a plugin and deleting a theme are written up as proposed in an amendment to ADR 0024 and not built.
+- Only installed, inactive extensions are deleted, through the command's own removal after the extension's `uninstall`.
 
 ## 2026-12-24: `hyscribe search-replace`
 
@@ -317,6 +344,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A core option stored with autoload off, no or auto-off (by an import tool, a plugin or SQL) read as empty on the front end, so a static front page showed the latest posts. The statement that loads the autoloaded options now also takes the rows named by `READ_WHEN_OFF` and the `widget_` and `theme_mods_` prefixes: no further query on a page view, the same cache and invalidation as before, and no unrelated off row in memory (with 20,000 such rows the statement reads 296 rows against 117 and answers the same 117). Options read under a name made at run time (`{taxonomy}_children`) are read by name when not loaded.
 - `reference/pages/golden.sh autoload-off` records PHP's pages over such rows; writes keep the flag of an off or no row as `update_option()` does, and a test checks it.
+## 2026-12-25: v0.2.10
+
+- Security release: v0.2.9 with the fix below and nothing else. Releases since v0.2.0 are affected where an active plugin registers REST routes, as HyScribe Contact Forms does
+
+## 2026-12-25: A request to a plugin's REST route frees its site
+
+- Security fix: each request to a REST route a plugin registered left the site's copy made for it in memory, as what the plugin's capability checks kept held the site that holds them. Memory grew with every such request, a visitor's too, until the service was restarted. The checks now refer to the site without holding it, and the `shutdown` callbacks keep it until they are done. A test counts what a request leaves behind
 
 ## 2026-12-25: v0.2.9
 
@@ -324,6 +358,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Extensions register and serve post types, taxonomies, roles, pages and terms, write users, comments and posts under grants, add block templates, template parts, page templates, widgets, rewrite endpoints and tags, list and term screens, dashboard widgets and admin bar items, change the main query through typed clauses (ADR 0033), set cookies and send headers, hold database transactions, declare indexes on core tables (ADR 0003 amended), keep, send and serve files, send mail from cron, edit images, and use their own nonces, signed tokens and WooCommerce's REST API keys
 - Site owners get Appearance > Menus and the classic Widgets screen with their saves, Export's download, personal data requests carried out, image editing in the block editor and the classic editor's panel, the password form of a protected post, the users sitemap where author archives are on, HTML and script uploads where unfiltered HTML is allowed, theme packages installed from the command line, and the weekly Site Health check as a scheduled job
 - Security fix: an active extension could read a password typed into an hs-admin form (the one asked again before a permission is approved, or a user's new password) or sent as a form to core's REST routes. Those fields no longer reach any extension
+- Security fix: posted texts (names, text fields, redirect addresses) are sanitized in one pass, in time that grows with their length only
+- Security fix: the HTML processor steps over ignored markup in a loop, however much of it a post holds
 - Security fixes: an extension granted user meta or a user option could write a user's roles by another spelling of the key, which the database takes for the same; protected names are now matched as the database compares them. A crop scaled to a size of another shape is held to the image limits between its two passes
 - For plugin authors: `sanitize_option_{option}` of an option that is not the extension's own, `user_registration_email`, `random_password` and `user_request_action_confirmed_message` (markup on a login screen) are sensitive hooks now, approved apart, as a plain filter there could change a setting while an administrator saved it
 - Security fix: an extension approved for plain filters could let any signed in user save the site's settings through `option_page_capability_{option_page}`. It is a sensitive hook now, approved apart, for a plugin's own settings group too

@@ -400,15 +400,14 @@ impl TaxQuery {
             };
             filters.push(filter(ids, clause.operator == Operator::NotIn));
         }
-        // A taxonomy's first clause, and in it the term the archive is of.
-        // `category_name=a+a+a`: a term asked for again asks the database for
-        // nothing more.
+        // `category_name=a+a+a`: a term asked for again restricts nothing more.
         let mut asked: Vec<TermFilter> = Vec::new();
         for filter in filters {
             if !asked.contains(&filter) {
                 asked.push(filter);
             }
         }
+        // A taxonomy's first clause, and in it the term the archive is of.
         let first = |name: Option<&str>| {
             self.clauses
                 .iter()

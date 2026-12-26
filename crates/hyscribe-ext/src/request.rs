@@ -322,6 +322,10 @@ const MAX_HELP_TABS: usize = 16;
 /// Settings screen, prints.
 const MAX_OUTPUT: usize = 256 << 10;
 
+/// The most errors of extensions' own a request keeps, and the bytes of each.
+const MAX_ERRORS: usize = 256;
+const MAX_ERROR: usize = 4096;
+
 /// The accounts a request may try to create: a name taken is tried again
 /// with another, as WooCommerce tries one it makes.
 const MAX_TRIES: u32 = 10;
@@ -564,7 +568,8 @@ impl Request {
                 .map(|&(_, callback)| (ext, callback))
         })?;
         let args = [atts, content, Value::String(tag.into())];
-        self.0.call_shortcode((ext, callback), tag, &args)
+        let target = Registered::Shortcode(tag);
+        self.0.call_nested((ext, callback), tag, &args, target)
     }
 
     /// The shortcode tags of the extensions that are not disabled, in load
@@ -1278,6 +1283,13 @@ impl hyscribe_model::hooks::Dispatch for Request {
         })
     }
 
+    fn block_names(&self) -> Vec<String> {
+        let names = &self.0.extensions.block_names;
+        let mut names: Vec<_> = names.iter().map(|(name, at)| (*at, name.clone())).collect();
+        names.sort();
+        names.into_iter().map(|(_, name)| name).collect()
+    }
+
     fn block_assets(&self, name: &str) -> Option<BlockAssets> {
         if let Some(known) = lock(&self.0.block_assets).get(name) {
             return Some(known.clone());
@@ -1287,15 +1299,24 @@ impl hyscribe_model::hooks::Dispatch for Request {
         let block = extension.block_types.get(n)?;
         let registered = extension.registered.blocks.get(block.index)?;
         let public = extension.folder().join("public");
-        let plan = crate::block_assets::plan(name, &block.metadata, &registered.path, &public);
+        let folder = extension.folder();
+        let block = (&block.metadata, registered.path.as_str());
+        let plan = crate::block_assets::plan(name, block, (folder, &public));
         let site = &self.0.site;
         let slug = extension.slug();
         // A refusal leaves the handle unregistered, which prints nothing.
-        for asset in &plan.assets {
+        for (asset, data) in &plan.assets {
+            // A handle an `.asset.php` names may be another script's, which
+            // keeps its own data.
+            let status = "registered".to_string();
+            let known = crate::site::AssetCall::Is(asset.kind, asset.handle.clone(), status);
+            if matches!(site.asset_call(&known), Ok(Value::Bool(true))) {
+                continue;
+            }
             drop(site.register_asset(slug, asset));
-        }
-        for (kind, handle, key, value) in &plan.data {
-            drop(site.add_asset_data(*kind, handle, (key, value)));
+            if let Some((key, value)) = data {
+                drop(site.add_asset_data(asset.kind, &asset.handle, (key, value)));
+            }
         }
         for module in &plan.modules {
             drop(site.script_module(slug, module));
@@ -1316,14 +1337,39 @@ impl hyscribe_model::hooks::Dispatch for Request {
     }
 
     fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
-        let &(ext, n) = self.0.extensions.widget_names.get(id_base)?;
-        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled());
-        let widget = extension.and_then(|e| e.registered.widgets.get(n))?;
+        let (_, widget) = self.0.own_widget(id_base)?;
         Some(ExtWidget {
             id_base: widget.id_base.clone(),
             name: widget.name.clone(),
             class_name: widget.class_name.clone(),
+            description: widget.description.clone(),
         })
+    }
+
+    fn widget_forms(&self) -> Vec<ExtWidget> {
+        let names = &self.0.extensions.widget_names;
+        let mut names: Vec<_> = names.iter().map(|(name, at)| (*at, name)).collect();
+        names.sort();
+        let has_form = |name: &str| self.0.own_widget(name)?.1.form;
+        let forms = names.iter().filter(|(_, name)| has_form(name).is_some());
+        forms
+            .filter_map(|(_, name)| self.widget_type(name))
+            .collect()
+    }
+
+    fn widget_form(&self, id_base: &str, number: &str, instance: &Value) -> Option<Vec<u8>> {
+        let (ext, widget) = self.0.own_widget(id_base)?;
+        let args = [Value::String(number.into()), instance.clone()];
+        let (form, _) = widget.form?;
+        let printed = self.0.call(ext, form, id_base, &args, Registered::Other)?;
+        printed.as_bytes().map(<[u8]>::to_vec)
+    }
+
+    fn update_widget(&self, id_base: &str, instances: [Value; 2]) -> Option<Value> {
+        let (ext, widget) = self.0.own_widget(id_base)?;
+        let (_, update) = widget.form?;
+        self.0
+            .call(ext, update, id_base, &instances, Registered::Other)
     }
 
     fn theme_callback(&self, number: u32, hook: &str, args: &[Value]) -> Option<Value> {
@@ -1401,13 +1447,13 @@ impl Shared {
             };
             let accepted = told.len().min(registered.accepted_args as usize);
             let given = told.get(..accepted).unwrap_or_default();
-            let answer = self.call(
-                ext,
-                registered.callback,
-                hook,
-                given,
-                Registered::Hook(registered),
-            );
+            let call = (ext, registered.callback);
+            let target = Registered::Hook(registered);
+            let answer = if author_field_filter(hook) {
+                self.call_nested(call, hook, given, target)
+            } else {
+                self.call(ext, registered.callback, hook, given, target)
+            };
             let replaces = match fired {
                 Fired::Filter if hook == MAP_META_CAP => core_caps(answer.as_ref()),
                 Fired::Filter if hook == UPLOAD_DIR || hook == UNIQUE_FILENAME => {
@@ -1844,6 +1890,14 @@ impl Shared {
         all
     }
 
+    /// The widget registered last as `id_base` and its extension, one still
+    /// running.
+    fn own_widget(&self, id_base: &str) -> Option<(usize, &crate::extension::Widget)> {
+        let &(ext, n) = self.extensions.widget_names.get(id_base)?;
+        let extension = self.extensions.list.get(ext).filter(|e| !e.disabled())?;
+        Some((ext, extension.registered.widgets.get(n)?))
+    }
+
     /// Calls one callback of an extension. None when it was not called (it
     /// is running, stopped, disabled, removed it, or an argument cannot
     /// cross) or did not answer (a fault, its own error).
@@ -1865,26 +1919,22 @@ impl Shared {
         made.filter(|slot| lock(slot).is_some()).count()
     }
 
-    /// [`Shared::call`] of a shortcode's callback, which runs in a further
-    /// instance of the extension when its own is running, so that
-    /// `do_shortcode()` in a callback expands the extension's own tags too.
-    /// None past [`NESTED_SHORTCODES`] levels: the tag stays as written.
-    fn call_shortcode(
+    /// [`Shared::call`] in a further instance of the extension when its own
+    /// is running, up to [`NESTED_SHORTCODES`] levels: for `do_shortcode()`
+    /// and the author field filters (`get_the_author_{$field}`,
+    /// `the_author_{$field}`) that `get_the_author_meta()` and
+    /// `the_author_meta()` fire while a callback is running.
+    fn call_nested(
         &self,
         (ext, callback): (usize, u32),
-        tag: &str,
+        hook: &str,
         args: &[Value],
+        registered: Registered<'_>,
     ) -> Option<Value> {
         let nested = self.nested.iter().map(Vec::as_slice);
         let pools: Vec<&[Mutex<Instance>]> =
             std::iter::once(&self.slots[..]).chain(nested).collect();
-        self.call_in(
-            &pools,
-            (ext, callback),
-            tag,
-            args,
-            Registered::Shortcode(tag),
-        )
+        self.call_in(&pools, (ext, callback), hook, args, registered)
     }
 
     /// [`Shared::call`] in the instance `slots` keeps for the extension.
@@ -1899,7 +1949,8 @@ impl Shared {
         // A slot held is the extension running: it is never entered twice.
         let slot = pools
             .iter()
-            .find_map(|slots| slots.get(ext)?.try_lock().ok());
+            .filter_map(|slots| slots.get(ext))
+            .find_map(|slot| slot.try_lock().ok());
         let (Some(extension), Some(mut slot)) = (self.extensions.list.get(ext), slot) else {
             return None;
         };
@@ -2200,8 +2251,16 @@ impl Shared {
         Err(fault)
     }
 
+    /// Keeps a fault; an extension's own errors, which do not stop it, are cut
+    /// at [`MAX_ERROR`] and kept [`MAX_ERRORS`] times a request.
     fn report(&self, extension: &Extension, hook: &str, callback: Option<u32>, fault: Fault) {
-        lock(&self.reports).push(Report {
+        let mut reports = lock(&self.reports);
+        let fault = match fault {
+            Fault::Guest(_) | Fault::Value(_) if reports.len() >= MAX_ERRORS => return,
+            Fault::Guest(why) => Fault::Guest(cut(why)),
+            fault => fault,
+        };
+        reports.push(Report {
             extension: extension.slug.to_string(),
             hook: hook.to_string(),
             callback,
@@ -2210,7 +2269,12 @@ impl Shared {
     }
 }
 
-/// Whether the extension removed this callback in the request.
+/// `why` within [`MAX_ERROR`] bytes, whole characters kept.
+pub(crate) fn cut(mut why: String) -> String {
+    why.truncate(why.floor_char_boundary(MAX_ERROR));
+    why
+}
+
 /// Whether a `map_meta_cap` callback's answer is a list of WordPress's own
 /// capabilities: it maps its own capability to core's, never to another.
 fn core_caps(answer: Option<&Value>) -> bool {
@@ -2222,6 +2286,14 @@ fn core_caps(answer: Option<&Value>) -> bool {
     items.is_some_and(|items| items.iter().all(|(_, cap)| core(cap)))
 }
 
+/// Whether `hook` is a `get_the_author_{$field}` or `the_author_{$field}`
+/// filter, which `get_the_author_meta()` and `the_author_meta()` fire while
+/// an extension's callback is running.
+fn author_field_filter(hook: &str) -> bool {
+    hook.starts_with("get_the_author_") || hook.starts_with("the_author_")
+}
+
+/// Whether the extension removed this callback in the request.
 fn removed(slot: &Instance, registered: Registered<'_>) -> bool {
     let Some((store, _)) = slot else {
         return false;

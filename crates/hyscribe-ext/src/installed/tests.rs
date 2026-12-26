@@ -1786,6 +1786,10 @@ fn a_themes_hook_made_sensitive_is_withheld() {
     approve(&theme()).unwrap();
     let grants = approval(&theme()).unwrap().grants;
     assert!(grants.hook("login_head", true).is_ok());
+    // An approval gone since the theme was read approves nothing.
+    let found = theme();
+    fs::remove_file(folder.join(APPROVED)).unwrap();
+    assert_eq!(approval(&found), None);
 }
 
 /// A package replaces only the installed extension of its id and kind, as
@@ -1851,4 +1855,26 @@ fn a_package_replaces_only_what_it_is_allowed_to() {
     assert_eq!(version(&themes, "hyscribe-theme", Kind::Theme), "0.2.0");
     let kept = packages.join(THEME_PACKAGES);
     assert!(kept.join("hyscribe-theme-0.2.0.hyx").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replacement_does_not_follow_the_theme_package_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    fs::create_dir_all(&packages).unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, packages.join(THEME_PACKAGES)).unwrap();
+    let yes: &dyn Fn(&Installed, &Hyx) -> Result<(), String> = &|_, _| Ok(());
+    let error = install_over(
+        (&themes, &packages),
+        &theme_package(THEME),
+        Vouch::Unsigned,
+        Kind::Theme,
+        yes,
+    )
+    .unwrap_err();
+    assert!(error.contains("is a link"), "{error}");
+    assert!(!themes.join("hyscribe-theme").exists());
 }

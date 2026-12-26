@@ -1,0 +1,1 @@
+<link rel="alternate" type="application/json+oembed" href="https://pages.example/json">ÿ{"type":"video","version":"1.0","title":"Video <b>title</b> & \"more\"","html":"<iframe src=\"https://video.test/v/3\" width=\"640\" height=\"360\" title=\"\"></iframe>"}

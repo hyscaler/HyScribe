@@ -339,3 +339,30 @@ fn a_confirmation_key_lasts_a_day() {
     assert!(matches!(at(last), Action::ConfirmRequest(found, 7) if found.id == 7));
     assert!(matches!(at(last + 1), Action::Died(_)));
 }
+
+/// `resetpass_form` runs inside the password reset form with the user's
+/// object and prints its markup ahead of the hidden key input.
+#[test]
+fn resetpass_form_prints_extensions_markup() {
+    let key = b"4102444800:$generic$Yu79T6tn6ak4fFir9NQwWuuq_AgGQlEIAtzovkd_";
+    let oracle = Oracle {
+        activation_key: key,
+        ..Oracle::default()
+    };
+    let empty = Value::Array(Vec::new());
+    let cookie = b"admin:freshkey0123456789AB";
+    let prints = [("resetpass_form", "<!--rp-mark-->")];
+    let (outcome, fired) = hyscribe_testkit::hooks::recorded_printing(&[], &prints, || {
+        action(&oracle, &request(&empty, Some(cookie)), "rp", (b"/", NOW))
+    });
+    let Action::Page(page) = outcome else {
+        panic!("no reset form: {outcome:?}");
+    };
+    let page = String::from_utf8(page).unwrap();
+    assert!(
+        page.contains("<!--rp-mark-->\t\t\t<input type=\"hidden\" name=\"rp_key\""),
+        "{page}"
+    );
+    let hook = fired.iter().find(|(name, ..)| name == "resetpass_form");
+    assert_eq!(hook.unwrap().2, [wp_user(1, Some(b"admin"))]);
+}

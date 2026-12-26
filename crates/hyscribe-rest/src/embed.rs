@@ -112,28 +112,12 @@ pub(crate) fn serve(context: &Context, href: &[u8]) -> Result<Value, NotPorted> 
         return Ok(Value::Array(Vec::new()));
     };
     let route = &route[..];
-    // The terms routes of an extension's taxonomies are not served yet, so
-    // an embedded one would be a 404 PHP does not answer.
-    if context
-        .catalog()
-        .taxonomies
-        .iter()
-        .filter(|(name, _)| {
-            !crate::taxonomies::registered(&String::from_utf8_lossy(&name.to_php_string()))
-        })
-        .filter_map(|(_, fields)| fields.get_str("rest_base"))
-        .any(|base| {
-            let own = format!("/wp/v2/{}", String::from_utf8_lossy(&base.to_php_string()));
-            route == own.as_bytes() || route.starts_with(format!("{own}/").as_bytes())
-        })
-    {
-        return Err(NotPorted);
-    }
     if hyscribe_phpser::lookup(&get, "context").is_none_or(Value::is_empty) {
         set(&mut get, "context", Value::String(b"embed".to_vec()));
     }
     if hyscribe_phpser::lookup(&get, "per_page").is_none_or(Value::is_empty) {
-        let maximum = match routes::match_request("GET", route) {
+        let core = routes::match_request("GET", route);
+        let maximum = match core.or_else(|| crate::own_match(context, "GET", route)) {
             Some(matched) => ported(&matched).and_then(|(_, endpoint)| {
                 let arg = endpoint.args.iter().find(|arg| arg.name == "per_page")?;
                 arg.schema.get_str("maximum").map(Value::to_int)

@@ -1,0 +1,98 @@
+# The calls of an author's fields of `reference/theme-tags/golden.sh author`, as
+# in more.list, over reference/pages/authors.sql.
+page	/?p=750
+watch	get_the_author_description
+watch	the_author_description
+watch	get_the_author_user_url
+watch	the_author_url
+watch	get_the_author_user_login
+watch	the_author_login
+print	the_author_meta	["description"]
+print	the_author_meta	["display_name"]
+print	the_author_meta	["ID"]
+print	the_author_meta	["url"]
+print	the_author_meta	["user_url"]
+print	the_author_meta	["nicename"]
+print	the_author_meta	["first_name"]
+print	the_author_meta	["login"]
+print	the_author_meta	["description", false]
+print	the_author_meta	["description", 0]
+print	the_author_meta	["description", 750]
+get	get_the_author_meta	["description", 750]
+get	get_the_author_meta	["ID", 750]
+get	get_the_author_meta	["url"]
+page	/?author=750
+watch	get_the_author_description
+watch	the_author_description
+watch	get_the_author_user_url
+watch	the_author_url
+watch	get_the_author_user_login
+watch	the_author_login
+print	the_author_meta	["description"]
+print	the_author_meta	["display_name"]
+print	the_author_meta	["ID"]
+print	the_author_meta	["url"]
+print	the_author_meta	["user_url"]
+print	the_author_meta	["nicename"]
+print	the_author_meta	["first_name"]
+print	the_author_meta	["login"]
+print	the_author_meta	["description", false]
+print	the_author_meta	["description", 0]
+print	the_author_meta	["description", 750]
+get	get_the_author_meta	["description", 750]
+get	get_the_author_meta	["ID", 750]
+get	get_the_author_meta	["url"]
+page	/?author=751
+watch	get_the_author_description
+watch	the_author_description
+watch	get_the_author_user_url
+watch	the_author_url
+watch	get_the_author_user_login
+watch	the_author_login
+print	the_author_meta	["description"]
+print	the_author_meta	["display_name"]
+print	the_author_meta	["ID"]
+print	the_author_meta	["url"]
+print	the_author_meta	["user_url"]
+print	the_author_meta	["nicename"]
+print	the_author_meta	["first_name"]
+print	the_author_meta	["login"]
+print	the_author_meta	["description", false]
+print	the_author_meta	["description", 0]
+get	get_the_author_meta	["url"]
+page	/?author=999
+watch	get_the_author_description
+watch	the_author_description
+watch	get_the_author_user_url
+watch	the_author_url
+watch	get_the_author_user_login
+watch	the_author_login
+print	the_author_meta	["description"]
+print	the_author_meta	["display_name"]
+print	the_author_meta	["ID"]
+print	the_author_meta	["url"]
+print	the_author_meta	["user_url"]
+print	the_author_meta	["nicename"]
+print	the_author_meta	["first_name"]
+print	the_author_meta	["login"]
+print	the_author_meta	["description", false]
+print	the_author_meta	["description", 0]
+get	get_the_author_meta	["url"]
+page	/?cat=1
+watch	get_the_author_description
+watch	the_author_description
+watch	get_the_author_user_url
+watch	the_author_url
+watch	get_the_author_user_login
+watch	the_author_login
+print	the_author_meta	["description"]
+print	the_author_meta	["display_name"]
+print	the_author_meta	["ID"]
+print	the_author_meta	["url"]
+print	the_author_meta	["user_url"]
+print	the_author_meta	["nicename"]
+print	the_author_meta	["first_name"]
+print	the_author_meta	["login"]
+print	the_author_meta	["description", false]
+print	the_author_meta	["description", 0]
+get	get_the_author_meta	["url"]

@@ -195,7 +195,7 @@ pub fn registered_widgets(
 
 /// `get_settings()` of the widget `base`, whose numbered entries are its
 /// instances; `None` where it would store them, missing or in the old form.
-fn widget_settings(
+pub fn widget_settings(
     option: &dyn Fn(&str) -> Option<Vec<u8>>,
     base: &str,
 ) -> Option<Vec<(Key, Value)>> {

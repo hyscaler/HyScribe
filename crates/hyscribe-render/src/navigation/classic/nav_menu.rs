@@ -183,7 +183,7 @@ impl NavMenuArgs {
         let mut properties = self.array.clone();
         for (key, value) in &mut properties {
             if key.to_php_string() == b"menu" && value.is_empty() {
-                *value = wp_term(menu);
+                *value = wp_term("nav_menu", menu);
             }
         }
         Value::Object {
@@ -193,17 +193,17 @@ impl NavMenuArgs {
     }
 }
 
-/// A menu as `WP_Term`, but `term_group` and `term_taxonomy_id`, not read.
-pub(crate) fn wp_term(menu: &Term) -> Value {
+/// A term as `WP_Term`, but `term_group` and `term_taxonomy_id`, not read.
+pub(crate) fn wp_term(taxonomy: &str, term: &Term) -> Value {
     let text = |text: &[u8]| Value::String(text.to_vec());
     let properties = [
-        ("term_id", Value::Int(menu.id.cast_signed())),
-        ("name", text(&menu.name)),
-        ("slug", text(&menu.slug)),
-        ("taxonomy", text(b"nav_menu")),
-        ("description", text(&menu.description)),
-        ("parent", Value::Int(menu.parent.cast_signed())),
-        ("count", Value::Int(menu.count.cast_signed())),
+        ("term_id", Value::Int(term.id.cast_signed())),
+        ("name", text(&term.name)),
+        ("slug", text(&term.slug)),
+        ("taxonomy", text(taxonomy.as_bytes())),
+        ("description", text(&term.description)),
+        ("parent", Value::Int(term.parent.cast_signed())),
+        ("count", Value::Int(term.count.cast_signed())),
         ("filter", text(b"raw")),
     ];
     Value::Object {

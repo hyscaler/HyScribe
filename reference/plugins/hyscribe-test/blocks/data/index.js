@@ -1,0 +1,1 @@
+window.extData = 1;

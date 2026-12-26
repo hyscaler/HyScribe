@@ -2252,6 +2252,13 @@ pub mod widgets {
         })
     }
 
+    /// A widget's `form()` and `update()`.
+    pub fn register_form(id_base: &str, form: u32, update: u32) -> Result<(), SdkError> {
+        super::registering("widgets.register-form", |state| {
+            state.widget_forms.push((id_base.into(), form, update));
+        })
+    }
+
     /// `printed`'s `dynamic_sidebar[<index>]`, empty for none.
     pub fn dynamic_sidebar(index: &Wire) -> Result<Vec<u8>, SdkError> {
         let key = format!("dynamic_sidebar[{}]", index.3);

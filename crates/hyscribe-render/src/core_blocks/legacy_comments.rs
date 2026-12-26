@@ -188,7 +188,7 @@ impl Thread {
         label: &str,
         max_page: i64,
     ) -> Option<String> {
-        let next = if self.page.truthy { self.page.page } else { 1 } + 1;
+        let next = self.cpage_or_first() + 1;
         let max = if max_page != 0 {
             max_page
         } else {

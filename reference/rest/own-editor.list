@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# What the block editor of an extension's post types asks before it opens,
+# recorded by reference/rest/golden.sh as own-editor.tsv over own-editor.sql:
+# the descriptions of its routes and of its taxonomies' (`OPTIONS`), its type,
+# template, view, actions and fields.
+OPTIONS	/?rest_route=/wp/v2/ext-tickets	
+OPTIONS	/?rest_route=/wp/v2/ext-tickets/9801	
+OPTIONS	/?rest_route=/wp/v2/ext-tickets/9801/revisions	
+OPTIONS	/?rest_route=/wp/v2/ext-tickets/9801/revisions/9820	
+OPTIONS	/?rest_route=/wp/v2/ext-tickets/9801/autosaves	
+OPTIONS	/?rest_route=/wp/v2/ext-leases	
+OPTIONS	/?rest_route=/wp/v2/ext-leases/9810	
+OPTIONS	/?rest_route=/wp/v2/ext_closed	
+OPTIONS	/?rest_route=/wp/v2/ext_ticket_kind	
+OPTIONS	/?rest_route=/wp/v2/ext_ticket_kind/9801	
+OPTIONS	/?rest_route=/wp/v2/ext-labels	
+OPTIONS	/?rest_route=/wp/v2/ext-labels/9811	
+OPTIONS	/?rest_route=/wp/v2/ext_hidden	
+GET	/?rest_route=/wp/v2/types/ext_ticket&context=edit	
+GET	/?rest_route=/wp/v2/types/ext_lease&context=edit	
+GET	/?rest_route=/wp/v2/templates/lookup&slug=single-ext_ticket	
+GET	/?rest_route=/wp/v2/templates/lookup&slug=single-ext_lease-lease-one	
+GET	/?rest_route=/wp/v2/view-config&kind=postType&name=ext_ticket&_fields=form	
+GET	/?rest_route=/wp/v2/view-config&kind=postType&name=ext_lease&_fields=form	
+GET	/?rest_route=/wp/v2/entity-actions&kind=postType&name=ext_ticket	
+GET	/?rest_route=/wp/v2/entity-actions&kind=postType&name=ext_lease	
+GET	/?rest_route=/wp/v2/entity-fields&kind=postType&name=ext_ticket	
+GET	/?rest_route=/wp/v2/entity-fields&kind=postType&name=ext_lease	
+GET	/?rest_route=/wp/v2/ext-tickets/9801&context=edit	
+GET	/?rest_route=/wp/v2/ext-tickets/9801/autosaves&context=edit	
+GET	/?rest_route=/wp/v2/ext-leases/9810&context=edit	
+GET	/?rest_route=/wp/v2/ext-tickets/0&context=edit	

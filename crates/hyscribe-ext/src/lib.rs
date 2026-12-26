@@ -18,6 +18,7 @@
 //! part of the request; three such faults within ten minutes disable it,
 //! recorded in its folder's `faults.txt`.
 
+pub mod asset_file;
 mod block_assets;
 mod boxes;
 mod calls;

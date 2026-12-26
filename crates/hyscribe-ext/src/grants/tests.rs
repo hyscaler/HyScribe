@@ -38,8 +38,8 @@ fn grants() -> Grants {
         hosts: set(&["www.google.com"]),
         dynamic_hosts: true,
         redirect_hosts: set(&["pay.example.com"]),
-        remote_hosts: set(&["cdn.example.com"]),
-        remote_admin_hosts: set(&["admin.example.com"]),
+        remote_hosts: set(&["cdn.example.com", "*.assets.example.org"]),
+        remote_admin_hosts: set(&["admin.example.com", "*.admin-assets.example.org"]),
         schedules: set(&["wpcf7_minute=60"]),
         background: true,
         client: true,
@@ -261,6 +261,10 @@ fn hooks_around_the_checks_are_sensitive() {
         "lostpassword_form",
         "lostpassword_post",
         "pre_comment_on_post",
+        "wp_authenticate_user",
+        "wp_login_failed",
+        "login_errors",
+        "resetpass_form",
         "authenticate",
         // Hs-admin's screens give it core's own scripts' tags.
         "script_loader_tag",
@@ -1025,6 +1029,26 @@ fn lists_what_it_asks_for() {
             "Indexes it adds to WordPress's tables",
         ]
     );
+    assert_eq!(
+        named(
+            &listed,
+            "Loads scripts and styles of other sites on its pages"
+        ),
+        [
+            "*.assets.example.org (any one label under assets.example.org)",
+            "cdn.example.com"
+        ]
+    );
+    assert_eq!(
+        named(
+            &listed,
+            "Loads scripts and styles of other sites in hs-admin"
+        ),
+        [
+            "*.admin-assets.example.org (any one label under admin-assets.example.org)",
+            "admin.example.com"
+        ]
+    );
     assert_eq!(named(&listed, "Options it only reads"), ["blog_public"]);
     assert_eq!(named(&listed, "Post types"), ["wpcf7_contact_form"]);
     // A key it also writes is listed once, under the keys it writes.
@@ -1339,6 +1363,8 @@ fn a_name_that_reaches_another_row_is_under_no_grant() {
         "wp_capabilities ",
         "sess\u{ad}ion_tokens",
         "_application_passw\u{f6}rds",
+        "w\\p_x",
+        "w\0",
     ] {
         let why = "is not printable ASCII without a backslash or a space at an end";
         assert_eq!(
@@ -2499,6 +2525,23 @@ fn admin_grants_are_ids_and_screens() {
     };
     assert_eq!(named("a_b-1", "view-store", "permalink").check(), Ok(()));
     assert_eq!(Grants::default().check(), Ok(()));
+    let boxes = |kind: &str| Grants {
+        meta_boxes: set(&[kind]),
+        ..Grants::default()
+    };
+    assert_eq!(boxes("post").check(), Ok(()));
+    assert_eq!(
+        boxes("Post").check(),
+        Err("[admin] meta_boxes Post is not a post type".into())
+    );
+    assert_eq!(
+        boxes(&"p".repeat(21)).check(),
+        Err(format!(
+            "[admin] meta_boxes {} is not a post type",
+            "p".repeat(21)
+        ))
+    );
+    assert_eq!(boxes("post").meta_box("post"), Ok(()));
     let long = "x".repeat(65);
     for bad in ["", "A", "a b", "a.b", long.as_str()] {
         assert_eq!(
@@ -3172,6 +3215,7 @@ fn a_meta_key_has_no_slashes_or_control_characters() {
     let key = "wp\\_capabilities";
     assert_eq!(grants.meta(key), odd(key));
     assert_eq!(grants.meta_read(key), odd(key));
-    assert_eq!(grants.user_meta(key), odd(key));
+    let secret = Err(format!("{key} is user meta no extension reads"));
+    assert_eq!(grants.user_meta(key), secret);
     assert_eq!(grants.meta("wp_x"), Ok(()));
 }

@@ -132,6 +132,11 @@ async fn check_read(mut read: crate::Read<'_, '_>) {
         limit: 10,
         ..PostQuery::default()
     };
+    let category = hyscribe_model::TermQuery {
+        taxonomy: "category".into(),
+        ..hyscribe_model::TermQuery::default()
+    };
+    assert_eq!(read.term_ids(&category).await.unwrap(), [(1, 1)]);
     assert!(read.user_exists(1).await.unwrap());
     assert!(!read.user_exists(MISSING).await.unwrap());
     let posts = read.posts(&published).await.unwrap();
@@ -170,6 +175,11 @@ async fn a_read_session_over_missing_tables_fails() {
     assert!(err.to_string().contains("missing_"), "{err}");
     let err = read
         .get_metadata(hyscribe_db::Meta::User, 1, "nickname")
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("missing_"), "{err}");
+    let err = read
+        .term_ids(&hyscribe_model::TermQuery::default())
         .await
         .unwrap_err();
     assert!(err.to_string().contains("missing_"), "{err}");

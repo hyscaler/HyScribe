@@ -314,6 +314,8 @@ pub struct State {
     /// `register_widget()`s: `id_base`, name, class name, description and
     /// render callback.
     pub widgets: Vec<(String, String, String, String, u32)>,
+    /// `widgets::register_form()`s: `id_base`, form and update.
+    pub widget_forms: Vec<(String, u32, u32)>,
     /// Page templates a plugin added: file and render callback.
     pub page_templates: Vec<(String, u32)>,
     /// Image sizes: name, width, height and crop.

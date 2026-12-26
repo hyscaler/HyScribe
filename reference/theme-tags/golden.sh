@@ -29,6 +29,8 @@
 # reference/theme-tags/more.list with their arguments, in the state each of
 # its pages sets up, for Hello Elementor over media.sql and more.sql, into
 # theme-tags-more.tsv (more.php).
+# With `author`, the calls of reference/theme-tags/author.list, for Twenty
+# Twenty-One over reference/pages/authors.sql, into theme-tags-author.tsv.
 # HYSCRIBE_PHP_HOST names the host the requests ask for (127.0.0.1:8081 on a
 # private port, where PHP answers as its home address says).
 # The theme is active through the options of each request
@@ -42,6 +44,9 @@ SLUG="$RECORD"
 PLUGIN=tags.php
 if [ "$RECORD" = more ]; then
   SLUG=hello-elementor
+  PLUGIN=more.php
+elif [ "$RECORD" = author ]; then
+  SLUG=twentytwentyone
   PLUGIN=more.php
 fi
 DOCKER="${DOCKER:-docker}"
@@ -96,13 +101,18 @@ record() {
     fi
   done < "$list"
 }
-if [ "$RECORD" = more ]; then
-  "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-more.list" < "$ROOT/reference/theme-tags/more.list"
-  sql < "$ROOT/reference/theme-tags/media.sql"
-  sql < "$ROOT/reference/theme-tags/more.sql"
+if [ "$PLUGIN" = more.php ]; then
+  LIST="$ROOT/reference/theme-tags/$RECORD.list"
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-more.list" < "$LIST"
+  if [ "$RECORD" = author ]; then
+    sql < "$ROOT/reference/pages/authors.sql"
+  else
+    sql < "$ROOT/reference/theme-tags/media.sql"
+    sql < "$ROOT/reference/theme-tags/more.sql"
+  fi
   PAGES=$(mktemp)
-  awk -F '\t' '$1 == "page" { printf "_case=%d\t%s\n", ++n, $2 }' "$ROOT/reference/theme-tags/more.list" > "$PAGES"
-  record "_tags=more&template=$SLUG&stylesheet=$SLUG" "$PAGES"
+  awk -F '\t' '$1 == "page" { printf "_case=%d\t%s\n", ++n, $2 }' "$LIST" > "$PAGES"
+  record "_tags=$RECORD&template=$SLUG&stylesheet=$SLUG" "$PAGES"
   rm -f "$PAGES"
   wc -l "$OUT"
   exit

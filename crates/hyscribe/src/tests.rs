@@ -2413,7 +2413,7 @@ fn theme_install() {
     );
     // What it asks for is told as the registry's plugin install tells it.
     assert!(
-        done.out.contains("\nIt asks for:\n  Actions: ")
+        done.out.contains("\nIt asks for:\n  Options: ext_note\n  Actions: ")
             && done
                 .out
                 .contains("\n  Filters: customize_sanitize_hyscribe_text, customize_validate_hyscribe_text, ext_theme, ext_theme_head\n"),
@@ -3928,7 +3928,7 @@ fn the_probe_is_named_by_the_clock() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let named = unix_now();
+    let named = signed::now();
     let after = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

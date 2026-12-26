@@ -144,8 +144,9 @@ add_action(
 				unset( $submenu['themes.php'][ $at ] );
 			}
 		}
-		// Only the term screens fixture includes the taxonomy submenus.
-		if ( get_option( 'ext_term_screens' ) ) {
+		// Only the fixtures of the term screens and of the types' editor include
+		// the taxonomy submenus.
+		if ( get_option( 'ext_term_screens' ) || 'terms' === get_option( 'ext_screens' ) ) {
 			return;
 		}
 		foreach ( $submenu as $parent => $items ) {

@@ -266,6 +266,7 @@ pub(crate) async fn respond(
         // The extensions' `context` calls answer over the feed, `is_feed()`
         // among them; its loop moves the global post as a block template's.
         let asked = rendering.running.as_ref().map(|running| &running.theme);
+        let _ended = asked.map(|asked| asked.ended());
         if let Some(asked) = asked {
             let feed = hyscribe_render::site::Request {
                 feed: true,

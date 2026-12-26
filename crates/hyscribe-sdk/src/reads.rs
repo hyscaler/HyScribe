@@ -103,6 +103,12 @@ pub fn get_the_author_meta(field: &str, user: u64) -> Result<String, SdkError> {
     ))
 }
 
+/// What `the_author_meta( $field, $user_id )` prints: the same fields under
+/// the same grants, through the `the_author_{$field}` filter as well.
+pub fn the_author_meta(field: &str, user: u64) -> Result<String, SdkError> {
+    text(context::get("the_author_meta", &[field.into(), id(user)]))
+}
+
 /// `get_user_meta( $user_id, $key, true )`: `description` and the contact
 /// methods under `[users] profiles`, its own keys under `[users] meta`.
 pub fn get_user_meta(user: u64, key: &str) -> Result<Value, SdkError> {
@@ -220,7 +226,7 @@ pub fn get_object_taxonomies(object_type: &str, output: &str) -> Result<Value, S
 }
 
 /// `get_post_type_object( $post_type )` of a type the manifest reads
-/// (`[posts] post_types` and the core ones it names, or `post`, `page` and
+/// (`[capabilities] post_types` and the core ones it names, or `post`, `page` and
 /// `attachment`): its `name`, `label`, `public`, `publicly_queryable`,
 /// `hierarchical`, `exclude_from_search` and `_builtin`, or `Value::Bool(
 /// false )` for a type of the manifest that is not registered. A type the

@@ -2,6 +2,8 @@
 
 //! WordPress's `is_serialized()` and `maybe_unserialize()`.
 
+use std::collections::HashSet;
+
 use crate::cast::absint;
 use crate::{Error, Value, decode};
 
@@ -107,13 +109,9 @@ pub fn wp_parse_id_list(list: &Value) -> Vec<u64> {
             .map(|part| Value::String(part.to_vec()))
             .collect(),
     };
-    let mut ids = Vec::new();
-    for id in items.iter().map(absint) {
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    ids
+    let mut seen = HashSet::new();
+    let ids = items.iter().map(absint);
+    ids.filter(|&id| seen.insert(id)).collect()
 }
 
 /// PHP `trim()` with its default character set.

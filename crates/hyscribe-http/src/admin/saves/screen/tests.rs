@@ -125,9 +125,13 @@ async fn the_screen_options_form_is_php_s() {
     report.unwrap();
 }
 
+/// The setting a list's `mode` sets.
+const MODE: &str = "posts_list_mode";
+
 /// The settings `found` with `mode`, saved as user 1.
-async fn settings(writer: &Writer, conn: &mut Connection, found: &Found<'_>, mode: Option<&[u8]>) {
-    let synced = sync(found, mode, crate::now());
+async fn settings(writer: &Writer, conn: &mut Connection, found: &Found<'_>, mode: Option<&str>) {
+    let set = mode.map(|mode| (MODE, mode));
+    let synced = sync(found, set, crate::now());
     let saved = cut(writer, conn, async |w| {
         Ok(save_settings(w, 1, &synced, (crate::now(), true)).await?)
     });
@@ -151,7 +155,7 @@ async fn the_settings_a_view_saves_are_php_s() {
     let report = check_writes(&db, "admin-user-settings-newer", async |_| Ok(()), newer).await;
     report.unwrap();
     let mode = async |conn: &mut Connection, ()| {
-        settings(&writer, conn, &found(b"mfold=f"), Some(b"excerpt")).await;
+        settings(&writer, conn, &found(b"mfold=f"), Some("excerpt")).await;
         Ok(())
     };
     let report = check_writes(&db, "admin-user-settings-mode", async |_| Ok(()), mode).await;
@@ -196,8 +200,11 @@ fn settings_sync_as_php_s() {
         set("a=1")
     );
     // A list's mode joins the cookie's settings, cleaned, or the option's.
-    let mode =
-        |found: &Found, mode: &[u8]| sync(found, Some(mode), 200).mode.map(String::from_utf8);
+    let mode = |found: &Found, mode| {
+        sync(found, Some((MODE, mode)), 200)
+            .set
+            .map(String::from_utf8)
+    };
     let cookie = found(
         Some(b"a=1&0=x&b[]=y&c=d.e&posts_list_mode=list"),
         None,
@@ -206,26 +213,34 @@ fn settings_sync_as_php_s() {
     let joined = "a=1&b=y&c=de&posts_list_mode=excerpt";
     let array = found(None, None, Some("b[]=y"));
     assert_eq!(
-        mode(&array, b"list"),
+        mode(&array, "list"),
         Some(Ok("b=Array&posts_list_mode=list".into()))
     );
-    assert_eq!(mode(&cookie, b"excerpt"), Some(Ok(joined.into())));
+    assert_eq!(mode(&cookie, "excerpt"), Some(Ok(joined.into())));
     assert_eq!(
-        mode(&found(Some(b"=a&b=1"), None, Some("z=9")), b"x"),
+        mode(&found(Some(b"=a&b=1"), None, Some("z=9")), "list"),
         Some(Ok("posts_list_mode=list".into()))
     );
     assert_eq!(
-        mode(&found(None, None, Some("z=9")), b"list"),
+        mode(&found(None, None, Some("z=9")), "list"),
         Some(Ok("z=9&posts_list_mode=list".into()))
     );
     assert_eq!(
-        mode(&found(None, None, Some("0")), b"list"),
+        mode(&found(None, None, Some("0")), "list"),
         Some(Ok("posts_list_mode=list".into()))
     );
     // Once the mode is saved, the cookie is older than the settings.
-    let saved = sync(&found(Some(b"z=9"), Some(b"150"), None), Some(b"list"), 200);
-    assert_eq!(saved.cookie, saved.mode);
-    let later = sync(&found(Some(b"z=9"), Some(b"300"), None), Some(b"list"), 200);
+    let saved = sync(
+        &found(Some(b"z=9"), Some(b"150"), None),
+        Some((MODE, "list")),
+        200,
+    );
+    assert_eq!(saved.cookie, saved.set);
+    let later = sync(
+        &found(Some(b"z=9"), Some(b"300"), None),
+        Some((MODE, "list")),
+        200,
+    );
     assert_eq!(later.newer, Some(b"z=9".to_vec()));
 }
 

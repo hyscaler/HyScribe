@@ -524,7 +524,7 @@ pub fn run(ctx: Context<'_>) -> u8 {
             .and_then(|()| configured(&home, &env))
             .and_then(|config| {
                 let dir = uploads_dir(&config, &home);
-                storage::run(&config, &dir, &command, unix_now())
+                storage::run(&config, &dir, &command, signed::now())
             }),
         Command::Cache {
             command: CacheCommand::Flush,
@@ -547,12 +547,6 @@ pub fn run(ctx: Context<'_>) -> u8 {
             1
         }
     }
-}
-
-/// Seconds since the epoch, which names a storage check's probe object.
-fn unix_now() -> u64 {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    since.map_or(0, |since| since.as_secs())
 }
 
 /// The installation's folder: `HYSCRIBE_HOME` when it is set, as the

@@ -270,6 +270,136 @@ pub struct PostQuery {
     pub meta: Option<MetaQuery>,
     /// `has_password`: only posts with a password, or only those without.
     pub has_password: Option<bool>,
+    /// A `tax_query` of an extension, its terms resolved.
+    pub tax: Option<Group<TermTest>>,
+    /// A `date_query` of an extension.
+    pub dates: Option<Group<DateTest>>,
+}
+
+/// Clauses all of which a post meets, or with `any` one of them, nested as
+/// `WP_Tax_Query` and `WP_Date_Query` nest them. It holds at least one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group<T> {
+    /// `relation` `OR`.
+    pub any: bool,
+    /// The clauses in order.
+    pub clauses: Vec<Clause<T>>,
+}
+
+/// A clause of a [`Group`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Clause<T> {
+    /// A first order clause.
+    One(T),
+    /// A nested query.
+    Group(Group<T>),
+}
+
+/// A first order clause of `WP_Tax_Query` by `term_taxonomy_id`s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TermTest {
+    /// `IN`: a post with one of the terms; none has one of no terms.
+    In(Vec<u64>),
+    /// `NOT IN`: a post with none of the terms.
+    NotIn(Vec<u64>),
+    /// `AND`: a post with all of the terms.
+    All(Vec<u64>),
+    /// `EXISTS` or, when false, `NOT EXISTS`: a post with a term of the
+    /// taxonomy.
+    Exists(String, bool),
+}
+
+/// A condition of `WP_Date_Query` on a date of a post.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DateTest {
+    /// The column compared.
+    pub column: DateColumn,
+    /// What it must meet.
+    pub check: DateCheck,
+}
+
+/// The dates of a post `WP_Date_Query` compares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateColumn {
+    /// `post_date`.
+    Date,
+    /// `post_date_gmt`.
+    DateGmt,
+    /// `post_modified`.
+    Modified,
+    /// `post_modified_gmt`.
+    ModifiedGmt,
+}
+
+/// What `WP_Date_Query` compares of a date.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DateCheck {
+    /// `before` or `after`: the whole date, `YYYY-MM-DD hh:mm:ss`.
+    Moment(Comparison, String),
+    /// A part of it, a number.
+    Part(DateUnit, DateCompare),
+    /// `DATE_FORMAT( column, format )` with `time`, compared as numbers.
+    Formatted {
+        /// Such as `%H.%i`.
+        format: String,
+        /// How they are compared.
+        compare: Comparison,
+        /// Such as `8.080000`.
+        time: String,
+    },
+}
+
+/// The part of a date a clause names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateUnit {
+    /// `year`.
+    Year,
+    /// `month`.
+    Month,
+    /// `week`, with `(int) get_option( 'start_of_week' )`.
+    Week(i64),
+    /// `dayofyear`.
+    DayOfYear,
+    /// `day`.
+    Day,
+    /// `dayofweek`, 1 for Sunday.
+    DayOfWeek,
+    /// `dayofweek_iso`, 1 for Monday.
+    DayOfWeekIso,
+    /// `hour`.
+    Hour,
+    /// `minute`.
+    Minute,
+    /// `second`.
+    Second,
+}
+
+/// `compare` with its numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DateCompare {
+    /// One number.
+    One(Comparison, u64),
+    /// `IN` or, when false, `NOT IN`.
+    In(Vec<u64>, bool),
+    /// `BETWEEN` or, when false, `NOT BETWEEN`.
+    Between(u64, u64, bool),
+}
+
+/// The comparisons of one number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Comparison {
+    /// `=`.
+    Equal,
+    /// `!=`.
+    NotEqual,
+    /// `>`.
+    More,
+    /// `>=`.
+    AtLeast,
+    /// `<`.
+    Less,
+    /// `<=`.
+    AtMost,
 }
 
 /// `WP_Meta_Query` of first order clauses on post meta, all of which a
@@ -403,6 +533,8 @@ pub struct TermQuery {
     /// `name`: `t.name IN (...)` when not empty, compared as the column
     /// collates.
     pub names: Vec<Vec<u8>>,
+    /// `term_taxonomy_id`: `tt.term_taxonomy_id IN (...)` when not empty.
+    pub taxonomy_ids: Vec<u64>,
     /// `object_ids`: the terms of these objects, when not empty.
     pub objects: Vec<u64>,
 }

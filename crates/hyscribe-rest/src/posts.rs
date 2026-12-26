@@ -13,7 +13,7 @@ pub(crate) mod prepare;
 pub(crate) mod write;
 
 use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, StatusFilter, TermFilter};
-use hyscribe_phpser::{Key, Value, decode, encode, hash_equals, lookup};
+use hyscribe_phpser::{Key, Value, decode, encode, hash_equals};
 use hyscribe_render::formatting::sanitize_title_for_query;
 use hyscribe_render::rest::{Passwords, Rendering};
 use hyscribe_render::site::Request;
@@ -59,7 +59,7 @@ pub(crate) struct Own {
     /// like it.
     history: Vec<(&'static str, String)>,
     /// The [`READ`] fields of the registration.
-    fields: Vec<(Key, Value)>,
+    fields: Value,
     /// Each REST base of its taxonomies, with the argument leaving terms out.
     excludes: &'static [(&'static str, &'static str)],
     taxonomies: &'static [(&'static str, &'static str)],
@@ -83,6 +83,21 @@ const MAX_KEPT: (usize, usize) = (32, 1024);
 
 /// The most bytes of a registration kept, as serialized.
 const MAX_REGISTRATION: usize = 16 << 10;
+
+/// Whether one more registration of `bytes` is kept beside `kept`: those of
+/// its name and all of its kind.
+pub(crate) fn room(kept: (usize, usize), bytes: usize) -> bool {
+    kept.0 < MAX_KEPT.0 && kept.1 < MAX_KEPT.1 && bytes <= MAX_REGISTRATION
+}
+
+/// The `names` among the `fields` of a registration.
+pub(crate) fn read_fields(fields: &Value, names: &[&str]) -> Value {
+    let read = names.iter().filter_map(|name| {
+        let value = fields.get_str(name)?;
+        Some((Key::String(name.as_bytes().to_vec()), value.clone()))
+    });
+    Value::Array(read.collect())
+}
 
 /// Every registration made so far, so each is leaked once.
 static OWN: std::sync::Mutex<Vec<&'static Own>> = std::sync::Mutex::new(Vec::new());
@@ -122,13 +137,7 @@ impl Own {
         fields: &Value,
         taxonomies: Vec<(String, String)>,
     ) -> Option<&'static Own> {
-        let read: Vec<(Key, Value)> = READ
-            .iter()
-            .filter_map(|name| {
-                let value = fields.get_str(name)?;
-                Some((Key::String(name.as_bytes().to_vec()), value.clone()))
-            })
-            .collect();
+        let read = read_fields(fields, &READ);
         let mut known = OWN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -142,8 +151,8 @@ impl Own {
         let listed = taxonomies
             .iter()
             .map(|(name, base)| name.len() + base.len());
-        let bytes = encode(&Value::Array(read.clone())).len() + listed.sum::<usize>();
-        if of_type >= MAX_KEPT.0 || known.len() >= MAX_KEPT.1 || bytes > MAX_REGISTRATION {
+        let bytes = encode(&read).len() + listed.sum::<usize>();
+        if !room((of_type, known.len()), bytes) {
             return None;
         }
         let base = String::from_utf8_lossy(
@@ -329,10 +338,7 @@ impl Kind {
 
     fn field(self, path: &[&str]) -> Option<&'static Value> {
         match self {
-            Kind::Own(own) => {
-                let (first, rest) = path.split_first()?;
-                lookup(&own.fields, first)?.get_path(rest)
-            }
+            Kind::Own(own) => own.fields.get_path(path),
             _ => crate::types::post_type(self.name()).and_then(|fields| fields.get_path(path)),
         }
     }

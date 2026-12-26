@@ -145,24 +145,26 @@ pub fn wp_kses_allowed_html(context: &Value) -> Value {
                 "target",
             ];
             let form = form.map(|attribute| (Key::String(attribute.into()), Value::Bool(true)));
-            let mut tags = post();
-            if let Value::Array(entries) = &mut tags {
-                entries.push((Key::String("form".into()), Value::Array(form.to_vec())));
-            }
-            filter(tags, name)
+            let mut entries = post().as_array().unwrap_or_default().to_vec();
+            entries.push((Key::String("form".into()), Value::Array(form.to_vec())));
+            filter(Value::Array(entries), name)
         }
         b"user_description" | b"pre_term_description" | b"pre_user_description" => {
-            let mut tags = data();
-            if let Value::Array(entries) = &mut tags
-                && let Some((_, Value::Array(link))) = entries
-                    .iter_mut()
-                    .find(|(key, _)| key.to_php_string() == b"a")
-            {
-                for attribute in ["rel", "target"] {
-                    link.push((Key::String(attribute.into()), Value::Bool(true)));
+            let attributes = ["rel", "target"]
+                .map(|attribute| (Key::String(attribute.into()), Value::Bool(true)));
+            let entries = data();
+            let entries = entries.as_array().unwrap_or_default().iter();
+            let entries = entries.map(|(key, value)| match key.to_php_string() == b"a" {
+                true => {
+                    let own = value.as_array().unwrap_or_default().iter().cloned();
+                    (
+                        key.clone(),
+                        Value::Array(own.chain(attributes.clone()).collect()),
+                    )
                 }
-            }
-            filter(tags, name)
+                false => (key.clone(), value.clone()),
+            });
+            filter(Value::Array(entries.collect()), name)
         }
         b"strip" => filter(Value::Array(Vec::new()), name),
         b"entities" => {
@@ -181,13 +183,9 @@ pub fn wp_kses_allowed_html(context: &Value) -> Value {
 
 /// `$array[ $key ]` of a PHP array.
 fn lookup<'a>(array: &'a Value, key: &str) -> Option<&'a Value> {
-    match array {
-        Value::Array(entries) => entries
-            .iter()
-            .find(|(own, _)| own.to_php_string() == key.as_bytes())
-            .map(|(_, value)| value),
-        _ => None,
-    }
+    let mut entries = array.as_array().unwrap_or_default().iter();
+    let found = entries.find(|(own, _)| own.to_php_string() == key.as_bytes());
+    found.map(|(_, value)| value)
 }
 
 /// A limit in an `$allowed_html` attribute entry.

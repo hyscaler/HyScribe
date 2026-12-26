@@ -679,6 +679,39 @@ fn header_tags_propagate_mod_and_callback_errors() {
     );
     assert_eq!(answer, Err(Unserved));
     let answer = with_header(
+        Some(inactive.clone()),
+        |name, default| match name {
+            "external_header_video" => Ok(text("https://example.org/video.mp4")),
+            _ => Ok(default),
+        },
+        &[],
+        |page, scope| page.print(scope, ("the_custom_header_markup", &[])),
+    );
+    assert_eq!(answer, Err(Unserved));
+    // Without a video, the image's mod is read.
+    let answer = with_header(
+        support.clone(),
+        |name, default| match name {
+            "header_image" => Err(Unserved),
+            _ => Ok(default),
+        },
+        &[],
+        |page, scope| page.print(scope, ("the_custom_header_markup", &[])),
+    );
+    assert_eq!(answer, Err(Unserved));
+    // With no image, `has_custom_header()` asks for the video's.
+    let answer = with_header(
+        support.clone(),
+        |name, default| match name {
+            "header_image" => Ok(text("")),
+            "header_video" => Err(Unserved),
+            _ => Ok(default),
+        },
+        &[],
+        |page, scope| page.get(scope, "has_custom_header", &[]),
+    );
+    assert_eq!(answer, Err(Unserved));
+    let answer = with_header(
         Some(inactive),
         |_, default| Ok(default),
         &[],

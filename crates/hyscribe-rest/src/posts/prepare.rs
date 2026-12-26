@@ -651,10 +651,10 @@ pub(super) fn shown_meta<'a>(
             Value::Bool(true) | Value::Array(_) => {}
             _ => return None,
         }
-        let kind = match meta.args.get_str("type")?.as_bytes()? {
-            b"integer" => MetaType::Integer,
-            b"boolean" => MetaType::Boolean,
-            b"string" => MetaType::String,
+        let kind = match meta.args.get_str("type").and_then(Value::as_bytes) {
+            Some(b"integer") => MetaType::Integer,
+            Some(b"boolean") => MetaType::Boolean,
+            Some(b"string") => MetaType::String,
             _ => return None,
         };
         Some((meta, kind))

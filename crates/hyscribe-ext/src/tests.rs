@@ -801,6 +801,11 @@ impl Site for TestSite {
                         .and_then(|asked| asked.get_str("exclude_from_search"))
                         == Some(&Value::Bool(false)) =>
             {
+                fails(if self.option("ext_types").is_some() {
+                    "fail"
+                } else {
+                    "types"
+                })?;
                 let kinds = ["post", "secret"].into_iter().filter(|kind| readable(kind));
                 Value::Array(kinds.map(|kind| (Key::Int(0), text(kind))).collect())
             }
@@ -5771,7 +5776,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let hooks = r#"{"core/post-title":"after","core/post-content":"lastChild","hyscribe-test/card":"before","core/x":"sideways","core/y":"firstChild","core/z":"before","core/n":5,"7":"before"}"#;
     let card = format!(
-        r#"{{"name":"hyscribe-test/card","version":"2.0","style":"file:./a.css","script":"file:./known.js","viewScript":"shared-script","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
+        r#"{{"name":"hyscribe-test/card","version":"2.0","style":"file:./a.css","script":"file:./known.js","viewScript":"shared-script","editorScript":"file:./edit.js","viewScriptModule":"file:./view.js","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
     );
     let files = [
         ("blocks/card", card.as_str()),
@@ -5782,7 +5787,9 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let public = folder.path().join("public/blocks/card");
     std::fs::create_dir_all(&public).unwrap();
     std::fs::write(public.join("a.css"), "a{}").unwrap();
-    std::fs::write(public.join("known.js"), "").unwrap();
+    for script in ["known.js", "edit.js", "view.js"] {
+        std::fs::write(public.join(script), "").unwrap();
+    }
     // A second extension holds the same files: its types are the first's.
     let second = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     for (path, json) in files {
@@ -5842,7 +5849,8 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     assert_eq!(assets.styles, ["hyscribe-test-card-style"]);
     assert_eq!(assets.scripts, ["ext-a"]);
     assert_eq!(assets.view_scripts, ["shared-script"]);
-    assert!(assets.modules.is_empty());
+    assert_eq!(assets.editor_scripts, ["hyscribe-test-card-editor-script"]);
+    assert_eq!(assets.modules, ["hyscribe-test-card-view-script-module"]);
     assert_eq!(request.block_assets("hyscribe-test/card"), Some(assets));
     let logged = test_site.logged();
     assert_eq!(
@@ -5850,7 +5858,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
             .iter()
             .filter(|line| line.starts_with("asset ext "))
             .count(),
-        1
+        2
     );
     let path = "data Style hyscribe-test-card-style path blocks/card/a.css";
     assert!(logged.iter().any(|line| line == path), "{logged:?}");

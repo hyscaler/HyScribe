@@ -96,13 +96,21 @@ async fn the_css_filter_answers_text() {
     }
 }
 
-/// A database error at any statement ends the update.
+/// A database error at any statement ends the update, of a post made before
+/// too.
 #[tokio::test]
 async fn database_errors_end_the_css_update() {
-    let first = async |w: &mut hyscribe_db::Write<'_>, ()| {
-        update_custom_css(w, &admin(), THEME, b"a {}")
-            .await
-            .map(drop)
+    let css = async |w: &mut hyscribe_db::Write<'_>, css: &[u8]| {
+        update_custom_css(w, &admin(), THEME, css).await.map(drop)
     };
-    crate::tests::fails_at_each_step(async |_: &mut hyscribe_db::Write<'_>| (), first).await;
+    crate::tests::fails_at_each_step(
+        async |_: &mut hyscribe_db::Write<'_>| (),
+        async |w: &mut hyscribe_db::Write<'_>, ()| css(w, b"a {}").await,
+    )
+    .await;
+    crate::tests::fails_at_each_step(
+        async |w: &mut hyscribe_db::Write<'_>| css(w, b"a {}").await.unwrap(),
+        async |w: &mut hyscribe_db::Write<'_>, ()| css(w, b"b {}").await,
+    )
+    .await;
 }

@@ -222,20 +222,42 @@ async fn a_changeset_is_read_for_a_save() {
     assert_eq!(locks, [false, false, true]);
 }
 
-/// A title PHP cannot store is refused before the row is written.
+/// A title PHP cannot store is refused before the row is written, and a
+/// changeset that is gone is not read.
 #[tokio::test]
 async fn a_title_that_is_no_text_is_refused() {
     let _one = ONE_AT_A_TIME.lock().await;
-    let refused = rolled_back(async |w, ctx| {
+    let (inserted, updated, title, gone) = rolled_back(async |w, ctx| {
         let ctx = Context {
             unfiltered_html: true,
             ..ctx.clone()
         };
-        Ok(insert(w, &ctx, "draft", (UUID, b"\xff", b"{}")).await)
+        let inserted = insert(w, &ctx, "draft", (UUID, b"\xff", b"{}")).await;
+        let id = insert(w, &ctx, "draft", (UUID, b"Kept", b"{}")).await?;
+        let updated = update(w, &ctx, id, None, (b"\xff", b"{}")).await;
+        let title = row(w, id).await.title;
+        let gone = stored(w, crate::tests::MISSING).await;
+        Ok((inserted, updated, title, gone))
     })
     .await
     .unwrap();
-    assert!(matches!(refused, Err(Error::InvalidText(_))));
+    assert!(matches!(inserted, Err(Error::InvalidText(_))));
+    assert!(matches!(updated, Err(Error::InvalidText(_))));
+    assert_eq!(title, b"Kept");
+    assert!(matches!(gone, Err(Error::Refused("invalid_post"))));
+}
+
+/// A database error at any statement ends the insert.
+#[tokio::test]
+async fn database_errors_end_an_insert() {
+    crate::tests::fails_at_each_step(
+        async |_: &mut Write<'_>| (),
+        async |w: &mut Write<'_>, ()| {
+            let inserted = insert(w, &admin(), "draft", (UUID, b"", b"{}")).await;
+            inserted.map(drop)
+        },
+    )
+    .await;
 }
 
 /// The auto-drafts of the user that were not dismissed are, the newest
@@ -314,4 +336,25 @@ async fn an_option_is_stored_and_the_gmt_clock_is_a_date() {
     assert_eq!(stored, Value::String(b"A tagline".to_vec()));
     assert_eq!(gmt.len(), 19);
     assert_eq!(gmt.as_bytes()[10], b' ');
+}
+
+/// Every database call of a changeset's read, its update and an option
+/// setting's save can fail, and ends the step.
+#[tokio::test]
+async fn database_errors_end_every_changeset_step() {
+    crate::tests::fails_at_each_step(
+        async |w| {
+            insert(w, &admin(), "draft", (UUID, b"", b"{}"))
+                .await
+                .unwrap()
+        },
+        async |w, id| {
+            stored(w, id).await?;
+            update(w, &admin(), id, Some("publish"), (b"Title", b"{}")).await?;
+            store_option(w, "blogname", Value::String(b"Name".to_vec())).await?;
+            // One that is no address reads the stored one instead.
+            store_option(w, "admin_email", Value::String(b"none".to_vec())).await
+        },
+    )
+    .await;
 }

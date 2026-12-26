@@ -122,7 +122,8 @@ impl Errors {
 
     /// `rest_convert_error_to_response()`, where there is an error.
     fn into_response(self) -> Option<Response> {
-        let statuses = self.0.first()?.2.iter();
+        let first = self.0.first().map(|(.., data)| &data[..]);
+        let statuses = first.unwrap_or_default().iter();
         let status = statuses
             .filter_map(|data| data.get_str("status"))
             .next_back();
@@ -141,12 +142,13 @@ impl Errors {
                 error
             })
         });
-        let mut answer = errors.next()?;
-        let others: Vec<Value> = errors.map(Value::Array).collect();
-        if !others.is_empty() {
-            answer.push((key("additional_errors"), list(others)));
-        }
-        Some(Response::new(Value::Array(answer), status))
+        errors.next().map(|mut answer| {
+            let others: Vec<Value> = errors.map(Value::Array).collect();
+            if !others.is_empty() {
+                answer.push((key("additional_errors"), list(others)));
+            }
+            Response::new(Value::Array(answer), status)
+        })
     }
 }
 
@@ -291,7 +293,7 @@ fn status(status: i64) -> Value {
 }
 
 /// `rest_authorization_required_code()`.
-fn unauthorized(context: &Context) -> Value {
+pub(crate) fn unauthorized(context: &Context) -> Value {
     Value::Int(if context.user == 0 { 401 } else { 403 })
 }
 
@@ -302,7 +304,7 @@ fn not_null(name: &str) -> String {
 /// `current_user_can( 'edit_post_meta', $id, $key )` of the post once
 /// `save` is written, which PHP asks then: its author and status may be new.
 /// An `auth_callback` the host cannot call refuses the key.
-fn may_write(
+pub(crate) fn may_write(
     context: &Context,
     (kind, existing, save): (Kind, Option<&Post>, &Save),
     meta: &RegisteredMeta,

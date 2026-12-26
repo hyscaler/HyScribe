@@ -631,3 +631,35 @@ fn a_rendering_expands_the_shortcodes_of_core() {
         Ok(b"a [caption] b [none]".to_vec())
     );
 }
+
+/// A feed without a title is named by its description, and one without
+/// either as unknown.
+#[test]
+fn a_feed_without_a_title_is_named_by_its_description() {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let named = |channel: &str| {
+        let mut site = Feeds::new();
+        site.set("siteurl", b"http://127.0.0.1:8081");
+        site.body = Some(
+            format!("<?xml version=\"1.0\"?><rss version=\"2.0\"><channel>{channel}<item><title>One</title></item></channel></rss>")
+                .into_bytes(),
+        );
+        let stored = "a:2:{i:2;a:1:{s:3:\"url\";s:22:\"http://pages.test/feed\";}s:12:\"_multiwidget\";i:1;}";
+        site.set("widget_rss", stored.as_bytes());
+        let args = crate::widgets::Args {
+            before_title: b"<h2>".to_vec(),
+            after_title: b"</h2>".to_vec(),
+            ..Default::default()
+        };
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        match renderer.sidebar_widget(b"rss-2", &args) {
+            crate::widgets::Placed::Shown(html) => String::from_utf8(html).unwrap(),
+            _ => panic!("not shown"),
+        }
+    };
+    let described = named("<description>All the news</description>");
+    assert!(described.contains(">All the news</a></h2>"), "{described}");
+    let unknown = named("");
+    assert!(unknown.contains("Unknown Feed"), "{unknown}");
+}

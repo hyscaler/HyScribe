@@ -7,7 +7,10 @@
 use hyscribe_phpser::{Key, Value, encode, json_decode};
 use hyscribe_testkit::{RestCase, rest_cases, rest_headers};
 
+use super::writes::{Asked, on};
 use super::{Oracle, content, posts, serve_with, site};
+use crate::posts::meta::MetaWrite;
+use crate::posts::write::{Outcome, Write};
 use crate::response::text;
 use crate::{Registered, Served, Site};
 
@@ -1407,8 +1410,28 @@ fn own_types_answer_as_php() {
 /// The default install with `reference/rest/own-posts.sql`, the
 /// administrator holding `caps` as well.
 pub(super) fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracle {
-    let mut content =
-        content::default_install_with(include_str!("../../../../reference/rest/own-posts.sql"));
+    posts_site_with(registered, caps, pretty, |_| {})
+}
+
+/// [`posts_site`] with its content changed by `edit`.
+fn posts_site_with(
+    registered: Vec<Registered>,
+    caps: &[&str],
+    pretty: bool,
+    edit: impl FnOnce(&mut content::Content),
+) -> Oracle {
+    let content = content::default_install_with(OWN_POSTS);
+    posts_site_over(content, (registered, caps, pretty), edit)
+}
+
+const OWN_POSTS: &str = include_str!("../../../../reference/rest/own-posts.sql");
+
+/// As [`posts_site_with`], over `content`.
+fn posts_site_over(
+    mut content: content::Content,
+    (registered, caps, pretty): (Vec<Registered>, &[&str], bool),
+    edit: impl FnOnce(&mut content::Content),
+) -> Oracle {
     let caps = std::iter::once("administrator")
         .chain(caps.iter().copied())
         .map(|cap| (Key::String(cap.as_bytes().to_vec()), Value::Bool(true)))
@@ -1419,6 +1442,7 @@ pub(super) fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: boo
     content
         .usermeta
         .push((1, "wp_capabilities".into(), encode(&Value::Array(caps))));
+    edit(&mut content);
     Oracle {
         registered,
         metas: own_meta(),
@@ -1739,6 +1763,15 @@ fn the_registrations_kept_are_bounded() {
     let most = most - 10_000 - "zone".len();
     assert!(zones(most + 1).is_none());
     assert!(zones(most).is_some());
+    // A request of a type that can be kept no more serves no route of it.
+    let ticket = |base: &str| {
+        let args = format!(
+            r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}","supports":["title"]}}"#
+        );
+        posts_site(vec![post_type("ext_many", &args)], &[], false)
+    };
+    let route = |base: &str| format!("/?rest_route=/wp/v2/{base}");
+    assert_eq!(get(&ticket("many-33"), "visitor", &route("many-33")).0, 404);
 }
 
 /// A taxonomy's registration is kept once for the fields its terms are
@@ -2095,4 +2128,374 @@ fn own_entities_and_templates_follow_catalog() {
     ];
     let expected_tax: Vec<Vec<u8>> = expected_tax.into_iter().map(<[u8]>::to_vec).collect();
     assert_eq!(tax, expected_tax);
+}
+
+/// A type under a base core serves besides the posts' leaves that route to
+/// core's controller, and a method no endpoint of an extension's route takes
+/// is refused as it is on core's like route.
+#[test]
+fn an_extensions_routes_take_the_methods_of_the_routes_they_are_like() {
+    let ticket = |base: &str| {
+        let args = format!(
+            r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}","supports":["title"]}}"#
+        );
+        posts_site(vec![post_type("ext_ticket", &args)], &[], false)
+    };
+    let none = posts_site(Vec::new(), &[], false);
+    let route = |base: &str| format!("/?rest_route=/wp/v2/{base}");
+    let tags = ticket("tags");
+    assert_eq!(
+        ask(&tags, "visitor", "GET", &route("tags")),
+        ask(&none, "visitor", "GET", &route("tags"))
+    );
+    let site = ticket("tickets");
+    for (own, like) in [("tickets", "posts"), ("tickets/9801", "posts/1")] {
+        let own = ask(&site, "visitor", "PROPFIND", &route(own));
+        let like = ask(&site, "visitor", "PROPFIND", &route(like));
+        assert_eq!(
+            own.status,
+            like.status,
+            "{}",
+            String::from_utf8_lossy(&own.body)
+        );
+    }
+    let genres = with(
+        vec![taxonomy("ext_genre", &["post"], r#"{"show_in_rest":true}"#)],
+        false,
+    );
+    let own = ask(&genres, "visitor", "PROPFIND", &route("ext_genre"));
+    let like = ask(&genres, "visitor", "PROPFIND", &route("tags"));
+    assert_eq!(own.status, like.status);
+}
+
+/// An extension's taxonomy answers on its own route under `wp/v2`, as core's
+/// taxonomy it is like does, and a method the route has no endpoint for is
+/// refused.
+#[test]
+fn an_extensions_taxonomy_answers_on_its_route() {
+    let site = with(
+        vec![taxonomy(
+            "ext_genre",
+            &["post"],
+            r#"{"show_in_rest":true,"rest_base":"genres"}"#,
+        )],
+        false,
+    );
+    let (status, terms) = get(&site, "visitor", "/?rest_route=/wp/v2/genres");
+    assert_eq!(status, 200);
+    assert_eq!(terms, Value::Array(Vec::new()));
+    let (status, missing) = get(&site, "visitor", "/?rest_route=/wp/v2/genres/99");
+    assert_eq!(status, 404);
+    assert_eq!(missing.get_str("code"), Some(&text("rest_term_invalid")));
+    let (status, _) = get(&site, "visitor", "/?rest_route=/wp/v2/nothings");
+    assert_eq!(status, 404);
+}
+
+/// A taxonomy whose base another's starts with leaves a path to that other
+/// when it has no endpoint for the method, as PHP goes on to the next route,
+/// and a base that is no regular expression matches no path.
+#[test]
+fn a_route_without_the_method_leaves_the_path_to_the_next() {
+    let genre = |name: &str, base: &str| {
+        taxonomy(
+            name,
+            &["post"],
+            &format!(r#"{{"show_in_rest":true,"rest_base":"{base}"}}"#),
+        )
+    };
+    let site = with(
+        vec![
+            genre("ext_broken", "gen(res"),
+            genre("ext_ninth", "genres/9"),
+            genre("ext_genre", "genres"),
+        ],
+        false,
+    );
+    let route = "/?rest_route=/wp/v2/genres/9";
+    let (status, listed) = get(&site, "visitor", route);
+    assert_eq!((status, listed), (200, Value::Array(Vec::new())));
+    let deleted = ask(&site, "visitor", "DELETE", route);
+    let body = json_decode(&deleted.body).unwrap();
+    assert_eq!(body.get_str("code"), Some(&text("rest_term_invalid")));
+    let unserved = ask(&site, "visitor", "PROPFIND", route);
+    assert_eq!(unserved.status, 404);
+}
+
+/// A post type whose base is no pattern has no route, and the types after it
+/// keep theirs.
+#[test]
+fn a_type_whose_base_is_no_pattern_has_no_route() {
+    let kind = |name: &str, base: &str| {
+        let args = format!(r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}"}}"#);
+        post_type(name, &args)
+    };
+    let site = posts_site(
+        vec![kind("ext_broken", "tick(et"), kind("ext_note", "notes")],
+        &[],
+        false,
+    );
+    let (status, note) = get(&site, "visitor", "/?rest_route=/wp/v2/notes/9805");
+    assert_eq!((status, note.get_str("id")), (200, Some(&Value::Int(9805))));
+    let (status, _) = get(&site, "visitor", "/?rest_route=/wp/v2/tick(et");
+    assert_eq!(status, 404);
+}
+
+/// An attachment inherits its parent's status only where the parent's type is
+/// shown in REST: comments on one of a hidden type are not read.
+#[test]
+fn a_comment_on_an_attachment_of_a_hidden_type_is_not_read() {
+    let hidden = post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#);
+    let under = |parent: u64| {
+        let site = posts_site_with(vec![hidden.clone()], &[], false, |content| {
+            let mut row = content.comments[0].clone();
+            (row.comment.id, row.comment.post_id) = (9_901, 9_901);
+            content.comments.push(row);
+            content.posts.push(hyscribe_model::Post {
+                id: 9_901,
+                parent,
+                post_type: "attachment".into(),
+                status: "inherit".into(),
+                ..hyscribe_model::Post::default()
+            });
+        });
+        get(&site, "visitor", "/?rest_route=/wp/v2/comments/9901").0
+    };
+    assert_eq!(under(1), 200);
+    assert_eq!(under(9_806), 401);
+}
+
+/// A ticket's registration, whose posts the administrator edits.
+fn ticket() -> Registered {
+    post_type(
+        "ext_ticket",
+        r#"{"public":true,"show_in_rest":true,"supports":["title","editor","custom-fields","revisions"]}"#,
+    )
+}
+
+/// The meta a write of the ticket 9802 plans, and its error once written.
+fn ticket_meta(site: &Oracle, meta: &str) -> (Vec<(String, MetaWrite)>, Option<Value>) {
+    meta_of(site, 9802, meta)
+}
+
+/// As [`ticket_meta`], of the ticket `id`.
+fn meta_of(site: &Oracle, id: u64, meta: &str) -> (Vec<(String, MetaWrite)>, Option<Value>) {
+    let body = format!(r#"{{"meta":{meta}}}"#);
+    let route = format!("/wp/v2/ext_ticket/{id}");
+    let asked = Asked::new("administrator", "POST", &route, &body);
+    let (plan, _) = on(site, &asked, Outcome::Written(id));
+    let Some(Write::Save(save)) = plan.map(|plan| plan.write) else {
+        panic!("no save for {meta}");
+    };
+    let error = save.meta_error.map(|error| error.into_data());
+    (save.registered_meta, error)
+}
+
+/// A null deletes what is stored, which may be nothing; a list no one may
+/// write is refused once the post is written.
+#[test]
+fn a_ticket_s_meta_is_deleted_or_refused() {
+    let mut site = posts_site(vec![ticket()], &[], false);
+    site.metas.push(crate::RegisteredMeta {
+        subtype: "ext_ticket".into(),
+        key: "_ext_list".into(),
+        args: json(r#"{"type":"string","single":false,"show_in_rest":true}"#),
+    });
+    assert_eq!(
+        ticket_meta(&site, r#"{"ext_priority":null}"#),
+        (vec![], None)
+    );
+    let set = ticket_meta(&site, r#"{"ext_priority":"high"}"#);
+    let high = MetaWrite::Set(text("high"));
+    assert_eq!(set, (vec![("ext_priority".into(), high)], None));
+    let (writes, error) = ticket_meta(&site, r#"{"_ext_list":["a"]}"#);
+    assert_eq!(writes, []);
+    let error = error.unwrap();
+    assert_eq!(error.get_str("code"), Some(&text("rest_cannot_update")));
+    assert_eq!(error.get_path(&["data", "status"]), Some(&Value::Int(403)));
+}
+
+/// The meta stored for a ticket is changed row by row, and only where it
+/// changes; a value its schema refuses, and one no one may write, is told
+/// once the post is written.
+#[test]
+fn a_ticket_s_stored_meta_changes_as_its_schema_allows() {
+    let odd = OWN_POSTS.replace("'ext_count','7'", "'ext_count','many'");
+    let content = content::default_install_with(&odd);
+    let site = posts_site_over(content, (vec![ticket()], &[], false), |_| ());
+    let written = |meta: &str| meta_of(&site, 9801, meta);
+    let name = |key: &str| key.to_string();
+    let deleted = vec![(name("ext_priority"), MetaWrite::Delete)];
+    assert_eq!(written(r#"{"ext_priority":null}"#), (deleted, None));
+    assert_eq!(written(r#"{"ext_priority":"high"}"#), (vec![], None));
+    let rows = MetaWrite::Rows {
+        remove: vec![text("a")],
+        add: vec![text("c")],
+    };
+    let changed = vec![(name("ext_labels"), rows)];
+    assert_eq!(written(r#"{"ext_labels":["b","c"]}"#), (changed, None));
+    for (meta, code, status) in [
+        (r#"{"ext_count":null}"#, "rest_invalid_stored_value", 500),
+        (
+            r#"{"ext_labels":["a",null]}"#,
+            "rest_invalid_stored_value",
+            500,
+        ),
+        (r#"{"ext_count":"x"}"#, "rest_invalid_type", 400),
+        (r#"{"_ext_secret":null}"#, "rest_cannot_delete", 403),
+        (r#"{"_ext_secret":"x"}"#, "rest_cannot_update", 403),
+    ] {
+        let (writes, error) = written(meta);
+        assert_eq!(writes, [], "{meta}");
+        let error = error.unwrap();
+        assert_eq!(error.get_str("code"), Some(&text(code)), "{meta}");
+        let told = error.get_path(&["data", "status"]);
+        assert_eq!(told, Some(&Value::Int(status)), "{meta}");
+    }
+}
+
+/// Data given for a code before its last is kept beside it, as the errors
+/// after the first are, and only then.
+#[test]
+fn an_error_keeps_the_data_given_before() {
+    let odd = OWN_POSTS.replace("'ext_count','7'", "'ext_count','many'");
+    let content = content::default_install_with(&odd);
+    let site = posts_site_over(content, (vec![ticket()], &[], false), |_| ());
+    let kept = |meta: &str| {
+        let error = meta_of(&site, 9801, meta).1.unwrap();
+        let errors = error.get_str("additional_errors");
+        let errors = errors.map(|errors| errors.as_array().unwrap().len());
+        (error.get_str("additional_data").cloned(), errors)
+    };
+    assert_eq!(kept(r#"{"ext_count":null}"#), (None, None));
+    let both = kept(r#"{"ext_count":null,"ext_labels":["a",null]}"#);
+    assert_eq!(both, (Some(json(r#"[{"status":500}]"#)), Some(1)));
+}
+
+/// The description of an extension's post names its own taxonomy, has the
+/// links of what the type supports and none of the arguments it does not.
+#[test]
+fn a_description_is_of_the_type_s_own_supports_and_taxonomies() {
+    let kinds = taxonomy(
+        "ext_kind",
+        &["ext_ticket"],
+        r#"{"show_in_rest":true,"hierarchical":true}"#,
+    );
+    let site = posts_site(vec![ticket(), kinds], &[], false);
+    let target = "/?rest_route=/wp/v2/ext_ticket/9801";
+    let served = ask(&site, "visitor", "OPTIONS", target);
+    let described = json_decode(&served.body).unwrap();
+    let args = described.get_path(&["endpoints", "1", "args"]).unwrap();
+    let properties = described.get_path(&["schema", "properties"]).unwrap();
+    for own in [args, properties] {
+        assert_eq!(own.get_str("sticky"), None);
+        let terms = own.get_path(&["ext_kind", "description"]).unwrap();
+        let said = String::from_utf8(terms.to_php_string()).unwrap();
+        assert!(said.contains("in the ext_kind taxonomy"), "{said}");
+    }
+    let kind = properties.get_path(&["slug", "type"]);
+    assert_eq!(kind, Some(&text("string")));
+    let meta = properties.get_path(&["meta", "properties"]).unwrap();
+    assert!(meta.get_str("ext_priority").is_some(), "{meta:?}");
+    let links = described.get_path(&["schema", "links"]).unwrap();
+    let links = links.as_array().unwrap().iter();
+    let actions: Vec<_> = links.filter_map(|(_, link)| link.get_str("rel")).collect();
+    let publish = text("https://api.w.org/action-publish");
+    assert!(actions.contains(&&publish), "{actions:?}");
+}
+
+/// A batch takes a write of an extension's type as it takes one of a post.
+#[test]
+fn a_batch_reaches_an_extension_s_type() {
+    let site = posts_site(vec![ticket()], &[], false);
+    let body = r#"{"requests":[{"method":"DELETE","path":"/wp/v2/ext_ticket/9801"}]}"#;
+    let asked = Asked::new("visitor", "POST", "/batch/v1", body);
+    let (plan, served) = on(&site, &asked, Outcome::Written(9801));
+    assert!(plan.is_none());
+    assert_eq!(served.status, 207);
+    let body = json_decode(&served.body).unwrap();
+    let answer = body.get_path(&["responses", "0", "body", "code"]);
+    assert_eq!(answer, Some(&text("rest_cannot_delete")));
+}
+
+/// Meta of a type REST answers have no value for here, or of none, is left
+/// out.
+#[test]
+fn a_meta_of_another_type_is_left_out() {
+    let mut site = posts_site(vec![ticket()], &[], false);
+    for (key, args) in [
+        (
+            "ext_array",
+            r#"{"type":"array","single":true,"show_in_rest":true}"#,
+        ),
+        ("ext_none", r#"{"single":true,"show_in_rest":true}"#),
+    ] {
+        site.metas.push(crate::RegisteredMeta {
+            subtype: "ext_ticket".into(),
+            key: key.into(),
+            args: json(args),
+        });
+    }
+    let (status, post) = get(&site, "visitor", "/?rest_route=/wp/v2/ext_ticket/9801");
+    assert_eq!(status, 200);
+    let shown = keys(post.get_str("meta").unwrap());
+    assert!(shown.iter().any(|key| key == "ext_priority"), "{shown:?}");
+    assert!(
+        !shown
+            .iter()
+            .any(|key| key == "ext_array" || key == "ext_none")
+    );
+}
+
+/// An autosave with a meta that is kept in revisions is not ported; one
+/// without it is planned.
+#[test]
+fn an_autosave_of_a_revisioned_meta_is_not_ported() {
+    let mut site = posts_site(vec![ticket()], &[], false);
+    for (key, kept) in [("ext_kept", "true"), ("ext_loose", "false")] {
+        site.metas.push(crate::RegisteredMeta {
+            subtype: "ext_ticket".into(),
+            key: key.into(),
+            args: json(&format!(
+                r#"{{"type":"string","single":true,"show_in_rest":true,"revisions_enabled":{kept}}}"#
+            )),
+        });
+    }
+    let autosaved = |body: &str| {
+        let target = "/wp/v2/ext_ticket/9802/autosaves";
+        let asked = Asked::new("administrator", "POST", target, body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(9802));
+        (plan.is_some(), served.status)
+    };
+    assert_eq!(autosaved(r#"{"meta":{"ext_kept":"x"}}"#), (false, 501));
+    assert_eq!(autosaved(r#"{"meta":{"ext_loose":"x"}}"#), (true, 200));
+    assert_eq!(autosaved(r#"{"title":"x"}"#), (true, 200));
+}
+
+/// A taxonomy whose base is one of the type's own arguments has one entry in
+/// the description, as its array has one key.
+#[test]
+fn a_description_lists_an_argument_once() {
+    let site = posts_site(
+        vec![
+            ticket(),
+            taxonomy(
+                "ext_slug",
+                &["ext_ticket"],
+                r#"{"show_in_rest":true,"rest_base":"slug"}"#,
+            ),
+        ],
+        &[],
+        false,
+    );
+    let served = ask(
+        &site,
+        "visitor",
+        "OPTIONS",
+        "/?rest_route=/wp/v2/ext_ticket",
+    );
+    assert_eq!(served.status, 200);
+    let described = json_decode(&served.body).unwrap();
+    let args = described.get_path(&["endpoints", "1", "args"]).unwrap();
+    let named = keys(args).into_iter().filter(|name| name == "slug");
+    assert_eq!(named.count(), 1);
 }

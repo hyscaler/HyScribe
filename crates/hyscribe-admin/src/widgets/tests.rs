@@ -382,6 +382,8 @@ fn edges_are_php_s() {
     ] {
         assert_eq!(is_index(at), index, "{at}");
     }
+    // Each class core registers has its name, and no other.
+    assert!(core_widgets().all(|base| Kind::of(base).is_some()));
     assert!(Kind::of("nope").is_none());
     let five = Value::Array(vec![(Key::String(b"items".to_vec()), Value::Int(5))]);
     let (_, options) = rss(&five)

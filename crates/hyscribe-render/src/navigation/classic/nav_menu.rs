@@ -199,8 +199,16 @@ impl NavMenuArgs {
 
 /// A term as `WP_Term`, but `term_group` and `term_taxonomy_id`, not read.
 pub(crate) fn wp_term(taxonomy: &str, term: &Term) -> Value {
+    Value::Object {
+        class: b"WP_Term".to_vec(),
+        properties: term_properties(taxonomy, term),
+    }
+}
+
+/// The properties of [`wp_term`].
+pub(crate) fn term_properties(taxonomy: &str, term: &Term) -> Vec<(Key, Value)> {
     let text = |text: &[u8]| Value::String(text.to_vec());
-    let properties = [
+    [
         ("term_id", Value::Int(term.id.cast_signed())),
         ("name", text(&term.name)),
         ("slug", text(&term.slug)),
@@ -209,13 +217,9 @@ pub(crate) fn wp_term(taxonomy: &str, term: &Term) -> Value {
         ("parent", Value::Int(term.parent.cast_signed())),
         ("count", Value::Int(term.count.cast_signed())),
         ("filter", text(b"raw")),
-    ];
-    Value::Object {
-        class: b"WP_Term".to_vec(),
-        properties: properties
-            .map(|(name, value)| (Key::String(name.into()), value))
-            .into(),
-    }
+    ]
+    .map(|(name, value)| (Key::String(name.into()), value))
+    .into()
 }
 
 /// What `wp_nav_menu()` answers.

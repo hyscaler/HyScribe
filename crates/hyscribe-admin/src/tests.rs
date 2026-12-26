@@ -453,6 +453,7 @@ impl Role {
             return Some(value.to_vec());
         }
         let value: &[u8] = match (self.variant(), name) {
+            ("pfresh", "admin_color") => b"fresh",
             ("poptions", "nickname") => b"boss",
             (_, "nickname") => b"admin",
             ("ppending", "_new_email") => {

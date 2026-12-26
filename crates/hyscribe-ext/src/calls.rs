@@ -4442,10 +4442,10 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
             )));
         }
         return sited(state, || {
-            state
-                .site()?
-                .register_remote_asset(&state.slug, &asset, front, admin)
-                .map_err(failed)
+            state.site().and_then(|site| {
+                site.register_remote_asset(&state.slug, &asset, front, admin)
+                    .map_err(failed)
+            })
         });
     }
     if !asset.src.is_empty() && !relative(&asset.src) {
@@ -5331,10 +5331,12 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
         }
         // The post types are checked where the post is read, with the
         // person's own `edit_post`.
-        "get_post" | "get_post_custom_keys" if state.grants.reads_others() => Ok(()),
-        "get_post" | "get_post_custom_keys" => Err(denied(
-            "[capabilities] other_posts is not in the manifest".into(),
-        )),
+        "get_post" | "get_post_custom_keys" => match state.grants.reads_others() {
+            true => Ok(()),
+            false => Err(denied(
+                "[capabilities] other_posts is not in the manifest".into(),
+            )),
+        },
         "get_user_by" => match args.first().map(Value::to_php_string).as_deref() {
             Some(b"login") => state.grants.users(true).map_err(denied),
             Some(b"email") if !state.grants.database.personal => {

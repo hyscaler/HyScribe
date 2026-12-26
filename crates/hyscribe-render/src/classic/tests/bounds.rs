@@ -4,8 +4,6 @@
 //! again for each of a list, as often as it likes: what comes of it is
 //! bounded, and refused past the bound.
 
-use hyscribe_model::{DateCount, Period};
-
 use super::super::sidebars::Sidebar;
 use super::*;
 

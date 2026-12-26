@@ -562,15 +562,17 @@ impl Db {
         let stickies = match missing {
             Some(missing) => {
                 self.posts_selected(posts_sql(&missing, None), deadline)
-                    .await?
+                    .await
             }
-            None => Vec::new(),
+            None => Ok(Vec::new()),
         };
-        let posts: Vec<Post> = posts.into_iter().chain(stickies).chain(rest).collect();
-        if let Some(kept) = &self.kept {
-            kept.queried(at, &posts);
-        }
-        Ok(posts)
+        stickies.map(|stickies| {
+            let posts: Vec<Post> = posts.into_iter().chain(stickies).chain(rest).collect();
+            if let Some(kept) = &self.kept {
+                kept.queried(at, &posts);
+            }
+            posts
+        })
     }
 
     /// [`Db::count_posts`] for an extension's query, under `deadline` as
@@ -608,11 +610,11 @@ impl Write<'_> {
         let stickies = match missing {
             Some(missing) => {
                 self.posts_selected(posts_sql(&missing, None), deadline)
-                    .await?
+                    .await
             }
-            None => Vec::new(),
+            None => Ok(Vec::new()),
         };
-        Ok(posts.into_iter().chain(stickies).chain(rest).collect())
+        stickies.map(|stickies| posts.into_iter().chain(stickies).chain(rest).collect())
     }
 
     /// [`Write::count_query_posts`] under `deadline` as

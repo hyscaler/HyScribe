@@ -632,6 +632,27 @@ fn option_actions_count_only_for_extensions_that_can_read_the_option() -> Result
     Ok(())
 }
 
+/// A widget registered without `form()` has none and nothing to update, and
+/// one whose callbacks the extension does not have prints and keeps nothing.
+#[test]
+fn a_widget_without_a_form_answers_none() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+
+    for form in [None, Some((u32::MAX, u32::MAX))] {
+        let mut loaded = load(&["ext"], Limits::default())?;
+        let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+        let extension = Arc::get_mut(&mut extensions.list[0]).unwrap();
+        extension.registered.widgets[0].form = form;
+        let request = loaded.request(&TestSite::new());
+        assert_eq!(request.widget_forms().len(), form.iter().count());
+        assert!(request.widget_type("ext_widget").is_some());
+        assert_eq!(request.widget_form("ext_widget", "3", &Value::Null), None);
+        let instances = [Value::Null, Value::Null];
+        assert_eq!(request.update_widget("ext_widget", instances), None);
+    }
+    Ok(())
+}
+
 #[test]
 fn missing_block_registrations_answer_none() -> Result<(), Fault> {
     use hyscribe_model::hooks::Dispatch;

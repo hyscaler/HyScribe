@@ -231,7 +231,7 @@ fn comment_value(comment: &Comment, held: bool) -> Value {
 
 /// The global `$comment` of the list being walked, as the comment tags read it.
 #[derive(Clone)]
-struct Current {
+pub(crate) struct Current {
     comment: Comment,
     /// `$comment_depth`: 1 for a top-level comment.
     depth: usize,
@@ -289,17 +289,11 @@ pub(crate) fn ending(depth: usize) {
     });
 }
 
-/// The current comment, for a tag that is not inside a list: not served.
-fn current() -> Result<Current, Unserved> {
-    STATE.with(|state| state.borrow().current.clone().ok_or(Unserved))
-}
-
 /// Whether `given` names the current comment: nothing, its ID or itself.
 fn names(given: Option<&Value>, current: &Current) -> bool {
     let id = i64::try_from(current.comment.id).unwrap_or(i64::MAX);
     match given {
-        None | Some(Value::Null) => true,
-        Some(Value::Int(0)) => true,
+        None | Some(Value::Null | Value::Int(0)) => true,
         Some(Value::Int(given)) => *given == id,
         Some(Value::Array(fields)) => fields
             .iter()
@@ -346,51 +340,50 @@ const GETS: [&str; 11] = [
     "get_avatar",
 ];
 
-/// Whether a list's callback is printing a comment, which the comment tags
-/// are served for; outside one they are the page's own.
-fn listing() -> bool {
-    STATE.with(|state| state.borrow().current.is_some())
+/// The comment a list's callback is printing, which the comment tags are
+/// served for; outside one they are the page's own.
+fn current() -> Option<Current> {
+    STATE.with(|state| state.borrow().current.clone())
 }
 
-/// Whether `name` is a tag of the current comment that prints.
-pub(crate) fn prints(name: &str) -> bool {
-    listing() && PRINTS.contains(&name)
+/// The current comment, if `name` is a tag of it that prints.
+pub(crate) fn printing(name: &str) -> Option<Current> {
+    current().filter(|_| PRINTS.contains(&name))
 }
 
-/// Whether `name` with `args` is a tag of the current comment that answers
-/// a value; `get_avatar()` of a user or an address is the page's own.
-pub(crate) fn gets(name: &str, args: &[Value]) -> bool {
+/// The current comment, if `name` with `args` is a tag of it that answers a
+/// value; `get_avatar()` of a user or an address is the page's own.
+pub(crate) fn answering(name: &str, args: &[Value]) -> Option<Current> {
     let of_comment = name != "get_avatar" || matches!(args.first(), Some(Value::Array(_)));
-    listing() && of_comment && GETS.contains(&name)
+    current().filter(|_| of_comment && GETS.contains(&name))
 }
 
-/// The comment tag `name` that prints, over the current comment.
+/// The comment tag `name` that prints, over the comment `current`.
 pub(crate) fn print(
     context: &Context<'_>,
-    name: &str,
-    args: &[Value],
+    current: &Current,
+    (name, args): (&str, &[Value]),
 ) -> Result<Vec<u8>, Unserved> {
-    let current = current()?;
     let comment = &current.comment;
     Ok(match name {
         "comment_ID" if args.is_empty() => comment.id.to_string().into_bytes(),
-        "comment_author" if args.len() <= 1 && names(args.first(), &current) => {
+        "comment_author" if args.len() <= 1 && names(args.first(), current) => {
             comment_author(context, comment)
         }
-        "comment_author_link" if args.len() <= 1 && names(args.first(), &current) => {
+        "comment_author_link" if args.len() <= 1 && names(args.first(), current) => {
             comment_author_link(context, comment)
         }
-        "comment_author_url" if args.len() <= 1 && names(args.first(), &current) => {
+        "comment_author_url" if args.len() <= 1 && names(args.first(), current) => {
             esc_url(&comment_author_url(comment))
         }
-        "comment_date" if args.len() <= 2 && names(args.get(1), &current) => {
+        "comment_date" if args.len() <= 2 && names(args.get(1), current) => {
             when(context, comment, (false, args.first()))
         }
         "comment_time" if args.len() <= 1 => when(context, comment, (true, args.first())),
-        "comment_text" if args.len() <= 1 && names(args.first(), &current) => {
+        "comment_text" if args.len() <= 1 && names(args.first(), current) => {
             comment_text(context.site, &comment.content)
         }
-        "comment_class" if args.len() <= 4 => class(context, &current, args)?,
+        "comment_class" if args.len() <= 4 => class(context, current, args)?,
         "edit_comment_link" if args.len() <= 3 => {
             let text = |at: usize, default: &str| {
                 let given = args.get(at).filter(|given| **given != Value::Null);
@@ -402,36 +395,39 @@ pub(crate) fn print(
             let (text, before, after) = (text(0, "Edit This"), text(1, ""), text(2, ""));
             edit_comment_link(context, comment, (&text, &before, &after))
         }
-        "comment_reply_link" => reply(context, &current, args)?.unwrap_or_default(),
+        "comment_reply_link" => reply(context, current, args)?.unwrap_or_default(),
         _ => return Err(Unserved),
     })
 }
 
-/// The comment tag `name` that answers a value, over the current comment.
-pub(crate) fn get(context: &Context<'_>, name: &str, args: &[Value]) -> Result<Value, Unserved> {
-    let current = current()?;
+/// The comment tag `name` that answers a value, over the comment `current`.
+pub(crate) fn get(
+    context: &Context<'_>,
+    current: &Current,
+    (name, args): (&str, &[Value]),
+) -> Result<Value, Unserved> {
     let comment = &current.comment;
     let text = Value::String;
     Ok(match name {
         "get_comment_ID" if args.is_empty() => text(comment.id.to_string().into_bytes()),
-        "get_comment_author" if args.len() <= 1 && names(args.first(), &current) => {
+        "get_comment_author" if args.len() <= 1 && names(args.first(), current) => {
             text(comment_author(context, comment))
         }
-        "get_comment_author_link" if args.len() <= 1 && names(args.first(), &current) => {
+        "get_comment_author_link" if args.len() <= 1 && names(args.first(), current) => {
             text(comment_author_link(context, comment))
         }
-        "get_comment_author_url" if args.len() <= 1 && names(args.first(), &current) => {
+        "get_comment_author_url" if args.len() <= 1 && names(args.first(), current) => {
             text(comment_author_url(comment))
         }
-        "get_comment_date" if args.len() <= 2 && names(args.get(1), &current) => {
+        "get_comment_date" if args.len() <= 2 && names(args.get(1), current) => {
             text(when(context, comment, (false, args.first())))
         }
         // Its GMT, translation and comment arguments are not ported.
         "get_comment_time" if args.len() <= 1 => text(when(context, comment, (true, args.first()))),
-        "get_comment_text" if args.len() <= 1 && names(args.first(), &current) => {
+        "get_comment_text" if args.len() <= 1 && names(args.first(), current) => {
             text(comment.content.clone())
         }
-        "get_comment_link" if args.len() <= 2 && names(args.first(), &current) => {
+        "get_comment_link" if args.len() <= 2 && names(args.first(), current) => {
             // `$args` that are no array are the page.
             let page = match args.get(1) {
                 None => current.link_page,
@@ -443,7 +439,7 @@ pub(crate) fn get(context: &Context<'_>, name: &str, args: &[Value]) -> Result<V
             };
             text(comment_link_at(context, comment, page))
         }
-        "get_comment_type" if args.len() <= 1 && names(args.first(), &current) => {
+        "get_comment_type" if args.len() <= 1 && names(args.first(), current) => {
             let kind = if comment.comment_type.is_empty() {
                 b"comment".to_vec()
             } else {
@@ -451,9 +447,9 @@ pub(crate) fn get(context: &Context<'_>, name: &str, args: &[Value]) -> Result<V
             };
             text(kind)
         }
-        "get_comment_reply_link" => reply(context, &current, args)?.map_or(Value::Null, text),
+        "get_comment_reply_link" => reply(context, current, args)?.map_or(Value::Null, text),
         "get_avatar" if args.len() <= 2 => match args.first() {
-            Some(who @ Value::Array(_)) if names(Some(who), &current) => {
+            Some(who @ Value::Array(_)) if names(Some(who), current) => {
                 let size = args.get(1).map_or(96, Value::to_int);
                 let subject = Subject::Comment(comment);
                 text(get_avatar(context, &subject, size, b"", "", ""))

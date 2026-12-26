@@ -61,6 +61,11 @@ impl Site for Logins {
 
 /// The form of post 1's page, on `site`.
 fn form(site: &Logins) -> String {
+    form_of(site, &block())
+}
+
+/// [`form`] called as `look` says.
+fn form_of(site: &Logins, look: &Look) -> String {
     let theme = twentytwentyfive();
     let request: Request = site.base.request("p=1");
     let context = Context {
@@ -80,7 +85,7 @@ fn form(site: &Logins) -> String {
         cookie_checks: Default::default(),
     };
     let post = site.post(1).unwrap();
-    String::from_utf8(open_comment_form(&context, Some(&post), &block())).unwrap()
+    String::from_utf8(open_comment_form(&context, Some(&post), look)).unwrap()
 }
 
 const HEAD: &str = "\t<div id=\"respond\" class=\"comment-respond\">\n\t\t<h3 id=\"reply-title\" class=\"comment-reply-title\">Leave a Reply <small><a rel=\"nofollow\" id=\"cancel-comment-reply-link\" href=\"#respond\" style=\"display:none;\">Cancel reply</a></small></h3>";
@@ -571,4 +576,30 @@ fn a_logged_in_user_gets_only_the_extension_s_fields() {
     let page = marked(&site, Vec::new());
     assert!(page.contains("<p>Ext</p>"), "{page}");
     assert!(!page.contains("comment-form-author"), "{page}");
+}
+
+/// The consent to cookies joins the fields a theme gives, unless they hold
+/// one of their own.
+#[test]
+fn a_theme_s_own_consent_field_is_kept() {
+    let site = visitor_site();
+    let of = |name: &str| {
+        let fields = Value::Array(vec![entry(name, text("<p>mine</p>"))]);
+        let look = Look {
+            args: vec![("fields".into(), fields)],
+            block: None,
+        };
+        form_of(&site, &look)
+    };
+    let consent = "wp-comment-cookies-consent";
+    let own = of("cookies");
+    assert!(
+        own.contains("<p>mine</p>") && !own.contains(consent),
+        "{own}"
+    );
+    let other = of("extra");
+    assert!(
+        other.contains("<p>mine</p>") && other.contains(consent),
+        "{other}"
+    );
 }

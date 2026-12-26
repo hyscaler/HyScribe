@@ -1784,13 +1784,13 @@ impl Db {
             "SELECT ID, post_status FROM {prefix}posts ",
             "WHERE post_type = 'customize_changeset' AND post_name = ? LIMIT 1"
         ));
-        let row = sql.and(uuid).optional(self).await?;
-        let Some(row) = row else {
-            return Ok(None);
+        let row = sql.and(uuid).optional(self).await;
+        let read = |row: Record| {
+            let mut c = Columns::new(&row);
+            let found = (c.integer("ID"), c.text("post_status"));
+            c.finish(found)
         };
-        let mut c = Columns::new(&row);
-        let found = (c.integer("ID"), c.text("post_status"));
-        c.finish(found).map(Some)
+        row.and_then(|row| row.map(read).transpose())
     }
 
     /// `get_comment( $id )` in any state.

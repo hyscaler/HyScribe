@@ -9,6 +9,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An update's added actions and filters are approved apart, and a shortcode is never covered by a hook of its name. When earlier decisions no longer read, the Permissions screen says what approving the hooks covers
 - Theme mods are not kept from a failed read, and a query's first reads end with the request
 - A feed that failed is asked for once a page, and a page makes at most 50 outbound fetches
+- Fixed: `the_posts_pagination()` prints nothing where a theme's own `total` leaves one page, as WordPress does. It printed an empty `<nav>`
 
 ## 2026-12-26: Post types registered again, and the filters of registrations
 

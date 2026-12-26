@@ -214,6 +214,8 @@ fn the_list_is_wrapped_and_dated() {
     assert!(created.contains("Top</a> 2026</li>"));
     let discard = listed(&[("title_li", text("")), ("item_spacing", text("discard"))]);
     assert!(!discard.contains('\n') && !discard.contains('\t'));
+    let other = |spacing: &str| listed(&[("item_spacing", text(spacing))]);
+    assert_eq!(other("wide"), other("preserve"));
     let spans = listed(&[
         ("title_li", text("")),
         ("depth", Value::Int(1)),
@@ -625,6 +627,19 @@ fn a_page_with_a_password_crosses_without_its_text() {
             assert_eq!(texts, expected, "{hook}");
         }
     }
+}
+
+/// A page whose classes an extension took away has no `class` attribute.
+#[test]
+fn a_page_without_classes_has_no_class_attribute() {
+    let site = tree(vec![]);
+    let given = args(&[("title_li", text(""))]);
+    let answers = [("page_css_class", Value::Array(Vec::new()))];
+    let (html, _) = hyscribe_testkit::hooks::recorded(&answers, || {
+        with(&site, "", None, |context| list_pages(context, &given))
+    });
+    let html = String::from_utf8(html.unwrap()).unwrap();
+    assert!(html.starts_with("<li><a href="), "{html}");
 }
 
 /// The input and PHP's answer of each line of `kind`

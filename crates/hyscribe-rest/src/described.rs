@@ -51,7 +51,14 @@ pub(crate) fn own(context: &Context, regex: &str) -> Value {
             put(&mut described, &taxonomy, list(vec![text(name)]));
             (described, like)
         }
-        None => return post_type(context, regex).unwrap_or_default(),
+        None => {
+            let history = crate::posts::history_kind(regex);
+            let kind = history.or_else(|| crate::posts::own_route(regex).map(|(kind, _)| kind));
+            let named = kind.zip(crate::posts::like(regex));
+            let described = named
+                .map(|(kind, like)| post_type(context, regex, (kind, like, history.is_some())));
+            return described.unwrap_or_default();
+        }
     };
     self_link(described, base, regex)
 }
@@ -112,23 +119,21 @@ fn replaced(value: &Value, pairs: &[(&str, &str)]) -> Value {
     }
 }
 
-/// The description of a route of an extension's post type, its revisions or
-/// its autosaves.
-fn post_type(context: &Context, regex: &str) -> Option<Value> {
-    let like = crate::posts::like(regex)?;
-    let history = crate::posts::history_kind(regex);
-    let kind = history.or_else(|| Some(crate::posts::own_route(regex)?.0))?;
+/// The description of the route `regex` of an extension's post type `kind`,
+/// like core's `like`; `history` for its revisions or autosaves.
+fn post_type(context: &Context, regex: &str, (kind, like, history): (Kind, &str, bool)) -> Value {
     let mut described = core(like);
     let title = text(kind.name());
     let title = match history {
-        Some(_) => text(format!("{}-revision", kind.name())),
-        None => title,
+        true => text(format!("{}-revision", kind.name())),
+        false => title,
     };
     put(&mut described, &["schema", "title"], title);
     // A page's description has what a post's lacks.
     let pages = core(&like.replacen("/posts", "/pages", 1));
-    let given = crate::endpoints(regex)?;
-    let endpoints = described.get_str("endpoints")?.as_array()?.iter();
+    let given = crate::endpoints(regex).unwrap_or_default();
+    let listed = described.get_str("endpoints").cloned().unwrap_or_default();
+    let endpoints = listed.as_array().unwrap_or_default().iter();
     let endpoints = endpoints.zip(given).enumerate();
     let endpoints = endpoints.map(|(i, ((_, endpoint), given))| {
         let i = i.to_string();
@@ -146,12 +151,12 @@ fn post_type(context: &Context, regex: &str) -> Option<Value> {
         endpoint
     });
     // A revision's own arguments are core's, whatever its post.
-    let revision = history.is_some() && like.ends_with("(?P<id>[\\d]+)");
+    let revision = history && like.ends_with("(?P<id>[\\d]+)");
     let endpoints = match revision {
-        true => described.get_str("endpoints")?.clone(),
+        true => listed.clone(),
         false => list(endpoints.collect()),
     };
-    if history.is_none() {
+    if !history {
         let read = |of: &Value| of.get_path(&["schema", "properties"]).cloned();
         let [post, page] = [&described, &pages].map(|of| read(of).unwrap_or_default());
         let has = |name: &&str| prepare::properties(kind).iter().any(|(own, _)| own == name);
@@ -164,12 +169,12 @@ fn post_type(context: &Context, regex: &str) -> Option<Value> {
         let names = [names, taxonomies.collect()].concat();
         let properties = members(context, kind, &names, (&post, &page));
         put(&mut described, &["schema", "properties"], properties);
-        let links = links(kind, described.get_path(&["schema", "links"])?);
+        let links = links(kind, described.get_path(&["schema", "links"]));
         put(&mut described, &["schema", "links"], links);
     }
     put(&mut described, &["endpoints"], endpoints);
     let base = format!("/wp/v2/{}", kind.base());
-    Some(self_link(described, "/wp/v2/posts", &base))
+    self_link(described, "/wp/v2/posts", &base)
 }
 
 /// The arguments or properties `names` of `kind`, as core describes a post's
@@ -189,19 +194,15 @@ fn members(context: &Context, kind: Kind, names: &[&str], (post, page): (&Value,
                 (shown.as_str(), &format!("{base} taxonomy")),
             ];
             let exclude = if name == base { "" } else { "_exclude" };
-            return Some(replaced(
-                post.get_str(&format!("{}{exclude}", like.0))?,
-                &pairs,
-            ));
+            let found = post.get_str(&format!("{}{exclude}", like.0));
+            return found.map(|found| replaced(found, &pairs));
         }
         if name == "meta" {
-            let mut meta = post.get_str("meta")?.clone();
-            put(
-                &mut meta,
-                &["properties"],
-                prepare::meta_schemas(context, kind),
-            );
-            return Some(meta);
+            return post.get_str("meta").cloned().map(|mut meta| {
+                let schemas = prepare::meta_schemas(context, kind);
+                put(&mut meta, &["properties"], schemas);
+                meta
+            });
         }
         // Only a page's list is ordered by `menu_order`.
         let first = match name {
@@ -212,7 +213,7 @@ fn members(context: &Context, kind: Kind, names: &[&str], (post, page): (&Value,
     };
     let members = names.iter().filter_map(|name| {
         let key = Key::String(name.as_bytes().to_vec());
-        Some((key, described(name)?))
+        described(name).map(|described| (key, described))
     });
     Value::Array(members.collect())
 }
@@ -235,10 +236,11 @@ fn term_member(
 
 /// The target links of a post's schema that `kind` has: without sticking,
 /// with its author's where it has one, and its taxonomies' own.
-fn links(kind: Kind, core: &Value) -> Value {
+fn links(kind: Kind, core: Option<&Value>) -> Value {
     let action = |name: &str| {
         let rel = format!("https://api.w.org/action-{name}");
-        let mut links = core.as_array().unwrap_or_default().iter();
+        let core = core.and_then(Value::as_array).unwrap_or_default();
+        let mut links = core.iter();
         let found = links.find(|(_, link)| link.get_str("rel") == Some(&text(rel.as_str())));
         found.map(|(_, link)| link.clone())
     };
@@ -251,16 +253,41 @@ fn links(kind: Kind, core: &Value) -> Value {
     let terms = kind.taxonomies().iter().flat_map(|(taxonomy, base)| {
         ["assign-tags", "create-tags"]
             .into_iter()
-            .filter_map(move |name| {
-                let link = action(name)?;
-                Some(replaced(
-                    &link,
-                    &[
-                        ("post_tag taxonomy", &format!("{taxonomy} taxonomy")),
-                        ("tags", base),
-                    ],
-                ))
+            .filter_map(action)
+            .map(move |link| {
+                let named = format!("{taxonomy} taxonomy");
+                replaced(&link, &[("post_tag taxonomy", &named), ("tags", base)])
             })
     });
     list(own.chain(terms).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(items: Vec<(&str, Value)>) -> Value {
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        Value::Array(items.into_iter().map(|(n, v)| (key(n), v)).collect())
+    }
+
+    /// A path is followed to its end, and a name or a level that is not
+    /// there leaves the value as it is.
+    #[test]
+    fn put_replaces_only_what_is_there() {
+        let schema = || map(vec![("a", map(vec![("b", text("old"))]))]);
+        let mut value = schema();
+        put(&mut value, &["a", "b"], text("new"));
+        assert_eq!(value, map(vec![("a", map(vec![("b", text("new"))]))]));
+        for path in [&["x"][..], &["a", "x"], &["a", "b", "c"]] {
+            let mut value = schema();
+            put(&mut value, path, text("new"));
+            assert_eq!(value, schema(), "{path:?}");
+        }
+        let mut scalar = text("old");
+        put(&mut scalar, &["a"], text("new"));
+        assert_eq!(scalar, text("old"));
+        put(&mut scalar, &[], text("new"));
+        assert_eq!(scalar, text("new"));
+    }
 }

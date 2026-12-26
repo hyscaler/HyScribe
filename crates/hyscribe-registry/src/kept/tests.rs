@@ -364,3 +364,22 @@ fn a_slower_writer_does_not_go_back() {
     assert_eq!(kept_state(path), "keys 3\nindex 6\n");
     assert_ne!(fs::read(path.join("index.json")).unwrap(), b"index");
 }
+
+/// A serial that is higher than the kept one is refused, as its state cannot
+/// be written, where the folder takes no lock file.
+#[test]
+fn a_serial_is_not_kept_where_no_lock_can_be_taken() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o555)).unwrap();
+    let kept = raise(path, 5, |state| &mut state.keys, true);
+    let checked = raise(path, 5, |state| &mut state.keys, false);
+    writable(path);
+    let unwritten = kept.unwrap_err();
+    assert!(
+        unwritten.starts_with("registry/state cannot be written: "),
+        "{unwritten}"
+    );
+    // Only checked, it is not written and so needs no lock.
+    assert_eq!(checked, Ok(()));
+}

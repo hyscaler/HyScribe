@@ -93,9 +93,10 @@ fn difference(php: &str, ours: &str) -> Option<String> {
     (php != ours).then(|| format!("  php:  {:?}\n  ours: {:?}\n", near(php), near(ours)))
 }
 
-/// The cases of `cases.list` that `chosen` takes, each over the default
-/// install, `content.sql`, its options and its SQL.
-async fn checked(chosen: impl Fn(&str) -> bool) -> usize {
+/// The cases of `cases.list` that `chosen` takes by name and address, each over
+/// the default install, `content.sql`, its options and its SQL. A few that
+/// differ end it.
+async fn checked(chosen: impl Fn(&str, &str) -> bool) -> usize {
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
@@ -121,6 +122,7 @@ async fn checked(chosen: impl Fn(&str) -> bool) -> usize {
     let mut words = Vec::new();
     let mut wrong = String::new();
     let mut seen = 0;
+    let mut differing = 0;
     for line in CASES.lines().filter(|line| !line.starts_with('#')) {
         let [case, rest @ ..] = &line.split('\t').collect::<Vec<_>>()[..] else {
             continue;
@@ -129,12 +131,12 @@ async fn checked(chosen: impl Fn(&str) -> bool) -> usize {
             words.push((format!("{{{word}}}"), rest[0]));
             continue;
         }
-        if !chosen(case) {
-            continue;
-        }
         let [role, options, setup, method, target, body] = rest else {
             panic!("{line}");
         };
+        if !chosen(case, target) {
+            continue;
+        }
         seen += 1;
         load().await;
         raw_sql(&config, CONTENT).await;
@@ -256,6 +258,10 @@ async fn checked(chosen: impl Fn(&str) -> bool) -> usize {
         }
         if !differs.is_empty() {
             writeln!(wrong, "== {case}\n{differs}").unwrap();
+            differing += 1;
+            if differing == 4 {
+                break;
+            }
         }
     }
     load().await;
@@ -263,12 +269,56 @@ async fn checked(chosen: impl Fn(&str) -> bool) -> usize {
     seen
 }
 
+const SAVED: fn(&str) -> bool = |case| case.starts_with("save-");
+const NEW: fn(&str) -> bool = |target| target.starts_with("post-new.php");
+const AJAX: fn(&str) -> bool = |target| target.starts_with("admin-ajax.php");
+/// The cases of autosaves and revisions.
+const REVISED: fn(&str) -> bool = |case| {
+    ["autosave", "revision", "preview"]
+        .iter()
+        .any(|part| case.contains(part))
+};
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_new_classic_screens_are_php_s() {
+    let of = |case: &str, target: &str| !SAVED(case) && NEW(target);
+    assert_eq!(checked(of).await, 13);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_classic_screens_with_messages_are_php_s() {
+    let of = |case: &str, _: &str| case.starts_with("message");
+    assert_eq!(checked(of).await, 16);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_classic_screens_of_revised_posts_are_php_s() {
+    let of = |case: &str, _: &str| !SAVED(case) && !case.starts_with("message") && REVISED(case);
+    assert_eq!(checked(of).await, 11);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_screens_are_php_s() {
-    assert_eq!(checked(|case| !case.starts_with("save-")).await, 97);
+    let of = |case: &str, target: &str| {
+        !SAVED(case) && !NEW(target) && !case.starts_with("message") && !REVISED(case)
+    };
+    assert_eq!(checked(of).await, 57);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_classic_editor_s_ajax_saves_as_php_s() {
+    let of = |case: &str, target: &str| SAVED(case) && AJAX(target);
+    assert_eq!(checked(of).await, 63);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_classic_autosaves_and_previews_are_php_s() {
+    let of = |case: &str, target: &str| SAVED(case) && !AJAX(target) && REVISED(case);
+    assert_eq!(checked(of).await, 18);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_form_saves_as_php_s() {
-    assert_eq!(checked(|case| case.starts_with("save-")).await, 157);
+    let of = |case: &str, target: &str| SAVED(case) && !AJAX(target) && !REVISED(case);
+    assert_eq!(checked(of).await, 76);
 }

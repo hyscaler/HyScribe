@@ -521,9 +521,9 @@ async fn failures_before_the_statement() {
     let spent = Unanswered::Failed("the test's statement budget is spent".into());
     assert_eq!(write.extension(&count, BOUNDS).await, Err(spent.clone()));
     assert_eq!(write.extension(&count, BOUNDS).await, Err(spent));
-    let later = Instant::now() + Duration::from_secs(1);
+    let mut later = within(Duration::from_secs(1));
     let failed = write
-        .count_query_posts_by(&PostQuery::default(), later)
+        .count_query_posts_by(&PostQuery::default(), &mut later)
         .await;
     assert_eq!(
         failed.unwrap_err().0,
@@ -533,7 +533,7 @@ async fn failures_before_the_statement() {
     let mut write = writer.begin().await.unwrap();
     write.fail_after(0);
     let spent = write
-        .count_query_posts_by(&PostQuery::default(), later)
+        .count_query_posts_by(&PostQuery::default(), &mut later)
         .await;
     assert_eq!(spent.unwrap_err().0, "the test's statement budget is spent");
     drop(write);
@@ -548,10 +548,10 @@ async fn failures_before_the_statement() {
         .unwrap();
     let gone = write.extension(&count, BOUNDS).await;
     assert!(matches!(gone, Err(Unanswered::Failed(_))), "{gone:?}");
-    let later = Instant::now() + Duration::from_secs(1);
+    let mut later = within(Duration::from_secs(1));
     assert!(
         write
-            .count_query_posts_by(&PostQuery::default(), later)
+            .count_query_posts_by(&PostQuery::default(), &mut later)
             .await
             .is_err()
     );
@@ -1464,33 +1464,45 @@ async fn an_extension_s_post_query_runs_in_the_time_left() {
         sticky: vec![2],
         ..PostQuery::default()
     };
-    let later = Instant::now() + Duration::from_secs(30);
+    let mut later = within(Duration::from_secs(30));
     let site = db.posts(&query).await.unwrap();
     let total = db.count_posts(&query).await.unwrap();
     assert!(!site.is_empty() && total >= 2);
-    assert_eq!(db.posts_by(&query, later).await.unwrap(), site);
-    assert_eq!(db.count_posts_by(&query, later).await.unwrap(), total);
+    assert_eq!(db.posts_by(&query, &mut later).await.unwrap(), site);
+    assert_eq!(db.count_posts_by(&query, &mut later).await.unwrap(), total);
     let mut write = writer.begin().await.unwrap();
-    assert_eq!(write.query_posts_by(&query, later).await.unwrap(), site);
     assert_eq!(
-        write.count_query_posts_by(&query, later).await.unwrap(),
+        write.query_posts_by(&query, &mut later).await.unwrap(),
+        site
+    );
+    assert_eq!(
+        write
+            .count_query_posts_by(&query, &mut later)
+            .await
+            .unwrap(),
         total
     );
     // No time left: no statement runs, and the action's later ones do.
-    let past = Instant::now();
+    let mut past = within(Duration::ZERO);
     let over = "the query ran past its time";
-    assert_eq!(db.posts_by(&query, past).await.unwrap_err().0, over);
-    assert_eq!(db.count_posts_by(&query, past).await.unwrap_err().0, over);
+    assert_eq!(db.posts_by(&query, &mut past).await.unwrap_err().0, over);
     assert_eq!(
-        write.query_posts_by(&query, past).await.unwrap_err().0,
+        db.count_posts_by(&query, &mut past).await.unwrap_err().0,
         over
     );
-    let counted = write.count_query_posts_by(&query, past).await;
+    assert_eq!(
+        write.query_posts_by(&query, &mut past).await.unwrap_err().0,
+        over
+    );
+    let counted = write.count_query_posts_by(&query, &mut past).await;
     assert_eq!(counted.unwrap_err().0, over);
-    assert_eq!(write.query_posts_by(&query, later).await.unwrap(), site);
+    assert_eq!(
+        write.query_posts_by(&query, &mut later).await.unwrap(),
+        site
+    );
     drop(write);
     // A statement that runs on, as one waiting for a locked table does, is
-    // stopped at the deadline, and its connection answers the next.
+    // stopped past its time, and its connection answers the next.
     let mut locker = writer.pool.acquire().await.unwrap();
     sqlx::raw_sql("LOCK TABLES wp_posts WRITE")
         .execute(&mut *locker)
@@ -1498,11 +1510,11 @@ async fn an_extension_s_post_query_runs_in_the_time_left() {
         .unwrap();
     let mut write = writer.begin().await.unwrap();
     let started = Instant::now();
-    let soon = started + Duration::from_millis(100);
-    let cut = db.posts_by(&query, soon).await;
-    let cut_count = db.count_posts_by(&query, soon).await;
-    let cut_write = write.query_posts_by(&query, soon).await;
-    let cut_counted = write.count_query_posts_by(&query, soon).await;
+    let mut soon = within(Duration::from_millis(100));
+    let cut = db.posts_by(&query, &mut soon).await;
+    let cut_count = db.count_posts_by(&query, &mut soon).await;
+    let cut_write = write.query_posts_by(&query, &mut soon).await;
+    let cut_counted = write.count_query_posts_by(&query, &mut soon).await;
     sqlx::raw_sql("UNLOCK TABLES")
         .execute(&mut *locker)
         .await
@@ -1512,12 +1524,90 @@ async fn an_extension_s_post_query_runs_in_the_time_left() {
         assert_eq!(cut.unwrap_err().0, over);
     }
     assert!(started.elapsed() < Duration::from_secs(5));
-    assert_eq!(db.posts_by(&query, later).await.unwrap(), site);
-    assert_eq!(write.query_posts_by(&query, later).await.unwrap(), site);
+    assert_eq!(db.posts_by(&query, &mut later).await.unwrap(), site);
     assert_eq!(
-        write.count_query_posts_by(&query, later).await.unwrap(),
+        write.query_posts_by(&query, &mut later).await.unwrap(),
+        site
+    );
+    assert_eq!(
+        write
+            .count_query_posts_by(&query, &mut later)
+            .await
+            .unwrap(),
         total
     );
+}
+
+/// An allowance of `time` whose request waits for as long as it takes.
+fn within(time: Duration) -> Allowance {
+    Allowance { time, until: None }
+}
+
+/// The time a statement ran, here waiting for a locked table, is taken off
+/// what the query's next one has, and none runs once its request ended.
+#[tokio::test]
+async fn an_allowance_is_spent_by_what_its_statements_run() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let writer = writer().await;
+    let mut locker = writer.pool.acquire().await.unwrap();
+    sqlx::raw_sql("LOCK TABLES wp_posts WRITE")
+        .execute(&mut *locker)
+        .await
+        .unwrap();
+    let held = Duration::from_millis(300);
+    let whole = Duration::from_secs(30);
+    let mut allowance = within(whole);
+    let query = PostQuery::default();
+    let (counted, ()) = tokio::join!(db.count_posts_by(&query, &mut allowance), async {
+        tokio::time::sleep(held).await;
+        let unlock = sqlx::raw_sql("UNLOCK TABLES").execute(&mut *locker);
+        unlock.await.unwrap();
+    });
+    assert!(counted.unwrap() >= 1);
+    // The statement was sent a little after the wait began.
+    let spent = whole - allowance.time;
+    assert!(spent > held / 2 && spent < whole / 2, "{spent:?}");
+    let mut ended = Allowance {
+        time: whole,
+        until: Some(Instant::now()),
+    };
+    let over = db.count_posts_by(&query, &mut ended).await;
+    assert_eq!(over.unwrap_err().0, "the query ran past its time");
+    assert_eq!(ended.time, whole);
+    ended.until = Some(Instant::now() + whole);
+    assert!(ended.next().unwrap() <= whole);
+    ended.time = held;
+    assert_eq!(ended.next().unwrap(), held);
+    db.pool.close().await;
+    assert!(db.count_posts_by(&query, &mut ended).await.is_err());
+}
+
+/// The wait for a connection is the host's time, not the query's: one that
+/// waited longer than its time still counts what it found.
+#[tokio::test]
+async fn a_post_query_s_time_leaves_out_the_wait_for_a_connection() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let time = Duration::from_millis(500);
+    let mut taken = Vec::new();
+    for _ in 0..db.pool.options().get_max_connections() {
+        taken.push(db.pool.acquire().await.unwrap());
+    }
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(time * 2).await;
+        drop(taken);
+    });
+    let query = PostQuery {
+        limit: 1,
+        ..PostQuery::default()
+    };
+    let mut allowance = within(time);
+    let posts = db.posts_by(&query, &mut allowance).await.unwrap();
+    assert_eq!(posts.len(), 1);
+    let counted = db.count_posts_by(&query, &mut allowance).await;
+    assert!(counted.unwrap() >= 1);
+    release.await.unwrap();
 }
 
 /// A statement's failures reach the extension in the server's words.
@@ -1608,13 +1698,13 @@ async fn worst_case_term_queries() {
         let site = db.count_posts(&query).await;
         let site = (site.map_err(|err| err.0), started.elapsed());
         let started = Instant::now();
-        let held = db.posts_by(&query, started + one).await;
+        let held = db.posts_by(&query, &mut within(one)).await;
         let held = (
             held.map(|posts| posts.len()).map_err(|err| err.0),
             started.elapsed(),
         );
         let started = Instant::now();
-        let counted = db.count_posts_by(&query, started + one).await;
+        let counted = db.count_posts_by(&query, &mut within(one)).await;
         let counted = (counted.map_err(|err| err.0), started.elapsed());
         eprintln!(
             "{what}: count without a limit {site:?}; posts under 500 ms {held:?}; count under 500 ms {counted:?}"
@@ -1622,7 +1712,7 @@ async fn worst_case_term_queries() {
     }
     // After the cuts the pool answers.
     let small = clauses(1, 4, false);
-    let answered = db.count_posts_by(&small, Instant::now() + one).await;
+    let answered = db.count_posts_by(&small, &mut within(one)).await;
     assert!(answered.is_ok());
     for step in [
         "DELETE FROM wp_term_relationships WHERE object_id IN (SELECT ID FROM wp_posts WHERE post_type = 'hs_syn')",

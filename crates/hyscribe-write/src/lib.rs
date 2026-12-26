@@ -140,28 +140,28 @@ impl Read<'_, '_> {
         }
     }
 
-    /// [`Read::posts`] for an extension's query, which fails past `deadline`
+    /// [`Read::posts`] for an extension's query, which fails past `allowance`
     /// rather than answer a part of the posts.
     pub async fn posts_by(
         &mut self,
         query: &hyscribe_model::PostQuery,
-        deadline: std::time::Instant,
+        allowance: &mut hyscribe_db::Allowance,
     ) -> Result<Vec<hyscribe_model::Post>, DbError> {
         match self {
-            Self::Shadow(db) => db.posts_by(query, deadline).await,
-            Self::Action(write) => write.query_posts_by(query, deadline).await,
+            Self::Shadow(db) => db.posts_by(query, allowance).await,
+            Self::Action(write) => write.query_posts_by(query, allowance).await,
         }
     }
 
-    /// [`Read::count_posts`] under `deadline`, as [`Read::posts_by`].
+    /// [`Read::count_posts`] under `allowance`, as [`Read::posts_by`].
     pub async fn count_posts_by(
         &mut self,
         query: &hyscribe_model::PostQuery,
-        deadline: std::time::Instant,
+        allowance: &mut hyscribe_db::Allowance,
     ) -> Result<u64, DbError> {
         match self {
-            Self::Shadow(db) => db.count_posts_by(query, deadline).await,
-            Self::Action(write) => write.count_query_posts_by(query, deadline).await,
+            Self::Shadow(db) => db.count_posts_by(query, allowance).await,
+            Self::Action(write) => write.count_query_posts_by(query, allowance).await,
         }
     }
 

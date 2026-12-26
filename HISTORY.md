@@ -9,6 +9,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An update's added actions and filters are approved apart, and a shortcode is never covered by a hook of its name. When earlier decisions no longer read, the Permissions screen says what approving the hooks covers
 - Theme mods are not kept from a failed read, and a query's first reads end with the request
 - A feed that failed is asked for once a page, and a page makes at most 50 outbound fetches
+- Fixed: an extension's post query is charged only the time its statements ran, as its other statements are. The wait for a database connection and the lookup of a query's terms counted too, so a busy site could answer 500 for a query that took a few milliseconds ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, Proposed)
 
 ## 2026-12-25: The Customizer's Menus panel and the refresh of menus and widgets
 

@@ -2,7 +2,7 @@
 
 //! `WP_Comment_Query` and `WP_User_Query` as the REST API runs them.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hyscribe_model::{
     CommentOrder, CommentQuery, CommentRow, ListedUser, USER_SEARCH_COLUMNS, User, UserOrder,
@@ -12,8 +12,8 @@ use hyscribe_model::{
 use crate::dialect::Dialect;
 use crate::record::Record;
 use crate::{
-    Bind, Columns, Db, DbError, Engine, Sql, Write, comment, db_error, esc_like, like, list,
-    select_comments, user,
+    Allowance, Bind, Columns, Db, DbError, Engine, Sql, Write, comment, db_error, esc_like, like,
+    list, select_comments, user,
 };
 
 /// `values` as text binds.
@@ -292,10 +292,10 @@ impl Write<'_> {
         counted: bool,
         time: Duration,
     ) -> Result<(Vec<ListedUser>, u64), DbError> {
-        let deadline = Instant::now() + time;
+        let mut allowance = Allowance { time, until: None };
         let mut answers = Vec::new();
         for sql in users_sql(query, counted) {
-            answers.push(self.timed_selection(sql, deadline).await?);
+            answers.push(self.timed_selection(sql, &mut allowance).await?);
         }
         users_of(answers)
     }

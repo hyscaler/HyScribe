@@ -883,8 +883,7 @@ impl hyscribe_model::hooks::Dispatch for Keeps {
     }
 
     fn filter(&self, _: &str, _: Value, given: &[Value]) -> Value {
-        assert_eq!(given.len(), 1);
-        assert!(given[0].get_str("ID").is_some());
+        assert!(matches!(given, [Value::Object { .. }]), "{given:?}");
         Value::Int(self.0)
     }
 

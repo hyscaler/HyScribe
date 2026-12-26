@@ -195,7 +195,7 @@ fn quoted(text: &str) -> String {
 
 /// Whether PHP prints `text` as it is, a literal or a function.
 fn bare(text: &str) -> bool {
-    let within = |open, close| text.len() > 1 && text.starts_with(open) && text.ends_with(close);
+    let within = |open, close| text.starts_with(open) && text.ends_with(close);
     let called = text.strip_prefix('(').unwrap_or(text);
     let called = called.strip_prefix("function").unwrap_or_default();
     within('{', '}')

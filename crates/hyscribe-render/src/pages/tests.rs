@@ -825,12 +825,17 @@ fn a_dropdown_takes_plain_arguments() {
     );
 }
 
-/// An option is indented by its depth, to a bound; the pages whose parent is
-/// not listed come last, and a page is listed once however they loop.
+/// An option is indented by its depth, to a bound. Without `hierarchical` the
+/// pages whose parent is not listed come last, and one is listed once however
+/// they loop.
 #[test]
 fn a_dropdown_lists_each_page_once() {
-    let options = |pages: &[Post], depth: i64| {
-        let args = [("depth", Value::Int(depth)), ("id", word("x"))];
+    let options = |pages: &[Post], depth: i64, tree: i64| {
+        let args = [
+            ("depth", Value::Int(depth)),
+            ("id", word("x")),
+            ("hierarchical", Value::Int(tree)),
+        ];
         let shown = dropdown(pages, &args).unwrap();
         assert!(
             shown.starts_with("<select name='page_id' id='x'>"),
@@ -845,14 +850,15 @@ fn a_dropdown_lists_each_page_once() {
     assert!(shown.contains(&format!("{}&lt;64&gt;", "&nbsp;".repeat(63 * 3))));
     assert!(shown.contains(&format!("{}&lt;70&gt;", "&nbsp;".repeat(64 * 3))));
     assert!(!shown.contains(&"&nbsp;".repeat(64 * 3 + 1)));
-    assert_eq!(options(&chain, 2), [1, 2]);
-    assert_eq!(options(&chain[..3], -1), [1, 2, 3]);
-    assert!(options(&chain[..3], -2).is_empty());
+    assert_eq!(options(&chain, 2, 1), [1, 2]);
+    assert_eq!(options(&chain[..3], -1, 1), [1, 2, 3]);
+    assert!(options(&chain[..3], -2, 1).is_empty());
     let orphans = [choice(1, 0), choice(5, 9), choice(2, 1)];
-    assert_eq!(options(&orphans, 0), [1, 2, 5]);
-    assert_eq!(options(&orphans, 3), [1, 2]);
+    assert_eq!(options(&orphans, 0, 1), [1, 2]);
+    assert_eq!(options(&orphans, 0, 0), [1, 2, 5]);
+    assert_eq!(options(&orphans, 3, 0), [1, 2]);
     let looped = [choice(6, 7), choice(7, 6)];
-    let mut found = options(&looped, 0);
+    let mut found = options(&looped, 0, 0);
     found.sort_unstable();
     assert_eq!(found, [6, 7]);
 }

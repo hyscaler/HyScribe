@@ -59,6 +59,9 @@ fn a_literal_is_data() {
     ] {
         assert_eq!(literal(text), None, "{text}");
     }
+    let nested = |deep: usize| "{a:".repeat(deep) + "1" + &"}".repeat(deep);
+    assert!(literal(&nested(MAX_NESTING)).is_some());
+    assert!(literal(&nested(MAX_NESTING + 1)).is_none());
     let nested = |deep: usize| "[".repeat(deep) + &"]".repeat(deep);
     assert!(literal(&nested(MAX_NESTING + 1)).is_some());
     assert!(literal(&nested(MAX_NESTING + 2)).is_none());

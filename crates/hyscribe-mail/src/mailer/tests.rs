@@ -463,6 +463,7 @@ async fn the_filters_run_in_wordpress_order() {
         from_name: "Me".into(),
         to,
         reply_to: Vec::new(),
+        custom: Vec::new(),
         subject: "Hi (filtered)".into(),
         body: "Line one\r\nline two\n".into(),
         html: false,
@@ -660,6 +661,34 @@ async fn header_injection_is_refused() {
     assert_eq!(
         header(&told.data[0], "To").unwrap(),
         "A <a@example.test>, b@example.test"
+    );
+}
+
+/// The unsubscribe headers reach the relay as given, a long address on one
+/// line, the last of a header given twice, and nothing else beside them.
+#[tokio::test]
+async fn the_unsubscribe_headers_are_sent() {
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let hooks = Arc::new(Recorder::default());
+    let mailer = mailer(&plain(port), hooks.clone());
+    let url = format!("<https://example.test/?t={}>", "a1".repeat(60));
+    let headers = format!(
+        "List-Unsubscribe: <https://example.test/old>\nList-Unsubscribe: {url}\n\
+         List-Unsubscribe-Post: List-Unsubscribe=One-Click\nX-Mailer: Something\n"
+    );
+    let sent = mail(b"a@example.test", b"Hi", headers.as_bytes());
+    assert!(mailer.wp_mail(sent, "test", true).await);
+    let data = told.lock().unwrap().data[0].clone();
+    let one_click = "List-Unsubscribe=One-Click";
+    assert_eq!(header(&data, "List-Unsubscribe").unwrap(), url);
+    assert_eq!(header(&data, "List-Unsubscribe-Post").unwrap(), one_click);
+    assert_eq!(data.matches("List-Unsubscribe: ").count(), 1);
+    assert!(!data.contains("X-Mailer"));
+    // A hook that replaces the transport is given them too.
+    let out = hooks.sent.lock().unwrap()[0].clone();
+    assert_eq!(
+        out.custom.last(),
+        Some(&("List-Unsubscribe-Post", one_click.to_string()))
     );
 }
 

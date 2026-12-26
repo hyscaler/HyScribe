@@ -27,6 +27,7 @@ fn the_headers_are_read_as_wp_mail_reads_them() {
                 b" b@example.test".to_vec(),
                 b"c@example.test".to_vec()
             ],
+            custom: Vec::new(),
             dropped: vec![b"Cc".to_vec(), b"Bcc".to_vec(), b"X-Mailer".to_vec()],
         }
     );
@@ -65,6 +66,34 @@ fn content_type_takes_a_charset_only_when_named() {
         (owned(b"text/plain"), owned(b"Charset=utf-8"))
     );
     assert_eq!(kind(b""), (None, None));
+}
+
+/// RFC 8058's two headers are kept in any case; one that only starts like
+/// them is dropped.
+#[test]
+fn the_unsubscribe_headers_are_kept() {
+    let headers = b"List-Unsubscribe: <https://example.test/?a=1&b=2>, <mailto:u@example.test>\n\
+        list-unsubscribe-post: List-Unsubscribe=One-Click\r\n\
+        List-Unsubscribe-Other: x\nList-Id: y\n";
+    let parsed = parse(headers).unwrap();
+    assert_eq!(
+        parsed.custom,
+        [
+            (
+                "List-Unsubscribe",
+                b"<https://example.test/?a=1&b=2>, <mailto:u@example.test>".to_vec()
+            ),
+            (
+                "List-Unsubscribe-Post",
+                b"List-Unsubscribe=One-Click".to_vec()
+            ),
+        ]
+    );
+    assert_eq!(
+        parsed.dropped,
+        [b"List-Unsubscribe-Other".to_vec(), b"List-Id".to_vec()]
+    );
+    assert!(parse(b"List-Unsubscribe: <https://example.test/>\rBcc: b@example.test\n").is_none());
 }
 
 #[test]

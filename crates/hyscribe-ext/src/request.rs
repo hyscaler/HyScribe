@@ -620,6 +620,12 @@ impl Request {
         self.0.resolved().list.clone()
     }
 
+    /// Core's taxonomies and the registered types linked to them, in the
+    /// order linked, which a type registered again leaves its place for.
+    pub fn core_links(&self) -> Vec<(String, String)> {
+        self.0.resolved().core_links.clone()
+    }
+
     /// The post types the request's extensions registered, with their
     /// arguments, but a disabled one's.
     pub fn post_types(&self) -> Vec<(String, Value)> {

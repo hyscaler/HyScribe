@@ -40,6 +40,9 @@ impl Catalog {
                 fields: fields.clone(),
             })
             .collect();
+        for (taxonomy, name) in site.core_links() {
+            associate(&mut taxonomies, &taxonomy, &name);
+        }
         for next in site.registered() {
             match next {
                 Registered::PostType { name, args } => {

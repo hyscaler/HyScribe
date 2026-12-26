@@ -1121,10 +1121,8 @@ async fn store(
         };
         write.set_post_guid(id, &guid).await?;
     }
-    fired::clean_post_cache(write, id);
-    fired::load(write, id).await?;
     if let Some(file) = &file {
-        // update_attached_file(); an attachment fires `add_attachment` alone.
+        // update_attached_file()
         let file = Value::String(file.as_bytes().to_vec());
         let any = Value::String(Vec::new());
         update_metadata(write, Meta::Post, id, "_wp_attached_file", &file, &any).await?;
@@ -1133,6 +1131,11 @@ async fn store(
             let key = "_wp_attachment_context";
             add_metadata(write, Meta::Post, id, key, &context, true).await?;
         }
+    }
+    fired::clean_post_cache(write, id);
+    fired::load(write, id).await?;
+    // An attachment fires `add_attachment` alone.
+    if file.is_some() {
         return Ok((id, kind, false));
     }
     // An attachment's update fires `attachment_updated` alone.

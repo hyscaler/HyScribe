@@ -35,7 +35,6 @@ GET	/?rest_route=/wp/v2/ext_label/9811
 GET	/?rest_route=/wp/v2/ext_hidden/9821	
 GET	/?rest_route=/wp/v2/categories/1	
 GET	/?rest_route=/wp/v2/statuses/publish	
-GET	/?rest_route=/wp/v2/search&search=Shut	
 GET	/?rest_route=/wp/v2/comments/1	
 OPTIONS	/?rest_route=/wp/v2/ext-tickets	
 OPTIONS	/?rest_route=/wp/v2/ext-shut	

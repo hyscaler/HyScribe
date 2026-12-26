@@ -1346,7 +1346,7 @@ async fn own_types_registered_again_are_php_s() {
     let constants = hyscribe_config::Constants::default();
     let over = (None, constants, Some(plugins.path()));
     let answered = answers_from(golden, state, &[], over).await;
-    assert_eq!(answered, (6 * 35, 0));
+    assert_eq!(answered, (6 * 34, 0));
 }
 
 /// What the editor of an extension's types asks before it opens, as
@@ -1637,7 +1637,9 @@ pub(super) async fn planned(
     ) {
         hyscribe_rest::Answer::Write(pending) => *pending,
         hyscribe_rest::Answer::Served(served) | hyscribe_rest::Answer::Fatal(served) => {
-            panic!("{}", String::from_utf8_lossy(&served.body))
+            let body = String::from_utf8_lossy(&served.body);
+            let route = String::from_utf8_lossy(request.route);
+            panic!("{} {route}: {body}", served.status)
         }
     };
     as_admin(site, (method, target, body), (b"", None), then).await

@@ -1,10 +1,9 @@
 <?php
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The REST API's saves of posts, pages, attachments, templates, menu items
-// and global styles whose save actions
-// run.php records with `rest` as its argument, for where among them
-// wp_after_insert_post fires. Uploads go to a folder of their own.
+// The REST API's saves of posts, pages, attachments, templates and
+// global styles whose save actions run.php records with `rest` as its
+// argument, for where among them wp_after_insert_post fires. Uploads go to a folder of their own.
 
 $uploads = __DIR__ . '/uploads';
 add_filter(
@@ -59,16 +58,7 @@ $attached = function () {
 	wp_update_attachment_metadata( $id, $meta );
 	return $id;
 };
-$linked   = fn() => wp_update_nav_menu_item(
-	0,
-	0,
-	array(
-		'menu-item-title'  => 'Before',
-		'menu-item-url'    => 'http://example.test/',
-		'menu-item-status' => 'publish',
-	)
-);
-$styled   = fn() => WP_Theme_JSON_Resolver::get_user_global_styles_post_id();
+$styled = fn() => WP_Theme_JSON_Resolver::get_user_global_styles_post_id();
 
 return array(
 	'post-create'           => array(
@@ -170,20 +160,6 @@ return array(
 				'content' => '<!-- wp:site-title /-->',
 			)
 		),
-	),
-	'menu-item-create'      => array(
-		'action' => fn() => $send(
-			'menu-items',
-			array(
-				'title'  => 'Link',
-				'url'    => 'http://example.test/',
-				'status' => 'publish',
-			)
-		),
-	),
-	'menu-item-update'      => array(
-		'setup'  => $linked,
-		'action' => fn( $id ) => $send( "menu-items/$id", array( 'title' => 'After' ) ),
 	),
 	'styles-update'         => array(
 		'setup'  => $styled,

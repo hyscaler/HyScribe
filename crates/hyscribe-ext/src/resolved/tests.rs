@@ -107,6 +107,23 @@ fn a_type_keeps_what_it_supports_and_core_s_taxonomies() {
     );
 }
 
+/// Core's taxonomies list their types in the order these were linked.
+#[test]
+fn core_s_links_are_in_the_order_made() {
+    let own = grants(&[]);
+    let mut resolved = Resolved::default();
+    let tagged = args(r#"{"taxonomies":["post_tag","ext_x"]}"#);
+    for (name, given) in [
+        ("ext_a", args("{}")),
+        ("ext_b", tagged.clone()),
+        ("ext_a", tagged),
+    ] {
+        resolved.take((0, &own), Event::PostType(name, &given), None);
+    }
+    let link = |name: &str| ("post_tag".to_string(), name.to_string());
+    assert_eq!(resolved.core_links, [link("ext_b"), link("ext_a")]);
+}
+
 /// A type is linked to a taxonomy registered before it that its extension
 /// may register, and the link lasts until the taxonomy is registered again.
 #[test]

@@ -35,7 +35,10 @@ pub fn rest_url(home: &[u8], links: &Permalinks, route: &str) -> Vec<u8> {
     links
         .rest_url(&String::from_utf8_lossy(home), route)
         .map_or_else(
-            || [home, b"/index.php?rest_route=", route.as_bytes()].concat(),
+            || {
+                let route = route.trim_start_matches('/').as_bytes();
+                [home, b"/index.php?rest_route=/", route].concat()
+            },
             String::into_bytes,
         )
 }

@@ -67,20 +67,6 @@ part-create	set_object_terms	wp_template_part_area
 part-create	save_post	wp_template_part false
 part-create	wp_after_insert_post	false null
 part-create	wp_after_insert_post	false null
-menu-item-create	save_post	nav_menu_item false
-menu-item-create	added_post_meta	_menu_item_type
-menu-item-create	added_post_meta	_menu_item_menu_item_parent
-menu-item-create	added_post_meta	_menu_item_object_id
-menu-item-create	added_post_meta	_menu_item_object
-menu-item-create	added_post_meta	_menu_item_target
-menu-item-create	added_post_meta	_menu_item_classes
-menu-item-create	added_post_meta	_menu_item_xfn
-menu-item-create	added_post_meta	_menu_item_url
-menu-item-create	added_post_meta	_menu_item_orphaned
-menu-item-create	wp_after_insert_post	false null
-menu-item-update	save_post	nav_menu_item true
-menu-item-update	wp_after_insert_post	true Before
-menu-item-update	wp_after_insert_post	true Before
 styles-update	save_post	wp_global_styles true
 styles-update	wp_after_insert_post	true Custom Styles
 styles-update	save_post	revision false

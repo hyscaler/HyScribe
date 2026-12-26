@@ -568,6 +568,8 @@ async fn act(
                 let own = own.with_statuses(status).with_public_statuses(shown);
                 let item = PostArgs {
                     title: b"Item".to_vec(),
+                    // What PHP's plugin filters every item's to.
+                    excerpt: b"Filtered".to_vec(),
                     status: "ext_shown".into(),
                     post_type: "ext_item".into(),
                     ..PostArgs::default()

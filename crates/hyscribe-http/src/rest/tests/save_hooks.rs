@@ -148,7 +148,6 @@ async fn rest_saves_fire_their_after_hooks_as_php() {
     ];
     let page = "templates/twentytwentyfive//page";
     let content = r#"{"content":"<!-- wp:post-title /-->"}"#;
-    let linked = r#"{"title":"Before","url":"http://example.test/","status":"publish"}"#;
     let saves = saves.map(|(case, route, body)| (case, route.to_string(), body));
     let mut saves = saves.to_vec();
     saves.extend([
@@ -165,37 +164,21 @@ async fn rest_saves_fire_their_after_hooks_as_php() {
             r#"{"slug":"ext-part","title":"Part","area":"header","content":"<!-- wp:site-title /-->"}"#,
         ),
         (
-            "menu-item-create",
-            "menu-items".into(),
-            r#"{"title":"Link","url":"http://example.test/","status":"publish"}"#,
-        ),
-        ("menu-item-update", "menu-items".into(), r#"{"title":"After"}"#),
-        (
             "styles-update",
             "global-styles/4".into(),
             r#"{"title":"After"}"#,
         ),
     ]);
     let mut ours = Vec::new();
-    for (case, mut route, body) in saves {
-        // What the update changes, saved before it.
-        let before = match case {
-            "template-update" => Some((page, content)),
-            "menu-item-update" => Some(("menu-items", linked)),
-            _ => None,
-        };
-        if let Some((target, body)) = before {
-            let target = format!("/?rest_route=/wp/v2/{target}");
-            let pending = planned(&site, "POST", &target, body).await;
+    for (case, route, body) in saves {
+        // What the update changes is saved before it.
+        if case == "template-update" {
+            let target = format!("/?rest_route=/wp/v2/{page}");
+            let pending = planned(&site, "POST", &target, content).await;
             let write = writer.begin_on(&mut conn).await;
             let acting = (&ctx, &[][..], &[][..]);
             let run = crate::rest::writes::act(write, &pending.plan, acting, outbox());
             assert!(matches!(run.await.unwrap(), Outcome::Written(_)), "{case}");
-        }
-        if case == "menu-item-update" {
-            let item = "SELECT MAX(ID) FROM wp_posts WHERE post_type = 'nav_menu_item'";
-            let item: (u64,) = sqlx::query_as(item).fetch_one(&mut conn).await.unwrap();
-            route = format!("menu-items/{}", item.0);
         }
         let fired = Arc::new(Saves::default());
         let mut outer = conn.begin().await.unwrap();

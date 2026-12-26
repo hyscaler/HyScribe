@@ -40,6 +40,8 @@ pub(crate) struct Resolved {
     types: HashMap<String, usize>,
     /// Each taxonomy's place and the extension that registered it last.
     taxonomies: HashMap<String, (usize, usize)>,
+    /// Core's taxonomies and the types linked to them, in the order linked.
+    pub(crate) core_links: Vec<(String, String)>,
 }
 
 /// Whether `hook` filters the arguments of a post type (true) or a taxonomy
@@ -162,6 +164,8 @@ impl Resolved {
         // Core's taxonomies are not in the list, so the argument keeps them.
         let mut core: Vec<String> = named;
         core.retain(|name| CORE_TAXONOMIES.contains(&name.as_str()));
+        let links = core.iter().map(|core| (core.clone(), name.to_string()));
+        self.core_links.extend(links);
         match self.type_args_mut(name) {
             Some(earlier) => {
                 let kept = earlier

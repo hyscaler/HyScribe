@@ -1750,7 +1750,8 @@ async fn an_item_that_needs_a_refused_setting_is_not_made() {
 }
 
 /// A new menu goes only to the locations that name it, and to none where the
-/// user may not save the location.
+/// user may not save the location. Its updates are listed before an item's, as
+/// it was updated first.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_menu_goes_where_the_user_may_put_it() {
     let _saves = SAVES.lock().await;
@@ -1774,7 +1775,7 @@ async fn a_new_menu_goes_where_the_user_may_put_it() {
         };
         let mut write = rig.writer.begin().await.unwrap();
         let settings = saved_settings(
-            br#"{"nav_menu_locations[primary]":{"value":-5}}"#,
+            br#"{"nav_menu_locations[primary]":{"value":-5},"nav_menu_locations[footer]":{"value":801}}"#,
             "hyscribe-theme",
         );
         let theme = ("hyscribe-theme", "HyScribe Theme");
@@ -1783,8 +1784,21 @@ async fn a_new_menu_goes_where_the_user_may_put_it() {
         let menu = json_decode(br#"{"name":"Made"}"#).unwrap();
         let saved = publishing.menu(&mut write, &ctx, (-5, &menu));
         saved.await.unwrap();
+        let item = json_decode(br#"{"type":"custom","title":"In it","nav_menu_term_id":0}"#);
+        let saved = publishing.item(&mut write, &ctx, -6, item.unwrap());
+        saved.await.unwrap();
         let mut response = Vec::new();
         publishing.amend(&mut write, &mut response).await.unwrap();
+        let lists: Vec<_> = response
+            .iter()
+            .map(|(name, _)| name.to_php_string())
+            .collect();
+        let listed = [
+            "nav_menu_updates",
+            "widget_nav_menu_updates",
+            "nav_menu_item_updates",
+        ];
+        assert_eq!(lists, listed.map(|name| name.as_bytes().to_vec()));
         let Some(Value::Array(menus)) = lookup(&response, "nav_menu_updates") else {
             panic!("{response:?}");
         };

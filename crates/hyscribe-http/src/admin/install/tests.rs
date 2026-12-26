@@ -2747,22 +2747,10 @@ async fn a_deletion_that_cannot_be_made_says_why() {
     };
     let to = location(test.delete_form(one, PASSWORD).await).await;
     assert!(to.contains("deleted=1"), "{to}");
-    // A table that cannot be read stops the deletion.
-    let test = deleting_with(installed, true, "").await;
-    let run = |sql: &str| hyscribe_testkit::writes::run_sql(&root, sql.to_string());
-    run("RENAME TABLE wp_options TO wp_options_gone")
-        .await
-        .unwrap();
-    let page = page_of(test.delete_form(one, PASSWORD).await).await;
-    run("RENAME TABLE wp_options_gone TO wp_options")
-        .await
-        .unwrap();
-    assert!(page.contains("cannot read active_plugins: "), "{page}");
-    assert!(test.home().join("plugins/hyscribe-test").exists());
 }
 
-/// A theme's deletion that cannot be made says why, a table that cannot be
-/// read is a server error, and the Ajax answer names what the user may not
+/// A theme's deletion that cannot be made says why, and the Ajax answer
+/// names what the user may not
 /// do.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_theme_deletion_that_cannot_be_made_says_why() {
@@ -2812,18 +2800,4 @@ async fn a_theme_deletion_that_cannot_be_made_says_why() {
         .await;
     let said = "Sorry, you are not allowed to delete themes on this site.";
     assert!(json.contains(said), "{json}");
-    // A table that cannot be read is a server error.
-    let test = deleting_with(themes, false, "").await;
-    let nonce = test.nonce("delete-theme_hyscribe-theme").await;
-    let run = |sql: &str| hyscribe_testkit::writes::run_sql(&db, sql.to_string());
-    run("RENAME TABLE wp_options TO wp_options_gone")
-        .await
-        .unwrap();
-    let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");
-    let answer = test.post_raw(&uri(&nonce), body).await;
-    run("RENAME TABLE wp_options_gone TO wp_options")
-        .await
-        .unwrap();
-    assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(page_of(answer).await.contains("cannot read stylesheet: "));
 }

@@ -127,7 +127,7 @@ pub(crate) fn install(dir: &std::path::Path) {
         std::fs::write(at, bytes).unwrap();
         let named = manifest.replace("id = \"hyscribe-theme\"", &format!("id = \"{theme}\""));
         std::fs::write(folder.join(hyscribe_ext::manifest::FILE), named).unwrap();
-        std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), &component).unwrap();
+        std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), component).unwrap();
     }
     std::fs::create_dir_all(dir.join("plugins")).unwrap();
 }

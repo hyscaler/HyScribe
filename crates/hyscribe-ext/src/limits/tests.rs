@@ -13,6 +13,24 @@ fn defaults_and_their_units() {
     assert_eq!(limits.db_bytes(), 8 << 20);
 }
 
+/// Half the memory, unless a call has no time to read that much.
+#[test]
+fn a_value_s_room_follows_the_memory_and_the_time() {
+    let room = |call_ms, memory_mib| {
+        let limits = Limits {
+            call_ms,
+            memory_mib,
+            ..DEFAULT
+        };
+        limits.room()
+    };
+    assert_eq!(room(50, 16), 8 << 20);
+    assert_eq!(room(50, 64), 8 << 20);
+    assert_eq!(room(100, 64), 16 << 20);
+    assert_eq!(room(500, 16), 8 << 20);
+    assert_eq!(room(500, 64), 32 << 20);
+}
+
 #[test]
 fn wall_time_bounds_a_budget_at_ten_times_it() {
     let bounds = bounded(Duration::from_millis(50));

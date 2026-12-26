@@ -493,6 +493,9 @@ pub const MAX_QUERY_LIST: usize = 256;
 pub trait Site: Send + Sync {
     /// The time, in Unix seconds: the fault record's and `time()`.
     fn now(&self) -> u64;
+    /// Whether the time of the page being rendered is up: each host call of
+    /// an extension asks it first, and one past it stops the extension.
+    fn page_over(&self) -> bool;
     /// `get_option( $name )`.
     fn get_option(&self, name: &str) -> Result<Option<Value>, String>;
     /// `update_option( $name, $value, $autoload )`.

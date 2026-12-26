@@ -48,6 +48,9 @@ pub(crate) struct TestSite {
     /// word of the content, and what each answered.
     nest: Mutex<Option<std::sync::Weak<crate::request::Shared>>>,
     nested: Mutex<Vec<bool>>,
+    /// What its log says last before the page's time is up, `""` for a page
+    /// that is over before anything runs.
+    pub(crate) over_after: Mutex<Option<&'static str>>,
 }
 
 fn text(s: &str) -> Value {
@@ -149,6 +152,12 @@ impl TestSite {
 impl Site for TestSite {
     fn now(&self) -> u64 {
         self.now.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn page_over(&self) -> bool {
+        held(&self.over_after).is_some_and(|last| {
+            last.is_empty() || held(&self.log).iter().any(|line| line.starts_with(last))
+        })
     }
 
     fn get_option(&self, name: &str) -> Result<Option<Value>, String> {

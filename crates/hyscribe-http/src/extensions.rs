@@ -1349,8 +1349,6 @@ impl Live {
         };
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
-            // An extension must not keep what it made of a page cut short.
-            Through::Own(..) if self.2.page_expired() => Err(DbError::out_of_time().to_string()),
             Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let held = lock(&self.9).take();
@@ -1367,6 +1365,11 @@ impl Live {
                     let mut write = writer.begin().await.map_err(failed)?;
                     job(&mut write).await;
                     answered.await.unwrap_or(Err(GONE.into()))?;
+                    // The write's own hooks may have been cut by the page's
+                    // end, so what they made is not whole.
+                    if self.2.page_expired() {
+                        return Err(DbError::out_of_time().to_string());
+                    }
                     write.commit().await.map_err(failed)
                 })
             }),
@@ -1541,6 +1544,10 @@ impl Live {
 impl hyscribe_ext::Site for Live {
     fn now(&self) -> u64 {
         u64::try_from(crate::now()).unwrap_or_default()
+    }
+
+    fn page_over(&self) -> bool {
+        self.2.page_expired()
     }
 
     fn get_option(&self, name: &str) -> Result<Option<Value>, String> {

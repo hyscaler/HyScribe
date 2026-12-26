@@ -222,7 +222,8 @@ pub(crate) struct State {
     pub(crate) wrote: AtomicBool,
     /// The transaction the current call holds open.
     pub(crate) transaction: Option<Transaction>,
-    /// Stopped at a wall time ceiling with time of its own left.
+    /// Stopped at a wall time ceiling, or its page's end, with time of its
+    /// own left.
     stalled: bool,
     /// The site `init` reads options from, if any.
     pub(crate) init_site: Option<Arc<dyn Site>>,
@@ -317,6 +318,16 @@ impl State {
 }
 
 impl State {
+    /// Stops the extension, as at a wall time ceiling, once the time of the
+    /// page it runs for is up: PHP's time limit ends the script there too.
+    pub(crate) fn within_page(&mut self) -> wasmtime::Result<()> {
+        self.stalled = matches!(&self.phase, Phase::Live { site, .. } if site.page_over());
+        match self.stalled {
+            true => Err(Trap::Interrupt.into()),
+            false => Ok(()),
+        }
+    }
+
     /// What is left of the current call's own time.
     pub(crate) fn time_left(&self) -> Duration {
         self.all_left().ran

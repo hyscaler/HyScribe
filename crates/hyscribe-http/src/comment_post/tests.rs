@@ -278,7 +278,10 @@ async fn posts_answer_and_write_as_php() {
 }
 
 pub(super) async fn connect() -> sqlx::MySqlConnection {
-    let db = fixture_database();
+    connect_to(&fixture_database()).await
+}
+
+async fn connect_to(db: &hyscribe_config::Database) -> sqlx::MySqlConnection {
     let options = sqlx::mysql::MySqlConnectOptions::new()
         .host(&db.host)
         .port(db.port)
@@ -879,6 +882,60 @@ async fn a_posted_review_is_kept_as_php_s_plugin_keeps_it() {
     check_writes(&db, "comment-post-review", nothing, action)
         .await
         .unwrap();
+}
+
+/// A byte that is not UTF-8 in a comment's text, name or URL is no way
+/// around `preprocess_comment`: its callback makes the comment a review. The
+/// texts are stored without the byte, and such a name is empty, which is
+/// `sanitize_text_field()`'s answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_s_bytes_skip_no_extension() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, writer) = reviewing(dir.path()).await;
+    let running = crate::extensions::request(&site, false).unwrap();
+    let site = Site {
+        running: Some(running.clone()),
+        ..Arc::into_inner(site).unwrap()
+    };
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    let mut conn = connect_to(&db).await;
+    let sent = "comment_post_ID=1&email=ann%40example.test";
+    for (more, author) in [
+        (
+            "&author=Ann&url=http%3A%2F%2Fa.test%2F&comment=Bad+%FFtext",
+            "Ann",
+        ),
+        (
+            "&author=An%FFn&url=http%3A%2F%2Fa.test%2F&comment=Bad+text",
+            "",
+        ),
+        (
+            "&author=Ann&url=http%3A%2F%2Fa.test%2F%FF&comment=Bad+text",
+            "Ann",
+        ),
+    ] {
+        let form = format!("{sent}{more}");
+        let mut tx = conn.begin().await.unwrap();
+        let posting = post((&site, &writer), &mut tx, (&form, ""), None);
+        let within = Some(crate::extensions::dispatch(&running));
+        let reply = hyscribe_model::hooks::within(within, posting).await;
+        assert_eq!(reply.status(), StatusCode::FOUND, "{more}");
+        let row: (String, String, String, String) = sqlx::query_as(
+            "SELECT comment_type, comment_author, comment_author_url, comment_content \
+             FROM wp_comments ORDER BY comment_ID DESC LIMIT 1",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        let stored = ["review", author, "http://a.test/", "Bad text"].map(String::from);
+        assert_eq!(<[String; 4]>::from(row), stored, "{more}");
+        tx.rollback().await.unwrap();
+    }
+    assert_eq!(running.request.reports(), []);
 }
 
 /// The lines of a log of the mail hooks: the hook and its arguments.

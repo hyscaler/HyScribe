@@ -1068,7 +1068,9 @@ impl Site for TestSite {
     }
 
     fn uploaded(&self, tmp_name: &str) -> Option<Vec<u8>> {
-        (tmp_name == "hyscribe-upload-1").then(|| b"hello".to_vec())
+        let sized = tmp_name.strip_prefix("sized-").and_then(|n| n.parse().ok());
+        let sized = sized.map(|len| vec![b'a'; len]);
+        sized.or_else(|| (tmp_name == "hyscribe-upload-1").then(|| b"hello".to_vec()))
     }
 
     fn database(&self) -> Result<(String, String), String> {
@@ -3977,6 +3979,79 @@ fn memory_stops_at_its_limit() -> Result<(), Fault> {
         Value::Int(32 << 20)
     );
     assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
+/// A byte that is not UTF-8 skips no callback of a sensitive hook: it is
+/// handed the text as the database would store it, and what it leaves as it
+/// was keeps its bytes. Another hook's callback is not called.
+#[test]
+fn bytes_that_are_not_utf_8_skip_no_sensitive_hook() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "reviews");
+    let request = loaded.request(&site);
+    let comment = |kind: &str| {
+        let texts: [(&str, &[u8]); 3] = [
+            ("comment_author", b"An\xffn"),
+            ("comment_content", b"Good \xc3\xa9\xc3 one"),
+            ("comment_type", kind.as_bytes()),
+        ];
+        let entry =
+            |(name, text): (&str, &[u8])| (Key::String(name.into()), Value::String(text.to_vec()));
+        Value::Array(texts.map(entry).into())
+    };
+    let answer = request.filter("preprocess_comment", comment("comment"), &[]);
+    assert_eq!(answer, comment("review"));
+    assert_eq!(request.reports(), Vec::new());
+    let bad = Value::String(b"\xff".to_vec());
+    assert_eq!(request.filter("ext_echo", bad.clone(), &[]), bad);
+    let why = Fault::Value("an argument does not cross".into());
+    assert_eq!(request.reports()[0].fault, why);
+    Ok(())
+}
+
+/// What a request sends is never a fault of the extension that reads it: a
+/// form, a query or a file larger than its limits leave room for is an
+/// error, and a callback is not called with it.
+#[test]
+fn request_data_larger_than_the_extension_s_limits_is_no_fault() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    // JSON writes six bytes for each.
+    let sent = Value::Array(vec![(
+        Key::String("a".into()),
+        Value::String(vec![1; 3 << 20]),
+    )]);
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        get: sent.clone(),
+        post: sent.clone(),
+        request: sent.clone(),
+        files: sent.clone(),
+        ..Superglobals::default()
+    });
+    let refused = "Err(SdkError::Failed(\"the request's data is larger than the extension's \
+        [limits] allow\"))";
+    let answered = round(&request, "ext_superglobals");
+    assert_eq!(answered.matches(refused).count(), 4, "{answered}");
+    let length = |name: &str| request.filter("ext_grow", text(name), &[]);
+    assert_eq!(length("hyscribe-upload-1"), Value::Int(5));
+    assert_eq!(length("sized-4194304"), Value::Int(4 << 20));
+    assert_eq!(length("sized-4194305"), Value::Int(-1));
+    assert_eq!(length("other"), Value::Int(-1));
+    let full = Value::String(vec![b'a'; 4 << 20]);
+    assert_eq!(request.filter("ext_echo", full.clone(), &[]), full);
+    assert_eq!(request.reports(), Vec::new());
+    assert_eq!(request.filter("ext_echo", sent.clone(), &[]), sent);
+    let report = Report {
+        extension: "ext".into(),
+        hook: "ext_echo".into(),
+        callback: Some(callback("Echo")),
+        fault: Fault::Value("its arguments are larger than the extension's [limits] allow".into()),
+    };
+    assert_eq!(request.reports(), [report]);
+    assert_eq!(loaded.record(0), Some(Record::default()));
     Ok(())
 }
 

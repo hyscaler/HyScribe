@@ -161,6 +161,16 @@ HyScribe sends mail to an SMTP relay you name, never through a local `sendmail` 
 
 Limits (HyScribe's own; PHP WordPress has none): at most 3 password reset mails per account and 10 per client address (an IPv6 address by its /64) in an hour, refused past that as a failed send; at most 60 messages a minute in all, the rest waiting in a queue of 1,000 that refuses only when full. A password reset waits up to 30 seconds for its mail and leaves before the queued ones; other messages, a plugin's too, are sent in the background, and one still queued when the service stops is lost. Each message is logged on one line with its kind, the recipient's domain, the outcome, the relay's reply code and the time taken, never its subject, body or full address.
 
+#### One click unsubscribe
+
+A plugin that sends a newsletter can give each message the headers `List-Unsubscribe` and `List-Unsubscribe-Post`, from which mail apps show their own unsubscribe button. HyScribe passes them to the relay and does not sign mail itself, so the relay has to:
+
+- Sign each message with DKIM, and list both `List-Unsubscribe` and `List-Unsubscribe-Post` in the signature's `h=` tag. RFC 8058 has mail apps ignore one click unsubscribe without a valid signature over both
+- Sign with a key of the domain of `MAIL_FROM`, so that the signature also counts for DMARC
+- Leave both headers as they are. A relay that adds its own `List-Unsubscribe` or rewrites links must do so before it signs
+
+To check, send yourself a message and read its source: the `DKIM-Signature` header's `h=` names both headers, and `Authentication-Results` says `dkim=pass`. The headers RFC 6376 recommends signing, which a signer may take as its default, include `List-Unsubscribe` but not the newer `List-Unsubscribe-Post`: look at `SignHeaders` in OpenDKIM or `sign_headers` in Rspamd. A hosted relay's documentation says which headers it signs.
+
 ### New site from the environment
 
 `hyscribe install` creates a new site with no browser, from these keys and `WP_HOME` (the site's address, above), for a deploy command that runs before traffic. The keys are read as the others are, from the environment and `.env`. The password is required, since a made one would have to be printed into a log, and is never printed.

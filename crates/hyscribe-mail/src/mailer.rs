@@ -23,6 +23,7 @@ use crate::ext_hooks::inside;
 use crate::headers::{breaks_line, parse};
 use crate::hooks::Hooks;
 use crate::transport::{LIMIT, Relay, message};
+use crate::unsubscribe::Unsubscribe;
 
 /// The one log line of a message: its kind, the recipient's domain, the
 /// outcome and the time taken since `started`; never a subject, body or address.
@@ -71,6 +72,9 @@ const PER_ADDRESS: usize = 10;
 /// The most accounts or addresses tracked; past it resets are refused.
 const TRACKED: usize = 10_000;
 
+/// The kind of the messages extensions send, by the mail permission alone.
+const EXTENSION: &str = "extension";
+
 const HOUR: Duration = Duration::from_secs(3600);
 
 /// A recipient, `Name <address>` split as `wp_mail()` splits it.
@@ -94,6 +98,8 @@ pub struct Outgoing {
     pub to: Vec<Recipient>,
     /// The `Reply-To` addresses.
     pub reply_to: Vec<Recipient>,
+    /// How to unsubscribe, from an extension's message.
+    pub unsubscribe: Option<Unsubscribe>,
     /// The subject.
     pub subject: String,
     /// The body.
@@ -378,7 +384,8 @@ impl Mailer {
         if breaks_line(&atts.subject) || breaks_line(&atts.to) {
             return Err("refused: a line break in the subject or recipient");
         }
-        let headers = parse(&atts.headers).ok_or("refused: a line break in the headers")?;
+        let headers = parse(&atts.headers, kind == EXTENSION)
+            .ok_or("refused: a line break in the headers")?;
         if let [_, ..] = headers.dropped.as_slice() {
             eprintln!("mail {kind}: {} headers dropped", headers.dropped.len());
         }
@@ -419,6 +426,7 @@ impl Mailer {
             from_name: text(&from_name),
             to,
             reply_to,
+            unsubscribe: headers.unsubscribe,
             subject: text(&atts.subject),
             body: text(&atts.message),
             html,

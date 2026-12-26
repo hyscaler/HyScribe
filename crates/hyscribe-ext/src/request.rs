@@ -31,7 +31,9 @@ use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
 use crate::told::{answered, told};
-use crate::value::{Crossing, Lowered, lift, lower_all};
+use crate::value::{
+    Crossing, Lowered, TOO_LARGE, Uncrossed, lift, lower_all, restored, stored_all,
+};
 use crate::{
     AdminPage, BarNode, DashboardWidget, Extension, Extensions, Fault, Grants, HelpTab, Hook, Host,
     MetaBox, Route, Setting, Site, Taxonomy, TemplateFile,
@@ -1459,12 +1461,23 @@ impl Shared {
             };
             let accepted = told.len().min(registered.accepted_args as usize);
             let given = told.get(..accepted).unwrap_or_default();
+            // A byte that is not UTF-8 is no way around a check.
+            let sensitive = grants.is_sensitive(hook);
+            let clean = sensitive.then(|| stored_all(given)).flatten();
+            let before = given.first();
+            let given = clean.as_deref().unwrap_or(given);
             let call = (ext, registered.callback);
             let target = Registered::Hook(registered);
             let answer = if author_field_filter(hook) {
                 self.call_nested(call, hook, given, target)
             } else {
                 self.call(ext, registered.callback, hook, given, target)
+            };
+            let answer = match (answer, before, clean.as_deref()) {
+                (Some(answer), Some(before), Some([handed, ..])) => {
+                    Some(restored(before, handed, answer))
+                }
+                (answer, ..) => answer,
             };
             let replaces = match fired {
                 Fired::Filter if hook == MAP_META_CAP => core_caps(answer.as_ref()),
@@ -1979,14 +1992,16 @@ impl Shared {
                 return None;
             }
         };
-        let Some(crossing) = lower_all(args) else {
-            self.report(
-                extension,
-                hook,
-                Some(callback),
-                Fault::Value("an argument does not cross".into()),
-            );
-            return None;
+        let crossing = match lower_all(args, extension.limits.room()) {
+            Ok(crossing) => crossing,
+            Err(why) => {
+                let why = match why {
+                    Uncrossed::Unencodable => "an argument does not cross".into(),
+                    Uncrossed::TooLarge => format!("its arguments are {TOO_LARGE}"),
+                };
+                self.report(extension, hook, Some(callback), Fault::Value(why));
+                return None;
+            }
         };
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
         let budget = self.budget(extension, &ledger);
@@ -2087,8 +2102,8 @@ impl Shared {
         }
         let _entered = depth::enter()?;
         let args = [Value::String(file.clone().into_bytes())];
-        // A text always crosses.
-        let crossing = lower_all(&args).unwrap_or_default();
+        // A file's name always crosses.
+        let crossing = lower_all(&args, extension.limits.room()).unwrap_or_default();
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
         let budget = self.budget(extension, &ledger);
         let export = extension.invoke();

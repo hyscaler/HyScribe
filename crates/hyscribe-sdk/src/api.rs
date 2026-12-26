@@ -1008,7 +1008,9 @@ pub mod superglobals {
         wit::server(name)
     }
 
-    /// `wp_unslash( $_POST )` as JSON.
+    /// `wp_unslash( $_POST )` as JSON. As [`files`], [`get`] and [`request`],
+    /// it fails for a form that is not UTF-8 or larger than the extension's
+    /// limits leave room for: a check that reads it refuses such a form.
     pub fn post() -> Result<String, SdkError> {
         wit::post()
     }
@@ -1020,7 +1022,8 @@ pub mod superglobals {
     }
 
     /// `file_get_contents( $tmp_name )` of a file of [`files`] that arrived;
-    /// none for any other name, as `is_uploaded_file()` refuses it.
+    /// none for any other name, as `is_uploaded_file()` refuses it, and for
+    /// a file larger than the extension's limits leave room for.
     pub fn uploaded(tmp_name: &str) -> Option<Vec<u8>> {
         wit::uploaded(tmp_name)
     }

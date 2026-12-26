@@ -155,6 +155,7 @@ impl Meta {
         }
     }
 
+    /// The table its rows are in.
     pub fn table(self) -> Table {
         self.statements().table
     }

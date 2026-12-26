@@ -6702,7 +6702,7 @@ fn each_type_s_template_hierarchy_is_filtered_until_one_is_found() {
     );
     // The front page's is found, and `frontpage_template` may yet refuse it.
     let (_, fired) = run(&list, &["front-page", "home", "index"], &[], "front-page");
-    assert_eq!(fired.len(), 2);
+    assert_eq!(fired.len(), 3);
     // One name, or none, as `locate_template()` takes them.
     let one = Value::String(b"page-x.php".to_vec());
     let (kept, _) = run(

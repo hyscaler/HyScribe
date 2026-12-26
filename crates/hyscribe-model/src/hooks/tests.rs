@@ -1170,7 +1170,7 @@ fn a_block_s_assets_and_a_theme_s_callback_come_from_the_dispatcher() {
             })
         }
         fn theme_callback(&self, number: u32, hook: &str, args: &[Value]) -> Option<Value> {
-            (number == 3 && hook == "wp_list_comments").then(|| Value::Int(args.len() as i64))
+            (number == 3 && hook == "wp_list_comments").then_some(Value::Int(args.len() as i64))
         }
     }
     let having: Arc<dyn Dispatch> = Arc::new(Having);

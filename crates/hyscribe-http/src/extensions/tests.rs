@@ -670,17 +670,18 @@ async fn a_request_writes_its_posts_as_its_user() {
     let again = comment(note(2), true).await.unwrap();
     assert_eq!(again, Err("comment_duplicate".into()));
     // Who may list users is told of one an open transaction changed.
+    let list = UserList {
+        query: hyscribe_model::UserQuery {
+            include: vec![1],
+            ..Default::default()
+        },
+        counted: true,
+        login: false,
+        email: false,
+        time: std::time::Duration::from_secs(5),
+    };
     let named = async |live: &Arc<Live>| {
-        let list = UserList {
-            query: hyscribe_model::UserQuery {
-                include: vec![1],
-                ..Default::default()
-            },
-            counted: true,
-            login: false,
-            email: false,
-            time: std::time::Duration::from_secs(5),
-        };
+        let list = list.clone();
         let users = asked(live, move |live| live.list_users(&list)).await;
         let users = users.unwrap().unwrap();
         let results = users.get_str("results").unwrap().as_array().unwrap();
@@ -718,6 +719,10 @@ async fn a_request_writes_its_posts_as_its_user() {
         live.write_terms(&TermCall::Delete(kind, 1))
     });
     assert!(terms.await.unwrap_err().contains("at most 500"));
+    // Who may not list users is told of none.
+    viewer.set(1, Arc::new(|_: &str, _: &[Value]| false));
+    let users = asked(&page, move |live| live.list_users(&list)).await;
+    assert_eq!(users, Ok(None));
 }
 
 /// The term writes of an extension's own hierarchical taxonomy over its

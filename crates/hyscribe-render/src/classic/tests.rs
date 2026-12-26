@@ -140,6 +140,7 @@ impl Site for Fixture {
 mod archive_tags;
 mod comment_tags;
 mod header_tags;
+mod plugin_tags;
 
 fn post(id: u64, post_type: &str) -> Post {
     Post {
@@ -261,6 +262,17 @@ fn conditionals_take_their_arguments() {
         ..Request::default()
     };
     assert!(is(&site, &front, "is_front_page", &[]));
+    for (name, json) in [("wp_is_json_request", true), ("$is_IE", false)] {
+        let agent = crate::site::Agent { json, ie: !json };
+        let asking = Request {
+            agent,
+            ..Request::default()
+        };
+        assert!(is(&site, &asking, name, &[]), "{name}");
+        assert!(!is(&site, &front, name, &[]), "{name}");
+        let given = conditional(&site, &asking, name, &[text("a")]);
+        assert_eq!(given, Err(Unserved), "{name}");
+    }
     assert!(!is(&site, &page, "is_front_page", &[]));
     assert!(is(&site, &page, "is_privacy_policy", &[]));
     assert!(!is(&site, &Request::default(), "is_privacy_policy", &[]));
@@ -2375,6 +2387,8 @@ impl Site for Shelf {
             (8, "_thumbnail_id") => Some(b"6".to_vec()),
             (9, "_wp_page_template") => Some(b"wide.php".to_vec()),
             (16 | 17, "_wp_attached_file") => Some(format!("2026/11/i{post}.png").into_bytes()),
+            (23, "_wp_attachment_metadata") => Some(b"a:0:{}".to_vec()),
+            (24, "_wp_attachment_metadata") => Some(b"a:1:{s:5:\"width\";i:5;}".to_vec()),
             _ => None,
         }
     }

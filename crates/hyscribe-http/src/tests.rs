@@ -6641,3 +6641,22 @@ async fn an_order_of_none_is_the_default_one() {
         assert_eq!(order, PostQuery::default().order, "{pairs:?}");
     }
 }
+
+/// A block theme without a `front-page` template hands `frontpage_template`
+/// no file, and the page is its next template's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_frontpage_template_filter_sees_what_the_block_theme_has() {
+    use hyscribe_phpser::Value;
+    let site = fixture_site(None).await;
+    let recorder = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+    let page = hyscribe_model::hooks::within(Some(dispatch), request(&site, "GET", "/"));
+    assert_eq!(page.await.status, StatusCode::OK);
+    let fired = recorder.fired();
+    let given: Vec<&Value> = fired
+        .iter()
+        .filter(|(hook, _, _)| hook == "frontpage_template")
+        .map(|(_, value, _)| value)
+        .collect();
+    assert_eq!(given, [&Value::String(Vec::new())]);
+}

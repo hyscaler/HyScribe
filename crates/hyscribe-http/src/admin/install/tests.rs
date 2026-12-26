@@ -2755,8 +2755,7 @@ async fn a_deletion_that_cannot_be_made_says_why() {
 }
 
 /// A theme's deletion that cannot be made says why, and the Ajax answer
-/// names what the user may not
-/// do.
+/// names what the user may not do.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_theme_deletion_that_cannot_be_made_says_why() {
     let _saves = SAVES.lock().await;

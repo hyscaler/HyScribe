@@ -1734,6 +1734,15 @@ fn the_registrations_kept_are_bounded() {
     let most = most - 10_000 - "zone".len();
     assert!(zones(most + 1).is_none());
     assert!(zones(most).is_some());
+    // A request of a type that can be kept no more serves no route of it.
+    let ticket = |base: &str| {
+        let args = format!(
+            r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}","supports":["title"]}}"#
+        );
+        posts_site(vec![post_type("ext_many", &args)], &[], false)
+    };
+    let route = |base: &str| format!("/?rest_route=/wp/v2/{base}");
+    assert_eq!(get(&ticket("many-33"), "visitor", &route("many-33")).0, 404);
 }
 
 /// A type under another namespace is not served on `wp/v2`.

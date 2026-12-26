@@ -67,4 +67,15 @@ fn a_route_of_no_type_is_not_served_by_any_endpoint() {
         }
     }
     assert!(checked >= 8, "{checked}");
+    // A save of such a route is planned for none, and its arguments' own
+    // status is not exempted from validation by a post that is not found.
+    let planned = crate::posts::write::planned_save(&context, &params, |save| {
+        crate::posts::write::Write::Save(Box::new(save))
+    });
+    assert_eq!(planned.unwrap_err().data, refused);
+    let args = crate::posts::args::save(Kind::Post);
+    let checked = args.iter().filter(|arg| arg.validate).count();
+    assert!(checked > 0);
+    let kept = crate::posts::write::status_args(&context, &params, args);
+    assert_eq!(kept.iter().filter(|arg| arg.validate).count(), checked);
 }

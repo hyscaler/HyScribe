@@ -687,26 +687,29 @@ impl Extensions for Answering {
         Box::pin(async { Ok(()) })
     }
 
-    fn post_types<'a>(
+    fn registrations<'a>(
         &'a self,
         _: &'a mut Write<'_>,
-    ) -> Pin<Box<dyn Future<Output = PostTypes> + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Registrations> + 'a>> {
         self.0
             .lock()
             .unwrap()
-            .push(("post_types".into(), Vec::new()));
+            .push(("registrations".into(), Vec::new()));
         Box::pin(async {
             let supports = Value::Array(vec![(
                 Key::String(b"supports".to_vec()),
                 Value::Bool(false),
             )]);
-            vec![
-                (
-                    "ext_ticket".into(),
-                    PostType::registered("ext_ticket", &supports),
-                ),
-                ("ext_refused".into(), Err(Error::Unported("refused"))),
-            ]
+            Registrations {
+                args: vec![("ext_ticket".into(), supports.clone())],
+                types: vec![
+                    (
+                        "ext_ticket".into(),
+                        PostType::registered("ext_ticket", &supports),
+                    ),
+                    ("ext_refused".into(), Err(Error::Unported("refused"))),
+                ],
+            }
         })
     }
 
@@ -863,11 +866,11 @@ impl Extensions for Recurring {
         self.0.fire(write, hook, args)
     }
 
-    fn post_types<'a>(
+    fn registrations<'a>(
         &'a self,
         write: &'a mut Write<'_>,
-    ) -> Pin<Box<dyn Future<Output = PostTypes> + 'a>> {
-        self.0.post_types(write)
+    ) -> Pin<Box<dyn Future<Output = Registrations> + 'a>> {
+        self.0.registrations(write)
     }
 
     fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {

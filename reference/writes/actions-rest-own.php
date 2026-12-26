@@ -58,7 +58,38 @@ $own_write = function ( $status, $method, $route, $body = array(), $query = arra
 	);
 };
 
+// A ticket and an entry of a type on core's categories, 9812 and 9815 of
+// reference/rest/own-more.sql, scheduled for a time long past, the entry in
+// no category, and an event for each.
+$own_missed = function () {
+	global $wpdb;
+	require_once __DIR__ . '/plugins/hyscribe-test.php';
+	update_option( 'ext_screens', 'terms' );
+	hyscribe_test_screen_types();
+	$sql = file_get_contents( __DIR__ . '/own-more.sql' );
+	preg_match_all( '/^INSERT INTO `.*;$/m', $sql, $inserts );
+	foreach ( $inserts[0] as $insert ) {
+		$wpdb->query( $insert );
+	}
+	$wpdb->query( "UPDATE wp_posts SET post_status = 'future', post_date = '2026-01-01 10:00:00', post_date_gmt = '2026-01-01 10:00:00' WHERE ID IN (9812, 9815)" );
+	$wpdb->query( 'DELETE FROM wp_term_relationships WHERE object_id = 9815' );
+	foreach ( array( 9812, 9815 ) as $id ) {
+		wp_schedule_single_event( 1767261600, 'publish_future_post', array( $id ) );
+	}
+};
+
 return array(
+	// As wp-cron.php runs each: unscheduled, then its hook with no user.
+	'cron-own-publish'        => array(
+		'setup'  => $own_missed,
+		'action' => function () {
+			wp_set_current_user( 0 );
+			foreach ( array( 9812, 9815 ) as $id ) {
+				wp_unschedule_event( 1767261600, 'publish_future_post', array( $id ) );
+				do_action_ref_array( 'publish_future_post', array( $id ) );
+			}
+		},
+	),
 	'rest-own-create'         => $own_write(
 		'publish',
 		'POST',

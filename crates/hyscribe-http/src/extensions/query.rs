@@ -4,13 +4,12 @@
 //! served, read as `WP_Query::get_posts()` reads them for a list, a search
 //! of the post types named or a single post by `p`, and of the archives
 //! those of a category or a tag by ID, the lists of IDs, slugs and terms
-//! (`post__in` and the rest), a `tax_query` of term IDs and a `date_query`
-//! of time conditions. Every value is bound, and each list is bounded. A
+//! (`post__in` and the rest), a `tax_query` and a `date_query`. Every value is bound, and each list is bounded. A
 //! query naming any other variable, or one these cannot answer as PHP does,
 //! is not served.
 
 use hyscribe_model::{
-    MetaClause, MetaCompare, MetaQuery, OrderBy, PostQuery, StatusFilter, TermFilter,
+    Clause, Group, MetaClause, MetaCompare, MetaQuery, OrderBy, PostQuery, StatusFilter, TermFilter,
 };
 use hyscribe_phpser::{
     Key, Value, absint, is_empty_string, lookup, php_trim, stripslashes, urldecode,
@@ -18,6 +17,7 @@ use hyscribe_phpser::{
 use hyscribe_render::{order_by, search_count, search_terms};
 
 mod dates;
+pub(super) mod terms;
 
 /// The query variables served.
 const SERVED: [&str; 32] = [
@@ -124,6 +124,8 @@ pub(super) struct Asked {
     pub(super) query: PostQuery,
     pub(super) per_page: Option<u32>,
     pub(super) counted: bool,
+    /// The `tax_query`, its terms not looked up yet.
+    pub(super) tax: Option<Group<terms::Asked>>,
 }
 
 /// The query `args` asks for, the site's `posts_per_page`, `sticky_posts`
@@ -133,6 +135,7 @@ pub(super) fn wp_query(
     args: &Value,
     asker: &Asker,
     (per_page, sticky, hierarchy, start_of_week): (&[u8], &Value, &Value, i64),
+    registered: terms::Registered<'_>,
 ) -> Option<Asked> {
     let entries = args.as_array().unwrap_or_default();
     let served = |(key, _): &(Key, Value)| matches!(key, Key::String(key) if SERVED.iter().any(|s| s.as_bytes() == key));
@@ -206,15 +209,31 @@ pub(super) fn wp_query(
     if searching {
         relevance(&mut query, get("orderby"))?;
     }
-    dates::date_query(&mut query, get("date_query"), start_of_week)?;
+    query.dates = dates::date_query(get("date_query"), start_of_week)?;
     if let Some(id) = single {
         query.include = Some(vec![id]);
     }
     query.terms = archive(get("cat"), get("tag_id"), hierarchy)?;
     query.terms.extend(term_lists(entries)?);
-    query.terms.extend(tax_query(get("tax_query"), hierarchy)?);
-    let terms: usize = query.terms.iter().map(|filter| filter.terms.len()).sum();
-    if query.terms.len() > MAX_TERM_CLAUSES || terms > MAX_TERMS {
+    let mut tax = terms::tax_query(get("tax_query"), registered)?;
+    // `parse_tax_query()` puts the clauses of the other variables beside
+    // those of a `tax_query`, under its `relation`.
+    if let Some(tax) = tax.as_mut().filter(|tax| tax.any) {
+        let listed = std::mem::take(&mut query.terms).into_iter();
+        let listed = listed.map(|filter| Clause::One(terms::Asked::listed(filter)));
+        tax.clauses.extend(listed);
+    }
+    let held: usize = query.terms.iter().map(|filter| filter.terms.len()).sum();
+    let clauses = query.terms.len() + tax.as_ref().map_or(0, terms::count);
+    if clauses > MAX_TERM_CLAUSES || held > MAX_TERMS {
+        return None;
+    }
+    let mut top = tax.iter().flat_map(|tax| &tax.clauses);
+    let archives: Vec<bool> = std::iter::from_fn(|| top.next().map(archive_of))
+        .flatten()
+        .collect();
+    // An archive of a taxonomy reads every type the taxonomy is of.
+    if archives.contains(&true) && get("post_type").is_none_or(Value::is_empty) {
         return None;
     }
     // A category, a tag or another term of its own (`IN`) makes the query an
@@ -225,6 +244,7 @@ pub(super) fn wp_query(
         && !searching
         && page <= 1
         && !truthy("ignore_sticky_posts")
+        && archives.is_empty()
         && query.terms.iter().all(|filter| filter.exclude);
     let stickies = sticky.as_array().unwrap_or_default();
     if stuck && !stickies.is_empty() {
@@ -243,7 +263,17 @@ pub(super) fn wp_query(
         query,
         per_page,
         counted: !truthy("no_found_rows"),
+        tax,
     })
+}
+
+/// [`terms::Asked::archive`] of a clause at the top of a `tax_query`; a
+/// nested query makes no archive.
+fn archive_of(clause: &Clause<terms::Asked>) -> Option<bool> {
+    match clause {
+        Clause::One(asked) => asked.archive(),
+        Clause::Group(_) => None,
+    }
 }
 
 /// `p`, the post a query is for, none for no post: a number above 0 makes the
@@ -281,10 +311,10 @@ fn single_post(entries: &[(Key, Value)]) -> Option<Option<u64>> {
 
 /// `s` as `parse_search()` reads it, which `search()` is for: the search
 /// terms, the whole search for the relevance order and the word count;
-/// whether the query is a search. A search with no `post_type` reads any
-/// post type, which an extension names, so it is not served; a value that is
-/// no scalar or is over 1600 bytes is an empty search, as `parse_query()`
-/// makes it.
+/// whether the query is a search. A search with no `post_type` reads every
+/// type, which the call names (`calls::query`), so here it is not served; a
+/// value that is no scalar or is over 1600 bytes is an empty search, as
+/// `parse_query()` makes it.
 fn search(query: &mut PostQuery, entries: &[(Key, Value)], logged_in: bool) -> Option<bool> {
     let Some(asked) = lookup(entries, "s").filter(|asked| **asked != Value::Null) else {
         return Some(false);
@@ -469,79 +499,6 @@ fn term_lists(entries: &[(Key, Value)]) -> Option<Vec<TermFilter>> {
         }
     }
     Some(clauses)
-}
-
-/// `tax_query` as `WP_Tax_Query` reads it: clauses of a `taxonomy` and
-/// `terms` by `term_id`, all of which a post must meet, `IN` or `NOT IN`.
-/// A category's terms bring their children unless `include_children` is
-/// false. `NOT IN` is served for categories and tags, whose taxonomies
-/// always exist; another taxonomy `IN`, which finds nothing where it is not
-/// registered. A nested query, `relation` `OR` of several clauses, another
-/// `field` or `operator` and a taxonomy left out are not served.
-fn tax_query(asked: Option<&Value>, hierarchy: &Value) -> Option<Vec<TermFilter>> {
-    let Some(entries) = asked.filter(|asked| !asked.is_empty()) else {
-        return Some(Vec::new());
-    };
-    let Value::Array(entries) = entries else {
-        return None;
-    };
-    let clauses: Vec<&[(Key, Value)]> = entries
-        .iter()
-        .filter(|(key, _)| !matches!(key, Key::String(name) if name == b"relation"))
-        .map(|(_, clause)| clause.as_array())
-        .collect::<Option<_>>()?;
-    let any = lookup(entries, "relation")
-        .is_some_and(|relation| relation.to_php_string().eq_ignore_ascii_case(b"or"));
-    if clauses.len() > MAX_TERM_CLAUSES || (any && clauses.len() > 1) {
-        return None;
-    }
-    let mut filters = Vec::new();
-    for clause in clauses {
-        let get = |name| lookup(clause, name);
-        let Some(Value::String(taxonomy)) = get("taxonomy") else {
-            return None;
-        };
-        let taxonomy = String::from_utf8(taxonomy.clone()).ok()?;
-        let field = get("field").map(Value::to_php_string);
-        let exclude = match get("operator").map(Value::to_php_string).as_deref() {
-            None | Some(b"IN") => false,
-            Some(b"NOT IN") => true,
-            Some(_) => return None,
-        };
-        let known = ["category", "post_tag"].contains(&taxonomy.as_str());
-        if field.is_some_and(|field| field != b"term_id") || exclude && !known {
-            return None;
-        }
-        let ids = match get("terms")? {
-            Value::Array(terms) if terms.len() <= hyscribe_ext::MAX_QUERY_LIST => {
-                terms.iter().map(|(_, term)| term.to_int()).collect()
-            }
-            Value::Array(_) | Value::Null => return None,
-            term => vec![term.to_int()],
-        };
-        let terms: Vec<u64> = ids
-            .into_iter()
-            .map(u64::try_from)
-            .collect::<Result<_, _>>()
-            .ok()?;
-        if terms.is_empty() || terms.contains(&0) {
-            return None;
-        }
-        // Hierarchical taxonomies bring the children, which only a
-        // category's known hierarchy gives.
-        let children = get("include_children").is_none_or(|children| !children.is_empty());
-        let terms = match (taxonomy.as_str(), children) {
-            ("category", true) => crate::query::with_children(hierarchy, terms),
-            (_, true) if !known => return None,
-            _ => terms,
-        };
-        filters.push(TermFilter {
-            taxonomy,
-            terms,
-            exclude,
-        });
-    }
-    Some(filters)
 }
 
 /// `parse_tax_query()`'s clauses of `cat`, its categories by ID with their

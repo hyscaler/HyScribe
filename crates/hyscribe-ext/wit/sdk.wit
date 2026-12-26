@@ -44,7 +44,7 @@
 /// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`, and
 /// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
-/// `remove-post-type-support`. Its
+/// `remove-post-type-support`, and `widgets.register-form`. Its
 /// manifest also names host patterns in `[http] hosts`, `[http]
 /// redirect_hosts` and `[comments] client`. An addition to this version is a
 /// function in an interface below and a line of the host's linker.
@@ -1136,9 +1136,20 @@ interface widgets {
     /// `widget_name`) and the stored instance as JSON, and answers the
     /// bytes the widget prints. The `id_base` must be one of the manifest's
     /// `[widgets] registers`, at most 64 of `a-z`, `0-9`, `_` and `-`, and
-    /// not one of core's; at most 16 widgets an extension. Widgets are saved
-    /// and edited by the Widgets screen, which this does not serve.
+    /// not one of core's; at most 16 widgets an extension. The Widgets screen
+    /// lists and saves one with a form (`register-form`).
     register: func(id-base: string, name: string, class-name: string, description: string, render: u32) -> result<_, sdk-error>;
+
+    /// The `form( $instance )` and `update( $new_instance, $old_instance )`
+    /// of a widget this extension registered (0.10), in `init` and once a
+    /// widget. The first callback is handed the instance's number as text
+    /// (`__i__` for a widget to add) and the instance as JSON, and answers
+    /// the bytes the form prints, its fields named
+    /// `widget-<id_base>[<number>][<field>]`. The second is handed the two
+    /// instances as JSON, the new one as sent, and answers the one to keep
+    /// as JSON, or `false` to keep the old one. Both run for a user who may
+    /// edit the theme's options, past the screen's nonce.
+    register-form: func(id-base: string, form: u32, update: u32) -> result<_, sdk-error>;
 }
 
 /// A plugin's own page templates (0.9): the files of its package that the

@@ -546,6 +546,7 @@ fn core_filter(
 }
 
 fn chain(state: &mut State, hook: String) -> Result<(u64, Vec<Link>), SdkError> {
+    within(MAX_NAME, "a hook name", &[&hook])?;
     if state.grants.is_sensitive(&hook) {
         state.grants.hook(&hook, true).map_err(denied)?;
     }
@@ -570,9 +571,16 @@ fn chain(state: &mut State, hook: String) -> Result<(u64, Vec<Link>), SdkError> 
             }
         }
     }
+    // Kept once a call however often it is asked for, and only with steps to run.
+    let known = |chain: &&Chain| chain.hook == hook && chain.steps == steps;
+    if let Some(chain) = state.chains.iter().find(known) {
+        return Ok((chain.token, links));
+    }
     state.next_token += 1;
     let token = state.next_token;
-    state.chains.push(Chain { token, hook, steps });
+    if !steps.is_empty() {
+        state.chains.push(Chain { token, hook, steps });
+    }
     Ok((token, links))
 }
 
@@ -590,6 +598,24 @@ fn run_step(
     crossed(&args.into_iter().next().unwrap_or_default())
 }
 
+/// The options and transients `init` reads, each kept once with its value for
+/// as long as the extension is loaded.
+const MAX_INIT_READS: usize = 1024;
+
+fn keep_read(state: &mut State, name: &str, read: InitRead) -> Result<(), SdkError> {
+    within(MAX_NAME, "the name of what init reads", &[name])?;
+    if state.init_reads.contains(&read) {
+        return Ok(());
+    }
+    if state.init_reads.len() >= MAX_INIT_READS {
+        return Err(SdkError::Invalid(format!(
+            "init reads at most {MAX_INIT_READS} options and transients"
+        )));
+    }
+    state.init_reads.push(read);
+    Ok(())
+}
+
 /// `get_option( $name )`; in `init`, from the site the extension loads
 /// on, the read kept so a change to the option loads it again, or none
 /// where it loads on no site.
@@ -601,8 +627,11 @@ fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError>
             let site = state.init_site.as_ref();
             let value = site.map(|site| site.get_option(name)).transpose();
             let value = value.map_err(failed)?.flatten();
-            let read = InitRead::Option(name.to_string(), value.clone());
-            state.init_reads.push(read);
+            keep_read(
+                state,
+                name,
+                InitRead::Option(name.to_string(), value.clone()),
+            )?;
             value
         }
     };
@@ -719,8 +748,8 @@ fn get_transient(
         .get_transient(&name, site)
         .map_err(failed)?;
     if matches!(state.phase, Phase::Init) {
-        let read = InitRead::Transient(name, site, value.clone());
-        state.init_reads.push(read);
+        let read = InitRead::Transient(name.clone(), site, value.clone());
+        keep_read(state, &name, read)?;
     }
     value.as_ref().map(crossed).transpose()
 }
@@ -1509,7 +1538,10 @@ fn extension_statuses(shared: &Shared, args: &Value) -> Result<(), SdkError> {
 
 fn query(state: &State, args: &str) -> Result<Found, SdkError> {
     let (site, shared, _) = state.live()?;
-    let args = json(args)?;
+    let mut args = json(args)?;
+    if let Value::Array(entries) = &mut args {
+        name_searched(state, site, entries)?;
+    }
     extension_statuses(&shared, &args)?;
     for post_type in post_types(&args)? {
         state.readable(site, &post_type)?;
@@ -1525,6 +1557,29 @@ fn query(state: &State, args: &str) -> Result<Found, SdkError> {
         .posts
         .retain(|post| state.readable(site, &post.post_type).is_ok());
     Ok(found)
+}
+
+/// Names the post types of a search that names none, `any` in PHP: those not
+/// left out of searches, of them the ones the extension may read, as
+/// `get_post_types()` lists them to it.
+fn name_searched(
+    state: &State,
+    site: &Arc<dyn Site>,
+    entries: &mut Vec<(Key, Value)>,
+) -> Result<(), SdkError> {
+    let given = |name| lookup(entries, name).is_some_and(|value| *value != Value::Null);
+    if !given("s") || given("post_type") {
+        return Ok(());
+    }
+    let searched = Key::String(b"exclude_from_search".to_vec());
+    let filter = Value::Array(vec![(searched, Value::Bool(false))]);
+    let call = ContextCall::Get("get_post_types".into(), vec![filter]);
+    let readable = |post_type: &str| state.readable(site, post_type).is_ok();
+    let types = site.context(&call, &readable).map_err(failed)?;
+    let kind = Key::String(b"post_type".to_vec());
+    entries.retain(|(key, _)| *key != kind);
+    entries.push((kind, types));
+    Ok(())
 }
 
 /// The query variables that take a list of IDs, slugs or terms.
@@ -1555,31 +1610,48 @@ fn query_lists(args: &[(Key, Value)]) -> Result<(), SdkError> {
     for name in QUERY_LISTS {
         lookup(args, name).map_or(Ok(()), |list| long(name, list))?;
     }
-    let Some(clauses) = lookup(args, "tax_query") else {
+    lookup(args, "tax_query").map_or(Ok(()), |clauses| {
+        each_clause(clauses, &mut |clause| {
+            long("tax_query", &Value::Array(clause.to_vec()))?;
+            let terms = lookup(clause, "terms");
+            terms.map_or(Ok(()), |terms| {
+                long("the terms of a tax_query clause", terms)
+            })
+        })
+    })
+}
+
+/// A check of the entries of one list of `tax_query` clauses.
+type ClauseCheck<'a> = &'a mut dyn FnMut(&[(Key, Value)]) -> Result<(), SdkError>;
+
+/// `check` of `clauses` and of each query and clause nested in it.
+fn each_clause(clauses: &Value, check: ClauseCheck<'_>) -> Result<(), SdkError> {
+    let Value::Array(entries) = clauses else {
         return Ok(());
     };
-    long("tax_query", clauses)?;
-    for (_, clause) in clauses.as_array().unwrap_or_default() {
-        let terms = lookup(clause.as_array().unwrap_or_default(), "terms");
-        terms.map_or(Ok(()), |terms| {
-            long("the terms of a tax_query clause", terms)
-        })?;
+    check(entries)?;
+    for (_, entry) in entries {
+        each_clause(entry, check)?;
     }
     Ok(())
 }
 
-/// The taxonomies a `tax_query` names, which the manifest lets the
-/// extension read.
+/// The taxonomies a `tax_query` names at any depth, which the manifest lets
+/// the extension read; a clause of terms names its own.
 fn query_taxonomies(state: &State, args: &[(Key, Value)]) -> Result<(), SdkError> {
-    let clauses = lookup(args, "tax_query").and_then(Value::as_array);
-    for (_, clause) in clauses.unwrap_or_default() {
-        let taxonomy = lookup(clause.as_array().unwrap_or_default(), "taxonomy");
-        if let Some(Value::String(taxonomy)) = taxonomy {
+    let Some(clauses) = lookup(args, "tax_query") else {
+        return Ok(());
+    };
+    each_clause(clauses, &mut |clause| match lookup(clause, "taxonomy") {
+        Some(Value::String(taxonomy)) => {
             let taxonomy = String::from_utf8_lossy(taxonomy);
-            state.grants.read_taxonomy(&taxonomy).map_err(denied)?;
+            state.grants.read_taxonomy(&taxonomy).map_err(denied)
         }
-    }
-    Ok(())
+        None if lookup(clause, "terms").is_none() => Ok(()),
+        _ => Err(SdkError::Invalid(
+            "a tax_query clause names its taxonomy".into(),
+        )),
+    })
 }
 
 fn get_post(state: &State, id: u64) -> Result<Option<Post>, SdkError> {
@@ -1620,6 +1692,16 @@ fn bounded(url: &str) -> Result<(), SdkError> {
     match url.len() > MAX_URL {
         true => Err(SdkError::Invalid("a URL is at most 8 KiB".into())),
         false => Ok(()),
+    }
+}
+
+/// The address `add_query_arg()` or `remove_query_arg()` changes by `keys`
+/// keys: each key walks the whole address, so both are bounded.
+fn query_address(keys: usize, uri: Vec<u8>) -> Result<Vec<u8>, SdkError> {
+    listed(keys, "the keys of a query")?;
+    match uri.len() > MAX_URL {
+        true => Err(SdkError::Invalid("a URL is at most 8 KiB".into())),
+        false => Ok(uri),
     }
 }
 
@@ -1787,7 +1869,25 @@ fn register_widget(
         class_name,
         description,
         render,
+        form: None,
     });
+    Ok(())
+}
+
+/// `widgets.register-form`: the form of a widget the extension registered.
+fn register_widget_form(
+    state: &mut State,
+    (id_base, form, update): (String, u32, u32),
+) -> Result<(), SdkError> {
+    if !state.admit(|grants| grants.widget(&id_base))? {
+        return state.dropped();
+    }
+    let widgets = &mut state.registering()?.widgets;
+    let widget = widgets.iter_mut().find(|w| w.id_base == id_base);
+    let widget = widget.filter(|widget| widget.form.is_none());
+    let widget = widget
+        .ok_or_else(|| SdkError::Invalid(format!("{id_base} is no widget still without a form")))?;
+    widget.form = Some((form, update));
     Ok(())
 }
 
@@ -3447,6 +3547,31 @@ fn sited<T>(state: &State, register: impl FnOnce() -> Result<T, SdkError>) -> Re
     )))
 }
 
+/// The most a request keeps of an extension's calls about scripts and styles
+/// (inline code, localized data, handles), and the least one call counts as.
+const MAX_ASSET_CODE: usize = 2 << 20;
+const ASSET_CALL: usize = 1 << 10;
+
+/// Counts `texts`, which the page or screen keeps until it is printed.
+fn asset_code(state: &State, texts: &[&str]) -> Result<(), SdkError> {
+    let size = texts.iter().map(|text| text.len()).sum::<usize>();
+    let size = size.max(ASSET_CALL);
+    let held = state.asset_code.load(Ordering::Relaxed);
+    if held.saturating_add(size) > MAX_ASSET_CODE {
+        return Err(SdkError::Invalid(format!(
+            "a request takes at most {MAX_ASSET_CODE} bytes of script and style calls, each counted as at least {ASSET_CALL}"
+        )));
+    }
+    state.asset_code.store(held + size, Ordering::Relaxed);
+    Ok(())
+}
+
+/// The request's site, for a call about scripts and styles of `texts`.
+fn asset_site<'s>(state: &'s State, texts: &[&str]) -> Result<&'s Arc<dyn Site>, SdkError> {
+    let site = state.site()?;
+    asset_code(state, texts).map(|()| site)
+}
+
 /// Whether the refusal of a list is the first, which the log says once.
 fn first_refusal(capped: &mut bool) -> bool {
     !std::mem::replace(capped, true)
@@ -4286,6 +4411,11 @@ type ModuleArgs = (
 /// falls back to it).
 fn register_module(state: &State, args: ModuleArgs) -> Result<(), SdkError> {
     let (id, src, deps, version, in_footer, fetchpriority) = args;
+    let named = deps.iter().map(|(dep, _)| dep.as_str());
+    let texts: Vec<&str> = named
+        .chain([id.as_str(), &src, version.as_deref().unwrap_or_default()])
+        .collect();
+    asset_code(state, &texts)?;
     if id.is_empty() || id.starts_with("@wordpress/") {
         return Err(SdkError::Invalid(format!(
             "{id} is not an id an extension registers a script module under"
@@ -4913,6 +5043,7 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
         // `add_query_arg( $args, $uri )`: each key's value, or none to
         // remove it, as an object or a list of pairs.
         ("add_query_arg", [Value::Array(pairs), uri]) => {
+            let uri = query_address(pairs.len(), text(uri)?)?;
             let pairs: Vec<(Vec<u8>, Option<Vec<u8>>)> = pairs
                 .iter()
                 .map(|(key, value)| {
@@ -4928,12 +5059,13 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
                 .iter()
                 .map(|(key, value)| (key.as_slice(), value.as_deref()))
                 .collect();
-            Ok(Value::String(add_query_arg(&pairs, &text(uri)?)))
+            Ok(Value::String(add_query_arg(&pairs, &uri)))
         }
         ("remove_query_arg", [Value::Array(keys), uri]) => {
+            let uri = query_address(keys.len(), text(uri)?)?;
             let keys: Vec<Vec<u8>> = keys.iter().map(|(_, key)| key.to_php_string()).collect();
             let keys: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
-            Ok(Value::String(remove_query_arg(&keys, &text(uri)?)))
+            Ok(Value::String(remove_query_arg(&keys, &uri)))
         }
         // `check_admin_referer()`'s nonce is its argument's alone.
         ("check_admin_referer", [action, arg]) => {
@@ -5057,17 +5189,19 @@ fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, Sdk
 
 /// What an author archive shows of a user, which `[users] profiles` grants,
 /// and when the user registered, which a list of users tells as well.
-const PROFILE: [&[u8]; 5] = [
+const PROFILE: [&[u8]; 7] = [
     b"display_name",
     b"user_nicename",
     b"user_url",
     b"user_registered",
+    b"nicename",
+    b"url",
     b"registered",
 ];
 
 /// The other columns of `wp_users` and their short names, which need
 /// `[users] logins`; the site serves only the sign in name of them.
-const COLUMNS: [&[u8]; 13] = [
+const COLUMNS: [&[u8]; 11] = [
     b"ID",
     b"user_login",
     b"user_pass",
@@ -5076,9 +5210,7 @@ const COLUMNS: [&[u8]; 13] = [
     b"user_status",
     b"login",
     b"pass",
-    b"nicename",
     b"email",
-    b"url",
     b"activation_key",
     b"status",
 ];
@@ -5130,7 +5262,7 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
         "get_author_posts_url" | "count_user_posts" | "get_users" => {
             state.grants.users(false).map_err(denied)
         }
-        "get_the_author_meta" => {
+        "get_the_author_meta" | "the_author_meta" => {
             let field = args.first().map(Value::to_php_string).unwrap_or_default();
             if PROFILE.contains(&field.as_slice()) {
                 state.grants.users(false)
@@ -5465,7 +5597,7 @@ fn record_boxes(state: &mut State, events: Vec<BoxEvent>) -> Result<(), SdkError
         return Ok(());
     }
     if matches!(state.phase, Phase::Init) {
-        let registered = state.registering()?;
+        let registered = &mut state.registered;
         let held = registered.meta_box_events.iter();
         let ids: std::collections::BTreeSet<&str> = held
             .chain(&events)
@@ -5916,6 +6048,13 @@ pub(crate) fn field_rows(registered: &Registrations, page: &str, section: &str) 
 
 /// An asset helper of SDK 0.8 on the request's site.
 fn asset_call(state: &State, call: AssetCall) -> Result<Value, SdkError> {
+    match &call {
+        AssetCall::Localize(handle, name, l10n) => asset_code(state, &[handle, name, l10n]),
+        AssetCall::Dequeue(_, handle) | AssetCall::Deregister(_, handle) => {
+            asset_code(state, &[handle])
+        }
+        AssetCall::Is(_, handle, status) => asset_code(state, &[handle, status]),
+    }?;
     state.site()?.asset_call(&call).map_err(failed)
 }
 
@@ -6184,21 +6323,21 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 result_val(register_asset(state, asset(params)).map(|()| None))
             }),
             func_wrap "enqueue" => |cx: Cx<'_>, (kind, handle): (AssetKind, String)| {
-                let site = cx.data().site();
+                let site = asset_site(cx.data(), &[&handle]);
                 answer(site.and_then(|site| site.enqueue(kind, &handle).map_err(failed)))
             },
             func_wrap "add-inline" => |cx: Cx<'_>, (kind, handle, data, before): (AssetKind, String, String, bool)| {
-                let site = cx.data().site();
+                let site = asset_site(cx.data(), &[&handle, &data]);
                 answer(site.and_then(|site| site.add_inline(kind, &handle, &data, before).map_err(failed)))
             },
         }),
         interface!(linker, "assets", 5, {
             func_wrap "add-data" => |cx: Cx<'_>, (kind, handle, key, value): (AssetKind, String, String, String)| {
-                let site = cx.data().site();
+                let site = asset_site(cx.data(), &[&handle, &key, &value]);
                 answer(site.and_then(|site| site.add_asset_data(kind, &handle, (&key, &value)).map_err(failed)))
             },
             func_wrap "set-script-translations" => |cx: Cx<'_>, (handle, domain, path): (String, String, Option<String>)| {
-                let site = cx.data().site();
+                let site = asset_site(cx.data(), &[&handle]);
                 answer(site.and_then(|site| site.set_script_translations(&handle, &domain, path.as_deref()).map_err(failed)))
             },
         }),
@@ -6219,7 +6358,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "assets", 8, {
             func_wrap "register-module" => |cx: Cx<'_>, args| answer(register_module(cx.data(), args)),
             func_wrap "enqueue-module" => |cx: Cx<'_>, (id,): (String,)| {
-                let site = cx.data().site();
+                let site = asset_site(cx.data(), &[&id]);
                 answer(site.and_then(|site| site.enqueue_script_module(&id).map_err(failed)))
             },
         }),
@@ -6504,6 +6643,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "widgets", 8, {
             func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_widget(cx.data_mut(), args)),
+        }),
+        interface!(linker, "widgets", 9, {
+            func_wrap "register-form" => |mut cx: Cx<'_>, args| answer(register_widget_form(cx.data_mut(), args)),
         }),
         interface!(linker, "plugin-templates", 8, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_page_template(cx.data_mut(), args)),

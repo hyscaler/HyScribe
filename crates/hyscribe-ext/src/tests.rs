@@ -412,6 +412,15 @@ impl Site for TestSite {
         if failing.is_some() {
             return Err(FAIL.into());
         }
+        // The types a search was given, a list.
+        let kinds = args
+            .as_array()
+            .and_then(|entries| lookup(entries, "post_type"));
+        if let (Some(_), Some(Value::Array(kinds))) = (args.get_str("s"), kinds) {
+            let kinds = kinds.iter().map(|(_, kind)| kind.to_php_string());
+            let kinds = kinds.collect::<Vec<_>>().join(&b' ');
+            return Err(format!("searched {}", String::from_utf8_lossy(&kinds)));
+        }
         let timing = args.as_array().and_then(|entries| lookup(entries, "time"));
         if timing.is_some() {
             let least = std::time::Duration::from_millis(1);
@@ -723,6 +732,17 @@ impl Site for TestSite {
                 let password = self.option("ext_copied_password").unwrap_or_default();
                 Value::Array(vec![(Key::String("post_password".into()), password)])
             }
+            // A search asks for the types not left out of searches.
+            ContextCall::Get(name, args)
+                if name == "get_post_types"
+                    && args
+                        .first()
+                        .and_then(|asked| asked.get_str("exclude_from_search"))
+                        == Some(&Value::Bool(false)) =>
+            {
+                let kinds = ["post", "secret"].into_iter().filter(|kind| readable(kind));
+                Value::Array(kinds.map(|kind| (Key::Int(0), text(kind))).collect())
+            }
             // A token's HMAC, as hex.
             ContextCall::Get(name, _) if name == "hmac_sha256_salt" => text(&"0a".repeat(32)),
             ContextCall::Get(name, _) if name == "get_the_excerpt" => {
@@ -753,6 +773,27 @@ impl Site for TestSite {
                 if matches!(name.as_str(), "taxonomy_exists" | "user_can") =>
             {
                 Value::Bool(true)
+            }
+            ContextCall::Get(name, args)
+                if matches!(name.as_str(), "get_the_author_meta" | "the_author_meta")
+                    && held(&self.nest).is_some() =>
+            {
+                let shared = held(&self.nest).as_ref().and_then(std::sync::Weak::upgrade);
+                let request = Request(shared.unwrap());
+                assert_eq!(request.filter("ext_chain", text("y"), &[]), text("y"));
+                let field = args.first().map(Value::to_php_string).unwrap_or_default();
+                let field = String::from_utf8_lossy(&field);
+                let id = args.get(1).cloned().unwrap_or(Value::Int(0));
+                let get_hook = format!("get_the_author_{field}");
+                let pair = [id.clone(), id.clone()];
+                let value = request.filter(&get_hook, text("bio"), &pair);
+                match name.as_str() {
+                    "the_author_meta" => {
+                        let hook = format!("the_author_{field}");
+                        request.filter(&hook, value, &[id])
+                    }
+                    _ => value,
+                }
             }
             ContextCall::Get(name, args) => {
                 fails(name)?;
@@ -1746,12 +1787,12 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "get_archives_link",
             "get_comment_date",
             "get_comment_time",
-            "get_the_author_description",
             "get_the_author_display_name",
             "get_the_author_user_description",
             "load-options-permalink.php",
             "load-toplevel_page_hyscribe-test-file",
             "login_enqueue_scripts",
+            "login_errors",
             "login_form",
             "login_form_bottom",
             "login_form_middle",
@@ -1763,14 +1804,17 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "publish_page",
             "publish_post",
             "register_form",
+            "resetpass_form",
             "sanitize_option_ext_title",
             "save_post",
             "script_loader_tag",
             "widget_custom_html_content",
             "widget_tag_cloud_args",
+            "wp_authenticate_user",
             "wp_get_attachment_metadata",
             "wp_get_custom_css",
             "wp_list_categories",
+            "wp_login_failed",
             "wp_mail",
             "wp_mail_charset",
             "wp_mail_content_type",
@@ -1959,12 +2003,16 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 path: "blocks/assets".into(),
                 render: None
             },
+            Block {
+                path: "blocks/data".into(),
+                render: None
+            },
         ]
     );
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         round(&request, "ext_late"),
-        [r#"Err(SdkError::Denied("registered in init only"))"#; 16].join(" ")
+        [r#"Err(SdkError::Denied("registered in init only"))"#; 17].join(" ")
     );
     Ok(())
 }
@@ -2175,6 +2223,15 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         "Ok(([1, 2], 3, 1))",
         "Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Denied("taxonomy secret_tax is not in the manifest's [taxonomies] read"))"#,
+        r#"Err(SdkError::Denied("taxonomy secret_tax is not in the manifest's [taxonomies] read"))"#,
+        r#"Err(SdkError::Invalid("the terms of a tax_query clause is at most 256 entries"))"#,
+        r#"Err(SdkError::Invalid("a tax_query clause names its taxonomy"))"#,
+        r#"Err(SdkError::Invalid("a tax_query clause names its taxonomy"))"#,
+        // A search of no post type names those the extension may read.
+        r#"Err(SdkError::Failed("searched post"))"#,
+        r#"Err(SdkError::Failed("searched post"))"#,
+        "Ok(([1, 2], 3, 1))",
+        "Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Failed("true"))"#,
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
@@ -2284,6 +2341,23 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
     assert!(logged.contains(&"data Script ext-app strategy defer".to_string()));
     let translations = r#"translations ext-app hyscribe-test Some("languages")"#;
     assert!(logged.contains(&translations.to_string()));
+    Ok(())
+}
+
+/// An extension's own errors do not stop it, so a request keeps the first 256;
+/// a fault that stops it is always kept.
+#[test]
+fn a_request_keeps_256_errors_of_extensions() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    for _ in 0..300 {
+        request.filter("ext_error", Value::Null, &[]);
+    }
+    assert_eq!(request.reports().len(), 256);
+    request.filter("ext_grow", Value::Int(32), &[]);
+    let reports = request.reports();
+    assert_eq!(reports.len(), 257);
+    assert_eq!(reports.last().map(|r| &r.fault), Some(&Fault::Memory));
     Ok(())
 }
 
@@ -4989,6 +5063,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         r#"Ok("get_the_author_meta(user_url,1)")"#,
         r#"Ok("get_the_author_meta(user_registered,1)")"#,
         r#"Ok("get_the_author_meta(registered,1)")"#,
+        r#"Ok("the_author_meta(url,1)")"#,
     ];
     let lists = [
         r#"Ok("get_author_posts_url(1)")"#,
@@ -5084,7 +5159,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     };
     without_profiles.database.read.remove("users");
     let expected = joined(vec![
-        vec![no_profiles.clone(); 12],
+        vec![no_profiles.clone(); 13],
         vec![unlisted("")],
         vec![no_profiles.clone(); 2],
         own_meta.to_vec(),
@@ -5439,7 +5514,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let hooks = r#"{"core/post-title":"after","core/post-content":"lastChild","hyscribe-test/card":"before","core/x":"sideways","core/y":"firstChild","core/z":"before","core/n":5,"7":"before"}"#;
     let card = format!(
-        r#"{{"name":"hyscribe-test/card","version":"2.0","style":"file:./a.css","viewScript":"shared-script","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
+        r#"{{"name":"hyscribe-test/card","version":"2.0","style":"file:./a.css","script":"file:./known.js","viewScript":"shared-script","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
     );
     let files = [
         ("blocks/card", card.as_str()),
@@ -5450,6 +5525,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let public = folder.path().join("public/blocks/card");
     std::fs::create_dir_all(&public).unwrap();
     std::fs::write(public.join("a.css"), "a{}").unwrap();
+    std::fs::write(public.join("known.js"), "").unwrap();
     // A second extension holds the same files: its types are the first's.
     let second = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     for (path, json) in files {
@@ -5459,6 +5535,21 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
             std::fs::write(at.join("block.json"), json).unwrap();
         }
     }
+    // A script whose `.asset.php` names a handle registered already (`ext-a`)
+    // is not registered again.
+    std::fs::write(
+        folder.path().join("blocks/card/known.asset.php"),
+        "<?php return array('handle' => 'ext-a');",
+    )
+    .unwrap();
+    // Registered after `card`, so `block_names()` keeps registration order.
+    let alpha = second.path().join("blocks/single");
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::write(
+        alpha.join("block.json"),
+        r#"{"name":"hyscribe-test/alpha"}"#,
+    )
+    .unwrap();
     // A file one byte over the cap is not read as a block type.
     let padding = " ".repeat(crate::extension::MAX_BLOCK_JSON as usize);
     std::fs::write(
@@ -5484,11 +5575,16 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let test_site = TestSite::new();
     let site: Arc<dyn Site> = test_site.clone();
     let request = Request::new(&host, &extensions, site);
+    assert_eq!(
+        request.block_names(),
+        ["hyscribe-test/card", "hyscribe-test/alpha"]
+    );
     // What the block's `block.json` names is registered once, on the first
     // ask, and the handles it enqueues are told again from then on.
     let assets = request.block_assets("hyscribe-test/card").unwrap();
     assert_eq!(assets.styles, ["hyscribe-test-card-style"]);
-    assert_eq!(assets.scripts, ["shared-script"]);
+    assert_eq!(assets.scripts, ["ext-a"]);
+    assert_eq!(assets.view_scripts, ["shared-script"]);
     assert!(assets.modules.is_empty());
     assert_eq!(request.block_assets("hyscribe-test/card"), Some(assets));
     let logged = test_site.logged();
@@ -5505,7 +5601,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     assert!(request.block_assets("core/paragraph").is_none());
     // A name another folder took, and one that is not a name, are no type.
     assert_eq!(extension.block_types.len(), 1);
-    assert_eq!(other.block_types.len(), 1);
+    assert_eq!(other.block_types.len(), 2);
     let found = request.block_type("hyscribe-test/card").unwrap();
     assert!(found.dynamic);
     assert_eq!(found.name, "hyscribe-test/card");
@@ -5911,5 +6007,42 @@ fn a_nested_fault_counts_once() -> Result<(), Fault> {
     let at = counted.as_ref().and_then(|faults| faults.first());
     assert_eq!(counted.as_ref().map(Vec::len), Some(1));
     assert_eq!(at.map(|counted| counted.kind), Some(Kind::Memory));
+    Ok(())
+}
+
+/// `get_the_author_{$field}` and `the_author_{$field}` run in a further
+/// instance when an extension reads an author's field inside its own
+/// callback, while other filters still skip the running extension.
+#[test]
+fn author_field_filters_run_while_the_extension_runs() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    nesting(&site, &request);
+    let mut vars = BTreeMap::new();
+    vars.insert("ext_reads".into(), "authors".into());
+    request.set_query_vars(vars);
+    let outside = request.filter(
+        "get_the_author_description",
+        text("bio"),
+        &[Value::Int(801), Value::Int(801)],
+    );
+    assert_eq!(outside, text("bio[get_the_author_description:801,801]"));
+    assert_eq!(request.0.nested_made(), 0);
+    request.action("template_redirect", &[]);
+    assert_eq!(request.0.nested_made(), 1);
+    let Some(Answer::Sent(200, _, body)) = request.answer() else {
+        panic!("expected reads_front response");
+    };
+    let body = String::from_utf8(body).unwrap();
+    assert!(
+        body.contains("bio=bio[get_the_author_description:801,801][the_author_description:801]\n"),
+        "{body}"
+    );
+    assert!(
+        body.contains("got=bio[get_the_author_description:801,801]\n"),
+        "{body}"
+    );
+    assert_eq!(request.reports(), Vec::new());
     Ok(())
 }

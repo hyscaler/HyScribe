@@ -12,9 +12,7 @@ use hyscribe_db::Write;
 use hyscribe_phpser::Value;
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 
-use super::{
-    Extensions, Files, PostTypes, Result, args, wp_clear_scheduled_hook, wp_schedule_single_event,
-};
+use super::{Files, OwnTypes, Result, args, wp_clear_scheduled_hook, wp_schedule_single_event};
 use crate::comments::{self, delete_comment};
 use crate::options::{Meta, delete_metadata};
 use crate::posts::trash::delete;
@@ -26,40 +24,15 @@ use crate::{Error, MYSQL, wp_timezone};
 
 const DAY: i64 = 86_400;
 
-/// The post types of the active extensions, asked for once a job meets a
-/// post of a type that is not core's.
-pub struct OwnTypes<'a> {
-    extensions: Option<&'a dyn Extensions>,
-    types: Option<PostTypes>,
-}
-
-impl<'a> OwnTypes<'a> {
-    /// Those `extensions` register.
-    pub fn of(extensions: Option<&'a dyn Extensions>) -> OwnTypes<'a> {
-        OwnTypes {
-            extensions,
-            types: None,
-        }
+/// The type `name` as an extension registers it in `own`, none for a core
+/// type; one nobody registers, or whose posts are not written, is refused.
+fn registered<'a>(own: &'a OwnTypes, name: &str) -> Result<Option<&'a PostType>> {
+    if is_core_type(name) {
+        return Ok(None);
     }
-
-    /// The type `name` as an extension registers it, none for a core type;
-    /// a type nobody registers, or whose posts are not written, is refused.
-    async fn get(&mut self, write: &mut Write<'_>, name: &str) -> Result<Option<&PostType>> {
-        if is_core_type(name) {
-            return Ok(None);
-        }
-        let types = match self.types.take() {
-            Some(types) => types,
-            None => match self.extensions {
-                Some(extensions) => extensions.post_types(write).await,
-                None => Vec::new(),
-            },
-        };
-        let types = self.types.insert(types);
-        match types.iter().find(|(own, _)| own == name) {
-            Some((_, Ok(own))) => Ok(Some(own)),
-            _ => Err(Error::Unported("a post type no active extension registers")),
-        }
+    match own.iter().find(|(own, _)| own == name) {
+        Some((_, Ok(own))) => Ok(Some(own)),
+        _ => Err(Error::Unported("a post type no active extension registers")),
     }
 }
 
@@ -70,7 +43,7 @@ pub async fn check_and_publish_future_post(
     write: &mut Write<'_>,
     ctx: &Context,
     id: u64,
-    own: &mut OwnTypes<'_>,
+    own: &OwnTypes,
 ) -> Result<()> {
     let Some(post) = write.post(id).await? else {
         return Ok(());
@@ -89,7 +62,7 @@ pub async fn check_and_publish_future_post(
         )
         .await;
     }
-    let own = own.get(write, &post.post_type).await?;
+    let own = registered(own, &post.post_type)?;
     wp_publish_post(write, ctx, id, own).await
 }
 
@@ -104,7 +77,7 @@ pub async fn wp_scheduled_delete(
     write: &mut Write<'_>,
     ctx: &Context,
     files: Option<&dyn Files>,
-    own: &mut OwnTypes<'_>,
+    own: &OwnTypes,
 ) -> Result<()> {
     let before = ctx.now - DAY * i64::from(ctx.constants.empty_trash_days);
     let any = Value::String(Vec::new());
@@ -118,7 +91,7 @@ pub async fn wp_scheduled_delete(
                 store.keep(deleted.map(AttachmentDeleted::files).unwrap_or_default());
             }
             Some(post) if post.status == "trash" => {
-                if let Ok(own) = own.get(write, &post.post_type).await {
+                if let Ok(own) = registered(own, &post.post_type) {
                     delete(write, ctx, (id, false), own).await?;
                 }
             }
@@ -154,11 +127,11 @@ pub async fn wp_scheduled_delete(
 pub async fn wp_delete_auto_drafts(
     write: &mut Write<'_>,
     ctx: &Context,
-    own: &mut OwnTypes<'_>,
+    own: &OwnTypes,
 ) -> Result<()> {
     for id in write.old_auto_draft_ids(ctx.now).await? {
         let post_type = write.post(id).await?.map(|post| post.post_type);
-        if let Ok(own) = own.get(write, &post_type.unwrap_or_default()).await {
+        if let Ok(own) = registered(own, &post_type.unwrap_or_default()) {
             delete(write, ctx, (id, true), own).await?;
         }
     }

@@ -48,7 +48,9 @@ fn an_extension_registers_a_widget_and_serves_it() -> Result<(), Fault> {
         id_base: "ext_widget".into(),
         name: "Ext Widget".into(),
         class_name: "widget_ext".into(),
+        description: "A widget of the test extension".into(),
     };
+    assert_eq!(request.widget_forms(), std::slice::from_ref(&class));
     assert_eq!(request.widget_type("ext_widget"), Some(class));
     assert_eq!(request.widget_type("search"), None);
     let printed = request.render_widget("ext_widget", arguments());
@@ -57,11 +59,30 @@ fn an_extension_registers_a_widget_and_serves_it() -> Result<(), Fault> {
     let expected = format!("<b class=\"ext-widget\">{wrappers}|{{\"title\":\"Hey\"}}</b>");
     assert_eq!(printed, Some(expected.into_bytes()));
     assert_eq!(request.render_widget("search", arguments()), None);
+    let title = |title: &str| {
+        let title = (Key::String(b"title".to_vec()), text(title));
+        Value::Array(vec![title])
+    };
+    let form = request.widget_form("ext_widget", "3", &title("a \"b\""));
+    let form = String::from_utf8(form.unwrap()).unwrap();
+    assert!(
+        form.contains("name=\"widget-ext_widget[3][title]\""),
+        "{form}"
+    );
+    assert!(form.contains("value=\"a &quot;b&quot;\""), "{form}");
+    let update = |new| request.update_widget("ext_widget", [title(new), title("Old")]);
+    let kept = update("<b>New</b>").unwrap();
+    assert_eq!(kept.get_str("title"), Some(&text("New")));
+    assert_eq!(kept.get_str("was"), Some(&text("Old")));
+    assert_eq!(update("refuse"), Some(Value::Bool(false)));
+    assert_eq!(request.widget_form("search", "3", &title("")), None);
+    assert_eq!(request.update_widget("search", arguments()), None);
     // A disabled extension serves no widget.
     extension
         .disabled
         .store(true, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(request.widget_type("ext_widget"), None);
+    assert_eq!(request.widget_forms(), []);
     assert_eq!(request.render_widget("ext_widget", arguments()), None);
     Ok(())
 }

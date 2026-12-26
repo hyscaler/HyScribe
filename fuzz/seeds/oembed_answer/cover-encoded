@@ -1,0 +1,1 @@
+<link rel="alternate" type="application/json+oembed" href="https://pages.example/json">ÿ{"type":"video","version":"1.0","title":"encoded","html":"<iframe width=\"500\" height=\"281\" src=\"https://player.example.test/e?q=a+b%26c&amp;r=%E2%9C%93&amp;s=\" frameborder=\"0\" allowfullscreen></iframe>"}

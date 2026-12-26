@@ -93,7 +93,7 @@ pub struct Grants {
     pub dynamic_hosts: bool,
     /// `[http] redirect_hosts`: the hosts it may send a visitor to, exact
     /// names or `*.` patterns of [`host_pattern`], over HTTPS only (SDK
-    /// 0.9, ADR 0034).
+    /// 0.10, ADR 0034).
     pub redirect_hosts: BTreeSet<String>,
     /// `[assets] remote_hosts`: the sites whose scripts and styles it may
     /// load on its visitors' pages, exact names or `*.` patterns, over
@@ -202,7 +202,7 @@ pub struct Grants {
     /// `[comments] client`: the commenter's IP address, which the comment
     /// filters `preprocess_comment` and `pre_comment_approved` are given
     /// only under this grant, as the request's own client grant is (SDK
-    /// 0.9, ADR 0034).
+    /// 0.10, ADR 0034).
     pub comment_client: bool,
     /// `[comments] status`: the status of a comment the acting user may
     /// moderate, `comments.set-status` (SDK 0.10, ADR 0034).
@@ -1023,12 +1023,13 @@ pub(crate) const API_KEYS_WORDS: &str =
 /// extension's refusal there is refused on the server by `hyscribe plugin
 /// grants <id> --refuse hooks.sensitive:<hook>`, so no manifest may require
 /// one, or an extension that faults could not be turned off from the server.
-pub(crate) const FORM_CHECKS: [&str; 5] = [
+pub(crate) const FORM_CHECKS: [&str; 6] = [
     "authenticate",
     "lostpassword_errors",
     "lostpassword_post",
     "pre_comment_on_post",
     "registration_errors",
+    "wp_authenticate_user",
 ];
 
 /// The hooks that change who is logged in, what they may do, what is
@@ -1047,6 +1048,7 @@ const SENSITIVE: &[&str] = &[
     "login_form_top",
     "login_head",
     "login_enqueue_scripts",
+    "login_errors",
     "login_footer",
     "lostpassword_errors",
     "lostpassword_form",
@@ -1075,6 +1077,7 @@ const SENSITIVE: &[&str] = &[
     "rest_pre_serve_request",
     "rest_request_after_callbacks",
     "rest_request_before_callbacks",
+    "resetpass_form",
     "retrieve_password_key",
     "set_auth_cookie",
     "set_logged_in_cookie",
@@ -1083,11 +1086,13 @@ const SENSITIVE: &[&str] = &[
     "user_registration_email",
     "user_request_action_confirmed_message",
     "user_request_key_expiration",
+    "wp_authenticate_user",
     "wp_check_filetype_and_ext",
     "wp_handle_upload",
     "wp_insert_post_data",
     "wp_kses_allowed_html",
     "wp_kses_force_legacy_parser",
+    "wp_login_failed",
     "wp_mail",
     "wp_mail_charset",
     "wp_mail_content_type",
@@ -1103,9 +1108,10 @@ const SENSITIVE: &[&str] = &[
 /// ([`Grants::made_sensitive`]).
 const MADE_SENSITIVE: [(&str, &[&str]); 2] =
     [("0.9", &MADE_SENSITIVE_9), ("0.10", &MADE_SENSITIVE_10)];
-const MADE_SENSITIVE_10: [&str; 14] = [
+const MADE_SENSITIVE_10: [&str; 18] = [
     "customize_changeset_save_data",
     "login_enqueue_scripts",
+    "login_errors",
     "login_form",
     "login_form_bottom",
     "login_form_middle",
@@ -1115,9 +1121,12 @@ const MADE_SENSITIVE_10: [&str; 14] = [
     "pre_comment_approved",
     "pre_comment_on_post",
     "register_form",
+    "resetpass_form",
     "script_loader_tag",
     "update_custom_css_data",
+    "wp_authenticate_user",
     "wp_check_filetype_and_ext",
+    "wp_login_failed",
 ];
 const MADE_SENSITIVE_9: [&str; 9] = [
     "heartbeat_received",
@@ -2544,7 +2553,6 @@ impl Grants {
     /// The user meta `key`: a profile's under `profiles`, its own under
     /// `[users] meta`, never a session, a password or a role.
     pub(crate) fn user_meta(&self, key: &str) -> Result<(), String> {
-        plain_key(key)?;
         allow(!secret_user_meta(key), || {
             format!("{key} is user meta no extension reads")
         })?;

@@ -480,6 +480,21 @@ async fn failures_before_the_statement() {
     let spent = Unanswered::Failed("the test's statement budget is spent".into());
     assert_eq!(write.extension(&count, BOUNDS).await, Err(spent.clone()));
     assert_eq!(write.extension(&count, BOUNDS).await, Err(spent));
+    let later = Instant::now() + Duration::from_secs(1);
+    let failed = write
+        .count_query_posts_by(&PostQuery::default(), later)
+        .await;
+    assert_eq!(
+        failed.unwrap_err().0,
+        "the test's statement budget is spent"
+    );
+    drop(write);
+    let mut write = writer.begin().await.unwrap();
+    write.fail_after(0);
+    let spent = write
+        .count_query_posts_by(&PostQuery::default(), later)
+        .await;
+    assert_eq!(spent.unwrap_err().0, "the test's statement budget is spent");
     drop(write);
     let mut write = writer.begin().await.unwrap();
     let id: u64 = sqlx::query_scalar("SELECT CONNECTION_ID()")
@@ -492,6 +507,13 @@ async fn failures_before_the_statement() {
         .unwrap();
     let gone = write.extension(&count, BOUNDS).await;
     assert!(matches!(gone, Err(Unanswered::Failed(_))), "{gone:?}");
+    let later = Instant::now() + Duration::from_secs(1);
+    assert!(
+        write
+            .count_query_posts_by(&PostQuery::default(), later)
+            .await
+            .is_err()
+    );
     drop(write);
     let db = Db::connect(&fixture_config()).await.unwrap();
     let read = checked("SELECT ID FROM wp_posts ORDER BY ID LIMIT 2", &[]);
@@ -1389,6 +1411,12 @@ async fn an_extension_s_post_query_runs_in_the_time_left() {
     let _one = ONE_AT_A_TIME.lock().await;
     let db = Db::connect(&fixture_config()).await.unwrap();
     let writer = writer().await;
+    assert!(count(None).is_err());
+    let malformed = sqlx::query("SELECT NULL AS found")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(count(Some(&Record::of(&malformed))).is_err());
     let query = PostQuery {
         post_types: vec!["post".into(), "page".into()],
         limit: 1,

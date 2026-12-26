@@ -576,17 +576,18 @@ impl hyscribe_write::cron::Extensions for Registering {
         Box::pin(async { Ok(()) })
     }
 
-    fn post_types<'a>(
+    fn registrations<'a>(
         &'a self,
         _: &'a mut Write<'_>,
-    ) -> std::pin::Pin<Box<dyn Future<Output = hyscribe_write::cron::PostTypes> + 'a>> {
-        let own = crate::admin::saves::tests::types::registered().into_iter();
-        let own = own.map(|own| {
-            let taken = crate::extensions::write_type(&own);
-            (own.name, taken)
+    ) -> std::pin::Pin<Box<dyn Future<Output = hyscribe_write::cron::Registrations> + 'a>> {
+        let own = crate::admin::saves::tests::types::registered();
+        let types = own.iter().map(|own| {
+            let taken = crate::extensions::write_type(own);
+            (own.name.clone(), taken)
         });
-        let own = own.collect();
-        Box::pin(async { own })
+        let types = types.collect();
+        let args = own.into_iter().map(|own| (own.name, own.args)).collect();
+        Box::pin(async { hyscribe_write::cron::Registrations { args, types } })
     }
 
     fn settle(&self, _: bool) -> std::pin::Pin<Box<dyn Future<Output = ()> + '_>> {
@@ -603,7 +604,7 @@ async fn the_cron_s_jobs_write_an_extension_s_posts_as_php() {
     let writer = &writer().await;
     let jobs = [
         (
-            "cron-own-publish",
+            "cron-own-publish-due",
             ("future", Job::PublishFuturePost),
             "UPDATE wp_posts SET post_date = '2026-01-01 10:00:00', \
              post_date_gmt = '2026-01-01 10:00:00' WHERE ID = 970",

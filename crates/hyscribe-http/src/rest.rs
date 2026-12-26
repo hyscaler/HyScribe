@@ -105,9 +105,14 @@ fn with_read_headers(args: &[Value], reads: &dyn Fn(&str) -> bool) -> Vec<Value>
 impl Routes<'_> {
     /// The extensions' callbacks run as `user`, with their capabilities.
     fn act_as(&self, user: u64) {
-        let (site, handle, now) = (Arc::clone(&self.site), self.handle.clone(), self.now);
+        // The site holds the viewer, so what the viewer keeps must not hold the
+        // site: neither would ever be freed.
+        let (site, handle, now) = (Arc::downgrade(&self.site), self.handle.clone(), self.now);
         let can = move |cap: &str, args: &[Value]| {
-            crate::extensions::user_can((&site, handle.clone(), now), user, (cap, args))
+            let on = |site: Arc<Site>| {
+                crate::extensions::user_can((&site, handle.clone(), now), user, (cap, args))
+            };
+            site.upgrade().is_some_and(on)
         };
         self.running.viewer.set(user, Arc::new(can));
         let token = if user == 0 { &[][..] } else { &self.token[..] };
@@ -448,6 +453,7 @@ fn answer(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respon
         uri: request_uri(&asked.uri),
         ..Default::default()
     };
+    let _ended = running.theme.ended();
     running.theme.begin_request((shared, &request), None);
     let response = reply(shared, asked, now, handle);
     running.theme.end_request();

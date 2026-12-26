@@ -587,7 +587,7 @@ return array(
 	),
 	// The cron's jobs over tickets: one whose time has passed is published,
 	// and one a long time in the trash deleted.
-	'cron-own-publish'             => array(
+	'cron-own-publish-due'         => array(
 		'setup'  => function () use ( $posts_admin_own_future ) {
 			global $wpdb;
 			$posts_admin_own_future();

@@ -12,6 +12,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string, remove_query_arg, urlencode};
 
 use super::{Block, Context, align_link_classes, comment_author, comments_open, wp_login_url};
 use crate::formatting::{expand, within};
+use crate::pages::{named, put, text_of};
 use crate::site::LoggedIn;
 
 const REQUIRED: &str = " <span class=\"required\">*</span>";
@@ -86,31 +87,9 @@ fn text(text: impl AsRef<[u8]>) -> Value {
     Value::String(text.as_ref().to_vec())
 }
 
-/// An array of named values.
-fn named(entries: Vec<(&str, Value)>) -> Vec<(Key, Value)> {
-    let key = |name: &str| Key::String(name.as_bytes().to_vec());
-    entries
-        .into_iter()
-        .map(|(name, value)| (key(name), value))
-        .collect()
-}
-
-/// `$array[ $name ] = $value`.
-fn put(entries: &mut Vec<(Key, Value)>, name: &str, value: Value) {
-    let key = Key::String(name.as_bytes().to_vec());
-    match entries.iter_mut().find(|(known, _)| *known == key) {
-        Some((_, slot)) => *slot = value,
-        None => entries.push((key, value)),
-    }
-}
-
 /// The string `$args[ $name ]` holds.
 fn arg(args: &[(Key, Value)], name: &str) -> String {
-    let key = Key::String(name.as_bytes().to_vec());
-    let found = args.iter().find(|(known, _)| *known == key);
-    found.map_or_else(String::new, |(_, value)| {
-        String::from_utf8_lossy(&value.to_php_string()).into_owned()
-    })
+    String::from_utf8_lossy(&text_of(args, name)).into_owned()
 }
 
 /// `sprintf()` of `%s`, `%N$s` and `%%`; `template` as it is where it repeats

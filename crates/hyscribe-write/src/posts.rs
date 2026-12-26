@@ -241,8 +241,13 @@ impl Kind {
             | Kind::UserRequest
             | Kind::Navigation
             | Kind::Attachment
-            | Kind::CustomCss
-            | Kind::Registered(_) => &[],
+            | Kind::CustomCss => &[],
+            Kind::Registered(traits) => match traits.core_terms {
+                (true, true) => &["category", "post_tag"],
+                (true, false) => &["category"],
+                (false, true) => &["post_tag"],
+                (false, false) => &[],
+            },
         }
     }
 }
@@ -316,7 +321,7 @@ async fn update(
     change: &dyn Fn(&mut PostArgs),
     registered: Option<&PostType>,
 ) -> Result<u64> {
-    let args = update_args(write, ctx, id, change).await?;
+    let args = update_args(write, ctx, id, change, registered).await?;
     let mut prepared = prepare(write, ctx, args, None, registered).await?;
     prepared.filter(write);
     let (id, kind, update) = store(write, ctx, prepared, (&[], true)).await?;
@@ -338,7 +343,7 @@ pub async fn wp_update_post_quietly(
     registered: Option<&PostType>,
 ) -> Result<(u64, PostFields)> {
     let before = existing(write, id).await?;
-    let args = update_args(write, ctx, id, change).await?;
+    let args = update_args(write, ctx, id, change, registered).await?;
     let mut prepared = prepare(write, ctx, args, None, registered).await?;
     prepared.filter(write);
     let (id, ..) = store(write, ctx, prepared, (&[], false)).await?;
@@ -352,9 +357,14 @@ async fn update_args(
     ctx: &Context,
     id: u64,
     change: &dyn Fn(&mut PostArgs),
+    registered: Option<&PostType>,
 ) -> Result<PostArgs> {
     let post = existing(write, id).await?;
-    let category = if post.post_type == "post" {
+    let categorised = match registered {
+        Some(own) => own.traits.core_terms.0,
+        None => post.post_type == "post",
+    };
+    let category = if categorised {
         let terms = write.object_terms(id, "category").await?;
         terms.into_iter().map(|(term, _)| term).collect()
     } else {
@@ -446,20 +456,42 @@ pub async fn get_default_post_to_edit(
     ctx: &Context,
     post_type: &str,
 ) -> Result<u64> {
-    let args = PostArgs {
-        title: b"Auto Draft".to_vec(),
-        status: "auto-draft".into(),
-        post_type: post_type.into(),
-        ..PostArgs::default()
-    };
-    let id = wp_insert_post(write, ctx, args).await?;
+    let id = wp_insert_post(write, ctx, auto_draft(post_type)).await?;
     let format = write.option_value("default_post_format").await?;
     if post_type == "post" && format.is_some_and(|format| truthy(&format)) {
         return Err(Error::Unported("a default post format"));
     }
-    let hook = "wp_scheduled_auto_draft_delete";
-    cron::schedule_unless_scheduled(write, ctx.now, "daily", hook).await?;
+    schedule_auto_draft_delete(write, ctx).await?;
     Ok(id)
+}
+
+/// [`get_default_post_to_edit`] of a type an extension registered.
+async fn default_registered_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    post_type: &PostType,
+) -> Result<u64> {
+    let args = auto_draft(post_type.name());
+    let prepared = wp_insert_post_data(write, ctx, args, post_type).await?;
+    let (id, _) = wp_insert_registered_post(write, ctx, prepared, &[]).await?;
+    schedule_auto_draft_delete(write, ctx).await?;
+    Ok(id)
+}
+
+/// The post `get_default_post_to_edit()` inserts.
+fn auto_draft(post_type: &str) -> PostArgs {
+    PostArgs {
+        title: b"Auto Draft".to_vec(),
+        status: "auto-draft".into(),
+        post_type: post_type.into(),
+        ..PostArgs::default()
+    }
+}
+
+/// The daily deletion of old auto-drafts, scheduled unless it is.
+async fn schedule_auto_draft_delete(write: &mut Write<'_>, ctx: &Context) -> Result<()> {
+    let hook = "wp_scheduled_auto_draft_delete";
+    cron::schedule_unless_scheduled(write, ctx.now, "daily", hook).await
 }
 
 /// `current_time( 'mysql' )`.
@@ -569,6 +601,8 @@ pub async fn custom_css_post_lookup(
 pub enum Edited<'a> {
     /// `post-new.php` of a post type: a new auto-draft.
     New(&'a str),
+    /// `post-new.php` of a post type an extension registered.
+    NewOf(&'a PostType),
     /// `post.php?action=edit` of a post.
     Existing(u64),
 }
@@ -588,6 +622,7 @@ pub async fn block_editor_view(
     // The theme pattern cache transient PHP also writes is skipped.
     let id = match edited {
         Edited::New(post_type) => get_default_post_to_edit(write, ctx, post_type).await?,
+        Edited::NewOf(post_type) => default_registered_post(write, ctx, post_type).await?,
         Edited::Existing(id) => id,
     };
     let styles = match theme {
@@ -655,8 +690,8 @@ pub(crate) fn is_core_type(name: &str) -> bool {
     Kind::of(name).is_ok()
 }
 
-/// `wp_publish_post( $post )`, which cron's `publish_future_post` runs, of a
-/// post of a type `registered` describes where an extension registered it.
+/// `wp_publish_post( $post )`, which cron's `publish_future_post` runs, the
+/// post's type `registered` where an extension registered it.
 pub async fn wp_publish_post(
     write: &mut Write<'_>,
     ctx: &Context,
@@ -670,12 +705,13 @@ pub async fn wp_publish_post(
     if post.status == "publish" {
         return Ok(());
     }
-    // Of core's taxonomies only categories have a default term.
+    // Of the taxonomies ported, only categories have a default term.
     let kind = Kind::of_registered(&post.post_type, registered)?;
     if kind == Kind::Attachment {
         return Err(Error::Unported("publishing an attachment"));
     }
-    if kind == Kind::Post && write.object_terms(id, "category").await?.is_empty() {
+    let filed = kind.taxonomies().contains(&"category");
+    if filed && write.object_terms(id, "category").await?.is_empty() {
         let default = site::option_int(write, "default_category").await?;
         if default != 0 {
             let terms = TermList::List(&[TermRef::Id(default)]);
@@ -1019,7 +1055,7 @@ async fn store(
         write.set_post_name(id, &fields.name).await?;
         fired::clean_post_cache(write, id);
     }
-    if kind == Kind::Post {
+    if kind.taxonomies().contains(&"category") {
         fired::load(write, id).await?;
         let terms: Vec<TermRef<'_>> = category.iter().map(|&term| TermRef::Id(term)).collect();
         wp_set_post_categories(write, id, &terms, false).await?;

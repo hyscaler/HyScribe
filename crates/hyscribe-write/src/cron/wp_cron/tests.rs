@@ -490,13 +490,6 @@ impl crate::cron::Extensions for Settling {
         })
     }
 
-    fn post_types<'a>(
-        &'a self,
-        _: &'a mut Write<'_>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::cron::PostTypes> + 'a>> {
-        Box::pin(async { Vec::new() })
-    }
-
     fn settle(
         &self,
         committed: bool,

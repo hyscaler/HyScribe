@@ -14,6 +14,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+http = "1"
 hyscribe = { path = "../crates/hyscribe" }
 hyscribe-admin = { path = "../crates/hyscribe-admin" }
 hyscribe-auth = { path = "../crates/hyscribe-auth" }
@@ -29,6 +30,7 @@ hyscribe-rest = { path = "../crates/hyscribe-rest" }
 hyscribe-model = { path = "../crates/hyscribe-model" }
 hyscribe-registry = { path = "../crates/hyscribe-registry" }
 hyscribe-http = { path = "../crates/hyscribe-http" }
+hyscribe-fetch = { path = "../crates/hyscribe-fetch" }
 hyscribe-html = { path = "../crates/hyscribe-html" }
 hyscribe-image = { path = "../crates/hyscribe-image" }
 hyscribe-kses = { path = "../crates/hyscribe-kses" }
@@ -578,6 +580,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ext_asset_file"
+path = "fuzz_targets/ext_asset_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ext_sql_check"
 path = "fuzz_targets/ext_sql_check.rs"
 test = false
@@ -664,6 +673,83 @@ bench = false
 [[bin]]
 name = "api_keys"
 path = "fuzz_targets/api_keys.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "feed_reader"
+path = "fuzz_targets/feed_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oembed_answer"
+path = "fuzz_targets/oembed_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fetch_url"
+path = "fuzz_targets/fetch_url.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "customize_settings"
+path = "fuzz_targets/customize_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "customize_request"
+path = "fuzz_targets/customize_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rest_schema"
+path = "fuzz_targets/rest_schema.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "widget_form"
+path = "fuzz_targets/widget_form.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "admin_args"
+path = "fuzz_targets/admin_args.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "theme_headers"
+path = "fuzz_targets/theme_headers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "storage_endpoint"
+path = "fuzz_targets/storage_endpoint.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nav_menu_args"
+path = "fuzz_targets/nav_menu_args.rs"
 test = false
 doc = false
 bench = false

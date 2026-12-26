@@ -199,7 +199,7 @@ async fn missed_posts_are_published_and_early_events_moved_as_php_does() {
     let writer = &writer().await;
     let publish = async |conn: &mut Connection, id: u64| {
         act(writer, conn, &cron(), async |w, ctx| {
-            check_and_publish_future_post(w, ctx, id, &mut OwnTypes::of(None)).await
+            check_and_publish_future_post(w, ctx, id, &[]).await
         })
         .await
     };
@@ -226,11 +226,11 @@ async fn missed_posts_are_published_and_early_events_moved_as_php_does() {
 async fn posts_not_scheduled_are_left_alone() {
     rolled_back(async |w| {
         let ctx = cron();
-        check_and_publish_future_post(w, &ctx, MISSING, &mut OwnTypes::of(None))
+        check_and_publish_future_post(w, &ctx, MISSING, &[])
             .await
             .unwrap();
         // The sample page is published.
-        check_and_publish_future_post(w, &ctx, 2, &mut OwnTypes::of(None))
+        check_and_publish_future_post(w, &ctx, 2, &[])
             .await
             .unwrap();
         assert_eq!(w.post(2).await.unwrap().unwrap().status, "publish");
@@ -247,7 +247,7 @@ async fn the_trash_is_emptied_as_php_does() {
         async |conn| trash(writer, conn).await,
         async |conn, ()| {
             act(writer, conn, &cron(), async |w, ctx| {
-                wp_scheduled_delete(w, ctx, None, &mut OwnTypes::of(None)).await
+                wp_scheduled_delete(w, ctx, None, &[]).await
             })
             .await
         },
@@ -284,7 +284,7 @@ async fn old_auto_drafts_are_deleted_as_php_does() {
     };
     check("cron-auto-drafts", setup, async |conn, ()| {
         act(writer, conn, &cron(), async |w, ctx| {
-            wp_delete_auto_drafts(w, ctx, &mut OwnTypes::of(None)).await
+            wp_delete_auto_drafts(w, ctx, &[]).await
         })
         .await
     })
@@ -381,9 +381,9 @@ async fn each_job_stops_at_a_database_error() {
             }
         },
         async |w, ()| {
-            wp_scheduled_delete(w, &ctx, None, &mut OwnTypes::of(None)).await?;
+            wp_scheduled_delete(w, &ctx, None, &[]).await?;
             w.delete_expired_transients(ctx.now).await?;
-            wp_delete_auto_drafts(w, &ctx, &mut OwnTypes::of(None)).await?;
+            wp_delete_auto_drafts(w, &ctx, &[]).await?;
             wp_privacy_personal_data_cleanup_requests(w, &ctx).await
         },
     )
@@ -393,7 +393,7 @@ async fn each_job_stops_at_a_database_error() {
             let id = crate::posts::wp_insert_post(w, &admin(), future_post()).await;
             id.unwrap()
         },
-        async |w, id| check_and_publish_future_post(w, &ctx, id, &mut OwnTypes::of(None)).await,
+        async |w, id| check_and_publish_future_post(w, &ctx, id, &[]).await,
     )
     .await;
     fails_at_each_step(
@@ -480,7 +480,7 @@ async fn the_jobs_keep_to_php_s_ages() {
             now: 1_893_492_000,
             ..cron()
         };
-        check_and_publish_future_post(w, &at, id, &mut OwnTypes::of(None))
+        check_and_publish_future_post(w, &at, id, &[])
             .await
             .unwrap();
         assert_eq!(w.post(id).await.unwrap().unwrap().status, "publish");
@@ -498,9 +498,7 @@ async fn the_jobs_keep_to_php_s_ages() {
             update_metadata(w, Meta::Comment, 1, key, &time, &any)
                 .await
                 .unwrap();
-            wp_scheduled_delete(w, &ctx, None, &mut OwnTypes::of(None))
-                .await
-                .unwrap();
+            wp_scheduled_delete(w, &ctx, None, &[]).await.unwrap();
             assert_eq!(w.comment(1).await.unwrap().is_some(), kept);
         }
         // A request changed two hours ago stays pending; a day and more fails.
@@ -579,10 +577,10 @@ async fn an_expired_trashed_attachment_is_deleted_with_its_files() {
             .await
             .unwrap();
         // No store to take the files: the job stops, and its action rolls back.
-        let refused = wp_scheduled_delete(w, &ctx, None, &mut OwnTypes::of(None)).await;
+        let refused = wp_scheduled_delete(w, &ctx, None, &[]).await;
         assert!(matches!(refused, Err(Error::Unported(_))), "{refused:?}");
         let files = Recorded::default();
-        wp_scheduled_delete(w, &ctx, Some(&files), &mut OwnTypes::of(None))
+        wp_scheduled_delete(w, &ctx, Some(&files), &[])
             .await
             .unwrap();
         assert!(w.post(id).await.unwrap().is_none());
@@ -591,7 +589,7 @@ async fn an_expired_trashed_attachment_is_deleted_with_its_files() {
         assert_eq!(kept.last(), Some(&(b"2026/05/a.png".to_vec(), Vec::new())));
         // Another run has nothing left to delete.
         files.kept.lock().unwrap().clear();
-        wp_scheduled_delete(w, &ctx, Some(&files), &mut OwnTypes::of(None))
+        wp_scheduled_delete(w, &ctx, Some(&files), &[])
             .await
             .unwrap();
         assert!(files.kept.lock().unwrap().is_empty());
@@ -623,7 +621,7 @@ async fn an_attachment_whose_files_are_not_ported_stops_the_job() {
             .await
             .unwrap();
         let files = Recorded::default();
-        let stopped = wp_scheduled_delete(w, &ctx, Some(&files), &mut OwnTypes::of(None)).await;
+        let stopped = wp_scheduled_delete(w, &ctx, Some(&files), &[]).await;
         assert!(matches!(stopped, Err(Error::Unported(_))), "{stopped:?}");
         assert!(files.kept.lock().unwrap().is_empty());
     })

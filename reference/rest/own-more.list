@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The scheduled posts of an extension's type, and the writes of its type on
+# core's categories, which reference/rest/golden.sh records as own-more.tsv
+# over own-more.sql, the database put back after each write.
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Later","status":"future","date":"2036-01-02T03:04:05"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Later","status":"publish","date":"2036-01-02T03:04:05"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Past","status":"future","date":"2020-01-02T03:04:05"}
+POST	/?rest_route=/wp/v2/ext-tickets/9803	json,restore	{"status":"future","date":"2036-01-02T03:04:05"}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"date":"2036-01-02T03:04:05"}
+POST	/?rest_route=/wp/v2/ext-tickets/9812	json,restore	{"status":"publish"}
+POST	/?rest_route=/wp/v2/ext-tickets/9812	json,restore	{"date":"2037-01-02T03:04:05"}
+POST	/?rest_route=/wp/v2/ext-tickets/9812	json,restore	{"status":"draft"}
+POST	/?rest_route=/wp/v2/ext-tickets/9812	json,restore	{"title":"Still later"}
+DELETE	/?rest_route=/wp/v2/ext-tickets/9812	restore	
+DELETE	/?rest_route=/wp/v2/ext-tickets/9812&force=true	restore	
+GET	/?rest_route=/wp/v2/ext-tickets/9812&context=edit	
+GET	/?rest_route=/wp/v2/ext-tickets&status=future&context=edit	
+POST	/?rest_route=/wp/v2/ext_closed	json,restore	{"title":"Filed","status":"publish"}
+POST	/?rest_route=/wp/v2/ext_closed	json,restore	{"title":"Filed","status":"publish","categories":[1]}
+POST	/?rest_route=/wp/v2/ext_closed	json,restore	{"title":"Draft","categories":[1,9831]}
+POST	/?rest_route=/wp/v2/ext_closed	json,restore	{"title":"Wrong","categories":[999]}
+POST	/?rest_route=/wp/v2/ext_closed/9815	json,restore	{"categories":[]}
+POST	/?rest_route=/wp/v2/ext_closed/9815	json,restore	{"categories":[9831]}
+POST	/?rest_route=/wp/v2/ext_closed/9815	json,restore	{"title":"Renamed"}
+POST	/?rest_route=/wp/v2/ext_closed/9815	json,restore	{"status":"draft"}
+DELETE	/?rest_route=/wp/v2/ext_closed/9815	restore	
+DELETE	/?rest_route=/wp/v2/ext_closed/9815&force=true	restore	

@@ -34,6 +34,8 @@ exclude_re = [
     "hyscribe-render/src/site\\.rs:.*replace Site::viewer -> Viewer with Default::default",
     # render Site: a site without extensions registers no type or taxonomy, an empty list.
     "hyscribe-render/src/site\\.rs:.*replace Site::(post_types|taxonomies) -> &\\[crate::types::(PostType|Taxonomy)\\] with Vec::leak\\(Vec::new\\(\\)\\)",
+    # render Site: a site no Customizer preview changes has no previewed menu item, an empty list.
+    "hyscribe-render/src/site\\.rs:.*replace Site::previewed_items -> &\\[PreviewedItem\\] with Vec::leak\\(Vec::new\\(\\)\\)",
     # render Site: a site without extensions prints no script, an empty list.
     "hyscribe-render/src/site\\.rs:.*replace Site::extension_scripts -> Vec<u8> with vec!\\[\\]",
     # render Site: a site with no Additional CSS post answers an empty content, which is what `vec![]` gives.
@@ -45,6 +47,8 @@ exclude_re = [
     # An admin site without extensions adds no widgets or admin bar items.
     "hyscribe-admin/src/dashboard\\.rs:.*replace DashboardSite::extension_widgets -> Vec<ExtWidget> with vec!\\[\\]",
     "hyscribe-admin/src/admin_bar\\.rs:.*replace BarSite::extension_nodes -> Vec<ExtNode> with vec!\\[\\]",
+    # admin PageSite: a site without extensions has no styles of the editor alone, an empty list.
+    "hyscribe-admin/src/page\\.rs:.*replace PageSite::canvas_assets -> Vec<String> with vec!\\[\\]",
     # model Dispatch: a dispatcher whose extensions add no shortcode lists none.
     "hyscribe-model/src/hooks\\.rs:.*replace Dispatch::shortcode_tags -> Vec<String> with vec!\\[\\]",
     # theme-json Memo: a copy starts empty, which is what Default gives.

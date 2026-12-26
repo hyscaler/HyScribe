@@ -353,7 +353,7 @@ fn prepare(context: &Context, params: &Params, found: &Found) -> Response {
                 linked(format!("{route}/{}", post.id), about);
             }
             Found::Term(taxonomy, term) => {
-                let route = crate::terms::items_route_of(taxonomy);
+                let route = crate::terms::terms_route(taxonomy);
                 let about = format!("/wp/v2/taxonomies/{taxonomy}");
                 linked(format!("{route}/{}", term.id), about);
             }

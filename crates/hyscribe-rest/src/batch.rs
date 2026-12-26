@@ -142,7 +142,7 @@ fn parsed(context: &Context, request: &Value) -> Result<Sub, Halt> {
         .filter(|query| !Value::String(query.clone()).is_empty());
     let get = entries(query.map(|query| parse_str(&query)));
     let post = entries(request.get_str("body").cloned());
-    let own = || crate::posts::own_match(context, &method, &path);
+    let own = || crate::own_match(context, &method, &path);
     let Some(matched) = routes::match_request(&method, &path).or_else(own) else {
         let headers = entries(request.get_str("headers").cloned());
         let sent = (post, get, &headers[..]);
@@ -178,7 +178,8 @@ fn parsed(context: &Context, request: &Value) -> Result<Sub, Halt> {
         writing,
         checked,
     };
-    let batched = match crate::posts::like(matched.regex) {
+    let like = crate::posts::like(matched.regex).or_else(|| crate::terms::like(matched.regex));
+    let batched = match like {
         Some(like) => allows_batch(like, matched.endpoint),
         None => allows_batch(matched.regex, matched.endpoint),
     };

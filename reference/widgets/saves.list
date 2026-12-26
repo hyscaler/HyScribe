@@ -106,3 +106,9 @@ view-saves-gone	saves-gone	administrator	widgets.php	-	-	-
 view-saves-mods	saves-mods	administrator	widgets.php	-	-	-
 view-saves-bare	saves-bare	administrator	widgets.php	-	-	-
 view-form	saves-gone	administrator	widgets.php?editwidget=block-2&sidebar=old-sidebar&key=0	-	-	-
+# The links of the accessibility mode
+access-on	-	administrator	widgets.php?widgets-access=on	-	widgets-access	_wpnonce
+access-off	-	administrator	widgets.php?widgets-access=off	-	widgets-access	_wpnonce
+access-odd	-	administrator	widgets.php?widgets-access=x	-	widgets-access	_wpnonce
+access-bad-nonce	-	administrator	widgets.php?widgets-access=on	-	save-sidebar-widgets	_wpnonce
+access-editor	-	editor	widgets.php?widgets-access=on	-	widgets-access	_wpnonce

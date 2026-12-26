@@ -3271,7 +3271,10 @@ fn the_request_lists_what_the_running_extensions_registered() -> Result<(), Faul
     let request = loaded.request(&site);
     let own = request.taxonomies();
     assert!(!own.is_empty());
-    let named: Vec<_> = own.iter().map(|t| (t.name.clone(), t.args.clone())).collect();
+    let named: Vec<_> = own
+        .iter()
+        .map(|t| (t.name.clone(), t.args.clone()))
+        .collect();
     assert_eq!(Dispatch::taxonomies(&request), named);
     assert_eq!(request.post_meta_keys().len(), 1);
     assert_eq!(request.post_meta_keys(), extension.meta());
@@ -3279,7 +3282,10 @@ fn the_request_lists_what_the_running_extensions_registered() -> Result<(), Faul
     assert_eq!(upper, Some(text("ABC")));
     let valid = request.callback("ext", callback("Valid"), "validate", &[text("ok")]);
     assert_eq!(valid, Some(Value::Bool(true)));
-    assert_eq!(request.callback("none", callback("Upper"), "s", &[text("a")]), None);
+    assert_eq!(
+        request.callback("none", callback("Upper"), "s", &[text("a")]),
+        None
+    );
     extension.disabled.store(true, Ordering::Relaxed);
     assert!(request.taxonomies().is_empty());
     assert!(Dispatch::taxonomies(&request).is_empty());
@@ -5842,7 +5848,10 @@ fn a_meta_box_prints_up_to_the_most() -> Result<(), Fault> {
     assert!(ids.contains(&"ext_box_normal".to_string()), "{ids:?}");
     let printed = request.meta_box("ext_box_normal", 5).expect("a box");
     let printed = String::from_utf8_lossy(&printed).into_owned();
-    assert!(printed.starts_with("<p>Box ext_box_normal of post 5</p>"), "{printed}");
+    assert!(
+        printed.starts_with("<p>Box ext_box_normal of post 5</p>"),
+        "{printed}"
+    );
     assert_eq!(request.meta_box("ext_box_nobody", 5), None);
     // The most a callback prints, as the host bounds it.
     const MOST: usize = 256 << 10;
@@ -5851,12 +5860,20 @@ fn a_meta_box_prints_up_to_the_most() -> Result<(), Fault> {
     let kept = |size: usize| vec![Value::String(vec![b'a'; size])];
     let at = |request: &Request| request.meta_box("ext_box_normal", 6).map(|out| out.len());
     let mut size = MOST - printed.len() - 100;
-    test_site.meta.lock().unwrap().insert(key.clone(), kept(size));
+    test_site
+        .meta
+        .lock()
+        .unwrap()
+        .insert(key.clone(), kept(size));
     let small = at(&request).expect("within the most");
     assert!(small <= MOST, "{small}");
     // Exactly the most is printed, one byte past it is left out.
     size += MOST - small;
-    test_site.meta.lock().unwrap().insert(key.clone(), kept(size));
+    test_site
+        .meta
+        .lock()
+        .unwrap()
+        .insert(key.clone(), kept(size));
     assert_eq!(at(&request), Some(MOST));
     test_site.meta.lock().unwrap().insert(key, kept(size + 1));
     assert_eq!(at(&request), None);

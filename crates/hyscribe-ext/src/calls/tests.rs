@@ -3641,7 +3641,13 @@ fn a_setting_stored_as_an_option_is_the_extension_s_own() {
     // Only a setting of type option names an option: a setting of another
     // type, and a control with that type, are not checked against the options.
     let other = |kind, args: &str| (kind, "other_note".to_string(), args.to_string(), Vec::new());
-    assert!(customize(state, other(CustomizeKind::Setting, r#"{"type":"theme_mod"}"#)).is_ok());
+    assert!(
+        customize(
+            state,
+            other(CustomizeKind::Setting, r#"{"type":"theme_mod"}"#)
+        )
+        .is_ok()
+    );
     assert!(customize(state, other(CustomizeKind::Setting, "{}")).is_ok());
     assert!(customize(state, other(CustomizeKind::Control, r#"{"type":"option"}"#)).is_ok());
 }
@@ -5168,7 +5174,8 @@ fn help_is_refused_outside_a_load_action() {
 /// and a tab with no id or title, or one PHP reads as none, is dropped.
 #[test]
 fn help_is_bounded_and_drops_a_tab_with_no_id_or_title() {
-    let (store, request, _site) = live_over(crate::Grants::default(), crate::tests::TestSite::new());
+    let (store, request, _site) =
+        live_over(crate::Grants::default(), crate::tests::TestSite::new());
     let state = store.data();
     request.0.entered("load-tools_page_ext", true);
     request.loading_page(0);
@@ -5185,9 +5192,8 @@ fn help_is_bounded_and_drops_a_tab_with_no_id_or_title() {
     assert_eq!(set_help(state, None, Some("s".repeat(MAX_HELP + 1))), big);
     let (tabs, sidebar) = request.help();
     assert_eq!((tabs.len(), sidebar.len()), (1, MAX_HELP));
-    let add = |id: &str, title: &str| {
-        add_help_tab(state, (id.into(), title.into(), "C".into(), 10))
-    };
+    let add =
+        |id: &str, title: &str| add_help_tab(state, (id.into(), title.into(), "C".into(), 10));
     assert_eq!(add("b", &"t".repeat(MAX_TITLE)), Ok(()));
     assert_eq!(
         add("b", &"t".repeat(MAX_TITLE + 1)),

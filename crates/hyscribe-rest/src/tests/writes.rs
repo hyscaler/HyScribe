@@ -1491,6 +1491,35 @@ fn raw_content_gets_its_block_hooks() {
     );
 }
 
+/// Only posts, pages, patterns and menus go through the block hooks in the
+/// `edit` context (`rest_block_hooks_post_types`): an extension's post keeps
+/// its raw content and its `meta`.
+#[test]
+fn the_raw_content_of_an_extension_s_post_is_left_alone() {
+    let raw = r#"<!-- wp:core/template-part {"slug":"footer"} /-->"#;
+    let mut content = super::content::default_install_with("");
+    let ticket = content.posts.iter_mut().find(|post| post.id == 1).unwrap();
+    ticket.post_type = "ext_ticket".into();
+    ticket.content = raw.into();
+    let ignored = b"[\"core/x\"]".to_vec();
+    let ignored = (1, "_wp_ignored_hooked_blocks".into(), ignored);
+    content.postmeta.push(ignored);
+    let ticket = super::own_types::post_type(
+        "ext_ticket",
+        r#"{"public":true,"show_in_rest":true,"rest_base":"tickets","map_meta_cap":true,"supports":["title","editor","custom-fields"]}"#,
+    );
+    let site = super::Oracle {
+        registered: vec![ticket],
+        ..super::Oracle::over(Box::leak(Box::new(content)), false)
+    };
+    let target = "/wp/v2/tickets/1&context=edit&_fields=content.raw,meta";
+    let asked = Asked::new("administrator", "GET", target, "");
+    let served = on(&site, &asked, Outcome::Written(1)).1;
+    let body = hyscribe_phpser::json_decode(&served.body).unwrap();
+    assert_eq!(body.get_path(&["content", "raw"]), Some(&text(raw)));
+    assert_eq!(body.get_str("meta"), Some(&Value::Array(Vec::new())));
+}
+
 /// The `edit` context renders the content again, as
 /// `insert_hooked_blocks_into_rest_response()` does: a block's unique ID
 /// is the second one there, the first in the `view` context.

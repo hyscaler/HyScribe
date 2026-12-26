@@ -81,7 +81,7 @@ pub(crate) fn read(b: &[u8]) -> Option<Info> {
     if !b.starts_with(b"BM") {
         return None;
     }
-    let offset = usize::try_from(le::<4>(b, 10)?).ok()?;
+    let offset = le::<4>(b, 10)? as usize;
     let dib = le::<4>(b, 14)?;
     let (width, height, planes, bits, compression, used) = match dib {
         12 => (

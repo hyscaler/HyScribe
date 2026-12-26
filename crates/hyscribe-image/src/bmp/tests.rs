@@ -213,6 +213,20 @@ fn the_editor_makes_sizes_of_a_bmp_only() {
     let editor = Editor::load_for_sizes(&v5, "2026/11/V5.BMP", &limits, &NoHooks).unwrap();
     assert_eq!(editor.mime(), "image/bmp");
     assert_eq!(editor.generate_filename(None), "2026/11/V5-180x170.bmp");
+    // A JPEG made of a BMP takes the extension whether or not it has a folder.
+    let editor = Editor::load_for_sizes(&v3, "V3.BMP", &limits, &NoHooks).unwrap();
+    assert_eq!(editor.generate_filename(None), "V3-180x170.jpg");
+}
+
+/// A file too short to name its pixels' offset or its header's size is none,
+/// as is a palette longer than its bits hold.
+#[test]
+fn a_bmp_too_short_or_with_too_large_a_palette_is_none() {
+    assert!(read(b"BM").is_none());
+    assert!(read(&[b"BM".as_slice(), &[0; 11]].concat()).is_none());
+    assert!(read(&[b"BM".as_slice(), &[0; 12]].concat()).is_none());
+    assert!(palette(&[0; 64], 0, (1, 3), false).is_none());
+    assert_eq!(palette(&[0; 64], 0, (1, 2), false).unwrap().len(), 2);
 }
 
 /// `bytes` with `patches` written at their places.

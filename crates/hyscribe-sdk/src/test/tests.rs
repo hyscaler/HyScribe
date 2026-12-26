@@ -2152,7 +2152,9 @@ fn basics_are_the_host_s() {
     // A width that is no `u32` is none.
     for width in [-1, 4_294_967_296] {
         host.state(|state| {
-            state.values.insert("content_width".into(), Value::Int(width));
+            state
+                .values
+                .insert("content_width".into(), Value::Int(width));
         });
         assert_eq!(context::content_width(), Ok(None), "{width}");
     }

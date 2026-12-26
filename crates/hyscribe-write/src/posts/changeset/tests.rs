@@ -322,7 +322,11 @@ async fn an_option_is_stored_and_the_gmt_clock_is_a_date() {
 #[tokio::test]
 async fn database_errors_end_every_changeset_step() {
     crate::tests::fails_at_each_step(
-        async |w| insert(w, &admin(), "draft", (UUID, b"", b"{}")).await.unwrap(),
+        async |w| {
+            insert(w, &admin(), "draft", (UUID, b"", b"{}"))
+                .await
+                .unwrap()
+        },
         async |w, id| {
             stored(w, id).await?;
             update(w, &admin(), id, Some("publish"), (b"Title", b"{}")).await?;

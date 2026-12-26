@@ -32,13 +32,11 @@ pub fn shortlink(home: &[u8], front_page: Option<u64>, request: &Request) -> Opt
 /// `get_rest_url()` of `route`; with plain permalinks `route` goes in the
 /// query as given.
 pub fn rest_url(home: &[u8], links: &Permalinks, route: &str) -> Vec<u8> {
+    let route = if route.is_empty() { "/" } else { route };
     links
         .rest_url(&String::from_utf8_lossy(home), route)
         .map_or_else(
-            || {
-                let route = route.trim_start_matches('/').as_bytes();
-                [home, b"/index.php?rest_route=/", route].concat()
-            },
+            || [home, b"/index.php?rest_route=", route.as_bytes()].concat(),
             String::into_bytes,
         )
 }

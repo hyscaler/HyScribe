@@ -7,7 +7,7 @@
 //! registrations gave it, as `$_wp_post_type_features` and a taxonomy's
 //! `object_type` are not the type's; a taxonomy registered again is new.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use hyscribe_phpser::{Key, Value, json_encode, lookup};
@@ -37,9 +37,8 @@ pub(crate) type Filter<'a> = &'a dyn Fn(&str, Value, &[Value]) -> Value;
 pub(crate) struct Resolved {
     /// Everything registered that rewrite rules read, a name once.
     pub(crate) list: Vec<Rewritten>,
-    types: HashMap<String, usize>,
-    /// Each taxonomy's place and the extension that registered it last.
-    taxonomies: HashMap<String, (usize, usize)>,
+    /// The extension that registered each taxonomy last.
+    owners: BTreeMap<String, usize>,
     /// Core's taxonomies and the types linked to them, in the order linked.
     pub(crate) core_links: Vec<(String, String)>,
 }
@@ -182,7 +181,6 @@ impl Resolved {
                 *earlier = with_taxonomies(args, &all);
             }
             None => {
-                self.types.insert(name.to_string(), self.list.len());
                 let args = with_taxonomies(args, &core);
                 self.list.push(Rewritten::PostType(name.to_string(), args));
             }
@@ -191,27 +189,29 @@ impl Resolved {
 
     /// `register_taxonomy()`, by the extension at `ext`.
     fn taxonomy(&mut self, ext: usize, taxonomy: Taxonomy) {
-        let place = self.taxonomies.get(&taxonomy.name).map(|(at, _)| *at);
-        let at = place.unwrap_or(self.list.len());
-        self.taxonomies.insert(taxonomy.name.clone(), (at, ext));
-        match self.list.get_mut(at) {
-            Some(earlier) => *earlier = Rewritten::Taxonomy(taxonomy),
+        self.owners.insert(taxonomy.name.clone(), ext);
+        match self.taxonomy_mut(&taxonomy.name) {
+            Some(earlier) => *earlier = taxonomy,
             None => self.list.push(Rewritten::Taxonomy(taxonomy)),
         }
     }
 
     fn type_args_mut(&mut self, name: &str) -> Option<&mut Value> {
-        match self.list.get_mut(*self.types.get(name)?)? {
-            Rewritten::PostType(_, args) => Some(args),
-            _ => None,
-        }
+        self.list
+            .iter_mut()
+            .find_map(|registered| match registered {
+                Rewritten::PostType(own, args) if own == name => Some(args),
+                _ => None,
+            })
     }
 
     fn taxonomy_mut(&mut self, name: &str) -> Option<&mut Taxonomy> {
-        match self.list.get_mut(self.taxonomies.get(name)?.0)? {
-            Rewritten::Taxonomy(taxonomy) => Some(taxonomy),
-            _ => None,
-        }
+        self.list
+            .iter_mut()
+            .find_map(|registered| match registered {
+                Rewritten::Taxonomy(taxonomy) if taxonomy.name == name => Some(taxonomy),
+                _ => None,
+            })
     }
 
     /// The post types, with their arguments.
@@ -231,18 +231,14 @@ impl Resolved {
 
     /// The taxonomy `name` and the extension that registered it last.
     pub(crate) fn owned_taxonomy(&self, name: &str) -> Option<(usize, &Taxonomy)> {
-        let (at, ext) = *self.taxonomies.get(name)?;
-        match self.list.get(at)? {
-            Rewritten::Taxonomy(taxonomy) => Some((ext, taxonomy)),
-            _ => None,
-        }
+        let ext = *self.owners.get(name)?;
+        let taxonomy = self.taxonomies().find(|taxonomy| taxonomy.name == name);
+        taxonomy.map(|taxonomy| (ext, taxonomy))
     }
 
     /// The post type `name` as its posts' writes read it.
     pub(crate) fn own_type(&self, name: &str, statuses: Vec<OwnStatus>) -> Option<OwnType> {
-        let Rewritten::PostType(_, args) = self.list.get(*self.types.get(name)?)? else {
-            return None;
-        };
+        let (_, args) = self.post_types().find(|(own, _)| *own == name)?;
         let linked = self.taxonomies();
         let linked = linked.filter(|t| t.object_types.iter().any(|linked| linked == name));
         Some(OwnType {

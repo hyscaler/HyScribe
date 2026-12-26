@@ -55,6 +55,7 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Its name in the records.
     pub fn name(self) -> &'static str {
         match self {
             Kind::Trap => "trap",

@@ -176,6 +176,8 @@
  *   when it is `terms`, the tickets also have a hierarchical taxonomy with
  *   capabilities of its own (`ext_label`), one not in REST (`ext_hidden`)
  *   and meta in REST
+ *   when it is `classic`, `ext_record` is a type of the classic editor (no
+ *   REST items) with every box core prints and labels of its own
  * - comments of the type `ext_private` are left out of every comment query
  *   and comment feed, as WooCommerce leaves out its order notes (the
  *   manifest's `[comments] private_types`)
@@ -349,6 +351,32 @@ function hyscribe_test_screen_types() {
 		) {
 			register_post_meta( 'ext_ticket', $key, $args );
 		}
+	}
+	if ( 'classic' === get_option( 'ext_screens' ) ) {
+		register_post_type(
+			'ext_record',
+			array(
+				'labels'       => array(
+					'name'                  => 'Records',
+					'singular_name'         => 'Record',
+					'add_new_item'          => 'Add record',
+					'edit_item'             => 'Edit record',
+					'view_item'             => 'View record',
+					'attributes'            => 'Record place',
+					'parent_item_colon'     => 'Under:',
+					'featured_image'        => 'Record cover',
+					'set_featured_image'    => 'Set record cover',
+					'remove_featured_image' => 'Remove record cover',
+					'use_featured_image'    => 'Use as record cover',
+					'insert_into_item'      => 'Insert into record',
+					'uploaded_to_this_item' => 'Uploaded to this record',
+				),
+				'public'       => true,
+				'hierarchical' => true,
+				'supports'     => array( 'title', 'editor', 'author', 'thumbnail', 'excerpt', 'trackbacks', 'custom-fields', 'comments', 'revisions', 'page-attributes' ),
+				'taxonomies'   => array( 'category', 'post_tag' ),
+			)
+		);
 	}
 	if ( in_array( get_option( 'ext_screens' ), array( 'rest', 'terms' ), true ) ) {
 		register_post_type(
@@ -588,7 +616,7 @@ if ( get_option( 'ext_boxes' ) ) {
 			if ( 'post' === $type ) {
 				add_meta_box( 'ext_box_side', 'Ext <em>Side</em> Box', 'hyscribe_test_box', 'post', 'side', 'high' );
 			}
-			if ( in_array( $type, array( 'post', 'page' ), true ) ) {
+			if ( in_array( $type, array( 'post', 'page', 'ext_record' ), true ) ) {
 				add_meta_box( 'ext_box_normal', 'Ext Normal Box', 'hyscribe_test_box', $type, 'normal', '' );
 			}
 		},
@@ -597,10 +625,10 @@ if ( get_option( 'ext_boxes' ) ) {
 	add_action(
 		'add_meta_boxes',
 		function ( $type ) {
-			add_meta_box( 'ext_box_late', 'Ext Late Box', 'hyscribe_test_box', array( 'post', 'page' ), 'advanced', 'low' );
-			add_meta_box( 'ext_box_adv', 'Ext Advanced Box', 'hyscribe_test_box', array( 'post', 'page' ), 'advanced', 'default' );
-			add_meta_box( 'ext_box_gone', 'Gone', 'hyscribe_test_box', array( 'post', 'page' ), 'normal', '' );
-			remove_meta_box( 'ext_box_gone', array( 'post', 'page' ), 'normal' );
+			add_meta_box( 'ext_box_late', 'Ext Late Box', 'hyscribe_test_box', array( 'post', 'page', 'ext_record' ), 'advanced', 'low' );
+			add_meta_box( 'ext_box_adv', 'Ext Advanced Box', 'hyscribe_test_box', array( 'post', 'page', 'ext_record' ), 'advanced', 'default' );
+			add_meta_box( 'ext_box_gone', 'Gone', 'hyscribe_test_box', array( 'post', 'page', 'ext_record' ), 'normal', '' );
+			remove_meta_box( 'ext_box_gone', array( 'post', 'page', 'ext_record' ), 'normal' );
 			add_meta_box( 'ext_box_normal_core', 'Ext Core Box', 'hyscribe_test_box', $type, 'normal', 'core' );
 		}
 	);

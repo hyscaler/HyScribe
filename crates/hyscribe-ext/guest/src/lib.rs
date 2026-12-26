@@ -6828,6 +6828,15 @@ fn screen_types() -> Result<(), SdkError> {
     content::register_post_type("ext_closed", r#"{"public":true,"show_ui":false}"#)
 }
 
+/// A type of the classic editor: no REST items, every box core prints and
+/// labels of its own.
+fn record_type() -> Result<(), SdkError> {
+    content::register_post_type(
+        "ext_record",
+        r#"{"labels":{"name":"Records","singular_name":"Record","add_new_item":"Add record","edit_item":"Edit record","view_item":"View record","attributes":"Record place","parent_item_colon":"Under:","featured_image":"Record cover","set_featured_image":"Set record cover","remove_featured_image":"Remove record cover","use_featured_image":"Use as record cover","insert_into_item":"Insert into record","uploaded_to_this_item":"Uploaded to this record"},"public":true,"hierarchical":true,"supports":["title","editor","author","thumbnail","excerpt","trackbacks","custom-fields","comments","revisions","page-attributes"],"taxonomies":["category","post_tag"]}"#,
+    )
+}
+
 /// The same types with REST items: a lease whose capabilities map to no
 /// others, in a hierarchy, and a type of core's categories.
 fn rest_types() -> Result<(), SdkError> {
@@ -9312,7 +9321,7 @@ fn boxes_form(_: Vec<Value>) -> Answer {
 /// `add_meta_boxes` callbacks add.
 fn meta_boxes_init() -> Result<(), SdkError> {
     let posts = ["post".to_string()];
-    let both = ["post".to_string(), "page".to_string()];
+    let both = ["post".to_string(), "page".to_string(), "ext_record".to_string()];
     admin::add_meta_box("ext_box_side", "Ext <em>Side</em> Box", Cb::BoxPrint, &posts, ("side", "high"))?;
     admin::add_meta_box("ext_box_normal", "Ext Normal Box", Cb::BoxPrint, &both, ("normal", ""))?;
     // A box whose id core has, and one nobody granted.
@@ -9327,7 +9336,7 @@ fn meta_boxes_init() -> Result<(), SdkError> {
 /// `add_meta_boxes`: a box in the advanced context for both editors, and one
 /// that is taken down again, which only its own can be.
 fn boxes_add(args: Vec<Value>) -> Answer {
-    let both = ["post".to_string(), "page".to_string()];
+    let both = ["post".to_string(), "page".to_string(), "ext_record".to_string()];
     admin::add_meta_box("ext_box_late", "Ext Late Box", Cb::BoxPrint, &both, ("advanced", "low")).map_err(why)?;
     admin::add_meta_box("ext_box_adv", "Ext Advanced Box", Cb::BoxPrint, &both, ("advanced", "default")).map_err(why)?;
     admin::add_meta_box("ext_box_gone", "Gone", Cb::BoxPrint, &both, ("normal", "")).map_err(why)?;
@@ -10047,6 +10056,10 @@ impl Plugin for Guest {
         match options::get("ext_screens") {
             Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,
             Ok(Some(Value::Text(state))) if state == "terms" => rest_terms().map_err(why)?,
+            Ok(Some(Value::Text(state))) if state == "classic" => {
+                record_type().map_err(why)?;
+                screen_types().map_err(why)?;
+            }
             Ok(Some(_)) => screen_types().map_err(why)?,
             _ => {}
         }

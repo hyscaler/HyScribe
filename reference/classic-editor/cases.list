@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The requests of reference/classic-editor/golden.sh, one a line:
+#   case<TAB>role<TAB>options<TAB>SQL<TAB>method<TAB>target<TAB>body
+# The options (comma separated, name=value) and the SQL (- for none) are set
+# over the default install and content.sql. %nonce:<action>% is user 1's
+# nonce, and {name} the text of the line `@name<TAB>text`. A page is kept
+# from its screen options to the end of its content, a case named page-*
+# whole, one with mobile in its name asked from a phone, a case named save-* with the rows it leaves (rows.sql).
+# Pages.
+page-new-record	administrator	ext_screens=classic	-	GET	post-new.php?post_type=ext_record	-
+page-record	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit	-
+page-product	administrator	ext_catalog=1	-	GET	post.php?post=1011&action=edit	-
+page-locked	administrator	ext_screens=classic	INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1001, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':2')); UPDATE wp_options SET option_value = '4' WHERE option_name = 'user_count'	GET	post.php?post=1001&action=edit	-
+page-taken	administrator	ext_screens=classic	UPDATE wp_options SET option_value = '4' WHERE option_name = 'user_count'; INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (1, 'wp_user-settings', 'editor_expand=off')	GET	post.php?post=1003&action=edit	-
+page-contributor	contributor	ext_screens=classic	-	GET	post.php?post=1003&action=edit	-
+page-lease	administrator	ext_screens=classic	-	GET	post.php?post=1012&action=edit	-
+new-product	administrator	ext_catalog=1	-	GET	post-new.php?post_type=ext_product	-
+new-lease	administrator	ext_screens=classic	-	GET	post-new.php?post_type=ext_lease	-
+new-doc	administrator	ext_catalog=1	-	GET	post-new.php?post_type=ext_doc	-
+doc-child	administrator	ext_catalog=1	-	GET	post.php?post=1014&action=edit	-
+draft-empty	administrator	ext_screens=classic	-	GET	post.php?post=1003&action=edit	-
+scheduled	administrator	ext_screens=classic	-	GET	post.php?post=1004&action=edit	-
+pending	administrator	ext_screens=classic	-	GET	post.php?post=1005&action=edit	-
+private	administrator	ext_screens=classic	-	GET	post.php?post=1006&action=edit	-
+protected	administrator	ext_screens=classic	-	GET	post.php?post=1007&action=edit	-
+trashed	administrator	ext_screens=classic	-	GET	post.php?post=1009&action=edit	-
+auto-draft	administrator	ext_screens=classic	-	GET	post.php?post=1017&action=edit	-
+boxes	administrator	ext_screens=classic,ext_boxes=on	-	GET	post.php?post=1001&action=edit	-
+boxes-new	administrator	ext_screens=classic,ext_boxes=on	-	GET	post-new.php?post_type=ext_record	-
+locked	administrator	ext_screens=classic	INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1001, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':2'))	GET	post.php?post=1001&action=edit	-
+locked-draft	administrator	ext_screens=classic	INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1003, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':2'))	GET	post.php?post=1003&action=edit	-
+new-editor	editor	ext_screens=classic	-	GET	post-new.php?post_type=ext_record	-
+record-editor	editor	ext_screens=classic	-	GET	post.php?post=1001&action=edit	-
+other-editor	editor	ext_screens=classic	-	GET	post.php?post=1008&action=edit	-
+new-author	author	ext_screens=classic	-	GET	post-new.php?post_type=ext_record	-
+record-author	author	ext_screens=classic	-	GET	post.php?post=1001&action=edit	-
+other-author	author	ext_screens=classic	-	GET	post.php?post=1008&action=edit	-
+new-contributor	contributor	ext_screens=classic	-	GET	post-new.php?post_type=ext_record	-
+record-contributor	contributor	ext_screens=classic	-	GET	post.php?post=1001&action=edit	-
+other-contributor	contributor	ext_screens=classic	-	GET	post.php?post=1008&action=edit	-
+new-subscriber	subscriber	ext_screens=classic	-	GET	post-new.php?post_type=ext_record	-
+record-subscriber	subscriber	ext_screens=classic	-	GET	post.php?post=1001&action=edit	-
+other-subscriber	subscriber	ext_screens=classic	-	GET	post.php?post=1008&action=edit	-
+draft-contributor	contributor	ext_screens=classic	-	GET	post.php?post=1003&action=edit	-
+pending-contributor	contributor	ext_screens=classic	UPDATE wp_posts SET post_status = 'pending' WHERE ID = 1003	GET	post.php?post=1003&action=edit	-
+message-1	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=1	-
+message-2	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=2	-
+message-3	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=3	-
+message-4	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=4	-
+message-5	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=5	-
+message-6	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=6	-
+message-7	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=7	-
+message-8	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=8	-
+message-9	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=9	-
+message-10	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=10	-
+message-11	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=11	-
+message-9-scheduled	administrator	ext_screens=classic	-	GET	post.php?post=1004&action=edit&message=9	-
+message-10-draft	administrator	ext_screens=classic	-	GET	post.php?post=1003&action=edit&message=10	-
+message-1-lease	administrator	ext_screens=classic	-	GET	post.php?post=1012&action=edit&message=1	-
+message-6-lease	administrator	ext_screens=classic	-	GET	post.php?post=1012&action=edit&message=6	-
+message-revision	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit&message=5&revision=1015	-
+autosave-newer	administrator	ext_screens=classic	INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, post_type) SELECT 1018, 1, '2026-11-20 10:00:00', '2026-11-20 10:00:00', 'Newer.', post_title, post_excerpt, 'inherit', 'closed', 'closed', '1001-autosave-v1', '', '', '2026-11-20 10:00:00', '2026-11-20 10:00:00', '', 1001, 'http://default-install.test/?p=1018', 'revision' FROM wp_posts WHERE ID = 1001	GET	post.php?post=1001&action=edit	-
+autosave-same	administrator	ext_screens=classic	INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, post_type) SELECT 1018, 1, '2026-11-20 10:00:00', '2026-11-20 10:00:00', post_content, post_title, post_excerpt, 'inherit', 'closed', 'closed', '1001-autosave-v1', '', '', '2026-11-20 10:00:00', '2026-11-20 10:00:00', '', 1001, 'http://default-install.test/?p=1018', 'revision' FROM wp_posts WHERE ID = 1001	GET	post.php?post=1001&action=edit	-
+hidden-boxes	administrator	ext_screens=classic	INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (1, 'metaboxhidden_ext_record', 'a:1:{i:0;s:7:"slugdiv";}'), (1, 'closedpostboxes_ext_record', 'a:1:{i:0;s:12:"postimagediv";}'), (1, 'meta-box-order_ext_record', 'a:3:{s:4:"side";s:22:"postimagediv,submitdiv";s:6:"normal";s:10:"postcustom";s:8:"advanced";s:9:"authordiv";}'), (1, 'screen_layout_ext_record', '1')	GET	post.php?post=1001&action=edit	-
+page-text-editor	administrator	ext_screens=classic	UPDATE wp_usermeta SET meta_value = 'false' WHERE user_id = 1 AND meta_key = 'rich_editing'	GET	post.php?post=1001&action=edit	-
+html-tab	administrator	ext_screens=classic	INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (1, 'wp_user-settings', 'editor=html&hidetb=1')	GET	post.php?post=1001&action=edit	-
+permalinks	administrator	ext_screens=classic	UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'	GET	post.php?post=1001&action=edit	-
+permalinks-draft	administrator	ext_screens=classic	UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'; UPDATE wp_posts SET post_title = 'A long draft title that goes on for more than thirty four letters' WHERE ID = 1003	GET	post.php?post=1003&action=edit	-
+permalinks-product	administrator	ext_catalog=1	UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'	GET	post.php?post=1011&action=edit	-
+shortlink	editor	ext_catalog=1	-	GET	post.php?post=1011&action=edit	-
+page-mobile	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit	-
+mobile-new	administrator	ext_screens=classic	-	GET	post-new.php?post_type=ext_record	-
+no-thumbnail	administrator	ext_screens=classic	-	GET	post.php?post=1007&action=edit	-
+missing	administrator	ext_screens=classic	-	GET	post.php?post=9999&action=edit	-
+# Saves.
+@full	_wpnonce=%nonce:update-post_1001%&_wp_http_referer=%2Fwp-admin%2Fpost.php%3Fpost%3D1001%26action%3Dedit&user_ID=1&action=editpost&originalaction=editpost&post_author=1&post_type=ext_record&original_post_status=publish&referredby=&_wp_original_http_referer=&post_ID=1001&meta-box-order-nonce=x&closedpostboxesnonce=x&post_title=First+%22record%22+%26amp%3B+more&samplepermalinknonce=x&content=The+first+paragraph.%0D%0A%0D%0AA+%3Cstrong%3Esecond%3C%2Fstrong%3E+%26amp%3B+last+one%2C+%22quoted%22+%3Ca+href%3D%22http%3A%2F%2Fexample.com%2F%3Fa%3D1%26amp%3Bb%3D2%22%3Ethere%3C%2Fa%3E.&wp-preview=&hidden_post_status=publish&post_status=publish&hidden_post_password=&hidden_post_visibility=public&visibility=public&post_password=&mm=11&jj=02&aa=2026&hh=10&mn=00&ss=00&hidden_mm=11&cur_mm=12&hidden_jj=02&cur_jj=26&hidden_aa=2026&cur_aa=2026&hidden_hh=10&cur_hh=01&hidden_mn=00&cur_mn=01&original_publish=Update&save=Update&post_category%5B%5D=0&post_category%5B%5D=972&post_category%5B%5D=973&tax_input%5Bpost_tag%5D=Tall%2CBlue+%26amp%3B+green&parent_id=1002&menu_order=4&_thumbnail_id=1010&excerpt=Its+%3Cem%3Eexcerpt%3C%2Fem%3E+%26amp%3B+end&trackback_url=&meta%5B1003%5D%5Bkey%5D=colour&meta%5B1003%5D%5Bvalue%5D=Blue+%22sky%22+%26amp%3B+%3Cb%3Esea%3C%2Fb%3E&meta%5B1002%5D%5Bkey%5D=size&meta%5B1002%5D%5Bvalue%5D=L&comment_status=open&post_name=first-record&post_author_override=1&newcategory=New+Category+Name&newcategory_parent=-1&_ajax_nonce-add-category=x&newtag%5Bpost_tag%5D=&_ajax_nonce=x&metakeyselect=%23NONE%23&metakeyinput=&metavalue=&_ajax_nonce-add-meta=x&advanced_view=1&add_comment_nonce=x&_ajax_fetch_list_nonce=x
+@draft	_wpnonce=%nonce:update-post_1003%&_wp_http_referer=%2Fwp-admin%2Fpost.php%3Fpost%3D1003%26action%3Dedit&user_ID=1&action=editpost&originalaction=editpost&post_author=1&post_type=ext_record&original_post_status=draft&referredby=&_wp_original_http_referer=&post_ID=1003&meta-box-order-nonce=x&closedpostboxesnonce=x&post_title=A+draft&samplepermalinknonce=x&content=Some+text.&wp-preview=&hidden_post_status=draft&post_status=draft&hidden_post_password=&hidden_post_visibility=public&visibility=public&post_password=&mm=11&jj=04&aa=2026&hh=10&mn=00&ss=00&hidden_mm=11&cur_mm=12&hidden_jj=04&cur_jj=26&hidden_aa=2026&cur_aa=2026&hidden_hh=10&cur_hh=01&hidden_mn=00&cur_mn=01&post_category%5B%5D=0&tax_input%5Bpost_tag%5D=&parent_id=&menu_order=0&_thumbnail_id=-1&excerpt=&trackback_url=&comment_status=open&post_name=&post_author_override=1&newcategory=New+Category+Name&newcategory_parent=-1&_ajax_nonce-add-category=x&newtag%5Bpost_tag%5D=&_ajax_nonce=x&metakeyselect=%23NONE%23&metakeyinput=&metavalue=&_ajax_nonce-add-meta=x&advanced_view=1&add_comment_nonce=x&_ajax_fetch_list_nonce=x
+@auto	_wpnonce=%nonce:update-post_1017%&_wp_http_referer=%2Fwp-admin%2Fpost.php%3Fpost%3D1017%26action%3Dedit&user_ID=1&action=editpost&originalaction=editpost&post_author=1&post_type=ext_record&original_post_status=auto-draft&referredby=&_wp_original_http_referer=&post_ID=1017&meta-box-order-nonce=x&closedpostboxesnonce=x&post_title=A+draft&samplepermalinknonce=x&content=Some+text.&wp-preview=&hidden_post_status=draft&post_status=draft&hidden_post_password=&hidden_post_visibility=public&visibility=public&post_password=&mm=11&jj=13&aa=2026&hh=10&mn=00&ss=00&hidden_mm=11&cur_mm=12&hidden_jj=13&cur_jj=26&hidden_aa=2026&cur_aa=2026&hidden_hh=10&cur_hh=01&hidden_mn=00&cur_mn=01&post_category%5B%5D=0&tax_input%5Bpost_tag%5D=&parent_id=&menu_order=0&_thumbnail_id=-1&excerpt=&trackback_url=&comment_status=open&post_name=&post_author_override=1&newcategory=New+Category+Name&newcategory_parent=-1&_ajax_nonce-add-category=x&newtag%5Bpost_tag%5D=&_ajax_nonce=x&metakeyselect=%23NONE%23&metakeyinput=&metavalue=&_ajax_nonce-add-meta=x&advanced_view=1&add_comment_nonce=x&_ajax_fetch_list_nonce=x&auto_draft=
+save-same	administrator	ext_screens=classic	-	POST	post.php	{full}
+save-changed	administrator	ext_screens=classic	-	POST	post.php	{full}&post_title=Changed+%22title%22&content=New+%3Cscript%3Ex%28%29%3C%2Fscript%3Etext+%3Cimg+src%3D%22a.jpg%22+onerror%3D%22x%22%3E&excerpt=Short&post_name=New+Slug%21&parent_id=0&menu_order=9&post_author_override=2&_thumbnail_id=-1
+save-changed-unfiltered-role	editor	ext_screens=classic	-	POST	post.php	{full}&content=Theirs+%3Ciframe+src%3D%22x%22%3E%3C%2Fiframe%3E
+save-terms	administrator	ext_screens=classic	-	POST	post.php	{full}&post_category%5B%5D=1&tax_input%5Bpost_tag%5D=Tall%2C+Brand+new%2Ctall%2C
+save-no-terms	administrator	ext_screens=classic	-	POST	post.php	{full}&tax_input%5Bpost_tag%5D=
+save-discussion-closed	administrator	ext_screens=classic	-	POST	post.php	_wpnonce=%nonce:update-post_1001%&_wp_http_referer=%2Fwp-admin%2Fpost.php%3Fpost%3D1001%26action%3Dedit&user_ID=1&action=editpost&originalaction=editpost&post_author=1&post_type=ext_record&original_post_status=publish&referredby=&_wp_original_http_referer=&post_ID=1001&meta-box-order-nonce=x&closedpostboxesnonce=x&post_title=First+%22record%22+%26amp%3B+more&samplepermalinknonce=x&content=The+first+paragraph.%0D%0A%0D%0AA+%3Cstrong%3Esecond%3C%2Fstrong%3E+%26amp%3B+last+one%2C+%22quoted%22+%3Ca+href%3D%22http%3A%2F%2Fexample.com%2F%3Fa%3D1%26amp%3Bb%3D2%22%3Ethere%3C%2Fa%3E.&wp-preview=&hidden_post_status=publish&post_status=publish&hidden_post_password=&hidden_post_visibility=public&visibility=public&post_password=&mm=11&jj=02&aa=2026&hh=10&mn=00&ss=00&hidden_mm=11&cur_mm=12&hidden_jj=02&cur_jj=26&hidden_aa=2026&cur_aa=2026&hidden_hh=10&cur_hh=01&hidden_mn=00&cur_mn=01&original_publish=Update&save=Update&post_category%5B%5D=0&post_category%5B%5D=972&post_category%5B%5D=973&tax_input%5Bpost_tag%5D=Tall%2CBlue+%26amp%3B+green&parent_id=1002&menu_order=4&_thumbnail_id=1010&excerpt=Its+%3Cem%3Eexcerpt%3C%2Fem%3E+%26amp%3B+end&trackback_url=&meta%5B1003%5D%5Bkey%5D=colour&meta%5B1003%5D%5Bvalue%5D=Blue+%22sky%22+%26amp%3B+%3Cb%3Esea%3C%2Fb%3E&meta%5B1002%5D%5Bkey%5D=size&meta%5B1002%5D%5Bvalue%5D=L&ping_status=open&post_name=first-record&post_author_override=1&newcategory=New+Category+Name&newcategory_parent=-1&_ajax_nonce-add-category=x&newtag%5Bpost_tag%5D=&_ajax_nonce=x&metakeyselect=%23NONE%23&metakeyinput=&metavalue=&_ajax_nonce-add-meta=x&advanced_view=1&add_comment_nonce=x&_ajax_fetch_list_nonce=x
+save-status-draft	administrator	ext_screens=classic	-	POST	post.php	{full}&post_status=draft&save=Save+Draft
+save-status-pending	administrator	ext_screens=classic	-	POST	post.php	{full}&post_status=pending
+save-private	administrator	ext_screens=classic	-	POST	post.php	{full}&visibility=private
+save-password	administrator	ext_screens=classic	-	POST	post.php	{full}&visibility=password&post_password=pa+ss
+save-password-removed	administrator	ext_screens=classic	-	POST	post.php	{full}&post_ID=1007&_wpnonce=%nonce:update-post_1007%&post_name=protected-record&visibility=public
+save-sticky	administrator	ext_screens=classic	-	POST	post.php	{full}&sticky=sticky
+save-date-past	administrator	ext_screens=classic	-	POST	post.php	{full}&jj=01&hh=23
+save-date-future	administrator	ext_screens=classic	-	POST	post.php	{full}&aa=2099
+save-date-invalid	administrator	ext_screens=classic	-	POST	post.php	{full}&mm=13
+save-trackback	administrator	ext_screens=classic	-	POST	post.php	{full}&trackback_url=http%3A%2F%2Fexample.com%2Fa+http%3A%2F%2Fexample.com%2Fpinged%0D%0Ahttp%3A%2F%2Fexample.com%2Fb
+save-meta-updated	administrator	ext_screens=classic	-	POST	post.php	{full}&meta%5B1002%5D%5Bvalue%5D=XL&meta%5B1003%5D%5Bkey%5D=hue
+save-meta-protected	administrator	ext_screens=classic	-	POST	post.php	{full}&meta%5B1004%5D%5Bkey%5D=_hidden&meta%5B1004%5D%5Bvalue%5D=y&meta%5B1002%5D%5Bkey%5D=_secret&deletemeta%5B1004%5D=Delete
+save-meta-other-post	administrator	ext_screens=classic	-	POST	post.php	{full}&meta%5B1007%5D%5Bkey%5D=a&meta%5B1007%5D%5Bvalue%5D=y&meta%5B99999%5D%5Bkey%5D=a&meta%5B99999%5D%5Bvalue%5D=y
+save-meta-deleted	administrator	ext_screens=classic	-	POST	post.php	{full}&deletemeta%5B1002%5D=Delete
+save-meta-added	administrator	ext_screens=classic	-	POST	post.php	{full}&metakeyinput=+weight+&metavalue=+4+%22kg%22+&addmeta=Add+Custom+Field
+save-meta-added-select	administrator	ext_screens=classic	-	POST	post.php	{full}&metakeyselect=colour&metavalue=Red
+save-meta-added-protected	administrator	ext_screens=classic	-	POST	post.php	{full}&metakeyinput=_mine&metavalue=1
+save-locked	administrator	ext_screens=classic	INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1001, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':2'))	POST	post.php	{full}&post_title=Taken
+save-from-auto-draft	administrator	ext_screens=classic	-	POST	post.php	{auto}&save=Save+Draft
+save-auto-draft-published	administrator	ext_screens=classic	-	POST	post.php	{auto}&publish=Publish&original_publish=Publish
+save-draft	administrator	ext_screens=classic	-	POST	post.php	{draft}&save=Save+Draft
+save-draft-pending	administrator	ext_screens=classic	-	POST	post.php	{draft}&post_status=pending&save=Save+as+Pending
+save-draft-saveasdraft	administrator	ext_screens=classic	-	POST	post.php	{draft}&post_status=pending&saveasdraft=1
+save-draft-saveasprivate	administrator	ext_screens=classic	-	POST	post.php	{draft}&saveasprivate=1
+save-draft-pending-button	administrator	ext_screens=classic	-	POST	post.php	{draft}&pending=1
+save-draft-advanced	administrator	ext_screens=classic	-	POST	post.php	{draft}&post_status=pending&advanced=1
+save-published	administrator	ext_screens=classic	-	POST	post.php	{draft}&publish=Publish&post_name=
+save-published-trackback	administrator	ext_screens=classic	-	POST	post.php	{draft}&publish=Publish&trackback_url=http%3A%2F%2Fexample.com%2Fping
+save-scheduled	administrator	ext_screens=classic	-	POST	post.php	{draft}&publish=Schedule&aa=2099
+save-scheduled-moved-back	administrator	ext_screens=classic	-	POST	post.php	{full}&post_ID=1004&_wpnonce=%nonce:update-post_1004%&original_post_status=future&post_status=future&publish=Publish&post_name=scheduled-record&post_title=Scheduled+record&aa=2026&mm=11&jj=05&hh=10&mn=11&ss=12&hidden_aa=2099&hidden_jj=05&hidden_mn=11
+save-unknown-status	administrator	ext_screens=classic	-	POST	post.php	{draft}&post_status=nonsense&save=Save+Draft
+save-contributor-submit	contributor	ext_screens=classic	-	POST	post.php	{draft}&publish=Submit+for+Review
+save-contributor-password	contributor	ext_screens=classic	-	POST	post.php	{draft}&visibility=password&post_password=x&save=Save+Draft
+save-contributor-private	contributor	ext_screens=classic	-	POST	post.php	{draft}&visibility=private&save=Save+Draft
+save-contributor-published	contributor	ext_screens=classic	-	POST	post.php	{full}
+save-author-own	author	ext_screens=classic	-	POST	post.php	{full}&post_title=Mine
+save-author-other	author	ext_screens=classic	-	POST	post.php	{full}&post_ID=1008&_wpnonce=%nonce:update-post_1008%
+save-author-gives	author	ext_screens=classic	-	POST	post.php	{full}&post_author_override=2
+save-subscriber	subscriber	ext_screens=classic	-	POST	post.php	{full}
+save-bad-nonce	administrator	ext_screens=classic	-	POST	post.php	{full}&_wpnonce=0123456789
+save-no-nonce	administrator	ext_screens=classic	-	POST	post.php	post_ID=1001&action=editpost&post_type=ext_record&post_title=x
+save-type-mismatch	administrator	ext_screens=classic	-	POST	post.php	{full}&post_type=post
+save-id-mismatch	administrator	ext_screens=classic	-	POST	post.php?post=1003	{full}
+save-referer-elsewhere	administrator	ext_screens=classic	-	POST	post.php	{full}&_wp_http_referer=%2Fwp-admin%2Fedit.php%3Fpost_type%3Dext_record
+save-boxes	administrator	ext_screens=classic,ext_boxes=on	-	POST	post.php	{full}&ext_box_side_nonce=%nonce:ext_box_ext_box_side%&ext_box_side=Kept+%22value%22
+save-product	administrator	ext_catalog=1	-	POST	post.php	_wpnonce=%nonce:update-post_1011%&_wp_http_referer=%2Fwp-admin%2Fpost.php%3Fpost%3D1011%26action%3Dedit&user_ID=1&action=editpost&originalaction=editpost&post_author=1&post_type=ext_product&original_post_status=publish&referredby=&_wp_original_http_referer=&post_ID=1011&meta-box-order-nonce=x&closedpostboxesnonce=x&post_title=Blue+Shirt&samplepermalinknonce=x&content=A+blue+shirt.&wp-preview=&hidden_post_status=publish&post_status=publish&visibility=public&post_password=&mm=11&jj=02&aa=2026&hh=10&mn=00&ss=00&hidden_mm=11&cur_mm=12&hidden_jj=02&cur_jj=26&hidden_aa=2026&cur_aa=2026&hidden_hh=10&cur_hh=01&hidden_mn=00&cur_mn=01&save=Update&tax_input%5Bext_product_cat%5D%5B%5D=0&tax_input%5Bext_product_cat%5D%5B%5D=976&tax_input%5Bext_product_tag%5D=Winter%2CSummer&_thumbnail_id=1010&excerpt=Soft&comment_status=open&post_name=blue-shirt
+save-lease	administrator	ext_screens=classic	-	POST	post.php	_wpnonce=%nonce:update-post_1012%&_wp_http_referer=%2Fwp-admin%2Fpost.php%3Fpost%3D1012%26action%3Dedit&user_ID=1&action=editpost&originalaction=editpost&post_author=1&post_type=ext_lease&original_post_status=publish&referredby=&_wp_original_http_referer=&post_ID=1012&meta-box-order-nonce=x&closedpostboxesnonce=x&post_title=Floor+four&samplepermalinknonce=x&wp-preview=&hidden_post_status=publish&post_status=publish&visibility=public&post_password=&mm=11&jj=11&aa=2026&hh=10&mn=00&ss=00&hidden_mm=11&cur_mm=12&hidden_jj=11&cur_jj=26&hidden_aa=2026&cur_aa=2026&hidden_hh=10&cur_hh=01&hidden_mn=00&cur_mn=01&save=Update&parent_id=&menu_order=3&post_name=floor-three
+# Previews, the lock, and what the list and the revisions screen do.
+save-preview-draft	administrator	ext_screens=classic	-	POST	post.php	{draft}&wp-preview=dopreview
+save-preview-auto-draft	administrator	ext_screens=classic	-	POST	post.php	{auto}&wp-preview=dopreview
+save-preview-published	administrator	ext_screens=classic	-	POST	post.php	{full}&wp-preview=dopreview&content=Look
+save-preview-same	administrator	ext_screens=classic	-	POST	post.php	{full}&wp-preview=dopreview
+save-preview-twice	administrator	ext_screens=classic	INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, post_type) SELECT 1018, 1, '2026-11-20 10:00:00', '2026-11-20 10:00:00', 'Newer.', post_title, post_excerpt, 'inherit', 'closed', 'closed', '1001-autosave-v1', '', '', '2026-11-20 10:00:00', '2026-11-20 10:00:00', '', 1001, 'http://default-install.test/?p=1018', 'revision' FROM wp_posts WHERE ID = 1001	POST	post.php	{full}&wp-preview=dopreview&content=Look
+save-preview-other-draft	administrator	ext_screens=classic	-	POST	post.php	{draft}&post_ID=1005&_wpnonce=%nonce:update-post_1005%&wp-preview=dopreview&post_status=pending
+save-preview-draft-locked	administrator	ext_screens=classic	INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1003, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':2'))	POST	post.php	{draft}&wp-preview=dopreview
+save-preview-bad-nonce	administrator	ext_screens=classic	-	POST	post.php	{draft}&wp-preview=dopreview&_wpnonce=0123456789
+save-preview-subscriber	subscriber	ext_screens=classic	-	POST	post.php	{draft}&wp-preview=dopreview
+save-take-lock	administrator	ext_screens=classic	INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1001, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':2'))	GET	post.php?post=1001&action=edit&get-post-lock=1&_wpnonce=%nonce:lock-post_1001%	-
+save-take-lock-bad-nonce	administrator	ext_screens=classic	INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1001, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':2'))	GET	post.php?post=1001&action=edit&get-post-lock=1&_wpnonce=0123456789	-
+save-take-lock-author	author	ext_screens=classic	-	GET	post.php?post=1008&action=edit&get-post-lock=1&_wpnonce=%nonce:lock-post_1008%	-
+save-trash	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=trash&_wpnonce=%nonce:trash-post_1001%	-
+save-untrash	administrator	ext_screens=classic	-	GET	post.php?post=1009&action=untrash&_wpnonce=%nonce:untrash-post_1009%	-
+save-delete	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=delete&_wpnonce=%nonce:delete-post_1001%	-
+save-revision-restore	administrator	ext_screens=classic	-	GET	revision.php?revision=1015&action=restore&_wpnonce=%nonce:restore-post_1015%	-
+save-quick-edit	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=inline-save&screen=edit-ext_record&post_type=ext_record&post_view=list&post_status=&edit_date=true&post_ID=1001&_inline_edit=%nonce:inlineeditnonce%&post_title=Quick&post_name=quick&mm=11&jj=02&aa=2026&hh=10&mn=00&ss=00&hidden_mm=11&hidden_jj=02&hidden_aa=2026&hidden_hh=10&hidden_mn=00&post_author=1&post_password=&post_category%5B%5D=0&post_category%5B%5D=972&tax_input%5Bpost_tag%5D=Tall%2CQuick+tag&comment_status=open&_status=publish&post_parent=1002&menu_order=7&page_template=default
+save-quick-edit-author	author	ext_screens=classic	-	POST	admin-ajax.php	action=inline-save&screen=edit-ext_record&post_type=ext_record&post_view=list&post_status=&edit_date=true&post_ID=1008&_inline_edit=%nonce:inlineeditnonce%&post_title=Quick&post_name=quick&mm=11&jj=02&aa=2026&hh=10&mn=00&ss=00&hidden_mm=11&hidden_jj=02&hidden_aa=2026&hidden_hh=10&hidden_mn=00&post_author=1&post_password=&post_category%5B%5D=0&post_category%5B%5D=972&tax_input%5Bpost_tag%5D=Tall%2CQuick+tag&comment_status=open&_status=publish&post_parent=1002&menu_order=7&page_template=default
+save-quick-edit-lease	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=inline-save&screen=edit-ext_lease&post_type=ext_lease&post_view=list&post_status=&edit_date=true&post_ID=1012&_inline_edit=%nonce:inlineeditnonce%&post_title=Quick+lease&post_name=quick-lease&mm=11&jj=11&aa=2026&hh=10&mn=00&ss=00&hidden_mm=11&hidden_jj=11&hidden_aa=2026&hidden_hh=10&hidden_mn=00&post_password=&_status=draft&post_parent=0&menu_order=5
+# The screen's Ajax actions.
+save-autosave-published	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=heartbeat&_nonce=%nonce:heartbeat-nonce%&interval=15&has_focus=true&screen_id=ext_record&data%5Bwp_autosave%5D%5Bpost_id%5D=1001&data%5Bwp_autosave%5D%5Bpost_type%5D=ext_record&data%5Bwp_autosave%5D%5Bpost_title%5D=Typed&data%5Bwp_autosave%5D%5Bcontent%5D=Autosaved+%22text%22&data%5Bwp_autosave%5D%5Bexcerpt%5D=&data%5Bwp_autosave%5D%5B_wpnonce%5D=%nonce:update-post_1001%&data%5Bwp_autosave%5D%5Bpost_author%5D=1&data%5Bwp_autosave%5D%5Bcatslist%5D=972&data%5Bwp_autosave%5D%5Bcomment_status%5D=open
+save-autosave-draft	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=heartbeat&_nonce=%nonce:heartbeat-nonce%&interval=15&has_focus=true&screen_id=ext_record&data%5Bwp_autosave%5D%5Bpost_id%5D=1003&data%5Bwp_autosave%5D%5Bpost_type%5D=ext_record&data%5Bwp_autosave%5D%5Bpost_title%5D=Typed&data%5Bwp_autosave%5D%5Bcontent%5D=Autosaved+%22text%22&data%5Bwp_autosave%5D%5Bexcerpt%5D=&data%5Bwp_autosave%5D%5B_wpnonce%5D=%nonce:update-post_1003%&data%5Bwp_autosave%5D%5Bpost_author%5D=1&data%5Bwp_autosave%5D%5Bcatslist%5D=972&data%5Bwp_autosave%5D%5Bcomment_status%5D=open
+save-autosave-auto-draft	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=heartbeat&_nonce=%nonce:heartbeat-nonce%&interval=15&has_focus=true&screen_id=ext_record&data%5Bwp_autosave%5D%5Bpost_id%5D=1017&data%5Bwp_autosave%5D%5Bpost_type%5D=ext_record&data%5Bwp_autosave%5D%5Bpost_title%5D=Typed&data%5Bwp_autosave%5D%5Bcontent%5D=Autosaved+%22text%22&data%5Bwp_autosave%5D%5Bexcerpt%5D=&data%5Bwp_autosave%5D%5B_wpnonce%5D=%nonce:update-post_1017%&data%5Bwp_autosave%5D%5Bpost_author%5D=1&data%5Bwp_autosave%5D%5Bcatslist%5D=972&data%5Bwp_autosave%5D%5Bcomment_status%5D=open&data%5Bwp_autosave%5D%5Bauto_draft%5D=1
+save-autosave-locked	administrator	ext_screens=classic	INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1003, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':2'))	POST	admin-ajax.php	action=heartbeat&_nonce=%nonce:heartbeat-nonce%&interval=15&has_focus=true&screen_id=ext_record&data%5Bwp_autosave%5D%5Bpost_id%5D=1003&data%5Bwp_autosave%5D%5Bpost_type%5D=ext_record&data%5Bwp_autosave%5D%5Bpost_title%5D=Typed&data%5Bwp_autosave%5D%5Bcontent%5D=Autosaved+%22text%22&data%5Bwp_autosave%5D%5Bexcerpt%5D=&data%5Bwp_autosave%5D%5B_wpnonce%5D=%nonce:update-post_1003%&data%5Bwp_autosave%5D%5Bpost_author%5D=1&data%5Bwp_autosave%5D%5Bcatslist%5D=972&data%5Bwp_autosave%5D%5Bcomment_status%5D=open
+save-autosave-bad-nonce	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=heartbeat&_nonce=%nonce:heartbeat-nonce%&interval=15&has_focus=true&screen_id=ext_record&data%5Bwp_autosave%5D%5Bpost_id%5D=1003&data%5Bwp_autosave%5D%5Bpost_type%5D=ext_record&data%5Bwp_autosave%5D%5Bpost_title%5D=Typed&data%5Bwp_autosave%5D%5Bcontent%5D=Autosaved+%22text%22&data%5Bwp_autosave%5D%5Bexcerpt%5D=&data%5Bwp_autosave%5D%5B_wpnonce%5D=0123456789&data%5Bwp_autosave%5D%5Bpost_author%5D=1&data%5Bwp_autosave%5D%5Bcatslist%5D=972&data%5Bwp_autosave%5D%5Bcomment_status%5D=open
+save-autosave-other-author	author	ext_screens=classic	-	POST	admin-ajax.php	action=heartbeat&_nonce=%nonce:heartbeat-nonce%&interval=15&has_focus=true&screen_id=ext_record&data%5Bwp_autosave%5D%5Bpost_id%5D=1008&data%5Bwp_autosave%5D%5Bpost_type%5D=ext_record&data%5Bwp_autosave%5D%5Bpost_title%5D=Typed&data%5Bwp_autosave%5D%5Bcontent%5D=Autosaved+%22text%22&data%5Bwp_autosave%5D%5Bexcerpt%5D=&data%5Bwp_autosave%5D%5B_wpnonce%5D=%nonce:update-post_1008%&data%5Bwp_autosave%5D%5Bpost_author%5D=1&data%5Bwp_autosave%5D%5Bcatslist%5D=972&data%5Bwp_autosave%5D%5Bcomment_status%5D=open
+save-autosave-same	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=heartbeat&_nonce=%nonce:heartbeat-nonce%&interval=15&has_focus=true&screen_id=ext_record&data%5Bwp_autosave%5D%5Bpost_id%5D=1002&data%5Bwp_autosave%5D%5Bpost_type%5D=ext_record&data%5Bwp_autosave%5D%5Bpost_title%5D=Parent+record&data%5Bwp_autosave%5D%5Bcontent%5D=The+shelf.&data%5Bwp_autosave%5D%5Bexcerpt%5D=&data%5Bwp_autosave%5D%5B_wpnonce%5D=%nonce:update-post_1002%
+save-permalink	administrator	ext_screens=classic	UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'	POST	admin-ajax.php	action=sample-permalink&samplepermalinknonce=%nonce:samplepermalink%&post_id=1001&new_slug=Other+slug&new_title=First
+save-permalink-plain	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=sample-permalink&samplepermalinknonce=%nonce:samplepermalink%&post_id=1001&new_slug=Other+slug&new_title=First
+save-permalink-draft	administrator	ext_screens=classic	UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'	POST	admin-ajax.php	action=sample-permalink&samplepermalinknonce=%nonce:samplepermalink%&post_id=1003&new_slug=&new_title=A+new+title
+save-permalink-bad-nonce	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=sample-permalink&samplepermalinknonce=x&post_id=1001
+save-add-meta	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-meta&_ajax_nonce-add-meta=%nonce:add-meta%&post_id=1001&metakeyselect=%23NONE%23&metakeyinput=weight&metavalue=4+%22kg%22
+save-add-meta-existing	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-meta&_ajax_nonce-add-meta=%nonce:add-meta%&post_id=1001&metakeyselect=colour&metakeyinput=&metavalue=Red
+save-add-meta-empty	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-meta&_ajax_nonce-add-meta=%nonce:add-meta%&post_id=1001&metakeyselect=%23NONE%23&metakeyinput=&metavalue=Red
+save-add-meta-auto-draft	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-meta&_ajax_nonce-add-meta=%nonce:add-meta%&post_id=1017&metakeyselect=%23NONE%23&metakeyinput=weight&metavalue=4&post_status=draft
+save-add-meta-update	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-meta&_ajax_nonce-add-meta=%nonce:add-meta%&post_id=1001&meta%5B1002%5D%5Bkey%5D=size&meta%5B1002%5D%5Bvalue%5D=XL
+save-add-meta-protected	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-meta&_ajax_nonce-add-meta=%nonce:add-meta%&post_id=1001&metakeyselect=%23NONE%23&metakeyinput=_secret&metavalue=4
+save-add-meta-update-protected	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-meta&_ajax_nonce-add-meta=%nonce:add-meta%&post_id=1001&meta%5B1004%5D%5Bkey%5D=_hidden&meta%5B1004%5D%5Bvalue%5D=XL
+save-add-meta-author	author	ext_screens=classic	-	POST	admin-ajax.php	action=add-meta&_ajax_nonce-add-meta=%nonce:add-meta%&post_id=1008&metakeyinput=weight&metavalue=4
+save-add-meta-bad-nonce	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-meta&_ajax_nonce-add-meta=x&post_id=1001&metakeyinput=weight&metavalue=4
+save-delete-meta	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=delete-meta&id=1002&_ajax_nonce=%nonce:delete-meta_1002%
+save-delete-meta-missing	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=delete-meta&id=99999&_ajax_nonce=%nonce:delete-meta_99999%
+save-delete-meta-protected	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=delete-meta&id=1004&_ajax_nonce=%nonce:delete-meta_1004%
+save-delete-meta-bad-nonce	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=delete-meta&id=1002&_ajax_nonce=x
+save-delete-meta-contributor	contributor	ext_screens=classic	-	POST	admin-ajax.php	action=delete-meta&id=1002&_ajax_nonce=%nonce:delete-meta_1002%
+save-tag-search	administrator	ext_screens=classic	-	GET	admin-ajax.php?action=ajax-tag-search&tax=post_tag&q=t	-
+save-tag-search-found	administrator	ext_screens=classic	-	GET	admin-ajax.php?action=ajax-tag-search&tax=post_tag&q=bl	-
+save-tag-search-comma	administrator	ext_screens=classic	-	GET	admin-ajax.php?action=ajax-tag-search&tax=post_tag&q=a,ta	-
+save-tag-search-own	administrator	ext_catalog=1	-	GET	admin-ajax.php?action=ajax-tag-search&tax=ext_product_tag&q=su	-
+save-tag-search-unknown	administrator	ext_screens=classic	-	GET	admin-ajax.php?action=ajax-tag-search&tax=nope&q=su	-
+save-tag-search-subscriber	subscriber	ext_screens=classic	-	GET	admin-ajax.php?action=ajax-tag-search&tax=post_tag&q=bl	-
+save-tagcloud	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=get-tagcloud&tax=post_tag
+save-tagcloud-empty	administrator	ext_catalog=1	DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id = 971	POST	admin-ajax.php	action=get-tagcloud&tax=ext_product_tag
+save-tagcloud-own	administrator	ext_catalog=1	-	POST	admin-ajax.php	action=get-tagcloud&tax=ext_product_tag
+save-tagcloud-subscriber	subscriber	ext_screens=classic	-	POST	admin-ajax.php	action=get-tagcloud&tax=post_tag
+save-add-category	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-category&_ajax_nonce-add-category=%nonce:add-category%&newcategory=Fresh%2C+News&newcategory_parent=972&post_category%5B%5D=973
+save-add-category-top	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-category&_ajax_nonce-add-category=%nonce:add-category%&newcategory=Fresh&newcategory_parent=-1
+save-add-category-own	administrator	ext_catalog=1	-	POST	admin-ajax.php	action=add-ext_product_cat&_ajax_nonce-add-ext_product_cat=%nonce:add-ext_product_cat%&newext_product_cat=Hats&newext_product_cat_parent=970&tax_input%5Bext_product_cat%5D%5B%5D=970
+save-add-category-author	author	ext_screens=classic	-	POST	admin-ajax.php	action=add-category&_ajax_nonce-add-category=%nonce:add-category%&newcategory=Fresh&newcategory_parent=-1
+save-add-category-bad-nonce	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=add-category&_ajax_nonce-add-category=x&newcategory=Fresh&newcategory_parent=-1
+save-thumbnail-html	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=get-post-thumbnail-html&post_id=1003&thumbnail_id=1010&_ajax_nonce=%nonce:update-post_1003%
+save-thumbnail-html-none	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=get-post-thumbnail-html&post_id=1003&thumbnail_id=-1&_ajax_nonce=%nonce:update-post_1003%
+save-thumbnail-html-bad-nonce	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=get-post-thumbnail-html&post_id=1003&thumbnail_id=1010&_ajax_nonce=x
+save-thumbnail-html-author	author	ext_screens=classic	-	POST	admin-ajax.php	action=get-post-thumbnail-html&post_id=1008&thumbnail_id=1010&_ajax_nonce=%nonce:update-post_1008%
+save-get-comments	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=get-comments&_ajax_nonce=%nonce:get-comments%&p=1001&mode=single&start=0&num=20
+save-get-comments-none	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=get-comments&_ajax_nonce=%nonce:get-comments%&p=1002&mode=single&start=0&num=20
+save-get-comments-author	author	ext_screens=classic	-	POST	admin-ajax.php	action=get-comments&_ajax_nonce=%nonce:get-comments%&p=1008&mode=single&start=0&num=20
+save-get-comments-bad-nonce	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=get-comments&_ajax_nonce=x&p=1001&mode=single&start=0&num=20
+save-links	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=wp-link-ajax&_ajax_linking_nonce=%nonce:internal-linking%&page=1
+save-links-search	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=wp-link-ajax&_ajax_linking_nonce=%nonce:internal-linking%&page=1&search=record
+save-links-bad-nonce	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=wp-link-ajax&_ajax_linking_nonce=x&page=1

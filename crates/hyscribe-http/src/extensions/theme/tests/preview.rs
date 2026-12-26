@@ -865,8 +865,8 @@ async fn a_previewed_menu_makes_no_navigation_post() {
 }
 
 /// What PHP answers each request of `reference/customize-preview/cases.list`
-/// with: the status, the preview's headers, the refusal and the value the
-/// page prints, `reference/customize-preview/golden.sh`.
+/// with: the status, the preview's headers, the refusal, the value the page
+/// prints and `is_customize_preview()`, `reference/customize-preview/golden.sh`.
 #[tokio::test(flavor = "multi_thread")]
 async fn previews_are_php_s() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -929,6 +929,8 @@ async fn previews_are_php_s() {
             text,
         ];
         assert_eq!(ours, seen[..7], "{}", seen[0]);
+        let previewed = page.contains("<meta name=\"hyscribe-preview\">");
+        assert_eq!(previewed, seen[8] == "yes", "{}", seen[0]);
         compared += 1;
     }
     assert_eq!(

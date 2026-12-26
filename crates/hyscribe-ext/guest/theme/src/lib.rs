@@ -350,6 +350,9 @@ fn meta(_: Vec<Value>) -> Answer {
     if let Some(Value::Text(text)) = options::get("ext_note").map_err(|e| format!("{e:?}"))? {
         printed.push_str(&format!("<meta name=\"ext-note\" content=\"{text}\">\n"));
     }
+    if matches!(template::is("is_customize_preview", &[]), Ok(true)) {
+        printed.push_str("<meta name=\"hyscribe-preview\">\n");
+    }
     Ok(Value::Text(printed))
 }
 

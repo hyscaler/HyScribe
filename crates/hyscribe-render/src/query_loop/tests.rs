@@ -466,6 +466,6 @@ fn nested_loops_stop_with_the_request() {
         )
     });
     let html = render_content(&theme, &site, &Request::default(), nested.as_bytes());
-    let shown = html.windows(8).filter(|w| w == b"<p>x</p>").count();
+    let shown = html.windows(6).filter(|w| w == b">x</p>").count();
     assert!((900..1_000).contains(&shown), "{shown}");
 }

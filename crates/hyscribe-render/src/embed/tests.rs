@@ -711,7 +711,7 @@ fn urls_are_found_between_matches() {
         (urls.join(" "), String::from_utf8(out).unwrap())
     };
     let all = |urls: &str, out: &str| (urls.to_string(), out.to_string());
-    let line = |text| found(text, super::alone);
+    let line = |text: &str| found(text, super::alone);
     assert_eq!(line("http://a"), all("http://a", "[]"));
     assert_eq!(line(" \t http://a \n x"), all("http://a", " \t [] \n x"));
     assert_eq!(
@@ -723,7 +723,7 @@ fn urls_are_found_between_matches() {
     assert_eq!(line("http://a http://b"), all("", "http://a http://b"));
     assert_eq!(line("xhttp://a"), all("", "xhttp://a"));
     assert_eq!(line("http://\nhttp://a"), all("http://a", "http://\n[]"));
-    let text = |text| found(text, super::paragraph);
+    let text = |text: &str| found(text, super::paragraph);
     for open in ["<p>", "<P>", "<p >", "<p a> \n", "<b <p a>", "<p <b>"] {
         let content = format!("{open}http://a </P>x");
         let (urls, out) = text(&content);

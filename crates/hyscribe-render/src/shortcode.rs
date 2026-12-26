@@ -13,6 +13,7 @@
 //! Not ported: a shortcode inside an HTML attribute (`do_shortcodes_in_html_tags()`
 //! parses attributes with `wp_kses_hair_parse()`): it is left as written.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use hyscribe_phpser::{Key, Value};
@@ -68,6 +69,9 @@ struct Scanner<'a> {
     closers: Vec<usize>,
     /// Every `[/tag]` of each tag, by tag.
     ends: Vec<Vec<usize>>,
+    /// Where the spaces after a tag end, by where they start: every opening
+    /// tag before one closing tag asks for those after it.
+    spaces: RefCell<HashMap<usize, usize>>,
 }
 
 impl<'a> Scanner<'a> {
@@ -82,6 +86,7 @@ impl<'a> Scanner<'a> {
             tags,
             closers,
             ends,
+            spaces: RefCell::default(),
         }
     }
 
@@ -350,7 +355,8 @@ fn unwrapped_in_paragraph<'a>(scanner: &Scanner<'a>, open: usize) -> Option<(&'a
         return None;
     }
     let paragraph_end = |end: usize| {
-        let end = skip_spaces(text, end);
+        let mut spaces = scanner.spaces.borrow_mut();
+        let end = *spaces.entry(end).or_insert_with(|| skip_spaces(text, end));
         text.get(end..)
             .is_some_and(|rest| rest.starts_with(b"</p>"))
             .then_some(end + 4)

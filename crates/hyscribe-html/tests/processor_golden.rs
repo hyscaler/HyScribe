@@ -7,7 +7,7 @@
 // Tests fail by panicking.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
-use hyscribe_html::{HtmlProcessor, Namespace, ProcessorError};
+use hyscribe_html::{HtmlProcessor, Namespace, ProcessorError, TagProcessor};
 use hyscribe_testkit::unhex;
 
 fn hex(bytes: &[u8]) -> String {
@@ -163,4 +163,52 @@ fn closers_under_many_open_elements_stop() {
     assert_eq!(error(10), None);
     let stopped = ProcessorError::Unsupported("Too many open elements.".into());
     assert_eq!(error(100_000), Some(stopped));
+}
+
+/// Text of NUL bytes and whitespace in turns is looked through once, and a
+/// `<` that a shortened text leaves first is read as PHP reads it.
+#[test]
+fn text_in_parts_is_read_once() {
+    let html = b"\0\n".repeat(300_000);
+    let mut p = HtmlProcessor::create_fragment(&html);
+    let mut parts = 0;
+    while p.next_token() {
+        parts += 1;
+    }
+    assert_eq!(parts, 300_000);
+    let parts = |html: &[u8]| {
+        let mut p = TagProcessor::new(html);
+        let mut spans = Vec::new();
+        while p.next_token() {
+            p.subdivide_text_appropriately();
+            spans.push(p.modifiable_text_span());
+        }
+        spans
+    };
+    assert_eq!(
+        parts(b"\0\0 \0a<b>"),
+        [(0, 2), (2, 1), (3, 1), (4, 1), (0, 0)]
+    );
+    assert_eq!(parts(b"\0"), [(0, 1)]);
+    assert_eq!(parts(b"\0< b"), [(0, 1), (1, 3)]);
+    assert_eq!(parts(b"\0<"), [(0, 1)]);
+}
+
+/// Classes given to one tag are each kept once, in order, however many.
+#[test]
+fn many_classes_are_added_in_linear_time() {
+    let mut p = TagProcessor::new(b"<p>");
+    p.next_tag(None, None);
+    let names: Vec<String> = (0..200_000).map(|n| format!("c{n}")).collect();
+    for name in names.iter().chain(&names) {
+        p.add_class(name.as_bytes());
+    }
+    p.remove_class(b"c1");
+    let kept: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| *n != "c1")
+        .collect();
+    let html = format!("<p class=\"{}\">", kept.join(" "));
+    assert!(p.get_updated_html() == html.as_bytes());
 }

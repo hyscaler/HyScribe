@@ -237,16 +237,16 @@ fn embedded_quote(html: &[u8]) -> bool {
     let mut quotes = Next::new(html, b"<blockquote");
     let mut from = 0;
     while let Some(at) = quotes.from(from) {
-        let tag = html.get(at + 11..).unwrap_or_default();
-        let inside = tag.split(|&b| b == b'>').next().unwrap_or_default();
-        if inside.first().is_some_and(|&b| is_space(b)) {
-            if contains(inside, b"wp-embedded-content") {
-                return true;
-            }
-            from = at + 11 + inside.len();
-        } else {
-            from = at + 11;
+        from = at + 11;
+        let tag = html.get(from..).unwrap_or_default();
+        if !tag.first().is_some_and(|&b| is_space(b)) {
+            continue;
         }
+        let inside = tag.split(|&b| b == b'>').next().unwrap_or_default();
+        if contains(inside, b"wp-embedded-content") {
+            return true;
+        }
+        from += inside.len();
     }
     false
 }

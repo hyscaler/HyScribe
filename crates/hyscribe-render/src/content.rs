@@ -17,7 +17,7 @@ use crate::blocks::Block;
 use crate::classic::Unserved;
 use crate::content_tags::wp_filter_content_tags;
 use crate::core_blocks::prepared;
-use crate::formatting::{Next, capital_p_dangit, contains, find, within, wptexturize};
+use crate::formatting::{Next, capital_p_dangit, contains, within, wptexturize};
 use crate::global::publishing;
 use crate::post::{the_title, wp_post};
 use crate::shortcode::shortcode_unautop;

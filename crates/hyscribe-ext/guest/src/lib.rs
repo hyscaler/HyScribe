@@ -4640,6 +4640,13 @@ fn basic_site() -> Basics {
     ]
 }
 
+/// The profile `user` without its last field, the address the `more` part
+/// tells.
+fn without_address(user: &str) -> String {
+    let cut = user.split_once(",\"user_email\":");
+    cut.map_or(user.to_string(), |(rest, _)| format!("{rest}}}"))
+}
+
 fn basic_users() -> Basics {
     let json_of = |value: Result<Value, SdkError>| match value? {
         Value::Json(json) => Ok(json),
@@ -4650,7 +4657,7 @@ fn basic_users() -> Basics {
     vec![
         (
             "current",
-            json_of(hyscribe_sdk::users::wp_get_current_user()),
+            json_of(hyscribe_sdk::users::wp_get_current_user()).map(|user| without_address(&user)),
         ),
         (
             "id",
@@ -4775,10 +4782,16 @@ fn basic_more() -> Basics {
             }
         }),
     ));
-    steps.push(("nobody", users::get_user_by_id(0).map(|user| json_of(Some(&user)))));
+    steps.push((
+        "nobody",
+        users::get_user_by_id(0).map(|user| json_of(Some(&user))),
+    ));
     let quoted = "\"Paid\" -- it's 2 x 4...";
     let texturized = format::wptexturize(quoted);
-    steps.push(("texturized", texturized.map(|text| json_of(Some(&Value::from(&*text))))));
+    steps.push((
+        "texturized",
+        texturized.map(|text| json_of(Some(&Value::from(&*text)))),
+    ));
     steps
 }
 

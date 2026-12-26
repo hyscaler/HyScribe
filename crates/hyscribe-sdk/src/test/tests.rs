@@ -608,7 +608,12 @@ fn comment_inserts_are_kept() {
     host.state(|state| {
         assert_eq!(
             state.comments,
-            ["insert {}", r#"new {"a":1}"#, "status 5 spam"]
+            [
+                "insert {}",
+                r#"new {"a":1}"#,
+                "status 5 spam",
+                "delete 5 true"
+            ]
         );
         state.fails.insert("comments");
     });

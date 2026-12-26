@@ -401,7 +401,10 @@ async fn the_reads_of_wordpress_s_functions_see_the_open_transaction() {
     theme.read_from(&site);
     let (_writer, live) = scratch(theme, Some(posting())).await;
     let told = |live: &Live| {
-        let get = |name: &str, args: &[Value]| context_get(live, name, args);
+        let get = |name: &str, args: &[Value]| {
+            let call = hyscribe_ext::ContextCall::Get(name.into(), args.to_vec());
+            live.context(&call, &|kind| kind == "post")
+        };
         let title = [text("post_title"), Value::Int(1)];
         (
             get("get_post_field", &title),

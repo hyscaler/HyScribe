@@ -140,8 +140,24 @@ fn limit(sql: &mut Sql, limit: Option<u64>, offset: u64) {
     }
 }
 
-/// The `WHERE` of a user query.
+/// The joins and the `WHERE` of a user query.
 fn user_where(sql: &mut Sql, query: &UserQuery) {
+    // A user is listed once for each row a clause of `meta_query` meets, as
+    // `WP_User_Query` selects them, but `DISTINCT` with `relation` `OR`.
+    let joined = query.meta.as_ref().filter(|meta| !meta.any);
+    let clauses = joined.map_or(&[][..], |meta| &meta.clauses);
+    for (i, clause) in clauses.iter().enumerate() {
+        sql.push(
+            " INNER JOIN (SELECT mq.user_id AS holder FROM {prefix}usermeta mq WHERE mq.meta_key = ?",
+        );
+        sql.bind(Bind::Text(clause.key.clone()));
+        crate::meta_value(sql, clause);
+        sql.push(") m");
+        sql.number(i);
+        sql.push(" ON m");
+        sql.number(i);
+        sql.push(".holder = u.ID");
+    }
     sql.push(" WHERE 1=1");
     if let Some(types) = &query.published {
         sql.push(
@@ -212,7 +228,7 @@ fn user_where(sql: &mut Sql, query: &UserQuery) {
     if !query.only.is_empty() {
         sql.push(")");
     }
-    if let Some(meta) = &query.meta {
+    if let Some(meta) = query.meta.as_ref().filter(|meta| meta.any) {
         let row = "EXISTS (SELECT 1 FROM {prefix}usermeta mq WHERE mq.user_id = u.ID \
                    AND mq.meta_key = ?";
         crate::meta_criteria(sql, meta, row);

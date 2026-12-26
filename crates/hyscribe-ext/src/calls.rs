@@ -5134,7 +5134,8 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
                 state.grants.profiles && state.grants.logins,
                 state.grants.own_email,
             );
-            if grants.2 {
+            // A visitor has none to keep from a shared cache.
+            if grants.2 && state.site()?.current_user() != 0 {
                 state.live()?.1.personal();
             }
             let asked = [grants.0, grants.1, grants.2].map(Value::Bool);

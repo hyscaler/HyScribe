@@ -2712,21 +2712,26 @@ fn meta_criteria(sql: &mut Sql, meta: &MetaQuery, row: &'static str) {
         });
         sql.push(row);
         sql.bind(Bind::Text(clause.key.clone()));
-        if let Some((compare, value)) = &clause.value {
-            sql.push(" AND ");
-            let value = value.clone();
-            match compare {
-                MetaCompare::Equal => bound(sql, "mq.meta_value = ?", value),
-                MetaCompare::NotEqual => bound(sql, "mq.meta_value != ?", value),
-                MetaCompare::Like => bound(sql, "mq.meta_value LIKE ?", like(&value)),
-                MetaCompare::NotLike => bound(sql, "mq.meta_value NOT LIKE ?", like(&value)),
-                MetaCompare::Regexp => Engine::matching(sql, "mq.meta_value", value),
-                MetaCompare::NotRegexp => Engine::not_matching(sql, "mq.meta_value", value),
-            }
-        }
+        meta_value(sql, clause);
         sql.push(")");
     }
     sql.push(")");
+}
+
+/// `clause`'s comparison of a meta row's value, when it has one.
+fn meta_value(sql: &mut Sql, clause: &hyscribe_model::MetaClause) {
+    if let Some((compare, value)) = &clause.value {
+        sql.push(" AND ");
+        let value = value.clone();
+        match compare {
+            MetaCompare::Equal => bound(sql, "mq.meta_value = ?", value),
+            MetaCompare::NotEqual => bound(sql, "mq.meta_value != ?", value),
+            MetaCompare::Like => bound(sql, "mq.meta_value LIKE ?", like(&value)),
+            MetaCompare::NotLike => bound(sql, "mq.meta_value NOT LIKE ?", like(&value)),
+            MetaCompare::Regexp => Engine::matching(sql, "mq.meta_value", value),
+            MetaCompare::NotRegexp => Engine::not_matching(sql, "mq.meta_value", value),
+        }
+    }
 }
 
 /// `fragment`, its parameter `value`.

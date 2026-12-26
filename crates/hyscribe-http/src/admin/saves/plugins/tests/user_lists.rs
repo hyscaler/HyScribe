@@ -205,7 +205,7 @@ async fn staff_list_the_customers_they_serve() {
     let served = personal()
         .replacen(
             "queries = true\nserved = [\"ext_customer:ext_manage\"]\n",
-            "served = [\"customer:ext_manage\"]\n",
+            "served = [\"customer:ext_cap\"]\n",
             1,
         )
         .replacen(
@@ -214,8 +214,12 @@ async fn staff_list_the_customers_they_serve() {
             1,
         );
     let users = include_str!("../../../../../../../reference/rest/users.sql");
-    let staff = r#"UPDATE wp_usermeta SET meta_value = 'a:2:{s:6:"editor";b:1;s:10:"ext_manage";b:1;}' WHERE user_id = 701 AND meta_key = 'wp_capabilities';"#;
-    let (site, admin, _plugins, _) = shop(dir.path(), &served, &format!("{users}\n{staff}")).await;
+    let staff = r#"UPDATE wp_usermeta SET meta_value = 'a:2:{s:6:"editor";b:1;s:7:"ext_cap";b:1;}' WHERE user_id = 701 AND meta_key = 'wp_capabilities';
+INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (901, '_ext_bio', 'known'), (902, '_ext_bio', 'known');"#;
+    let (site, _, _plugins, _) = shop(dir.path(), &served, &format!("{users}\n{staff}")).await;
+    // Author archives show every user's meta to anyone.
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let site = Arc::new(site.with_author_archives(false));
     let staff = private_views::logged_in(&site, "editor").await;
     let nonce = nonce_of(&site, &staff, 701, "wp_rest").await;
     let every = target(r#"{"orderby":"ID","number":10}"#);
@@ -230,7 +234,22 @@ async fn staff_list_the_customers_they_serve() {
     let author = (&*author, &*nonce_of(&site, &author, 702, "wp_rest").await);
     assert_eq!(rest_body(&site, &every, author).await, refused);
     assert_eq!(rest_body(&site, &every, ("", "")).await, refused);
-    let _ = admin;
+    // A customer with a second role is not shown by ID either.
+    let one = target(r#"{"include":[902],"number":10}"#);
+    let body = rest_body(&site, &one, (&staff, &nonce)).await;
+    assert!(body.contains(r#""total_users":0"#), "{body}");
+    // The meta of those users reads as they are listed.
+    let bio = |id: u64| format!("/?rest_route=/ext/v1/user-meta/{id}");
+    let known = r#"{"values":["known"]}"#;
+    let cases = [
+        (901, (&*staff, &*nonce), known),
+        (902, (&*staff, &*nonce), NO_VALUES),
+        (901, author, NO_VALUES),
+        (901, ("", ""), NO_VALUES),
+    ];
+    for (id, who, told) in cases {
+        assert_eq!(rest_body(&site, &bio(id), who).await, told, "{id}");
+    }
 }
 
 /// Neither the page cache nor a shared cache in front keeps an answer made

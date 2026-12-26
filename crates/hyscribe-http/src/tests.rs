@@ -2353,7 +2353,7 @@ async fn pretty_canonical_redirects() {
         ("/?preview=0", None),
         ("/hello-world/?preview=0", None),
         ("/?m=20261", None),
-        ("/hello-world/comment-page-2", None),
+        ("/hello-world/comment-page-2", Some("/hello-world/")),
         ("/?m=2026-10", Some("/2026/10/")),
         (
             "/?category_name=uncategorized",
@@ -3756,8 +3756,22 @@ async fn paged_lists_redirect_as_php_s() {
             let at = Some(home.to_string());
             let site = Site::load(db, at.clone(), at).await.unwrap();
             let mut site = site.with_author_archives(true);
-            Arc::make_mut(&mut site.options)
-                .insert("permalink_structure".into(), structure.as_bytes().to_vec());
+            let mut fields: Vec<&str> = structure.split('|').collect();
+            fields.resize(8, "");
+            let options = Arc::make_mut(&mut site.options);
+            let mut set = |name: &str, value: &str| {
+                options.insert(name.into(), value.as_bytes().to_vec());
+            };
+            set("permalink_structure", fields[0]);
+            if !fields[3].is_empty() {
+                set("show_on_front", "page");
+                set("page_on_front", fields[3]);
+                set("page_for_posts", fields[4]);
+            }
+            if !fields[7].is_empty() {
+                set("page_comments", "1");
+                set("default_comments_page", fields[7]);
+            }
             site.build_rewriter();
             vacant.insert(Arc::new(site));
         }
@@ -3769,7 +3783,7 @@ async fn paged_lists_redirect_as_php_s() {
             failures.push(format!("{line}\n  ours {} {to}", reply.status));
         }
     }
-    assert_eq!(golden.lines().count(), 264);
+    assert_eq!(golden.lines().count(), 742);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

@@ -15,6 +15,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Paged lists redirect as PHP's
 
 - `/index.php?paged=1`, `/?paged=2` and the like go to the list's own address on a site whose address names no port. With a port PHP's guard against a chain of redirects turns them down, and so does HyScribe
+- Comment pages follow the same rules: `/a-post/comment-page-2/` goes to the post on a site that does not page its comments, and `?paged=2` on a comment page goes to the comment page
 
 ## 2026-12-25: Comments the database refuses are stripped and tried again
 

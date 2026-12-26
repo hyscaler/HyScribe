@@ -8,6 +8,8 @@
 # PHP rebuilds a paged address without its port, so its guard against
 # chained redirects turns every such redirect down where the site's address
 # has one: each request is asked of a site with a port and one without.
+# One structure is that of a site with a static front page, 701, and a posts
+# page, 703, the last two of sites that page their comments.
 # reference/rewrite/permalinks.php is a must-use plugin for the run and sets
 # the options by filter. Needs HYSCRIBE_PHP_DB=wordpress_ttd php.sh up over a
 # fresh db.sh up; only reads.
@@ -33,10 +35,15 @@ PATHS=(
   '/?s=test' '/?s=test&paged=2' '/?s=test&paged=1' '/search/test/?paged=2' /search/test/page/2/
   '/?cat=1&paged=1' '/category/uncategorized/?paged=1' '/category/uncategorized/page/1/' '/?category_name=uncategorized&paged=1'
   '/?author=1&paged=1' '/?author=1&paged=2' '/?year=2010&paged=1' '/?m=2010&paged=1'
+  '/page2/?paged=3' '/2010/08/?paged=2' '/template-comments/?paged=1' '/template-comments/?paged=2' '/?p=1148&paged=2'
+  '/template-comments/comment-page-2/?paged=2' '/template-comments/comment-page-1/?paged=2' '/template-comments/comment-page-2/' /template-comments/comment-page-2 '/?p=1148&cpage=2&paged=2'
+  '/?p=1148&cpage=2' '/template-comments/?cpage=2' '/template-comments/comment-page-1/' '/about/comment-page-2/' '/?cpage=2'
+  '/about/?paged=1' '/about/?paged=2' '/?page_id=2&paged=2'
+  '/about/page-markup-and-formatting/?paged=2' '/?page_id=701&paged=2'
 )
 : > "$OUT"
 for home in http://wp.test http://127.0.0.1:8081; do
-  for structure in '/%postname%/' '/%postname%' '/index.php/%postname%/' ''; do
+  for structure in '/%postname%/' '/%postname%' '/index.php/%postname%/' '' '/%postname%/|||701|703' '/%postname%/|||||||oldest' '/%postname%/|||||||newest'; do
     for path in "${PATHS[@]}"; do
       curl -s -D "$HEADERS" -o /dev/null -H "Host: ${home#http://}" -H "X-HyScribe-Home: $home" -H "X-HyScribe-Permalinks: $structure" "$BASE$path"
       status=$(head -n 1 "$HEADERS" | cut -d ' ' -f 2)

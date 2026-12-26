@@ -55,6 +55,8 @@ pub(crate) async fn pretty(
         .filter(|name| get.get_str(name).is_none())
         .map(|name| name.as_bytes())
         .collect();
+    let number = |name: &str| vars.get(name).map_or(0, |v| absint(v));
+    let (paged, comments) = (number("paged"), number("cpage"));
     let page = match outcome {
         // Feeds are sent as asked.
         Outcome::Feed(page, mut feed) => {
@@ -65,12 +67,12 @@ pub(crate) async fn pretty(
             let location = lossy(&remove_query_arg(&parsed, location.as_bytes()));
             return redirect(site, original, location, None);
         }
-        // Searches go as asked, and so do comment pages, which PHP's guard
-        // against a chain of redirects turns down.
+        // Searches go as asked, and so do comment pages where the address has
+        // a port, as the guard below turns them down.
         Outcome::Page(page)
             if !page.hidden
                 && page.request.search.is_none()
-                && vars.get("cpage").is_none_or(|v| v.is_empty()) =>
+                && (comments == 0 || !has_port(origin)) =>
         {
             page
         }
@@ -236,9 +238,8 @@ pub(crate) async fn pretty(
         strip.extend(taxonomy.and_then(|t| t.query_var.as_deref()));
     }
     // The front page's pages are its own, by `page`.
-    let front = post.is_some_and(|p| site.front_page() == Some(p.id));
-    let paged = vars.get("paged").map_or(0, |v| absint(v));
-    if found && paged > 0 && !front && !crate::sitemaps::asked(vars) {
+    let front = post.is_some_and(|p| site.front_page() == Some(p.id)) && !given("page_id");
+    if found && (paged > 0 || comments > 0) && !front && !crate::sitemaps::asked(vars) {
         // PHP rebuilds the address without its port, so its guard against a
         // chain of redirects turns this one down where there is one.
         if has_port(origin) {
@@ -261,12 +262,22 @@ pub(crate) async fn pretty(
             }
             _ => path,
         };
+        let first = u64::from(site.option("default_comments_page") != "newest");
+        let split = !hyscribe_phpser::is_empty_string(site.option("page_comments").as_bytes());
+        let path = if split && comments > first {
+            strip.push("cpage");
+            links.under(&path, &format!("comment-page-{comments}"))
+        } else {
+            path
+        };
         // A bare origin gets a slash next time, which the guard refuses too.
         if path.is_empty() {
             return Outcome::Page(page);
         }
         target = Some(format!("{origin}{path}"));
-        strip.push("paged");
+        if paged > 0 {
+            strip.push("paged");
+        }
     }
     // `remove_query_arg()` rebuilds a query, so only when it removes.
     let query = if strip.is_empty() {
@@ -329,11 +340,11 @@ fn unpaged(path: &str) -> String {
             break;
         };
         let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-        let head = if digits(last) && head.ends_with("/page") {
+        let numbered = ["page", "comment-page-"].iter();
+        let mut numbered = numbered.filter_map(|base| last.strip_prefix(base));
+        let head = if digits(last) {
             head.strip_suffix("/page")
-        } else if last.strip_prefix("page").is_some_and(digits)
-            || last.strip_prefix("comment-page-").is_some_and(digits)
-        {
+        } else if numbered.any(digits) {
             Some(head)
         } else if ["feed", "rss", "rss2", "rdf", "atom"].contains(&last) {
             Some(head.strip_suffix("/comments").unwrap_or(head))

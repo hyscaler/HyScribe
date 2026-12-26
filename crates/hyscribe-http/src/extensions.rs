@@ -1271,6 +1271,36 @@ fn record(post: hyscribe_model::Post) -> Post {
     }
 }
 
+/// The posts of `new WP_Query( $args )`; `None` when it is not served.
+async fn posts_asked(
+    read: &mut Read<'_, '_>,
+    args: &Value,
+    asker: &query::Asker,
+    registered: query::terms::Registered<'_>,
+    time: std::time::Duration,
+) -> Result<Option<Found>, DbError> {
+    let per_page = read.get_option("posts_per_page").await?;
+    let sticky = read.get_option("sticky_posts").await?;
+    let tree = read.get_option("category_children").await?;
+    let week = read.get_option("start_of_week").await?.to_int();
+    // The site's own reads before are the host's time.
+    let deadline = std::time::Instant::now() + time;
+    let per_page = per_page.to_php_string();
+    let options = (&per_page[..], &sticky, &tree, week);
+    let Some(mut asked) = query::wp_query(args, asker, options, registered) else {
+        return Ok(None);
+    };
+    if let Some(tax) = asked.tax.take() {
+        let held = asked.query.terms.iter().map(|filter| filter.terms.len());
+        let mut left = query::MAX_TERMS.saturating_sub(held.sum());
+        match query::terms::looked_up(read, &tax, &mut left).await? {
+            Some(tests) => asked.query.tax = tests,
+            None => return Ok(None),
+        }
+    }
+    found_posts(read, asked, deadline).await.map(Some)
+}
+
 /// `query`'s posts, `found_posts` and `max_num_pages` as `WP_Query` sets
 /// them: none counted when it found no post or was told not to, every
 /// post found without paging.
@@ -1849,13 +1879,6 @@ impl hyscribe_ext::Site for Live {
         let own = self.2.site_handle().ok().map(|(site, _)| site);
         let asked: ReadWork<_, _> = Box::new(move |mut read| {
             Box::pin(async move {
-                let per_page = read.get_option("posts_per_page").await?;
-                let sticky = read.get_option("sticky_posts").await?;
-                let tree = read.get_option("category_children").await?;
-                let week = read.get_option("start_of_week").await?.to_int();
-                // The site's own reads before are the host's time.
-                let deadline = std::time::Instant::now() + time;
-                let per_page = per_page.to_php_string();
                 let registered = |name: &str| match name {
                     "category" => Some(true),
                     "post_tag" | "post_format" => Some(false),
@@ -1864,19 +1887,7 @@ impl hyscribe_ext::Site for Live {
                         .and_then(|site| site.rewriter.taxonomy(name))
                         .map(|known| known.hierarchical),
                 };
-                let options = (&per_page[..], &sticky, &tree, week);
-                let Some(mut asked) = query::wp_query(&args, &asker, options, &registered) else {
-                    return Ok(None);
-                };
-                if let Some(tax) = asked.tax.take() {
-                    let held = asked.query.terms.iter().map(|filter| filter.terms.len());
-                    let mut left = query::MAX_TERMS.saturating_sub(held.sum());
-                    match query::terms::looked_up(&mut read, &tax, &mut left).await? {
-                        Some(tests) => asked.query.tax = tests,
-                        None => return Ok(None),
-                    }
-                }
-                found_posts(&mut read, asked, deadline).await.map(Some)
+                posts_asked(&mut read, &args, &asker, &registered, time).await
             })
         });
         self.read(asked)

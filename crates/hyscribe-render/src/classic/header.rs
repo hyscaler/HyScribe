@@ -11,7 +11,9 @@ use std::hash::{BuildHasher, RandomState};
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw};
 use hyscribe_model::hooks::apply_filters;
-use hyscribe_model::{MetaClause, MetaCompare, MetaQuery, Post, PostQuery, StatusFilter};
+use hyscribe_model::{
+    Clause, MetaCast, MetaClause, MetaCompare, MetaQuery, MetaTest, Post, PostQuery, StatusFilter,
+};
 use hyscribe_phpser::{Key, Value, absint, lookup};
 
 use super::mods::directory_uri;
@@ -130,10 +132,11 @@ impl Classic {
             }],
             meta: Some(MetaQuery {
                 any: false,
-                clauses: vec![MetaClause {
+                clauses: vec![Clause::One(MetaClause {
                     key: "_wp_attachment_is_custom_header".into(),
-                    value: Some((MetaCompare::Equal, self.theme.1.clone())),
-                }],
+                    test: MetaTest::Is(MetaCompare::Equal, self.theme.1.clone()),
+                    cast: MetaCast::Char,
+                })],
             }),
             limit: u32::MAX,
             ..PostQuery::default()

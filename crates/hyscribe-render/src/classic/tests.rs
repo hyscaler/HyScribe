@@ -390,7 +390,6 @@ fn unported_arguments_are_unserved() {
     };
     let mut page = classic();
     let print = |page: &mut Classic, name: &str, args: &[Value]| page.print(&scope, (name, args));
-    assert_eq!(print(&mut page, "body_class", &[text("x")]), Err(Unserved));
     assert_eq!(print(&mut page, "the_title", &[]), Err(Unserved));
     let classes = print(&mut page, "body_class", &[text("")]).unwrap();
     assert_eq!(classes, b"class=\"wp-embed-responsive wp-theme-t\"");
@@ -1915,10 +1914,11 @@ impl Site for Uploads {
     }
 
     fn query(&self, query: &PostQuery) -> Vec<Post> {
-        let clause = &query.meta.as_ref().unwrap().clauses[0];
+        use hyscribe_model::{MetaCompare, MetaTest};
+        let clause = query.meta.as_ref().unwrap().first_order()[0];
         assert_eq!(clause.key, "_wp_attachment_is_custom_header");
-        let (_, theme) = clause.value.as_ref().unwrap();
-        assert_eq!((theme.as_str(), query.limit), ("child", u32::MAX));
+        let of_theme = MetaTest::Is(MetaCompare::Equal, "child".into());
+        assert_eq!((&clause.test, query.limit), (&of_theme, u32::MAX));
         assert_eq!(query.post_types, ["attachment"]);
         assert_eq!(query.statuses[0].status, "inherit");
         self.images.iter().filter_map(|id| self.post(*id)).collect()

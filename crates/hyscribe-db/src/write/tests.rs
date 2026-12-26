@@ -2159,7 +2159,9 @@ async fn an_action_knows_the_configured_addresses() {
 /// sticky posts first, and the count of every page.
 #[tokio::test]
 async fn queries_posts_inside_an_action() {
-    use hyscribe_model::{MetaClause, MetaCompare, MetaQuery, OrderBy, PostQuery};
+    use hyscribe_model::{
+        Clause, MetaCast, MetaClause, MetaCompare, MetaQuery, MetaTest, OrderBy, PostQuery,
+    };
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
@@ -2194,11 +2196,16 @@ async fn queries_posts_inside_an_action() {
         ..any.clone()
     };
     assert_eq!(ids(titled).await, [991]);
-    let clause = |compare, value: &str| MetaClause {
+    let row = |test, cast| MetaClause {
         key: "_k".into(),
-        value: Some((compare, value.into())),
+        test,
+        cast,
     };
-    let meta = |any: bool, clauses| MetaQuery { any, clauses };
+    let clause = |compare, value: &str| row(MetaTest::Is(compare, value.into()), MetaCast::Char);
+    let meta = |any: bool, clauses: Vec<MetaClause>| MetaQuery {
+        any,
+        clauses: clauses.into_iter().map(Clause::One).collect(),
+    };
     let cases = [
         (vec![clause(MetaCompare::Equal, "banana")], vec![2]),
         (vec![clause(MetaCompare::NotEqual, "banana")], vec![1, 991]),
@@ -2207,13 +2214,7 @@ async fn queries_posts_inside_an_action() {
         (vec![clause(MetaCompare::NotLike, "an")], vec![1, 991]),
         (vec![clause(MetaCompare::Regexp, "^b")], vec![2]),
         (vec![clause(MetaCompare::NotRegexp, "^b")], vec![1, 991]),
-        (
-            vec![MetaClause {
-                key: "_k".into(),
-                value: None,
-            }],
-            vec![1, 2, 991],
-        ),
+        (vec![row(MetaTest::Exists, MetaCast::Char)], vec![1, 2, 991]),
     ];
     for (clauses, found) in cases {
         let query = PostQuery {

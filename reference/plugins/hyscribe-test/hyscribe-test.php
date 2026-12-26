@@ -60,6 +60,8 @@
  *   request kept in the uploads folder (SDK 0.9): `wp_handle_upload()`'s
  *   array, in a folder of the plugin's own, or `media_handle_upload()`'s
  *   attachment, or what PHP answers for a file the request does not have
+ * - while it is `keep-media-stopped`, the same as `keep-media` with the request
+ *   stopped before the image's sizes are made
  * - while it is `scripts`, `wp_enqueue_scripts` registers and enqueues its
  *   scripts, with inline code, data and translations, and core's
  *   `comment-reply` (SDK 0.6), and its stylesheets, then localizes a
@@ -1991,9 +1993,21 @@ function hyscribe_test_keep( $mode ) {
 	unset( $GLOBALS['post'] );
 	$shown = array();
 	foreach ( $files as $name => $file ) {
-		if ( in_array( $mode, array( 'keep-media', 'keep-parent', 'keep-media-twice' ), true ) ) {
+		if ( in_array( $mode, array( 'keep-media', 'keep-parent', 'keep-media-twice', 'keep-media-stopped' ), true ) ) {
 			$_FILES[ $name ] = $file;
-			$id              = media_handle_upload( $name, 'keep-parent' === $mode ? 1 : 0 );
+			$id              = 0;
+			$stop            = function ( $sizes, $meta, $attachment ) use ( &$id ) {
+				$id = $attachment;
+				throw new Exception( 'stopped' );
+			};
+			if ( 'keep-media-stopped' === $mode ) {
+				add_filter( 'intermediate_image_sizes_advanced', $stop, 10, 3 );
+			}
+			try {
+				$id = media_handle_upload( $name, 'keep-parent' === $mode ? 1 : 0 );
+			} catch ( Exception $stopped ) {
+				remove_filter( 'intermediate_image_sizes_advanced', $stop );
+			}
 			if ( is_wp_error( $id ) ) {
 				$shown[] = 'error ' . $id->get_error_message();
 				continue;
@@ -2035,7 +2049,7 @@ add_filter(
 		if ( 'context' === get_option( 'ext_hooks' ) ) {
 			return array_merge( $classes, $hyscribe_test_context() );
 		}
-		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged', 'keep-sideload', 'keep-sideload-filtered', 'keep-twice', 'keep-media-twice' ), true ) ) {
+		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged', 'keep-sideload', 'keep-sideload-filtered', 'keep-twice', 'keep-media-twice', 'keep-media-stopped' ), true ) ) {
 			$classes[] = 'ext-kept-' . hyscribe_test_keep( get_option( 'ext_hooks' ) );
 			return $classes;
 		}

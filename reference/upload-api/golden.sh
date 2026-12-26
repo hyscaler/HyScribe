@@ -11,7 +11,8 @@
 # (`keep-forged`: a name of no uploaded file; `keep-twice` and
 # `keep-media-twice`: each file kept twice; `keep-sideload` and
 # `keep-sideload-filtered`: `wp_handle_sideload()`, the second with a
-# prefilter), the uploads URL as %base% and
+# prefilter; `keep-media-stopped`: stopped before an image's sizes are made),
+# the uploads URL as %base% and
 # the year and month folder as %ym%/. Into
 # crates/hyscribe-http/tests/golden/extension-keeps.tsv:
 #   state<TAB>hex(content type)<TAB>hex(body)<TAB>hex(body tag)
@@ -113,5 +114,16 @@ part 'photos[]' shell.php application/x-php "$(text '<?php echo 1;')"
 part 'photos[]' two.txt text/plain "$(text 'Third of a field.')"
 part 'deep[a][b]' three.txt text/plain "$(text 'Below two names.')"
 send keep
+# Stopped before its sizes: an image, and one that gets a -scaled copy.
+part file-1 small.jpg image/jpeg "$ROOT/crates/hyscribe-image/tests/corpus/small.jpg"
+send keep-media-stopped
+python3 - > "$PNG" <<'WIDE'
+import struct, sys, zlib
+chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+rows = (b"\0" + b"\x20\x60\xa0" * 2600) * 8
+sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 2600, 8, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+WIDE
+part file-1 wide.png image/png "$PNG"
+send keep-media-stopped
 rm -f "$PNG" "$TMP.t"
 wc -l "$OUT"

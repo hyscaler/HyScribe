@@ -12,13 +12,15 @@
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use axum::body::Bytes;
 use hyscribe_image::codec::{Error, Limits};
 use hyscribe_image::hooks::Hooks;
 use hyscribe_image::pool::Pool;
-use hyscribe_image::subsizes::{Generated, SubSize, Upload, wp_generate_attachment_metadata};
+use hyscribe_image::subsizes::{
+    First, Generated, SubSize, Upload, wp_generate_attachment_metadata_telling,
+};
 use hyscribe_image::upload::wp_unique_filename;
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
@@ -1048,47 +1050,54 @@ impl Uploads {
     }
 
     /// `wp_generate_attachment_metadata( $id, $file )` of the attachment
-    /// `id`, made on a worker, its files written beside the upload.
-    pub(crate) fn generate(
+    /// `id`, made on a worker, its files written beside the upload, with the
+    /// registered sizes and the uploads URL's host, as [`sized`] reads them.
+    pub(crate) fn generate_with(
         &self,
-        site: &Site,
+        sizes_of_site: (Vec<SubSize>, Vec<u8>),
         handled: &Handled,
         id: u64,
     ) -> Result<Generated, Refused> {
-        let sized = sized(
-            &|name| site.raw_option(name).to_vec(),
-            &site.added_image_sizes(),
-        );
-        self.generate_with(sized, handled, id)
+        let generated = self.generate_kept(sizes_of_site, handled, id);
+        generated.map_err(|(refused, _)| refused)
     }
 
-    /// [`Uploads::generate`] with the registered `sizes` and the uploads
-    /// URL's `host`, as [`sized`] reads them.
-    pub(crate) fn generate_with(
+    /// [`Uploads::generate_with`] that gives, where it fails, the metadata
+    /// PHP had saved by then.
+    pub(crate) fn generate_kept(
         &self,
         (sizes, host): (Vec<SubSize>, Vec<u8>),
         handled: &Handled,
         id: u64,
-    ) -> Result<Generated, Refused> {
+    ) -> Result<Generated, (Refused, Option<Box<First>>)> {
         let (bytes, file, mime) = (
             handled.bytes.clone(),
             handled.file.clone(),
             handled.mime.clone(),
         );
         let (limits, hooks) = (self.limits, Arc::clone(&self.hooks));
+        let first = Arc::new(OnceLock::new());
+        let told = Arc::clone(&first);
         let generated = self.pool.run(move || {
             let upload = Upload {
                 bytes: &bytes,
                 file: &file,
                 attachment: id,
             };
-            let hooks: &dyn Hooks = &*hooks;
-            wp_generate_attachment_metadata(upload, &mime, sizes, &limits, hooks, &host)
+            let site: (&dyn Hooks, &[u8]) = (&*hooks, &host);
+            let tell = |first| told.set(first).unwrap_or_default();
+            wp_generate_attachment_metadata_telling(upload, &mime, sizes, &limits, site, &tell)
         });
+        let failed = |why: &str| {
+            (
+                Refused::Failed(why.into()),
+                first.get().cloned().map(Box::new),
+            )
+        };
         // A job the pool drops, or metadata not ported, which the routes
         // read before the insert, leaves the attachment without metadata.
         let Some(Ok(mut generated)) = generated else {
-            return Err(Refused::Failed("no metadata was made".into()));
+            return Err(failed("no metadata was made"));
         };
         // The upload is kept, so only the log tells why it has no sizes.
         if let Some(Error::TooLarge(refusal)) = generated.unedited {
@@ -1119,7 +1128,7 @@ impl Uploads {
                 for file in &written {
                     self.store.remove(file);
                 }
-                return Err(Refused::Failed("a size was not written".into()));
+                return Err(failed("a size was not written"));
             }
             eprintln!("uploads: the size {name} was not put in the bucket and is left out");
             left_out.push(name.to_string());
@@ -1131,6 +1140,28 @@ impl Uploads {
             leave_out(&mut generated.meta, name);
         }
         Ok(generated)
+    }
+
+    /// What `first` leaves of `handled`: the copy put beside it and its
+    /// metadata, or the original's where there is none or it cannot be put.
+    pub(crate) fn first_kept(&self, handled: &Handled, first: First) -> Generated {
+        let mut kept = Generated {
+            meta: first.original,
+            files: Vec::new(),
+            attached_file: None,
+            unedited: None,
+            cover: None,
+        };
+        let subdir = handled.file.rsplit_once('/').map_or("", |(dir, _)| dir);
+        if let Some((meta, copy)) = first.copy
+            && let name = copy.path.rsplit('/').next().unwrap_or_default()
+            && self.store.put(subdir, name, &copy.bytes, true).is_ok()
+        {
+            kept.meta = meta;
+            kept.attached_file = Some(copy.path.clone());
+            kept.files.push(copy);
+        }
+        kept
     }
 
     /// `wp_getimagesize()` of the file `file` within the uploads folder,

@@ -941,9 +941,16 @@ async fn reads_for_comment_writes() {
         .add_meta(meta, id, "k", Some(b"second"))
         .await
         .unwrap();
-    write.add_meta(meta, id, "other", Some(b"x")).await.unwrap();
+    let other = write.add_meta(meta, id, "other", Some(b"x")).await.unwrap();
     let first = write.meta_value(meta, id, "k").await.unwrap();
     assert_eq!(first.as_deref(), Some(&b"first"[..]));
+    let row = write.meta_row(meta, other).await.unwrap();
+    assert_eq!(row, Some((id, b"other".to_vec(), Some(b"x".to_vec()))));
+    let set = write.set_meta_row(meta, other, "named", None).await;
+    assert_eq!(set.unwrap(), 1);
+    let row = write.meta_row(meta, other).await.unwrap();
+    assert_eq!(row, Some((id, b"named".to_vec(), None)));
+    assert_eq!(write.meta_row(meta, 999_999).await.unwrap(), None);
 }
 
 const USER: &str = "SELECT JSON_ARRAY(user_login, user_pass, user_nicename, user_email, \
@@ -1681,6 +1688,8 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.post_author(1).await.err()),
         alone!(w.user_id_by_email(b"e").await.err()),
         alone!(w.meta_value(meta, 1, "k").await.err()),
+        alone!(w.meta_row(meta, 1).await.err()),
+        alone!(w.set_meta_row(meta, 1, "k", None).await.err()),
         alone!(w.term_in("category", 1).await.err()),
         alone!(w.term_by_slug("category", None).await.err()),
         alone!(w.term_by_name("category", "n").await.err()),

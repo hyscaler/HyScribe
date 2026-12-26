@@ -78,6 +78,8 @@ html-tab	administrator	ext_screens=classic	INSERT INTO wp_usermeta (user_id, met
 permalinks	administrator	ext_screens=classic	UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'	GET	post.php?post=1001&action=edit	-
 permalinks-draft	administrator	ext_screens=classic	UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'; UPDATE wp_posts SET post_title = 'A long draft title that goes on for more than thirty four letters' WHERE ID = 1003	GET	post.php?post=1003&action=edit	-
 permalinks-product	administrator	ext_catalog=1	UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'	GET	post.php?post=1011&action=edit	-
+permalinks-future	administrator	ext_screens=classic	UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'	GET	post.php?post=1004&action=edit	-
+permalinks-private	administrator	ext_screens=classic	UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'	GET	post.php?post=1006&action=edit	-
 shortlink	editor	ext_catalog=1	-	GET	post.php?post=1011&action=edit	-
 page-mobile	administrator	ext_screens=classic	-	GET	post.php?post=1001&action=edit	-
 mobile-new	administrator	ext_screens=classic	-	GET	post-new.php?post_type=ext_record	-

@@ -150,7 +150,7 @@ pub fn added_terms(
 }
 
 /// The term `id` of `terms`, then those below it, each after its parent.
-fn tree(terms: &[Term], id: u64) -> Vec<Term> {
+pub(super) fn tree(terms: &[Term], id: u64) -> Vec<Term> {
     let mut found: Vec<Term> = terms.iter().filter(|term| term.id == id).cloned().collect();
     let mut at = 0;
     while let Some(parent) = found.get(at).map(|term| term.id) {

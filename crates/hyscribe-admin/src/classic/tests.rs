@@ -3,11 +3,12 @@
 //! What the pages recorded from PHP leave out of the classic editor and of
 //! its Ajax answers.
 
+use hyscribe_model::{Term, TermOrder};
 use hyscribe_phpser::json_decode;
 
 use super::ajax::{
     added_terms, comments_xml, links_json, permalink_html, tag_search, taxonomy_labels,
-    thumbnail_html,
+    thumbnail_html, tree,
 };
 use super::*;
 use crate::tests::{Role, SITE};
@@ -284,6 +285,28 @@ fn the_link_dialog_names_each_type() {
     );
     assert_eq!(links_json(&site, None, 9), b"false\n");
     assert_eq!(links_json(&site, None, u64::MAX), b"false\n");
+    links_json(&site, Some(b"open doors"), 1);
+    let query = crate::tests::POST_QUERIES.with_borrow(|queries| queries.last().cloned());
+    let query = query.unwrap();
+    assert_eq!((&*query.sentence, query.search_count), ("open doors", 2));
+    let order = [(OrderBy::Relevance, false), (OrderBy::Date, false)];
+    assert_eq!(query.order, order);
+}
+
+/// A term's tree is the term, then each below it after its parent; terms
+/// that are each other's parents are listed once.
+#[test]
+fn a_tree_holds_each_term_below_once() {
+    let terms = [(1, 0), (2, 0), (3, 1), (4, 3), (5, 1), (6, 7), (7, 6)].map(|(id, parent)| Term {
+        id,
+        parent,
+        ..Term::default()
+    });
+    let ids = |id| -> Vec<u64> { tree(&terms, id).iter().map(|term| term.id).collect() };
+    assert_eq!(ids(1), [1, 3, 4, 5]);
+    assert_eq!(ids(2), [2]);
+    assert_eq!(ids(6), [6, 7]);
+    assert!(ids(8).is_empty());
 }
 
 /// The tags are searched by what follows the last comma, two bytes at the
@@ -299,6 +322,8 @@ fn tags_are_searched_by_the_last_name() {
         crate::tests::TERM_QUERIES.with_borrow(|queries| {
             let query = queries.last().unwrap();
             assert_eq!(query.name_like.as_deref(), Some("at"));
+            assert_eq!(query.taxonomy, "category");
+            assert_eq!(query.order, Some((TermOrder::Name, false)));
             query.limit
         })
     };

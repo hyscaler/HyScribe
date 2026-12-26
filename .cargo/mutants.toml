@@ -75,7 +75,7 @@ exclude_re = [
     # hyscribe-ext items: the field check is a build-time check, its body only names fields.
     "hyscribe-ext/src/items\\.rs:.*replace every_field",
     # hyscribe-ext asset_file Reader::number: what follows a whole number in a file that reads is a separator or a closing symbol, never a letter, digit, dot or underscore, so a file with one fails to read either way.
-    "hyscribe-ext/src/asset_file\\.rs:.*replace \\|\\| with && in Reader::number",
+    "hyscribe-ext/src/asset_file\\.rs:.*replace \\|\\| with && in Reader<'_>::number",
     # hyscribe-admin PageSite::extension_editor_styles: the default of no styles is what an empty answer is.
     "hyscribe-admin/src/page\\.rs:.*replace PageSite::extension_editor_styles -> Vec<\\(Vec<u8>, String\\)> with vec!\\[\\]",
 ]

@@ -1491,6 +1491,21 @@ fn raw_content_gets_its_block_hooks() {
     );
 }
 
+/// Categories and tags are created and edited by their routes' second
+/// endpoint, and deleted by a single one's third, as WordPress registers them.
+#[test]
+fn the_writes_of_core_s_terms_are_planned() {
+    for base in ["categories", "tags"] {
+        let route = format!("/wp/v2/{base}");
+        let single = format!("{route}/(?P<id>[\\d]+)");
+        let planned = |regex: &str| {
+            [0, 1, 2].map(|index| crate::terms::write::writing(regex, index).is_some())
+        };
+        assert_eq!(planned(&route), [false, true, false], "{base}");
+        assert_eq!(planned(&single), [false, true, true], "{base}");
+    }
+}
+
 /// Only posts, pages, patterns and menus go through the block hooks in the
 /// `edit` context (`rest_block_hooks_post_types`): an extension's post keeps
 /// its raw content and its `meta`.

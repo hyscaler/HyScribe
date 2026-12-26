@@ -7,11 +7,15 @@ use crate::fixture::DefaultInstall;
 use crate::site::Site;
 use crate::theme::twentytwentyfive;
 
-/// The default install, where the user may edit every comment.
-struct Editor(DefaultInstall);
+/// The default install, where the user may edit every comment, with its
+/// comments on pages or not.
+struct Editor(DefaultInstall, bool);
 
 impl Site for Editor {
     fn option(&self, name: &str) -> Option<Vec<u8>> {
+        if self.1 && name == "page_comments" {
+            return Some(b"1".to_vec());
+        }
         self.0.option(name)
     }
 
@@ -55,9 +59,13 @@ fn comment() -> Comment {
 
 /// Runs `probe` over post 1's page with comment 1 the current one.
 fn listing<R>(probe: impl FnOnce(&Context<'_>) -> R) -> R {
-    let site = Editor(DefaultInstall {
-        home: b"http://127.0.0.1:8081".to_vec(),
-    });
+    listing_in(false, probe)
+}
+
+/// [`listing`], with the comments on pages when `paged`.
+fn listing_in<R>(paged: bool, probe: impl FnOnce(&Context<'_>) -> R) -> R {
+    let home = b"http://127.0.0.1:8081".to_vec();
+    let site = Editor(DefaultInstall { home }, paged);
     let theme = twentytwentyfive();
     let request = site.0.request("p=1");
     let context = Context {
@@ -108,6 +116,27 @@ fn the_edit_link_takes_the_text_before_and_after_the_theme_gave() {
         default.ends_with("Edit This</a>") && default.starts_with("<a"),
         "{default}"
     );
+}
+
+/// `get_comment_link()`'s page: a page size of 0 has no pages, and one of
+/// its own is no reason to read the site's.
+#[test]
+fn a_comment_link_without_a_page_size_names_no_page() {
+    let page = |context: &Context<'_>, given: &[(&str, i64)]| {
+        let given: Vec<_> = given
+            .iter()
+            .map(|(k, v)| (key_of(k), Value::Int(*v)))
+            .collect();
+        link_page(context, &given, 9)
+    };
+    listing_in(true, |context| {
+        assert_eq!(page(context, &[]), 9);
+        assert_eq!(page(context, &[("page", 3)]), 3);
+        assert_eq!(page(context, &[("page", 3), ("per_page", 4)]), 3);
+        assert_eq!(page(context, &[("page", 3), ("per_page", 0)]), 0);
+        assert_eq!(page(context, &[("cpage", 7), ("per_page", 0)]), 7);
+    });
+    listing(|context| assert_eq!(page(context, &[("page", 3)]), 0));
 }
 
 /// A tag names the current comment only by nothing, 0, its ID or an array

@@ -1861,6 +1861,105 @@ pub(super) async fn asked<T: Send + 'static>(
         .unwrap()
 }
 
+/// A request's `get_option()`, `get_post_meta()`, `get_post()` and
+/// `get_transient()` start no action of their own: they answer with a
+/// writer that can start none. What the request writes, or another one,
+/// they answer at once; in a transaction they read what it wrote.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_s_reads_start_no_action() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, live) = scratch(Theme::new(false), None).await;
+    let mut live = Arc::into_inner(live).unwrap();
+    if let Through::Own(_, reader, ..) = &mut live.0 {
+        *reader = reader.for_request();
+    }
+    let live = Arc::new(live);
+    let text = |value: &str| Value::String(value.into());
+    let read = |live: &Live| {
+        let title = live.post(1).unwrap().unwrap().title;
+        let meta = live.get_meta(ObjectKind::Post, 1, "ext_key").unwrap();
+        let options = ["blogname", "ext_option"].map(|name| live.get_option(name).unwrap());
+        let transient = live.get_transient("ext", false).unwrap();
+        (title, meta, options, transient)
+    };
+    let fresh = asked(&live, read).await;
+    assert_eq!(fresh.0, "Hello world!");
+    assert_eq!(
+        (&fresh.1[..], &fresh.2[1], &fresh.3),
+        (&[][..], &None, &None)
+    );
+    let wrote = asked(&live, move |live| {
+        let value = || Value::String(b"own".to_vec());
+        live.update_option("ext_option", value(), None)?;
+        live.add_meta(ObjectKind::Post, 1, "ext_key", value(), false)?;
+        live.set_transient("ext", value(), 100, false)?;
+        Ok::<_, String>(read(live))
+    });
+    let wrote = wrote.await.unwrap();
+    assert_eq!(wrote.1, [text("own")]);
+    assert_eq!(
+        (&wrote.2[1], &wrote.3),
+        (&Some(text("own")), &Some(text("own")))
+    );
+    let mut other = writer.begin().await.unwrap();
+    other.update_option("ext_option", b"other").await.unwrap();
+    other.commit().await.unwrap();
+    let option = asked(&live, |live| live.get_option("ext_option")).await;
+    assert_eq!(option.unwrap(), Some(text("other")));
+    // A transaction's own write is read in it, and lost with it.
+    let inside = asked(&live, |live| {
+        let begun = live.begin("ext").unwrap();
+        live.update_option("ext_option", Value::Int(3), None)
+            .unwrap();
+        live.set_transient("ext", Value::Int(3), 100, false)
+            .unwrap();
+        let options = (
+            live.get_option("ext_option"),
+            live.get_transient("ext", false),
+        );
+        live.rollback(begun);
+        (
+            options,
+            live.get_option("ext_option"),
+            live.get_transient("ext", false),
+        )
+    });
+    let (inside, option, transient) = inside.await;
+    let three = Ok(Some(text("3")));
+    assert_eq!(inside, (three.clone(), three));
+    assert_eq!(
+        (option, transient),
+        (Ok(Some(text("other"))), Ok(Some(text("own"))))
+    );
+    // One past its timeout is deleted by the getter, as PHP deletes it.
+    let mut other = writer.begin().await.unwrap();
+    other
+        .update_option("_transient_timeout_ext", b"5")
+        .await
+        .unwrap();
+    other.commit().await.unwrap();
+    assert_eq!(
+        asked(&live, |live| live.get_transient("ext", false)).await,
+        Ok(None)
+    );
+    let mut other = writer.begin().await.unwrap();
+    assert_eq!(other.option_value("_transient_ext").await.unwrap(), None);
+    other.update_option("db_version", b"1").await.unwrap();
+    other.commit().await.unwrap();
+    assert!(writer.begin().await.is_err());
+    let read_only = asked(&live, read).await;
+    assert_eq!((read_only.0, read_only.1), (fresh.0, vec![text("own")]));
+    assert_eq!(
+        (&read_only.2[1], &read_only.3),
+        (&Some(text("other")), &None)
+    );
+    let failed = asked(&live, |live| {
+        live.update_option("ext_option", Value::Int(1), None)
+    })
+    .await;
+    assert!(failed.is_err());
+}
+
 fn context_get(live: &Live, name: &str, args: &[Value]) -> Result<Value, String> {
     let call = hyscribe_ext::ContextCall::Get(name.into(), args.to_vec());
     live.context(&call, &|_| false)

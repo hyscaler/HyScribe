@@ -43,6 +43,38 @@ fn text_of(value: &str) -> Php {
     Php::String(value.as_bytes().to_vec())
 }
 
+/// A write of a core table on the reader is told to the site's caches,
+/// answered or refused; a read, or a write of the extension's own table,
+/// is not.
+#[tokio::test]
+async fn a_core_table_s_write_empties_the_site_s_caches() {
+    let db = Db {
+        site: crate::write::tests::told_site().0,
+        ..Db::connect(&fixture_config()).await.unwrap()
+    };
+    let write = BTreeSet::from(["posts".to_string(), "hss_log".to_string()]);
+    let none = BTreeSet::new();
+    let policy = Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &write,
+        write: &write,
+        personal: false,
+        scopes: &Scopes::default(),
+    };
+    for (sql, told) in [
+        ("SELECT ID FROM wp_posts WHERE ID = 0", false),
+        ("UPDATE wp_hss_log SET message = 'a' WHERE id = 0", false),
+        ("UPDATE wp_posts SET post_title = 'a' WHERE ID = 0", true),
+    ] {
+        let before = db.generation(Table::Posts);
+        let statement = check(policy, &Prepared::raw(sql).unwrap()).unwrap();
+        let ran = db.extension(&statement, BOUNDS).await;
+        assert_eq!(ran.is_ok(), sql.starts_with("SELECT"), "{sql}: {ran:?}");
+        assert_eq!(db.generation(Table::Posts) != before, told, "{sql}");
+    }
+}
+
 pub(crate) async fn writer() -> Writer {
     Writer::open(&fixture_config(), Mode::Primary)
         .await

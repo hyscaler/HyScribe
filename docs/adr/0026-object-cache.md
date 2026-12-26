@@ -73,3 +73,14 @@ A commit marks its tables in the stamp file before it is sent, and its answer cl
 - **A stamp of an unknown length** (cut short, or written by an earlier version) is read as every table held for a minute. The next commit replaces it with a valid stamp in which every table is held for a minute, besides its own mark, so a site never stays read only; `hyscribe cache flush` replaces it at once
 - **Flush** writes an empty stamp, which clears every mark as well as emptying the caches of every process
 - A commit that fails to mark its tables is not sent, and announces nothing. A stamp of the right length that cannot be read is read again at the next look. While a commit may still land, a page that misses goes straight to the route: it is neither held for a single fill nor compressed
+
+## Amendment (2026-12-26, Proposed): what a request keeps for its extensions
+
+An extension's read of an option, a transient, a post or its metadata keeps its answer for the rest of the request, whether `OBJECT_CACHE` is on or off, as PHP's object cache does within one request.
+
+- **What is kept.** The autoloaded options, read together once; an option, a transient with its timeout, or a post read by name, once each, a missing one too; an object's metadata, with that of the posts of the same query read together, as `update_meta_cache()` does. At most 16 MiB a request
+- **Reads start no action.** An extension's reads outside a transaction run on the read connection. Before, each opened an action of its own on the write connection, which checked the database's version again
+- **Writes.** Each answer is kept under its table's generation, which every committed write in this process moves, so a request reads its own writes and those of other requests at once. Inside a transaction an extension reads through the transaction, and nothing of it is kept. A write of another process is seen by the next request
+- **Secrets.** Rows that hold keys, sessions or roles are never kept, by the same list as the object cache
+- **Permissions.** The check of an extension's permission runs before each read, kept or not
+- **Extensions' own SQL.** A statement an extension writes a core table with moves the generation of every table, so nothing kept outlives it

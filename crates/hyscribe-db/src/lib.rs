@@ -30,6 +30,7 @@ use hyscribe_sqlcheck::clauses::{Clauses, Compare, JoinKind, Operand, Ref, Scala
 pub use dialect::Connection;
 use dialect::{Access, DatePart, Dialect};
 use record::{Index, Record};
+use write::Metadata;
 
 /// The engine's dialect: MySQL and MariaDB, the only one for now.
 type Engine = dialect::MySql;
@@ -432,6 +433,8 @@ pub struct Db {
     /// The `home` and `siteurl` the configuration sets (`WP_HOME`,
     /// `WP_SITEURL`), which `get_option()` gives instead of the stored ones.
     urls: Vec<(&'static str, String)>,
+    /// What one request keeps of its extensions' reads ([`Db::for_request`]).
+    kept: Option<Arc<kept::Kept>>,
 }
 
 impl Db {
@@ -447,6 +450,7 @@ impl Db {
             charset: config.charset.clone(),
             site: cache::Site::of(config),
             urls: Vec::new(),
+            kept: None,
         })
     }
 
@@ -473,6 +477,9 @@ impl Db {
     /// `unsecret`, from the object cache when it holds them.
     async fn read(&self, mut sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
         self.site.expand(&mut sql);
+        if self.kept.is_some() {
+            return self.fetch(sql, unsecret).await;
+        }
         let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
             return self.fetch(sql, unsecret).await;
         };
@@ -572,35 +579,24 @@ impl Db {
     /// `get_option()` finds them by name. One statement, so a write to the
     /// options table drops them with the rest.
     pub async fn autoload_options(&self) -> Result<Arc<cache::Options>, DbError> {
-        // WordPress 6.6 and later write on/auto/auto-on; older rows say yes.
-        let mut sql = Sql::new(
-            "SELECT option_name, option_value FROM {prefix}options \
-             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') OR option_name IN (''",
-        );
-        for name in READ_WHEN_OFF {
-            sql.push(", ?");
-            sql.bind(Bind::Text((*name).to_string()));
-        }
-        sql.push(")");
-        for prefix in READ_WHEN_OFF_PREFIXES {
-            sql.push(" OR option_name LIKE ?");
-            // `_` is a wildcard of LIKE.
-            sql.bind(Bind::Text(format!("{}%", prefix.replace('_', "\\_"))));
-        }
-        sql.push(" ORDER BY option_id");
-        let records = self.read(sql, true).await?;
-        self.site.alloptions(records, |records| {
-            let options = records.iter().map(|row| {
-                let mut c = Columns::new(row);
-                let option = (c.text("option_name"), c.bytes("option_value"));
-                c.finish(option)
-            });
-            options.collect()
-        })
+        let records = self.read(autoloaded(), true).await?;
+        self.site.alloptions(records, options)
+    }
+
+    /// [`Db::autoload_options`] from the database, whatever the cache holds.
+    async fn read_autoloaded(&self) -> Result<cache::Options, DbError> {
+        options(&self.fetch(autoloaded(), true).await?)
     }
 
     /// One post by ID, whatever its type and status.
     pub async fn post(&self, id: u64) -> Result<Option<Post>, DbError> {
+        match &self.kept {
+            Some(kept) => kept.post(self, id).await,
+            None => self.post_by_id(id).await,
+        }
+    }
+
+    async fn post_by_id(&self, id: u64) -> Result<Option<Post>, DbError> {
         let mut sql = select_posts(" FROM {prefix}posts WHERE ID = ?");
         sql.bind(Bind::Int(id));
         let row = self.optional(sql).await?;
@@ -814,6 +810,13 @@ impl Db {
 
     /// One option by name, autoloaded or not.
     pub async fn option(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
+        match &self.kept {
+            Some(kept) => kept.option(self, name).await,
+            None => self.option_by_name(name).await,
+        }
+    }
+
+    async fn option_by_name(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
         let sql =
             Sql::new("SELECT option_value FROM {prefix}options WHERE option_name = ? LIMIT 1");
         let row = sql.and(name).optional(self).await?;
@@ -831,6 +834,13 @@ impl Db {
         option: &str,
         timeout: &str,
     ) -> Result<write::OptionPair, DbError> {
+        match &self.kept {
+            Some(kept) => kept.pair(self, option, timeout).await,
+            None => self.read_pair(option, timeout).await,
+        }
+    }
+
+    async fn read_pair(&self, option: &str, timeout: &str) -> Result<write::OptionPair, DbError> {
         let rows = Sql::new(write::OPTION_PAIR)
             .and(option)
             .and(timeout)
@@ -3153,6 +3163,37 @@ fn ids_or_none(ids: &[u64]) -> impl Iterator<Item = Bind> + '_ {
     std::iter::once(0).chain(ids.iter().copied()).map(Bind::Int)
 }
 
+/// The statement of [`Db::autoload_options`].
+fn autoloaded() -> Sql {
+    // WordPress 6.6 and later write on/auto/auto-on; older rows say yes.
+    let mut sql = Sql::new(
+        "SELECT option_name, option_value FROM {prefix}options \
+         WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') OR option_name IN (''",
+    );
+    for name in READ_WHEN_OFF {
+        sql.push(", ?");
+        sql.bind(Bind::Text((*name).to_string()));
+    }
+    sql.push(")");
+    for prefix in READ_WHEN_OFF_PREFIXES {
+        sql.push(" OR option_name LIKE ?");
+        // `_` is a wildcard of LIKE.
+        sql.bind(Bind::Text(format!("{}%", prefix.replace('_', "\\_"))));
+    }
+    sql.push(" ORDER BY option_id");
+    sql
+}
+
+/// The options of [`autoloaded`]'s rows, by name.
+fn options(records: &[Record]) -> Result<cache::Options, DbError> {
+    let options = records.iter().map(|row| {
+        let mut c = Columns::new(row);
+        let option = (c.text("option_name"), c.bytes("option_value"));
+        c.finish(option)
+    });
+    options.collect()
+}
+
 /// `values` bound as a comma separated list, closing the parenthesis.
 fn list(sql: &mut Sql, values: impl Iterator<Item = Bind>) {
     for (i, value) in values.enumerate() {
@@ -3650,6 +3691,7 @@ mod core_index;
 pub mod delta;
 mod dialect;
 mod install;
+mod kept;
 mod open;
 mod people;
 mod record;

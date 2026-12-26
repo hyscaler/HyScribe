@@ -251,6 +251,7 @@ pub struct CheckedStatement {
     params: Vec<String>,
     kind: Kind,
     scoped: bool,
+    core: bool,
     locking: bool,
 }
 
@@ -274,6 +275,11 @@ impl CheckedStatement {
     /// holds to their scope.
     pub fn scoped(&self) -> bool {
         self.scoped
+    }
+
+    /// Whether it names a core table, whose rows the site's caches hold.
+    pub fn core(&self) -> bool {
+        self.core
     }
 
     /// Whether it locks rows it reads (`FOR UPDATE`, `LOCK IN SHARE MODE`),
@@ -396,6 +402,7 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
         params,
         kind: walked.kind,
         scoped: walked.scoped,
+        core: walked.core,
         locking: walked.locking,
     })
 }

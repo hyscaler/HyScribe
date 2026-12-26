@@ -2291,7 +2291,7 @@ fn a_statement_marked_with_another_table_fails() {
 }
 
 /// A site of its own, its cache on, and a count of what it was told.
-fn told_site() -> (Arc<crate::cache::Site>, Arc<std::sync::Mutex<usize>>) {
+pub(crate) fn told_site() -> (Arc<crate::cache::Site>, Arc<std::sync::Mutex<usize>>) {
     use crate::cache::{Settings, Site};
     let site = Arc::new(Site::new(Settings {
         on: true,

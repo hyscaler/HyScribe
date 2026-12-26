@@ -29,6 +29,7 @@ mod upgrade;
 
 pub use api_keys::ApiKey;
 pub use meta::Meta;
+pub(crate) use meta::Metadata;
 pub use search_replace::{SEARCH_COLUMNS, SearchColumn};
 pub use terms::TermRow;
 

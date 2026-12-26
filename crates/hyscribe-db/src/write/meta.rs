@@ -33,6 +33,8 @@ struct Statements {
     ids_of_key_valued: &'static str,
     object_ids: &'static str,
     object_meta: &'static str,
+    /// The rows of several objects, up to their list and after it.
+    of_objects: [&'static str; 2],
     value: &'static str,
 }
 
@@ -113,6 +115,18 @@ macro_rules! statements {
                 " = ? ORDER BY ",
                 $id
             ),
+            of_objects: [
+                concat!(
+                    "SELECT ",
+                    $object,
+                    " AS object_id, meta_key, meta_value FROM {prefix}",
+                    $name,
+                    " WHERE ",
+                    $object,
+                    " IN ("
+                ),
+                concat!(" ORDER BY ", $id),
+            ],
             value: concat!(
                 "SELECT meta_value FROM {prefix}",
                 $name,
@@ -139,6 +153,15 @@ impl Meta {
             Meta::Term => &TERM,
             Meta::User => &USER,
         }
+    }
+
+    pub(crate) fn table(self) -> Table {
+        self.statements().table
+    }
+
+    /// The statement of several objects' rows, around the list of them.
+    pub(crate) fn of_objects(self) -> [&'static str; 2] {
+        self.statements().of_objects
     }
 }
 
@@ -290,7 +313,8 @@ impl crate::Db {
     }
 }
 
-type Metadata = Vec<(Vec<u8>, Option<Vec<u8>>)>;
+/// An object's metadata rows, keys and values.
+pub(crate) type Metadata = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 
 fn metadata(rows: &[crate::Record]) -> Result<Metadata, DbError> {
     rows.iter()

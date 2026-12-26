@@ -40,7 +40,8 @@ use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, peek_transient, peek_transient_in, sanitize_option,
-    set_site_transient, set_transient, update_metadata, update_option, update_user_option,
+    set_site_transient, set_transient, unexpired_transient_in, update_metadata, update_option,
+    update_user_option,
 };
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment,
@@ -1280,13 +1281,14 @@ fn wp_mail_args(message: &Message) -> Option<Mail> {
 }
 
 impl Live {
-    /// An action reads its own writes, even when it fires on a request's thread.
+    /// On a page view's read session, which keeps what the request read; in
+    /// a transaction or an action, which reads its own writes, on that.
     fn read<T: Send + 'static, E: std::fmt::Debug + 'static>(
         &self,
         work: ReadWork<T, E>,
     ) -> Result<T, String> {
-        if let Through::Own(None, db, _, handle) = &self.0
-            && !hyscribe_write::actions::firing()
+        if let Some((db, _, handle)) = self.read_session()
+            && lock(&self.9).closed()
         {
             return tokio::task::block_in_place(|| handle.block_on(work(Read::Shadow(db))))
                 .map_err(failed);
@@ -1557,9 +1559,22 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn get_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String> {
+        if let Some((db, _, handle)) = self.read_session()
+            && lock(&self.9).closed()
+        {
+            let read = unexpired_transient_in(db, name, site);
+            let read = tokio::task::block_in_place(|| handle.block_on(read)).map_err(failed)?;
+            // One past its timeout is left to the writer below, which deletes it.
+            if let Some(value) = read {
+                return Ok(found(value));
+            }
+            if matches!(self.0, Through::Own(None, ..)) {
+                return Ok(None);
+            }
+        }
         let name = name.to_string();
-        self.read(Box::new(move |mut read| {
-            Box::pin(async move { read.transient(&name, site).await })
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { Read::Action(write).transient(&name, site).await })
         }))
         .map(found)
     }
@@ -1849,16 +1864,10 @@ impl hyscribe_ext::Site for Live {
         if id == 0 {
             return Err(UNSERVED.into());
         }
-        let query = PostQuery {
-            include: Some(vec![id]),
-            statuses_out: Some(Vec::new()),
-            limit: 1,
-            ..PostQuery::default()
-        };
         self.read(Box::new(move |mut read| {
-            Box::pin(async move { read.posts(&query).await })
+            Box::pin(async move { read.post(id).await })
         }))
-        .map(|posts| posts.into_iter().next().map(record))
+        .map(|post| post.map(record))
     }
 
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a
@@ -3282,7 +3291,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let live = Live(
             Through::Own(
                 site.writer.clone(),
-                site.db.clone(),
+                site.db.for_request(),
                 site.accounts.clone(),
                 Handle::current(),
             ),

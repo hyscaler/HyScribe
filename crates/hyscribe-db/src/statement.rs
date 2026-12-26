@@ -12,6 +12,7 @@ use futures_util::TryStreamExt;
 use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Kind, Unanswered};
 use sqlx::{Column as _, Either, Executor, Row as _, TypeInfo};
 
+use crate::cache::Table;
 use crate::delta::ddl;
 use crate::record::Record;
 use crate::{
@@ -450,13 +451,19 @@ impl Db {
     }
 
     /// An extension's read on the read only session, or its statement on
-    /// its own account, each in a transaction of its own (ADR 0025).
+    /// its own account, each in a transaction of its own (ADR 0025). A write
+    /// to a core table is told to the site's caches, whether it answered or
+    /// was cut, as it may have been committed.
     pub async fn extension(
         &self,
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
-        self.unchecked(parts(statement), bounds).await
+        let answer = self.unchecked(parts(statement), bounds).await;
+        if statement.kind() != Kind::Select && statement.core() {
+            self.flush();
+        }
+        answer
     }
 
     /// The rows each of `selections` answers, all of them in `time`.
@@ -525,6 +532,7 @@ impl Db {
         query: &PostQuery,
         deadline: Instant,
     ) -> Result<Vec<Post>, DbError> {
+        let at = self.generation(Table::Posts);
         let found = self
             .posts_selected(posts_sql(query, None), deadline)
             .await?;
@@ -536,7 +544,11 @@ impl Db {
             }
             None => Vec::new(),
         };
-        Ok(posts.into_iter().chain(stickies).chain(rest).collect())
+        let posts: Vec<Post> = posts.into_iter().chain(stickies).chain(rest).collect();
+        if let Some(kept) = &self.kept {
+            kept.queried(at, &posts);
+        }
+        Ok(posts)
     }
 
     /// [`Db::count_posts`] for an extension's query, under `deadline` as

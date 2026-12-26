@@ -136,6 +136,7 @@ async fn posts_are_listed_as_wp_query_lists_them() {
         user: 0,
         private_posts: false,
         private_pages: false,
+        statuses: Vec::new(),
     };
     let registered = |name: &str| match name {
         "category" => Some(true),
@@ -149,7 +150,8 @@ async fn posts_are_listed_as_wp_query_lists_them() {
         let asked = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
         let mut read = Read::Shadow(&db);
         let time = std::time::Duration::from_secs(60);
-        let found = posts_asked(&mut read, &asked, &asker, &registered, time).await;
+        let until = std::time::Instant::now() + time;
+        let found = posts_asked(&mut read, &asked, &asker, &registered, (until, time)).await;
         let ours = found.unwrap().map(|found| {
             let ids: Vec<u64> = found.posts.iter().map(|post| post.id).collect();
             let (total, pages) = (found.total, found.max_pages);
@@ -3090,7 +3092,7 @@ async fn a_query_s_first_reads_end_with_the_request() {
         let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
         let started = Instant::now();
         let query = asked(&live, move |live| {
-            live.query(&args, Duration::from_secs(60))
+            live.query(&args, &[], Duration::from_secs(60))
         });
         let answer = tokio::time::timeout(Duration::from_secs(5), query).await;
         locker

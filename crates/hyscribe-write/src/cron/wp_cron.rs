@@ -11,7 +11,7 @@ use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::Value;
 
-use super::{Extensions, Hook, Result, SiteHealth, Uploads, run, wp_get_ready_cron_jobs};
+use super::{Event, Extensions, Hook, Result, SiteHealth, Uploads, run, wp_get_ready_cron_jobs};
 use crate::options::{delete_transient, get_option, set_transient};
 use crate::posts::Context;
 
@@ -94,6 +94,7 @@ async fn context(write: &mut Write<'_>, constants: Constants, now: i64) -> Resul
         home,
         upload_host: hyscribe_render::link::host(&site),
         unfiltered_html: false,
+        is_admin: false,
         constants,
         now,
     })
@@ -102,7 +103,7 @@ async fn context(write: &mut Write<'_>, constants: Constants, now: i64) -> Resul
 /// One run of `wp-cron.php` at the times `clock` gives, each step an
 /// action `begin` starts: the due events of HyScribe's hooks and of those
 /// `extensions` answer, behind the lock. A job that fails keeps its event
-/// and joins `failed`, whose hooks are not run again; `uploads` holds the
+/// and joins `failed`, which is not run again; `uploads` holds the
 /// personal data exports and the store of an attachment's files; `host` runs the Site Health check.
 pub async fn wp_cron<'a, 'w>(
     begin: &'a dyn Fn() -> Begun<'a, 'w>,
@@ -113,14 +114,14 @@ pub async fn wp_cron<'a, 'w>(
         Option<&dyn SiteHealth>,
     ),
     clock: &dyn Fn() -> f64,
-    failed: &mut Vec<Hook>,
+    failed: &mut Vec<Event>,
 ) -> Result<Ran> {
     let gmt = clock();
     let now = gmt.floor() as i64;
     let events = wp_get_ready_cron_jobs(&mut begin().await?, now, (extensions, host)).await?;
     let events: Vec<_> = events
         .into_iter()
-        .filter(|event| !failed.contains(&event.hook))
+        .filter(|event| !failed.contains(event))
         .collect();
     if events.is_empty() {
         return Ok(Ran::Idle);
@@ -131,10 +132,6 @@ pub async fn wp_cron<'a, 'w>(
     let ours = Some(ours);
     let mut done = Vec::new();
     for event in events {
-        // An earlier event of the hook failed in this run.
-        if failed.contains(&event.hook) {
-            continue;
-        }
         let mut write = begin().await?;
         let ctx = context(&mut write, constants, clock().floor() as i64).await?;
         let result = match run(&mut write, (&ctx, uploads), &event, (extensions, host)).await {
@@ -149,7 +146,7 @@ pub async fn wp_cron<'a, 'w>(
             files.settle(result.is_ok());
         }
         if result.is_err() {
-            failed.push(event.hook.clone());
+            failed.push(event.clone());
         }
         done.push((event.hook, result));
         if cron_lock(&mut begin().await?).await? != ours {

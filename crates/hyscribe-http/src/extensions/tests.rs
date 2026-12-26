@@ -34,6 +34,18 @@ pub(crate) fn install(plugins: &Path) -> std::path::PathBuf {
     folder
 }
 
+/// An update of a post of the extension's own type `own`.
+fn saved(own: &OwnType) -> SavedPost {
+    SavedPost {
+        post_type: own.name.clone(),
+        registered: Some(own.clone()),
+        publish: true,
+        category: None,
+        tags: None,
+        terms: Vec::new(),
+    }
+}
+
 /// The page `found`'s `ext_shop_page` item is approved for, as the
 /// Permissions screen binds the page its option holds.
 pub(crate) fn approve_page(found: &hyscribe_ext::installed::Installed, page: u64) {
@@ -49,6 +61,7 @@ pub(crate) fn approve_page(found: &hyscribe_ext::installed::Installed, page: u64
     };
     let plugins = found.folder.parent().unwrap();
     let pages = std::collections::BTreeMap::from([(item, page)]);
+    let plugins = (plugins, hyscribe_ext::manifest::Kind::Plugin);
     decisions::decide_pages(plugins, &found.manifest.id, asked, &pages).unwrap();
 }
 
@@ -77,10 +90,14 @@ pub(crate) fn install_undecided(plugins: &Path) -> std::path::PathBuf {
 /// that loads the extension and does not test the limits: a busy machine
 /// does not end its calls. The Plugins screen lists such a manifest's limits.
 pub(crate) fn install_wide(plugins: &Path) -> std::path::PathBuf {
-    let wide = format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n");
-    let folder = install_undecided_as(plugins, &wide);
+    let folder = install_undecided_as(plugins, &wide_manifest());
     approve_every(&hyscribe_ext::installed::find(plugins, FILE).unwrap());
     folder
+}
+
+/// The test extension's manifest with the limits of [`install_wide`].
+pub(crate) fn wide_manifest() -> String {
+    format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n")
 }
 
 fn install_undecided_as(plugins: &Path, manifest: &str) -> std::path::PathBuf {
@@ -412,14 +429,14 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         let terms = term_writes(&online, id);
         let change = json(&format!(r#"{{"ID":{id},"post_title":"C"}}"#));
         let edits = [
-            online.update_post(&change, &own).map(|_| true),
+            online.update_post(&change, &saved(&own)).map(|_| true),
             online
-                .update_post(&json(r#"{"ID":999999}"#), &own)
+                .update_post(&json(r#"{"ID":999999}"#), &saved(&own))
                 .map(|_| true),
-            online.remove_post(id, &own, Removal::Trash),
-            online.remove_post(id, &own, Removal::Untrash),
-            online.remove_post(id, &own, Removal::Delete(true)),
-            online.remove_post(id, &own, Removal::Trash),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Trash),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Untrash),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Delete(true)),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Trash),
             online.untrash_page(999_999),
         ];
         let options = [
@@ -635,22 +652,81 @@ async fn a_request_writes_its_posts_as_its_user() {
     viewer.set(1, Arc::new(|_: &str, _: &[Value]| true));
     assert_eq!(asked(&page, |live| live.serving()).await, Some("rest"));
     let change = json(&format!(r#"{{"ID":{id},"post_title":"B"}}"#));
+    // The admin has two more filters of a GUID.
+    let (again, of) = (change.clone(), saved(&own));
+    let updated = asked(&screen, move |live| live.update_post(&again, &of)).await;
+    assert_eq!(updated, Ok(id));
+    let guid = site.db.post(id).await.unwrap().unwrap().guid;
+    let guid = String::from_utf8(guid).unwrap();
+    assert!(guid.contains("&#38;p="), "{guid}");
     let edits = asked(&page, {
         let own = own.clone();
         move |live| {
             (
-                live.update_post(&change, &own),
-                live.remove_post(id, &own, Removal::Trash),
-                live.remove_post(id, &own, Removal::Delete(true)),
+                live.update_post(&change, &saved(&own)),
+                live.remove_post(id, ("ext_item", Some(&own)), Removal::Trash),
+                live.remove_post(id, ("ext_item", Some(&own)), Removal::Delete(true)),
             )
         }
     })
     .await;
     assert_eq!(edits, (Ok(id), Ok(true), Ok(true)));
+    // Its comments too: an order's note as it is given, a new one held as
+    // one of a person who never commented.
+    let comment = |data: Value, new| asked(&page, move |live| live.insert_comment(&data, new));
+    let note = |approved: u8| {
+        json(&format!(
+            r#"{{"comment_post_ID":{kept},"comment_type":"order_note","comment_author":"Shop","comment_content":"Paid {approved}","comment_approved":{approved}}}"#
+        ))
+    };
+    let approved = async |id| site.db.comment_approved(id).await.unwrap();
+    let given = comment(note(1), false).await.unwrap().unwrap();
+    assert_eq!(approved(given).await.as_deref(), Some("1"));
+    let held_back = comment(note(0), false).await.unwrap().unwrap();
+    assert_eq!(approved(held_back).await.as_deref(), Some("0"));
+    let checked = comment(note(2), true).await.unwrap().unwrap();
+    assert_eq!(approved(checked).await.as_deref(), Some("0"));
+    let again = comment(note(2), true).await.unwrap();
+    assert_eq!(again, Err("comment_duplicate".into()));
+    // Who may list users is told of one an open transaction changed.
+    let list = UserList {
+        query: hyscribe_model::UserQuery {
+            include: vec![1],
+            ..Default::default()
+        },
+        counted: true,
+        login: false,
+        email: false,
+        time: std::time::Duration::from_secs(5),
+    };
+    let named = async |live: &Arc<Live>| {
+        let list = list.clone();
+        let users = asked(live, move |live| live.list_users(&list)).await;
+        let users = users.unwrap().unwrap();
+        let results = users.get_str("results").unwrap().as_array().unwrap();
+        let shown = results[0].1.get_str("display_name");
+        (shown.cloned(), users.get_str("total_users").cloned())
+    };
+    let begun = asked(&page, |live| {
+        let begun = live.begin("ext").unwrap();
+        let data = user_data(1, &[("display_name".into(), "In it".into())]).unwrap();
+        let changed = live.ask(Box::new(move |write| {
+            Box::pin(async move { wp_update_user(write, &data).await })
+        }));
+        changed.unwrap();
+        begun
+    })
+    .await;
+    let one = Some(Value::Int(1));
+    assert_eq!(named(&page).await, (Some(text("In it")), one.clone()));
+    asked(&page, move |live| live.rollback(begun)).await;
+    assert_eq!(named(&page).await, (Some(text("admin")), one));
     // A request writes a bounded number of times.
     held.2
         .store(MAX_POST_WRITES, std::sync::atomic::Ordering::Relaxed);
     let full = insert(&draft, &new).await.unwrap_err();
+    assert!(full.contains("at most 500"), "{full}");
+    let full = comment(note(1), false).await.unwrap_err();
     assert!(full.contains("at most 500"), "{full}");
     let kind = OwnTaxonomy {
         name: "ext_kind".into(),
@@ -662,6 +738,10 @@ async fn a_request_writes_its_posts_as_its_user() {
         live.write_terms(&TermCall::Delete(kind, 1))
     });
     assert!(terms.await.unwrap_err().contains("at most 500"));
+    // Who may not list users is told of none.
+    viewer.set(1, Arc::new(|_: &str, _: &[Value]| false));
+    let users = asked(&page, move |live| live.list_users(&list)).await;
+    assert_eq!(users, Ok(None));
 }
 
 /// The term writes of an extension's own hierarchical taxonomy over its
@@ -730,8 +810,6 @@ fn comment_data_is_taken_as_php_takes_it() {
     let status = data(r#"{"comment_approved":"spam"}"#);
     assert_eq!(comment_of(&status).approved.as_deref(), Some("spam"));
     assert_eq!(comment_of(&data("{}")).approved, None);
-    assert_eq!(refusal_code(Refused::Duplicate), "comment_duplicate");
-    assert_eq!(refusal_code(Refused::Flood), "comment_flood");
 }
 
 /// What a term write answers: PHP's `WP_Error` codes, or a failure for
@@ -1228,7 +1306,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         None,
     );
-    let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
+    let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
     assert!(answer.await.unwrap().is_err());
     let read_user = Database {
         user: "wordpress_read".into(),
@@ -1370,8 +1448,11 @@ fn what_is_not_served_yet() {
         taxonomies: Vec::new(),
         statuses: Vec::new(),
     };
-    assert_eq!(live.update_post(&none, &own), unserved.clone().map(|()| 0));
-    let removed = live.remove_post(1, &own, Removal::Trash);
+    assert_eq!(
+        live.update_post(&none, &saved(&own)),
+        unserved.clone().map(|()| 0)
+    );
+    let removed = live.remove_post(1, ("ext_item", Some(&own)), Removal::Trash);
     assert_eq!(removed, unserved.clone().map(|()| false));
     assert_eq!(live.untrash_page(1), unserved.clone().map(|()| false));
     let message = Message {
@@ -1397,6 +1478,9 @@ fn what_is_not_served_yet() {
         placement: String::new(),
     };
     assert_eq!(live.register_asset("ext", &asset), Ok(()));
+    let remote = live.register_remote_asset("ext", &asset, false, false);
+    let unapproved = "its host is not approved for this kind of page".to_string();
+    assert_eq!(remote, Err(unapproved));
     let no_page = Err("no page is being rendered".to_string());
     assert_eq!(live.enqueue(AssetKind::Style, "h"), Ok(()));
     let module = hyscribe_ext::ScriptModule {
@@ -1475,6 +1559,7 @@ fn faults_are_logged() {
 pub(super) fn posting() -> Posting {
     Posting {
         user: 1,
+        is_admin: false,
         home: "http://127.0.0.1:8081".into(),
         admin: "http://127.0.0.1:8081/hs-admin/".into(),
         constants: hyscribe_config::Constants::default(),
@@ -1859,6 +1944,128 @@ pub(super) async fn asked<T: Send + 'static>(
     tokio::task::spawn_blocking(move || call(&live))
         .await
         .unwrap()
+}
+
+/// A request's `get_option()`, `get_post_meta()`, `get_post()` and
+/// `get_transient()` start no action of their own: they answer with a
+/// writer that can start none. What the request writes, or another one,
+/// they answer at once; in a transaction they read what it wrote.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_s_reads_start_no_action() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, live) = scratch(Theme::new(false), None).await;
+    let mut live = Arc::into_inner(live).unwrap();
+    if let Through::Own(_, reader, ..) = &mut live.0 {
+        *reader = reader.for_request();
+    }
+    let live = Arc::new(live);
+    let text = |value: &str| Value::String(value.into());
+    let read = |live: &Live| {
+        let title = live.post(1).unwrap().unwrap().title;
+        let meta = live.get_meta(ObjectKind::Post, 1, "ext_key").unwrap();
+        let options = ["blogname", "ext_option"].map(|name| live.get_option(name).unwrap());
+        let transient = live.get_transient("ext", false).unwrap();
+        (title, meta, options, transient)
+    };
+    let fresh = asked(&live, read).await;
+    assert_eq!(fresh.0, "Hello world!");
+    assert_eq!(
+        (&fresh.1[..], &fresh.2[1], &fresh.3),
+        (&[][..], &None, &None)
+    );
+    let wrote = asked(&live, move |live| {
+        let value = || Value::String(b"own".to_vec());
+        live.update_option("ext_option", value(), None)?;
+        live.add_meta(ObjectKind::Post, 1, "ext_key", value(), false)?;
+        live.set_transient("ext", value(), 100, false)?;
+        Ok::<_, String>(read(live))
+    });
+    let wrote = wrote.await.unwrap();
+    assert_eq!(wrote.1, [text("own")]);
+    assert_eq!(
+        (&wrote.2[1], &wrote.3),
+        (&Some(text("own")), &Some(text("own")))
+    );
+    let mut other = writer.begin().await.unwrap();
+    other.update_option("ext_option", b"other").await.unwrap();
+    other.commit().await.unwrap();
+    let option = asked(&live, |live| live.get_option("ext_option")).await;
+    assert_eq!(option.unwrap(), Some(text("other")));
+    // A transaction's own write is read in it, and lost with it.
+    let inside = asked(&live, |live| {
+        let begun = live.begin("ext").unwrap();
+        live.update_option("ext_option", Value::Int(3), None)
+            .unwrap();
+        live.set_transient("ext", Value::Int(3), 100, false)
+            .unwrap();
+        let options = (
+            live.get_option("ext_option"),
+            live.get_transient("ext", false),
+        );
+        live.rollback(begun);
+        (
+            options,
+            live.get_option("ext_option"),
+            live.get_transient("ext", false),
+        )
+    });
+    let (inside, option, transient) = inside.await;
+    let three = Ok(Some(text("3")));
+    assert_eq!(inside, (three.clone(), three));
+    assert_eq!(
+        (option, transient),
+        (Ok(Some(text("other"))), Ok(Some(text("own"))))
+    );
+    // One that wrote no option leaves those to what the request reads, and
+    // reads the metadata it wrote itself.
+    let begun = asked(&live, |live| live.begin("ext")).await.unwrap();
+    let mut other = writer.begin().await.unwrap();
+    other.update_option("ext_option", b"later").await.unwrap();
+    other.commit().await.unwrap();
+    let inside = asked(&live, move |live| {
+        let own = Value::String(b"tx".to_vec());
+        live.add_meta(ObjectKind::Post, 1, "ext_key", own, false)
+            .unwrap();
+        let inside = (
+            live.get_option("ext_option"),
+            live.get_meta(ObjectKind::Post, 1, "ext_key"),
+        );
+        live.rollback(begun);
+        (inside, live.get_meta(ObjectKind::Post, 1, "ext_key"))
+    });
+    let (inside, after) = inside.await;
+    assert_eq!(
+        inside,
+        (Ok(Some(text("later"))), Ok(vec![text("own"), text("tx")]))
+    );
+    assert_eq!(after, Ok(vec![text("own")]));
+    // One past its timeout is deleted by the getter, as PHP deletes it.
+    let mut other = writer.begin().await.unwrap();
+    other
+        .update_option("_transient_timeout_ext", b"5")
+        .await
+        .unwrap();
+    other.commit().await.unwrap();
+    assert_eq!(
+        asked(&live, |live| live.get_transient("ext", false)).await,
+        Ok(None)
+    );
+    let mut other = writer.begin().await.unwrap();
+    assert_eq!(other.option_value("_transient_ext").await.unwrap(), None);
+    other.update_option("db_version", b"1").await.unwrap();
+    other.commit().await.unwrap();
+    assert!(writer.begin().await.is_err());
+    let read_only = asked(&live, read).await;
+    assert_eq!((read_only.0, read_only.1), (fresh.0, vec![text("own")]));
+    assert_eq!(
+        (&read_only.2[1], &read_only.3),
+        (&Some(text("later")), &None)
+    );
+    let failed = asked(&live, |live| {
+        live.update_option("ext_option", Value::Int(1), None)
+    })
+    .await;
+    assert!(failed.is_err());
 }
 
 fn context_get(live: &Live, name: &str, args: &[Value]) -> Result<Value, String> {
@@ -2744,6 +2951,114 @@ async fn a_page_view_reads_on_the_read_session() {
     );
 }
 
+/// An extension keeps nothing of a page cut short: past the page's time its
+/// writes are refused, a request's own calls going on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_out_of_time_writes_nothing() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let late = Arc::new(site.with_time_limit(std::time::Duration::ZERO));
+    let request = hyscribe_render::site::Request::default();
+    for (own, kept) in [
+        (true, Ok(true)),
+        (false, Err(DbError::out_of_time().to_string())),
+    ] {
+        let theme = Theme::new(false);
+        match own {
+            true => theme.begin_request((&late, &request), None),
+            false => theme.begin_blocks((&late, &request)),
+        }
+        let (_, live) = scratch(theme, None).await;
+        let set = asked(&live, |live| {
+            live.set_transient("ext_page", text("cut"), 60, false)
+        });
+        assert_eq!(set.await, kept);
+        // Every other call asks the site this before it runs.
+        assert_eq!(hyscribe_ext::Site::page_over(&*live), !own);
+        live.2.end_request();
+        assert!(!hyscribe_ext::Site::page_over(&*live));
+    }
+}
+
+/// A connection of its own to `db`.
+async fn connected(db: &Database) -> sqlx::MySqlConnection {
+    use sqlx::Connection as _;
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    sqlx::MySqlConnection::connect_with(&options).await.unwrap()
+}
+
+/// The options and terms a query reads first end with the request's time, as
+/// its own statements do, though another connection holds them for longer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_s_first_reads_end_with_the_request() {
+    use sqlx::Executor as _;
+    use std::time::{Duration, Instant};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let limit = Duration::from_millis(300);
+    let request = hyscribe_render::site::Request::default();
+    for (held, args, paged) in [
+        ("wp_options", r#"{"posts_per_page":1}"#, true),
+        ("wp_options", r#"{"posts_per_page":1}"#, false),
+        (
+            "wp_terms",
+            r#"{"tax_query":[{"taxonomy":"category","field":"slug","terms":"a"}]}"#,
+            true,
+        ),
+    ] {
+        let site = crate::tests::oracle_site().await;
+        let site = Arc::try_unwrap(site).ok().unwrap();
+        let site = Arc::new(site.with_time_limit(limit));
+        let theme = Theme::new(false);
+        theme.read_from(&site);
+        let (writer, live) = scratch(theme, None).await;
+        let live = Arc::try_unwrap(live).ok().unwrap();
+        let reader = reader().await;
+        let live = Arc::new(Live(
+            Through::Own(None, reader, None, Handle::current()),
+            live.1,
+            live.2,
+            live.3,
+            live.4,
+            live.5,
+            live.6,
+            live.7,
+            live.8,
+            live.9,
+            live.10,
+            live.11,
+        ));
+        drop(writer);
+        let mut locker = connected(&saves()).await;
+        let lock = sqlx::AssertSqlSafe(format!("LOCK TABLES {held} WRITE"));
+        locker.execute(sqlx::raw_sql(lock)).await.unwrap();
+        // The page's own time where there is one, else the request's.
+        if paged {
+            live.2.begin_request((&site, &request), None);
+        }
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let started = Instant::now();
+        let query = asked(&live, move |live| {
+            live.query(&args, Duration::from_secs(60))
+        });
+        let answer = tokio::time::timeout(Duration::from_secs(5), query).await;
+        locker
+            .execute(sqlx::raw_sql("UNLOCK TABLES"))
+            .await
+            .unwrap();
+        let late = DbError::out_of_time();
+        assert_eq!(answer.unwrap(), Err(failed(late)), "{held} {paged}");
+        assert!(started.elapsed() >= limit);
+        live.2.end_request();
+    }
+}
+
 /// A statement that writes counts as a write of its extension, one that only
 /// reads does not, and a table change counts for every extension.
 #[tokio::test(flavor = "multi_thread")]
@@ -2888,8 +3203,8 @@ async fn a_post_type_the_writes_do_not_port_fails_its_writes() {
     let failed = asked(&live, move |live| {
         let none = Value::Null;
         (
-            live.update_post(&none, &own),
-            live.remove_post(1, &own, Removal::Trash),
+            live.update_post(&none, &saved(&own)),
+            live.remove_post(1, ("ext_item", Some(&own)), Removal::Trash),
         )
     })
     .await;
@@ -3055,6 +3370,7 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
             home: b"http://127.0.0.1:8081".to_vec(),
             upload_host: b"127.0.0.1:8081".to_vec(),
             unfiltered_html: false,
+            is_admin: false,
             constants: hyscribe_config::Constants::default(),
             now,
         };
@@ -3133,12 +3449,21 @@ async fn the_cron_publishes_an_extension_s_posts_as_php() {
         };
         let none = none.registrations(&mut write).await;
         assert!(none.args.is_empty() && none.types.is_empty());
+        // PHP gives the posts of `ext_item` its taxonomy's default term.
+        let types = cron.registrations(&mut write).await.types;
+        let item = types.iter().find(|(name, _)| name == "ext_item");
+        let why = match item {
+            Some((_, Err(err))) => format!("{err:?}"),
+            _ => panic!("ext_item is taken"),
+        };
+        assert!(why.contains("a taxonomy with a default term"), "{why}");
         let ctx = Context {
             user: 0,
             can_publish: false,
             home: b"http://127.0.0.1:8081".to_vec(),
             upload_host: b"127.0.0.1:8081".to_vec(),
             unfiltered_html: false,
+            is_admin: false,
             constants: hyscribe_config::Constants::default(),
             now,
         };
@@ -3288,15 +3613,18 @@ async fn the_files_an_extension_keeps_are_its_site_s() {
     let (_, live) = scratch(Theme::new(true), Some(placing)).await;
     live.7.set((
         Default::default(),
-        vec![("tmp1".into(), Bytes::from("a,b\n"))],
+        vec![
+            ("tmp1".into(), Bytes::from("a,b\n")),
+            ("tmp2".into(), Bytes::from("c\n")),
+        ],
     ));
     let calls = vec![
         KeptCall::Append("logs".into(), "a.log".into(), b"one".to_vec(), false),
         KeptCall::Append("logs".into(), "a.log".into(), b"two".to_vec(), false),
         KeptCall::Read("logs".into(), "a.log".into(), 2, 3),
         KeptCall::Take("logs".into(), "in.csv".into(), "tmp1".into()),
-        KeptCall::Take("logs".into(), "in.csv".into(), "tmp1".into()),
-        KeptCall::Take("logs".into(), "x.csv".into(), "tmp9".into()),
+        KeptCall::Take("logs".into(), "in.csv".into(), "tmp2".into()),
+        KeptCall::Take("logs".into(), "x.csv".into(), "tmp1".into()),
         KeptCall::Read("logs".into(), "none".into(), 0, 1),
         KeptCall::Remove("logs".into(), "a.log".into()),
         KeptCall::Remove("logs".into(), "a.log".into()),
@@ -3377,6 +3705,110 @@ fn an_event_s_mail_outbox_holds_fifty_messages_and_two_mebibytes() {
         outbox.keep(mail(0)),
         Err("the event's mail has already been sent".into())
     );
+}
+
+/// A request's host functions, mailing through `mailer`.
+async fn mailing(mailer: Mailer) -> Arc<Live> {
+    let site = crate::tests::classic::site_on(&fixture_database(), "").await;
+    Arc::new(Live(
+        Through::Own(None, site.db.clone(), None, Handle::current()),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        Some(Mailing::Now(Arc::new(mailer), Handle::current())),
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+        None,
+    ))
+}
+
+/// A request's mail is queued: a relay that never answers keeps nobody
+/// waiting, and a message past what one request sends is PHP's false.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_s_mail_waits_for_no_relay() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mail = hyscribe_config::Mail {
+        smtp: Some(hyscribe_config::Smtp {
+            host: "127.0.0.1".into(),
+            port: silent.local_addr().unwrap().port(),
+            tls: hyscribe_config::SmtpTls::None,
+            login: None,
+        }),
+        from: None,
+    };
+    let (mailer, _) = Mailer::new(
+        &mail,
+        b"http://example.test",
+        Arc::new(hyscribe_mail::NoHooks),
+    );
+    let live = mailing(mailer).await;
+    let message = Message {
+        to: vec!["a@example.test".into()],
+        subject: "Order".into(),
+        body: "Placed".into(),
+        headers: Vec::new(),
+        attachments: Vec::new(),
+    };
+    let started = std::time::Instant::now();
+    let sent = asked(&live, move |live| {
+        (0..=OUTBOX_MESSAGES)
+            .map(|_| live.mail(&message))
+            .collect::<Vec<_>>()
+    });
+    let mut wanted = vec![Ok(true); OUTBOX_MESSAGES];
+    wanted.push(Ok(false));
+    assert_eq!(sent.await, wanted);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+/// The `List-Unsubscribe` headers an extension gives `mail::send` stay on its
+/// message, from a request and from a cron event.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_mail_says_how_to_unsubscribe() {
+    #[derive(Default)]
+    struct Kept(std::sync::Mutex<Vec<Option<hyscribe_mail::Unsubscribe>>>);
+
+    impl hyscribe_mail::Hooks for Kept {
+        fn phpmailer_init(&self, message: &hyscribe_mail::Outgoing) -> Option<bool> {
+            self.0.lock().unwrap().push(message.unsubscribe.clone());
+            Some(true)
+        }
+    }
+
+    let kept = Arc::new(Kept::default());
+    let mailer = || {
+        let off = hyscribe_config::Mail {
+            smtp: None,
+            from: None,
+        };
+        Mailer::new(&off, b"http://example.test", kept.clone()).0
+    };
+    let message = Message {
+        to: vec!["a@example.test".into()],
+        subject: "News".into(),
+        body: "Hello".into(),
+        headers: vec![
+            "List-Unsubscribe: <https://example.test/u?t=1>".into(),
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click".into(),
+        ],
+        attachments: Vec::new(),
+    };
+    let queued = wp_mail_args(&message).unwrap();
+    let live = mailing(mailer()).await;
+    assert_eq!(
+        asked(&live, move |live| live.mail(&message)).await,
+        Ok(true)
+    );
+    send_all(&Arc::new(mailer()), vec![(None, queued)]).await;
+    let wanted = Some(hyscribe_mail::Unsubscribe {
+        addresses: "<https://example.test/u?t=1>".into(),
+        one_click: true,
+    });
+    assert_eq!(*kept.0.lock().unwrap(), [wanted.clone(), wanted]);
 }
 
 /// A cron event's messages are submitted one after another, in their queued
@@ -3482,6 +3914,19 @@ fn a_file_is_found_by_its_tmp_name() {
     assert_eq!(found("t2"), Some((b"b".to_vec(), Vec::new())));
     assert_eq!(found("t3"), None);
     assert_eq!(sent_entry(&Value::Null, "t1"), None);
+    // `h[]` and `i[a][b]`, each part an array of its own, and one whose
+    // `name` has another shape.
+    let nested = b"h[name][]=c&h[name][]=d&h[type][]=x&h[type][]=y&h[tmp_name][]=t4&h[tmp_name][]=t5&i[name][a][b]=e&i[type][a][b]=z&i[tmp_name][a][b]=t6&j[name]=f&j[tmp_name][a]=t7";
+    let files = hyscribe_phpser::parse_str(nested);
+    for (tmp, name, kind) in [
+        ("t4", "c", "x"),
+        ("t5", "d", "y"),
+        ("t6", "e", "z"),
+        ("t7", "", ""),
+    ] {
+        let expected = Some((name.as_bytes().to_vec(), kind.as_bytes().to_vec()));
+        assert_eq!(sent_entry(&files, tmp), expected, "{tmp}");
+    }
 }
 
 /// Without a request's site, a file of it is kept nowhere.
@@ -3606,6 +4051,42 @@ async fn bytes_are_sideloaded_as_an_upload_is_kept() {
     }
     let why = "a request keeps at most 10 files and 16 MiB of them";
     assert_eq!(denied, Some(Unkept::Denied(why.into())));
+}
+
+/// A request keeps exactly 16 MiB where the limit of a file is less than 8:
+/// eight files of 2 MiB, and the ninth is refused and leaves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_keeps_exactly_the_most_bytes() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let site = site
+        .with_uploads(crate::Uploads::new(dir.path().into(), 2 << 20, limits))
+        .with_writer(writer);
+    let site = Arc::new(site);
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let (_, live) = scratch(theme, None).await;
+    // A PDF is recognised at any size.
+    let mut whole = b"%PDF-1.4\n".to_vec();
+    whole.resize(2 << 20, b'a');
+    for n in 1..=9 {
+        let bytes = whole.clone();
+        let kept = asked(&live, move |live| {
+            live.sideload("ext_uploads", "whole.pdf", bytes)
+        });
+        let why = "a request keeps at most 10 files and 16 MiB of them";
+        match kept.await {
+            Ok(kept) => assert!(n < 9 && kept.is_ok(), "{n}: {kept:?}"),
+            Err(denied) => assert_eq!((n, denied), (9, Unkept::Denied(why.into()))),
+        }
+    }
+    let files = std::fs::read_dir(dir.path().join("ext_uploads")).unwrap();
+    assert_eq!(files.count(), 8);
 }
 
 /// A public file of an extension's own folder is written below the uploads
@@ -4271,4 +4752,217 @@ fn the_secrets_of_the_login_screens_are_left_out() {
         let one = Value::Array(vec![(Key::String(name.to_vec()), Value::Int(1))]);
         assert_eq!(without(one, &SECRET_FIELDS), Value::Array(Vec::new()));
     }
+}
+
+/// A post to copy is asked of the database for the person of a page alone:
+/// over tables that do not exist, a visitor, an ID that is none and an action
+/// are answered before any read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_read_for_the_person_of_a_page_alone() {
+    let site = crate::tests::missing_tables(Default::default()).await;
+    let person = || {
+        let viewer = Viewer::default();
+        viewer.log_in(1, true);
+        viewer
+    };
+    let visitor = reading(Viewer::default(), None, None).await;
+    let signed_in = reading(person(), None, None).await;
+    let acting = reading(person(), Some(posting()), None).await;
+    for live in [&visitor, &signed_in, &acting] {
+        live.2.read_from(&site);
+    }
+    let asked = tokio::task::spawn_blocking(move || {
+        for (live, id) in [(&visitor, 1), (&signed_in, 0), (&acting, 1)] {
+            let got = context_get(live, "get_post", &[Value::Int(id)]);
+            assert_eq!(got, Ok(Value::Null), "{id}");
+        }
+        assert!(context_get(&signed_in, "get_post", &[Value::Int(1)]).is_err());
+    });
+    asked.await.unwrap();
+}
+
+/// A page an extension inserts is one whatever its fields leave out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_inserted_as_a_page() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(false), Some(posting())).await;
+    let inserted = asked(&live, |live| {
+        let fields = hyscribe_phpser::json_decode(br#"{"post_title":"Shop"}"#).unwrap();
+        let id = live.insert_post(&fields, &NewPost::Page).unwrap();
+        live.post(id).unwrap().unwrap()
+    });
+    assert_eq!(inserted.await.post_type, "page");
+}
+
+/// A query's time begins at its own statements: one that waited longer than
+/// that for its turn, or for the site's options, is still answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_s_time_leaves_out_the_wait_for_its_turn() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let writer = Writer::open(&saves(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let (sender, mut jobs) = mpsc::channel(1);
+    let live = Live(
+        Through::Action(sender),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+        None,
+    );
+    let asked = hyscribe_phpser::json_decode(br#"{"posts_per_page":1}"#).unwrap();
+    let answer = tokio::task::spawn_blocking(move || live.query(&asked, QUERY_TIME));
+    let mut write = writer.begin().await.unwrap();
+    while let Some(Sent::Job(job)) = jobs.recv().await {
+        tokio::time::sleep(QUERY_TIME * 2).await;
+        job(&mut write).await;
+    }
+    let found = answer.await.unwrap().unwrap();
+    assert_eq!((found.posts.len(), found.total), (1, 1));
+}
+
+/// A script of another site goes to the page's own queue, refused where its
+/// host is not approved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_script_is_registered_through_the_request() {
+    let live = Arc::new(reading(Viewer::default(), None, None).await);
+    let script = Asset {
+        kind: AssetKind::Script,
+        handle: "far".into(),
+        src: "https://cdn.example.com/a.js".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    let registered = asked(&live, move |live| {
+        let register = |front| live.register_remote_asset("plug", &script, front, false);
+        (register(false), register(true))
+    });
+    let refused = "its host is not approved for this kind of page".to_string();
+    assert_eq!(registered.await, (Err(refused), Ok(())));
+}
+
+/// A post of a type the writes do not take is not made, whoever registered
+/// the type.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_of_another_type_the_writes_do_not_take_is_not_made() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_writer, live) = scratch(Theme::new(false), Some(posting())).await;
+    let registered = OwnType {
+        name: "ext_item".into(),
+        args: hyscribe_phpser::json_decode(br#"{"query_var":"x"}"#).unwrap(),
+        taxonomies: Vec::new(),
+        statuses: Vec::new(),
+    };
+    for (registered, wanted) in [
+        (Some(registered), "query_var"),
+        (None, "a type other than post and page"),
+    ] {
+        let other = SavedPost {
+            post_type: "ext_item".into(),
+            registered,
+            publish: true,
+            category: None,
+            tags: None,
+            terms: Vec::new(),
+        };
+        let made = asked(&live, move |live| {
+            let title = hyscribe_phpser::json_decode(br#"{"post_title":"Made"}"#).unwrap();
+            live.insert_post(&title, &NewPost::Other(other))
+        });
+        let why = made.await.unwrap_err();
+        assert!(why.contains(wanted), "{why}");
+    }
+}
+
+/// A comment's status is not changed without a site to change it on, nor
+/// where the comment or what its user may do cannot be read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_s_status_fails_with_its_reads() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let nowhere = Arc::new(reading(Viewer::default(), None, None).await);
+    let changed = asked(&nowhere, |live| live.set_comment_status(1, "spam")).await;
+    assert_eq!(changed, Err(Unkept::Failed(UNSERVED.into())));
+    let (_writer, live) = scratch(Theme::new(false), Some(posting())).await;
+    for table in ["wp_comments", "wp_usermeta"] {
+        let renamed = async |from: String, to: String| {
+            let sql = format!("RENAME TABLE {from} TO {to}");
+            hyscribe_testkit::writes::run_sql(&saves(), sql).await
+        };
+        let away = format!("{table}_away");
+        renamed(table.into(), away.clone()).await.unwrap();
+        let changed = asked(&live, |live| live.set_comment_status(1, "spam")).await;
+        renamed(away, table.into()).await.unwrap();
+        let Err(Unkept::Failed(why)) = changed else {
+            panic!("{table}: {changed:?}");
+        };
+        assert!(why.contains(table), "{why}");
+    }
+    let changed = asked(&live, |live| live.set_comment_status(1, "spam")).await;
+    assert_eq!(changed, Ok(true));
+}
+
+/// A public file whose folder became a link is not deleted, and the
+/// extension is told so.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_file_behind_a_link_is_not_deleted() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = crate::Uploads::new(dir.path().into(), 1 << 20, limits);
+    let acting = Posting {
+        uploads: Some(Arc::new(uploads)),
+        ..posting()
+    };
+    let (_, live) = scratch(Theme::new(false), Some(acting)).await;
+    let theirs = outside.path().join("a.css");
+    std::fs::write(&theirs, b"theirs").unwrap();
+    let (moved, to) = (dir.path().join("moved"), outside.path().to_path_buf());
+    let deleted = asked(&live, move |live| {
+        let put = live.put_public(("assets", "a.css"), b"a", &["assets".to_string()]);
+        assert_eq!(put, Ok(true));
+        crate::uploads::tests::on_making(Some(Box::new(move |folder| {
+            std::fs::rename(folder, &moved).unwrap();
+            std::os::unix::fs::symlink(&to, folder).unwrap();
+        })));
+        let deleted = live.delete_public("assets", "a.css");
+        crate::uploads::tests::on_making(None);
+        deleted
+    });
+    let deleted = deleted.await;
+    assert!(matches!(deleted, Err(Unkept::Failed(_))), "{deleted:?}");
+    assert_eq!(std::fs::read(theirs).unwrap(), b"theirs");
+}
+
+/// A post to copy that cannot be read is an error, not a missing post.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_to_copy_that_cannot_be_read_is_an_error() {
+    let fixture = fixture_database();
+    let site = crate::tests::classic::site_on(&fixture, "").await;
+    let mut broken = Arc::try_unwrap(site).ok().unwrap();
+    let mut config = fixture;
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    let viewer = Viewer::default();
+    viewer.log_in(1, true);
+    let live = Arc::new(reading(viewer, None, None).await);
+    live.2.read_from(&broken);
+    let copied = tokio::spawn(async move {
+        let call = hyscribe_ext::ContextCall::Get("get_post".into(), vec![Value::Int(1)]);
+        live.context(&call, &|_| true)
+    });
+    let why = copied.await.unwrap().unwrap_err();
+    assert!(why.contains("missing_"), "{why}");
+    drop(broken);
 }

@@ -25,6 +25,17 @@ use crate::admin::saves::{Ajax, ajax_handler, handler};
 async fn answered(
     writer: &Writer,
     conn: &mut Connection,
+    asked: (u64, &str, Constants),
+    sent: (&str, &str),
+) -> Result<Answer, String> {
+    let request = crate::admin::saves::tests::types::request();
+    answered_within(request, (writer, conn), asked, sent).await
+}
+
+/// The same with the hooks of `request`.
+async fn answered_within(
+    request: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch>,
+    (writer, conn): (&Writer, &mut Connection),
     (user, screen, constants): (u64, &str, Constants),
     (query, body): (&str, &str),
 ) -> Result<Answer, String> {
@@ -66,7 +77,6 @@ async fn answered(
             }
         }
     };
-    let request = crate::admin::saves::tests::types::request();
     let answer = hyscribe_model::hooks::within(Some(request), answer).await;
     answer.map_err(|err| format!("{err:?}"))
 }
@@ -244,7 +254,8 @@ pub(crate) type OwnPosts<'a> = (&'a [(u64, &'a str, &'a str)], &'a [(u64, &'a st
 
 /// The administrator holds what the test extension gives it in its
 /// `ext_screens` state, and the posts `posts` of its types are in: their
-/// type and status (`trash` for one trashed after), by ID, and a term of
+/// type and status (`trash` for one trashed after, `future` for 970 in 2030,
+/// 971 in 2031), by ID, and a term of
 /// `ext_ticket_kind` named for the posts `kinds` names, as
 /// `$posts_admin_own()` makes them.
 pub(crate) async fn own_posts(
@@ -260,11 +271,14 @@ pub(crate) async fn own_posts(
             let own = crate::admin::saves::tests::types::registered();
             let kind = own.iter().find(|own| own.name == name).unwrap();
             let kind = crate::extensions::write_type(kind)?;
-            let post = oracle_post(
+            let mut post = oracle_post(
                 id,
                 &format!("A {name}"),
                 (if status == "trash" { "publish" } else { status }, name),
             );
+            if status == "future" {
+                post.date = format!("{}-01-01 10:00:00", id + 1060);
+            }
             let prepared = wp_insert_post_data(w, ctx, post, &kind).await?;
             wp_insert_registered_post(w, ctx, prepared, &[]).await?;
             if let Some((_, name)) = kinds.iter().find(|(post, _)| *post == id) {
@@ -437,6 +451,205 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
     .await;
 }
 
+/// The scheduled posts of an extension's type: trashed, restored, deleted
+/// and edited in its list, and scheduled, moved and published by Quick
+/// Edit's date, as PHP writes them.
+#[tokio::test]
+async fn an_extension_s_scheduled_posts_are_written_as_php_s() {
+    let _turn = turn().await;
+    let writer = &writer().await;
+    let bug = [(970, "Bug")];
+    let ticket = |id, status| (id, "ext_ticket", status);
+    let one = [ticket(970, "future")];
+    let post_php = [
+        ("admin-own-future-trash", "trash"),
+        ("admin-own-future-untrash", "untrash"),
+        ("admin-own-future-delete", "delete"),
+    ];
+    for (golden, action) in post_php {
+        let setup = async |conn: &mut Connection| {
+            own_posts(writer, conn, (&one, &bug)).await?;
+            if action == "untrash" {
+                let own = crate::admin::saves::tests::types::registered();
+                let kind = own.iter().find(|own| own.name == "ext_ticket").unwrap();
+                let kind = crate::extensions::write_type(kind).unwrap();
+                self::setup(writer, conn, async |w, ctx| {
+                    wp_remove_registered_post(w, ctx, 970, Removal::Trash, &kind).await
+                })
+                .await?;
+            }
+            Ok(())
+        };
+        check(golden, setup, async |conn, ()| {
+            let query = format!("post=970&action={action}");
+            let asked = (1, "post", Constants::default());
+            let answer = answered(writer, conn, asked, (&query, "")).await?;
+            assert!(matches!(answer, Answer::Redirect(_)), "{answer:?}");
+            Ok(())
+        })
+        .await;
+    }
+    let edit = "post_type=ext_ticket&action=edit&bulk_edit=Update&post[]=970&post_author=-1\
+                &ping_status=";
+    let both = [ticket(970, "future"), ticket(971, "future")];
+    let lists = [
+        (
+            "admin-own-future-bulk-trash",
+            (&both[..], &[][..]),
+            "post_type=ext_ticket&action=trash&post[]=970&post[]=971".to_string(),
+        ),
+        (
+            "admin-own-future-bulk-edit",
+            (&one, &bug),
+            format!("{edit}&comment_status=closed&_status=-1"),
+        ),
+        (
+            "admin-own-future-bulk-publish",
+            (&one, &bug),
+            format!("{edit}&comment_status=&_status=publish"),
+        ),
+    ];
+    for (golden, posts, query) in lists {
+        let setup = async |conn: &mut Connection| own_posts(writer, conn, posts).await;
+        check(golden, setup, async |conn, ()| {
+            let asked = (1, "edit", Constants::default());
+            let answer = answered(writer, conn, asked, (&query, "")).await?;
+            assert!(matches!(answer, Answer::Redirect(_)), "{answer:?}");
+            Ok(())
+        })
+        .await;
+    }
+    let published = [ticket(970, "publish")];
+    let inline = [
+        (
+            "admin-own-inline-schedule",
+            (&published, &[][..]),
+            ("publish", "aa=2030&mm=02&jj=03"),
+        ),
+        (
+            "admin-own-inline-reschedule",
+            (&one, &bug),
+            ("future", "aa=2030&mm=02&jj=03"),
+        ),
+        (
+            "admin-own-inline-due",
+            (&one, &bug),
+            ("future", "aa=2026&mm=01&jj=02"),
+        ),
+    ];
+    for (golden, (posts, kinds), (status, date)) in inline {
+        let setup = async |conn: &mut Connection| own_posts(writer, conn, (posts, kinds)).await;
+        check(golden, setup, async |conn, ()| {
+            let body = format!(
+                "post_title=A+ticket+again&post_name=a-ticket-again&post_author=1\
+                 &post_password=&_status={status}&screen=edit-ext_ticket&post_view=list\
+                 &action=inline-save&post_type=ext_ticket&post_ID=970&edit_date=true\
+                 &post_status=&comment_status=open&{date}&hh=10&mn=30&ss=00"
+            );
+            let asked = (1, "admin-ajax", Constants::default());
+            let answer = answered(writer, conn, asked, ("", &body)).await?;
+            assert_eq!(answer, Answer::Page(String::new()));
+            Ok(())
+        })
+        .await;
+    }
+}
+
+/// The extensions of a cron that registers the test extension's types.
+struct Registering;
+
+impl hyscribe_write::cron::Extensions for Registering {
+    fn answers(&self, _: &str) -> bool {
+        false
+    }
+
+    fn schedules(&self) -> Vec<hyscribe_write::cron::Schedule> {
+        Vec::new()
+    }
+
+    fn fire<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+        _: &'a str,
+        _: Vec<Value>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), hyscribe_write::Error>> + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn registrations<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = hyscribe_write::cron::Registrations> + 'a>> {
+        let own = crate::admin::saves::tests::types::registered();
+        let types = own.iter().map(|own| {
+            let taken = crate::extensions::write_type(own);
+            (own.name.clone(), taken)
+        });
+        let types = types.collect();
+        let args = own.into_iter().map(|own| (own.name, own.args)).collect();
+        Box::pin(async { hyscribe_write::cron::Registrations { args, types } })
+    }
+
+    fn settle(&self, _: bool) -> std::pin::Pin<Box<dyn Future<Output = ()> + '_>> {
+        Box::pin(async {})
+    }
+}
+
+/// The cron publishes a scheduled ticket whose time has come and deletes one
+/// a long time in the trash with its terms, as PHP does.
+#[tokio::test]
+async fn the_cron_s_jobs_write_an_extension_s_posts_as_php() {
+    use hyscribe_write::cron::{Event, Hook, Job, run};
+    let _turn = turn().await;
+    let writer = &writer().await;
+    let jobs = [
+        (
+            "cron-own-publish-due",
+            ("future", Job::PublishFuturePost),
+            "UPDATE wp_posts SET post_date = '2026-01-01 10:00:00', \
+             post_date_gmt = '2026-01-01 10:00:00' WHERE ID = 970",
+        ),
+        (
+            "cron-own-scheduled-delete",
+            ("trash", Job::ScheduledDelete),
+            "UPDATE wp_postmeta SET meta_value = '1767225600' \
+             WHERE post_id = 970 AND meta_key = '_wp_trash_meta_time'",
+        ),
+    ];
+    for (golden, (status, job), moved) in jobs {
+        let setup = async |conn: &mut Connection| {
+            let posts = [(970, "ext_ticket", status)];
+            own_posts(writer, conn, (&posts, &[(970, "Bug")])).await?;
+            let moved = sqlx::query(moved).execute(&mut *conn).await;
+            moved.map(drop).map_err(|err| format!("{err:?}"))
+        };
+        check(golden, setup, async |conn, ()| {
+            self::setup(writer, conn, async |w, ctx| {
+                let ctx = hyscribe_write::posts::Context {
+                    user: 0,
+                    ..ctx.clone()
+                };
+                let event = Event {
+                    at: 0,
+                    hook: Hook::Core(job),
+                    args: Value::Array(vec![(Key::Int(0), Value::Int(970))]),
+                    recurrence: None,
+                };
+                let exports = std::path::Path::new("/nowhere");
+                run(
+                    w,
+                    (&ctx, exports.into()),
+                    &event,
+                    (Some(&Registering), None),
+                )
+                .await
+            })
+            .await
+        })
+        .await;
+    }
+}
+
 /// Quick Edit of a post and of a page writes PHP's rows.
 #[tokio::test]
 async fn quick_edit_writes_as_php() {
@@ -505,6 +718,91 @@ async fn quick_edit_writes_as_php() {
         )
         .await;
     }
+}
+
+/// `wp_insert_post_data` changes what Quick Edit writes of a post, a page
+/// and an extension's post, and Bulk Edit of the last, handed what PHP
+/// hands it.
+#[tokio::test(flavor = "multi_thread")]
+async fn insert_data_callbacks_change_what_edits_write() {
+    let _turn = turn().await;
+    let writer = &writer().await;
+    let marks = crate::admin::saves::tests::types::marks;
+    let post = "post_title=%3Cb%3E%22Hi%22%3C%2Fb%3E+%3Cscript%3Ex()%3C%2Fscript%3E\
+                &post_name=hello-world&screen=edit-post&post_type=post";
+    let page = "post_title=A+renamed+page&post_name=sample-page&post_type=page\
+                &screen=edit-page&post_parent=0&menu_order=3&page_template=default";
+    for (golden, id, more) in [
+        ("admin-posts-inline-save-data", 1, post),
+        ("admin-pages-inline-save-data", 2, page),
+    ] {
+        check(
+            golden,
+            async |_| Ok(()),
+            async |conn, ()| {
+                let asked = (1, "admin-ajax", Constants::default());
+                let body = quick(id, more);
+                let answer = answered_within(marks(), (writer, conn), asked, ("", &body)).await?;
+                assert_eq!(answer, Answer::Page(String::new()));
+                Ok(())
+            },
+        )
+        .await;
+    }
+    let theme = ("twentytwentyfive", "Twenty Twenty-Five");
+    check(
+        "admin-own-new-data",
+        async |conn| {
+            own_posts(writer, conn, (&[], &[])).await?;
+            setup(writer, conn, async |w, ctx| {
+                hyscribe_write::posts::site_editor_view(w, ctx, theme).await
+            })
+            .await
+        },
+        async |conn, _| {
+            let own = crate::admin::saves::tests::types::registered();
+            let kind = own.iter().find(|own| own.name == "ext_ticket").unwrap();
+            let kind = crate::rest::writes::taken(kind).unwrap();
+            let view = setup(writer, conn, async |w, ctx| {
+                let new = hyscribe_write::posts::Edited::NewOf(&kind);
+                hyscribe_write::posts::block_editor_view(w, ctx, new, Some(theme)).await
+            });
+            let view = hyscribe_model::hooks::within(Some(marks()), view).await;
+            view.map(drop)
+        },
+    )
+    .await;
+    check(
+        "admin-own-post-inline-save-data",
+        async |conn| own_posts(writer, conn, (&[(970, "ext_ticket", "publish")], &[])).await,
+        async |conn, ()| {
+            let body = "post_title=A+%22ticket%22+again%5C&post_name=a-ticket-again&post_author=1\
+                        &post_password=&_status=publish&screen=edit-ext_ticket&post_view=list\
+                        &action=inline-save&post_type=ext_ticket&post_ID=970&post_status=\
+                        &comment_status=open";
+            let asked = (1, "admin-ajax", Constants::default());
+            let answer = answered_within(marks(), (writer, conn), asked, ("", body)).await?;
+            assert_eq!(answer, Answer::Page(String::new()));
+            Ok(())
+        },
+    )
+    .await;
+    check(
+        "admin-own-posts-bulk-edit-data",
+        async |conn| {
+            let tickets = [(970, "ext_ticket", "draft"), (971, "ext_ticket", "publish")];
+            own_posts(writer, conn, (&tickets, &[])).await
+        },
+        async |conn, ()| {
+            let query = "post_type=ext_ticket&action=edit&bulk_edit=Update&post[]=970&post[]=971\
+                         &post_author=-1&comment_status=closed&ping_status=&_status=pending";
+            let asked = (1, "edit", Constants::default());
+            let answer = answered_within(marks(), (writer, conn), asked, (query, "")).await?;
+            assert!(matches!(answer, Answer::Redirect(_)), "{answer:?}");
+            Ok(())
+        },
+    )
+    .await;
 }
 
 /// Quick Edit of a ticket, with terms of its taxonomy, and of a lease writes
@@ -1429,4 +1727,108 @@ async fn post_saves_show_to_the_next_read() {
         (was.status.as_str(), now.status.as_str()),
         ("publish", "trash")
     );
+}
+
+/// A post of a type whose arguments the writes do not take is refused by
+/// every action of the lists, and stays as it was.
+#[tokio::test]
+async fn posts_of_a_type_the_writes_do_not_take_are_refused() {
+    let _turn = turn().await;
+    let row = [post_row(
+        950,
+        (1, "publish", "ext_unwritable"),
+        ("Kept", "Text."),
+        0,
+    )];
+    let read = "SELECT CONCAT(post_status, ' ', post_title) FROM wp_posts WHERE ID = 950";
+    let quick = quick(950, "screen=edit-ext_unwritable&post_title=Changed");
+    let bulk = "action=edit&bulk_edit=Update&post_type=ext_unwritable&post_author=-1\
+                &comment_status=closed&ping_status=&_status=draft&sticky=-1&post_format=-1&post[]=950";
+    let mixed = bulk.replace("post_type=ext_unwritable", "post_type=post");
+    for asked in [
+        ("post", "post=950&action=trash", ""),
+        (
+            "edit",
+            "action=trash&post_type=ext_unwritable&post[]=950",
+            "",
+        ),
+        ("edit", bulk, ""),
+        // Sent from the list of posts, as only a made up request names it.
+        ("edit", mixed.as_str(), ""),
+        ("admin-ajax", "", quick.as_str()),
+    ] {
+        let (answer, kept) = tried(1, &row, asked, read).await;
+        assert!(unported(&answer), "{asked:?}: {answer:?}");
+        assert_eq!(kept, ["publish Kept"], "{asked:?}");
+    }
+}
+
+/// Removing a post that is not there says so and writes nothing.
+#[tokio::test]
+async fn a_post_that_is_gone_is_not_removed() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let site = Unread::default();
+    for removal in [
+        Removal::Trash,
+        Removal::UntrashPrevious,
+        Removal::Delete(true),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        let removed = remove(&mut write, (&admin(), &site), (999_999, removal)).await;
+        assert!(!removed.unwrap());
+    }
+}
+
+/// The block editor's meta boxes save a page as its `post.php` form, the
+/// answer's message by the status the page has; who may not edit it is told so
+/// for a page and for a post.
+#[tokio::test]
+async fn the_meta_boxes_save_a_page_or_refuse_it() {
+    let _turn = turn().await;
+    let query = "meta-box-loader=1&action=editpost";
+    let body = |id: u64, kind: &str| {
+        format!("post_ID={id}&post_type={kind}&action=editpost&post_title=Boxed&save=Update")
+    };
+    let read = "SELECT CONCAT(ID, ' ', post_title) FROM wp_posts WHERE ID IN (1, 2, 3) ORDER BY ID";
+    for (id, message) in [(2, "1"), (3, "10")] {
+        let body = body(id, "page");
+        let (answer, titles) = tried(1, &[], ("post", query, &body), read).await;
+        let Ok(Answer::Redirect(to)) = answer else {
+            panic!("{answer:?}");
+        };
+        assert!(to.ends_with(&format!("&message={message}")), "{to}");
+        assert!(titles.contains(&format!("{id} Boxed")), "{titles:?}");
+    }
+    let [author, caps] = user(900, AUTHOR);
+    let sql = [author, caps];
+    for (id, kind) in [(1, "post"), (2, "page")] {
+        let (answer, titles) = tried(900, &sql, ("post", query, &body(id, kind)), read).await;
+        let message = match kind {
+            "page" => "Sorry, you are not allowed to edit this page.",
+            _ => "Sorry, you are not allowed to edit this post.",
+        };
+        assert_eq!(answer, died(message));
+        assert!(!titles.iter().any(|title| title.contains("Boxed")));
+    }
+}
+
+/// Quick Edit gives a ticket no kind for a user who may edit it but not
+/// assign the terms of its taxonomy.
+#[tokio::test]
+async fn quick_edit_assigns_no_term_the_user_may_not() {
+    let _turn = turn().await;
+    let caps = "a:3:{s:12:\"edit_tickets\";b:1;s:19:\"edit_others_tickets\";b:1;s:22:\"edit_published_tickets\";b:1;}";
+    let [ticketer, caps] = user(904, caps);
+    let row = post_row(950, (1, "publish", "ext_ticket"), ("A ticket", "Text."), 0);
+    let body = quick(
+        950,
+        "screen=edit-ext_ticket&post_title=Renamed&tax_input[ext_ticket_kind]=Bug",
+    );
+    let read = "SELECT CONCAT(p.post_title, ' ', (SELECT COUNT(*) FROM wp_terms WHERE name = 'Bug')) \
+                FROM wp_posts AS p WHERE p.ID = 950";
+    let sql = [ticketer, caps, row];
+    let (answer, rows) = tried(904, &sql, ("admin-ajax", "", &body), read).await;
+    assert_eq!(answer, Ok(Answer::Page(String::new())));
+    assert_eq!(rows, ["Renamed 0"]);
 }

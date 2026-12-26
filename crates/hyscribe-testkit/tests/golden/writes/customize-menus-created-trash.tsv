@@ -1,0 +1,124 @@
+# The rows PHP WordPress writes for the action customize-menus-created-trash (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-25 05:58:21 to 2026-12-25 05:58:21 UTC.
+# %wp_posts:1% is 8001.
+# %wp_posts:2% is 8002.
+# %wp_posts:3% is 8003.
+# %wp_posts:4% is 8004.
+# %wp_posts:5% is 8005.
+# %wp_posts:6% is 8101.
+# %wp_posts:7% is 8102.
+# %wp_posts:8% is 8103.
+# %wp_posts:9% is 8104.
+# %wp_posts:10% is 8110.
+# %wp_posts:11% is 8120.
+# %wp_postmeta:1% is 166.
+# %wp_postmeta:2% is 167.
+# %wp_postmeta:3% is 168.
+# %wp_postmeta:4% is 169.
+# %wp_postmeta:5% is 170.
+# %wp_postmeta:6% is 171.
+# %wp_postmeta:7% is 172.
+# %wp_postmeta:8% is 173.
+# %wp_postmeta:9% is 174.
+# %wp_postmeta:10% is 175.
+# %wp_postmeta:11% is 176.
+# %wp_postmeta:12% is 177.
+# %wp_postmeta:13% is 178.
+# %wp_postmeta:14% is 179.
+# %wp_postmeta:15% is 180.
+# %wp_postmeta:16% is 181.
+# %wp_postmeta:17% is 182.
+# %wp_postmeta:18% is 183.
+# %wp_postmeta:19% is 184.
+# %wp_postmeta:20% is 185.
+# %wp_postmeta:21% is 186.
+# %wp_postmeta:22% is 187.
+# %wp_postmeta:23% is 188.
+# %wp_postmeta:24% is 189.
+# %wp_postmeta:25% is 190.
+# %wp_postmeta:26% is 191.
+# %wp_postmeta:27% is 192.
+# %wp_postmeta:28% is 193.
+# %wp_postmeta:29% is 194.
+# %wp_postmeta:30% is 195.
+# %wp_postmeta:31% is 196.
+# %wp_postmeta:32% is 197.
+# %wp_postmeta:33% is 198.
+# %wp_postmeta:34% is 199.
+# %wp_postmeta:35% is 200.
+# %wp_postmeta:36% is 201.
+# %wp_postmeta:37% is 202.
+# %wp_postmeta:38% is 203.
+# %wp_postmeta:39% is 204.
+# %wp_postmeta:40% is 205.
+# %wp_postmeta:41% is 206.
+# %wp_postmeta:42% is 207.
+# %wp_postmeta:43% is 208.
+# %wp_postmeta:44% is 209.
+# %wp_postmeta:45% is 210.
+# %wp_postmeta:46% is 211.
+# %wp_postmeta:47% is 212.
+# %wp_postmeta:48% is 213.
+# %wp_postmeta:49% is 214.
+# %wp_terms:1% is 801.
+# %wp_terms:2% is 802.
+# %wp_term_taxonomy:1% is 811.
+# %wp_term_taxonomy:2% is 812.
+# %wp_options:1% is 144.
+# %wp_options:2% is 145.
+wp_options	fresh_site	~	option_value	1	0
+wp_postmeta	%wp_postmeta:45%	+	meta_id	%wp_postmeta:45%
+wp_postmeta	%wp_postmeta:45%	+	meta_key	_wp_trash_meta_status
+wp_postmeta	%wp_postmeta:45%	+	meta_value	publish
+wp_postmeta	%wp_postmeta:45%	+	post_id	%wp_posts:10%
+wp_postmeta	%wp_postmeta:46%	+	meta_id	%wp_postmeta:46%
+wp_postmeta	%wp_postmeta:46%	+	meta_key	_wp_trash_meta_time
+wp_postmeta	%wp_postmeta:46%	+	meta_value	%unix%
+wp_postmeta	%wp_postmeta:46%	+	post_id	%wp_posts:10%
+wp_postmeta	%wp_postmeta:47%	+	meta_id	%wp_postmeta:47%
+wp_postmeta	%wp_postmeta:47%	+	meta_key	_wp_trash_meta_status
+wp_postmeta	%wp_postmeta:47%	+	meta_value	draft
+wp_postmeta	%wp_postmeta:47%	+	post_id	%wp_posts:8%
+wp_postmeta	%wp_postmeta:48%	+	meta_id	%wp_postmeta:48%
+wp_postmeta	%wp_postmeta:48%	+	meta_key	_wp_trash_meta_time
+wp_postmeta	%wp_postmeta:48%	+	meta_value	%unix%
+wp_postmeta	%wp_postmeta:48%	+	post_id	%wp_posts:8%
+wp_postmeta	%wp_postmeta:49%	+	meta_id	%wp_postmeta:49%
+wp_postmeta	%wp_postmeta:49%	+	meta_key	_wp_desired_post_slug
+wp_postmeta	%wp_postmeta:49%	+	meta_value	
+wp_postmeta	%wp_postmeta:49%	+	post_id	%wp_posts:8%
+wp_posts	%wp_posts:10%	~	post_content	{"nav_menus_created_posts":{"value":[8101,8103],"type":"option","user_id":999999,"date_modified_gmt":"2026-01-02 00:00:00"}}	{\n    "nav_menus_created_posts": {\n        "value": [\n            8101,\n            8103\n        ],\n        "type": "option",\n        "user_id": 999999,\n        "date_modified_gmt": "2026-01-02 00:00:00"\n    }\n}
+wp_posts	%wp_posts:10%	~	post_date	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:10%	~	post_date_gmt	0000-00-00 00:00:00	%now%
+wp_posts	%wp_posts:10%	~	post_modified	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:10%	~	post_modified_gmt	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:10%	~	post_status	draft	trash
+wp_posts	%wp_posts:11%	+	ID	%wp_posts:11%
+wp_posts	%wp_posts:11%	+	comment_count	0
+wp_posts	%wp_posts:11%	+	comment_status	closed
+wp_posts	%wp_posts:11%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:11%
+wp_posts	%wp_posts:11%	+	menu_order	0
+wp_posts	%wp_posts:11%	+	ping_status	closed
+wp_posts	%wp_posts:11%	+	pinged	
+wp_posts	%wp_posts:11%	+	post_author	1
+wp_posts	%wp_posts:11%	+	post_content	
+wp_posts	%wp_posts:11%	+	post_content_filtered	
+wp_posts	%wp_posts:11%	+	post_date	%now%
+wp_posts	%wp_posts:11%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:11%	+	post_excerpt	
+wp_posts	%wp_posts:11%	+	post_mime_type	
+wp_posts	%wp_posts:11%	+	post_modified	%now%
+wp_posts	%wp_posts:11%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:11%	+	post_name	%wp_posts:8%-revision-v1
+wp_posts	%wp_posts:11%	+	post_parent	%wp_posts:8%
+wp_posts	%wp_posts:11%	+	post_password	
+wp_posts	%wp_posts:11%	+	post_status	inherit
+wp_posts	%wp_posts:11%	+	post_title	Drafted
+wp_posts	%wp_posts:11%	+	post_type	revision
+wp_posts	%wp_posts:11%	+	to_ping	
+wp_posts	%wp_posts:8%	~	post_date	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:8%	~	post_date_gmt	0000-00-00 00:00:00	%now%
+wp_posts	%wp_posts:8%	~	post_modified	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:8%	~	post_modified_gmt	2026-01-02 00:00:00	%now%
+wp_posts	%wp_posts:8%	~	post_name		__trashed
+wp_posts	%wp_posts:8%	~	post_status	draft	trash

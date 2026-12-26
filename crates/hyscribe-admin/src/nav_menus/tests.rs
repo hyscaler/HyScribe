@@ -165,7 +165,7 @@ thread_local! {
 }
 
 /// What `run` makes of a request, with the posts and terms it asked the site for.
-fn asking<R>(run: impl FnOnce() -> R) -> (R, Vec<PostQuery>, Vec<TermQuery>) {
+pub(super) fn asking<R>(run: impl FnOnce() -> R) -> (R, Vec<PostQuery>, Vec<TermQuery>) {
     ASKED.with(|asked| asked.take());
     let result = run();
     let (posts, terms) = ASKED.with(|asked| asked.take());
@@ -388,6 +388,12 @@ impl Menus {
     /// `get_terms()` of `query`.
     pub(crate) fn list_terms(&self, query: &TermQuery) -> Vec<Term> {
         ASKED.with(|asked| asked.borrow_mut().1.push(query.clone()));
+        let (install, added) = content();
+        let within = |id: u64| {
+            let mut relations = install.relations.iter().chain(&added.relations);
+            query.objects.is_empty()
+                || relations.any(|(object, term)| *term == id && query.objects.contains(object))
+        };
         let lower = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_lowercase();
         let mut found: Vec<Term> = self
             .terms()
@@ -396,6 +402,7 @@ impl Menus {
                 let names = std::iter::once(&query.taxonomy).chain(&query.taxonomies);
                 let slugs = &query.slugs;
                 names.into_iter().any(|name| name == taxonomy)
+                    && within(term.id)
                     && (query.include.is_empty() || query.include.contains(&term.id))
                     && !query.exclude.contains(&term.id)
                     && query.parent.is_none_or(|parent| parent == term.parent)

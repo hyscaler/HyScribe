@@ -70,6 +70,7 @@ fn decisions() -> Decisions {
         .map(|(item, decided)| (item.to_owned(), decided))
         .into(),
         pages: BTreeMap::new(),
+        undecided: BTreeSet::new(),
     }
 }
 
@@ -85,6 +86,13 @@ fn the_file_reads_back_as_written() {
     );
     assert_eq!(Decisions::parse(text.as_bytes()), Some(decisions.clone()));
     assert_eq!(decisions.approved(), set(&["capabilities.mail", "hooks"]));
+    // A theme's names no plugin file.
+    let mut theme = decisions;
+    theme.package.3 = String::new();
+    let text = theme.text();
+    let package = format!("package hyscribe-test 0.1.0 {SHA}\n");
+    assert!(text.contains(&package), "{text}");
+    assert_eq!(Decisions::parse(text.as_bytes()), Some(theme));
 }
 
 /// Every departure from the format makes the whole file unreadable.
@@ -117,7 +125,6 @@ fn anything_else_does_not_read() {
         good.replace("approve hooks 3 2", "approve hooks 3 x"),
         good.replace(&format!("0.1.0 {SHA} {PLUGIN_FILE}"), ""),
         good.replace(&format!("{SHA} {PLUGIN_FILE}"), ""),
-        good.replace(&format!(" {PLUGIN_FILE}"), ""),
         good.replace("approve hooks 3 2", "approve hooks 3 2 1"),
         good.replace("approve hooks 3 2", "approve  hooks 3 2"),
         good.replace("approve hooks 3 2", "approve hooks 3 2\r"),
@@ -308,7 +315,7 @@ fn a_decision_is_recorded_and_kept() {
     let none = BTreeSet::new();
     let approve = set(&["hooks", "capabilities.mail"]);
     let refuse = set(&["http.hosts:api.test"]);
-    let sha = manifest_sha256(&found(plugins)).unwrap();
+    let sha = found(plugins).sha256;
     assert_eq!(sha, signature::sha256(MANIFEST.as_bytes()));
     let written = decide(plugins, "hyscribe-test", asked(&approve, &refuse)).unwrap();
     assert_eq!(
@@ -432,17 +439,6 @@ fn a_decision_is_refused_and_changes_nothing() {
             .unwrap_err()
             .starts_with("cannot write")
     );
-    fs::remove_file(dir.path().join("hyscribe-test").join(manifest::FILE)).unwrap();
-    assert_eq!(
-        manifest_sha256(&Installed {
-            manifest: Manifest::parse(MANIFEST.as_bytes()).unwrap(),
-            folder: dir.path().join("hyscribe-test"),
-            approved: false,
-            disabled: false,
-        })
-        .map_err(|why| why.contains(manifest::FILE)),
-        Err(true)
-    );
 }
 
 /// A small generator of item subsets, the same every run.
@@ -519,6 +515,8 @@ fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
                 || item.starts_with("request.script_cookies:")
                 || item.starts_with("templates.pages:")
                 || item.starts_with("rest.own_nonce:")
+                || item.starts_with("capabilities.change_posts:")
+                || item.starts_with("taxonomies.assign:")
         };
         assert!(lost.iter().all(goes_with_another), "{lost:?}");
     }
@@ -669,11 +667,6 @@ fn a_whole_approval_loses_what_an_update_drops() {
     fs::write(folder.join(APPROVED), "[x]").unwrap();
     carry(&folder, Some(&full), &fewer).unwrap();
     assert!(folder.join(APPROVED).exists() && !folder.join(FILE).exists());
-    // A theme's whole approval is left as it is.
-    let theme = Manifest::parse(include_bytes!("../../guest/theme/hyscribe.ext.toml")).unwrap();
-    fs::write(folder.join(APPROVED), MANIFEST).unwrap();
-    carry(&folder, Some(&theme), &theme).unwrap();
-    assert!(folder.join(APPROVED).exists() && !folder.join(FILE).exists());
 }
 
 #[test]
@@ -764,7 +757,13 @@ fn approving_a_page_binds_it_until_it_is_decided_again() {
     let none = BTreeSet::new();
     let page = set(&[PAGE_ITEM, "capabilities.options:ext_shop_page"]);
     let bind = |page| BTreeMap::from([(PAGE_ITEM.to_string(), page)]);
-    let written = decide_pages(plugins, "hyscribe-test", asked(&page, &none), &bind(12)).unwrap();
+    let written = decide_pages(
+        (plugins, Kind::Plugin),
+        "hyscribe-test",
+        asked(&page, &none),
+        &bind(12),
+    )
+    .unwrap();
     assert_eq!(written.pages, bind(12));
     assert_eq!(read(&folder).unwrap(), Some(written));
     assert_eq!(
@@ -773,16 +772,34 @@ fn approving_a_page_binds_it_until_it_is_decided_again() {
     );
     // Other decisions keep it, whatever page they are given for it.
     let hooks = set(&["hooks"]);
-    let written = decide_pages(plugins, "hyscribe-test", asked(&hooks, &none), &bind(99)).unwrap();
+    let written = decide_pages(
+        (plugins, Kind::Plugin),
+        "hyscribe-test",
+        asked(&hooks, &none),
+        &bind(99),
+    )
+    .unwrap();
     assert_eq!(written.pages, bind(12));
     // Approving it again binds the page now given, or none.
-    let written = decide_pages(plugins, "hyscribe-test", asked(&page, &none), &bind(13)).unwrap();
+    let written = decide_pages(
+        (plugins, Kind::Plugin),
+        "hyscribe-test",
+        asked(&page, &none),
+        &bind(13),
+    )
+    .unwrap();
     assert_eq!(written.pages, bind(13));
     let written = decide(plugins, "hyscribe-test", asked(&page, &none)).unwrap();
     assert_eq!(written.pages, bind(0));
     // What runs holds the page bound, and the option that goes with it.
     let installed = found(dir.path());
-    decide_pages(plugins, "hyscribe-test", asked(&page, &none), &bind(12)).unwrap();
+    decide_pages(
+        (plugins, Kind::Plugin),
+        "hyscribe-test",
+        asked(&page, &none),
+        &bind(12),
+    )
+    .unwrap();
     let (grants, _) = effective(&installed).unwrap().unwrap();
     assert_eq!(
         grants.page_ids,
@@ -925,4 +942,312 @@ fn a_hook_made_sensitive_waits_for_approval() {
         assert!(runs(dir.path(), "login_head"), "{before}");
         assert!(!runs(dir.path(), "login_footer"), "{before}");
     }
+}
+
+/// The manifest of a plugin or theme, `kind`, of `sdk` with these actions
+/// and `more` in its `[hooks]`, put in `folder`.
+fn put(folder: &Path, kind: &str, sdk: &str, actions: &str, more: &str) -> Manifest {
+    let replaces = match kind {
+        "plugin" => "replaces = 'hyscribe-test/hyscribe-test.php'\nname = 'Code'\n",
+        _ => "",
+    };
+    let text = format!(
+        "[extension]\nkind = '{kind}'\nid = 'hyscribe-test'\nversion = '1'\nsdk = '{sdk}'\n\
+         license = 'MIT'\n{replaces}[hooks]\nactions = [{actions}]\n{more}"
+    );
+    fs::write(folder.join(manifest::FILE), &text).unwrap();
+    Manifest::parse(text.as_bytes()).unwrap()
+}
+
+const FOOTER: &str = "hooks.added-action:wp_footer";
+const FOOTER_FILTER: &str = "hooks.added-filter:wp_footer";
+const HEAD_FILTER: &str = "hooks.added-filter:wp_head";
+const TAG: &str = "hooks.added-shortcode:shop";
+
+/// The hooks and shortcodes an update adds to an approved plugin wait, each
+/// on its own, while it runs on without them; one decided is not asked
+/// again, and one a later version drops, a downgrade included, is.
+#[test]
+fn the_hooks_an_update_adds_wait_for_approval() {
+    let (dir, folder) = plugin("");
+    let none = BTreeSet::new();
+    let update = |old: &Manifest, actions: &str, more: &str| {
+        let new = put(&folder, "plugin", "0.10", actions, more);
+        carry(&folder, Some(old), &new).unwrap();
+        new
+    };
+    let runs = |hook: &str, action: bool| {
+        let installed = found(dir.path());
+        assert!(installed.approved);
+        let (grants, _) = effective(&installed).unwrap().unwrap();
+        grants.hook(hook, action).is_ok()
+    };
+    let first = put(&folder, "plugin", "0.10", "'wp_head'", "");
+    decide(dir.path(), "hyscribe-test", asked(&set(&["hooks"]), &none)).unwrap();
+    // `wp_head`, approved as an action, is asked for as a filter.
+    let more = "filters = ['wp_head', 'wp_footer']\nshortcodes = ['shop']\n";
+    let second = update(&first, "'wp_head', 'wp_footer'", more);
+    let (now, _) = states(&found(dir.path()));
+    assert_eq!(
+        now,
+        BTreeMap::from([
+            ("hooks".to_owned(), State::Approved),
+            (FOOTER.to_owned(), State::Pending),
+            (FOOTER_FILTER.to_owned(), State::Pending),
+            (HEAD_FILTER.to_owned(), State::Pending),
+            (TAG.to_owned(), State::Pending),
+        ])
+    );
+    assert!(runs("wp_head", true) && !runs("wp_head", false));
+    assert!(!runs("wp_footer", true) && !runs("wp_footer", false));
+    let shop = || {
+        let granted = effective(&found(dir.path())).unwrap().unwrap().0;
+        granted.shortcodes.contains("shop")
+    };
+    assert!(!shop());
+    // The hooks approved before are no permission of their own.
+    assert_eq!(
+        decide(
+            dir.path(),
+            "hyscribe-test",
+            asked(&set(&["hooks.added-action:wp_head"]), &none)
+        ),
+        Err("hooks.added-action:wp_head is not a permission hyscribe-test asks for".into())
+    );
+    // Deciding another item leaves them waiting, the same version too.
+    decide(dir.path(), "hyscribe-test", asked(&set(&["hooks"]), &none)).unwrap();
+    assert_eq!(states(&found(dir.path())).0, now);
+    carry(&folder, Some(&second), &second).unwrap();
+    assert_eq!(states(&found(dir.path())).0, now);
+    let (action, others) = (set(&[FOOTER]), set(&[TAG, HEAD_FILTER]));
+    decide(dir.path(), "hyscribe-test", asked(&action, &others)).unwrap();
+    // One approved as an action is no filter, nor the other way about.
+    assert!(runs("wp_footer", true) && !runs("wp_footer", false) && !shop());
+    let filter = set(&[FOOTER_FILTER]);
+    decide(dir.path(), "hyscribe-test", asked(&filter, &none)).unwrap();
+    assert!(runs("wp_footer", true) && runs("wp_footer", false));
+    assert!(runs("wp_head", true) && !runs("wp_head", false));
+    // Decided, they are not asked again.
+    let third = update(&second, "'wp_head', 'wp_footer', 'wp_loaded'", more);
+    let (now, _) = states(&found(dir.path()));
+    assert_eq!(now[FOOTER], State::Approved);
+    assert_eq!(now[FOOTER_FILTER], State::Approved);
+    assert_eq!(now[HEAD_FILTER], State::Refused);
+    assert_eq!(now[TAG], State::Refused);
+    assert_eq!(now["hooks.added-action:wp_loaded"], State::Pending);
+    assert!(runs("wp_footer", true) && !shop());
+    // A downgrade forgets what it lacks, so the next update asks again.
+    let back = update(&third, "'wp_head'", "");
+    let (now, _) = states(&found(dir.path()));
+    assert_eq!(now, BTreeMap::from([("hooks".into(), State::Approved)]));
+    update(&back, "'wp_head', 'wp_footer'", more);
+    let (now, _) = states(&found(dir.path()));
+    assert_eq!(now[FOOTER], State::Pending);
+    assert_eq!(now[TAG], State::Pending);
+    // Its hooks refused as a whole take these with them.
+    decide(dir.path(), "hyscribe-test", asked(&set(&[FOOTER]), &none)).unwrap();
+    decide(dir.path(), "hyscribe-test", asked(&none, &set(&["hooks"]))).unwrap();
+    assert!(!runs("wp_footer", true) && !runs("wp_head", true));
+}
+
+/// A new HyScribe asks nothing by itself: an installed version whose hooks
+/// were approved, one name's action and filter too, has nothing pending, nor
+/// has the same version installed again.
+#[test]
+fn an_installed_version_s_hooks_are_not_asked_again() {
+    let (dir, folder) = plugin("");
+    let more = "filters = ['wp_head']\nshortcodes = ['wp_head']\n";
+    let manifest = put(&folder, "plugin", "0.10", "'wp_head'", more);
+    let hooks = set(&["hooks"]);
+    let none = BTreeSet::new();
+    decide(dir.path(), "hyscribe-test", asked(&hooks, &none)).unwrap();
+    let record = fs::read(folder.join(FILE)).unwrap();
+    let all = BTreeMap::from([("hooks".to_owned(), State::Approved)]);
+    assert_eq!(states(&found(dir.path())).0, all);
+    carry(&folder, Some(&manifest), &manifest).unwrap();
+    assert_eq!(fs::read(folder.join(FILE)).unwrap(), record);
+    // One approved whole by an earlier HyScribe, the same.
+    fs::remove_file(folder.join(FILE)).unwrap();
+    fs::copy(folder.join(manifest::FILE), folder.join(APPROVED)).unwrap();
+    assert_eq!(states(&found(dir.path())).0, all);
+}
+
+/// Where no hook was approved, or all are asked for again, the one
+/// permission covers what the update adds.
+#[test]
+fn hooks_not_approved_are_decided_with_what_an_update_adds() {
+    let none = BTreeSet::new();
+    let (_dir, folder) = plugin("");
+    let hooked = |actions, more| put(&folder, "plugin", "0.10", actions, more);
+    let (old, new) = (
+        hooked("'wp_head'", ""),
+        hooked("'wp_head', 'wp_footer'", ""),
+    );
+    assert_eq!(added_hooks(&none, Some(&old), &new), none);
+    let approved = set(&["hooks"]);
+    assert_eq!(added_hooks(&approved, Some(&old), &new), set(&[FOOTER]));
+    assert_eq!(added_hooks(&approved, Some(&old), &old), none);
+    // Required since, `hooks` waits itself.
+    let mut requiring = new.clone();
+    requiring.requires = set(&["hooks"]);
+    assert_eq!(added_hooks(&approved, Some(&old), &requiring), none);
+    // With no old version known, each is asked.
+    let every = set(&[FOOTER, "hooks.added-action:wp_head"]);
+    assert_eq!(added_hooks(&approved, None, &new), every);
+    // Approved while sensitive, a hook is not asked again; refused, it is.
+    let sensitive = hooked("'wp_head'", "sensitive = ['login_head']\n");
+    let mut plain = sensitive.clone();
+    plain.grants.sensitive.clear();
+    plain.grants.actions.insert("login_head".into());
+    let head = set(&["hooks.added-action:login_head"]);
+    assert_eq!(added_hooks(&approved, Some(&sensitive), &plain), head);
+    let both = set(&["hooks", "hooks.sensitive:login_head"]);
+    assert_eq!(added_hooks(&both, Some(&sensitive), &plain), none);
+    // A shortcode of that name is another thing, which was not approved.
+    let mut tagged = sensitive.clone();
+    tagged.grants.shortcodes.insert("login_head".into());
+    let tag = set(&["hooks.added-shortcode:login_head"]);
+    assert_eq!(added_hooks(&both, Some(&sensitive), &tagged), tag);
+}
+
+/// A whole approval counts every hook of the plugin's installed version as
+/// decided, and the update that writes it down does not approve the hooks
+/// made sensitive since.
+#[test]
+fn a_whole_approval_is_written_down_with_the_hooks_an_update_adds() {
+    let (dir, folder) = plugin("");
+    let old = put(&folder, "plugin", "0.8", "'wp_head', 'login_head'", "");
+    fs::copy(folder.join(manifest::FILE), folder.join(APPROVED)).unwrap();
+    let old_with = put(
+        &folder,
+        "plugin",
+        "0.8",
+        "'wp_head', 'wp', 'login_head'",
+        "",
+    );
+    assert_eq!(old.made_sensitive, set(&["login_head"]));
+    let (now, _) = states(&found(dir.path()));
+    let head = "hooks.sensitive:login_head";
+    assert_eq!(
+        now,
+        BTreeMap::from([
+            ("hooks".to_owned(), State::Approved),
+            (head.to_owned(), State::Pending),
+        ])
+    );
+    let actions = "'wp_head', 'wp', 'login_head', 'wp_footer'";
+    let new = put(&folder, "plugin", "0.8", actions, "");
+    carry(&folder, Some(&old_with), &new).unwrap();
+    assert!(!folder.join(APPROVED).exists());
+    let (now, _) = states(&found(dir.path()));
+    assert_eq!(
+        now,
+        BTreeMap::from([
+            ("hooks".to_owned(), State::Approved),
+            (FOOTER.to_owned(), State::Pending),
+            (head.to_owned(), State::Pending),
+        ])
+    );
+}
+
+/// A theme goes by the same decisions: its activation's approval is read as
+/// them, its hooks made sensitive and those added since wait, and each is
+/// decided on its own.
+#[test]
+fn a_theme_s_permissions_are_decided_as_a_plugin_s() {
+    let (dir, folder) = plugin("");
+    let theme = || installed::read(dir.path(), "hyscribe-test", Kind::Theme).unwrap();
+    let runs = |hook: &str| {
+        let (grants, _) = effective(&theme()).unwrap().unwrap();
+        grants.hook(hook, true).is_ok()
+    };
+    put(&folder, "theme", "0.8", "'wp_head', 'login_head'", "");
+    assert_eq!(effective(&theme()), Ok(None));
+    assert!(!theme().approved);
+    installed::approve(&theme()).unwrap();
+    assert!(theme().approved && runs("wp_head") && !runs("login_head"));
+    let actions = "'wp_head', 'login_head', 'wp_footer'";
+    put(&folder, "theme", "0.8", actions, "");
+    assert!(theme().approved && runs("wp_head"));
+    assert!(!runs("login_head") && !runs("wp_footer"));
+    let head = "hooks.sensitive:login_head";
+    let (now, _) = states(&theme());
+    assert_eq!(
+        now,
+        BTreeMap::from([
+            ("hooks".to_owned(), State::Approved),
+            (FOOTER.to_owned(), State::Pending),
+            (head.to_owned(), State::Pending),
+        ])
+    );
+    let none = BTreeSet::new();
+    let approve = set(&[FOOTER, head]);
+    let pages = BTreeMap::new();
+    let themes = (dir.path(), Kind::Theme);
+    decide_pages(themes, "hyscribe-test", asked(&approve, &none), &pages).unwrap();
+    assert!(!folder.join(APPROVED).exists());
+    assert!(runs("wp_head") && runs("login_head") && runs("wp_footer"));
+    // It is no plugin, and a plugin is no theme.
+    let error = decide(dir.path(), "hyscribe-test", asked(&none, &none));
+    assert_eq!(
+        error.unwrap_err(),
+        "hyscribe-test is not an installed plugin"
+    );
+    put(&folder, "plugin", "0.8", "'wp_head'", "");
+    let error = decide_pages(themes, "hyscribe-test", asked(&none, &none), &pages);
+    assert_eq!(
+        error.unwrap_err(),
+        "hyscribe-test is not an installed theme"
+    );
+}
+
+/// The hooks that wait are lines of the file, read as strictly as the rest.
+#[test]
+fn an_added_hook_waits_in_the_file() {
+    let mut decisions = decisions();
+    decisions.undecided = set(&[FOOTER, TAG]);
+    let text = decisions.text();
+    let lines = format!("pending {FOOTER}\npending {TAG}\n");
+    assert!(text.ends_with(&lines), "{text}");
+    assert_eq!(Decisions::parse(text.as_bytes()), Some(decisions));
+    for bad in [
+        format!("{text}pending {TAG}\n"),
+        format!("{text}pending hooks\n"),
+        format!("{text}pending capabilities.options:ext\n"),
+        format!("{text}pending hooks.added-action:\n"),
+        format!("{text}pending hooks.added-action\n"),
+        format!("{text}pending hooks.added-action:x y\n"),
+        format!("{text}pending hooks.added:wp_footer\n"),
+        text.replace(&lines, &format!("approve {FOOTER} 1 0\npending {FOOTER}\n")),
+    ] {
+        assert_eq!(Decisions::parse(bad.as_bytes()), None, "{bad}");
+    }
+}
+
+/// Decisions too long to be read again are not written.
+#[test]
+fn decisions_larger_than_is_read_are_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut decisions = decisions();
+    decisions.undecided = (0..1000)
+        .map(|n| format!("hooks.added-action:{n:0>64}"))
+        .collect();
+    let error = decisions.write(dir.path()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "grants.txt would be larger than 65536 bytes"
+    );
+    assert!(!dir.path().join(FILE).exists());
+    // The longest that is read is written.
+    decisions.undecided.clear();
+    let left = MAX_BYTES as usize - decisions.text().len();
+    let line = "pending hooks.added-action:".len() + 1;
+    let (count, last) = (left / 200, left % 200);
+    let name = |n: usize, length: usize| format!("hooks.added-action:{n:0>0$}", length - line);
+    decisions.undecided = (1..count).map(|n| name(n, 200)).collect();
+    decisions.undecided.insert(name(count, 200 - 20));
+    decisions.undecided.insert(name(count + 1, last + 20));
+    assert_eq!(decisions.text().len() as u64, MAX_BYTES);
+    decisions.write(dir.path()).unwrap();
+    assert_eq!(read(dir.path()), Ok(Some(decisions)));
 }

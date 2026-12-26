@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use hyscribe_config::{Smtp, SmtpTls};
-use lettre::message::header::{ContentTransferEncoding, ContentType};
+use lettre::message::header::{ContentTransferEncoding, ContentType, HeaderName, HeaderValue};
 use lettre::message::{Mailbox, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
@@ -16,6 +16,7 @@ use lettre::transport::smtp::{AsyncSmtpTransport, Error};
 use lettre::{Address, AsyncTransport, Message, Tokio1Executor};
 
 use crate::mailer::{Outgoing, Recipient};
+use crate::unsubscribe::ONE_CLICK;
 
 /// The longest a whole SMTP conversation takes.
 pub(crate) const LIMIT: Duration = Duration::from_secs(30);
@@ -104,6 +105,14 @@ pub(crate) fn message(out: &Outgoing, id: &str) -> Option<Message> {
     }
     for reply_to in &out.reply_to {
         builder = builder.reply_to(mailbox(reply_to)?);
+    }
+    if let Some(unsubscribe) = &out.unsubscribe {
+        let list = HeaderName::new_from_ascii_str("List-Unsubscribe");
+        builder = builder.raw_header(HeaderValue::new(list, unsubscribe.addresses.clone()));
+        if unsubscribe.one_click {
+            let post = HeaderName::new_from_ascii_str("List-Unsubscribe-Post");
+            builder = builder.raw_header(HeaderValue::new(post, ONE_CLICK.into()));
+        }
     }
     let kind = if out.html {
         ContentType::TEXT_HTML

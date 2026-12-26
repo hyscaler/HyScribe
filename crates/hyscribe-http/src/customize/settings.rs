@@ -309,9 +309,32 @@ pub trait Reads {
             home: Vec::new(),
             upload_host: Vec::new(),
             unfiltered_html: false,
+            is_admin: false,
             constants: Constants::default(),
             now: 0,
         }
+    }
+    /// Whether the active theme is a classic one, the only kind PHP gives the
+    /// Widgets panel.
+    fn classic_theme(&self) -> bool {
+        false
+    }
+    /// `wp_hash( $data )`, none where nothing can be signed or checked.
+    fn wp_hash(&self, _data: &[u8]) -> Option<String> {
+        None
+    }
+    /// `current_user_can( 'unfiltered_html' )`.
+    fn unfiltered_html(&self) -> bool {
+        false
+    }
+    /// Whether the post `id` is a draft or an auto-draft of a type the user
+    /// may publish, and one the user may edit.
+    fn created_post(&self, _id: u64) -> bool {
+        false
+    }
+    /// `get_intermediate_image_sizes()`.
+    fn image_sizes(&self) -> Vec<String> {
+        hyscribe_render::IMAGE_SIZES.map(String::from).to_vec()
     }
 }
 
@@ -338,6 +361,16 @@ pub enum Sanitized {
     Null,
     /// A `WP_Error`.
     Invalid(Vec<Problem>),
+}
+
+impl Sanitized {
+    /// The value, none where it is invalid.
+    pub(crate) fn value(self) -> Option<Value> {
+        match self {
+            Sanitized::Value(value) => Some(value),
+            Sanitized::Null | Sanitized::Invalid(_) => None,
+        }
+    }
 }
 
 /// The core setting `id`, with the Additional CSS of the active

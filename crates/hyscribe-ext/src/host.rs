@@ -213,6 +213,8 @@ pub(crate) struct State {
     pub(crate) readers: Option<hyscribe_sqlcheck::Shown>,
     /// The rows and bytes a statement may answer (`[limits]`).
     pub(crate) answers: (usize, usize),
+    /// What one value of the request may take of it ([`Limits::room`]).
+    pub(crate) room: usize,
     /// Whether the extension ran a statement, after which `db.delta`
     /// would wait on the locks it holds (ADR 0025).
     pub(crate) queried: bool,
@@ -222,7 +224,8 @@ pub(crate) struct State {
     pub(crate) wrote: AtomicBool,
     /// The transaction the current call holds open.
     pub(crate) transaction: Option<Transaction>,
-    /// Stopped at a wall time ceiling with time of its own left.
+    /// Stopped at a wall time ceiling, or its page's end, with time of its
+    /// own left.
     stalled: bool,
     /// The site `init` reads options from, if any.
     pub(crate) init_site: Option<Arc<dyn Site>>,
@@ -283,6 +286,7 @@ impl State {
             prefix: None,
             readers: None,
             answers: (DEFAULT.db_rows(), DEFAULT.db_bytes()),
+            room: DEFAULT.room(),
             queried: false,
             wrote: AtomicBool::new(false),
             transaction: None,
@@ -317,6 +321,16 @@ impl State {
 }
 
 impl State {
+    /// Stops the extension, as at a wall time ceiling, once the time of the
+    /// page it runs for is up: PHP's time limit ends the script there too.
+    pub(crate) fn within_page(&mut self) -> wasmtime::Result<()> {
+        self.stalled = matches!(&self.phase, Phase::Live { site, .. } if site.page_over());
+        match self.stalled {
+            true => Err(Trap::Interrupt.into()),
+            false => Ok(()),
+        }
+    }
+
     /// What is left of the current call's own time.
     pub(crate) fn time_left(&self) -> Duration {
         self.all_left().ran

@@ -2,7 +2,7 @@
 
 //! `WP_Comment_Query` and `WP_User_Query` as the REST API runs them.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hyscribe_model::{
     CommentOrder, CommentQuery, CommentRow, ListedUser, USER_SEARCH_COLUMNS, User, UserOrder,
@@ -12,7 +12,7 @@ use hyscribe_model::{
 use crate::dialect::Dialect;
 use crate::record::Record;
 use crate::{
-    Bind, Columns, Db, DbError, Engine, Sql, comment, db_error, esc_like, like, list,
+    Bind, Columns, Db, DbError, Engine, Sql, Write, comment, db_error, esc_like, like, list,
     select_comments, user,
 };
 
@@ -247,6 +247,60 @@ fn user_order(sql: &mut Sql, query: &UserQuery) {
     sql.push(if descending { " DESC" } else { " ASC" });
 }
 
+/// The statements [`Db::listed_users`] answers from: the users, then with
+/// `counted` how many there are.
+fn users_sql(query: &UserQuery, counted: bool) -> Vec<Sql> {
+    let mut sql =
+        Sql::new("SELECT ID, display_name, user_nicename, user_login, user_email, user_url, ");
+    Engine::date_text(&mut sql, "user_registered");
+    sql.push(
+        " AS registered, COALESCE((SELECT meta_value FROM {prefix}usermeta WHERE user_id = u.ID \
+         AND meta_key = ? ORDER BY umeta_id LIMIT 1), '') AS capabilities FROM {prefix}users u",
+    );
+    sql.bind(Bind::Text(query.caps_key.clone()));
+    user_where(&mut sql, query);
+    user_order(&mut sql, query);
+    sql.push(", u.ID ASC");
+    limit(&mut sql, query.limit, query.offset);
+    let mut selections = vec![sql];
+    if counted {
+        let mut sql = Sql::new("SELECT COUNT(*) AS found FROM {prefix}users u");
+        user_where(&mut sql, query);
+        selections.push(sql);
+    }
+    selections
+}
+
+/// The answers of [`users_sql`].
+fn users_of(answers: Vec<Vec<Record>>) -> Result<(Vec<ListedUser>, u64), DbError> {
+    let mut answers = answers.into_iter();
+    let rows = answers.next().unwrap_or_default();
+    let users: Result<_, DbError> = rows.iter().map(listed_user).collect();
+    let found = answers
+        .flatten()
+        .map(|row| crate::integer::<u64>(&row, "found"));
+    let found = found.sum::<Result<u64, _>>().map_err(db_error);
+    users.and_then(|users| found.map(|found| (users, found)))
+}
+
+impl Write<'_> {
+    /// [`Db::listed_users`] with the action's own writes; past `time` the
+    /// action goes on.
+    pub async fn listed_users(
+        &mut self,
+        query: &UserQuery,
+        counted: bool,
+        time: Duration,
+    ) -> Result<(Vec<ListedUser>, u64), DbError> {
+        let deadline = Instant::now() + time;
+        let mut answers = Vec::new();
+        for sql in users_sql(query, counted) {
+            answers.push(self.timed_selection(sql, deadline).await?);
+        }
+        users_of(answers)
+    }
+}
+
 /// A row of [`Db::listed_users`].
 fn listed_user(row: &Record) -> Result<ListedUser, DbError> {
     let mut c = Columns::new(row);
@@ -314,32 +368,8 @@ impl Db {
         counted: bool,
         time: Duration,
     ) -> Result<(Vec<ListedUser>, u64), DbError> {
-        let mut sql =
-            Sql::new("SELECT ID, display_name, user_nicename, user_login, user_email, user_url, ");
-        Engine::date_text(&mut sql, "user_registered");
-        sql.push(
-            " AS registered, COALESCE((SELECT meta_value FROM {prefix}usermeta WHERE user_id = u.ID \
-             AND meta_key = ? ORDER BY umeta_id LIMIT 1), '') AS capabilities FROM {prefix}users u",
-        );
-        sql.bind(Bind::Text(query.caps_key.clone()));
-        user_where(&mut sql, query);
-        user_order(&mut sql, query);
-        sql.push(", u.ID ASC");
-        limit(&mut sql, query.limit, query.offset);
-        let mut selections = vec![sql];
-        if counted {
-            let mut sql = Sql::new("SELECT COUNT(*) AS found FROM {prefix}users u");
-            user_where(&mut sql, query);
-            selections.push(sql);
-        }
-        let mut answers = self.timed(selections, time).await?.into_iter();
-        let rows = answers.next().unwrap_or_default();
-        let users: Result<_, DbError> = rows.iter().map(listed_user).collect();
-        let found = answers
-            .flatten()
-            .map(|row| crate::integer::<u64>(&row, "found"));
-        let found = found.sum::<Result<u64, _>>().map_err(db_error);
-        users.and_then(|users| found.map(|found| (users, found)))
+        let answers = self.timed(users_sql(query, counted), time).await?;
+        users_of(answers)
     }
 
     /// How many users `query` selects, without its limit.

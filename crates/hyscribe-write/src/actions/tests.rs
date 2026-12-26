@@ -445,7 +445,7 @@ async fn act(
                 update_metadata(write, Meta::Post, id, "_ext", &value, &Value::Null)
                     .await
                     .map_err(boxed)?;
-                wp_after_insert_post(write, ctx, (id, &before), None).await
+                wp_after_insert_post(write, ctx, (id, Some(&before)), None).await
             }
             "post-publish-draft" => {
                 let change = |args: &mut PostArgs| args.status = "publish".into();

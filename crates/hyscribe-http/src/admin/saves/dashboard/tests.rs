@@ -24,7 +24,7 @@ fn shown(err: Error) -> String {
 }
 
 /// The save, from the auto-draft the form named, then the form's next one.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn the_quick_draft_save_is_php_s() {
     let _turn = turn().await;
     let writer = writer().await;
@@ -39,7 +39,15 @@ async fn the_quick_draft_save_is_php_s() {
         cut(&writer, conn, drafted).await.map_err(shown)?;
         Ok(())
     };
-    let report = check_writes(&fixture_database(), "admin-quickdraft-save", setup, action).await;
+    let db = fixture_database();
+    let report = check_writes(&db, "admin-quickdraft-save", setup, action).await;
+    report.unwrap();
+    // The same with a `wp_insert_post_data` callback.
+    let marked = async |conn: &mut Connection, id: u64| {
+        let marks = super::super::tests::types::marks();
+        hyscribe_model::hooks::within(Some(marks), action(conn, id)).await
+    };
+    let report = check_writes(&db, "admin-quickdraft-save-data", setup, marked).await;
     report.unwrap();
 }
 

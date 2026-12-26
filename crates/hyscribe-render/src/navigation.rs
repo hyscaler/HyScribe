@@ -34,8 +34,8 @@ mod containers;
 
 use classic::Conversion;
 pub use classic::{
-    Classic, NavMenu, NavMenuArgs, Printed, nav_menu_item_fields, post_type_label,
-    privacy_policy_url, taxonomy_label, wp_nav_menu,
+    Classic, NavMenu, NavMenuArgs, Printed, hash_nav_menu_args, nav_menu_item_fields,
+    post_type_label, privacy_policy_url, taxonomy_label, wp_nav_menu,
 };
 pub(crate) use classic::{has_location, menu_object, term_properties, wp_term};
 

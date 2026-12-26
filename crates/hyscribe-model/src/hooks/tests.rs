@@ -778,6 +778,7 @@ fn a_dispatcher_runs_no_blocks_by_default() {
             .is_none()
     );
     assert!(bare.post_types().is_empty() && bare.taxonomies().is_empty());
+    assert!(!bare.theme_supports("custom-logo"));
     assert!(
         bare.render_widget("ext_widget", [Value::Null, Value::Null])
             .is_none()
@@ -827,6 +828,10 @@ impl Dispatch for Blocks {
         vec![("ext_kind".into(), Value::Int(2))]
     }
 
+    fn theme_supports(&self, feature: &str) -> bool {
+        feature == "custom-logo"
+    }
+
     fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
         (id_base == "ext_widget").then(|| ExtWidget {
             id_base: id_base.into(),
@@ -867,6 +872,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
     assert!(widget_form("w", "2", &Value::Null).is_none());
     assert!(update_widget("w", [Value::Null, Value::Null]).is_none());
     assert!(post_types().is_empty() && taxonomies().is_empty());
+    assert!(!theme_supports("custom-logo"));
     assert!(render_widget("ext_widget", [Value::Null, Value::Null]).is_none());
     let dispatch: Arc<dyn Dispatch> = Arc::new(Blocks);
     scoped(&dispatch, || {
@@ -896,6 +902,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
         assert_eq!(block_names(), ["ext/card"]);
         assert_eq!(post_types(), [("ext_ticket".into(), Value::Int(1))]);
         assert_eq!(taxonomies(), [("ext_kind".into(), Value::Int(2))]);
+        assert!(theme_supports("custom-logo") && !theme_supports("custom-header"));
         let both = [Value::Null, Value::Null];
         assert_eq!(
             render_widget("ext_widget", both.clone()),
@@ -1148,4 +1155,40 @@ fn a_refusal_is_taken_from_a_dispatcher_that_kept_it() {
         scoped(&kept, died),
         Some(("No.".into(), "Title".into(), 403))
     );
+}
+
+/// What an extension's block enqueues and what a theme's callback answers
+/// come from the dispatcher that has them, handed the name and arguments.
+#[test]
+fn a_block_s_assets_and_a_theme_s_callback_come_from_the_dispatcher() {
+    struct Having;
+    impl Dispatch for Having {
+        fn attached(&self, _: &str) -> bool {
+            true
+        }
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+        fn block_assets(&self, name: &str) -> Option<BlockAssets> {
+            (name == "ext/block").then(|| BlockAssets {
+                styles: vec!["ext-style".into()],
+                ..BlockAssets::default()
+            })
+        }
+        fn theme_callback(&self, number: u32, hook: &str, args: &[Value]) -> Option<Value> {
+            (number == 3 && hook == "wp_list_comments").then_some(Value::Int(args.len() as i64))
+        }
+    }
+    let having: Arc<dyn Dispatch> = Arc::new(Having);
+    let args = [Value::Null, Value::Null];
+    assert_eq!(block_assets("ext/block"), None);
+    scoped(&having, || {
+        let assets = block_assets("ext/block").unwrap();
+        assert_eq!(assets.styles, ["ext-style"]);
+        assert_eq!(block_assets("ext/other"), None);
+        let answer = theme_callback(3, "wp_list_comments", &args);
+        assert_eq!(answer, Some(Value::Int(2)));
+        assert_eq!(theme_callback(4, "wp_list_comments", &args), None);
+    });
 }

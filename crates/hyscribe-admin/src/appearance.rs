@@ -165,6 +165,15 @@ struct Grid<'a> {
     delete: bool,
 }
 
+/// The argument of an activation that approves the package too, as the
+/// screen shows it: its manifest's hash, so another one is not approved.
+fn shown_package(package: &crate::plugins::Plugin) -> String {
+    match package.decided {
+        true => String::new(),
+        false => format!("&package={}", package.sha256),
+    }
+}
+
 /// `esc_url()` as a string.
 fn escaped(url: &[u8]) -> String {
     String::from_utf8_lossy(&esc_url(url)).into_owned()
@@ -205,8 +214,9 @@ impl Grid<'_> {
             let url = BarSite::admin_url(
                 site,
                 &format!(
-                    "themes.php?action=activate&stylesheet={slug}&_wpnonce={}",
-                    site.nonce(&format!("switch-theme_{slug}"))
+                    "themes.php?action=activate&stylesheet={slug}&_wpnonce={}{}",
+                    site.nonce(&format!("switch-theme_{slug}")),
+                    theme.package.map(shown_package).unwrap_or_default()
                 ),
             );
             esc_html(url.as_bytes()).into_bytes()
@@ -348,12 +358,12 @@ fn listed_installed(installed: &[InstalledTheme]) -> Vec<Listed<'_>> {
         .collect()
 }
 
-/// The notice of an active installed theme that does not run: its grants
-/// wait for approval, or HyScribe stopped it after its faults.
+/// The notice of an active installed theme: that it does not run, for want
+/// of approval or after its faults, or its permissions once decided.
 fn waiting(site: &dyn PostsSite, theme: &Listed) -> String {
     let Some(package) = theme
         .package
-        .filter(|package| !package.approved || package.disabled)
+        .filter(|package| !package.approved || package.disabled || package.decided)
     else {
         return String::new();
     };
@@ -361,14 +371,29 @@ fn waiting(site: &dyn PostsSite, theme: &Listed) -> String {
         let url = BarSite::admin_url(
             site,
             &format!(
-                "themes.php?action=activate&stylesheet={}&_wpnonce={}",
+                "themes.php?action=activate&stylesheet={}&_wpnonce={}{}",
                 theme.slug,
-                site.nonce(&format!("switch-theme_{}", theme.slug))
+                site.nonce(&format!("switch-theme_{}", theme.slug)),
+                shown_package(package)
             ),
         );
         esc_html(url.as_bytes())
     });
-    crate::plugins::theme_grants(&theme.name, package, again.as_deref())
+    let permissions = site
+        .can("switch_themes")
+        .then(|| permissions_url(site, &theme.slug));
+    crate::plugins::theme_grants(
+        &theme.name,
+        package,
+        again.as_deref(),
+        permissions.as_deref(),
+    )
+}
+
+/// The permissions screen's URL of the installed theme `slug`, for an attribute.
+fn permissions_url(site: &dyn PostsSite, slug: &str) -> String {
+    let whose = crate::plugin_permissions::Whose::Theme(slug.into());
+    esc_html(crate::plugin_permissions::url(site, &whose, false).as_bytes())
 }
 
 /// The notice of `asked`, or of an active theme or parent the site lacks.
@@ -417,13 +442,23 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
     let waiting = current
         .and_then(|at| themes.get(at))
         .map_or(String::new(), |theme| waiting(site, theme));
-    // An installed theme not yet approved says what activating it allows,
-    // to a user who may activate it.
+    // An installed theme with permissions to decide says so, or what
+    // activating it allows, to a user who may activate it.
     let pending: String = themes
         .iter()
         .filter(|theme| site.can("switch_themes") && theme.slug.as_bytes() != stylesheet)
-        .filter_map(|theme| Some((theme, theme.package.filter(|package| !package.approved)?)))
-        .map(|(theme, package)| crate::plugins::theme_pending(&theme.name, package))
+        .filter_map(|theme| {
+            Some((
+                theme,
+                theme
+                    .package
+                    .filter(|package| !package.approved || package.pending > 0)?,
+            ))
+        })
+        .map(|(theme, package)| {
+            let permissions = permissions_url(site, &theme.slug);
+            crate::plugins::theme_pending(&theme.name, package, &permissions)
+        })
         .collect();
     if let Some(at) = current {
         let first = themes.remove(at);

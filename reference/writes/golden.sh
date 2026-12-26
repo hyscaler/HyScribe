@@ -38,6 +38,7 @@ for state in site-writes template-writes autosaves editor-saves editor-meta comm
   "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/$state.sql" < "$ROOT/reference/rest/$state.sql"
 done
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/customize-menus.sql" < "$ROOT/reference/writes/customize-menus.sql"
+"$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/customize-created.sql" < "$ROOT/reference/writes/customize-created.sql"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/attachment-edit.sql" < "$ROOT/reference/attachment-edit/content.sql"
 # The plugin the test extension stands in for (actions-plugins.php).
 "$DOCKER" exec "$NAME" mkdir -p "$DIR/plugins"

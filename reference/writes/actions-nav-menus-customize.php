@@ -36,6 +36,35 @@ $czm_link = fn( $title, $menu, $more = array() ) => $more + array(
 	'position'         => 1,
 );
 
+// The same over the posts of customize-created.sql.
+$czm_created = function ( $name, $n, $values, $more = array() ) use ( $czm, $czm_site ) {
+	$setup = function () use ( $czm_site ) {
+		global $wpdb;
+		$czm_site();
+		$sql = preg_replace( '/^--.*\n/m', '', file_get_contents( __DIR__ . '/customize-created.sql' ) );
+		foreach ( explode( ";\n", trim( $sql ) ) as $statement ) {
+			$wpdb->query( rtrim( $statement, ';' ) );
+		}
+		wp_cache_flush();
+	};
+	return array( 'setup' => $setup ) + $czm( $name, $n, $values, $more );
+};
+
+// `WP_Customize_Nav_Menus::insert_auto_draft_post()` for the changeset `$n`.
+$czm_insert = fn( $n, $type, $title ) => array(
+	'action' => function () use ( $n, $type, $title, $cz_uuid ) {
+		require_once ABSPATH . WPINC . '/class-wp-customize-manager.php';
+		wp_set_current_user( 1 );
+		$manager = new WP_Customize_Manager( array( 'changeset_uuid' => $cz_uuid( $n ) ) );
+		$manager->nav_menus->insert_auto_draft_post(
+			array(
+				'post_type'  => $type,
+				'post_title' => $title,
+			)
+		);
+	},
+);
+
 return array(
 	'customize-menus-locations'       => $czm( 'customize-menus-locations', 201, array( 'nav_menu_locations[primary]' => '802', 'nav_menu_locations[footer]' => 801 ) ),
 	'customize-menus-location-text'   => $czm( 'customize-menus-location-text', 202, array( 'nav_menu_locations[primary]' => ' 12abc' ) ),
@@ -94,4 +123,20 @@ return array(
 	'customize-menus-item-url'        => $czm( 'customize-menus-item-url', 226, array( 'nav_menu_item[-1]' => array( 'title' => 'x', 'url' => 'javascript:alert(1)', 'nav_menu_term_id' => 801 ), 'nav_menu_item[-2]' => 'text' ), array(), true ),
 	'customize-menus-item-markup'     => $czm( 'customize-menus-item-markup', 227, array( 'nav_menu_item[-1]' => $czm_link( 'A <b>link</b> <script>x</script> \\ it\'s "q"', 801, array( 'position' => 9, 'classes' => array( 'one', 'two' ), 'description' => '<p>P</p><script>y</script>', 'attr_title' => '<i>t</i>' ) ) ) ),
 	'customize-menus-item-orphan'     => $czm( 'customize-menus-item-orphan', 228, array( 'nav_menu_item[-1]' => $czm_link( 'Orphan', 0 ) ) ),
+
+	// The posts made for the changeset's menus.
+	'customize-menus-created'         => $czm_created(
+		'customize-menus-created',
+		231,
+		array(
+			'nav_menus_created_posts' => array( 8101, 8102, 8103, 8104, 2, 999999 ),
+			'nav_menu_item[-1]'       => array( 'type' => 'post_type', 'object' => 'page', 'object_id' => 8101, 'title' => 'Sample page', 'nav_menu_term_id' => 802, 'position' => 2 ),
+		)
+	),
+	'customize-menus-created-draft'   => $czm_created( 'customize-menus-created-draft', 232, array( 'nav_menus_created_posts' => array( 8101, 8103, 2, 999999 ) ), array( 'customize_changeset_status' => 'draft' ) ),
+	'customize-menus-created-auto'    => $czm_created( 'customize-menus-created-auto', 233, array( 'nav_menus_created_posts' => array( 8101, 8103, 2 ) ), array( 'customize_changeset_status' => null ) ),
+	// Saved by a user who is gone, the posts are not published: the draft goes to the trash with the changeset.
+	'customize-menus-created-trash'   => $czm_created( 'customize-menus-created-trash', 234, array() ),
+	'customize-menus-insert-page'     => $czm_insert( 235, 'page', 'New & <i>page</i> \\ it\'s' ),
+	'customize-menus-insert-post'     => $czm_insert( 236, 'post', 'Post' ),
 );

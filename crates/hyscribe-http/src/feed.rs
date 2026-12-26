@@ -260,6 +260,7 @@ pub(crate) async fn respond(
     let Page { request, title, .. } = page;
     let body = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
         let mut reads = Reads::new(&rendering, tokio::runtime::Handle::current());
+        reads.wait_until(rendering.deadline());
         reads.read_as(viewer);
         reads.prime(&request.posts);
         let last = feed.last_post.as_deref();

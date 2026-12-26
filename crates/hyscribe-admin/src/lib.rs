@@ -8,6 +8,7 @@ pub mod admin_bar;
 pub mod appearance;
 pub mod assets;
 pub mod boot;
+pub mod classic;
 pub mod comments;
 pub mod customize;
 pub mod dashboard;

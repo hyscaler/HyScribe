@@ -89,6 +89,8 @@ pub enum Update {
 pub struct Plugin {
     /// The extension's id, which the commands name.
     pub id: String,
+    /// The SHA-256 of its manifest, which an approval is given for.
+    pub sha256: String,
     /// The plugin file it stands in for, as `active_plugins` names it.
     pub file: String,
     /// `Plugin Name`.
@@ -110,9 +112,11 @@ pub struct Plugin {
     /// Its limits, when it asks for more than the defaults: a call's and a
     /// request's milliseconds, and an instance's MiB.
     pub limits: Option<(u64, u64, u64)>,
-    /// Whether it runs with the permissions decided for it (ADR 0032), or,
-    /// for a theme, whether what it asks for was approved.
+    /// Whether it runs with the permissions decided for it (ADR 0032).
     pub approved: bool,
+    /// Whether any were decided: activating a theme with none approves what
+    /// it asks for.
+    pub decided: bool,
     /// How many of its permissions are not decided yet.
     pub pending: usize,
     /// How many of its permissions are refused.
@@ -987,67 +991,101 @@ pub fn grants(plugin: &Plugin, active: bool) -> String {
         let plugin = text(&urlencode(plugin.file.as_bytes()));
         format!("<a href=\"plugin-permissions.php?plugin={plugin}\">{label}</a>")
     };
-    let pending = match plugin.pending {
+    let warned = undecided("plugin", plugin, active, link);
+    if !warned.is_empty() {
+        out.push_str(&warned);
+        return wrap(out);
+    }
+    wrap(out) + &decided("plugin", plugin, link)
+}
+
+/// The line of a listed `word`, a plugin or theme, whose permissions are all
+/// decided: how many are refused, and the link to their screen.
+fn decided(word: &str, of: &Plugin, link: impl Fn(&str) -> String) -> String {
+    let refused = match of.refused {
+        0 => String::new(),
+        1 => "Runs with 1 permission refused. ".to_string(),
+        n => format!("Runs with {n} permissions refused. "),
+    };
+    let link = link("Permissions");
+    format!("<div class=\"hyscribe-grants {word}-permissions\"><p>{refused}{link}</p></div>")
+}
+
+/// What a listed `word`, a plugin or theme, says of its undecided
+/// permissions, with `link` to its permissions screen under a label.
+fn undecided(word: &str, of: &Plugin, active: bool, link: impl Fn(&str) -> String) -> String {
+    let pending = match of.pending {
         1 => "1 permission is".to_string(),
         n => format!("{n} permissions are"),
     };
-    let refused = match plugin.refused {
-        1 => "1 permission".to_string(),
-        n => format!("{n} permissions"),
-    };
-    let warned = match (active, plugin.approved, plugin.pending) {
+    match (active, of.approved, of.pending) {
         (true, false, _) => format!(
-            "<strong>This plugin does not run until its permissions are decided.</strong> {}",
+            "<p><strong>This {word} does not run until its permissions are decided.</strong> {}</p>",
             link("Decide its permissions")
         ),
-        (true, true, 0) => String::new(),
+        (_, _, 0) => String::new(),
         (true, true, _) => format!(
-            "<strong>{pending} not decided yet, and withheld until decided.</strong> {}",
+            "<p><strong>{pending} not decided yet, and withheld until decided.</strong> {}</p>",
             link("Decide its permissions")
         ),
-        (false, _, 0) => String::new(),
         (false, _, _) => format!(
-            "{pending} not decided yet: activating it asks you to decide. {}",
+            "<p>{pending} not decided yet: activating it asks you to decide. {}</p>",
             link("Review its permissions")
         ),
-    };
-    if !warned.is_empty() {
-        out.push_str(&format!("<p>{warned}</p>"));
-        return wrap(out);
     }
-    let shown = match plugin.refused {
-        0 => link("Permissions"),
-        _ => format!("Runs with {refused} refused. {}", link("Permissions")),
-    };
-    let warning = wrap(out);
-    format!("{warning}<div class=\"hyscribe-grants plugin-permissions\"><p>{shown}</p></div>")
 }
 
-/// The notice of the active theme `name` (HTML) that does not run: what it
-/// asks for while that waits for approval, or that its faults stopped it,
-/// with the link that activates it again when the user may.
-pub fn theme_grants(name: &str, package: &Plugin, again: Option<&str>) -> String {
+/// The notice of the active theme `name` (HTML): that its faults stopped it,
+/// what it asks for while none of it was approved, with `again`, the link
+/// that activates it again when the user may, or what is undecided since,
+/// with `permissions`, its permissions screen when they may.
+pub fn theme_grants(
+    name: &str,
+    package: &Plugin,
+    again: Option<&str>,
+    permissions: Option<&str>,
+) -> String {
     let mut out = String::new();
     if package.disabled {
         out.push_str(&format!("<p><strong>HyScribe stopped running the theme {name} after repeated faults, and serves the site with Twenty Twenty-Five.</strong> Activate it again to run it.</p>"));
     }
-    if !package.approved {
+    if !package.approved && !package.decided {
         out.push_str(&format!("<p><strong>The theme {name} asks for more than was approved, and does not run until it is approved: the site is served with Twenty Twenty-Five.</strong> Activating it again approves it to:</p>"));
         out.push_str(&asked(package));
     }
-    if let Some(url) = again {
+    let mut settled = String::new();
+    if package.decided {
+        let warned = undecided("theme", package, true, linked(permissions));
+        if warned.is_empty() {
+            settled = decided("theme", package, linked(permissions));
+        }
+        out.push_str(&warned);
+    }
+    if let Some(url) = again.filter(|_| package.disabled || !package.decided) {
         out.push_str(&format!(
             "<p><a class=\"button\" href=\"{url}\">Activate {name} again</a></p>"
         ));
     }
-    wrap(out)
+    wrap(out) + &settled
+}
+
+/// A link to `url` under a label; nothing for a user who may not follow it.
+fn linked(url: Option<&str>) -> impl Fn(&str) -> String {
+    move |label| url.map_or_else(String::new, |url| format!("<a href=\"{url}\">{label}</a>"))
 }
 
 /// The notice of an installed theme `name` (HTML) that is not active and
-/// waits for approval: where its package came from and what activating it
-/// allows, as the Plugins screen says it of a plugin.
-pub fn theme_pending(name: &str, package: &Plugin) -> String {
+/// has permissions to decide: where its package came from and what
+/// activating it allows, as the Plugins screen says it of a plugin, or how
+/// many of its permissions are undecided, with their screen's URL.
+pub fn theme_pending(name: &str, package: &Plugin, permissions: &str) -> String {
     let mut out = origin_line(package.origin).to_string();
+    if package.decided {
+        out.push_str(&format!("<p><strong>The theme {name}:</strong></p>"));
+        let link = linked(Some(permissions));
+        out.push_str(&undecided("theme", package, false, link));
+        return wrap(out);
+    }
     out.push_str(&format!(
         "<p><strong>Activating the theme {name} allows it:</strong></p>"
     ));

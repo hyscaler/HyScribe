@@ -10,6 +10,7 @@ use hyscribe_phpser::{Key, Value, lookup, stripslashes, wp_slash};
 use hyscribe_render::permalinks::{Permalinks, registered_post_link};
 use hyscribe_render::types;
 
+use crate::actions::apply_filters;
 use crate::caps::Caps;
 
 use crate::terms::Registered;
@@ -131,21 +132,30 @@ impl PostType {
 
     /// Whether the type's posts may have `status`: a draft, pending,
     /// published or scheduled, or one its extension registered.
-    pub(super) fn serves(&self, status: &str) -> bool {
+    #[must_use]
+    pub fn serves(&self, status: &str) -> bool {
         ["draft", "pending", "publish", "future"].contains(&status)
             || self.statuses.iter().any(|s| s == status)
     }
+}
 
-    /// Whether post `id` is there to write, refused when it is of another
-    /// type.
-    async fn owns(&self, write: &mut Write<'_>, id: u64) -> Result<bool> {
-        let Some(post) = write.post(id).await? else {
-            return Ok(false);
-        };
-        if post.post_type != self.name {
-            return Err(Error::Refused("invalid_post_type"));
-        }
-        Ok(true)
+/// Whether post `id` is there to write, refused when it is not of the type
+/// `name`.
+pub(super) async fn is_of(write: &mut Write<'_>, id: u64, name: &str) -> Result<bool> {
+    let Some(post) = write.post(id).await? else {
+        return Ok(false);
+    };
+    if post.post_type != name {
+        return Err(Error::Refused("invalid_post_type"));
+    }
+    Ok(true)
+}
+
+/// Refuses a type other than `post` and `page`.
+fn core(name: &str) -> Result<()> {
+    match name {
+        "post" | "page" => Ok(()),
+        _ => Err(Error::Unported("a type other than post and page")),
     }
 }
 
@@ -160,6 +170,68 @@ pub struct Prepared {
     pub(super) category: Vec<u64>,
     pub(super) file: Option<String>,
     pub(super) registered: Option<PostType>,
+    /// `$postarr` and `$unsanitized_postarr`, where [`Prepared::filter`] hands
+    /// them on.
+    pub(super) given: Option<(Value, Value)>,
+}
+
+/// The filter an insert or update of a post, a page or an extension's post
+/// hands its row to before it is stored.
+pub(super) const INSERT_DATA: &str = "wp_insert_post_data";
+
+/// Whether a save of `kind` runs [`INSERT_DATA`]'s callbacks: PHP's also run
+/// for menu items, privacy requests, revisions, templates and the other types
+/// core keeps for itself, whose rows no extension changes here.
+pub(super) fn filtered_kind(kind: Kind) -> bool {
+    matches!(kind, Kind::Post | Kind::Page | Kind::Registered(_))
+}
+
+/// `$postarr` as `wp_insert_post()` reads it, slashed: the fields of `args`,
+/// without what else a caller sent along with them.
+pub(super) fn postarr(args: &PostArgs) -> Value {
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    // `wp_parse_args()`'s default.
+    let status = match args.status.as_str() {
+        "" => "draft",
+        status => status,
+    };
+    let mut fields = vec![("ID", int(args.id))];
+    if let Some(author) = args.author {
+        fields.push(("post_author", int(author)));
+    }
+    fields.extend([
+        ("post_date", text(args.date.as_bytes())),
+        ("post_date_gmt", text(args.date_gmt.as_bytes())),
+        ("post_content", text(&args.content)),
+        ("post_content_filtered", text(&args.content_filtered)),
+        ("post_title", text(&args.title)),
+        ("post_excerpt", text(&args.excerpt)),
+        ("post_status", text(status.as_bytes())),
+        ("post_type", text(args.post_type.as_bytes())),
+        ("comment_status", text(args.comment_status.as_bytes())),
+        ("ping_status", text(args.ping_status.as_bytes())),
+        ("post_password", text(&args.password)),
+        ("to_ping", text(&args.to_ping)),
+        ("pinged", text(&args.pinged)),
+        ("post_parent", int(args.parent)),
+        ("menu_order", Value::Int(args.menu_order)),
+        ("post_mime_type", text(args.mime_type.as_bytes())),
+        ("guid", text(&args.guid)),
+    ]);
+    if !args.page_template.is_empty() {
+        fields.push(("page_template", text(&args.page_template)));
+    }
+    if let Some(name) = &args.name {
+        fields.push(("post_name", text(name)));
+    }
+    if let Some(category) = &args.category {
+        let ids = category.iter().zip(0..);
+        let ids = ids.map(|(&id, n)| (Key::Int(n), int(id))).collect();
+        fields.push(("post_category", Value::Array(ids)));
+    }
+    let fields = fields.into_iter();
+    let fields = fields.map(|(key, value)| (Key::String(key.into()), value));
+    wp_slash(Value::Array(fields.collect()))
 }
 
 /// `$data`'s keys, in `compact()`'s order.
@@ -221,6 +293,16 @@ impl Prepared {
         ];
         let keys = DATA.iter().map(|key| Key::String(key.as_bytes().to_vec()));
         wp_slash(Value::Array(keys.zip(values).collect()))
+    }
+
+    /// `apply_filters( 'wp_insert_post_data', $data, $postarr,
+    /// $unsanitized_postarr, $update )` from within `write`.
+    pub fn filter(&mut self, write: &mut Write<'_>) {
+        if let Some((postarr, unsanitized)) = self.given.take() {
+            let args = vec![postarr, unsanitized, Value::Bool(self.before.is_some())];
+            let data = apply_filters(write, INSERT_DATA, self.data(), args);
+            self.filtered(&data);
+        }
     }
 
     /// Takes the filter's answer, unslashed, only where it reads back as a row
@@ -319,9 +401,7 @@ pub async fn wp_insert_core_post_data(
     ctx: &Context,
     args: PostArgs,
 ) -> Result<Prepared> {
-    if !["post", "page"].contains(&args.post_type.as_str()) {
-        return Err(Error::Unported("a type other than post and page"));
-    }
+    core(&args.post_type)?;
     prepare(write, ctx, args, None, None).await
 }
 
@@ -334,11 +414,27 @@ pub async fn wp_update_post_data(
     change: &dyn Fn(&mut PostArgs),
     post_type: &PostType,
 ) -> Result<Prepared> {
-    if !post_type.owns(write, id).await? {
+    if !is_of(write, id, &post_type.name).await? {
         return Err(Error::Refused("invalid_post"));
     }
     let args = update_args(write, ctx, id, change, Some(post_type)).await?;
     prepare(write, ctx, args, None, Some(post_type)).await
+}
+
+/// `wp_update_post( $postarr )` of post `id`, a post or a page as `name`
+/// says, for the user acting, up to its `wp_insert_post_data` filter.
+pub async fn wp_update_core_post_data(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, name): (u64, &str),
+    change: &dyn Fn(&mut PostArgs),
+) -> Result<Prepared> {
+    core(name)?;
+    if !is_of(write, id, name).await? {
+        return Err(Error::Refused("invalid_post"));
+    }
+    let args = update_args(write, ctx, id, change, None).await?;
+    prepare(write, ctx, args, None, None).await
 }
 
 /// The rest of [`wp_insert_post_data`]'s insert or [`wp_update_post_data`]'s
@@ -356,6 +452,16 @@ pub async fn wp_insert_registered_post(
         hooks::save_revision(write, ctx, kind, id).await?;
     }
     Ok((id, existing(write, id).await?))
+}
+
+/// [`wp_insert_registered_post`] of an update while `DOING_AUTOSAVE`, which
+/// makes no revision.
+pub async fn wp_autosave_registered_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    prepared: Prepared,
+) -> Result<()> {
+    store(write, ctx, prepared, (&[], true)).await.map(drop)
 }
 
 /// What becomes of a post of a type an extension registered.
@@ -381,10 +487,34 @@ pub async fn wp_remove_registered_post(
     removal: Removal,
     post_type: &PostType,
 ) -> Result<bool> {
-    if !post_type.owns(write, id).await? {
+    if !is_of(write, id, &post_type.name).await? {
         return Ok(false);
     }
-    let post_type = Some(post_type);
+    removed(write, ctx, id, removal, Some(post_type)).await
+}
+
+/// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post `id`,
+/// a post or a page as `name` says: false for no such post.
+pub async fn wp_remove_core_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, name): (u64, &str),
+    removal: Removal,
+) -> Result<bool> {
+    core(name)?;
+    if !is_of(write, id, name).await? {
+        return Ok(false);
+    }
+    removed(write, ctx, id, removal, None).await
+}
+
+async fn removed(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    removal: Removal,
+    post_type: Option<&PostType>,
+) -> Result<bool> {
     match removal {
         Removal::Trash => trash::trash(write, ctx, id, post_type).await,
         Removal::Untrash => trash::untrash(write, ctx, (id, false), post_type).await,

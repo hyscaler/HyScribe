@@ -16,10 +16,10 @@ use hyscribe_phpser::{Key, Value, json_decode, json_encode, lookup};
 use super::prepare::{meta_schema, shown_meta, single};
 use super::write::as_stored;
 use super::{Kind, write::Save};
-use crate::Context;
 use crate::request::Params;
 use crate::response::{Response, RestError, list, object, text};
 use crate::schema::{Refusal, sanitize_value_from_schema, validate_value_from_schema};
+use crate::{Context, RegisteredMeta};
 
 /// What a save writes of one key an extension registered.
 #[derive(Clone, Debug, PartialEq)]
@@ -176,7 +176,7 @@ pub(super) fn registered(
             id => context.site.post_meta_all(id, name),
         };
         let mut refused = |code, message, data| errors.add(code, message, vec![data]);
-        let allowed = || may_write(context, (kind, existing, save), name);
+        let allowed = || may_write(context, (kind, existing, save), meta);
         let mut forbid = |code| {
             let data = [
                 ("key", text(name.as_str())),
@@ -283,12 +283,18 @@ fn not_null(name: &str) -> String {
 
 /// `current_user_can( 'edit_post_meta', $id, $key )` of the post once
 /// `save` is written, which PHP asks then: its author and status may be new.
+/// An `auth_callback` the host cannot call refuses the key.
 pub(crate) fn may_write(
     context: &Context,
     (kind, existing, save): (Kind, Option<&Post>, &Save),
-    key: &str,
+    meta: &RegisteredMeta,
 ) -> bool {
-    if hyscribe_auth::caps::is_protected_meta(key.as_bytes()) {
+    let open = |asked: &Value| asked.is_empty() || asked.as_bytes() == Some(b"__return_true");
+    let closed = meta
+        .args
+        .get_str("auth_callback")
+        .is_some_and(|asked| !open(asked));
+    if closed || hyscribe_auth::caps::is_protected_meta(meta.key.as_bytes()) {
         return false;
     }
     // Without `map_meta_cap` the type's own capability is asked alone.

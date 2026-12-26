@@ -1,0 +1,109 @@
+<div class="submitbox" id="submitpost">
+
+<div id="minor-publishing">
+
+		<div style="display:none;">
+		<p class="submit"><input type="submit" name="save" id="save" class="button" value="Save"  /></p>	</div>
+
+	<div id="minor-publishing-actions">
+		<div id="save-action">
+			{?draft_button}				<input %hidden% type="submit" name="save" id="save-post" value="Save Draft" class="button" />
+				<span class="spinner"></span>
+			{:draft_button}{?pending_button}				<input type="submit" name="save" id="save-post" value="Save as Pending" class="button" />
+				<span class="spinner"></span>
+			{/pending_button}{/draft_button}		</div>
+
+		{?viewable}			<div id="preview-action">
+								<a class="preview button" href="%preview%" target="wp-preview-%id%" id="post-preview">%preview_text%<span class="screen-reader-text"> (opens in a new tab)</span></a>
+				<input type="hidden" name="wp-preview" id="wp-preview" value="" />
+			</div>
+			{/viewable}%minor_actions%	</div>
+
+	<div id="misc-publishing-actions">
+		<div class="misc-pub-section misc-pub-post-status">
+			Status:			<span id="post-status-display">
+				%status_text%			</span>
+
+			{?status_choice}				<a href="#post_status" %hidden% class="edit-post-status hide-if-no-js" role="button"><span aria-hidden="true">Edit</span> <span class="screen-reader-text">
+					Edit status				</span></a>
+
+				<div id="post-status-select" class="hide-if-js">
+					<input type="hidden" name="hidden_post_status" id="hidden_post_status" value="%shown_status%" />
+					<label for="post_status" class="screen-reader-text">
+						Set status					</label>
+					<select name="post_status" id="post_status">
+						{?publish}							<option selected='selected' value='publish'>Published</option>
+						{/publish}{?private}							<option selected='selected' value='publish'>Privately Published</option>
+						{/private}{?future}							<option selected='selected' value='future'>Scheduled</option>
+						{/future}							<option%pending_selected% value='pending'>Pending Review</option>
+													<option%draft_selected% value='draft'>Draft</option>
+											</select>
+					<a href="#post_status" class="save-post-status hide-if-no-js button">OK</a>
+					<a href="#post_status" class="cancel-post-status hide-if-no-js button-cancel">Cancel</a>
+				</div>
+				{/status_choice}		</div>
+
+		<div class="misc-pub-section misc-pub-visibility" id="visibility">
+			Visibility:			<span id="post-visibility-display">
+				%visibility_text%			</span>
+
+			{?can_publish}				<a href="#visibility" class="edit-visibility hide-if-no-js" role="button"><span aria-hidden="true">Edit</span> <span class="screen-reader-text">
+					Edit visibility				</span></a>
+
+				<div id="post-visibility-select" class="hide-if-js">
+					<input type="hidden" name="hidden_post_password" id="hidden-post-password" value="%password%" />
+					
+					<input type="hidden" name="hidden_post_visibility" id="hidden-post-visibility" value="%visibility%" />
+					<input type="radio" name="visibility" id="visibility-radio-public" value="public" %public_checked% /> <label for="visibility-radio-public" class="selectit">Public</label><br />
+
+					
+					<input type="radio" name="visibility" id="visibility-radio-password" value="password" %password_checked% /> <label for="visibility-radio-password" class="selectit">Password protected</label><br />
+					<span id="password-span"><label for="post_password">Password:</label> <input type="text" name="post_password" id="post_password" class="ltr" value="%password%"  maxlength="255" /><br /></span>
+
+					<input type="radio" name="visibility" id="visibility-radio-private" value="private" %private_checked% /> <label for="visibility-radio-private" class="selectit">Private</label><br />
+
+					<p>
+						<a href="#visibility" class="save-post-visibility hide-if-no-js button">OK</a>
+						<a href="#visibility" class="cancel-post-visibility hide-if-no-js button-cancel">Cancel</a>
+					</p>
+				</div>
+			{/can_publish}		</div>
+
+		{?revisions}			<div class="misc-pub-section misc-pub-revisions">
+				Revisions: <b>%revisions%</b>				<a class="hide-if-no-js" href="%revision_link%"><span aria-hidden="true">Browse</span> <span class="screen-reader-text">
+					Browse revisions				</span></a>
+			</div>
+			{/revisions}{?may_publish}			<div class="misc-pub-section curtime misc-pub-curtime">
+				<span id="timestamp">
+					%stamp%				</span>
+				<a href="#edit_timestamp" class="edit-timestamp hide-if-no-js" role="button">
+					<span aria-hidden="true">Edit</span>
+					<span class="screen-reader-text">
+						Edit date and time					</span>
+				</a>
+				<fieldset id="timestampdiv" class="hide-if-js">
+					<legend class="screen-reader-text">
+						Date and time					</legend>
+					%touch_time%				</fieldset>
+			</div>
+			{/may_publish}%misc_actions%	</div>
+	<div class="clear"></div>
+</div>
+
+<div id="major-publishing-actions">
+	%start%	<div id="delete-action">
+		{?can_delete}			<a class="submitdelete deletion" href="%delete_link%">%delete_text%</a>
+			{/can_delete}	</div>
+
+	<div id="publishing-action">
+		<span class="spinner"></span>
+		{?unpublished}{?submits}{:submits}{?schedules}					<input name="original_publish" type="hidden" id="original_publish" value="Schedule" />
+					<input type="submit" name="publish" id="publish" class="button button-primary button-large" value="Schedule"  />					{:schedules}					<input name="original_publish" type="hidden" id="original_publish" value="Publish" />
+					<input type="submit" name="publish" id="publish" class="button button-primary button-large" value="Publish"  />					{/schedules}{/submits}{?submit_review}				<input name="original_publish" type="hidden" id="original_publish" value="Submit for Review" />
+				<input type="submit" name="publish" id="publish" class="button button-primary button-large" value="Submit for Review"  />				{/submit_review}{:unpublished}			<input name="original_publish" type="hidden" id="original_publish" value="Update" />
+			<input type="submit" name="save" id="publish" class="button button-primary button-large" value="Update"  />			{/unpublished}	</div>
+	<div class="clear"></div>
+</div>
+
+</div>
+	

@@ -1,0 +1,12 @@
+# name	customized
+# Each case is a POST of the Customizer frame for the front page as the administrator with a valid nonce, over widgets.sql. The instances are signed with the salt of widgets.php.
+stored	{}
+order	{"sidebars_widgets[sidebar-1]":["custom_html-2","text-2"]}
+unknown-widget	{"sidebars_widgets[sidebar-1]":["text-9","text-2"]}
+emptied	{"sidebars_widgets[sidebar-1]":[]}
+signed	{"widget_text[2]":{"encoded_serialized_instance":"YTo0OntzOjU6InRpdGxlIjtzOjM6IlR3byI7czo0OiJ0ZXh0IjtzOjc6IkNoYW5nZWQiO3M6NjoiZmlsdGVyIjtiOjA7czo2OiJ2aXN1YWwiO2I6MDt9","title":"","is_widget_customizer_js_value":true,"instance_hash_key":"b226b1cb3a3472ec0253917ca469c2ea"}}
+bad-hash	{"widget_text[2]":{"encoded_serialized_instance":"YTo0OntzOjU6InRpdGxlIjtzOjM6IlR3byI7czo0OiJ0ZXh0IjtzOjc6IkNoYW5nZWQiO3M6NjoiZmlsdGVyIjtiOjA7czo2OiJ2aXN1YWwiO2I6MDt9","title":"","is_widget_customizer_js_value":true,"instance_hash_key":"5f0ebf938792c37a88e0f64043d646c9"}}
+unsigned	{"widget_text[2]":{"title":"Two"}}
+added	{"widget_text[3]":{"encoded_serialized_instance":"YTo0OntzOjU6InRpdGxlIjtzOjM6IlR3byI7czo0OiJ0ZXh0IjtzOjc6IkNoYW5nZWQiO3M6NjoiZmlsdGVyIjtiOjA7czo2OiJ2aXN1YWwiO2I6MDt9","title":"","is_widget_customizer_js_value":true,"instance_hash_key":"b226b1cb3a3472ec0253917ca469c2ea"},"sidebars_widgets[sidebar-1]":["text-3"]}
+raw	{"widget_custom_html[4]":{"raw_instance":{"title":"Raw","content":"<i>x</i><script>y</script>"}},"sidebars_widgets[sidebar-1]":["custom_html-4","text-2"]}
+first-of-its-class	{"widget_search[5]":{"raw_instance":{"title":""}},"sidebars_widgets[wp_inactive_widgets]":["search-5"]}

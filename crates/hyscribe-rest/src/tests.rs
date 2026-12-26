@@ -457,6 +457,8 @@ pub(super) fn serve_with(site: &dyn Site, case: &RestCase) -> Served {
         method_override: flag("override").then_some(b"DELETE"),
         content_type: if flag("json") {
             Some(b"application/json")
+        } else if flag("jsonld") {
+            Some(b"application/ld+json; charset=UTF-8")
         } else if flag("form") {
             Some(b"application/x-www-form-urlencoded")
         } else {

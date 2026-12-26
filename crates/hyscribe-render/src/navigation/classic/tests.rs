@@ -718,3 +718,17 @@ fn mods_without_a_primary_location_pick_the_newest() {
     let installed = crate::fixture::DefaultInstall { home: Vec::new() };
     installed.insert_navigation_fallback(b"Title", b"slug", b"");
 }
+
+/// A menu made in the Customizer has an ID below zero until it is published,
+/// and is found by it as `wp_get_nav_menu_object()` finds it.
+#[test]
+fn a_menu_not_yet_published_is_found_by_its_id() {
+    let menu = |id: i64| Term {
+        id: id.cast_unsigned(),
+        ..Term::default()
+    };
+    let menus = [menu(3), menu(-5)];
+    assert_eq!(menu_object(&menus, &Value::Int(-5)), Some(menu(-5)));
+    assert_eq!(menu_object(&menus, &Value::Int(3)), Some(menu(3)));
+    assert_eq!(menu_object(&menus, &Value::Int(-3)), None);
+}

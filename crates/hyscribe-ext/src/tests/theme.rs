@@ -14,7 +14,12 @@ fn theme_grants() -> Grants {
             "ext_theme",
             "ext_theme_head",
             "customize_sanitize_hyscribe_text",
+            "customize_sanitize_hyscribe_typed",
             "customize_validate_hyscribe_text",
+            "customize_dynamic_partial_args",
+            "customize_partial_render",
+            "customize_partial_render_hyscribe_dynamic",
+            "customize_render_partials_response",
         ]
         .map(String::from)
         .into(),
@@ -25,6 +30,8 @@ fn theme_grants() -> Grants {
             "after_setup_theme",
             "widgets_init",
             "customize_register",
+            "customize_controls_enqueue_scripts",
+            "customize_preview_init",
         ]
         .map(String::from)
         .into(),
@@ -134,7 +141,7 @@ fn a_theme_calls_its_world_in_a_request() -> Result<(), Fault> {
         "NavMenus([(\"menu-1\", \"Header\"), (\"menu-2\", \"Footer\")])",
         "ImageSize(\"wide\", 1200, 0, Bool(true))",
         "ThumbnailSize(800, 600, Bool(true))",
-        "EditorStyle([\"editor.css\"])",
+        "EditorStyle([\"editor.css\", \"./more.css\"])",
         "ContentWidth(800)",
         "Customize(Section, \"links\", Array([]), [(\"active_callback\", 1)])",
         "Uncustomize(Panel, \"y\")",

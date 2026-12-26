@@ -2019,10 +2019,10 @@ fn footnotes(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
 mod author;
 mod avatar;
 mod avatar_hooks;
-pub(crate) use avatar::user_tag_avatar;
+pub(crate) use avatar::tag_avatar;
 pub use avatar::{
-    avatar_url, comment_avatar, default_avatar, forced_avatar_url, user_avatar, user_avatar_url,
-    user_name,
+    avatar_url, comment_avatar, comment_avatar_url, default_avatar, forced_avatar_url, user_avatar,
+    user_avatar_url, user_name,
 };
 mod breadcrumbs;
 mod button;
@@ -2041,6 +2041,7 @@ mod post_navigation_link;
 mod site_logo;
 pub(crate) use site_logo::{custom_logo, logo};
 pub(crate) mod tag_cloud;
+pub use tag_cloud::tag_buttons;
 mod term;
 mod time_to_read;
 mod video;

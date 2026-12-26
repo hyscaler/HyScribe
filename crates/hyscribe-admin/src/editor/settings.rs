@@ -482,7 +482,7 @@ pub fn get_block_editor_settings(site: &dyn PostsSite, custom: Settings, editor:
         ("threadComments", option("thread_comments")),
         ("threadCommentsDepth", option("thread_comments_depth")),
         ("defaultCommentStatus", option("default_comment_status")),
-        ("avatarURL", Value::String(avatar)),
+        ("avatarURL", avatar),
     ]);
     settings.set("__experimentalDiscussionSettings", discussion);
     // Only the post editor sets `$post_ID`.

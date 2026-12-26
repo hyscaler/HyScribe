@@ -19,7 +19,8 @@ Security comes first ([ADR 0006](adr/0006-security-first.md)). Data compatibilit
 - Redirects of embed and RSS fetches that leave the allowed hosts are not followed; a global styles value with `{` or `}` is dropped as an unsafe one
 - Executing or serving uploaded files as anything other than static content (never allowed)
 - Hostile input PHP's stack answers with an error, or half done, is answered or refused whole: a REST answer whose `Link` header would hold a control character taken from a query parameter's name is sent without that header, where PHP's web server answers 500 (white space in it collapses to single spaces, as in PHP)
-- Resource limits where PHP has none of its own: block markup nested more than 128 deep, or whose unclosed blocks would copy more than 64 MiB, parses to no blocks; `wp_kses()` drops a comment or declaration whose repeated filtering runs past its depth or work limit (never allowed)
+- One page makes at most 50 fetches from other sites (embeds and feeds not cached yet), and asks for a feed that failed once, where PHP has no such limit and waits for the feed again in each block. Past the limit an embed stays a plain link, with nothing cached, so a later view fetches it, and an RSS block says the feed cannot be reached
+- Resource limits where PHP has none of its own: block markup nested more than 128 deep, or whose unclosed blocks would copy more than 64 MiB, parses to no blocks; `wp_kses()` drops a comment or declaration whose repeated filtering runs past its depth or work limit (never allowed); a URL over 8,190 bytes is matched with no oEmbed provider; `data-wp-each` templates more than 64 deep are left as written; `WP_HTML_Processor` stops with an error on a document whose open elements were looked through more than 20 million times
 
 The page head names HyScribe in its generator tag (`<meta name="generator" content="HyScribe <version>" />`) instead of WordPress, and leaves out the RSD tag while XML-RPC is off. The REST API and oEmbed discovery tags and `Link` headers match PHP, and the endpoints they point to are served.
 
@@ -48,7 +49,7 @@ The page head names HyScribe in its generator tag (`<meta name="generator" conte
 | Blocks | Block comment grammar parser equivalent to `parse_blocks`; static blocks render from saved markup; dynamic core blocks rendered server-side |
 | Classic content | `wpautop`, `wptexturize`, `convert_smilies`, `shortcode_unautop` equivalents |
 | Shortcodes | Same parser semantics (nesting, attributes, escaping with `[[ ]]`); core shortcodes such as `gallery`, `caption`, `audio`, `video`, `embed` |
-| Embeds | oEmbed results cached in postmeta (`_oembed_*`) reused as stored |
+| Embeds | oEmbed results cached in postmeta (`_oembed_*`) reused as stored; at most 50 fetches a page |
 | Sanitization | kses-equivalent allowed HTML per role/capability |
 | Excerpts | `the_excerpt` rules, `<!--more-->` and `<!--nextpage-->` |
 | Abilities API | `/wp-abilities/v1` with the core abilities for the site, the current user, settings, users and content; `core/get-environment-info` answers 501, as HyScribe claims neither a PHP version nor a PHP driver's server info |

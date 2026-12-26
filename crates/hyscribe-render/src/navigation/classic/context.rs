@@ -198,7 +198,8 @@ impl Context<'_> {
     /// `is_page()`: a page asked for, not the posts page.
     fn is_page(&self) -> bool {
         self.request.singular
-            && matches!(&self.queried, Queried::Post(post) if post.post_type == "page")
+            && matches!(&self.queried, Queried::Post(post)
+                if post.post_type == "page" || self.request.attachment_page)
     }
 
     /// The first loop's classes of one item, and whether it is `current`.

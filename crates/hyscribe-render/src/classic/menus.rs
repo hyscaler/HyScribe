@@ -55,9 +55,9 @@ impl Classic {
         Ok((markup, echo))
     }
 
-    /// `wp_get_archives( $args )` of posts: its markup, and whether it is
-    /// printed. The SQL filters `getarchives_join` and `getarchives_where`
-    /// are not offered.
+    /// `wp_get_archives( $args )`: its markup, and whether it is printed or,
+    /// for a type no visitor may view, null. The SQL filters
+    /// `getarchives_join` and `getarchives_where` are not offered.
     pub(super) fn archives(
         &self,
         scope: &Scope<'_>,
@@ -102,9 +102,12 @@ impl Classic {
             ("w", var("w")),
         ]);
         let args = parse_args(defaults, &page_args(given.as_ref())?);
-        // The posts of other types are not counted by period.
-        if text_of(&args, "post_type") != b"post" {
-            return Err(Unserved);
+        let post_type = String::from_utf8_lossy(&text_of(&args, "post_type")).into_owned();
+        let mut own = scope.site.post_types().iter();
+        if !["post", "page", "attachment"].contains(&post_type.as_str())
+            && !own.any(|own| own.name == post_type && own.viewable())
+        {
+            return Ok((Vec::new(), true));
         }
         let echo = get(&args, "echo").is_some_and(|echo| !echo.is_empty());
         let mut kind = text_of(&args, "type");
@@ -116,6 +119,7 @@ impl Classic {
             .map(|limit| usize::try_from(absint(limit)).unwrap_or(usize::MAX));
         let format_name = text_of(&args, "format");
         let archive = ArchiveArgs {
+            post_type,
             kind,
             format: Format::of(&format_name),
             format_name,

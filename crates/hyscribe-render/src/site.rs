@@ -12,7 +12,7 @@ use hyscribe_phpser::{Key, Value};
 
 pub use crate::embed::OembedCache;
 use crate::head::classic::Link;
-pub use crate::outbound::{EmbedHosts, Get, Hooks, NavMenuItem, PreviewedItem, Response};
+pub use crate::outbound::{EmbedHosts, Fetches, Get, Hooks, NavMenuItem, PreviewedItem, Response};
 
 /// What a classic theme decides of its toolbar: whether its template
 /// opened the body with `wp_body_open()` before the toolbar rendered. The
@@ -38,6 +38,27 @@ impl ClassicBar {
     }
 }
 
+/// What a page tells the Customizer's preview it is printed for:
+/// `WP_Customize_Nav_Menus` and `WP_Customize_Widgets` in the frame.
+pub trait Previewing {
+    /// A menu was asked for with the arguments `args`, signed by `hmac`.
+    fn menu(&self, hmac: &str, args: &Value);
+
+    /// The registered sidebar `index` was asked for.
+    fn sidebar(&self, index: &[u8]);
+
+    /// The widget `id` was printed.
+    fn widget(&self, id: &[u8]);
+
+    /// `start_dynamic_sidebar()`: which printing of the sidebar `index` this
+    /// is, and whether comments mark its ends.
+    fn begins(&self, index: &[u8]) -> (i64, bool);
+
+    /// The one widget to print of the sidebar `index`, where it alone is
+    /// refreshed.
+    fn only(&self, index: &[u8]) -> Option<Vec<u8>>;
+}
+
 /// The site's data, as blocks read it while rendering.
 pub trait Site {
     /// `get_option( $name )` as stored, `None` when the option is missing.
@@ -52,6 +73,12 @@ pub trait Site {
     /// `wp_get_current_user()` as the queries see it: a visitor without one.
     fn viewer(&self) -> Viewer {
         Viewer::default()
+    }
+
+    /// Whether the request's time is up, so that rendering stops: nobody
+    /// waits for its answer any more.
+    fn out_of_time(&self) -> bool {
+        false
     }
 
     /// `is_admin()`: what the editor's screen preloads renders in the admin.
@@ -268,9 +295,9 @@ pub trait Site {
         false
     }
 
-    /// `wp_get_archives()`'s periods of published posts, newest first.
-    /// Sites without post data have none.
-    fn date_counts(&self, _period: Period) -> Vec<DateCount> {
+    /// `wp_get_archives()`'s periods of the published posts of `_post_type`,
+    /// newest first. Sites without post data have none.
+    fn date_counts(&self, _post_type: &str, _period: Period) -> Vec<DateCount> {
         vec![]
     }
 
@@ -294,6 +321,11 @@ pub trait Site {
     /// (ADR 0019): the response, or `WP_Error`'s message. `None` while
     /// `HTTP_OUTBOUND` is off, as sites without a client fetch nothing.
     fn remote_get(&self, _url: &[u8], _args: &Get) -> Option<Result<Response, Vec<u8>>> {
+        None
+    }
+
+    /// What the page fetched so far, where the site keeps it.
+    fn fetches(&self) -> Option<&Fetches> {
         None
     }
 
@@ -377,6 +409,12 @@ pub trait Site {
     /// `is_customize_preview()`: the page answers a Customizer preview.
     fn customize_preview(&self) -> bool {
         false
+    }
+
+    /// The Customizer's preview this page is printed for, which refreshes
+    /// menus and widgets by themselves.
+    fn previewing(&self) -> Option<&dyn Previewing> {
+        None
     }
 
     /// The content of the `custom_css` post `wp_get_custom_css_post()` finds
@@ -555,6 +593,9 @@ pub struct Request {
     /// `is_attachment()`: an attachment asked for as one, or one without a
     /// parent; an attached one found by `name` is only a single post.
     pub attachment: bool,
+    /// Whether the attachment was found by a page's path under its parent:
+    /// `is_page()`, not `is_single()`.
+    pub attachment_page: bool,
     /// `is_404()`
     pub not_found: bool,
     /// `is_preview()`
@@ -580,6 +621,18 @@ pub struct Request {
     /// The query vars: `$_GET` with what the path gives under pretty
     /// permalinks.
     pub vars: Value,
+    /// What its headers say of the program that asks.
+    pub agent: Agent,
+}
+
+/// What a page may read of the program that asks for it. The page cache
+/// serves no request with either set, so an answer without them is shared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Agent {
+    /// `wp_is_json_request()`.
+    pub json: bool,
+    /// `$is_IE`.
+    pub ie: bool,
 }
 
 /// A logged in user as `comment_form()` shows them.

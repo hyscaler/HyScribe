@@ -2,6 +2,7 @@
 
 //! `WP_HTML_Open_Elements` and `WP_HTML_Active_Formatting_Elements`.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use super::Token;
@@ -43,6 +44,7 @@ pub(super) fn is_heading(name: &str) -> bool {
 pub(super) struct OpenElements {
     stack: Vec<Rc<Token>>,
     has_p_in_button_scope: bool,
+    visited: Cell<usize>,
 }
 
 impl OpenElements {
@@ -56,18 +58,23 @@ impl OpenElements {
 
     /// The nodes from the top down.
     pub(super) fn walk_up(&self) -> impl Iterator<Item = &Rc<Token>> {
-        self.stack.iter().rev()
+        let nodes = self.stack.iter().rev();
+        nodes.inspect(|_| self.visited.set(self.visited.get() + 1))
+    }
+
+    /// The nodes all walks so far went over.
+    pub(super) fn visited(&self) -> usize {
+        self.visited.get()
     }
 
     /// `contains()`: an HTML element of the name is open.
     pub(super) fn contains(&self, name: &str) -> bool {
-        self.stack
-            .iter()
+        self.walk_up()
             .any(|t| t.namespace.get() == Namespace::Html && t.node_name == name)
     }
 
     pub(super) fn contains_node(&self, token: &Rc<Token>) -> bool {
-        self.stack.iter().any(|t| Rc::ptr_eq(t, token))
+        self.walk_up().any(|t| Rc::ptr_eq(t, token))
     }
 
     /// `current_node_is()`, by name.
@@ -77,7 +84,7 @@ impl OpenElements {
 
     /// `has_element_in_specific_scope()`.
     fn has_element_in_specific_scope(&self, name: &str, termination: &[&str]) -> bool {
-        for node in self.stack.iter().rev() {
+        for node in self.walk_up() {
             let namespaced = node.namespaced_name();
             if namespaced == name || name == ANY_HEADING && is_heading(&namespaced) {
                 return true;

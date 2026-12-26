@@ -39,6 +39,7 @@ mod hooks;
 mod mailer;
 mod privacy;
 mod transport;
+mod unsubscribe;
 mod users;
 
 pub use comments::{Comment, Post, PostAuthor, notify_moderator, notify_postauthor};
@@ -48,6 +49,7 @@ pub use headers::{Headers, breaks_line, parse as parse_headers};
 pub use hooks::{Hooks, NoHooks};
 pub use mailer::{Mailer, Outgoing, Recipient};
 pub use privacy::{Action, erasure_fulfilled, export_ready, request_confirmed, user_request};
+pub use unsubscribe::Unsubscribe;
 pub use users::{
     User, admin_email_changed, application_password_created, email_change_request, email_changed,
     new_admin_email, new_user_to_admin, new_user_to_user, password_changed,

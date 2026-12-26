@@ -255,6 +255,29 @@ async fn a_faulting_check_does_not_lock_the_administrator_out() {
     assert!(error_of(&page).contains("is incorrect"), "{page}");
 }
 
+/// A form the extension cannot be given, not UTF-8 or larger than its
+/// limits leave room for, is a missing answer, with the answer in it or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_form_that_does_not_reach_a_check_is_refused() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins, _config) = checking(dir.path()).await;
+    let right = "log=admin&pwd=reference-only-password&testcookie=1&ext_check=ok";
+    let large = format!("&x={}", "%01".repeat(500_000));
+    for more in ["&x=%FF", &large] {
+        for _ in 0..3 {
+            let (status, _, page) = signed_in(&site, &format!("{right}{more}")).await;
+            assert_eq!(status, 200);
+            assert!(error_of(&page).contains("The check is missing."), "{page}");
+        }
+    }
+    // None of them was a fault of the extension.
+    let (status, moved, _) = signed_in(&site, right).await;
+    assert_eq!((status, location(&moved).as_str()), (302, "/wp-admin/"));
+    let (_, _, page) = signed_in(&site, &right.replace("&ext_check=ok", "")).await;
+    assert!(error_of(&page).contains("The check is missing."), "{page}");
+}
+
 /// A refusal by an extension counts for no one: it is no failure for the
 /// address or the account, and no trust either. Failures core finds count
 /// as before, and lock the account even with the answer right.

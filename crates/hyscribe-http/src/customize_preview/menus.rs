@@ -10,7 +10,7 @@ use hyscribe_render::site::PreviewedItem;
 
 use crate::customize::chain::{Lookup, Setting, Site};
 use crate::customize::menus::{Menus, field};
-use crate::customize::settings::Sanitized;
+use crate::customize::settings::{Problem, Sanitized};
 
 /// The changes, in the order the request carries them.
 #[derive(Debug, Default)]
@@ -20,28 +20,28 @@ pub(crate) struct Previewed {
     menus: Vec<(u64, Option<Term>)>,
     pub(crate) items: Vec<PreviewedItem>,
     /// What the frame is shown of each setting.
-    pub(super) shown: Vec<(String, Value)>,
-    pub(super) validities: Vec<(String, Vec<String>)>,
+    pub(crate) shown: Vec<(String, Value)>,
+    pub(super) validities: Vec<(String, Vec<Problem>)>,
 }
 
 impl Previewed {
     /// The menu and item settings among `values`, each validated and
     /// sanitized. Their one capability is what `begin()` asks of `user`.
-    pub(super) fn new(chain: &Site, values: &[(String, Value)], user: u64) -> Previewed {
+    pub(crate) fn new(chain: &Site, values: &[(String, Value)], user: u64) -> Previewed {
         let mut previewed = Previewed::default();
         for (id, given) in values {
             let Lookup::Known(setting) = chain.find(id) else {
                 continue;
             };
-            // A location is a theme mod, laid with the others.
+            // A location is a theme mod and the created posts an option,
+            // laid with the others.
             let named = match &setting {
-                Setting::Menus(named) if *named != Menus::Location => *named,
+                Setting::Menus(named @ (Menus::Menu(_) | Menus::Item(_))) => *named,
                 _ => continue,
             };
             let problems = setting.problems(chain, id, given);
-            let messages = problems.iter().map(|(_, message)| message.clone());
-            previewed.validities.push((id.clone(), messages.collect()));
             let clean = problems.is_empty();
+            previewed.validities.push((id.clone(), problems));
             let clean = clean.then(|| setting.sanitize(chain, id, given));
             let Some(Sanitized::Value(value)) = clean else {
                 continue;

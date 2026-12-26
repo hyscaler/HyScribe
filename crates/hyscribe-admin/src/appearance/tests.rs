@@ -44,6 +44,15 @@ pub(crate) fn check(role: &Role, ours: Answer, php: Option<&String>) -> Option<S
     }
 }
 
+/// `page` with links that approve no package, as PHP's links have none.
+fn unapproving(page: &str) -> String {
+    ["&amp;", "&#038;", "&"]
+        .iter()
+        .fold(page.to_string(), |page, and| {
+            page.replace(&format!("{and}package=0a1b"), "")
+        })
+}
+
 #[test]
 fn themes_are_php_s() {
     let message = auto_update_message(&options()["cron"], 1_794_500_000);
@@ -68,7 +77,10 @@ fn themes_are_php_s() {
             Notice::Previewed => format!("{SITE}/hs-admin/themes?previewed=true"),
             _ => format!("{SITE}{path}"),
         };
-        let ours = themes(role, &request(&canonical, path, &BROWSER), asked);
+        let ours = match themes(role, &request(&canonical, path, &BROWSER), asked) {
+            Answer::Page(page) => Answer::Page(unapproving(&page)),
+            other => other,
+        };
         failures.extend(check(role, ours, php.as_ref()));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -95,10 +107,13 @@ fn an_unapproved_theme_waits_on_the_themes_screen() {
     let (before, from) = ours.split_at(at);
     let end = from.find("</div>").unwrap() + 6;
     let (shown, after) = from.split_at(end);
-    assert!(shown.ends_with("\">Activate HyScribe Classic Fixture Child again</a></p></div>"));
+    // It approves the manifest shown, by its hash.
+    assert!(shown.ends_with(
+        "&amp;package=0a1b\">Activate HyScribe Classic Fixture Child again</a></p></div>"
+    ));
     let message = auto_update_message(&options()["cron"], 1_794_500_000);
     let php = php.replace("%auto-update%", &message);
-    let without = format!("{before}{after}");
+    let without = unapproving(&format!("{before}{after}"));
     assert_eq!(check(&role, Answer::Page(without), Some(&php)), None);
 }
 
@@ -113,6 +128,13 @@ fn an_unapproved_theme_says_what_activating_it_allows() {
     else {
         panic!("no page");
     };
+    // Only what is installed and not decided is approved by its link.
+    assert!(ours.contains("stylesheet=hyscribe-classic-fixture&amp;_wpnonce="));
+    let approving = ours.split("action=activate").filter(|link| {
+        let link = link.split('"').next().unwrap_or_default();
+        link.contains("&amp;package=0a1b")
+    });
+    assert_eq!(approving.count(), 2);
     for name in [
         "HyScribe <em>Classic</em> Fixture",
         "HyScribe Classic Fixture Child",
@@ -129,6 +151,28 @@ fn an_unapproved_theme_says_what_activating_it_allows() {
         panic!("no page");
     };
     assert!(!page.contains("Activating the theme"));
+}
+
+/// A theme with a permission undecided links to its permissions screen, the
+/// active one and one that is not.
+#[test]
+fn a_theme_with_a_permission_undecided_links_to_its_screen() {
+    let path = "/hs-admin/themes";
+    let canonical = format!("{SITE}{path}");
+    let role = Role("x36decided:administrator");
+    let Answer::Page(ours) = themes(&role, &request(&canonical, path, &BROWSER), Notice::None)
+    else {
+        panic!("no page");
+    };
+    assert!(!ours.contains("package="));
+    for (slug, label) in [
+        ("hyscribe-classic-fixture-child", "Decide its permissions"),
+        ("hyscribe-classic-fixture", "Review its permissions"),
+    ] {
+        let link =
+            format!("<a href=\"{SITE}/hs-admin/theme-permissions?theme={slug}\">{label}</a>");
+        assert_eq!(ours.matches(&link).count(), 1, "{link}\n{ours}");
+    }
 }
 
 /// The dashboard with an active theme or parent the site does not have.

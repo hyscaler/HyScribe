@@ -46,8 +46,21 @@ impl Site for Tree {
 
     fn query(&self, query: &PostQuery) -> Vec<Post> {
         let mut pages = self.pages.clone();
-        pages.retain(|page| !query.exclude.contains(&page.id));
-        pages
+        let one_of = |ids: &[u64], id: u64| ids.is_empty() || ids.contains(&id);
+        pages.retain(|page| {
+            !query.exclude.contains(&page.id)
+                && one_of(&query.parents, page.parent)
+                && one_of(&query.authors, page.author)
+                && query
+                    .include
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(&page.id))
+        });
+        if matches!(query.order[..], [(OrderBy::Id, false)]) {
+            pages.reverse();
+        }
+        let pages = pages.into_iter().skip(query.offset as usize);
+        pages.take(query.limit as usize).collect()
     }
 }
 
@@ -100,12 +113,21 @@ fn with<R>(
     dispatch: Option<Arc<dyn Dispatch>>,
     run: impl FnOnce(&Context<'_>) -> R,
 ) -> R {
+    asked(site, &site.base.request(query), dispatch, run)
+}
+
+/// [`with`] for a request of its own.
+fn asked<R>(
+    site: &Tree,
+    request: &Request,
+    dispatch: Option<Arc<dyn Dispatch>>,
+    run: impl FnOnce(&Context<'_>) -> R,
+) -> R {
     let theme = twentytwentyfive();
-    let request: Request = site.base.request(query);
     let context = Context {
         theme: &theme,
         site,
-        request: &request,
+        request,
         post_id: None,
         query: None,
         comment: None,
@@ -150,6 +172,23 @@ fn depth_decides_what_is_listed() {
     assert_eq!(none, "");
 }
 
+/// Without a top level item the walk starts from the first one whose parent
+/// is not listed, and in a circle of parents from the first.
+#[test]
+fn a_walk_without_a_top_level_starts_at_a_parent_not_listed() {
+    let root = |items: &[(u64, u64)]| walk_root(items, |&item| item);
+    assert_eq!(root(&[(12, 11), (11, 10), (15, 9)]), Some(10));
+    assert_eq!(root(&[(1, 2), (2, 1)]), Some(2));
+    assert_eq!(root(&[]), None);
+    let html = listed(&[
+        ("include", text("11,12")),
+        ("sort_column", text("ID")),
+        ("sort_order", text("DESC")),
+    ]);
+    let (child, grand) = (html.find("page-item-11"), html.find("page-item-12"));
+    assert!(child < grand && html.contains("<ul class='children'>"));
+}
+
 /// The title item wraps the list, an untitled page is named by its ID, a
 /// date follows by its argument and `item_spacing` keeps or drops the
 /// white space.
@@ -186,25 +225,132 @@ fn the_list_is_wrapped_and_dated() {
     assert!(spans.contains("<b>Top</b></a>"));
 }
 
-/// An argument that picks other pages, or another walker or order, is not
-/// ported.
+/// A walker, other types and statuses, a page's meta and an author's login
+/// are not a theme's to list by.
 #[test]
-fn arguments_that_pick_other_pages_are_not_ported() {
+fn arguments_past_the_published_pages_are_not_taken() {
     let site = tree(vec![]);
     for (name, value) in [
-        ("child_of", Value::Int(3)),
-        ("authors", text("1")),
         ("walker", text("Walker_X")),
-        ("include", text("1")),
+        ("post_type", text("post")),
+        ("post_type", Value::Array(vec![(Key::Int(0), text("page"))])),
         ("post_status", text("draft")),
-        ("sort_order", text("DESC")),
+        ("meta_key", text("_secret")),
+        ("meta_value", text("x")),
+        ("authors", text("1,admin")),
     ] {
         let given = args(&[(name, value)]);
         let html = with(&site, "", None, |context| list_pages(context, &given));
         assert_eq!(html, None, "{name}");
     }
-    let given = args(&[("sort_order", text("ASC")), ("child_of", Value::Int(0))]);
+    let given = args(&[
+        ("post_type", text("page")),
+        ("post_status", text("publish")),
+        ("meta_key", text("")),
+        ("walker", Value::Null),
+    ]);
     assert!(with(&site, "", None, |context| list_pages(context, &given)).is_some());
+}
+
+/// The IDs `given` lists, in order.
+fn ids_listed(given: &[(&str, Value)]) -> Vec<u64> {
+    let html = listed(given);
+    let ids = html.split("page-item-").skip(1);
+    ids.map(|rest| {
+        let end = rest.find(|c: char| !c.is_ascii_digit());
+        rest.get(..end.unwrap()).unwrap().parse().unwrap()
+    })
+    .collect()
+}
+
+/// The arguments that pick pages, over the tree 10 > 11 > 12, 13 whose
+/// parent is not listed and 14; as `theme-tags-lists.tsv` has them of PHP.
+#[test]
+fn arguments_pick_the_pages() {
+    let list = |values: &[i64]| {
+        let values = values.iter().map(|&id| (Key::Int(id), Value::Int(id)));
+        Value::Array(values.collect())
+    };
+    let int = Value::Int;
+    let flat = ("depth", Value::Int(-1));
+    for (given, ids) in [
+        (vec![("child_of", int(10))], vec![11, 12]),
+        (vec![("child_of", int(11))], vec![12]),
+        (vec![("child_of", int(-1))], vec![]),
+        (vec![("child_of", int(0))], vec![10, 11, 12, 13, 14]),
+        (vec![("authors", text("1"))], vec![]),
+        (vec![("authors", text("0"))], vec![10, 11, 12, 13, 14]),
+        (vec![("include", text("12, 14"))], vec![12, 14]),
+        (
+            vec![
+                ("include", text("12,14")),
+                ("child_of", int(10)),
+                ("exclude", text("14")),
+                ("parent", int(0)),
+            ],
+            vec![12, 14],
+        ),
+        (vec![("exclude_tree", int(11))], vec![10, 13, 14]),
+        (vec![("exclude_tree", text("11 14"))], vec![10, 13]),
+        (vec![("exclude", list(&[12, 14, 0]))], vec![10, 11, 13]),
+        (vec![("exclude", text("12 x14"))], vec![10, 11, 13, 14]),
+        (vec![("parent", int(0))], vec![10, 14]),
+        (vec![("parent", list(&[10, -99]))], vec![11, 13]),
+        (vec![("parent", int(-1))], vec![10, 11, 12, 13, 14]),
+        (vec![("parent", text("abc"))], vec![10, 11, 12, 13, 14]),
+        (vec![("number", int(2))], vec![10, 11]),
+        (vec![("number", int(-2))], vec![10, 11]),
+        (vec![("number", int(2)), ("offset", int(3))], vec![13, 14]),
+        (vec![("number", int(1)), ("offset", int(-3))], vec![13]),
+        (vec![("offset", int(3))], vec![10, 11, 12, 13, 14]),
+        (
+            vec![("number", int(-1)), ("offset", int(3))],
+            vec![10, 11, 12, 13, 14],
+        ),
+        (
+            vec![("sort_column", text("ID")), ("sort_order", text("desc"))],
+            vec![14, 13, 12, 11, 10],
+        ),
+    ] {
+        let named: Vec<(&str, Value)> = given.iter().cloned().chain([flat.clone()]).collect();
+        assert_eq!(ids_listed(&named), ids, "{given:?}");
+    }
+}
+
+/// The order `get_pages()` asks for: every column in the order given, the
+/// title for none.
+#[test]
+fn pages_are_sorted_by_each_column() {
+    let order = |given: &[(&str, Value)]| page_order(&args(given), &PostQuery::default());
+    let (column, way) = ("sort_column", "sort_order");
+    let title = |ascending| vec![(OrderBy::Title, ascending)];
+    assert_eq!(order(&[]), title(true));
+    assert_eq!(order(&[(way, text(""))]), title(true));
+    assert_eq!(order(&[(way, text("asc"))]), title(true));
+    assert_eq!(order(&[(way, text("DESC"))]), title(false));
+    assert_eq!(
+        order(&[
+            (column, text("menu_order, post_modified_gmt")),
+            (way, text("DESC"))
+        ]),
+        [(OrderBy::MenuOrder, false), (OrderBy::Modified, false)]
+    );
+    assert_eq!(
+        order(&[(column, text("modified_gmt\0"))]),
+        [(OrderBy::Modified, true)]
+    );
+}
+
+/// Pages that are each other's parents are listed once.
+#[test]
+fn a_circle_of_pages_ends() {
+    let circle = [page(1, 2, "a"), page(2, 1, "b"), page(3, 2, "c")];
+    let ids = |id| -> Vec<u64> {
+        let found = page_children(id, &circle);
+        found.iter().map(|page| page.id).collect()
+    };
+    assert_eq!(ids(1), [2, 1, 3]);
+    assert_eq!(ids(9), []);
 }
 
 /// Pages that are listed none leave no wrapper, and the current page, its
@@ -284,6 +430,12 @@ fn a_page_menu_is_wrapped() {
     assert!(named.contains("<i>Start</a>"));
     assert!(named.contains("page-item-14"));
     assert!(!named.contains("page-item-10") && !named.contains("page-item-13"));
+    let listed = menu(&[
+        ("show_home", Value::Int(1)),
+        ("exclude", Value::Array(vec![(Key::Int(0), Value::Int(14))])),
+    ]);
+    assert!(listed.contains("page-item-10"));
+    assert!(!listed.contains("page-item-14") && !listed.contains("page-item-13"));
     let nothing = menu(&[
         ("container", text("")),
         ("menu_id", text("m")),
@@ -488,4 +640,134 @@ fn a_page_without_classes_has_no_class_attribute() {
     });
     let html = String::from_utf8(html.unwrap()).unwrap();
     assert!(html.starts_with("<li><a href="), "{html}");
+}
+
+/// The input and PHP's answer of each line of `kind`
+/// (`reference/theme-tags/arguments-golden.php`).
+fn golden(kind: &str) -> Vec<(Value, Value)> {
+    let decoded = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    include_str!("../../tests/golden/tag-arguments.tsv")
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|fields| fields[0] == kind)
+        .map(|fields| (decoded(fields[1]), decoded(fields[2])))
+        .collect()
+}
+
+/// `wp_list_pages_excludes` is handed the IDs of `exclude`, a text or an
+/// array, each once and none of them 0, a page menu's front page last.
+#[test]
+fn the_pages_left_out_are_read_as_php_reads_them() {
+    let site = tree(vec![("show_on_front", b"page"), ("page_on_front", b"13")]);
+    for (kind, count) in [("excluded pages", 14), ("excluded from the menu", 6)] {
+        let cases = golden(kind);
+        assert_eq!(cases.len(), count);
+        for (exclude, php) in cases {
+            let mut given = args(&[("exclude", exclude.clone())]);
+            if count == 6 {
+                given.extend(args(&[("show_home", Value::Int(1))]));
+            }
+            let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+                with(&site, "", None, |context| match count {
+                    6 => wp_page_menu(context, &given),
+                    _ => list_pages(context, &given),
+                })
+            });
+            let handed = fired
+                .into_iter()
+                .find(|(hook, ..)| hook == "wp_list_pages_excludes");
+            assert_eq!(handed.unwrap().1, php, "{kind} {exclude:?}");
+        }
+    }
+    let kept = listed(&[("title_li", text("")), ("exclude", text("10 14"))]);
+    assert!(!kept.contains("page-item-10") && !kept.contains("page-item-14"));
+    assert!(kept.contains("page-item-13"));
+}
+
+/// The default install's page, with `options`.
+fn sample(options: Vec<(&'static str, &'static [u8])>) -> Tree {
+    Tree {
+        base: DefaultInstall {
+            home: b"http://example.test".to_vec(),
+        },
+        pages: vec![page(2, 0, "Sample Page")],
+        options,
+    }
+}
+
+/// The page for posts is marked on a post and an archive, and any page on
+/// its own.
+#[test]
+fn the_page_for_posts_is_marked_where_no_page_is_shown() {
+    let site = sample(vec![("page_for_posts", b"2")]);
+    let given = args(&[("title_li", text(""))]);
+    let cases = golden("listed pages");
+    assert_eq!(cases.len(), 3);
+    for (vars, php) in cases {
+        let query = String::from_utf8(vars.to_php_string()).unwrap();
+        let mut request = site.base.request(&query);
+        request.queried_object_id = request.post.unwrap_or(1);
+        let html = asked(&site, &request, None, |context| list_pages(context, &given));
+        assert_eq!(html.map(Value::String), Some(php), "{query}");
+    }
+}
+
+/// A page menu takes its own `before` and `after` unless it stands in for a
+/// navigation menu whose container is no list.
+#[test]
+fn a_page_menu_is_wrapped_as_php_wraps_it() {
+    let site = sample(vec![]);
+    let cases = golden("page menu");
+    assert_eq!(cases.len(), 7);
+    for (given, php) in cases {
+        let given = given.as_array().unwrap();
+        let menu = with(&site, "p=1", None, |context| wp_page_menu(context, given));
+        assert_eq!(menu.map(Value::String), Some(php), "{given:?}");
+    }
+}
+
+/// An address an extension gives a page's link is escaped as an address,
+/// its other attributes as text.
+#[test]
+fn a_page_s_link_is_escaped_as_an_address() {
+    let site = sample(vec![]);
+    let given = args(&[("title_li", text(""))]);
+    let cases = golden("page link");
+    assert_eq!(cases.len(), 3);
+    for (href, php) in cases {
+        let own = Value::Array(args(&[("href", href.clone()), ("title", href.clone())]));
+        let answers = [("page_menu_link_attributes", own)];
+        let (html, _) = hyscribe_testkit::hooks::recorded(&answers, || {
+            with(&site, "p=1", None, |context| list_pages(context, &given))
+        });
+        assert_eq!(html.map(Value::String), Some(php), "{href:?}");
+    }
+}
+
+/// The filters are handed the pages that have children, by their IDs, and
+/// nothing of them where none has.
+#[test]
+fn the_pages_with_children_are_handed_to_the_filters() {
+    let cases = golden("pages with children");
+    assert_eq!(cases.len(), 5);
+    for (listed, php) in cases {
+        let number =
+            |pair: &Value, at: usize| pair.as_array().unwrap()[at].1.to_int().unsigned_abs();
+        let mut site = tree(vec![]);
+        site.pages = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, pair)| page(number(pair, 0), number(pair, 1), "A"))
+            .collect();
+        let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+            with(&site, "", None, |context| list_pages(context, &[]))
+        });
+        let (.., handed) = fired
+            .into_iter()
+            .rfind(|(hook, ..)| hook == "page_css_class")
+            .unwrap();
+        let with = get(handed[2].as_array().unwrap(), "pages_with_children");
+        assert_eq!(with.unwrap_or(&Value::Null), &php, "{listed:?}");
+    }
 }

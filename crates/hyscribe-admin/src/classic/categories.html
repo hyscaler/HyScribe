@@ -1,0 +1,29 @@
+	<div id="taxonomy-%tax%" class="categorydiv">
+		<ul id="%tax%-tabs" class="category-tabs" role="tablist">
+			<li class="tabs"><a href="#%tax%-all" role="tab" aria-selected="true" aria-controls="%tax%-all">%all_items%</a></li>
+			<li class="hide-if-no-js"><a href="#%tax%-pop" role="tab" aria-controls="%tax%-pop">%most_used%</a></li>
+		</ul>
+
+		<div id="%tax%-pop" class="tabs-panel" style="display: none;" role="tabpanel">
+			<ul id="%tax%checklist-pop" class="categorychecklist form-no-clear" >
+				%popular%			</ul>
+		</div>
+
+		<div id="%tax%-all" class="tabs-panel" role="tabpanel">
+			<input type='hidden' name='%field%[]' value='0' />			<ul id="%tax%checklist" data-wp-lists="list:%tax%" class="categorychecklist form-no-clear">
+				%checklist%			</ul>
+		</div>
+	{?adds}			<div id="%tax%-adder" class="wp-hidden-children">
+				<a id="%tax%-add-toggle" href="#%tax%-add" class="hide-if-no-js taxonomy-add-new">
+					+ %add_new_item%				</a>
+				<p id="%tax%-add" class="category-add wp-hidden-child">
+					<label class="screen-reader-text" for="new%tax%">%add_new_item%</label>
+					<input type="text" name="new%tax%" id="new%tax%" class="form-required form-input-tip" value="%new_item_name%" aria-required="true" />
+					<label class="screen-reader-text" for="new%tax%_parent">
+						%parent_item_colon%					</label>
+					%parents%					<input type="button" id="%tax%-add-submit" data-wp-lists="add:%tax%checklist:%tax%-add" class="button category-add-submit" value="%add_new_value%" />
+					<input type="hidden" id="_ajax_nonce-add-%tax%" name="_ajax_nonce-add-%tax%" value="%nonce%" />					<span id="%tax%-ajax-response"></span>
+				</p>
+			</div>
+		{/adds}	</div>
+	

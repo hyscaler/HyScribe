@@ -18,10 +18,10 @@ use crate::origin::{self, Origin, Signer};
 use crate::signature::{self, PublicKey};
 use crate::{Host, Package, decisions, faults};
 
-/// A theme's manifest as the administrator approved it at activation,
-/// beside the installed one, and a plugin's as an earlier version approved
-/// it whole, read once as its decisions (ADR 0032); a package cannot hold
-/// a file of this name.
+/// The manifest as the administrator approved it whole, beside the installed
+/// one: a theme's at its first activation, a plugin's by an earlier version.
+/// Read as decisions (ADR 0032) until some are written; a package cannot
+/// hold a file of this name.
 pub const APPROVED: &str = "approved.ext.toml";
 
 /// The file of `plugins/` an install holds locked while it checks the other
@@ -55,11 +55,13 @@ pub const UPGRADED: &str = "upgraded.txt";
 pub struct Installed {
     /// Its manifest.
     pub manifest: Manifest,
+    /// The SHA-256 of the manifest file `manifest` was read from, which a
+    /// decision is made for.
+    pub sha256: String,
     /// Its folder, `hyscribe/plugins/<id>/` or `hyscribe/themes/<id>/`.
     pub folder: PathBuf,
-    /// Whether it may run: a theme's grants and limits are those approved
-    /// at its activation, a plugin has decisions that leave none of its
-    /// mandatory items withheld (ADR 0032).
+    /// Whether it may run: it has decisions that leave none of its mandatory
+    /// items withheld (ADR 0032).
     pub approved: bool,
     /// Whether its fault record disables it, or does not read (ADR 0022).
     pub disabled: bool,
@@ -190,52 +192,21 @@ pub fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
         return None;
     }
     let folder = folder.join(id);
-    let manifest = manifest_in(&folder, manifest::FILE)?;
+    let bytes = read_at_most(&folder.join(manifest::FILE), manifest::MAX_BYTES).ok()?;
+    let manifest = Manifest::parse(&bytes).ok()?;
     if manifest.id != id || manifest.kind != kind {
         return None;
     }
-    let approved = kind == Kind::Theme
-        && manifest_in(&folder, APPROVED).is_some_and(|approved| {
-            (
-                approved.grants,
-                approved.limits,
-                approved.requires,
-                approved.made_sensitive,
-            ) == (
-                manifest.grants.clone(),
-                manifest.limits,
-                manifest.requires.clone(),
-                manifest.made_sensitive.clone(),
-            )
-        });
     let disabled = faults::read(&folder).is_none_or(|record| record.disabled().is_some());
     let mut installed = Installed {
         manifest,
+        sha256: signature::sha256(&bytes),
         folder,
-        approved,
+        approved: false,
         disabled,
     };
-    if kind == Kind::Plugin {
-        installed.approved = matches!(decisions::effective(&installed), Ok(Some(_)));
-    }
+    installed.approved = matches!(decisions::effective(&installed), Ok(Some(_)));
     Some(installed)
-}
-
-/// The manifest as approved at the theme's activation, whose grants and
-/// limits it runs with; none while it needs approving. A theme's approval
-/// has no items, so the hooks made sensitive after its SDK are withheld
-/// until it names them as such. A plugin runs with
-/// [`decisions::effective`].
-pub fn approval(installed: &Installed) -> Option<Manifest> {
-    let theme = installed.approved && installed.manifest.kind == Kind::Theme;
-    let folder = theme.then_some(&installed.folder)?;
-    let mut approved = manifest_in(folder, APPROVED)?;
-    let made = &approved.made_sensitive;
-    approved
-        .grants
-        .sensitive
-        .retain(|hook| !made.contains(hook));
-    Some(approved)
 }
 
 pub(crate) fn manifest_in(folder: &Path, name: &str) -> Option<Manifest> {
@@ -251,12 +222,20 @@ pub fn read_at_most(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     read.map(|_| bytes)
 }
 
-/// Approves a theme's grants and limits as its manifest now has them, in a
-/// copy of it written whole and renamed into place. A plugin's permissions
-/// are decided item by item instead ([`decisions::decide`]).
-pub fn approve(installed: &Installed) -> std::io::Result<()> {
-    let bytes = fs::read(installed.folder.join(manifest::FILE))?;
-    replace(&installed.folder.join(APPROVED), &bytes)
+/// Approves what a theme asks for, as its first activation does, in a copy
+/// of its manifest written whole and renamed into place. A plugin's
+/// permissions, and a theme's once it has any decided, are decided item by
+/// item instead ([`decisions::decide_pages`]). Held under the install lock;
+/// false, with nothing approved, when the manifest is no longer `installed`'s.
+pub fn approve(installed: &Installed) -> std::io::Result<bool> {
+    let folder = &installed.folder;
+    let _lock = lock(folder.parent().unwrap_or(folder))?;
+    let bytes = read_at_most(&folder.join(manifest::FILE), manifest::MAX_BYTES)?;
+    let same = signature::sha256(&bytes) == installed.sha256;
+    if same {
+        replace(&folder.join(APPROVED), &bytes)?;
+    }
+    Ok(same)
 }
 
 /// The version `upgraded.txt` names, none when there is none; read strictly,

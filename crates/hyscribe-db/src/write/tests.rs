@@ -801,6 +801,21 @@ async fn reads_for_comment_writes() {
         Some(id)
     );
     assert_eq!(duplicate(&mut write, 0, None, b"other").await, None);
+    // Text that is not valid UTF-8 matches nothing, in any of the queries.
+    assert_eq!(
+        duplicate(&mut write, 0, Some(b"\xff"), &fixture.content).await,
+        None
+    );
+    assert_eq!(duplicate(&mut write, 0, None, b"\xff").await, None);
+    for (author, email) in [(&b"\xff"[..], email), (author, b"\xff")] {
+        let approved = write.author_has_approved_comment(author, email).await;
+        assert!(!approved.unwrap());
+    }
+    for (ip, email) in [(&b"\xff"[..], email), (b"127.0.0.1", b"\xff")] {
+        let last = write.last_comment_date("2026-01-01 00:00:00", (0, ip), email);
+        assert_eq!(last.await.unwrap(), None);
+    }
+    assert_eq!(write.user_id_by_email(b"\xff").await.unwrap(), None);
     write.set_comment_status(1, "trash").await.unwrap();
     assert_eq!(duplicate(&mut write, 0, None, &fixture.content).await, None);
     write.set_comment_status(1, "1").await.unwrap();
@@ -941,9 +956,16 @@ async fn reads_for_comment_writes() {
         .add_meta(meta, id, "k", Some(b"second"))
         .await
         .unwrap();
-    write.add_meta(meta, id, "other", Some(b"x")).await.unwrap();
+    let other = write.add_meta(meta, id, "other", Some(b"x")).await.unwrap();
     let first = write.meta_value(meta, id, "k").await.unwrap();
     assert_eq!(first.as_deref(), Some(&b"first"[..]));
+    let row = write.meta_row(meta, other).await.unwrap();
+    assert_eq!(row, Some((id, b"other".to_vec(), Some(b"x".to_vec()))));
+    let set = write.set_meta_row(meta, other, "named", None).await;
+    assert_eq!(set.unwrap(), 1);
+    let row = write.meta_row(meta, other).await.unwrap();
+    assert_eq!(row, Some((id, b"named".to_vec(), None)));
+    assert_eq!(write.meta_row(meta, 999_999).await.unwrap(), None);
 }
 
 const USER: &str = "SELECT JSON_ARRAY(user_login, user_pass, user_nicename, user_email, \
@@ -969,6 +991,19 @@ async fn writes_users() {
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
     let id = write.insert_user(b"admin", &admin()).await.unwrap();
+    // The action lists the user it added, in time; one cut there goes on.
+    let query = hyscribe_model::UserQuery {
+        include: vec![id],
+        limit: Some(1),
+        ..Default::default()
+    };
+    let second = std::time::Duration::from_secs(1);
+    let (users, found) = write.listed_users(&query, true, second).await.unwrap();
+    assert_eq!((users[0].id, found), (id, 1));
+    let (users, found) = write.listed_users(&query, false, second).await.unwrap();
+    assert_eq!((users.len(), found), (1, 0));
+    let late = write.listed_users(&query, true, std::time::Duration::ZERO);
+    assert!(late.await.unwrap_err().0.contains("past its time"));
     assert!(id > 1);
     assert_eq!(
         json(&mut write, USER, id).await,
@@ -1545,7 +1580,9 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         budget: None,
         failed: None,
         changes: crate::cache::Changes::default(),
+        core: crate::cache::Tables::NONE,
         posts: Default::default(),
+        held: false,
     };
     // Each statement runs: the error one leaves would stop the next.
     macro_rules! alone {
@@ -1681,6 +1718,8 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.post_author(1).await.err()),
         alone!(w.user_id_by_email(b"e").await.err()),
         alone!(w.meta_value(meta, 1, "k").await.err()),
+        alone!(w.meta_row(meta, 1).await.err()),
+        alone!(w.set_meta_row(meta, 1, "k", None).await.err()),
         alone!(w.term_in("category", 1).await.err()),
         alone!(w.term_by_slug("category", None).await.err()),
         alone!(w.term_by_name("category", "n").await.err()),
@@ -1880,6 +1919,164 @@ async fn a_deadlocked_action_runs_nothing_after() {
         .fetch_one(&mut *conn)
         .await;
     assert!(open.map_or(hyscribe_testkit::mysql(), |open: u64| open == 0));
+}
+
+/// Runs an update of two options in `write` that deadlocks with another
+/// client, who has written more, so the server rolls `write` back: the
+/// other client commits, and the update's answer is returned.
+async fn deadlock(writer: &Writer, write: &mut Write<'_>) -> Result<(), DbError> {
+    let mut other = writer.pool.begin().await.unwrap();
+    let set = "UPDATE wp_options SET option_value = 'other' WHERE option_name = ?";
+    sqlx::query("UPDATE wp_posts SET post_content = 'other'")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    // The update goes through the names in order, so it holds the first.
+    sqlx::query(set)
+        .bind("blogname")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let both = sqlx::query(
+        "UPDATE wp_options SET option_value = 'action' \
+         WHERE option_name IN ('blogdescription', 'blogname') ORDER BY option_name",
+    );
+    let (ran, ()) = tokio::join!(write.run(Table::Options, both), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sqlx::query(set)
+            .bind("blogdescription")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        other.commit().await.unwrap();
+    });
+    ran.map(drop)
+}
+
+/// A deadlock of an action's first write undid nothing: the write runs again
+/// in a new transaction, within the savepoints open, and commits.
+#[tokio::test]
+async fn a_first_write_that_deadlocks_runs_again() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&db).await;
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    // A row that is not there is not locked.
+    assert!(write.option_for_update("absent").await.unwrap().is_none());
+    write.savepoint().await.unwrap();
+    write.savepoint().await.unwrap();
+    deadlock(&writer, &mut write).await.unwrap();
+    write.update_option("date_format", b"later").await.unwrap();
+    write.release().await.unwrap();
+    write.release().await.unwrap();
+    // Nothing is committed before the action is.
+    assert_eq!(saved_option(&writer, "blogname").await, "other");
+    write.commit().await.unwrap();
+    assert_eq!(saved_option(&writer, "blogname").await, "action");
+    assert_eq!(saved_option(&writer, "date_format").await, "later");
+    fresh_saves(&db).await;
+    let mut write = writer.begin().await.unwrap();
+    write.savepoint().await.unwrap();
+    deadlock(&writer, &mut write).await.unwrap();
+    write.rollback_to().await.unwrap();
+    write.commit().await.unwrap();
+    assert_eq!(saved_option(&writer, "blogname").await, "other");
+}
+
+/// Any other error of a first write is answered as it is: a new transaction
+/// would commit the one that is open.
+#[tokio::test]
+async fn a_first_write_with_another_error_does_not_run_again() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&db).await;
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    let mut conn = writer.pool.acquire().await.unwrap();
+    for sql in [
+        "START TRANSACTION",
+        "UPDATE wp_options SET option_value = 'open' WHERE option_name = 'blogname'",
+    ] {
+        sqlx::raw_sql(sql).execute(&mut *conn).await.unwrap();
+    }
+    let twice = "INSERT INTO wp_options (option_name, option_value) VALUES ('siteurl', '')";
+    let err = super::first_write(&mut conn, sqlx::query(twice), 0).await;
+    assert!(err.unwrap_err().to_string().contains("Duplicate entry"));
+    sqlx::raw_sql("ROLLBACK").execute(&mut *conn).await.unwrap();
+    assert_ne!(saved_option(&writer, "blogname").await, "open");
+}
+
+/// An action that already wrote, or locked a row it read, lost that to the
+/// deadlock: it fails as a whole.
+#[tokio::test]
+async fn a_deadlock_after_a_write_or_a_locked_read_fails_the_action() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    for before in ["write", "option", "post"] {
+        fresh_saves(&db).await;
+        let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+        let mut write = writer.begin().await.unwrap();
+        match before {
+            "write" => {
+                write.update_option("date_format", b"kept").await.unwrap();
+            }
+            "option" => {
+                let row = write.option_for_update("date_format").await.unwrap();
+                assert!(row.is_some());
+            }
+            _ => {
+                // The other client writes every post, so it would wait for this one.
+                write.post_for_update(9999).await.unwrap();
+                assert!(!write.held);
+                write.post_for_update(1).await.unwrap().unwrap();
+                assert!(write.held);
+                continue;
+            }
+        }
+        let err = deadlock(&writer, &mut write).await.unwrap_err();
+        assert!(err.to_string().contains("Deadlock found"), "{err}");
+        assert!(write.commit().await.is_err());
+        assert_eq!(saved_option(&writer, "date_format").await, "F j, Y");
+        assert_eq!(saved_option(&writer, "blogname").await, "other");
+    }
+}
+
+/// Two actions adding one option while a third, which added it, is undone:
+/// both add it, though the server deadlocks them over the gap it leaves.
+#[tokio::test]
+async fn actions_adding_an_option_another_took_back_both_succeed() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&db).await;
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    for round in 0..5 {
+        let name = format!("deadlock_{round}");
+        let mut undone = writer.begin().await.unwrap();
+        undone.add_option(&name, b"undone", "auto").await.unwrap();
+        let add = async |value: &'static [u8]| {
+            let mut write = writer.begin().await.unwrap();
+            write.add_option(&name, value, "auto").await.unwrap();
+            write.commit().await.unwrap();
+        };
+        tokio::join!(add(b"one"), add(b"two"), async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            undone.rollback().await;
+        });
+        let saved = saved_option(&writer, &name).await;
+        assert!(["one", "two"].contains(&saved.as_str()), "{saved}");
+    }
 }
 
 /// An option another client (PHP WordPress) changes and commits
@@ -2291,7 +2488,7 @@ fn a_statement_marked_with_another_table_fails() {
 }
 
 /// A site of its own, its cache on, and a count of what it was told.
-fn told_site() -> (Arc<crate::cache::Site>, Arc<std::sync::Mutex<usize>>) {
+pub(crate) fn told_site() -> (Arc<crate::cache::Site>, Arc<std::sync::Mutex<usize>>) {
     use crate::cache::{Settings, Site};
     let site = Arc::new(Site::new(Settings {
         on: true,
@@ -2806,8 +3003,8 @@ async fn a_searched_column_holds_what_its_type_keeps() {
                  WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?";
     for column in SEARCH_COLUMNS {
         let kind: String = sqlx::query_scalar(types)
-            .bind(format!("wp_{}", column.table.name()))
-            .bind(column.column)
+            .bind(format!("wp_{}", column.table))
+            .bind(column.column.as_ref())
             .fetch_one(write.tx.conn())
             .await
             .unwrap();
@@ -2889,6 +3086,84 @@ async fn the_search_replace_statements_read_and_write_each_column() {
     assert_eq!(many.len(), 1);
     write.fail_after(0);
     assert!(write.rows_holding(title, welcome, 0, 10).await.is_err());
+}
+
+/// A plugin's table is read by the names the database lists, whatever they
+/// hold, and one that cannot be gone through row by row is refused.
+#[tokio::test]
+async fn a_plugin_s_table_is_searched_by_its_schema() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&config).await;
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    let run = async |sql: &str| {
+        let sql = sqlx::AssertSqlSafe(sql.to_string());
+        sqlx::raw_sql(sql).execute(&writer.pool).await.unwrap();
+    };
+    let dropped = "DROP TABLE IF EXISTS wp_hs_own, wp_hs_pair, wp_hs_word, wp_hs_flat, wp_hs_below";
+    run("DROP VIEW IF EXISTS wp_hs_view").await;
+    run(dropped).await;
+    for sql in [
+        "CREATE TABLE wp_hs_own (`id``s` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, \
+         `a ``note` VARCHAR(20), small TINYTEXT, body MEDIUMTEXT, code CHAR(20), raw BLOB, \
+         n INT, shout VARCHAR(40) GENERATED ALWAYS AS (UPPER(small)) STORED) \
+         ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "INSERT INTO wp_hs_own (`a ``note`, small, body) VALUES \
+         ('http://old.test', 'none', NULL), ('x', 'http://old.test', 'http://old.test')",
+        "CREATE TABLE wp_hs_pair (a INT NOT NULL, b INT NOT NULL, c TEXT, PRIMARY KEY (a, b))",
+        "CREATE TABLE wp_hs_word (a VARCHAR(20) NOT NULL PRIMARY KEY, c TEXT)",
+        "CREATE TABLE wp_hs_flat (a INT NOT NULL PRIMARY KEY, c TEXT) ENGINE=MyISAM",
+        "CREATE TABLE wp_hs_below (a INT NOT NULL PRIMARY KEY, c TEXT)",
+        "INSERT INTO wp_hs_below VALUES (0, 'http://old.test'), (1, 'http://old.test')",
+        "CREATE VIEW wp_hs_view AS SELECT small FROM wp_hs_own",
+    ] {
+        run(sql).await;
+    }
+    let mut write = writer.begin().await.unwrap();
+    let columns = write.plugin_columns("hs_own").await.unwrap();
+    let names: Vec<&str> = columns.iter().map(|c| c.column.as_ref()).collect();
+    assert_eq!(names, ["a `note", "small", "body"]);
+    for (column, most) in columns.iter().zip([20, 255, 16_777_215]) {
+        assert!(!column.identity);
+        assert_eq!(column.table, "hs_own");
+        assert!(column.holds(&vec![b'a'; most]), "{most}");
+        assert!(!column.holds(&vec![b'a'; most + 1]), "{most}");
+    }
+    assert!(columns[0].holds("\u{e9}".repeat(20).as_bytes()));
+    assert!(!columns[1].holds("\u{e9}".repeat(200).as_bytes()));
+    let old = ("http://old.test", "http://old.test");
+    for (column, id) in columns.iter().zip([1, 2, 2]) {
+        let rows = write.rows_holding(column, old, 0, 10).await.unwrap();
+        assert_eq!(rows, [(id, b"http://old.test".to_vec())]);
+        assert_eq!(write.set_column(column, id, b"new").await.unwrap(), 1);
+        let rows = write.rows_holding(column, ("new", "new"), 0, 10).await;
+        assert_eq!(rows.unwrap(), [(id, b"new".to_vec())]);
+    }
+    for (name, why) in [
+        ("hs_none", "is not a table of this site"),
+        ("hs_pair", "has no primary key of one integer column"),
+        ("hs_word", "has no primary key of one integer column"),
+        ("hs_view", "has no primary key of one integer column"),
+        ("hs_flat", "uses an engine that cannot roll back"),
+        ("hs_below", "has a row whose key is below 1"),
+    ] {
+        let refused = write.plugin_columns(name).await.unwrap_err();
+        assert!(
+            refused.0.starts_with(&format!("wp_{name} {why}")),
+            "{refused}"
+        );
+    }
+    drop(write);
+    for left in 0..2 {
+        let mut write = writer.begin().await.unwrap();
+        write.fail_after(left);
+        assert!(write.plugin_columns("hs_own").await.is_err(), "{left}");
+    }
+    run("DROP VIEW wp_hs_view").await;
+    run(dropped).await;
 }
 
 /// Comments of every type and status, as `reference/comment-types/golden.sh`

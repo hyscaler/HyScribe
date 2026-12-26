@@ -106,6 +106,25 @@ view-saves-gone	saves-gone	administrator	widgets.php	-	-	-
 view-saves-mods	saves-mods	administrator	widgets.php	-	-	-
 view-saves-bare	saves-bare	administrator	widgets.php	-	-	-
 view-form	saves-gone	administrator	widgets.php?editwidget=block-2&sidebar=old-sidebar&key=0	-	-	-
+# admin-ajax.php: update-widget, of the Customizer, which stores nothing
+customize-archives	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&id_base=archives&widget-archives%5B2%5D%5Btitle%5D=New+%22posts%22+%3Cb%3E&widget-archives%5B2%5D%5Bcount%5D=on	update-widget	nonce
+customize-text	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=text-2&widget-text%5B2%5D%5Btitle%5D=Txt&widget-text%5B2%5D%5Btext%5D=%3Cp%3ENew%3C%2Fp%3E%3Cscript%3Ex%3C%2Fscript%3E&widget-text%5B2%5D%5Bfilter%5D=on&widget-text%5B2%5D%5Bvisual%5D=on	update-widget	nonce
+customize-block	-	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=block-2&widget-block%5B2%5D%5Bcontent%5D=%3C%21--+wp%3Aparagraph+--%3E%3Cp%3Ex%3C%2Fp%3E%3C%21--+%2Fwp%3Aparagraph+--%3E	update-widget	nonce
+customize-new	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=search-9&widget-search%5B9%5D%5Btitle%5D=Find	update-widget	nonce
+customize-signed	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&sanitized_widget_setting=%7B%22encoded_serialized_instance%22%3A%22YTozOntzOjU6InRpdGxlIjtzOjQ6IlNlbnQiO3M6NToiY291bnQiO2I6MTtzOjg6ImRyb3Bkb3duIjtiOjA7fQ%3D%3D%22%2C%22title%22%3A%22%22%2C%22is_widget_customizer_js_value%22%3Atrue%2C%22instance_hash_key%22%3A%22b3121de5341ee629aa8f74f72f69918e%22%7D	update-widget	nonce
+customize-signed-new	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-7&sanitized_widget_setting=%7B%22encoded_serialized_instance%22%3A%22YTozOntzOjU6InRpdGxlIjtzOjQ6IlNlbnQiO3M6NToiY291bnQiO2I6MTtzOjg6ImRyb3Bkb3duIjtiOjA7fQ%3D%3D%22%2C%22title%22%3A%22%22%2C%22is_widget_customizer_js_value%22%3Atrue%2C%22instance_hash_key%22%3A%22b3121de5341ee629aa8f74f72f69918e%22%7D	update-widget	nonce
+customize-bad-hash	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&sanitized_widget_setting=%7B%22encoded_serialized_instance%22%3A%22YTozOntzOjU6InRpdGxlIjtzOjQ6IlNlbnQiO3M6NToiY291bnQiO2I6MTtzOjg6ImRyb3Bkb3duIjtiOjA7fQ%3D%3D%22%2C%22title%22%3A%22%22%2C%22is_widget_customizer_js_value%22%3Atrue%2C%22instance_hash_key%22%3A%225f0ebf938792c37a88e0f64043d646c9%22%7D	update-widget	nonce
+customize-malformed	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&sanitized_widget_setting=%7B	update-widget	nonce
+customize-emptied	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&sanitized_widget_setting=%5B%5D	update-widget	nonce
+customize-no-fields	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=calendar-2&widget-calendar=	update-widget	nonce
+customize-no-instance	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&widget_number=2	update-widget	nonce
+customize-other-number	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&widget-archives%5B5%5D%5Btitle%5D=Elsewhere	update-widget	nonce
+customize-template	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=archives-2&widget-archives%5B__i__%5D%5Btitle%5D=x	update-widget	nonce
+customize-nav_menu	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=nav_menu-2&widget-nav_menu%5B2%5D%5Btitle%5D=M&widget-nav_menu%5B2%5D%5Bnav_menu%5D=3	update-widget	nonce
+customize-rss	w84all	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=rss-3&widget-rss%5B3%5D%5Burl%5D=http%3A%2F%2Fnowhere.invalid%2Ffeed&widget-rss%5B3%5D%5Bitems%5D=7	update-widget	nonce
+customize-no-id	-	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=	update-widget	nonce
+customize-bad-nonce	-	administrator	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=block-2	save-sidebar-widgets	nonce
+customize-editor	-	editor	admin-ajax.php	action=update-widget&wp_customize=on&widget-id=block-2	update-widget	nonce
 # The links of the accessibility mode
 access-on	-	administrator	widgets.php?widgets-access=on	-	widgets-access	_wpnonce
 access-off	-	administrator	widgets.php?widgets-access=off	-	widgets-access	_wpnonce

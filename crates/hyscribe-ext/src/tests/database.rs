@@ -378,6 +378,12 @@ fn database_time_counts_in_the_budget() -> Result<(), Fault> {
         let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
         assert_eq!(faults, [Fault::Timeout], "{asked}");
     }
+    // What the host waited for beside the statement is not the call's.
+    let site = TestSite::new();
+    site.set_option("ext_sql", "far");
+    let request = loaded.request(&site);
+    assert_ne!(sql(&request, query, &[]), query);
+    assert!(request.reports().is_empty());
     Ok(())
 }
 
@@ -760,6 +766,7 @@ fn public_files_follow_the_grant_and_the_site() -> Result<(), Fault> {
     let (answered, logged) = asked(Grants {
         upload_write: Default::default(),
         upload_sideload: false,
+        upload_contents: false,
         ..grants()
     })?;
     assert_eq!(answered.matches("Denied").count(), 5, "{answered}");
@@ -1077,6 +1084,48 @@ fn a_transaction_is_ended_once() -> Result<(), Fault> {
     sql(&request, "transaction", &[text("left")]);
     let again = sql(&request, "transaction", &[text("keep")]);
     assert_eq!(again, "Ok(Begun::Transaction)");
+    Ok(())
+}
+
+/// Past its page's time an extension is stopped at its next host call,
+/// whichever it is, and its open transaction is rolled back: nothing it
+/// reads is answered by default and nothing it writes is kept. The stop is
+/// the page's, so it counts as no fault.
+#[test]
+fn an_extension_stops_with_its_page() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let cases: [(&'static str, &str, &[&str]); 6] = [
+        ("", "transaction", &[]),
+        (
+            "begin",
+            "transaction",
+            &["begin ext", "rollback Transaction"],
+        ),
+        (
+            "statement",
+            "transaction",
+            &["begin ext", "statement", "rollback Transaction"],
+        ),
+        ("", "ext_mail", &[]),
+        ("", "ext_options", &[]),
+        ("", "ext_db", &[]),
+    ];
+    for (over, hook, ran) in cases {
+        let site = TestSite::new();
+        *held(&site.over_after) = Some(over);
+        let request = loaded.request(&site);
+        match hook {
+            "transaction" => drop(sql(&request, hook, &[text("keep")])),
+            _ => assert_eq!(request.filter(hook, text("kept"), &[]), text("kept")),
+        }
+        assert_eq!(steps(&site), ran, "{over} {hook}");
+        assert_eq!(site.option("ext"), None, "{over} {hook}");
+        // It is not run again for the page.
+        assert_eq!(request.filter("ext_echo", text("kept"), &[]), text("kept"));
+        let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+        assert_eq!(faults, [Fault::Stalled], "{over} {hook}");
+    }
+    assert_eq!(loaded.record(0), Some(Record::default()));
     Ok(())
 }
 

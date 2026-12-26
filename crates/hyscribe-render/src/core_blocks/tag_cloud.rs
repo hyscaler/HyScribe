@@ -6,10 +6,13 @@
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_phpser::{Value, absint, float_to_string, string_to_float, strnatcasecmp};
 
+use hyscribe_model::Term;
+
 use super::{Block, Context, number_format};
 use crate::categories::keep_used;
 use crate::permalinks::term_link;
 use crate::post::post_format_string;
+use crate::site::Site;
 
 /// The taxonomies WordPress registers, with their plural labels.
 pub(crate) const TAXONOMIES: [(&str, &str); 8] = [
@@ -71,27 +74,59 @@ pub(crate) fn wp_tag_cloud(
     let unit = font_unit(smallest);
     let smallest = string_to_float(smallest);
     let largest = string_to_float(largest);
-    let mut tags = if taxonomy == "category" {
-        // A tree's query is not limited: empty terms with a used one below
-        // stay, then the most used are kept.
-        let all = context.site.taxonomy_terms(taxonomy);
-        let mut used = all.clone();
-        keep_used(&all, &mut used);
-        used.sort_by_key(|term| std::cmp::Reverse(term.count));
-        used.truncate(usize::try_from(number).unwrap_or(usize::MAX));
-        used
-    } else {
-        context.site.cloud_terms(taxonomy, number)
-    };
-    if tags.is_empty() {
-        return Vec::new();
-    }
+    let mut tags = used_terms(context.site, (taxonomy, taxonomy == "category"), number);
     // _post_format_get_terms(): a format's name is its label.
     if taxonomy == "post_format" {
         for term in &mut tags {
             term.name = post_format_string(&term.slug).as_bytes().to_vec();
         }
     }
+    let link = |term: &Term| esc_url(&term_link(context.site, taxonomy, term));
+    generated(tags, (smallest, largest, &unit), show_count, &link).join(&b'\n')
+}
+
+/// `get_terms()` by use, the most used first: the `number` first terms of a
+/// taxonomy, given with whether it is hierarchical, that some post has.
+fn used_terms(site: &dyn Site, (taxonomy, hierarchical): (&str, bool), number: u64) -> Vec<Term> {
+    if !hierarchical {
+        return site.cloud_terms(taxonomy, number);
+    }
+    // A tree's query is not limited: empty terms with a used one below
+    // stay, then the most used are kept.
+    let all = site.taxonomy_terms(taxonomy);
+    let mut used = all.clone();
+    keep_used(&all, &mut used);
+    used.sort_by_key(|term| std::cmp::Reverse(term.count));
+    used.truncate(usize::try_from(number).unwrap_or(usize::MAX));
+    used
+}
+
+/// The list `wp_ajax_get_tagcloud()` answers: the 45 most used terms of the
+/// taxonomy, given with whether it is hierarchical, as buttons; empty
+/// without any.
+pub fn tag_buttons(site: &dyn Site, taxonomy: (&str, bool)) -> Vec<u8> {
+    let tags = used_terms(site, taxonomy, 45);
+    if tags.is_empty() {
+        return Vec::new();
+    }
+    let links = generated(tags, (8.0, 22.0, "pt"), false, &|_| b"#".to_vec());
+    let links = links.join(&b"</li>\n\t<li>"[..]);
+    [
+        &b"<ul class='wp-tag-cloud' role='list'>\n\t<li>"[..],
+        &links,
+        b"</li>\n</ul>\n",
+    ]
+    .concat()
+}
+
+/// `wp_generate_tag_cloud()`'s links of `tags` in an array, by name, sized
+/// in `unit` from `smallest` to `largest`; a link to `#` is a button.
+fn generated(
+    mut tags: Vec<Term>,
+    (smallest, largest, unit): (f64, f64, &str),
+    show_count: bool,
+    link: &dyn Fn(&Term) -> Vec<u8>,
+) -> Vec<Vec<u8>> {
     // A stable sort by name, as uasort() keeps ties in order.
     tags.sort_by(|a, b| strnatcasecmp(&a.name, &b.name));
     let scaled: Vec<i64> = tags.iter().map(|term| scale(term.count)).collect();
@@ -101,8 +136,7 @@ pub(crate) fn wp_tag_cloud(
     let font_spread = largest - smallest;
     let font_spread = if font_spread < 0.0 { 1.0 } else { font_spread };
     let step = font_spread / spread as f64;
-    let links: Vec<Vec<u8>> = tags
-        .iter()
+    tags.iter()
         .zip(&scaled)
         .enumerate()
         .map(|(position, (term, &scaled))| {
@@ -116,13 +150,19 @@ pub(crate) fn wp_tag_cloud(
             } else {
                 String::new()
             };
+            let url = link(term);
+            let role = if url == b"#" {
+                " role=\"button\""
+            } else {
+                ""
+            };
             // The aria-label always shows: wp_generate_tag_cloud() compares
             // the float font spread with the integer 0.
             [
                 &b"<a href=\""[..],
-                &esc_url(&term_link(context.site, taxonomy, term)),
+                &url,
                 format!(
-                    "\" class=\"tag-cloud-link tag-link-{} tag-link-position-{}\" style=\"font-size: {};\" aria-label=\"{} ({})\">",
+                    "\"{role} class=\"tag-cloud-link tag-link-{} tag-link-position-{}\" style=\"font-size: {};\" aria-label=\"{} ({})\">",
                     term.id,
                     position + 1,
                     esc_attr(size.as_bytes()),
@@ -136,8 +176,7 @@ pub(crate) fn wp_tag_cloud(
             ]
             .concat()
         })
-        .collect();
-    links.join(&b'\n')
+        .collect()
 }
 
 /// The unit of the smallest font size, as `/^[0-9.]+(?P<unit>[a-z%]+)$/i`

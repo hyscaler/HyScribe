@@ -24,9 +24,10 @@ use hyscribe_db::{DbError, Write};
 use hyscribe_kses::url_host;
 use hyscribe_model::Term;
 
-use super::{Admin, HTML, JSON, ajax_text};
+use super::{Admin, HTML, JSON, XML, ajax_text};
 use crate::redirect::wp_validate_redirect;
 
+pub(crate) mod classic;
 mod comments;
 pub(super) mod customize;
 pub(super) mod dashboard;
@@ -46,7 +47,7 @@ mod user_edit;
 
 pub(super) use user_edit::destroy_sessions;
 mod users;
-pub(super) mod widgets;
+pub(crate) mod widgets;
 
 /// Why an action keeps nothing it wrote.
 pub(super) enum Stop<T = Answer> {
@@ -82,6 +83,8 @@ pub(crate) trait Acting: ActionSite {
     fn user_can(&self, user: u64, cap: &str) -> bool;
     /// `wp_create_nonce( $action )` for the current user.
     fn create_nonce(&self, action: &str) -> String;
+    /// The UUID of the changeset the Customizer adopts where none is named.
+    fn adopted_changeset(&self) -> Option<String>;
     /// The extensions' request and the active theme's state, where the site
     /// has extensions.
     fn running(&self) -> Option<&crate::extensions::Running> {
@@ -131,6 +134,10 @@ pub(crate) trait Acting: ActionSite {
     fn account_made(&self, id: &str);
     /// The extensions whose accounts the action made, forgotten after.
     fn made_accounts(&self) -> Vec<String>;
+    /// `wp_hash( $data )`, none where the site has no salt.
+    fn wp_hash(&self, _: &[u8]) -> Option<String> {
+        None
+    }
     /// The names of the image sizes themes and extensions added.
     fn added_image_names(&self) -> Vec<String>;
     /// The image sizes themes and extensions added.
@@ -142,6 +149,15 @@ pub(crate) trait Acting: ActionSite {
     fn page_template_slugs(&self, _post_type: &str) -> Option<Vec<Vec<u8>>> {
         None
     }
+    /// `set_post_thumbnail()` of a post of `post_type` with `image`, or -1
+    /// for none: the image to keep, 0 to remove the one it has, or `None`
+    /// where neither changes.
+    fn thumbnail(&self, post_type: &str, image: i64) -> Option<u64>;
+    /// `get_preview_post_link( $id, $args )` of a post of a type visitors
+    /// may view.
+    fn preview_url(&self, id: u64, args: &[(&str, String)]) -> Option<String>;
+    /// `get_attachment_link( $id )`.
+    fn attachment_page(&self, id: u64) -> Vec<u8>;
     /// The active theme's name.
     fn theme_name(&self) -> String;
     /// The menu locations the request's active theme registered, each with
@@ -152,9 +168,7 @@ pub(crate) trait Acting: ActionSite {
         Vec::new()
     }
     /// The taxonomies the extensions registered.
-    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
-        Vec::new()
-    }
+    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen>;
     /// The post types the extensions registered, with their taxonomies and
     /// the post statuses registered, as their posts' writes read them.
     fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType>;
@@ -166,6 +180,8 @@ pub(crate) trait Acting: ActionSite {
         instance: Option<(&str, &Value)>,
         agent: &[u8],
     ) -> Option<String>;
+    /// [`Acting::widget_form`] of an instance as the Customizer shows it.
+    fn customizer_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String>;
     /// The link of the feed at `url`, or the error of its fetch.
     fn feed_link(&self, url: &[u8]) -> Result<Vec<u8>, Vec<u8>>;
 }
@@ -178,6 +194,9 @@ pub(super) trait Mailed {
 }
 
 impl Acting for Admin<'_> {
+    fn adopted_changeset(&self) -> Option<String> {
+        crate::admin::customize::env::Changesets::adoptable_changeset(self)
+    }
     fn running(&self) -> Option<&crate::extensions::Running> {
         self.site.running.as_ref()
     }
@@ -189,6 +208,9 @@ impl Acting for Admin<'_> {
     }
     fn admin_url(&self, path: &str) -> String {
         hyscribe_admin::assets::Urls::admin_url(self, path)
+    }
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        hyscribe_render::site::Site::wp_hash(&self.reads.reads, data)
     }
     fn added_image_names(&self) -> Vec<String> {
         let added = self.site.added_image_sizes();
@@ -229,6 +251,12 @@ impl Acting for Admin<'_> {
         };
         hyscribe_admin::widgets::saved_form(self, base, instance, &browser)
     }
+    fn customizer_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String> {
+        let form = self.widget_form(base, Some(shown), agent)?;
+        Some(hyscribe_admin::widgets::form_in_customizer(
+            self, base, shown.1, form,
+        ))
+    }
     fn feed_link(&self, url: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
         hyscribe_render::feed_link(&self.reads.reads, url, self.reads.now)
     }
@@ -240,6 +268,46 @@ impl Acting for Admin<'_> {
                 .map(|(slug, _)| slug.into_bytes())
                 .collect(),
         )
+    }
+    fn thumbnail(&self, post_type: &str, image: i64) -> Option<u64> {
+        use hyscribe_admin::classic::ClassicSite;
+        let own = hyscribe_admin::menu::MenuUser::own_types(self);
+        let own = own.iter().find(|own| own.name == post_type)?;
+        if !own.supports("thumbnail") || !self.featured_images(post_type) {
+            return None;
+        }
+        if image == -1 {
+            return Some(0);
+        }
+        let image = image.unsigned_abs();
+        PostsSite::post(self, image)?;
+        let shown = hyscribe_render::attachment::image_downsize;
+        let shown = shown(&self.reads.reads, image, "thumbnail").is_some();
+        Some(if shown { image } else { 0 })
+    }
+    fn preview_url(&self, id: u64, args: &[(&str, String)]) -> Option<String> {
+        let post = PostsSite::post(self, id)?;
+        let own = hyscribe_admin::menu::MenuUser::own_types(self);
+        own.iter()
+            .find(|own| own.name == post.post_type && own.viewable)?;
+        let args: Vec<_> = args
+            .iter()
+            .map(|(name, value)| (name.as_bytes(), Some(value.as_bytes())))
+            .collect();
+        let link = self.permalink(&post);
+        let link = hyscribe_admin::posts::preview_link(self, &link, &args);
+        Some(text(&link))
+    }
+    fn attachment_page(&self, id: u64) -> Vec<u8> {
+        let can_read =
+            |id: u64| self.current_user_can("read_post", &[Value::Int(id.cast_signed())]);
+        match PostsSite::post(self, id) {
+            Some(post) => {
+                let link = hyscribe_render::attachment::attachment_link;
+                link(&self.reads.reads, &post, false, &can_read)
+            }
+            None => format!("{}/", self.site.home).into_bytes(),
+        }
     }
     fn constants(&self) -> Constants {
         self.site.constants
@@ -333,6 +401,10 @@ pub(super) enum Ajax {
     CommentRow(comments::Row),
     /// Quick Edit's answer: the posts list's row of the post saved.
     PostRow(u64),
+    /// The custom field `wp_ajax_add_meta()` saved.
+    Field(classic::Field),
+    /// `_wp_ajax_add_hierarchical_term()`'s answer.
+    TermsAdded(terms::AddedTerms),
     /// The items `wp_ajax_add_menu_item()` saved, as the menu edits them.
     MenuItems(Vec<u64>),
     /// `wp_send_json_success( wp_prepare_attachment_for_js( $id ) )`.
@@ -355,6 +427,8 @@ pub(super) fn handler(screen: &str, action: &[u8]) -> Option<Handler> {
         (_, b"screen-options") => Some(screen::options),
         ("users", b"promote") => Some(users::promote),
         ("post", b"editpost") => Some(posts::editpost),
+        ("post", b"preview") => Some(classic::preview),
+        ("post", b"get-post-lock") => Some(classic::take_lock),
         ("post", b"trash") => Some(posts::trash),
         ("post", b"untrash") => Some(posts::untrash),
         ("post", b"delete") => Some(posts::delete),
@@ -408,6 +482,9 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"meta-box-reordering" => Some(screen::meta_box_reordering),
         b"add-menu-item" => Some(nav_menus::ajax_add),
         b"menu-locations-save" => Some(nav_menus::ajax_locations),
+        b"add-meta" => Some(classic::ajax_add_field),
+        b"delete-meta" => Some(classic::ajax_delete_field),
+        name if name.starts_with(b"add-") => Some(terms::ajax_add_terms),
         b"heartbeat" => Some(heartbeat::heartbeat),
         b"save-attachment" => Some(media::save_attachment),
         b"save-attachment-compat" => Some(media::save_attachment_compat),
@@ -418,7 +495,9 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"dashboard-widgets" => Some(dashboard::primary_widget),
         b"get-community-events" => Some(dashboard::community_events),
         b"customize_save" => Some(customize::save),
+        b"customize-nav-menus-insert-auto-draft" => Some(customize::create_post),
         b"save-widget" => Some(widgets::save),
+        b"update-widget" => Some(widgets::customize),
         b"widgets-order" => Some(widgets::order),
         b"delete-inactive-widgets" => Some(widgets::delete_inactive),
         _ => None,
@@ -433,7 +512,6 @@ fn referer(asked: &Asked) -> Option<Vec<u8>> {
 
 /// The response of an Ajax action's `answer`, its rows read once committed.
 pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Response {
-    const XML: &str = "text/xml; charset=UTF-8";
     // The rows' edit links come back to `wp_get_referer()`, empty when false.
     let referer = || String::from_utf8_lossy(&referer(asked).unwrap_or_default()).into_owned();
     let (kind, body) = match answer {
@@ -444,6 +522,8 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
         Ajax::TermAdded(taxonomy, added) => (XML, term_added(admin, &taxonomy, &added, &referer())),
         Ajax::CommentRow(row) => (XML, row.sent(admin, asked)),
         Ajax::PostRow(id) => (HTML, post_row(admin, asked, id)),
+        Ajax::Field(field) => (XML, field.sent(admin)),
+        Ajax::TermsAdded(added) => (XML, added.sent(admin)),
         Ajax::ImageEditor(id, message) => return image_editor_served(admin, id, message),
         Ajax::ImageSaved(saved) => return image_saved_served(admin, saved),
         Ajax::MenuItems(ids) => {

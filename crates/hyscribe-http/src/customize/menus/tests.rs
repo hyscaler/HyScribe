@@ -24,6 +24,9 @@ impl Reads for Stub {
     fn attachment(&self, _: u64) -> Option<Attachment> {
         None
     }
+    fn created_post(&self, id: u64) -> bool {
+        id != 5
+    }
 }
 
 fn json(text: &str) -> Value {
@@ -77,10 +80,32 @@ fn a_location_needs_a_theme_with_menus() {
     assert!(Menus::Location.supported(&with) && !Menus::Location.supported(&without));
     assert!(Menus::Menu(1).supported(&without) && Menus::Item(1).supported(&without));
     assert_eq!(sanitized(Menus::Location, "\"12abc\""), json("\"12abc\""));
-    assert_eq!(Menus::Location.callback(json("\" 12abc\"")), Value::Int(12));
-    assert_eq!(Menus::Menu(1).callback(json("\"12\"")), json("\"12\""));
-    let null = Menus::Location.sanitize(&with, &Value::Null);
-    assert_eq!(null, Sanitized::Null);
+    assert_eq!(
+        Menus::Location.callback(&with, json("\" 12abc\"")),
+        Value::Int(12)
+    );
+    assert_eq!(
+        Menus::Menu(1).callback(&with, json("\"12\"")),
+        json("\"12\"")
+    );
+    for menus in [Menus::Location, Menus::Created] {
+        let null = menus.sanitize(&with, &Value::Null);
+        assert_eq!(null, Sanitized::Null);
+    }
+}
+
+/// The created posts are the IDs of posts the user may publish.
+#[test]
+fn created_posts_are_drafts_of_the_user() {
+    assert_eq!(
+        find(CREATED, None).map(|found| matches!(found, Lookup::Known(_))),
+        Some(true)
+    );
+    assert_eq!(Menus::Created.kind(), "option");
+    let given = json(r#"["3","x",5,0,3,7]"#);
+    assert_eq!(sanitized(Menus::Created, r#"["3"]"#), json(r#"["3"]"#));
+    let kept = Menus::Created.callback(&Stub(true), given);
+    assert_eq!(kept, json("[3,7]"));
 }
 
 #[test]
@@ -115,9 +140,28 @@ fn an_item_is_sanitized() {
         "attr_title":"t","description":"d","classes":"a b","xfn":"c d","status":"draft",
         "original_title":"o","nav_menu_term_id":-9,"_invalid":true}"#;
     assert_eq!(sanitized(item, given), json(kept));
+    // A status that is given as publish stays publish.
+    let published = sanitized(item, r#"{"status":"publish"}"#);
+    assert_eq!(published.get_str("status"), Some(&json("\"publish\"")));
     let refused = item.sanitize(&Stub(true), &json(r#"{"url":"javascript:x"}"#));
     let problem = ("invalid_url".into(), "Invalid URL.".into());
     assert_eq!(refused, Sanitized::Invalid(vec![problem]));
     assert_eq!(sanitized(item, "false"), Value::Bool(false));
     assert_eq!(item.sanitize(&Stub(true), &json("1")), Sanitized::Null);
+}
+
+#[test]
+fn a_published_item_stays_published() {
+    let status = |given: &str| {
+        let item = sanitized(Menus::Item(1), given);
+        item.get_str("status").cloned()
+    };
+    assert_eq!(status(r#"{"status":"publish"}"#), Some(json("\"publish\"")));
+    assert_eq!(status(r#"{"status":"draft"}"#), Some(json("\"draft\"")));
+}
+
+/// A site that does not say otherwise has no classic theme.
+#[test]
+fn a_site_has_no_classic_theme_unasked() {
+    assert!(!Stub(true).classic_theme());
 }

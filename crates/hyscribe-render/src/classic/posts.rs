@@ -16,8 +16,8 @@ use hyscribe_phpser::{Key, Value, decode};
 
 use super::tags::image_size;
 use super::{Classic, Scope, Unserved};
-use crate::attachment::{attachment_is_image, image_src, post_status, post_thumbnail_id};
-use crate::content::{get_the_content, wp_link_pages};
+use crate::attachment::{attachment_is_image, image_src, metadata, post_status, post_thumbnail_id};
+use crate::content::{get_the_content, password_form, wp_link_pages};
 use crate::core_blocks::{adjacent_post, adjacent_post_link, taxonomy_exists};
 use crate::formatting::{contains, explode};
 use crate::permalinks::permalink;
@@ -198,6 +198,12 @@ impl Classic {
         name: &str,
         args: &[Value],
     ) -> Result<Option<bool>, Unserved> {
+        if name == "has_block" {
+            return self.has_block(scope, args).map(Some);
+        }
+        if name == "post_password_required" && args.len() <= 1 {
+            return self.password_required(scope, args.first()).map(Some);
+        }
         if args.len() > 1
             || ![
                 "has_post_thumbnail",
@@ -238,6 +244,38 @@ impl Classic {
                 apply_filters("is_sticky", sticky, &[&id])
             }
         }))
+    }
+
+    /// `has_block( $block_name, $post )`: the opening of the block in a text,
+    /// or in a post's own.
+    fn has_block(&self, scope: &Scope<'_>, args: &[Value]) -> Result<bool, Unserved> {
+        let ([Value::String(name)] | [Value::String(name), _]) = args else {
+            return Err(Unserved);
+        };
+        let content = match args.get(1) {
+            Some(Value::String(content)) => content.clone(),
+            post => self.named_post(scope, post)?.unwrap_or_default().content,
+        };
+        let name = match contains(name, b"/") {
+            true => name.clone(),
+            false => [&b"core/"[..], name].concat(),
+        };
+        let opens = |name: &[u8]| contains(&content, &[b"<!-- wp:", name, b" "].concat());
+        Ok(opens(&name) || name.strip_prefix(b"core/").is_some_and(opens))
+    }
+
+    /// `post_password_required( $post )`. A post this visitor may not see is
+    /// not served, so nothing tells it from a missing one.
+    fn password_required(
+        &self,
+        scope: &Scope<'_>,
+        given: Option<&Value>,
+    ) -> Result<bool, Unserved> {
+        if given.is_none_or(Value::is_empty) && self.post(scope.request).is_none() {
+            return Ok(false);
+        }
+        let post = self.named_post(scope, given)?.ok_or(Unserved)?;
+        Ok(self.asks(scope, &post))
     }
 
     /// The tags that answer a value of a post.
@@ -337,6 +375,29 @@ impl Classic {
                 let id = post.map_or(0, |post| self.thumbnail_id(scope, &post));
                 let caption = site.post(id).filter(|post| post.post_type == "attachment");
                 string(caption.map(|post| post.excerpt).unwrap_or_default())
+            }
+            ("get_the_password_form", 0..=1) => {
+                let post = self.named_post(scope, one(0))?.ok_or(Unserved)?;
+                string(password_form(&self.renderer(scope, &post), &post))
+            }
+            ("wp_get_attachment_caption", 0..=1) => match self.named_post(scope, one(0))? {
+                Some(post) if post.post_type == "attachment" => {
+                    let id = post.id as i64;
+                    string(apply_filters(name, post.excerpt, &[&id]))
+                }
+                _ => Value::Bool(false),
+            },
+            ("wp_get_post_parent_id", 0..=1) => match self.named_post(scope, one(0))? {
+                Some(post) => Value::Int(post.parent as i64),
+                None => Value::Bool(false),
+            },
+            ("wp_get_attachment_metadata", 0..=1) => {
+                let post = self.named_post(scope, one(0))?;
+                let stored = post.and_then(|post| metadata(site, post.id));
+                match stored {
+                    Some(Value::Array(fields)) if !fields.is_empty() => Value::Array(fields),
+                    _ => Value::Bool(false),
+                }
             }
             ("get_post_class", 0..=2) => {
                 let post = self.named_post(scope, one(1))?;

@@ -953,6 +953,49 @@ fn the_cron_hooks_are_the_active_extensions_actions() {
     );
 }
 
+/// An extension loads and runs without a hook an update added that waits:
+/// what it registers on it is left out, and nothing is reported.
+#[test]
+fn a_hook_an_update_added_is_left_out_until_approved() {
+    let (_dir, folder, runtime) = installed();
+    approve(&runtime);
+    let record = folder.join(decisions::FILE);
+    let decided = std::fs::read_to_string(&record).unwrap();
+    let wait = |hooks: &[&str]| {
+        let lines = hooks
+            .iter()
+            .map(|hook| format!("pending hooks.added-{hook}\n"));
+        std::fs::write(&record, decided.clone() + &lines.collect::<String>()).unwrap();
+    };
+    let active = files(&[FILE]);
+    let heard = || {
+        let (request, reports) = runtime.request(&active, None, site());
+        assert_eq!(reports, Vec::new());
+        request.unwrap().attached("the_content")
+    };
+    wait(&["filter:the_content"]);
+    assert!(!heard());
+    // The guest's `init` checks what scheduling this event answers it, so no
+    // request runs while its hook waits.
+    wait(&["action:ext_event", "filter:the_content"]);
+    assert!(!runtime.cron_hooks(&active).answers("ext_event"));
+    let approve = [
+        "hooks.added-action:ext_event",
+        "hooks.added-filter:the_content",
+    ];
+    let approve = approve.map(str::to_owned).into();
+    let asked = decisions::Asked {
+        approve: &approve,
+        refuse: &Default::default(),
+        seen: None,
+        user: 1,
+        at: 1,
+    };
+    decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+    assert!(heard());
+    assert!(runtime.cron_hooks(&active).answers("ext_event"));
+}
+
 /// A recurrence two extensions both declare is known to neither, so one
 /// cannot change the other's reschedules; one declared once is known.
 #[test]
@@ -1071,7 +1114,7 @@ fn a_required_permission_withheld_stops_it() {
     std::fs::write(folder.join(manifest::FILE), requiring).unwrap();
     let (request, reports) = runtime.request(&files(&[FILE]), None, site());
     assert!(request.is_none());
-    let why = "capabilities.mail is required: the extension does not run without it; approve it on the plugin's Permissions screen in hs-admin";
+    let why = "capabilities.mail is required: the extension does not run without it; approve it on its Permissions screen in hs-admin";
     assert!(
         matches!(reports.as_slice(), [Report { fault: Fault::Refused(said), .. }] if said == why),
         "{reports:?}"

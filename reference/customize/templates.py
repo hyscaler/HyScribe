@@ -4,20 +4,33 @@
 # Cuts the static JavaScript templates of the Customizer (panels, sections,
 # controls, notifications and the theme details view) out of a page
 # reference/customize/golden.sh kept, as PHP printed them, with the site
-# title of the site icon's template as %title%:
+# title of the site icon's template as %title%, the Menus panel's screen
+# options as %menu_columns% and %menu_nonce%, the locations of a menu as
+# %menu_locations% and the kinds of items to add as %menu_items%:
 #   python3 reference/customize/templates.py target/pages/customize/1.html \
 #     > crates/hyscribe-admin/src/customize/templates.html
 import sys
 
 page = open(sys.argv[1], encoding="utf-8").read()
 start_mark = '<div id="customize-preview" class="wp-full-overlay-main"></div>\n'
-end_mark = '\t</script>\n\t<script id="wp-hooks-js"'
+end_mark = '\t<script id="heartbeat-js-extra">'
 start = page.index(start_mark) + len(start_mark)
-end = page.index(end_mark) + len('\t</script>\n')
+end = page.index(end_mark)
 text = page[start:end]
-title = "<# print( 'HyScribe Default Install' ) #>"
-assert text.count(title) == 1
-sys.stdout.write(text.replace(title, "<# print( '%title%' ) #>"))
+
+
+def cut(text, before, after, slot):
+    assert text.count(before) == 1
+    start = text.index(before) + len(before)
+    return text[:start] + slot + text[text.index(after, start):]
+
+
+text = cut(text, "<# print( '", "' ) #>", "%title%")
+text = cut(text, "<legend>Show advanced menu properties</legend>\n\t\t", "\t\t</fieldset>", "%menu_columns%")
+text = cut(text, 'name="screenoptionnonce" value="', '"', "%menu_nonce%")
+text = cut(text, 'id="tmpl-customize-control-nav_menu_locations-content">\n\t\t\t\t\t', "</script>", "%menu_locations%")
+text = cut(text, 'id="custom-menu-item-submit">\n\t\t\t\t\t\t<span class="spinner"></span>\n\t\t\t\t\t</span>\n\t\t\t\t</p>\n\t\t\t</div>\n\t\t</div>\n', '\t\t\t\t</div><!-- #available-menu-items -->', "%menu_items%")
+sys.stdout.write(text)
 
 # The header image control's two templates come after the media templates
 # on a page whose theme has a custom header (the c48tt1head variant):

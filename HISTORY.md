@@ -2,6 +2,154 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: An extension ends with its page, and approvals with what was shown
+
+- An extension stops with the page it runs for: once the page's time is up it reads and writes nothing more, and its open transaction rolls back. No fault is counted
+- A theme's first activation, and the permissions decided on the command line, cover exactly the manifest that was shown
+- An update's added actions and filters are approved apart, and a shortcode is never covered by a hook of its name. When earlier decisions no longer read, the Permissions screen says what approving the hooks covers
+- Theme mods are not kept from a failed read, and a query's first reads end with the request
+- A feed that failed is asked for once a page, and a page makes at most 50 outbound fetches
+- Fixed: `the_posts_pagination()` prints nothing where a theme's own `total` leaves one page, as WordPress does. It printed an empty `<nav>`
+
+## 2026-12-25: The Customizer's Menus panel and the refresh of menus and widgets
+
+- The Customizer offers the Menus panel of WordPress 7.2, with its search, its lists of items and its new pages and posts, which follow their changeset (ADR 0037's amendment)
+- The preview names what is active, refreshes a single menu or widget, and fires `customize_preview_init`; the screen fires `customize_controls_enqueue_scripts`
+- An extension's widget registered with its form has its control, its settings and its `update-widget` answer in the Widgets panel, as PHP gives the plugin the test extension stands in for
+- Not offered: the Widgets panel over the block widgets editor, and new posts of an extension's type (docs/operators/not-supported.md)
+
+## 2026-12-26: What a request may hand to an extension
+
+- The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file to 4 MiB (docs/EXTENSIONS.md)
+- A callback of a sensitive hook, `preprocess_comment` and `pre_comment_approved` among them, is called also when a text it is handed holds bytes that are not UTF-8: it is handed the text without them
+- The sketch of a form check in docs/EXTENSIONS.md treats a form that cannot be read as a missing answer, and refuses it
+
+## 2026-12-26: One click unsubscribe for a plugin's mail
+
+- Fixed: a plugin's message lost its `List-Unsubscribe` and `List-Unsubscribe-Post` headers, so mail apps showed no unsubscribe button. Both now reach the relay, from `mail::send` and from a `wp_mail` filter on a plugin's message ([ADR 0016](docs/adr/0016-mail-transport.md), amendment, Proposed)
+- They are stricter than PHP's: https and mailto addresses only, at most 4, and `List-Unsubscribe=One-Click` only beside exactly one https address. Anything else is dropped and counted in the log, as every other custom header is
+- The relay must sign both headers with DKIM for one click unsubscribe to work; [the operators' guide](docs/operators/configuration.md#one-click-unsubscribe) says what to check
+
+## 2026-12-26: Fewer database calls for extensions, and the tags a plugin's template uses
+
+- What an extension reads of options, transients, posts and metadata is read once a request, as PHP's object cache keeps it, and starts no action of its own ([ADR 0026](docs/adr/0026-object-cache.md), amendment, Proposed). Writes are seen at once
+- An extension's own statement that writes a core table empties what the site keeps of it: before, a page could show the row as it was
+- On a test shop, a page of 16 products went from 6,357 statements to 728, and a product with variations from 3,069 to 225
+- Over TCP, a connection that had run more than 100 different statements waited about 40 ms for each new one, because the driver closed an old statement in a packet of its own. Connections keep more statements and are emptied between requests
+- A table's columns are read once a request, and inside a transaction the options, posts and metadata it did not write are not read again. A list of users inside a transaction shows what the transaction wrote
+- A statement counts in an extension's time budget with the time it ran, without the wait for a connection and the host's own round trips ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, Proposed)
+- An extension's mail in a request is queued and the visitor's answer does not wait for the relay. Past the limit of 60 messages a minute an order no longer answers 503 ([ADR 0016](docs/adr/0016-mail-transport.md), amendment, Proposed). A password reset leaves before queued notices
+- `comments::insert` and `comments::new` are served in page views and REST routes, as documented. They answered "not served" there
+- In a REST namespace with a nonce of its own, only the site's own origins get an answer with credentials, as WooCommerce answers for its Store API. Core's routes answer as WordPress does
+- A classic theme may call `post_password_required`, `get_the_password_form`, `has_block`, `wp_get_attachment_caption`, `wp_get_post_parent_id`, `wp_get_attachment_metadata`, `get_query_var( 'order' )`, `get_the_archive_title`, `get_the_archive_description`, `wptexturize`, `make_clickable`, `wp_kses`, `wp_is_json_request` and `$is_IE`. A page asked for as JSON or by Internet Explorer is never a shared copy. `add_editor_style()` takes a file named from `./`
+- A plugin's page template runs the main query's loop and prints its paging, a password form, a post's comments and the comment form, and the theme's sidebar (SDK 0.10). Comments need the new permission `[comments] display`
+- The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
+
+## 2026-12-26: The order of a Customizer setting's own checks
+
+## 2026-12-26: The order of a Customizer setting's own checks, and a query's time
+
+- Fixed: an extension's query is timed from its own statements, so a busy site no longer answers 500 for a query that had not run
+- Fixed: a Customizer setting's own sanitize or validate callback runs after a plugin's filters of the same priority, as in PHP; it ran before them. A recording of PHP covers the order
+- Fixed: the REST API's `edit` context leaves the raw content of attachments and of an extension's own post types as it is stored. It ran the block hooks over it, which WordPress does for posts, pages, patterns and navigation menus only, so an editor could be given a changed text to save
+- Fixed: `get_avatar()` with `force_display` in a classic theme prints the avatar where the site shows none
+
+## 2026-12-25: The hooks an update adds wait for approval, and a theme's permissions
+
+- Decided by the owner: when a plugin's update adds hooks it did not have, an administrator approves them again. Each added action, filter or shortcode is a permission of its own, pending from the update on; the plugin runs without it until it is approved on the Permissions screen or with `hyscribe plugin grants`. Before, an update only named them (ADR 0032, amended)
+- The hooks of the versions installed now count as approved, so updating HyScribe stops and asks nothing. A hook decided once is not asked again; one that an update drops and a later one brings back is
+- An installed theme's permissions are decided as a plugin's after its activation: on `/hs-admin/theme-permissions`, linked from the Themes screen, or with `hyscribe theme grants`. A hook that became sensitive can be approved for a theme, and a theme's update that asks for something it can do without no longer stops it (proposed in ADR 0032)
+- Fixed: the update of a plugin approved whole by an earlier version wrote down the hooks made sensitive since as approved; they stay undecided
+- `grants.txt` is never written larger than it is read
+- Fixed: activating a plugin whose `grants.txt` does not read opens its Permissions screen and leaves the file as it is, as for a theme; it could run with everything refused, its earlier approvals written over
+
+## 2026-12-26: Attachment pages, searches and first writes as PHP has them
+
+- The page of a file follows the status of the post it is attached to: who may read that private post or edit that draft sees it, by `attachment_id`, by its path and by `pagename`, and everyone else gets the 404. Under pretty permalinks a request by ID goes to the file's own link, and with attachment pages off the redirect to the file goes only to a reader who may see its post
+- A search on the front end covers attachments beside posts and pages, as `post_type=any` does in PHP, so a private file is found by who may read private posts. Files with the status `inherit`, which are nearly all of them, stay out
+- An action whose first write the server ends with a deadlock runs that write again, at most five times. One that had written or locked a row before fails as a whole, as it did
+- `pre_get_avatar_data` and the avatar filters are given what PHP gives them, and a comment type without avatars has `false` for its URLs
+- `_delete_option_fresh_site()`, the pings and the scheduled publication run at WordPress's priorities among an extension's callbacks of `publish_post`, `publish_page` and `future_post`
+- A file an extension keeps is moved, so a second call finds none, and each file of a field such as `photos[]` can be kept. A batch sent to the REST API as any JSON media type is read as JSON
+
+## 2026-12-26: Rendering stops with its request
+
+- A page, a feed, a classic theme's tags and a REST answer stop rendering and reading once `REQUEST_TIME_LIMIT` has passed. What was cut short is never served or cached, and nothing is written from it: no navigation menu, embed or feed cache, and no database call of an extension on the page
+- Embeds, `[embed]` and `[caption]` attributes, "Read more" blocks, images, iframes and bare `www.` addresses are found in a time that grows with the length of the post, with the same output as before. Adding many classes to one tag does too
+- Limits PHP does not have: a URL over 8,190 bytes is not matched with the oEmbed providers, `data-wp-each` templates run at most 64 deep, and the HTML processor stops a document of thousands of open elements with as many closing tags of none
+- A category named several times in one address is asked for once, and the calendar shows a month for any number given as a month or year
+
+## 2026-12-26: The REST API's saves end with their after hooks
+
+- A save through the REST API fires `wp_after_insert_post` once the terms, the featured image, the template and the meta are written, as WordPress's controllers do, so a callback finds the whole post. A create fired it too early, and so did an update without meta, whose revision was made then too. A media upload and a media update, which never fired it, now do
+
+## 2026-12-25: The cron reaches the posts of extensions' types
+
+- The old posts in the trash and the old auto-drafts of a type an active extension registers are deleted with their terms, checked against PHP's rows. Before, one such post stopped the job, so core's own trash waited with it
+- An event that fails no longer holds back the other events of its hook in the same run. A post of a type no active extension registers is left as it is, a deliberate difference from PHP, as what its extension keeps with it is not known
+- The scheduled posts of extensions' types are checked against PHP in the lists' Trash, restore, delete, bulk edit and Quick Edit
+
+## 2026-12-25: The Site Logo goes with a theme's last mod
+
+- Deleting the attachment behind a header or background image that is the last mod of a theme that supports a custom logo deletes the Site Logo option too, as PHP does
+
+## 2026-12-25: Paged lists redirect as PHP's
+
+- `/index.php?paged=1`, `/?paged=2` and the like go to the list's own address on a site whose address names no port. With a port PHP's guard against a chain of redirects turns them down, and so does HyScribe
+- Comment pages follow the same rules: `/a-post/comment-page-2/` goes to the post on a site that does not page its comments, and `?paged=2` on a comment page goes to the comment page
+
+## 2026-12-25: Comments the database refuses are stripped and tried again
+
+- A comment with invalid UTF-8 or a text longer than its column is stripped, filtered and allowed once more, with `pre_comment_approved` told again, then stored, as `wp_new_comment()` does. One that still does not fit is answered as not saved, and nothing is written
+
+## 2026-12-25: Private posts of extensions' types in the front end's lists
+
+- Searches cover the types not excluded from them, and a query block lists any viewable type. Before, a search held posts and pages only and such a block listed the site's posts
+- Archives, searches, feeds and query blocks show a type's private posts to the users who may read them, as PHP does
+
+## 2026-12-25: Extensions change the posts the site saves
+
+- `wp_insert_post_data`, a sensitive hook, runs for every save of a post, a page or a post of an extension's type, not only for the extension's own `posts::insert` and `posts::update`: Quick Edit, Bulk Edit, Quick Draft, the auto-draft of a new post, the REST API, the Trash and back, checked against PHP's rows
+- It stays off for the types core keeps for itself (menu items, privacy requests, revisions, templates, custom CSS), whose rows an extension would otherwise read and change without a permission that names them
+
+## 2026-12-26: No delay after a connection's hundredth statement
+
+- A database connection keeps 256 statements prepared instead of 100. Past its limit each new statement first closes an old one, and over TCP the statement after waited about 40 ms, which could end an extension's `WP_Query` at its time limit
+
+## 2026-12-26: A post's GUID after a save in hs-admin
+
+- A post saved in hs-admin keeps its GUID as PHP's admin writes it: `is_admin()` strips the tags of `post_guid` and passes it through kses, so an ampersand is stored as `&#38;`, where a save elsewhere stores `&#038;`. The write oracle records the saves of a plugin's posts in hs-admin with `is_admin()` true
+- An extension with `other_posts` reads the terms of a post of another extension's type with `get_the_terms`, in the taxonomies its manifest reads, where the person using it may edit that post
+
+## 2026-12-25: Extensions check uploaded files
+
+- [ADR 0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md) (proposed): `wp_handle_upload` reaches extensions as a sensitive hook that refuses a file or renames it in its folder, the host checking the new name against the file's bytes. `[uploads] contents`, a permission of its own, reads those bytes in the callback, bounded. SVG stays refused
+
+## 2026-12-25: Search and replace in a plugin's table
+
+- `hyscribe search-replace --tables` takes a plugin's own table by name, never without being named: its text columns are read from the schema, serialized values are rewritten as in the core tables, and a table without a primary key of one integer column, or of an engine that cannot roll back, is refused
+
+## 2026-12-25: Extensions change posts of other types
+
+- [ADR 0036](docs/adr/0036-posts-of-other-types.md) (proposed) gains two permissions of SDK 0.10, each approved by name and apart from copying: `[capabilities] change_posts` updates, trashes, restores and deletes posts of a type for the person using the extension, and `[taxonomies] assign` gives a post the terms of another extension's taxonomies. A post that person may not edit answers as one that is not there. Checked against PHP for each role
+
+## 2026-12-26: Page lists, avatars and archives by their arguments, and the preview flag, for classic themes
+
+- `wp_list_pages()` and `wp_page_menu()` take every argument that picks and sorts published pages: `child_of`, `parent`, `include`, `exclude` as a list or an array, `exclude_tree`, `authors` by ID, `number`, `offset`, `sort_column` and `sort_order`. A walker, meta keys, another post type or status and an author by login are not served
+- The pages widget reads its excluded pages as WordPress 7.2 does: `x10` in the list excludes nothing, where 7.1 left out page 10 (recorded again)
+- `get_avatar()` takes a user ID, an address or a hashed address, with its default image, alternative text and list of arguments
+- `wp_get_archives()` takes `post_type`, on its links too; a type without public pages lists nothing, as in PHP
+- A list of pages, categories or menu items with none at the top starts from the first one whose parent is not listed, as WordPress 7.2 does, where it started from the first
+- `is_customize_preview()` is true in the Customizer's preview and nowhere else
+- The word counter of the media edit screen leaves out the extensions' shortcodes too, as the media library does
+
+## 2026-12-26: The classic editor for the post types of extensions
+
+- `post-new` and `post?action=edit` of a post type an extension registers without the block editor (not in REST, no `editor`, or turned off by `use_block_editor_for_post_type`), as a shop's products are, open in WordPress's classic editor: the title and permalink, TinyMCE and Quicktags, the publish box, taxonomies, featured image, author, slug, excerpt, trackbacks, discussion, comments, custom fields, page attributes and revisions as the type supports them, and the extension's meta boxes in core's order
+- Its form saves what PHP saves: the fields, dates, visibility, terms, featured image and custom fields, a revision, the edit lock and the redirect with its notice. Preview, the autosave by the heartbeat, taking over a lock, trash, restore and deletion, restoring a revision, Quick Edit and the Ajax actions of the boxes are served, each checked for its nonce and the type's own capability where it acts
+- Posts and pages keep the block editor alone (ADR 0008)
+- Recorded from PHP by `reference/classic-editor/golden.sh`: 98 screens and 169 saves with the rows each leaves
+
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 
 - `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent
@@ -9,11 +157,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `WP_Query` for an extension takes nested groups in `tax_query` and `date_query`, their other operators and comparisons, and `s` without a post type, which searches the types the extension may read; the bounds on clauses, terms and time stay
 - `wp_authenticate_user`, `wp_login_failed`, `login_errors` and `resetpass_form` run on the login screens as sensitive hooks, and none is handed a password
 - The Widgets screen follows `use_widgets_block_editor` and has its accessibility mode. `widgets::register_form` gives an extension's widget its form, which the screen lists, shows and saves
+- Tests over PHP's recorded answers reach more of the theme tags, menus and scheduled posts. They found that `wp_list_pages()` and `wp_page_menu()` read only a comma separated `exclude`: a list with spaces, or an array, is read as WordPress reads it now, and `wp_trim_words()` leaves an argument past its own aside
+
 ## 2026-12-25: A first plugin, and documentation held to the code
 
 - `docs/extensions/rust/first-plugin.md` builds one plugin from the manifest to a signed package, with a plain and a sensitive hook, settings, an admin page, a REST route, a post type, a table and a scheduled job. Tests build and load its plugin and check the guide's code against it
 - `docs/extensions/permissions.md` lists the permission each SDK call needs. `scripts/sdk-permissions.py` writes it from the source, and CI fails when it is out of date
 - Claims that were wrong are corrected, among them two-factor login, an audit log, HSTS and login cookies shared with PHP WordPress, which HyScribe does not have, and files read from the old `wp-content/themes`, which it does not read
+
 ## 2026-12-25: Bounds on what an extension makes the host hold
 
 - An extension's `SELECT`, `UPDATE` or `DELETE` names at most 61 tables, which is all MySQL and MariaDB join: thousands of them with hundreds of conditions kept the one checker thread busy for minutes, and every extension's database calls waited for it
@@ -22,6 +173,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - What a call leaves with the host is bounded: a chain of a hook's callbacks is kept once a call, an option or transient `init` reads is kept once, a request keeps 256 errors of extensions, cut at 4 KiB, and an extension's calls about scripts and styles come to at most 2 MiB a request
 - `add_query_arg()` and `remove_query_arg()` take at most 256 keys and an address of 8 KiB
 - A list of users asked for with a very long `include`, `exclude` or list of roles is refused at once: each entry was compared to every one before it, so one call held a thread for minutes
+
 ## 2026-12-25: The post types and taxonomies of extensions in the editor and the REST API
 
 - The block editor opens for a post type an extension registers with `show_in_rest`, on `post-new` and `post?action=edit`, with the type's own labels, panels, views and capabilities as PHP gives them; a new post starts as an auto-draft
@@ -130,6 +282,20 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The links PHP prints are back, now that the screen is served: the Appearance menu's Customize, Header and Background, the command palette's, the toolbar's on the front end, the Themes screen's Customize of the active classic theme, the welcome panel's and the Menus and Widgets screens' Manage with Live Preview. They were left out of hs-admin and, by `reference/admin-look`, of the PHP recordings, whose scripts with a classic theme were run again
 - `customize?theme=<active theme>`, which the Themes screen links, opens the Customizer as PHP does; another theme still answers 501, so its Live Preview is not printed. The toolbar's and the Themes screen's links to the Header and Background screens of before the Customizer stay left out, as those screens are not built
 - The toolbar's link carries the page's address on the site's own host, where PHP takes the host the request names
+
+## 2026-12-25: The Customizer saves widgets
+
+- `customize_save` stores `sidebars_widgets[...]` and `widget_<class>[<number>]` settings with PHP's encoding: an instance is taken when its `wp_hash()` signature matches, compared in constant time, and only then unserialized, by the bounded parser; the raw instance the block editor sends is taken for the core classes
+- Decided against PHP: a raw instance from a user who may not post unfiltered HTML goes through its class's `update()`, so a Custom HTML or Text widget stores no script PHP would let through. An instance that is no array is refused
+- The preview lays the same settings over the options for its one request, and gives the frame each registered widget's instance signed and each sidebar's list, as PHP does
+- `update-widget` checks its nonce and `edit_theme_options`, runs the class's `update()` over the stored instance and answers the instance signed with its form; a signed instance sent back is checked like a saved one
+- `/hs-admin/customize` prints the Widgets panel for a classic theme without the block widgets editor, before core's sections as PHP numbers them. PHP's first view of the panel stores the previewed settings of a class whose option was empty; HyScribe stores nothing on a view
+- An Ajax action that no check names is refused now, where it used to be handed on: `update-widget` without the Customizer's parameters reached its handler unchecked. It answers 400 (PHP dies there for a logged in user), and the handler checks the nonce and the capability itself
+
+## 2026-12-25: Selective refresh in the Customizer's preview
+
+- The frame refreshes the custom logo, the custom header and a theme's own partials without reloading, checked against PHP's recorded answers. Decided against PHP: partials render only with a verified nonce and never for another author's changeset, and one request is bounded (100 partials, 200 containers, 4 MiB)
+- `header_video`, `external_header_video` and `header_image_data` are previewed, a header image of the media library prints its alternative text, `srcset` and `sizes`, and a header video prints its script and settings, on the site as in the preview
 
 ## 2026-12-25: The Customizer's preview
 
@@ -344,6 +510,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A core option stored with autoload off, no or auto-off (by an import tool, a plugin or SQL) read as empty on the front end, so a static front page showed the latest posts. The statement that loads the autoloaded options now also takes the rows named by `READ_WHEN_OFF` and the `widget_` and `theme_mods_` prefixes: no further query on a page view, the same cache and invalidation as before, and no unrelated off row in memory (with 20,000 such rows the statement reads 296 rows against 117 and answers the same 117). Options read under a name made at run time (`{taxonomy}_children`) are read by name when not loaded.
 - `reference/pages/golden.sh autoload-off` records PHP's pages over such rows; writes keep the flag of an off or no row as `update_option()` does, and a test checks it.
+
 ## 2026-12-25: v0.2.10
 
 - Security release: v0.2.9 with the fix below and nothing else. Releases since v0.2.0 are affected where an active plugin registers REST routes, as HyScribe Contact Forms does

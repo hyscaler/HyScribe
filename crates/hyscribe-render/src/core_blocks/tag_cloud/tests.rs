@@ -4,6 +4,7 @@ use hyscribe_model::{Post, PostQuery, Term};
 use hyscribe_phpser::json_decode;
 use hyscribe_testkit::unhex;
 
+use super::tag_buttons;
 use crate::blocks::parse_blocks;
 use crate::core_blocks::render;
 use crate::fixture::DefaultInstall;
@@ -122,4 +123,34 @@ fn matches_php() {
         failures[..failures.len().min(4)].join("\n")
     );
     assert_eq!(golden.lines().count(), 102);
+}
+
+/// The classic editor's most used tags are buttons, as the recorded
+/// `get-tagcloud` answers have them, and nothing without a used one.
+#[test]
+fn the_most_used_tags_are_buttons() {
+    let tagged = |terms| Tagged {
+        site: DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        terms,
+    };
+    let terms = golden_terms(br#"[[974,"Tall","tall",1],[975,"Blue &amp; green","blue",3]]"#);
+    let buttons = tag_buttons(&tagged(terms), ("post_tag", false));
+    let button = |id, at, size, count, name| {
+        format!(
+            "<li><a href=\"#\" role=\"button\" class=\"tag-cloud-link tag-link-{id} \
+             tag-link-position-{at}\" style=\"font-size: {size}pt;\" \
+             aria-label=\"{name} ({count})\">{name}</a></li>"
+        )
+    };
+    assert_eq!(
+        String::from_utf8(buttons).unwrap(),
+        format!(
+            "<ul class='wp-tag-cloud' role='list'>\n\t{}\n\t{}\n</ul>\n",
+            button(975, 1, 22, "3 items", "Blue &amp; green"),
+            button(974, 2, 8, "1 item", "Tall"),
+        )
+    );
+    assert!(tag_buttons(&tagged(Vec::new()), ("post_tag", false)).is_empty());
 }

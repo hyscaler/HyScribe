@@ -441,7 +441,8 @@ pub enum Walk<'a> {
 }
 
 /// `Walker::walk()` over `terms`: the full tree from the top level (or,
-/// with none, from the first term's parent), then orphans flat; or all flat.
+/// with none, from the first parent not listed), then orphans flat; or all
+/// flat.
 pub fn walk<'a>(terms: &'a [Term], tree: bool, visit: &mut dyn FnMut(Walk<'a>)) {
     if !tree {
         for term in terms {
@@ -450,11 +451,10 @@ pub fn walk<'a>(terms: &'a [Term], tree: bool, visit: &mut dyn FnMut(Walk<'a>)) 
         }
         return;
     }
-    let root = terms.first().map_or(0, |t| t.parent);
     let top_parent = if terms.iter().any(|t| t.parent == 0) {
         0
     } else {
-        root
+        crate::pages::walk_root(terms, |t| (t.id, t.parent)).unwrap_or(0)
     };
     let mut children: Vec<(u64, Vec<&'a Term>)> = Vec::new();
     for entry in terms.iter().filter(|t| t.parent != top_parent) {

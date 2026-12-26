@@ -15,6 +15,10 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         Enqueue::CodeEditor,
         Enqueue::Media,
     ];
+    let menus = MenuTemplates {
+        nonce: "columns-nonce".into(),
+        ..MenuTemplates::default()
+    };
     let frame = Frame {
         return_url: "https://example.test/wp-admin/",
         blogname: "Example",
@@ -25,6 +29,8 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         theme_active: false,
         title_template: "%s &#8212; Example",
         enqueues: &enqueues,
+        widgets: Some(("{\"shelf\":1}", "<i>to add</i>")),
+        menus: ("{\"menus\":1}", &menus),
         header_templates: true,
         pane: "<script id=\"pane-settings\"></script>",
     };
@@ -38,6 +44,11 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         "jQuery.extend( wp.codeEditor.defaultSettings",
         "id=\"tmpl-header-choice\"",
         "id=\"pane-settings\"",
+        "var _wpCustomizeWidgetsSettings = {\"shelf\":1};",
+        "var _wpCustomizeNavMenusSettings = {\"menus\":1};",
+        "value=\"columns-nonce\"",
+        IN_PANEL,
+        "<i>to add</i>",
     ] {
         assert!(output.contains(expected), "missing {expected}");
     }
@@ -72,6 +83,12 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     // The scheme WordPress builds into core has no stylesheet of its own.
     let fresh = page(&Role("pfresh:administrator"), &Browser::default(), &frame);
     assert!(!fresh.contains("css/colors/"), "{fresh}");
+    let bare = Frame {
+        widgets: None,
+        ..frame
+    };
+    let bare = page(&Role("h9ssl:administrator"), &Browser::default(), &bare);
+    assert!(!bare.contains("_wpCustomizeWidgetsSettings") && !bare.contains(IN_PANEL));
     assert_eq!(
         css_editor_settings("https://example.test"),
         CSS_EDITOR.replace("%site_url%", "https://example.test")

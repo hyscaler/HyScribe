@@ -4,14 +4,17 @@
 //! `WP_Customize_Manager::save()` of a changeset saved as a draft, as a
 //! pending one or as an auto-draft, or published, over the settings of core
 //! and of the active theme stored as options, theme mods and the
-//! `custom_css` post. What is not ported (a schedule, an autosave, a changeset
-//! another user holds the lock of, the dynamic settings of widgets) answers
-//! 501 before anything is written.
+//! `custom_css` post, and over the widgets of the sidebars, the menus and
+//! the pages and posts made for them. What is not
+//! ported (a schedule, an autosave, a changeset another user holds the lock
+//! of) answers 501 before anything is written.
 
-use hyscribe_admin::actions::Asked;
+use hyscribe_admin::actions::{self, Asked};
+use hyscribe_auth::caps::post_type_cap;
 use hyscribe_db::Write;
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value, json_decode, json_encode, json_encode_pretty_slashes, lookup};
+use hyscribe_render::IMAGE_SIZES;
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_write::Error;
 use hyscribe_write::actions::{apply_filters, do_action, fired};
@@ -26,8 +29,8 @@ use super::posts::unfiltered_html;
 use super::{Acting, Ajax, Saving, Stop, read, text};
 use crate::admin::customize::env::{support_in, supports_in};
 use crate::customize::chain::{Lookup, Setting, Site};
-use crate::customize::menus::Menus;
-use crate::customize::settings::{Attachment, Problem, Reads, Sanitized, Update};
+use crate::customize::menus::{CREATED, Menus};
+use crate::customize::settings::{Attachment, Problem, Reads, Update};
 
 mod menus;
 
@@ -43,12 +46,12 @@ const MAX_SETTINGS: usize = 500;
 const MAX_BYTES: usize = 1 << 20;
 
 /// The site as core's settings read it in a save.
-struct Reading<'a>(&'a dyn Acting, &'a Context);
+pub(super) struct Reading<'a>(pub(super) &'a dyn Acting, pub(super) &'a Context);
 
 impl Reads for Reading<'_> {
-    /// Only defaults read options, which a save does not ask for.
-    fn option(&self, _: &str) -> Value {
-        Value::Bool(false)
+    fn option(&self, name: &str) -> Value {
+        let stored = self.0.option(name);
+        stored.map_or(Value::Bool(false), Value::String)
     }
     /// `current_theme_supports( ...$args )`, a feature alone or with a key
     /// of its arguments, as the header's text and video are.
@@ -69,6 +72,30 @@ impl Reads for Reading<'_> {
     }
     fn context(&self) -> Context {
         self.1.clone()
+    }
+    fn classic_theme(&self) -> bool {
+        let running = self.0.running();
+        running.is_some_and(|running| running.theme.is_classic())
+    }
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        self.0.wp_hash(data)
+    }
+    fn unfiltered_html(&self) -> bool {
+        self.0.current_user_can("unfiltered_html", &[])
+    }
+    fn created_post(&self, id: u64) -> bool {
+        let post = self.0.post(id);
+        let post = post.filter(|post| matches!(post.status.as_str(), "auto-draft" | "draft"));
+        post.is_some_and(|post| {
+            let publish = post_type_cap(&post.post_type, "publish_posts");
+            let edit = [Value::Int(id.cast_signed())];
+            publish.is_some_and(|cap| self.0.current_user_can(&cap, &[]))
+                && self.0.current_user_can("edit_post", &edit)
+        })
+    }
+    fn image_sizes(&self) -> Vec<String> {
+        let core = IMAGE_SIZES.map(String::from).into_iter();
+        core.chain(self.0.added_image_names()).collect()
     }
 }
 
@@ -241,12 +268,14 @@ fn status(asked: &Asked) -> Result<Option<&'static str>, Error> {
 fn already_published(write: &mut Write<'_>) -> Result<Ajax, Error> {
     let message = "The previous set of changes has already been published. \
         Please try saving your current set of changes again.";
-    let response = object(vec![
-        ("message", value_of(message)),
-        ("code", value_of("changeset_already_published")),
-        ("next_changeset_uuid", value_of(&uuid4()?)),
-    ]);
-    Ok(send(write, false, response))
+    uuid4().map(|next| {
+        let response = object(vec![
+            ("message", value_of(message)),
+            ("code", value_of("changeset_already_published")),
+            ("next_changeset_uuid", value_of(&next)),
+        ]);
+        send(write, false, response)
+    })
 }
 
 /// A setting a request names, with what the user may do with it.
@@ -415,7 +444,7 @@ fn changeset_data(
                 data.push((key.clone(), Value::Array(Vec::new())));
                 data.len() - 1
             });
-        let Some((_, Value::Array(kept))) = data.get(at) else {
+        let Some((_, Value::Array(kept))) = data.get_mut(at) else {
             return Err(Error::Unported(
                 "a setting of the changeset that is no array",
             ));
@@ -432,9 +461,7 @@ fn changeset_data(
             set(&mut merged, name, value);
         }
         merged.retain(|(name, _)| *name != key_of(b"starter_content"));
-        if let Some((_, slot)) = data.get_mut(at) {
-            *slot = Value::Array(merged);
-        }
+        *kept = merged;
     }
     Ok(data)
 }
@@ -458,7 +485,7 @@ async fn kept(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<Result<Ke
         return Err(Error::Unported("a changeset another user is editing"));
     }
     if ["publish", "trash"].contains(&status.as_str()) {
-        return Ok(Err(already_published(write)?));
+        return already_published(write).map(Err);
     }
     if !["draft", "pending", "auto-draft"].contains(&status.as_str()) {
         return Err(Error::Unported(
@@ -593,11 +620,15 @@ pub(super) fn save<'a>(
                 changeset::insert(write, &ctx, status, (&input.uuid, title, &content)).await?
             }
         };
+        let stubs = saved.get_path(&[CREATED, "value"]);
+        let stubs = created(stubs);
+        changeset::keep_created(write, &ctx, id, &stubs).await?;
         let mut published = None;
         if status == Some("publish") {
             let theme = (&*stylesheet, &*theme);
             published = Some(publish(write, &ctx, (site, &chain), theme, &content).await?);
             changeset::trash(write, &ctx, id).await?;
+            changeset::keep_created(write, &ctx, id, &stubs).await?;
         }
         if kept.is_none() {
             changeset::dismiss_auto_drafts(write, asked.user, id).await?;
@@ -609,16 +640,68 @@ pub(super) fn save<'a>(
             ("setting_validities", for_js(&validities)),
             ("changeset_status", value_of(&current)),
         ]);
-        if status == Some("publish") {
-            response.push((key_of(b"next_changeset_uuid"), value_of(&uuid4()?)));
-        } else {
-            changeset::set_lock(write, &ctx, id).await?;
-        }
+        let next = match status {
+            Some("publish") => uuid4().map(Some),
+            _ => changeset::set_lock(write, &ctx, id).await.map(|()| None),
+        };
+        let next = next?.map(|uuid| (key_of(b"next_changeset_uuid"), value_of(&uuid)));
+        response.extend(next);
         if let Some(published) = published {
             published.amend(write, &mut response).await?;
         }
         Ok(send(write, true, response))
     })
+}
+
+/// `ajax_insert_auto_draft_post()` past its checks: a post or page for the
+/// changeset's menus, which the save publishes with them.
+pub(super) fn create_post<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    site: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let (post_type, title) = actions::created_post(asked);
+        let uuid = asked.request("customize_changeset_uuid");
+        let uuid = uuid.map(Value::to_php_string).unwrap_or_default();
+        let uuid = match hyscribe_kses::sanitize_key(&uuid) {
+            // The one the manager adopts, or makes, where none is named.
+            none if none.is_empty() => match read(|| site.adopted_changeset()) {
+                Some(adopted) => adopted,
+                None => uuid4()?,
+            },
+            uuid => uuid,
+        };
+        let ctx = Context {
+            unfiltered_html: unfiltered_html(write, asked.user, site.constants()).await?,
+            ..context(
+                asked.user,
+                asked.home,
+                &site.admin_url(""),
+                site.constants(),
+            )
+        };
+        let id = changeset::create_post(write, &ctx, &uuid, (&post_type, &title)).await?;
+        let query = if post_type == "page" { "page_id" } else { "p" };
+        let url = format!("{}/?{query}={id}", asked.home);
+        let data = object(vec![
+            ("post_id", Value::Int(id.cast_signed())),
+            ("url", value_of(&url)),
+        ]);
+        let body = object(vec![
+            ("success", Value::Bool(true)),
+            ("data", Value::Array(data)),
+        ]);
+        let json = json_encode(&Value::Array(body)).unwrap_or_default();
+        Ok(Ajax::Json(String::from_utf8_lossy(&json).into_owned()))
+    })
+}
+
+/// The IDs of the posts made for a changeset's menus.
+fn created(value: Option<&Value>) -> Vec<u64> {
+    let ids = value.and_then(Value::as_array).unwrap_or_default().iter();
+    let ids = ids.filter_map(|(_, id)| u64::try_from(id.to_int()).ok());
+    ids.filter(|&id| id != 0).collect()
 }
 
 /// `$array[ $name ] = $value`: a name kept stays where it is.
@@ -683,26 +766,33 @@ fn to_store(
         Lookup::Missing => return Ok(None),
         Lookup::Unported(why) => return Err(Error::Unported(why)),
     };
-    if !site.user_can(user, &setting.capability()) || !setting.supported(chain) {
-        return Ok(None);
-    }
-    // `post_value()` validates and sanitizes the value again.
-    if !setting.validate(chain, &saved.id, &saved.value).is_empty() {
-        return Ok(None);
-    }
     // What `update()` does with the value is decided here, where its kind is.
     let kind = match setting.update() {
         Update::Nothing => "nothing".to_string(),
         Update::RemoveMod => "remove_mod".to_string(),
         Update::Store | Update::HeaderImage => setting.kind(),
     };
-    Ok(match setting.sanitize(chain, &saved.id, &saved.value) {
-        Sanitized::Value(css) if kind == "custom_css" && !matches!(css, Value::String(_)) => {
-            return Err(Error::Unported("Additional CSS that is not text"));
+    match sanitized(site, chain, &setting, (saved, user)) {
+        Some(css) if kind == "custom_css" && !matches!(css, Value::String(_)) => {
+            Err(Error::Unported("Additional CSS that is not text"))
         }
-        Sanitized::Value(value) => Some((kind, value)),
-        _ => None,
-    })
+        value => Ok(value.map(|value| (kind, value))),
+    }
+}
+
+/// `post_value()` of `saved`, which validates and sanitizes the value
+/// again, none for a user who may not save the setting.
+fn sanitized(
+    site: &dyn Acting,
+    chain: &Site<'_>,
+    setting: &Setting<'_>,
+    (saved, user): (&Saved, u64),
+) -> Option<Value> {
+    let allowed = site.user_can(user, &setting.capability()) && setting.supported(chain);
+    if !allowed || !setting.validate(chain, &saved.id, &saved.value).is_empty() {
+        return None;
+    }
+    setting.sanitize(chain, &saved.id, &saved.value).value()
 }
 
 /// `_wp_customize_publish_changeset()` and `_publish_changeset_values()`
@@ -728,11 +818,11 @@ async fn publish<'a>(
         let id = saved.id.clone();
         let base = id.split_once('[').map_or(id.as_str(), |(base, _)| base);
         do_action(write, &format!("customize_save_{base}"), vec![Value::Null]);
-        if let Lookup::Known(Setting::Menus(menus)) = chain.find(&id) {
+        if let Some(Setting::Menus(menus)) = chain.find(&id).known() {
             let caps = Caps::load(write, user, None, site.constants()).await?;
+            // `can_publish` is asked of a pending post, which no item is.
             let ctx = Context {
                 user,
-                can_publish: caps.can_type("publish_posts", "nav_menu_item"),
                 unfiltered_html: caps.can("unfiltered_html", &[]),
                 ..ctx.clone()
             };
@@ -740,11 +830,19 @@ async fn publish<'a>(
                 Menus::Location => publishing.store_location(write, &id, value).await?,
                 Menus::Menu(menu) => publishing.menu(write, &ctx, (menu, &value)).await?,
                 Menus::Item(item) => publishing.item(write, &ctx, item, value).await?,
+                Menus::Created => {
+                    for id in created(Some(&value)) {
+                        changeset::publish_created(write, &ctx, id).await?;
+                    }
+                }
             }
             continue;
         }
         match kind.as_str() {
-            "option" => changeset::store_option(write, &id, value).await?,
+            "option" => match id.strip_suffix(']').and_then(|id| id.split_once('[')) {
+                Some((name, key)) => changeset::store_entry(write, (name, key), value).await?,
+                None => changeset::store_option(write, &id, value).await?,
+            },
             // `WP_Customize_Filter_Setting::update()` stores nothing.
             "nothing" => {}
             "remove_mod" => remove_theme_mod(write, theme, &id).await?,

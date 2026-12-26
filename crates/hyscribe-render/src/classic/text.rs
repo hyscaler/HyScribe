@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The text helpers a template or a plugin calls by name: `wp_trim_words()`,
-//! `wpautop()`, `is_email()`, `number_format_i18n()` and
+//! `wpautop()`, `wptexturize()`, `is_email()`, `number_format_i18n()` and
 //! `wp_kses_allowed_html()`, which read no page.
 //! The site's language is English, so a words count is a count of words.
 
@@ -12,13 +12,15 @@ use super::Unserved;
 use crate::autop::wpautop;
 use crate::core_blocks::number_format;
 use crate::excerpt::wp_trim_words;
-use crate::formatting::is_email;
+use crate::formatting::{is_email, wptexturize};
 use crate::kses::wp_kses_allowed_html;
+use crate::shortcodes::Tags;
 
 /// The names [`text_tag`] answers.
-pub const TEXT_TAGS: [&str; 5] = [
+pub const TEXT_TAGS: [&str; 6] = [
     "wp_trim_words",
     "wpautop",
+    "wptexturize",
     "is_email",
     "number_format_i18n",
     "wp_kses_allowed_html",
@@ -28,7 +30,7 @@ pub const TEXT_TAGS: [&str; 5] = [
 /// not a string, or arguments PHP would fail on, are not served.
 pub fn text_tag(name: &str, args: &[Value]) -> Option<Result<Value, Unserved>> {
     let answer = match (name, args) {
-        ("wp_trim_words", [Value::String(text), rest @ ..]) if rest.len() < 3 => {
+        ("wp_trim_words", [Value::String(text), rest @ ..]) => {
             let num = rest.first().map_or(55, Value::to_int);
             let more = match rest.get(1) {
                 None | Some(Value::Null) => b"&hellip;".to_vec(),
@@ -45,6 +47,9 @@ pub fn text_tag(name: &str, args: &[Value]) -> Option<Result<Value, Unserved>> {
         ("wpautop", [Value::String(text)] | [Value::String(text), _]) => {
             let br = args.get(1).is_none_or(|br| !br.is_empty());
             Ok(Value::String(wpautop(text, br)))
+        }
+        ("wptexturize", [Value::String(text)]) => {
+            Ok(Value::String(wptexturize(text, &Tags::now().all())))
         }
         ("is_email", [Value::String(email)] | [Value::String(email), _]) => {
             let args: [&dyn std::any::Any; 2] = [email, &""];

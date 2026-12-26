@@ -388,6 +388,13 @@ fn golden_value(golden: &str, option: &str) -> String {
     row.unwrap().rsplit('\t').next().unwrap().to_string()
 }
 
+/// The argument the Themes screen's link gives of the installed `slug`'s
+/// manifest, none for an embedded theme.
+fn shown_package(dir: &std::path::Path, slug: &str) -> String {
+    let theme = hyscribe_ext::installed::theme(&dir.join("themes"), slug, slug);
+    theme.map_or(String::new(), |theme| format!("&package={}", theme.sha256))
+}
+
 /// Switching to an installed classic theme approves it, its first load
 /// carries the widgets to the sidebar it registered, and switching back to
 /// a block theme keeps that sidebar as PHP keeps it.
@@ -423,8 +430,9 @@ async fn an_installed_theme_is_switched_to_and_from() {
     };
     let activate = async |slug: &str| {
         let nonce = session_nonce(&site, &cookies, &format!("switch-theme_{slug}")).await;
+        let shown = shown_package(dir.path(), slug);
         let response = live(&format!(
-            "/hs-admin/themes?action=activate&stylesheet={slug}&_wpnonce={nonce}"
+            "/hs-admin/themes?action=activate&stylesheet={slug}&_wpnonce={nonce}{shown}"
         ))
         .await;
         assert_eq!(
@@ -445,6 +453,10 @@ async fn an_installed_theme_is_switched_to_and_from() {
         )
         .is_some_and(|theme| theme.approved)
     );
+    // The approval is the whole manifest, with no decision item by item.
+    let folder = dir.path().join("themes/hyscribe-theme");
+    assert!(folder.join(hyscribe_ext::installed::APPROVED).exists());
+    assert!(!folder.join(hyscribe_ext::decisions::FILE).exists());
     assert_eq!(option("current_theme").await, "HyScribe Theme");
     // The next load runs the theme's setup, then the follow up, and is
     // served with what it wrote: the widgets carried to the theme's sidebar.
@@ -527,6 +539,12 @@ async fn the_themes_screen_lists_installed_themes() {
     );
 }
 
+/// The active theme as `conn` reads it, inside its open transaction.
+async fn active(conn: &mut Connection) -> String {
+    let read = "SELECT option_value FROM wp_options WHERE option_name = 'stylesheet'";
+    sqlx::query_scalar(read).fetch_one(conn).await.unwrap()
+}
+
 /// A theme whose parent is not installed is not one the site has, and one
 /// whose approval cannot be written is not switched to.
 // Makes a theme folder unwritable through Unix modes.
@@ -547,6 +565,7 @@ async fn installed_themes_that_cannot_run_are_refused() {
     )
     .unwrap();
     let folder = dir.path().join("themes/hyscribe-theme");
+    let package = shown_package(dir.path(), "hyscribe-theme");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
     let runtime =
         hyscribe_ext::Runtime::new(&dir.path().join("plugins"), &dir.path().join("themes"));
@@ -562,8 +581,14 @@ async fn installed_themes_that_cannot_run_are_refused() {
         "admin-themes-activate-twentytwentyfour",
         async |_: &mut Connection| Ok::<(), String>(()),
         async |conn: &mut Connection, ()| {
-            for slug in ["orphan", "hyscribe-theme"] {
-                let get = format!("action=activate&stylesheet={slug}");
+            for (slug, shown) in [
+                ("orphan", ""),
+                // Shown with no manifest, or another one than is installed.
+                ("hyscribe-theme", ""),
+                ("hyscribe-theme", "&package=0000"),
+                ("hyscribe-theme", &package),
+            ] {
+                let get = format!("action=activate&stylesheet={slug}{shown}");
                 let get = crate::admin::saves::tests::fields(&get);
                 let asked = hyscribe_admin::actions::Asked {
                     user: 1,
@@ -571,16 +596,67 @@ async fn installed_themes_that_cannot_run_are_refused() {
                     ..crate::admin::saves::tests::asked("/hs-admin/", &get, &[])
                 };
                 let answer = crate::admin::saves::tests::acted(&writer, conn, (handler, &site), &asked).await;
+                let to = format!("{SITE}/hs-admin/theme-permissions?theme=hyscribe-theme&activate=1");
                 match slug {
+                    "hyscribe-theme" if shown != package => assert_eq!(answer.unwrap(), Answer::Redirect(to)),
                     "orphan" => assert!(matches!(answer, Ok(Answer::Denied(message)) if message.contains("does not exist"))),
                     _ => assert!(matches!(answer, Err(hyscribe_write::Error::Refused(_)))),
                 }
+                assert_eq!(active(conn).await, "twentytwentyfive");
             }
             Ok(())
         },
     )
     .await;
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A theme whose `grants.txt` does not read is not switched to with every
+/// item refused and the file written anew over its earlier approval: it
+/// goes to its permissions screen, as one with a pending item does, before
+/// anything is switched or written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_whose_grants_do_not_read_goes_to_its_permissions() {
+    use hyscribe_admin::posts::Answer;
+    let _turn = turn().await;
+    let writer = writer().await;
+    let dir = tempfile::tempdir().unwrap();
+    install_theme(dir.path());
+    let record = dir.path().join("themes/hyscribe-theme/grants.txt");
+    let damaged = "hyscribe-grants 1\npackage hyscribe-theme 0.1.0\n";
+    std::fs::write(&record, damaged).unwrap();
+    let runtime =
+        hyscribe_ext::Runtime::new(&dir.path().join("plugins"), &dir.path().join("themes"));
+    let site = crate::admin::saves::tests::unread::Unread(
+        hyscribe_config::Constants::default(),
+        false,
+        Some(runtime),
+        None,
+    );
+    let handler = crate::admin::saves::handler("themes", b"activate").unwrap();
+    let _ = check_writes(
+        &fixture_database(),
+        "admin-themes-activate-twentytwentyfour",
+        async |_: &mut Connection| Ok::<(), String>(()),
+        async |conn: &mut Connection, ()| {
+            let slug = "action=activate&stylesheet=hyscribe-theme";
+            let get = crate::admin::saves::tests::fields(slug);
+            let asked = hyscribe_admin::actions::Asked {
+                user: 1,
+                form: None,
+                ..crate::admin::saves::tests::asked("/hs-admin/", &get, &[])
+            };
+            let answer =
+                crate::admin::saves::tests::acted(&writer, conn, (handler, &site), &asked).await;
+            let to = format!("{SITE}/hs-admin/theme-permissions?theme=hyscribe-theme&activate=1");
+            assert_eq!(answer.unwrap(), Answer::Redirect(to));
+            assert_eq!(active(conn).await, "twentytwentyfive");
+            Ok(())
+        },
+    )
+    .await;
+    // The file stands as it was: its decisions were not rewritten.
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), damaged);
 }
 
 /// Only who may switch themes switches them, and only with the switch's
@@ -725,4 +801,29 @@ async fn a_site_with_idle_extensions_follows_up_a_switch() {
         .unwrap();
     assert_eq!(response.status(), 200);
     assert_eq!(pending().await.unwrap_or_default(), b"");
+}
+
+/// The follow up of a switch to a theme that is neither built in nor
+/// installed writes nothing: the switch stays pending.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_to_a_theme_that_is_not_here_is_not_followed_up() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = site(dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let site = site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes"));
+    let mut write = site.writer.as_ref().unwrap().begin().await.unwrap();
+    for (name, value) in [
+        ("stylesheet", "no-such-theme"),
+        ("theme_switched", "twentytwentyfive"),
+    ] {
+        let value = Value::String(value.as_bytes().to_vec());
+        update_option(&mut write, name, &value, None).await.unwrap();
+    }
+    write.commit().await.unwrap();
+    let site = site.reloaded().await.unwrap();
+    let followed = super::set_up(&site, Registered::default()).await;
+    assert!(followed.is_none());
+    let pending = site.db.option("theme_switched").await.unwrap();
+    assert_eq!(pending.as_deref(), Some(&b"twentytwentyfive"[..]));
 }

@@ -11,8 +11,11 @@ use hyscribe_phpser::Value;
 use super::super::Acting;
 use super::SITE;
 
-/// The files the test's actions wrote, which its tests take turns at.
-static WRITTEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+thread_local! {
+    /// The files the test's actions wrote, apart from those of the tests
+    /// beside it.
+    static WRITTEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// A site any other read of fails the test: the write oracle's
 /// `admin_url()`, its constants, by default HyScribe's, whether it has no
@@ -59,8 +62,8 @@ impl ActionSite for Unread {
         assert_eq!(cap, "switch_themes");
         true
     }
-    fn verify_nonce(&self, _: &[u8], _: &str) -> bool {
-        unreachable!()
+    fn verify_nonce(&self, nonce: &[u8], action: &str) -> bool {
+        nonce == self.create_nonce(action).as_bytes()
     }
     fn validate_redirect(&self, _: &[u8]) -> Vec<u8> {
         unreachable!()
@@ -92,10 +95,19 @@ impl ActionSite for Unread {
     fn registered_types(&self) -> Vec<hyscribe_admin::own_types::OwnType> {
         super::types::shown()
     }
+    fn autosave(&self, _: u64) -> bool {
+        false
+    }
 }
 
 impl Acting for Unread {
+    fn adopted_changeset(&self) -> Option<String> {
+        unreachable!()
+    }
     fn widget_form(&self, _: &str, _: Option<(&str, &Value)>, _: &[u8]) -> Option<String> {
+        unreachable!()
+    }
+    fn customizer_form(&self, _: &str, _: (&str, &Value), _: &[u8]) -> Option<String> {
         unreachable!()
     }
     fn feed_link(&self, _: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
@@ -113,11 +125,23 @@ impl Acting for Unread {
     fn create_nonce(&self, action: &str) -> String {
         format!("nonce-{action}")
     }
+    fn thumbnail(&self, _: &str, _: i64) -> Option<u64> {
+        None
+    }
+    fn preview_url(&self, id: u64, args: &[(&str, String)]) -> Option<String> {
+        let args = args.iter().map(|(name, value)| format!("&{name}={value}"));
+        Some(format!("{SITE}/?p={id}{}", args.collect::<String>()))
+    }
+    fn attachment_page(&self, id: u64) -> Vec<u8> {
+        format!("{SITE}/file-{id}/").into_bytes()
+    }
     fn added_image_names(&self) -> Vec<String> {
         Vec::new()
     }
     fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType> {
-        super::types::registered()
+        let mut types = super::types::registered();
+        types.push(super::types::unwritable());
+        types
     }
     fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
         vec![super::types::kind_screen()]
@@ -156,11 +180,11 @@ impl Acting for Unread {
         self.3.clone()
     }
     fn written(&self, files: Vec<String>) {
-        WRITTEN.lock().unwrap().extend(files);
+        WRITTEN.with_borrow_mut(|written| written.extend(files));
     }
     /// Files a failed action wrote are deleted, as the site deletes them.
     fn settle_files(&self, committed: bool) {
-        let written = std::mem::take(&mut *WRITTEN.lock().unwrap());
+        let written = WRITTEN.take();
         if let Some(uploads) = self.3.as_ref().filter(|_| !committed) {
             written.iter().for_each(|file| uploads.delete_written(file));
         }

@@ -848,3 +848,35 @@ fn statements_tell_whether_they_name_a_row_scoped_table() {
         "SELECT ID FROM wp_posts WHERE ID IN (SELECT option_id FROM wp_options)"
     ));
 }
+
+/// A statement says whether it names a core table, row scoped or whole.
+#[test]
+fn a_statement_tells_core_tables_from_the_extension_s_own() {
+    let tables = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    let (own, read, none) = (
+        tables(&["ext_log"]),
+        tables(&["posts", "options"]),
+        tables(&[]),
+    );
+    let scopes = scopes();
+    let policy = crate::Policy {
+        prefix: "wp_",
+        own: &own,
+        read: &read,
+        write: &none,
+        personal: false,
+        scopes: &scopes,
+    };
+    for (sql, core) in [
+        ("SELECT ID FROM wp_posts", true),
+        ("SELECT option_value FROM wp_options", true),
+        ("SELECT id FROM wp_ext_log", false),
+        (
+            "SELECT l.id FROM wp_ext_log l JOIN wp_posts p ON p.ID = l.id",
+            true,
+        ),
+    ] {
+        let checked = crate::check(policy, &Prepared::raw(sql).unwrap()).unwrap();
+        assert_eq!(checked.core(), core, "{sql}");
+    }
+}

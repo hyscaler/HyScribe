@@ -9,7 +9,7 @@
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_model::{Post, Term, User};
-use hyscribe_phpser::{Key, Value, is_empty_string};
+use hyscribe_phpser::{Key, Value, is_empty_string, json_encode};
 
 use super::archives::described;
 use super::inline_script::inline_script_tag;
@@ -20,7 +20,7 @@ use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, Size, attachment_image};
 use crate::core_blocks::comment_list::{self, Callbacks};
 use crate::core_blocks::{
-    Context, Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
+    Context, Look, Style, Thread, comments_open_at, open_comment_form, tag_avatar,
 };
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, repeats, wptexturize};
 use crate::global::{Global, publishing};
@@ -118,55 +118,26 @@ impl Classic {
         renderer
     }
 
-    /// `get_avatar( $user_id, $size, '', $alt, $args )` of a user by ID,
-    /// with the arguments `class` and `extra_attr`; `false` where PHP gives
-    /// none. An address, a comment, another default and the other arguments
-    /// are not served.
-    fn avatar(&self, scope: &Scope<'_>, first: &Value, args: &[Value]) -> Result<Value, Unserved> {
-        let id = match first {
-            Value::Int(id) => id.unsigned_abs(),
-            Value::String(id) if !id.is_empty() && id.iter().all(u8::is_ascii_digit) => {
-                std::str::from_utf8(id)
-                    .ok()
-                    .and_then(|id| id.parse().ok())
-                    .ok_or(Unserved)?
-            }
-            _ => return Err(Unserved),
+    /// `get_avatar( $id_or_email, $size, $default, $alt, $args )` of a user
+    /// by ID, an address or an address's hash; `false` where PHP gives none.
+    /// The `$args` of a query string, which PHP cannot take, are not served.
+    fn avatar(&self, scope: &Scope<'_>, args: &[Value]) -> Result<Value, Unserved> {
+        let Some(first) = args.first() else {
+            return Err(Unserved);
         };
-        let size = match args.first() {
-            None | Some(Value::Null) => 96,
-            Some(size) => size.to_int(),
-        };
-        if !args.get(1).is_none_or(|default| default.is_empty()) {
+        // A post, a comment or a user is an object, which no theme has here.
+        if matches!(first, Value::Array(_) | Value::Object { .. }) {
             return Err(Unserved);
         }
-        let alt = args.get(2).map(Value::to_php_string).unwrap_or_default();
-        let (mut class, mut extra) = (String::new(), String::new());
-        match args.get(3) {
-            None | Some(Value::Null) => {}
-            Some(Value::Array(given)) => {
-                for (key, value) in given {
-                    let text = || String::from_utf8_lossy(&value.to_php_string()).into_owned();
-                    match (key_name(key), value) {
-                        (b"class", Value::Array(_)) => return Err(Unserved),
-                        (b"class", _) => class = text(),
-                        (b"extra_attr", _) => extra = text(),
-                        // `size`, `alt` and `default` are the parameters'.
-                        (b"size" | b"alt" | b"default", _) => {}
-                        _ => return Err(Unserved),
-                    }
-                }
-            }
+        let size = args.get(1).map_or(96, Value::to_int);
+        let default = args.get(2).cloned().unwrap_or(Value::String(Vec::new()));
+        let alt = args.get(3).map(Value::to_php_string).unwrap_or_default();
+        let given = match args.get(4) {
+            None => Vec::new(),
+            Some(Value::Array(given)) => given.clone(),
+            Some(given) if given.is_empty() => Vec::new(),
             Some(_) => return Err(Unserved),
-        }
-        // get_avatar() adds these attributes unless the extra ones have them.
-        let lower = extra.to_ascii_lowercase();
-        if ["loading", "fetchpriority", "decoding"]
-            .iter()
-            .any(|name| lower.contains(name))
-        {
-            return Err(Unserved);
-        }
+        };
         let renderer = match self.post(scope.request) {
             Some(post) => self.renderer(scope, post),
             None => {
@@ -175,7 +146,7 @@ impl Classic {
                 renderer
             }
         };
-        let avatar = user_tag_avatar(&renderer.context, id, size, (&alt, &class, &extra));
+        let avatar = tag_avatar(&renderer.context, first, (size, default, &alt), given);
         Ok(if avatar.is_empty() {
             Value::Bool(false)
         } else {
@@ -274,6 +245,13 @@ impl Classic {
             ("wp_kses_post", 1) => {
                 let host = crate::link::host(&site.option("siteurl").unwrap_or_default());
                 crate::kses::wp_kses_post(&first, &host)
+            }
+            // The allowed list as an array, which the port hands over as JSON.
+            ("wp_kses", 2) => {
+                let allowed = args.get(1).filter(|allowed| allowed.as_array().is_some());
+                let allowed = allowed.and_then(json_encode).ok_or(Unserved)?;
+                let host = crate::link::host(&site.option("siteurl").unwrap_or_default());
+                crate::kses::wp_kses_json(&first, &allowed, &host)
             }
             ("the_title", 0..=2) => {
                 let title = the_title(self.needs_post(request)?);
@@ -448,9 +426,7 @@ impl Classic {
                 between(title, (text(0), text(1)))
             }
             ("the_archive_description", 0..=2) => {
-                let description = self.archive_description(site, request);
-                let description = apply_filters("get_the_archive_description", description, &[]);
-                between(description, (text(0), text(1)))
+                between(self.archive_description(scope), (text(0), text(1)))
             }
             ("previous_posts_link", 0 | 1) => {
                 self.posts_link(scope, args, false).unwrap_or_default()
@@ -514,9 +490,9 @@ impl Classic {
                 .post(request)
                 .map_or(Value::Bool(false), |post| Value::Int(post.id as i64)),
             ("comments_template", []) => self.comments_template(scope)?,
-            ("get_avatar", [user, args @ ..]) if args.len() <= 4 => {
-                self.avatar(scope, user, args)?
-            }
+            ("get_avatar", [_, ..]) if args.len() <= 5 => self.avatar(scope, args)?,
+            ("get_the_archive_title", []) => string(self.archive_title(scope)),
+            ("get_the_archive_description", []) => string(self.archive_description(scope)),
             ("get_search_form", [] | [_]) => self.search_form(scope, args.first())?.0,
             ("get_edit_post_link", []) => self.edit_link(scope)?.map_or(Value::Null, string),
             ("get_post_type", []) => string(self.needs_post(request)?.post_type.clone().into()),
@@ -620,6 +596,24 @@ impl Classic {
             ("get_comments_number_text", [] | [_] | [_, _] | [_, _, _]) => {
                 string(self.comments_number(scope, args)?)
             }
+            // `WP_Query::get_posts()` always sets it. No other query var is ported.
+            ("get_query_var", [Value::String(var)] | [Value::String(var), _])
+                if var == b"order" =>
+            {
+                let given = |name| request.vars.get_str(name).filter(|v| **v != Value::Null);
+                let random = given("orderby").is_some_and(|by| by.as_bytes() == Some(b"rand"));
+                let order: &[u8] = match given("order") {
+                    _ if random => b"",
+                    Some(order) if order.to_php_string().eq_ignore_ascii_case(b"asc") => b"ASC",
+                    _ => b"DESC",
+                };
+                string(order.to_vec())
+            }
+            ("make_clickable", [Value::String(text)]) => string(crate::clickable::make_clickable(
+                text,
+                &site.home_url(),
+                false,
+            )),
             ("found_posts", []) => Value::Int(request.found_posts as i64),
             ("get_year_link" | "get_month_link" | "get_day_link", _) => {
                 self.date_link(scope, name, args)?
@@ -675,13 +669,33 @@ impl Classic {
         if !(scope.has_template)("comments.php") {
             return Err(Unserved);
         }
+        self.comments = Some(self.thread(scope, post));
+        Ok(Value::String(b"comments.php".to_vec()))
+    }
+
+    /// The comments of `post`, none until this visitor gives its password.
+    fn thread(&self, scope: &Scope<'_>, post: &Post) -> Thread {
         let context = self.renderer(scope, post).context;
-        let thread = match context.password_required(post) {
+        match context.password_required(post) {
             true => Thread::empty(),
             false => Thread::of(&context, post),
-        };
-        self.comments = Some(thread);
-        Ok(Value::String(b"comments.php".to_vec()))
+        }
+    }
+
+    /// `comments_template()` for a plugin, which prints a file of its own:
+    /// sets up the comments of a post shown on its own; false elsewhere.
+    pub fn set_up_comments(&mut self, scope: &Scope<'_>) -> bool {
+        let request = scope.request;
+        let post = self.post(request).filter(|_| request.singular);
+        self.comments = post.map(|post| self.thread(scope, post));
+        self.comments.is_some()
+    }
+
+    /// The type of the post `given` names, or of the global one; none for
+    /// no such post, or one this visitor may not see.
+    pub fn type_of(&self, scope: &Scope<'_>, given: Option<&Value>) -> Option<String> {
+        let post = self.named_post(scope, given).ok().flatten();
+        post.map(|post| post.post_type)
     }
 
     /// `get_edit_post_link()` of the global post, none for a user who may
@@ -798,17 +812,19 @@ impl Classic {
         tag(&self.renderer(scope, post).context)
     }
 
-    /// `get_the_archive_description()` before its filter: an author's is
-    /// `$authordata`'s, as is; a term's goes through the display filters.
-    fn archive_description(&self, site: &dyn Site, request: &Request) -> Vec<u8> {
-        match &request.archive {
+    /// `get_the_archive_description()`: an author's is `$authordata`'s, as is;
+    /// a term's goes through the display filters.
+    fn archive_description(&self, scope: &Scope<'_>) -> Vec<u8> {
+        let (site, request) = (scope.site, scope.request);
+        let description = match &request.archive {
             Some(Archive::Author(_, queried)) => self
                 .authordata(site, request, queried)
                 .map_or_else(Vec::new, |user| user.description),
             Some(Archive::PostType(name, _)) => registered(site, name.as_bytes())
                 .map_or_else(Vec::new, |own| described(&own.description)),
             _ => self.queried_term_description(request),
-        }
+        };
+        apply_filters("get_the_archive_description", description, &[])
     }
 
     /// `get_the_archive_title()`: `Archives` outside an archive.

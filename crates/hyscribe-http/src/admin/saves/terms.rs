@@ -3,15 +3,19 @@
 //! The categories and tags writes: `edit-tags.php`'s actions and the Ajax
 //! actions of its list and form, `add-tag`, `inline-save-tax` and `delete-tag`.
 
-use hyscribe_admin::actions::{Asked, items};
-use hyscribe_admin::own_taxonomies::TaxonomyScreen;
+use hyscribe_admin::actions::{ActionSite as _, Asked, items};
+use hyscribe_admin::classic::ajax::taxonomy_labels;
+use hyscribe_admin::own_taxonomies::{TaxLabels, TaxonomyScreen};
 use hyscribe_admin::posts::Answer;
 use hyscribe_admin::terms::{Added, Taxonomy as Listed, add_failed};
 use hyscribe_auth::caps::taxonomy_cap_of;
 use hyscribe_db::{TermRow, Write};
 use hyscribe_kses::sanitize_key;
 use hyscribe_model::Term;
-use hyscribe_phpser::{Value, absint, add_query_arg, addslashes, lookup, remove_query_arg};
+use hyscribe_phpser::{
+    Value, absint, add_query_arg, addslashes, lookup, php_trim, remove_query_arg,
+};
+use hyscribe_render::formatting::sanitize_title;
 use hyscribe_write::Error;
 use hyscribe_write::terms::{
     Deletion, Registered, Taxonomy, TaxonomyRef, TermArgs, TermError, wp_delete_term,
@@ -357,6 +361,108 @@ pub(super) fn ajax_add_tag<'a>(
         };
         Ok(Ajax::TermAdded(listed, added))
     })
+}
+
+/// What `_wp_ajax_add_hierarchical_term()` added.
+#[derive(Debug, PartialEq)]
+pub(in crate::admin) struct AddedTerms {
+    taxonomy: String,
+    /// The term whose tree the answer lists: the last one added, or the top
+    /// one above its parent.
+    under: Option<u64>,
+    /// The terms checked in the form, then those added.
+    chosen: Vec<u64>,
+}
+
+impl AddedTerms {
+    /// The answer, over the rows as they are now.
+    pub(super) fn sent(&self, admin: &super::Admin) -> String {
+        let reads = super::read_again(admin, admin.site);
+        let fresh = super::Admin::reading(&reads, admin.site, admin.user.clone());
+        let own = Acting::registered_taxonomies(&fresh);
+        let labels = taxonomy_labels(&self.taxonomy, &own).map(|(labels, _)| labels);
+        let labels = labels.unwrap_or_else(|| TaxLabels::registered(true, &[]));
+        let assigns = taxonomy_cap_of(&self.taxonomy, "assign_terms");
+        let assigns = assigns.is_some_and(|cap| fresh.current_user_can(&cap, &[]));
+        let taxonomy = (self.taxonomy.as_str(), &labels, assigns);
+        hyscribe_admin::classic::ajax::added_terms(&fresh, taxonomy, self.under, &self.chosen)
+    }
+}
+
+/// `_wp_ajax_add_hierarchical_term()`, `add-<taxonomy>`: the names of
+/// `new<taxonomy>`, commas between, added under its parent.
+pub(super) fn ajax_add_terms<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    acting: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let action = asked.post("action").and_then(Value::as_bytes);
+        let name = action.and_then(|action| action.strip_prefix(b"add-"));
+        let own = acting.registered_taxonomies();
+        let (taxonomy, _) = written(name.unwrap_or_default(), &own, None)?;
+        let name = taxonomy.name().to_string();
+        let names = match asked.post(&format!("new{name}")) {
+            Some(Value::Array(_)) => return Err(Error::Unported("an array as a term").into()),
+            names => names.map(Value::to_php_string).unwrap_or_default(),
+        };
+        let parent = asked.post(&format!("new{name}_parent"));
+        let parent = parent.map_or(0, Value::to_int).max(0);
+        let above = match u64::try_from(parent).unwrap_or_default() {
+            0 => None,
+            id => Some(top_of(write, &name, id).await?),
+        };
+        let checked = match name.as_str() {
+            "category" => asked.post("post_category"),
+            name => asked.post("tax_input").and_then(|sent| sent.get_str(name)),
+        };
+        let mut chosen: Vec<u64> = checked
+            .map(items)
+            .unwrap_or_default()
+            .iter()
+            .map(absint)
+            .collect();
+        let mut under = above;
+        for name in names.split(|b| *b == b',') {
+            let name = addslashes(php_trim(name));
+            if sanitize_title(&name).is_empty() {
+                continue;
+            }
+            let args = TermArgs {
+                parent: Some(parent),
+                ..TermArgs::default()
+            };
+            let added = wp_insert_term(write, taxonomy.reference(), &name, &args).await;
+            // One that cannot be added is passed over.
+            if let Ok(ids) = kept(added, taxonomy.hierarchical())? {
+                chosen.push(ids.term_id);
+                under = above.or(Some(ids.term_id));
+            }
+        }
+        Ok(Ajax::TermsAdded(AddedTerms {
+            taxonomy: name,
+            under,
+            chosen,
+        }))
+    })
+}
+
+/// The top term above `id`, or itself; a parent that is not there is not
+/// ported.
+async fn top_of(write: &mut Write<'_>, taxonomy: &str, id: u64) -> Result<u64, Error> {
+    let mut above = vec![id];
+    loop {
+        let at = above.last().copied().unwrap_or_default();
+        let found = write.term_in(taxonomy, at).await?;
+        match found
+            .ok_or(Error::Unported("a parent that is not there"))?
+            .parent
+        {
+            0 => return Ok(at),
+            parent if above.contains(&parent) => return Err(Error::Unported("a loop of terms")),
+            parent => above.push(parent),
+        }
+    }
 }
 
 /// `wp_ajax_inline_save_tax()`, Quick Edit's save: the term with its own

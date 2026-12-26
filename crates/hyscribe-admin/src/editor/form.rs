@@ -55,11 +55,16 @@ fn user_can_richedit(rich_editing: Option<Vec<u8>>, browser: &Browser) -> bool {
     }
     let agent = String::from_utf8_lossy(browser.user_agent);
     let has = |name: &str| agent.contains(name);
+    let lower = agent.to_ascii_lowercase();
     if has("Lynx") {
         false
-    } else if has("Edg") || has("Chrome") {
+    } else if has("Edg") {
         true
-    } else if has("Safari") {
+    } else if has("Opera") || has("OPR/") {
+        !browser.is_mobile()
+    } else if lower.contains("chrome") {
+        true
+    } else if lower.contains("safari") {
         let webkit = agent.split_once("AppleWebKit/").map_or(0, |(_, rest)| {
             let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
             digits.parse::<u32>().unwrap_or(0)
@@ -67,15 +72,14 @@ fn user_can_richedit(rich_editing: Option<Vec<u8>>, browser: &Browser) -> bool {
         !browser.is_mobile() || webkit >= 534
     } else if (has("MSIE") || has("Trident")) && has("Win") {
         has("Trident/7.0;")
-    } else if has("Gecko") {
-        true
     } else {
-        has("Opera") && !browser.is_mobile()
+        // Internet Explorer on a Mac, which says it is like Gecko.
+        !(has("MSIE") && has("Mac")) && has("Gecko")
     }
 }
 
 /// `user_can_richedit()` for the user of `site`.
-pub(crate) fn rich_editing(site: &dyn PostsSite, browser: &Browser) -> bool {
+pub fn rich_editing(site: &dyn PostsSite, browser: &Browser) -> bool {
     user_can_richedit(site.user_option("rich_editing"), browser)
 }
 

@@ -129,7 +129,7 @@ pub(super) fn post_author(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     // page image for lazy loading.
     let avatar = on("avatarSize").then(|| {
         let size = block.attribute("avatarSize").map_or(0, Value::to_int);
-        let subject = Subject::User(user.clone());
+        let subject = Subject::User(post.author.cast_signed(), user.clone());
         get_avatar(context, &subject, size, b"", "", "")
     });
     if on("showAvatar") {

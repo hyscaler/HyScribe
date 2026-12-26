@@ -14,7 +14,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::cache::{Changes, Site, Table, lock};
+use crate::cache::{Changes, Site, Table, Tables, lock};
 use crate::dialect::{Access, Dialect};
 use crate::record::Record;
 use crate::{Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, db_error, ids_or_none, list};
@@ -29,6 +29,7 @@ mod upgrade;
 
 pub use api_keys::ApiKey;
 pub use meta::Meta;
+pub(crate) use meta::Metadata;
 pub use search_replace::{SEARCH_COLUMNS, SearchColumn};
 pub use terms::TermRow;
 
@@ -166,6 +167,12 @@ pub type OptionPair = (Option<String>, Option<Vec<u8>>, Option<Vec<u8>>);
 pub(crate) const OPTION_PAIR: &str =
     "SELECT option_name, option_value, autoload FROM {prefix}options WHERE option_name IN (?, ?)";
 
+/// Whether `$wpdb` runs a query naming `texts`: it answers nothing for one
+/// that is not valid UTF-8, which the database would refuse.
+fn queried(texts: &[&[u8]]) -> bool {
+    texts.iter().all(|text| std::str::from_utf8(text).is_ok())
+}
+
 /// [`OPTION_PAIR`]'s rows as the option's autoload, then the timeout's
 /// value, then the option's value.
 pub(crate) fn option_pair(rows: &[Record], option: &str, timeout: &str) -> OptionPair {
@@ -246,7 +253,8 @@ type Cached = std::collections::BTreeMap<u64, (PostFields, u64)>;
 /// One action's writes: committed together by [`Write::commit`], rolled
 /// back when dropped. Once a statement fails, none runs after it and the
 /// commit fails: a deadlock has rolled the whole transaction back, and
-/// what ran next would commit on its own.
+/// what ran next would commit on its own. Only a deadlock of the first
+/// write, before anything is held, runs that write again.
 pub struct Write<'w> {
     pub(crate) writer: Held<'w>,
     pub(crate) tx: Tx<'w>,
@@ -254,6 +262,9 @@ pub struct Write<'w> {
     budget: Option<usize>,
     /// The first statement's error, which every later one returns.
     pub(crate) failed: Option<DbError>,
+    /// Whether the transaction holds a write or a locked row, which a
+    /// deadlock would undo.
+    pub(crate) held: bool,
     /// The posts PHP's object cache would hold in this action, each with
     /// its comment count, as `clean_post_cache` hands them to extensions.
     posts: Cached,
@@ -262,6 +273,9 @@ pub struct Write<'w> {
     pub(crate) savepoints: Vec<Cached>,
     /// What the action's statements wrote, which its commit announces.
     pub(crate) changes: Changes,
+    /// The core tables it wrote, without those an extension's statement on
+    /// a table of its own leaves alone.
+    pub(crate) core: Tables,
 }
 
 /// An action's transaction: its own, from the pool, or a savepoint in the
@@ -419,6 +433,39 @@ fn joined(task: Result<Result<(), DbError>, tokio::task::JoinError>) -> Result<(
     task.unwrap_or_else(|err| Err(DbError(err.to_string())))
 }
 
+/// How often an action's first write runs while each time deadlocks.
+const FIRST_WRITES: usize = 5;
+
+/// Runs an action's first write. The server rolls the transaction of a
+/// deadlock back, which then held nothing: a new one starts, with the
+/// `depth` savepoints open, and the write runs in it again.
+async fn first_write(
+    conn: &mut crate::Connection,
+    mut query: Query,
+    depth: usize,
+) -> Result<<Backend as sqlx::Database>::QueryResult, sqlx::Error> {
+    use sqlx::Execute as _;
+    let arguments = query.take_arguments().ok().flatten().unwrap_or_default();
+    let sql = query.sql();
+    for _ in 1..FIRST_WRITES {
+        let query = sqlx::query_with(sql.clone(), arguments.clone());
+        match query.execute(&mut *conn).await {
+            Err(err) if crate::statement::deadlocked(&err) => {}
+            done => return done,
+        }
+        sqlx::raw_sql("START TRANSACTION")
+            .execute(&mut *conn)
+            .await?;
+        for depth in 1..=depth {
+            let name = format!("SAVEPOINT hyscribe_{depth}");
+            sqlx::raw_sql(sqlx::AssertSqlSafe(name))
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    sqlx::query_with(sql, arguments).execute(conn).await
+}
+
 /// What a statement writes by name.
 #[derive(Clone, Copy)]
 enum Named<'a> {
@@ -448,7 +495,9 @@ impl<'w> Write<'w> {
                 tx,
                 budget: None,
                 failed: None,
+                held: false,
                 changes: Changes::default(),
+                core: Tables::NONE,
                 posts: Cached::new(),
                 savepoints: Vec::new(),
             }),
@@ -646,12 +695,17 @@ impl<'w> Write<'w> {
         table: Table,
         query: Query,
     ) -> Result<<Backend as sqlx::Database>::QueryResult, DbError> {
+        self.core = self.core.with(table);
         let writer = self.writer.clone();
         #[cfg(debug_assertions)]
         let query = marked(table, query, writer.prefix.as_str());
         let refused = writer.refused.iter().find(|(t, _)| *t == table);
+        let first = !self.held && matches!(self.tx, Tx::Own(_));
+        let depth = self.savepoints.len();
+        self.held = true;
         self.statement(async |conn| match refused {
             Some((_, engine)) => Err(DbError(writer.refusal(table, engine))),
+            None if first => first_write(conn, query, depth).await.map_err(db_error),
             None => query.execute(conn).await.map_err(db_error),
         })
         .await
@@ -1034,6 +1088,9 @@ impl<'w> Write<'w> {
         email: Option<&[u8]>,
         content: &[u8],
     ) -> Result<Option<u64>, DbError> {
+        if !queried(&[author, email.unwrap_or_default(), content]) {
+            return Ok(None);
+        }
         let query = match email {
             Some(email) => self
                 .sql(
@@ -1075,6 +1132,9 @@ impl<'w> Write<'w> {
         author: &[u8],
         email: &[u8],
     ) -> Result<bool, DbError> {
+        if !queried(&[author, email]) {
+            return Ok(false);
+        }
         let query = self.sql(
             "SELECT comment_ID FROM {prefix}comments WHERE comment_author = ? \
              AND comment_author_email = ? AND comment_approved = '1' LIMIT 1",
@@ -1091,6 +1151,9 @@ impl<'w> Write<'w> {
         (user, ip): (u64, &[u8]),
         email: &[u8],
     ) -> Result<Option<String>, DbError> {
+        if !queried(&[ip, email]) {
+            return Ok(None);
+        }
         let mut sql = Sql::new("SELECT ");
         Engine::date_text(&mut sql, "comment_date_gmt");
         sql.push(" AS last");
@@ -1342,6 +1405,9 @@ impl<'w> Write<'w> {
 
     /// `get_user_by( 'email', $email )`'s user.
     pub async fn user_id_by_email(&mut self, email: &[u8]) -> Result<Option<u64>, DbError> {
+        if !queried(&[email]) {
+            return Ok(None);
+        }
         let query = self.sql("SELECT ID FROM {prefix}users WHERE user_email = ? LIMIT 1");
         Ok(self.ids(query.bind(email)).await?.first().copied())
     }
@@ -1443,6 +1509,8 @@ impl<'w> Write<'w> {
              WHERE option_name = ? FOR UPDATE",
         );
         let row = self.optional(query.bind(name)).await?;
+        // Read committed locks no row that is not there.
+        self.held |= row.is_some();
         row.map(|row| {
             let mut c = Columns::new(&row);
             let name = c.text("option_name");

@@ -35,8 +35,12 @@ impl Site for Widgets {
     fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
         self.install.query(query)
     }
-    fn date_counts(&self, period: hyscribe_model::Period) -> Vec<hyscribe_model::DateCount> {
-        self.install.date_counts(period)
+    fn date_counts(
+        &self,
+        post_type: &str,
+        period: hyscribe_model::Period,
+    ) -> Vec<hyscribe_model::DateCount> {
+        self.install.date_counts(post_type, period)
     }
     fn wp_hash(&self, data: &[u8]) -> Option<String> {
         Some(hyscribe_phpser::hash_hmac_md5(data, b"test-salt"))

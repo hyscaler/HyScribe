@@ -6,7 +6,7 @@
 //! (`WP_Customize_Nav_Menu_Setting`, `WP_Customize_Nav_Menu_Item_Setting`).
 
 use hyscribe_kses::{esc_html, esc_url_raw, sanitize_html_class, sanitize_key};
-use hyscribe_phpser::{Key, Value, php_trim};
+use hyscribe_phpser::{Key, Value, php_trim, wp_parse_id_list};
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_write::menus::save_pre;
 
@@ -26,7 +26,12 @@ pub enum Menus {
     Menu(i64),
     /// `nav_menu_item[{id}]`, a menu's item, new where the ID is below zero.
     Item(i64),
+    /// `nav_menus_created_posts`, the posts made for the changeset's menus.
+    Created,
 }
+
+/// The setting of the posts made for the changeset's menus.
+pub(crate) const CREATED: &str = "nav_menus_created_posts";
 
 /// The location `id` is the setting of.
 pub(crate) fn location(id: &str) -> Option<&str> {
@@ -44,6 +49,9 @@ pub(crate) fn find<'a>(id: &str, running: Option<&Running>) -> Option<Lookup<'a>
             true => Menus::Location.found(),
             false => Lookup::Missing,
         });
+    }
+    if id == CREATED {
+        return Some(Menus::Created.found());
     }
     let numbered = |name: &str| id.strip_prefix(name)?.strip_suffix(']');
     let (digits, menu) = match (numbered("nav_menu["), numbered("nav_menu_item[")) {
@@ -85,6 +93,7 @@ impl Menus {
             Menus::Location => "theme_mod",
             Menus::Menu(_) => "nav_menu",
             Menus::Item(_) => "nav_menu_item",
+            Menus::Created => "option",
         }
     }
 
@@ -99,6 +108,8 @@ impl Menus {
         match (self, value) {
             (Menus::Location, Value::Null) => Sanitized::Null,
             (Menus::Location, _) => Sanitized::Value(value.clone()),
+            (Menus::Created, Value::Null) => Sanitized::Null,
+            (Menus::Created, _) => Sanitized::Value(value.clone()),
             // To be deleted.
             (_, Value::Bool(false)) => Sanitized::Value(Value::Bool(false)),
             (Menus::Menu(_), Value::Array(_)) => menu(value),
@@ -107,10 +118,17 @@ impl Menus {
         }
     }
 
-    /// The setting's `sanitize_callback`: `intval_base10()` of a location's.
-    pub(crate) fn callback(self, value: Value) -> Value {
+    /// The setting's `sanitize_callback`: `intval_base10()` of a location's,
+    /// `sanitize_nav_menus_created_posts()` of the created posts'.
+    pub(crate) fn callback(self, reads: &dyn Reads, value: Value) -> Value {
         match self {
             Menus::Location => Value::Int(value.to_int()),
+            Menus::Created => {
+                let ids = wp_parse_id_list(&value).into_iter();
+                let ids = ids.filter(|&id| id != 0 && reads.created_post(id));
+                let ids = ids.map(|id| Value::Int(id.cast_signed()));
+                Value::Array((0..).map(Key::Int).zip(ids).collect())
+            }
             _ => value,
         }
     }

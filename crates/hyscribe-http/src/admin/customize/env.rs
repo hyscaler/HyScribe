@@ -2,11 +2,16 @@
 
 //! What the Customizer's screen reads of the site.
 
+use std::collections::HashMap;
+
 use hyscribe_admin::admin_bar::BarSite;
 use hyscribe_admin::assets::Urls;
 use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::nav_menus::customize as nav_menus;
 use hyscribe_admin::page::PageSite;
 use hyscribe_admin::posts::PostsSite;
+use hyscribe_admin::widgets::{Customized, customized};
+use hyscribe_auth::caps::post_type_cap;
 use hyscribe_ext::CustomizeKind;
 use hyscribe_kses::{parse_url, str_replace};
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
@@ -15,8 +20,10 @@ use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::site::Site as _;
 
 use super::super::Admin;
+use super::menus::{Changes, previewing};
 use crate::customize::chain::{Lookup, Setting, Site};
-use crate::customize::settings::{Attachment, Kind as Storage, Reads, Sanitized};
+use crate::customize::menus::Menus;
+use crate::customize::settings::{Attachment, Reads, Sanitized};
 use crate::extensions::customize::Entry;
 
 /// The site as the screen sees it: the reads of core's settings and what
@@ -69,8 +76,10 @@ pub(crate) trait Env: Reads {
     /// What the setting `id` makes of a value a changeset holds for it.
     fn posted(&self, id: &str, value: &Value) -> Posted;
     /// Whether the changeset holds a value for the setting `id`, which the
-    /// pane shows as dirty.
-    fn dirty(&self, id: &str) -> bool;
+    /// pane shows as dirty; none for a site that holds no changeset.
+    fn dirty(&self, _id: &str) -> bool {
+        false
+    }
     /// `wp_get_custom_css_post( $stylesheet )`'s `post_content`, empty for
     /// none; none where the post is not ported.
     fn custom_css(&self, stylesheet: &str) -> Option<Vec<u8>>;
@@ -78,6 +87,17 @@ pub(crate) trait Env: Reads {
     fn attachment_js(&self, value: &Value) -> Fetched;
     /// `attachment_url_to_postid( $url )`: 0 for none.
     fn attachment_id(&self, url: &str) -> u64;
+    /// The Widgets panel with the values `posted` for its settings, on the
+    /// screen at `uri`; none where the theme has none or it is not ported.
+    fn widgets(
+        &self,
+        _posted: &[(String, Option<Value>)],
+        _shown: (&str, bool),
+    ) -> Option<Customized> {
+        None
+    }
+    /// The Menus panel of the site with `options` and `changes` over it.
+    fn menus(&self, options: &HashMap<String, Value>, changes: &Changes) -> nav_menus::Customized;
 }
 
 /// The changesets of the site, which the screen's own request opens.
@@ -119,6 +139,10 @@ pub(crate) enum Store {
     Option,
     Mod,
     CustomCss,
+    /// A setting of the Widgets panel.
+    Widget,
+    /// A setting of the Menus panel.
+    Menus(Menus),
 }
 
 /// What `$wp_customize->post_value()` makes of a changeset's value.
@@ -151,15 +175,13 @@ pub(crate) fn post_value(
     };
     let (found, store) = match site.find(id) {
         Lookup::Missing => return Posted::Missing,
-        Lookup::Unported(_) | Lookup::Known(Setting::Menus(_)) => return Posted::Unported,
+        Lookup::Unported(_) => return Posted::Unported,
         Lookup::Known(found) => {
-            let store = match &found {
-                Setting::Core(core) => match core.kind {
-                    Storage::ThemeMod => Store::Mod,
-                    Storage::Option => Store::Option,
-                    Storage::CustomCss => Store::CustomCss,
-                },
-                Setting::Theme(..) if found.kind() == "theme_mod" => Store::Mod,
+            let store = match (&found, found.kind().as_str()) {
+                (Setting::Widget(_), _) => Store::Widget,
+                (Setting::Menus(menus), _) => Store::Menus(*menus),
+                (_, "theme_mod") => Store::Mod,
+                (_, "custom_css") => Store::CustomCss,
                 _ => Store::Option,
             };
             (found, store)
@@ -204,16 +226,19 @@ pub(super) fn saved_values(content: &[u8], stylesheet: &str) -> Vec<(String, Val
         let kind = params.get_str("type").map(Value::to_php_string);
         let id = if kind.as_deref() == Some(b"theme_mod") {
             // `/^(?P<stylesheet>.+?)::(?P<setting_id>.+)$/`.
-            let Some((name, rest)) = id.char_indices().skip(1).find_map(|(at, _)| {
-                let rest = id.get(at..)?.strip_prefix("::")?;
-                Some((id.get(..at)?, rest))
-            }) else {
+            // The name has at least one character: the first "::" after it.
+            let mut chars = id.chars();
+            let split = chars.next().and_then(|first| {
+                let (middle, rest) = chars.as_str().split_once("::")?;
+                Some((format!("{first}{middle}"), rest.to_string()))
+            });
+            let Some((name, rest)) = split else {
                 continue;
             };
             if name != stylesheet || rest.is_empty() {
                 continue;
             }
-            rest.to_string()
+            rest
         } else {
             id
         };
@@ -337,9 +362,52 @@ impl Reads for Admin<'_> {
     fn attachment(&self, _id: u64) -> Option<Attachment> {
         None
     }
+
+    fn classic_theme(&self) -> bool {
+        let running = self.site.running.as_ref();
+        running.is_some_and(|running| running.theme.is_classic())
+    }
+
+    fn wp_hash(&self, data: &[u8]) -> Option<String> {
+        super::super::saves::Acting::wp_hash(self, data)
+    }
+
+    fn unfiltered_html(&self) -> bool {
+        MenuUser::can(self, "unfiltered_html")
+    }
+
+    fn created_post(&self, id: u64) -> bool {
+        let post = self.reads.reads.post(id);
+        let post = post.filter(|post| matches!(post.status.as_str(), "auto-draft" | "draft"));
+        post.is_some_and(|post| {
+            let publish = post_type_cap(&post.post_type, "publish_posts");
+            publish.is_some_and(|cap| MenuUser::can(self, &cap))
+                && PostsSite::can_post(self, "edit_post", &post)
+        })
+    }
+
+    fn image_sizes(&self) -> Vec<String> {
+        let added = super::super::saves::Acting::added_image_names(self);
+        let core = hyscribe_render::IMAGE_SIZES.map(String::from).into_iter();
+        core.chain(added).collect()
+    }
 }
 
 impl Env for Admin<'_> {
+    fn widgets(
+        &self,
+        posted: &[(String, Option<Value>)],
+        shown: (&str, bool),
+    ) -> Option<Customized> {
+        customized(self, posted, shown)
+    }
+
+    fn menus(&self, options: &HashMap<String, Value>, changes: &Changes) -> nav_menus::Customized {
+        previewing(self, (options, changes), |admin| {
+            nav_menus::customized(admin, &changes.settings)
+        })
+    }
+
     fn attachment_js(&self, value: &Value) -> Fetched {
         let id = match value {
             Value::Int(id) => *id,
@@ -384,7 +452,7 @@ impl Env for Admin<'_> {
         let reads = &self.reads.reads;
         let kept = self.theme_mod("custom_css_post_id");
         let by_id = match kept {
-            Some(Value::Int(id)) if id > 0 => reads.post(id.cast_unsigned()),
+            Some(Value::Int(id)) => u64::try_from(id).ok().and_then(|id| reads.post(id)),
             _ => None,
         };
         if let Some(post) = by_id {
@@ -412,10 +480,6 @@ impl Env for Admin<'_> {
             }
             None => value,
         }
-    }
-
-    fn dirty(&self, _id: &str) -> bool {
-        false
     }
 
     fn posted(&self, id: &str, value: &Value) -> Posted {
@@ -489,10 +553,11 @@ impl Env for Admin<'_> {
         let text = |bytes: Vec<u8>| Value::String(bytes);
         let key = |name: &str| Key::String(name.as_bytes().to_vec());
         let mut found = Vec::new();
-        for id in ids {
-            let Some(post) = reads.post(id) else {
-                continue;
-            };
+        // The query joins the posts, so each ID has its post.
+        let posts = ids
+            .into_iter()
+            .filter_map(|id| reads.post(id).map(|post| (id, post)));
+        for (id, post) in posts {
             let url = hyscribe_render::attachment::attachment_url(reads, id).unwrap_or_default();
             let url = text(hyscribe_kses::esc_url_raw(&url));
             let meta = hyscribe_render::attachment::metadata(reads, id);
@@ -616,7 +681,7 @@ impl Changesets for Admin<'_> {
             {
                 let option = |name: &str| PostsSite::option(self, name);
                 let url = hyscribe_render::user_avatar_url(&option, &holder, 128);
-                details.push((Key::String(b"avatar".to_vec()), Value::String(url)));
+                details.push((Key::String(b"avatar".to_vec()), url));
             }
             Value::Array(details)
         });

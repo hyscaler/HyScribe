@@ -7,14 +7,16 @@
 use hyscribe_admin::actions::Asked;
 use hyscribe_db::{Meta, UserFields, Write};
 use hyscribe_kses::sanitize_key;
+use hyscribe_model::User;
 use hyscribe_model::hooks::apply_filters_among_with;
 use hyscribe_phpser::{Key, Value, absint, json_encode, lookup};
-use hyscribe_render::avatar_url;
+use hyscribe_render::user_avatar_url;
 use hyscribe_write::Error;
 use hyscribe_write::options::update_metadata;
 
+use super::classic::heartbeat_autosave;
 use super::posts::locked;
-use super::{Acting, Ajax, Saving, read};
+use super::{Acting, Ajax, Saving, Stop, read};
 use crate::admin::{object, text as string};
 
 /// A response under construction: its keys in the order PHP sets them.
@@ -47,7 +49,7 @@ fn post_id(received: &Value) -> Option<Option<&Value>> {
 }
 
 /// The holder's name, text and avatars, as the lock filters send them.
-fn holder(site: &dyn Acting, user: &UserFields, text: &str, sizes: [i64; 2]) -> Value {
+fn holder(site: &dyn Acting, (id, user): &(u64, UserFields), text: &str, sizes: [i64; 2]) -> Value {
     let name = String::from_utf8_lossy(&user.display_name).into_owned();
     let mut entries = vec![
         ("name", string(name.clone())),
@@ -55,7 +57,13 @@ fn holder(site: &dyn Acting, user: &UserFields, text: &str, sizes: [i64; 2]) -> 
     ];
     let option = |name: &str| read(|| site.option(name));
     if option("show_avatars").is_some_and(|shown| !Value::String(shown).is_empty()) {
-        let url = |size| string(avatar_url(&option, &user.email, &user.display_name, size));
+        let user = User {
+            id: *id,
+            email: user.email.clone(),
+            display_name: user.display_name.clone(),
+            ..User::default()
+        };
+        let url = |size| user_avatar_url(&option, &user, size);
         entries.push(("avatar_src", url(sizes[0])));
         entries.push(("avatar_src_2x", url(sizes[1])));
     }
@@ -282,8 +290,15 @@ pub(super) fn heartbeat<'a>(
             refresh_post_lock(write, (asked, site), &data, &mut response).await?;
             response = received(response, &data, &screen_id(asked.post));
             // `heartbeat_autosave()`: the classic editor's autosave.
-            if lookup(&data, "wp_autosave").is_some_and(|saved| !saved.is_empty()) {
-                return Err(Error::Unported("the classic editor's autosave").into());
+            if let Some(sent) = lookup(&data, "wp_autosave").filter(|sent| !sent.is_empty()) {
+                let saved = heartbeat_autosave(write, (asked, site), sent).await?;
+                let died = |message: &str| Stop::Died(Ajax::Text(message.into()));
+                let (success, message) = saved.map_err(died)?;
+                let answer = object(vec![
+                    ("success", Value::Bool(success)),
+                    ("message", string(message)),
+                ]);
+                set(&mut response, "wp_autosave", answer);
             }
         }
         let logged_in = read(|| site.logged_in());

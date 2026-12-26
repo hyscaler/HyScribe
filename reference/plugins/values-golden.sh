@@ -10,6 +10,8 @@
 #                                   images and the password forms of the page,
 #                                   in order, one a line
 #   menus<TAB>/<TAB>hex(markup)     what reference/plugins/menus.php prints
+#   avatars<TAB>route<TAB>hex(JSON) the avatar URLs of a user and of comments
+#                                   as a visitor
 # then, over reference/plugins/template.sql and with ext_hooks set to template:
 #   template<TAB>path<TAB>hex(marks)  the plugin's comments, the excerpts, the
 #                                     more links and the query title of the
@@ -34,7 +36,7 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; 
 cleanup() {
   echo "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7313; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7301 AND 7335;
     DELETE FROM wp_terms WHERE term_id = 7301; DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id = 7301;
-    DELETE FROM wp_term_relationships WHERE object_id BETWEEN 7301 AND 7313; DELETE FROM wp_comments WHERE comment_ID = 7301;
+    DELETE FROM wp_term_relationships WHERE object_id BETWEEN 7301 AND 7313; DELETE FROM wp_comments WHERE comment_ID BETWEEN 7301 AND 7303;
     UPDATE wp_term_taxonomy SET count = count - 1 WHERE term_taxonomy_id = 1;" | sql
   sql < "$OPTIONS"
   rm -f "$TMP" "$OPTIONS"
@@ -48,7 +50,7 @@ sql < "$HERE/values.sql"
 printf "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';
   INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'values', 'auto');\n" | sql
 : > "$OUT"
-for path in / '/?p=1' '/?p=7306'; do
+for path in / '/?p=1' '/?p=7306' '/?page_id=7307'; do
   : > "$TMP"
   status=$(curl -s -o "$TMP" -w '%{http_code}' "$BASE$path")
   [ "$status" = 200 ] || { echo "PHP answered $status for $path" >&2; exit 1; }
@@ -59,6 +61,11 @@ done
 : > "$TMP"
 curl -s -o "$TMP" -H 'X-Ext-Menus: 1' "$BASE/"
 printf 'menus\t/\t%s\n' "$(xxd -p < "$TMP" | tr -d '\n')" >> "$OUT"
+for route in users/1 comments/1 comments/7301 comments/7302 comments/7303; do
+  : > "$TMP"
+  curl -s -o "$TMP" "$BASE/?rest_route=/wp/v2/$route&_fields=avatar_urls,author_avatar_urls,code"
+  printf 'avatars\t/wp/v2/%s\t%s\n' "$route" "$(xxd -p < "$TMP" | tr -d '\n')" >> "$OUT"
+done
 sql < "$HERE/template.sql"
 printf "UPDATE wp_options SET option_value = 'template' WHERE option_name = 'ext_hooks';\n" | sql
 kept() {

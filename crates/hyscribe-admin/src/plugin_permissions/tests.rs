@@ -21,7 +21,7 @@ fn permissions(activate: bool) -> Permissions {
     Permissions {
         name: "HyScribe <Test>".into(),
         version: "0.1.0".into(),
-        file: FILE.into(),
+        whose: Whose::Plugin(FILE.into()),
         sha256: "ab".repeat(32),
         items: vec![
             Permission {
@@ -51,6 +51,7 @@ fn permissions(activate: bool) -> Permissions {
         ],
         stopped: None,
         names_hosts: false,
+        unread: false,
         activate,
     }
 }
@@ -171,6 +172,24 @@ fn the_screen_tells_what_it_does() {
     assert!(!page.contains("does not run:"));
 }
 
+/// Decisions that no longer read are made anew: the screen says what
+/// approving the hooks then covers, and the save says it was told.
+#[test]
+fn a_lost_record_says_what_approving_hooks_covers() {
+    let words = "Approving its hooks approves every hook and shortcode of this version, those refused or left undecided before among them.";
+    let field = "<input type=\"hidden\" name=\"unread\" value=\"1\" />";
+    let mut plugin = permissions(false);
+    let page = shown(&plugin, Said::Nothing);
+    assert!(!page.contains(words) && !page.contains(field), "{page}");
+    plugin.unread = true;
+    let page = shown(&plugin, Said::Nothing);
+    assert!(page.contains(words) && page.contains(field), "{page}");
+    // One that asks for no hooks has none to approve.
+    plugin.items.retain(|item| item.item != "hooks");
+    let page = shown(&plugin, Said::Nothing);
+    assert!(!page.contains(words) && page.contains(field), "{page}");
+}
+
 /// The screen is under Plugins: one who may not reach Plugins is refused.
 #[test]
 fn an_editor_is_refused() {
@@ -182,13 +201,50 @@ fn an_editor_is_refused() {
 fn the_url_and_nonce_name_the_plugin() {
     let site = Role("x30on:administrator");
     assert_eq!(
-        url(&site, FILE, true),
+        url(&site, &Whose::Plugin(FILE.into()), true),
         "http://127.0.0.1:8081/hs-admin/plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php&activate=1"
     );
     assert_eq!(
-        nonce_action(FILE),
+        nonce_action(&Whose::Plugin(FILE.into())),
         "plugin-permissions_hyscribe-test/hyscribe-test.php"
     );
+}
+
+/// A theme's screen is under Appearance, names the theme throughout and is
+/// for who may switch themes.
+#[test]
+fn a_theme_has_the_same_screen() {
+    let theme = Permissions {
+        whose: Whose::Theme("hyscribe-theme".into()),
+        stopped: Some("hooks is required".into()),
+        names_hosts: true,
+        unread: false,
+        ..permissions(true)
+    };
+    let page = shown(&theme, Said::Nothing);
+    for part in [
+        "<title>Theme Permissions &lsaquo;",
+        "<p>A theme runs with the permissions approved on this screen.",
+        "<strong>This theme does not run:</strong> hooks is required.",
+        "action=\"http://127.0.0.1:8081/hs-admin/theme-permissions?theme=hyscribe-theme&#038;activate=1\"",
+        "Required by this theme</span>",
+        "Hosts this theme may send requests to",
+        "class=\"wp-has-submenu wp-has-current-submenu wp-menu-open menu-top menu-icon-appearance",
+    ] {
+        assert!(page.contains(part), "{part}\n{page}");
+    }
+    assert!(!page.contains("this plugin"), "{page}");
+    assert_eq!(
+        nonce_action(&theme.whose),
+        "theme-permissions_hyscribe-theme"
+    );
+    let editor = super::plugin_permissions(
+        &Role("x30on:editor"),
+        &request(SITE, "/", &BROWSER),
+        &theme,
+        Said::Nothing,
+    );
+    assert!(matches!(editor, Answer::Denied(_)), "{editor:?}");
 }
 
 /// A page's permission posts the page it was shown holding, and one
@@ -244,6 +300,7 @@ fn the_screen_takes_hosts_for_a_plugin_that_asks_for_them() {
     assert!(!plain.contains("new_hosts"), "{plain}");
     let plugin = Permissions {
         names_hosts: true,
+        unread: false,
         ..permissions(false)
     };
     let page = shown(&plugin, Said::Nothing);

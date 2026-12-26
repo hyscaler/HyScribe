@@ -390,6 +390,31 @@ async fn an_update_keeps_the_guid_as_esc_url_gives_it() {
     );
 }
 
+/// In an admin request the display filters of the GUID strip its tags and
+/// pass it through kses too, which writes `&#38;`.
+#[test]
+fn an_admin_update_keeps_the_guid_through_kses() {
+    let guid = b"http://example.test/<b>x</b>?post_type=a&p=1";
+    let kept = |is_admin| {
+        let ctx = Context {
+            is_admin,
+            ..admin()
+        };
+        kept_guid(&ctx, guid)
+    };
+    let once = b"http://example.test/x?post_type=a&#38;p=1";
+    assert_eq!(kept(true), once);
+    assert_eq!(
+        kept(false),
+        b"http://example.test/bx/b?post_type=a&#038;p=1"
+    );
+    let ctx = Context {
+        is_admin: true,
+        ..admin()
+    };
+    assert_eq!(kept_guid(&ctx, once), once, "an update after");
+}
+
 #[tokio::test]
 async fn guids_under_pretty_permalinks_match_php() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -1260,6 +1285,64 @@ async fn attachment_deletes_stop_as_php() {
     })
     .await;
     assert!(unported(absolute));
+}
+
+/// A theme with a custom logo, or one without.
+struct Theme(bool);
+
+impl hyscribe_model::hooks::Dispatch for Theme {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn theme_supports(&self, feature: &str) -> bool {
+        self.0 && feature == "custom-logo"
+    }
+}
+
+/// The Site Logo of another file goes with the last mod of a theme that
+/// supports a custom logo, and only then; the rows are PHP's by the goldens
+/// `rest-media-delete-header-last` and `-header-last-plain`.
+#[tokio::test]
+async fn the_last_mod_takes_the_site_logo_of_a_theme_with_a_logo() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let header = r#"s:12:"header_image";s:%n%:"%url%";"#;
+    let last = format!("a:1:{{{header}}}");
+    let more = format!(r#"a:2:{{{header}s:4:"more";i:1;}}"#);
+    for (supports, mods, kept) in [
+        (true, &*last, false),
+        (false, &last, true),
+        (true, &more, true),
+        (true, "a:0:{}", true),
+    ] {
+        let deleted = rolled_back(async |w, ctx| {
+            let args = PostArgs {
+                title: b"A file".to_vec(),
+                mime_type: "image/png".into(),
+                ..PostArgs::default()
+            };
+            let id = wp_insert_attachment(w, ctx, args, "2026/05/a.png").await?;
+            let siteurl = crate::options::get_option(w, "siteurl").await?;
+            let siteurl = siteurl.to_php_string();
+            let siteurl = String::from_utf8_lossy(&siteurl);
+            let url = format!("{siteurl}/wp-content/uploads/2026/05/a.png");
+            let mods = mods.replace("%n%", &url.len().to_string());
+            let mods = mods.replace("%url%", &url);
+            set(w, "theme_mods_twentytwentyfive", mods.as_bytes()).await?;
+            set(w, "site_logo", b"7").await?;
+            wp_delete_attachment(w, ctx, id, true).await?;
+            Ok(w.option_value("site_logo").await?.is_some())
+        });
+        let theme = std::sync::Arc::new(Theme(supports));
+        let left = hyscribe_model::hooks::within(Some(theme), deleted).await;
+        assert_eq!(left.unwrap(), kept, "{supports} {mods}");
+    }
 }
 
 /// The core insert up to its filter serves a post and a page, and no other
@@ -2511,7 +2594,7 @@ async fn a_restored_revision_gives_back_its_footnotes() {
         (id, revision.first().copied().unwrap())
     };
     crate::tests::fails_at_each_step(setup, async |w, (id, revision)| {
-        let restored = wp_restore_post_revision(w, &ctx, revision).await?;
+        let restored = wp_restore_post_revision(w, &ctx, revision, None).await?;
         assert_eq!(restored, id);
         let notes = get_metadata(w, Meta::Post, id, "footnotes").await?;
         assert_eq!(notes, [Value::String(b"one".to_vec())]);
@@ -3328,6 +3411,82 @@ async fn publishing_ends_a_fresh_site_unless_its_callback_is_off() {
         .unwrap();
         let expected = if ends { b"0" } else { b"1" };
         assert_eq!(kept, Some(expected.to_vec()), "{off:?} {page}");
+    }
+}
+
+/// Notes a callback of each publishing action between core's at 0 and 5,
+/// and the options and meta written.
+struct Between(std::sync::Mutex<Vec<String>>);
+
+impl Between {
+    fn note(&self, line: String) {
+        self.0.lock().unwrap().push(line);
+    }
+}
+
+impl hyscribe_model::hooks::Dispatch for Between {
+    fn attached(&self, hook: &str) -> bool {
+        ["publish_post", "publish_page", "future_post"].contains(&hook)
+            || ["updated_option", "added_post_meta"].contains(&hook)
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        let name = args.get(if hook == "updated_option" { 0 } else { 2 });
+        let name = name.map(Value::to_php_string).unwrap_or_default();
+        self.note(String::from_utf8(name).unwrap());
+    }
+
+    fn acting(&self, hook: &str, _: &[Value], core: &mut dyn FnMut(Option<i32>)) {
+        core(Some(1));
+        self.note(format!("{hook} at 1"));
+        core(None);
+    }
+}
+
+/// Core's callbacks of a publishing action stand at WordPress's priorities:
+/// the site is no longer fresh before an extension's at 1, and the pings
+/// and the scheduled publication come after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn core_s_publishing_callbacks_run_at_their_priorities() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (kind, status, expected) in [
+        (
+            "post",
+            "publish",
+            &[
+                "fresh_site",
+                "publish_post at 1",
+                "_pingme",
+                "_encloseme",
+                "cron",
+            ][..],
+        ),
+        ("page", "publish", &["fresh_site", "publish_page at 1"][..]),
+        ("post", "future", &["future_post at 1", "cron"][..]),
+    ] {
+        let noted = std::sync::Arc::new(Between(std::sync::Mutex::default()));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = noted.clone();
+        rolled_back(async |w, ctx| {
+            let post = PostArgs {
+                post_type: kind.into(),
+                date: match status {
+                    "future" => "2099-01-01 10:00:00".into(),
+                    _ => String::new(),
+                },
+                ..oracle_post(status)
+            };
+            hyscribe_model::hooks::within(Some(dispatch), wp_insert_post(w, ctx, post)).await
+        })
+        .await
+        .unwrap();
+        let seen = noted.0.lock().unwrap().clone();
+        let seen: Vec<&str> = seen.iter().map(String::as_str).collect();
+        let from = seen.len().saturating_sub(expected.len());
+        assert_eq!(&seen[from..], expected, "{kind} {status}: {seen:?}");
     }
 }
 

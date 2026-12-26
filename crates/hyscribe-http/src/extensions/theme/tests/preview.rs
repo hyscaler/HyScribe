@@ -12,6 +12,9 @@ use super::*;
 use crate::admin::tests::{nonce_of, oracle_install, page_of, salted};
 use crate::tests::classic::site_on;
 
+mod panels;
+mod refresh;
+
 const UUID: &str = "11111111-2222-4333-8444-555555555555";
 const ACTIVE: &str = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
     WHERE option_name IN ('template', 'stylesheet');";
@@ -52,8 +55,13 @@ async fn world_over(sql: &str, unfiltered: bool) -> World {
 /// The default install as it is, Twenty Twenty-Five active; the administrator
 /// may edit CSS as in PHP's run.
 async fn block_world() -> World {
+    block_world_over("").await
+}
+
+/// The same over `sql`.
+async fn block_world_over(sql: &str) -> World {
     let users = include_str!("../../../../../../reference/rest/users.sql");
-    let db = content_db(users).await;
+    let db = content_db(&format!("{users}{sql}")).await;
     let dir = tempfile::tempdir().unwrap();
     let site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
     let mut site = salted(site).with_install(oracle_install());
@@ -347,21 +355,23 @@ async fn each_value_is_validated_sanitized_and_bounded() {
     assert!(!shown(&page), "{page}");
 }
 
+/// The SQL of a changeset's post.
+fn post(id: u32, uuid: &str, author: u32, content: &str, status: &str) -> String {
+    format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, \
+         pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, \
+         menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, {author}, \
+         '2026-11-01 10:00:00', '2026-11-01 10:00:00', '{content}', '', '', '{status}', 'closed', \
+         'closed', '', '{uuid}', '', '', '2026-11-01 10:00:00', '2026-11-01 10:00:00', '', 0, '', 0, \
+         'customize_changeset', '', 0);"
+    )
+}
+
 /// A changeset's values apply to the user who wrote it, for this theme.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changeset_is_previewed_for_its_author_alone() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let post = |id: u32, uuid: &str, author: u32, content: &str, status: &str| {
-        format!(
-            "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
-             post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, \
-             pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, \
-             menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, {author}, \
-             '2026-11-01 10:00:00', '2026-11-01 10:00:00', '{content}', '', '', '{status}', 'closed', \
-             'closed', '', '{uuid}', '', '', '2026-11-01 10:00:00', '2026-11-01 10:00:00', '', 0, '', 0, \
-             'customize_changeset', '', 0);"
-        )
-    };
     let mine = r#"{"hyscribe-theme::hyscribe_text":{"value":"mine","type":"theme_mod"}}"#;
     let foreign = r#"{"other::hyscribe_text":{"value":"foreign","type":"theme_mod"}}"#;
     let extra = [
@@ -779,6 +789,17 @@ async fn core_previews_are_php_s() {
     );
 }
 
+/// A menu's markup without what selective refresh adds to its container,
+/// which the golden leaves out.
+fn without_refresh(menu: &str) -> String {
+    let Some((tag, rest)) = menu.split_once("  data-customize-partial-id=\"") else {
+        return menu.into();
+    };
+    let (_, rest) = rest.split_once("-placement-context=\"").unwrap();
+    let (_, rest) = rest.split_once('"').unwrap();
+    format!("{tag}{rest}")
+}
+
 /// The menus the preview shows for each request of
 /// `reference/customize-preview/menus.list`: those at the theme's locations
 /// and the first with items, `reference/customize-preview/menus-golden.sh`.
@@ -806,7 +827,7 @@ async fn menu_previews_are_php_s() {
         let menus = flat.split("<!--menu-->").skip(1);
         let menus = menus.map(|menu| match menu.split("<!--/menu-->").next().unwrap() {
             "" => "-".to_string(),
-            menu => menu.to_string(),
+            menu => without_refresh(menu),
         });
         menus.collect::<Vec<_>>().join("\t")
     };
@@ -864,9 +885,49 @@ async fn a_previewed_menu_makes_no_navigation_post() {
     assert_eq!(made[0].title, b"Main");
 }
 
+/// What the sidebar prints of the previewed widgets and the settings the
+/// frame is given, for each request of `reference/customize-preview/widgets.list`,
+/// `reference/customize-preview/widgets-golden.sh`.
+#[tokio::test(flavor = "multi_thread")]
+async fn widget_previews_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let sql = include_str!("../../../../../../reference/customize-preview/widgets.sql");
+    let world = world_over(sql, false).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let cases = include_str!("../../../../../../reference/customize-preview/widgets.list");
+    let golden = include_str!("../../../../tests/golden/customize-preview-widgets.tsv");
+    let cases: Vec<_> = cases.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(cases.len(), golden.lines().count());
+    for (case, seen) in cases.iter().zip(golden.lines()) {
+        let (name, customized) = case.split_once('\t').unwrap();
+        let seen: Vec<&str> = seen.split('\t').collect();
+        assert_eq!(name, seen[0]);
+        let response = world.preview_at("x=1", &admin, customized, &nonce).await;
+        let status = response.status().as_u16().to_string();
+        let page = page_of(response).await;
+        let (_, sidebar) = page.split_once(">front").unwrap();
+        let sidebar = sidebar.split("<script ").next().unwrap().trim_end();
+        let sidebar = sidebar.replace('\n', "~").replace('\t', " ");
+        let mut values: Vec<&str> = page
+            .lines()
+            .filter(|line| line.starts_with("v[\"widget_") || line.starts_with("v[\"sidebars_"))
+            .map(|line| line.trim_end_matches(';'))
+            .collect();
+        values.sort_unstable();
+        let shown = if sidebar.is_empty() { "-" } else { &sidebar };
+        assert_eq!([name, &status, shown], seen[..3], "{page}");
+        let php: Vec<&str> = seen[3].split(" v[").collect();
+        let ours = values.join(" ");
+        assert_eq!(ours.split(" v[").collect::<Vec<_>>(), php, "{name}");
+    }
+    let stored = world.stored("widget_text").await;
+    assert!(stored[0].contains("First") && !stored[0].contains("Changed"));
+}
+
 /// What PHP answers each request of `reference/customize-preview/cases.list`
-/// with: the status, the preview's headers, the refusal and the value the
-/// page prints, `reference/customize-preview/golden.sh`.
+/// with: the status, the preview's headers, the refusal, the value the page
+/// prints and `is_customize_preview()`, `reference/customize-preview/golden.sh`.
 #[tokio::test(flavor = "multi_thread")]
 async fn previews_are_php_s() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -929,6 +990,8 @@ async fn previews_are_php_s() {
             text,
         ];
         assert_eq!(ours, seen[..7], "{}", seen[0]);
+        let previewed = page.contains("<meta name=\"hyscribe-preview\">");
+        assert_eq!(previewed, seen[8] == "yes", "{}", seen[0]);
         compared += 1;
     }
     assert_eq!(
@@ -1006,7 +1069,7 @@ async fn the_frame_is_given_the_manager_s_data() {
         "\"autosaved\":true",
         "\"isBlockTheme\":false",
         "\"channel\":\"ch1\"",
-        "\"activePanels\":{\"hyscribe_panel\":true,\"nav_menus\":true,\"widgets\":true}",
+        "\"activePanels\":{\"hyscribe_panel\":true,\"themes\":true,\"nav_menus\":true,\"widgets\":true}",
         "\"activeSections\":{\"hyscribe_links\":false,\"hyscribe_hidden\":false,\"hyscribe_shown\":true,\"title_tagline\":true,",
         "\"static_front_page\":true,",
         "\"activeControls\":{\"hyscribe_text\":true,\"blogname\":true,",
@@ -1185,4 +1248,111 @@ async fn the_customizer_s_links_open_it() {
     }
     let page = page_of(world.get("/hs-admin/index", &editor).await).await;
     assert_eq!(links(&page), [""; 0]);
+}
+
+/// Posted values reach no setting the user may not change, that the theme
+/// leaves out, or that nobody registered: a title without `manage_options`,
+/// the header text of a theme with a custom header, and a menu location the
+/// theme does not have.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_reaches_only_a_setting_its_user_may_change() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let designer = "UPDATE wp_usermeta SET \
+        meta_value = 'a:2:{s:6:\"editor\";b:1;s:18:\"edit_theme_options\";b:1;}' \
+        WHERE user_id = 701 AND meta_key = 'wp_capabilities'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'supports', 'on');";
+    let world = world_over(designer, false).await;
+    let editor = world.login("editor").await;
+    let nonce = world.nonce(&editor, 701).await;
+    let customized = r#"{"blogname":"Mine","background_size":"cover","header_text":"1","nav_menu_locations[nowhere]":2}"#;
+    let page = page_of(world.preview(&editor, customized, &nonce).await).await;
+    assert!(
+        page.contains("v[\"background_size\"] = \"cover\";"),
+        "{page}"
+    );
+    assert!(!page.contains("Mine &raquo;"), "{page}");
+    for hidden in ["v[\"blogname\"]", "v[\"nav_menu_locations[nowhere]\"]"] {
+        assert!(!page.contains(hidden), "{hidden}: {page}");
+    }
+    // Named among the controls and not among the settings judged.
+    assert_eq!(page.matches("\"header_text\":true").count(), 1, "{page}");
+}
+
+/// A setting of a type of the theme's own is shown as its default, since
+/// nothing here stores it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_of_a_theme_s_own_type_is_shown_as_its_default() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let note = "INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'typed', 'on');";
+    let world = world_over(note, false).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let customized = r#"{"hyscribe_typed":"set"}"#;
+    let page = page_of(world.preview(&admin, customized, &nonce).await).await;
+    assert!(
+        page.contains("v[\"hyscribe_typed\"] = \"typed\";"),
+        "{page}"
+    );
+}
+
+/// The posted values, taken with the nonce under either of its names, win
+/// over the changeset's.
+#[tokio::test(flavor = "multi_thread")]
+async fn posted_values_win_over_the_changeset_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world(&changeset_of(1)).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let uri = format!("/?page_id=2&customize_changeset_uuid={UUID}");
+    let posted = encoded(br#"{"hyscribe_text":"hi"}"#);
+    for name in ["nonce", "customize_preview_nonce"] {
+        let body = format!("customized={posted}&{name}={nonce}");
+        let page = page_of(world.ask(Method::POST, &uri, &admin, body).await).await;
+        assert!(page.contains(&format!("{META}hi51020\">")), "{page}");
+        assert!(!page.contains("mine51020"), "{page}");
+        assert!(page.contains("\"_dirty\":[\"hyscribe_text\"]"), "{page}");
+    }
+}
+
+/// A draft changeset [`UUID`] of `author` that sets the theme's text.
+fn changeset_of(author: u32) -> String {
+    let mine = r#"{"hyscribe-theme::hyscribe_text":{"value":"mine","type":"theme_mod"}}"#;
+    format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, post_name, to_ping, pinged, post_modified, post_modified_gmt, \
+         post_content_filtered, post_type) VALUES (9801, {author}, '2026-11-01 10:00:00', \
+         '2026-11-01 10:00:00', '{mine}', '', '', 'draft', '{UUID}', '', '', \
+         '2026-11-01 10:00:00', '2026-11-01 10:00:00', '', 'customize_changeset');"
+    )
+}
+
+/// A preview whose changeset cannot be read answers the database error page,
+/// never the stored page as if it were the preview.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_that_cannot_be_read_is_an_error() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world(&changeset_of(1)).await;
+    let admin = world.login("admin").await;
+    let uri = format!("/?page_id=2&customize_changeset_uuid={UUID}");
+    for broken in [
+        // The changeset is found, but not read whole, then not found out.
+        "ALTER TABLE wp_posts MODIFY post_excerpt TEXT NULL; \
+         UPDATE wp_posts SET post_excerpt = NULL WHERE ID = 9801",
+        "ALTER TABLE wp_posts MODIFY post_status VARCHAR(20) NULL; \
+         UPDATE wp_posts SET post_status = NULL WHERE ID = 9801",
+    ] {
+        hyscribe_testkit::writes::run_sql(&world.db, broken.into())
+            .await
+            .unwrap();
+        let response = world.get(&uri, &admin).await;
+        assert_eq!(response.status(), 500, "{broken}");
+        let page = page_of(response).await;
+        assert!(
+            page.contains("Error establishing a database connection"),
+            "{page}"
+        );
+        assert!(!page.contains(META), "{page}");
+    }
 }

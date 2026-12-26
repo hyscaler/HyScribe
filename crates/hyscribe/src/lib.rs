@@ -15,6 +15,7 @@ use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Config, ConfigError, Mode};
 pub use hyscribe_ext::THREAD_STACK;
 use hyscribe_ext::installed::Vouch;
+use hyscribe_ext::manifest::Kind;
 use hyscribe_service::{Paths, Spawn, Status};
 
 /// Source code location, offered to every user as AGPL section 13 requires.
@@ -101,8 +102,8 @@ enum Command {
         /// Write the changes; without it nothing is written.
         #[arg(long)]
         apply: bool,
-        /// Only these core tables, with or without the prefix, comma
-        /// separated.
+        /// Only these tables, with or without the prefix, comma separated:
+        /// core ones, or a plugin's, which is searched only when named here.
         #[arg(long, value_delimiter = ',')]
         tables: Vec<String>,
         /// Leave these columns alone, comma separated.
@@ -157,23 +158,13 @@ enum PluginCommand {
         allow: AllowArgs,
     },
     /// List an installed plugin's permissions, each approved, refused or
-    /// pending and whether it requires it, or decide them (ADR 0032).
+    /// pending and whether it requires it, or decide them (ADR 0032). Each
+    /// hook an update added is a permission of its own.
     Grants {
         /// The plugin's id, its folder's name in plugins/.
         id: String,
-        /// Approve these permissions; `<list>:*` names every one of a list.
-        #[arg(long, num_args = 1..)]
-        approve: Vec<String>,
-        /// Refuse these permissions; one it requires cannot be refused.
-        #[arg(long, num_args = 1..)]
-        refuse: Vec<String>,
-        /// Approve every pending permission not named by --refuse.
-        #[arg(long, conflicts_with = "refuse_optional")]
-        approve_all: bool,
-        /// Refuse every pending permission it does not require and that
-        /// --approve does not name, and approve those it requires.
-        #[arg(long)]
-        refuse_optional: bool,
+        #[command(flatten)]
+        asked: Granting,
     },
     /// Delete an installed plugin's folder and kept packages; an active
     /// one is refused (deactivate it from the Plugins screen first). Its
@@ -202,6 +193,15 @@ enum ThemeCommand {
         #[arg(long)]
         unsigned: bool,
     },
+    /// List an installed theme's permissions, each approved, refused or
+    /// pending and whether it requires it, or decide them, as `hyscribe
+    /// plugin grants` does a plugin's (ADR 0032).
+    Grants {
+        /// The theme's id, its folder's name in themes/.
+        id: String,
+        #[command(flatten)]
+        asked: Granting,
+    },
     /// Delete an installed theme package's folder and kept packages; the
     /// active theme and its parent are refused (switch to another theme on
     /// the Themes screen first). Nothing of the database is written.
@@ -217,8 +217,9 @@ struct AllowArgs {
     /// From the registry: install a version older than the installed one.
     #[arg(long)]
     downgrade: bool,
-    /// From the registry: install a version asking for other grants or
-    /// limits than those approved; it runs again once activated.
+    /// From the registry: install a version that requires permissions not
+    /// approved; it runs again once they are. Nothing is approved by it: any
+    /// other new permission or hook waits, and never stops an update.
     #[arg(long)]
     allow_new_grants: bool,
 }
@@ -451,23 +452,10 @@ pub fn run(ctx: Context<'_>) -> u8 {
             updated
         }),
         Command::Plugin {
-            command:
-                PluginCommand::Grants {
-                    id,
-                    approve,
-                    refuse,
-                    approve_all,
-                    refuse_optional,
-                },
+            command: PluginCommand::Grants { id, asked },
         } => refuse_root(euid).and_then(|()| {
-            let asked = Granting {
-                approve,
-                refuse,
-                approve_all,
-                refuse_optional,
-            };
             let before = hyscribe_ext::installed::granted_tables(&home.join("plugins"));
-            let decided = plugin_grants(&home.join("plugins"), &id, &asked);
+            let decided = grants((&home.join("plugins"), Kind::Plugin), &id, &asked);
             settle_accounts(&home, &env, &before);
             decided.map(Reply::text)
         }),
@@ -480,6 +468,11 @@ pub fn run(ctx: Context<'_>) -> u8 {
             command: ThemeCommand::Install { target, unsigned },
         } => refuse_root(euid)
             .and_then(|()| install_theme(&home, &env, Path::new(&target), unsigned))
+            .map(Reply::text),
+        Command::Theme {
+            command: ThemeCommand::Grants { id, asked },
+        } => refuse_root(euid)
+            .and_then(|()| grants((&home.join("themes"), Kind::Theme), &id, &asked))
             .map(Reply::text),
         Command::Theme {
             command: ThemeCommand::Delete { id },
@@ -624,6 +617,7 @@ fn install_plugin(
     let manifest =
         hyscribe_ext::installed::install((&folders.0, &folders.1), &bytes, vouch_of(&signer))?;
     let asked = hyscribe_ext::items::of(&manifest);
+    let waiting = waiting((&folders.0, Kind::Plugin), &manifest);
     let before = before
         .into_iter()
         .find(|found| found.manifest.id == manifest.id);
@@ -636,7 +630,7 @@ fn install_plugin(
         )
     });
     Ok(format!(
-        "{warning}Installed {} {} into plugins/{}/, standing in for {}, {how}.\nIt asks for:\n{}Decide its permissions with `hyscribe plugin grants {}` or on its Permissions screen, and activate it from the Plugins screen.\n",
+        "{warning}Installed {} {} into plugins/{}/, standing in for {}, {how}.\nIt asks for:\n{}{waiting}Decide its permissions with `hyscribe plugin grants {}` or on its Permissions screen, and activate it from the Plugins screen.\n",
         manifest.name,
         manifest.version,
         manifest.id,
@@ -644,6 +638,26 @@ fn install_plugin(
         hyscribe_registry::install::item_lines(&manifest, &asked),
         manifest.id,
     ))
+}
+
+/// The permissions the installed `manifest` has not had decided, a line each,
+/// where others were: what an update leaves undecided.
+fn waiting((folder, kind): (&Path, Kind), manifest: &hyscribe_ext::Manifest) -> String {
+    use hyscribe_ext::decisions::{self, State};
+    let found = hyscribe_ext::installed::read(folder, &manifest.id, kind);
+    let found = found.filter(|found| !matches!(decisions::effective(found), Ok(None)));
+    let states = found.map(|found| decisions::states(&found).0);
+    let states = states.unwrap_or_default().into_iter();
+    let pending = states.filter(|(_, state)| *state == State::Pending);
+    let pending: BTreeSet<String> = pending.map(|(item, _)| item).collect();
+    if pending.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Of these {} permission(s) are not decided yet, and withheld until they are:\n{}",
+        pending.len(),
+        hyscribe_registry::install::item_lines(manifest, &pending)
+    )
 }
 
 /// The dotted numbers a version starts with, without trailing zeros, so
@@ -659,12 +673,21 @@ fn numbers(version: &str) -> Vec<u64> {
     numbers
 }
 
-/// What `hyscribe plugin grants` asks to decide.
-#[derive(Debug, Default)]
+/// What `hyscribe plugin grants` and `hyscribe theme grants` ask to decide.
+#[derive(Debug, Default, clap::Args)]
 struct Granting {
+    /// Approve these permissions; `<list>:*` names every one of a list.
+    #[arg(long, num_args = 1..)]
     approve: Vec<String>,
+    /// Refuse these permissions; one it requires cannot be refused.
+    #[arg(long, num_args = 1..)]
     refuse: Vec<String>,
+    /// Approve every pending permission not named by --refuse.
+    #[arg(long, conflicts_with = "refuse_optional")]
     approve_all: bool,
+    /// Refuse every pending permission it does not require and that
+    /// --approve does not name, and approve those it requires.
+    #[arg(long)]
     refuse_optional: bool,
 }
 
@@ -686,16 +709,26 @@ fn expanded(names: &[String], all: &BTreeSet<String>) -> BTreeSet<String> {
     items
 }
 
-/// `hyscribe plugin grants <id>`: the plugin's items decided as asked, by
-/// the operator (user 0), then each listed with where it stands.
-fn plugin_grants(plugins: &Path, id: &str, asked: &Granting) -> Result<String, String> {
+/// `hyscribe plugin grants <id>` and `hyscribe theme grants <id>`.
+fn grants(at: (&Path, Kind), id: &str, asked: &Granting) -> Result<String, String> {
+    let found = hyscribe_ext::installed::read(at.0, id, at.1);
+    let found = found.ok_or_else(|| format!("{id} is not an installed {}", at.1.word()))?;
+    granted(at, &found, asked)
+}
+
+/// The items of `found`, read from `folder`, decided as asked by the
+/// operator (user 0), then each listed with where it stands. Decided only
+/// while the manifest is the one listed: nothing when another came in since.
+fn granted(
+    (folder, kind): (&Path, Kind),
+    found: &hyscribe_ext::installed::Installed,
+    asked: &Granting,
+) -> Result<String, String> {
     use hyscribe_ext::decisions::{self, State};
-    let installed = hyscribe_ext::installed::list(plugins);
-    let found = installed.into_iter().find(|found| found.manifest.id == id);
-    let found = found.ok_or_else(|| format!("{id} is not an installed plugin"))?;
-    let all = hyscribe_ext::items::of(&found.manifest);
+    let id = &found.manifest.id;
     let mandatory = hyscribe_ext::items::mandatory(&found.manifest);
-    let (states, _) = decisions::states(&found);
+    let (states, _) = decisions::states(found);
+    let all = states.keys().cloned().collect();
     let pending: BTreeSet<String> = states
         .iter()
         .filter(|(_, state)| **state == State::Pending)
@@ -733,22 +766,25 @@ fn plugin_grants(plugins: &Path, id: &str, asked: &Granting) -> Result<String, S
         let deciding = decisions::Asked {
             approve: &approve,
             refuse: &refuse,
-            seen: None,
+            seen: Some(&found.sha256),
             user: 0,
             at: decisions::now(),
         };
-        decisions::decide_pages(plugins, id, deciding, &pages)?;
+        decisions::decide_pages((folder, kind), id, deciding, &pages)?;
         text.push_str(&format!(
             "Decided {} permission(s) of {id}; a running site uses them from its next request, and its database tables from its next start or activation.\n",
             approve.len() + refuse.len()
         ));
     }
     // Its folder read anew: the decisions just written.
-    let (states, unread) = decisions::states(&found);
+    let (states, unread) = decisions::states(found);
     if let Some(why) = unread {
         text.push_str(&format!("{why}: every permission counts as refused.\n"));
+        if states.contains_key(hyscribe_ext::items::HOOKS) {
+            text.push_str("Approving hooks approves every hook and shortcode of this version, those refused or left undecided before among them.\n");
+        }
     }
-    let bound = decisions::bound(&found);
+    let bound = decisions::bound(found);
     for (item, state) in &states {
         let page = item
             .strip_prefix(decisions::PAGES)
@@ -771,7 +807,7 @@ fn plugin_grants(plugins: &Path, id: &str, asked: &Granting) -> Result<String, S
         ));
     }
     // The hosts the operator named, which the manifest does not list.
-    for (item, decided) in decisions::named_hosts(&found) {
+    for (item, decided) in decisions::named_hosts(found) {
         let state = match decided.decision {
             decisions::Decision::Approve => "approved",
             decisions::Decision::Refuse => "refused",
@@ -781,7 +817,7 @@ fn plugin_grants(plugins: &Path, id: &str, asked: &Granting) -> Result<String, S
             item.trim_start_matches("http.hosts:")
         ));
     }
-    match hyscribe_ext::decisions::effective(&found) {
+    match hyscribe_ext::decisions::effective(found) {
         Err(why) => text.push_str(&format!("It does not run: {why}.\n")),
         Ok(None) => text.push_str("It does not run until its permissions are decided.\n"),
         Ok(Some(_)) => {}
@@ -817,7 +853,14 @@ fn install_theme(
     for line in hyscribe_registry::install::asks(&manifest) {
         text.push_str(&format!("  {line}\n"));
     }
-    text.push_str("Activate it from the Themes screen, which approves what it asks for.\n");
+    let waiting = waiting((&folders.0, Kind::Theme), &manifest);
+    text.push_str(&match waiting.is_empty() {
+        true => "Activate it from the Themes screen, which approves what it asks for.\n".into(),
+        false => format!(
+            "{waiting}Decide them with `hyscribe theme grants {}` or on its Permissions screen.\n",
+            manifest.id
+        ),
+    });
     Ok(text)
 }
 

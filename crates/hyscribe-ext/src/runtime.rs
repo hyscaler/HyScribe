@@ -16,7 +16,6 @@ use crate::extension::Prepared;
 use crate::host::InitRead;
 use crate::hyx::{COMPONENT, MAX_ENTRY};
 use crate::installed::{self, APPROVED, Installed, UPGRADED};
-use crate::manifest::Kind;
 use crate::{
     Extension, Extensions, Fault, Grants, Host, Limits, Package, Report, Request, Site, Tables,
     decisions, items, manifest, origin,
@@ -42,9 +41,9 @@ const STAMPED: [&str; 6] = [
     UPGRADED,
 ];
 
-/// What a plugin whose mandatory item is withheld is reported with, after
+/// What an extension whose mandatory item is withheld is reported with, after
 /// the item and why.
-const DECIDE: &str = "approve it on the plugin's Permissions screen in hs-admin";
+const DECIDE: &str = "approve it on its Permissions screen in hs-admin";
 
 /// Each of [`FILES`] as it stands: device, inode, size and modification
 /// time, none for a missing one.
@@ -356,7 +355,7 @@ impl Runtime {
                         .as_ref()
                         .and_then(|why| why.gone)
                         .map(|why| Err(Fault::Refused(why.into()))),
-                    Ok(Some(found)) => match runs_with(&found) {
+                    Ok(Some(found)) => match decisions::effective(&found) {
                         Ok(Some(granted)) => Some(
                             self.prepare(&found, granted)
                                 .map(|(prepared, _)| Box::new(prepared)),
@@ -532,7 +531,7 @@ impl Runtime {
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
-        let granted = match runs_with(installed) {
+        let granted = match decisions::effective(installed) {
             Ok(Some(granted)) => granted,
             Ok(None) => return Err(Fault::Refused("its permissions are not decided".into())),
             Err(why) => return Err(Fault::Refused(format!("{why}; {DECIDE}"))),
@@ -552,9 +551,10 @@ impl Runtime {
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
-        let approved = decisions::approved(installed).ok().flatten();
         let manifest = &installed.manifest;
-        let grants = items::effective(manifest, &approved.unwrap_or_default());
+        let runs = decisions::runs(installed);
+        let (kept, approved) = runs.unwrap_or_else(|| (manifest.clone(), BTreeSet::new()));
+        let grants = items::effective(&kept, &approved);
         let others = installed::list(&self.plugins).into_iter();
         let active = |file: &String| files.contains(file);
         let others = others.filter(|other| other.manifest.replaces.as_ref().is_some_and(active));
@@ -658,19 +658,6 @@ impl Runtime {
             done.insert(file.clone(), now);
         }
         (pending, reports)
-    }
-}
-
-/// What `found` runs with: a theme the grants and limits of its approved
-/// copy, a plugin those of its approved items; none while it needs
-/// approving, and an error naming a plugin's mandatory item withheld.
-fn runs_with(found: &Installed) -> Result<Option<(Grants, Limits)>, String> {
-    match found.manifest.kind {
-        Kind::Theme => {
-            let approved = installed::approval(found);
-            Ok(approved.map(|manifest| (manifest.grants, manifest.limits)))
-        }
-        Kind::Plugin => decisions::effective(found),
     }
 }
 

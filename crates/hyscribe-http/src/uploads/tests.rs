@@ -254,6 +254,18 @@ pub(super) fn before_making(path: &Path) {
     run(&BEFORE_MAKING, path);
 }
 
+/// Sets the hook of [`before_making`], or takes it off.
+#[cfg(unix)]
+pub(crate) fn on_making(hook: Option<Hook>) {
+    BEFORE_MAKING.set(hook);
+}
+
+/// Sets the hook of [`before_writing`], or takes it off.
+#[cfg(unix)]
+pub(crate) fn on_writing(hook: Option<Hook>) {
+    BEFORE_WRITING.set(hook);
+}
+
 /// Runs the hook a test set, if any, once `folder()` gave the folder at
 /// `path` and before an upload is written into it.
 #[cfg(unix)]
@@ -861,17 +873,20 @@ async fn an_upload_is_kept_in_the_folder_it_is_given() {
     assert!(!dir.path().join("logs/2026/a.php").exists());
 }
 
-/// Hooks whose `wp_handle_upload` keeps the file it is given and moves it.
+/// Hooks whose `wp_handle_upload` keeps the file it is given and asks for
+/// a name outside the folder.
 #[derive(Default)]
 struct Moves(std::sync::Mutex<String>);
 
 impl hyscribe_image::hooks::Hooks for Moves {}
 
 impl UploadHooks for Moves {
-    fn wp_handle_upload(&self, upload: Handled, _context: &str) -> Handled {
+    fn wp_handle_upload(&self, upload: &Handled, _: &[u8], _: &str) -> handled::Answer {
         upload.file.clone_into(&mut self.0.lock().unwrap());
-        let file = "../moved.jpg".into();
-        Handled { file, ..upload }
+        handled::Answer {
+            name: Some("../moved.exe".into()),
+            error: None,
+        }
     }
 }
 
@@ -2343,6 +2358,164 @@ async fn a_prefilter_error_refuses_the_upload() {
         hyscribe_testkit::hooks::recorded(&answers, || uploads.handle(&site, file, time, false));
     assert_eq!(refused.unwrap_err(), Refused::Message("Not today.".into()));
     assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+}
+
+/// `upload-handled.tsv` (`reference/upload-handled/golden.sh`), where a
+/// callback in PHP moves or deletes the file itself.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_handled_file_is_named_and_refused_as_in_php() {
+    use hyscribe_phpser::json_decode;
+    let site = site_with(&[]).await;
+    let golden = include_str!("../../tests/golden/upload-handled.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [state, given, left, files, media] = fields.try_into().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let uploads = uploads(dir.path());
+        let base = uploads.store.basedir();
+        let base = String::from_utf8(base).unwrap();
+        let url = "http://127.0.0.1:8081/wp-content/uploads";
+        let read = |json: &str| {
+            let json = json.replace("%dir%", &base).replace("%url%", url);
+            json_decode(json.as_bytes()).unwrap()
+        };
+        let left = read(left);
+        let file = sent("Beach day.jpg", corpus("small.jpg"));
+        let time = ("2026-05-17 00:00:00", WHO);
+        let answers = [("wp_handle_upload", left.clone())];
+        let (handled, fired) =
+            hyscribe_testkit::hooks::recorded(&answers, || uploads.handle(&site, file, time, true));
+        let (_, value, args) = fired
+            .iter()
+            .find(|(hook, ..)| hook == "wp_handle_upload")
+            .unwrap();
+        let asked = Value::Array(vec![
+            (Key::Int(0), value.clone()),
+            (Key::Int(1), args[0].clone()),
+        ]);
+        assert_eq!(asked, read(given), "{state}");
+        let text = |name: &str| {
+            let text = left.get_str(name).and_then(Value::as_bytes);
+            text.map(|text| String::from_utf8(text.to_vec()).unwrap())
+        };
+        match handled {
+            Ok(handled) => {
+                let kept = format!("{base}/{}", handled.file);
+                assert_eq!(Some(kept), text("file"), "{state}");
+                let url = String::from_utf8(handled.url).unwrap();
+                assert_eq!(Some(url), text("url"), "{state}");
+                assert_eq!(Some(handled.mime), text("type"), "{state}");
+                assert_eq!(handled.name, b"Beach day.jpg", "{state}");
+                let stored = std::fs::read(dir.path().join(&handled.file)).unwrap();
+                assert_eq!(stored, corpus("small.jpg"), "{state}");
+            }
+            Err(refused) => {
+                let error = text("error").unwrap();
+                assert!(media.ends_with(&format!(",\"{error}\"]")), "{media}");
+                assert_eq!(refused, Refused::Message(error), "{state}");
+            }
+        }
+        let folder = dir.path().join("2026/05");
+        let names: Vec<(Key, Value)> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_encoded_bytes())
+            .enumerate()
+            .map(|(at, name)| (Key::Int(at as i64), Value::String(name)))
+            .collect();
+        assert_eq!(Value::Array(names), read(files), "{state}");
+        seen += 1;
+    }
+    assert_eq!(seen, 4);
+}
+
+/// A name the bytes may not have leaves the file as it was, one that is
+/// taken is numbered, and an unsafe one sanitized.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handled_file_keeps_to_what_its_bytes_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let base = String::from_utf8(uploads.store.basedir()).unwrap();
+    let handle = |site: &Site, folder: &str, name: &str| {
+        let pair =
+            |key: &str, value: String| (Key::String(key.into()), Value::String(value.into()));
+        let slash = if folder.is_empty() { "" } else { "/" };
+        let answer = Value::Array(vec![
+            pair("file", format!("{base}/{folder}{slash}{name}")),
+            pair("url", "http://elsewhere.test/x.html".into()),
+            pair("type", "text/html".into()),
+        ]);
+        let file = sent("a.jpg", corpus("small.jpg"));
+        let time = ("2026-05-17 00:00:00", WHO);
+        let answers = [("wp_handle_upload", answer)];
+        let run = || uploads.handle_in(site, file, time, (false, Some(folder)));
+        let (handled, fired) = hyscribe_testkit::hooks::recorded(&answers, run);
+        let (_, _, args) = fired
+            .iter()
+            .find(|(hook, ..)| hook == "wp_handle_upload")
+            .unwrap();
+        assert_eq!(args[0], Value::String(b"upload".to_vec()));
+        let handled = handled.unwrap();
+        assert_eq!(handled.mime, "image/jpeg");
+        let url = String::from_utf8(handled.url).unwrap();
+        assert!(
+            url.ends_with(&format!("/uploads/{}", handled.file)),
+            "{url}"
+        );
+        assert!(dir.path().join(&handled.file).is_file());
+        handled.file
+    };
+    let site = site_with(&[]).await;
+    for (folder, name, kept) in [
+        ("logs", "b.jpg", "logs/b.jpg"),
+        ("logs", "b.jpg", "logs/b-1.jpg"),
+        ("logs", "C d.jpg", "logs/C-d.jpg"),
+        ("logs", "page.html", "logs/a.jpg"),
+        ("logs", "page.php", "logs/a-1.jpg"),
+        ("logs", "picture.svg", "logs/a-2.jpg"),
+        ("logs", "picture.png", "logs/a-3.jpg"),
+        ("logs", "", "logs/a-4.jpg"),
+        ("", "top.jpg", "top.jpg"),
+    ] {
+        assert_eq!(handle(&site, folder, name), kept, "{name}");
+    }
+    // A plain text file renamed to another allowed text type takes that type.
+    let answer = Value::Array(vec![(
+        Key::String(b"file".to_vec()),
+        Value::String(format!("{base}/logs/table.csv").into_bytes()),
+    )]);
+    let file = sent("notes.txt", Bytes::from_static(b"Plain notes."));
+    let time = ("2026-05-17 00:00:00", WHO);
+    let (csv, _) = hyscribe_testkit::hooks::recorded(&[("wp_handle_upload", answer)], || {
+        uploads.handle_in(&site, file, time, (false, Some("logs")))
+    });
+    let csv = csv.unwrap();
+    assert_eq!(
+        (csv.file.as_str(), csv.mime.as_str()),
+        ("logs/table.csv", "text/csv")
+    );
+    // A file no one can write anew stays as it was written.
+    use std::os::unix::fs::PermissionsExt as _;
+    let handled = Handled {
+        file: "logs/b.jpg".into(),
+        url: b"http://x.test/logs/b.jpg".to_vec(),
+        mime: "image/jpeg".into(),
+        name: b"b.jpg".to_vec(),
+        bytes: corpus("small.jpg"),
+    };
+    let locked = |mode: u32| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(dir.path().join("logs"), mode).unwrap();
+    };
+    for mode in [0o500, 0o300] {
+        locked(mode);
+        let kept = uploads.renamed(handled.clone(), "z.jpg", WHO);
+        locked(0o755);
+        assert_eq!(kept.file, "logs/b.jpg", "{mode:o}");
+        assert!(!dir.path().join("logs/z.jpg").exists());
+    }
 }
 
 /// `upload_size_limit` over `wp_max_upload_size()`'s three numbers, and an

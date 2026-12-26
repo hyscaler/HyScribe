@@ -162,7 +162,7 @@ async fn files_of_a_request_are_kept_as_php_keeps_them() {
         }
         assert_eq!(kept, tag, "{state}");
     }
-    assert_eq!(posted, 11);
+    assert_eq!(posted, 14);
     let files = files_below(&dir.path().join("uploads"));
     let named = |name: &str| files.iter().any(|file| file.ends_with(name));
     for name in [
@@ -276,53 +276,6 @@ async fn a_request_keeps_only_its_own_files_within_bounds() {
     );
     let files = files_below(&dir.path().join("uploads"));
     assert_eq!(files.len(), 10, "{files:?}");
-}
-
-/// A request keeps at most 16 MiB of files where the limit of a file is
-/// less than 8, counted as they are asked for, and a refused file leaves
-/// nothing.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_request_keeps_at_most_so_many_bytes() {
-    let _saves = SAVES.lock().await;
-    let dir = tempfile::tempdir().unwrap();
-    let (site, _, _plugins, _, writer) = active(dir.path(), MANIFEST).await;
-    hooks(&writer, "keep-repeat").await;
-    // Nine keeps of a file at its limit: eight reach 16 MiB, the ninth is over.
-    // Text of more than 1 MiB is not recognised, a PDF of any size is.
-    let mut big = b"%PDF-1.4\n".to_vec();
-    big.resize(2 << 20, b'a');
-    let body = form(&[("file-1", "big.pdf", "application/pdf", &big)]);
-    let tag = post(&site, "", (KIND, body)).await;
-    assert_eq!(tag.matches("application/pdf").count(), 8, "{tag}");
-    assert_eq!(
-        tag.matches("a request keeps at most 10 files and 16 MiB of them")
-            .count(),
-        1,
-        "{tag}"
-    );
-    assert_eq!(files_below(&dir.path().join("uploads")).len(), 8);
-}
-
-/// A request that keeps exactly the most bytes allowed keeps them all: eight
-/// files of the 2 MiB a file may be make 16 MiB, and the ninth is refused.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_request_keeps_exactly_the_most_bytes() {
-    let _saves = SAVES.lock().await;
-    let dir = tempfile::tempdir().unwrap();
-    let (site, _, _plugins, _, writer) = active(dir.path(), MANIFEST).await;
-    hooks(&writer, "keep-repeat").await;
-    let mut whole = b"%PDF-1.4\n".to_vec();
-    whole.resize(2 << 20, b'a');
-    let body = form(&[("file-1", "whole.pdf", "application/pdf", &whole)]);
-    let tag = post(&site, "", (KIND, body)).await;
-    assert_eq!(tag.matches("application/pdf").count(), 8, "{tag}");
-    assert_eq!(
-        tag.matches("a request keeps at most 10 files and 16 MiB of them")
-            .count(),
-        1,
-        "{tag}"
-    );
-    assert_eq!(files_below(&dir.path().join("uploads")).len(), 8);
 }
 
 /// A visitor keeps no type that runs or needs `unfiltered_html` or

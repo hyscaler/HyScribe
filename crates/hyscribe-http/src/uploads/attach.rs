@@ -19,7 +19,7 @@ use hyscribe_render::formatting::{sanitize_text_field, sanitize_title};
 use hyscribe_render::number_format;
 use hyscribe_rest::Upload;
 use hyscribe_write::options::{add_metadata, update_metadata};
-use hyscribe_write::posts::{Context, PostArgs, wp_insert_attachment};
+use hyscribe_write::posts::{Context, PostArgs, wp_after_insert_post, wp_insert_attachment};
 use tokio::runtime::Handle;
 
 use super::{Handled, Refused, Sent, Uploads, Who};
@@ -36,6 +36,9 @@ pub(crate) struct Prepared {
     pub(crate) alt: Vec<u8>,
     /// The REST request's `alt_text`, saved whatever it is.
     pub(crate) alt_text: Option<Vec<u8>>,
+    /// Whether the REST create fires `wp_after_insert_post`, which
+    /// `wp_insert_attachment()` itself never does.
+    pub(crate) after_hooks: bool,
 }
 
 /// `$time` of an upload attached to `parent`: its date, unless a page's
@@ -216,6 +219,7 @@ impl Uploads {
             args,
             alt: alt.unwrap_or_default(),
             alt_text: None,
+            after_hooks: false,
         })
     }
 
@@ -262,6 +266,7 @@ impl Uploads {
             args,
             alt: alt.unwrap_or_default(),
             alt_text: upload.alt_text.clone(),
+            after_hooks: true,
         })
     }
 
@@ -525,6 +530,9 @@ pub(crate) async fn attach(
         let alt = Value::String(sanitize_text_field(alt));
         let key = "_wp_attachment_image_alt";
         update_metadata(write, Meta::Post, id, key, &alt, &any).await?;
+    }
+    if prepared.after_hooks {
+        wp_after_insert_post(write, ctx, (id, None), None).await?;
     }
     Ok(id)
 }

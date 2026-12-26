@@ -66,7 +66,9 @@ impl Write<'_> {
     /// [`Write::post`], its row locked until the action ends and read as
     /// last committed.
     pub async fn post_for_update(&mut self, id: u64) -> Result<Option<PostFields>, DbError> {
-        self.post_row(id, " FOR UPDATE").await
+        let post = self.post_row(id, " FOR UPDATE").await?;
+        self.held |= post.is_some();
+        Ok(post)
     }
 
     async fn post_row(

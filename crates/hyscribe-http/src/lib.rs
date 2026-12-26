@@ -102,9 +102,11 @@ pub struct BrowserInstall {
 /// from outside.
 #[doc(hidden)]
 pub mod fuzzing {
+    pub use crate::admin::saves::classic::attachment_links;
     pub use crate::comment_post::{address as forwarded_address, read_form};
     pub use crate::customize::menus::Menus;
     pub use crate::customize::settings::{Attachment, Core, Reads, Sanitized, core};
+    pub use crate::customize_preview::partials::asked_partials;
     pub use crate::customize_preview::{
         Asked as CustomizeAsked, changeset_values, own_url, posted_values,
     };
@@ -246,6 +248,8 @@ pub struct Site {
     /// request this site is made for, set once and never shared with another
     /// request (ADR 0037).
     overlay: Arc<std::sync::OnceLock<customize_preview::Overlay>>,
+    /// What the one request this site is made for fetched from other sites.
+    fetches: Arc<hyscribe_render::outbound::Fetches>,
     /// The queries the site's requests waited on, for the tests' budgets.
     #[cfg(test)]
     waits: Arc<std::sync::atomic::AtomicU32>,
@@ -377,6 +381,7 @@ impl Site {
             page_cache: None,
             cdn_ttl: None,
             overlay: Arc::default(),
+            fetches: Arc::default(),
             #[cfg(test)]
             waits: Arc::default(),
             #[cfg(test)]
@@ -446,6 +451,7 @@ impl Site {
             page_cache: self.page_cache.clone(),
             cdn_ttl: self.cdn_ttl,
             overlay: Arc::default(),
+            fetches: Arc::default(),
             #[cfg(test)]
             waits: Arc::clone(&self.waits),
             #[cfg(test)]
@@ -1035,6 +1041,11 @@ impl Site {
                 .collect()
         })
         .await
+    }
+
+    /// When an answer that starts now is no longer waited for.
+    pub(crate) fn deadline(&self) -> std::time::Instant {
+        std::time::Instant::now() + self.time_limit
     }
 
     /// What `read` gives on a blocking thread, whatever the permalinks, or
@@ -1851,6 +1862,9 @@ async fn page(
             customize_preview::Begun::Refused(refused) => return refused,
             customize_preview::Begun::Previewing => {
                 customize_preview::go_live(&site);
+                if site.running.is_some() {
+                    extensions::customize_preview_init();
+                }
                 true
             }
             customize_preview::Begun::Ordinary => false,
@@ -1941,6 +1955,7 @@ async fn page(
         Outcome::Feed(mut page, feed) => {
             (page.request.postpass, page.request.referer) =
                 login::postpass_request(&site, &headers);
+            page.request.agent = front::agent(&headers);
             let page = requested(*page, &original, &uri);
             feed::respond(site.clone(), page, feed, viewer.clone()).await
         }
@@ -1965,10 +1980,25 @@ async fn page(
             page.request.commenter = comment_post::commenter(&site, &headers);
             (page.request.postpass, page.request.referer) =
                 login::postpass_request(&site, &headers);
-            let mut rendered =
-                render(&site, requested(*page, &original, &uri), viewer.clone()).await;
+            page.request.agent = front::agent(&headers);
+            let page = requested(*page, &original, &uri);
+            let partials = viewer.as_ref().filter(|_| previewed).and_then(|viewer| {
+                let asked = (&page.request, &page.title);
+                customize_preview::partials::answer(&site, asked, viewer)
+            });
+            if let Some(partials) = partials {
+                return partials;
+            }
+            let mut rendered = render(&site, page, viewer.clone()).await;
             if previewed {
-                rendered.document = customize_preview::dress(&site, rendered.document);
+                let document = std::mem::take(&mut rendered.document);
+                let dressed = viewer
+                    .as_ref()
+                    .map(|viewer| customize_preview::dress(&site, viewer, document));
+                match dressed.transpose() {
+                    Ok(dressed) => rendered.document = dressed.unwrap_or_default(),
+                    Err(err) => rendered = database_error(&site, &err),
+                }
             }
             let mut response = html(rendered);
             if embed {
@@ -2124,7 +2154,7 @@ async fn outcome(
     };
     let outcome = match found {
         Some(outcome) => outcome,
-        None => route(site, uri.path(), uri.query(), query, viewer).await?,
+        None => route(site, (uri, original), query, viewer).await?,
     };
     let asked = Asked {
         uri: (uri, original),
@@ -2742,23 +2772,25 @@ fn database_error(site: &Site, err: &dyn std::fmt::Display) -> Rendered {
     }
 }
 
+/// The template of the front page, `get_front_page_template()`'s.
+const FRONT_PAGE: &str = "front-page";
+
 /// `get_front_page_template()`'s `frontpage_template` filter of the
 /// extensions, handed the file the theme has for the front page (`front-page.php`,
 /// or none), the type `frontpage` and the hierarchy. An empty answer leaves the
 /// front page template out, so the loader goes on to the home and index
 /// templates, as PHP's `template-loader.php` does for a filter that finds
 /// none; any other answer keeps the theme's own file (an extension names no
-/// file to run).
-fn frontpage_template(candidates: Vec<String>, has: impl Fn(&[String]) -> bool) -> Vec<String> {
-    const NAME: &str = "front-page";
-    if !candidates.iter().any(|name| name == NAME)
+/// file to run). Whether the theme has the file is `found` out for a filter
+/// alone.
+fn frontpage_template(candidates: Vec<String>, found: impl Fn() -> bool) -> Vec<String> {
+    if !candidates.iter().any(|name| name == FRONT_PAGE)
         || !hyscribe_model::hooks::has_filter("frontpage_template")
     {
         return candidates;
     }
-    let found = has(&[NAME.to_string()]);
     let text = |bytes: &[u8]| hyscribe_phpser::Value::String(bytes.to_vec());
-    let located = if found {
+    let located = if found() {
         b"front-page.php".to_vec()
     } else {
         Vec::new()
@@ -2773,9 +2805,99 @@ fn frontpage_template(candidates: Vec<String>, has: impl Fn(&[String]) -> bool) 
         || vec![text(b"frontpage"), hierarchy],
     );
     if answer.is_empty() {
-        return candidates.into_iter().filter(|name| name != NAME).collect();
+        return candidates
+            .into_iter()
+            .filter(|name| name != FRONT_PAGE)
+            .collect();
     }
     candidates
+}
+
+/// The most names one `{$type}_template_hierarchy` answer is read for.
+const MOST_TEMPLATES: usize = 64;
+
+/// The template type `get_query_template()` names for candidate `name` of
+/// `request`: a single post's first names are its own template's, whatever
+/// they are called.
+fn template_type(request: &Request, name: &str) -> &'static str {
+    match name {
+        "front-page" => return "frontpage",
+        "privacy-policy" => return "privacypolicy",
+        "index" => return "index",
+        _ => {}
+    }
+    if request.singular {
+        let page = request.posts.first().is_some_and(|p| p.post_type == "page");
+        return match name {
+            "singular" => "singular",
+            _ if page => "page",
+            _ if request.attachment && !name.starts_with("single") => "attachment",
+            _ => "single",
+        };
+    }
+    let types = [
+        "404", "search", "home", "category", "tag", "taxonomy", "author", "date",
+    ];
+    let named = types.into_iter().find(|kind| name.starts_with(kind));
+    named.unwrap_or("archive")
+}
+
+/// `get_query_template()`'s `{$type}_template_hierarchy` filters over
+/// `candidates`, each type's names in turn as template files, until one the
+/// theme `has`, as the template loader asks them. A `block` theme's names
+/// may lack their `.php`.
+fn template_hierarchy(
+    request: &Request,
+    candidates: Vec<String>,
+    block: bool,
+    has: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    use hyscribe_phpser::{Key, Value};
+    let hook = |kind: &str| format!("{kind}_template_hierarchy");
+    let filtered = |kind: &str| hyscribe_model::hooks::has_filter(&hook(kind));
+    let types = candidates.iter().map(|name| template_type(request, name));
+    if !types.into_iter().any(filtered) {
+        return candidates;
+    }
+    let mut kept = Vec::new();
+    let mut rest = candidates.as_slice();
+    while let Some(first) = rest.first() {
+        let kind = template_type(request, first);
+        let same = |name: &&String| template_type(request, name) == kind;
+        let (names, after) = rest.split_at(rest.iter().take_while(same).count());
+        rest = after;
+        let mut names = names.to_vec();
+        if filtered(kind) {
+            // `get_home_template()` names the index template too.
+            names.extend((kind == "home").then(|| "index".to_string()));
+            let files = names.iter().enumerate().map(|(at, name)| {
+                let file = format!("{name}.php").into_bytes();
+                (Key::Int(at as i64), Value::String(file))
+            });
+            let files = Value::Array(files.collect());
+            let answer =
+                hyscribe_model::hooks::apply_filters_taking_any(&hook(kind), files, Vec::new);
+            let named = match answer {
+                Value::Array(named) => named.into_iter().map(|(_, name)| name).collect(),
+                name => vec![name],
+            };
+            let slug = |name: Value| {
+                let name = lossy(&name.to_php_string());
+                let slug = name.strip_suffix(".php").map(String::from);
+                slug.or_else(|| block.then(|| name.trim_end_matches(".html").to_string()))
+            };
+            let slugs = named.into_iter().take(MOST_TEMPLATES).filter_map(slug);
+            names = slugs.filter(|slug| !slug.is_empty()).collect();
+        }
+        let found = has(&names);
+        kept.extend(names);
+        // `frontpage_template` may still turn the front page's down.
+        if found && kind != "frontpage" {
+            break;
+        }
+    }
+    kept.extend_from_slice(rest);
+    kept
 }
 
 /// The document: the first template in `candidates` the theme has,
@@ -2787,6 +2909,7 @@ fn render_page(
     viewer: Option<Arc<viewer::Viewer>>,
 ) -> Result<String, extensions::Failed> {
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
+    reads.wait_until(site.deadline());
     reads.read_as(viewer.clone());
     reads.prime(&request.posts);
     // A visitor's main query gives the posts as stored; a user's may be a
@@ -2815,14 +2938,16 @@ fn render_page(
         // A classic theme's page, as the template loader includes it; a
         // theme has `index.php`, the last of every request's candidates.
         let candidates = with_page_template(&reads, request, candidates);
-        let front = |candidates: &[String]| hyscribe_ext::locate(candidates, files).is_some();
-        let candidates = frontpage_template(candidates, front);
-        let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         let global = classic_global_styles(site, &reads, running);
         running.theme.view_as(viewer);
+        // Begun first, as the filters' callbacks ask the conditional tags.
         running
             .theme
             .begin((site, request), files, (title, Some(global)));
+        let has = |candidates: &[String]| hyscribe_ext::locate(candidates, files).is_some();
+        let candidates = template_hierarchy(request, candidates, false, has);
+        let candidates = frontpage_template(candidates, || has(&[FRONT_PAGE.to_string()]));
+        let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         // `template_include`: an extension's own template for a request of
         // its own post type or taxonomy, or of the page the administrator
         // approved for one of its options, read as the request stands.
@@ -2840,20 +2965,20 @@ fn render_page(
         lossy(&running.theme.end(printed)?)
     } else {
         let candidates = with_page_template(&reads, request, candidates);
-        let front =
-            |candidates: &[String]| block_template(&site.theme, &reads, candidates).is_some();
-        let candidates = frontpage_template(candidates, front);
-        // Every block theme has an index template.
-        let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
-        if toolbar.is_some() {
-            reads.show_toolbar();
-        }
         // The extensions' `context` calls answer over the page (SDK 0.6).
         let theme = running.map(|running| &running.theme);
         let _ended = theme.map(|theme| theme.ended());
         if let Some(theme) = theme {
             theme.print_as(viewer.clone());
             theme.begin_blocks((site, request));
+        }
+        let has = |candidates: &[String]| block_template(&site.theme, &reads, candidates).is_some();
+        let candidates = template_hierarchy(request, candidates, true, has);
+        let candidates = frontpage_template(candidates, || has(&[FRONT_PAGE.to_string()]));
+        // Every block theme has an index template.
+        let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
+        if toolbar.is_some() {
+            reads.show_toolbar();
         }
         let (html, assets) = render_template(&site.theme, &reads, request, &template);
         if let Some(theme) = theme {
@@ -3135,13 +3260,15 @@ fn is_static(path: &str) -> bool {
     path.starts_with("/wp-content/") || path.starts_with("/wp-includes/")
 }
 
+/// What `uri` finds; `original` is the request as made, a pretty path where
+/// `uri` holds the query it stands for.
 async fn route(
     site: &Arc<Site>,
-    path: &str,
-    raw_query: Option<&str>,
+    (uri, original): (&Uri, &Uri),
     query: &HashMap<String, String>,
     viewer: Option<&Arc<viewer::Viewer>>,
 ) -> Result<Outcome, DbError> {
+    let (path, raw_query) = (uri.path(), uri.query());
     if reserved(path) {
         return Ok(Outcome::Page(Box::new(not_found(site, false))));
     }
@@ -3259,7 +3386,12 @@ async fn route(
     if alone && attachment > 0 {
         let post = extensions::main_query::by_id(site, query, "attachment_id", attachment).await?;
         if let Some(post) = post.filter(|p| p.post_type == "attachment") {
-            return attachment_page::outcome(site, post, raw_query, true).await;
+            let asked = attachment_page::Asked {
+                query,
+                original,
+                key: "attachment_id",
+            };
+            return attachment_page::outcome(site, post, viewer, asked).await;
         }
         let missing = not_found(site, false);
         return redirect_to(site, attachment, raw_query, viewer, &current, missing).await;
@@ -3284,8 +3416,13 @@ async fn route(
         .await?
         {
             Some(Slug::Moved(location)) => return Ok(Outcome::Redirect(location)),
-            Some(Slug::Attachment(post, asked)) => {
-                return attachment_page::outcome(site, *post, raw_query, asked).await;
+            Some(Slug::Attachment(post, key)) => {
+                let asked = attachment_page::Asked {
+                    query,
+                    original,
+                    key,
+                };
+                return attachment_page::outcome(site, *post, viewer, asked).await;
             }
             Some(Slug::Post(single, post)) => {
                 found = post.map(|post| *post);
@@ -3950,11 +4087,17 @@ fn post_query(
     let mut posts = PostQuery {
         // _post_format_request() sets the post format's post types over any
         // other; `WP::parse_request()` keeps a publicly queryable one, which
-        // lists only its published posts; a search covers posts and pages.
+        // lists only its published posts; a search covers every type not
+        // excluded from it.
         post_types: match queryable_post_type(query) {
             _ if query.contains_key("post_format") => vec!["post".into()],
             Some(post_type) => vec![post_type.into()],
-            None if search.is_some() => vec!["post".into(), "page".into()],
+            None if search.is_some() => {
+                let own = site.rewriter.post_types.iter();
+                let own = own.filter(|own| !own.exclude_from_search);
+                let core = ["post", "page", "attachment"].map(String::from).into_iter();
+                core.chain(own.map(|own| own.name.clone())).collect()
+            }
             None => vec!["post".into()],
         },
         // `sentence` makes the whole search one term.
@@ -4416,8 +4559,8 @@ fn queryable_post_type(query: &HashMap<String, String>) -> Option<&str> {
 enum Slug {
     /// The post found, as `(query var, ID, post type)`, ID 0 when none is.
     Post((&'static str, u64, &'static str), Option<Box<Post>>),
-    /// The attachment found, and whether the query asked for an attachment.
-    Attachment(Box<Post>, bool),
+    /// The attachment found, and the query var that found it.
+    Attachment(Box<Post>, &'static str),
     /// Where `redirect_guess_404_permalink()` sends a miss.
     Moved(String),
 }
@@ -4521,7 +4664,7 @@ async fn by_slug(
         found => {
             return found.map(|post| {
                 post.map(|post| match post.post_type.as_str() {
-                    "attachment" => Slug::Attachment(Box::new(post), key != "name"),
+                    "attachment" => Slug::Attachment(Box::new(post), key),
                     _ => Slug::Post((key, post.id, post_type), Some(Box::new(post))),
                 })
             });

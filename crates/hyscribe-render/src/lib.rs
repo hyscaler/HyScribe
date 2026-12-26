@@ -21,8 +21,8 @@ pub mod content_tags;
 mod core_blocks;
 pub use core_blocks::{
     admin_comment_text, avatar_url, comment_author_of, comment_author_url, comment_avatar,
-    comments_open_at, default_avatar, forced_avatar_url, front_comment_text, number_format,
-    user_avatar, user_avatar_url, user_name,
+    comment_avatar_url, comments_open_at, default_avatar, forced_avatar_url, front_comment_text,
+    number_format, tag_buttons, user_avatar, user_avatar_url, user_name,
 };
 pub mod date;
 mod dimensions;
@@ -35,8 +35,8 @@ pub use interactivity::merge_store;
 mod excerpt;
 pub use excerpt::{the_excerpt, wp_trim_words};
 pub use navigation::{
-    Classic, Fallback, NavMenu, NavMenuArgs, Printed, nav_menu_item_fields, navigation_fallback,
-    post_type_label, privacy_policy_url, taxonomy_label, wp_nav_menu,
+    Classic, Fallback, NavMenu, NavMenuArgs, Printed, hash_nav_menu_args, nav_menu_item_fields,
+    navigation_fallback, post_type_label, privacy_policy_url, taxonomy_label, wp_nav_menu,
 };
 mod custom_css;
 pub mod export;

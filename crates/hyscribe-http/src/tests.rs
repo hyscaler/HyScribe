@@ -374,6 +374,7 @@ async fn database_errors_show_no_details() {
         page_cache: None,
         cdn_ttl: None,
         overlay: Arc::default(),
+        fetches: Arc::default(),
         waits: Arc::default(),
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
@@ -1247,6 +1248,7 @@ async fn the_front_page_links_to_home() {
         page_cache: None,
         cdn_ttl: None,
         overlay: Arc::default(),
+        fetches: Arc::default(),
         waits: Arc::default(),
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
@@ -1379,6 +1381,20 @@ async fn an_attachments_template_names_follow_its_mime_type() {
     let got = names(attachment.clone());
     assert_eq!(got[..2], ["image", "attachment"]);
     assert_eq!(got[2..4], tail);
+    // Found by the path of a page, a page's names follow its own.
+    let page = single_page(&site, attachment, Paging::default());
+    assert_eq!(
+        attachment_page::as_page_templates(&page),
+        [
+            "image",
+            "attachment",
+            "page-hello-world",
+            "page-1",
+            "page",
+            "singular",
+            "index"
+        ]
+    );
     assert!(!names(post).contains(&"attachment".to_string()));
 }
 
@@ -1453,6 +1469,7 @@ pub(crate) async fn site_over(rewriter: crate::rewrite::Rewriter, config: Databa
         page_cache: None,
         cdn_ttl: None,
         overlay: Arc::default(),
+        fetches: Arc::default(),
         waits: Arc::default(),
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     })
@@ -1532,7 +1549,7 @@ async fn reads_come_from_the_database_once() {
             (&b"uncategorized"[..], 1)
         );
         for _ in 0..2 {
-            let months = reads.date_counts(hyscribe_model::Period::Month);
+            let months = reads.date_counts("post", hyscribe_model::Period::Month);
             assert_eq!(
                 (months[0].year, months[0].month, months[0].posts),
                 (2026, 10, 1)
@@ -2353,7 +2370,7 @@ async fn pretty_canonical_redirects() {
         ("/?preview=0", None),
         ("/hello-world/?preview=0", None),
         ("/?m=20261", None),
-        ("/hello-world/comment-page-2", None),
+        ("/hello-world/comment-page-2", Some("/hello-world/")),
         ("/?m=2026-10", Some("/2026/10/")),
         (
             "/?category_name=uncategorized",
@@ -3472,6 +3489,26 @@ fn repeated_categories_count_once() {
     assert_eq!(filters[0].terms, [5, 6]);
 }
 
+/// `category_name=a+a`, which asks for posts in each, asks the database for a
+/// category once, however long the address.
+#[test]
+fn a_category_asked_for_again_filters_once() {
+    let term = |id, slug: &[u8]| Term {
+        id,
+        slug: slug.to_vec(),
+        ..Term::default()
+    };
+    let found = [
+        ("category".to_string(), term(1, b"a")),
+        ("category".to_string(), term(2, b"b")),
+    ];
+    let name = format!("b+{}", "a+".repeat(20_000));
+    let query = HashMap::from([("category_name".to_string(), format!("{name}b"))]);
+    let filters = query::tax_query(&query).resolve(&found, b"").filters;
+    let terms: Vec<&[u64]> = filters.iter().map(|filter| &filter.terms[..]).collect();
+    assert_eq!(terms, [&[2][..], &[1]]);
+}
+
 /// Many tags take linear time to keep each once.
 #[test]
 fn long_tag_lists_count_each_once() {
@@ -3731,6 +3768,60 @@ async fn xmlrpc_refuses_a_get_as_php_does() {
     let reply = request(&site, "POST", "/xmlrpc.php").await;
     assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(reply.body, "");
+}
+
+/// A paged list asked for in ways other than its link is answered and
+/// redirected as PHP does (`reference/rewrite/paged-golden.sh`), which
+/// redirects only on a site whose address names no port.
+#[tokio::test]
+async fn paged_lists_redirect_as_php_s() {
+    let golden = include_str!("../tests/golden/paged.tsv");
+    use std::collections::hash_map::Entry;
+    let mut failures = Vec::new();
+    let mut sites: HashMap<(&str, &str), Arc<Site>> = HashMap::new();
+    for line in golden.lines() {
+        let row: Vec<&str> = line.split('\t').collect();
+        let [home, structure, path, status, location] = row[..] else {
+            panic!("{line}");
+        };
+        if let Entry::Vacant(vacant) = sites.entry((home, structure)) {
+            let config = hyscribe_config::Database {
+                name: "wordpress_ttd".into(),
+                ..fixture_config()
+            };
+            let db = Db::connect(&config).await.unwrap();
+            let at = Some(home.to_string());
+            let site = Site::load(db, at.clone(), at).await.unwrap();
+            let mut site = site.with_author_archives(true);
+            let mut fields: Vec<&str> = structure.split('|').collect();
+            fields.resize(8, "");
+            let options = Arc::make_mut(&mut site.options);
+            let mut set = |name: &str, value: &str| {
+                options.insert(name.into(), value.as_bytes().to_vec());
+            };
+            set("permalink_structure", fields[0]);
+            if !fields[3].is_empty() {
+                set("show_on_front", "page");
+                set("page_on_front", fields[3]);
+                set("page_for_posts", fields[4]);
+            }
+            if !fields[7].is_empty() {
+                set("page_comments", "1");
+                set("default_comments_page", fields[7]);
+            }
+            site.build_rewriter();
+            vacant.insert(Arc::new(site));
+        }
+        let site = &sites[&(home, structure)];
+        let reply = request(site, "GET", path).await;
+        let to = reply.headers.get("location");
+        let to = to.map_or("", |to| to.to_str().unwrap());
+        if (reply.status.as_str(), to) != (status, location) {
+            failures.push(format!("{line}\n  ours {} {to}", reply.status));
+        }
+    }
+    assert_eq!(golden.lines().count(), 770);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// Every request of `reference/rewrite/pages-golden.sh`: pages and
@@ -4492,7 +4583,12 @@ async fn assert_listed_pages(
             sites.insert(named.clone(), Arc::new(site));
         }
         let path = String::from_utf8(hyscribe_testkit::unhex(fields[1])).unwrap();
-        let app = router(sites[&named].clone());
+        // Each request is a page of its own, with its own count of fetches.
+        let site = Site {
+            fetches: Arc::default(),
+            ..(*sites[&named]).clone()
+        };
+        let app = router(Arc::new(site));
         // Hashes were recorded on one day: the calendar's today, among others.
         let request = answer_with(app, "GET", &path, &cookie);
         let reply = match hashed {
@@ -4828,6 +4924,21 @@ async fn a_page_view_writes_the_default_fallback() {
     let site = Arc::new(site.with_writer(writer.unwrap()));
     let posts = "SELECT CONCAT_WS('|', post_author, post_status, post_title, post_name, \
         post_content) FROM wp_posts WHERE post_type = 'wp_navigation'";
+    // A view out of time read no menus, which is not that there are none.
+    let late = Arc::clone(&site);
+    tokio::task::spawn_blocking(move || {
+        use hyscribe_render::site::Site as _;
+        let mut reads = reads::Reads::new(&late, tokio::runtime::Handle::current());
+        reads.wait_until(std::time::Instant::now());
+        reads.insert_navigation_fallback(b"Main", b"navigation", b"");
+    })
+    .await
+    .unwrap();
+    let written: Vec<String> = sqlx::query_scalar(posts)
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+    assert!(written.is_empty(), "{written:?}");
     for visit in 0..2 {
         let reply = request(&site, "GET", "/").await;
         assert_eq!(reply.status, StatusCode::OK);
@@ -5689,18 +5800,10 @@ async fn assert_attachment_links(database: &str) {
             reply.body.contains("single-attachment") as u8,
             reply.body.contains("error404") as u8,
         );
-        // PHP serves an attachment under a page as a page (`is_page()`, the
-        // body class `page`), which is not ported.
-        let page_parent = [9016, 9017].contains(&id);
-        let wanted = if page_parent {
-            answered.2
-        } else {
-            attachment.parse::<u8>().unwrap().min(1)
-        };
         let expected = (
             status.to_string(),
             location.to_string(),
-            wanted,
+            attachment.parse::<u8>().unwrap().min(1),
             missing.parse::<u8>().unwrap().min(1),
         );
         if ours != link || answered != expected {
@@ -5754,8 +5857,17 @@ async fn attachment_pages_match_php() {
     // The audio player of this file needs MediaElement.js.
     let known = "wp_attachment_pages_enabled=1\t/?attachment_id=825\tmediaelement\n";
     assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, known).await;
-    assert_eq!(golden.lines().count(), 110);
+    assert_eq!(golden.lines().count(), 139);
     assert_attachment_links(hyscribe_testkit::saves::name()).await;
+    // `wp-trackback.php` sets `tb`, with which the attachment is not
+    // redirected to its link: the trackback is its own.
+    let options = "permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1";
+    let site = Arc::new(site_with_options(hyscribe_testkit::saves::name(), options).await);
+    let trackback = request(&site, "GET", "/wp-trackback.php?attachment_id=801").await;
+    assert_eq!(
+        (trackback.status, trackback.body.as_str()),
+        (StatusCode::OK, "")
+    );
     // Without the table of its meta the file of an attachment is unread.
     let tables = [
         "options",
@@ -6595,6 +6707,137 @@ fn a_pretty_link_drops_the_argument_that_asked_by_id() {
     }
 }
 
+/// `{$type}_template_hierarchy` is handed each type's names as files, in the
+/// template loader's order until one is found; an answer takes their place.
+#[test]
+fn each_type_s_template_hierarchy_is_filtered_until_one_is_found() {
+    use hyscribe_model::Post;
+    use hyscribe_render::site::Request;
+    let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let files = |list: &[&str]| {
+        let files = list.iter().enumerate();
+        let files = files.map(|(at, f)| (Key::Int(at as i64), Value::String(f.as_bytes().into())));
+        Value::Array(files.collect())
+    };
+    let post = |post_type: &str| Request {
+        singular: true,
+        attachment: post_type == "attachment",
+        posts: vec![Post {
+            post_type: post_type.into(),
+            ..Post::default()
+        }],
+        ..Request::default()
+    };
+    let list = Request::default();
+    let run = |request: &Request, given: &[&str], answers: &[(&str, Value)], has: &str| {
+        let has = |names: &[String]| names.iter().any(|name| name == has);
+        let (kept, fired) = hyscribe_testkit::hooks::recorded(answers, || {
+            super::template_hierarchy(request, names(given), true, has)
+        });
+        let fired: Vec<(String, Value)> = fired.into_iter().map(|(h, v, _)| (h, v)).collect();
+        (kept, fired)
+    };
+    let search = "search_template_hierarchy";
+    let shop = files(&["product-search-results", "search.php", "x.html", ""]);
+    let (kept, fired) = run(
+        &list,
+        &["search", "index"],
+        &[(search, shop)],
+        "product-search-results",
+    );
+    let ours = names(&["product-search-results", "search", "x", "index"]);
+    assert_eq!(kept, ours);
+    assert_eq!(fired, [(search.to_string(), files(&["search.php"]))]);
+    // None is found but the last: every type is asked, home's with index.
+    let asked = |request: &Request, given: &[&str]| -> Vec<(String, Value)> {
+        run(request, given, &[], "index").1
+    };
+    let hook = |kind: &str, list: &[&str]| (format!("{kind}_template_hierarchy"), files(list));
+    assert_eq!(
+        asked(&list, &["front-page", "home", "index"]),
+        [
+            hook("frontpage", &["front-page.php"]),
+            hook("home", &["home.php", "index.php"]),
+        ]
+    );
+    for (first, kind) in [
+        ("404", "404"),
+        ("category-a", "category"),
+        ("tag-a", "tag"),
+        ("taxonomy-a-b", "taxonomy"),
+        ("author-a", "author"),
+        ("date", "date"),
+        ("archive-book", "archive"),
+    ] {
+        let first_file = format!("{first}.php");
+        assert_eq!(
+            asked(&list, &[first, "index"]),
+            [hook(kind, &[&first_file]), hook("index", &["index.php"])]
+        );
+    }
+    assert_eq!(
+        asked(
+            &post("page"),
+            &[
+                "front-page",
+                "privacy-policy",
+                "archive-x",
+                "page",
+                "singular",
+                "index"
+            ]
+        ),
+        [
+            hook("frontpage", &["front-page.php"]),
+            hook("privacypolicy", &["privacy-policy.php"]),
+            hook("page", &["archive-x.php", "page.php"]),
+            hook("singular", &["singular.php"]),
+            hook("index", &["index.php"]),
+        ]
+    );
+    assert_eq!(
+        asked(
+            &post("attachment"),
+            &[
+                "image",
+                "attachment",
+                "single-attachment",
+                "single",
+                "index"
+            ]
+        ),
+        [
+            hook("attachment", &["image.php", "attachment.php"]),
+            hook("single", &["single-attachment.php", "single.php"]),
+            hook("index", &["index.php"]),
+        ]
+    );
+    // The front page's is found, and `frontpage_template` may yet refuse it.
+    let (_, fired) = run(&list, &["front-page", "home", "index"], &[], "front-page");
+    assert_eq!(fired.len(), 3);
+    // One name, or none, as `locate_template()` takes them.
+    let one = Value::String(b"page-x.php".to_vec());
+    let (kept, _) = run(
+        &post("page"),
+        &["page"],
+        &[("page_template_hierarchy", one)],
+        "",
+    );
+    assert_eq!(kept, names(&["page-x"]));
+    let many = files(&["a.php"; 70]);
+    let many = [("page_template_hierarchy", many)];
+    let (kept, _) = run(&post("page"), &["page", "index"], &many, "");
+    assert_eq!(kept.len(), 65);
+    // A classic theme's are file names; nothing attached changes nothing.
+    let (kept, _) =
+        hyscribe_testkit::hooks::recorded(&[(search, files(&["results", "search.php"]))], || {
+            super::template_hierarchy(&list, names(&["search", "index"]), false, |_| true)
+        });
+    assert_eq!(kept, names(&["search", "index"]));
+    let as_is = super::template_hierarchy(&list, names(&["search", "index"]), true, |_| false);
+    assert_eq!(as_is, names(&["search", "index"]));
+}
+
 /// `frontpage_template` is handed the front page file the theme has, the
 /// type and the hierarchy; an empty answer drops `front-page` from the
 /// candidates, any other keeps it, and without it nothing is asked.
@@ -6604,7 +6847,7 @@ fn the_frontpage_template_filter_can_turn_the_template_off() {
     let all = names(&["front-page", "home", "index"]);
     let answer = |value: hyscribe_phpser::Value, has: bool| {
         hyscribe_testkit::hooks::recorded(&[("frontpage_template", value)], || {
-            super::frontpage_template(all.clone(), |_| has)
+            super::frontpage_template(all.clone(), || has)
         })
     };
     let text = |t: &str| hyscribe_phpser::Value::String(t.as_bytes().to_vec());
@@ -6618,8 +6861,78 @@ fn the_frontpage_template_filter_can_turn_the_template_off() {
     assert_eq!(none, all);
     assert_eq!(fired[0].1, text(""));
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[("frontpage_template", text(""))], || {
-        super::frontpage_template(names(&["home", "index"]), |_| true)
+        super::frontpage_template(names(&["home", "index"]), || true)
     });
     assert!(fired.is_empty());
-    assert_eq!(super::frontpage_template(all.clone(), |_| true), all);
+    assert_eq!(super::frontpage_template(all.clone(), || true), all);
+}
+
+/// A visitor's `orderby=none` leaves the main query its default order, and an
+/// `order` beside it changes nothing.
+#[tokio::test]
+async fn an_order_of_none_is_the_default_one() {
+    let site = fixture_site(None).await;
+    for pairs in [
+        &[("orderby", "none")][..],
+        &[("orderby", "none"), ("order", "asc")],
+    ] {
+        let query = pairs
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        let order = post_query(&site, &query, false, vec![], false).order;
+        assert_eq!(order, PostQuery::default().order, "{pairs:?}");
+    }
+}
+
+/// A block theme without a `front-page` template hands `frontpage_template`
+/// no file, and the page is its next template's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_frontpage_template_filter_sees_what_the_block_theme_has() {
+    use hyscribe_phpser::Value;
+    let site = fixture_site(None).await;
+    let recorder = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+    let page = hyscribe_model::hooks::within(Some(dispatch), request(&site, "GET", "/"));
+    assert_eq!(page.await.status, StatusCode::OK);
+    let fired = recorder.fired();
+    let given: Vec<&Value> = fired
+        .iter()
+        .filter(|(hook, _, _)| hook == "frontpage_template")
+        .map(|(_, value, _)| value)
+        .collect();
+    assert_eq!(given, [&Value::String(Vec::new())]);
+}
+
+/// A page, a feed and a REST answer all stop with their request, and what
+/// they made then is no answer: the page cache keeps none of it, as it does
+/// a whole answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn rendering_past_the_time_limit_fails_the_answer() {
+    const FAILED: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
+    let (none, enough) = (Duration::ZERO, Duration::from_secs(30));
+    let home = fixture_site(None).await.home.clone();
+    for (first, answered, second, then) in [
+        (none, FAILED, enough, StatusCode::OK),
+        (enough, StatusCode::OK, none, StatusCode::OK),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = page_cache::PageCache::open(dir.path(), &home, 600, 1 << 24).unwrap();
+        let cache = Arc::new(cache);
+        for (limit, status) in [(first, answered), (second, then)] {
+            let site = Arc::try_unwrap(fixture_site(None).await).ok().unwrap();
+            let site = Arc::new(site.with_time_limit(limit));
+            // The routes alone, without the 503 of `time_limited`.
+            let app = Router::new().fallback(page).with_state(site);
+            let app = cached(app, (Some(Arc::clone(&cache)), None));
+            for path in ["/", "/?feed=rss2", "/?rest_route=/wp/v2/posts"] {
+                let request = Request::get(path).body(Body::empty()).unwrap();
+                let response = app.clone().oneshot(request).await.unwrap();
+                // The REST API's answers are never kept.
+                let rest = path.contains("rest_route") && limit == none;
+                let expected = if rest { FAILED } else { status };
+                assert_eq!(response.status(), expected, "{path} {limit:?}");
+            }
+        }
+    }
 }

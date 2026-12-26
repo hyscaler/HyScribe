@@ -199,6 +199,7 @@ impl Classic {
         let (site, request) = (scope.site, scope.request);
         let queried = request.posts.first().filter(|_| request.singular);
         let kind = queried.map(|post| post.post_type.as_bytes());
+        let as_page = kind == Some(b"page") || request.attachment_page;
         let date = Dates::of(request);
         let given = args.first();
         let answer = match name {
@@ -211,11 +212,11 @@ impl Classic {
                 Some(kind) => named(args.first(), kind),
                 None => request.singular && args.first().is_none_or(Value::is_empty),
             },
-            "is_single" => match queried.filter(|_| kind != Some(b"page")) {
+            "is_single" => match queried.filter(|_| !as_page) {
                 Some(post) => names_post(site, post, given, false),
                 None => false,
             },
-            "is_page" => match queried.filter(|_| kind == Some(b"page")) {
+            "is_page" => match queried.filter(|_| as_page) {
                 Some(post) => names_post(site, post, given, true),
                 None => false,
             },
@@ -273,8 +274,9 @@ impl Classic {
             },
             // The front end, in English.
             "is_rtl" => false,
-            // The Customizer is not served: nothing is a preview of it.
-            "is_customize_preview" => false,
+            "is_customize_preview" => site.customize_preview(),
+            "wp_is_json_request" if args.is_empty() => request.agent.json,
+            "$is_IE" if args.is_empty() => request.agent.ie,
             "has_nav_menu" => match args {
                 [location] => {
                     let location = location.to_php_string();
@@ -289,7 +291,7 @@ impl Classic {
                 _ => return Err(Unserved),
             },
             "is_active_sidebar" => match args {
-                [index] => sidebars::is_active_sidebar(site, index),
+                [index] => sidebars::is_active_sidebar((site, scope.sidebars), index),
                 _ => return Err(Unserved),
             },
             _ => return self.is_post(scope, name, args),
@@ -351,7 +353,7 @@ impl Classic {
         match name {
             // With `echo` false, whatever the arguments say.
             "wp_nav_menu" => {
-                let args = NavMenuArgs::parse(args.first().unwrap_or(&Value::Null));
+                let args = NavMenuArgs::parse(site, args.first().unwrap_or(&Value::Null));
                 match wp_nav_menu(site, request, &args, &mut self.printed) {
                     NavMenu::Printed(markup) => Ok(Value::String(markup)),
                     NavMenu::False => Ok(Value::Bool(false)),

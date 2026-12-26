@@ -18,7 +18,7 @@ fn json(raw: &str) -> Value {
     json_decode(raw.as_bytes()).unwrap()
 }
 
-fn post_type(name: &str, args: &str) -> Registered {
+pub(super) fn post_type(name: &str, args: &str) -> Registered {
     Registered::PostType {
         name: name.into(),
         args: json(args),
@@ -1409,7 +1409,7 @@ fn own_types_answer_as_php() {
 
 /// The default install with `reference/rest/own-posts.sql`, the
 /// administrator holding `caps` as well.
-fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracle {
+pub(super) fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracle {
     posts_site_with(registered, caps, pretty, |_| {})
 }
 
@@ -1448,6 +1448,20 @@ fn posts_site_over(
         metas: own_meta(),
         ..Oracle::over(Box::leak(Box::new(content)), pretty)
     }
+}
+
+/// Gives the thread's front end the post types of `registered`.
+fn front_end_reads(registered: &[Registered]) {
+    let types: Vec<_> = registered
+        .iter()
+        .filter_map(|item| match item {
+            Registered::PostType { name, args } => {
+                Some(hyscribe_render::types::PostType::registered(name, args))
+            }
+            Registered::Taxonomy { .. } => None,
+        })
+        .collect();
+    super::site::OWN_TYPES.set(Box::leak(types.into_boxed_slice()));
 }
 
 /// The post meta of `reference/rest/own-posts.php`.
@@ -1602,16 +1616,7 @@ fn own_posts_answer_as_php() {
     ];
     let over = |pretty| posts_site(registered.clone(), &caps, pretty);
     let sites = (over(false), over(true));
-    let types: Vec<hyscribe_render::types::PostType> = registered
-        .iter()
-        .filter_map(|item| match item {
-            Registered::PostType { name, args } => {
-                Some(hyscribe_render::types::PostType::registered(name, args))
-            }
-            Registered::Taxonomy { .. } => None,
-        })
-        .collect();
-    super::site::OWN_TYPES.set(Box::leak(types.into_boxed_slice()));
+    front_end_reads(&registered);
     let taxonomies: Vec<hyscribe_render::types::Taxonomy> = registered
         .iter()
         .filter_map(|item| match item {
@@ -1769,6 +1774,113 @@ fn the_registrations_kept_are_bounded() {
     assert_eq!(get(&ticket("many-33"), "visitor", &route("many-33")).0, 404);
 }
 
+/// A taxonomy's registration is kept once for the fields its terms are
+/// served by, whatever its labels, and within the bounds of a post type's.
+#[test]
+fn the_taxonomies_kept_are_bounded() {
+    use crate::terms::Own;
+    let of = |name: &str, base: &str, label: &str| {
+        let fields = Value::Array(vec![
+            (Key::String(b"rest_base".to_vec()), text(base.as_bytes())),
+            (Key::String(b"name".to_vec()), text(label.as_bytes())),
+        ]);
+        Own::of(name, &fields)
+    };
+    let first = of("ext_zone_kept", "zones-0", "1 left").unwrap();
+    let labelled = of("ext_zone_kept", "zones-0", "2 left").unwrap();
+    assert!(std::ptr::eq(first, labelled));
+    let other = of("ext_zone_other", "zones-0", "1 left").unwrap();
+    assert!(!std::ptr::eq(first, other));
+    for n in 1..32 {
+        let base = format!("zones-{n}");
+        assert!(of("ext_zone_kept", &base, "").is_some(), "{n}");
+    }
+    assert!(of("ext_zone_kept", "zones-32", "").is_none());
+    assert!(of("ext_zone_kept", "zones-31", "").is_some());
+    // Serialized: `a:1:{s:9:"rest_base";s:<5 digits>:"...";}`.
+    let only = Value::Array(vec![(
+        Key::String(b"rest_base".to_vec()),
+        text(b"b".repeat(10_000)),
+    )]);
+    let around = hyscribe_phpser::encode(&only).len() - 10_000;
+    let most = (16 << 10) - around;
+    assert!(of("ext_zone_big", &"b".repeat(most + 1), "").is_none());
+    assert!(of("ext_zone_big", &"b".repeat(most), "").is_some());
+}
+
+/// The bounds themselves: the last registration that fits and the first
+/// that does not, by name, in all and in bytes.
+#[test]
+fn a_registration_is_kept_while_there_is_room() {
+    use crate::posts::room;
+    assert!(room((31, 1023), 16 << 10));
+    assert!(!room((32, 1023), 16 << 10));
+    assert!(!room((31, 1024), 16 << 10));
+    assert!(!room((31, 1023), (16 << 10) + 1));
+}
+
+/// A taxonomy's terms are served under its own base, in the requests of the
+/// site that registered it.
+#[test]
+fn a_taxonomy_is_served_where_it_is_registered() {
+    let zone = |base: &str| {
+        let args = format!(r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}"}}"#);
+        posts_site(vec![taxonomy("ext_zone", &["post"], &args)], &[], false)
+    };
+    let status =
+        |site: &Oracle, base: &str| get(site, "visitor", &format!("/?rest_route=/wp/v2/{base}")).0;
+    let zones = zone("zones");
+    assert_eq!(status(&zones, "zones"), 200);
+    assert_eq!(status(&zones, "areas"), 404);
+    assert_eq!(status(&zone("areas"), "zones"), 404);
+    let none = posts_site(Vec::new(), &[], false);
+    assert_eq!(status(&none, "zones"), 404);
+}
+
+/// A taxonomy under another namespace is not served on `wp/v2`, and one on a
+/// route core serves leaves core's terms there.
+#[test]
+fn a_taxonomy_takes_no_route_of_another() {
+    let zone = |given: &str| {
+        let args = format!(r#"{{"public":true,"show_in_rest":true,{given}}}"#);
+        posts_site(vec![taxonomy("ext_zone", &["post"], &args)], &[], false)
+    };
+    let shop = zone(r#""rest_namespace":"shop/v1","rest_base":"zones""#);
+    let (status, _) = get(&shop, "visitor", "/?rest_route=/wp/v2/zones");
+    assert_eq!(status, 404);
+    let categories = zone(r#""rest_base":"categories""#);
+    let (status, body) = get(&categories, "visitor", "/?rest_route=/wp/v2/categories/1");
+    assert_eq!(status, 200);
+    assert_eq!(body.get_str("taxonomy"), Some(&text("category")));
+}
+
+/// A visitor reads the terms of a published post only where its own type is
+/// viewable, whatever the site's other types are.
+#[test]
+fn the_terms_of_a_hidden_type_s_post_are_not_a_visitor_s() {
+    let status = |public: bool| {
+        let ticket = format!(
+            r#"{{"public":{public},"show_in_rest":true,"map_meta_cap":true,"supports":["title"]}}"#
+        );
+        let mut registered = vec![
+            taxonomy(
+                "ext_zone",
+                &["ext_ticket"],
+                r#"{"public":true,"show_in_rest":true,"rest_base":"zones"}"#,
+            ),
+            post_type("ext_ticket", &ticket),
+        ];
+        if !public {
+            registered.push(post_type("ext_lease", r#"{"public":true}"#));
+        }
+        front_end_reads(&registered);
+        let site = posts_site(registered, &[], false);
+        get(&site, "visitor", "/?rest_route=/wp/v2/zones&post=9801").0
+    };
+    assert_eq!(status(true), 200);
+    assert_eq!(status(false), 401);
+}
+
 /// A type under another namespace is not served on `wp/v2`.
 #[test]
 fn a_type_of_another_namespace_is_not_on_wp_v2() {
@@ -1866,11 +1978,11 @@ fn own_entities_and_templates_follow_catalog() {
         ),
         post_type(
             "ext_private",
-            r#"{"public":false,"show_in_rest":true,"supports":["title"]}"#,
+            r#"{"public":false,"show_in_rest":true,"hierarchical":true,"supports":["title"]}"#,
         ),
         post_type(
             "ext_notes",
-            r#"{"public":true,"show_in_rest":true,"supports":{"editor":{"notes":true}}}"#,
+            r#"{"public":true,"show_in_rest":true,"supports":{"editor":{"notes":true},"page-attributes":true}}"#,
         ),
         post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#),
     ];
@@ -1984,6 +2096,10 @@ fn own_entities_and_templates_follow_catalog() {
 
     let notes_fields = ids("administrator", "entity-fields", "ext_notes", "fields");
     assert!(notes_fields.contains(&"notesCount".into()));
+
+    // A parent takes both a hierarchical type and `page-attributes`.
+    assert!(!private_fields.contains(&"parent".into()));
+    assert!(!notes_fields.contains(&"parent".into()));
 
     // Templates lookup: a user with only `edit_tickets` passes `can_edit_any`,
     // and the hierarchy resolves `single-<ext>` and `single-<ext>-<post>` to `single`.

@@ -195,6 +195,10 @@ async fn terms_are_looked_up() {
             Some(TermTest::In(vec![1])),
         ),
         (
+            r#""terms":2,"field":"term_taxonomy_id""#,
+            Some(TermTest::In(Vec::new())),
+        ),
+        (
             r#""operator":"EXISTS""#,
             Some(TermTest::Exists("category".into(), true)),
         ),
@@ -298,4 +302,18 @@ async fn children_are_looked_up() {
         }
     }
     assert!(failed >= 3, "{failed}");
+}
+
+/// Of the taxonomies the main query's own variables name, the categories
+/// alone are hierarchical.
+#[test]
+fn the_main_query_s_terms_know_their_taxonomy() {
+    for (taxonomy, hierarchical) in [("category", true), ("post_tag", false)] {
+        let asked = Asked::listed(hyscribe_model::TermFilter {
+            taxonomy: taxonomy.into(),
+            terms: vec![1],
+            exclude: false,
+        });
+        assert_eq!(asked.hierarchical, Some(hierarchical), "{taxonomy}");
+    }
 }

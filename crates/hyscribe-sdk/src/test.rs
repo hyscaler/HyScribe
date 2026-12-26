@@ -231,6 +231,9 @@ pub struct State {
     pub inserted: Vec<String>,
     /// Each call of the `uploads` interface, with its arguments.
     pub placed: Vec<String>,
+    /// The contents of the file `wp_handle_upload` runs over, which
+    /// `uploads::read_handled` reads.
+    pub handled: Vec<u8>,
     /// Each save of the image editor, with its picture and steps.
     pub edited: Vec<String>,
     /// The `WP_Error` code every save of the image editor answers.

@@ -325,9 +325,9 @@
         "icon": "http://127.0.0.1:8081/wp-includes/images/media/default.svg",
         "dateFormatted": "May 6, 2026",
         "nonces": {
-            "update": "00a104de79",
-            "delete": "5f5f4d0ba4",
-            "edit": "ac6bae13e5"
+            "update": "347c36d844",
+            "delete": "89a7ed933c",
+            "edit": "5b5aa9bd29"
         },
         "editLink": "http://127.0.0.1:8081/hs-admin/post?post=951&action=edit",
         "meta": false,

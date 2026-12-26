@@ -17,7 +17,7 @@ use crate::blocks::Block;
 use crate::classic::Unserved;
 use crate::content_tags::wp_filter_content_tags;
 use crate::core_blocks::prepared;
-use crate::formatting::{capital_p_dangit, contains, within, wptexturize};
+use crate::formatting::{Next, capital_p_dangit, contains, within, wptexturize};
 use crate::global::publishing;
 use crate::post::{the_title, wp_post};
 use crate::shortcode::shortcode_unautop;
@@ -93,11 +93,17 @@ impl Renderer<'_> {
     /// The `the_content` filters on the content of `post`, the global post,
     /// `]]>` escaped first.
     fn content_filtered(&mut self, post: &Post, content: &[u8]) -> Vec<u8> {
+        self.with_global(post, |renderer| renderer.the_content_filters(content))
+    }
+
+    /// What `run` makes with `post` as the global post `prepend_attachment()`
+    /// reads.
+    pub(crate) fn with_global<T>(&mut self, post: &Post, run: impl FnOnce(&mut Self) -> T) -> T {
         let global = (post.post_type == "attachment").then(|| post.clone());
         let outer = std::mem::replace(&mut self.attachment, global);
-        let filtered = self.the_content_filters(content);
+        let made = run(self);
         self.attachment = outer;
-        filtered
+        made
     }
 
     /// The `the_content` filters on `content`, `]]>` escaped first.
@@ -359,24 +365,17 @@ fn remove_more_delimiters(content: &[u8], part: &[u8]) -> Vec<u8> {
         return part.to_vec();
     }
     let mut out = Vec::with_capacity(part.len());
-    let mut rest = part;
-    for _ in 0..=part.len() {
-        // `/<!-- \/?wp:more(.*?) -->/`: the earliest delimiter of either kind.
-        let open = ["<!-- wp:more", "<!-- /wp:more"]
-            .iter()
-            .filter_map(|d| rest.windows(d.len()).position(|w| w == d.as_bytes()))
-            .min();
-        let Some(at) = open else {
-            break;
-        };
-        let after = rest.get(at..).unwrap_or_default();
-        let Some(close) = after.windows(4).position(|w| w == b" -->") else {
-            break;
-        };
-        out.extend_from_slice(rest.get(..at).unwrap_or_default());
-        rest = after.get(close + 4..).unwrap_or_default();
+    let mut from = 0;
+    let mut delimiters = [&b"<!-- wp:more"[..], b"<!-- /wp:more"].map(|d| Next::new(part, d));
+    let mut ends = Next::new(part, b" -->");
+    // `/<!-- \/?wp:more(.*?) -->/`: the earliest delimiter of either kind.
+    while let Some(at) = delimiters.iter_mut().filter_map(|d| d.from(from)).min()
+        && let Some(end) = ends.from(at)
+    {
+        out.extend_from_slice(part.get(from..at).unwrap_or_default());
+        from = end + 4;
     }
-    out.extend_from_slice(rest);
+    out.extend_from_slice(part.get(from..).unwrap_or_default());
     out
 }
 

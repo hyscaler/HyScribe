@@ -21,6 +21,7 @@ fn folder(php: &str) -> String {
 /// The plugin the test extension stands in for, as its manifest has it.
 pub(crate) fn installed() -> Plugin {
     Plugin {
+        sha256: String::new(),
         id: "hyscribe-test".into(),
         file: "hyscribe-test/hyscribe-test.php".into(),
         name: "HyScribe Test".into(),
@@ -33,6 +34,7 @@ pub(crate) fn installed() -> Plugin {
         sensitive: vec!["map_meta_cap".into()],
         limits: None,
         approved: true,
+        decided: false,
         pending: 0,
         refused: 0,
         disabled: false,
@@ -552,8 +554,68 @@ fn a_stopped_theme_says_why() {
         ..Plugin::default()
     };
     assert_eq!(
-        theme_grants("<em>T</em>", &package, None),
+        theme_grants("<em>T</em>", &package, None, None),
         "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p><strong>HyScribe stopped running the theme <em>T</em> after repeated faults, and serves the site with Twenty Twenty-Five.</strong> Activate it again to run it.</p></div>"
+    );
+}
+
+/// A theme with permissions decided says of the others what a plugin's row
+/// says, with the link to its screen for who may follow it, and is offered
+/// to activate again only once it was stopped.
+#[test]
+fn a_decided_theme_says_what_is_undecided() {
+    let theme = |pending, refused, approved| Plugin {
+        decided: true,
+        pending,
+        refused,
+        approved,
+        ..installed()
+    };
+    let shown = |package: &Plugin| theme_grants("T", package, Some("again"), Some("screen"));
+    let warned = |said: &str| {
+        format!(
+            "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\">{said}</div>"
+        )
+    };
+    let settled = |said: &str| {
+        format!("<div class=\"hyscribe-grants theme-permissions\"><p>{said}</p></div>")
+    };
+    let screen = "<a href=\"screen\">Permissions</a>";
+    assert_eq!(
+        shown(&theme(1, 0, true)),
+        warned(
+            "<p><strong>1 permission is not decided yet, and withheld until decided.</strong> <a href=\"screen\">Decide its permissions</a></p>"
+        )
+    );
+    assert_eq!(
+        shown(&theme(1, 0, false)),
+        warned(
+            "<p><strong>This theme does not run until its permissions are decided.</strong> <a href=\"screen\">Decide its permissions</a></p>"
+        )
+    );
+    assert_eq!(shown(&theme(0, 0, true)), settled(screen));
+    assert_eq!(
+        shown(&theme(0, 1, true)),
+        settled(&format!("Runs with 1 permission refused. {screen}"))
+    );
+    assert_eq!(
+        theme_grants("T", &theme(0, 2, true), None, None),
+        settled("Runs with 2 permissions refused. ")
+    );
+    let stopped = shown(&Plugin {
+        disabled: true,
+        ..theme(0, 0, true)
+    });
+    assert!(
+        stopped.contains("<a class=\"button\" href=\"again\">Activate T again</a>"),
+        "{stopped}"
+    );
+    assert!(stopped.ends_with(&settled(screen)), "{stopped}");
+    assert_eq!(
+        theme_pending("T", &theme(2, 0, true), "screen"),
+        warned(
+            "<p><strong>The theme T:</strong></p><p>2 permissions are not decided yet: activating it asks you to decide. <a href=\"screen\">Review its permissions</a></p>"
+        )
     );
 }
 
@@ -566,7 +628,7 @@ fn a_pending_theme_lists_what_it_asks_for() {
         sensitive: Vec::new(),
         ..installed()
     };
-    let shown = theme_pending("Ipsum", &bare);
+    let shown = theme_pending("Ipsum", &bare, "u");
     assert!(
         shown.contains("<p>Nothing beyond its own code.</p>"),
         "{shown}"
@@ -576,7 +638,7 @@ fn a_pending_theme_lists_what_it_asks_for() {
         limits: Some((100, 250, 16)),
         ..installed()
     };
-    let shown = theme_pending("Ipsum", &more);
+    let shown = theme_pending("Ipsum", &more, "u");
     assert!(
         shown.contains("<strong>Security sensitive hooks:</strong> <code>map_meta_cap</code>."),
         "{shown}"

@@ -406,3 +406,11 @@ Every statement WooCommerce 11.3.2 sends was run through the checker: 1,002 shap
 - `stock_is_never_reserved_twice` and `concurrent_stock_updates_never_oversell`: buyers at once over one product's stock, by one statement and by a locked read in a transaction, on both servers
 - `a_transaction_ends_at_its_time`, `no_transaction_is_left_on_a_pooled_connection` (each of the pool's connections after a commit, a rollback, a drop and a timeout), `a_failed_transaction_does_not_commit`, `savepoints_undo_their_own_writes` (`hyscribe-db`)
 - `a_transaction_ends_with_its_call` and its neighbours (`hyscribe-ext`), and the test extension's row kept by a commit and undone by an error, a trap, a timeout and a return, over the real database (`the_extension_s_account_holds_its_grants`, `hyscribe-http`)
+
+## Amendment (2026-12-26, Proposed): the time that counts is the statement's own
+
+A `db` statement was charged with everything between the call and its answer. That took in the wait for a free connection and the three round trips that read the connection's number and set and lift its limit. With the database on another machine those were most of the time, and an order of many short statements ran out of its 500 ms.
+
+- A statement that answers is charged the time it ran: sent, executed (lock waits too) and read. The rest is the host's time, which `REQUEST_TIME_LIMIT` bounds
+- A statement that fails or is cut is charged the whole, as before, and so are `BEGIN`, `COMMIT` and `ROLLBACK`
+- The limit a statement runs under is unchanged: what is left of the call's time, at most 500 ms

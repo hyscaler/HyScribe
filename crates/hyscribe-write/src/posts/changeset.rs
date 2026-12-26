@@ -7,10 +7,11 @@
 //! `wp_insert_post()` writes it, for the one case the save ports.
 
 use hyscribe_db::{PostFields, Write};
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Value, wp_array_set};
 
 use crate::options::{
-    Autoload, Meta, add_metadata, get_metadata, sanitize_option, update_metadata, update_option,
+    Autoload, Meta, add_metadata, delete_metadata, get_metadata, get_option, sanitize_option,
+    update_metadata, update_option,
 };
 use crate::{Error, actions};
 
@@ -131,7 +132,7 @@ pub async fn update(
     fields.content = content.to_vec();
     fields.modified = local;
     fields.modified_gmt = gmt;
-    fields.guid = hyscribe_kses::esc_url(&fields.guid);
+    fields.guid = super::kept_guid(ctx, &fields.guid);
     valid_text(&fields)?;
     write.update_post(id, &fields).await?;
     Ok(())
@@ -177,6 +178,87 @@ pub async fn trash(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> 
     Ok(())
 }
 
+/// `_wp_keep_alive_customize_changeset_dependent_auto_drafts()` of the
+/// changeset `id` just written: the posts `created` for its menus are dated
+/// as an auto-draft of it is, become drafts with it, or go to the trash.
+pub async fn keep_created(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    created: &[u64],
+) -> Result<()> {
+    let changeset = super::existing(write, id).await?;
+    for &id in created {
+        let Some(mut post) = write.post(id).await? else {
+            continue;
+        };
+        match (changeset.status.as_str(), post.status.as_str()) {
+            // `get_post_status()` of a file's draft is no draft.
+            ("trash", "draft") if post.post_type != "attachment" => {
+                super::wp_trash_post(write, ctx, id).await?;
+                continue;
+            }
+            ("publish" | "trash", _) => continue,
+            ("auto-draft", "auto-draft") => post.date.clone_from(&changeset.date),
+            (_, "auto-draft") => post.status = "draft".into(),
+            _ => continue,
+        }
+        write.update_post(id, &post).await?;
+        super::fired::clean_post_cache(write, id);
+    }
+    Ok(())
+}
+
+/// `insert_auto_draft_post()`: a post of `post_type` titled `title`, for the
+/// changeset `uuid`, which names it once it is published.
+pub async fn create_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    uuid: &str,
+    (post_type, title): (&str, &[u8]),
+) -> Result<u64> {
+    let args = super::PostArgs {
+        title: title.to_vec(),
+        status: "auto-draft".into(),
+        post_type: post_type.into(),
+        ..super::PostArgs::default()
+    };
+    let id = super::wp_insert_post(write, ctx, args).await?;
+    let name = hyscribe_render::formatting::sanitize_title(title);
+    for (key, value) in [
+        (DRAFT_NAME, name),
+        ("_customize_changeset_uuid", uuid.as_bytes().to_vec()),
+    ] {
+        add_metadata(write, Meta::Post, id, key, &Value::String(value), false).await?;
+    }
+    Ok(id)
+}
+
+/// The meta that keeps a created post's slug until it is published.
+const DRAFT_NAME: &str = "_customize_draft_post_name";
+
+/// `save_nav_menus_created_posts()` of the one post `id`, a draft still.
+pub async fn publish_created(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> {
+    let post = super::existing(write, id).await?;
+    // `get_post_status()` of a file's draft is no draft.
+    if post.post_type == "attachment" {
+        return Ok(());
+    }
+    let name = get_metadata(write, Meta::Post, id, DRAFT_NAME).await?;
+    let name = name.first().map(Value::to_php_string);
+    let name = name.filter(|name| super::truthy(name));
+    super::wp_update_post(write, ctx, id, &|args| {
+        args.status = "publish".into();
+        if name.is_some() {
+            args.name.clone_from(&name);
+        }
+    })
+    .await?;
+    let any = Value::String(Vec::new());
+    delete_metadata(write, Meta::Post, id, DRAFT_NAME, &any, false).await?;
+    Ok(())
+}
+
 /// What a changeset's publish does once its settings are saved:
 /// `customize_save_after`, to whose callbacks core adds
 /// `_delete_option_fresh_site()` at priority 0 unless an extension took it off.
@@ -205,6 +287,22 @@ pub async fn store_option(write: &mut Write<'_>, name: &str, value: Value) -> Re
     let value = sanitize_option(write, name, value).await?.value;
     update_option(write, name, &value, Some(Autoload::On)).await?;
     Ok(())
+}
+
+/// [`store_option`] of a setting `$name[ $key ]`: the value is put in the
+/// option's array, which `WP_Customize_Setting::update()` stores whole.
+pub async fn store_entry(
+    write: &mut Write<'_>,
+    (name, key): (&str, &str),
+    value: Value,
+) -> Result<()> {
+    let mut root = match get_option(write, name).await? {
+        root @ Value::Array(_) => root,
+        root if root.is_empty() => Value::Array(Vec::new()),
+        _ => return Err(Error::Unported("an option that is not an array")),
+    };
+    wp_array_set(&mut root, &[key], value);
+    store_option(write, name, root).await
 }
 
 /// `WP_Customize_Manager::dismiss_user_auto_draft_changesets()`: the auto

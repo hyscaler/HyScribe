@@ -45,8 +45,8 @@ impl Site for Structured {
         self.site.query(query)
     }
 
-    fn date_counts(&self, period: Period) -> Vec<DateCount> {
-        self.site.date_counts(period)
+    fn date_counts(&self, post_type: &str, period: Period) -> Vec<DateCount> {
+        self.site.date_counts(post_type, period)
     }
 }
 
@@ -162,7 +162,7 @@ impl Site for Listed {
         self.posts.clone()
     }
 
-    fn date_counts(&self, _: Period) -> Vec<DateCount> {
+    fn date_counts(&self, _: &str, _: Period) -> Vec<DateCount> {
         self.counts.clone()
     }
 }

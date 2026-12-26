@@ -1,19 +1,21 @@
-invalid-uuid-visitor	500			yes	Invalid changeset UUID	-	-
-invalid-uuid-admin	500			yes	Invalid changeset UUID	-	-
-unknown-visitor	500			yes	Non-existent changeset UUID.	-	-
-unknown-channel-visitor	500			yes	Non-existent changeset UUID.	-	-
-unknown-subscriber	500			yes	Non-existent changeset UUID.	-	-
-unknown-editor	500			yes	Non-existent changeset UUID.	-	-
-post-visitor	500			yes	Non-existent changeset UUID.	-	-
-get-admin	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}
-post-admin	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hi51020	{"a":"x"}
-post-admin-save	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hi51020	{"a":"x"}
-post-admin-wrong	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}
-post-admin-none	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}
-get-admin-values	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}
-post-admin-bad	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}
-post-admin-worse	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}
-post-admin-unknown	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}
-post-admin-nested	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"z"}
-post-subscriber	500			yes	Non-existent changeset UUID.	-	-
-post-editor	500			yes	Non-existent changeset UUID.	-	-
+invalid-uuid-visitor	500			yes	Invalid changeset UUID	-	-	-
+invalid-uuid-admin	500			yes	Invalid changeset UUID	-	-	-
+unknown-visitor	500			yes	Non-existent changeset UUID.	-	-	-
+unknown-channel-visitor	500			yes	Non-existent changeset UUID.	-	-	-
+unknown-subscriber	500			yes	Non-existent changeset UUID.	-	-	-
+unknown-editor	500			yes	Non-existent changeset UUID.	-	-	-
+post-visitor	500			yes	Non-existent changeset UUID.	-	-	-
+get-admin	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}	yes
+post-admin	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hi51020	{"a":"x"}	yes
+post-admin-save	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hi51020	{"a":"x"}	yes
+post-admin-wrong	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}	yes
+post-admin-none	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}	yes
+get-admin-values	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}	yes
+post-admin-bad	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}	yes
+post-admin-worse	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}	yes
+post-admin-unknown	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"x"}	yes
+post-admin-nested	200	noindex, nofollow, noarchive	SAMEORIGIN	yes	none	hello	{"a":"z"}	yes
+post-subscriber	500			yes	Non-existent changeset UUID.	-	-	-
+post-editor	500			yes	Non-existent changeset UUID.	-	-	-
+plain-visitor	200			no	none	-	-	no
+plain-admin	200			yes	none	-	-	no

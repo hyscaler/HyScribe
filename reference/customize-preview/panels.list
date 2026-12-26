@@ -1,0 +1,21 @@
+# name	refresh	query	customized	partials
+# Each case is a POST of the Customizer frame as the administrator with a valid nonce, over widgets.sql and the menus of reference/writes/customize-menus.sql. `refresh` is `yes` where the theme refreshes its widgets by themselves. `partials` is `page` for the whole page; in it %menu<n>% is the context of the page's n-th refreshable menu and %hmac<n>% its hash.
+page	no	x=1	{}	page
+page-refresh	yes	x=1	{}	page
+other-page	yes	page_id=2	{}	page
+changed	yes	x=1	{"nav_menu[801]":{"name":"Zed"},"nav_menu_item[8001]":false,"nav_menu[-5]":{"name":"New & <b>"},"nav_menu_item[-6]":{"type":"custom","title":"Added","url":"http://example.test/added","nav_menu_term_id":-5,"position":1},"nav_menu_locations[footer]":-5,"sidebars_widgets[sidebar-1]":["text-2"]}	page
+emptied	yes	x=1	{"sidebars_widgets[sidebar-1]":[]}	page
+menu	no	x=1	{}	{"nav_menu_instance[%hmac0%]":[%menu0%]}
+menu-changed	no	x=1	{"nav_menu[801]":{"name":"Zed"},"nav_menu_item[8001]":false}	{"nav_menu_instance[%hmac0%]":[%menu0%]}
+menu-elsewhere	no	page_id=2	{"nav_menu_locations[primary]":802}	{"nav_menu_instance[%hmac0%]":[%menu0%]}
+menu-none	no	x=1	{"nav_menu[801]":false}	{"nav_menu_instance[%hmac0%]":[%menu0%]}
+menu-altered	no	x=1	{}	{"nav_menu_instance[%hmac0%]":[{"args_hmac":"%hmac0%","menu":"802"},{"menu":"802"}]}
+menu-unnamed	no	x=1	{}	{"nav_menu_instance[xyz]":[%menu0%],"nav_menu_instance[00000000000000000000000000000000]":[%menu0%,"text"]}
+menu-no-context	no	x=1	{}	{"nav_menu_instance[%hmac0%]":[]}
+widget	yes	x=1	{}	{"widget[text-2]":[{"sidebar_id":"sidebar-1","sidebar_instance_number":1}]}
+widget-second	yes	x=1	{}	{"widget[custom_html-2]":[{"sidebar_id":"sidebar-1","sidebar_instance_number":"3"},{"sidebar_id":"sidebar-1"}]}
+widget-raw	yes	x=1	{"widget_custom_html[2]":{"raw_instance":{"title":"Raw","content":"<i>x</i>"}}}	{"widget[custom_html-2]":[{"sidebar_id":"sidebar-1","sidebar_instance_number":1}]}
+widget-new	yes	x=1	{"widget_custom_html[4]":{"raw_instance":{"title":"New","content":"n"}},"sidebars_widgets[sidebar-1]":["custom_html-4","text-2"]}	{"widget[custom_html-4]":[{"sidebar_id":"sidebar-1","sidebar_instance_number":1}]}
+widget-contexts	yes	x=1	{}	{"widget[text-2]":["text",{},{"sidebar_id":"sidebar-9"},{"sidebar_id":""}],"widget[text-9]":[{"sidebar_id":"sidebar-1"}],"widget[nothing-1]":[{"sidebar_id":"sidebar-1"}],"widget[]":[{"sidebar_id":"sidebar-1"}]}
+widget-no-support	no	x=1	{}	{"widget[text-2]":[{"sidebar_id":"sidebar-1","sidebar_instance_number":1}]}
+widget-and-menu	yes	x=1	{}	{"widget[text-2]":[{"sidebar_id":"sidebar-1","sidebar_instance_number":1}],"nav_menu_instance[%hmac0%]":[%menu0%]}

@@ -1,0 +1,46 @@
+# jar	form: the person whose login cookies the request sends (- for a visitor)
+# and the fields posted, each `name=value` with ` & ` between them.
+administrator	op=update & id=8099 & title=None
+-	op=update & id=8001 & title=Visitor
+-	op=trash & id=8001
+subscriber	op=update & id=8001 & title=No
+subscriber	op=trash & id=8001
+contributor	op=update & id=8001 & title=No
+contributor	op=update & id=8006 & title=It's "new" & content=More <script>x</script> <b>words</b>.
+contributor	op=update & id=8006 & status=pending
+contributor	op=update & id=8006 & status=publish
+contributor	op=update & id=8006 & password=x
+contributor	op=update & id=8006 & author=702
+contributor	op=update & id=8006 & date=2026-11-01 10:00:00
+author	op=update & id=8001 & title=Renamed & color=green & cats=1 & tags=Fresh tag, Another
+author	op=update & id=8001 & content=Changed <script>alert(2)</script> words. & password=secret
+author	op=update & id=8001 & password=
+author	op=update & id=8001 & cats=
+author	op=update & id=8001 & author=701
+author	op=update & id=8002 & title=No
+author	op=update & id=8003 & title=No
+author	op=trash & id=8002
+author	op=update & id=8001 & status=draft
+author	op=update & id=8001 & status=publish
+author	op=trash & id=8001
+author	op=trash & id=8001
+author	op=update & id=8001 & title=In the trash
+author	op=untrash & id=8001
+author	op=untrash & id=8001
+author	op=delete & id=8004
+editor	op=update & id=8001 & author=701 & status=publish
+editor	op=update & id=8003 & status=publish
+editor	op=update & id=8004 & title=Moved page & parent=0
+editor	op=update & id=8004 & author=703
+editor	op=update & id=8004 & author=999
+editor	op=trash & id=8004
+editor	op=untrash & id=8004
+editor	op=delete & id=8003
+editor	op=delete & id=8003
+administrator	op=update & id=8007 & title=An attachment
+administrator	op=destroy & id=8007
+administrator	op=update & id=8002 & status=private
+administrator	op=destroy & id=8001
+administrator	op=destroy & id=8005
+contributor	op=trash & id=8006
+contributor	op=destroy & id=8006

@@ -102,8 +102,7 @@ if ( 'c48own2' === ( $_COOKIE['hyscribe_variant'] ?? '' ) ) {
 				$args['section'] = 'own_attrs';
 				$wp_customize->add_control( $id, $args );
 			}
-		},
-		20
+		}
 	);
 	return;
 }
@@ -283,6 +282,5 @@ add_action(
 				'active_callback' => '__return_false',
 			)
 		);
-	},
-	20
+	}
 );

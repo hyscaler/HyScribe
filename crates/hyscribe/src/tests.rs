@@ -1891,6 +1891,24 @@ fn plugin_grants() {
         "{}",
         unread.out
     );
+    let all = "refused.\nApproving hooks approves every hook and shortcode of this version, those refused or left undecided before among them.\n";
+    assert!(unread.out.contains(all), "{}", unread.out);
+    // Decided for the manifest listed alone: another came in since.
+    let plugins = home.path().join("plugins");
+    let folder = (plugins.as_path(), Kind::Plugin);
+    let listed = hyscribe_ext::installed::read(&plugins, "hyscribe-test", Kind::Plugin).unwrap();
+    let own = plugins.join("hyscribe-test/hyscribe.ext.toml");
+    let text = std::fs::read_to_string(&own).unwrap();
+    std::fs::write(&own, text.replace("0.1.0", "0.1.1")).unwrap();
+    let asked = Granting {
+        approve: vec!["hooks".into()],
+        ..Granting::default()
+    };
+    let stale = granted(folder, &listed, &asked).unwrap_err();
+    assert_eq!(stale, hyscribe_ext::decisions::STALE);
+    let record = std::fs::read_to_string(plugins.join("hyscribe-test/grants.txt")).unwrap();
+    assert_eq!(record, "x");
+    std::fs::write(&own, text).unwrap();
     // A decision writes the file anew.
     let decided = grants(&["hyscribe-test", "--approve", "hooks"]);
     assert_eq!(decided.code, 0, "{}", decided.err);
@@ -2426,7 +2444,7 @@ fn theme_install() {
         done.out.contains("\nIt asks for:\n  Options: ext_note\n  Actions: ")
             && done
                 .out
-                .contains("\n  Filters: customize_sanitize_hyscribe_text, customize_validate_hyscribe_text, ext_theme, ext_theme_head\n"),
+                .contains("\n  Filters: customize_dynamic_partial_args, customize_partial_render, customize_partial_render_hyscribe_dynamic, customize_render_partials_response, customize_sanitize_hyscribe_text, customize_sanitize_hyscribe_typed, customize_validate_hyscribe_text, ext_theme, ext_theme_head\n"),
         "{}",
         done.out
     );
@@ -2516,6 +2534,93 @@ fn theme_install() {
         child_server(),
     );
     assert!(root.err.contains("refusing to run as root"), "{}", root.err);
+}
+
+/// `hyscribe theme grants` decides a theme's permissions as `plugin grants`
+/// does a plugin's, and an update of either lists the hooks it added until
+/// each is decided, `--approve-all` and `<list>:*` included.
+#[test]
+fn an_update_s_hooks_are_listed_and_decided() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let run = |args: &[&str]| {
+        let done = run_with(args, &[], home);
+        assert_eq!(done.code, 0, "{}", done.err);
+        done.out
+    };
+    let plugin = include_str!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let plugin_package = |manifest: &str| {
+        hyscribe_testkit::hyx::zip(&[
+            ("hyscribe.ext.toml", manifest.as_bytes(), true),
+            ("extension.wasm", guest::component(), true),
+        ])
+    };
+    type Package<'a> = &'a dyn Fn(&str) -> Vec<u8>;
+    let kinds: [(&str, &str, &str, Package<'_>); 2] = [
+        ("plugin", "hyscribe-test", plugin, &plugin_package),
+        ("theme", "hyscribe-theme", THEME, &theme_package),
+    ];
+    for (kind, id, manifest, package) in kinds {
+        let put = |manifest: &str| {
+            let file = home.join("package.hyx");
+            std::fs::write(&file, package(manifest)).unwrap();
+            run(&[kind, "install", "--unsigned", file.to_str().unwrap()])
+        };
+        let first = put(manifest);
+        assert!(!first.contains("not decided yet"), "{first}");
+        let listed = run(&[kind, "grants", id]);
+        assert!(listed.contains("pending  hooks: Hooks, "), "{listed}");
+        let undecided = "It does not run until its permissions are decided.\n";
+        assert!(listed.ends_with(undecided), "{listed}");
+        let all = run(&[kind, "grants", id, "--approve-all"]);
+        assert!(!all.contains("\npending "), "{all}");
+        let more = manifest.replace("actions = [", "actions = [\"ext_new\", \"ext_newer\", ");
+        assert_ne!(more, manifest);
+        let more = more.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+        let updated = put(&more);
+        let waiting = "Of these 2 permission(s) are not decided yet, and withheld until they are:\n  hooks.added-action:ext_new: Actions an update added, ext_new\n  hooks.added-action:ext_newer: Actions an update added, ext_newer\n";
+        assert!(updated.contains(waiting), "{updated}");
+        assert!(
+            updated.contains(&format!("`hyscribe {kind} grants {id}`")),
+            "{updated}"
+        );
+        let refused = run(&[kind, "grants", id, "--refuse", "hooks.added-action:ext_new"]);
+        let line = "\nrefused  hooks.added-action:ext_new: Actions an update added, ext_new\n";
+        assert!(refused.contains(line), "{refused}");
+        let line = "\npending  hooks.added-action:ext_newer: Actions an update added, ext_newer\n";
+        assert!(refused.contains(line), "{refused}");
+        // An approve-all decides the pending one alone.
+        let all = run(&[kind, "grants", id, "--approve-all"]);
+        assert!(
+            all.contains("\napproved hooks.added-action:ext_newer: "),
+            "{all}"
+        );
+        assert!(
+            all.contains("\nrefused  hooks.added-action:ext_new: "),
+            "{all}"
+        );
+        let list = run(&[kind, "grants", id, "--approve", "hooks.added-action:*"]);
+        assert!(
+            list.contains("\napproved hooks.added-action:ext_new: "),
+            "{list}"
+        );
+        // The same version again asks nothing more.
+        let again = put(&more);
+        assert!(!again.contains("not decided yet"), "{again}");
+        let missing = run_with(&[kind, "grants", "other"], &[], home);
+        assert_eq!(
+            missing.err,
+            format!("error: other is not an installed {kind}\n")
+        );
+        let root = run_as(
+            &[kind, "grants", id],
+            site_env(home),
+            home,
+            0,
+            child_server(),
+        );
+        assert!(root.err.contains("refusing to run as root"), "{}", root.err);
+    }
 }
 
 /// `hyscribe theme delete` reads the options `stylesheet` and `template`
@@ -3781,7 +3886,7 @@ fn search_replace_moves_the_addresses_of_a_site() {
         (vec!["", new], "error: the old and the new text must differ"),
         (
             vec![old, new, "--tables", "wp_nope"],
-            "error: wp_nope is not a core table",
+            "error: wp_nope is not a table of this site",
         ),
         (
             vec![old, new, "--skip-columns", "nope"],
@@ -3792,6 +3897,74 @@ fn search_replace_moves_the_addresses_of_a_site() {
         assert_eq!(refused.code, 1);
         assert!(refused.err.starts_with(message), "{}", refused.err);
     }
+    // A plugin's table is searched only where it is named, by its text
+    // columns, and in the same run as the core tables named with it.
+    saves_with(&[
+        "DROP TABLE IF EXISTS wp_hs_forms, wp_hs_pairs".into(),
+        "CREATE TABLE wp_hs_forms (id BIGINT UNSIGNED NOT NULL PRIMARY KEY, \
+         settings LONGTEXT, link VARCHAR(18), code CHAR(30))"
+            .into(),
+        r#"INSERT INTO wp_hs_forms VALUES
+        (1, 'a:1:{s:1:"u";s:17:"http://old.test/f";}', 'http://old.test', 'http://old.test'),
+        (2, 'See http://old.test', 'http://old.test/ab', NULL)"#
+            .into(),
+        "CREATE TABLE wp_hs_pairs (a INT, b INT, c TEXT, PRIMARY KEY (a, b))".into(),
+    ]);
+    let unnamed = search(&[old, new], &primary);
+    assert!(!unnamed.out.contains("wp_hs_forms"), "{}", unnamed.out);
+    let named = ["--tables", "wp_hs_forms,hs_forms,links"];
+    let dry = search(&[&[old, new][..], &named].concat(), &primary);
+    assert!(
+        dry.out.contains(
+            "wp_hs_forms.settings: 2 rows, 2 replacements\n\
+             wp_hs_forms.link: 1 rows, 1 replacements\n  1 values hold"
+        ) && dry
+            .out
+            .contains("Total: 3 rows, 3 replacements, 1 values left"),
+        "{}{}",
+        dry.out,
+        dry.err
+    );
+    let settings = |id: u64| count(&format!("SELECT settings FROM wp_hs_forms WHERE id = {id}"));
+    assert_eq!(settings(2), "See http://old.test");
+    let skip = ["--skip-columns", "link", "--apply"];
+    let applied = search(&[&[old, new][..], &named, &skip].concat(), &primary);
+    assert!(
+        applied
+            .out
+            .contains("Total: 2 rows, 2 replacements, 0 values"),
+        "{}{}",
+        applied.out,
+        applied.err
+    );
+    assert_eq!(settings(1), r#"a:1:{s:1:"u";s:18:"https://new.test/f";}"#);
+    assert_eq!(settings(2), "See https://new.test");
+    let kept = "SELECT CONCAT(link, ' ', code) FROM wp_hs_forms WHERE id = 1";
+    assert_eq!(count(kept), "http://old.test http://old.test");
+    let refused = search(&[old, new, "--tables", "wp_hs_pairs"], &primary);
+    assert!(
+        refused
+            .err
+            .starts_with("error: wp_hs_pairs has no primary key of one integer column"),
+        "{}",
+        refused.err
+    );
+    let skipped = search(
+        &[
+            old,
+            new,
+            "--tables",
+            "wp_hs_forms",
+            "--skip-columns",
+            "nope",
+        ],
+        &primary,
+    );
+    assert_eq!(skipped.code, 1);
+    let err = &skipped.err;
+    assert_eq!(err.matches("meta_value").count(), 1, "{err}");
+    assert!(err.contains("settings"), "{err}");
+    saves_with(&["DROP TABLE wp_hs_forms, wp_hs_pairs".into()]);
     let unreachable = search(&[old, new], &[("MODE", "primary"), ("DB_PORT", "1")]);
     assert!(
         unreachable
@@ -3857,6 +4030,9 @@ fn search_replace_moves_the_addresses_of_a_site() {
         "{}",
         refused.err
     );
+    let refused = search(&[old, new, "--tables", "wp_hs_forms"], &primary);
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("db_version"), "{}", refused.err);
     let root = run_as(
         &["search-replace", old, new],
         site_env(home),

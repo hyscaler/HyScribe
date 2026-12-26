@@ -21,8 +21,8 @@ use hyscribe_rest::{
 };
 use hyscribe_write::Error;
 use hyscribe_write::comments::{
-    CommentEdit, Commenter, NewComment, Refused, allow_and_insert_comment, delete_comment,
-    insert_note, restore_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
+    CommentEdit, Commenter, NewComment, allow_and_insert_comment, delete_comment, insert_note,
+    restore_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
     update_comment,
 };
 use hyscribe_write::options::{
@@ -30,11 +30,10 @@ use hyscribe_write::options::{
     update_metadata, update_option,
 };
 use hyscribe_write::posts::{
-    AttachmentDeleted, Context, PostArgs, PostType, Prepared, Removal, Revisioned,
+    AttachmentDeleted, Context, PostArgs, PostType, Removal, Revisioned,
     get_user_global_styles_post_id, stick_post, unstick_post, wp_after_insert_post,
-    wp_create_post_autosave, wp_delete_attachment, wp_delete_post, wp_insert_post,
-    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_trash_post,
-    wp_unique_post_slug, wp_update_post, wp_update_post_data, wp_update_post_quietly,
+    wp_create_post_autosave, wp_delete_attachment, wp_delete_post, wp_insert_post_quietly,
+    wp_remove_registered_post, wp_trash_post, wp_unique_post_slug, wp_update_post_quietly,
 };
 use hyscribe_write::terms::{
     Deletion, Registered, Taxonomy, TaxonomyRef, TermArgs, TermError, TermList, TermRef,
@@ -131,6 +130,7 @@ pub(super) fn finished(
                 let reloaded = handle.block_on(site.reloaded());
                 let fresh = reloaded.as_ref().unwrap_or(site);
                 let mut reads = LoginReads::new(fresh, handle.clone(), now);
+                reads.reads.wait_until(fresh.deadline());
                 reads.act_as(user, token.clone());
                 // A batch goes on to the extensions' routes it has left.
                 let plugins = site.running.as_ref().map(|running| Routes {
@@ -175,6 +175,7 @@ pub(super) fn context(site: &Site, plan: &Plan, now: i64) -> Context {
         home: site.home.as_bytes().to_vec(),
         upload_host: hyscribe_render::link::host(site.raw_option("siteurl")),
         unfiltered_html: plan.unfiltered_html,
+        is_admin: false,
         constants: site.constants,
         now,
     }
@@ -223,7 +224,7 @@ fn own_taxonomies(site: &Site) -> Vec<Registered> {
 }
 
 /// A type an extension registered with the statuses core gives any post.
-pub(super) fn taken(own: &hyscribe_ext::OwnType) -> Result<PostType, Error> {
+pub(crate) fn taken(own: &hyscribe_ext::OwnType) -> Result<PostType, Error> {
     crate::extensions::write_type(own).map(PostType::with_core_statuses)
 }
 
@@ -492,8 +493,7 @@ async fn comment_saved(
         } else {
             match allow_and_insert_comment(write, context, comment, commenter).await? {
                 Ok(id) => id,
-                Err(Refused::Duplicate) => return Ok(Outcome::Refused("comment_duplicate")),
-                Err(Refused::Flood) => return Ok(Outcome::Refused("comment_flood")),
+                Err(refused) => return Ok(Outcome::Refused(refused.code())),
             }
         }
     } else {
@@ -745,16 +745,6 @@ async fn autosaved(
     }
 }
 
-/// The ID of an extension's post once `prepared` is stored.
-async fn stored(
-    write: &mut Write<'_>,
-    ctx: &Context,
-    prepared: Result<Prepared, Error>,
-) -> Result<u64, Error> {
-    let (id, _) = wp_insert_registered_post(write, ctx, prepared?, &[]).await?;
-    Ok(id)
-}
-
 /// `create_item()` or `update_item()` from `wp_insert_post()` on.
 async fn saved(
     write: &mut Write<'_>,
@@ -762,41 +752,22 @@ async fn saved(
     slug: Option<Vec<u8>>,
     (ctx, own): (&Context, Option<&PostType>),
 ) -> Result<Outcome, Error> {
-    // The controller fires the after hooks, which save the revision, once the
-    // meta is written.
-    let any_meta = !save.meta.is_empty() || !save.registered_meta.is_empty();
-    let deferred = save.id != 0 && (any_meta || save.meta_error.is_some());
-    let mut post_before = None;
+    // The controller fires the after hooks, which save the revision, at the end.
+    let change = |args: &mut PostArgs| fields(save, slug.as_ref(), args);
     let saved = if save.id == 0 {
         let mut args = PostArgs {
             post_type: save.post_type.clone(),
             ..PostArgs::default()
         };
-        fields(save, slug.as_ref(), &mut args);
-        match own {
-            None => wp_insert_post(write, ctx, args).await,
-            Some(own) => {
-                let prepared = wp_insert_post_data(write, ctx, args, own).await;
-                stored(write, ctx, prepared).await
-            }
-        }
+        change(&mut args);
+        let inserted = wp_insert_post_quietly(write, ctx, args, own).await;
+        inserted.map(|id| (id, None))
     } else {
-        let change = |args: &mut PostArgs| fields(save, slug.as_ref(), args);
-        if deferred {
-            let quiet = wp_update_post_quietly(write, ctx, save.id, &change, own).await;
-            quiet.map(|(id, before)| {
-                post_before = Some(before);
-                id
-            })
-        } else if let Some(own) = own {
-            let prepared = wp_update_post_data(write, ctx, save.id, &change, own).await;
-            stored(write, ctx, prepared).await
-        } else {
-            wp_update_post(write, ctx, save.id, &change).await
-        }
+        let updated = wp_update_post_quietly(write, ctx, save.id, &change, own).await;
+        updated.map(|(id, before)| (id, Some(before)))
     };
-    let id = match saved {
-        Ok(id) => id,
+    let (id, before) = match saved {
+        Ok(saved) => saved,
         Err(Error::Refused("empty_content")) => return Ok(Outcome::Refused("empty_content")),
         Err(Error::InvalidText(last_error)) => return Ok(Outcome::InvalidText(last_error)),
         Err(err) => return Err(err),
@@ -879,8 +850,9 @@ async fn saved(
             }
         }
     }
-    if let (Some(before), None) = (&post_before, &save.meta_error) {
-        wp_after_insert_post(write, ctx, (id, before), own).await?;
+    // An error of the meta is answered before what follows it.
+    if save.meta_error.is_some() {
+        return Ok(Outcome::Written(id));
     }
     if let Some(alt) = &save.alt_text {
         let alt = Value::String(alt.clone());
@@ -894,5 +866,6 @@ async fn saved(
         )
         .await?;
     }
+    wp_after_insert_post(write, ctx, (id, before.as_ref()), own).await?;
     Ok(Outcome::Written(id))
 }

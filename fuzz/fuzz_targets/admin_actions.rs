@@ -7,7 +7,7 @@
 
 use hyscribe_admin::actions::{ActionSite, Asked, action, admin, admin_ajax};
 use hyscribe_auth::caps::{CapPost, CapabilityData};
-use hyscribe_phpser::{Value, parse_str};
+use hyscribe_phpser::{Key, Value, parse_str};
 use libfuzzer_sys::fuzz_target;
 
 /// A site whose user may do anything, and whose nonces starting with `1`
@@ -29,7 +29,7 @@ impl CapabilityData for Open {
             id,
             author: 1,
             status: "trash".into(),
-            post_type: "post".into(),
+            post_type: if id % 4 == 2 { "ext_item" } else { "post" }.into(),
             parent: 0,
         })
     }
@@ -85,7 +85,12 @@ impl ActionSite for Open {
         vec![("hello_settings".into(), "hello_greeting".into())]
     }
     fn registered_types(&self) -> Vec<hyscribe_admin::own_types::OwnType> {
-        Vec::new()
+        // One type of an extension, of the classic editor.
+        let args = Value::Array(vec![(Key::String(b"public".to_vec()), Value::Bool(true))]);
+        vec![hyscribe_admin::own_types::OwnType::registered("ext_item", &args, Vec::new())]
+    }
+    fn autosave(&self, id: u64) -> bool {
+        id % 3 == 1
     }
 }
 

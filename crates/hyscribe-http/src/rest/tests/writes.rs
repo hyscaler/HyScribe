@@ -21,6 +21,7 @@ use std::os::unix::fs::symlink;
 use std::os::windows::fs::symlink_file as symlink;
 
 use super::*;
+use crate::admin::saves::tests::types::marks;
 use sha2::{Digest, Sha256};
 
 /// The scratch database the writing tests reload.
@@ -400,6 +401,9 @@ enum Also {
     Header(bool),
     /// The attachment's URL as the background image, with a color.
     Background,
+    /// The attachment's URL as this mod, the only one, with the Site Logo of
+    /// another file, in a theme with a custom logo or without.
+    Last(&'static str, bool),
 }
 
 impl Also {
@@ -442,6 +446,13 @@ impl Also {
                     r#"a:2:{{s:16:"background_image";s:{len}:"{url}";s:16:"background_color";s:6:"ffffff";}}"#
                 ),
             )],
+            Also::Last(name, _) => vec![
+                ("site_logo".into(), "9302".into()),
+                (
+                    mods,
+                    format!(r#"a:1:{{s:{}:"{name}";s:{len}:"{url}";}}"#, name.len()),
+                ),
+            ],
             _ => Vec::new(),
         }
     }
@@ -775,6 +786,33 @@ async fn media_writes_are_php_s() {
             Also::Background,
         ),
         (
+            "rest-media-delete-header-last",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Last("header_image", true),
+        ),
+        (
+            "rest-media-delete-background-last",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Last("background_image", true),
+        ),
+        (
+            "rest-media-delete-header-last-plain",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Last("header_image", false),
+        ),
+        (
             "rest-media-delete-edit-root",
             "DELETE",
             force(id, "true"),
@@ -803,6 +841,7 @@ async fn media_writes_are_php_s() {
                 home: b"http://127.0.0.1:8081".to_vec(),
                 upload_host: b"127.0.0.1:8081".to_vec(),
                 unfiltered_html: false,
+                is_admin: false,
                 constants: hyscribe_config::Constants::default(),
                 now: now(),
             };
@@ -853,7 +892,7 @@ async fn media_writes_are_php_s() {
                 added.map_err(|err| format!("{err:?}"))?;
             }
             // PHP's constant gives the site the address its URLs are made from.
-            if matches!(also, Also::Header(_) | Also::Background) {
+            if matches!(also, Also::Header(_) | Also::Background | Also::Last(..)) {
                 let sql = "UPDATE wp_options SET option_value = 'http://127.0.0.1:8081' WHERE option_name = 'siteurl'";
                 let moved = sqlx::query(sql).execute(&mut *conn).await;
                 moved.map_err(|err| format!("{err:?}"))?;
@@ -881,8 +920,10 @@ async fn media_writes_are_php_s() {
         };
         let action = async |conn: &mut hyscribe_db::Connection, ()| {
             let ctx = crate::rest::writes::context(&site, &pending.plan, now());
-            let outcome = acted(conn, &pending.plan, &ctx).await;
-            match outcome {
+            let logo = matches!(also, Also::Last(_, true)).then_some("custom-logo");
+            let theme = hyscribe_testkit::hooks::theme(logo);
+            let write = acted(conn, &pending.plan, &ctx);
+            match hyscribe_model::hooks::within(Some(theme), write).await {
                 Outcome::Written(_) => {}
                 Outcome::Deleted(deleted, files) => {
                     assert_eq!(deleted, id, "{golden}");
@@ -1406,6 +1447,42 @@ async fn own_posts_are_written_as_php_s() {
                 ..save(970)
             }),
         ),
+        (
+            "rest-own-schedule",
+            "draft",
+            saved(Save {
+                status: Some("publish".into()),
+                date: Some(("2030-01-02 03:04:05".into(), "2030-01-02 03:04:05".into())),
+                edit_date: true,
+                ..save(970)
+            }),
+        ),
+        (
+            "rest-own-create-data",
+            "publish",
+            saved(Save {
+                title: text("A \"REST\" draft"),
+                ..save(0)
+            }),
+        ),
+        (
+            "rest-own-update-data",
+            "publish",
+            saved(Save {
+                title: text("Renamed"),
+                ..save(970)
+            }),
+        ),
+        (
+            "rest-own-meta-data",
+            "publish",
+            saved(Save {
+                content: text("Noted."),
+                meta: notes(),
+                ..save(970)
+            }),
+        ),
+        ("rest-own-trash-data", "publish", Planned::Trash(970)),
         ("rest-own-trash", "publish", Planned::Trash(970)),
         ("rest-own-delete", "publish", Planned::Delete(970)),
         (
@@ -1444,7 +1521,9 @@ async fn own_posts_are_written_as_php_s() {
                 }
             }
             let ctx = crate::rest::writes::context(&site, &plan, now());
-            let outcome = acted_with(conn, &plan, (&ctx, &own, &[])).await;
+            let marks = golden.ends_with("-data").then(marks);
+            let outcome = acted_with(conn, &plan, (&ctx, &own, &[]));
+            let outcome = hyscribe_model::hooks::within(marks, outcome).await;
             assert!(matches!(outcome, Outcome::Written(_)), "{golden}");
             Ok(())
         };
@@ -1666,6 +1745,40 @@ async fn post_writes_are_php_s() {
         };
         let report = check_writes(&fixture_database(), golden, nothing, action).await;
         report.unwrap();
+    }
+}
+
+/// `wp_insert_post_data` changes what the posts controller writes of a new
+/// post and of one it updates, handed what PHP hands it.
+#[tokio::test(flavor = "multi_thread")]
+async fn insert_data_callbacks_change_what_rest_writes() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(false, dir.path()).await;
+    let writes = [
+        (
+            "rest-posts-create-data",
+            "/?rest_route=/wp/v2/posts",
+            r#"{"title":"<b>\"Bold\"</b> <script>x()</script>","content":"Its text.","status":"publish"}"#,
+        ),
+        (
+            "rest-posts-update-data",
+            "/?rest_route=/wp/v2/posts/1",
+            r#"{"title":"Hello again"}"#,
+        ),
+    ];
+    for (golden, target, body) in writes {
+        let pending = planned(&site, "POST", target, body).await;
+        let action = async |conn: &mut hyscribe_db::Connection, ()| {
+            let ctx = crate::rest::writes::context(&site, &pending.plan, now());
+            let outcome = acted(conn, &pending.plan, &ctx);
+            let outcome = hyscribe_model::hooks::within(Some(marks()), outcome).await;
+            assert!(matches!(outcome, Outcome::Written(_)), "{golden}");
+            Ok(())
+        };
+        let nothing = async |_: &mut hyscribe_db::Connection| Ok::<_, String>(());
+        let report = check_writes(&fixture_database(), golden, nothing, action).await;
+        report.unwrap_or_else(|err| panic!("{golden}: {err}"));
     }
 }
 
@@ -4045,4 +4158,127 @@ async fn editor_saves_show_to_the_next_read() {
     let (was, now) = through(db, &published, save(publish)).await;
     assert_eq!(now, was + 1);
     assert_eq!(post().await.status, "publish");
+}
+
+/// A write of a post type or a taxonomy an extension registered in a form
+/// the writes do not take is refused, whatever it does to the post, and
+/// nothing is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_writes_do_not_take_is_refused() {
+    use hyscribe_rest::Write as Planned;
+    use hyscribe_write::Error::Unported;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    fresh_with("").await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let target = "/?rest_route=/wp/v2/posts";
+    let mut plan = planned(&site, "POST", target, r#"{"title":"x"}"#)
+        .await
+        .plan;
+    let before = site_rows().await;
+    let writer = Writer::open(&saves(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let own = [("post".to_string(), Err(Unported("a registered taxonomy")))];
+    let save = |id: u64| {
+        Box::new(Save {
+            id,
+            post_type: "post".into(),
+            title: Some(b"Changed".to_vec()),
+            ..Save::default()
+        })
+    };
+    let genre = |id: u64| {
+        Planned::Term(Box::new(hyscribe_rest::TermSave {
+            taxonomy: "genre",
+            id,
+            name: Some(b"Jazz".to_vec()),
+            slug: None,
+            description: None,
+            parent: None,
+        }))
+    };
+    let in_genre = Planned::Save(Box::new(Save {
+        registered_terms: vec![("genre", vec![1])],
+        ..*save(1)
+    }));
+    let types = "a post type the writes do not take";
+    let terms = "the terms of this taxonomy";
+    for (write, own, reason) in [
+        (Planned::Save(save(0)), &own[..], types),
+        (Planned::Autosave(save(1)), &own, types),
+        (Planned::Trash(1), &own, types),
+        (Planned::Delete(1), &own, types),
+        (Planned::DeleteTerm("genre", 1), &[], terms),
+        (genre(0), &[], terms),
+        (genre(1), &[], terms),
+        (in_genre, &[], terms),
+    ] {
+        plan.write = write;
+        let ctx = crate::rest::writes::context(&site, &plan, now());
+        let begun = writer.begin().await;
+        let refused = crate::rest::writes::act(begun, &plan, (&ctx, own, &[]), outbox()).await;
+        assert!(
+            matches!(refused, Err(Unported(why)) if why == reason),
+            "{:?}",
+            plan.write
+        );
+    }
+    assert_eq!(site_rows().await, before);
+}
+
+/// The terms of core's taxonomies a registered type names, and the meta an
+/// extension registered, set, deleted and changed row by row; nothing is left
+/// when a statement fails part way.
+#[tokio::test(flavor = "multi_thread")]
+async fn registered_terms_and_meta_are_written() {
+    use hyscribe_rest::MetaWrite;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let state = "INSERT INTO wp_terms (term_id, name, slug) VALUES (980, 'Second', 'second'), (981, 'Tag', 'tag'); \
+        INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description) \
+        VALUES (980, 980, 'category', ''), (981, 981, 'post_tag', ''); \
+        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, 'gone', 'x'), \
+        (1, 'many', 'first'), (1, 'many', 'second'), (1, 'one', 'old');";
+    fresh_with(state).await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let target = "/?rest_route=/wp/v2/posts/1";
+    let mut plan = planned(&site, "POST", target, r#"{"title":"x"}"#)
+        .await
+        .plan;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    plan.write = hyscribe_rest::Write::Save(Box::new(Save {
+        id: 1,
+        post_type: "post".into(),
+        registered_terms: vec![("category", vec![980]), ("post_tag", vec![981])],
+        registered_meta: vec![
+            ("one".into(), MetaWrite::Set(text("new \\ value"))),
+            ("gone".into(), MetaWrite::Delete),
+            (
+                "many".into(),
+                MetaWrite::Rows {
+                    remove: vec![text("first")],
+                    add: vec![text("third")],
+                },
+            ),
+        ],
+        ..Save::default()
+    }));
+    let ctx = crate::rest::writes::context(&site, &plan, now());
+    let outcome = acted(&mut saves_conn().await, &plan, &ctx).await;
+    assert!(matches!(outcome, Outcome::Written(1)));
+    let mut conn = saves_conn().await;
+    let mut rows = async |sql: &'static str| -> Vec<String> {
+        sqlx::query_scalar(sql).fetch_all(&mut conn).await.unwrap()
+    };
+    let meta = "SELECT CONCAT(meta_key, '=', meta_value) FROM wp_postmeta WHERE post_id = 1 \
+        AND meta_key IN ('one', 'gone', 'many') ORDER BY meta_key, meta_id";
+    assert_eq!(
+        rows(meta).await,
+        ["many=second", "many=third", "one=new \\ value"]
+    );
+    let terms = "SELECT CAST(term_taxonomy_id AS CHAR) FROM wp_term_relationships \
+        WHERE object_id = 1 ORDER BY term_taxonomy_id";
+    assert_eq!(rows(terms).await, ["980", "981"]);
 }

@@ -84,6 +84,7 @@ fn line_breaks_are_php_s() {
 #[tokio::test]
 async fn quick_drafts_php_keeps_as_they_are() {
     let _turn = turn().await;
+    let _alone = hyscribe_testkit::writes::turn().await;
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
     for id in ["1", "0", "-4"] {
@@ -151,6 +152,7 @@ impl hyscribe_model::hooks::Dispatch for Classic {
 #[tokio::test(flavor = "multi_thread")]
 async fn quick_drafts_of_a_classic_post_type_are_not_wrapped() {
     let _turn = turn().await;
+    let _alone = hyscribe_testkit::writes::turn().await;
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
     let id = drafted(&mut write).await.unwrap();
@@ -173,6 +175,7 @@ async fn quick_drafts_of_a_classic_post_type_are_not_wrapped() {
 #[tokio::test]
 async fn quick_drafts_keep_pdfs_from_the_site_url() {
     let _turn = turn().await;
+    let _alone = hyscribe_testkit::writes::turn().await;
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
     let id = drafted(&mut write).await.unwrap();
@@ -200,6 +203,7 @@ async fn quick_drafts_keep_pdfs_from_the_site_url() {
 #[tokio::test]
 async fn quick_drafts_follow_unfiltered_html() {
     let _turn = turn().await;
+    let _alone = hyscribe_testkit::writes::turn().await;
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
     let id = drafted(&mut write).await.unwrap();

@@ -1069,6 +1069,7 @@ async fn tried(
         .database(&fixture.name)
         .username(&fixture.user)
         .password(fixture.password.expose());
+    let _alone = hyscribe_testkit::writes::turn().await;
     let mut conn = <Connection as sqlx::Connection>::connect_with(&options)
         .await
         .unwrap();

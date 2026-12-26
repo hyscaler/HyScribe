@@ -852,6 +852,13 @@ fn cells(lines: Vec<&[u8]>) -> BTreeMap<Cell, String> {
 /// at once can deadlock.
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// The turn of a test that writes in a transaction of its own over the fixture
+/// database: MySQL ends the whole transaction a deadlock picks, savepoints
+/// and all. A test calling [`check_writes`] never holds it.
+pub async fn turn() -> tokio::sync::MutexGuard<'static, ()> {
+    TURN.lock().await
+}
+
 /// When the first check of the process began: the clocks its tests read
 /// count from there.
 static FIRST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -901,7 +908,7 @@ async fn check<T>(
     let first = FIRST.get_or_init(|| UNIX_EPOCH.elapsed().map_or(0, |since| since.as_secs()));
     let asked = sqlx::query("SET @asked = ?").bind(*first);
     asked.execute(&mut conn).await.ok();
-    let turn = TURN.lock().await;
+    let turn = turn().await;
     let ours = if kept {
         changed_rows_after_kept(&mut conn, setup, action).await?
     } else {

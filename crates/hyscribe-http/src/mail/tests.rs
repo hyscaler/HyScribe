@@ -125,6 +125,7 @@ async fn the_outbox_sends_what_it_holds_once() {
 /// user 1, as its status, the options and the post's author make them.
 #[tokio::test]
 async fn comment_notices_follow_the_status_and_the_options() {
+    let _alone = hyscribe_testkit::writes::turn().await;
     use hyscribe_config::Mode;
     use sqlx::Connection as _;
     let db = hyscribe_testkit::fixture_database();

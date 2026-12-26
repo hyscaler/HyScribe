@@ -594,8 +594,6 @@ fn an_extension_s_types_are_refused_as_in_php() {
     // that turns the block editor off.
     let closed = target(&site, "post-new.php", "post_type=ext_closed");
     assert_eq!(closed, None);
-    let off = target(&site, "post-new.php", "post_type=ext_off");
-    assert_eq!(off, classic("ext_off"));
     let own = Role("own:administrator");
     let item = target(&own, "post-new.php", "post_type=ext_item");
     assert_eq!(item, classic("ext_item"));

@@ -3057,6 +3057,7 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
             unfiltered_html: false,
             constants: hyscribe_config::Constants::default(),
             now,
+            is_admin: false,
         };
         let uploads = dir.path().join("uploads");
         let due = wp_get_ready_cron_jobs(&mut write, now, (Some(&cron), None)).await;
@@ -3141,6 +3142,7 @@ async fn the_cron_publishes_an_extension_s_posts_as_php() {
             unfiltered_html: false,
             constants: hyscribe_config::Constants::default(),
             now,
+            is_admin: false,
         };
         let uploads = dir.path().join("uploads");
         let due = wp_get_ready_cron_jobs(&mut write, now, (Some(&cron), None)).await;

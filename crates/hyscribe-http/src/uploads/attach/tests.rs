@@ -37,6 +37,7 @@ fn context() -> Context {
         unfiltered_html: false,
         constants: Constants::default(),
         now: now(),
+        is_admin: false,
     }
 }
 

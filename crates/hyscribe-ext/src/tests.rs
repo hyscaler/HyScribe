@@ -3937,6 +3937,35 @@ fn memory_stops_at_its_limit() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A byte that is not UTF-8 skips no callback of a sensitive hook: it is
+/// handed the text as the database would store it, and what it leaves as it
+/// was keeps its bytes. Another hook's callback is not called.
+#[test]
+fn bytes_that_are_not_utf_8_skip_no_sensitive_hook() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "reviews");
+    let request = loaded.request(&site);
+    let comment = |kind: &str| {
+        let texts: [(&str, &[u8]); 3] = [
+            ("comment_author", b"An\xffn"),
+            ("comment_content", b"Good \xc3\xa9\xc3 one"),
+            ("comment_type", kind.as_bytes()),
+        ];
+        let entry =
+            |(name, text): (&str, &[u8])| (Key::String(name.into()), Value::String(text.to_vec()));
+        Value::Array(texts.map(entry).into())
+    };
+    let answer = request.filter("preprocess_comment", comment("comment"), &[]);
+    assert_eq!(answer, comment("review"));
+    assert_eq!(request.reports(), Vec::new());
+    let bad = Value::String(b"\xff".to_vec());
+    assert_eq!(request.filter("ext_echo", bad.clone(), &[]), bad);
+    let why = Fault::Value("an argument does not cross".into());
+    assert_eq!(request.reports()[0].fault, why);
+    Ok(())
+}
+
 /// What a request sends is never a fault of the extension that reads it: a
 /// form, a query or a file larger than its limits leave room for is an
 /// error, and a callback is not called with it.

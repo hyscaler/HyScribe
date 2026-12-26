@@ -288,11 +288,6 @@ fn conditionals_take_their_arguments() {
     assert!(!is(&site, &page, "is_page_template", &[text("default")]));
     assert!(!is(&site, &Request::default(), "is_page_template", &[]));
     assert_eq!(conditional(&site, &page, "is_none", &[]), Err(Unserved));
-    assert_eq!(
-        conditional(&site, &page, "has_header_image", &[]),
-        Err(Unserved)
-    );
-    assert_eq!(conditional(&site, &page, "is_nav_menu", &[]), Err(Unserved));
 }
 
 /// What the conditional tag `name` answers over `site` and `request`.

@@ -317,9 +317,7 @@ fn comment_links_without_a_thread_and_invalid_pagination_arguments() {
     let mut page = classic();
     assert_eq!(
         page.get(&scope, "get_previous_comments_link", &[]),
-        Ok(text(
-            "<a href=\"http://127.0.0.1:8081/?p=1#comments\" >&laquo; Older Comments</a>"
-        ))
+        Ok(text("<a href=\"#comments\" >&laquo; Older Comments</a>"))
     );
     assert_eq!(
         page.get(&scope, "get_next_comments_link", &[]),

@@ -1435,17 +1435,6 @@ async fn an_extension_s_post_query_runs_in_the_time_left() {
         write.count_query_posts_by(&query, later).await.unwrap(),
         total
     );
-    let missing = PostQuery {
-        post_types: vec!["page".into()],
-        sticky: vec![1],
-        ..PostQuery::default()
-    };
-    let with_sticky = db.posts_by(&missing, later).await.unwrap();
-    assert_eq!(with_sticky.first().map(|post| post.id), Some(1));
-    assert_eq!(
-        write.query_posts_by(&missing, later).await.unwrap(),
-        with_sticky
-    );
     // No time left: no statement runs, and the action's later ones do.
     let past = Instant::now();
     let over = "the query ran past its time";

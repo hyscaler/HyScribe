@@ -149,6 +149,8 @@ fn refuses_what_does_not_verify_or_read() {
         unread.starts_with("registry/keys.json.2.minisig cannot be read: "),
         "{unread}"
     );
+    fs::remove_dir(path.join("keys.json.2.minisig")).unwrap();
+    keep_keys(path, 3);
     fs::write(path.join("state"), "keys 1\nindex 1\n").unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o555)).unwrap();
     let keys_unwritten = keys(path, &test_roots(), NOW);

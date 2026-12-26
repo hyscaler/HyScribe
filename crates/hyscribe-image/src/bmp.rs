@@ -156,8 +156,9 @@ pub(crate) fn read(b: &[u8]) -> Option<Info> {
         alpha,
     };
     let held = matches!(compression, RLE4 | RLE8) || {
+        // Below 2^64: a row is under 2^33 bytes, and there are at most 2^31.
         let rows = info.stride() * u64::from(height);
-        u128::try_from(b.len() - offset).unwrap_or(u128::MAX) >= u128::from(rows)
+        (b.len() - offset) as u64 >= rows
     };
     held.then_some(info)
 }
@@ -343,11 +344,7 @@ impl Info {
         let (mut x, mut file_row, mut at) = (0usize, 0usize, 0usize);
         let mut put = |x: usize, file_row: usize, index: u8| {
             let at = (height - 1 - file_row) * width + x;
-            indexes
-                .iter_mut()
-                .skip(at)
-                .take(1)
-                .for_each(|to| *to = index);
+            indexes.get_mut(at).into_iter().for_each(|to| *to = index);
         };
         // Only the pixels a run has in its row are made: two bytes of a file
         // may name 255 past the edge.

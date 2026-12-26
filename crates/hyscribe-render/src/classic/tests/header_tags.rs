@@ -641,9 +641,12 @@ fn header_tags_propagate_mod_and_callback_errors() {
         |page, scope| page.print(scope, ("the_custom_header_markup", &[])),
     );
     assert_eq!(answer, Err(Unserved));
+    let mut active = support.clone().unwrap_or_default();
+    crate::shortcodes::set_att(&mut active, "video", text("1"));
+    crate::shortcodes::set_att(&mut active, "video-active-callback", text(""));
     let videos = std::cell::Cell::new(0);
     let answer = with_header(
-        support.clone(),
+        Some(active.clone()),
         |name, default| {
             if name == "external_header_video" && videos.replace(videos.get() + 1) == 1 {
                 Err(Unserved)
@@ -658,8 +661,8 @@ fn header_tags_propagate_mod_and_callback_errors() {
     );
     assert_eq!(answer, Err(Unserved));
 
-    let mut inactive = support.clone().unwrap_or_default();
-    crate::shortcodes::set_att(&mut inactive, "video-active-callback", text("is_nav_menu"));
+    let mut inactive = active;
+    crate::shortcodes::set_att(&mut inactive, "video-active-callback", text("is_none"));
     let answer = with_header(
         Some(inactive.clone()),
         |name, default| {

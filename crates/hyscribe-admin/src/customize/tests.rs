@@ -30,7 +30,6 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     };
     let output = page(&Role("h9ssl:administrator"), &Browser::default(), &frame);
     for expected in [
-        "css/colors/modern/colors.min.css",
         "\"secure\":\"1\"",
         "wp-embed-responsive",
         "Activate &amp; Publish",
@@ -42,6 +41,8 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     ] {
         assert!(output.contains(expected), "missing {expected}");
     }
+    let coloured = page(&Role("poptions:administrator"), &Browser::default(), &frame);
+    assert!(coloured.contains("css/colors/ocean/colors.min.css"));
     assert_eq!(
         css_editor_settings("https://example.test"),
         CSS_EDITOR.replace("%site_url%", "https://example.test")

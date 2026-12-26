@@ -202,6 +202,56 @@ async fn export_reads_thumbnails_and_meta() {
     );
 }
 
+/// Over TCP, a statement never waits behind the closing of another: a
+/// connection prepares a busy page's without closing one, and closes them
+/// once it is back in its pool. Of every pool, encrypted or not.
+#[tokio::test]
+async fn no_statement_waits_behind_a_closed_one() {
+    use crate::dialect::{Access, Dialect, MySql};
+    let secure = Database {
+        ssl_mode: hyscribe_config::SslMode::Required,
+        ..fixture_config()
+    };
+    for (config, access) in [
+        (fixture_config(), Access::Account),
+        (fixture_config(), Access::Write),
+        (secure, Access::Read),
+    ] {
+        let pool = MySql::connect(&config, access).await.unwrap();
+        for uses in 0..3 {
+            let started = std::time::Instant::now();
+            for statement in 0..300 {
+                let sql = format!("SELECT {uses} + {statement}");
+                let query = sqlx::query(sqlx::AssertSqlSafe(sql));
+                query.execute(&pool).await.unwrap();
+            }
+            // Behind 300 closed ones it takes over 12 seconds.
+            let took = started.elapsed();
+            assert!(took < std::time::Duration::from_secs(6), "{took:?}");
+        }
+        let mut conn = pool.acquire().await.unwrap();
+        let kept = sqlx::Connection::cached_statements_size(&*conn);
+        assert!(kept <= 257, "{kept}");
+        for statement in 0..600 {
+            let sql = format!("SELECT {statement} + 0.5");
+            let query = sqlx::query(sqlx::AssertSqlSafe(sql));
+            query.execute(&mut *conn).await.unwrap();
+        }
+        assert!(sqlx::Connection::cached_statements_size(&*conn) >= 600);
+        drop(conn);
+        let waited = async {
+            loop {
+                let conn = pool.acquire().await.unwrap();
+                if sqlx::Connection::cached_statements_size(&*conn) <= 257 {
+                    break;
+                }
+            }
+        };
+        let waited = tokio::time::timeout(std::time::Duration::from_secs(5), waited).await;
+        assert!(waited.is_ok());
+    }
+}
+
 pub(crate) fn fixture_config() -> Database {
     hyscribe_testkit::fixture_database()
 }

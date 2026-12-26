@@ -216,11 +216,11 @@ async fn the_last_byte_a_request_may_render_is_the_limit() {
         let bytes = |html: &Value| html.as_bytes().map(<[u8]>::len);
         ours.iter().map(|(_, html)| bytes(html)).collect::<Vec<_>>()
     };
-    let around = rendered(1, "1").await[0].unwrap() - 1;
+    let around = rendered(1, r#""a""#).await[0].unwrap() - 1;
     let quarter = 1 << 20;
-    let full = rendered(quarter - around, "1,2,3,4,5").await;
+    let full = rendered(quarter - around, r#""a","a","a","a","a""#).await;
     assert_eq!(full, [Some(quarter); 5]);
-    let over = rendered(quarter - around, "1,2,3,44,5").await;
+    let over = rendered(quarter - around, r#""a","a","a","ab","a""#).await;
     assert_eq!(over[3..], [Some(quarter + 1), None]);
 }
 

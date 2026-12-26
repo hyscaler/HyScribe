@@ -2753,15 +2753,16 @@ const FRONT_PAGE: &str = "front-page";
 /// front page template out, so the loader goes on to the home and index
 /// templates, as PHP's `template-loader.php` does for a filter that finds
 /// none; any other answer keeps the theme's own file (an extension names no
-/// file to run).
-fn frontpage_template(candidates: Vec<String>, found: bool) -> Vec<String> {
+/// file to run). Whether the theme has the file is `found` out for a filter
+/// alone.
+fn frontpage_template(candidates: Vec<String>, found: impl Fn() -> bool) -> Vec<String> {
     if !candidates.iter().any(|name| name == FRONT_PAGE)
         || !hyscribe_model::hooks::has_filter("frontpage_template")
     {
         return candidates;
     }
     let text = |bytes: &[u8]| hyscribe_phpser::Value::String(bytes.to_vec());
-    let located = if found {
+    let located = if found() {
         b"front-page.php".to_vec()
     } else {
         Vec::new()
@@ -2916,7 +2917,7 @@ fn render_page(
             .begin((site, request), files, (title, Some(global)));
         let has = |candidates: &[String]| hyscribe_ext::locate(candidates, files).is_some();
         let candidates = template_hierarchy(request, candidates, false, has);
-        let candidates = frontpage_template(candidates, has(&[FRONT_PAGE.to_string()]));
+        let candidates = frontpage_template(candidates, || has(&[FRONT_PAGE.to_string()]));
         let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         // `template_include`: an extension's own template for a request of
         // its own post type or taxonomy, or of the page the administrator
@@ -2944,10 +2945,7 @@ fn render_page(
         }
         let has = |candidates: &[String]| block_template(&site.theme, &reads, candidates).is_some();
         let candidates = template_hierarchy(request, candidates, true, has);
-        // Only the filter asks, so a site without one reads no template here.
-        let front = hyscribe_model::hooks::has_filter("frontpage_template")
-            && has(&[FRONT_PAGE.to_string()]);
-        let candidates = frontpage_template(candidates, front);
+        let candidates = frontpage_template(candidates, || has(&[FRONT_PAGE.to_string()]));
         // Every block theme has an index template.
         let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
         if toolbar.is_some() {

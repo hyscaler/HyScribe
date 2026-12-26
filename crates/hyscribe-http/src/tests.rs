@@ -6735,7 +6735,7 @@ fn the_frontpage_template_filter_can_turn_the_template_off() {
     let all = names(&["front-page", "home", "index"]);
     let answer = |value: hyscribe_phpser::Value, has: bool| {
         hyscribe_testkit::hooks::recorded(&[("frontpage_template", value)], || {
-            super::frontpage_template(all.clone(), has)
+            super::frontpage_template(all.clone(), || has)
         })
     };
     let text = |t: &str| hyscribe_phpser::Value::String(t.as_bytes().to_vec());
@@ -6749,10 +6749,10 @@ fn the_frontpage_template_filter_can_turn_the_template_off() {
     assert_eq!(none, all);
     assert_eq!(fired[0].1, text(""));
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[("frontpage_template", text(""))], || {
-        super::frontpage_template(names(&["home", "index"]), true)
+        super::frontpage_template(names(&["home", "index"]), || true)
     });
     assert!(fired.is_empty());
-    assert_eq!(super::frontpage_template(all.clone(), true), all);
+    assert_eq!(super::frontpage_template(all.clone(), || true), all);
 }
 
 /// A visitor's `orderby=none` leaves the main query its default order, and an

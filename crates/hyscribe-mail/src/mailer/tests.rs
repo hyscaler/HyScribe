@@ -887,7 +887,7 @@ async fn a_message_waited_for_leaves_first() {
         per_window: 1,
         window: Duration::from_millis(300),
         queue: 2,
-        bytes: 68,
+        bytes: 90,
         ..LIMITS
     };
     let hooks = Arc::new(Recorder::default());
@@ -895,7 +895,7 @@ async fn a_message_waited_for_leaves_first() {
     let send = |subject: &'static [u8], wait| {
         mailer.wp_mail(mail(b"a@example.test", subject, b""), "test", wait)
     };
-    // Each takes 34 bytes: two fill the room, a third is one too many.
+    // Each takes 45 bytes: two fill the room, a third is one too many.
     assert!(send(b"0", true).await);
     assert!(send(b"1", false).await);
     assert!(send(b"2", false).await);

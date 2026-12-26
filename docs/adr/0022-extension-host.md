@@ -528,3 +528,12 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 ## Amendment: background time for cron events (2026-12-22)
 
 - `[hooks] background = true` (SDK 0.9, item `hooks.background`, decided like any item) lets the events the cron runs for the extension use a host-fixed envelope of 30 seconds a call and for the event, with a wall limit of 60 seconds, where a page request has at most the 500 ms and 2000 ms of `[limits]` at their ceiling. It is what a batch of queued actions, such as WooCommerce's Action Scheduler, runs in: its own time limit is 30 seconds. `[limits]` never raises it, the memory limit and the table, row and byte limits are the extension's own as before, and a page, a REST request or an action never has it: only the cron runner makes its request a background one. A timeout in it counts as a fault toward `faults.txt` as any other. With the item refused the extension runs its events in its page limits
+
+## Amendment: registrations made again and their filters (2026-12-26)
+
+Status: Proposed.
+
+- A post type or taxonomy registered again follows `$wp_post_types`, `$_wp_post_type_features` and `$wp_taxonomies`: a type keeps its features and its taxonomies, a taxonomy starts anew. The registrations of all extensions are put together once a request, in load order; a type links itself only to a taxonomy its own extension's manifest grants, or to one of core's
+- `register_post_type_args`, `register_taxonomy_args` and their named forms are asked once a request, after `init`, of an extension only for the types and taxonomies its own `[post_types]` and `[taxonomies]` grants name. Such an extension could register the name itself, so the filter gives it nothing new; core's types and the names of others stay out of reach, as no item an administrator approves names them
+- An answer passes the checks and bounds of a registration, and one they refuse leaves the arguments as they were
+- `rest_route_for_post_type_items` and `rest_route_for_taxonomy_items` are plain filters: they change the text of links, never the routes served or their permission checks

@@ -1392,3 +1392,120 @@ fn a_client_s_key_answers_as_its_user() {
     let refused = Client::Refused("code", "message".into());
     assert_eq!(request("GET", &refused), (401, said("code", "message")));
 }
+
+/// Under a namespace of `[rest] own_nonce`, whose answers hold what the
+/// visitor's cookies name, only the site's own origins are given
+/// credentials: `WC StoreApi\Authentication::send_cors_headers()`. A
+/// preflight allows any origin and an answer the one its extension names,
+/// both without credentials; core's and other extensions' routes reflect
+/// any origin as core does.
+#[test]
+fn an_own_nonce_s_namespace_gives_no_other_origin_credentials() {
+    let allows = |callback: u32, _: &[Value], _: u64| {
+        let headers = object([("access-control-allow-origin", text("https://shop.example"))]);
+        Some(match callback {
+            OPEN => Value::Bool(true),
+            WHOAMI => object([("data", Value::Int(1))]),
+            _ => object([("data", Value::Int(1)), ("headers", headers)]),
+        })
+    };
+    let naming = |namespace, path, nonce: Option<&str>| PluginRoute {
+        nonce: nonce.map(String::from),
+        ..route((namespace, path), &["GET"], (OPEN, WHOAMI + 1), "{}")
+    };
+    let mut routes = store_routes();
+    routes.push(naming("ext/store", "/ext/store/named", Some("ext_store")));
+    routes.push(naming("ext/storefront", "/ext/storefront/named", None));
+    let site = with(Box::leak(Box::new(Guest(routes, allows))), false);
+    let asked = |method: &'static str, route: &'static [u8], origin: Option<&'static [u8]>| {
+        let request = Request {
+            method,
+            route,
+            uri: b"/",
+            get: &[],
+            post: &[],
+            cookie_user: 0,
+            origin,
+            nonce: None,
+            own_nonce: None,
+            remote_addr: b"",
+            postpass: None,
+            user_agent: None,
+            method_override: None,
+            content_type: None,
+            body: b"",
+            host: None,
+            now: 0,
+            client: None,
+        };
+        let served = serve(&site, &request);
+        let sent = |name: &str| {
+            let mut headers = served.headers.iter();
+            let found = headers.find(|(known, _)| known.eq_ignore_ascii_case(name));
+            found.map(|(_, value)| value.clone())
+        };
+        assert_eq!(sent("Vary").as_deref(), Some("Origin"));
+        (
+            sent("Access-Control-Allow-Origin"),
+            sent("Access-Control-Allow-Credentials"),
+            sent("Access-Control-Allow-Methods").is_some(),
+        )
+    };
+    let evil = "https://evil.example";
+    let to = |origin: &str, credentials: bool| {
+        let credentials = credentials.then(|| "true".to_string());
+        (Some(origin.to_string()), credentials, true)
+    };
+    let mine = b"/ext/store/whoami";
+    for (method, route, origin, expected) in [
+        ("GET", &mine[..], evil, (None, None, true)),
+        ("GET", mine, "null", (None, None, true)),
+        ("GET", b"/EXT/Store/whoami", evil, (None, None, true)),
+        ("GET", b"/ext/store", evil, (None, None, true)),
+        ("GET", b"/ext/store/nowhere", evil, (None, None, true)),
+        // Only the scheme and the host, as `get_allowed_http_origins()`.
+        (
+            "GET",
+            mine,
+            "https://127.0.0.1.evil.example",
+            (None, None, true),
+        ),
+        (
+            "GET",
+            mine,
+            "http://127.0.0.1",
+            to("http://127.0.0.1", true),
+        ),
+        (
+            "GET",
+            mine,
+            "https://127.0.0.1",
+            to("https://127.0.0.1", true),
+        ),
+        ("OPTIONS", mine, evil, to(evil, false)),
+        ("OPTIONS", mine, "null", to("null", false)),
+        (
+            "GET",
+            b"/ext/store/named",
+            evil,
+            to("https://shop.example", false),
+        ),
+        (
+            "GET",
+            b"/ext/store/named",
+            "http://127.0.0.1",
+            to("http://127.0.0.1", true),
+        ),
+        ("GET", b"/ext/storefront/named", evil, to(evil, true)),
+        ("GET", b"/wp/v2/types", evil, to(evil, true)),
+        ("GET", b"/", evil, to(evil, true)),
+    ] {
+        let what = format!("{method} {} {origin}", String::from_utf8_lossy(route));
+        assert_eq!(
+            asked(method, route, Some(origin.as_bytes())),
+            expected,
+            "{what}"
+        );
+    }
+    assert_eq!(asked("GET", mine, None), (None, None, false));
+}

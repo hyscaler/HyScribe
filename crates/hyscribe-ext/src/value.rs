@@ -24,8 +24,8 @@ pub(crate) enum Uncrossed {
     TooLarge,
 }
 
-/// What a guest may hold of a byte of text, and of a byte of JSON it parses.
-const TEXT: usize = 2;
+/// What a guest may hold of a byte of text or of a file, and of a byte of JSON it parses.
+pub(crate) const TEXT: usize = 2;
 const JSON: usize = 3;
 /// And, once parsed, of an item, a list and an object: the first node of a
 /// `BTreeMap` has room for eleven entries.

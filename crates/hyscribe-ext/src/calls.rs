@@ -41,7 +41,7 @@ use crate::manifest::replaced_folder;
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::supports::{self, Change};
-use crate::value::{Lifted, TOO_LARGE, Uncrossed, lift, lift_all, lower, lower_within};
+use crate::value::{Lifted, TEXT, TOO_LARGE, Uncrossed, lift, lift_all, lower, lower_within};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Message,
@@ -6219,7 +6219,7 @@ fn superglobal(state: &State, global: Global) -> Result<String, SdkError> {
 /// or one larger than the extension has room for.
 fn uploaded(state: &State, name: &str) -> Option<Vec<u8>> {
     let bytes = state.site().ok()?.uploaded(name)?;
-    (bytes.len() <= state.room).then_some(bytes)
+    (bytes.len() <= state.room / TEXT).then_some(bytes)
 }
 
 /// `$_COOKIE[ $name ]` of a cookie the manifest names (SDK 0.8): none when

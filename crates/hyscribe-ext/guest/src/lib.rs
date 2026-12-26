@@ -4756,8 +4756,7 @@ fn basic_write() -> Basics {
     steps
 }
 
-/// Part `more`: a comment of its own type inserted in the REST request and
-/// deleted as the user it runs for, to the trash and then for good, the
+/// Part `more`: a comment of its own type inserted and deleted twice, the
 /// user's own address, no user for ID 0, and a text's quotes and dashes.
 fn basic_more() -> Basics {
     let note = r#"{"comment_post_ID":1,"comment_type":"ext_review","comment_author":"Shop","comment_content":"Paid","comment_approved":1}"#;

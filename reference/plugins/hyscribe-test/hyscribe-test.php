@@ -6315,9 +6315,8 @@ function hyscribe_test_write() {
 	return $out;
 }
 
-// The basics route's part `more`: a comment of its own type inserted in the
-// REST request and deleted where the user may edit it, the user's address,
-// no user for ID 0, and a text's quotes and dashes.
+// The basics route's part `more`: a comment of its own type inserted and
+// deleted, the user's address, no user for ID 0, quotes and dashes.
 function hyscribe_test_more() {
 	$id     = wp_insert_comment(
 		array(

@@ -196,8 +196,7 @@ async fn a_list_tells_only_what_was_granted() {
 }
 
 /// `[users] served`: who holds the extension's capability lists the users
-/// whose only role is its own, without the right to list users, and no one
-/// else; who may list users is shown no more without `[users] queries`.
+/// whose only role is its own, and no one else.
 #[tokio::test(flavor = "multi_thread")]
 async fn staff_list_the_customers_they_serve() {
     let _saves = SAVES.lock().await;

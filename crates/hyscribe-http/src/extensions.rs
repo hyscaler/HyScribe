@@ -3270,11 +3270,8 @@ impl Live {
         })
     }
 
-    /// The capabilities, as WordPress stores them, of the users `[users]
-    /// served` shows the person acting: those with one of its roles alone,
-    /// while they hold the capability named beside it. A role that holds
-    /// more than an account the extension creates, or that capability
-    /// itself, shows no one.
+    /// The stored capabilities of the users `[users] served` shows the person
+    /// acting. A role with more than a customer's rights shows no one.
     fn served(&self, grants: &Grants) -> Result<Vec<String>, String> {
         use hyscribe_ext::Site as _;
         let mut stored = Vec::new();
@@ -3315,9 +3312,8 @@ impl Live {
         }))
     }
 
-    /// `change` of the comment `id` as the signed in user, who must be able
-    /// to edit it (`edit_comment`: `edit_post` of its post), never the
-    /// visitor or the cron: none for no such comment.
+    /// `change` of comment `id` as the signed in user, who must be able to
+    /// edit its post, never a visitor or the cron: none for no such comment.
     fn change_comment(&self, id: u64, change: CommentChange) -> Result<Option<bool>, Unkept> {
         let posting = self.posting().map_err(Unkept::Failed)?;
         if posting.user == 0 {

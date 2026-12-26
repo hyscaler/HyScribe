@@ -2380,9 +2380,8 @@ async fn a_comment_s_status_is_changed_by_who_may_edit_it() {
     );
 }
 
-/// A comment of a type the extension names is deleted as PHP's
-/// `wp_delete_comment()` deletes it, by who may edit it: to the trash, then
-/// for good, a missing one answering false.
+/// A comment of a type the extension names is deleted by who may edit it:
+/// to the trash, then for good, a missing one answering false.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_comment_of_an_own_type_is_deleted_by_who_may_edit_it() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -2866,9 +2865,8 @@ async fn the_current_user_shows_its_address_when_asked() {
     assert_eq!(visitor, [None, None, None]);
 }
 
-/// `[users] served`: the meta of a user whose only role is the extension's,
-/// for who holds the capability named with it, and of no other user. A role
-/// that holds more, or the capability itself, shows no one.
+/// `[users] served` shows the meta of a user whose only role is the
+/// extension's; a role with more, or the capability itself, shows no one.
 #[tokio::test(flavor = "multi_thread")]
 async fn staff_are_shown_the_users_they_serve() {
     let _saves = crate::admin::tests::SAVES.lock().await;

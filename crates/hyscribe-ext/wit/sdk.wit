@@ -1362,10 +1362,7 @@ interface comments {
     /// status change of the host does.
     set-status: func(id: u64, status: string) -> result<bool, sdk-error>;
     /// `wp_delete_comment( $id, $force )` (0.10, `[comments] delete`) of a
-    /// comment of a type `[comments] types` names, never WordPress's own
-    /// `comment`, `pingback` and `trackback`: false for no such comment.
-    /// Served where `insert` is and the grant of post writes covers, only
-    /// for a signed in user who may edit that very comment.
+    /// comment of its own types the signed in user may edit; false for none.
     delete: func(id: u64, force: bool) -> result<bool, sdk-error>;
 }
 

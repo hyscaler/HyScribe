@@ -719,9 +719,8 @@ fn a_comment_status_follows_the_grant_and_the_site() -> Result<(), Fault> {
     Ok(())
 }
 
-/// `comments.delete` asks the site for the types of the manifest that are
-/// not WordPress's own, only under `[comments] delete` and, in a request,
-/// where `[capabilities] post_writes` covers it.
+/// `comments.delete` hands the site the manifest's own types, under
+/// `[comments] delete` and, in a request, `[capabilities] post_writes`.
 #[test]
 fn a_comment_is_deleted_under_its_grant() -> Result<(), Fault> {
     let types = ["ext_note", "review", "comment", "pingback", "trackback"];

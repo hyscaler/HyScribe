@@ -134,9 +134,8 @@ pub struct Grants {
     /// `[users] queries`: any user listed and searched, beside `profiles`,
     /// while the person acting may list users (SDK 0.9).
     pub user_queries: bool,
-    /// `[users] served`: `role:capability` pairs, the users whose one role
-    /// is `role`, one of `[roles] names`, listed and read for a person who
-    /// holds `capability`, one of the extension's own (SDK 0.10).
+    /// `[users] served` (SDK 0.10): `role:capability` pairs, both its own.
+    /// Who holds the capability is shown the users whose one role that is.
     pub served_users: BTreeSet<String>,
     /// `[users] own_email`: the address of the user who is signed in, in
     /// `wp_get_current_user()` (SDK 0.10).
@@ -2387,8 +2386,7 @@ impl Grants {
     }
 
     /// A pair of `[users] served` that does not name a role it adds and a
-    /// capability of its own, which [`Grants::check`] refuses and the items
-    /// never leave standing.
+    /// capability of its own.
     pub(crate) fn unserved(&self) -> Option<String> {
         let own = |pair: &str| {
             pair.split_once(':')

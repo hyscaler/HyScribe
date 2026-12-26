@@ -390,9 +390,8 @@ async fn another_s_transaction_takes_no_statement_from_outside_it() {
     }
 }
 
-/// What an extension wrote in its open transaction, WordPress's own
-/// functions tell it: the post, its link and its meta, the options and the
-/// users; undone, they tell what the site has.
+/// WordPress's own functions tell an extension what it wrote in its open
+/// transaction; undone, they tell what the site has.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_reads_of_wordpress_s_functions_see_the_open_transaction() {
     let _saves = SAVES.lock().await;

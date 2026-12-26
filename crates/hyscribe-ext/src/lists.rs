@@ -79,9 +79,8 @@ pub struct UserList {
     pub email: bool,
     /// The time the list may take.
     pub time: Duration,
-    /// `meta_query`, as an array of clauses, or the one clause `meta_key`,
-    /// `meta_value` and `meta_compare` make: each key one the extension
-    /// reads of a user.
+    /// `meta_query`, or the one clause `meta_key` makes: each key one the
+    /// extension reads of a user.
     pub meta: Option<Value>,
 }
 

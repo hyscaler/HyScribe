@@ -2611,10 +2611,8 @@ pub mod comments {
         wit::set_status(id, status)
     }
 
-    /// `wp_delete_comment( $id, $force )` (SDK 0.10, `[comments] delete`)
-    /// of a comment of a type `[comments] types` names, never an ordinary
-    /// comment: false for no such comment. Only for a signed in user who may
-    /// edit that comment, where the post writes are granted.
+    /// `wp_delete_comment( $id, $force )` (SDK 0.10, `[comments] delete`) of a
+    /// comment of its own types the signed in user may edit; false for none.
     pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
         wit::delete(id, force)
     }

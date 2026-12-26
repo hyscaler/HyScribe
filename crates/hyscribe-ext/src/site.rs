@@ -832,9 +832,8 @@ pub trait Site: Send + Sync {
     /// `denied` for no signed in user, a comment of a type core keeps apart
     /// and one the user may not moderate.
     fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept>;
-    /// `wp_delete_comment( $id, $force )` of a comment of a type `kinds`
-    /// names, which the signed in user may edit: false for no such comment,
-    /// `denied` for another type, a user who may not and none.
+    /// `wp_delete_comment( $id, $force )` of a comment of a type in `kinds`
+    /// that the signed in user may edit: false for no such comment.
     fn delete_comment(
         &self,
         id: u64,

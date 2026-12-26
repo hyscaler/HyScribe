@@ -88,18 +88,12 @@ pub trait MenusSite: WidgetsSite + TermsSite {
     /// `get_registered_nav_menus()`: each location with its description.
     fn registered_menus(&self) -> Vec<(String, String)>;
     /// `terms` as the Customizer's preview changes the menus.
-    fn previewed_menus(&self, terms: Vec<Term>) -> Vec<Term> {
-        terms
-    }
+    fn previewed_menus(&self, terms: Vec<Term>) -> Vec<Term>;
     /// The items the Customizer's preview changes.
-    fn previewed_items(&self) -> &[PreviewedItem] {
-        &[]
-    }
+    fn previewed_items(&self) -> &[PreviewedItem];
     /// The value the Customizer's preview gives the setting `id` of a menu or
     /// an item, none for one it leaves.
-    fn previewed_setting(&self, _id: &str) -> Option<Value> {
-        None
-    }
+    fn previewed_setting(&self, id: &str) -> Option<Value>;
 }
 
 /// Whether the Appearance menu lists the screen: a theme with menus or

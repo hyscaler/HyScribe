@@ -137,7 +137,6 @@ pub(super) fn panels(site: &Site, viewer: &Viewer, told: &mut Told) -> Result<St
     let admin = Admin::reading(&reads, site, user.unwrap_or_default());
     let changed = told.values.iter();
     let changed = changed.filter_map(|(id, _)| match find(id, None)? {
-        Lookup::Known(Setting::Menus(Menus::Menu(number))) => Some((id.clone(), number, true)),
         Lookup::Known(Setting::Menus(Menus::Item(number))) => Some((id.clone(), number, false)),
         _ => None,
     });

@@ -247,3 +247,13 @@ async fn the_active_theme_s_html5_kinds_are_supported() {
     });
     assert_eq!(shown.await.unwrap(), [false, true]);
 }
+
+/// An error met outside a read fails the page as a read's does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_answer_fails_the_page() {
+    let site = crate::tests::oracle_site().await;
+    let reads = Reads::new(&site, Handle::current());
+    reads.fail(DbError::out_of_time());
+    assert!(reads.met_error());
+    assert!(reads.finish().is_err());
+}

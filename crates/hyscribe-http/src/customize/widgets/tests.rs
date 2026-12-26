@@ -254,3 +254,22 @@ fn a_raw_rss_instance_keeps_what_its_feed_gave() {
         (none, Value::String(b"No feed".to_vec()))
     );
 }
+
+/// A widget's setting is its class's instance where its ID ends in a number.
+#[test]
+fn a_widget_s_setting_is_named_by_its_number() {
+    for (id, setting) in [
+        ("text-3", "widget_text[3]"),
+        ("my-pages-12", "widget_my-pages[12]"),
+        ("text", "widget_text"),
+        ("text-", "widget_text-"),
+        ("text-3b", "widget_text-3b"),
+        ("-3", "widget_-3"),
+        (
+            "text-99999999999999999999",
+            "widget_text-99999999999999999999",
+        ),
+    ] {
+        assert_eq!(setting_id(id), setting);
+    }
+}

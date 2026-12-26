@@ -55,3 +55,22 @@ fn a_request_asks_for_a_bounded_number_of_renders() {
     assert_eq!(asked(padded(MAX_JSON).as_bytes()), Some(Vec::new()));
     assert_eq!(asked(padded(MAX_JSON + 1).as_bytes()), None);
 }
+
+/// The fuzz target counts what a request asks for.
+#[test]
+fn a_request_s_partials_are_counted() {
+    assert_eq!(asked_partials(br#"{"a":[1],"b":[],"c":[]}"#), 3);
+    assert_eq!(asked_partials(b"5"), 0);
+}
+
+/// A menu's partial is named by the 32 hexadecimal digits of its arguments.
+#[test]
+fn a_menu_s_partial_is_named_by_its_hash() {
+    let named = |hmac: &str| is_menu(&format!("nav_menu_instance[{hmac}]"));
+    assert!(named(&"0f".repeat(16)));
+    assert!(!named(&"0g".repeat(16)));
+    assert!(!named(&"0F".repeat(16)));
+    assert!(!named(&"0f".repeat(15)));
+    assert!(!named(""));
+    assert!(!is_menu(&"0f".repeat(16)));
+}

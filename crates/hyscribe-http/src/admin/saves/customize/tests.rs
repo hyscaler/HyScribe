@@ -1938,3 +1938,77 @@ async fn a_new_menu_goes_where_the_user_may_put_it() {
 fn field_of(value: &Value, name: &str) -> i64 {
     value.get_str(name).map_or(0, Value::to_int)
 }
+
+/// A post made for a menu without a changeset named goes with the one the
+/// manager adopts, or a new one's, and its title keeps the HTML its user may post.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_made_without_a_changeset_goes_with_the_adopted_one() {
+    let _saves = SAVES.lock().await;
+    let params = object(vec![
+        ("post_type", Value::String(b"page".to_vec())),
+        (
+            "post_title",
+            Value::String(b"A <script>1</script> page".to_vec()),
+        ),
+    ]);
+    let post = [(Key::String(b"params".to_vec()), Value::Array(params))];
+    for (unfiltered, held) in [(false, true), (true, false)] {
+        let draft = changeset(240, "draft", 1);
+        let rig = Rig::open(if held { &draft } else { "" }, unfiltered).await;
+        let mut conn = connect(&rig.db).await;
+        let sent = rig.sent(&mut conn, (create_post, 1), &post).await;
+        assert!(matches!(sent, Ok(Ajax::Json(_))));
+        let made = "SELECT p.post_title, m.meta_value FROM wp_posts p \
+            JOIN wp_postmeta m ON m.post_id = p.ID \
+            WHERE m.meta_key = '_customize_changeset_uuid'";
+        let made: Vec<(String, String)> = sqlx::query_as(made).fetch_all(&mut conn).await.unwrap();
+        let [(title, named)] = &made[..] else {
+            panic!("{made:?}");
+        };
+        assert_eq!(title.contains("<script>"), unfiltered, "{title}");
+        assert_eq!(*named == uuid(240), held, "{named}");
+        assert_eq!(named.len(), 36);
+    }
+}
+
+/// The screen and the save agree on what their user may do: post any HTML,
+/// and show a draft made for a menu that is theirs to edit and to publish.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_screen_and_the_save_read_the_same_user() {
+    let _saves = SAVES.lock().await;
+    let posts = "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES \
+            (902, 'wp_capabilities', 'a:1:{s:11:\"contributor\";b:1;}'); \
+        INSERT INTO wp_users (ID, user_login, user_pass, user_nicename, user_email, user_registered, display_name) \
+            VALUES (902, 'cz-drafts', '', 'cz-drafts', 'cz-drafts@example.test', '2026-01-01 00:00:00', 'cz-drafts'); \
+        INSERT INTO wp_posts (ID, post_author, post_status, post_type, post_title, post_content, \
+            post_excerpt, to_ping, pinged, post_content_filtered) VALUES \
+            (811, 901, 'auto-draft', 'post', 'A', '', '', '', '', ''), \
+            (812, 902, 'draft', 'post', 'B', '', '', '', '', ''), \
+            (813, 901, 'publish', 'post', 'C', '', '', '', '', '');";
+    for unfiltered in [true, false] {
+        let rig = Rig::open(posts, unfiltered).await;
+        for (user, may) in [
+            (1, [true, true, false]),
+            (AUTHOR, [true, false, false]),
+            (902, [false, false, false]),
+        ] {
+            let reads = LoginReads::new(&rig.site, Handle::current(), 0);
+            read(|| {
+                let row = reads.reads.wait(rig.site.db.user(user)).unwrap();
+                let admin = Admin::new(&reads, &rig.site, row);
+                let ctx = context(user, "", "", rig.site.constants);
+                let reading = Reading(&admin, &ctx);
+                let both: [&dyn Reads; 2] = [&admin, &reading];
+                for of in both {
+                    assert_eq!(of.unfiltered_html(), unfiltered && user == 1, "{user}");
+                    let made = [811, 812, 813].map(|id| of.created_post(id));
+                    assert_eq!(made, may, "{user}");
+                    let sizes = of.image_sizes();
+                    for size in ["thumbnail", "medium_large", "2048x2048"] {
+                        assert!(sizes.iter().any(|known| known == size), "{sizes:?}");
+                    }
+                }
+            });
+        }
+    }
+}

@@ -232,3 +232,31 @@ async fn the_menus_panel_s_requests_are_php_s() {
     assert_eq!(golden.next(), None);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// The posts made for a changeset's menus are listed while it is open: from
+/// the changeset named, and not once it is published.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_published_changeset_adds_nothing_to_the_lists() {
+    let _saves = SAVES.lock().await;
+    let stage = Stage::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = menus_site(&stage, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, "customize-menus").await;
+    for (status, listed) in [("draft", true), ("publish", false), ("trash", false)] {
+        let sql = format!("UPDATE wp_posts SET post_status = '{status}' WHERE ID = 9411;");
+        changed(&stage, &sql).await;
+        let body = format!(
+            "action=load-available-menu-items-customizer&wp_customize=on\
+            &customize-menus-nonce={nonce}&type=post_type&object=page\
+            &customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401"
+        );
+        let answer = live(&site, "/hs-admin/admin-ajax", &cookies, Some(body)).await;
+        let page = page_of(answer).await;
+        assert!(page.contains("\"success\":true"), "{page}");
+        assert_eq!(
+            page.contains("Created listed page"),
+            listed,
+            "{status}: {page}"
+        );
+    }
+}

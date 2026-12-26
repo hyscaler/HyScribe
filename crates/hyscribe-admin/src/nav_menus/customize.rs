@@ -11,6 +11,9 @@ use hyscribe_render::formatting::{html_entity_decode_quotes, sanitize_text_field
 use super::*;
 use crate::page::{json, object};
 
+#[cfg(test)]
+mod tests;
+
 const L10N: &str = include_str!("customize-l10n.json");
 const DEFAULTS: &str = r#"{"nav_menu":{"name":"","description":"","parent":0,"auto_add":false},"nav_menu_item":{"object_id":0,"object":"","menu_item_parent":0,"position":0,"type":"custom","title":"","url":"","target":"","attr_title":"","description":"","classes":"","xfn":"","status":"publish","nav_menu_term_id":0,"_invalid":false}}"#;
 const LOCATIONS_LIST: &str = include_str!("customize-locations.html");

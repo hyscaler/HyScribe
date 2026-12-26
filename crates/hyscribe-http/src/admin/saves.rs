@@ -84,9 +84,7 @@ pub(crate) trait Acting: ActionSite {
     /// `wp_create_nonce( $action )` for the current user.
     fn create_nonce(&self, action: &str) -> String;
     /// The UUID of the changeset the Customizer adopts where none is named.
-    fn adopted_changeset(&self) -> Option<String> {
-        None
-    }
+    fn adopted_changeset(&self) -> Option<String>;
     /// The extensions' request and the active theme's state, where the site
     /// has extensions.
     fn running(&self) -> Option<&crate::extensions::Running> {

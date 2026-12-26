@@ -246,7 +246,14 @@ async fn a_setting_reaches_into_its_option() {
         changed.options.get("ext_note").map(Vec::as_slice),
         Some(&br#"a:1:{s:1:"a";a:2:{s:1:"b";s:3:"new";s:1:"c";s:4:"kept";}}"#[..])
     );
-    assert_eq!(changed.options.len(), 1);
+    // Core's own setting of the posts made for menus is previewed as its
+    // default, and of the theme's only the one stored in its option.
+    let names = |laid: &Laid| {
+        let mut names: Vec<String> = laid.options.keys().cloned().collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&changed), ["ext_note", CREATED]);
     assert_eq!(shown(&changed, "ext_note[a][b]"), Some(text("new")));
     assert_eq!(shown(&changed, "ext_note[a][c]"), Some(text("kept")));
     assert_eq!(shown(&changed, "own"), Some(text("d")));
@@ -258,7 +265,7 @@ async fn a_setting_reaches_into_its_option() {
     assert_eq!(named.count(), 1);
     // Nothing posted: what is stored is shown, and nothing is laid.
     let (kept, _) = laid(Vec::new()).await.unwrap();
-    assert!(kept.options.is_empty());
+    assert_eq!(names(&kept), [CREATED]);
     assert_eq!(shown(&kept, "ext_note[a][b]"), Some(text("old")));
 }
 
@@ -271,4 +278,166 @@ async fn a_post_is_no_attachment() {
     let front = front(&site, &visitor);
     let none = tokio::task::block_in_place(|| front.attachment(1).is_none());
     assert!(none);
+}
+
+/// Partials are asked for by a form that says so, never by a query.
+#[test]
+fn partials_are_asked_for_by_a_form() {
+    let query = HashMap::from([("customize_changeset_uuid".to_string(), "u".to_string())]);
+    let uri = "/".parse().unwrap();
+    let asked = |said: &str, post: bool| {
+        let form = Value::Array(vec![
+            (
+                Key::String(b"wp_customize_render_partials".to_vec()),
+                text(said),
+            ),
+            (Key::String(b"partials".to_vec()), text("{}")),
+        ]);
+        Asked::of(&query, (&form, post), &uri).unwrap().partials
+    };
+    assert_eq!(asked("1", true), Some(Some(b"{}".to_vec())));
+    assert_eq!(asked("1", false), None);
+    assert_eq!(asked("", true), None);
+    assert_eq!(asked("", false), None);
+}
+
+/// The nonce of a widget's save is given where the theme has classic widgets.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_widgets_nonce_is_a_classic_theme_s() {
+    let site = crate::tests::oracle_site().await;
+    let user = viewer(&site, 1);
+    let names = |classic: bool| {
+        let given = tokio::task::block_in_place(|| nonces(&site, &user, ("t", classic)));
+        given.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    let block = names(false);
+    assert!(!block.contains(&"update-widget"));
+    assert!(block.contains(&"customize-menus") && block.contains(&"save"));
+    let classic = names(true);
+    assert!(classic.contains(&"update-widget"));
+    assert_eq!(classic.len(), block.len() + 1);
+}
+
+/// A preview knows the theme's kind, whether its user may post any HTML and
+/// every image size, the theme's own among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_reads_the_theme_and_its_user() {
+    use settings::Reads as _;
+    let site = crate::tests::oracle_site().await;
+    let user = viewer(&site, 1);
+    let mut front = front(&site, &user);
+    assert!(!front.classic_theme());
+    assert!(!front.unfiltered_html());
+    front.ctx.unfiltered_html = true;
+    assert!(front.unfiltered_html());
+    let sizes = front.image_sizes();
+    for size in ["thumbnail", "medium", "medium_large", "large", "2048x2048"] {
+        assert!(sizes.iter().any(|known| known == size), "{size}: {sizes:?}");
+    }
+}
+
+/// A post the panel made for a menu is the preview's to show while it is a
+/// draft its user may edit and publish.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_created_post_is_one_its_user_may_publish() {
+    use settings::Reads as _;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let users = include_str!("../../../../reference/rest/users.sql");
+    let posts = "INSERT INTO wp_posts (ID, post_author, post_status, post_type, post_title, post_content, \
+        post_excerpt, to_ping, pinged, post_content_filtered) VALUES \
+        (801, 702, 'auto-draft', 'post', 'A', '', '', '', '', ''), \
+        (802, 702, 'draft', 'post', 'B', '', '', '', '', ''), \
+        (803, 702, 'publish', 'post', 'C', '', '', '', '', ''), \
+        (804, 703, 'draft', 'post', 'D', '', '', '', '', '');";
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = themed(&format!("{users}{posts}"), dir.path()).await;
+    for (user, id, may) in [
+        (1, 801, true),
+        (1, 802, true),
+        (1, 803, false),
+        (1, 899, false),
+        (702, 801, true),
+        // An author may publish, but not edit another's.
+        (702, 804, false),
+        // A contributor may edit their own, but not publish it.
+        (703, 804, false),
+        (704, 801, false),
+    ] {
+        let user_seen = viewer(&site, user);
+        let front = front(&site, &user_seen);
+        let created = tokio::task::block_in_place(|| front.created_post(id));
+        assert_eq!(created, may, "{user} {id}");
+    }
+}
+
+/// What a user without the capability posts is laid nowhere, core's own
+/// setting gives way to one of the theme's of its name, and the active theme
+/// is no setting of the preview.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_is_laid_for_who_may_change_it() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = themed("", dir.path()).await;
+    let args = json_decode(br#"{"type":"option"}"#).unwrap();
+    let entry = (
+        CustomizeKind::Setting,
+        "blogdescription",
+        &args,
+        [].as_slice(),
+    );
+    let theme = &site.running.as_ref().unwrap().theme;
+    theme.customize_add("hyscribe-theme", entry).unwrap();
+    let posted = [
+        ("blogname", text("A")),
+        ("blogdescription", text("B")),
+        (
+            "sidebars_widgets[wp_inactive_widgets]",
+            Value::Array(Vec::new()),
+        ),
+        (CREATED, Value::Array(Vec::new())),
+    ];
+    for (user, may) in [(1, true), (0, false)] {
+        let user = viewer(&site, user);
+        let front = front(&site, &user);
+        let values = posted.clone().map(|(id, value)| (id.to_string(), value));
+        let own = ("hyscribe-theme", values.to_vec());
+        let (prepared, _) = tokio::task::block_in_place(|| {
+            settings((&site, &front), &user, Handle::current(), own)
+        });
+        assert!(prepared.iter().all(|setting| setting.id != "active_theme"));
+        for (id, _) in &posted {
+            let named: Vec<_> = prepared.iter().filter(|given| given.id == *id).collect();
+            let [setting] = named[..] else {
+                panic!("{id}: {}", named.len());
+            };
+            // An option the theme does not own is not shown.
+            let shown = may && *id != "blogdescription";
+            assert_eq!(setting.allowed, shown, "{id}");
+            assert_eq!(setting.value.is_some(), may, "{id}");
+        }
+    }
+}
+
+/// The messages of a problem's code are told together, each code apart.
+#[test]
+fn a_value_s_problems_are_told_by_their_code() {
+    let problem = |code: &str, said: &str| (code.to_string(), said.to_string());
+    let chrome = Chrome {
+        validities: vec![
+            ("good".into(), Vec::new()),
+            (
+                "bad".into(),
+                vec![
+                    problem("one", "First."),
+                    problem("two", "Second."),
+                    problem("one", "Third."),
+                ],
+            ),
+        ],
+        ..Chrome::default()
+    };
+    let told =
+        String::from_utf8(hyscribe_phpser::json_encode(&validities(&chrome)).unwrap()).unwrap();
+    let said = r#"{"good":true,"bad":{"one":{"message":"First. Third.","data":null},"two":{"message":"Second.","data":null}}}"#;
+    assert_eq!(told, said);
 }

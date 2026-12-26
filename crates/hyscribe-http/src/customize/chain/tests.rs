@@ -446,5 +446,16 @@ fn a_setting_that_is_missing_or_not_ported_is_not_known() {
     };
     assert!(chain.find("blogname").known().is_some());
     assert!(chain.find("no_such_setting").known().is_none());
-    assert!(chain.find("widget_text[2]").known().is_none());
+    assert!(chain.find("nav_menu[0]").known().is_none());
+}
+
+/// A site that does not say otherwise signs nothing, lets no one post any
+/// HTML, and has made no post for a menu and added no image size.
+#[test]
+fn a_site_grants_nothing_unasked() {
+    let reads = Stub(true);
+    assert_eq!(reads.wp_hash(b"x"), None);
+    assert!(!reads.unfiltered_html());
+    assert!(!reads.created_post(1));
+    assert_eq!(reads.image_sizes(), hyscribe_render::IMAGE_SIZES);
 }

@@ -10,6 +10,9 @@ use hyscribe_render::head::json_hex_tag;
 
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 /// `output_widget_control_templates()`, its list of widgets left out.
 const TEMPLATES: &str = include_str!("customize/templates.html");
 /// The strings of `_wpCustomizeWidgetsSettings` that no site changes.

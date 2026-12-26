@@ -159,3 +159,9 @@ fn a_published_item_stays_published() {
     assert_eq!(status(r#"{"status":"publish"}"#), Some(json("\"publish\"")));
     assert_eq!(status(r#"{"status":"draft"}"#), Some(json("\"draft\"")));
 }
+
+/// A site that does not say otherwise has no classic theme.
+#[test]
+fn a_site_has_no_classic_theme_unasked() {
+    assert!(!Stub(true).classic_theme());
+}

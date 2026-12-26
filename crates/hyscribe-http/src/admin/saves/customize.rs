@@ -832,12 +832,6 @@ async fn publish<'a>(
                 Menus::Item(item) => publishing.item(write, &ctx, item, value).await?,
                 Menus::Created => {
                     for id in created(Some(&value)) {
-                        let kind = write.post(id).await?.map(|post| post.post_type);
-                        let kind = kind.unwrap_or_default();
-                        let ctx = Context {
-                            can_publish: caps.can_type("publish_posts", &kind),
-                            ..ctx.clone()
-                        };
                         changeset::publish_created(write, &ctx, id).await?;
                     }
                 }

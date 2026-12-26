@@ -153,6 +153,7 @@ impl WidgetsSite for Role {
         let classic = self.variant().starts_with("w84")
             || ["lnclassic", "lnhead", "lnoptions"].contains(&self.variant());
         match feature {
+            "customize-selective-refresh-widgets" => self.variant() == "w84xrefresh",
             "custom-background" => classic || headed,
             "custom-header" => headed,
             "widgets" => classic,

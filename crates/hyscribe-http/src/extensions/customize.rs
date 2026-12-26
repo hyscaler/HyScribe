@@ -225,7 +225,8 @@ impl Setting {
 
     /// `apply_filters( $hook, $value, ...$args )` over the extensions'
     /// filters with the setting's own callback of `role` among them at the
-    /// priority the constructor adds it at. A callback that does not answer
+    /// priority the constructor adds it at, after those of the same priority,
+    /// which attached as they loaded. A callback that does not answer
     /// gives `fault`.
     fn through(
         &self,
@@ -236,7 +237,7 @@ impl Setting {
     ) -> Value {
         let mut pending = self.callback(role);
         request.filtering(hook, value, args, &mut |at, value| {
-            if at.is_some_and(|priority| priority < PRIORITY) {
+            if at.is_some_and(|priority| priority <= PRIORITY) {
                 return value;
             }
             let Some(number) = pending.take() else {

@@ -233,7 +233,8 @@ fn register(_: Vec<Value>) -> Answer {
     customize::add(CustomizeKind::Setting, "hyscribe_plain", "{}", &[]).map_err(why)?;
     if options::get("ext_note").map_err(why)? == Some(Value::Text("typed".into())) {
         let typed = r#"{"type":"hyscribe","default":"typed"}"#;
-        customize::add(CustomizeKind::Setting, "hyscribe_typed", typed, &[]).map_err(why)?;
+        let sanitize = [("sanitize_callback", number(Cb::Sanitize))];
+        customize::add(CustomizeKind::Setting, "hyscribe_typed", typed, &sanitize).map_err(why)?;
     }
     // An option the manifest does not name is refused.
     let own = r#"{"type":"option","capability":"manage_options","default":null}"#;
@@ -396,6 +397,7 @@ impl Plugin for TestTheme {
         hooks::on_action("customize_register", Cb::Register, 10, 0).map_err(why)?;
         hooks::on_filter("customize_sanitize_hyscribe_text", Cb::Before, 5, 2).map_err(why)?;
         hooks::on_filter("customize_sanitize_hyscribe_text", Cb::After, 20, 2).map_err(why)?;
+        hooks::on_filter("customize_sanitize_hyscribe_typed", Cb::Before, 10, 2).map_err(why)?;
         hooks::on_filter("customize_validate_hyscribe_text", Cb::Notes, 20, 3).map_err(why)?;
         theme::templates(&[
             file("index.php", None, &[]),

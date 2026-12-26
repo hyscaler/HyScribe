@@ -108,7 +108,8 @@ impl<'a> Site<'a> {
     }
 
     /// `apply_filters( $hook, $value, ...$args )` over the extensions'
-    /// filters with `core`, where given, among them at priority 10.
+    /// filters with `core` among them at priority 10, after theirs of the same
+    /// priority: they attach as they load, before a setting is made.
     fn filtered(
         &self,
         hook: &str,
@@ -123,7 +124,7 @@ impl<'a> Site<'a> {
         }
         let mut pending = true;
         request.filtering(hook, value, args, &mut |at, value| {
-            if pending && at.is_none_or(|priority| priority >= PRIORITY) {
+            if pending && at.is_none_or(|priority| priority > PRIORITY) {
                 pending = false;
                 return core(value);
             }

@@ -1119,6 +1119,10 @@ impl Theme {
         }
         let theme = (site.option("template"), site.option("stylesheet"));
         let read = Mods::read(reads, (&theme.0, &theme.1)).ok()?;
+        // A failed read looks like a theme with no mods.
+        if reads.met_error() {
+            return None;
+        }
         kept(&mut lock(&self.0), Some(read))
     }
 

@@ -3680,6 +3680,26 @@ async fn mods_are_refused_where_they_cannot_be_read() {
         theme.read_from(&broken);
         let failed = theme.answer(&get).unwrap_err();
         assert!(failed.contains("missing_"), "{failed}");
+        // What that read answered is not kept: the mods are read again, and
+        // a write builds on them.
+        theme.read_from(&named);
+        let mods = ThemeCall::Get("get_theme_mods".into(), Vec::new());
+        assert_eq!(theme.answer(&mods), Ok(array(&[("a", Value::Int(1))])));
+        let theme = Theme::default();
+        theme.read_from(&broken);
+        let set = ThemeCall::SetMod("b".into(), Value::Int(2));
+        let unwritten: ModsWriter<'_> = &|_, _, _| panic!("nothing is written");
+        let failed = theme.write_mod(&set, unwritten).unwrap_err();
+        assert!(failed.contains("missing_"), "{failed}");
+        theme.read_from(&named);
+        let written = std::sync::Mutex::new(Vec::new());
+        let both: ModsWriter<'_> = &|_, _, mods| {
+            lock(&written).extend(mods.to_vec());
+            Ok(true)
+        };
+        assert_eq!(theme.write_mod(&set, both), Ok(Value::Bool(true)));
+        let kept = array(&[("a", Value::Int(1)), ("b", Value::Int(2))]);
+        assert_eq!(Value::Array(lock(&written).clone()), kept);
         let theme = Theme::default();
         theme.read_from(&legacy);
         assert_eq!(theme.answer(&get), Err(UNSERVED.into()));

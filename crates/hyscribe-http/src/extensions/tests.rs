@@ -3137,7 +3137,7 @@ async fn the_cron_publishes_an_extension_s_posts_as_php() {
         let types = cron.registrations(&mut write).await.types;
         let item = types.iter().find(|(name, _)| name == "ext_item");
         let why = match item {
-            Some((_, Err(err))) => err.to_string(),
+            Some((_, Err(err))) => format!("{err:?}"),
             _ => panic!("ext_item is taken"),
         };
         assert!(why.contains("a taxonomy with a default term"), "{why}");
@@ -4306,4 +4306,17 @@ async fn a_copy_is_read_for_the_person_of_a_page_alone() {
         assert!(context_get(&signed_in, "get_post", &[Value::Int(1)]).is_err());
     });
     asked.await.unwrap();
+}
+
+/// A page an extension inserts is one whatever its fields leave out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_inserted_as_a_page() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(false), Some(posting())).await;
+    let inserted = asked(&live, |live| {
+        let fields = hyscribe_phpser::json_decode(br#"{"post_title":"Shop"}"#).unwrap();
+        let id = live.insert_post(&fields, &NewPost::Page).unwrap();
+        live.post(id).unwrap().unwrap()
+    });
+    assert_eq!(inserted.await.post_type, "page");
 }

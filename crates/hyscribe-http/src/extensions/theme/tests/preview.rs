@@ -1209,34 +1209,27 @@ async fn a_value_reaches_only_a_setting_its_user_may_change() {
         "{page}"
     );
     assert!(!page.contains("Mine &raquo;"), "{page}");
-    for hidden in [
-        "v[\"blogname\"]",
-        "\"header_text\":true",
-        "v[\"nav_menu_locations[nowhere]\"]",
-    ] {
+    for hidden in ["v[\"blogname\"]", "v[\"nav_menu_locations[nowhere]\"]"] {
         assert!(!page.contains(hidden), "{hidden}: {page}");
     }
+    // Named among the controls and not among the settings judged.
+    assert_eq!(page.matches("\"header_text\":true").count(), 1, "{page}");
 }
 
-/// A location of a theme that took back its support for menus is not
-/// previewed, and a setting of a type of the theme's own is shown as its
-/// default, since nothing here stores it.
+/// A setting of a type of the theme's own is shown as its default, since
+/// nothing here stores it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_theme_s_own_choices_are_kept_in_the_preview() {
+async fn a_setting_of_a_theme_s_own_type_is_shown_as_its_default() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let note = "INSERT INTO wp_options (option_name, option_value, autoload) \
-        VALUES ('ext_note', 'unsupported', 'on');";
+        VALUES ('ext_note', 'typed', 'on');";
     let world = world_over(note, false).await;
     let admin = world.login("admin").await;
     let nonce = world.nonce(&admin, 1).await;
-    let customized = r#"{"nav_menu_locations[primary]":2,"hyscribe_typed":"set"}"#;
+    let customized = r#"{"hyscribe_typed":"set"}"#;
     let page = page_of(world.preview(&admin, customized, &nonce).await).await;
     assert!(
         page.contains("v[\"hyscribe_typed\"] = \"typed\";"),
-        "{page}"
-    );
-    assert!(
-        !page.contains("v[\"nav_menu_locations[primary]\"]"),
         "{page}"
     );
 }

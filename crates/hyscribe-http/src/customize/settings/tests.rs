@@ -54,6 +54,7 @@ impl Reads for Site {
             7 => ("image/png", "/up/a.png", 10),
             8 => ("video/mp4", "/up/a.mp4", 9 * 1024 * 1024),
             9 => ("video/ogg", "/up/a.ogv", 5),
+            10 => ("video/mp4", "/up/b.mp4", 8 * 1024 * 1024),
             _ => return None,
         };
         Some(Attachment {
@@ -486,7 +487,7 @@ fn a_format_is_filled_as_sprintf_fills_it() {
 /// gives it, no more and no fewer.
 #[test]
 fn each_setting_has_php_s_arguments() {
-    use Default::{Empty, Number, Support};
+    use super::Default::{Empty, Number, Support};
     let mods = "edit_theme_options";
     let feature = "custom-background";
     let named = |id: &'static str| Core {
@@ -595,4 +596,11 @@ fn each_setting_has_php_s_arguments() {
     css.validate = Validate::CustomCss;
     css.transport = Transport::PostMessage;
     assert_eq!(format!("{CUSTOM_CSS:?}"), format!("{css:?}"));
+}
+
+/// A header video of exactly 8 MB is not too large.
+#[test]
+fn a_header_video_may_be_8_mb() {
+    let video = setting("header_video").validate(&plain(), &Value::Int(10));
+    assert!(video.is_empty(), "{video:?}");
 }

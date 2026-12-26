@@ -8732,3 +8732,36 @@ async fn a_panicking_request_frees_the_site_its_page_held() {
     .await
     .unwrap();
 }
+
+/// The editor is given the stylesheets a theme's `add_editor_style()` named,
+/// each with its address on the site.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_is_given_the_theme_s_editor_styles() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, folder) = with_test_theme(&db, dir.path()).await;
+    std::fs::create_dir_all(folder.join("public")).unwrap();
+    std::fs::write(folder.join("public/own.css"), "p{color:red}").unwrap();
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, true).unwrap();
+    running.theme.support("editor-styles");
+    let named = ThemeCall::EditorStyle(vec!["own.css".into()]);
+    running.theme.answer(&named).unwrap();
+    let site = Site {
+        running: Some(running),
+        ..site
+    };
+    let styles = tokio::task::spawn_blocking(move || {
+        let login = crate::login::LoginReads::new(&site, tokio::runtime::Handle::current(), 0);
+        let admin = crate::admin::Admin::new(&login, &site, hyscribe_model::User::default());
+        hyscribe_admin::page::PageSite::extension_editor_styles(&admin)
+    });
+    let address = "http://127.0.0.1:8081/wp-content/themes/hyscribe-theme/own.css";
+    assert_eq!(
+        styles.await.unwrap(),
+        [(b"p{color:red}".to_vec(), address.to_string())]
+    );
+}

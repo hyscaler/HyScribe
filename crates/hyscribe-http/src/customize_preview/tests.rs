@@ -81,28 +81,51 @@ fn a_previewed_option_is_held_as_it_is_stored() {
     assert_eq!(kept(&Value::Int(3)), b"3");
 }
 
+/// What a visitor's preview of `site` reads.
+fn front(site: &Site) -> Front<'_> {
+    Front {
+        site,
+        running: None,
+        ctx: Context {
+            user: 0,
+            can_publish: false,
+            home: Vec::new(),
+            upload_host: Vec::new(),
+            unfiltered_html: false,
+            constants: site.constants,
+            now: 0,
+        },
+    }
+}
+
 /// The site answers what core's settings read of it: an option decoded, and
 /// the folders of the active theme.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_settings_read_the_site() {
     let site = crate::tests::oracle_site().await;
-    let ctx = Context {
-        user: 0,
-        can_publish: false,
-        home: Vec::new(),
-        upload_host: Vec::new(),
-        unfiltered_html: false,
-        constants: site.constants,
-        now: 0,
-    };
-    let front = Front {
-        site: &site,
-        running: None,
-        ctx,
-    };
+    let front = front(&site);
     use settings::Reads as _;
     assert_eq!(front.option("active_plugins"), Value::Array(Vec::new()));
     assert_eq!(front.option("show_on_front"), text("posts"));
     let theme = "http://127.0.0.1:8081/wp-content/themes/twentytwentyfive".to_string();
     assert_eq!(front.directory_uris(), (theme.clone(), theme));
+}
+
+/// A previewed item is the post its save would make, of the user previewing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_previewed_item_is_its_user_s_post() {
+    let site = crate::tests::oracle_site().await;
+    let front = front(&site);
+    let chain = chain::Site {
+        reads: &front,
+        running: None,
+        stylesheet: "",
+    };
+    let given = r#"{"title":"T","attr_title":"A","description":"D","position":4}"#;
+    let given = json_decode(given.as_bytes()).unwrap();
+    let previewed = menus::Previewed::new(&chain, &[("nav_menu_item[-3]".into(), given)], 7);
+    let post = &previewed.items[0].post;
+    assert_eq!((post.author, post.menu_order), (7, 4));
+    let texts = [&post.title, &post.excerpt, &post.content];
+    assert_eq!(texts, [b"T", b"A", b"D"]);
 }

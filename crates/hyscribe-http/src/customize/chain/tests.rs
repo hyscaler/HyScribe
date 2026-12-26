@@ -314,3 +314,24 @@ async fn a_final_answer_skips_the_filters() {
     let wrong = [problem("invalid_url", "Please enter a valid YouTube URL.")];
     assert_eq!(validated(video, "https://example.com/"), wrong);
 }
+
+/// A setting's callbacks are given its id after the value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_s_callbacks_are_told_its_id() {
+    use crate::extensions::theme::tests::{content_db, with_test_theme};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let running = crate::extensions::request(&site, true).unwrap();
+    let calls = crate::extensions::dispatch(&running);
+    hooks::within(Some(calls), async {
+        crate::extensions::customize_register();
+    })
+    .await;
+    let setting = running.theme.setting("hyscribe_text").unwrap();
+    let answered = setting.validate(&running.request, &text("named"));
+    assert_eq!(answered, ["Not hyscribe_text."]);
+}

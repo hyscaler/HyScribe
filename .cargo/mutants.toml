@@ -80,4 +80,7 @@ exclude_re = [
     "hyscribe-http/src/admin/saves\\.rs:.*replace Acting::added_image_sizes -> Vec<.*> with vec!\\[\\]",
     # hyscribe-http customize publish: `can_publish` is read of a pending post, which a menu item never is.
     "hyscribe-http/src/admin/saves/customize\\.rs:.*delete field can_publish from struct Context expression",
+    # hyscribe-http Publishing: a menu's or item's setting is never numbered 0 (`menus::find` leaves it out), so < and <= agree, as > and >= do.
+    "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace < with <= in Update::saved",
+    "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace > with >= in Publishing<'a>::(menu|item)",
 ]

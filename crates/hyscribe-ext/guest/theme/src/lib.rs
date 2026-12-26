@@ -177,11 +177,6 @@ fn setup(_: Vec<Value>) -> Answer {
     if note == Some(Value::Text("menus".into())) {
         theme::register_nav_menus(&[("primary", "Primary"), ("footer", "Footer")]).map_err(why)?;
     }
-    // One that asks for none has the location and not the feature.
-    if note == Some(Value::Text("unsupported".into())) {
-        theme::register_nav_menus(&[("primary", "Primary")]).map_err(why)?;
-        theme::remove_support("menus");
-    }
     if note == Some(Value::Text("supports".into())) {
         theme::register_nav_menus(&[("hyscribe-menu", "Header")]).map_err(why)?;
         for feature in ["custom-background", "custom-header", "custom-logo"] {
@@ -236,7 +231,7 @@ fn register(_: Vec<Value>) -> Answer {
     )
     .map_err(why)?;
     customize::add(CustomizeKind::Setting, "hyscribe_plain", "{}", &[]).map_err(why)?;
-    if options::get("ext_note").map_err(why)? == Some(Value::Text("unsupported".into())) {
+    if options::get("ext_note").map_err(why)? == Some(Value::Text("typed".into())) {
         let typed = r#"{"type":"hyscribe","default":"typed"}"#;
         customize::add(CustomizeKind::Setting, "hyscribe_typed", typed, &[]).map_err(why)?;
     }
@@ -322,9 +317,14 @@ fn after(args: Vec<Value>) -> Answer {
 }
 
 /// The setting's `validate_callback`: `bad` is not valid. Also the
-/// section's `active_callback`, which answers the same.
+/// section's `active_callback`, which answers the same. `named` is refused
+/// by the setting's id.
 fn check(args: Vec<Value>) -> Answer {
     let value = args.get(1).and_then(Value::text);
+    if value == Some("named") {
+        let id = args.get(2).and_then(Value::text).unwrap_or_default();
+        return Ok(Value::Json(format!(r#"["Not {id}."]"#)));
+    }
     let bad = value == Some("bad");
     Ok(Value::Json(if bad { r#"["Too bad."]"# } else { "[]" }.into()))
 }

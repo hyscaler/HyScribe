@@ -1656,7 +1656,7 @@ async fn a_theme_mod_with_no_name_is_left_out() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_menu_item_is_stored_as_the_user_who_saved_it() {
     let _saves = SAVES.lock().await;
-    let item = r#"{"type":"custom","title":"Theirs","url":"http://example.test/","description":"<b>k</b><script>x","nav_menu_term_id":0,"position":1}"#;
+    let item = r#"{"type":"custom","title":"Theirs","url":"http://example.test/","description":"<b>k</b><i onclick=x>i</i>","nav_menu_term_id":0,"position":1}"#;
     let data = format!(r#"{{"nav_menu_item[-1]":{{"value":{item},"user_id":{AUTHOR}}}}}"#);
     let held = format!(
         "{}UPDATE wp_posts SET post_content = '{data}' WHERE post_name = '{}';",
@@ -1671,5 +1671,5 @@ async fn a_menu_item_is_stored_as_the_user_who_saved_it() {
     let row = "SELECT post_author, post_content FROM wp_posts WHERE post_title = 'Theirs'";
     let (author, content): (u64, String) = sqlx::query_as(row).fetch_one(&mut conn).await.unwrap();
     assert_eq!(author, AUTHOR);
-    assert_eq!(content, "<b>k</b>x");
+    assert_eq!(content, "<b>k</b><i>i</i>");
 }

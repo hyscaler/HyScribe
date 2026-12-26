@@ -3050,9 +3050,13 @@ async fn the_extension_s_rest_routes_are_php_s() {
             // A namespace index lists the routes served only.
             assert_eq!(ours, php, "{what}");
         }
-        // A trap is counted: activated again, so the extension keeps running.
+        // A trap is counted, toward disabling the extension in the
+        // administrator's requests only: activated again, so it keeps running.
         if case.status == 500 {
-            assert!(folder.join(hyscribe_ext::faults::FILE).exists());
+            let counts = case.who == "administrator";
+            let kept = |name: &str| folder.join(name).exists();
+            assert_eq!(kept(hyscribe_ext::faults::FILE), counts, "{what}");
+            assert_eq!(kept(hyscribe_ext::faults::VISITORS), !counts, "{what}");
             crate::admin::media::tests::as_role(&config, "administrator").await;
             for action in ["deactivate", "activate"] {
                 let nonce = format!("{action}-plugin_{FILE}");

@@ -47,7 +47,7 @@ fn names_sides_and_counts_are_bounded() {
     assert_eq!(Refused::Name.why(), "an image size's name is 1 to 64 bytes");
     assert_eq!(
         Refused::Side.why(),
-        "an image size's width and height are at most 4096"
+        "an image size's width and height are at most 99999"
     );
     assert_eq!(Refused::Count.why(), "a site adds at most 32 image sizes");
 }

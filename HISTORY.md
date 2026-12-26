@@ -2,10 +2,22 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Block styles and open image sizes of classic themes
+
+- `register_block_style()` of a theme package reaches `wp/v2/block-types` and the block editor's script; a style that carries CSS is refused, as it is not served yet
+- A theme's image size may leave a side open with 9999, as WordPress's own themes do. A size is still never made larger than its image
+- The layouts and style variations of blocks in a classic theme's posts follow that theme's own global styles, compared with PHP
+
 ## 2026-12-27: Texts longer than a user's columns, and a post's attachment links
 
 - A new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut
 - The classic editor's save changes a post's attachment links in one pass
+## 2026-12-27: Block styles and open image sizes of classic themes
+
+- Fixed: a theme that gives 9999 for the height of an image size, as WordPress does to leave a side open, was refused the size. Each side may now be up to 99999 pixels; a size is still never made larger than its image, and at most 32 are added
+- A theme's `register_block_style()` is served: `wp/v2/block-types` and the block editor's script list its styles as PHP does, in place of the built in theme's, at most 256 a request. The block editor itself still answers 501 while a theme package is active, as `wp/v2/themes` describes only the built in themes. The name of a block is held to letters, digits, `/`, `-` and `_`, since PHP prints it as it is inside a script. A style that carries CSS (`inline_style`, `style_handle`, `style_data`) is refused
+- Fixed: the layouts of blocks in a classic theme's posts followed the global styles of the built in block theme, so a constrained group got the class `has-global-padding` and the columns another gap, and a wide separator got the class of a style's instance (`is-style-wide--1`). They follow the classic theme's own
+- The SDK's test host takes `theme::register_block_style()` as the running host does
 
 ## 2026-12-27: An extension ends with its page, and approvals with what was shown
 

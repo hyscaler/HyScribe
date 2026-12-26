@@ -10,8 +10,9 @@ use hyscribe_phpser::Value;
 /// The most sizes a site adds beyond core's.
 pub const MAX_ADDED: usize = 32;
 
-/// The longest side of an added size, in pixels.
-pub const MAX_SIDE: u32 = 4096;
+/// The longest side of an added size, in pixels: themes give 9999 or more for
+/// a side they leave open, and a size is never made larger than its image.
+pub const MAX_SIDE: u32 = 99_999;
 
 /// The longest name of an added size.
 pub const MAX_NAME: usize = 64;
@@ -45,7 +46,7 @@ impl Refused {
     pub fn why(self) -> &'static str {
         match self {
             Refused::Name => "an image size's name is 1 to 64 bytes",
-            Refused::Side => "an image size's width and height are at most 4096",
+            Refused::Side => "an image size's width and height are at most 99999",
             Refused::Count => "a site adds at most 32 image sizes",
         }
     }

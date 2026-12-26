@@ -18,11 +18,11 @@ impl Renderer<'_> {
     pub(crate) fn style_variation(&mut self, block: &Block) -> Option<Block> {
         let name = block.name.as_deref()?;
         let class = class_name(block)?;
-        let global = &self.context.theme.global;
+        let global = self.own_styles();
         let variation = global.style_variation(name, class)?;
         let instance = self.unique_id(&format!("{variation}--"));
         let instance = String::from_utf8_lossy(&instance).into_owned();
-        let global = &self.context.theme.global;
+        let global = self.own_styles();
         let css = global.style_variation_css(name, &variation, &instance);
         (!css.is_empty()).then(|| {
             self.assets.variations.push(css);

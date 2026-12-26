@@ -138,10 +138,7 @@ pub const NOT_SERVED: &str = "not served by this host yet";
 /// The calls the running host does not serve yet, by interface and function
 /// as the WIT names them, which a fresh [`Host`] refuses with [`NOT_SERVED`]
 /// as that host does.
-pub const UNSERVED: [&str; 2] = [
-    "theme-setup.register-block-style",
-    "theme-setup.register-block-pattern",
-];
+pub const UNSERVED: [&str; 1] = ["theme-setup.register-block-pattern"];
 
 /// An HTTP answer: status, headers and body.
 pub type Response = (u16, Vec<(String, Vec<u8>)>, Vec<u8>);

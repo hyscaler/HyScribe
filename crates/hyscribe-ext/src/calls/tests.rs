@@ -2560,14 +2560,14 @@ fn image_sizes_are_granted_and_bounded() {
         matches!(undecoded, Err(SdkError::Invalid(_))),
         "{undecoded:?}"
     );
-    let huge = add_image_size(state, size("huge", 4097));
+    let huge = add_image_size(state, size("huge", 100_000));
     assert_eq!(
         huge,
         Err(SdkError::Invalid(
-            "an image size's width and height are at most 4096".into()
+            "an image size's width and height are at most 99999".into()
         ))
     );
-    assert_eq!(add_image_size(state, size("ok", 4096)), Ok(()));
+    assert_eq!(add_image_size(state, size("ok", 99_999)), Ok(()));
     for n in 1..32 {
         assert_eq!(
             add_image_size(state, size(&format!("s{n}"), 1)),

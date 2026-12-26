@@ -11,6 +11,7 @@ use hyscribe_html::{Attribute, TagProcessor};
 use hyscribe_kses::{esc_html, esc_url};
 use hyscribe_model::hooks::{self, CoreFilter, apply_filters_among_with};
 use hyscribe_phpser::{Key, Value, is_empty_string, lookup, php_trim};
+use hyscribe_theme_json::GlobalStyles;
 
 use crate::bindings::{computed_attributes, replace_html};
 use crate::block_hooks::{Callback, apply_block_hooks_to_content};
@@ -277,6 +278,9 @@ pub(crate) struct Renderer<'a> {
     pub(crate) autop_restored: bool,
     /// The theme has no `theme.json`: a classic theme without one.
     pub(crate) without_theme_json: bool,
+    /// The classic theme's own global styles, which its layouts and block
+    /// styles follow.
+    pub(crate) classic_global: Option<&'a GlobalStyles>,
     /// The theme has a template for the attachment page, so the template
     /// loader took `prepend_attachment()` off `the_content`.
     pub(crate) attachment_template: bool,
@@ -375,6 +379,7 @@ impl<'a> Renderer<'a> {
             shortcode_bounds: None,
             autop_restored: false,
             without_theme_json: false,
+            classic_global: None,
             attachment_template: false,
             lightbox: false,
             gallery: None,
@@ -420,6 +425,12 @@ impl<'a> Renderer<'a> {
         }
         html.extend_from_slice(b"</div>");
         html
+    }
+
+    /// The global styles of the active theme: a classic one's own, else the
+    /// block theme's.
+    pub(crate) fn own_styles(&self) -> &GlobalStyles {
+        self.classic_global.unwrap_or(&self.context.theme.global)
     }
 
     /// `wp_unique_id( $prefix )`.
@@ -818,7 +829,7 @@ impl Renderer<'_> {
             first_chunk,
             disable_styles: self.context.site.theme_supports("disable-layout-styles"),
         };
-        let (html, rules) = render_layout(&layout_block, &self.context.theme.global, html);
+        let (html, rules) = render_layout(&layout_block, self.own_styles(), html);
         self.assets.rules.extend(rules);
         html
     }

@@ -30,6 +30,7 @@ use hyscribe_sqlcheck::clauses::{Clauses, Compare, JoinKind, Operand, Ref, Scala
 pub use dialect::Connection;
 use dialect::{Access, DatePart, Dialect};
 use record::{Index, Record};
+use write::Metadata;
 
 /// The engine's dialect: MySQL and MariaDB, the only one for now.
 type Engine = dialect::MySql;
@@ -439,6 +440,8 @@ pub struct Db {
     /// The `home` and `siteurl` the configuration sets (`WP_HOME`,
     /// `WP_SITEURL`), which `get_option()` gives instead of the stored ones.
     urls: Vec<(&'static str, String)>,
+    /// What one request keeps of its extensions' reads ([`Db::for_request`]).
+    kept: Option<Arc<kept::Kept>>,
 }
 
 impl Db {
@@ -454,6 +457,7 @@ impl Db {
             charset: config.charset.clone(),
             site: cache::Site::of(config),
             urls: Vec::new(),
+            kept: None,
         })
     }
 
@@ -480,6 +484,9 @@ impl Db {
     /// `unsecret`, from the object cache when it holds them.
     async fn read(&self, mut sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
         self.site.expand(&mut sql);
+        if self.kept.is_some() {
+            return self.fetch(sql, unsecret).await;
+        }
         let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
             return self.fetch(sql, unsecret).await;
         };
@@ -579,35 +586,24 @@ impl Db {
     /// `get_option()` finds them by name. One statement, so a write to the
     /// options table drops them with the rest.
     pub async fn autoload_options(&self) -> Result<Arc<cache::Options>, DbError> {
-        // WordPress 6.6 and later write on/auto/auto-on; older rows say yes.
-        let mut sql = Sql::new(
-            "SELECT option_name, option_value FROM {prefix}options \
-             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') OR option_name IN (''",
-        );
-        for name in READ_WHEN_OFF {
-            sql.push(", ?");
-            sql.bind(Bind::Text((*name).to_string()));
-        }
-        sql.push(")");
-        for prefix in READ_WHEN_OFF_PREFIXES {
-            sql.push(" OR option_name LIKE ?");
-            // `_` is a wildcard of LIKE.
-            sql.bind(Bind::Text(format!("{}%", prefix.replace('_', "\\_"))));
-        }
-        sql.push(" ORDER BY option_id");
-        let records = self.read(sql, true).await?;
-        self.site.alloptions(records, |records| {
-            let options = records.iter().map(|row| {
-                let mut c = Columns::new(row);
-                let option = (c.text("option_name"), c.bytes("option_value"));
-                c.finish(option)
-            });
-            options.collect()
-        })
+        let records = self.read(autoloaded(), true).await?;
+        self.site.alloptions(records, options)
+    }
+
+    /// [`Db::autoload_options`] from the database, whatever the cache holds.
+    async fn read_autoloaded(&self) -> Result<cache::Options, DbError> {
+        options(&self.fetch(autoloaded(), true).await?)
     }
 
     /// One post by ID, whatever its type and status.
     pub async fn post(&self, id: u64) -> Result<Option<Post>, DbError> {
+        match &self.kept {
+            Some(kept) => kept.post(self, id).await,
+            None => self.post_by_id(id).await,
+        }
+    }
+
+    async fn post_by_id(&self, id: u64) -> Result<Option<Post>, DbError> {
         let mut sql = select_posts(" FROM {prefix}posts WHERE ID = ?");
         sql.bind(Bind::Int(id));
         let row = self.optional(sql).await?;
@@ -821,6 +817,13 @@ impl Db {
 
     /// One option by name, autoloaded or not.
     pub async fn option(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
+        match &self.kept {
+            Some(kept) => kept.option(self, name).await,
+            None => self.option_by_name(name).await,
+        }
+    }
+
+    async fn option_by_name(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
         let sql =
             Sql::new("SELECT option_value FROM {prefix}options WHERE option_name = ? LIMIT 1");
         let row = sql.and(name).optional(self).await?;
@@ -838,6 +841,13 @@ impl Db {
         option: &str,
         timeout: &str,
     ) -> Result<write::OptionPair, DbError> {
+        match &self.kept {
+            Some(kept) => kept.pair(self, option, timeout).await,
+            None => self.read_pair(option, timeout).await,
+        }
+    }
+
+    async fn read_pair(&self, option: &str, timeout: &str) -> Result<write::OptionPair, DbError> {
         let rows = Sql::new(write::OPTION_PAIR)
             .and(option)
             .and(timeout)
@@ -1572,6 +1582,90 @@ impl Db {
         Ok(row.is_some())
     }
 
+    /// Whether a post other than `id` of `post_type` is named `name`, as
+    /// `wp_unique_post_slug()` checks its slug: among the children of
+    /// `parent`, attachments too, in a hierarchical type.
+    pub async fn post_slug_taken(
+        &self,
+        name: &str,
+        (id, post_type): (u64, &str),
+        parent: Option<u64>,
+    ) -> Result<bool, DbError> {
+        let mut sql =
+            Sql::new("SELECT ID FROM {prefix}posts WHERE post_name = ? AND ID != ? AND post_type ")
+                .and(name)
+                .and(id);
+        match parent {
+            Some(parent) => {
+                sql.push("IN (?, 'attachment') AND post_parent = ?");
+                sql.bind(Bind::Text(post_type.into()));
+                sql.bind(Bind::Int(parent));
+            }
+            None => {
+                sql.push("= ?");
+                sql.bind(Bind::Text(post_type.into()));
+            }
+        }
+        sql.push(" LIMIT 1");
+        Ok(sql.optional(self).await?.is_some())
+    }
+
+    /// `has_meta( $post_id )`: each entry's ID, key and value.
+    pub async fn post_meta_entries(
+        &self,
+        post_id: u64,
+    ) -> Result<Vec<(u64, Vec<u8>, Vec<u8>)>, DbError> {
+        let rows = Sql::new(
+            "SELECT meta_id, COALESCE(meta_key, '') AS name, COALESCE(meta_value, '') AS value \
+             FROM {prefix}postmeta WHERE post_id = ? ORDER BY meta_key, meta_id",
+        )
+        .and(post_id)
+        .all(self)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let entry = (
+                    c.integer::<u64>("meta_id"),
+                    c.bytes("name"),
+                    c.bytes("value"),
+                );
+                c.finish(entry)
+            })
+            .collect()
+    }
+
+    /// The keys `meta_form()` offers: the first 30 that start with no `_`.
+    pub async fn post_meta_keys(&self) -> Result<Vec<Vec<u8>>, DbError> {
+        let rows = Sql::new(
+            "SELECT DISTINCT meta_key FROM {prefix}postmeta WHERE meta_key NOT LIKE ? \
+             ORDER BY meta_key LIMIT 30",
+        )
+        .and("\\_%")
+        .all(self)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let key = c.bytes("meta_key");
+                c.finish(key)
+            })
+            .collect()
+    }
+
+    /// `to_ping` and `pinged` of the post `id`, none for one that is gone.
+    pub async fn post_pings(&self, id: u64) -> Result<Option<(Vec<u8>, Vec<u8>)>, DbError> {
+        let sql = Sql::new("SELECT to_ping, pinged FROM {prefix}posts WHERE ID = ?");
+        let row = sql.and(id).optional(self).await?;
+        row.as_ref()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let pings = (c.bytes("to_ping"), c.bytes("pinged"));
+                c.finish(pings)
+            })
+            .transpose()
+    }
+
     /// `get_pending_comments_num( $post_id )`.
     pub async fn pending_comments(&self, post_id: u64) -> Result<u64, DbError> {
         let sql = Sql::new(
@@ -2227,8 +2321,13 @@ impl Db {
         integer(&row, "found").map_err(db_error)
     }
 
-    /// `wp_get_archives()`'s periods of published posts, newest first.
-    pub async fn date_counts(&self, period: Period) -> Result<Vec<DateCount>, DbError> {
+    /// `wp_get_archives()`'s periods of the published posts of `post_type`,
+    /// newest first.
+    pub async fn date_counts(
+        &self,
+        post_type: &str,
+        period: Period,
+    ) -> Result<Vec<DateCount>, DbError> {
         let mut sql = Sql::new("SELECT ");
         let number = |sql: &mut Sql, part, date| {
             Engine::integer(sql, |sql| Engine::date_part(sql, part, date));
@@ -2259,8 +2358,9 @@ impl Db {
         }
         sql.push(
             ", COUNT(ID) AS posts FROM {prefix}posts \
-             WHERE post_type = 'post' AND post_status = 'publish' GROUP BY ",
+             WHERE post_type = ? AND post_status = 'publish' GROUP BY ",
         );
+        let mut sql = sql.and(post_type);
         sql.push(match period {
             Period::Year => "y ORDER BY y DESC",
             Period::Month => "y, m ORDER BY y DESC, m DESC",
@@ -3160,6 +3260,37 @@ fn ids_or_none(ids: &[u64]) -> impl Iterator<Item = Bind> + '_ {
     std::iter::once(0).chain(ids.iter().copied()).map(Bind::Int)
 }
 
+/// The statement of [`Db::autoload_options`].
+fn autoloaded() -> Sql {
+    // WordPress 6.6 and later write on/auto/auto-on; older rows say yes.
+    let mut sql = Sql::new(
+        "SELECT option_name, option_value FROM {prefix}options \
+         WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') OR option_name IN (''",
+    );
+    for name in READ_WHEN_OFF {
+        sql.push(", ?");
+        sql.bind(Bind::Text((*name).to_string()));
+    }
+    sql.push(")");
+    for prefix in READ_WHEN_OFF_PREFIXES {
+        sql.push(" OR option_name LIKE ?");
+        // `_` is a wildcard of LIKE.
+        sql.bind(Bind::Text(format!("{}%", prefix.replace('_', "\\_"))));
+    }
+    sql.push(" ORDER BY option_id");
+    sql
+}
+
+/// The options of [`autoloaded`]'s rows, by name.
+fn options(records: &[Record]) -> Result<cache::Options, DbError> {
+    let options = records.iter().map(|row| {
+        let mut c = Columns::new(row);
+        let option = (c.text("option_name"), c.bytes("option_value"));
+        c.finish(option)
+    });
+    options.collect()
+}
+
 /// `values` bound as a comma separated list, closing the parenthesis.
 fn list(sql: &mut Sql, values: impl Iterator<Item = Bind>) {
     for (i, value) in values.enumerate() {
@@ -3658,6 +3789,7 @@ mod core_index;
 pub mod delta;
 mod dialect;
 mod install;
+mod kept;
 mod open;
 mod people;
 mod record;

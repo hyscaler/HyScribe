@@ -5,7 +5,9 @@
 
 use hyscribe_kses::{esc_attr, esc_url};
 use hyscribe_model::{Comment, User};
-use hyscribe_phpser::{Key, Value, bin2hex, is_empty_string, isset, php_trim, rawurlencode};
+use hyscribe_phpser::{
+    Key, Value, absint, bin2hex, is_empty_string, isset, php_trim, rawurlencode,
+};
 use sha2::{Digest, Sha256};
 
 use super::avatar_hooks::{self, Spec, who_email, who_user};
@@ -120,18 +122,52 @@ pub(super) fn avatar(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     [format!("<div {wrapper}>").as_bytes(), &image, b"</div>"].concat()
 }
 
-/// `get_avatar( $user_id, $size, '', $alt, array( 'class' => $class,
-/// 'extra_attr' => $extra ) )` for a classic theme's template tag: empty
-/// where it returns `false`.
-pub(crate) fn user_tag_avatar(
+/// `get_avatar( $id_or_email, $size, $default, $alt, $args )` for a classic
+/// theme's template tag: a user by ID, or whoever an address or its hash is
+/// of. Empty where it returns `false`.
+pub(crate) fn tag_avatar(
     context: &Context<'_>,
-    id: u64,
-    size: i64,
-    (alt, class, extra): (&[u8], &str, &str),
+    who: &Value,
+    (size, default, alt): (i64, Value, &[u8]),
+    args: Vec<(Key, Value)>,
 ) -> Vec<u8> {
-    let user = context.site.user(id);
-    let subject = Subject::User(id.cast_signed(), user);
-    get_avatar(context, &subject, size, alt, class, extra)
+    let user = who
+        .is_numeric()
+        .then(|| context.site.user(absint(who)))
+        .flatten();
+    let (told, hash, name) = match (&user, who) {
+        (Some(user), _) => (who.clone(), email_hash(&user.email), user_name(user)),
+        (None, Value::String(address)) if !who.is_numeric() => {
+            let given = String::from_utf8_lossy(address);
+            let hashed = ["@sha256.gravatar.com", "@md5.gravatar.com"];
+            match given.split_once('@') {
+                Some((hash, _)) if hashed.iter().any(|host| given.contains(host)) => {
+                    (who.clone(), hash.to_owned(), address_name(address))
+                }
+                _ => (
+                    who_email(address),
+                    email_hash(address),
+                    address_name(address),
+                ),
+            }
+        }
+        _ => (who.clone(), String::new(), Vec::new()),
+    };
+    let spec = Spec {
+        option: &|name| context.site.option(name),
+        who: told,
+        hash: &hash,
+        name: &name,
+        has_avatars: true,
+        size,
+        default: "",
+        alt,
+        class: "",
+        extra: "",
+        loading: [None; 3],
+        force_default: false,
+    };
+    avatar_hooks::get_avatar_given(&spec, args, default, &context.loading)
 }
 
 fn link_to(url: &[u8], target: &[u8], label: Option<Vec<u8>>, image: &[u8]) -> Vec<u8> {
@@ -266,7 +302,7 @@ fn filtered(
     avatar_hooks::get_avatar(&Spec {
         option: &|name| site.option(name),
         who,
-        email: &email,
+        hash: &email_hash(&email),
         name: &name,
         has_avatars,
         size,
@@ -286,14 +322,14 @@ fn filtered(
 /// A spec for the admin's avatars: lazy, with no alternative text or class.
 fn admin_spec<'a>(
     option: &'a dyn Fn(&str) -> Option<Vec<u8>>,
-    who: (Value, &'a [u8], &'a [u8]),
+    who: (Value, &'a str, &'a [u8]),
     size: i64,
     default: &'a str,
 ) -> Spec<'a> {
     Spec {
         option,
         who: who.0,
-        email: who.1,
+        hash: who.1,
         name: who.2,
         has_avatars: true,
         size,
@@ -346,7 +382,8 @@ fn img(
 pub fn user_avatar(option: &dyn Fn(&str) -> Option<Vec<u8>>, user: &User, size: i64) -> Vec<u8> {
     let name = user_name(user);
     if avatar_hooks::attached() {
-        let who = (who_user(user.id), &user.email[..], &name[..]);
+        let hash = email_hash(&user.email);
+        let who = (who_user(user.id), hash.as_str(), &name[..]);
         return avatar_hooks::get_avatar(&admin_spec(option, who, size, ""));
     }
     if !shows_avatars(option) {
@@ -372,7 +409,8 @@ pub fn comment_avatar(
 ) -> Vec<u8> {
     if avatar_hooks::attached() {
         let who = user.map_or_else(|| who_email(email), |user| who_user(user.id));
-        let spec = admin_spec(option, (who, email, b""), size, "mystery");
+        let hash = email_hash(email);
+        let spec = admin_spec(option, (who, &hash, b""), size, "mystery");
         return avatar_hooks::get_avatar(&spec);
     }
     if !shows_avatars(option) {
@@ -405,29 +443,15 @@ pub fn default_avatar(
         "avatar_default" => Some(default.as_bytes().to_vec()),
         name => option(name),
     };
-    // Initials come from the address's name, its dots, underscores and
-    // hyphens read as spaces.
-    let name: Vec<u8> = email
-        .iter()
-        .position(|&b| b == b'@')
-        .and_then(|at| email.get(..at))
-        .unwrap_or_default()
-        .iter()
-        .map(|&b| {
-            if matches!(b, b'.' | b'_' | b'-') {
-                b' '
-            } else {
-                b
-            }
-        })
-        .collect();
+    let name = address_name(email);
     if avatar_hooks::attached() {
         // options-discussion.php filters `show_avatars` to true for these.
         let shown = |name: &str| match name {
             "show_avatars" => Some(b"1".to_vec()),
             name => option(name),
         };
-        let who = (who_email(email), email, &name[..]);
+        let hash = email_hash(email);
+        let who = (who_email(email), hash.as_str(), &name[..]);
         let spec = Spec {
             force_default: true,
             ..admin_spec(&shown, who, size, default)
@@ -443,6 +467,20 @@ pub fn default_avatar(
         "",
         "loading='lazy' decoding='async'",
     )
+}
+
+/// The name initials come from for an address: what is before its `@`, dots,
+/// underscores and hyphens read as spaces.
+fn address_name(address: &[u8]) -> Vec<u8> {
+    let end = address.iter().position(|&b| b == b'@').unwrap_or_default();
+    address
+        .iter()
+        .take(end)
+        .map(|&b| match b {
+            b'.' | b'_' | b'-' => b' ',
+            b => b,
+        })
+        .collect()
 }
 
 /// `get_avatar_url()` of `email`, initials from `name`.
@@ -474,7 +512,7 @@ pub fn comment_avatar_url(
     if avatar_hooks::attached() {
         return avatar_hooks::get_avatar_url(&Spec {
             has_avatars,
-            ..admin_spec(option, (who, email, &name), size, "")
+            ..admin_spec(option, (who, &email_hash(email), &name), size, "")
         });
     }
     if !has_avatars {
@@ -507,9 +545,10 @@ fn url_of(
     force: bool,
 ) -> Value {
     if avatar_hooks::attached() {
+        let hash = email_hash(email);
         let spec = Spec {
             force_default: force,
-            ..admin_spec(option, (who, email, name), size, "")
+            ..admin_spec(option, (who, &hash, name), size, "")
         };
         return avatar_hooks::get_avatar_url(&spec);
     }

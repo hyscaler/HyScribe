@@ -10,6 +10,8 @@
 # with the shop's catalog on (`ext_catalog`, the state `catalog`):
 # - crates/hyscribe-http/tests/golden/extension-reads.tsv:
 #   state<TAB>group<TAB>hex(body)
+#   Over db.sh's MySQL (HYSCRIBE_DB_ENGINE=mysql), extension-reads-mysql.tsv
+#   gets the lines that differ from it: posts of one date in another order.
 # The plugin is loaded as a must-use plugin, with cron off, for the run and
 # removed after; the content is deleted and the options table put back
 # after. Needs php.sh up over a fresh db.sh up, answering as
@@ -21,11 +23,15 @@ DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:${HYSCRIBE_PHP_PORT:-8081}}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/extension-reads.tsv"
+CLIENT=mariadb DUMP=mariadb-dump
+if [ "${HYSCRIBE_DB_ENGINE:-mariadb}" = mysql ]; then
+  MARIADB="$OUT" OUT="${OUT%.tsv}-mysql.tsv" CLIENT=mysql DUMP=mysqldump
+fi
 MU=/var/www/html/wp-content/mu-plugins
 TMP=$(mktemp)
 OPTIONS=$(mktemp)
-sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
-"$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only wordpress wp_options > "$OPTIONS"
+sql() { "$DOCKER" exec -i "$DB" "$CLIENT" -uroot -preference-only wordpress "$@"; }
+"$DOCKER" exec "$DB" "$DUMP" -uroot -preference-only wordpress wp_options > "$OPTIONS"
 cleanup() {
   sql <<'SQL'
 DELETE FROM wp_options WHERE option_name = 'category_children';
@@ -63,4 +69,8 @@ for group in taxonomies types; do
   curl -s -H 'Host: 127.0.0.1:8081' -o "$TMP" "$BASE/?ext_reads=$group"
   printf '%s\t%s\t%s\n' catalog "$group" "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
 done
+if [ -n "${MARIADB:-}" ]; then
+  grep -vxFf "$MARIADB" "$OUT" > "$TMP" || true
+  cat "$TMP" > "$OUT"
+fi
 wc -l "$OUT"

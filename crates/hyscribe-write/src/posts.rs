@@ -30,13 +30,15 @@ mod site;
 mod slug;
 pub(crate) mod trash;
 
-pub use autosave::{Revisioned, wp_create_post_autosave};
+pub use autosave::{Revisioned, wp_create_editor_autosave, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
 pub use fired::wp_post;
 pub use registered::{
-    PostType, Prepared, Removal, wp_insert_core_post_data, wp_insert_page_data,
-    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
+    PostType, Prepared, Removal, wp_autosave_registered_post, wp_insert_core_post_data,
+    wp_insert_page_data, wp_insert_post_data, wp_insert_registered_post, wp_remove_core_post,
+    wp_remove_registered_post, wp_update_core_post_data, wp_update_post_data,
 };
+pub use slug::unique_sample;
 pub(crate) use trash::delete_term_menu_items;
 pub use trash::{
     AttachmentDeleted, stick_post, unstick_post, wp_delete_attachment, wp_delete_post,
@@ -60,10 +62,23 @@ pub struct Context {
     /// `current_user_can( 'unfiltered_html' )`: `kses_init()` leaves the
     /// post's fields unfiltered for such a user.
     pub unfiltered_html: bool,
+    /// `is_admin()`: hs-admin's requests, `admin-ajax` among them.
+    pub is_admin: bool,
     /// The configuration's constants capability checks read.
     pub constants: Constants,
     /// `time()`.
     pub now: i64,
+}
+
+/// `get_post_field( 'guid', $post_id )` in the display context, which an
+/// update writes back: `is_admin()` strips its tags and passes it through
+/// kses too.
+fn kept_guid(ctx: &Context, guid: &[u8]) -> Vec<u8> {
+    if !ctx.is_admin {
+        return hyscribe_kses::esc_url(guid);
+    }
+    let url = hyscribe_kses::esc_url(&hyscribe_kses::wp_strip_all_tags(guid, false));
+    hyscribe_render::kses::wp_kses_data(&url)
 }
 
 /// `wp_insert_post()`'s `$postarr`, unslashed.
@@ -130,6 +145,9 @@ pub struct PostArgs {
     pub registered_terms: Vec<(Registered, Value)>,
     /// `meta_input`: meta values `update_post_meta()` writes, slashed.
     pub meta_input: Vec<(&'static str, Value)>,
+    /// `_thumbnail_id` of a type that has featured images: the image to set,
+    /// or 0 to remove the one it has.
+    pub thumbnail: Option<u64>,
     /// `guid`: a new attachment's URL; other posts' is their permalink.
     pub guid: Vec<u8>,
     /// `context`: an attachment's `_wp_attachment_context`, such as `custom-logo`.
@@ -364,7 +382,7 @@ pub async fn wp_update_post_quietly(
     registered: Option<&PostType>,
 ) -> Result<(u64, PostFields)> {
     if let Some(own) = registered
-        && !own.owns(write, id).await?
+        && !registered::is_of(write, id, own.name()).await?
     {
         return Err(Error::Refused("invalid_post"));
     }
@@ -425,6 +443,7 @@ async fn update_args(
         tax_input: Vec::new(),
         registered_terms: Vec::new(),
         meta_input: Vec::new(),
+        thumbnail: None,
         guid: Vec::new(),
         context: Vec::new(),
     };
@@ -492,7 +511,7 @@ pub async fn get_default_post_to_edit(
 }
 
 /// [`get_default_post_to_edit`] of a type an extension registered.
-async fn default_registered_post(
+pub async fn default_registered_post(
     write: &mut Write<'_>,
     ctx: &Context,
     post_type: &PostType,
@@ -691,15 +710,26 @@ pub async fn wp_restore_post_revision(
     write: &mut Write<'_>,
     ctx: &Context,
     revision_id: u64,
+    registered: Option<&PostType>,
 ) -> Result<u64> {
     let revision = existing(write, revision_id).await?;
     let (title, content, excerpt) = (revision.title, revision.content, revision.excerpt);
-    let id = wp_update_post(write, ctx, revision.parent, &|args| {
+    let change = |args: &mut PostArgs| {
         args.title.clone_from(&title);
         args.content.clone_from(&content);
         args.excerpt.clone_from(&excerpt);
-    })
-    .await?;
+    };
+    let id = match registered {
+        Some(kind) => {
+            let mut prepared =
+                wp_update_post_data(write, ctx, revision.parent, &change, kind).await?;
+            prepared.filter(write);
+            wp_insert_registered_post(write, ctx, prepared, &[])
+                .await?
+                .0
+        }
+        None => wp_update_post(write, ctx, revision.parent, &change).await?,
+    };
     let user = Value::Int(ctx.user.cast_signed());
     update_metadata(write, Meta::Post, id, "_edit_last", &user, &Value::Null).await?;
     // The `wp_restore_post_revision` action: wp_restore_post_revision_meta().
@@ -1030,7 +1060,7 @@ async fn prepare(
         menu_order: args.menu_order,
         mime_type: std::mem::take(&mut args.mime_type),
         guid: match &before {
-            Some(post) => hyscribe_kses::esc_url(&post.guid),
+            Some(post) => kept_guid(ctx, &post.guid),
             None => std::mem::take(&mut args.guid),
         },
     };
@@ -1121,10 +1151,20 @@ async fn store(
         };
         write.set_post_guid(id, &guid).await?;
     }
+    let any = Value::String(Vec::new());
+    match args.thumbnail {
+        Some(0) => {
+            delete_metadata(write, Meta::Post, id, "_thumbnail_id", &any, false).await?;
+        }
+        Some(image) => {
+            let image = Value::Int(image.cast_signed());
+            update_metadata(write, Meta::Post, id, "_thumbnail_id", &image, &any).await?;
+        }
+        None => {}
+    }
     if let Some(file) = &file {
         // update_attached_file()
         let file = Value::String(file.as_bytes().to_vec());
-        let any = Value::String(Vec::new());
         update_metadata(write, Meta::Post, id, "_wp_attached_file", &file, &any).await?;
         if !args.context.is_empty() {
             let context = Value::String(args.context.clone());
@@ -1162,7 +1202,6 @@ async fn store(
             }
         };
         let template = Value::String(stored);
-        let any = Value::String(Vec::new());
         update_metadata(write, Meta::Post, id, "_wp_page_template", &template, &any).await?;
     }
     let status = (fields.status.as_str(), previous.as_str());

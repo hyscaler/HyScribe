@@ -20,7 +20,7 @@ const PRIORITIES: [&str; 5] = ["high", "sorted", "core", "default", "low"];
 /// A meta box as the editor prints it: where it stands and what it holds.
 pub struct Placed {
     /// `side`, `normal` or `advanced`.
-    location: &'static str,
+    location: String,
     /// Its id.
     id: String,
     /// Its title, markup.
@@ -41,31 +41,38 @@ pub(crate) fn place(site: &dyn PostsSite, post: &Post) -> Vec<Placed> {
     if boxes.is_empty() {
         return Vec::new();
     }
-    let order = user_array(site, &format!("meta-box-order_{}", post.post_type));
+    arrange(site, &post.post_type, &mut boxes);
+    let closed = listed(site, &format!("closedpostboxes_{}", post.post_type));
+    boxes
+        .into_iter()
+        .map(|ext| Placed {
+            closed: closed.contains(&ext.id),
+            inside: site.extension_box(post, &ext.id).unwrap_or_default(),
+            location: ext.context,
+            id: ext.id,
+            title: ext.title,
+        })
+        .collect()
+}
+
+/// `do_meta_boxes()`'s order of `boxes` on the screen of `post_type`: by
+/// location and priority, those the user ordered in the `sorted` priority of
+/// their choice; a box in neither is not printed.
+pub(crate) fn arrange(site: &dyn PostsSite, post_type: &str, boxes: &mut Vec<ExtBox>) {
+    let order = user_array(site, &format!("meta-box-order_{post_type}"));
     for (context, ids) in order {
         let context = String::from_utf8_lossy(&context.to_php_string()).into_owned();
         for id in String::from_utf8_lossy(&ids.to_php_string()).split(',') {
-            sort_into(&mut boxes, id, &context);
+            sort_into(boxes, id, &context);
         }
     }
-    let closed = listed(site, &format!("closedpostboxes_{}", post.post_type));
-    let mut placed = Vec::new();
-    for location in LOCATIONS {
-        for priority in PRIORITIES {
-            let here = |b: &&ExtBox| b.context == location && b.priority == priority;
-            for ext in boxes.iter().filter(here) {
-                let inside = site.extension_box(post, &ext.id).unwrap_or_default();
-                placed.push(Placed {
-                    location,
-                    closed: closed.contains(&ext.id),
-                    id: ext.id.clone(),
-                    title: ext.title.clone(),
-                    inside,
-                });
-            }
-        }
-    }
-    placed
+    let place = |ext: &ExtBox| {
+        let location = LOCATIONS.iter().position(|name| *name == ext.context)?;
+        let priority = PRIORITIES.iter().position(|name| *name == ext.priority)?;
+        Some((location, priority))
+    };
+    boxes.retain(|ext| place(ext).is_some());
+    boxes.sort_by_key(place);
 }
 
 /// `add_meta_box( $id, null, null, $screen, $context, 'sorted' )`: the box

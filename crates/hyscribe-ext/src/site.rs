@@ -116,17 +116,18 @@ pub enum NewPost {
     Page,
     /// A post of a type the extension did not register, under
     /// `[capabilities] other_posts`, for the person acting.
-    Other(OtherPost),
+    Other(SavedPost),
 }
 
-/// A post of a type the extension did not register, as the person acting
-/// may write it: the host has checked what that person may do, and the
-/// save sanitizes as their own would.
+/// A post as its save writes it: of a type the extension did not register,
+/// as the person acting may write it (the host has checked what that person
+/// may do, and the save sanitizes as their own would), or an update of one
+/// of its own.
 #[derive(Clone, Debug, PartialEq)]
-pub struct OtherPost {
-    /// `post`, `page` or the type of another extension.
+pub struct SavedPost {
+    /// `post`, `page` or the type of an extension.
     pub post_type: String,
-    /// The type's shape where another extension registered it; none for
+    /// The type's shape where an extension registered it; none for
     /// `post` and `page`.
     pub registered: Option<OwnType>,
     /// Whether the person may publish posts of the type, as the save keeps
@@ -138,6 +139,9 @@ pub struct OtherPost {
     /// The terms of `tax_input`'s `post_tag` as a comma separated text,
     /// slashed; none for no list.
     pub tags: Option<Vec<u8>>,
+    /// The terms of the registering extension's taxonomies `tax_input`
+    /// gives that the person may assign.
+    pub terms: Vec<(OwnTaxonomy, Value)>,
 }
 
 /// A `terms` call, its taxonomy the extension's and its arguments checked:
@@ -753,12 +757,18 @@ pub trait Site: Send + Sync {
     /// `wp_insert_post( $postarr )` of `new`, its keys, values and grants
     /// checked: the post's ID.
     fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String>;
-    /// `wp_update_post( $postarr )` of a post of `own`, its keys, values and
-    /// grants checked: the post's ID.
-    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String>;
+    /// `wp_update_post( $postarr )` of a post of the type `post` names, its
+    /// keys, values and grants checked: the post's ID.
+    fn update_post(&self, postarr: &Value, post: &SavedPost) -> Result<u64, String>;
     /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post
-    /// `id` of `own`: false for no such post.
-    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String>;
+    /// `id` of the type `post_type`, `registered` where an extension
+    /// registered it: false for no such post.
+    fn remove_post(
+        &self,
+        id: u64,
+        of: (&str, Option<&OwnType>),
+        removal: Removal,
+    ) -> Result<bool, String>;
     /// `wp_untrash_post()` of the page `id`, to a draft: false for no such
     /// page.
     fn untrash_page(&self, id: u64) -> Result<bool, String>;
@@ -933,6 +943,9 @@ pub trait Site: Send + Sync {
     /// The file `name` of `folder` deleted if a plain file is there: whether
     /// one was.
     fn delete_public(&self, folder: &str, name: &str) -> Result<bool, Unkept>;
+    /// At most `limit` bytes from `offset` of the file `wp_handle_upload`
+    /// runs over: none outside that filter.
+    fn handled_contents(&self, offset: u64, limit: usize) -> Option<Vec<u8>>;
     /// `wp_handle_sideload()` of `bytes` as the file `name`, kept in `folder`
     /// of the uploads folder (one the manifest grants) as an upload is: the
     /// request's own bounds checked, no user's `unfiltered_html` or

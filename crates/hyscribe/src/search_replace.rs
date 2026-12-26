@@ -3,7 +3,8 @@
 //! `hyscribe search-replace`: the old address of a site replaced by its new
 //! one in the content, meta, options and links of the core tables, as
 //! `wp search-replace` does it (`hyscribe_phpser::Replacer`). It lists what
-//! it would change unless told to `--apply`, writes in transactions of
+//! it would change unless told to `--apply`, takes a plugin's table only
+//! where `--tables` names it, writes in transactions of
 //! [`BATCH`] rows, leaves `guid` alone unless asked and only ever runs
 //! from the command line, never from a request or an extension.
 
@@ -42,7 +43,6 @@ struct Found {
 /// what would, without `--apply`.
 pub(crate) fn run(config: &Config, args: &Args) -> Result<String, String> {
     let prefix = config.database.prefix.as_str();
-    let columns = selected(args, prefix)?;
     let replacer = Replacer::new(&args.old, &args.new)
         .filter(|_| args.old != args.new)
         .ok_or("the old and the new text must differ, and the old text cannot be empty")?;
@@ -58,9 +58,10 @@ pub(crate) fn run(config: &Config, args: &Args) -> Result<String, String> {
                 "shadow mode writes nothing: set MODE=primary to search and replace".into(),
             );
         };
+        let plugins = plugin_columns(&writer, args, prefix).await?;
         let mut found = Vec::new();
-        for column in columns {
-            let scanned = scan(&writer, column, &replacer, args.apply).await;
+        for column in selected(args, prefix, plugins)? {
+            let scanned = scan(&writer, &column, &replacer, args.apply).await;
             found.push((column, scanned.map_err(|err| stopped(err, args.apply))?));
         }
         Ok::<_, String>(found)
@@ -82,38 +83,73 @@ fn stopped(err: String, apply: bool) -> String {
     }
 }
 
-/// The columns the arguments name: every one of the core tables, but those
-/// of `--skip-columns` and `guid`, unless `--tables` limits them.
-fn selected(args: &Args, prefix: &str) -> Result<Vec<&'static SearchColumn>, String> {
-    let mut tables = Vec::new();
-    for name in &args.tables {
+/// The core table `name` is, with or without the prefix.
+fn core_table(name: &str, prefix: &str) -> Option<Table> {
+    let bare = name.strip_prefix(prefix).unwrap_or(name);
+    Table::named(&bare.to_ascii_lowercase())
+}
+
+/// The text columns of the tables `--tables` names that are not core ones.
+async fn plugin_columns(
+    writer: &Writer,
+    args: &Args,
+    prefix: &str,
+) -> Result<Vec<SearchColumn>, String> {
+    let mut columns = Vec::new();
+    let named = args.tables.iter();
+    for name in named.filter(|name| core_table(name, prefix).is_none()) {
         let bare = name.strip_prefix(prefix).unwrap_or(name);
-        let table = Table::named(bare).ok_or_else(|| {
-            format!("{name} is not a core table: only the core tables are searched")
-        })?;
-        tables.push(table);
-    }
-    for name in &args.skip_columns {
-        if !SEARCH_COLUMNS
+        if columns
             .iter()
-            .any(|column| column.column == name.as_str())
+            .any(|column: &SearchColumn| column.table == bare)
         {
-            let all: Vec<_> = SEARCH_COLUMNS.iter().map(|column| column.column).collect();
+            continue;
+        }
+        let mut write = writer.begin().await.map_err(|err| err.to_string())?;
+        let found = write.plugin_columns(bare).await;
+        columns.extend(found.map_err(|err| err.to_string())?);
+    }
+    Ok(columns)
+}
+
+/// The columns the arguments name: every one of the core tables, unless
+/// `--tables` limits them, and the `plugins`' ones, but those of
+/// `--skip-columns` and `guid`.
+fn selected(
+    args: &Args,
+    prefix: &str,
+    plugins: Vec<SearchColumn>,
+) -> Result<Vec<SearchColumn>, String> {
+    let named = |column: &SearchColumn| {
+        let tables = args.tables.iter();
+        let mut tables = tables.filter_map(|name| core_table(name, prefix));
+        args.tables.is_empty() || tables.any(|table| table.name() == column.table)
+    };
+    let core = SEARCH_COLUMNS.iter().filter(|column| named(column));
+    let mut columns: Vec<SearchColumn> = core.cloned().chain(plugins).collect();
+    for name in &args.skip_columns {
+        let mut known = SEARCH_COLUMNS.iter().chain(&columns);
+        if !known.any(|column| column.column == name.as_str()) {
+            let mut all: Vec<&str> = Vec::new();
+            for column in SEARCH_COLUMNS.iter().chain(&columns) {
+                if !all.contains(&column.column.as_ref()) {
+                    all.push(&column.column);
+                }
+            }
             return Err(format!(
                 "{name} is not a column that is searched: {}",
                 all.join(", ")
             ));
         }
     }
-    let wanted = |column: &&SearchColumn| {
-        (tables.is_empty() || tables.contains(&column.table))
-            && !args
-                .skip_columns
-                .iter()
-                .any(|skip| skip.as_str() == column.column)
-            && (args.include_guid || !column.identity)
-    };
-    Ok(SEARCH_COLUMNS.iter().filter(wanted).collect())
+    columns.retain(|column| {
+        let skipped = args
+            .skip_columns
+            .iter()
+            .any(|skip| column.column == skip.as_str());
+        !skipped && (args.include_guid || !column.identity)
+    });
+    Ok(columns)
 }
 
 /// Goes through `column` in transactions of [`BATCH`] rows, in the order of
@@ -158,7 +194,7 @@ async fn scan(
 }
 
 /// What the run found, column by column.
-fn report(prefix: &str, args: &Args, found: &[(&SearchColumn, Found)]) -> String {
+fn report(prefix: &str, args: &Args, found: &[(SearchColumn, Found)]) -> String {
     let mut text =
         String::from("This command makes no backup of the database: dump it before applying.\n");
     let mut total = (0, 0, 0);
@@ -169,7 +205,7 @@ fn report(prefix: &str, args: &Args, found: &[(&SearchColumn, Found)]) -> String
         if found.rows == 0 && found.skipped.is_empty() {
             continue;
         }
-        let table = column.table.name();
+        let table = &column.table;
         text.push_str(&format!(
             "{prefix}{table}.{}: {} rows, {} replacements\n",
             column.column, found.rows, found.replaced

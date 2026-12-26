@@ -66,7 +66,7 @@ impl RevisionArgs {
 }
 
 /// Whether `revision` is an autosave: `wp_is_post_autosave()`.
-fn is_autosave(revision: &Post) -> bool {
+pub fn is_autosave(revision: &Post) -> bool {
     let marker = format!("{}-autosave", revision.parent);
     revision
         .name
@@ -80,10 +80,6 @@ pub fn revision(site: &dyn PostsSite, query: &str, request: &Request) -> Option<
     let parsed = parse_str(query.as_bytes());
     let args = RevisionArgs::read(&|name| parsed.get_str(name).cloned())?;
     let back = || Some(Answer::Redirect("edit".into()));
-    // A restore that reaches the screen failed one of its checks.
-    if args.action == "restore" {
-        return back();
-    }
     let Some(revision) = site
         .post(args.revision)
         .filter(|r| r.post_type == "revision")
@@ -93,12 +89,25 @@ pub fn revision(site: &dyn PostsSite, query: &str, request: &Request) -> Option<
     let Some(post) = site.post(revision.parent) else {
         return back();
     };
-    if !site.can_post("read_post", &revision) || !site.can_post("edit_post", &post) {
+    // A restore that reaches the screen failed one of its checks, which do
+    // not ask to read the revision.
+    let restore = args.action == "restore";
+    let reads = restore || site.can_post("read_post", &revision);
+    if !reads || !site.can_post("edit_post", &post) {
         return back();
     }
-    // Other types' revisions may be turned off, which is not ported.
-    if !["post", "page"].contains(&post.post_type.as_str()) {
+    // Types but posts and pages are the extensions'.
+    let own = site.own_types();
+    let own = own.iter().find(|own| own.name == post.post_type);
+    if own.is_none() && !["post", "page"].contains(&post.post_type.as_str()) {
         return None;
+    }
+    if own.is_some_and(|own| !own.supports("revisions")) && !is_autosave(&revision) {
+        let list = format!("edit?post_type={}", post.post_type);
+        return Some(Answer::Redirect(list));
+    }
+    if restore {
+        return back();
     }
     let settings = prepare(site, &post, &revision, args.from)?;
     let link = String::from_utf8_lossy(&esc_url(edit_link(site, &post).as_bytes())).into_owned();
@@ -112,18 +121,17 @@ pub fn revision(site: &dyn PostsSite, query: &str, request: &Request) -> Option<
         draft_or_post_title(&post),
         TEMPLATES.replace("%disabled%", disabled)
     );
-    let parent = if post.post_type == "post" {
-        "edit.php"
-    } else {
-        "edit.php?post_type=page"
+    let parent = match post.post_type.as_str() {
+        "post" => "edit.php".to_string(),
+        name => format!("edit.php?post_type={name}"),
     };
     let page = Page {
         screen: Screen {
             pagenow: "revision.php",
             typenow: "",
             taxonomy: "",
-            parent_file: Some(parent),
-            submenu_file: Some(parent),
+            parent_file: Some(&parent),
+            submenu_file: Some(&parent),
             plugin_page: None,
         },
         id: "revision",

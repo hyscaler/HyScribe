@@ -288,6 +288,8 @@ pub(crate) struct Walked {
     pub(crate) sql: String,
     /// Whether it names a row scoped table.
     pub(crate) scoped: bool,
+    /// Whether it names a core table.
+    pub(crate) core: bool,
     /// Whether it locks rows it reads.
     pub(crate) locking: bool,
 }
@@ -334,6 +336,8 @@ pub(crate) fn walked(
     }
     let scoped = |table: &String| SCOPED_CORE.iter().any(|(name, _)| name == table);
     let scoped = walk.tables.iter().any(scoped);
+    let whole = |table: &String| WHOLE_CORE.iter().any(|(name, _)| name == table);
+    let core = scoped || walk.tables.iter().any(whole);
     need(
         !walk.json || !scoped,
         "a JSON function in a statement over a row scoped table",
@@ -350,6 +354,7 @@ pub(crate) fn walked(
             kind,
             sql,
             scoped,
+            core,
             locking: walk.locking,
         }),
     }

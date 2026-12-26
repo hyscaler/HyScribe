@@ -1763,6 +1763,45 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
     assert_eq!(media_handle_upload(state, "failed".into(), 0), Err(fault()));
 }
 
+/// A file being uploaded is read where the manifest asks, while its filter
+/// runs, 1 MiB a call and 64 MiB of a request.
+#[test]
+fn a_handled_file_is_read_within_its_bounds() {
+    let grants = |contents: bool| crate::Grants {
+        upload_contents: contents,
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(grants(false));
+    let flag = "reading the files people upload is not in the manifest's [uploads] contents";
+    let refused = read_handled(store.data(), (0, 1));
+    assert_eq!(refused, Err(SdkError::Denied(flag.into())));
+    let site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants(true), site.clone());
+    let state = store.data();
+    let outside = read_handled(state, (0, 1));
+    assert!(matches!(outside, Err(SdkError::Denied(why)) if why.contains("callback of")));
+    site.set_option("ext_handled", "67108865");
+    assert_eq!(
+        read_handled(state, (0, (1 << 20) + 1)),
+        Err(SdkError::Invalid("a read is at most 1 MiB".into()))
+    );
+    assert_eq!(read_handled(state, (67_108_862, 9)).unwrap().len(), 3);
+    assert_eq!(read_handled(state, (70_000_000, 9)), Ok(Vec::new()));
+    assert_eq!(
+        read_handled(state, (0, (1 << 20) - 3)).unwrap().len(),
+        (1 << 20) - 3
+    );
+    for _ in 1..64 {
+        assert_eq!(read_handled(state, (0, 1 << 20)).unwrap().len(), 1 << 20);
+    }
+    let over = "a request reads at most 64 MiB of files being uploaded";
+    assert_eq!(
+        read_handled(state, (0, 1)),
+        Err(SdkError::Invalid(over.into()))
+    );
+    assert_eq!(read_handled(state, (70_000_000, 1)), Ok(Vec::new()));
+}
+
 /// A sideload is for the folders and the flag the manifest names, a name of
 /// 1 to 255 bytes, and at most the bytes a request writes; what the site
 /// answers crosses as it is.
@@ -4473,6 +4512,7 @@ fn a_post_of_another_type_is_written_for_the_person() {
     invalid(r#"{"post_type":"post","tax_input":{"post_tag":[1]}}"#);
     invalid(r#"{"post_type":"post","tax_input":{"category":5}}"#);
     // Only the tags take a text, and a whole number above zero is an ID.
+    invalid(r#"{"post_type":"post","tax_input":{"category":"News"}}"#);
     invalid(r#"{"post_type":"post","tax_input":{"category":"5"}}"#);
     invalid(r#"{"post_type":"post","tax_input":{"post_tag":5}}"#);
     invalid(r#"{"post_type":"post","post_author":0}"#);
@@ -4512,7 +4552,7 @@ fn a_post_of_another_type_is_written_for_the_person() {
     );
     refused(r#"{"post_type":"post","post_author":4}"#, "author");
     let notes = test_site.logged();
-    assert!(notes.iter().any(|note| note.contains("OtherPost {")));
+    assert!(notes.iter().any(|note| note.contains("SavedPost {")));
     assert!(notes.iter().any(|note| note.contains("publish: true")));
     drop(request);
     assert_eq!(
@@ -4529,6 +4569,7 @@ fn the_custom_fields_of_an_editable_post_are_read() {
     let grants = crate::Grants {
         other_posts: strings(["post"]),
         post_writes: strings(["rest"]),
+        meta: strings(["named"]),
         ..crate::Grants::default()
     };
     let test_site = crate::tests::TestSite::new();
@@ -4557,6 +4598,15 @@ fn the_custom_fields_of_an_editable_post_are_read() {
         others::editable(state, 99),
         Err(SdkError::Failed(_))
     ));
+    // A key the manifest names asks nothing about the person.
+    let checks = || {
+        let notes = test_site.logged();
+        notes.iter().filter(|note| *note == "may edit").count()
+    };
+    let before = checks();
+    let named = get_meta(state, (ObjectKind::Post, 1, "named".into()));
+    assert_eq!((named, checks()), (Ok(Vec::new()), before));
+    assert_eq!((read(), checks()), (Ok(Vec::new()), before + 1));
     test_site.set_user(0);
     assert!(!shown(ObjectKind::Post, 1, "color"));
     assert!(matches!(read(), Err(SdkError::Denied(_))));
@@ -4573,23 +4623,41 @@ fn the_custom_fields_of_an_editable_post_are_read() {
 fn a_type_of_another_extension_is_found() {
     let loaded = crate::tests::load(&["ext"], crate::Limits::default()).unwrap();
     let request = loaded.request(&crate::tests::TestSite::new());
-    let resolved = request.0.resolved();
-    let statuses = || {
-        vec![crate::OwnStatus {
-            name: "on_hold".into(),
-            public: false,
-            searched: false,
-        }]
-    };
-    let find = |name| others::registered_in(&resolved, statuses(), name);
-    assert_eq!(find("post"), Ok(None));
-    assert_eq!(find("page"), Ok(None));
-    let found = find("ext_item").unwrap().unwrap();
+    let find = |name| others::type_of(&request.0, name);
+    for core in ["post", "page"] {
+        assert_eq!(find(core), Ok(None), "{core}");
+    }
+    let (found, assigned) = find("ext_item").unwrap().unwrap();
     assert_eq!(found.name, "ext_item");
     let kinds: Vec<&str> = found.taxonomies.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(kinds, ["ext_kind", "ext_cat", "ext_odd"]);
-    assert_eq!(found.statuses, statuses());
+    let assigned: Vec<_> = assigned
+        .iter()
+        .map(|(name, taxonomy)| (name.as_str(), taxonomy.is_ok()))
+        .collect();
+    assert_eq!(
+        assigned,
+        [("ext_kind", true), ("ext_cat", true), ("ext_odd", false)]
+    );
+    assert_eq!(found.statuses, request.0.statuses());
+    assert!(!found.statuses.is_empty());
     assert!(matches!(find("review"), Err(SdkError::Invalid(_))));
+}
+
+/// A taxonomy that an extension registered for a type of another's is the
+/// type's, but its terms are not assigned with the type's own.
+#[test]
+fn a_taxonomy_added_to_another_s_type_is_not_assigned_with_it() {
+    let limits = crate::Limits::default();
+    let mut loaded = crate::tests::load(&["ext", "second"], limits).unwrap();
+    let extensions = std::sync::Arc::get_mut(&mut loaded.extensions).unwrap();
+    let second = std::sync::Arc::get_mut(&mut extensions.list[1]).unwrap();
+    let types = &mut second.registered.post_types;
+    types.retain(|(name, _)| name != "ext_item");
+    let request = loaded.request(&crate::tests::TestSite::new());
+    let (found, assigned) = others::type_of(&request.0, "ext_item").unwrap().unwrap();
+    assert_eq!(found.taxonomies.len(), 3);
+    assert_eq!(assigned, []);
 }
 
 /// A post of another extension's type is written with that type's own
@@ -4618,7 +4686,13 @@ fn a_post_of_a_registered_type_is_written_for_the_person() {
     };
     let insert = |postarr: &str| {
         let postarr = json(postarr).unwrap();
-        others::insert_for(state, site.as_ref(), Some(own()), postarr, "product")
+        others::insert_for(
+            state,
+            site.as_ref(),
+            Some((own(), Vec::new())),
+            postarr,
+            "product",
+        )
     };
     test_site.set_caps(&["create_posts", "edit_posts"]);
     assert_eq!(insert(r#"{"post_type":"product","post_title":"A"}"#), Ok(7));
@@ -4649,6 +4723,250 @@ fn a_post_of_a_registered_type_is_written_for_the_person() {
     assert!(
         matches!(&in_action, Err(SdkError::Denied(why)) if why.contains("not in an action")),
         "{in_action:?}"
+    );
+}
+
+/// The terms of a post of another extension's type: of the taxonomies that
+/// extension registered for it, each named to be read and assigned, where
+/// the person may assign them.
+#[test]
+fn the_terms_of_another_extension_are_assigned_where_named() {
+    let taxonomy = |name: &str, args: &str| {
+        let taxonomy = crate::extension::Taxonomy {
+            name: name.into(),
+            object_types: vec!["product".into()],
+            args: json(args).unwrap(),
+        };
+        (name.to_string(), ported(&taxonomy, (&["product"], &[])))
+    };
+    let taxonomies = vec![
+        taxonomy("brand", r#"{"hierarchical":true}"#),
+        taxonomy("label", r#"{"capabilities":{"assign_terms":"label_it"}}"#),
+        taxonomy("odd", r#"{"default_term":"none"}"#),
+        taxonomy("unread", "{}"),
+        taxonomy("unnamed", "{}"),
+    ];
+    let grants = crate::Grants {
+        other_posts: strings(["product"]),
+        post_writes: strings(["rest"]),
+        read_taxonomies: strings(["brand", "label", "odd", "unnamed", "score"]),
+        assign_taxonomies: strings(["brand", "label", "odd", "unread", "score"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, site) = live_over(grants, test_site.clone());
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(2);
+    let insert = |tax_input: &str| {
+        let own = crate::OwnType {
+            name: "product".into(),
+            args: Value::Array(Vec::new()),
+            taxonomies: Vec::new(),
+            statuses: Vec::new(),
+        };
+        let postarr = json(&format!(
+            r#"{{"post_type":"product","tax_input":{tax_input}}}"#
+        ))
+        .unwrap();
+        let of = Some((own, taxonomies.clone()));
+        others::insert_for(store.data(), site.as_ref(), of, postarr, "product")
+    };
+    let sent = |tax_input: &str| {
+        assert_eq!(insert(tax_input), Ok(7), "{tax_input}");
+        let note = test_site.logged().pop().unwrap();
+        note.split(" terms: ").last().unwrap().to_string()
+    };
+    let note = sent(r#"{"brand":[3,0,4],"label":"a, b"}"#);
+    assert!(
+        note.contains("brand") && note.contains("hierarchical: true"),
+        "{note}"
+    );
+    assert!(
+        note.contains("Int(3)") && !note.contains("Int(0), Int(0)"),
+        "{note}"
+    );
+    assert!(
+        !note.contains("label"),
+        "not assignable by the person: {note}"
+    );
+    test_site.set_caps(&["label_it"]);
+    assert!(sent(r#"{"label":"a, b"}"#).contains("label"));
+    let refused = |tax_input: &str| insert(tax_input).unwrap_err();
+    for name in ["score", "none", "category"] {
+        let why = refused(&format!(r#"{{"{name}":[1]}}"#));
+        assert_eq!(
+            why,
+            SdkError::Invalid(format!("tax_input {name} is not served"))
+        );
+    }
+    for (name, list) in [("unread", "read"), ("unnamed", "assign")] {
+        let why = refused(&format!(r#"{{"{name}":[1]}}"#));
+        assert!(
+            matches!(&why, SdkError::Denied(why) if why.contains(&format!("[taxonomies] {list}"))),
+            "{name}: {why:?}"
+        );
+    }
+    assert!(matches!(refused(r#"{"odd":[1]}"#), SdkError::Failed(_)));
+    assert!(matches!(
+        refused(r#"{"brand":[[1]]}"#),
+        SdkError::Invalid(_)
+    ));
+    let list = |most: usize| format!(r#"{{"brand":[{}]}}"#, vec!["1"; most].join(","));
+    assert!(matches!(refused(&list(101)), SdkError::Invalid(why) if why.contains("at most 100")));
+    assert_eq!(insert(&list(100)), Ok(7));
+}
+
+/// A post of another type is changed for a signed in person in a request,
+/// only where its type is named to be changed and that person could change it.
+#[test]
+fn a_post_of_another_type_is_changed_for_the_person() {
+    let grants = |change: &[&str]| crate::Grants {
+        other_posts: strings(["post", "page", "secret"]),
+        change_posts: strings_of(change),
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants(&["post", "secret"]), test_site.clone());
+    let state = store.data();
+    let update = |postarr: &str| update_post(state, postarr);
+    let denied = |found: Result<u64, SdkError>, why: &str| {
+        assert!(
+            matches!(&found, Err(SdkError::Denied(said)) if said.contains(why)),
+            "{found:?}"
+        );
+    };
+    let title = r#"{"ID":1,"post_title":"T"}"#;
+    // In an action, and of a type that is not named, it is none of its own.
+    denied(update(title), "post type post is not in the manifest");
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(0);
+    denied(update(title), "no one is signed in");
+    assert!(matches!(
+        remove_post(state, 1, Removal::Trash),
+        Err(SdkError::Denied(_))
+    ));
+    test_site.set_user(2);
+    denied(
+        update(r#"{"ID":45,"post_title":"T"}"#),
+        "post type page is not in the manifest",
+    );
+    // What the person may not edit answers as no post does, even when
+    // `post_type` differs.
+    assert_eq!(update(title), Ok(0));
+    assert_eq!(update(r#"{"ID":1,"post_type":"page"}"#), Ok(0));
+    assert_eq!(remove_post(state, 1, Removal::Trash), Ok(false));
+    // The person's right was asked, and nothing was written.
+    assert!(test_site.logged().iter().all(|line| line == "may edit"));
+    test_site.set_caps(&["edit_post"]);
+    assert_eq!(update(title), Ok(70));
+    let note = test_site.logged().pop().unwrap();
+    assert!(
+        note.contains(r#"update {"ID":1,"post_title":"T"} as SavedPost"#),
+        "{note}"
+    );
+    assert!(note.contains("publish: false"), "{note}");
+    for lifted in [
+        r#""post_status":"publish""#,
+        r#""post_password":null"#,
+        r#""post_date":null"#,
+    ] {
+        denied(
+            update(&format!(r#"{{"ID":1,{lifted}}}"#)),
+            "may not publish",
+        );
+    }
+    assert!(matches!(
+        update(r#"{"ID":1,"post_type":"page"}"#),
+        Err(SdkError::Invalid(why)) if why.contains("the post's own")
+    ));
+    assert_eq!(
+        update(r#"{"ID":1,"post_type":"post","tax_input":{"category":[3]}}"#),
+        Ok(70)
+    );
+    assert!(
+        test_site
+            .logged()
+            .pop()
+            .unwrap()
+            .contains("category: Some([3])")
+    );
+    // A post in the trash is restored first.
+    test_site.set_option("ext_status", "trash");
+    assert!(matches!(update(title), Err(SdkError::Invalid(why)) if why.contains("in the trash")));
+    // The status a post has is not a change of it.
+    test_site.set_option("ext_status", "publish");
+    assert_eq!(update(r#"{"ID":1,"post_status":"publish"}"#), Ok(70));
+    test_site.set_option("ext_status", "odd");
+    assert_eq!(update(r#"{"ID":1,"post_status":"odd"}"#), Ok(70));
+    // They may edit it, so the refusal tells them nothing new.
+    let removed = remove_post(state, 1, Removal::Trash);
+    assert!(matches!(&removed, Err(SdkError::Denied(why)) if why.contains("may not delete")));
+    test_site.set_caps(&["delete_post"]);
+    for removal in [Removal::Trash, Removal::Untrash, Removal::Delete(true)] {
+        assert_eq!(remove_post(state, 1, removal), Ok(true));
+        assert_eq!(
+            test_site.logged().pop().unwrap(),
+            format!("{removal:?} 1 of post")
+        );
+    }
+    // A type no active extension registers is not a type to write.
+    assert!(matches!(
+        remove_post(state, 3, Removal::Trash),
+        Err(SdkError::Invalid(_))
+    ));
+    test_site.set_caps(&["edit_post"]);
+    assert!(matches!(update(r#"{"ID":3}"#), Err(SdkError::Invalid(_))));
+    // A page is restored for the person too, outside an activation.
+    let site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants(&["page"]), site.clone());
+    site.set_option("ext_serving", "rest");
+    site.set_user(2);
+    site.set_caps(&["delete_post"]);
+    assert_eq!(remove_post(store.data(), 45, Removal::Untrash), Ok(true));
+    assert_eq!(site.logged(), ["Untrash 45 of page"]);
+}
+
+/// The terms of a copy's source, of a type read for the person alone, are
+/// read where that person may edit it, and answer as for no post elsewhere.
+#[test]
+fn the_terms_of_a_source_are_read_for_who_may_edit_it() {
+    let grants = |other: &[&str]| crate::Grants {
+        other_posts: strings_of(other),
+        read_taxonomies: strings(["brand"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(grants(&["secret"]), test_site.clone());
+    let terms = |state: &State, id: i64| {
+        let args = vec![Value::Int(id), Value::String(b"brand".to_vec())];
+        context_get(state, "get_the_terms".into(), args)
+    };
+    let answered = |readable| Ok(Value::Array(vec![(Key::Int(0), Value::Bool(readable))]));
+    let none = Ok(Value::Bool(false));
+    let state = store.data();
+    test_site.set_caps(&["edit_post"]);
+    test_site.set_user(2);
+    assert_eq!(terms(state, 3), none, "in an action");
+    test_site.set_option("ext_serving", "admin");
+    assert_eq!(terms(state, 3), answered(true));
+    // A type read for anyone, and no post, are left to the site.
+    for id in [1, 0, 12] {
+        assert_eq!(terms(state, id), answered(false), "{id}");
+    }
+    assert_eq!(terms(state, 99), Err(failed(crate::tests::FAIL.into())));
+    test_site.set_caps(&[]);
+    assert_eq!(terms(state, 3), none, "a person who may not edit it");
+    test_site.set_caps(&["edit_post"]);
+    test_site.set_user(0);
+    assert_eq!(terms(state, 3), none, "a visitor");
+    let (store, _request, _site) = live_over(grants(&["page"]), test_site.clone());
+    assert_eq!(terms(store.data(), 3), answered(false), "not named");
+    let (store, _request, _site) = live_over(grants(&[]), test_site);
+    assert_eq!(
+        terms(store.data(), 99),
+        answered(false),
+        "no grant, no read"
     );
 }
 

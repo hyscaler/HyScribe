@@ -1076,10 +1076,19 @@ fn with_avatars(
     comment: Option<hyscribe_model::Comment>,
     run: impl FnOnce(&Context<'_>) -> Vec<u8>,
 ) -> String {
+    with_avatars_shown(b"1", comment, run)
+}
+
+/// [`with_avatars`] with `show_avatars` as given.
+fn with_avatars_shown(
+    shown: &[u8],
+    comment: Option<hyscribe_model::Comment>,
+    run: impl FnOnce(&Context<'_>) -> Vec<u8>,
+) -> String {
     let theme = twentytwentyfive();
     let site = Fixture {
         options: HashMap::from([
-            ("show_avatars".to_owned(), b"1".to_vec()),
+            ("show_avatars".to_owned(), shown.to_vec()),
             ("avatar_rating".to_owned(), b"G".to_vec()),
         ]),
         ..Fixture::default()
@@ -1491,14 +1500,38 @@ fn a_default_avatar_is_not_told_to_be_displayed() {
 /// A classic theme's tag prints the avatar and tells the callbacks its ID.
 #[test]
 fn a_theme_s_avatar_is_an_image_of_the_id_it_names() {
-    let look = (&b"Wapuu"[..], "face", "");
-    let run = || with_avatars(None, |context| user_tag_avatar(context, 99, 48, look));
+    let face = || {
+        vec![(
+            Key::String(b"class".to_vec()),
+            Value::String(b"face".to_vec()),
+        )]
+    };
+    let look = || (48, Value::String(Vec::new()), &b"Wapuu"[..]);
+    let run = || {
+        with_avatars(None, |context| {
+            tag_avatar(context, &Value::Int(99), look(), face())
+        })
+    };
     let plain = run();
     assert!(plain.starts_with("<img alt='Wapuu'"), "{plain}");
     assert!(plain.contains(" face' height='48' width='48'"), "{plain}");
     let (hooked, fired) = hyscribe_testkit::hooks::recorded(&[], run);
     assert_eq!(hooked, plain);
     assert_eq!(without_theme_json(fired)[0].2[0], Value::Int(99));
+}
+
+/// `force_display` prints a theme's avatar where the site shows none.
+#[test]
+fn a_theme_s_avatar_can_be_displayed_where_none_are() {
+    let tag = |force| {
+        with_avatars_shown(b"0", None, |context| {
+            let args = vec![(Key::String(b"force_display".to_vec()), Value::Bool(force))];
+            let look = (48, Value::String(Vec::new()), &b""[..]);
+            tag_avatar(context, &Value::Int(99), look, args)
+        })
+    };
+    assert_eq!(tag(false), "");
+    assert!(tag(true).starts_with("<img alt=''"));
 }
 
 /// The avatar block tells the callbacks the user ID it names as it is.

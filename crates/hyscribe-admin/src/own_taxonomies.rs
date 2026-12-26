@@ -32,6 +32,18 @@ pub struct TaxLabels {
     pub search_items: String,
     /// `parent_item`.
     pub parent_item: String,
+    /// `parent_item_colon`.
+    pub parent_item_colon: String,
+    /// `all_items`.
+    pub all_items: String,
+    /// `most_used`.
+    pub most_used: String,
+    /// `new_item_name`.
+    pub new_item_name: String,
+    /// `add_or_remove_items`.
+    pub add_or_remove_items: String,
+    /// `choose_from_most_used`.
+    pub choose_from_most_used: String,
     /// `name_field_description`.
     pub name_field_description: String,
     /// `slug_field_description`.
@@ -89,14 +101,24 @@ impl TaxLabels {
             .or_else(|| given(args, "label").map(|value| text(&value.to_php_string())));
         let custom_singular = label("singular_name").or_else(|| custom_name.clone());
         let pick = |key: &str, fallback: String| label(key).unwrap_or(fallback);
+        let custom_menu = label("menu_name").or_else(|| custom_name.clone());
         TaxLabels {
-            menu_name: label("menu_name")
-                .or_else(|| custom_name.clone())
-                .unwrap_or_else(|| name.into()),
+            all_items: label("all_items")
+                .or_else(|| custom_menu.clone())
+                .unwrap_or_else(|| format!("All {name}")),
+            menu_name: custom_menu.unwrap_or_else(|| name.into()),
             name: custom_name.unwrap_or_else(|| name.into()),
             singular_name: custom_singular.unwrap_or_else(|| singular.into()),
             search_items: pick("search_items", both("Search Tags", "Search Categories")),
             parent_item: pick("parent_item", both("", "Parent Category")),
+            parent_item_colon: pick("parent_item_colon", both("", "Parent Category:")),
+            most_used: pick("most_used", "Most Used".into()),
+            new_item_name: pick("new_item_name", format!("New {singular} Name")),
+            add_or_remove_items: pick("add_or_remove_items", both("Add or remove tags", "")),
+            choose_from_most_used: pick(
+                "choose_from_most_used",
+                both("Choose from the most used tags", ""),
+            ),
             name_field_description: pick("name_field_description", NAME_FIELD.into()),
             slug_field_description: pick("slug_field_description", SLUG_FIELD.into()),
             parent_field_description: pick("parent_field_description", both("", PARENT_FIELD)),

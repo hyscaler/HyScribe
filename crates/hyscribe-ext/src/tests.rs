@@ -476,7 +476,14 @@ impl Site for TestSite {
     fn post(&self, id: u64) -> Result<Option<Post>, String> {
         match id {
             99 => Err(FAIL.into()),
-            1 => Ok(Some(post(1, "post"))),
+            1 => Ok(Some(Post {
+                status: self
+                    .option("ext_status")
+                    .map_or_else(String::new, |status| {
+                        String::from_utf8(status.to_php_string()).unwrap()
+                    }),
+                ..post(1, "post")
+            })),
             3 => Ok(Some(post(3, "secret"))),
             7 | 70 | 71 => Ok(Some(post(id, "ext_item"))),
             45 => Ok(Some(post(45, "page"))),
@@ -537,6 +544,9 @@ impl Site for TestSite {
     /// `edit_posts` and any capabilities set by [`TestSite::set_caps`],
     /// and nothing while the option `ext_hooks` is `visitor`.
     fn user_can(&self, capability: &str, _: &[Value]) -> bool {
+        if capability == "edit_post" {
+            self.note("may edit".into());
+        }
         let manages = capability == "manage_options" && self.option("ext_manage").is_some();
         let held =
             capability == "edit_posts" || held(&self.caps).iter().any(|held| held == capability);
@@ -749,7 +759,8 @@ impl Site for TestSite {
         })
     }
 
-    /// A conditional tag answers whether it is `is_home`; a value its name
+    /// A conditional tag answers whether it is `is_home`, told which post
+    /// types the extension may read; a value its name
     /// and arguments, or for `get_the_excerpt` which post types it may read.
     fn context(
         &self,
@@ -763,12 +774,15 @@ impl Site for TestSite {
             }
             ContextCall::Conditional(name, _) => {
                 fails(name)?;
-                Value::Bool(name == "is_home" && !readable("post"))
+                Value::Bool(name == "is_home" && readable("post") && !readable("secret"))
             }
             ContextCall::Get(name, _) if name == "is_plugin_inactive" => Value::String(vec![0xff]),
             ContextCall::Get(name, _) if name == "get_post" => {
                 let password = self.option("ext_copied_password").unwrap_or_default();
                 Value::Array(vec![(Key::String("post_password".into()), password)])
+            }
+            ContextCall::Get(name, _) if name == "get_the_terms" => {
+                Value::Array(vec![(Key::Int(0), Value::Bool(readable("secret")))])
             }
             // A search asks for the types not left out of searches.
             ContextCall::Get(name, args)
@@ -1035,20 +1049,30 @@ impl Site for TestSite {
         Ok(true)
     }
 
-    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
+    fn update_post(&self, postarr: &Value, post: &SavedPost) -> Result<u64, String> {
         let title = postarr.get_str("post_title").map(Value::to_php_string);
         fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
         let postarr = String::from_utf8(hyscribe_phpser::json_encode(postarr).unwrap()).unwrap();
-        let kinds: Vec<_> = own.taxonomies.iter().map(|kind| &kind.name).collect();
-        self.note(format!("update {postarr} of {} {kinds:?}", own.name));
+        match &post.registered {
+            Some(own) => {
+                let kinds: Vec<_> = own.taxonomies.iter().map(|kind| &kind.name).collect();
+                self.note(format!("update {postarr} of {} {kinds:?}", own.name));
+            }
+            None => self.note(format!("update {postarr} as {post:?}")),
+        }
         Ok(70)
     }
 
-    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String> {
+    fn remove_post(
+        &self,
+        id: u64,
+        (name, _): (&str, Option<&OwnType>),
+        removal: Removal,
+    ) -> Result<bool, String> {
         if id == 71 {
             return Err(FAIL.into());
         }
-        self.note(format!("{removal:?} {id} of {}", own.name));
+        self.note(format!("{removal:?} {id} of {name}"));
         Ok(true)
     }
 
@@ -1082,7 +1106,9 @@ impl Site for TestSite {
     }
 
     fn uploaded(&self, tmp_name: &str) -> Option<Vec<u8>> {
-        (tmp_name == "hyscribe-upload-1").then(|| b"hello".to_vec())
+        let sized = tmp_name.strip_prefix("sized-").and_then(|n| n.parse().ok());
+        let sized = sized.map(|len| vec![b'a'; len]);
+        sized.or_else(|| (tmp_name == "hyscribe-upload-1").then(|| b"hello".to_vec()))
     }
 
     fn database(&self) -> Result<(String, String), String> {
@@ -1243,6 +1269,7 @@ impl Site for TestSite {
             rows: vec![vec![field("1"), field("Hello")], vec![field("2"), None]],
             rows_affected: 1,
             insert_id: 5,
+            took: Duration::from_millis(1),
         };
         let asked = self.option("ext_sql").map(|asked| asked.to_php_string());
         match asked.as_deref() {
@@ -1251,6 +1278,13 @@ impl Site for TestSite {
             Some(b"cut") => Err(sql::Unanswered::TimedOut),
             Some(b"fail") => Err(sql::Unanswered::Failed(FAIL.into())),
             Some(b"slow") => {
+                std::thread::sleep(Duration::from_millis(80));
+                Ok(sql::Answer {
+                    took: Duration::from_millis(80),
+                    ..answer
+                })
+            }
+            Some(b"far") => {
                 std::thread::sleep(Duration::from_millis(80));
                 Ok(answer)
             }
@@ -1404,6 +1438,11 @@ impl Site for TestSite {
 
     /// The call kept in the log; `denied.css` is refused, `failed.css`
     /// fails, `same.css` is already as it is.
+    fn handled_contents(&self, offset: u64, limit: usize) -> Option<Vec<u8>> {
+        let size = self.option("ext_handled")?.to_int() as u64;
+        Some(vec![b'a'; limit.min(size.saturating_sub(offset) as usize)])
+    }
+
     fn put_public(
         &self,
         (folder, name): (&str, &str),
@@ -3952,6 +3991,79 @@ fn memory_stops_at_its_limit() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A byte that is not UTF-8 skips no callback of a sensitive hook: it is
+/// handed the text as the database would store it, and what it leaves as it
+/// was keeps its bytes. Another hook's callback is not called.
+#[test]
+fn bytes_that_are_not_utf_8_skip_no_sensitive_hook() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "reviews");
+    let request = loaded.request(&site);
+    let comment = |kind: &str| {
+        let texts: [(&str, &[u8]); 3] = [
+            ("comment_author", b"An\xffn"),
+            ("comment_content", b"Good \xc3\xa9\xc3 one"),
+            ("comment_type", kind.as_bytes()),
+        ];
+        let entry =
+            |(name, text): (&str, &[u8])| (Key::String(name.into()), Value::String(text.to_vec()));
+        Value::Array(texts.map(entry).into())
+    };
+    let answer = request.filter("preprocess_comment", comment("comment"), &[]);
+    assert_eq!(answer, comment("review"));
+    assert_eq!(request.reports(), Vec::new());
+    let bad = Value::String(b"\xff".to_vec());
+    assert_eq!(request.filter("ext_echo", bad.clone(), &[]), bad);
+    let why = Fault::Value("an argument does not cross".into());
+    assert_eq!(request.reports()[0].fault, why);
+    Ok(())
+}
+
+/// What a request sends is never a fault of the extension that reads it: a
+/// form, a query or a file larger than its limits leave room for is an
+/// error, and a callback is not called with it.
+#[test]
+fn request_data_larger_than_the_extension_s_limits_is_no_fault() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    // JSON writes six bytes for each.
+    let sent = Value::Array(vec![(
+        Key::String("a".into()),
+        Value::String(vec![1; 3 << 20]),
+    )]);
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        get: sent.clone(),
+        post: sent.clone(),
+        request: sent.clone(),
+        files: sent.clone(),
+        ..Superglobals::default()
+    });
+    let refused = "Err(SdkError::Failed(\"the request's data is larger than the extension's \
+        [limits] allow\"))";
+    let answered = round(&request, "ext_superglobals");
+    assert_eq!(answered.matches(refused).count(), 4, "{answered}");
+    let length = |name: &str| request.filter("ext_grow", text(name), &[]);
+    assert_eq!(length("hyscribe-upload-1"), Value::Int(5));
+    assert_eq!(length("sized-4194304"), Value::Int(4 << 20));
+    assert_eq!(length("sized-4194305"), Value::Int(-1));
+    assert_eq!(length("other"), Value::Int(-1));
+    let full = Value::String(vec![b'a'; 4 << 20]);
+    assert_eq!(request.filter("ext_echo", full.clone(), &[]), full);
+    assert_eq!(request.reports(), Vec::new());
+    assert_eq!(request.filter("ext_echo", sent.clone(), &[]), sent);
+    let report = Report {
+        extension: "ext".into(),
+        hook: "ext_echo".into(),
+        callback: Some(callback("Echo")),
+        fault: Fault::Value("its arguments are larger than the extension's [limits] allow".into()),
+    };
+    assert_eq!(request.reports(), [report]);
+    assert_eq!(loaded.record(0), Some(Record::default()));
+    Ok(())
+}
+
 #[test]
 fn activates_and_deactivates_in_instances_of_their_own() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
@@ -4552,16 +4664,28 @@ fn posts_are_written_in_the_requests_the_grant_names() -> Result<(), Fault> {
         r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#,
         r#"Err(SdkError::Denied("the person acting may not create page posts"))"#,
     );
+    let untrashed = r#"Err(SdkError::Failed("a page is untrashed in activate and upgrade only"))"#;
+    let update = r#"Ok(70) Ok(0) Err(SdkError::Denied("post type post is not in the manifest"))"#;
     for kind in ["rest", "page", "admin"] {
         let (round, shop) = rounds(Some(kind));
-        assert_eq!(round.replace(page.1, page.0), action.0, "{kind}");
-        assert_eq!(shop.replace(page.1, page.0), action.1, "{kind}");
+        // Neither does post 1 or page 45, which nobody signed in may edit or
+        // delete, answer otherwise than a post that is not there.
+        let round = round
+            .replace(page.1, page.0)
+            .replacen("Ok(70) Ok(0) Ok(0)", update, 1);
+        assert_eq!(round, action.0, "{kind}");
+        let shop = shop.replace(page.1, page.0);
+        let shop = format!(
+            "{}{untrashed}",
+            shop.strip_suffix("Ok(false)").unwrap_or(&shop)
+        );
+        assert_eq!(shop, action.1, "{kind}");
     }
     let refused = rounds(Some("feed"));
     let denied =
         "posts are not written in a feed request: not in the manifest's [capabilities] post_writes";
     // Each write that reaches the grant is refused: posts, then terms.
-    assert_eq!(refused.0.matches(denied).count(), 12, "{}", refused.0);
+    assert_eq!(refused.0.matches(denied).count(), 13, "{}", refused.0);
     assert!(refused.1.matches(denied).count() >= 16, "{}", refused.1);
     Ok(())
 }

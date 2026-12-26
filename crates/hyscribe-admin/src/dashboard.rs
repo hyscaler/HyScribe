@@ -782,6 +782,13 @@ pub(crate) struct Widget {
     pub(crate) inside: String,
 }
 
+impl Widget {
+    /// The id and the title its Screen Options checkbox shows.
+    pub(crate) fn label(&self) -> (&str, &str) {
+        (&self.id, &self.title)
+    }
+}
+
 /// `wp_dashboard_setup()`'s widgets for the user, in registration order.
 fn widgets(site: &dyn DashboardSite, data: &Activity, request_uri: &str) -> Vec<Widget> {
     let mut widgets = Vec::new();
@@ -912,18 +919,17 @@ pub(crate) fn box_options(site: &dyn PageSite, labels: &str, columns: &str) -> S
 /// The screen options' checkbox of each of `boxes`, checked unless it is
 /// `hidden`.
 pub(crate) fn postbox_labels<'a>(
-    boxes: impl Iterator<Item = &'a Widget>,
+    boxes: impl Iterator<Item = (&'a str, &'a str)>,
     hidden: &[String],
 ) -> String {
     boxes
-        .map(|widget| {
-            let id = widget.id.as_str();
+        .map(|(id, title)| {
             let checked = if hidden.iter().any(|h| h == id) {
                 ""
             } else {
                 " checked='checked'"
             };
-            format!("<label for=\"{id}-hide\"><input class=\"hide-postbox-tog\" name=\"{id}-hide\" type=\"checkbox\" id=\"{id}-hide\" value=\"{id}\" {checked} />{}</label>", widget.title)
+            format!("<label for=\"{id}-hide\"><input class=\"hide-postbox-tog\" name=\"{id}-hide\" type=\"checkbox\" id=\"{id}-hide\" value=\"{id}\" {checked} />{title}</label>")
         })
         .collect()
 }
@@ -975,7 +981,7 @@ pub fn dashboard(site: &dyn DashboardSite, request: &Request) -> Option<String> 
     };
     let registered = widgets(site, &data, request.uri);
     // The screen options list the widgets before `do_meta_boxes()` sorts them.
-    let mut labels = postbox_labels(registered.iter(), &hidden);
+    let mut labels = postbox_labels(registered.iter().map(Widget::label), &hidden);
     let widgets = sorted(site, "meta-box-order_dashboard", registered);
     let content = format!(
         "\n<div class=\"wrap\">\n\t<h1>Dashboard</h1>\n\n\t{}\n\n{}\t<div id=\"dashboard-widgets-wrap\">\n\t{}</div><!-- dashboard-widgets-wrap -->\n\n</div><!-- wrap -->{TEMPLATES}",

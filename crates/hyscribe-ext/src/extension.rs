@@ -987,6 +987,7 @@ impl Extension {
             &self.clock,
         );
         store.data_mut().answers = (self.limits.db_rows(), self.limits.db_bytes());
+        store.data_mut().room = self.limits.room();
         store.data_mut().declared = self.declared.clone();
         store.data_mut().constants = self.constants.clone();
         store.data_mut().folder = self.folder.clone();

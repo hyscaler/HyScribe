@@ -1,0 +1,18 @@
+# jar	form: the person whose login cookies the request sends (- for a visitor)
+# and the fields posted, each `name=value` with ` & ` between them.
+author	id=8008
+author	id=8008 & status=publish
+editor	id=8009 & author=702
+contributor	id=8008
+author	op=update & id=8008 & title=A better shirt & product=1 & cats=8811 & tags=Blue, Striped
+author	op=update & id=8008 & product=1 & cats=8811,8812 & tags=
+contributor	op=update & id=8008 & title=No
+author	op=update & id=8009 & title=No
+author	op=update & id=8008 & status=draft
+author	op=update & id=8008 & status=publish
+author	op=trash & id=8008
+author	op=untrash & id=8008
+editor	op=trash & id=8009
+editor	op=delete & id=8009
+author	op=delete & id=8008
+author	op=delete & id=8008

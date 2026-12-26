@@ -68,6 +68,25 @@ async fn database_errors_end_every_step() {
     .await;
 }
 
+/// Every database call of a change of a post or a page can fail.
+#[tokio::test]
+async fn database_errors_end_every_core_step() {
+    crate::tests::fails_at_each_step(
+        async |_| (),
+        async |w, ()| {
+            let ctx = admin();
+            let change = |args: &mut PostArgs| args.content = b"B".to_vec();
+            let prepared = wp_update_core_post_data(w, &ctx, (1, "post"), &change).await?;
+            wp_insert_registered_post(w, &ctx, prepared, &[]).await?;
+            for removal in [Removal::Trash, Removal::Untrash, Removal::Delete(true)] {
+                wp_remove_core_post(w, &ctx, (1, "post"), removal).await?;
+            }
+            Ok(())
+        },
+    )
+    .await;
+}
+
 /// A type that supports revisions.
 const REVISIONED: &str = r#"{"supports":["title","editor","revisions"]}"#;
 
@@ -359,6 +378,74 @@ async fn pretty_links_follow_the_type_s_rewrite() {
         kept.await.unwrap().1.guid,
         b"http://127.0.0.1:8081/?ext_item=a"
     );
+}
+
+/// A post or a page is changed as the type it is, and a post of another
+/// type, or one that is not there, is not.
+#[tokio::test]
+async fn posts_and_pages_change_as_the_type_named() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let changed = rolled_back(async |w, ctx| {
+        let change = |args: &mut PostArgs| args.content = b"B".to_vec();
+        let prepared = wp_update_core_post_data(w, ctx, (1, "post"), &change).await?;
+        let (id, row) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let revisions = w.revision_ids(1).await?.len();
+        let mut answers = Vec::new();
+        for removal in [
+            Removal::Trash,
+            Removal::Trash,
+            Removal::Untrash,
+            Removal::Untrash,
+            Removal::Delete(false),
+        ] {
+            answers.push(wp_remove_core_post(w, ctx, (1, "post"), removal).await?);
+        }
+        // `wp_delete_post()` without force trashes a post first.
+        let status = w.post(1).await?.map(|post| post.status);
+        answers.push(wp_remove_core_post(w, ctx, (1, "post"), Removal::Delete(false)).await?);
+        let gone = w.post(1).await?.is_none();
+        Ok((id, row.content, revisions, answers, status, gone))
+    });
+    assert_eq!(
+        changed.await.unwrap(),
+        (
+            1,
+            b"B".to_vec(),
+            1,
+            vec![true, false, true, false, true, true],
+            Some("trash".into()),
+            true
+        )
+    );
+    let update = async |of: (u64, &'static str)| {
+        let ready = rolled_back(async |w, ctx| {
+            wp_update_core_post_data(w, ctx, of, &|_| ())
+                .await
+                .map(drop)
+        });
+        ready.await
+    };
+    let trash = async |of: (u64, &'static str)| {
+        rolled_back(async |w, ctx| wp_remove_core_post(w, ctx, of, Removal::Trash).await).await
+    };
+    update((2, "page")).await.unwrap();
+    let missing = update((999_999, "post")).await;
+    assert!(matches!(missing, Err(Error::Refused("invalid_post"))));
+    assert!(!trash((999_999, "post")).await.unwrap());
+    for of in [(1, "page"), (2, "post")] {
+        for refused in [update(of).await, trash(of).await.map(drop)] {
+            let other = matches!(refused, Err(Error::Refused("invalid_post_type")));
+            assert!(other, "{of:?}");
+        }
+    }
+    assert!(matches!(
+        update((1, "ext_item")).await,
+        Err(Error::Unported(_))
+    ));
+    assert!(matches!(
+        trash((1, "ext_item")).await,
+        Err(Error::Unported(_))
+    ));
 }
 
 /// An extension's post is updated, trashed and deleted as its own type
@@ -713,4 +800,49 @@ async fn a_new_post_of_the_type_is_its_auto_draft() {
     });
     let expected = ("ext_item".to_string(), "auto-draft".to_string());
     assert_eq!(made.await.unwrap(), Some(expected));
+}
+
+/// `post-new.php` of an extension's type edits a new auto-draft of it, as
+/// `get_default_post_to_edit()` inserts it.
+#[tokio::test]
+async fn a_new_post_of_an_extension_s_type_is_an_auto_draft() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind = PostType::registered("ext_item", &args(REVISIONED)).unwrap();
+    let kind = kind.with_core_statuses();
+    let post = rolled_back(async |w, ctx| {
+        let edited = crate::posts::Edited::NewOf(&kind);
+        let (id, _) = crate::posts::block_editor_view(w, ctx, edited, None).await?;
+        Ok(w.post(id).await?)
+    });
+    let post = post.await.unwrap().unwrap();
+    assert_eq!(
+        (&*post.post_type, &*post.status, &*post.title),
+        ("ext_item", "auto-draft", &b"Auto Draft"[..])
+    );
+}
+
+/// An autosave of a post in place is stored, and makes no revision.
+#[tokio::test]
+async fn an_autosaved_registered_post_makes_no_revision() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind =
+        PostType::registered("ext_kept", &args(r#"{"supports":["title","revisions"]}"#)).unwrap();
+    let (autosaved, updated) = rolled_back(async |w, ctx| {
+        let mut draft = item("draft", b"First");
+        draft.post_type = "ext_kept".into();
+        let prepared = wp_insert_post_data(w, ctx, draft, &kind).await?;
+        let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let title = |title: &'static [u8]| move |args: &mut PostArgs| args.title = title.to_vec();
+        let prepared = wp_update_post_data(w, ctx, id, &title(b"Second"), &kind).await?;
+        wp_autosave_registered_post(w, ctx, prepared).await?;
+        let stored = w.post(id).await?.unwrap().title;
+        let autosaved = (stored, w.revision_ids(id).await?.len());
+        let prepared = wp_update_post_data(w, ctx, id, &title(b"Third"), &kind).await?;
+        wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        Ok((autosaved, w.revision_ids(id).await?.len()))
+    })
+    .await
+    .unwrap();
+    assert_eq!(autosaved, (b"Second".to_vec(), 0));
+    assert_eq!(updated, 1);
 }

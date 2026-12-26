@@ -15,7 +15,7 @@ fn json(raw: &str) -> Value {
     json_decode(raw.as_bytes()).unwrap()
 }
 
-fn post_type(name: &str, args: &str) -> Registered {
+pub(super) fn post_type(name: &str, args: &str) -> Registered {
     Registered::PostType {
         name: name.into(),
         args: json(args),
@@ -1406,7 +1406,7 @@ fn own_types_answer_as_php() {
 
 /// The default install with `reference/rest/own-posts.sql`, the
 /// administrator holding `caps` as well.
-fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracle {
+pub(super) fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracle {
     let mut content =
         content::default_install_with(include_str!("../../../../reference/rest/own-posts.sql"));
     let caps = std::iter::once("administrator")
@@ -1424,6 +1424,20 @@ fn posts_site(registered: Vec<Registered>, caps: &[&str], pretty: bool) -> Oracl
         metas: own_meta(),
         ..Oracle::over(Box::leak(Box::new(content)), pretty)
     }
+}
+
+/// Gives the thread's front end the post types of `registered`.
+fn front_end_reads(registered: &[Registered]) {
+    let types: Vec<_> = registered
+        .iter()
+        .filter_map(|item| match item {
+            Registered::PostType { name, args } => {
+                Some(hyscribe_render::types::PostType::registered(name, args))
+            }
+            Registered::Taxonomy { .. } => None,
+        })
+        .collect();
+    super::site::OWN_TYPES.set(Box::leak(types.into_boxed_slice()));
 }
 
 /// The post meta of `reference/rest/own-posts.php`.
@@ -1578,16 +1592,7 @@ fn own_posts_answer_as_php() {
     ];
     let over = |pretty| posts_site(registered.clone(), &caps, pretty);
     let sites = (over(false), over(true));
-    let types: Vec<hyscribe_render::types::PostType> = registered
-        .iter()
-        .filter_map(|item| match item {
-            Registered::PostType { name, args } => {
-                Some(hyscribe_render::types::PostType::registered(name, args))
-            }
-            Registered::Taxonomy { .. } => None,
-        })
-        .collect();
-    super::site::OWN_TYPES.set(Box::leak(types.into_boxed_slice()));
+    front_end_reads(&registered);
     let taxonomies: Vec<hyscribe_render::types::Taxonomy> = registered
         .iter()
         .filter_map(|item| match item {
@@ -1799,6 +1804,50 @@ fn a_taxonomy_is_served_where_it_is_registered() {
     assert_eq!(status(&none, "zones"), 404);
 }
 
+/// A taxonomy under another namespace is not served on `wp/v2`, and one on a
+/// route core serves leaves core's terms there.
+#[test]
+fn a_taxonomy_takes_no_route_of_another() {
+    let zone = |given: &str| {
+        let args = format!(r#"{{"public":true,"show_in_rest":true,{given}}}"#);
+        posts_site(vec![taxonomy("ext_zone", &["post"], &args)], &[], false)
+    };
+    let shop = zone(r#""rest_namespace":"shop/v1","rest_base":"zones""#);
+    let (status, _) = get(&shop, "visitor", "/?rest_route=/wp/v2/zones");
+    assert_eq!(status, 404);
+    let categories = zone(r#""rest_base":"categories""#);
+    let (status, body) = get(&categories, "visitor", "/?rest_route=/wp/v2/categories/1");
+    assert_eq!(status, 200);
+    assert_eq!(body.get_str("taxonomy"), Some(&text("category")));
+}
+
+/// A visitor reads the terms of a published post only where its own type is
+/// viewable, whatever the site's other types are.
+#[test]
+fn the_terms_of_a_hidden_type_s_post_are_not_a_visitor_s() {
+    let status = |public: bool| {
+        let ticket = format!(
+            r#"{{"public":{public},"show_in_rest":true,"map_meta_cap":true,"supports":["title"]}}"#
+        );
+        let mut registered = vec![
+            taxonomy(
+                "ext_zone",
+                &["ext_ticket"],
+                r#"{"public":true,"show_in_rest":true,"rest_base":"zones"}"#,
+            ),
+            post_type("ext_ticket", &ticket),
+        ];
+        if !public {
+            registered.push(post_type("ext_lease", r#"{"public":true}"#));
+        }
+        front_end_reads(&registered);
+        let site = posts_site(registered, &[], false);
+        get(&site, "visitor", "/?rest_route=/wp/v2/zones&post=9801").0
+    };
+    assert_eq!(status(true), 200);
+    assert_eq!(status(false), 401);
+}
+
 /// A type under another namespace is not served on `wp/v2`.
 #[test]
 fn a_type_of_another_namespace_is_not_on_wp_v2() {
@@ -1896,11 +1945,11 @@ fn own_entities_and_templates_follow_catalog() {
         ),
         post_type(
             "ext_private",
-            r#"{"public":false,"show_in_rest":true,"supports":["title"]}"#,
+            r#"{"public":false,"show_in_rest":true,"hierarchical":true,"supports":["title"]}"#,
         ),
         post_type(
             "ext_notes",
-            r#"{"public":true,"show_in_rest":true,"supports":{"editor":{"notes":true}}}"#,
+            r#"{"public":true,"show_in_rest":true,"supports":{"editor":{"notes":true},"page-attributes":true}}"#,
         ),
         post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#),
     ];
@@ -2016,6 +2065,10 @@ fn own_entities_and_templates_follow_catalog() {
 
     let notes_fields = ids("administrator", "entity-fields", "ext_notes", "fields");
     assert!(notes_fields.contains(&"notesCount".into()));
+
+    // A parent takes both a hierarchical type and `page-attributes`.
+    assert!(!private_fields.contains(&"parent".into()));
+    assert!(!notes_fields.contains(&"parent".into()));
 
     // Templates lookup: a user with only `edit_tickets` passes `can_edit_any`,
     // and the hierarchy resolves `single-<ext>` and `single-<ext>-<post>` to `single`.

@@ -34,6 +34,18 @@ pub(crate) fn install(plugins: &Path) -> std::path::PathBuf {
     folder
 }
 
+/// An update of a post of the extension's own type `own`.
+fn saved(own: &OwnType) -> SavedPost {
+    SavedPost {
+        post_type: own.name.clone(),
+        registered: Some(own.clone()),
+        publish: true,
+        category: None,
+        tags: None,
+        terms: Vec::new(),
+    }
+}
+
 /// The page `found`'s `ext_shop_page` item is approved for, as the
 /// Permissions screen binds the page its option holds.
 pub(crate) fn approve_page(found: &hyscribe_ext::installed::Installed, page: u64) {
@@ -417,14 +429,14 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         let terms = term_writes(&online, id);
         let change = json(&format!(r#"{{"ID":{id},"post_title":"C"}}"#));
         let edits = [
-            online.update_post(&change, &own).map(|_| true),
+            online.update_post(&change, &saved(&own)).map(|_| true),
             online
-                .update_post(&json(r#"{"ID":999999}"#), &own)
+                .update_post(&json(r#"{"ID":999999}"#), &saved(&own))
                 .map(|_| true),
-            online.remove_post(id, &own, Removal::Trash),
-            online.remove_post(id, &own, Removal::Untrash),
-            online.remove_post(id, &own, Removal::Delete(true)),
-            online.remove_post(id, &own, Removal::Trash),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Trash),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Untrash),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Delete(true)),
+            online.remove_post(id, ("ext_item", Some(&own)), Removal::Trash),
             online.untrash_page(999_999),
         ];
         let options = [
@@ -644,22 +656,81 @@ async fn a_request_writes_its_posts_as_its_user() {
     viewer.set(1, Arc::new(|_: &str, _: &[Value]| true));
     assert_eq!(asked(&page, |live| live.serving()).await, Some("rest"));
     let change = json(&format!(r#"{{"ID":{id},"post_title":"B"}}"#));
+    // The admin has two more filters of a GUID.
+    let (again, of) = (change.clone(), saved(&own));
+    let updated = asked(&screen, move |live| live.update_post(&again, &of)).await;
+    assert_eq!(updated, Ok(id));
+    let guid = site.db.post(id).await.unwrap().unwrap().guid;
+    let guid = String::from_utf8(guid).unwrap();
+    assert!(guid.contains("&#38;p="), "{guid}");
     let edits = asked(&page, {
         let own = own.clone();
         move |live| {
             (
-                live.update_post(&change, &own),
-                live.remove_post(id, &own, Removal::Trash),
-                live.remove_post(id, &own, Removal::Delete(true)),
+                live.update_post(&change, &saved(&own)),
+                live.remove_post(id, ("ext_item", Some(&own)), Removal::Trash),
+                live.remove_post(id, ("ext_item", Some(&own)), Removal::Delete(true)),
             )
         }
     })
     .await;
     assert_eq!(edits, (Ok(id), Ok(true), Ok(true)));
+    // Its comments too: an order's note as it is given, a new one held as
+    // one of a person who never commented.
+    let comment = |data: Value, new| asked(&page, move |live| live.insert_comment(&data, new));
+    let note = |approved: u8| {
+        json(&format!(
+            r#"{{"comment_post_ID":{kept},"comment_type":"order_note","comment_author":"Shop","comment_content":"Paid {approved}","comment_approved":{approved}}}"#
+        ))
+    };
+    let approved = async |id| site.db.comment_approved(id).await.unwrap();
+    let given = comment(note(1), false).await.unwrap().unwrap();
+    assert_eq!(approved(given).await.as_deref(), Some("1"));
+    let held_back = comment(note(0), false).await.unwrap().unwrap();
+    assert_eq!(approved(held_back).await.as_deref(), Some("0"));
+    let checked = comment(note(2), true).await.unwrap().unwrap();
+    assert_eq!(approved(checked).await.as_deref(), Some("0"));
+    let again = comment(note(2), true).await.unwrap();
+    assert_eq!(again, Err("comment_duplicate".into()));
+    // Who may list users is told of one an open transaction changed.
+    let list = UserList {
+        query: hyscribe_model::UserQuery {
+            include: vec![1],
+            ..Default::default()
+        },
+        counted: true,
+        login: false,
+        email: false,
+        time: std::time::Duration::from_secs(5),
+    };
+    let named = async |live: &Arc<Live>| {
+        let list = list.clone();
+        let users = asked(live, move |live| live.list_users(&list)).await;
+        let users = users.unwrap().unwrap();
+        let results = users.get_str("results").unwrap().as_array().unwrap();
+        let shown = results[0].1.get_str("display_name");
+        (shown.cloned(), users.get_str("total_users").cloned())
+    };
+    let begun = asked(&page, |live| {
+        let begun = live.begin("ext").unwrap();
+        let data = user_data(1, &[("display_name".into(), "In it".into())]).unwrap();
+        let changed = live.ask(Box::new(move |write| {
+            Box::pin(async move { wp_update_user(write, &data).await })
+        }));
+        changed.unwrap();
+        begun
+    })
+    .await;
+    let one = Some(Value::Int(1));
+    assert_eq!(named(&page).await, (Some(text("In it")), one.clone()));
+    asked(&page, move |live| live.rollback(begun)).await;
+    assert_eq!(named(&page).await, (Some(text("admin")), one));
     // A request writes a bounded number of times.
     held.2
         .store(MAX_POST_WRITES, std::sync::atomic::Ordering::Relaxed);
     let full = insert(&draft, &new).await.unwrap_err();
+    assert!(full.contains("at most 500"), "{full}");
+    let full = comment(note(1), false).await.unwrap_err();
     assert!(full.contains("at most 500"), "{full}");
     let kind = OwnTaxonomy {
         name: "ext_kind".into(),
@@ -671,6 +742,10 @@ async fn a_request_writes_its_posts_as_its_user() {
         live.write_terms(&TermCall::Delete(kind, 1))
     });
     assert!(terms.await.unwrap_err().contains("at most 500"));
+    // Who may not list users is told of none.
+    viewer.set(1, Arc::new(|_: &str, _: &[Value]| false));
+    let users = asked(&page, move |live| live.list_users(&list)).await;
+    assert_eq!(users, Ok(None));
 }
 
 /// The term writes of an extension's own hierarchical taxonomy over its
@@ -1235,7 +1310,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         None,
     );
-    let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
+    let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
     assert!(answer.await.unwrap().is_err());
     let read_user = Database {
         user: "wordpress_read".into(),
@@ -1377,8 +1452,11 @@ fn what_is_not_served_yet() {
         taxonomies: Vec::new(),
         statuses: Vec::new(),
     };
-    assert_eq!(live.update_post(&none, &own), unserved.clone().map(|()| 0));
-    let removed = live.remove_post(1, &own, Removal::Trash);
+    assert_eq!(
+        live.update_post(&none, &saved(&own)),
+        unserved.clone().map(|()| 0)
+    );
+    let removed = live.remove_post(1, ("ext_item", Some(&own)), Removal::Trash);
     assert_eq!(removed, unserved.clone().map(|()| false));
     assert_eq!(live.untrash_page(1), unserved.clone().map(|()| false));
     let message = Message {
@@ -1485,6 +1563,7 @@ fn faults_are_logged() {
 pub(super) fn posting() -> Posting {
     Posting {
         user: 1,
+        is_admin: false,
         home: "http://127.0.0.1:8081".into(),
         admin: "http://127.0.0.1:8081/hs-admin/".into(),
         constants: hyscribe_config::Constants::default(),
@@ -1869,6 +1948,128 @@ pub(super) async fn asked<T: Send + 'static>(
     tokio::task::spawn_blocking(move || call(&live))
         .await
         .unwrap()
+}
+
+/// A request's `get_option()`, `get_post_meta()`, `get_post()` and
+/// `get_transient()` start no action of their own: they answer with a
+/// writer that can start none. What the request writes, or another one,
+/// they answer at once; in a transaction they read what it wrote.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_s_reads_start_no_action() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, live) = scratch(Theme::new(false), None).await;
+    let mut live = Arc::into_inner(live).unwrap();
+    if let Through::Own(_, reader, ..) = &mut live.0 {
+        *reader = reader.for_request();
+    }
+    let live = Arc::new(live);
+    let text = |value: &str| Value::String(value.into());
+    let read = |live: &Live| {
+        let title = live.post(1).unwrap().unwrap().title;
+        let meta = live.get_meta(ObjectKind::Post, 1, "ext_key").unwrap();
+        let options = ["blogname", "ext_option"].map(|name| live.get_option(name).unwrap());
+        let transient = live.get_transient("ext", false).unwrap();
+        (title, meta, options, transient)
+    };
+    let fresh = asked(&live, read).await;
+    assert_eq!(fresh.0, "Hello world!");
+    assert_eq!(
+        (&fresh.1[..], &fresh.2[1], &fresh.3),
+        (&[][..], &None, &None)
+    );
+    let wrote = asked(&live, move |live| {
+        let value = || Value::String(b"own".to_vec());
+        live.update_option("ext_option", value(), None)?;
+        live.add_meta(ObjectKind::Post, 1, "ext_key", value(), false)?;
+        live.set_transient("ext", value(), 100, false)?;
+        Ok::<_, String>(read(live))
+    });
+    let wrote = wrote.await.unwrap();
+    assert_eq!(wrote.1, [text("own")]);
+    assert_eq!(
+        (&wrote.2[1], &wrote.3),
+        (&Some(text("own")), &Some(text("own")))
+    );
+    let mut other = writer.begin().await.unwrap();
+    other.update_option("ext_option", b"other").await.unwrap();
+    other.commit().await.unwrap();
+    let option = asked(&live, |live| live.get_option("ext_option")).await;
+    assert_eq!(option.unwrap(), Some(text("other")));
+    // A transaction's own write is read in it, and lost with it.
+    let inside = asked(&live, |live| {
+        let begun = live.begin("ext").unwrap();
+        live.update_option("ext_option", Value::Int(3), None)
+            .unwrap();
+        live.set_transient("ext", Value::Int(3), 100, false)
+            .unwrap();
+        let options = (
+            live.get_option("ext_option"),
+            live.get_transient("ext", false),
+        );
+        live.rollback(begun);
+        (
+            options,
+            live.get_option("ext_option"),
+            live.get_transient("ext", false),
+        )
+    });
+    let (inside, option, transient) = inside.await;
+    let three = Ok(Some(text("3")));
+    assert_eq!(inside, (three.clone(), three));
+    assert_eq!(
+        (option, transient),
+        (Ok(Some(text("other"))), Ok(Some(text("own"))))
+    );
+    // One that wrote no option leaves those to what the request reads, and
+    // reads the metadata it wrote itself.
+    let begun = asked(&live, |live| live.begin("ext")).await.unwrap();
+    let mut other = writer.begin().await.unwrap();
+    other.update_option("ext_option", b"later").await.unwrap();
+    other.commit().await.unwrap();
+    let inside = asked(&live, move |live| {
+        let own = Value::String(b"tx".to_vec());
+        live.add_meta(ObjectKind::Post, 1, "ext_key", own, false)
+            .unwrap();
+        let inside = (
+            live.get_option("ext_option"),
+            live.get_meta(ObjectKind::Post, 1, "ext_key"),
+        );
+        live.rollback(begun);
+        (inside, live.get_meta(ObjectKind::Post, 1, "ext_key"))
+    });
+    let (inside, after) = inside.await;
+    assert_eq!(
+        inside,
+        (Ok(Some(text("later"))), Ok(vec![text("own"), text("tx")]))
+    );
+    assert_eq!(after, Ok(vec![text("own")]));
+    // One past its timeout is deleted by the getter, as PHP deletes it.
+    let mut other = writer.begin().await.unwrap();
+    other
+        .update_option("_transient_timeout_ext", b"5")
+        .await
+        .unwrap();
+    other.commit().await.unwrap();
+    assert_eq!(
+        asked(&live, |live| live.get_transient("ext", false)).await,
+        Ok(None)
+    );
+    let mut other = writer.begin().await.unwrap();
+    assert_eq!(other.option_value("_transient_ext").await.unwrap(), None);
+    other.update_option("db_version", b"1").await.unwrap();
+    other.commit().await.unwrap();
+    assert!(writer.begin().await.is_err());
+    let read_only = asked(&live, read).await;
+    assert_eq!((read_only.0, read_only.1), (fresh.0, vec![text("own")]));
+    assert_eq!(
+        (&read_only.2[1], &read_only.3),
+        (&Some(text("later")), &None)
+    );
+    let failed = asked(&live, |live| {
+        live.update_option("ext_option", Value::Int(1), None)
+    })
+    .await;
+    assert!(failed.is_err());
 }
 
 fn context_get(live: &Live, name: &str, args: &[Value]) -> Result<Value, String> {
@@ -2926,8 +3127,8 @@ async fn a_post_type_the_writes_do_not_port_fails_its_writes() {
     let failed = asked(&live, move |live| {
         let none = Value::Null;
         (
-            live.update_post(&none, &own),
-            live.remove_post(1, &own, Removal::Trash),
+            live.update_post(&none, &saved(&own)),
+            live.remove_post(1, ("ext_item", Some(&own)), Removal::Trash),
         )
     })
     .await;
@@ -3093,6 +3294,7 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
             home: b"http://127.0.0.1:8081".to_vec(),
             upload_host: b"127.0.0.1:8081".to_vec(),
             unfiltered_html: false,
+            is_admin: false,
             constants: hyscribe_config::Constants::default(),
             now,
         };
@@ -3185,6 +3387,7 @@ async fn the_cron_publishes_an_extension_s_posts_as_php() {
             home: b"http://127.0.0.1:8081".to_vec(),
             upload_host: b"127.0.0.1:8081".to_vec(),
             unfiltered_html: false,
+            is_admin: false,
             constants: hyscribe_config::Constants::default(),
             now,
         };
@@ -3426,6 +3629,110 @@ fn an_event_s_mail_outbox_holds_fifty_messages_and_two_mebibytes() {
         outbox.keep(mail(0)),
         Err("the event's mail has already been sent".into())
     );
+}
+
+/// A request's host functions, mailing through `mailer`.
+async fn mailing(mailer: Mailer) -> Arc<Live> {
+    let site = crate::tests::classic::site_on(&fixture_database(), "").await;
+    Arc::new(Live(
+        Through::Own(None, site.db.clone(), None, Handle::current()),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        Some(Mailing::Now(Arc::new(mailer), Handle::current())),
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+        None,
+    ))
+}
+
+/// A request's mail is queued: a relay that never answers keeps nobody
+/// waiting, and a message past what one request sends is PHP's false.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_s_mail_waits_for_no_relay() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mail = hyscribe_config::Mail {
+        smtp: Some(hyscribe_config::Smtp {
+            host: "127.0.0.1".into(),
+            port: silent.local_addr().unwrap().port(),
+            tls: hyscribe_config::SmtpTls::None,
+            login: None,
+        }),
+        from: None,
+    };
+    let (mailer, _) = Mailer::new(
+        &mail,
+        b"http://example.test",
+        Arc::new(hyscribe_mail::NoHooks),
+    );
+    let live = mailing(mailer).await;
+    let message = Message {
+        to: vec!["a@example.test".into()],
+        subject: "Order".into(),
+        body: "Placed".into(),
+        headers: Vec::new(),
+        attachments: Vec::new(),
+    };
+    let started = std::time::Instant::now();
+    let sent = asked(&live, move |live| {
+        (0..=OUTBOX_MESSAGES)
+            .map(|_| live.mail(&message))
+            .collect::<Vec<_>>()
+    });
+    let mut wanted = vec![Ok(true); OUTBOX_MESSAGES];
+    wanted.push(Ok(false));
+    assert_eq!(sent.await, wanted);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+/// The `List-Unsubscribe` headers an extension gives `mail::send` stay on its
+/// message, from a request and from a cron event.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_mail_says_how_to_unsubscribe() {
+    #[derive(Default)]
+    struct Kept(std::sync::Mutex<Vec<Option<hyscribe_mail::Unsubscribe>>>);
+
+    impl hyscribe_mail::Hooks for Kept {
+        fn phpmailer_init(&self, message: &hyscribe_mail::Outgoing) -> Option<bool> {
+            self.0.lock().unwrap().push(message.unsubscribe.clone());
+            Some(true)
+        }
+    }
+
+    let kept = Arc::new(Kept::default());
+    let mailer = || {
+        let off = hyscribe_config::Mail {
+            smtp: None,
+            from: None,
+        };
+        Mailer::new(&off, b"http://example.test", kept.clone()).0
+    };
+    let message = Message {
+        to: vec!["a@example.test".into()],
+        subject: "News".into(),
+        body: "Hello".into(),
+        headers: vec![
+            "List-Unsubscribe: <https://example.test/u?t=1>".into(),
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click".into(),
+        ],
+        attachments: Vec::new(),
+    };
+    let queued = wp_mail_args(&message).unwrap();
+    let live = mailing(mailer()).await;
+    assert_eq!(
+        asked(&live, move |live| live.mail(&message)).await,
+        Ok(true)
+    );
+    send_all(&Arc::new(mailer()), vec![(None, queued)]).await;
+    let wanted = Some(hyscribe_mail::Unsubscribe {
+        addresses: "<https://example.test/u?t=1>".into(),
+        one_click: true,
+    });
+    assert_eq!(*kept.0.lock().unwrap(), [wanted.clone(), wanted]);
 }
 
 /// A cron event's messages are submitted one after another, in their queued
@@ -4484,12 +4791,13 @@ async fn a_post_of_another_type_the_writes_do_not_take_is_not_made() {
         (Some(registered), "query_var"),
         (None, "a type other than post and page"),
     ] {
-        let other = hyscribe_ext::OtherPost {
+        let other = SavedPost {
             post_type: "ext_item".into(),
             registered,
             publish: true,
             category: None,
             tags: None,
+            terms: Vec::new(),
         };
         let made = asked(&live, move |live| {
             let title = hyscribe_phpser::json_decode(br#"{"post_title":"Made"}"#).unwrap();

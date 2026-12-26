@@ -43,6 +43,38 @@ fn text_of(value: &str) -> Php {
     Php::String(value.as_bytes().to_vec())
 }
 
+/// A write of a core table on the reader is told to the site's caches,
+/// answered or refused; a read, or a write of the extension's own table,
+/// is not.
+#[tokio::test]
+async fn a_core_table_s_write_empties_the_site_s_caches() {
+    let db = Db {
+        site: crate::write::tests::told_site().0,
+        ..Db::connect(&fixture_config()).await.unwrap()
+    };
+    let write = BTreeSet::from(["posts".to_string(), "hss_log".to_string()]);
+    let none = BTreeSet::new();
+    let policy = Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &write,
+        write: &write,
+        personal: false,
+        scopes: &Scopes::default(),
+    };
+    for (sql, told) in [
+        ("SELECT ID FROM wp_posts WHERE ID = 0", false),
+        ("UPDATE wp_hss_log SET message = 'a' WHERE id = 0", false),
+        ("UPDATE wp_posts SET post_title = 'a' WHERE ID = 0", true),
+    ] {
+        let before = db.generation(Table::Posts);
+        let statement = check(policy, &Prepared::raw(sql).unwrap()).unwrap();
+        let ran = db.extension(&statement, BOUNDS).await;
+        assert_eq!(ran.is_ok(), sql.starts_with("SELECT"), "{sql}: {ran:?}");
+        assert_eq!(db.generation(Table::Posts) != before, told, "{sql}");
+    }
+}
+
 pub(crate) async fn writer() -> Writer {
     Writer::open(&fixture_config(), Mode::Primary)
         .await
@@ -293,9 +325,14 @@ async fn a_truncate_runs_outside_the_action() {
     log_table(&writer, 3).await;
     let mut write = writer.begin().await.unwrap();
     let truncate = checked("TRUNCATE TABLE wp_hss_log", &[]);
+    let emptied = write.extension(&truncate, BOUNDS).await.unwrap();
+    let took = emptied.took;
     assert_eq!(
-        write.extension(&truncate, BOUNDS).await,
-        Ok(Answer::default())
+        emptied,
+        Answer {
+            took,
+            ..Answer::default()
+        }
     );
     drop(write);
     let mut write = writer.begin().await.unwrap();
@@ -342,8 +379,12 @@ async fn statements_are_cut_at_their_time() {
     );
     assert!(started.elapsed() < Duration::from_secs(2));
     let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
+    let started = std::time::Instant::now();
     let counted = write.extension(&count, BOUNDS).await.unwrap();
     assert_eq!(counted.rows, [[field("300")]]);
+    // Its own time, without the round trips round it.
+    let took = counted.took;
+    assert!(took > Duration::ZERO && took < started.elapsed());
     drop(write);
     // The watchdog kills what outlasts it.
     let mut conn = writer.pool.acquire().await.unwrap();

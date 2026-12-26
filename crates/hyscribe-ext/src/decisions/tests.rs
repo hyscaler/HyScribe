@@ -526,6 +526,8 @@ fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
                 || item.starts_with("request.script_cookies:")
                 || item.starts_with("templates.pages:")
                 || item.starts_with("rest.own_nonce:")
+                || item.starts_with("capabilities.change_posts:")
+                || item.starts_with("taxonomies.assign:")
         };
         assert!(lost.iter().all(goes_with_another), "{lost:?}");
     }

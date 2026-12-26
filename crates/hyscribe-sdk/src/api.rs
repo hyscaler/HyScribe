@@ -1008,7 +1008,9 @@ pub mod superglobals {
         wit::server(name)
     }
 
-    /// `wp_unslash( $_POST )` as JSON.
+    /// `wp_unslash( $_POST )` as JSON. As [`files`], [`get`] and [`request`],
+    /// it fails for a form that is not UTF-8 or larger than the extension's
+    /// limits leave room for: a check that reads it refuses such a form.
     pub fn post() -> Result<String, SdkError> {
         wit::post()
     }
@@ -1020,7 +1022,8 @@ pub mod superglobals {
     }
 
     /// `file_get_contents( $tmp_name )` of a file of [`files`] that arrived;
-    /// none for any other name, as `is_uploaded_file()` refuses it.
+    /// none for any other name, as `is_uploaded_file()` refuses it, and for
+    /// a file larger than the extension's limits leave room for.
     pub fn uploaded(tmp_name: &str) -> Option<Vec<u8>> {
         wit::uploaded(tmp_name)
     }
@@ -1991,14 +1994,18 @@ pub mod posts {
 
     /// `wp_insert_post( $postarr )` of a new post of a type the plugin
     /// registered and its manifest grants, `$postarr` as JSON and slashed,
-    /// as PHP takes it: the post's ID.
+    /// as PHP takes it: the post's ID. Also one of a type named in
+    /// `[capabilities] other_posts`, as far as the person using the plugin
+    /// could create it.
     pub fn insert(postarr: &str) -> Result<u64, SdkError> {
         wit::insert(postarr)
     }
 
     /// `wp_update_post( $postarr )` of a post of a type the plugin
     /// registered, `$postarr` as JSON and slashed with its `ID`: the post's
-    /// ID, 0 for no such post.
+    /// ID, 0 for no such post. This and the calls below also take a post of
+    /// a type named in `[capabilities] change_posts` (SDK 0.10) for the
+    /// person using the plugin; one they may not edit answers as no post.
     pub fn update(postarr: &str) -> Result<u64, SdkError> {
         writes::update(postarr)
     }
@@ -2276,6 +2283,12 @@ pub mod plugin_templates {
     pub fn theme_part(kind: ThemePartKind, name: Option<&str>) -> Result<Vec<u8>, SdkError> {
         wit::theme_part(kind, name)
     }
+
+    /// `get_sidebar( $name )` as the active theme prints it (`[templates]
+    /// theme_part`, SDK 0.10).
+    pub fn get_sidebar(name: Option<&str>) -> Result<Vec<u8>, SdkError> {
+        wit::get_sidebar(name)
+    }
 }
 
 /// Random values from the host's CSPRNG and the machine's clock, served in
@@ -2327,6 +2340,7 @@ pub mod random {
 /// Files placed in the uploads folder, as `[uploads]` grants them.
 pub mod uploads {
     use alloc::string::String;
+    use alloc::vec::Vec;
 
     use super::SdkError;
     use crate::Value;
@@ -2364,9 +2378,9 @@ pub mod uploads {
     /// moved, so a second call finds none. For the users or visitors `[uploads] handle` names. It is `wp_handle_upload()` with
     /// `test_form` off and checks no nonce: the extension verifies its own
     /// form's nonce before it calls, as the caller of PHP's function does. The
-    /// `upload_mimes` and `wp_check_filetype_and_ext` filters of other plugins
-    /// narrow what is let through (SDK 0.10), and the `wp_handle_upload` filter is not
-    /// applied, and a call needs the site to be writable.
+    /// `upload_mimes`, `wp_check_filetype_and_ext` and `wp_handle_upload`
+    /// filters of other plugins apply (SDK 0.10), and a call needs the site to
+    /// be writable.
     pub fn handle_upload(tmp_name: &str, folder: &str) -> Result<Result<String, String>, SdkError> {
         wit::handle_upload(tmp_name, folder)
     }
@@ -2400,6 +2414,14 @@ pub mod uploads {
     /// The file `path` deleted (SDK 0.10): whether a plain file was there.
     pub fn delete_file(path: &str) -> Result<bool, SdkError> {
         wit::delete_file(path)
+    }
+
+    /// At most `limit` bytes from `offset` of the file being uploaded, in a
+    /// callback of `wp_handle_upload` alone (SDK 0.10, `[uploads] contents`),
+    /// as PHP reads its `file`: empty past the end. At most 1 MiB a call and
+    /// 64 MiB of a request; the file itself stays the host's.
+    pub fn read_handled(offset: u64, limit: u32) -> Result<Vec<u8>, SdkError> {
+        wit::read_handled(offset, limit)
     }
 
     /// `media_handle_upload()` of that file attached to the post `post_id`,

@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `posts::insert` of a post of a type the extension did not register
-//! (`[capabilities] other_posts`, ADR 0036), and the reads that go with it:
-//! the source post of a copy, its custom fields and its meta. Everything here
+//! (`[capabilities] other_posts`, ADR 0036), its update, trash, untrash and
+//! delete (`change_posts`), and the reads that go with them: the source post
+//! of a copy, its custom fields and its meta. Everything here
 //! runs for a person acting in a request, never for a visitor, an activation
 //! or a cron event, and does no more than that person's own screens and REST
 //! routes would let them do.
+
+use std::sync::Arc;
 
 use hyscribe_auth::caps::{TypeCaps, post_type_cap};
 use hyscribe_phpser::{Key, Value, lookup};
 
 use hyscribe_sqlcheck::{plain_name, secret_user_meta};
 
-use super::{OwnStatus, OwnType, SdkError, Site, State, denied, failed, postarr, wrote};
+use super::{
+    OwnType, SdkError, Shared, Site, State, denied, failed, ported, postarr, registered, same_type,
+    terms_given, wrote,
+};
 use crate::grants::plain_key;
-use crate::resolved::Resolved;
-use crate::{NewPost, ObjectKind, OtherPost};
+use crate::{NewPost, ObjectKind, OwnTaxonomy, Post, Removal, SavedPost};
 
 /// The statuses a post is inserted with for a person.
 const CORE_STATUSES: [&[u8]; 5] = [b"draft", b"pending", b"private", b"publish", b"future"];
@@ -24,11 +29,25 @@ const CORE_STATUSES: [&[u8]; 5] = [b"draft", b"pending", b"private", b"publish",
 /// serve without that extension's own statuses.
 const REGISTERED_STATUSES: [&[u8]; 3] = [b"draft", b"publish", b"future"];
 
-/// The keys of `$postarr` beside the fields a new post is written from.
+/// The keys of `$postarr` beside the fields a post is written from.
 const MORE: [&str; 2] = ["post_author", "tax_input"];
 
-/// The categories and the tags a person may assign, each if given.
-type Assigned = (Option<Vec<u64>>, Option<Vec<u8>>);
+/// The categories and the tags a person may assign, each if given, and the
+/// terms of the taxonomies another extension registered.
+#[derive(Default)]
+struct Assigned {
+    category: Option<Vec<u64>>,
+    tags: Option<Vec<u8>>,
+    terms: Vec<(OwnTaxonomy, Value)>,
+}
+
+/// The taxonomies registered for a type by an extension that registered the
+/// type as well, each as [`ported`] answers it.
+pub(super) type Taxonomies = Vec<(String, Result<(OwnTaxonomy, String), SdkError>)>;
+
+/// A type another extension registered and its taxonomies; none for `post`
+/// and `page`.
+pub(super) type Found = Option<(OwnType, Taxonomies)>;
 
 /// The most terms `tax_input` names for a taxonomy.
 const MOST_TERMS: usize = 100;
@@ -73,6 +92,26 @@ pub(super) fn readable(state: &State, post_type: &str) -> bool {
     state.grants.other_post(post_type).is_ok() || state.grants.post_type(post_type).is_ok()
 }
 
+/// Whether the terms of the post `id`, of a type read for the person acting
+/// alone, are shown to them, as its fields are: where they may edit it. None
+/// for a post whose type is read for anyone, and for no post.
+pub(super) fn source(
+    state: &State,
+    site: &Arc<dyn Site>,
+    id: &Value,
+) -> Result<Option<bool>, SdkError> {
+    let id = match id {
+        Value::Int(id @ 1..) if !state.grants.other_posts.is_empty() => id.cast_unsigned(),
+        _ => return Ok(None),
+    };
+    let post = site.post(id).map_err(failed)?.filter(|post| {
+        let kind = &post.post_type;
+        state.readable(site, kind).is_err() && state.grants.other_post(kind).is_ok()
+    });
+    let person = site.serving().is_some() && site.current_user() != 0;
+    Ok(post.map(|post| person && may(site.as_ref(), "edit_post", &post)))
+}
+
 /// Whether the request is a person's: a REST route, a page, a form post or
 /// a screen of a signed in user, and one the manifest's `post_writes`
 /// serves. An action (the Plugins screen's, the cron's) and a visitor
@@ -102,18 +141,25 @@ fn type_cap(registered: Option<&OwnType>, post_type: &str, key: &str) -> String 
 /// The type `name` of another extension, with the taxonomies registered for
 /// it and the statuses extensions registered. An extension's own types are
 /// never named in `other_posts`, so none is found here.
-pub(super) fn registered_in(
-    resolved: &Resolved,
-    statuses: Vec<OwnStatus>,
-    name: &str,
-) -> Result<Option<OwnType>, SdkError> {
+pub(super) fn type_of(shared: &Shared, name: &str) -> Result<Found, SdkError> {
     if name == "post" || name == "page" {
         return Ok(None);
     }
-    let found = resolved.own_type(name, statuses);
-    found.map(Some).ok_or(SdkError::Invalid(
+    let resolved = shared.resolved();
+    let found = resolved.own_type(name, shared.statuses());
+    let own = found.ok_or(SdkError::Invalid(
         "a post type of WordPress or of another extension".into(),
-    ))
+    ))?;
+    let types: Vec<&str> = resolved.post_types().map(|(of, _)| of.as_str()).collect();
+    let assigned = own.taxonomies.iter().filter_map(|taxonomy| {
+        let (ext, taxonomy) = resolved.owned_taxonomy(&taxonomy.name)?;
+        let by = registered(shared, ext)?;
+        by.post_types.iter().find(|(of, _)| of == name)?;
+        let ported = ported(taxonomy, (&types, &by.hooks));
+        Some((taxonomy.name.clone(), ported))
+    });
+    let assigned = assigned.collect();
+    Ok(Some((own, assigned)))
 }
 
 /// A whole number of `value` above zero.
@@ -128,34 +174,61 @@ fn id(value: &Value) -> Option<u64> {
     }
 }
 
-/// `tax_input` of a post, as the person may assign it: `category` a list of
-/// term IDs and `post_tag` a text or a list of texts, of the type `post`
-/// alone. Whoever may create a post may edit posts, which is all assigning
-/// categories and tags takes.
-fn terms(entries: &[(Key, Value)], post_type: &str) -> Result<Assigned, SdkError> {
+/// The terms `list` gives the taxonomy `name`, one of a type's `taxonomies`,
+/// where the person may assign them: PHP leaves the others out.
+fn registered_terms(
+    (state, site): (&State, &dyn Site),
+    taxonomies: &Taxonomies,
+    (name, list): (&str, &Value),
+) -> Result<Option<(OwnTaxonomy, Value)>, SdkError> {
+    let (_, taxonomy) = taxonomies
+        .iter()
+        .find(|(of, _)| of == name)
+        .ok_or_else(|| SdkError::Invalid(format!("tax_input {name} is not served")))?;
+    state.grants.assign_taxonomy(name).map_err(denied)?;
+    let (own, assign) = taxonomy.clone()?;
+    let terms = terms_given(list)?;
+    Ok(site.user_can(&assign, &[]).then_some((own, terms)))
+}
+
+/// `tax_input` of a post, as the person may assign it: of the type `post`,
+/// `category` a list of term IDs and `post_tag` a text or a list of texts;
+/// of a type with `taxonomies` of its own, those the extension may assign.
+/// Whoever may edit posts may assign categories and tags.
+fn terms(
+    (state, site): (&State, &dyn Site),
+    entries: &[(Key, Value)],
+    (post_type, taxonomies): (&str, Option<&Taxonomies>),
+) -> Result<Assigned, SdkError> {
+    let mut assigned = Assigned::default();
     let given = match lookup(entries, "tax_input") {
-        None => return Ok((None, None)),
+        None => return Ok(assigned),
         Some(Value::Array(given)) => given,
         Some(_) => return Err(SdkError::Invalid("tax_input is an object".into())),
     };
-    let (mut category, mut tags) = (None, None);
     for (name, list) in given {
         let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
+        let many = list.as_array().is_some_and(|list| list.len() > MOST_TERMS);
+        if many {
+            return Err(SdkError::Invalid(format!(
+                "tax_input {name} names at most {MOST_TERMS} terms"
+            )));
+        }
+        if let Some(taxonomies) = taxonomies {
+            let terms = registered_terms((state, site), taxonomies, (&name, list))?;
+            assigned.terms.extend(terms);
+            continue;
+        }
         if post_type != "post" || !["category", "post_tag"].contains(&name.as_str()) {
             return Err(SdkError::Invalid(format!("tax_input {name} is not served")));
         }
         let Value::Array(list) = list else {
             if name == "post_tag" && matches!(list, Value::String(_)) {
-                tags = Some(list.to_php_string());
+                assigned.tags = Some(list.to_php_string());
                 continue;
             }
             return Err(SdkError::Invalid(format!("tax_input {name} is a list")));
         };
-        if list.len() > MOST_TERMS {
-            return Err(SdkError::Invalid(format!(
-                "tax_input {name} names at most {MOST_TERMS} terms"
-            )));
-        }
         if name == "category" {
             let ids: Option<Vec<u64>> = list
                 .iter()
@@ -163,7 +236,7 @@ fn terms(entries: &[(Key, Value)], post_type: &str) -> Result<Assigned, SdkError
                 .map(|(_, term)| id(term))
                 .collect();
             let ids = ids.ok_or(SdkError::Invalid("a category is a term's ID".into()))?;
-            category = Some(ids);
+            assigned.category = Some(ids);
         } else {
             let mut names = Vec::new();
             for (_, term) in list.iter().filter(|(_, term)| !term.is_empty()) {
@@ -175,10 +248,10 @@ fn terms(entries: &[(Key, Value)], post_type: &str) -> Result<Assigned, SdkError
                 }
                 names.push(term.clone());
             }
-            tags = Some(names.join(&b','));
+            assigned.tags = Some(names.join(&b','));
         }
     }
-    Ok((category, tags))
+    Ok(assigned)
 }
 
 /// `$postarr`'s `meta_input` for a person: a key the screen of custom
@@ -235,7 +308,7 @@ pub(super) fn insert(
     let site = site.as_ref();
     state.grants.other_post(post_type).map_err(denied)?;
     person(state, site)?;
-    let registered = registered_in(&shared.resolved(), shared.statuses(), post_type)?;
+    let registered = type_of(&shared, post_type)?;
     insert_for(state, site, registered, postarr_value, post_type)
 }
 
@@ -244,20 +317,39 @@ pub(super) fn insert(
 pub(super) fn insert_for(
     state: &State,
     site: &dyn Site,
-    registered: Option<OwnType>,
+    registered: Found,
     postarr_value: Value,
     post_type: &str,
 ) -> Result<u64, SdkError> {
     let postarr = postarr(postarr_value, &MORE)?;
-    let entries = postarr.as_array().unwrap_or_default();
-    let cap = |key: &str| type_cap(registered.as_ref(), post_type, key);
-    if !site.user_can(&cap("create_posts"), &[]) {
+    let own = registered.as_ref().map(|(own, _)| own);
+    if !site.user_can(&type_cap(own, post_type, "create_posts"), &[]) {
         return Err(denied(format!(
             "the person acting may not create {post_type} posts"
         )));
     }
+    let new = written((state, site), registered, &postarr, (post_type, None))?;
+    wrote(state);
+    site.insert_post(&postarr, &NewPost::Other(new))
+        .map_err(failed)
+}
+
+/// What a save of `postarr` writes for the person acting, a new post of
+/// `post_type` or an update of one that has the status `before`: refused
+/// where that person's own screens and REST routes would refuse it.
+fn written(
+    (state, site): (&State, &dyn Site),
+    registered: Found,
+    postarr: &Value,
+    (post_type, before): (&str, Option<&str>),
+) -> Result<SavedPost, SdkError> {
+    let entries = postarr.as_array().unwrap_or_default();
+    let (registered, taxonomies) = registered.unzip();
+    let cap = |key: &str| type_cap(registered.as_ref(), post_type, key);
     let publish = site.user_can(&cap("publish_posts"), &[]);
     let status = lookup(entries, "post_status").map(Value::to_php_string);
+    // The status a post has already is no change of it.
+    let status = status.filter(|status| before.is_none_or(|had| had.as_bytes() != status));
     let served_statuses: &[&[u8]] = match registered {
         Some(_) => &REGISTERED_STATUSES,
         None => &CORE_STATUSES,
@@ -274,7 +366,10 @@ pub(super) fn insert_for(
     let lifted = status.as_deref().is_some_and(publishing)
         || ["post_date", "post_date_gmt", "post_password"]
             .iter()
-            .any(|key| lookup(entries, key).is_some_and(|value| !value.is_empty()));
+            .any(|key| {
+                // An empty password takes a post's protection away.
+                lookup(entries, key).is_some_and(|value| before.is_some() || !value.is_empty())
+            });
     if lifted && !publish {
         return Err(denied(format!(
             "the person acting may not publish {post_type} posts"
@@ -298,16 +393,70 @@ pub(super) fn insert_for(
         }
     }
     meta(state, site, entries)?;
-    let (category, tags) = terms(entries, post_type)?;
-    let other = OtherPost {
+    let assigned = terms((state, site), entries, (post_type, taxonomies.as_ref()))?;
+    Ok(SavedPost {
         post_type: post_type.to_string(),
         registered,
         publish,
-        category,
-        tags,
-    };
+        category: assigned.category,
+        tags: assigned.tags,
+        terms: assigned.terms,
+    })
+}
+
+/// Whether `post` is one the extension changes for the person acting: of a
+/// type its `[capabilities] change_posts` names, in a request.
+pub(super) fn changes(state: &State, site: &dyn Site, post: &Post) -> bool {
+    site.serving().is_some() && state.grants.change_post(&post.post_type).is_ok()
+}
+
+fn may(site: &dyn Site, cap: &str, post: &Post) -> bool {
+    site.user_can(cap, &[Value::Int(post.id.cast_signed())])
+}
+
+/// `wp_update_post( $postarr )` of `post`, of a type [`changes`] says, for
+/// the person acting: 0, as for no post, where that person may not edit it,
+/// and each change checked as [`insert`] checks it.
+pub(super) fn update(state: &State, postarr: Value, post: &Post) -> Result<u64, SdkError> {
+    let (site, shared, _) = state.live()?;
+    let site = site.as_ref();
+    person(state, site)?;
+    if !may(site, "edit_post", post) {
+        return Ok(0);
+    }
+    same_type(&postarr, &post.post_type)?;
+    if post.status == "trash" {
+        return Err(SdkError::Invalid(
+            "a post in the trash is restored before it is changed".into(),
+        ));
+    }
+    let before = (post.post_type.as_str(), Some(post.status.as_str()));
+    let changed = written(
+        (state, site),
+        type_of(&shared, &post.post_type)?,
+        &postarr,
+        before,
+    )?;
     wrote(state);
-    site.insert_post(&postarr, &NewPost::Other(other))
+    site.update_post(&postarr, &changed).map_err(failed)
+}
+
+/// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of `post`,
+/// of a type [`changes`] says, for the person acting: false, as for no post,
+/// where that person may neither delete nor edit it.
+pub(super) fn remove(state: &State, post: &Post, removal: Removal) -> Result<bool, SdkError> {
+    let (site, shared, _) = state.live()?;
+    let site = site.as_ref();
+    person(state, site)?;
+    if !may(site, "delete_post", post) {
+        return match may(site, "edit_post", post) {
+            true => Err(denied("the person acting may not delete this post".into())),
+            false => Ok(false),
+        };
+    }
+    let registered = type_of(&shared, &post.post_type)?.map(|(own, _)| own);
+    wrote(state);
+    site.remove_post(post.id, (&post.post_type, registered.as_ref()), removal)
         .map_err(failed)
 }
 

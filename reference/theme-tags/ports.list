@@ -1,0 +1,90 @@
+# The cases of `reference/theme-tags/golden.sh ports`: the tags the ports of
+# themes and plugins call by name. As in more.list, with `is` for a conditional
+# tag, `echo` for what a template echoes of a call's answer, `postpass` for the visitor's password cookie and `hierarchy` for the
+# names each type's template hierarchy filter was handed.
+page	/?p=965
+is	post_password_required	[]
+is	post_password_required	[965]
+is	post_password_required	[1]
+is	post_password_required	[0]
+get	get_the_password_form	[]
+get	get_the_password_form	[965]
+get	get_the_password_form	[1]
+hierarchy
+page	/?p=965
+postpass	secret	"secret"
+is	post_password_required	[]
+get	get_the_password_form	[]
+page	/?p=965
+postpass	wrong	"wrong"
+is	post_password_required	[]
+get	get_the_password_form	[]
+page	/?p=1
+is	post_password_required	[]
+is	post_password_required	[965]
+is	has_block	["core/paragraph"]
+is	has_block	["paragraph"]
+is	has_block	["core/image"]
+is	has_block	["core/gallery", 980]
+is	has_block	["gallery", 980]
+is	has_block	["core/gallery", "<!-- wp:gallery {} -->"]
+is	has_block	["x/y", "<!-- wp:x/y -->"]
+is	has_block	["y", "<!-- wp:x/y -->"]
+is	has_block	["paragraph", "<!-- wp:core/paragraph -->"]
+is	has_block	["paragraph", "<!-- wp:paragraph-->"]
+is	has_block	["paragraph", ""]
+get	wp_get_post_parent_id	[]
+get	wp_get_post_parent_id	[1]
+get	wp_get_post_parent_id	[981]
+get	wp_get_attachment_caption	[]
+get	wp_get_attachment_caption	[1]
+get	wp_get_attachment_caption	[981]
+get	wp_get_attachment_metadata	[]
+get	wp_get_attachment_metadata	[1]
+get	wp_get_attachment_metadata	[981]
+get	wp_get_attachment_caption	[982]
+get	get_query_var	["order"]
+get	get_query_var	["order", "x"]
+get	wptexturize	["\"Quoted\" -- it's 3x4... <code>\"a\"</code> [gallery x=\"a\"] [none x=\"a\"]"]
+get	make_clickable	["See http://example.test/a?b=1&c=2, www.example.test. Mail me@example.test or http://127.0.0.1:8081/x <a href=\"http://a.test\">http://a.test</a>"]
+echo	wp_kses	["<span class=\"a\" id=\"b\">x</span><b>y</b>", {"span": {"class": []}}]
+echo	wp_get_attachment_caption	[981]
+hierarchy
+page	/?attachment_id=981
+get	wp_get_post_parent_id	[]
+get	wp_get_attachment_caption	[]
+get	wp_get_attachment_metadata	[]
+hierarchy
+page	/?order=asc
+get	get_query_var	["order", "x"]
+page	/?order=Desc
+get	get_query_var	["order", "x"]
+page	/?order=bogus
+get	get_query_var	["order", "x"]
+page	/?orderby=rand
+get	get_query_var	["order", "x"]
+page	/?orderby=rand&order=asc
+get	get_query_var	["order", "x"]
+page	/?order=
+get	get_query_var	["order", "x"]
+page	/
+hierarchy
+page	/?s=hello
+hierarchy
+page	/?page_id=2
+hierarchy
+page	/?cat=1
+get	get_the_archive_title	[]
+get	get_the_archive_description	[]
+hierarchy
+page	/?m=202610
+get	get_the_archive_title	[]
+get	get_the_archive_description	[]
+hierarchy
+page	/?p=99999
+get	get_the_archive_title	[]
+get	get_the_archive_description	[]
+hierarchy
+page	/?author=1
+get	get_the_archive_title	[]
+get	get_the_archive_description	[]

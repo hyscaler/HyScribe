@@ -251,6 +251,7 @@ pub struct CheckedStatement {
     params: Vec<String>,
     kind: Kind,
     scoped: bool,
+    core: bool,
     locking: bool,
 }
 
@@ -276,6 +277,11 @@ impl CheckedStatement {
         self.scoped
     }
 
+    /// Whether it names a core table, whose rows the site's caches hold.
+    pub fn core(&self) -> bool {
+        self.core
+    }
+
     /// Whether it locks rows it reads (`FOR UPDATE`, `LOCK IN SHARE MODE`),
     /// so a `SELECT` runs where writes do.
     pub fn locking(&self) -> bool {
@@ -295,6 +301,9 @@ pub struct Answer {
     pub rows_affected: u64,
     /// `mysqli_insert_id()`.
     pub insert_id: u64,
+    /// How long the statement itself took, without the wait for a connection
+    /// and the round trips that set and lift its limit.
+    pub took: std::time::Duration,
 }
 
 /// Why a checked statement answered no rows.
@@ -396,6 +405,7 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
         params,
         kind: walked.kind,
         scoped: walked.scoped,
+        core: walked.core,
         locking: walked.locking,
     })
 }

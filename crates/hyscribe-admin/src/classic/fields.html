@@ -1,0 +1,26 @@
+<div id="postcustomstuff">
+<div id="ajax-response"></div>
+%list%<p><strong>Add Custom Field:</strong></p>
+<table id="newmeta">
+<thead>
+<tr>
+<th class="left"><label for="metakeyselect">Name</label></th>
+<th><label for="metavalue">Value</label></th>
+</tr>
+</thead>
+
+<tbody>
+<tr>
+<td id="newmetaleft" class="left">
+	%input%</td>
+<td><textarea id="metavalue" name="metavalue" rows="2" cols="25"></textarea>
+	<input type="hidden" id="_ajax_nonce-add-meta" name="_ajax_nonce-add-meta" value="%nonce%" /></td>
+</tr>
+</tbody>
+</table>
+<div class="submit add-custom-field">
+	<input type="submit" name="addmeta" id="newmeta-submit" class="button" value="Add Custom Field" data-wp-lists="add:the-list:newmeta"  /></div>
+	</div>
+<p>
+	Custom fields can be used to add extra metadata to a post that you can <a href="https://wordpress.org/documentation/article/assign-custom-fields/">use in your theme</a>.</p>
+	

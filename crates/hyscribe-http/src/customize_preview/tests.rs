@@ -94,6 +94,7 @@ fn front(site: &Site) -> Front<'_> {
             unfiltered_html: false,
             constants: site.constants,
             now: 0,
+            is_admin: false,
         },
     }
 }
@@ -262,6 +263,7 @@ async fn the_settings_read_the_site_s_options() {
             unfiltered_html: false,
             constants: site.constants,
             now: 0,
+            is_admin: false,
         },
     };
     assert_eq!(front.option("active_plugins"), Value::Array(Vec::new()));

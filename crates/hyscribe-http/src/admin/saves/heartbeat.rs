@@ -14,8 +14,9 @@ use hyscribe_render::user_avatar_url;
 use hyscribe_write::Error;
 use hyscribe_write::options::update_metadata;
 
+use super::classic::heartbeat_autosave;
 use super::posts::locked;
-use super::{Acting, Ajax, Saving, read};
+use super::{Acting, Ajax, Saving, Stop, read};
 use crate::admin::{object, text as string};
 
 /// A response under construction: its keys in the order PHP sets them.
@@ -289,8 +290,15 @@ pub(super) fn heartbeat<'a>(
             refresh_post_lock(write, (asked, site), &data, &mut response).await?;
             response = received(response, &data, &screen_id(asked.post));
             // `heartbeat_autosave()`: the classic editor's autosave.
-            if lookup(&data, "wp_autosave").is_some_and(|saved| !saved.is_empty()) {
-                return Err(Error::Unported("the classic editor's autosave").into());
+            if let Some(sent) = lookup(&data, "wp_autosave").filter(|sent| !sent.is_empty()) {
+                let saved = heartbeat_autosave(write, (asked, site), sent).await?;
+                let died = |message: &str| Stop::Died(Ajax::Text(message.into()));
+                let (success, message) = saved.map_err(died)?;
+                let answer = object(vec![
+                    ("success", Value::Bool(success)),
+                    ("message", string(message)),
+                ]);
+                set(&mut response, "wp_autosave", answer);
             }
         }
         let logged_in = read(|| site.logged_in());

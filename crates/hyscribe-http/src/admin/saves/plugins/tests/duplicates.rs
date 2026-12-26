@@ -3,7 +3,9 @@
 //! A post duplicated for the person using the test extension (`other_posts`,
 //! ADR 0036), against PHP's (`reference/duplicate/golden.sh`): the source
 //! read only where the person may edit it, the copy written as that person
-//! with what they may do, and each refusal.
+//! with what they may do, and each refusal; and the post itself updated,
+//! trashed, restored and deleted (`change_posts`), with another extension's
+//! type and its terms.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,7 +14,7 @@ use axum::http::{StatusCode, header};
 use hyscribe_phpser::rawurlencode;
 use tower::ServiceExt;
 
-use super::headers::active;
+use super::headers::{active, second};
 use super::*;
 use crate::Site;
 use crate::admin::tests::{SAVES, page_of};
@@ -72,8 +74,10 @@ async fn post(site: &Arc<Site>, cookie: &str, form: &str) -> (StatusCode, String
     (status, page_of(response).await)
 }
 
-async fn rows(config: &hyscribe_config::Database) -> String {
-    let sql = include_str!("../../../../../../../reference/duplicate/rows.sql");
+const COPIED: &str = include_str!("../../../../../../../reference/duplicate/rows.sql");
+const CHANGED: &str = include_str!("../../../../../../../reference/duplicate/changes.sql");
+
+async fn rows(config: &hyscribe_config::Database, sql: &'static str) -> String {
     let rows = hyscribe_testkit::writes::read_sql(config, sql.into());
     rows.await.unwrap().join(" ~ ")
 }
@@ -118,18 +122,74 @@ async fn a_duplicate_is_php_s() {
     let dir = tempfile::tempdir().unwrap();
     let (site, _plugins, config, jars) = open(dir.path()).await;
     let golden = include_str!("../../../../../tests/golden/extension-duplicates.tsv");
-    let mut seen = 0;
+    let seen = played(&site, &config, &jars, (golden, COPIED)).await;
+    assert_eq!(seen, 28);
+}
+
+/// Each line of `golden` asked, with PHP's status, answer and rows after it:
+/// how many there were.
+async fn played(
+    site: &Arc<Site>,
+    config: &hyscribe_config::Database,
+    jars: &BTreeMap<&'static str, String>,
+    (golden, sql): (&str, &'static str),
+) -> usize {
     for line in golden.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         let [jar, form, status, answer, stored] = fields.try_into().unwrap();
-        let (ours, body) = post(&site, &jars[jar], form).await;
+        let (ours, body) = post(site, &jars[jar], form).await;
         assert_eq!(
             (ours.as_str(), body.as_str()),
             (status, answer),
             "{jar} {form}"
         );
-        assert_eq!(rows(&config).await, stored, "{jar} {form}");
-        seen += 1;
+        assert_eq!(rows(config, sql).await, stored, "{jar} {form}");
     }
-    assert_eq!(seen, 28);
+    golden.lines().count()
+}
+
+/// Every line of `reference/duplicate/changes.list`: posts and pages updated,
+/// trashed, restored and deleted for the person who made the request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_post_is_php_s() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins, config, jars) = open(dir.path()).await;
+    let golden = include_str!("../../../../../tests/golden/extension-changes.tsv");
+    let seen = played(&site, &config, &jars, (golden, CHANGED)).await;
+    assert_eq!(seen, 44);
+}
+
+/// `extension-product-changes.tsv`: the products of one extension copied,
+/// changed and deleted by another, whose manifest names their type and
+/// taxonomies, with the terms PHP gives them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_product_of_another_extension_is_changed_as_php_changes_it() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, plugins, config, jars) = open(dir.path()).await;
+    let products = include_str!("../../../../../../../reference/duplicate/products.sql");
+    raw_sql(&config, products).await;
+    let taxonomies = r#"["ext_product_cat", "ext_product_tag"]"#;
+    let duplicator = MANIFEST
+        .replace("\"ext_catalog\", ", "")
+        .replace(
+            r#"other_posts = ["post", "page"]"#,
+            r#"other_posts = ["ext_product"]"#,
+        )
+        .replace(
+            r#"change_posts = ["post", "page"]"#,
+            r#"change_posts = ["ext_product"]"#,
+        )
+        .replace("\"ext_product\", \"ext_gadget\", ", "")
+        .replace("\"ext_product_cat\", \"ext_product_tag\", ", "")
+        .replace(
+            r#"read = ["category", "post_tag"]"#,
+            &format!("read = {taxonomies}\nassign = {taxonomies}"),
+        );
+    second(plugins.path(), &config, (&duplicator, true)).await;
+    hyscribe_db::cache::flush(&config);
+    let golden = include_str!("../../../../../tests/golden/extension-product-changes.tsv");
+    let seen = played(&site, &config, &jars, (golden, CHANGED)).await;
+    assert_eq!(seen, 16);
 }

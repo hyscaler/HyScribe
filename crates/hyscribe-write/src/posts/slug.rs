@@ -95,6 +95,25 @@ pub(super) async fn unique(
     }
 }
 
+/// `wp_unique_post_slug()` of the sample permalink of a post of a plugin's
+/// type, which writes nothing: `taken` answers whether another post has a
+/// name, among its siblings where the type is `nested`.
+pub fn unique_sample(slug: Vec<u8>, nested: bool, taken: &dyn Fn(&[u8]) -> bool) -> Vec<u8> {
+    let reserved = FEEDS.contains(&&slug[..]) || slug == b"embed" || nested && paged(&slug);
+    if !reserved && !(super::truthy(&slug) && taken(&slug)) {
+        return slug;
+    }
+    let mut number = 2_u64;
+    loop {
+        let suffix = format!("-{number}").into_bytes();
+        let alt = [wp_truncate_slug(&slug, 200 - suffix.len()), suffix].concat();
+        if !taken(&alt) {
+            return alt;
+        }
+        number += 1;
+    }
+}
+
 /// `wp_filter_wp_template_unique_post_slug()`, the `pre_wp_unique_post_slug`
 /// filter of templates and parts: unique within the post's theme, else the
 /// active one's.

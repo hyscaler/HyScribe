@@ -180,6 +180,8 @@
  *   when it is `terms`, the tickets also have a hierarchical taxonomy with
  *   capabilities of its own (`ext_label`), one not in REST (`ext_hidden`)
  *   and meta in REST
+ *   when it is `classic`, `ext_record` is a type of the classic editor (no
+ *   REST items) with every box core prints and labels of its own
  * - comments of the type `ext_private` are left out of every comment query
  *   and comment feed, as WooCommerce leaves out its order notes (the
  *   manifest's `[comments] private_types`)
@@ -456,6 +458,32 @@ function hyscribe_test_screen_types() {
 			register_post_meta( 'ext_ticket', $key, $args );
 		}
 	}
+	if ( 'classic' === get_option( 'ext_screens' ) ) {
+		register_post_type(
+			'ext_record',
+			array(
+				'labels'       => array(
+					'name'                  => 'Records',
+					'singular_name'         => 'Record',
+					'add_new_item'          => 'Add record',
+					'edit_item'             => 'Edit record',
+					'view_item'             => 'View record',
+					'attributes'            => 'Record place',
+					'parent_item_colon'     => 'Under:',
+					'featured_image'        => 'Record cover',
+					'set_featured_image'    => 'Set record cover',
+					'remove_featured_image' => 'Remove record cover',
+					'use_featured_image'    => 'Use as record cover',
+					'insert_into_item'      => 'Insert into record',
+					'uploaded_to_this_item' => 'Uploaded to this record',
+				),
+				'public'       => true,
+				'hierarchical' => true,
+				'supports'     => array( 'title', 'editor', 'author', 'thumbnail', 'excerpt', 'trackbacks', 'custom-fields', 'comments', 'revisions', 'page-attributes' ),
+				'taxonomies'   => array( 'category', 'post_tag' ),
+			)
+		);
+	}
 	if ( in_array( get_option( 'ext_screens' ), array( 'rest', 'terms' ), true ) ) {
 		register_post_type(
 			'ext_lease',
@@ -694,7 +722,7 @@ if ( get_option( 'ext_boxes' ) ) {
 			if ( 'post' === $type ) {
 				add_meta_box( 'ext_box_side', 'Ext <em>Side</em> Box', 'hyscribe_test_box', 'post', 'side', 'high' );
 			}
-			if ( in_array( $type, array( 'post', 'page' ), true ) ) {
+			if ( in_array( $type, array( 'post', 'page', 'ext_record' ), true ) ) {
 				add_meta_box( 'ext_box_normal', 'Ext Normal Box', 'hyscribe_test_box', $type, 'normal', '' );
 			}
 		},
@@ -703,10 +731,10 @@ if ( get_option( 'ext_boxes' ) ) {
 	add_action(
 		'add_meta_boxes',
 		function ( $type ) {
-			add_meta_box( 'ext_box_late', 'Ext Late Box', 'hyscribe_test_box', array( 'post', 'page' ), 'advanced', 'low' );
-			add_meta_box( 'ext_box_adv', 'Ext Advanced Box', 'hyscribe_test_box', array( 'post', 'page' ), 'advanced', 'default' );
-			add_meta_box( 'ext_box_gone', 'Gone', 'hyscribe_test_box', array( 'post', 'page' ), 'normal', '' );
-			remove_meta_box( 'ext_box_gone', array( 'post', 'page' ), 'normal' );
+			add_meta_box( 'ext_box_late', 'Ext Late Box', 'hyscribe_test_box', array( 'post', 'page', 'ext_record' ), 'advanced', 'low' );
+			add_meta_box( 'ext_box_adv', 'Ext Advanced Box', 'hyscribe_test_box', array( 'post', 'page', 'ext_record' ), 'advanced', 'default' );
+			add_meta_box( 'ext_box_gone', 'Gone', 'hyscribe_test_box', array( 'post', 'page', 'ext_record' ), 'normal', '' );
+			remove_meta_box( 'ext_box_gone', array( 'post', 'page', 'ext_record' ), 'normal' );
 			add_meta_box( 'ext_box_normal_core', 'Ext Core Box', 'hyscribe_test_box', $type, 'normal', 'core' );
 		}
 	);
@@ -5920,6 +5948,27 @@ add_filter(
 	}
 );
 add_filter(
+	'wp_handle_upload',
+	function ( $upload ) {
+		if ( 'handled' !== get_option( 'ext_hooks' ) ) {
+			return $upload;
+		}
+		$contents = file_get_contents( $upload['file'] );
+		if ( str_starts_with( $contents, 'infected' ) ) {
+			unlink( $upload['file'] );
+			return array( 'error' => 'This file is infected.' );
+		}
+		$name = 'size-' . strlen( $contents ) . '.txt';
+		$file = dirname( $upload['file'] ) . '/' . $name;
+		rename( $upload['file'], $file );
+		return array(
+			'file' => $file,
+			'url'  => dirname( $upload['url'] ) . '/' . $name,
+			'type' => $upload['type'],
+		);
+	}
+);
+add_filter(
 	'wp_unique_filename',
 	function ( $full_filename, $ext, $dir ) use ( $hyscribe_test_downloading ) {
 		if ( ! $hyscribe_test_downloading() || ! strpos( $dir, 'ext_uploads' ) ) {
@@ -6665,7 +6714,11 @@ add_action( 'wp_ajax_nopriv_ext_account', $hyscribe_test_account_ajax );
 // The Ajax action ext_duplicate: what a duplicator does of a post for the
 // person using it, with the checks the host makes for the extension.
 $hyscribe_test_duplicate_ajax = function () {
-	$answer = hyscribe_test_duplicate( absint( $_POST['id'] ?? 0 ), $_POST['status'] ?? 'draft', isset( $_POST['author'] ) ? absint( $_POST['author'] ) : null );
+	$id = absint( $_POST['id'] ?? 0 );
+	if ( isset( $_POST['op'] ) ) {
+		wp_send_json( array( 'answer' => hyscribe_test_change( $id, $_POST['op'] ) ) );
+	}
+	$answer = hyscribe_test_duplicate( $id, $_POST['status'] ?? 'draft', isset( $_POST['author'] ) ? absint( $_POST['author'] ) : null );
 	wp_send_json( array( 'answer' => $answer ) );
 };
 add_action( 'wp_ajax_ext_duplicate', $hyscribe_test_duplicate_ajax );
@@ -6693,7 +6746,7 @@ add_action( 'wp_ajax_nopriv_ext_may', $hyscribe_test_may_ajax );
 function hyscribe_test_duplicate( $id, $status, $author ) {
 	$source = get_post( $id );
 	// A post the person may not edit answers as no post does.
-	if ( ! $source || ! in_array( $source->post_type, array( 'post', 'page' ), true ) || ! current_user_can( 'edit_post', $id ) ) {
+	if ( ! $source || ! in_array( $source->post_type, array( 'post', 'page', 'ext_product' ), true ) || ! current_user_can( 'edit_post', $id ) ) {
 		return 'none';
 	}
 	$type = get_post_type_object( $source->post_type );
@@ -6741,9 +6794,99 @@ function hyscribe_test_duplicate( $id, $status, $author ) {
 			'category' => wp_get_post_categories( $id ),
 			'post_tag' => wp_get_post_tags( $id, array( 'fields' => 'names' ) ),
 		);
+	} elseif ( 'ext_product' === $source->post_type ) {
+		$arr['tax_input'] = array(
+			'ext_product_cat' => wp_get_object_terms( $id, 'ext_product_cat', array( 'fields' => 'ids' ) ),
+			'ext_product_tag' => wp_get_object_terms( $id, 'ext_product_tag', array( 'fields' => 'names' ) ),
+		);
 	}
 	$new = wp_insert_post( wp_slash( $arr ), true );
 	return is_wp_error( $new ) ? implode( ',', $new->get_error_codes() ) : 'done';
+}
+
+// A post changed for the person using the plugin, with the checks the host
+// makes for the extension: what that person may not edit answers as no post
+// does.
+function hyscribe_test_change( $id, $op ) {
+	$post = get_post( $id );
+	if ( ! $post ) {
+		return 'none';
+	}
+	if ( ! is_user_logged_in() || ! in_array( $post->post_type, array( 'post', 'page', 'ext_product' ), true ) ) {
+		return 'denied';
+	}
+	$edits = current_user_can( 'edit_post', $id );
+	if ( 'update' !== $op ) {
+		if ( ! current_user_can( 'delete_post', $id ) ) {
+			return $edits ? 'denied' : 'none';
+		}
+		switch ( $op ) {
+			case 'trash':
+				$done = wp_trash_post( $id );
+				break;
+			case 'untrash':
+				$done = wp_untrash_post( $id );
+				break;
+			default:
+				$done = wp_delete_post( $id, 'destroy' === $op );
+		}
+		return $done ? 'done' : 'none';
+	}
+	if ( ! $edits ) {
+		return 'none';
+	}
+	if ( 'trash' === $post->post_status ) {
+		return 'invalid';
+	}
+	$type    = get_post_type_object( $post->post_type );
+	$publish = current_user_can( $type->cap->publish_posts );
+	$status  = $_POST['status'] ?? $post->post_status;
+	if ( $status !== $post->post_status && in_array( $status, array( 'publish', 'future', 'private' ), true ) && ! $publish ) {
+		return 'denied';
+	}
+	if ( ( isset( $_POST['date'] ) || isset( $_POST['password'] ) ) && ! $publish ) {
+		return 'denied';
+	}
+	if ( isset( $_POST['author'] ) && get_current_user_id() !== absint( $_POST['author'] ) ) {
+		if ( ! current_user_can( $type->cap->edit_others_posts ) || ! user_can( absint( $_POST['author'] ), $type->cap->edit_posts ) ) {
+			return 'denied';
+		}
+	}
+	if ( ! empty( $_POST['parent'] ) && ! current_user_can( 'read_post', absint( $_POST['parent'] ) ) ) {
+		return 'denied';
+	}
+	$arr = array( 'ID' => $id );
+	foreach ( array(
+		'title'    => 'post_title',
+		'content'  => 'post_content',
+		'status'   => 'post_status',
+		'password' => 'post_password',
+		'date'     => 'post_date',
+	) as $field => $key ) {
+		if ( isset( $_POST[ $field ] ) ) {
+			$arr[ $key ] = $_POST[ $field ];
+		}
+	}
+	foreach ( array(
+		'author' => 'post_author',
+		'parent' => 'post_parent',
+	) as $field => $key ) {
+		if ( isset( $_POST[ $field ] ) ) {
+			$arr[ $key ] = absint( $_POST[ $field ] );
+		}
+	}
+	if ( isset( $_POST['color'] ) ) {
+		$arr['meta_input'] = array( 'color' => $_POST['color'] );
+	}
+	$product = isset( $_POST['product'] );
+	if ( isset( $_POST['cats'] ) ) {
+		$arr['tax_input'][ $product ? 'ext_product_cat' : 'category' ] = wp_parse_id_list( $_POST['cats'] );
+	}
+	if ( isset( $_POST['tags'] ) ) {
+		$arr['tax_input'][ $product ? 'ext_product_tag' : 'post_tag' ] = $_POST['tags'];
+	}
+	$updated = wp_update_post( $arr, true );
+	return is_wp_error( $updated ) ? implode( ',', $updated->get_error_codes() ) : 'done';
 }
 
 // The save actions of posts, terms, users, comments, meta and options, with

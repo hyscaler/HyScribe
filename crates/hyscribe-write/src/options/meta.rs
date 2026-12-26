@@ -110,13 +110,17 @@ impl crate::Read<'_, '_> {
         object: u64,
         key: &str,
     ) -> Result<Vec<Value>, DbError> {
-        let rows = match self {
-            Self::Shadow(db) => db.object_meta(meta, object).await?,
-            Self::Action(write) => write.object_meta(meta, object).await?,
+        let values: Vec<Option<Vec<u8>>> = match self {
+            Self::Shadow(db) => db.meta_values(meta, object, key).await?,
+            Self::Action(write) => {
+                let rows = write.object_meta(meta, object).await?.into_iter();
+                let rows = rows.filter(|(name, _)| name == key.as_bytes());
+                rows.map(|(_, value)| value).collect()
+            }
         };
-        let values = rows.into_iter().filter(|(name, _)| name == key.as_bytes());
+        let values = values.into_iter();
         Ok(values
-            .map(|(_, value)| value.map_or(Value::Null, |raw| stored(&raw)))
+            .map(|value| value.map_or(Value::Null, |raw| stored(&raw)))
             .collect())
     }
 }
@@ -232,15 +236,43 @@ pub(crate) async fn delete_object_meta(
         write.delete_meta(meta, &ids).await?;
         return Ok(());
     }
-    // delete_metadata_by_mid() of each, its action given the ID as an integer.
-    let rows = write.object_meta(meta, object).await?;
-    for (id, (key, value)) in ids.into_iter().zip(rows) {
-        write.delete_meta(meta, &[id]).await?;
-        let ids = Value::Array(vec![(Key::Int(0), Value::Int(id.cast_signed()))]);
-        let key = String::from_utf8_lossy(&key).into_owned();
-        let value = value.map_or(Value::Null, |raw| stored(&raw));
-        meta_action(write, &deleted, ids, (object, &key), value);
+    for id in ids {
+        delete_metadata_by_mid(write, meta, id).await?;
     }
+    Ok(())
+}
+
+/// `delete_metadata_by_mid( $type, $id )`: whether the row was there. Its
+/// action is given the ID as an integer.
+pub async fn delete_metadata_by_mid(
+    write: &mut Write<'_>,
+    meta: Meta,
+    id: u64,
+) -> Result<bool, DbError> {
+    let Some((object, key, value)) = write.meta_row(meta, id).await? else {
+        return Ok(false);
+    };
+    write.delete_meta(meta, &[id]).await?;
+    let ids = Value::Array(vec![(Key::Int(0), Value::Int(id.cast_signed()))]);
+    let key = String::from_utf8_lossy(&key).into_owned();
+    let value = value.map_or(Value::Null, |raw| stored(&raw));
+    meta_action(write, &hook("deleted", meta), ids, (object, &key), value);
+    Ok(true)
+}
+
+/// `update_metadata_by_mid( $type, $id, $value, $key )` of a row there is,
+/// of `object`: neither is unslashed, as PHP's callers do it before.
+pub async fn update_metadata_by_mid(
+    write: &mut Write<'_>,
+    meta: Meta,
+    (id, object): (u64, u64),
+    key: &str,
+    value: Value,
+) -> Result<(), DbError> {
+    let stored = stored_value(&value);
+    write.set_meta_row(meta, id, key, stored.as_deref()).await?;
+    let done = Value::Int(id.cast_signed());
+    meta_action(write, &hook("updated", meta), done, (object, key), value);
     Ok(())
 }
 

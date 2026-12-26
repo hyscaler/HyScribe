@@ -65,6 +65,7 @@ const LISTS: &[(&str, List)] = &[
     ("meta.read", |g| &mut g.read_meta),
     ("taxonomies.read", |g| &mut g.read_taxonomies),
     ("taxonomies.write", |g| &mut g.taxonomies),
+    ("taxonomies.assign", |g| &mut g.assign_taxonomies),
     ("rest.namespaces", |g| &mut g.rest),
     ("rest.own_nonce", |g| &mut g.own_nonce),
     ("capabilities.guest_nonces", |g| &mut g.guest_nonces),
@@ -76,6 +77,7 @@ const LISTS: &[(&str, List)] = &[
     ("roles.copy_from", |g| &mut g.copy_from),
     ("capabilities.core_posts", |g| &mut g.core_posts),
     ("capabilities.other_posts", |g| &mut g.other_posts),
+    ("capabilities.change_posts", |g| &mut g.change_posts),
     ("capabilities.post_writes", |g| &mut g.post_writes),
     ("http.hosts", |g| &mut g.hosts),
     ("http.redirect_hosts", |g| &mut g.redirect_hosts),
@@ -112,8 +114,10 @@ const LISTS: &[(&str, List)] = &[
 const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.mail", |g| &mut g.mail),
     ("comments.client", |g| &mut g.comment_client),
+    ("comments.display", |g| &mut g.comment_display),
     ("comments.status", |g| &mut g.comment_status),
     ("uploads.sideload", |g| &mut g.upload_sideload),
+    ("uploads.contents", |g| &mut g.upload_contents),
     ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
     ("roles.editable", |g| &mut g.editable_roles),
     ("capabilities.images", |g| &mut g.images),
@@ -186,6 +190,10 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("meta.read", "Meta keys it reads"),
     ("taxonomies.write", "Taxonomies it registers"),
     ("taxonomies.read", "Taxonomies it reads"),
+    (
+        "taxonomies.assign",
+        "Taxonomies of others whose terms it assigns",
+    ),
     ("rest.namespaces", "REST namespaces"),
     ("rest.own_nonce", crate::grants::OWN_NONCE),
     ("capabilities.mail", "Mail"),
@@ -208,6 +216,10 @@ pub const HEADINGS: &[(&str, &str)] = &[
     (
         "capabilities.other_posts",
         "Posts of other types it creates for the person using it",
+    ),
+    (
+        "capabilities.change_posts",
+        "Posts of other types it changes and deletes for the person using it",
     ),
     (
         "capabilities.post_writes",
@@ -234,8 +246,10 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("capabilities.images", "Images"),
     ("comments.types", "Comment types it inserts"),
     ("comments.client", "Reads of comments"),
+    ("comments.display", "Comments it shows"),
     ("comments.status", "Comment statuses it changes"),
     ("uploads.sideload", "Files it writes from bytes"),
+    ("uploads.contents", "Files it reads as they are uploaded"),
     ("uploads.files", "Files it places in the uploads folder"),
     ("uploads.folders", "Its folders in the uploads folder"),
     ("uploads.handle", "Files it keeps from requests of"),
@@ -310,8 +324,10 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "hooks.background" => crate::grants::BACKGROUND_WORDS.into(),
         "request.client" => "the client's address, user agent and referer".into(),
         "comments.client" => crate::grants::COMMENT_CLIENT.into(),
+        "comments.display" => crate::grants::COMMENT_DISPLAY.into(),
         "comments.status" => crate::grants::COMMENT_STATUS.into(),
         "uploads.sideload" => crate::grants::SIDELOAD.into(),
+        "uploads.contents" => crate::grants::UPLOAD_CONTENTS.into(),
         "init.reads" => "its own transients and tables, as it loads".into(),
         "rest.api_keys" => crate::grants::API_KEYS_WORDS.into(),
         "users.profiles" => {
@@ -323,7 +339,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.login_write" => crate::grants::LOGIN_WRITE.into(),
         "templates.pages" => format!("the page the option {name} holds, once you approve it"),
         "templates.theme_part" => {
-            "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
+            "the theme's header.php, footer.php and sidebar.php, so its page carries the theme's chrome".into()
         }
         "users.create" => format!("creates accounts with the role {name}"),
         "users.own" => format!("{name} of the current user"),
@@ -332,6 +348,8 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.log_out" => crate::grants::LOG_OUT.into(),
         "users.capabilities" => "what any user may do".into(),
         "capabilities.other_posts" => crate::grants::other_posts_words(name),
+        "capabilities.change_posts" => crate::grants::change_posts_words(name),
+        "taxonomies.assign" => crate::grants::assign_words(name),
         "capabilities.salt_hmac" => crate::grants::SALT_HMAC.into(),
         "rest.own_nonce" => {
             let action = manifest.grants.nonce_action.as_deref().unwrap_or_default();
@@ -420,11 +438,15 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
         "uploads.handle" => name == "visitors",
         "uploads.write" => name == "js",
-        "capabilities.mail" | "request.client" | "comments.client" | "comments.status"
-        | "uploads.sideload" | "users.logins" | "database.personal" => true,
+        "capabilities.mail" | "request.client" | "comments.client" | "comments.display"
+        | "comments.status" | "uploads.sideload" | "uploads.contents" | "users.logins"
+        | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
-        "rest.api_keys" | "capabilities.other_posts" => true,
+        "rest.api_keys"
+        | "capabilities.other_posts"
+        | "capabilities.change_posts"
+        | "taxonomies.assign" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -517,6 +539,32 @@ pub fn granted(
         return Err(format!(
             "{item} is required but needs users.profiles, which is not approved"
         ));
+    }
+    // Likewise changing a type's posts and assigning a taxonomy's terms.
+    let asked = &manifest.grants;
+    let needing = [
+        (
+            "capabilities.change_posts",
+            asked.change_posts.difference(&grants.change_posts),
+            "capabilities.other_posts",
+        ),
+        (
+            "taxonomies.assign",
+            asked
+                .assign_taxonomies
+                .difference(&grants.assign_taxonomies),
+            "taxonomies.read",
+        ),
+    ];
+    for (key, lost, needed) in needing {
+        for name in lost {
+            let item = format!("{key}:{name}");
+            if mandatory(manifest).contains(&item) {
+                return Err(format!(
+                    "{item} is required but needs {needed}:{name}, which is not approved"
+                ));
+            }
+        }
     }
     // Likewise `[rest] api_keys` needs the keys table.
     let item = "rest.api_keys";
@@ -625,6 +673,11 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     if grants.reads_users_unseen() {
         grants.database.read.remove("users");
     }
+    // Changing posts goes with their type, assigning terms with reading them.
+    let types = &grants.other_posts;
+    grants.change_posts.retain(|name| types.contains(name));
+    let read = &grants.read_taxonomies;
+    grants.assign_taxonomies.retain(|name| read.contains(name));
     grants.api_keys = grants.checks_api_keys();
     grants
 }
@@ -646,6 +699,7 @@ fn every_field(grants: Grants, tables: Tables) {
         post_types: _,
         taxonomies: _,
         read_taxonomies: _,
+        assign_taxonomies: _,
         rest: _,
         mail: _,
         images: _,
@@ -659,6 +713,7 @@ fn every_field(grants: Grants, tables: Tables) {
         editable_roles: _,
         core_posts: _,
         other_posts: _,
+        change_posts: _,
         post_writes: _,
         hosts: _,
         dynamic_hosts: _,
@@ -701,8 +756,10 @@ fn every_field(grants: Grants, tables: Tables) {
         serve_folders: _,
         comment_types: _,
         comment_client: _,
+        comment_display: _,
         comment_status: _,
         upload_sideload: _,
+        upload_contents: _,
         upload_write: _,
         upload_handle: _,
         set_cookies: _,

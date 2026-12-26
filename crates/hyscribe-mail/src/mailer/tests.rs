@@ -307,7 +307,7 @@ async fn the_golden_messages_reach_the_relay() {
             "{line}"
         );
         assert_eq!(body(data), trimmed(&crlf(&mail.message)), "{line}");
-        let parsed = parse(&mail.headers).unwrap();
+        let parsed = parse(&mail.headers, false).unwrap();
         let name = parsed.from_name.unwrap_or_else(|| b"WordPress".to_vec());
         let from = shown(&Recipient {
             name: String::from_utf8(name).unwrap(),
@@ -336,6 +336,115 @@ async fn the_golden_messages_reach_the_relay() {
             .lines
             .contains(&"EHLO www.example.test".to_string())
     );
+}
+
+/// The lines of `data`'s head that name a list header, unfolded.
+fn list_headers(data: &str) -> Vec<String> {
+    let head = data.split("\r\n\r\n").next().unwrap();
+    let head = head.replace("\r\n ", " ");
+    head.split("\r\n")
+        .filter(|line| line.to_ascii_lowercase().starts_with("list-"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// An extension's `List-Unsubscribe` headers leave as PHPMailer writes them
+/// for a relay (`reference/mail/unsubscribe.php`), and `ours` names what
+/// leaves where PHP sends a value that no mail app may act on.
+#[tokio::test]
+async fn an_extension_s_unsubscribe_headers_reach_the_relay() {
+    const LINK: &str = "List-Unsubscribe: <https://example.test/u?t=a1b2>";
+    const POST: &str = "List-Unsubscribe-Post: List-Unsubscribe=One-Click";
+    let ours = |case: &str| -> Option<Vec<&str>> {
+        Some(match case {
+            "mailto-one-click" => vec!["List-Unsubscribe: <mailto:leave@example.test>"],
+            "lower-case" | "repeated-case" => vec![POST, LINK],
+            "two-https" => {
+                vec!["List-Unsubscribe: <https://example.test/u?t=a1b2>, <https://example.test/b>"]
+            }
+            "post-other" | "post-case" => vec![LINK],
+            "repeated-bad" | "http" | "bare" | "folded" | "post-alone" | "empty" => vec![],
+            _ => return None,
+        })
+    };
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let mailer = mailer(&plain(port), Arc::new(NoHooks));
+    let golden = include_str!("../../tests/golden/unsubscribe.tsv");
+    let (mut same, mut stricter) = (0, 0);
+    for line in golden.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [case, "smtp", headers, raw] = fields[..] else {
+            continue;
+        };
+        let atts = mail(b"a@example.test", b"Hi", &unescape(headers));
+        assert!(mailer.wp_mail(atts.clone(), "extension", true).await);
+        // Another kind of message never carries them.
+        assert!(mailer.wp_mail(atts, "wp_update_user", true).await);
+        let told = told.lock().unwrap();
+        let [.., sent, core] = &told.data[..] else {
+            panic!("{case}");
+        };
+        assert_eq!(list_headers(core), [] as [&str; 0], "{case}");
+        let mut sent = list_headers(sent);
+        let mut php = list_headers(&String::from_utf8(unescape(raw)).unwrap());
+        sent.sort();
+        php.sort();
+        match ours(case) {
+            Some(ours) => {
+                assert_ne!(sent, php, "{case}");
+                assert_eq!(sent, ours, "{case}");
+                stricter += 1;
+            }
+            None => {
+                assert_eq!(sent, php, "{case}");
+                same += 1;
+            }
+        }
+    }
+    assert_eq!((same, stricter), (8, 12));
+}
+
+/// Adds the headers to a message in the `wp_mail` filter, as a list.
+struct Unsubscribing;
+
+impl hyscribe_model::hooks::Dispatch for Unsubscribing {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_mail"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        _: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let headers = br#"{"headers":["List-Unsubscribe: <https://example.test/u>","List-Unsubscribe-Post: List-Unsubscribe=One-Click"]}"#;
+        hyscribe_phpser::json_decode(headers).unwrap()
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+/// The `wp_mail` filter gives an extension's message the headers, and a
+/// message of the site's own none.
+#[tokio::test]
+async fn the_wp_mail_filter_adds_unsubscribe_headers_to_an_extension_s_mail() {
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let mailer = mailer(&plain(port), Arc::new(ExtHooks));
+    for kind in ["extension", "wp_update_user"] {
+        let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Unsubscribing);
+        let send = mailer.wp_mail(mail(b"a@example.test", b"Hi", b""), kind, true);
+        assert!(hyscribe_model::hooks::within(Some(dispatch), send).await);
+    }
+    let told = told.lock().unwrap();
+    assert_eq!(
+        list_headers(&told.data[0]),
+        [
+            "List-Unsubscribe: <https://example.test/u>",
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click"
+        ]
+    );
+    assert_eq!(list_headers(&told.data[1]), [] as [&str; 0]);
 }
 
 /// A recipient as the library writes it.
@@ -463,6 +572,7 @@ async fn the_filters_run_in_wordpress_order() {
         from: "site@example.test".into(),
         from_name: "Me".into(),
         to,
+        unsubscribe: None,
         reply_to: Vec::new(),
         subject: "Hi (filtered)".into(),
         body: "Line one\r\nline two\n".into(),
@@ -851,15 +961,14 @@ async fn the_queue_is_bounded_and_rate_limited() {
         window: Duration::from_millis(500),
         queue: 1,
         wait: Duration::from_millis(100),
+        ..LIMITS
     };
     let home = b"http://example.test";
     let (mailer, _) = Mailer::start(&plain(port), home, hooks.clone(), &[], limits);
     let send = |wait| mailer.wp_mail(mail(b"a@example.test", b"Hi", b""), "test", wait);
     let pause = |ms| tokio::time::sleep(Duration::from_millis(ms));
     assert!(send(true).await);
-    // The relay's task takes this one and waits out the window.
-    assert!(send(false).await);
-    pause(50).await;
+    // The relay's task waits out the window.
     assert!(send(false).await);
     assert!(!send(false).await);
     assert_eq!(
@@ -876,7 +985,60 @@ async fn the_queue_is_bounded_and_rate_limited() {
         hooks.calls().iter().filter(|call| **call == late).count(),
         1
     );
-    assert_eq!(told.lock().unwrap().data.len(), 3);
+    assert_eq!(told.lock().unwrap().data.len(), 2);
+}
+
+/// Past the rate a message a caller waits for leaves before those none
+/// does, which take a bounded number of bytes and never its room.
+#[tokio::test]
+async fn a_message_waited_for_leaves_first() {
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let limits = Limits {
+        per_window: 1,
+        window: Duration::from_millis(300),
+        queue: 2,
+        bytes: 90,
+        ..LIMITS
+    };
+    let hooks = Arc::new(Recorder::default());
+    let (mailer, _) = Mailer::start(&plain(port), b"http://example.test", hooks, &[], limits);
+    let send = |subject: &'static [u8], wait| {
+        mailer.wp_mail(mail(b"a@example.test", subject, b""), "test", wait)
+    };
+    // Each takes 45 bytes: two fill the room, a third is one too many.
+    assert!(send(b"0", true).await);
+    assert!(send(b"1", false).await);
+    assert!(send(b"2", false).await);
+    assert!(!send(b"3", false).await);
+    assert!(send(b"4", true).await);
+    for _ in 0..100 {
+        if told.lock().unwrap().data.len() == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let left = |told: &Told| -> Vec<_> {
+        let of = |data: &String| header(data, "Subject").unwrap();
+        told.data.iter().map(of).collect()
+    };
+    let order = ["0", "4", "1", "2"].map(|subject| format!("{subject} (filtered)"));
+    assert_eq!(left(&told.lock().unwrap()), order);
+    // What left gave its bytes back; a message larger than them never waits.
+    assert!(send(b"5", false).await);
+    assert!(!send(&[b'x'; 200], false).await);
+}
+
+/// The bytes held are those of each part of the messages waiting.
+#[test]
+fn a_message_weighs_its_parts() {
+    let held = Arc::default();
+    let one = Weight::of(&mail(b"ab", b"cde", b"f"), &held);
+    let two = Weight::of(&mail(b"", b"", b""), &held);
+    assert_eq!(held.load(Ordering::Relaxed), 2 * 19 + 6);
+    drop(one);
+    assert_eq!(held.load(Ordering::Relaxed), 19);
+    drop(two);
+    assert_eq!(held.load(Ordering::Relaxed), 0);
 }
 
 #[tokio::test]

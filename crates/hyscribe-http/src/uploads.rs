@@ -21,7 +21,7 @@ use hyscribe_image::pool::Pool;
 use hyscribe_image::subsizes::{
     First, Generated, SubSize, Upload, wp_generate_attachment_metadata_telling,
 };
-use hyscribe_image::upload::wp_unique_filename;
+use hyscribe_image::upload::{wp_check_filetype_and_ext_in, wp_unique_filename};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use crate::Site;
@@ -35,6 +35,7 @@ mod kept;
 pub(crate) mod mimes;
 pub(crate) mod own;
 pub(crate) use own::Put;
+pub(crate) mod handled;
 pub(crate) mod picture;
 mod prefilter;
 pub(crate) mod range;
@@ -82,10 +83,10 @@ pub trait UploadHooks: Hooks + Send + Sync {
         prefilter::prefiltered("wp_handle_sideload_prefilter", file)
     }
 
-    /// `wp_handle_upload`: the file written, its URL and type, and the
-    /// context, `upload` or `sideload`. The file stays where it was written.
-    fn wp_handle_upload(&self, upload: Handled, _context: &str) -> Handled {
-        upload
+    /// `wp_handle_upload`: refuses the file written below `basedir`, or names
+    /// it anew, which `handle_in()` checks.
+    fn wp_handle_upload(&self, upload: &Handled, basedir: &[u8], context: &str) -> handled::Answer {
+        handled::filtered(upload, basedir, context)
     }
 
     /// `wp_upload_bits`: the name and bytes of a file `wp_upload_bits()`
@@ -942,14 +943,56 @@ impl Uploads {
         };
         let handled = Handled {
             url,
-            file: file.clone(),
+            file,
             mime: mime.into(),
             name,
             bytes: sent.bytes,
         };
         let context = if sideload { "sideload" } else { "upload" };
-        let filtered = self.hooks.wp_handle_upload(handled, context);
-        Ok(Handled { file, ..filtered })
+        let basedir = self.store.basedir();
+        let answer = self.hooks.wp_handle_upload(&handled, &basedir, context);
+        if let Some(error) = answer.error {
+            self.store.remove(&handled.file);
+            return Err(Refused::Message(error));
+        }
+        Ok(match answer.name {
+            Some(name) => self.renamed(handled, &name, who),
+            None => handled,
+        })
+    }
+
+    /// `handled` under the name a `wp_handle_upload` filter gave it, as it was
+    /// where its bytes may not have that name or it cannot be written.
+    fn renamed(&self, handled: Handled, name: &str, who: Who) -> Handled {
+        let (folder, old) = match handled.file.rsplit_once('/') {
+            Some((folder, old)) => (format!("/{folder}"), old),
+            None => (String::new(), handled.file.as_str()),
+        };
+        let Ok(files) = self.store.names(&folder) else {
+            return handled;
+        };
+        let new = wp_unique_filename(name.as_bytes(), &files, who.unfiltered_html);
+        let table = mimes::allowed(who.unfiltered_html);
+        let checked = wp_check_filetype_and_ext_in(&handled.bytes, &new, &table).ok();
+        let checked = checked.filter(|checked| checked.proper_filename.is_none());
+        let Some((_, mime)) = checked.and_then(|checked| checked.ext_type) else {
+            return handled;
+        };
+        if self
+            .store
+            .put(&folder, &new, &handled.bytes, false)
+            .is_err()
+        {
+            return handled;
+        }
+        self.store.remove(&handled.file);
+        let base = handled.url.strip_suffix(old.as_bytes()).unwrap_or_default();
+        Handled {
+            url: [base, new.as_bytes()].concat(),
+            file: format!("{folder}/{new}").trim_start_matches('/').into(),
+            mime: mime.into(),
+            ..handled
+        }
     }
 
     /// Whether the options `option` reads put the uploads anywhere but the

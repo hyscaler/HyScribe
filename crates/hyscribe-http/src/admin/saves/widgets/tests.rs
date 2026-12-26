@@ -805,3 +805,29 @@ async fn a_widget_without_its_form_is_deleted() {
     })
     .await;
 }
+
+/// The Customizer changes no widget an extension registered without a form.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_widget_without_its_form_is_not_customized() {
+    let _saves = SAVES.lock().await;
+    let stage = Stage::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = themed(&stage, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, false).unwrap();
+    let site = Arc::new(crate::Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Promo(None));
+    within(Some(dispatch), async {
+        let form = "nonce=%nonce%&widget-id=promo-2&widget-promo[2][title]=x";
+        let answer = acted_on(&site, &stage, ("w84all", form), customize).await;
+        let Err(Error::Unported(why)) = answer else {
+            panic!("a widget without its form was changed");
+        };
+        assert_eq!(why, "a widget registered without its form");
+    })
+    .await;
+}

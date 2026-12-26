@@ -260,3 +260,30 @@ async fn a_published_changeset_adds_nothing_to_the_lists() {
         );
     }
 }
+
+/// The themes' panel and section are numbered after the Widgets panel and its
+/// sidebars, which PHP makes first where the theme has them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_themes_panel_follows_the_widgets_one() {
+    let _saves = SAVES.lock().await;
+    let stage = Stage::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = menus_site(&stage, dir.path()).await;
+    let page = page_of(live(&site, "/hs-admin/customize", &cookies, None).await).await;
+    let sidebars = page.matches(":{\"id\":\"sidebar-widgets-").count();
+    assert!(sidebars > 0);
+    for (panel, number) in [
+        ("widgets", 1),
+        ("themes", 2),
+        ("installed_themes", sidebars + 1),
+    ] {
+        let (_, json) = page
+            .split_once(&format!("\"{panel}\":{{\"id\":\"{panel}\""))
+            .unwrap();
+        let (_, json) = json.split_once("\"instanceNumber\":").unwrap();
+        assert!(
+            json.starts_with(&format!("{number},")),
+            "{panel}: {json:.40}"
+        );
+    }
+}

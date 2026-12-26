@@ -70,6 +70,8 @@ struct Fake {
     library: bool,
     /// Whether the media library cannot give their models.
     unported: bool,
+    /// The IDs of the attachments whose model the library cannot give.
+    unported_for: Vec<&'static str>,
     /// The Additional CSS post's content, none where its post is not ported.
     css: Option<&'static str>,
     /// Whether the extension owns no option.
@@ -96,6 +98,7 @@ impl Fake {
             plain_editor: false,
             library: false,
             unported: false,
+            unported_for: Vec::new(),
             css: Some(""),
             no_options: false,
         }
@@ -193,7 +196,7 @@ fn library() -> Vec<(String, Value)> {
 impl Env for Fake {
     fn attachment_js(&self, value: &Value) -> Fetched {
         let wanted = text_of(value);
-        if self.unported {
+        if self.unported || self.unported_for.contains(&wanted.as_str()) {
             return Fetched::Unported;
         }
         match library().into_iter().find(|(id, _)| *id == wanted) {
@@ -1157,6 +1160,13 @@ fn stored_media_and_other_unported_values_are_not_served() {
         script(&site).is_none(),
         "an unported attachment of a header"
     );
+    // So is one that a single control reads: the video, the background and
+    // the header image each leave the pane out.
+    for (id, control) in [("903", "video"), ("904", "background"), ("905", "header")] {
+        let mut site = variant("c48tt1med");
+        site.unported_for.push(id);
+        assert!(script(&site).is_none(), "an unported {control}");
+    }
     // A header image of a file whose attachment is gone has none.
     let mut site = variant("c48tt1med");
     site.mods.insert(
@@ -1602,4 +1612,44 @@ fn a_control_s_id_is_escaped_in_its_markup() {
         assert!(!markup.contains("x\"><b>"), "{markup}");
         assert!(markup.contains("x&quot;&gt;&lt;b&gt;"), "{markup}");
     }
+}
+
+/// A control's input attributes may be named by a number, and a name that is
+/// not text leaves the pane out.
+#[test]
+fn input_attributes_are_named_by_numbers_or_by_text() {
+    let attrs = |name: Option<Key>| {
+        let mut registry = registry(&[SECTION, SETTING]);
+        let mut args = vec![("section", text("s1"))];
+        if let Some(name) = name {
+            args.push(("input_attrs", Value::Array(vec![(name, text("v"))])));
+        }
+        registry
+            .add("theme", (Control, "c1", &assoc(args), &[]))
+            .unwrap();
+        script(&with(registry))
+    };
+    let plain = attrs(None).unwrap();
+    let numbered = attrs(Some(Key::Int(5))).unwrap();
+    assert_ne!(numbered, plain);
+    assert!(attrs(Some(Key::String(b"a\xff".to_vec()))).is_none());
+}
+
+/// A setting inside a stored mod takes its default where the mod is not
+/// stored or is no array, and its value where the key is set.
+#[test]
+fn a_setting_inside_a_mod_reads_its_keys() {
+    let value = |site: &Fake, id: &str| {
+        let shown = script(site).unwrap();
+        let start = format!("s[\"{id}\"] = ");
+        let line = shown.lines().find(|line| line.starts_with(&start));
+        line.unwrap().to_string()
+    };
+    let mut site = variant("c48own2");
+    assert!(value(&site, "own_group[title]").contains("Stored"));
+    assert!(value(&site, "own_group[none]").contains("\"value\":\"dflt\""));
+    site.mods.insert("own_group", text("not an array"));
+    assert!(value(&site, "own_group[title]").contains("\"value\":\"Group\""));
+    site.mods.remove("own_group");
+    assert!(value(&site, "own_group[title]").contains("\"value\":\"Group\""));
 }

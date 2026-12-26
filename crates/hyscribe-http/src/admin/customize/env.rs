@@ -490,10 +490,11 @@ impl Env for Admin<'_> {
         let text = |bytes: Vec<u8>| Value::String(bytes);
         let key = |name: &str| Key::String(name.as_bytes().to_vec());
         let mut found = Vec::new();
-        for id in ids {
-            let Some(post) = reads.post(id) else {
-                continue;
-            };
+        // The query joins the posts, so each ID has its post.
+        let posts = ids
+            .into_iter()
+            .filter_map(|id| reads.post(id).map(|post| (id, post)));
+        for (id, post) in posts {
             let url = hyscribe_render::attachment::attachment_url(reads, id).unwrap_or_default();
             let url = text(hyscribe_kses::esc_url_raw(&url));
             let meta = hyscribe_render::attachment::metadata(reads, id);

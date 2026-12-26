@@ -33,6 +33,8 @@ fn refused_values(on_post: bool) -> Vec<(&'static str, Vec<Value>)> {
         ("wp_page_menu", vec![bad()]),
         ("get_categories", vec![bad()]),
         ("wp_logout_url", vec![]),
+        ("get_avatar", vec![]),
+        ("get_avatar", vec![text("99999999999999999999999999")]),
         (
             "wp_get_post_terms",
             vec![Value::Int(9), text("category"), bad()],

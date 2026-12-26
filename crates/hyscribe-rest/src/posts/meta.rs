@@ -271,7 +271,7 @@ fn status(status: i64) -> Value {
 }
 
 /// `rest_authorization_required_code()`.
-fn unauthorized(context: &Context) -> Value {
+pub(crate) fn unauthorized(context: &Context) -> Value {
     Value::Int(if context.user == 0 { 401 } else { 403 })
 }
 
@@ -281,7 +281,7 @@ fn not_null(name: &str) -> String {
 
 /// `current_user_can( 'edit_post_meta', $id, $key )` of the post once
 /// `save` is written, which PHP asks then: its author and status may be new.
-fn may_write(
+pub(crate) fn may_write(
     context: &Context,
     (kind, existing, save): (Kind, Option<&Post>, &Save),
     key: &str,

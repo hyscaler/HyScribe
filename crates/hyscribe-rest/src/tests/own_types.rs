@@ -1978,3 +1978,41 @@ fn own_entities_and_templates_follow_catalog() {
     let expected_tax: Vec<Vec<u8>> = expected_tax.into_iter().map(<[u8]>::to_vec).collect();
     assert_eq!(tax, expected_tax);
 }
+
+/// A type under a base core serves besides the posts' leaves that route to
+/// core's controller, and a method no endpoint of an extension's route takes
+/// is refused as it is on core's like route.
+#[test]
+fn an_extensions_routes_take_the_methods_of_the_routes_they_are_like() {
+    let ticket = |base: &str| {
+        let args = format!(
+            r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}","supports":["title"]}}"#
+        );
+        posts_site(vec![post_type("ext_ticket", &args)], &[], false)
+    };
+    let none = posts_site(Vec::new(), &[], false);
+    let route = |base: &str| format!("/?rest_route=/wp/v2/{base}");
+    let tags = ticket("tags");
+    assert_eq!(
+        ask(&tags, "visitor", "GET", &route("tags")),
+        ask(&none, "visitor", "GET", &route("tags"))
+    );
+    let site = ticket("tickets");
+    for (own, like) in [("tickets", "posts"), ("tickets/9801", "posts/1")] {
+        let own = ask(&site, "visitor", "PROPFIND", &route(own));
+        let like = ask(&site, "visitor", "PROPFIND", &route(like));
+        assert_eq!(
+            own.status,
+            like.status,
+            "{}",
+            String::from_utf8_lossy(&own.body)
+        );
+    }
+    let genres = with(
+        vec![taxonomy("ext_genre", &["post"], r#"{"show_in_rest":true}"#)],
+        false,
+    );
+    let own = ask(&genres, "visitor", "PROPFIND", &route("ext_genre"));
+    let like = ask(&genres, "visitor", "PROPFIND", &route("tags"));
+    assert_eq!(own.status, like.status);
+}

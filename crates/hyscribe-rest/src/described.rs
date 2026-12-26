@@ -264,3 +264,33 @@ fn links(kind: Kind, core: &Value) -> Value {
     });
     list(own.chain(terms).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(items: Vec<(&str, Value)>) -> Value {
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        Value::Array(items.into_iter().map(|(n, v)| (key(n), v)).collect())
+    }
+
+    /// A path is followed to its end, and a name or a level that is not
+    /// there leaves the value as it is.
+    #[test]
+    fn put_replaces_only_what_is_there() {
+        let schema = || map(vec![("a", map(vec![("b", text("old"))]))]);
+        let mut value = schema();
+        put(&mut value, &["a", "b"], text("new"));
+        assert_eq!(value, map(vec![("a", map(vec![("b", text("new"))]))]));
+        for path in [&["x"][..], &["a", "x"], &["a", "b", "c"]] {
+            let mut value = schema();
+            put(&mut value, path, text("new"));
+            assert_eq!(value, schema(), "{path:?}");
+        }
+        let mut scalar = text("old");
+        put(&mut scalar, &["a"], text("new"));
+        assert_eq!(scalar, text("old"));
+        put(&mut scalar, &[], text("new"));
+        assert_eq!(scalar, text("new"));
+    }
+}

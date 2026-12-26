@@ -123,6 +123,7 @@ hyscribe/
       templates/
       languages/
       faults.txt              the extension's last faults and whether it is disabled (ADR 0022); absent while it has none
+      visitor-faults.txt      how many of its faults came in the requests of people who may not manage plugins, and the last; absent while there is none
       grants.txt              each permission approved or refused, with when and by whom (ADR 0032); absent until decided
       origin.txt              who signed the package and its SHA-256, and a revocation once the registry revokes it (ADR 0024)
   themes/                     installed themes, one folder per WordPress slug (M6, M7)

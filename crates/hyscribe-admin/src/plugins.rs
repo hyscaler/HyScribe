@@ -10,6 +10,7 @@ use hyscribe_kses::{esc_attr, esc_html, esc_url, sanitize_key};
 use hyscribe_phpser::{
     Key, Maybe, Value, add_query_arg, maybe_unserialize, md5, remove_query_arg, urlencode,
 };
+use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::kses::wp_kses_plugin_data;
 
@@ -119,10 +120,26 @@ pub struct Plugin {
     pub refused: usize,
     /// Whether HyScribe stopped running it after its faults.
     pub disabled: bool,
+    /// Its faults in the requests of those who may not manage plugins.
+    pub visitor_faults: Option<VisitorFaults>,
     /// Where its package came from.
     pub origin: Origin,
     /// What the registry says of it.
     pub update: Option<Update>,
+}
+
+/// The faults of an extension in the requests of those who may not manage
+/// plugins, which stop it for the request and never disable it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisitorFaults {
+    /// How many.
+    pub count: u64,
+    /// When the last came, a Unix time.
+    pub at: i64,
+    /// Its kind: `trap`, `timeout` or `memory`.
+    pub kind: &'static str,
+    /// The hook or route it came in.
+    pub hook: String,
 }
 
 /// What the screen says when the kept index cannot offer updates.
@@ -915,6 +932,23 @@ fn origin_line(origin: Origin) -> &'static str {
     }
 }
 
+/// What a listed `word`, a plugin or theme, says of its faults in visitors'
+/// requests; nothing without any.
+fn visitor_faults(word: &str, of: &Plugin) -> String {
+    let Some(faults) = &of.visitor_faults else {
+        return String::new();
+    };
+    let requests = match faults.count {
+        1 => "1 request".to_string(),
+        n => format!("{n} requests"),
+    };
+    let at = date::format_unix("Y-m-d H:i", faults.at, Zone::Utc);
+    let (kind, hook) = (faults.kind, esc_html(faults.hook.as_bytes()));
+    format!(
+        "<p>This {word} failed in {requests} from people who may not manage plugins, and did nothing more in each. It still runs. The last was at {at} UTC: {kind} in <code>{hook}</code>.</p>"
+    )
+}
+
 /// HyScribe's own part of a row, where `after_plugin_row_meta` prints:
 /// where an unsigned or operator-signed package came from, why HyScribe
 /// stopped it, and where its permissions stand (ADR 0032), with the link
@@ -924,6 +958,7 @@ pub fn grants(plugin: &Plugin, active: bool) -> String {
     if plugin.disabled {
         out.push_str("<p><strong>HyScribe stopped running this plugin after repeated faults.</strong> Deactivate and activate it again to run it.</p>");
     }
+    out.push_str(&visitor_faults("plugin", plugin));
     let link = |label: &str| {
         let plugin = text(&urlencode(plugin.file.as_bytes()));
         format!("<a href=\"plugin-permissions.php?plugin={plugin}\">{label}</a>")
@@ -972,6 +1007,7 @@ pub fn theme_grants(name: &str, package: &Plugin, again: Option<&str>) -> String
     if package.disabled {
         out.push_str(&format!("<p><strong>HyScribe stopped running the theme {name} after repeated faults, and serves the site with Twenty Twenty-Five.</strong> Activate it again to run it.</p>"));
     }
+    out.push_str(&visitor_faults("theme", package));
     if !package.approved {
         out.push_str(&format!("<p><strong>The theme {name} asks for more than was approved, and does not run until it is approved: the site is served with Twenty Twenty-Five.</strong> Activating it again approves it to:</p>"));
         out.push_str(&asked(package));

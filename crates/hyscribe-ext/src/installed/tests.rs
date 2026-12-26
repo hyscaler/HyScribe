@@ -308,6 +308,7 @@ fn an_approval_needs_its_manifest() {
         folder: dir.path().join("gone"),
         approved: false,
         disabled: false,
+        visitors: None,
     };
     assert!(approve(&installed).is_err());
     fs::create_dir(&installed.folder).unwrap();
@@ -1442,13 +1443,15 @@ fn an_interrupted_swap_keeps_the_approval() {
     let installed = &super::themes(&themes)[0];
     approve(installed).unwrap();
     faults::write(&folder, &crate::faults::Record::default()).unwrap();
+    let visitors = b"visitors 2 7 trap a\n";
+    fs::write(folder.join(faults::VISITORS), visitors).unwrap();
     let (staging, old) = (
         themes.join(".hyscribe-theme.new"),
         themes.join(".hyscribe-theme.old"),
     );
     // Stopped after the records moved, before the folder went aside.
     fs::create_dir(&staging).unwrap();
-    for name in [APPROVED, faults::FILE] {
+    for name in [APPROVED, faults::FILE, faults::VISITORS] {
         fs::rename(folder.join(name), staging.join(name)).unwrap();
     }
     install("0.2.0").unwrap();
@@ -1456,13 +1459,16 @@ fn an_interrupted_swap_keeps_the_approval() {
     assert!(!staging.exists() && !old.exists());
     // Stopped after the folder went aside, before the new one was in.
     fs::create_dir(&staging).unwrap();
-    for name in [APPROVED, faults::FILE] {
+    for name in [APPROVED, faults::FILE, faults::VISITORS] {
         fs::rename(folder.join(name), staging.join(name)).unwrap();
     }
     fs::rename(&folder, &old).unwrap();
     install("0.3.0").unwrap();
     assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
-    assert_eq!(super::themes(&themes)[0].manifest.version, "0.3.0");
+    let kept = &super::themes(&themes)[0];
+    assert_eq!(kept.manifest.version, "0.3.0");
+    assert_eq!(kept.visitors, faults::Visitors::parse(visitors));
+    assert!(kept.visitors.is_some());
     assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
 }
 

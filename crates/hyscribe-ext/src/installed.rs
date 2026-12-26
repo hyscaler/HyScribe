@@ -39,8 +39,14 @@ pub const PLUGIN_PACKAGE: &str = "a plugin package: install it with hyscribe plu
 pub const THEME_PACKAGES: &str = "themes";
 
 /// The records a swap carries from the old folder to the new one: the fault
-/// record, the approval, the decisions and the version `upgrade` last ran for.
-const RECORDS: [&str; 4] = [faults::FILE, APPROVED, decisions::FILE, UPGRADED];
+/// records, the approval, the decisions and the version `upgrade` last ran for.
+const RECORDS: [&str; 5] = [
+    faults::FILE,
+    faults::VISITORS,
+    APPROVED,
+    decisions::FILE,
+    UPGRADED,
+];
 
 /// The version whose `upgrade` export ran last (SDK 0.7, ADR 0025), beside
 /// the manifest; a package cannot hold a file of this name.
@@ -59,6 +65,8 @@ pub struct Installed {
     pub approved: bool,
     /// Whether its fault record disables it, or does not read (ADR 0022).
     pub disabled: bool,
+    /// The faults in the requests of those who may not manage plugins.
+    pub visitors: Option<faults::Visitors>,
 }
 
 /// The plugins installed in `plugins`, by folder name; a folder whose
@@ -176,6 +184,7 @@ pub(crate) fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
         });
     let disabled = faults::read(&folder).is_none_or(|record| record.disabled().is_some());
     let mut installed = Installed {
+        visitors: faults::visitors(&folder),
         manifest,
         folder,
         approved,

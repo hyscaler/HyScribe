@@ -6,6 +6,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Availability fix: what a request hands to an extension (its form, query, list of files, a file's bytes, and the arguments of a callback, a REST request's among them) is bounded by the extension's own memory and time limits. Past the bound a call answers an error the extension can handle and a callback is not called. Neither is a fault, so such requests no longer turn a plugin off. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file read whole to 4 MiB; `[limits] memory_mib` and `call_ms` raise them together (docs/EXTENSIONS.md)
 - A callback of a sensitive hook is called also when a text it is handed holds bytes that are not UTF-8: it is handed the text without them
+- Proposed (ADR 0022): a fault of an extension in a request of someone who may not manage plugins ends its part of that request and never disables it. The Plugins and Themes screens count such faults; those in the requests of people who may manage plugins, in the cron and in the lifecycle exports disable it as before
 
 ## 2026-12-25: v0.2.10
 

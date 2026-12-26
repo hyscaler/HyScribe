@@ -6,7 +6,7 @@ Last updated: 2026-12-26
 
 **Additional CSS (2026-12-25).** Pages print the site's Additional CSS as PHP does: in the global styles of a block theme, in a `wp-custom-css` style tag for a classic one; a theme switch no longer refuses a site that has a `custom_css` post. Matched against 38 recorded pages of PHP 7.2.
 
-**Bounds on what a request hands to an extension (2026-12-26).** A form, a query, a file or a callback's arguments larger than an extension's memory and time limits leave room for is an error it can handle, and no fault.
+**Bounds on what a request hands to an extension (2026-12-26).** A form, a query, a file or a callback's arguments larger than an extension's memory and time limits leave room for is an error it can handle, and no fault. A fault in a visitor's request ends the extension's part of it, is counted on the Plugins screen and never disables the extension (ADR 0022, proposed).
 
 **v0.2.10 (2026-12-25).** A security release: a request to a REST route a plugin registered no longer leaves the site's copy made for it in memory. Nothing else changed since v0.2.9.
 

@@ -1912,7 +1912,7 @@ impl Site for Uploads {
         let clause = &query.meta.as_ref().unwrap().clauses[0];
         assert_eq!(clause.key, "_wp_attachment_is_custom_header");
         let (_, theme) = clause.value.as_ref().unwrap();
-        assert_eq!((theme.as_str(), query.limit), ("child", 100));
+        assert_eq!((theme.as_str(), query.limit), ("child", u32::MAX));
         assert_eq!(query.post_types, ["attachment"]);
         assert_eq!(query.statuses[0].status, "inherit");
         self.images.iter().filter_map(|id| self.post(*id)).collect()

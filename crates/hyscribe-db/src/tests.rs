@@ -4,7 +4,7 @@
 //! start it with `reference/default-install/db.sh up` (CI does).
 
 use super::*;
-use hyscribe_config::{Secret, SslMode};
+use hyscribe_config::{Mode, Secret, SslMode};
 use hyscribe_model::{
     CommentQuery, FormatFilter, StatusFilter, Term, TermFilter, TermOrder, TermQuery,
     TimeCondition, User, UserQuery,
@@ -3585,12 +3585,28 @@ async fn db_knows_the_configured_addresses() {
     assert_eq!(db.configured("home"), None);
 }
 
+/// A fresh `wordpress_saves` with its reader and writer, apart from the
+/// shared read fixture.
+async fn saves() -> (Db, Writer) {
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    crate::cache::flush(&config);
+    let db = Db::connect(&config).await.unwrap();
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    (db, writer)
+}
+
 /// The changesets the Customizer adopts or offers to restore, by status,
-/// author and dismissal; the rows added are deleted after.
+/// author and dismissal.
 #[tokio::test]
 async fn changesets_are_found_as_the_customizer_picks_them() {
-    let db = fixture().await;
-    let writer = crate::statement::tests::writer().await;
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let (db, writer) = saves().await;
     assert!(db.unpublished_changeset().await.unwrap().is_none());
     assert!(db.auto_draft_changeset(1).await.unwrap().is_none());
     let row = |id: u32, author: u32, date: &str, status: &str, kind: &str| {
@@ -3659,24 +3675,17 @@ async fn changesets_are_found_as_the_customizer_picks_them() {
     let unpublished = db.unpublished_changeset().await.unwrap().map(|p| p.id);
     let offered = db.auto_draft_changeset(1).await.unwrap().map(|p| p.id);
     let other = db.auto_draft_changeset(2).await.unwrap().map(|p| p.id);
-    sqlx::raw_sql(
-        "DELETE FROM wp_postmeta WHERE post_id = 990016; \
-         DELETE FROM wp_posts WHERE ID BETWEEN 990011 AND 990017",
-    )
-    .execute(&writer.pool)
-    .await
-    .unwrap();
     assert_eq!(unpublished, Some(990_012));
     assert_eq!(offered, Some(990_015));
     assert_eq!(other, Some(990_017));
 }
 
 /// The attachments marked a custom header of a theme are found for that
-/// theme only; the rows added are deleted after.
+/// theme only.
 #[tokio::test]
 async fn custom_headers_belong_to_their_theme() {
-    let db = fixture().await;
-    let writer = crate::statement::tests::writer().await;
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let (db, writer) = saves().await;
     assert!(db.custom_headers("headerless").await.unwrap().is_empty());
     let post = |id: u32, kind: &str, status: &str| {
         format!(
@@ -3712,12 +3721,5 @@ async fn custom_headers_belong_to_their_theme() {
         .await
         .unwrap();
     let found = db.custom_headers("headerless").await.unwrap();
-    sqlx::raw_sql(
-        "DELETE FROM wp_postmeta WHERE post_id BETWEEN 990001 AND 990006; \
-         DELETE FROM wp_posts WHERE ID BETWEEN 990001 AND 990006",
-    )
-    .execute(&writer.pool)
-    .await
-    .unwrap();
     assert_eq!(found, [990_001, 990_002]);
 }

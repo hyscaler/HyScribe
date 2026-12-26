@@ -55,7 +55,7 @@ widgets() {
 nonce() {
   "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); echo wp_create_nonce( $argv[1] );' "$1" < /dev/null
 }
-for action in save-sidebar-widgets remove-inactive-widgets widgets-access save-delete-widget-block-2 save-delete-widget-ext_widget-2; do
+for action in save-sidebar-widgets remove-inactive-widgets widgets-access save-delete-widget-block-2 save-delete-widget-ext_widget-2 save-delete-widget-ext_widget-3; do
   printf '%s\t%s\n' "$(nonce "$action")" "$action" >> "$TMP/nonces"
 done
 record() {

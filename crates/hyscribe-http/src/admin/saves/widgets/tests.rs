@@ -231,7 +231,15 @@ async fn saves_are_php_s(
         let same = match (answer[2], body) {
             ("200", "-") => {
                 let ours = shown(&page);
-                with_values(shown(&php), ours) == ours
+                // `saves-golden.sh` left the new widget's nonce unmasked.
+                let expected = if name == "own-add-new" {
+                    let from = "value=\"ded9d7b594\"";
+                    let to = "value=\"%nonce:save-delete-widget-ext_widget-3%\"";
+                    shown(&php).replace(from, to)
+                } else {
+                    shown(&php).to_string()
+                };
+                with_values(&expected, ours) == ours
             }
             // A refused form's page is `wp_die()`'s, compared elsewhere.
             ("403", _) if target == "widgets.php" => true,

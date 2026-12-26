@@ -3133,6 +3133,14 @@ async fn the_cron_publishes_an_extension_s_posts_as_php() {
         };
         let none = none.registrations(&mut write).await;
         assert!(none.args.is_empty() && none.types.is_empty());
+        // PHP gives the posts of `ext_item` its taxonomy's default term.
+        let types = cron.registrations(&mut write).await.types;
+        let item = types.iter().find(|(name, _)| name == "ext_item");
+        let why = match item {
+            Some((_, Err(err))) => err.to_string(),
+            _ => panic!("ext_item is taken"),
+        };
+        assert!(why.contains("a taxonomy with a default term"), "{why}");
         let ctx = Context {
             user: 0,
             can_publish: false,

@@ -1319,6 +1319,24 @@ async fn site_health_refuses_before_it_checks_the_theme() {
     assert_eq!(response.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
 }
 
+/// A post's custom field is its editor's to change, and no one else's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_custom_field_is_for_who_may_edit_its_post() {
+    let site = oracle_site().await;
+    let handle = Handle::current();
+    let may = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, now());
+        let owner = reads.reads.wait(site.db.user(1)).unwrap();
+        [owner, hyscribe_model::User::default()].map(|user| {
+            let admin = Admin::new(&reads, &site, user);
+            hyscribe_admin::classic::ClassicSite::can_meta(&admin, "edit_post_meta", 1, b"size")
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(may, [true, false]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn refusals() {
     let site = oracle_site().await;

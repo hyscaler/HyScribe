@@ -219,7 +219,8 @@ fn an_extension_s_box_takes_the_place_of_core_s() {
     );
     assert!(shown.contains(">Excerpt</h2>") && !shown.contains("Not This"));
     let advanced = part(&shown, "id=\"advanced-sortables\"", "id=\"wpfooter\"");
-    assert!(advanced.contains("Moved Box"), "{advanced}");
+    let moved = advanced.find("Moved Box").unwrap();
+    assert!(advanced.find("Ext First Box").unwrap() < moved);
     assert!(advanced.contains("Box commentstatusdiv of post 9801"));
     assert_eq!(shown.matches("id=\"commentstatusdiv\"").count(), 1);
     assert_eq!(shown.matches("id=\"ext_box_normal\"").count(), 1);

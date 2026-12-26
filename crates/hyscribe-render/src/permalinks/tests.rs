@@ -943,3 +943,38 @@ fn a_sample_link_decodes_the_ancestors_path() {
         b"?page_id=20"
     );
 }
+
+/// A sample link holds the token its slug is edited in; one of an extension's
+/// type that is no path, or of a trashed post, holds none.
+#[test]
+fn a_sample_link_holds_the_token_of_its_type() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |structure, args: &str| Shop {
+        readable: true,
+        structure,
+        types: vec![PostType::registered("ext_item", &json(args))],
+        taxonomies: vec![],
+    };
+    let items = r#"{"public":true,"query_var":"item","rewrite":{"slug":"items"}}"#;
+    let pretty = site("/%postname%/", items);
+    let plain = site("", items);
+    let unwritten = site(
+        "/%postname%/",
+        r#"{"public":true,"query_var":"item","rewrite":false}"#,
+    );
+    for (site, kind, status, link) in [
+        (&pretty, "ext_item", "draft", "/items/%pagename%/"),
+        (&pretty, "ext_item", "trash", "/?post_type=ext_item&p=5"),
+        (&plain, "ext_item", "publish", "/?item=one"),
+        (&unwritten, "ext_item", "publish", "/?item=one"),
+        (&pretty, "page", "draft", "/%pagename%/"),
+        (&pretty, "post", "draft", "/%postname%/"),
+    ] {
+        let sample = sample_link(site, &post(5, kind, status, "one", ""));
+        assert_eq!(
+            String::from_utf8(sample).unwrap(),
+            format!("{HOME}{link}"),
+            "{kind} {status}"
+        );
+    }
+}

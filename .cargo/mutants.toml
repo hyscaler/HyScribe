@@ -83,4 +83,6 @@ exclude_re = [
     # hyscribe-http Publishing: a menu's or item's setting is never numbered 0 (`menus::find` leaves it out), so < and <= agree, as > and >= do.
     "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace < with <= in Update::saved",
     "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace > with >= in Publishing<'a>::(menu|item)",
+    # hyscribe-http settings of a preview: `begin()` lets in only who has the capability, and a theme that registered a location supports menus, so both sides are true.
+    "hyscribe-http/src/customize_preview\\.rs:678:27: replace && with \\|\\| in settings",
 ]

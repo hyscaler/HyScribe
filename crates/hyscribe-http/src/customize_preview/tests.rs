@@ -128,4 +128,6 @@ async fn a_previewed_item_is_its_user_s_post() {
     assert_eq!((post.author, post.menu_order), (7, 4));
     let texts = [&post.title, &post.excerpt, &post.content];
     assert_eq!(texts, [b"T", b"A", b"D"]);
+    let kind = (post.status.as_str(), post.post_type.as_str());
+    assert_eq!(kind, ("publish", "nav_menu_item"));
 }

@@ -2,6 +2,17 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-26: The block editor under an installed classic theme
+
+- Fixed: with a theme package active, Add Post, Add Page and the block editor's edit screens answered 501, because the themes route they preload knew the built-in themes only. They open, save, autosave and preview now
+- `wp/v2/themes` lists the installed theme packages beside the built-in themes and answers each on its own, active or not: the headers of its `style.css`, its screenshot, its template and, for the active one, the features its setup registers, core's template types and part areas and its global styles post. An unknown theme is 404, as in PHP
+- The editor's settings, styles, page templates, post formats, featured image, block variations and global styles are the active theme's. Before, several routes answered with the default block theme's under a theme package
+- `wp/v2/menu-locations` answers the locations the theme registers, each with its menu; it was always empty
+- `disable-layout-styles` and `wp-block-styles` of a theme reach the editor and the admin's stylesheets
+- A post saved under a classic theme takes the page templates the theme's files name
+- PHP 7.2's answers are recorded with three small classic themes of our own (without a `theme.json`, with one, and a child of it) and with Twenty Twenty-One (`reference/package-themes/golden.sh`)
+- Not served: the Site Editor under a classic theme, and the patterns, pattern categories and block styles such a theme registers in PHP, which a theme package has no call for
+
 ## 2026-12-26: Fewer database calls for extensions, and the tags a plugin's template uses
 
 - What an extension reads of options, transients, posts and metadata is read once a request, as PHP's object cache keeps it, and starts no action of its own ([ADR 0026](docs/adr/0026-object-cache.md), amendment, Proposed). Writes are seen at once

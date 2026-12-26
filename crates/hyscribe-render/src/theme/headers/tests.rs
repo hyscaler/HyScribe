@@ -32,3 +32,48 @@ fn headers_are_read_as_get_file_data_reads_them() {
     near.extend_from_slice(b"\nVersion: 2");
     assert_eq!(file_data(&near, "Version"), b"2");
 }
+
+/// `WP_Theme::get()` and `display()`: a default theme's name in another
+/// folder, tags by their place, links and marks sanitized, and what stands
+/// for an empty name and author.
+#[test]
+fn a_theme_s_headers_are_sanitized_and_marked_up() {
+    let css = b"Theme Name: Twenty Ten\nAuthor: Ann <b>Lee</b><script>\nAuthor URI: https://a.test/?a=1&b=2\nDescription: It's \"it\"\nTags: one, ,0,<i>two</i>\nVersion: <b>1</b>\nTemplate: kite\nText Domain: tt\nRequires at least: 7.0\nRequires PHP: 8.1\nTheme URI: javascript:x";
+    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+    let named = Headers::read("mine", css);
+    assert_eq!(text(&named.name), "Twenty Ten/mine");
+    assert_eq!(named.shown_name(), named.name);
+    assert_eq!(named.tags, [(0, "one".into()), (3, "two".into())]);
+    assert_eq!(named.template, "kite");
+    assert_eq!(text(&named.version), "1");
+    assert_eq!(text(&named.text_domain), "tt");
+    assert_eq!(
+        (text(&named.requires_wp), text(&named.requires_php)),
+        ("7.0".into(), "8.1".into())
+    );
+    assert_eq!(text(&named.theme_uri), "");
+    assert_eq!(text(&named.author_uri), "https://a.test/?a=1&b=2");
+    let author = text(&named.shown_author());
+    assert!(
+        author.starts_with("<a href=\"https://a.test/?a=1&#038;b=2\">Ann "),
+        "{author}"
+    );
+    assert!(author.ends_with("</a>"), "{author}");
+    assert_eq!(
+        text(&named.shown_description()),
+        "It&#8217;s &#8220;it&#8221;"
+    );
+    assert_eq!(text(&Headers::read("twentyten", css).name), "Twenty Ten");
+
+    let bare = Headers::read("a&b", b"");
+    assert_eq!(
+        (bare.template.as_str(), text(&bare.name)),
+        ("a&b", String::new())
+    );
+    assert_eq!(text(&bare.shown_name()), "a&amp;b");
+    assert_eq!(text(&bare.shown_author()), "Anonymous");
+    assert_eq!(
+        text(&Headers::read("x", b"Author: Ann").shown_author()),
+        "Ann"
+    );
+}

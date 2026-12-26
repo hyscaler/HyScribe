@@ -8,7 +8,7 @@ use crate::theme::twentytwentyfive;
 /// A theme with the given parts and patterns, for structure tests.
 fn theme(parts: &[(&'static str, &'static [u8])], patterns: &[(&str, &str)]) -> Theme {
     Theme {
-        slug: "test",
+        slug: "test".into(),
         templates: HashMap::new(),
         parts: parts.iter().copied().collect(),
         areas: [(b"top".to_vec(), b"header".to_vec())]

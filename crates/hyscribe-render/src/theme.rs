@@ -149,11 +149,10 @@ fn is_variation(path: &str) -> bool {
     path.starts_with("styles/") && path.ends_with(".json")
 }
 
-/// The variations of a theme's files and its parent's, in path order, one
-/// without a title named for its file: those
-/// that are not for a block type, and those of the parent's that a child has
-/// no file of the same name for. A path starts with the theme's slug, as
-/// PHP's start with its folder.
+/// The variations of a theme's files that are not for a block type, and those
+/// of its parent's that a child has no file of the same name for, in path
+/// order, one without a title named for its file. A path starts with the
+/// theme's slug, as PHP's start with its folder.
 fn variations_of<B: AsRef<[u8]>>((mut found, parent): Files<B>) -> Vec<Value> {
     let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
     let own: Vec<String> = found.iter().map(|(path, _)| base(path)).collect();

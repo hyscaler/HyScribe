@@ -293,6 +293,45 @@ async fn twenty_twenty_one_answers_as_php() {
     replay("twentytwentyone", golden, state, left).await;
 }
 
+/// The style variations are the JSON files of `styles` and its folders, by
+/// their path in the themes folder; a link is not followed, and no more
+/// than 200 files are read.
+#[cfg(unix)]
+#[test]
+fn a_package_s_variation_files_are_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let styles = dir.path().join("kite/public/styles");
+    std::fs::create_dir_all(styles.join("blocks/deep")).unwrap();
+    let outside = dir.path().join("secret.json");
+    std::fs::write(&outside, "{}").unwrap();
+    std::fs::write(styles.join("a.json"), "{\"a\":1}").unwrap();
+    std::fs::write(styles.join("a.css"), "").unwrap();
+    std::fs::write(styles.join("blocks/deep/b.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(&outside, styles.join("link.json")).unwrap();
+    std::os::unix::fs::symlink(dir.path(), styles.join("up")).unwrap();
+    let mut found = crate::variation_files(dir.path(), "kite");
+    found.sort();
+    let named = |path: &str, json: &str| (path.to_string(), json.as_bytes().to_vec());
+    assert_eq!(
+        found,
+        [
+            named("kite/styles/a.json", "{\"a\":1}"),
+            named("kite/styles/blocks/deep/b.json", "{}"),
+        ]
+    );
+    // One over the size is cut short, which no JSON survives.
+    let big = format!("\"{}\"", "x".repeat(1 << 20));
+    std::fs::write(styles.join("a.json"), big).unwrap();
+    let found = crate::variation_files(dir.path(), "kite");
+    let cut = found.iter().find(|(path, _)| path.ends_with("a.json"));
+    assert_eq!(cut.unwrap().1.len(), (1 << 20) + 1);
+    for n in 0..200 {
+        std::fs::write(styles.join(format!("n{n}.json")), "{}").unwrap();
+    }
+    assert_eq!(crate::variation_files(dir.path(), "kite").len(), 200);
+    assert_eq!(crate::variation_files(dir.path(), "none"), []);
+}
+
 /// The status and body of a request to the site as it runs, each request
 /// starting the active theme.
 async fn asked(site: &Arc<Site>, uri: &str, cookies: &str, json: Option<&str>) -> (u16, String) {

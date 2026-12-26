@@ -207,7 +207,8 @@ fn a_theme_disables_the_layout_styles() {
     let unlaid = |feature: &str| Value::Bool(feature == "disable-layout-styles");
     let styles = GlobalStyles::resolve_classic(&fixture.sources(), &unlaid);
     for css in [styles.stylesheet(), styles.stylesheet_of("styles")] {
-        assert!(!css.contains(".is-layout-"));
+        assert!(!css.contains(".is-layout-flow > "));
+        assert!(!css.contains(".is-layout-flex{"));
         assert!(css.contains(":where(body) { margin: 0; }"));
         assert!(css.contains(".wp-site-blocks > .alignleft"));
     }

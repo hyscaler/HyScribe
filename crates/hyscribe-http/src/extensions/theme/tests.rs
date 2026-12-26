@@ -8928,3 +8928,152 @@ fn default_headers_are_bounded() {
     let refused = "a theme registers at most 100 default headers".to_string();
     assert_eq!(register(100, 101), Err(refused));
 }
+
+/// The widgets of a page ask the running theme for its html5 kinds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_s_reads_ask_the_running_theme_for_html5() {
+    use hyscribe_render::site::Site as RenderSite;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet')";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let mut site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, false).unwrap();
+    running.theme.classic();
+    let added = html5(&["navigation-widgets"]);
+    running.theme.answer(&added).unwrap();
+    site.running = Some(running);
+    let site = Arc::new(site);
+    let reads = crate::reads::Reads::new(&site, tokio::runtime::Handle::current());
+    assert!(RenderSite::html5_supports(&reads, "navigation-widgets"));
+    assert!(!RenderSite::html5_supports(&reads, "script"));
+}
+
+/// The default headers are taken as one list, at most
+/// [`MOST_DEFAULT_HEADERS`] of them.
+#[test]
+fn default_headers_are_one_bounded_list() {
+    let theme = Theme::default();
+    let ask = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
+    for name in ["register_default_headers", "unregister_default_headers"] {
+        assert_eq!(ask(name, Vec::new()), Err(UNSERVED.into()), "{name}");
+    }
+    let number = ask("register_default_headers", vec![Value::Int(1)]);
+    assert_eq!(number, Err(UNSERVED.into()));
+    let headers = |count: usize| {
+        let name = |n: usize| Key::String(format!("h{n}").into_bytes());
+        Value::Array((0..count).map(|n| (name(n), text("x"))).collect())
+    };
+    let many = ask(
+        "register_default_headers",
+        vec![headers(MOST_DEFAULT_HEADERS + 1)],
+    );
+    assert_eq!(
+        many,
+        Err("a theme registers at most 100 default headers".into())
+    );
+    assert!(lock(&theme.0).default_headers.is_empty());
+    let most = ask(
+        "register_default_headers",
+        vec![headers(MOST_DEFAULT_HEADERS)],
+    );
+    assert!(most.is_ok());
+    assert_eq!(lock(&theme.0).default_headers.len(), MOST_DEFAULT_HEADERS);
+}
+
+/// A header's text color is not served where the theme's mods cannot be
+/// read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_header_s_mods_that_cannot_be_read_are_not_served() {
+    let fixture = hyscribe_testkit::fixture_database();
+    let legacy = "current_theme=Hello&mods_Hello=x&template=t&stylesheet=t";
+    let legacy = site_on(&fixture, legacy).await;
+    let plain = site_on(&fixture, "template=t&stylesheet=t").await;
+    let (request, _, _) = page_of(&plain, "/").await.unwrap();
+    tokio::task::block_in_place(|| {
+        let color = |site: &Arc<Site>| {
+            let theme = Theme::default();
+            let args = vec![array(&[("default-text-color", text("123456"))])];
+            let support = ThemeCall::AddSupport("custom-header".into(), args);
+            theme.answer(&support).unwrap();
+            theme.begin((site, &request), &hello_files(), (&untitled(), None));
+            theme.answer(&get("get_header_textcolor", &[]))
+        };
+        assert_eq!(color(&plain), Ok(text("123456")));
+        assert_eq!(color(&legacy), Err(UNSERVED.into()));
+    });
+}
+
+/// Styles that need each other print nothing, `wp_print_styles()` needs a
+/// page, and a `path` is not read on a site without packages' folders.
+#[tokio::test(flavor = "multi_thread")]
+async fn styles_without_a_page_or_an_order_print_nothing() {
+    let options = "template=hello-elementor&stylesheet=hello-child";
+    let site = site_on(&hyscribe_testkit::fixture_database(), options).await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    tokio::task::block_in_place(|| {
+        let theme = Theme::default();
+        let style = |handle: &str, needs: &[&str]| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: format!("{handle}.css"),
+            deps: needs.iter().map(|need| need.to_string()).collect(),
+            version: None,
+            placement: String::new(),
+        };
+        for (slug, asset) in [
+            ("a-plugin", style("one", &["two"])),
+            ("a-plugin", style("two", &["one"])),
+            ("a-plugin", style("plugin", &[])),
+            ("hello-child", style("theme", &[])),
+        ] {
+            theme.register_asset(slug, &asset).unwrap();
+        }
+        let printed = print("wp_print_styles", &["plugin"]);
+        assert_eq!(theme.answer(&printed), Err(NO_PAGE.into()));
+        assert!(theme.styles_of("plugin").is_empty());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        assert!(theme.enqueue(AssetKind::Style, "one").is_err());
+        assert!(theme.styles_of("one").is_empty());
+        for handle in ["plugin", "theme"] {
+            let data = theme.add_data(AssetKind::Style, handle, ("path", "a.css"));
+            assert_eq!(data, Ok(true), "{handle}");
+            let links = theme.styles_of(handle);
+            assert_eq!(links.len(), 1, "{handle}");
+            assert_eq!(links[0].css, None, "{handle}");
+        }
+    });
+}
+
+/// The canvas has what a screen registered, and neither what it enqueued
+/// nor what it took off the queue.
+#[test]
+fn a_canvas_leaves_out_what_the_screen_dequeued() {
+    let theme = Theme::new(true);
+    let asset = Asset {
+        kind: AssetKind::Style,
+        handle: "kept".into(),
+        src: "a.css".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    theme.register_asset("plug", &asset).unwrap();
+    theme.enqueue(AssetKind::Style, "kept").unwrap();
+    let dequeue = AssetCall::Dequeue(AssetKind::Style, "kept".into());
+    theme.asset_call(&dequeue).unwrap();
+    let enqueued = |theme: &Theme| {
+        let mut assets = Assets::new();
+        theme.admin_assets(&mut assets, true);
+        assert_eq!(assets.is(false, "kept", "registered"), Some(true));
+        assets.is(false, "kept", "enqueued")
+    };
+    assert_eq!(enqueued(&theme), Some(false));
+    let page = theme.open_canvas();
+    theme.enqueue(AssetKind::Style, "kept").unwrap();
+    assert_eq!(enqueued(&theme), Some(true));
+    theme.close_canvas(page);
+    assert_eq!(enqueued(&theme), Some(false));
+}

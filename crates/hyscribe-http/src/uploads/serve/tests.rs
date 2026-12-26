@@ -923,3 +923,10 @@ async fn a_body_dropped_after_a_chunk_reads_no_more() {
     assert_eq!(gets(), 1);
     settled().await;
 }
+
+/// A name with no extension is not a type an extension writes for the web.
+#[test]
+fn a_name_without_an_extension_is_a_download() {
+    assert_eq!(super::written("README"), None);
+    assert_eq!(super::written("site.CSS"), Some("text/css"));
+}

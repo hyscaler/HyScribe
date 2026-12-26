@@ -693,8 +693,8 @@ fn default_attachment(home: &str, url: &str) -> Value {
 }
 
 /// What a control adds to the page when it is enqueued.
-fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<Enqueue>> {
-    Some(match control.kind {
+fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Vec<Enqueue> {
+    match control.kind {
         Kind::SiteIcon | Kind::Cropped => vec![Enqueue::Script("customize-views"), Enqueue::Media],
         Kind::Background => {
             let defaults = env.support_args("custom-background");
@@ -769,7 +769,7 @@ fn enqueued(env: &dyn Env, control: &Control, stylesheet: &str) -> Option<Vec<En
         }
         Kind::CodeEditor if env.syntax_highlighting() => vec![Enqueue::CodeEditor],
         _ => Vec::new(),
-    })
+    }
 }
 
 /// The intro of the header image control.
@@ -1014,7 +1014,7 @@ fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             control.id.to_string(),
             control_json(env, (control, core), video)?,
         ));
-        enqueues.extend(enqueued(env, control, &stylesheet)?);
+        enqueues.extend(enqueued(env, control, &stylesheet));
     }
     sorted.extend(
         own.controls

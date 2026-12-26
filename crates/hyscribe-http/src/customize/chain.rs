@@ -50,6 +50,16 @@ pub(crate) enum Lookup<'a> {
     Unported(&'static str),
 }
 
+impl<'a> Lookup<'a> {
+    /// The setting, when a save can say what PHP does with it.
+    pub(crate) fn known(self) -> Option<Setting<'a>> {
+        match self {
+            Lookup::Known(setting) => Some(setting),
+            Lookup::Missing | Lookup::Unported(_) => None,
+        }
+    }
+}
+
 /// The ids of settings PHP creates on demand that are not ported: those of
 /// the widgets, and the posts made for a menu.
 fn dynamic(id: &str) -> bool {
@@ -114,7 +124,7 @@ impl<'a> Site<'a> {
         &self,
         hook: &str,
         (value, args): (Value, &[Value]),
-        mut core: impl FnMut(Value) -> Value,
+        core: &mut dyn FnMut(Value) -> Value,
     ) -> Value {
         let Some(request) = self.running.map(|running| &running.request) else {
             return core(value);
@@ -143,6 +153,14 @@ fn messages(validity: &Value) -> Vec<String> {
             .collect(),
         Value::String(text) => vec![lossy(text)],
         _ => Vec::new(),
+    }
+}
+
+/// What a sanitize chain answered: null is a value that is never applied.
+fn answer(answered: Value) -> Sanitized {
+    match answered {
+        Value::Null => Sanitized::Null,
+        value => Sanitized::Value(value),
     }
 }
 
@@ -203,33 +221,26 @@ impl Setting<'_> {
                     done => return done,
                 };
                 let given = (value, args.as_slice());
-                return match site.filtered(&hook, given, |value| menus.callback(value)) {
-                    Value::Null => Sanitized::Null,
-                    value => Sanitized::Value(value),
-                };
+                return answer(site.filtered(&hook, given, &mut |value| menus.callback(value)));
             }
             Setting::Theme(setting, request) => {
-                return match setting.sanitize(request, value.clone()) {
-                    Value::Null => Sanitized::Null,
-                    value => Sanitized::Value(value),
-                };
+                return answer(setting.sanitize(request, value.clone()));
             }
         };
         let error = RefCell::new(None);
-        let answered = site.filtered(&hook, (value.clone(), &args), |value| {
-            match core.sanitize(site.reads, &value) {
-                Sanitized::Value(value) => value,
-                Sanitized::Null => Value::Null,
-                Sanitized::Invalid(problems) => {
-                    *error.borrow_mut() = Some(problems);
-                    Value::Null
-                }
+        let answered = site.filtered(&hook, (value.clone(), &args), &mut |value| match core
+            .sanitize(site.reads, &value)
+        {
+            Sanitized::Value(value) => value,
+            Sanitized::Null => Value::Null,
+            Sanitized::Invalid(problems) => {
+                *error.borrow_mut() = Some(problems);
+                Value::Null
             }
         });
-        match (error.into_inner(), answered) {
-            (Some(problems), _) => Sanitized::Invalid(problems),
-            (None, Value::Null) => Sanitized::Null,
-            (None, value) => Sanitized::Value(value),
+        match error.into_inner() {
+            Some(problems) => Sanitized::Invalid(problems),
+            None => answer(answered),
         }
     }
 
@@ -285,7 +296,7 @@ impl Setting<'_> {
                         items.map(|(text, at)| (Key::Int(at), Value::String(text.into_bytes())));
                     Value::Array(items.collect())
                 };
-                let answered = site.filtered(&hook, (list(Vec::new()), &args), |so_far| {
+                let answered = site.filtered(&hook, (list(Vec::new()), &args), &mut |so_far| {
                     let mut texts = messages(&so_far);
                     texts.extend(own.iter().map(|(_, message)| message.clone()));
                     list(texts)

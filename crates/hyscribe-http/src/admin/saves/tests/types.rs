@@ -62,6 +62,11 @@ pub(crate) fn registered() -> Vec<OwnType> {
     ]
 }
 
+/// A type whose arguments the writes do not take.
+pub(in crate::admin) fn unwritable() -> OwnType {
+    own("ext_unwritable", r#"{"public":true,"query_var":"x"}"#)
+}
+
 /// The dispatcher of a request whose extension registered them, which the
 /// capability checks read.
 pub(in crate::admin) fn request() -> std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> {

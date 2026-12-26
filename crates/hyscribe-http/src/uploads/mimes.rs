@@ -47,9 +47,8 @@ pub(crate) fn allowed(unfiltered_html: bool) -> Mimes {
         || vec![Value::Null],
         Vec::new(),
     );
-    let Some(entries) = answered.as_array() else {
-        return table;
-    };
+    // The hook keeps its value an array: an answer of another type is dropped.
+    let entries = answered.as_array().unwrap_or_default();
     let mut kept: Mimes = Vec::new();
     for (key, value) in entries {
         let (Key::String(key), Some(value)) = (key, value.as_bytes()) else {

@@ -16,7 +16,7 @@ use hyscribe_render::site::Site as _;
 
 use super::super::Admin;
 use crate::customize::chain::{Lookup, Setting, Site};
-use crate::customize::settings::{Attachment, Kind as Storage, Reads, Sanitized};
+use crate::customize::settings::{Attachment, Reads, Sanitized};
 use crate::extensions::customize::Entry;
 
 /// The site as the screen sees it: the reads of core's settings and what
@@ -69,8 +69,10 @@ pub(crate) trait Env: Reads {
     /// What the setting `id` makes of a value a changeset holds for it.
     fn posted(&self, id: &str, value: &Value) -> Posted;
     /// Whether the changeset holds a value for the setting `id`, which the
-    /// pane shows as dirty.
-    fn dirty(&self, id: &str) -> bool;
+    /// pane shows as dirty; none for a site that holds no changeset.
+    fn dirty(&self, _id: &str) -> bool {
+        false
+    }
     /// `wp_get_custom_css_post( $stylesheet )`'s `post_content`, empty for
     /// none; none where the post is not ported.
     fn custom_css(&self, stylesheet: &str) -> Option<Vec<u8>>;
@@ -153,13 +155,9 @@ pub(crate) fn post_value(
         Lookup::Missing => return Posted::Missing,
         Lookup::Unported(_) | Lookup::Known(Setting::Menus(_)) => return Posted::Unported,
         Lookup::Known(found) => {
-            let store = match &found {
-                Setting::Core(core) => match core.kind {
-                    Storage::ThemeMod => Store::Mod,
-                    Storage::Option => Store::Option,
-                    Storage::CustomCss => Store::CustomCss,
-                },
-                Setting::Theme(..) if found.kind() == "theme_mod" => Store::Mod,
+            let store = match found.kind().as_str() {
+                "theme_mod" => Store::Mod,
+                "custom_css" => Store::CustomCss,
                 _ => Store::Option,
             };
             (found, store)
@@ -204,16 +202,19 @@ pub(super) fn saved_values(content: &[u8], stylesheet: &str) -> Vec<(String, Val
         let kind = params.get_str("type").map(Value::to_php_string);
         let id = if kind.as_deref() == Some(b"theme_mod") {
             // `/^(?P<stylesheet>.+?)::(?P<setting_id>.+)$/`.
-            let Some((name, rest)) = id.char_indices().skip(1).find_map(|(at, _)| {
-                let rest = id.get(at..)?.strip_prefix("::")?;
-                Some((id.get(..at)?, rest))
-            }) else {
+            // The name has at least one character: the first "::" after it.
+            let mut chars = id.chars();
+            let split = chars.next().and_then(|first| {
+                let (middle, rest) = chars.as_str().split_once("::")?;
+                Some((format!("{first}{middle}"), rest.to_string()))
+            });
+            let Some((name, rest)) = split else {
                 continue;
             };
             if name != stylesheet || rest.is_empty() {
                 continue;
             }
-            rest.to_string()
+            rest
         } else {
             id
         };
@@ -414,10 +415,6 @@ impl Env for Admin<'_> {
         }
     }
 
-    fn dirty(&self, _id: &str) -> bool {
-        false
-    }
-
     fn posted(&self, id: &str, value: &Value) -> Posted {
         let running = self.site.running.as_ref();
         post_value(self, running, &PageSite::stylesheet(self), (id, value))
@@ -489,10 +486,11 @@ impl Env for Admin<'_> {
         let text = |bytes: Vec<u8>| Value::String(bytes);
         let key = |name: &str| Key::String(name.as_bytes().to_vec());
         let mut found = Vec::new();
-        for id in ids {
-            let Some(post) = reads.post(id) else {
-                continue;
-            };
+        // The query joins the posts, so each ID has its post.
+        let posts = ids
+            .into_iter()
+            .filter_map(|id| reads.post(id).map(|post| (id, post)));
+        for (id, post) in posts {
             let url = hyscribe_render::attachment::attachment_url(reads, id).unwrap_or_default();
             let url = text(hyscribe_kses::esc_url_raw(&url));
             let meta = hyscribe_render::attachment::metadata(reads, id);

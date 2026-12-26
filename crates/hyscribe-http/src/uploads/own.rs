@@ -10,7 +10,7 @@
 //! the old, never through a link. They lie in the uploads folder on this
 //! machine; a bucket for the uploads has none.
 
-use std::io::{Error, Read as _};
+use std::io::Read as _;
 
 use hyscribe_ext::{MAX_PUBLIC_BYTES as MAX_BYTES, MAX_PUBLIC_FILES as MAX_FILES, PUBLIC_TYPES};
 
@@ -120,8 +120,8 @@ impl Uploads {
         if local.open(&format!("{folder}/{name}")).is_none() {
             return Ok(false);
         }
-        let made = super::folder(local.dir(), folder)
-            .ok_or_else(|| Error::from(std::io::ErrorKind::NotFound))?;
+        // A link put in the folder's place since is an error, never followed.
+        let made = super::folder(local.dir(), folder).ok_or_else(not_a_folder)?;
         made.delete(name);
         Ok(true)
     }

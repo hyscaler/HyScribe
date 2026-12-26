@@ -58,6 +58,13 @@ fn folder(themes: &[String; 2], slug: &str) -> &'static str {
 /// parent's code, whose files are the parent's package's, so the child's
 /// name serves the file only if the child has it.
 fn asset_path(state: &State, slug: &str, src: &str) -> String {
+    let (folder, slug) = asset_place(state, slug, src);
+    format!("{folder}/{slug}/{src}")
+}
+
+/// The folder under `/wp-content/` and the slug whose package holds `src`,
+/// for [`asset_path`].
+fn asset_place<'a>(state: &'a State, slug: &'a str, src: &str) -> (&'static str, &'a str) {
     let [stylesheet, template] = &state.themes;
     let own = |folder: &std::path::Path| folder.join(slug).join("public").join(src).is_file();
     let parents = slug == stylesheet && stylesheet != template && !src.is_empty();
@@ -65,7 +72,7 @@ fn asset_path(state: &State, slug: &str, src: &str) -> String {
         Some(folder) if parents && !own(folder) => template,
         _ => slug,
     };
-    format!("{}/{slug}/{src}", folder(&state.themes, slug))
+    (folder(&state.themes, slug), slug)
 }
 
 /// The address of `src` for `asset_path()`, none for a handle without one.
@@ -329,12 +336,9 @@ impl State {
                 args.push((key(name), value));
             }
         }
-        let set = |args: &mut Vec<(Key, Value)>, name: &str, value: Value| match args
-            .iter_mut()
-            .find(|(known, _)| *known == key(name))
-        {
-            Some((_, held)) => *held = value,
-            None => args.push((key(name), value)),
+        let set = |args: &mut [(Key, Value)], name: &str, value: Value| {
+            let known = args.iter_mut().filter(|(known, _)| *known == key(name));
+            known.for_each(|(_, held)| *held = value.clone());
         };
         let empty = |args: &[(Key, Value)], name: &str| {
             hyscribe_phpser::lookup(args, name).is_none_or(Value::is_empty)
@@ -605,13 +609,14 @@ impl Theme {
         let supported = state.supports.iter().any(|known| known == "editor-styles");
         let styles = state.editor_styles.iter().filter(|_| supported);
         let found = styles.filter_map(|style| {
-            let path = asset_path(&state, &state.themes[0], style);
-            let (_, rest) = path.split_once('/')?;
-            let (slug, file) = rest.split_once('/')?;
-            let at = root.join(slug).join("public").join(file);
+            let (folder, slug) = asset_place(&state, &state.themes[0], style);
+            let at = root.join(slug).join("public").join(style);
             let limit = hyscribe_ext::MAX_PUBLIC_FILE as u64;
             let css = hyscribe_ext::installed::read_at_most(&at, limit).ok()?;
-            Some((css, format!("{site_url}/wp-content/{path}")))
+            Some((
+                css,
+                format!("{site_url}/wp-content/{folder}/{slug}/{style}"),
+            ))
         });
         found.collect()
     }
@@ -1143,13 +1148,7 @@ impl Theme {
         stored: bool,
         answer: &mut dyn FnMut(&Mods, &Reads<'_>) -> Result<T, Unserved>,
     ) -> Result<T, String> {
-        let (site, handle) = self.mods_site()?;
-        let apart = stored && site.previewed_live();
-        let site = if apart {
-            Arc::new(site.without_preview())
-        } else {
-            site
-        };
+        let (site, handle, apart) = self.mods_apart(stored)?;
         tokio::task::block_in_place(|| {
             let reads = Reads::new(&site, handle);
             let answered = match self.held(&site, &reads, apart) {
@@ -1158,6 +1157,16 @@ impl Theme {
             };
             reads.finish().map_err(super::failed)?;
             answered.map_err(|Unserved| UNSERVED.to_string())
+        })
+    }
+
+    /// The site to read the mods with, and whether it leaves out a live
+    /// preview, as it does for the mods as `stored`.
+    fn mods_apart(&self, stored: bool) -> Result<(Arc<Site>, Handle, bool), String> {
+        let (site, handle) = self.mods_site()?;
+        Ok(match stored && site.previewed_live() {
+            true => (Arc::new(site.without_preview()), handle, true),
+            false => (site, handle, false),
         })
     }
 
@@ -1522,7 +1531,7 @@ impl Theme {
             state.scripts.enqueue_script(handle);
             return Ok(());
         }
-        style_chain(&state.assets, handle)?;
+        let chain = style_chain(&state.assets, handle)?;
         let registered = state.assets.iter().any(|(_, a)| a.handle == handle);
         let queue = match registered {
             true => &mut state.style_queue,
@@ -1535,7 +1544,7 @@ impl Theme {
         let Some(page) = page else {
             return Ok(());
         };
-        let mut links = style_links(&state, &page, handle)?;
+        let mut links = chain_links(&state, &page, chain);
         let block_assets = state.block_assets;
         drop(state);
         links.retain(|link| !lock(&page.printed).contains(&link.handle));
@@ -2568,19 +2577,25 @@ impl Theme {
 /// The links of the style `handle` and the styles it needs, as `page`
 /// prints them.
 fn style_links(state: &State, page: &Page, handle: &str) -> Result<Vec<Link>, String> {
-    let chain = style_chain(&state.assets, handle)?;
+    style_chain(&state.assets, handle).map(|chain| chain_links(state, page, chain))
+}
+
+/// The links of the styles of `chain`, as `page` prints them.
+fn chain_links(state: &State, page: &Page, chain: Vec<(String, Asset)>) -> Vec<Link> {
     let siteurl = page.site.option("siteurl");
     let link = |(slug, asset): (String, Asset)| {
         let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
-        let path = asset_path(state, &slug, &asset.src);
+        let place = asset_place(state, &slug, &asset.src);
         Link {
-            css: style_css(state, &path, &asset.handle),
+            css: style_css(state, place, &asset.handle),
             after: after.map(|(_, css)| css.clone()).collect(),
             // A style with no `src` is only its inline code.
             href: match (asset.src.is_empty(), asset.src.starts_with("https://")) {
                 (true, _) => String::new(),
                 (false, true) => asset.src.clone(),
-                (false, false) => format!("{siteurl}/wp-content/{path}"),
+                (false, false) => {
+                    format!("{siteurl}/wp-content/{}/{}/{}", place.0, place.1, asset.src)
+                }
             },
             handle: asset.handle,
             version: asset.version,
@@ -2590,23 +2605,22 @@ fn style_links(state: &State, page: &Page, handle: &str) -> Result<Vec<Link>, St
                 .unwrap_or("all".into()),
         }
     };
-    Ok(chain.into_iter().map(link).collect())
+    chain.into_iter().map(link).collect()
 }
 
 /// The contents of the file `wp_style_add_data( 'path' )` named for a
-/// style, when it is small enough to be inlined: `path` is the style's
-/// place under `/wp-content/`.
-fn style_css(state: &State, path: &str, handle: &str) -> Option<String> {
+/// style, when it is small enough to be inlined, of the package the style's
+/// [`asset_place`] names.
+fn style_css(state: &State, (kind, slug): (&str, &str), handle: &str) -> Option<String> {
     let (_, file) = state
         .style_paths
         .iter()
         .find(|(known, _)| known == handle)?;
-    let (kind, rest) = path.split_once('/')?;
-    let (slug, _) = rest.split_once('/')?;
     let root = match kind {
-        "themes" => state.folder.as_ref()?,
-        _ => state.plugins.as_ref()?,
+        "themes" => &state.folder,
+        _ => &state.plugins,
     };
+    let root = root.as_ref()?;
     let at = root.join(slug).join("public").join(file);
     let limit = hyscribe_render::head::INLINE_LIMIT as u64;
     let bytes = hyscribe_ext::installed::read_at_most(&at, limit).ok()?;

@@ -250,9 +250,11 @@ fn timed(time: TimeCondition, compare: Comparison) -> DateCheck {
             compare,
             time,
         },
-        TimeCondition::Second(second) | TimeCondition::Week { week: second, .. } => {
-            part(DateUnit::Second, second)
-        }
+        TimeCondition::Second(second) => part(DateUnit::Second, second),
+        TimeCondition::Week {
+            week,
+            start_of_week,
+        } => part(DateUnit::Week(start_of_week), week),
     }
 }
 
@@ -321,8 +323,8 @@ fn whole(moment: &Value, to_end: bool) -> Option<String> {
                 let Key::String(key) = key else {
                     return None;
                 };
-                let at = PARTS.iter().position(|name| name.as_bytes() == key)?;
-                let slot = given.get_mut(at)?;
+                let mut parts = PARTS.iter().zip(&mut given);
+                let (_, slot) = parts.find(|(name, _)| name.as_bytes() == key)?;
                 *slot = Some(number(value)?);
             }
         }
@@ -334,8 +336,9 @@ fn whole(moment: &Value, to_end: bool) -> Option<String> {
             if !digits(year) {
                 return None;
             }
-            given[0] = year.parse().ok();
-            for (at, separator) in (1..).zip(["-", "-", " ", ":", ":"]) {
+            let [first, parts @ ..] = &mut given;
+            *first = year.parse().ok();
+            for (slot, separator) in parts.iter_mut().zip(["-", "-", " ", ":", ":"]) {
                 if rest.is_empty() {
                     break;
                 }
@@ -344,7 +347,6 @@ fn whole(moment: &Value, to_end: bool) -> Option<String> {
                 if !digits(part) {
                     return None;
                 }
-                let slot = given.get_mut(at)?;
                 *slot = part.parse().ok();
                 rest = tail;
             }

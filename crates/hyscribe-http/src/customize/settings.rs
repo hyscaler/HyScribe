@@ -340,6 +340,16 @@ pub enum Sanitized {
     Invalid(Vec<Problem>),
 }
 
+impl Sanitized {
+    /// The value, none where it is invalid.
+    pub(crate) fn value(self) -> Option<Value> {
+        match self {
+            Sanitized::Value(value) => Some(value),
+            Sanitized::Null | Sanitized::Invalid(_) => None,
+        }
+    }
+}
+
 /// The core setting `id`, with the Additional CSS of the active
 /// `stylesheet`.
 pub fn core(id: &str, stylesheet: &str) -> Option<&'static Core> {

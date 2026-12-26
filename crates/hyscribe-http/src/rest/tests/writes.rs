@@ -4046,3 +4046,126 @@ async fn editor_saves_show_to_the_next_read() {
     assert_eq!(now, was + 1);
     assert_eq!(post().await.status, "publish");
 }
+
+/// A write of a post type or a taxonomy an extension registered in a form
+/// the writes do not take is refused, whatever it does to the post, and
+/// nothing is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_writes_do_not_take_is_refused() {
+    use hyscribe_rest::Write as Planned;
+    use hyscribe_write::Error::Unported;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    fresh_with("").await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let target = "/?rest_route=/wp/v2/posts";
+    let mut plan = planned(&site, "POST", target, r#"{"title":"x"}"#)
+        .await
+        .plan;
+    let before = site_rows().await;
+    let writer = Writer::open(&saves(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let own = [("post".to_string(), Err(Unported("a registered taxonomy")))];
+    let save = |id: u64| {
+        Box::new(Save {
+            id,
+            post_type: "post".into(),
+            title: Some(b"Changed".to_vec()),
+            ..Save::default()
+        })
+    };
+    let genre = |id: u64| {
+        Planned::Term(Box::new(hyscribe_rest::TermSave {
+            taxonomy: "genre",
+            id,
+            name: Some(b"Jazz".to_vec()),
+            slug: None,
+            description: None,
+            parent: None,
+        }))
+    };
+    let in_genre = Planned::Save(Box::new(Save {
+        registered_terms: vec![("genre", vec![1])],
+        ..*save(1)
+    }));
+    let types = "a post type the writes do not take";
+    let terms = "the terms of this taxonomy";
+    for (write, own, reason) in [
+        (Planned::Save(save(0)), &own[..], types),
+        (Planned::Autosave(save(1)), &own, types),
+        (Planned::Trash(1), &own, types),
+        (Planned::Delete(1), &own, types),
+        (Planned::DeleteTerm("genre", 1), &[], terms),
+        (genre(0), &[], terms),
+        (genre(1), &[], terms),
+        (in_genre, &[], terms),
+    ] {
+        plan.write = write;
+        let ctx = crate::rest::writes::context(&site, &plan, now());
+        let begun = writer.begin().await;
+        let refused = crate::rest::writes::act(begun, &plan, (&ctx, own, &[]), outbox()).await;
+        assert!(
+            matches!(refused, Err(Unported(why)) if why == reason),
+            "{:?}",
+            plan.write
+        );
+    }
+    assert_eq!(site_rows().await, before);
+}
+
+/// The terms of core's taxonomies a registered type names, and the meta an
+/// extension registered, set, deleted and changed row by row; nothing is left
+/// when a statement fails part way.
+#[tokio::test(flavor = "multi_thread")]
+async fn registered_terms_and_meta_are_written() {
+    use hyscribe_rest::MetaWrite;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let state = "INSERT INTO wp_terms (term_id, name, slug) VALUES (980, 'Second', 'second'), (981, 'Tag', 'tag'); \
+        INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description) \
+        VALUES (980, 980, 'category', ''), (981, 981, 'post_tag', ''); \
+        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, 'gone', 'x'), \
+        (1, 'many', 'first'), (1, 'many', 'second'), (1, 'one', 'old');";
+    fresh_with(state).await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let target = "/?rest_route=/wp/v2/posts/1";
+    let mut plan = planned(&site, "POST", target, r#"{"title":"x"}"#)
+        .await
+        .plan;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    plan.write = hyscribe_rest::Write::Save(Box::new(Save {
+        id: 1,
+        post_type: "post".into(),
+        registered_terms: vec![("category", vec![980]), ("post_tag", vec![981])],
+        registered_meta: vec![
+            ("one".into(), MetaWrite::Set(text("new \\ value"))),
+            ("gone".into(), MetaWrite::Delete),
+            (
+                "many".into(),
+                MetaWrite::Rows {
+                    remove: vec![text("first")],
+                    add: vec![text("third")],
+                },
+            ),
+        ],
+        ..Save::default()
+    }));
+    let ctx = crate::rest::writes::context(&site, &plan, now());
+    let outcome = acted(&mut saves_conn().await, &plan, &ctx).await;
+    assert!(matches!(outcome, Outcome::Written(1)));
+    let mut conn = saves_conn().await;
+    let mut rows = async |sql: &'static str| -> Vec<String> {
+        sqlx::query_scalar(sql).fetch_all(&mut conn).await.unwrap()
+    };
+    let meta = "SELECT CONCAT(meta_key, '=', meta_value) FROM wp_postmeta WHERE post_id = 1 \
+        AND meta_key IN ('one', 'gone', 'many') ORDER BY meta_key, meta_id";
+    assert_eq!(
+        rows(meta).await,
+        ["many=second", "many=third", "one=new \\ value"]
+    );
+    let terms = "SELECT CAST(term_taxonomy_id AS CHAR) FROM wp_term_relationships \
+        WHERE object_id = 1 ORDER BY term_taxonomy_id";
+    assert_eq!(rows(terms).await, ["980", "981"]);
+}

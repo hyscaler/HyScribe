@@ -434,8 +434,9 @@ fn names(value: Option<&Value>) -> Option<Vec<String>> {
         let Value::String(name) = name else {
             return None;
         };
+        // A slug is ASCII, whatever it was made of.
         let name = hyscribe_render::formatting::sanitize_title_for_query(name);
-        let name = String::from_utf8(name).ok()?;
+        let name = String::from_utf8_lossy(&name).into_owned();
         if !names.contains(&name) {
             names.push(name);
         }

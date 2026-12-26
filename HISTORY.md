@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Paged lists redirect as PHP's
+
+- `/index.php?paged=1`, `/?paged=2` and the like go to the list's own address on a site whose address names no port. With a port PHP's guard against a chain of redirects turns them down, and so does HyScribe
+
 ## 2026-12-25: Comments the database refuses are stripped and tried again
 
 - A comment with invalid UTF-8 or a text longer than its column is stripped, filtered and allowed once more, with `pre_comment_approved` told again, then stored, as `wp_new_comment()` does. One that still does not fit is answered as not saved, and nothing is written

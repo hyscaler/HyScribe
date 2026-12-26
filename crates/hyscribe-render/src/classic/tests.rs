@@ -296,6 +296,52 @@ fn conditionals_take_their_arguments() {
     assert_eq!(conditional(&site, &page, "is_none", &[]), Err(Unserved));
 }
 
+/// `is_author()` names the archive's user by its ID or nicename.
+#[test]
+fn an_author_archive_is_asked_by_name() {
+    let site = crate::fixture::site(vec![]);
+    let user = hyscribe_model::User {
+        id: 7,
+        nicename: b"ann".to_vec(),
+        ..Default::default()
+    };
+    let of = |user| Request {
+        archive: Some(Archive::Author(7, user)),
+        ..Request::default()
+    };
+    let is = |request: &Request, args: &[Value]| conditional(&site, request, "is_author", args);
+    assert!(site.nickname(7).is_empty());
+    let ann = of(Some(user));
+    for named in [
+        &[][..],
+        &[Value::Int(7)],
+        &[text("ann")],
+        &[array_of(vec![text("x"), text("7")])],
+    ] {
+        assert_eq!(is(&ann, named), Ok(true), "{named:?}");
+    }
+    assert_eq!(is(&ann, &[text("bob")]), Ok(false));
+    assert_eq!(is(&of(None), &[]), Ok(true));
+    assert_eq!(is(&of(None), &[Value::Int(7)]), Ok(false));
+    assert_eq!(is(&Request::default(), &[]), Ok(false));
+}
+
+/// The classes of `body_class()` as `preg_split( '#\s+#' )` leaves them.
+#[test]
+fn body_classes_are_split_at_blanks() {
+    let of = |given: &Value| -> Vec<String> {
+        let classes = body_class_given(Some(given)).into_iter();
+        classes
+            .map(|class| String::from_utf8(class).unwrap())
+            .collect()
+    };
+    assert_eq!(of(&text("a  b\tc\u{b}d")), ["a", "b", "c", "d"]);
+    assert_eq!(of(&text("  a ")), ["", "a", ""]);
+    assert_eq!(of(&array_of(vec![text("a b"), text("c")])), ["a b", "c"]);
+    assert_eq!(of(&text("0")), [""; 0]);
+    assert!(body_class_given(None).is_empty());
+}
+
 /// What the conditional tag `name` answers over `site` and `request`.
 fn conditional(
     site: &Fixture,

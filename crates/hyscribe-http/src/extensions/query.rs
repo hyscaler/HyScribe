@@ -567,7 +567,8 @@ fn archive(cat: Option<&Value>, tag: Option<&Value>, hierarchy: &Value) -> Optio
     };
     let ids = cats.iter().flat_map(|ids| ids.split(|&b| b == b','));
     let ids = ids.map(|id| Value::String(id.to_vec()).to_int());
-    let (out, within): (Vec<i64>, Vec<i64>) = ids.filter(|&id| id != 0).partition(|&id| id < 0);
+    let (out, within): (Vec<i64>, Vec<i64>) =
+        ids.filter(|&id| id != 0).partition(|id| id.is_negative());
     let mut clauses = Vec::new();
     for (ids, exclude) in [(within, false), (out, true)] {
         if !ids.is_empty() {

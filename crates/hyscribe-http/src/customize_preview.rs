@@ -631,6 +631,7 @@ fn settings(
         home: site.home.clone().into(),
         upload_host: Vec::new(),
         unfiltered_html: viewer.can_now(site, handle.clone(), "unfiltered_html", 0),
+        is_admin: false,
         constants: site.constants,
         now: 0,
     };

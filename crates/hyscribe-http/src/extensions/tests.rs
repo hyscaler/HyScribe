@@ -1490,6 +1490,7 @@ fn faults_are_logged() {
 pub(super) fn posting() -> Posting {
     Posting {
         user: 1,
+        is_admin: false,
         home: "http://127.0.0.1:8081".into(),
         admin: "http://127.0.0.1:8081/hs-admin/".into(),
         constants: hyscribe_config::Constants::default(),
@@ -3070,6 +3071,7 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
             home: b"http://127.0.0.1:8081".to_vec(),
             upload_host: b"127.0.0.1:8081".to_vec(),
             unfiltered_html: false,
+            is_admin: false,
             constants: hyscribe_config::Constants::default(),
             now,
         };
@@ -3154,6 +3156,7 @@ async fn the_cron_publishes_an_extension_s_posts_as_php() {
             home: b"http://127.0.0.1:8081".to_vec(),
             upload_host: b"127.0.0.1:8081".to_vec(),
             unfiltered_html: false,
+            is_admin: false,
             constants: hyscribe_config::Constants::default(),
             now,
         };

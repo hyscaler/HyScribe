@@ -61,10 +61,23 @@ pub struct Context {
     /// `current_user_can( 'unfiltered_html' )`: `kses_init()` leaves the
     /// post's fields unfiltered for such a user.
     pub unfiltered_html: bool,
+    /// `is_admin()`: hs-admin's requests, `admin-ajax` among them.
+    pub is_admin: bool,
     /// The configuration's constants capability checks read.
     pub constants: Constants,
     /// `time()`.
     pub now: i64,
+}
+
+/// `get_post_field( 'guid', $post_id )` in the display context, which an
+/// update writes back: `is_admin()` strips its tags and passes it through
+/// kses too.
+fn kept_guid(ctx: &Context, guid: &[u8]) -> Vec<u8> {
+    if !ctx.is_admin {
+        return hyscribe_kses::esc_url(guid);
+    }
+    let url = hyscribe_kses::esc_url(&hyscribe_kses::wp_strip_all_tags(guid, false));
+    hyscribe_render::kses::wp_kses_data(&url)
 }
 
 /// `wp_insert_post()`'s `$postarr`, unslashed.
@@ -987,7 +1000,7 @@ async fn prepare(
         menu_order: args.menu_order,
         mime_type: std::mem::take(&mut args.mime_type),
         guid: match &before {
-            Some(post) => hyscribe_kses::esc_url(&post.guid),
+            Some(post) => kept_guid(ctx, &post.guid),
             None => std::mem::take(&mut args.guid),
         },
     };

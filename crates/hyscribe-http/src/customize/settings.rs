@@ -309,6 +309,7 @@ pub trait Reads {
             home: Vec::new(),
             upload_host: Vec::new(),
             unfiltered_html: false,
+            is_admin: false,
             constants: Constants::default(),
             now: 0,
         }

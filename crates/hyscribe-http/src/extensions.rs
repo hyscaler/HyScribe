@@ -393,6 +393,8 @@ pub(crate) fn user_can(
 #[derive(Clone)]
 pub(crate) struct Posting {
     pub(crate) user: u64,
+    /// `is_admin()` of the request.
+    pub(crate) is_admin: bool,
     pub(crate) home: String,
     pub(crate) admin: String,
     pub(crate) constants: Constants,
@@ -407,10 +409,12 @@ pub(crate) struct Posting {
 }
 
 impl Posting {
-    /// What `user` writes with on `site`, 0 for no user.
-    fn of(site: &Site, user: u64) -> Posting {
+    /// What `user` writes with on `site`, 0 for no user, in a request that
+    /// `is_admin()`.
+    fn of(site: &Site, user: u64, is_admin: bool) -> Posting {
         Posting {
             user,
+            is_admin,
             home: site.home.clone(),
             admin: format!("{}/hs-admin/", site.home),
             constants: site.constants,
@@ -433,6 +437,7 @@ impl Posting {
             home: self.home.as_bytes().to_vec(),
             upload_host: hyscribe_render::link::host(self.admin.as_bytes()),
             unfiltered_html: caps.can("unfiltered_html", &[]),
+            is_admin: self.is_admin,
             constants: self.constants,
             now: crate::now(),
         })
@@ -2972,6 +2977,7 @@ impl hyscribe_ext::Site for Live {
             home: kept.site.home.as_bytes().to_vec(),
             upload_host: hyscribe_render::link::host(kept.site.raw_option("siteurl")),
             unfiltered_html: kept.who.unfiltered_html,
+            is_admin: self.2.admin(),
             constants: kept.site.constants,
             now: crate::now(),
         };
@@ -3164,7 +3170,7 @@ impl Live {
         }
         // What a page view wrote is not a page to keep.
         self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(Posting::of(&site, self.current()))
+        Ok(Posting::of(&site, self.current(), self.2.admin()))
     }
 
     /// The uploads folder of an action's extensions: `failed` elsewhere,
@@ -3438,7 +3444,7 @@ async fn upgrading(
     upgrade: &hyscribe_ext::Upgrade,
 ) -> Result<(), String> {
     let mut write = writer.begin().await.map_err(failed)?;
-    let posting = Posting::of(site, 0);
+    let posting = Posting::of(site, 0, false);
     let made = Acted::new(
         &mut write,
         |live| {
@@ -3486,6 +3492,7 @@ pub async fn uninstall(
     let home = String::from_utf8_lossy(&home.unwrap_or_default()).into_owned();
     let posting = Posting {
         user: 0,
+        is_admin: false,
         admin: format!("{home}/hs-admin/"),
         home,
         constants,
@@ -3551,6 +3558,7 @@ pub async fn cron_extensions(
     let home = String::from_utf8_lossy(&home).into_owned();
     let posting = Posting {
         user: 0,
+        is_admin: false,
         admin: format!("{home}/hs-admin/"),
         home,
         constants,

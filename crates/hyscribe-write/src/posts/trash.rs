@@ -286,6 +286,7 @@ pub(crate) async fn delete_term_menu_items(
         home: Vec::new(),
         upload_host: Vec::new(),
         unfiltered_html: false,
+        is_admin: false,
         constants: Constants::default(),
         now: crate::now(),
     };

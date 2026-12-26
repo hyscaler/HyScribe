@@ -94,6 +94,7 @@ async fn context(write: &mut Write<'_>, constants: Constants, now: i64) -> Resul
         home,
         upload_host: hyscribe_render::link::host(&site),
         unfiltered_html: false,
+        is_admin: false,
         constants,
         now,
     })

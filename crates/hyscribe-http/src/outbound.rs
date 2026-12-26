@@ -132,6 +132,7 @@ fn visitor(site: &Site) -> Context {
         home: site.home.as_bytes().to_vec(),
         upload_host: hyscribe_render::link::host(site.raw_option("siteurl")),
         unfiltered_html: false,
+        is_admin: false,
         constants: site.constants,
         now: crate::now(),
     }

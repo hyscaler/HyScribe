@@ -390,6 +390,31 @@ async fn an_update_keeps_the_guid_as_esc_url_gives_it() {
     );
 }
 
+/// In an admin request the display filters of the GUID strip its tags and
+/// pass it through kses too, which writes `&#38;`.
+#[test]
+fn an_admin_update_keeps_the_guid_through_kses() {
+    let guid = b"http://example.test/<b>x</b>?post_type=a&p=1";
+    let kept = |is_admin| {
+        let ctx = Context {
+            is_admin,
+            ..admin()
+        };
+        super::kept_guid(&ctx, guid)
+    };
+    let once = b"http://example.test/x?post_type=a&#38;p=1";
+    assert_eq!(kept(true), once);
+    assert_eq!(
+        kept(false),
+        b"http://example.test/bx/b?post_type=a&#038;p=1"
+    );
+    let ctx = Context {
+        is_admin: true,
+        ..admin()
+    };
+    assert_eq!(super::kept_guid(&ctx, once), once, "an update after");
+}
+
 #[tokio::test]
 async fn guids_under_pretty_permalinks_match_php() {
     let _one = ONE_AT_A_TIME.lock().await;

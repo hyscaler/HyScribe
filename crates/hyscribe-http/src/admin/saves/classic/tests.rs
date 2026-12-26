@@ -321,15 +321,8 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
         let saved = settled(async |budget| {
             let mut write = writer.begin_on(conn).await?;
             write.fail_after(budget);
-            match heartbeat_autosave(&mut write, (&asked, &site), &sent).await {
-                Ok(saved) => write
-                    .commit()
-                    .await
-                    .map(|()| Ok(saved))
-                    .map_err(Error::from),
-                Err(Stop::Died(died)) => Ok(Err(died)),
-                Err(Stop::Failed(err)) => Err(err),
-            }
+            let saved = heartbeat_autosave(&mut write, (&asked, &site), &sent).await?;
+            write.commit().await.map(|()| saved).map_err(Error::from)
         });
         hyscribe_model::hooks::within(Some(types::request()), saved).await
     };
@@ -353,7 +346,7 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
             failed("Sorry, you are not allowed to edit this item."),
         ),
         (1, autosave(8961, bad_date), failed(invalid)),
-        (1, autosave(8962, bad_date), Err(Ajax::Text(invalid.into()))),
+        (1, autosave(8962, bad_date), Err(invalid)),
         (
             1,
             autosave(8961, "content=Its+text&post_title=Kept"),

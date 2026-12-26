@@ -15,7 +15,7 @@ use hyscribe_write::options::update_metadata;
 
 use super::classic::heartbeat_autosave;
 use super::posts::locked;
-use super::{Acting, Ajax, Saving, read};
+use super::{Acting, Ajax, Saving, Stop, read};
 use crate::admin::{object, text as string};
 
 /// A response under construction: its keys in the order PHP sets them.
@@ -285,7 +285,8 @@ pub(super) fn heartbeat<'a>(
             // `heartbeat_autosave()`: the classic editor's autosave.
             if let Some(sent) = lookup(&data, "wp_autosave").filter(|sent| !sent.is_empty()) {
                 let saved = heartbeat_autosave(write, (asked, site), sent).await?;
-                let (success, message) = saved;
+                let died = |message: &str| Stop::Died(Ajax::Text(message.into()));
+                let (success, message) = saved.map_err(died)?;
                 let answer = object(vec![
                     ("success", Value::Bool(success)),
                     ("message", string(message)),

@@ -170,7 +170,7 @@ pub(super) fn ajax_add_field<'a>(
     site: &'a dyn Acting,
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
-        let said = |text: &str| Ok(Ajax::Text(text.into()));
+        let said = |text: &str| Ajax::Text(text.into());
         let sent = ["metakeyselect", "metakeyinput", "metavalue"].map(|name| asked.post(name));
         if sent
             .iter()
@@ -180,11 +180,11 @@ pub(super) fn ajax_add_field<'a>(
         }
         let [selected, typed, _] = sent;
         if selected.is_none() && typed.is_none() {
-            return changed_field(write, (asked, site)).await;
+            return Ok(changed_field(write, (asked, site)).await?);
         }
         let none = selected.and_then(Value::as_bytes) == Some(b"#NONE#");
         if none && typed.is_none_or(Value::is_empty) {
-            return said("1");
+            return Ok(said("1"));
         }
         let id = id_of(asked.post("post_id"));
         let post = existing(write, id).await?;
@@ -202,11 +202,11 @@ pub(super) fn ajax_add_field<'a>(
                 autosave: false,
             };
             if let Some(message) = edit_post(write, (asked, site), (&post, id), edit).await? {
-                return said(message);
+                return Ok(said(message));
             }
         }
         let Some(row) = add_field(write, (&caps, id), asked.post).await? else {
-            return said("Please provide a custom field value.");
+            return Ok(said("Please provide a custom field value."));
         };
         let (post, key, value) = write.meta_row(Meta::Post, row).await?.unwrap_or_default();
         Ok(Ajax::Field(Field {
@@ -223,28 +223,28 @@ pub(super) fn ajax_add_field<'a>(
 async fn changed_field(
     write: &mut Write<'_>,
     (asked, site): (&Asked<'_>, &dyn Acting),
-) -> Result<Ajax, Stop<Ajax>> {
-    let said = |text: &str| Ok(Ajax::Text(text.into()));
+) -> Result<Ajax, Error> {
+    let said = |text: &str| Ajax::Text(text.into());
     let first = asked.post("meta").and_then(Value::as_array);
     let first = first.and_then(|rows| rows.first());
     let field = |name| first.and_then(|(_, sent)| sent.get_str(name)?.as_bytes());
     let (Some((Key::Int(row), _)), Some(key), Some(value)) = (first, field("key"), field("value"))
     else {
-        return Err(Error::Unported("a custom field that is not text").into());
+        return Err(Error::Unported("a custom field that is not text"));
     };
     if php_trim(key).is_empty() {
-        return said("Please provide a custom field name.");
+        return Ok(said("Please provide a custom field name."));
     }
     let row = u64::try_from(*row).unwrap_or_default();
     let Some((post, old, stored)) = write.meta_row(Meta::Post, row).await? else {
-        return said("0");
+        return Ok(said("0"));
     };
     let caps = load_caps(write, (asked, site), Some(post)).await?;
     if [old.as_slice(), key]
         .iter()
         .any(|key| !may(&caps, "edit_post_meta", post, key))
     {
-        return said("-1");
+        return Ok(said("-1"));
     }
     if old != key || stored.as_deref() != Some(value) {
         let value = Value::String(value.to_vec());
@@ -502,27 +502,27 @@ pub(super) fn take_lock<'a>(
 }
 
 /// `heartbeat_autosave()` of `$data['wp_autosave']`: whether it was saved,
-/// and the message for the editor.
+/// and the message for the editor, or the message it dies with.
 pub(super) async fn heartbeat_autosave(
     write: &mut Write<'_>,
     (asked, site): (&Asked<'_>, &dyn Acting),
     sent: &Value,
-) -> Result<(bool, String), Stop<Ajax>> {
+) -> Result<Result<(bool, String), &'static str>, Error> {
     let Value::Array(entries) = sent else {
-        return Err(Error::Unported("an autosave that is not an array").into());
+        return Err(Error::Unported("an autosave that is not an array"));
     };
     let mut data = Data(entries.clone());
     let id = id_of(data.get("post_id"));
     data.set("post_ID", Value::Int(id.cast_signed()));
     let nonce = data.text("_wpnonce").unwrap_or_default();
     if !read(|| site.verify_nonce(&nonce, &format!("update-post_{id}"))) {
-        return Ok((false, "Error while saving.".into()));
+        return Ok(Ok((false, "Error while saving.".into())));
     }
     let post = existing(write, id).await?;
     let caps = load_caps(write, (asked, site), Some(id)).await?;
     if !caps.can("edit_post", &[Value::Int(id.cast_signed())]) {
         let refused = "Sorry, you are not allowed to edit this item.";
-        return Ok((false, refused.into()));
+        return Ok(Ok((false, refused.into())));
     }
     editable(site, &post)?;
     sent_by_the_form(&data)?;
@@ -544,18 +544,18 @@ pub(super) async fn heartbeat_autosave(
             autosave: true,
         };
         if let Some(message) = edit_post(write, (asked, site), (&post, id), edit).await? {
-            return Err(Stop::Died(Ajax::Text(message.into())));
+            return Ok(Err(message));
         }
     } else {
         match autosaved(write, (asked, site), (&caps, &post, id), data).await? {
-            Err(message) => return Ok((false, message.into())),
-            Ok(None) => return Ok((false, "Error while saving.".into())),
+            Err(message) => return Ok(Ok((false, message.into()))),
+            Ok(None) => return Ok(Ok((false, "Error while saving.".into()))),
             Ok(Some(_)) => {}
         }
     }
     let zone = wp_timezone(write).await?;
     let time = hyscribe_render::date::format_unix("g:i:s a", asked.now, zone);
-    Ok((true, format!("Draft saved at {time}.")))
+    Ok(Ok((true, format!("Draft saved at {time}."))))
 }
 
 /// The change of [`attachment_links`] on the post `id` of an extension's

@@ -5,6 +5,7 @@
 //! (`reference/classic-editor/golden.sh`).
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fmt::Write as _;
 
 use axum::http::header;
@@ -28,9 +29,9 @@ async fn nonced(site: &Arc<crate::Site>, cookies: &str, text: &str) -> String {
     let mut found: BTreeMap<String, String> = BTreeMap::new();
     for part in text.split("%nonce:").skip(1) {
         let action = part.split('%').next().unwrap().to_string();
-        if !found.contains_key(&action) {
-            let nonce = session_nonce(site, cookies, &action).await;
-            found.insert(action, nonce);
+        if let Entry::Vacant(new) = found.entry(action) {
+            let nonce = session_nonce(site, cookies, new.key()).await;
+            new.insert(nonce);
         }
     }
     for (action, nonce) in found {

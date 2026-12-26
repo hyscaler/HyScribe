@@ -6,6 +6,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Fixed: an extension's query is timed from its own statements, so a busy site no longer answers 500 for a query that had not run
 - Fixed: a Customizer setting's own sanitize or validate callback runs after a plugin's filters of the same priority, as in PHP; it ran before them. A recording of PHP covers the order
+- Fixed: the REST API's `edit` context leaves the raw content of attachments and of an extension's own post types as it is stored. It ran the block hooks over it, which WordPress does for posts, pages, patterns and navigation menus only, so an editor could be given a changed text to save
+- Fixed: `get_avatar()` with `force_display` in a classic theme prints the avatar where the site shows none
 
 ## 2026-12-25: The hooks an update adds wait for approval, and a theme's permissions
 
@@ -15,6 +17,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: the update of a plugin approved whole by an earlier version wrote down the hooks made sensitive since as approved; they stay undecided
 - `grants.txt` is never written larger than it is read
 - Fixed: activating a plugin whose `grants.txt` does not read opens its Permissions screen and leaves the file as it is, as for a theme; it could run with everything refused, its earlier approvals written over
+
 ## 2026-12-26: Attachment pages, searches and first writes as PHP has them
 
 - The page of a file follows the status of the post it is attached to: who may read that private post or edit that draft sees it, by `attachment_id`, by its path and by `pagename`, and everyone else gets the 404. Under pretty permalinks a request by ID goes to the file's own link, and with attachment pages off the redirect to the file goes only to a reader who may see its post

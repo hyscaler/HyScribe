@@ -599,3 +599,25 @@ async fn a_categorised_registered_post_keeps_its_categories() {
     .unwrap();
     assert_eq!(kept, [vec![1], vec![1], vec![1], vec![1]]);
 }
+
+/// An extension's hierarchical type has its link made from its parents' paths,
+/// and a new post of it is an auto-draft; every database call of both can
+/// fail.
+#[tokio::test]
+async fn database_errors_end_a_hierarchical_link_and_a_new_post() {
+    let hierarchical = r#"{"hierarchical":true,"supports":["title","editor"]}"#;
+    let post_type = PostType::registered("ext_item", &args(hierarchical)).unwrap();
+    let post_type = post_type.with_core_statuses();
+    crate::tests::fails_at_each_step(
+        async |_| (),
+        async |w, ()| {
+            let ctx = admin();
+            let prepared = wp_insert_post_data(w, &ctx, item("publish", b"A"), &post_type).await?;
+            wp_insert_registered_post(w, &ctx, prepared, &[]).await?;
+            let edited = crate::posts::Edited::NewOf(&post_type);
+            crate::posts::block_editor_view(w, &ctx, edited, None).await?;
+            Ok(())
+        },
+    )
+    .await;
+}

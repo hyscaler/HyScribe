@@ -316,3 +316,18 @@ async fn an_option_is_stored_and_the_gmt_clock_is_a_date() {
     assert_eq!(gmt.len(), 19);
     assert_eq!(gmt.as_bytes()[10], b' ');
 }
+
+/// Every database call of a changeset's read, its update and an option
+/// setting's save can fail, and ends the step.
+#[tokio::test]
+async fn database_errors_end_every_changeset_step() {
+    crate::tests::fails_at_each_step(
+        async |w| insert(w, &admin(), "draft", (UUID, b"", b"{}")).await.unwrap(),
+        async |w, id| {
+            stored(w, id).await?;
+            update(w, &admin(), id, Some("publish"), (b"Title", b"{}")).await?;
+            store_option(w, "blogname", Value::String(b"Name".to_vec())).await
+        },
+    )
+    .await;
+}

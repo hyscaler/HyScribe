@@ -258,6 +258,10 @@ fn hooks_around_the_checks_are_sensitive() {
         "lostpassword_form",
         "lostpassword_post",
         "pre_comment_on_post",
+        "wp_authenticate_user",
+        "wp_login_failed",
+        "login_errors",
+        "resetpass_form",
         "authenticate",
         // Hs-admin's screens give it core's own scripts' tags.
         "script_loader_tag",

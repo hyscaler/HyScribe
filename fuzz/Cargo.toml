@@ -580,6 +580,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ext_asset_file"
+path = "fuzz_targets/ext_asset_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ext_sql_check"
 path = "fuzz_targets/ext_sql_check.rs"
 test = false

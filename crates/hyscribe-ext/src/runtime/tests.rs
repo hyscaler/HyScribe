@@ -1165,6 +1165,9 @@ fn a_widget_registration_is_checked_and_bounded() {
         "Err(SdkError::Denied(\"widget ext_other is not in the manifest\"))".into(),
         "Ok(())x14".into(),
         invalid("at most 16 widgets an extension"),
+        "Err(SdkError::Denied(\"widget ext_other is not in the manifest\"))".into(),
+        invalid("ext_w16 is no widget still without a form"),
+        invalid("ext_widget is no widget still without a form"),
     ];
     assert!(said.contains(&expected.join(" ")), "{said}");
 }

@@ -1694,6 +1694,11 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.term_object_ids(1).await.err()),
         alone!(w.max_term_group().await.err()),
         alone!(w.term_parents("category").await.err()),
+        alone!(
+            w.term_ids(&hyscribe_model::TermQuery::default())
+                .await
+                .err()
+        ),
         alone!(w.linked_menu_items(1, Some("category")).await.err()),
         alone!(w.orphaned_menu_items(1).await.err()),
         alone!(w.option_value("o").await.err()),
@@ -1995,6 +2000,11 @@ async fn queries_posts_inside_an_action() {
         statuses_out: Some(Vec::new()),
         ..PostQuery::default()
     };
+    let category = hyscribe_model::TermQuery {
+        taxonomy: "category".into(),
+        ..hyscribe_model::TermQuery::default()
+    };
+    assert_eq!(write.term_ids(&category).await.unwrap(), [(1, 1)]);
     let mut ids = async |query: PostQuery| {
         let posts = write.query_posts(&query).await.unwrap();
         posts.iter().map(|post| post.id).collect::<Vec<u64>>()

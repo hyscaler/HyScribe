@@ -880,6 +880,43 @@ impl PageSite for Admin<'_> {
             running.theme.admin_assets(assets, styles);
         }
     }
+    fn enqueue_block_types(&self) {
+        let theme = self.site.running.as_ref().map(|running| &running.theme);
+        for block in block_types() {
+            let styles = [block.styles, block.editor_styles].concat();
+            let scripts = [block.scripts, block.editor_scripts].concat();
+            theme
+                .into_iter()
+                .for_each(|t| t.enqueue_all((&styles, &scripts, &[])));
+        }
+    }
+    fn block_assets_phase(&self, running: bool) {
+        if let Some(extensions) = &self.site.running {
+            extensions.theme.set_block_assets(running);
+        }
+    }
+    fn canvas_assets(&self, assets: &mut hyscribe_admin::assets::Assets) -> Vec<String> {
+        let Some(running) = &self.site.running else {
+            return Vec::new();
+        };
+        // Registered before the canvas, as `init` registers them in PHP.
+        let blocks = block_types();
+        let page = running.theme.open_canvas();
+        for block in &blocks {
+            let block = (&block.styles[..], &block.scripts[..], &[][..]);
+            running.theme.enqueue_all(block);
+        }
+        running.theme.set_block_assets(true);
+        hyscribe_model::hooks::do_action("enqueue_block_assets", &[]);
+        running.theme.set_block_assets(false);
+        running.theme.admin_assets(assets, true);
+        running.theme.admin_assets(assets, false);
+        running.theme.close_canvas(page);
+        blocks
+            .into_iter()
+            .flat_map(|block| block.editor_styles)
+            .collect()
+    }
     fn extension_media(
         &self,
         assets: &mut hyscribe_admin::assets::Assets,
@@ -950,6 +987,16 @@ impl PageSite for Admin<'_> {
         let url = self.reads.site_url();
         self.site.theme.admin_font_faces(&url, with_theme)
     }
+}
+
+/// What each block type of the extensions enqueues in the block editor, in
+/// the order they were registered: a `viewScript` stays on the site's pages.
+fn block_types() -> Vec<hyscribe_model::hooks::BlockAssets> {
+    let names = hyscribe_model::hooks::block_names();
+    let types = names
+        .iter()
+        .filter_map(|name| hyscribe_model::hooks::block_assets(name));
+    types.collect()
 }
 
 impl Admin<'_> {

@@ -9,7 +9,7 @@ use std::cell::RefCell;
 
 use hyscribe_kses::esc_html;
 use hyscribe_model::form_errors::{wp_error, wp_user};
-use hyscribe_model::hooks::{CoreFilter, apply_filters_among_untyped_with};
+use hyscribe_model::hooks::{CoreFilter, apply_filters_among_untyped_with, do_action};
 use hyscribe_phpser::{Value, is_empty_string, php_trim};
 use hyscribe_render::formatting::{is_email, sanitize_user};
 use hyscribe_render::kses::refusal_messages;
@@ -124,12 +124,25 @@ fn shown(user: &Authenticated) -> Value {
     match user {
         Authenticated::Undecided => Value::Null,
         Authenticated::User(account) => wp_user(account.id, Some(&account.login)),
-        Authenticated::Error(errors) => {
-            let pairs: Vec<(&str, &str)> =
-                errors.iter().map(|e| (e.code, e.text.as_str())).collect();
-            wp_error(&pairs)
-        }
+        Authenticated::Error(errors) => error_of(errors),
     }
+}
+
+/// `errors` as the `WP_Error` the extensions are handed.
+fn error_of(errors: &[Notice]) -> Value {
+    let pairs: Vec<(&str, &str)> = errors.iter().map(Notice::error).collect();
+    wp_error(&pairs)
+}
+
+/// What the extensions refuse a user core found with at
+/// `wp_authenticate_user`, before its password is checked, so a refusal
+/// tells nothing of it; they are handed an empty password.
+fn held(user: &User) -> Vec<String> {
+    let shown = wp_user(user.id, Some(&user.login));
+    let password = || vec![Value::String(Vec::new())];
+    let answer =
+        apply_filters_among_untyped_with("wp_authenticate_user", shown, password, Vec::new());
+    refusal_messages(&answer)
 }
 
 /// The errors an extension's messages make.
@@ -139,13 +152,17 @@ fn refusal(messages: Vec<String>) -> Vec<Notice> {
 }
 
 /// The result of `wp_check_password()` for a `user` found by its `kind` of
-/// name.
+/// name, unless an extension refuses the user first.
 fn checked(
     site: &dyn Site,
     (user, password): (User, &[u8]),
     (kind, name): (&str, &[u8]),
     secure: bool,
 ) -> Authenticated {
+    let refused = held(&user);
+    if !refused.is_empty() {
+        return Authenticated::Error(refusal(refused));
+    }
     if site.check_password(&user, password) {
         return Authenticated::User(Account {
             id: user.id,
@@ -256,7 +273,8 @@ pub(super) fn core<'a>(site: &'a dyn Site, session: &'a Session, secure: bool) -
 /// failure other than a blank field. An extension's refusal is what the
 /// screen shows whatever core decided. It ends a login core accepted, which
 /// then counts for no one: no `wp_login`, no failure and no trust for the
-/// address; where core refused, core's failure counts as before.
+/// address; where core refused, core's failure counts as before. The
+/// extensions' `wp_login_failed` is handed what the screen shows, as PHP's.
 pub(super) fn wp_authenticate(
     site: &dyn Site,
     filters: &Authenticate,
@@ -265,10 +283,15 @@ pub(super) fn wp_authenticate(
 ) -> Result<Account, Vec<Notice>> {
     let username = sanitize_user(username);
     let (core, refused) = filters.apply(&username, php_trim(password));
+    let decided = !matches!(core, Authenticated::Undecided);
     // What the screen shows instead of what failed, when an extension refused.
     let (failure, instead) = match (core, refused.is_empty()) {
         (Authenticated::User(account), true) => return Ok(account),
-        (Authenticated::User(_), false) => return Err(refusal(refused)),
+        (Authenticated::User(_), false) => {
+            let shown = refusal(refused);
+            failed(&username, &shown);
+            return Err(shown);
+        }
         (Authenticated::Undecided, true) => {
             let failed = error(
                 "authentication_failed",
@@ -284,10 +307,23 @@ pub(super) fn wp_authenticate(
         (Authenticated::Error(errors), false) => (errors, Some(refusal(refused))),
     };
     let code = failure.first().map(|e| e.code);
-    if !matches!(code, Some("empty_username" | "empty_password")) {
+    let counts = !matches!(code, Some("empty_username" | "empty_password"));
+    // An extension that held a user before its password was checked refuses
+    // for no one, as above.
+    if counts && !(code == Some(EXTENSION_CODE) && decided) {
         site.wp_login_failed(&username, &failure);
     }
-    Err(instead.unwrap_or(failure))
+    let shown = instead.unwrap_or(failure);
+    if counts {
+        failed(&username, &shown);
+    }
+    Err(shown)
+}
+
+/// `do_action( 'wp_login_failed', $username, $error )` for the extensions.
+fn failed(username: &[u8], errors: &[Notice]) {
+    let name = Value::String(username.to_vec());
+    do_action("wp_login_failed", &[&name, &error_of(errors)]);
 }
 
 #[cfg(test)]

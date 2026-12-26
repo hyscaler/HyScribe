@@ -106,6 +106,10 @@ pub trait Dispatch: Send + Sync {
     fn block_hooks(&self) -> Vec<(String, String, String)> {
         Vec::new()
     }
+    /// The names of the block types the extensions registered, in order.
+    fn block_names(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The handles and module ids an extension's block type enqueues when
     /// it renders, registered by the first ask: none for any other block.
     fn block_assets(&self, _name: &str) -> Option<BlockAssets> {
@@ -148,6 +152,20 @@ pub trait Dispatch: Send + Sync {
     fn render_widget(&self, _id_base: &str, _args: [Value; 2]) -> Option<Vec<u8>> {
         None
     }
+    /// The widgets the extensions registered with a form, in order.
+    fn widget_forms(&self) -> Vec<ExtWidget> {
+        Vec::new()
+    }
+    /// `$widget->form( $instance )` of the instance numbered `number`, the
+    /// text it prints; `None` as for [`Dispatch::render_widget`].
+    fn widget_form(&self, _id_base: &str, _number: &str, _instance: &Value) -> Option<Vec<u8>> {
+        None
+    }
+    /// `$widget->update( $new_instance, $old_instance )`; `None` when its
+    /// callback was not run.
+    fn update_widget(&self, _id_base: &str, _instances: [Value; 2]) -> Option<Value> {
+        None
+    }
 }
 
 /// A widget class an extension registered with `register_widget()`.
@@ -159,6 +177,8 @@ pub struct ExtWidget {
     pub name: String,
     /// `$widget_options['classname']`, which `before_widget` takes.
     pub class_name: String,
+    /// `$widget_options['description']`.
+    pub description: String,
 }
 
 /// A block type an extension registered with `register_block_type()`.
@@ -172,16 +192,22 @@ pub struct ExtBlock {
     pub dynamic: bool,
 }
 
-/// What a block type enqueues when it renders: `style_handles` and
-/// `view_style_handles`, `script_handles` and `view_script_handles`, and
-/// `view_script_module_ids`, each in order.
+/// The handles of a block type's assets, each list in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BlockAssets {
-    /// The styles.
+    /// `style_handles`, of a page the block is on and of the block editor.
     pub styles: Vec<String>,
-    /// The scripts.
+    /// `view_style_handles`, of a page alone.
+    pub view_styles: Vec<String>,
+    /// `editor_style_handles`, of the block editor alone.
+    pub editor_styles: Vec<String>,
+    /// `script_handles`.
     pub scripts: Vec<String>,
-    /// The script modules.
+    /// `view_script_handles`.
+    pub view_scripts: Vec<String>,
+    /// `editor_script_handles`.
+    pub editor_scripts: Vec<String>,
+    /// `view_script_module_ids`.
     pub modules: Vec<String>,
 }
 
@@ -511,6 +537,11 @@ pub fn block_type(name: &str) -> Option<ExtBlock> {
     current().and_then(|dispatch| dispatch.block_type(name))
 }
 
+/// The extensions' block types, as [`Dispatch::block_names`] says.
+pub fn block_names() -> Vec<String> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.block_names())
+}
+
 /// What an extension's block type `name` enqueues, as
 /// [`Dispatch::block_assets`] says.
 pub fn block_assets(name: &str) -> Option<BlockAssets> {
@@ -550,6 +581,21 @@ pub fn widget_type(id_base: &str) -> Option<ExtWidget> {
 /// What an extension's widget `id_base` prints for `$args` and `$instance`.
 pub fn render_widget(id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {
     current().and_then(|dispatch| dispatch.render_widget(id_base, args))
+}
+
+/// The widgets the extensions registered with a form, in order.
+pub fn widget_forms() -> Vec<ExtWidget> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.widget_forms())
+}
+
+/// What the form of an extension's widget prints for an instance.
+pub fn widget_form(id_base: &str, number: &str, instance: &Value) -> Option<Vec<u8>> {
+    current().and_then(|dispatch| dispatch.widget_form(id_base, number, instance))
+}
+
+/// The instance an extension's widget keeps of a new one and the old one.
+pub fn update_widget(id_base: &str, instances: [Value; 2]) -> Option<Value> {
+    current().and_then(|dispatch| dispatch.update_widget(id_base, instances))
 }
 
 /// An extension's `update_count_callback` for `taxonomy` over the term

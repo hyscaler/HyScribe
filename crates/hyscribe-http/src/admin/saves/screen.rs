@@ -61,8 +61,8 @@ pub(in crate::admin) struct Found<'a> {
 /// cookies it sets.
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::admin) struct Synced {
-    /// `set_user_setting( 'posts_list_mode', ... )`'s settings, saved now.
-    pub mode: Option<Vec<u8>>,
+    /// `set_user_setting()`'s settings, saved now.
+    pub set: Option<Vec<u8>>,
     /// A newer cookie's settings, saved as five seconds ago.
     pub newer: Option<Vec<u8>>,
     /// The settings the cookies are set to, with the time now.
@@ -95,36 +95,29 @@ fn joined(settings: &[(Key, Value)]) -> Vec<u8> {
     pairs.collect::<Vec<_>>().join(&b'&')
 }
 
-/// `set_user_setting( 'posts_list_mode', $mode )` for a list's `mode`
-/// when one is given, then `wp_user_settings()`.
-pub(in crate::admin) fn sync(found: &Found, mode: Option<&[u8]>, now: i64) -> Synced {
+/// `set_user_setting( $name, $value )` of `setting`, when the screen sets
+/// one, then `wp_user_settings()`.
+pub(in crate::admin) fn sync(found: &Found, setting: Option<(&str, &str)>, now: i64) -> Synced {
     let mut stored = found
         .stored
         .as_ref()
         .map(Value::to_php_string)
         .unwrap_or_default();
     let mut saved = found.saved.as_ref().map_or(0, Value::to_int);
-    let mode = mode.map(|mode| {
+    let set = setting.map(|(name, value)| {
         let mut settings = all_settings(found).as_array().unwrap_or_default().to_vec();
-        let name = Key::String(b"posts_list_mode".to_vec());
-        let mode = Value::String(
-            if mode == b"excerpt" {
-                &b"excerpt"[..]
-            } else {
-                b"list"
-            }
-            .to_vec(),
-        );
+        let name = Key::String(name.into());
+        let value = Value::String(value.into());
         match settings.iter_mut().find(|(key, _)| *key == name) {
-            Some((_, value)) => *value = mode,
-            None => settings.push((name, mode)),
+            Some((_, held)) => *held = value,
+            None => settings.push((name, value)),
         }
         stored = joined(&settings);
         saved = now;
         stored.clone()
     });
     let mut synced = Synced {
-        mode,
+        set,
         ..Synced::default()
     };
     let time = found
@@ -141,7 +134,7 @@ pub(in crate::admin) fn sync(found: &Found, mode: Option<&[u8]>, now: i64) -> Sy
     synced
 }
 
-/// The options of `synced` for `user` at `now`: `mode`'s alone when `all` is false.
+/// The options of `synced` for `user` at `now`: `set`'s alone when `all` is false.
 pub(in crate::admin) async fn save_settings(
     write: &mut Write<'_>,
     user: u64,
@@ -153,7 +146,7 @@ pub(in crate::admin) async fn save_settings(
         .as_ref()
         .filter(|_| all)
         .map(|newer| (newer, now - 5));
-    for (settings, time) in synced.mode.iter().map(|mode| (mode, now)).chain(newer) {
+    for (settings, time) in synced.set.iter().map(|set| (set, now)).chain(newer) {
         update_user_option(
             write,
             user,

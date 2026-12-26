@@ -1365,6 +1365,23 @@ impl PageSite for Role {
             _ => Vec::new(),
         }
     }
+    /// The variant `e5canvas` registers canvas assets and an editor style.
+    fn canvas_assets(&self, assets: &mut crate::assets::Assets) -> Vec<String> {
+        if self.variant() != "e5canvas" {
+            return Vec::new();
+        }
+        assets.register_style("ext-canvas-style", "/wp-content/plugins/ext/c.css", "1");
+        assets.register_style("ext-canvas-editor", "/wp-content/plugins/ext/e.css", "1");
+        assets.register_script(
+            "ext-canvas-script",
+            "/wp-content/plugins/ext/c.js",
+            &[],
+            "1",
+        );
+        assets.enqueue_style("ext-canvas-style");
+        assets.enqueue_script("ext-canvas-script");
+        vec!["ext-canvas-editor".into()]
+    }
     fn extension_modules(&self) -> (Vec<hyscribe_render::head::PageModule>, Vec<String>) {
         (Vec::new(), Vec::new())
     }

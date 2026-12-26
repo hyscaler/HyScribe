@@ -7,7 +7,7 @@ use super::{PostFields, Table, Write};
 use crate::dialect::Dialect;
 use crate::record::Record;
 use crate::{Bind, Columns, DbError, Engine, Sql, count_sql, date_column, posts_sql, sticky};
-use hyscribe_model::{Post, PostQuery};
+use hyscribe_model::{Post, PostQuery, TermQuery};
 
 fn post_fields(row: &Record) -> Result<PostFields, DbError> {
     let mut c = Columns::new(row);
@@ -266,6 +266,13 @@ impl Write<'_> {
     pub async fn count_query_posts(&mut self, query: &PostQuery) -> Result<u64, DbError> {
         self.count(count_sql(query, None).query(&self.writer.prefix))
             .await
+    }
+
+    /// [`crate::Db::term_ids`] as the action sees them.
+    pub async fn term_ids(&mut self, query: &TermQuery) -> Result<Vec<(u64, u64)>, DbError> {
+        let query = crate::term_ids_sql(query).query(&self.writer.prefix);
+        let rows = self.rows(query).await?;
+        rows.iter().map(crate::term_id_pair).collect()
     }
 
     async fn selected(&mut self, sql: Sql) -> Result<Vec<Post>, DbError> {

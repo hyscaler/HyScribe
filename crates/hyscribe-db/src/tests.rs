@@ -4,7 +4,7 @@
 //! start it with `reference/default-install/db.sh up` (CI does).
 
 use super::*;
-use hyscribe_config::{Secret, SslMode};
+use hyscribe_config::{Mode, Secret, SslMode};
 use hyscribe_model::{
     CommentQuery, FormatFilter, StatusFilter, Term, TermFilter, TermOrder, TermQuery,
     TimeCondition, User, UserQuery,
@@ -350,6 +350,136 @@ async fn posts_match_time_conditions() {
         };
         assert_eq!(!titles(&db, query).await.is_empty(), found, "{condition:?}");
     }
+}
+
+/// The first post, of 2026-10-27 08:08:15, a Tuesday, by each condition of
+/// a `date_query`, and by each clause of a `tax_query` on its category.
+#[tokio::test]
+async fn posts_match_grouped_clauses() {
+    use Comparison::{AtLeast, AtMost, Equal, Less, More, NotEqual};
+    let db = fixture().await;
+    let test = |check| DateTest {
+        column: DateColumn::Date,
+        check,
+    };
+    let part = |unit, compare| test(DateCheck::Part(unit, compare));
+    let one = |unit, number| part(unit, DateCompare::One(Equal, number));
+    let post = PostQuery {
+        post_types: vec!["post".into()],
+        include: Some(vec![1]),
+        limit: 10,
+        ..PostQuery::default()
+    };
+    let dates = db.posts(&post).await.unwrap();
+    assert_eq!(dates[0].date, "2026-10-27 08:08:15");
+    let group = |any, tests: &[DateTest]| Group {
+        any,
+        clauses: tests.iter().cloned().map(Clause::One).collect(),
+    };
+    let moment = |compare, date: &str| test(DateCheck::Moment(compare, date.into()));
+    let clock = |compare, time: &str| {
+        test(DateCheck::Formatted {
+            format: "%H.%i".into(),
+            compare,
+            time: time.into(),
+        })
+    };
+    let hour = |compare| part(DateUnit::Hour, compare);
+    for (test, found) in [
+        (one(DateUnit::Year, 2026), true),
+        (one(DateUnit::Year, 2025), false),
+        (one(DateUnit::Month, 10), true),
+        (one(DateUnit::Week(1), 44), true),
+        (one(DateUnit::DayOfYear, 300), true),
+        (one(DateUnit::Day, 27), true),
+        (one(DateUnit::DayOfWeek, 3), true),
+        (one(DateUnit::DayOfWeekIso, 2), true),
+        (one(DateUnit::DayOfWeekIso, 3), false),
+        (one(DateUnit::Minute, 8), true),
+        (one(DateUnit::Second, 15), true),
+        (hour(DateCompare::One(NotEqual, 8)), false),
+        (hour(DateCompare::One(More, 7)), true),
+        (hour(DateCompare::One(AtLeast, 9)), false),
+        (hour(DateCompare::One(Less, 9)), true),
+        (hour(DateCompare::One(AtMost, 7)), false),
+        (hour(DateCompare::In(vec![7, 8], true)), true),
+        (hour(DateCompare::In(vec![7, 8], false)), false),
+        (hour(DateCompare::Between(7, 8, true)), true),
+        (hour(DateCompare::Between(7, 8, false)), false),
+        (moment(Equal, "2026-10-27 08:08:15"), true),
+        (moment(More, "2026-10-27 08:08:15"), false),
+        (clock(AtLeast, "8.080000"), true),
+        (clock(More, "8.080000"), false),
+    ] {
+        for column in [
+            DateColumn::Date,
+            DateColumn::DateGmt,
+            DateColumn::Modified,
+            DateColumn::ModifiedGmt,
+        ] {
+            let dates = group(
+                false,
+                &[DateTest {
+                    column,
+                    ..test.clone()
+                }],
+            );
+            let query = PostQuery {
+                dates: Some(dates),
+                ..post.clone()
+            };
+            let ours = !db.posts(&query).await.unwrap().is_empty();
+            assert_eq!(ours, found, "{column:?} {test:?}");
+        }
+    }
+    let (yes, no) = (one(DateUnit::Hour, 8), one(DateUnit::Hour, 9));
+    for (any, found) in [(true, true), (false, false)] {
+        let mut dates = group(any, std::slice::from_ref(&no));
+        let inner = group(false, std::slice::from_ref(&yes));
+        dates.clauses.push(Clause::Group(inner));
+        let query = PostQuery {
+            dates: Some(dates),
+            ..post.clone()
+        };
+        assert_eq!(!db.posts(&query).await.unwrap().is_empty(), found);
+    }
+    let exists = |taxonomy: &str, exists| TermTest::Exists(taxonomy.into(), exists);
+    for (test, found) in [
+        (TermTest::In(vec![1, 9]), true),
+        (TermTest::In(Vec::new()), false),
+        (TermTest::NotIn(vec![1]), false),
+        (TermTest::NotIn(vec![9]), true),
+        (TermTest::All(vec![1]), true),
+        (TermTest::All(vec![1, 9]), false),
+        (exists("category", true), true),
+        (exists("category", false), false),
+        (exists("post_tag", true), false),
+        (exists("post_tag", false), true),
+    ] {
+        let query = PostQuery {
+            tax: Some(Group {
+                any: false,
+                clauses: vec![Clause::One(test.clone())],
+            }),
+            ..post.clone()
+        };
+        let ours = !db.posts(&query).await.unwrap().is_empty();
+        assert_eq!(ours, found, "{test:?}");
+    }
+    let terms = async |taxonomy: &str, taxonomy_ids: &[u64], limit| {
+        let query = TermQuery {
+            taxonomy: taxonomy.into(),
+            taxonomy_ids: taxonomy_ids.to_vec(),
+            limit,
+            ..TermQuery::default()
+        };
+        db.term_ids(&query).await.unwrap()
+    };
+    assert_eq!(terms("category", &[], None).await, [(1, 1)]);
+    assert_eq!(terms("category", &[1], Some(1)).await, [(1, 1)]);
+    assert_eq!(terms("category", &[1], Some(0)).await, []);
+    assert_eq!(terms("category", &[2], None).await, []);
+    assert_eq!(terms("post_tag", &[1], None).await, []);
 }
 
 /// Titles of the posts `query` (with defaults for the rest) selects.
@@ -734,6 +864,7 @@ async fn every_query() -> Vec<DbError> {
         db.term_query(&slugs).await.unwrap_err(),
         db.term_query_count(&slugs).await.unwrap_err(),
         db.term_query(&include).await.unwrap_err(),
+        db.term_ids(&slugs).await.unwrap_err(),
         db.comment_query(&comments).await.unwrap_err(),
         db.user_query(&users).await.unwrap_err(),
         db.user_query(&nicenames).await.unwrap_err(),
@@ -960,6 +1091,7 @@ async fn a_row_without_the_columns_fails_to_decode() {
     assert!(term_id(&row).is_err());
     assert!(object_term(&row).is_err());
     assert!(multiple_authors(std::slice::from_ref(&row)).is_err());
+    assert!(term_id_pair(&row).is_err());
     assert!(thumbnail_ids(std::slice::from_ref(&row)).is_err());
     assert!(taxonomy_terms(std::slice::from_ref(&row)).is_err());
     let undecoded = Err(DbError("undecoded".into()));
@@ -3075,6 +3207,9 @@ fn mysql_only(sql: &str) -> Option<&'static str> {
         "MINUTE",
         "SECOND",
         "WEEK",
+        "DAYOFYEAR",
+        "DAYOFWEEK",
+        "WEEKDAY",
         "DATE_SUB",
         "DATE_ADD",
         "DATE_FORMAT",
@@ -3112,16 +3247,20 @@ fn mysql_only(sql: &str) -> Option<&'static str> {
 /// of it in the portable text.
 #[test]
 fn the_guard_finds_only_the_dialect() {
-    let pieces: [fn(&mut Sql); 16] = [
+    let pieces: [fn(&mut Sql); 20] = [
         Engine::random,
         |sql| Engine::seeded_random(sql, 1),
         |sql| Engine::list_order(sql, "ID", std::iter::once(Bind::Int(1))),
         |sql| Engine::date_part(sql, DatePart::Year, "post_date"),
         |sql| Engine::date_part(sql, DatePart::Day, "post_date"),
         |sql| Engine::date_part(sql, DatePart::Second, "post_date"),
+        |sql| Engine::date_part(sql, DatePart::DayOfYear, "post_date"),
+        |sql| Engine::date_part(sql, DatePart::DayOfWeek, "post_date"),
+        |sql| Engine::date_part(sql, DatePart::Weekday, "post_date"),
+        |sql| Engine::date_part(sql, DatePart::Week(1), "post_date"),
         |sql| Engine::week(sql, "post_date", 0),
         |sql| Engine::week(sql, "post_date", 4),
-        |sql| Engine::formatted_time(sql, "post_date", "%H".into(), "1".into()),
+        |sql| Engine::formatted_time(sql, "post_date", " = ", ("%H".into(), "1".into())),
         |sql| Engine::date_text(sql, "post_date"),
         |sql| Engine::integer(sql, |sql| sql.push("menu_order")),
         |sql| Engine::not_matching(sql, "meta_value", "^a$".into()),
@@ -3453,12 +3592,28 @@ async fn db_knows_the_configured_addresses() {
     assert_eq!(db.configured("home"), None);
 }
 
+/// A fresh `wordpress_saves` with its reader and writer, apart from the
+/// shared read fixture.
+async fn saves() -> (Db, Writer) {
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    crate::cache::flush(&config);
+    let db = Db::connect(&config).await.unwrap();
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    (db, writer)
+}
+
 /// The changesets the Customizer adopts or offers to restore, by status,
-/// author and dismissal; the rows added are deleted after.
+/// author and dismissal.
 #[tokio::test]
 async fn changesets_are_found_as_the_customizer_picks_them() {
-    let db = fixture().await;
-    let writer = crate::statement::tests::writer().await;
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let (db, writer) = saves().await;
     assert!(db.unpublished_changeset().await.unwrap().is_none());
     assert!(db.auto_draft_changeset(1).await.unwrap().is_none());
     let row = |id: u32, author: u32, date: &str, status: &str, kind: &str| {
@@ -3527,24 +3682,17 @@ async fn changesets_are_found_as_the_customizer_picks_them() {
     let unpublished = db.unpublished_changeset().await.unwrap().map(|p| p.id);
     let offered = db.auto_draft_changeset(1).await.unwrap().map(|p| p.id);
     let other = db.auto_draft_changeset(2).await.unwrap().map(|p| p.id);
-    sqlx::raw_sql(
-        "DELETE FROM wp_postmeta WHERE post_id = 990016; \
-         DELETE FROM wp_posts WHERE ID BETWEEN 990011 AND 990017",
-    )
-    .execute(&writer.pool)
-    .await
-    .unwrap();
     assert_eq!(unpublished, Some(990_012));
     assert_eq!(offered, Some(990_015));
     assert_eq!(other, Some(990_017));
 }
 
 /// The attachments marked a custom header of a theme are found for that
-/// theme only; the rows added are deleted after.
+/// theme only.
 #[tokio::test]
 async fn custom_headers_belong_to_their_theme() {
-    let db = fixture().await;
-    let writer = crate::statement::tests::writer().await;
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let (db, writer) = saves().await;
     assert!(db.custom_headers("headerless").await.unwrap().is_empty());
     let post = |id: u32, kind: &str, status: &str| {
         format!(
@@ -3580,12 +3728,5 @@ async fn custom_headers_belong_to_their_theme() {
         .await
         .unwrap();
     let found = db.custom_headers("headerless").await.unwrap();
-    sqlx::raw_sql(
-        "DELETE FROM wp_postmeta WHERE post_id BETWEEN 990001 AND 990006; \
-         DELETE FROM wp_posts WHERE ID BETWEEN 990001 AND 990006",
-    )
-    .execute(&writer.pool)
-    .await
-    .unwrap();
     assert_eq!(found, [990_001, 990_002]);
 }

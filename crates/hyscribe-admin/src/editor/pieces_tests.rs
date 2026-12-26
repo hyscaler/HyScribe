@@ -542,6 +542,23 @@ fn the_filters_choose_the_editor() {
     assert!(use_block_editor_for_post_type("post"));
 }
 
+/// What `canvas_assets` enqueues and the editor styles it returns join
+/// `__unstableResolvedAssets`, the editor styles after the theme's own.
+#[test]
+fn canvas_assets_join_resolved_assets() {
+    let assets = super::assets::resolved_assets(&Role("e5canvas:administrator"));
+    let text = |key: &str| {
+        let part = assets.get_str(key).unwrap().to_php_string();
+        String::from_utf8(part).unwrap()
+    };
+    let styles = text("styles");
+    let scripts = text("scripts");
+    let common = styles.find("ext-canvas-style-css").unwrap();
+    let editor = styles.find("ext-canvas-editor-css").unwrap();
+    assert!(common < editor, "{styles}");
+    assert!(scripts.contains("ext-canvas-script-js"), "{scripts}");
+}
+
 /// PHP's refusals of the plugin's types, and the editor HyScribe lacks.
 #[test]
 fn an_extension_s_types_are_refused_as_in_php() {

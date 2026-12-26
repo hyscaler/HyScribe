@@ -623,3 +623,23 @@ async fn an_attachment_whose_files_are_not_ported_stops_the_job() {
     })
     .await;
 }
+
+/// A post that is due and of a type that is not ported is not published, and
+/// the job says why.
+#[tokio::test]
+async fn a_due_post_of_a_type_not_ported_is_refused() {
+    rolled_back(async |w| {
+        let admin = admin();
+        let id = crate::posts::wp_insert_post(w, &admin, future_post());
+        let id = id.await.unwrap();
+        let due = Context {
+            now: 1_893_492_000,
+            ..cron()
+        };
+        let types = vec![("post".to_string(), Err(Error::Unported("a type")))];
+        let refused = check_and_publish_future_post(w, &due, id, types).await;
+        assert!(matches!(refused, Err(Error::Unported("a type"))), "{refused:?}");
+        assert_eq!(w.post(id).await.unwrap().unwrap().status, "future");
+    })
+    .await;
+}

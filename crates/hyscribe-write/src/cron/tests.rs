@@ -915,3 +915,90 @@ async fn a_recurrence_an_extension_adds_is_scheduled_and_run() {
     .await;
     assert_eq!(recurring.0.0.into_inner().unwrap().len(), 1);
 }
+
+/// `Answering`, registering the post type `ext_book`, whose arguments the
+/// core jobs know.
+struct Registering(Answering);
+
+impl Extensions for Registering {
+    fn answers(&self, hook: &str) -> bool {
+        self.0.answers(hook)
+    }
+
+    fn schedules(&self) -> Vec<Schedule> {
+        Vec::new()
+    }
+
+    fn fire<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        hook: &'a str,
+        args: Vec<Value>,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        self.0.fire(write, hook, args)
+    }
+
+    fn registrations<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+    ) -> Pin<Box<dyn Future<Output = Registrations> + 'a>> {
+        Box::pin(async {
+            Registrations {
+                args: vec![("ext_book".to_string(), Value::Array(Vec::new()))],
+                types: Vec::new(),
+            }
+        })
+    }
+
+    fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
+        self.0.settle(committed)
+    }
+}
+
+/// A core job that writes posts runs with the active extensions, whether or
+/// not they register post types, and fires none of their callbacks.
+#[tokio::test]
+async fn a_core_job_over_posts_runs_with_extensions() {
+    let ctx = cron();
+    let event = Event {
+        at: NOW - 5,
+        hook: Hook::Core(Job::PublishFuturePost),
+        args: Value::Array(vec![(Key::Int(0), Value::Int(999_999))]),
+        recurrence: None,
+    };
+    let (plain, registering) = (Answering::default(), Registering(Answering::default()));
+    let both: [&dyn Extensions; 2] = [&plain, &registering];
+    for extensions in both {
+        rolled_back(async |w| {
+            _set_cron_array(w, Vec::new()).await.unwrap();
+            let args = Value::Array(vec![(Key::Int(0), Value::Int(999_999))]);
+            wp_schedule_single_event(w, (NOW, NOW - 5), "publish_future_post", &args)
+                .await
+                .unwrap();
+            run(
+                w,
+                (&ctx, no_uploads().as_path().into()),
+                &event,
+                (Some(extensions), None),
+            )
+            .await
+            .unwrap();
+            // The event is unscheduled, and no post was there to publish.
+            let next = wp_next_scheduled(w, "publish_future_post", &args).await;
+            assert_eq!(next.unwrap(), None);
+        })
+        .await;
+    }
+    assert!(plain.0.lock().unwrap().is_empty());
+}
+
+/// The dispatcher of a core job knows the types and runs no callback.
+#[test]
+fn the_dispatcher_of_a_core_job_runs_no_callback() {
+    let book = ("ext_book".to_string(), Value::Array(Vec::new()));
+    let known = Known(vec![book.clone()]);
+    assert!(!known.attached("save_post"));
+    assert_eq!(known.filter("the_title", text("x"), &[]), text("x"));
+    known.action("save_post", &[Value::Int(1)]);
+    assert_eq!(known.post_types(), [book]);
+}

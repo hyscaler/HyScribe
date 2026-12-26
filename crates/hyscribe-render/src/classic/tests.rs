@@ -299,7 +299,7 @@ fn conditionals_take_their_arguments() {
 /// `is_author()` names the archive's user by its ID or nicename.
 #[test]
 fn an_author_archive_is_asked_by_name() {
-    let site = crate::fixture::site(vec![]);
+    let site = Fixture::default();
     let user = hyscribe_model::User {
         id: 7,
         nicename: b"ann".to_vec(),

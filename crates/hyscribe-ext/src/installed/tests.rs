@@ -1376,6 +1376,29 @@ fn a_delete_waits_for_the_install_lock() {
     assert!(plugins.join("hyscribe-test").is_dir());
 }
 
+/// The activation lock is held through the file it returns, none is taken
+/// where `plugins/` is not there, and a lock that cannot be taken is refused.
+#[test]
+fn the_activation_lock_is_held_while_the_file_lives() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, _) = folders(dir.path());
+    assert!(lock_activation(&plugins).unwrap().is_none());
+    fs::create_dir_all(&plugins).unwrap();
+    let held = lock_activation(&plugins).unwrap().expect("a lock");
+    let other = OpenOptions::new()
+        .write(true)
+        .open(plugins.join(ACTIVATION_LOCK))
+        .unwrap();
+    assert!(other.try_lock().is_err());
+    drop(held);
+    assert!(other.try_lock().is_ok());
+    drop(other);
+    fs::remove_file(plugins.join(ACTIVATION_LOCK)).unwrap();
+    fs::create_dir(plugins.join(ACTIVATION_LOCK)).unwrap();
+    let error = lock_activation(&plugins).unwrap_err();
+    assert!(error.starts_with("cannot lock"), "{error}");
+}
+
 /// What an interrupted install left, `.<id>.new` and `.<id>.old`, does not
 /// block the next one, and is removed by a delete.
 #[test]

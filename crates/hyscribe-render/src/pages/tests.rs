@@ -286,6 +286,7 @@ fn arguments_pick_the_pages() {
         (vec![("parent", int(0))], vec![10, 14]),
         (vec![("parent", list(&[10, -99]))], vec![11, 13]),
         (vec![("parent", int(-1))], vec![10, 11, 12, 13, 14]),
+        (vec![("parent", text("abc"))], vec![10, 11, 12, 13, 14]),
         (vec![("number", int(2))], vec![10, 11]),
         (vec![("number", int(-2))], vec![10, 11]),
         (vec![("number", int(2)), ("offset", int(3))], vec![13, 14]),

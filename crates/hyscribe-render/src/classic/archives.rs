@@ -166,10 +166,7 @@ impl Classic {
         scope: &Scope<'_>,
         args: &[Value],
     ) -> Result<Value, Unserved> {
-        let page = match args.first().map(Value::to_int) {
-            Some(page) => page,
-            None => return Err(Unserved),
-        };
+        let page = args.first().map_or(0, Value::to_int);
         // `get_pagenum_link()` of a page before the first is the first's.
         let first = page.max(1).cast_unsigned();
         let escape = args.get(1).is_none_or(|escape| !escape.is_empty());

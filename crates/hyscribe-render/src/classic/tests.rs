@@ -45,9 +45,15 @@ struct Fixture {
     terms: Vec<(&'static str, Term)>,
     /// The approved comments `comments_template()` finds, of any post.
     comments: Vec<hyscribe_model::Comment>,
+    /// The taxonomies of extensions.
+    taxonomies: Vec<crate::types::Taxonomy>,
 }
 
 impl Site for Fixture {
+    fn taxonomies(&self) -> &[crate::types::Taxonomy] {
+        &self.taxonomies
+    }
+
     fn enqueue_extension_assets(&self, styles: &[String], scripts: &[String], modules: &[String]) {
         let call = [styles.to_vec(), scripts.to_vec(), modules.to_vec()];
         self.enqueued.lock().unwrap().push(call);
@@ -140,6 +146,7 @@ impl Site for Fixture {
 mod archive_tags;
 mod comment_tags;
 mod header_tags;
+mod unserved;
 
 fn post(id: u64, post_type: &str) -> Post {
     Post {
@@ -3398,6 +3405,12 @@ fn the_pages_of_a_post_link_as_the_arguments_say() {
     assert!(print(&[]).unwrap().starts_with(b"<p class="));
     assert_eq!(print(&[quiet]).unwrap(), b"");
     assert_eq!(pages(none, &[Value::Int(1)]), Err(Unserved));
+    // An argument the defaults lack is kept, and changes nothing here.
+    let extra = map_of(&[("custom", text("x")), ("echo", Value::Int(0))]);
+    assert_eq!(
+        String::from_utf8(pages(none, &[extra]).unwrap()).unwrap(),
+        expect
+    );
     // A post of one page has no links; a filter's array is the arguments.
     let single = on_shelf(|page, scope| page.get(scope, "wp_link_pages", &[]));
     assert_eq!(single.unwrap(), text(""));
@@ -3846,6 +3859,36 @@ fn term_description_of_an_id() {
     for other in [Value::Int(8), Value::Int(-7), text("abc")] {
         assert_eq!(described(&[other]), Ok(text("")));
     }
+    // A term of an extension's taxonomy is described as a tag's is.
+    let own = Fixture {
+        taxonomies: vec![crate::types::Taxonomy {
+            name: "genre".into(),
+            object_types: vec!["post".into()],
+            queryable: true,
+            hierarchical: false,
+            query_var: None,
+            rewrite: None,
+            rewrite_hierarchical: false,
+            label: Vec::new(),
+            singular: Vec::new(),
+        }],
+        terms: vec![(
+            "genre",
+            Term {
+                description: b"Of a kind".to_vec(),
+                ..term(12, "Noir")
+            },
+        )],
+        ..Fixture::default()
+    };
+    assert_eq!(
+        get(&own, &request, "term_description", &[Value::Int(12)]),
+        Ok(text("<p>Of a kind</p>\n"))
+    );
+    assert_eq!(
+        get(&own, &request, "term_description", &[Value::Int(13)]),
+        Ok(text(""))
+    );
     for queried in [Value::Int(0), Value::Bool(false), Value::Null, text("")] {
         assert_eq!(described(&[queried]), Ok(text("")));
     }
@@ -3919,6 +3962,7 @@ fn format_titles_and_date_links_take_what_php_does() {
     assert_eq!(link("get_year_link", &[-5]), Err(Unserved));
     assert_eq!(link("get_month_link", &[2026, 0]), Err(Unserved));
     assert_eq!(link("get_day_link", &[2026, 3, 0]), Err(Unserved));
+    assert_eq!(link("get_day_link", &[2026, 0, 5]), Err(Unserved));
     assert!(link("get_year_link", &[1]).is_ok());
 }
 

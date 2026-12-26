@@ -22,10 +22,7 @@ pub(super) fn page_args(given: Option<&Value>) -> Result<Vec<(Key, Value)>, Unse
     match given {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(entries)) => Ok(entries.clone()),
-        Some(Value::String(query)) => match parse_str(query) {
-            Value::Array(entries) => Ok(entries),
-            _ => Err(Unserved),
-        },
+        Some(Value::String(query)) => Ok(parse_str(query).as_array().unwrap_or_default().to_vec()),
         Some(_) => Err(Unserved),
     }
 }

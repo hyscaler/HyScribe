@@ -418,10 +418,10 @@ pub(crate) fn wp_link_pages(
     args.push((key("echo"), Value::Int(1)));
     let parsed = match given {
         Value::Array(entries) => entries.clone(),
-        Value::String(query) => match hyscribe_phpser::parse_str(query) {
-            Value::Array(entries) => entries,
-            _ => Vec::new(),
-        },
+        Value::String(query) => hyscribe_phpser::parse_str(query)
+            .as_array()
+            .unwrap_or_default()
+            .to_vec(),
         Value::Null => Vec::new(),
         _ => return Err(Unserved),
     };

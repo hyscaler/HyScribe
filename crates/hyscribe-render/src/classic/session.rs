@@ -27,6 +27,21 @@ fn redirect(args: &[Value]) -> Value {
     args.first().cloned().unwrap_or(Value::String(Vec::new()))
 }
 
+/// `wp_logout_url( $redirect )` of `user`, HTML-encoded as `wp_nonce_url()`
+/// leaves it, with their nonce.
+fn logout_link(user: &crate::site::LoggedIn, args: &[Value]) -> Vec<u8> {
+    let redirect = redirect(args);
+    let mut url = [&user.login[..], b"?action=logout"].concat();
+    if !redirect.is_empty() {
+        let encoded = urlencode(&redirect.to_php_string());
+        url = add_query_arg(&[(&b"redirect_to"[..], Some(&encoded[..]))], &url);
+    }
+    let nonce = user.logout_nonce.as_bytes();
+    let url = add_query_arg(&[(&b"_wpnonce"[..], Some(nonce))], &url);
+    let url = esc_html(&url).into_bytes();
+    apply_filters("logout_url", url, &[&redirect])
+}
+
 impl Classic {
     /// `wp_login_url( $redirect, $force_reauth )`.
     pub(super) fn login_url(&self, scope: &Scope<'_>, args: &[Value]) -> Vec<u8> {
@@ -60,33 +75,19 @@ impl Classic {
         args: &[Value],
     ) -> Result<Vec<u8>, Unserved> {
         let user = scope.site.logged_in(0).ok_or(Unserved)?;
-        let redirect = redirect(args);
-        let mut url = [&user.login[..], b"?action=logout"].concat();
-        if !redirect.is_empty() {
-            let encoded = urlencode(&redirect.to_php_string());
-            url = add_query_arg(&[(&b"redirect_to"[..], Some(&encoded[..]))], &url);
-        }
-        let nonce = user.logout_nonce.as_bytes();
-        let url = add_query_arg(&[(&b"_wpnonce"[..], Some(nonce))], &url);
-        let url = esc_html(&url).into_bytes();
-        Ok(apply_filters("logout_url", url, &[&redirect]))
+        Ok(logout_link(&user, args))
     }
 
     /// `wp_loginout( $redirect, $display )`: the link, and whether it is
     /// printed.
-    pub(super) fn loginout(
-        &self,
-        scope: &Scope<'_>,
-        args: &[Value],
-    ) -> Result<(Vec<u8>, bool), Unserved> {
+    pub(super) fn loginout(&self, scope: &Scope<'_>, args: &[Value]) -> (Vec<u8>, bool) {
         let display = args.get(1).is_none_or(|display| !display.is_empty());
-        let (url, label) = if scope.site.logged_in(0).is_some() {
-            (self.logout_url(scope, args)?, "Log out")
-        } else {
-            (
+        let (url, label) = match scope.site.logged_in(0) {
+            Some(user) => (logout_link(&user, args), "Log out"),
+            None => (
                 self.login_url(scope, args.get(..1).unwrap_or_default()),
                 "Log in",
-            )
+            ),
         };
         let link = [
             &b"<a href=\""[..],
@@ -96,16 +97,12 @@ impl Classic {
             b"</a>",
         ]
         .concat();
-        Ok((apply_filters("loginout", link, &[]), display))
+        (apply_filters("loginout", link, &[]), display)
     }
 
     /// `wp_register( $before, $after, $display )`: the link, and whether it
     /// is printed.
-    pub(super) fn register_link(
-        &self,
-        scope: &Scope<'_>,
-        args: &[Value],
-    ) -> Result<(Vec<u8>, bool), Unserved> {
+    pub(super) fn register_link(&self, scope: &Scope<'_>, args: &[Value]) -> (Vec<u8>, bool) {
         let text = |at: usize, default: &[u8]| {
             args.get(at)
                 .map_or_else(|| default.to_vec(), Value::to_php_string)
@@ -136,6 +133,6 @@ impl Classic {
             Some(user) if user.read => wrap(&user.admin, "Site Admin"),
             Some(_) => Vec::new(),
         };
-        Ok((apply_filters("register", link, &[]), display))
+        (apply_filters("register", link, &[]), display)
     }
 }

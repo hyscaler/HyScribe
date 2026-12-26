@@ -396,11 +396,11 @@ impl Classic {
                 if echo { markup } else { Vec::new() }
             }
             ("wp_loginout", 0..=2) => {
-                let (link, display) = self.loginout(scope, args)?;
+                let (link, display) = self.loginout(scope, args);
                 if display { link } else { Vec::new() }
             }
             ("wp_register", 0..=3) => {
-                let (link, display) = self.register_link(scope, args)?;
+                let (link, display) = self.register_link(scope, args);
                 if display { link } else { Vec::new() }
             }
             ("comments_popup_link", 0..=5) => self.comments_popup_link(scope, args)?,
@@ -595,11 +595,11 @@ impl Classic {
             ("wp_registration_url", []) => string(self.registration_url(scope)),
             ("wp_logout_url", [] | [_]) => string(self.logout_url(scope, args)?),
             ("wp_loginout", [] | [_] | [_, _]) => {
-                let (link, display) = self.loginout(scope, args)?;
+                let (link, display) = self.loginout(scope, args);
                 if display { Value::Null } else { string(link) }
             }
             ("wp_register", [] | [_] | [_, _] | [_, _, _]) => {
-                let (link, display) = self.register_link(scope, args)?;
+                let (link, display) = self.register_link(scope, args);
                 if display { Value::Null } else { string(link) }
             }
             ("get_comment_pages_count", []) => Value::Int(self.comment_pages_count()),

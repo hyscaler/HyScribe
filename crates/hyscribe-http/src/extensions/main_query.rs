@@ -445,44 +445,60 @@ pub(crate) async fn screen(
     args: &ListArgs,
     page: ScreenQuery,
 ) -> Result<(PostQuery, Option<Clauses>), DbError> {
-    let mut query = page.query;
     let own = args.post_type.own();
     let (Some(request), Some(kind)) = (hooks(site), own) else {
-        return Ok((query, None));
+        return Ok((page.query, None));
     };
-    let text = |text: &str| Value::String(text.as_bytes().to_vec());
-    let mut vars = vars(site, &args.asked);
-    let (orderby, order) = &page.order;
-    let tree = query.limit == u32::MAX;
-    let per_page = i64::try_from(page.per_page).unwrap_or(i64::MAX);
-    vars.extend([
-        ("post_type".into(), text(&kind.name)),
-        ("post_status".into(), text(&args.status)),
-        ("orderby".into(), text(orderby)),
-        ("order".into(), text(order)),
-        (
-            "posts_per_page".into(),
-            Value::Int(if tree { -1 } else { per_page }),
-        ),
-    ]);
     let archive = site
         .rewriter
         .post_types
         .iter()
         .any(|found| found.name == kind.name && found.archive.is_some());
-    let taxonomy = !query.terms.is_empty();
-    let held = [
+    let (listed, flags) = screen_vars(&kind.name, archive, args, &page);
+    let mut vars = vars(site, &args.asked);
+    vars.extend(listed);
+    let changed = request.main_query(vars, flags);
+    let mut query = page.query;
+    let clauses = changed_query(site, changed, (page.page, false), &mut query).await?;
+    Ok((query, clauses))
+}
+
+/// The query vars `wp_edit_posts_query()` gives the list of type `kind`, which
+/// has an `archive` or not, and the conditional tags its query answers.
+fn screen_vars(
+    kind: &str,
+    archive: bool,
+    args: &ListArgs,
+    page: &ScreenQuery,
+) -> (Vec<(String, Value)>, Vec<String>) {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let (orderby, order) = &page.order;
+    // A tree lists every post.
+    let per_page = match page.query.limit {
+        u32::MAX => -1,
+        _ => i64::try_from(page.per_page).unwrap_or(i64::MAX),
+    };
+    let vars = [
+        ("post_type", text(kind)),
+        ("post_status", text(&args.status)),
+        ("orderby", text(orderby)),
+        ("order", text(order)),
+        ("posts_per_page", Value::Int(per_page)),
+    ];
+    let taxonomy = !page.query.terms.is_empty();
+    let flags = [
         ("is_main_query", true),
-        ("is_search", !query.search.is_empty()),
+        ("is_search", !page.query.search.is_empty()),
         ("is_paged", page.page > 1),
         ("is_post_type_archive", archive),
         ("is_tax", taxonomy),
         ("is_archive", archive || taxonomy),
     ];
-    let flags = held.into_iter().filter(|(_, on)| *on);
-    let changed = request.main_query(vars, flags.map(|(name, _)| name.to_owned()).collect());
-    let clauses = changed_query(site, changed, (page.page, false), &mut query).await?;
-    Ok((query, clauses))
+    let flags = flags.into_iter().filter(|(_, on)| *on);
+    (
+        vars.map(|(name, value)| (name.to_owned(), value)).to_vec(),
+        flags.map(|(name, _)| name.to_owned()).collect(),
+    )
 }
 
 /// What the hooks `changed` applied to `query`, on page `paged` of a list or

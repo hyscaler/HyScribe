@@ -3298,7 +3298,6 @@ impl Live {
         let query = hyscribe_model::UserQuery {
             only: self.served(grants)?,
             include: vec![id],
-            limit: Some(1),
             ..hyscribe_model::UserQuery::default()
         };
         if query.only.is_empty() {

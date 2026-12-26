@@ -2,7 +2,7 @@
 
 //! The current user, users by ID and user meta (SDK 0.8). A user's profile
 //! is personal data, behind `[users] profiles`; their meta is written only
-//! under the manifest's `[meta] keys`, never WordPress's own. Profile fields
+//! under the manifest's `[users] meta`, never WordPress's own. Profile fields
 //! are written under `[users] write` and sign in names changed under
 //! `[users] login_write`, accounts created under `[users] create`, the
 //! current user's own changed under `[users] own`, and the visitor signed in

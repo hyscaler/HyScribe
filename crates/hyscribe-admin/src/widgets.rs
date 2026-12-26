@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The classic Widgets screen, `widgets.php`, and its form without
-//! JavaScript: the core widgets in the active theme's sidebars, as a theme
+//! JavaScript: core's widgets and those the extensions registered with a
+//! form in the active theme's sidebars, as a theme
 //! without the block widgets editor shows them. The caller stores what
 //! `retrieve_widgets()` changes before the screen prints ([`to_retrieve`]).
 //! A site whose widgets `WP_Widget::get_settings()` would store is not
-//! ported, nor accessibility mode or a widget form that sniffs its text
-//! with `DOMDocument`.
+//! ported, nor a widget form that sniffs its text with `DOMDocument`.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url, strip_tags};
-use hyscribe_model::hooks::do_action;
+use hyscribe_model::hooks::{self, apply_filters, do_action};
 use hyscribe_phpser::{Key, Maybe, Value, absint, add_query_arg, maybe_unserialize, strnatcasecmp};
 use hyscribe_render::classic::Sidebar;
-use hyscribe_render::{RegisteredWidget, media_schema, registered_widgets};
+use hyscribe_render::{core_widgets, media_schema, registered_widgets, widget_settings};
 
 use crate::admin_bar::Browser;
 use crate::list_table::{checked, fill, wp_nonce_field};
 use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media};
 use crate::menu::Screen;
 use crate::page::{
-    HelpTab, Page, Request, admin_page, query_strings, user_setting, wp_admin_notice,
+    Extras, HelpTab, Page, Request, admin_page_with, query_strings, user_setting, wp_admin_notice,
 };
 use crate::posts::{Answer, PostsSite};
 use crate::text;
@@ -94,9 +94,10 @@ pub trait WidgetsSite: PostsSite {
 }
 
 /// `wp_use_widgets_block_editor()`: the theme's `widgets-block-editor`
-/// support, its `use_widgets_block_editor` filter not ported yet.
+/// support, as the `use_widgets_block_editor` filter leaves it.
 pub fn block_editor(site: &dyn WidgetsSite) -> bool {
-    site.supports("widgets-block-editor")
+    let supported = Value::Bool(site.supports("widgets-block-editor"));
+    truthy(&apply_filters("use_widgets_block_editor", supported, &[]))
 }
 
 /// Whether `widgets.php` is the classic screen: a theme with sidebars that
@@ -105,12 +106,11 @@ pub fn classic_screen(site: &dyn WidgetsSite) -> bool {
     site.supports("widgets") && !block_editor(site)
 }
 
-/// A core widget class: `id_base`, name, description and control size.
+/// A widget class: name, description as printed and control size.
 struct Kind {
-    base: &'static str,
-    name: &'static str,
-    description: &'static str,
-    wide: bool,
+    name: String,
+    description: String,
+    size: (&'static str, &'static str),
 }
 
 /// `base`, name, description and whether the control is wide, of each class.
@@ -191,27 +191,86 @@ const KINDS: [(&str, &str, &str, bool); 18] = [
 ];
 
 impl Kind {
-    /// The class of `base`.
-    fn of(base: &str) -> Kind {
-        let found = KINDS.iter().find(|kind| kind.0 == base);
-        let &(base, name, description, wide) = found.unwrap_or(&KINDS[0]);
-        Kind {
-            base,
-            name,
-            description,
-            wide,
+    /// The class of `base`, core's or an extension's.
+    fn of(base: &str) -> Option<Kind> {
+        if let Some(&(base, name, description, wide)) = KINDS.iter().find(|kind| kind.0 == base) {
+            // The RSS widget's control is less tall.
+            let size = match (wide, base) {
+                (false, _) => ("250", "200"),
+                (true, "rss") => ("400", "200"),
+                (true, _) => ("400", "350"),
+            };
+            return Some(Kind {
+                name: name.into(),
+                description: description.into(),
+                size,
+            });
         }
+        let own = hooks::widget_type(base)?;
+        // `wp_widget_control()` prints the title for no description.
+        let title = esc_html(&strip_tags(own.name.as_bytes()));
+        let description = esc_html(own.description.as_bytes());
+        Some(Kind {
+            description: match description.is_empty() {
+                true => title,
+                false => description,
+            },
+            name: own.name,
+            size: ("250", "200"),
+        })
     }
+}
 
-    /// The control's `width` and `height`: 400 wide for a wide class, the
-    /// RSS widget's less tall.
-    fn size(&self) -> (&'static str, &'static str) {
-        match (self.wide, self.base) {
-            (false, _) => ("250", "200"),
-            (true, "rss") => ("400", "200"),
-            (true, _) => ("400", "350"),
-        }
+/// A widget instance the screen lists, of a core class or of one an
+/// extension registered with a form.
+struct Listed {
+    /// `{id_base}-{number}`.
+    id: Vec<u8>,
+    base: String,
+    number: Vec<u8>,
+    /// None for a class's template.
+    instance: Option<Value>,
+}
+
+/// `$wp_registered_widgets`, the extensions' after core's; `None` as for
+/// [`registered_widgets`].
+fn all_widgets(site: &dyn WidgetsSite) -> Option<Vec<Listed>> {
+    let option = |name: &str| site.option(name);
+    let mut all = Vec::new();
+    for widget in registered_widgets(&option)? {
+        all.push(Listed {
+            id: widget.id,
+            base: widget.base.into(),
+            number: widget.number,
+            instance: widget.instance,
+        });
     }
+    let forms = hooks::widget_forms().into_iter().map(|own| own.id_base);
+    for base in forms.filter(|base| core_widgets().all(|core| core != base)) {
+        // A widget never saved has no option yet, which PHP would store.
+        let stored = option(&format!("widget_{base}")).is_some();
+        let settings = match stored {
+            true => widget_settings(&option, &base)?,
+            false => Vec::new(),
+        };
+        let numbered = settings
+            .into_iter()
+            .filter_map(|(key, instance)| match key {
+                Key::Int(number) => Some((number, Some(instance))),
+                Key::String(_) => None,
+            });
+        let mut numbered: Vec<(i64, Option<Value>)> = numbered.collect();
+        if numbered.is_empty() {
+            numbered.push((1, None));
+        }
+        all.extend(numbered.into_iter().map(|(number, instance)| Listed {
+            id: format!("{base}-{number}").into_bytes(),
+            base: base.clone(),
+            number: number.to_string().into_bytes(),
+            instance,
+        }));
+    }
+    Some(all)
 }
 
 /// A sidebar as the screen lists it.
@@ -225,7 +284,7 @@ struct Area {
 /// The site's widgets once `widgets-form.php` registered its own sidebars
 /// and ran `retrieve_widgets()`.
 struct Widgets {
-    registered: Vec<RegisteredWidget>,
+    registered: Vec<Listed>,
     areas: Vec<Area>,
     /// `wp_get_sidebars_widgets()`: what the sidebars list, as stored.
     stored: Vec<(Key, Value)>,
@@ -258,7 +317,7 @@ impl Widgets {
     /// The widgets of `site`; `None` where the screen would store them and
     /// has not.
     fn of(site: &dyn WidgetsSite) -> Option<Widgets> {
-        let registered = registered_widgets(&|name| site.option(name))?;
+        let registered = all_widgets(site)?;
         let stored = sidebars_widgets(site)?;
         let mut areas: Vec<Area> = site.sidebars().into_iter().map(area).collect();
         let mut current = stored.clone();
@@ -338,7 +397,7 @@ impl Widgets {
         })
     }
 
-    fn widget(&self, id: &[u8]) -> Option<&RegisteredWidget> {
+    fn widget(&self, id: &[u8]) -> Option<&Listed> {
         self.registered.iter().find(|widget| widget.id == id)
     }
 }
@@ -397,7 +456,7 @@ pub fn widgets(site: &dyn WidgetsSite, query: &str, request: &Request) -> Option
         Some(id) => edit_form(site, &widgets, id, &args, request)?,
         None => screen(site, &widgets, &args, request, &mut counter)?,
     };
-    let page = page(site, request, &content);
+    let page = page(site, request, &content, accessible(site, &args));
     Some(Answer::from_page(page))
 }
 
@@ -414,14 +473,24 @@ fn ported(site: &dyn WidgetsSite, query: &str) -> Option<Vec<(String, String)>> 
         "num",
         "sidebar",
         "key",
+        "widgets-access",
+        "_wpnonce",
     ];
     if block_editor(site) || args.iter().any(|(name, _)| !known.contains(&name.as_str())) {
         return None;
     }
-    let access = user_setting(site, site.settings_cookie().as_deref(), "widgets_access");
     let highlighting = site.user_option("syntax_highlighting");
-    let off = access.as_deref() == Some("on") || highlighting.as_deref() == Some(b"false");
-    (!off).then_some(args)
+    (highlighting.as_deref() != Some(b"false")).then_some(args)
+}
+
+/// Whether the screen is in accessibility mode: as its link asks, which the
+/// checks let through with its nonce, else as the user's setting keeps it.
+fn accessible(site: &dyn WidgetsSite, args: &[(String, String)]) -> bool {
+    let kept = || user_setting(site, site.settings_cookie().as_deref(), "widgets_access");
+    match arg(args, "widgets-access") {
+        Some(asked) => asked == "on",
+        None => kept().as_deref() == Some("on"),
+    }
 }
 
 /// Whether the screen for `query` stores what `retrieve_widgets()` changes
@@ -448,7 +517,12 @@ pub fn saved_form(
 }
 
 /// The widgets' form controls and the scripts their classes enqueue.
-fn page(site: &dyn WidgetsSite, request: &Request, content: &str) -> Option<String> {
+fn page(
+    site: &dyn WidgetsSite,
+    request: &Request,
+    content: &str,
+    accessible: bool,
+) -> Option<String> {
     let profile = crate::admin_bar::BarSite::admin_url(site, "profile.php");
     let custom_html = HELP_CUSTOM_HTML.replace("%profile%", &profile);
     let help = [
@@ -518,9 +592,12 @@ fn page(site: &dyn WidgetsSite, request: &Request, content: &str) -> Option<Stri
     let rich = crate::editor::form::rich_editing(site, request.browser);
     let editor = crate::editor::page::default_editor(rich).replace("%site_url%", &site_url);
     let footer = format!("{editor}{}{templates}", crate::comments::link_dialog(site));
-    let mut scripts = vec!["admin-widgets"];
-    if request.browser.is_mobile() {
-        scripts.push("jquery-touch-punch");
+    let mut scripts = Vec::new();
+    if !accessible {
+        scripts.push("admin-widgets");
+        if request.browser.is_mobile() {
+            scripts.push("jquery-touch-punch");
+        }
     }
     scripts.extend([
         MEDIA_SCRIPTS[0],
@@ -566,7 +643,12 @@ fn page(site: &dyn WidgetsSite, request: &Request, content: &str) -> Option<Stri
         origin: request.origin,
         view: None,
     };
-    admin_page(site, &page, request.browser)
+    // `wp_widgets_access_body_class()`.
+    let extras = Extras {
+        body_class: if accessible { " widgets_access " } else { "" },
+        ..Extras::default()
+    };
+    admin_page_with(site, &page, request.browser, &extras)
 }
 
 /// The main screen: the widgets to add, then each sidebar's.
@@ -703,32 +785,31 @@ impl Controls<'_> {
     /// `wp_list_widgets()`: one widget of each class, by name; a class's
     /// template has no instance, so its form is always printed.
     fn available(&self, counter: &mut usize) -> String {
-        let mut sorted: Vec<&RegisteredWidget> = self.widgets.registered.iter().collect();
-        sorted.sort_by(|a, b| {
-            strnatcasecmp(
-                Kind::of(a.base).name.as_bytes(),
-                Kind::of(b.base).name.as_bytes(),
-            )
-        });
+        let name = |widget: &Listed| Kind::of(&widget.base).map(|kind| kind.name);
+        let named = self.widgets.registered.iter();
+        let named = named.map(|widget| (name(widget).unwrap_or_default(), widget));
+        let mut sorted: Vec<(String, &Listed)> = named.collect();
+        sorted.sort_by(|(a, _), (b, _)| strnatcasecmp(a.as_bytes(), b.as_bytes()));
         let mut done: Vec<&str> = Vec::new();
         let mut out = String::new();
-        for widget in sorted {
-            if done.contains(&widget.base) {
+        for (_, widget) in sorted {
+            if done.contains(&widget.base.as_str()) {
                 continue;
             }
-            done.push(widget.base);
-            let shown = Shown::Template(self.next_number(widget.base));
+            done.push(&widget.base);
+            let shown = Shown::Template(self.next_number(&widget.base));
             out.push_str(&self.control(widget, &shown, counter).unwrap_or_default());
         }
         out
     }
 
-    /// `next_widget_id_number( $id_base )`: no core class's base ends with
-    /// another's, so the IDs it matches are the class's numbered in digits.
+    /// `next_widget_id_number( $id_base )`, which matches the end of an ID:
+    /// a class whose base ends with another's counts for both.
     fn next_number(&self, base: &str) -> String {
         let digits = |number: &[u8]| number.iter().all(u8::is_ascii_digit);
         let numbers = self.widgets.registered.iter();
-        let numbers = numbers.filter(|widget| widget.base == base && digits(&widget.number));
+        let numbers =
+            numbers.filter(|widget| widget.base.ends_with(base) && digits(&widget.number));
         let numbers = numbers.map(|widget| Value::String(widget.number.clone()).to_int());
         (numbers.fold(1, i64::max) + 1).to_string()
     }
@@ -763,14 +844,9 @@ impl Controls<'_> {
     }
 
     /// `wp_widget_control()` of `widget`, the `counter`th.
-    fn control(
-        &self,
-        widget: &RegisteredWidget,
-        shown: &Shown,
-        counter: &mut usize,
-    ) -> Option<String> {
+    fn control(&self, widget: &Listed, shown: &Shown, counter: &mut usize) -> Option<String> {
         *counter += 1;
-        let kind = Kind::of(widget.base);
+        let kind = Kind::of(&widget.base)?;
         let (id, query, multi, add) = match shown {
             Shown::Template(next) => (
                 format!("{}-__i__", widget.base),
@@ -778,7 +854,7 @@ impl Controls<'_> {
                     ("editwidget", text(&widget.id)),
                     ("addnew", "1".into()),
                     ("num", next.clone()),
-                    ("base", widget.base.into()),
+                    ("base", widget.base.clone()),
                 ],
                 next.as_str(),
                 "multi",
@@ -795,14 +871,14 @@ impl Controls<'_> {
             ),
         };
         let (number, instance) = form_of(widget, matches!(shown, Shown::Template(_)));
-        let form = form(self.site, widget.base, &number, &instance, self.rich)?;
+        let form = form(self.site, &widget.base, &number, &instance, self.rich)?;
         let args: Vec<(&[u8], Option<&[u8]>)> = query
             .iter()
             .map(|(name, value)| (name.as_bytes(), Some(value.as_bytes())))
             .collect();
         let href = text(&esc_url(&add_query_arg(&args, self.uri.as_bytes())));
         let title = esc_html(&strip_tags(kind.name.as_bytes()));
-        let (width, height) = kind.size();
+        let (width, height) = kind.size;
         let widget_number = instance_number(widget);
         Some(format!(
             "<div id='widget-{counter}_{id}' class='widget'>\t<div class=\"widget-top\">\n\t<div class=\"widget-title-action\">\n\t\t<button type=\"button\" class=\"widget-action hide-if-no-js\" aria-expanded=\"false\">\n\t\t\t<span class=\"screen-reader-text edit\">\n\t\t\t\tEdit widget: {title}\t\t\t</span>\n\t\t\t<span class=\"screen-reader-text add\">\n\t\t\t\tAdd widget: {title}\t\t\t</span>\n\t\t\t<span class=\"toggle-indicator\" aria-hidden=\"true\"></span>\n\t\t</button>\n\t\t<a class=\"widget-control-edit hide-if-js\" href=\"{href}\">\n\t\t\t<span class=\"edit\">Edit</span>\n\t\t\t<span class=\"add\">Add</span>\n\t\t\t<span class=\"screen-reader-text\">{title}</span>\n\t\t</a>\n\t</div>\n\t<div class=\"widget-title\"><h3>{title}<span class=\"in-widget-title\"></span></h3></div>\n\t</div>\n\n\t<div class=\"widget-inside\">\n\t<form method=\"post\">\t<div class=\"widget-content\">\t{form}\t</div>\t<input type=\"hidden\" name=\"widget-id\" class=\"widget-id\" value=\"{id}\" />\n\t<input type=\"hidden\" name=\"id_base\" class=\"id_base\" value=\"{base}\" />\n\t<input type=\"hidden\" name=\"widget-width\" class=\"widget-width\" value=\"{width}\" />\n\t<input type=\"hidden\" name=\"widget-height\" class=\"widget-height\" value=\"{height}\" />\n\t<input type=\"hidden\" name=\"widget_number\" class=\"widget_number\" value=\"{widget_number}\" />\n\t<input type=\"hidden\" name=\"multi_number\" class=\"multi_number\" value=\"{multi}\" />\n\t<input type=\"hidden\" name=\"add_new\" class=\"add_new\" value=\"{add}\" />\n\n\t<div class=\"widget-control-actions\">\n\t\t<div class=\"alignleft\">\n\t\t\t<button type=\"button\" class=\"button-link button-link-delete widget-control-remove\">Delete</button>\n\t\t\t<span class=\"widget-control-close-wrapper\">\n\t\t\t\t| <button type=\"button\" class=\"button-link widget-control-close\">Done</button>\n\t\t\t</span>\n\t\t</div>\n\t\t<div class=\"alignright\">\n\t\t\t<input type=\"submit\" name=\"savewidget\" id=\"widget-{id}-savewidget\" class=\"button button-primary widget-control-save right\" value=\"Save\"  />\t\t\t<span class=\"spinner\"></span>\n\t\t</div>\n\t</div>\n\t</form>\t</div>\n\n\t<div class=\"widget-description\">\n\t{}\n\t</div>\n\t</div>",
@@ -839,7 +915,7 @@ fn edit_form(
         }
     };
     let (number, instance) = form_of(widget, template);
-    let kind = Kind::of(widget.base);
+    let kind = Kind::of(&widget.base)?;
     let sidebar = match (addnew, widgets.areas.first()) {
         (true, Some(first)) => first.id.clone(),
         _ => Key::String(
@@ -850,9 +926,9 @@ fn edit_form(
         ),
     };
     let key = arg(args, "key").map_or(0, |key| Value::String(key.into()).to_int());
-    let width = kind.size().0.parse::<u32>().unwrap_or_default().max(350);
+    let width = kind.size.0.parse::<u32>().unwrap_or_default().max(350);
     let rich = crate::editor::form::rich_editing(site, request.browser);
-    let form = form(site, widget.base, &number, &instance, rich)?;
+    let form = form(site, &widget.base, &number, &instance, rich)?;
     let mut rows = String::new();
     for area in &widgets.areas {
         let id = area.id.to_php_string();
@@ -917,7 +993,7 @@ fn edit_form(
 
 /// The number `wp_widget_control()` gives `widget`: its own, or -1 for a
 /// class's control without settings.
-fn instance_number(widget: &RegisteredWidget) -> String {
+fn instance_number(widget: &Listed) -> String {
     match widget.instance {
         Some(_) => text(&widget.number),
         None => "-1".into(),
@@ -927,7 +1003,7 @@ fn instance_number(widget: &RegisteredWidget) -> String {
 /// The number and instance the form of `widget` is printed with: the
 /// template's, `__i__` and none, for a `template` or a widget without
 /// settings.
-fn form_of(widget: &RegisteredWidget, template: bool) -> (String, Value) {
+fn form_of(widget: &Listed, template: bool) -> (String, Value) {
     match (template, &widget.instance) {
         (false, Some(instance)) => (text(&widget.number), instance.clone()),
         _ => ("__i__".into(), Value::Array(Vec::new())),
@@ -978,6 +1054,10 @@ fn form(
     let Value::Array(_) = instance else {
         return None;
     };
+    if !core_widgets().any(|core| core == base) {
+        let printed = hooks::widget_form(base, number, instance);
+        return Some(text(&printed.unwrap_or_default()));
+    }
     if base.starts_with("media_") {
         return Some(media_form(base, number, instance));
     }

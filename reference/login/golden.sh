@@ -25,6 +25,7 @@
 #   method<TAB>query<TAB>body<TAB>state<TAB>headers joined by ' || '
 set -euo pipefail
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
+SITE="${HYSCRIBE_PHP_HOME:-$BASE}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-admin/tests/golden/login.tsv"
 HEADERS_OUT="$ROOT/crates/hyscribe-admin/tests/golden/login-headers.tsv"
@@ -41,7 +42,7 @@ cleanup() {
 }
 trap cleanup EXIT
 "$ROOT/reference/admin-look/look.sh" add
-HASH=$(printf %s "$BASE" | md5sum | cut -d ' ' -f 1)
+HASH=$(printf %s "$SITE" | md5sum | cut -d ' ' -f 1)
 : > "$OUT"
 : > "$HEADERS_OUT"
 record() {
@@ -66,7 +67,7 @@ record() {
       | sed -E -e 's/^(Set-Cookie: [^=]*)=[^;]*/\1=%v/' -e 's/expires=[^;]*/expires=%t/I' -e 's/Max-Age=[0-9]+/Max-Age=%n/I' | awk 'BEGIN { ORS = "" } { printf "%s%s", (NR > 1 ? " || " : ""), $0 }')" >> "$HEADERS_OUT"
   fi
 }
-ADMIN="$BASE/wp-admin"
+ADMIN="$SITE/wp-admin"
 for query in '' 'action=login' 'action=bogus' 'loggedout=true' 'loggedout=0' 'reauth=1' 'interim-login=1' \
   'interim-login=1&loggedout=true' 'customize-login=1' 'registration=disabled' \
   "redirect_to=$ADMIN/edit.php%3Fpost_type%3Dpage%26x%3D%22%3E" 'redirect_to%5B%5D=x' \
@@ -146,4 +147,10 @@ record POST '' 'log=admin%40default-install.test&pwd=reference-only-password&int
 record POST '' "$OK&interim-login=1" 0 headers
 record POST '' 'log=admin&pwd=reference-only-password&interim-login=1' 0 headers
 record POST '' "$OK" 1 headers
+# The reset password cookie, expired once the login form is shown.
+for query in '' 'interim-login=1' 'reauth=1'; do
+  record GET "$query" '' resetpass headers
+done
+record POST '' 'log=admin&pwd=wrong&testcookie=1' resetpass headers
+record POST '' "$OK" resetpass headers
 wc -l "$OUT"

@@ -449,7 +449,7 @@ struct State {
 /// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
 /// into the screen's own scripts and styles.
 #[derive(Clone)]
-enum AdminAsset {
+pub(crate) enum AdminAsset {
     Helper(AssetCall),
     Register(String, Asset),
     Enqueue(AssetKind, String),
@@ -469,6 +469,12 @@ impl AdminAsset {
             AdminAsset::Data(..) => AssetKind::Script,
         }
     }
+}
+
+/// What a screen queued, put by while the editor's canvas gathers its own.
+pub(crate) struct CanvasPage {
+    assets: Vec<AdminAsset>,
+    media: Option<Option<u64>>,
 }
 
 /// Writes a theme's mods: given the stylesheet, the theme's name and the
@@ -1068,14 +1074,26 @@ impl Theme {
 
     /// The theme's mods over `site`, read once: what the request has
     /// written holds after. None for mods that cannot be read, as those kept
-    /// under the theme's name.
-    fn held(&self, site: &Site, reads: &Reads<'_>) -> Option<Mods> {
-        if let Some(mods) = lock(&self.0).mods.clone() {
+    /// under the theme's name. The mods as stored, over a site without the
+    /// preview, when `stored`.
+    fn held(&self, site: &Site, reads: &Reads<'_>, stored: bool) -> Option<Mods> {
+        let kept = |state: &mut State, read: Option<Mods>| {
+            let slot = if stored {
+                &mut state.stored_mods
+            } else {
+                &mut state.mods
+            };
+            if slot.is_none() {
+                *slot = read;
+            }
+            slot.clone()
+        };
+        if let Some(mods) = kept(&mut lock(&self.0), None) {
             return Some(mods);
         }
         let theme = (site.option("template"), site.option("stylesheet"));
         let read = Mods::read(reads, (&theme.0, &theme.1)).ok()?;
-        Some(lock(&self.0).mods.get_or_insert(read).clone())
+        kept(&mut lock(&self.0), Some(read))
     }
 
     /// The site the mods are read from: the page's, else the request's.
@@ -1112,27 +1130,13 @@ impl Theme {
         };
         tokio::task::block_in_place(|| {
             let reads = Reads::new(&site, handle);
-            let read = match apart {
-                true => self.held_stored(&site, &reads),
-                false => self.held(&site, &reads),
-            };
-            let answered = match read {
+            let answered = match self.held(&site, &reads, apart) {
                 Some(mods) => answer(&mods, &reads),
                 None => Err(Unserved),
             };
             reads.finish().map_err(super::failed)?;
             answered.map_err(|Unserved| UNSERVED.to_string())
         })
-    }
-
-    /// [`Theme::held`] of the mods as stored, over a site without the preview.
-    fn held_stored(&self, site: &Site, reads: &Reads<'_>) -> Option<Mods> {
-        if let Some(mods) = lock(&self.0).stored_mods.clone() {
-            return Some(mods);
-        }
-        let theme = (site.option("template"), site.option("stylesheet"));
-        let read = Mods::read(reads, (&theme.0, &theme.1)).ok()?;
-        Some(lock(&self.0).stored_mods.get_or_insert(read).clone())
     }
 
     /// `$wp_customize->add_*()` of the theme `slug`.
@@ -1283,7 +1287,7 @@ impl Theme {
                 if !supported("custom-background") {
                     return Ok(false);
                 }
-                let mods = self.held(&shared.site, reads).ok_or(Unserved)?;
+                let mods = self.held(&shared.site, reads, false).ok_or(Unserved)?;
                 let [color, image] = defaults.clone();
                 mods.custom_background(reads, (color, image))
             };
@@ -1300,7 +1304,7 @@ impl Theme {
                 header: &|| header.clone(),
                 default_headers: &default_headers,
                 mods: &|name, default| {
-                    let mods = self.held(&shared.site, reads).ok_or(Unserved)?;
+                    let mods = self.held(&shared.site, reads, false).ok_or(Unserved)?;
                     mods.get(reads, name, default)
                 },
             };
@@ -1383,7 +1387,7 @@ impl Theme {
             false => Ok(Vec::new()),
             true if background.1 => Ok(Vec::new()),
             true => self
-                .held(&page.site, &reads)
+                .held(&page.site, &reads, false)
                 .ok_or(Unserved)
                 .and_then(|mods| mods.background_style(&reads, background.0))
                 .map_err(|Unserved| UNSERVED.to_string()),
@@ -1561,9 +1565,19 @@ impl Theme {
             (AssetKind::Style, "rtl" | "suffix") => {
                 Ok(state.assets.iter().any(|(_, a)| a.handle == handle))
             }
-            (AssetKind::Style, "path") if !state.admin => {
+            (AssetKind::Style, "path") if !state.admin || state.block_assets => {
                 if !hyscribe_ext::relative(value) {
                     return Err(format!("{value} is not a file inside public/"));
+                }
+                if state.admin {
+                    // The block editor links every stylesheet, as its canvas does.
+                    return Ok(state.admin_assets.iter().any(|call| {
+                        matches!(
+                            call,
+                            AdminAsset::Register(_, asset)
+                                if asset.kind == AssetKind::Style && asset.handle == handle
+                        )
+                    }));
                 }
                 if !state.assets.iter().any(|(_, a)| a.handle == handle) {
                     return Ok(false);
@@ -1751,6 +1765,32 @@ impl Theme {
         } else {
             scripts.print_head_scripts(&urls)
         }
+    }
+
+    /// Starts the queue of the block editor's canvas, which has what the
+    /// screen registered and nothing it enqueued: the screen's own, for
+    /// [`Theme::close_canvas`].
+    pub(crate) fn open_canvas(&self) -> CanvasPage {
+        let mut state = lock(&self.0);
+        let queued = |call: &AdminAsset| {
+            matches!(
+                call,
+                AdminAsset::Enqueue(..) | AdminAsset::Helper(AssetCall::Dequeue(..))
+            )
+        };
+        let registered = state.admin_assets.iter().filter(|call| !queued(call));
+        let registered = registered.cloned().collect();
+        CanvasPage {
+            assets: std::mem::replace(&mut state.admin_assets, registered),
+            media: state.media.take(),
+        }
+    }
+
+    /// Puts the screen's queue back.
+    pub(crate) fn close_canvas(&self, page: CanvasPage) {
+        let mut state = lock(&self.0);
+        state.admin_assets = page.assets;
+        state.media = page.media;
     }
 
     /// The extensions' asset calls on an hs-admin screen, those of their
@@ -1957,8 +1997,7 @@ impl Theme {
     }
 
     /// `wp_enqueue_style()`, `wp_enqueue_script()` and
-    /// `wp_enqueue_script_module()` of what the blocks that rendered
-    /// brought.
+    /// `wp_enqueue_script_module()` of the assets of block types.
     pub(crate) fn enqueue_all(
         &self,
         (styles, scripts, modules): (&[String], &[String], &[String]),
@@ -2308,6 +2347,13 @@ impl Theme {
         lock(&self.0).page = None;
     }
 
+    /// A guard that calls [`Theme::end_request`] when it goes out of scope,
+    /// even while the task unwinds from a panic. Make it before beginning
+    /// the page, so a call that panics still ends the page it began.
+    pub(crate) fn ended(&self) -> Ended<'_> {
+        Ended(self)
+    }
+
     /// Ends a block theme's page: the first database error the extensions'
     /// calls met, which fails the page.
     pub(crate) fn finish(&self) -> Result<(), DbError> {
@@ -2331,6 +2377,18 @@ impl Theme {
         }
         let rendered = rendered.map_err(Failed::Theme)?;
         Ok(hoist(&rendered, &page.enqueued, &page.hole))
+    }
+}
+
+/// Ends the request's page when dropped, so a panic between a page's
+/// beginning and its end does not leave the page holding the site, whose
+/// running extensions hold the theme that holds the page. `end_request`
+/// takes a poisoned lock as it stands, so dropping the guard never panics.
+pub(crate) struct Ended<'a>(&'a Theme);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        self.0.end_request();
     }
 }
 

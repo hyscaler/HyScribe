@@ -247,13 +247,16 @@ fn items_permission(context: &Context, params: &Params) -> Result<(), RestError>
 /// `check_post_type_supports_notes()`: the post type's `editor` support
 /// with notes, which no post type shown in REST has on its own.
 pub fn supports_notes(post_type: &str) -> bool {
-    crate::types::supports(post_type, "editor")
-        .and_then(Value::as_array)
-        .is_some_and(|items| {
-            items
-                .iter()
-                .any(|(_, item)| item.get_str("notes").is_some_and(|notes| !notes.is_empty()))
-        })
+    supports_notes_in(crate::types::supports(post_type, "editor"))
+}
+
+/// Whether a post type's `editor` support value enables notes.
+pub(crate) fn supports_notes_in(editor: Option<&Value>) -> bool {
+    editor.and_then(Value::as_array).is_some_and(|items| {
+        items
+            .iter()
+            .any(|(_, item)| item.get_str("notes").is_some_and(|notes| !notes.is_empty()))
+    })
 }
 
 /// `check_read_post_permission()`.

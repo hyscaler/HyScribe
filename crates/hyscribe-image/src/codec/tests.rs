@@ -184,6 +184,18 @@ fn refuses_a_jpeg_its_decoder_reads_at_another_size() {
 }
 
 #[test]
+fn refuses_a_bmp_its_decoder_reads_at_another_size() {
+    let bytes = corpus("photo.bmp");
+    let limits = Limits::default();
+    let header = Header {
+        limits: &limits,
+        size: (1, 1),
+        depth: 4,
+    };
+    assert_eq!(bmp(&bytes, &header), Err(Error::Undecodable));
+}
+
+#[test]
 fn holds_each_format_to_its_depth_and_the_file_size() {
     let area = 400 * 300;
     for (name, depth) in [

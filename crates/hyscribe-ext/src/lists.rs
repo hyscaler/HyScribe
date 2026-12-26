@@ -236,14 +236,15 @@ fn roles(names: Vec<Vec<u8>>) -> Result<Vec<String>, &'static str> {
     let mut roles: Vec<String> = Vec::new();
     for name in names {
         let name = String::from_utf8_lossy(&name).into_owned();
-        if !roles.contains(&name) {
-            roles.push(name);
+        if roles.contains(&name) {
+            continue;
         }
+        if roles.len() == MOST_ROLES {
+            return Err("a list names at most 20 roles");
+        }
+        roles.push(name);
     }
-    match roles.len() > MOST_ROLES {
-        true => Err("a list names at most 20 roles"),
-        false => Ok(roles),
-    }
+    Ok(roles)
 }
 
 /// The columns `WP_User_Query` searches for any other text.

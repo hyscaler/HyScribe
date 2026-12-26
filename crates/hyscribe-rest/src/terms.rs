@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `WP_REST_Terms_Controller` for categories and tags: `/wp/v2/categories`,
-//! `/wp/v2/tags` and their items, read only.
+//! `WP_REST_Terms_Controller` for categories, tags and the taxonomies
+//! extensions register: `/wp/v2/categories`, `/wp/v2/tags`,
+//! `/wp/v2/<rest_base>` and their items. Writes are planned in `write`.
+
+use std::cell::RefCell;
 
 use hyscribe_model::{Post, Term, TermOrder, TermQuery};
-use hyscribe_phpser::{Maybe, Value, add_query_arg, maybe_unserialize};
+use hyscribe_phpser::{Maybe, Pattern, Value, add_query_arg, maybe_unserialize};
 use hyscribe_render::formatting::{sanitize_title, sanitize_title_for_query};
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
@@ -12,7 +15,7 @@ use crate::request::{Arg, Params, collection_args, typed};
 use crate::response::{Response, RestError, int, list, paginate_at, text};
 use crate::schema::parse_list;
 use crate::taxonomies::{field, shown};
-use crate::types::{context_arg, items_route};
+use crate::types::{context_arg, items_route_of};
 use crate::{Context, Endpoint};
 
 pub(crate) mod write;
@@ -39,8 +42,123 @@ const TAXONOMIES: [(&str, &str); 4] = [
     ("nav_menu", "menus"),
 ];
 
+/// A taxonomy an extension registered, as `/wp/v2/taxonomies` shows it. One
+/// is made for each distinct registration and kept for the process, as the
+/// routes of core's taxonomies are static.
+#[derive(Debug)]
+pub(crate) struct Own {
+    name: String,
+    fields: Value,
+    /// The route of its terms and of one term.
+    routes: (String, String),
+}
+
+/// Every registration made so far, so each is leaked once.
+static OWN: std::sync::Mutex<Vec<&'static Own>> = std::sync::Mutex::new(Vec::new());
+
+thread_local! {
+    /// The taxonomies of the request this thread serves.
+    static CURRENT: RefCell<Vec<&'static Own>> = const { RefCell::new(Vec::new()) };
+}
+
+impl Own {
+    fn of(name: &str, fields: &Value) -> &'static Own {
+        let mut known = OWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let found = known
+            .iter()
+            .find(|own| own.name == name && own.fields == *fields);
+        if let Some(own) = found {
+            return own;
+        }
+        let route = format!("/wp/v2/{}", field(fields, &["rest_base"]));
+        let own: &'static Own = Box::leak(Box::new(Own {
+            name: name.into(),
+            fields: fields.clone(),
+            routes: (route.clone(), format!("{route}/(?P<id>[\\d]+)")),
+        }));
+        known.push(own);
+        own
+    }
+}
+
+/// Reads the taxonomies the request's extensions registered that this
+/// controller serves: shown in REST under `wp/v2`, not core's, and under a
+/// base no route registered before them has, as the first answers.
+pub(crate) fn read_own(context: &Context) {
+    let registered = context.catalog().taxonomies.iter();
+    let own = registered.filter_map(|(name, fields)| {
+        let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
+        if crate::taxonomies::registered(&name) || field(fields, &["rest_namespace"]) != "wp/v2" {
+            return None;
+        }
+        let own = Own::of(&name, fields);
+        let taken = crate::routes::methods_of(&own.routes.0).is_some()
+            || crate::posts::own_route(&own.routes.0).is_some();
+        (!taken).then_some(own)
+    });
+    let own = own.collect();
+    CURRENT.with_borrow_mut(|current| *current = own);
+}
+
+/// The extension's taxonomy whose route is `regex`, and whether it is the
+/// route of one term.
+fn own_route(regex: &str) -> Option<(&'static Own, bool)> {
+    CURRENT.with_borrow(|known| {
+        known.iter().find_map(|own| {
+            let single = regex == own.routes.1;
+            (single || regex == own.routes.0).then_some((*own, single))
+        })
+    })
+}
+
+/// The tags' route like the route `regex` of an extension's taxonomy, whose
+/// controller they share.
+pub(crate) fn like(regex: &str) -> Option<&'static str> {
+    own_route(regex).map(|(_, single)| match single {
+        true => "/wp/v2/tags/(?P<id>[\\d]+)",
+        false => "/wp/v2/tags",
+    })
+}
+
+/// The taxonomy an extension registered whose route is `regex`, with the
+/// route of core's taxonomy as nested as it is.
+pub(crate) fn own_like(regex: &str) -> Option<(&'static str, &'static str)> {
+    let (own, single) = own_route(regex)?;
+    let like = match (hierarchical(&own.name), single) {
+        (true, true) => "/wp/v2/categories/(?P<id>[\\d]+)",
+        (true, false) => "/wp/v2/categories",
+        (false, true) => "/wp/v2/tags/(?P<id>[\\d]+)",
+        (false, false) => "/wp/v2/tags",
+    };
+    Some((&own.name, like))
+}
+
+/// The route of an extension's taxonomy that `path` is and has an endpoint
+/// for `method`.
+pub(crate) fn own_match(method: &str, path: &[u8]) -> Option<crate::routes::Matched> {
+    let own = CURRENT.with_borrow(Clone::clone);
+    let routes = own.iter().flat_map(|own| [&own.routes.0, &own.routes.1]);
+    routes.into_iter().find_map(|regex| {
+        let pattern = Pattern::caseless(&format!("^{regex}$"))?;
+        let params = crate::routes::named(&pattern, path)?;
+        let methods = crate::routes::methods_of(like(regex)?)?;
+        let endpoint = crate::routes::serving(methods.iter(), method)?;
+        Some(crate::routes::Matched {
+            regex,
+            methods,
+            endpoint,
+            params,
+        })
+    })
+}
+
 /// The taxonomy of the route.
 fn taxonomy(params: &Params) -> &'static str {
+    if let Some((own, _)) = own_route(params.route) {
+        return &own.name;
+    }
     let base = params.route.trim_start_matches("/wp/v2/").split('/').next();
     let found = TAXONOMIES.iter().find(|(_, known)| base == Some(*known));
     found.map_or("post_tag", |(taxonomy, _)| taxonomy)
@@ -53,12 +171,36 @@ const MENU: &Properties = &[
     ("auto_add", &["view", "edit"]),
 ];
 
-/// The taxonomy's fields: both are shown in REST.
+/// The fields of a taxonomy shown in REST, core's or of the request's
+/// registrations.
 fn fields_of(taxonomy: &str) -> &'static Value {
-    shown(taxonomy).unwrap_or(&Value::Null)
+    let own = || {
+        CURRENT.with_borrow(|known| {
+            let own = known.iter().find(|own| own.name == taxonomy);
+            own.map(|own| &own.fields)
+        })
+    };
+    shown(taxonomy).or_else(own).unwrap_or(&Value::Null)
 }
 
-fn hierarchical(taxonomy: &str) -> bool {
+/// `$taxonomy->object_type`, with the types extensions registered for it.
+fn object_types(context: &Context, taxonomy: &str) -> Vec<String> {
+    let known = context.catalog().taxonomies.iter();
+    let mut found = known.filter(|(name, _)| name.to_php_string() == taxonomy.as_bytes());
+    let types = found.next().and_then(|(_, fields)| fields.get_str("types"));
+    let types = types.and_then(Value::as_array).unwrap_or_default().iter();
+    types
+        .map(|(_, ty)| String::from_utf8_lossy(&ty.to_php_string()).into_owned())
+        .collect()
+}
+
+/// `current_user_can( $taxonomy->cap->$cap )`.
+fn can(context: &Context, taxonomy: &str, cap: &str) -> bool {
+    let cap = field(fields_of(taxonomy), &["capabilities", cap]);
+    context.catalog().allows(context, &cap)
+}
+
+pub(crate) fn hierarchical(taxonomy: &str) -> bool {
     fields_of(taxonomy).get_str("hierarchical") == Some(&Value::Bool(true))
 }
 
@@ -106,7 +248,7 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
         "/wp/v2/tags" => ("post_tag", false),
         "/wp/v2/categories/(?P<id>[\\d]+)" => ("category", true),
         "/wp/v2/tags/(?P<id>[\\d]+)" => ("post_tag", true),
-        _ => return None,
+        _ => own_route(regex).map(|(own, single)| (own.name.as_str(), single))?,
     };
     Some(taxonomy_endpoints(taxonomy, single))
 }
@@ -150,8 +292,7 @@ pub(crate) fn taxonomy_endpoints(taxonomy: &'static str, single: bool) -> Vec<En
 /// `get_items_permissions_check()`.
 fn items_permission(context: &Context, params: &Params) -> Result<(), RestError> {
     let taxonomy = taxonomy(params);
-    let edit_terms = field(fields_of(taxonomy), &["capabilities", "edit_terms"]);
-    if params.context() == b"edit" && !context.can(&edit_terms) {
+    if params.context() == b"edit" && !can(context, taxonomy, "edit_terms") {
         let message = "Sorry, you are not allowed to edit terms in this taxonomy.";
         return Err(context.forbidden("rest_forbidden_context", message));
     }
@@ -188,15 +329,12 @@ fn post_param(params: &Params) -> Option<u64> {
 
 /// `check_read_terms_permission_for_post()`.
 fn may_read_terms(context: &Context, taxonomy: &str, post: &Post) -> bool {
-    let types = fields_of(taxonomy)
-        .get_str("types")
-        .and_then(Value::as_array);
-    let in_taxonomy = types
-        .unwrap_or_default()
-        .iter()
-        .any(|(_, ty)| ty.to_php_string() == post.post_type.as_bytes());
+    let in_taxonomy = object_types(context, taxonomy).contains(&post.post_type);
     // `is_post_publicly_viewable()`: of a viewable type, published.
-    let viewable = crate::types::viewable(&post.post_type) && post.status == "publish";
+    let own = context.site.reads().post_types().iter();
+    let mut own = own.filter(|own| own.name == post.post_type);
+    let viewable = crate::types::viewable(&post.post_type) || own.any(|own| own.viewable());
+    let viewable = viewable && post.status == "publish";
     in_taxonomy && (viewable || context.can_for("read_post", post.id))
 }
 
@@ -228,7 +366,7 @@ fn create_permission(context: &Context, params: &Params) -> Result<(), RestError
     } else {
         "assign_terms"
     };
-    if context.can(&field(fields_of(taxonomy), &["capabilities", cap])) {
+    if can(context, taxonomy, cap) {
         return Ok(());
     }
     let message = "Sorry, you are not allowed to create terms in this taxonomy.";
@@ -411,7 +549,7 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     };
     let pages = total.div_ceil(per_page);
     let page = crate::request::page_of_offset(cast, per_page);
-    let route = items_route_of(&query.taxonomy);
+    let route = terms_route(&query.taxonomy);
     paginate_at(
         &mut response,
         (total, pages, page),
@@ -474,7 +612,7 @@ fn children(hierarchy: &[(u64, Vec<u64>)], id: u64) -> Vec<u64> {
 }
 
 /// `rest_get_route_for_taxonomy_items()`.
-pub(crate) fn items_route_of(taxonomy: &str) -> String {
+pub(crate) fn terms_route(taxonomy: &str) -> String {
     let fields = fields_of(taxonomy);
     format!(
         "/{}/{}",
@@ -511,7 +649,7 @@ fn prepare(context: &Context, params: &Params, term: &Term) -> Response {
     ];
     let mut response = item_response(&fields, &wanted, &properties, &params.context());
     if links_wanted(&wanted) {
-        let route = items_route_of(taxonomy);
+        let route = terms_route(taxonomy);
         crate::self_link(context, &mut response, &format!("{route}/{}", term.id));
         response.add_link("collection", context.rest_url(&route));
         let about = format!("/wp/v2/taxonomies/{taxonomy}");
@@ -527,13 +665,8 @@ fn prepare(context: &Context, params: &Params, term: &Term) -> Response {
         }
         let base = field(fields_of(taxonomy), &["rest_base"]);
         let id = term.id.to_string();
-        let types = fields_of(taxonomy)
-            .get_str("types")
-            .and_then(Value::as_array);
-        let routes = types
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|(_, ty)| items_route(&String::from_utf8_lossy(&ty.to_php_string())));
+        let types = object_types(context, taxonomy);
+        let routes = types.iter().filter_map(|ty| items_route_of(context, ty));
         for path in routes {
             let url = context.rest_url(&path);
             let href = add_query_arg(&[(base.as_bytes(), Some(id.as_bytes()))], url.as_bytes());

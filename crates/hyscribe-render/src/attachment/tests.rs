@@ -496,7 +496,7 @@ fn php_paths() {
 #[test]
 fn sizes_are_constrained_for_the_editor() {
     let site = site(vec![("medium_size_w", "300"), ("medium_size_h", "300")]);
-    let constrained = |size| image_constrain_size_for_editor(&site, (2000, 1000), size);
+    let constrained = |size| constrain_for_editor(&site, (2000, 1000), Size::Named(size), false);
     assert_eq!(constrained("medium"), (300, 150));
     assert_eq!(constrained("thumbnail"), (128, 64));
     assert_eq!(constrained("1536x1536"), (1536, 768));
@@ -516,7 +516,8 @@ fn the_content_width_narrows_the_larger_sizes() {
         ("large_size_w", "1024"),
         ("large_size_h", "1024"),
     ]);
-    let constrained = |site: &Fake, size| image_constrain_size_for_editor(site, (3000, 2000), size);
+    let constrained =
+        |site: &Fake, size| constrain_for_editor(site, (3000, 2000), Size::Named(size), false);
     assert_eq!(constrained(&site, "large"), (1024, 683));
     site.content_width = 200;
     assert_eq!(constrained(&site, "medium"), (300, 200));
@@ -544,7 +545,7 @@ fn the_content_width_narrows_an_added_size_for_the_editor_only() {
     }];
     let both = |site: &Fake| {
         (
-            image_constrain_size_for_editor(site, (3000, 2000), "wide"),
+            constrain_for_editor(site, (3000, 2000), Size::Named("wide"), false),
             image_constrain_size_for_edit(site, (3000, 2000), "wide"),
         )
     };
@@ -575,7 +576,7 @@ fn added_sizes_are_constrained_for_the_editor() {
         added("medium", 5, 5),
         added("1536x1536", 1000, 1000),
     ];
-    let constrained = |size| image_constrain_size_for_editor(&site, (3000, 2000), size);
+    let constrained = |size| constrain_for_editor(&site, (3000, 2000), Size::Named(size), false);
     assert_eq!(constrained("wide"), (1200, 800));
     assert_eq!(constrained("post-thumbnail"), (800, 533));
     assert_eq!(constrained("medium"), (300, 200));

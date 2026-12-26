@@ -565,8 +565,13 @@ async fn upload_plans_are_never_acted() {
     let ctx = crate::rest::writes::context(&site, &upload.plan, now());
     let writer = site.writer.as_ref().unwrap();
     let outbox = crate::mail::Outbox::new(std::sync::Arc::clone(&site.mailer));
-    let outcome =
-        crate::rest::writes::act(writer.begin().await, &upload.plan, (&ctx, &[]), &outbox).await;
+    let outcome = crate::rest::writes::act(
+        writer.begin().await,
+        &upload.plan,
+        (&ctx, &[], &[]),
+        &outbox,
+    )
+    .await;
     assert!(matches!(outcome, Err(hyscribe_write::Error::Unported(_))));
     // Nor is an edit's, whose file is written first.
     let edit = hyscribe_rest::Edit {
@@ -584,8 +589,13 @@ async fn upload_plans_are_never_acted() {
         root: 0,
     };
     upload.plan.write = hyscribe_rest::Write::Edit(Box::new(edit));
-    let outcome =
-        crate::rest::writes::act(writer.begin().await, &upload.plan, (&ctx, &[]), &outbox).await;
+    let outcome = crate::rest::writes::act(
+        writer.begin().await,
+        &upload.plan,
+        (&ctx, &[], &[]),
+        &outbox,
+    )
+    .await;
     assert!(matches!(outcome, Err(hyscribe_write::Error::Unported(_))));
 }
 

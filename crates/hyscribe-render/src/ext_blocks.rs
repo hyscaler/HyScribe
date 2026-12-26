@@ -187,13 +187,13 @@ impl Renderer<'_> {
         let Some(ty) = self.ext_type(name) else {
             return;
         };
-        for handle in &ty.assets.scripts {
+        for handle in ty.assets.scripts.iter().chain(&ty.assets.view_scripts) {
             self.assets.enqueue_ext_script(handle);
         }
         for id in &ty.assets.modules {
             self.assets.enqueue_module(id);
         }
-        for handle in &ty.assets.styles {
+        for handle in ty.assets.styles.iter().chain(&ty.assets.view_styles) {
             self.assets.enqueue_style(handle);
         }
     }

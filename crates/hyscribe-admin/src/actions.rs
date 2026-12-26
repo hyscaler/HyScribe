@@ -1227,13 +1227,22 @@ fn widgets_action(asked: &Asked) -> Option<&'static [u8]> {
     sent("removeinactivewidgets").then_some(b"removeinactivewidgets")
 }
 
-/// `widgets.php`'s form without JavaScript; a block theme's screen, the block
-/// widgets editor, takes none.
+/// `widgets.php`'s form without JavaScript, and the link of its
+/// accessibility mode, which the screen follows past its nonce; a block
+/// theme's screen, the block widgets editor, takes neither.
 fn widgets(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
-    let action = widgets_action(asked).filter(|_| site.classic_widgets_screen())?;
+    let action = widgets_action(asked);
+    let access = asked.get("widgets-access").is_some();
+    if (action.is_none() && !access) || !site.classic_widgets_screen() {
+        return None;
+    }
     if !site.current_user_can("edit_theme_options", &[]) {
         return Some(Err(no_access()));
     }
+    if access && let Err(refused) = referer(site, asked, "widgets-access") {
+        return Some(Err(refused));
+    }
+    let action = action?;
     if action == b"savewidget" {
         let id = asked.post("widget-id").map(Value::to_php_string);
         let id = crate::text(&id.unwrap_or_default());
@@ -1386,6 +1395,37 @@ const COLOR_SCHEMES: [&str; 10] = [
     "hyscribe",
 ];
 
+/// The Ajax actions core's own classes hook, the Customizer's and those of
+/// the classic header and background screens.
+const AJAX_HOOKED: [&str; 14] = [
+    "customize_save",
+    "customize_trash",
+    "customize_refresh_nonces",
+    "customize_load_themes",
+    "customize_override_changeset_lock",
+    "customize_dismiss_autosave_or_lock",
+    "load-available-menu-items-customizer",
+    "search-available-menu-items-customizer",
+    "customize-nav-menus-insert-auto-draft",
+    "custom-background-add",
+    "set-background-image",
+    "custom-header-crop",
+    "custom-header-add",
+    "custom-header-remove",
+];
+
+/// Whether `action` is one of core's Ajax actions, which an extension's
+/// hooks never answer, ported or not.
+pub fn core_ajax(action: &str) -> bool {
+    action == DEPENDENCIES
+        || AJAX_GET.contains(&action)
+        || AJAX_POST.contains(&action)
+        || AJAX_HOOKED.contains(&action)
+}
+
+/// `WP_Plugin_Dependencies::check_plugin_dependencies_during_ajax()`'s action.
+const DEPENDENCIES: &str = "check_plugin_dependencies";
+
 /// `admin-ajax.php`: the action's checks for the logged in user, if any.
 pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
     // An empty action, `''` or `'0'`, is refused as one not registered.
@@ -1419,7 +1459,7 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
     let registered = |given: Option<&Value>, list: &[&str]| {
         given.and_then(Value::as_bytes) == Some(action.as_bytes()) && list.contains(&&*action)
     };
-    let known = action == "check_plugin_dependencies"
+    let known = action == DEPENDENCIES
         || registered(asked.get("action"), &AJAX_GET)
         || registered(asked.post("action"), &AJAX_POST);
     if !known {
@@ -1489,20 +1529,13 @@ fn customize_save(site: &dyn ActionSite, asked: &Asked) -> Checked {
             "{\"success\":false,\"data\":\"invalid_nonce\"}",
         ));
     }
-    // `current_user_can( ...->cap->create_posts )` or `edit_post`: the
-    // `customize` capability. A changeset already published is refused
-    // later, by the save itself, with a fresh UUID for the next one.
-    match &changeset {
-        None if customize => {}
-        None => {
-            let denied = "{\"success\":false,\"data\":\"cannot_create_changeset_post\"}";
-            return Err(json_error(200, denied));
-        }
-        Some(_) if !customize => {
-            let denied = "{\"success\":false,\"data\":\"cannot_edit_changeset_post\"}";
-            return Err(json_error(200, denied));
-        }
-        Some(_) => {}
+    // `current_user_can( 'edit_post' )` of the changeset: the `customize`
+    // capability, which whoever names no stored one has. A changeset already
+    // published is refused later, by the save itself, with a fresh UUID for
+    // the next one.
+    if !customize {
+        let denied = "{\"success\":false,\"data\":\"cannot_edit_changeset_post\"}";
+        return Err(json_error(200, denied));
     }
     if asked
         .post("customize_changeset_data")

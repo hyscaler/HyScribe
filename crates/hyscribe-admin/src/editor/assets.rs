@@ -25,28 +25,32 @@ pub(crate) fn block_style_css(theme: &Theme) -> Vec<(Key, Value)> {
     inline.zip(0..).map(|(css, i)| (Key::Int(i), css)).collect()
 }
 
-/// `__unstableResolvedAssets`: `wp-edit-blocks` and what it needs, the
-/// theme's fonts, and `wp-polyfill`.
+/// `__unstableResolvedAssets`: `wp-edit-blocks` and what it needs, what the
+/// extensions and the theme enqueue for blocks, the theme's fonts, and
+/// `wp-polyfill`.
 pub(crate) fn resolved_assets(site: &dyn PostsSite) -> Value {
-    let mut styles = Assets::new();
+    let mut assets = Assets::new();
     // A theme with `theme.json` has its own reset.
-    styles.style_done("wp-reset-editor-styles");
-    styles.enqueue_style("wp-edit-blocks");
+    assets.style_done("wp-reset-editor-styles");
+    assets.enqueue_script("wp-polyfill");
+    assets.enqueue_style("wp-edit-blocks");
+    let editor_styles = site.canvas_assets(&mut assets);
     for (handle, src, ver) in site.active_theme().editor_styles() {
-        styles.register_style(handle, &src, ver);
-        styles.enqueue_style(handle);
+        assets.register_style(handle, &src, ver);
+        assets.enqueue_style(handle);
+    }
+    for handle in &editor_styles {
+        assets.enqueue_style(handle);
     }
     // Nothing is added to the stylesheet for a theme without inline block styles.
     let inline = block_style_css(site.active_theme());
     if !inline.is_empty() {
-        styles.set_style_data("wp-block-library", "after", Value::Array(inline));
+        assets.set_style_data("wp-block-library", "after", Value::Array(inline));
     }
-    let mut printed = styles.print_admin_styles(site);
+    let mut printed = assets.print_admin_styles(site);
     printed.extend(site.font_faces(true));
-    let mut scripts = Assets::new();
-    scripts.enqueue_script("wp-polyfill");
-    let mut script = scripts.print_head_scripts(site);
-    script.extend(scripts.print_footer_scripts(site));
+    let mut script = assets.print_head_scripts(site);
+    script.extend(assets.print_footer_scripts(site));
     object(vec![
         ("styles", Value::String(printed)),
         ("scripts", Value::String(script)),

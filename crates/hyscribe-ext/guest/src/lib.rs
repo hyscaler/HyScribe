@@ -162,6 +162,7 @@ hyscribe_sdk::callbacks! {
         Menu => menu,
         Reads => reads_round,
         ReadsFront => reads_front,
+        AuthorField => author_field,
         ContextRoute => context_route,
         UserMetaRoute => user_meta_route,
         BatchEcho => batch_echo,
@@ -217,6 +218,10 @@ hyscribe_sdk::callbacks! {
         CheckBottom => check_bottom,
         CheckLogin => check_login,
         CheckFirst => check_first,
+        HeldUser => held_user,
+        HeldFailed => held_failed,
+        HeldErrors => held_errors,
+        HeldReset => held_reset,
         CheckLost => check_lost,
         CheckComment => check_comment,
         CheckLow => check_low,
@@ -260,6 +265,8 @@ hyscribe_sdk::callbacks! {
         LifeShutdown0 => life_shutdown0,
         Users => users_round,
         WidgetRender => widget_render,
+        WidgetForm => widget_form,
+        WidgetUpdate => widget_update,
         PageTemplate => page_template,
         TemplateInclude => template_include,
         PartRound => part_round,
@@ -726,13 +733,26 @@ static NOTED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize:
 fn note(args: &[Value]) {
     let hook = hooks::current().unwrap_or_default();
     let shown: Vec<String> = args.iter().map(|arg| json_of(Some(arg))).collect();
-    let comment = format!("<!--ext-hk:{hook}:{}-->", shown.join("|"));
-    for byte in comment.bytes() {
+    keep_note(&format!("<!--ext-hk:{hook}:{}-->", shown.join("|")));
+}
+
+fn keep_note(note: &str) {
+    for byte in note.bytes() {
         let at = NOTED.fetch_add(1, Ordering::Relaxed);
         if let Some(slot) = NOTES.get(at) {
             slot.store(byte, Ordering::Relaxed);
         }
     }
+}
+
+/// The notes kept so far, which are then forgotten.
+fn taken_notes() -> String {
+    let count = NOTED.swap(0, Ordering::Relaxed).min(NOTES_SIZE);
+    let bytes: Vec<u8> = NOTES[..count]
+        .iter()
+        .map(|byte| byte.load(Ordering::Relaxed))
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// A filter of `traced-more` that notes its arguments and answers its value.
@@ -798,14 +818,9 @@ fn with_styles_css(data: &str, mark: &str) -> String {
 
 /// `wp_footer` at 98: the notes of the hooks the page ran.
 fn notes_flush(_: Vec<Value>) -> Answer {
-    let count = NOTED.swap(0, Ordering::Relaxed).min(NOTES_SIZE);
-    let bytes: Vec<u8> = NOTES[..count]
-        .iter()
-        .map(|byte| byte.load(Ordering::Relaxed))
-        .collect();
     // By hook, each hook's own notes in the order they came, as the PHP
     // plugin prints them.
-    let all = String::from_utf8_lossy(&bytes).into_owned();
+    let all = taken_notes();
     let mut notes: Vec<&str> = all.split_inclusive("-->").collect();
     let hook = |note: &&str| note.split(':').nth(1).unwrap_or_default().to_string();
     notes.sort_by_key(hook);
@@ -868,6 +883,61 @@ fn check_login(args: Vec<Value>) -> Answer {
         }
         None => Ok(given),
     }
+}
+
+/// A user's ID and login, as the PHP plugin prints them.
+fn who(user: Option<&Value>) -> String {
+    let Some(Value::Json(user)) = user else {
+        return String::new();
+    };
+    let id = member(user, "ID").trim_matches('"');
+    let data = member(user, "data");
+    format!("{id} {}", json_field(data, "user_login").unwrap_or_default())
+}
+
+/// `wp_authenticate_user` in the `checks-user` state: the same check, before
+/// core looks at the password, which it says if it was handed one.
+fn held_user(args: Vec<Value>) -> Answer {
+    let given = args.first().cloned().unwrap_or(Value::Null);
+    let password = args.get(1).and_then(Value::text).unwrap_or("none");
+    match check_refusal()? {
+        Some(reason) => {
+            let error = json::string(&format!("{reason} {}{password}", who(Some(&given))));
+            Ok(Value::Json(format!(
+                "{{\"errors\":{{\"ext_check\":[{error}]}},\"error_data\":[]}}"
+            )))
+        }
+        None => Ok(given),
+    }
+}
+
+/// `wp_login_failed`: the name and the codes of its error, for the screen.
+fn held_failed(args: Vec<Value>) -> Answer {
+    let name = args.first().and_then(Value::text).unwrap_or_default();
+    let errors = match args.get(1) {
+        Some(Value::Json(error)) => member(error, "errors"),
+        _ => "",
+    };
+    let mut codes = Vec::new();
+    let mut rest = errors.trim_start_matches('{');
+    while let Some((code, after)) = rest.strip_prefix('"').and_then(|rest| rest.split_once("\":")) {
+        codes.push(code.to_string());
+        rest = after.split_once("],").map_or("", |(_, next)| next);
+    }
+    let name = format::esc_html(name);
+    keep_note(&format!("<span class=\"ext-failed\">{name} {}</span>", codes.join(" ")));
+    Ok(Value::Null)
+}
+
+/// `login_errors`: what failed, then a script core takes out.
+fn held_errors(args: Vec<Value>) -> Answer {
+    let more = format!("{}<script>ext</script>", taken_notes());
+    appended(args.into_iter().next().unwrap_or(Value::Null), &more)
+}
+
+/// `resetpass_form`: a mark naming the user whose password is reset.
+fn held_reset(args: Vec<Value>) -> Answer {
+    text(format!("<!--ext-resetpass_form {}-->", who(args.first())))
 }
 
 /// `authenticate` at 30 as a check should be written: it refuses before it
@@ -5879,6 +5949,87 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             ("no_user", reads::get_user_meta(999, "description")),
             ("no_author", meta("ext_title", 999)),
         ],
+        "queries" => vec![
+            ("tax_any", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"category","terms":[812]},"1":{"taxonomy":"post_tag","terms":[822]}}}"#)),
+            ("tax_any_low", found_ids(r#"{"tax_query":{"relation":"or","0":{"taxonomy":"category","terms":[1]},"1":{"taxonomy":"post_tag","terms":[821]}}}"#)),
+            ("tax_nested", found_ids(r#"{"tax_query":[{"taxonomy":"category","terms":[811]},{"relation":"OR","0":{"taxonomy":"post_tag","terms":[821]},"1":{"taxonomy":"post_tag","terms":[822]}}]}"#)),
+            ("tax_nested_out", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"category","terms":[1]},"1":[{"taxonomy":"category","terms":[811]},{"taxonomy":"post_tag","terms":[821],"operator":"NOT IN"}]}}"#)),
+            ("tax_nested_one", found_ids(r#"{"tax_query":[[{"taxonomy":"category","terms":[811]}]]}"#)),
+            ("tax_slug", found_ids(r#"{"tax_query":[{"taxonomy":"category","field":"slug","terms":"uncategorized"}]}"#)),
+            ("tax_slugs", found_ids(r#"{"tax_query":[{"taxonomy":"category","field":"slug","terms":["uncategorized","nope"]}]}"#)),
+            ("tax_slug_none", found_ids(r#"{"tax_query":[{"taxonomy":"category","field":"slug","terms":["nope"]}]}"#)),
+            ("tax_slug_out", found_ids(r#"{"tax_query":[{"taxonomy":"category","field":"slug","terms":["nope"],"operator":"NOT IN"}]}"#)),
+            ("tax_slug_out_any", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"category","field":"slug","terms":["nope"],"operator":"NOT IN"},"1":{"taxonomy":"post_tag","terms":[821]}}}"#)),
+            ("tax_name", found_ids(r#"{"tax_query":[{"taxonomy":"category","field":"name","terms":"Uncategorized"}]}"#)),
+            ("tax_tt", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","field":"term_taxonomy_id","terms":[821,822]}]}"#)),
+            ("tax_and", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[821,822],"operator":"AND"}]}"#)),
+            ("tax_and_one", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[821],"operator":"AND"}]}"#)),
+            ("tax_and_none", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[821,999],"operator":"AND"}]}"#)),
+            ("tax_and_tree", found_ids(r#"{"tax_query":[{"taxonomy":"category","terms":[811],"operator":"AND"}]}"#)),
+            ("tax_and_flat", found_ids(r#"{"tax_query":[{"taxonomy":"category","terms":[811],"operator":"AND","include_children":false}]}"#)),
+            ("tax_exists", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","operator":"EXISTS"}]}"#)),
+            ("tax_missing", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","operator":"NOT EXISTS"}]}"#)),
+            ("tax_exists_any", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","operator":"EXISTS"},"1":{"taxonomy":"category","terms":[1]}}}"#)),
+            ("tax_empty", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[]}]}"#)),
+            ("tax_empty_out", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[],"operator":"NOT IN"}]}"#)),
+            ("tax_empty_and", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[],"operator":"AND"}]}"#)),
+            ("tax_empty_any", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[],"operator":"NOT IN"},"1":{"taxonomy":"post_tag","terms":[821]}}}"#)),
+            ("tax_zero", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[0]}]}"#)),
+            ("tax_negative", found_ids(r#"{"tax_query":[{"taxonomy":"post_tag","terms":[-821]}]}"#)),
+            ("tax_out_missing", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[999],"operator":"NOT IN"},"1":{"taxonomy":"post_tag","terms":[821]}}}"#)),
+            ("tax_own", found_ids(r#"{"tax_query":[{"taxonomy":"ext_kind","terms":[1],"operator":"NOT IN"}],"post_type":"post"}"#)),
+            ("tax_own_missing", found_ids(r#"{"tax_query":[{"taxonomy":"ext_cat","operator":"NOT EXISTS"}],"post_type":"post"}"#)),
+            ("tax_or_cat", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[821]}},"cat":1}"#)),
+            ("tax_or_lists", found_ids(r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","terms":[821]}},"category__not_in":[811]}"#)),
+            ("date_after", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":"2026-11-02"}}"#)),
+            ("date_after_in", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":"2026-11-02","inclusive":true}}"#)),
+            ("date_before", found_ids(r#"{"post_type":["post","page"],"date_query":{"before":"2026-11-04"}}"#)),
+            ("date_before_in", found_ids(r#"{"post_type":["post","page"],"date_query":{"before":"2026-11-04","inclusive":true}}"#)),
+            ("date_between", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":"2026-11-02 10:00:00","before":"2026-11-02 12:00:00","inclusive":true}}"#)),
+            ("date_after_time", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":"2026-11-02 10:30"}}"#)),
+            ("date_after_month", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":"2026-10"}}"#)),
+            ("date_after_year", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":2025}}"#)),
+            ("date_before_month", found_ids(r#"{"post_type":["post","page"],"date_query":{"before":"2026-11","inclusive":true}}"#)),
+            ("date_after_list", found_ids(r#"{"post_type":["post","page"],"date_query":{"after":{"year":2026,"month":11,"day":2}}}"#)),
+            ("date_before_list", found_ids(r#"{"post_type":["post","page"],"date_query":{"before":{"year":2026,"month":11,"day":2,"hour":11},"inclusive":true}}"#)),
+            ("date_any", found_ids(r#"{"post_type":["post","page"],"date_query":{"relation":"OR","0":{"day":2},"1":{"day":4}}}"#)),
+            ("date_nested", found_ids(r#"{"post_type":["post","page"],"date_query":[{"month":11},{"relation":"OR","0":{"hour":11},"1":{"hour":12}}]}"#)),
+            ("date_inherits", found_ids(r#"{"post_type":["post","page"],"date_query":{"relation":"OR","0":{"day":2},"1":[{"hour":10},{"minute":0}]}}"#)),
+            ("date_more", found_ids(r#"{"post_type":["post","page"],"date_query":{"day":2,"compare":">"}}"#)),
+            ("date_not", found_ids(r#"{"post_type":["post","page"],"date_query":{"day":2,"compare":"!="}}"#)),
+            ("date_least", found_ids(r#"{"post_type":["post","page"],"date_query":{"compare":">=","0":{"hour":11}}}"#)),
+            ("date_in", found_ids(r#"{"post_type":["post","page"],"date_query":{"day":[2,4],"compare":"IN"}}"#)),
+            ("date_not_in", found_ids(r#"{"post_type":["post","page"],"date_query":{"day":[2,4],"compare":"NOT IN"}}"#)),
+            ("date_range", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":[9,11],"compare":"BETWEEN"}}"#)),
+            ("date_not_range", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":[9,11],"compare":"NOT BETWEEN"}}"#)),
+            ("date_clock", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":10,"minute":30,"compare":">"}}"#)),
+            ("date_clock_under", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":11,"minute":0,"second":0,"compare":"<="}}"#)),
+            ("date_clock_in", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":[10,11],"minute":[0],"compare":"IN"}}"#)),
+            ("date_weekday", found_ids(r#"{"post_type":["post","page"],"date_query":{"dayofweek":2}}"#)),
+            ("date_weekday_iso", found_ids(r#"{"post_type":["post","page"],"date_query":{"dayofweek_iso":[1,2],"compare":"IN"}}"#)),
+            ("date_yearday", found_ids(r#"{"post_type":["post","page"],"date_query":{"dayofyear":[300,307],"compare":"BETWEEN"}}"#)),
+            ("date_monthnum", found_ids(r#"{"post_type":["post","page"],"date_query":{"monthnum":11,"day":2}}"#)),
+            ("date_w", found_ids(r#"{"post_type":["post","page"],"date_query":{"w":45,"compare":"<"}}"#)),
+            ("date_column", found_ids(r#"{"post_type":["post","page"],"date_query":{"column":"post_modified","after":"2026-11-02"}}"#)),
+            ("date_columns", found_ids(r#"{"post_type":["post","page"],"date_query":{"column":"post_date_gmt","0":{"day":2},"1":{"column":"post_modified_gmt","hour":10}}}"#)),
+            ("date_never", found_ids(r#"{"post_type":["post","page"],"date_query":{"hour":10,"second":5}}"#)),
+            ("search_types", found_ids(r#"{"s":"words"}"#)),
+            ("search_none", found_ids(r#"{"s":"nothing to find"}"#)),
+            ("search_dated", found_ids(r#"{"s":"words","date_query":{"after":"2026-11-02 10:30"}}"#)),
+        ],
+        "authors" => {
+            let printed = |field, user| read_text(reads::the_author_meta(field, user));
+            vec![
+                ("bio", printed("description", 801)),
+                ("got", meta("description", 801)),
+                ("since", printed("registered", 801)),
+                ("since_long", printed("user_registered", 801)),
+                ("name", printed("display_name", 801)),
+                ("login", printed("login", 801)),
+                ("title", printed("ext_title", 801)),
+                ("none", printed("description", 999)),
+            ]
+        }
         "terms" => vec![
             ("of_post", reads::get_the_terms(1, "category")),
             ("of_written", reads::get_the_terms(831, "category")),
@@ -6375,6 +6526,34 @@ fn lookups_round(_: Vec<Value>) -> Answer {
     ])
 }
 
+/// The filters of an author's fields marked in the group `authors`.
+const AUTHOR_FIELDS: [&str; 8] = [
+    "get_the_author_description",
+    "the_author_description",
+    "get_the_author_user_registered",
+    "the_author_registered",
+    "the_author_user_registered",
+    "get_the_author_user_login",
+    "the_author_login",
+    "the_author_ext_title",
+];
+
+/// An author's field marked with its filter and what it was handed, in the
+/// group `authors` only.
+fn author_field(args: Vec<Value>) -> Answer {
+    let value = args.first().cloned().unwrap_or(Value::Null);
+    if var("ext_reads") != "authors" {
+        return Ok(value);
+    }
+    let rest = args.iter().skip(1).map(|arg| match arg {
+        Value::Int(id) => id.to_string(),
+        other => format!("{other:?}"),
+    });
+    let rest = rest.collect::<Vec<_>>().join(",");
+    let hook = hooks::current().unwrap_or_default();
+    appended(value, &format!("[{hook}:{rest}]"))
+}
+
 /// `template_redirect` at 1: the group `ext_reads` names, a line an answer,
 /// a string as it is and anything else as JSON, as the plugin prints them.
 fn reads_front(_: Vec<Value>) -> Answer {
@@ -6427,6 +6606,7 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_the_author_meta("user_url", 1),
         &reads::get_the_author_meta("user_registered", 1),
         &reads::get_the_author_meta("registered", 1),
+        &reads::the_author_meta("url", 1),
         &reads::get_the_author_meta("user_login", 1),
         &reads::get_the_author_meta("user_pass", 1),
         &context::get("get_the_author_meta", &[]),
@@ -6630,6 +6810,18 @@ fn report_page() -> Result<(), SdkError> {
 /// for: capabilities of its own, a page's, and a type without a screen.
 fn screen_types() -> Result<(), SdkError> {
     ticket_type()?;
+    // The tickets' meta in REST: a string, a list, an integer with a
+    // default, a protected key, and one not shown.
+    let shown = r#""show_in_rest":true"#;
+    for (key, args) in [
+        ("ext_priority", format!(r#"{{"type":"string","single":true,{shown}}}"#)),
+        ("ext_labels", format!(r#"{{"type":"string","single":false,{shown}}}"#)),
+        ("ext_count", format!(r#"{{"type":"integer","single":true,"default":3,{shown}}}"#)),
+        ("_ext_secret", format!(r#"{{"type":"string","single":true,{shown}}}"#)),
+        ("ext_unshown", r#"{"type":"string","single":true}"#.to_string()),
+    ] {
+        meta::register(ObjectKind::Post, "ext_ticket", key, &args)?;
+    }
     content::register_post_type(
         "ext_lease",
         r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":false,"show_ui":true,"capability_type":"page","hierarchical":true,"supports":["title","page-attributes"],"menu_position":58}"#,
@@ -6651,17 +6843,18 @@ fn rest_types() -> Result<(), SdkError> {
     )
 }
 
-/// The tickets and the taxonomy of their kinds.
-fn ticket_type() -> Result<(), SdkError> {
+/// Those types with two more taxonomies of the tickets: a hierarchical one
+/// with capabilities of its own under another base, and one not in REST, and
+/// the tickets' meta.
+fn rest_terms() -> Result<(), SdkError> {
+    rest_types()?;
+    let ticket = ["ext_ticket".to_string()];
     content::register_taxonomy(
-        "ext_ticket_kind",
-        &["ext_ticket".to_string()],
-        r#"{"labels":{"name":"Kinds","singular_name":"Kind"},"show_in_rest":true,"show_in_menu":false,"show_admin_column":true}"#,
+        "ext_label",
+        &ticket,
+        r#"{"hierarchical":true,"show_in_rest":true,"rest_base":"ext-labels","capabilities":{"edit_terms":"edit_others_posts","delete_terms":"manage_options"}}"#,
     )?;
-    content::register_post_type(
-        "ext_ticket",
-        r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#,
-    )?;
+    content::register_taxonomy("ext_hidden", &ticket, "{}")?;
     // The tickets' meta in REST: a string, a list, an integer with a
     // default, a protected key, and one not shown.
     let shown = r#""show_in_rest":true"#;
@@ -6675,6 +6868,19 @@ fn ticket_type() -> Result<(), SdkError> {
         meta::register(ObjectKind::Post, "ext_ticket", key, &args)?;
     }
     Ok(())
+}
+
+/// The tickets and the taxonomy of their kinds.
+fn ticket_type() -> Result<(), SdkError> {
+    content::register_taxonomy(
+        "ext_ticket_kind",
+        &["ext_ticket".to_string()],
+        r#"{"labels":{"name":"Kinds","singular_name":"Kind"},"show_in_rest":true,"show_in_menu":false,"show_admin_column":true}"#,
+    )?;
+    content::register_post_type(
+        "ext_ticket",
+        r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#,
+    )
 }
 
 /// The taxonomies the term screens are shown for: labels, capabilities,
@@ -6762,6 +6968,7 @@ fn widget_and_template() -> Result<(), SdkError> {
         "A widget of the test extension",
         Cb::WidgetRender,
     )?;
+    widgets::register_form("ext_widget", Cb::WidgetForm, Cb::WidgetUpdate)?;
     plugin_templates::add("templates/ext-archive.php", Cb::PageTemplate)
 }
 
@@ -6788,6 +6995,10 @@ fn probe(mode: &str) -> String {
                 steps.push(register(&format!("ext_w{n}"), "n"));
             }
             steps.push(register("ext_w16", "n"));
+            for base in ["ext_other", "ext_w16", "ext_widget"] {
+                let answer = widgets::register_form(base, Cb::WidgetForm, Cb::WidgetUpdate);
+                steps.push(format!("{answer:?}"));
+            }
         }
         _ => {
             steps.push(add("../x.php"));
@@ -6829,6 +7040,31 @@ fn widget_render(args: Vec<Value>) -> Answer {
     };
     let [wrappers, instance] = [0, 1].map(|n| json(args.get(n)));
     text(format!("<b class=\"ext-widget\">{wrappers}|{instance}</b>"))
+}
+
+/// `WP_Widget::form( $instance )`: a title field.
+fn widget_form(args: Vec<Value>) -> Answer {
+    let number = first(&args);
+    let title = json_field(&json_of(args.get(1)), "title").unwrap_or_default();
+    let id = widgets::field_id("ext_widget", &number, "title");
+    let name = widgets::field_name("ext_widget", &number, "title");
+    let title = format::esc_attr(&title);
+    text(format!(
+        "<p><label for=\"{id}\">Title:</label> <input class=\"widefat\" id=\"{id}\" name=\"{name}\" type=\"text\" value=\"{title}\"></p>"
+    ))
+}
+
+/// `WP_Widget::update( $new_instance, $old_instance )`: the title as text
+/// and the one before, `refuse` keeping the instance as it was.
+fn widget_update(args: Vec<Value>) -> Answer {
+    let [new, old] =
+        [0, 1].map(|n| json_field(&json_of(args.get(n)), "title").unwrap_or_default());
+    if new == "refuse" {
+        return Ok(Value::Bool(false));
+    }
+    let title = format::wp_strip_all_tags(&new, false).map_err(|err| format!("{err:?}"))?;
+    let [title, was] = [title, old].map(|text| json::string(&text));
+    Ok(Value::Json(json::object(&[("title", &title), ("was", &was)])))
 }
 
 /// A template of the package: the theme's header and footer around a mark
@@ -7001,6 +7237,9 @@ fn front_hooks() -> Result<(), SdkError> {
     hooks::on_action("template_redirect", Cb::Front100, 100, 0)?;
     hooks::on_action("template_redirect", Cb::Front101, 101, 0)?;
     hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)?;
+    for hook in AUTHOR_FIELDS {
+        hooks::on_filter(hook, Cb::AuthorField, 10, 3)?;
+    }
     hooks::on_action("wp_loaded", Cb::LifeLoaded, 10, 0)?;
     hooks::on_action("wp", Cb::LifeWp, 10, 0)?;
     hooks::on_action("rest_api_init", Cb::LifeRest, 10, 0)?;
@@ -7406,6 +7645,7 @@ fn late(_: Vec<Value>) -> Answer {
         &admin::add_settings_section("x", "X", None, "ext"),
         &admin::add_settings_field("x", "X", Cb::Field, "ext", "x", "{}"),
         &widgets::register("ext_widget", "W", "c", "d", Cb::WidgetRender),
+        &widgets::register_form("ext_widget", Cb::WidgetForm, Cb::WidgetUpdate),
         &plugin_templates::add("templates/ext-archive.php", Cb::PageTemplate),
         &hyscribe_sdk::block_templates::unregister("hyscribe-test//ext-landing"),
     ])
@@ -8275,6 +8515,19 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(
             r#"{"tax_query":[{"taxonomy":"secret_tax","terms":[1]},"x"]}"#,
         )),
+        &ids(raw_query::posts(
+            r#"{"tax_query":[[{"taxonomy":"category"},[{"taxonomy":"secret_tax"}]]]}"#,
+        )),
+        &ids(raw_query::posts(&format!(
+            r#"{{"tax_query":[[{{"taxonomy":"category","terms":[{}1]}}]]}}"#,
+            "1,".repeat(256)
+        ))),
+        &ids(raw_query::posts(r#"{"tax_query":[[{"terms":[1]}]]}"#)),
+        &ids(raw_query::posts(r#"{"tax_query":[{"taxonomy":1}]}"#)),
+        &ids(raw_query::posts(r#"{"s":"x"}"#)),
+        &ids(raw_query::posts(r#"{"s":"x","post_type":null}"#)),
+        &ids(raw_query::posts(r#"{"s":"x","post_type":"post"}"#)),
+        &ids(raw_query::posts(r#"{"s":null}"#)),
         &ids(raw_query::posts(r#"{"time":1}"#)),
         &post(1),
         &post(3),
@@ -9609,6 +9862,12 @@ impl Plugin for Guest {
             hooks::on_action("pre_comment_on_post", Cb::CheckComment, 10, 1).map_err(why)?;
         }
         match switched().as_deref() {
+            Some("checks-user") => {
+                hooks::on_filter("wp_authenticate_user", Cb::HeldUser, 10, 2).map_err(why)?;
+                hooks::on_action("wp_login_failed", Cb::HeldFailed, 10, 2).map_err(why)?;
+                hooks::on_filter("login_errors", Cb::HeldErrors, 10, 1).map_err(why)?;
+                hooks::on_action("resetpass_form", Cb::HeldReset, 10, 1).map_err(why)?;
+            }
             Some("checks-fault") => hooks::on_filter("authenticate", Cb::Trap, 30, 3).map_err(why)?,
             Some("checks-first") => {
                 hooks::on_filter("authenticate", Cb::CheckFirst, 30, 3).map_err(why)?;
@@ -9788,6 +10047,7 @@ impl Plugin for Guest {
         }
         match options::get("ext_screens") {
             Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,
+            Ok(Some(Value::Text(state))) if state == "terms" => rest_terms().map_err(why)?,
             Ok(Some(_)) => screen_types().map_err(why)?,
             _ => {}
         }
@@ -9843,6 +10103,7 @@ impl Plugin for Guest {
         blocks::register("blocks/single", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/live", Some(Cb::Live.into())).map_err(why)?;
         blocks::register("blocks/assets", None).map_err(why)?;
+        blocks::register("blocks/data", None).map_err(why)?;
         hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
         hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
         let name = "hooked_block_hyscribe-test/hooked";

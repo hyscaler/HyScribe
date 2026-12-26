@@ -40,7 +40,7 @@ pub(super) mod post_lock;
 pub(crate) mod posts;
 pub(super) use posts::update_post_meta;
 pub(super) mod screen;
-mod terms;
+pub(crate) mod terms;
 pub(crate) mod themes;
 mod user_edit;
 
@@ -447,8 +447,7 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
         Ajax::ImageEditor(id, message) => return image_editor_served(admin, id, message),
         Ajax::ImageSaved(saved) => return image_saved_served(admin, saved),
         Ajax::MenuItems(ids) => {
-            let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
-            reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+            let reads = read_again(admin, admin.site);
             let fresh = Admin::reading(&reads, admin.site, admin.user.clone());
             let items = hyscribe_admin::nav_menus::added_items(&fresh, &ids);
             (HTML, hyscribe_admin::menu::clean_links(&items))
@@ -467,13 +466,20 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
     ajax_text(StatusCode::OK, kind, body.into_bytes())
 }
 
+/// Reads of `site` for the acting user, with the rows as the action left
+/// them.
+fn read_again<'a>(admin: &Admin, site: &'a crate::Site) -> LoginReads<'a> {
+    let mut reads = LoginReads::new(site, Handle::current(), admin.reads.now);
+    reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+    reads
+}
+
 /// `wp_ajax_image_editor()`'s answer after a restore: the panel over the
 /// rows as they are now, with the message, as `wp_send_json_success()` or,
 /// for an error, `wp_send_json_error()`.
 fn image_editor_served(admin: &Admin, id: u64, message: image_editor::Message) -> Response {
     use hyscribe_admin::media::image_editor::Note;
-    let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
-    reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+    let reads = read_again(admin, admin.site);
     let fresh = Admin::reading(&reads, admin.site, admin.user.clone());
     let (note, name, said, success) = match message {
         image_editor::Message::Msg(said) => (Note::Msg(said), "msg", said, true),
@@ -497,8 +503,7 @@ fn image_editor_served(admin: &Admin, id: u64, message: image_editor::Message) -
 fn image_saved_served(admin: &Admin, saved: image_editor::Saved) -> Response {
     use hyscribe_admin::media::image_editor::Note;
     use hyscribe_render::attachment::{Size, attachment_url, image_src, metadata};
-    let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
-    reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+    let reads = read_again(admin, admin.site);
     let fresh = Admin::reading(&reads, admin.site, admin.user.clone());
     let id = saved.id;
     let mut fields = Vec::new();
@@ -559,8 +564,7 @@ const SITE_ICON_NAMES: [&str; 5] = [
 /// `wp_send_json_success( wp_prepare_attachment_for_js( $id ) )` over the
 /// sizes `names`.
 fn attachment_json(admin: &Admin, id: u64, names: &[&str]) -> Option<String> {
-    let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
-    reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+    let reads = read_again(admin, admin.site);
     let fresh = Admin::reading(&reads, admin.site, admin.user.clone());
     let post = fresh.full_post(id).unwrap_or_default();
     let data = super::media::prepared_for_js(&fresh, &post, names)?;
@@ -575,8 +579,7 @@ fn attachment_json(admin: &Admin, id: u64, names: &[&str]) -> Option<String> {
 fn post_row(admin: &Admin, asked: &Asked, id: u64) -> String {
     let reloaded = Handle::current().block_on(admin.site.reloaded());
     let site = reloaded.as_ref().unwrap_or(admin.site);
-    let mut reads = LoginReads::new(site, Handle::current(), admin.reads.now);
-    reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+    let reads = read_again(admin, site);
     let fresh = Admin::reading(&reads, site, admin.user.clone());
     let field = |name| lookup(asked.post, name).map_or_else(Vec::new, Value::to_php_string);
     let post = PostsSite::post(&fresh, id);

@@ -18,10 +18,11 @@ use hyscribe_model::{OrderBy, Post, PostQuery};
 use hyscribe_phpser::{
     Key, Value, add_query_values, is_empty_string, lookup, parse_str, urlencode,
 };
+use hyscribe_write::rewrite::random_enabled;
 
 use crate::{
     Outcome, Site, author_alone, home_path, login, main_query, not_found, page_by_path, page_path,
-    random_enabled, redirect, redirect_by, rewrite,
+    redirect, redirect_by, rewrite,
 };
 
 /// The most post IDs a lookup tries at once.

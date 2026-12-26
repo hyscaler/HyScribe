@@ -2870,6 +2870,27 @@ async fn query_vars_sort_the_main_query() {
     assert!(!query.contains_key(ORDERBY_LIST));
 }
 
+/// An author archive takes its page, feed and sort, and any name that is no
+/// query var; another archive's vars leave it unported.
+#[test]
+fn an_author_archive_takes_no_other_archive_s_vars() {
+    for name in [
+        "author",
+        "paged",
+        "feed",
+        "orderby",
+        "order",
+        "orderby[title]",
+        ORDERBY_LIST,
+        "utm_source",
+    ] {
+        assert!(author_alone(name), "{name}");
+    }
+    for name in ["cat", "tag", "s", "m", "post_type"] {
+        assert!(!author_alone(name), "{name}");
+    }
+}
+
 /// A repeated search answers both its page and its count from the object
 /// cache, including when the first page is short enough to give the count.
 #[tokio::test]

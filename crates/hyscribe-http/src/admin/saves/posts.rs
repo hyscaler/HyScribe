@@ -182,7 +182,7 @@ pub(super) fn context(
 }
 
 /// The post the request names, which its checks found.
-async fn existing(write: &mut Write<'_>, id: u64) -> Result<PostFields, Error> {
+pub(super) async fn existing(write: &mut Write<'_>, id: u64) -> Result<PostFields, Error> {
     let post = write.post(id).await?;
     post.ok_or(Error::Unported("a post gone since its checks"))
 }

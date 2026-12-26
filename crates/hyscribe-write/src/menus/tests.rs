@@ -346,7 +346,7 @@ async fn auto_add_page_skips_menus_that_already_list_the_page() {
         let options = Value::Array(vec![(key("auto_add"), auto_add)]);
         let saved = update_option(write, "nav_menu_options", &options, None).await;
         saved.unwrap();
-        wp_publish_post(write, &ctx, new_page).await.unwrap();
+        wp_publish_post(write, &ctx, new_page, None).await.unwrap();
 
         assert_eq!(menu_item_count(write, main).await, 2);
         assert_eq!(menu_item_count(write, third).await, 1);

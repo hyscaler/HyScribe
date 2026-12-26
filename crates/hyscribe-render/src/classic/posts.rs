@@ -99,11 +99,6 @@ enum Adjacent {
     Found(Box<Post>),
 }
 
-/// `$excluded_terms` of `get_adjacent_post()` as the term IDs it excludes:
-/// an array's values, or a string split at ` and ` or `,`, each as
-/// `intval()` reads it, passed through `get_{$adjacent}_post_excluded_terms`.
-/// An ID that is none (0 or less) excludes no post, and an answer that
-/// names more than [`MOST_EXCLUDED`] or is not a list is not ported.
 /// `explode( ' and ' or ',', $excluded_terms )` of a string, each part as
 /// `intval()` reads it: the IDs, none checked.
 pub fn split_term_ids(list: &[u8]) -> Vec<i64> {
@@ -119,6 +114,11 @@ pub fn split_term_ids(list: &[u8]) -> Vec<i64> {
         .collect()
 }
 
+/// `$excluded_terms` of `get_adjacent_post()` as the term IDs it excludes:
+/// an array's values, or a string split at ` and ` or `,`, each as
+/// `intval()` reads it, passed through `get_{$adjacent}_post_excluded_terms`.
+/// An ID that is none (0 or less) excludes no post, and an answer that
+/// names more than [`MOST_EXCLUDED`] or is not a list is not ported.
 fn excluded_terms(adjacent: &str, given: Option<&Value>) -> Result<Vec<u64>, Unserved> {
     let given = given.cloned().unwrap_or(Value::String(Vec::new()));
     let given = match given {

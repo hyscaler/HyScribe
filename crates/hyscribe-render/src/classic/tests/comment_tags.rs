@@ -278,3 +278,88 @@ fn the_comment_page_tags_answer_as_php_does() {
         }
     }
 }
+
+/// Comment links without a comments thread, and the argument errors the
+/// pagination tags propagate.
+#[test]
+fn comment_links_without_a_thread_and_invalid_pagination_arguments() {
+    let mut fixture = site();
+    let hello = Post {
+        comment_count: 2,
+        comment_status: "open".into(),
+        status: "publish".into(),
+        ..post(1, "post")
+    };
+    fixture.posts.push(hello.clone());
+    let request = Request {
+        uri: b"/?p=1&cpage=2".to_vec(),
+        posts: vec![hello],
+        singular: true,
+        vars: query("p=1&cpage=2"),
+        get: query("p=1&cpage=2"),
+        ..Request::default()
+    };
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site: &fixture,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: false,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        mods: &|_, default| Ok(default),
+        default_headers: &[],
+    };
+    let mut page = classic();
+    assert_eq!(
+        page.get(&scope, "get_previous_comments_link", &[]),
+        Ok(text("<a href=\"#comments\" >&laquo; Older Comments</a>"))
+    );
+    assert_eq!(
+        page.get(&scope, "get_next_comments_link", &[]),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        page.get(&scope, "paginate_comments_links", &[text("bad")]),
+        Err(Unserved)
+    );
+    assert_eq!(
+        page.get(&scope, "get_the_comments_navigation", &[text("bad")]),
+        Ok(text(""))
+    );
+    assert_eq!(
+        page.get(&scope, "get_the_comments_pagination", &[text("bad")]),
+        Err(Unserved)
+    );
+    assert_eq!(
+        page.get(&scope, "get_the_comments_pagination", &[query("unknown=1")]),
+        Err(Unserved)
+    );
+    let oversized = map_of(&[
+        ("base", text("%_%")),
+        ("format", text(&"x".repeat(65_537))),
+        ("total", text("3")),
+    ]);
+    assert_eq!(
+        page.get(&scope, "paginate_comments_links", &[oversized]),
+        Err(Unserved)
+    );
+
+    let empty = Request::default();
+    let scope = Scope {
+        request: &empty,
+        ..scope
+    };
+    assert_eq!(
+        page.get(&scope, "get_comments_number_text", &[]),
+        Err(Unserved)
+    );
+    assert_eq!(
+        page.print(&scope, ("comments_popup_link", &[])),
+        Err(Unserved)
+    );
+}

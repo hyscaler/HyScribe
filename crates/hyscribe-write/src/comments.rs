@@ -18,7 +18,7 @@ use hyscribe_db::{CommentFields, DbError, Meta, Write};
 use hyscribe_phpser::{Key, Value, is_empty_string, unserialize};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 
-use crate::actions::{apply_filters, do_action, fired};
+use crate::actions::{apply_filters, fire, fired};
 use crate::options::{add_metadata, delete_metadata, delete_object_meta};
 use crate::posts::fired::{count_stored, counted_post};
 use crate::steps::{Steps, step};
@@ -694,15 +694,6 @@ async fn delete(
         fire(steps, "transition_comment_status", args).await;
     }
     true
-}
-
-/// `do_action( $hook, ...$args )` as a step of the action.
-async fn fire(steps: &mut Steps<'_, '_, DbError>, hook: &str, args: Vec<Value>) {
-    let fire = async |w: &mut Write<'_>| {
-        do_action(w, hook, args);
-        Ok::<(), DbError>(())
-    };
-    steps.run(fire).await;
 }
 
 /// `wp_update_comment_count_now()`: the post's `comment_count` set to its

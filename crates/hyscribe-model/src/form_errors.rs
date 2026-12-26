@@ -69,10 +69,7 @@ fn entries(value: &Value) -> Option<&[(Key, Value)]> {
 /// `message` cut to [`MOST_BYTES`] at a character.
 fn cut(message: &[u8]) -> Vec<u8> {
     let text = String::from_utf8_lossy(message);
-    let mut end = text.len().min(MOST_BYTES);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(MOST_BYTES);
     text.as_bytes().get(..end).unwrap_or_default().to_vec()
 }
 

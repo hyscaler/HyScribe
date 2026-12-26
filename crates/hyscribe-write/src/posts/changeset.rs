@@ -81,9 +81,11 @@ fn filtered(ctx: &Context, title: &[u8]) -> Vec<u8> {
     }
 }
 
-/// The author, the status and the JSON content of the changeset `id`.
+/// The author, the status and the JSON content of the changeset `id`, its
+/// row locked so that no other save publishes it meanwhile.
 pub async fn stored(write: &mut Write<'_>, id: u64) -> Result<(u64, String, Vec<u8>)> {
-    let post = super::existing(write, id).await?;
+    let post = write.post_for_update(id).await?;
+    let post = post.ok_or(Error::Refused("invalid_post"))?;
     Ok((post.author, post.status, post.content))
 }
 

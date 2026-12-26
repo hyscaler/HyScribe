@@ -1785,6 +1785,10 @@ fn links_and_reads_cross_by_name() {
             text("Jo"),
         ),
         (
+            "the_author_meta[Text(\"display_name\"), Int(1)]",
+            text("Jo of PHP"),
+        ),
+        (
             "get_user_meta[Int(1), Text(\"twitter\"), Bool(true)]",
             text("jo"),
         ),
@@ -1829,6 +1833,8 @@ fn links_and_reads_cross_by_name() {
     assert_eq!(reads::comment_count(8), Err(not_a_count));
     let name = reads::get_the_author_meta("display_name", 1);
     assert_eq!(name, Ok("Jo".into()));
+    let printed = reads::the_author_meta("display_name", 1);
+    assert_eq!(printed, Ok("Jo of PHP".into()));
     assert_eq!(reads::get_user_meta(1, "twitter"), Ok(text("jo")));
     assert_eq!(reads::count_user_posts(1, &["post", "page"]), Ok(3));
     assert_eq!(reads::get_users("{}"), Ok(json("[{\"ID\":1}]")));
@@ -2690,6 +2696,21 @@ fn image_sizes_are_added_in_init() {
     });
 }
 
+/// PHP's own answers, as `WP_Widget` makes them.
+#[test]
+fn a_widget_s_fields_are_named_as_php_names_them() {
+    use crate::widgets::{field_id, field_name};
+    for (field, id, name) in [
+        ("title", "widget-w-2-title", "widget-w[2][title]"),
+        ("a[b]", "widget-w-2-a-b", "widget-w[2][a][b]"),
+        ("a[]", "widget-w-2-a", "widget-w[2][a][]"),
+        ("a[b][]", "widget-w-2-a-b", "widget-w[2][a][b][]"),
+    ] {
+        assert_eq!(field_id("w", "2", field), id);
+        assert_eq!(field_name("w", "2", field), name);
+    }
+}
+
 /// A plugin's widgets and page templates: added in `init` only; the
 /// theme's parts are what the host printed.
 #[test]
@@ -2699,13 +2720,16 @@ fn widgets_and_page_templates_are_added_in_init() {
     let host = host();
     let denied = Err(SdkError::Denied("registered in init only".into()));
     assert_eq!(widgets::register("w", "W", "widget_w", "d", 3u32), denied);
+    assert_eq!(widgets::register_form("w", 5u32, 6u32), denied);
     assert_eq!(plugin_templates::add("t.php", 4u32), denied);
     host.state(|state| state.registering = true);
     assert_eq!(widgets::register("w", "W", "widget_w", "d", 3u32), Ok(()));
+    assert_eq!(widgets::register_form("w", 5u32, 6u32), Ok(()));
     assert_eq!(plugin_templates::add("t.php", 4u32), Ok(()));
     host.state(|state| {
         let widget = ("w".into(), "W".into(), "widget_w".into(), "d".into(), 3);
         assert_eq!(state.widgets, [widget]);
+        assert_eq!(state.widget_forms, [("w".into(), 5, 6)]);
         assert_eq!(state.page_templates, [("t.php".into(), 4)]);
         state
             .printed

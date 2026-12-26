@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The descriptions (`OPTIONS`) of the routes of an extension's post types
+//! and taxonomies: core's of the like route, with the arguments, properties
+//! and links the registration gives and leaves out.
+
+use hyscribe_phpser::{Key, Value};
+
+use crate::Context;
+use crate::posts::{Kind, prepare};
+use crate::response::{list, text};
+
+/// The properties of a post's schema in the order PHP adds them, those of
+/// its taxonomies after.
+const PROPERTIES: [&str; 25] = [
+    "date",
+    "date_gmt",
+    "guid",
+    "id",
+    "link",
+    "modified",
+    "modified_gmt",
+    "slug",
+    "status",
+    "type",
+    "password",
+    "permalink_template",
+    "generated_slug",
+    "class_list",
+    "parent",
+    "title",
+    "content",
+    "author",
+    "excerpt",
+    "featured_media",
+    "comment_status",
+    "ping_status",
+    "menu_order",
+    "format",
+    "meta",
+];
+
+/// The description of the route `regex` of an extension's type or taxonomy,
+/// with `%rest_url%` before its links.
+pub(crate) fn own(context: &Context, regex: &str) -> Value {
+    let (described, base) = match crate::terms::own_like(regex) {
+        Some((name, like)) => {
+            let mut described = core(like);
+            put(&mut described, &["schema", "title"], text(name));
+            let taxonomy = ["schema", "properties", "taxonomy", "enum"];
+            put(&mut described, &taxonomy, list(vec![text(name)]));
+            (described, like)
+        }
+        None => return post_type(context, regex).unwrap_or_default(),
+    };
+    self_link(described, base, regex)
+}
+
+/// Core's description of the route `regex`.
+fn core(regex: &str) -> Value {
+    crate::descriptions()
+        .get_str(regex)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Puts `new` at `path`, where something is.
+fn put(value: &mut Value, path: &[&str], new: Value) {
+    let mut at = value;
+    for name in path {
+        let Value::Array(entries) = at else { return };
+        let mut entries = entries.iter_mut();
+        let Some((_, found)) = entries.find(|(key, _)| key.to_php_string() == name.as_bytes())
+        else {
+            return;
+        };
+        at = found;
+    }
+    *at = new;
+}
+
+/// `described` with the link to itself of the route `like` leading to `regex`.
+fn self_link(described: Value, like: &str, regex: &str) -> Value {
+    let from = format!("%rest_url%{like}");
+    replaced(&described, &[(&from, &format!("%rest_url%{regex}"))])
+}
+
+/// `value` with `from` in its strings and keys made `to`, for the first pair
+/// each has.
+fn replaced(value: &Value, pairs: &[(&str, &str)]) -> Value {
+    let string = |given: &[u8]| {
+        let string = String::from_utf8_lossy(given);
+        let pair = pairs.iter().find(|(from, _)| string.contains(from));
+        pair.map_or_else(
+            || given.to_vec(),
+            |(from, to)| string.replace(from, to).into_bytes(),
+        )
+    };
+    match value {
+        Value::String(given) => Value::String(string(given)),
+        Value::Array(entries) => {
+            let entries = entries.iter().map(|(key, value)| {
+                let key = match key {
+                    Key::String(name) => Key::String(string(name)),
+                    Key::Int(i) => Key::Int(*i),
+                };
+                (key, replaced(value, pairs))
+            });
+            Value::Array(entries.collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// The description of a route of an extension's post type, its revisions or
+/// its autosaves.
+fn post_type(context: &Context, regex: &str) -> Option<Value> {
+    let like = crate::posts::like(regex)?;
+    let history = crate::posts::history_kind(regex);
+    let kind = history.or_else(|| Some(crate::posts::own_route(regex)?.0))?;
+    let mut described = core(like);
+    let title = text(kind.name());
+    let title = match history {
+        Some(_) => text(format!("{}-revision", kind.name())),
+        None => title,
+    };
+    put(&mut described, &["schema", "title"], title);
+    // A page's description has what a post's lacks.
+    let pages = core(&like.replacen("/posts", "/pages", 1));
+    let given = crate::endpoints(regex)?;
+    let endpoints = described.get_str("endpoints")?.as_array()?.iter();
+    let endpoints = endpoints.zip(given).enumerate();
+    let endpoints = endpoints.map(|(i, ((_, endpoint), given))| {
+        let i = i.to_string();
+        let args = |of: &Value| of.get_path(&["endpoints", &i, "args"]).cloned();
+        let [post, page] = [&described, &pages].map(|of| args(of).unwrap_or_default());
+        let mut names: Vec<&str> = Vec::new();
+        for arg in &given.args {
+            if !names.contains(&arg.name) {
+                names.push(arg.name);
+            }
+        }
+        let mut endpoint = endpoint.clone();
+        let args = members(context, kind, &names, (&post, &page));
+        put(&mut endpoint, &["args"], args);
+        endpoint
+    });
+    // A revision's own arguments are core's, whatever its post.
+    let revision = history.is_some() && like.ends_with("(?P<id>[\\d]+)");
+    let endpoints = match revision {
+        true => described.get_str("endpoints")?.clone(),
+        false => list(endpoints.collect()),
+    };
+    if history.is_none() {
+        let read = |of: &Value| of.get_path(&["schema", "properties"]).cloned();
+        let [post, page] = [&described, &pages].map(|of| read(of).unwrap_or_default());
+        let has = |name: &&str| prepare::properties(kind).iter().any(|(own, _)| own == name);
+        let taxonomies = kind.taxonomies().iter().map(|(_, base)| *base);
+        let names: Vec<&str> = PROPERTIES
+            .into_iter()
+            .chain(["template"])
+            .filter(has)
+            .collect();
+        let names = [names, taxonomies.collect()].concat();
+        let properties = members(context, kind, &names, (&post, &page));
+        put(&mut described, &["schema", "properties"], properties);
+        let links = links(kind, described.get_path(&["schema", "links"])?);
+        put(&mut described, &["schema", "links"], links);
+    }
+    put(&mut described, &["endpoints"], endpoints);
+    let base = format!("/wp/v2/{}", kind.base());
+    Some(self_link(described, "/wp/v2/posts", &base))
+}
+
+/// The arguments or properties `names` of `kind`, as core describes a post's
+/// or, where it has none, a page's.
+fn members(context: &Context, kind: Kind, names: &[&str], (post, page): (&Value, &Value)) -> Value {
+    let described = |name: &str| {
+        if let Some((taxonomy, base, like)) = term_member(kind, name) {
+            let from = if like.1 == "category" {
+                "category taxonomy"
+            } else {
+                "post_tag taxonomy"
+            };
+            let to = format!("{taxonomy} taxonomy");
+            let shown = format!("{} taxonomy", like.0);
+            let pairs = [
+                (from, to.as_str()),
+                (shown.as_str(), &format!("{base} taxonomy")),
+            ];
+            let exclude = if name == base { "" } else { "_exclude" };
+            return Some(replaced(
+                post.get_str(&format!("{}{exclude}", like.0))?,
+                &pairs,
+            ));
+        }
+        if name == "meta" {
+            let mut meta = post.get_str("meta")?.clone();
+            put(
+                &mut meta,
+                &["properties"],
+                prepare::meta_schemas(context, kind),
+            );
+            return Some(meta);
+        }
+        // Only a page's list is ordered by `menu_order`.
+        let first = match name {
+            "orderby" if kind.supports("page-attributes") => page,
+            _ => post,
+        };
+        first.get_str(name).or_else(|| page.get_str(name)).cloned()
+    };
+    let members = names.iter().filter_map(|name| {
+        let key = Key::String(name.as_bytes().to_vec());
+        Some((key, described(name)?))
+    });
+    Value::Array(members.collect())
+}
+
+/// The taxonomy an argument or property `name` of `kind` is of, its REST
+/// base, and the base and name of core's taxonomy as nested as it is.
+fn term_member(
+    kind: Kind,
+    name: &str,
+) -> Option<(&'static str, &'static str, (&'static str, &'static str))> {
+    let named = name.strip_suffix("_exclude").unwrap_or(name);
+    let mut taxonomies = kind.taxonomies().iter();
+    let (taxonomy, base) = taxonomies.find(|(_, base)| *base == name || *base == named)?;
+    let like = match crate::terms::hierarchical(taxonomy) {
+        true => ("categories", "category"),
+        false => ("tags", "post_tag"),
+    };
+    Some((taxonomy, base, like))
+}
+
+/// The target links of a post's schema that `kind` has: without sticking,
+/// with its author's where it has one, and its taxonomies' own.
+fn links(kind: Kind, core: &Value) -> Value {
+    let action = |name: &str| {
+        let rel = format!("https://api.w.org/action-{name}");
+        let mut links = core.as_array().unwrap_or_default().iter();
+        let found = links.find(|(_, link)| link.get_str("rel") == Some(&text(rel.as_str())));
+        found.map(|(_, link)| link.clone())
+    };
+    let mut names = vec!["publish", "unfiltered-html"];
+    if kind.supports("author") {
+        names.push("assign-author");
+    }
+    names.push("trash");
+    let own = names.into_iter().filter_map(action);
+    let terms = kind.taxonomies().iter().flat_map(|(taxonomy, base)| {
+        ["assign-tags", "create-tags"]
+            .into_iter()
+            .filter_map(move |name| {
+                let link = action(name)?;
+                Some(replaced(
+                    &link,
+                    &[
+                        ("post_tag taxonomy", &format!("{taxonomy} taxonomy")),
+                        ("tags", base),
+                    ],
+                ))
+            })
+    });
+    list(own.chain(terms).collect())
+}

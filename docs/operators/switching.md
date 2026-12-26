@@ -89,7 +89,7 @@ A prefix that does not end in `uploads` has no equivalent in the plugin. The plu
 
 ## What the switch-back suite guarantees
 
-Every release runs the switch-back suite (`reference/switch-back/run.sh`) on a fresh default WordPress install. The release binary makes 124 changes over HTTP, as an administrator and as visitors, among them:
+Every release runs the switch-back suite (`reference/switch-back/run.sh`) on a fresh default WordPress install. The release binary answers 156 requests over HTTP, as an administrator and as visitors, most of them changes, among them:
 
 - The dashboard: a Quick Draft, the welcome panel, box order and screen options
 - Posts and pages: Quick Edit, bulk edit, trash, restore, delete, emptying the trash, restoring a revision, the edit lock
@@ -97,7 +97,8 @@ Every release runs the switch-back suite (`reference/switch-back/run.sh`) on a f
 - Comments: posted from the front end, moderated every way, replied to, edited and deleted
 - Users: added, edited, promoted, given a reset link and deleted with their posts reassigned; the profile and color scheme
 - Every Settings screen, two permalink structures and a static front page
-- REST writes of posts, pages, navigation menus and synced patterns: created, updated, trashed and deleted
+- REST writes of posts, pages, media, templates, global styles, navigation menus and synced patterns: created, updated, trashed and deleted
+- Uploads, a theme switch and back, a cron run, and the test extension installed and activated
 - A restart with `EMPTY_TRASH_DAYS=0`, after which trashing deletes for good
 
 Then PHP WordPress 7.2, on the same database with `WP_DEBUG` on, checks:
@@ -107,7 +108,7 @@ Then PHP WordPress 7.2, on the same database with `WP_DEBUG` on, checks:
 - What the options point at (sticky posts, front page, posts page, privacy page, default category) exists
 - The rewrite rules HyScribe stored equal the ones WordPress generates, and work
 - PHP's REST read of each object HyScribe's REST API wrote equals HyScribe's answer
-- 50 admin screens and front end pages, as the administrator, the user HyScribe added and a visitor, answer their status and show their text, with no PHP or database error
+- 74 admin screens and front end pages, as the administrator, the user HyScribe added and a visitor, answer their status and show their text, with no PHP or database error
 - PHP's debug log stays empty
 
 It runs again with the uploads in an S3 bucket and PHP WordPress with S3 Uploads over it, which also uploads the same files, compares what both recorded, and deletes every attachment from the bucket.

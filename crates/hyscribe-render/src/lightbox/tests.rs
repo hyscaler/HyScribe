@@ -315,7 +315,7 @@ fn a_gallery_labels_its_keyed_figures() {
     ]);
     renderer
         .assets
-        .interactivity_state("core/image", super::map(vec![("metadata", metadata)]));
+        .interactivity_state("core/image", super::named(vec![("metadata", metadata)]));
     let html = b"<figure><figure data-wp-key=\"k1\"></figure><figure data-wp-key=\"0\"></figure><figure data-wp-key=\"\"></figure><figure data-wp-key=\"gone\"></figure><figure data-wp-key=\"k2\"></figure><figure></figure></figure>".to_vec();
     let out = String::from_utf8(renderer.gallery_lightbox(html, b"g1")).unwrap();
     assert!(out.contains("data-wp-interactive=\"core/gallery\""));

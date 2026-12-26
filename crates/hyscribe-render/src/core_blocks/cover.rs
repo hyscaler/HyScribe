@@ -20,6 +20,7 @@ use crate::blocks::is_pcre_space;
 use crate::embed::oembed_html;
 use crate::figure::Figures;
 use crate::formatting::{find, is_word};
+use crate::pages::put;
 
 /// `render_block_core_cover()`.
 pub(super) fn cover(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
@@ -263,15 +264,6 @@ fn background_sources(source: &[u8]) -> (Vec<u8>, Option<Vec<u8>>) {
         with_query(&base, &array_merge(query, autoplay))
     };
     (playing, Some(reduced))
-}
-
-/// `$array[ $name ] = $value`: replaced where the key is, else added.
-fn put(array: &mut Vec<(Key, Value)>, name: &str, value: Value) {
-    let key = Key::String(name.as_bytes().to_vec());
-    match array.iter_mut().find(|(k, _)| *k == key) {
-        Some((_, old)) => *old = value,
-        None => array.push((key, value)),
-    }
 }
 
 /// `http_build_query( $data )`: names and values URL encoded, nested arrays

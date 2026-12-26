@@ -1763,6 +1763,79 @@ fn resource_hints_follow_the_filter() {
     );
 }
 
+/// Without a filter the hosts alone are hinted at, for `dns-prefetch`.
+#[test]
+fn the_hosts_are_hinted_at_without_a_filter() {
+    let hosts = [b"far.test".to_vec(), b"cdn.test".to_vec()];
+    let html = hints::resource_hints(&hosts, ("wp_head", 2));
+    assert_eq!(
+        String::from_utf8(html).unwrap(),
+        "<link rel='dns-prefetch' href='//far.test' />\n\
+         <link rel='dns-prefetch' href='//cdn.test' />\n"
+    );
+}
+
+/// The first of two entries for one address is kept, unless they only share
+/// a host, where the later attributes take the first's place; `rel` is
+/// always core's, and a value that is no scalar is left out.
+#[test]
+fn a_repeated_hint_keeps_one_link() {
+    let text = |t: &str| Value::String(t.as_bytes().to_vec());
+    let key = |t: &str| hyscribe_phpser::Key::String(t.as_bytes().to_vec());
+    let style = |href: &str, kind: &str| {
+        Value::Array(vec![
+            (key("rel"), text("stylesheet")),
+            (key("href"), text(href)),
+            (key("type"), text(kind)),
+            (key("as"), Value::Array(Vec::new())),
+            (key("pr"), Value::Null),
+        ])
+    };
+    let urls = [
+        style("https://cdn.test/a.css", "first"),
+        text("https://font.test/f.woff2"),
+        style("https://cdn.test/a.css", "again"),
+        style("https://cdn.test/b.css", "other"),
+    ];
+    let answer = Value::Array(
+        (0..)
+            .map(hyscribe_phpser::Key::Int)
+            .zip(urls)
+            .collect::<Vec<_>>(),
+    );
+    let (html, _) = hyscribe_testkit::hooks::recorded(&[("wp_resource_hints", answer)], || {
+        String::from_utf8(hints::resource_hints(&[], ("wp_head", 2))).unwrap()
+    });
+    let lines: Vec<&str> = html.lines().collect();
+    assert_eq!(
+        lines[..7],
+        [
+            "<link rel='dns-prefetch' href='//cdn.test' type='other' />",
+            "<link rel='dns-prefetch' href='//font.test' />",
+            "<link rel='preconnect' href='https://cdn.test' type='other' />",
+            "<link rel='preconnect' href='https://font.test' />",
+            "<link rel='prefetch' href='https://cdn.test/a.css' type='first' />",
+            "<link rel='prefetch' href='https://font.test/f.woff2' />",
+            "<link rel='prefetch' href='https://cdn.test/b.css' type='other' />",
+        ]
+    );
+}
+
+/// Each other site once, in the order first met; the site's own host and
+/// addresses without a host are not hinted at.
+#[test]
+fn unique_hosts_leave_the_site_out() {
+    let sources = [
+        "https://cdn.test/a.js",
+        "http://s.test/wp-includes/b.js",
+        "/wp-includes/c.js",
+        "//font.test/f.css",
+        "http://cdn.test/d.css",
+    ];
+    let hosts = hints::unique_hosts(sources.into_iter(), b"http://s.test/blog");
+    assert_eq!(hosts, [b"cdn.test".to_vec(), b"font.test".to_vec()]);
+}
+
 /// A site with one Additional CSS post, and with its home on HTTPS and a
 /// migration required when the second field is set.
 struct Styled(Vec<u8>, bool);

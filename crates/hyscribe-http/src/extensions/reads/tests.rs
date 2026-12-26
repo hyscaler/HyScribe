@@ -71,6 +71,9 @@ async fn arguments_not_ported_are_not_served() {
         ("get_the_author_meta", "[\"display_name\", 0]"),
         ("get_the_author_meta", "[\"user_email\", 1]"),
         ("get_the_author_meta", "[\"email\", 1]"),
+        ("the_author_meta", "[\"email\", 1]"),
+        ("the_author_meta", "[\"user_pass\", 1]"),
+        ("the_author_meta", "[\"display_name\", 0]"),
         ("get_the_author_meta", "[\"user_description\", 1]"),
         ("get_the_author_meta", "[\"description\", 0]"),
         ("get_user_meta", "[1, \"description\"]"),
@@ -295,6 +298,12 @@ async fn users_are_read_when_public_on_the_site() {
     assert_eq!(note(&private, 999), "\"\"");
     let login = told(&private, "get_the_author_meta", "[\"user_login\", 802]");
     assert_eq!(login, Ok("\"\"".into()));
+    let printed = |user: u64| {
+        let args = format!("[\"nicename\", {user}]");
+        told(&private, "the_author_meta", &args).unwrap()
+    };
+    assert_eq!(printed(801), "\"writer-one\"");
+    assert_eq!(printed(802), "\"\"");
     // When a user registered is told of a public user only.
     let since = |theme: &Theme, field: &str, user: u64| {
         let args = format!("[\"{field}\", {user}]");

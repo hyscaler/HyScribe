@@ -1,0 +1,15 @@
+# Views and saves of the widget reference/plugins/hyscribe-test registers, with
+# the columns of saves.list.
+own-view	own-none	administrator	widgets.php?message=0	-	-	-
+own-view-placed	own	administrator	widgets.php?message=0	-	-	-
+own-edit	own	administrator	widgets.php?editwidget=ext_widget-2&sidebar=sidebar-1&key=1	-	-	-
+own-add-new	own	administrator	widgets.php?editwidget=ext_widget-3&addnew=1&num=3&base=ext_widget	-	-	-
+own-form-new	own-none	administrator	widgets.php	widget-id=ext_widget-2&id_base=ext_widget&multi_number=2&sidebar=sidebar-1&sidebar-1_position=1&widget-ext_widget%5B__i__%5D%5Btitle%5D=%3Cb%3EHi%3C%2Fb%3E+%22there%22+it%27s+%5C+me&savewidget=Save+Widget	save-delete-widget-ext_widget-2	_wpnonce
+own-form-save	own	administrator	widgets.php	widget-id=ext_widget-2&id_base=ext_widget&multi_number=2&sidebar=sidebar-1&sidebar-1_position=1&widget-ext_widget%5B2%5D%5Btitle%5D=%3Cb%3EHi%3C%2Fb%3E+%22there%22+it%27s+%5C+me&savewidget=Save+Widget	save-delete-widget-ext_widget-2	_wpnonce
+own-form-refused	own	administrator	widgets.php	widget-id=ext_widget-2&id_base=ext_widget&multi_number=2&sidebar=sidebar-1&sidebar-1_position=2&widget-ext_widget%5B2%5D%5Btitle%5D=refuse&savewidget=Save+Widget	save-delete-widget-ext_widget-2	_wpnonce
+own-form-remove	own	administrator	widgets.php	widget-id=ext_widget-2&id_base=ext_widget&multi_number=2&sidebar=sidebar-1&widget-ext_widget%5B2%5D%5Btitle%5D=x&removewidget=Delete	save-delete-widget-ext_widget-2	_wpnonce
+own-add	own	administrator	admin-ajax.php	action=save-widget&widget-id=ext_widget-__i__&id_base=ext_widget&widget-width=250&widget-height=200&widget_number=2&multi_number=3&add_new=multi&sidebar=sidebar-1&widget-ext_widget%5B__i__%5D%5Btitle%5D=	save-sidebar-widgets	savewidgets
+own-save	own	administrator	admin-ajax.php	action=save-widget&widget-id=ext_widget-2&id_base=ext_widget&widget-width=250&widget-height=200&widget_number=2&multi_number=&add_new=&sidebar=sidebar-1&widget-ext_widget%5B2%5D%5Btitle%5D=%3Cb%3EHi%3C%2Fb%3E+%22there%22+it%27s+%5C+me	save-sidebar-widgets	savewidgets
+own-refused	own	administrator	admin-ajax.php	action=save-widget&widget-id=ext_widget-2&id_base=ext_widget&widget-width=250&widget-height=200&widget_number=2&multi_number=&add_new=&sidebar=sidebar-1&widget-ext_widget%5B2%5D%5Btitle%5D=refuse	save-sidebar-widgets	savewidgets
+own-no-fields	own	administrator	admin-ajax.php	action=save-widget&widget-id=ext_widget-2&id_base=ext_widget&widget-width=250&widget-height=200&widget_number=2&multi_number=&add_new=&sidebar=sidebar-1&x=1	save-sidebar-widgets	savewidgets
+own-delete	own	administrator	admin-ajax.php	action=save-widget&widget-id=ext_widget-2&id_base=ext_widget&widget-width=250&widget-height=200&widget_number=2&multi_number=&add_new=&sidebar=sidebar-1&delete_widget=1	save-sidebar-widgets	savewidgets

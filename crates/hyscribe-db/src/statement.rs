@@ -517,6 +517,13 @@ fn failed((why, _): (Unanswered, u16)) -> DbError {
     })
 }
 
+fn count(row: Option<&Record>) -> Result<u64, DbError> {
+    let row = row
+        .ok_or(sqlx::Error::RowNotFound)
+        .map_err(crate::db_error)?;
+    crate::integer(row, "found").map_err(crate::db_error)
+}
+
 impl Db {
     /// [`Db::posts`] for an extension's query, which stops past `deadline`
     /// with an error: the server's time limit and a watchdog end it, and its
@@ -551,10 +558,7 @@ impl Db {
             .timed(vec![count_sql(query, None)], left(deadline)?)
             .await?;
         let row = answers.into_iter().flatten().next();
-        let row = row
-            .ok_or(sqlx::Error::RowNotFound)
-            .map_err(crate::db_error)?;
-        crate::integer(&row, "found").map_err(crate::db_error)
+        count(row.as_ref())
     }
 
     async fn posts_selected(&self, sql: Sql, deadline: Instant) -> Result<Vec<Post>, DbError> {
@@ -595,9 +599,7 @@ impl Write<'_> {
         let answers = self
             .timed_selection(count_sql(query, None), deadline)
             .await?;
-        let row = answers.first().ok_or(sqlx::Error::RowNotFound);
-        let row = row.map_err(crate::db_error)?;
-        crate::integer(row, "found").map_err(crate::db_error)
+        count(answers.first())
     }
 
     async fn posts_selected(&mut self, sql: Sql, deadline: Instant) -> Result<Vec<Post>, DbError> {

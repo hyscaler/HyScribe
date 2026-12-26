@@ -1,0 +1,1 @@
+<link rel="alternate" type="application/json+oembed" href="https://pages.example/json">ÿ{"type":"video","version":"1.0","title":"arrays","html":"<iframe width=\"500\" height=\"281\" src=\"https://player.example.test/e?a[]=1&amp;a[]=2&amp;b[x]=y&amp;c.d=1&amp;e f=2\" frameborder=\"0\" allowfullscreen></iframe>"}

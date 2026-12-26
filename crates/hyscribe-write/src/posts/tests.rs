@@ -3156,7 +3156,7 @@ async fn cache_loads_end_with_the_database_error() {
     )
     .await;
     crate::tests::fails_at_each_step(draft, async |w, id| {
-        watched(Box::pin(async { wp_publish_post(w, &ctx, id).await })).await
+        watched(Box::pin(async { wp_publish_post(w, &ctx, id, None).await })).await
     })
     .await;
     // The post is not in the cache when it is trashed, as in a request of its own.

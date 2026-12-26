@@ -964,7 +964,7 @@ fn a_hook_an_update_added_is_left_out_until_approved() {
     let wait = |hooks: &[&str]| {
         let lines = hooks
             .iter()
-            .map(|hook| format!("pending hooks.added:{hook}\n"));
+            .map(|hook| format!("pending hooks.added-{hook}\n"));
         std::fs::write(&record, decided.clone() + &lines.collect::<String>()).unwrap();
     };
     let active = files(&[FILE]);
@@ -973,13 +973,16 @@ fn a_hook_an_update_added_is_left_out_until_approved() {
         assert_eq!(reports, Vec::new());
         request.unwrap().attached("the_content")
     };
-    wait(&["the_content"]);
+    wait(&["filter:the_content"]);
     assert!(!heard());
     // The guest's `init` checks what scheduling this event answers it, so no
     // request runs while its hook waits.
-    wait(&["ext_event", "the_content"]);
+    wait(&["action:ext_event", "filter:the_content"]);
     assert!(!runtime.cron_hooks(&active).answers("ext_event"));
-    let approve = ["hooks.added:ext_event", "hooks.added:the_content"];
+    let approve = [
+        "hooks.added-action:ext_event",
+        "hooks.added-filter:the_content",
+    ];
     let approve = approve.map(str::to_owned).into();
     let asked = decisions::Asked {
         approve: &approve,

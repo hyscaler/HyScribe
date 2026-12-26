@@ -315,7 +315,7 @@ fn a_decision_is_recorded_and_kept() {
     let none = BTreeSet::new();
     let approve = set(&["hooks", "capabilities.mail"]);
     let refuse = set(&["http.hosts:api.test"]);
-    let sha = manifest_sha256(&found(plugins)).unwrap();
+    let sha = found(plugins).sha256;
     assert_eq!(sha, signature::sha256(MANIFEST.as_bytes()));
     let written = decide(plugins, "hyscribe-test", asked(&approve, &refuse)).unwrap();
     assert_eq!(
@@ -438,17 +438,6 @@ fn a_decision_is_refused_and_changes_nothing() {
         decide(plugins, "hyscribe-test", asked(&set(&["hooks"]), &none))
             .unwrap_err()
             .starts_with("cannot write")
-    );
-    fs::remove_file(dir.path().join("hyscribe-test").join(manifest::FILE)).unwrap();
-    assert_eq!(
-        manifest_sha256(&Installed {
-            manifest: Manifest::parse(MANIFEST.as_bytes()).unwrap(),
-            folder: dir.path().join("hyscribe-test"),
-            approved: false,
-            disabled: false,
-        })
-        .map_err(|why| why.contains(manifest::FILE)),
-        Err(true)
     );
 }
 
@@ -970,7 +959,9 @@ fn put(folder: &Path, kind: &str, sdk: &str, actions: &str, more: &str) -> Manif
     Manifest::parse(text.as_bytes()).unwrap()
 }
 
-const FOOTER: &str = "hooks.added:wp_footer";
+const FOOTER: &str = "hooks.added-action:wp_footer";
+const FOOTER_FILTER: &str = "hooks.added-filter:wp_footer";
+const HEAD_FILTER: &str = "hooks.added-filter:wp_head";
 const TAG: &str = "hooks.added-shortcode:shop";
 
 /// The hooks and shortcodes an update adds to an approved plugin wait, each
@@ -993,7 +984,7 @@ fn the_hooks_an_update_adds_wait_for_approval() {
     };
     let first = put(&folder, "plugin", "0.10", "'wp_head'", "");
     decide(dir.path(), "hyscribe-test", asked(&set(&["hooks"]), &none)).unwrap();
-    // `wp_head`, approved as an action, is not asked again as a filter.
+    // `wp_head`, approved as an action, is asked for as a filter.
     let more = "filters = ['wp_head', 'wp_footer']\nshortcodes = ['shop']\n";
     let second = update(&first, "'wp_head', 'wp_footer'", more);
     let (now, _) = states(&found(dir.path()));
@@ -1002,10 +993,12 @@ fn the_hooks_an_update_adds_wait_for_approval() {
         BTreeMap::from([
             ("hooks".to_owned(), State::Approved),
             (FOOTER.to_owned(), State::Pending),
+            (FOOTER_FILTER.to_owned(), State::Pending),
+            (HEAD_FILTER.to_owned(), State::Pending),
             (TAG.to_owned(), State::Pending),
         ])
     );
-    assert!(runs("wp_head", true) && runs("wp_head", false));
+    assert!(runs("wp_head", true) && !runs("wp_head", false));
     assert!(!runs("wp_footer", true) && !runs("wp_footer", false));
     let shop = || {
         let granted = effective(&found(dir.path())).unwrap().unwrap().0;
@@ -1017,28 +1010,31 @@ fn the_hooks_an_update_adds_wait_for_approval() {
         decide(
             dir.path(),
             "hyscribe-test",
-            asked(&set(&["hooks.added:wp_head"]), &none)
+            asked(&set(&["hooks.added-action:wp_head"]), &none)
         ),
-        Err("hooks.added:wp_head is not a permission hyscribe-test asks for".into())
+        Err("hooks.added-action:wp_head is not a permission hyscribe-test asks for".into())
     );
     // Deciding another item leaves them waiting, the same version too.
     decide(dir.path(), "hyscribe-test", asked(&set(&["hooks"]), &none)).unwrap();
     assert_eq!(states(&found(dir.path())).0, now);
     carry(&folder, Some(&second), &second).unwrap();
     assert_eq!(states(&found(dir.path())).0, now);
-    decide(
-        dir.path(),
-        "hyscribe-test",
-        asked(&set(&[FOOTER]), &set(&[TAG])),
-    )
-    .unwrap();
-    assert!(runs("wp_footer", true) && runs("wp_footer", false) && !shop());
+    let (action, others) = (set(&[FOOTER]), set(&[TAG, HEAD_FILTER]));
+    decide(dir.path(), "hyscribe-test", asked(&action, &others)).unwrap();
+    // One approved as an action is no filter, nor the other way about.
+    assert!(runs("wp_footer", true) && !runs("wp_footer", false) && !shop());
+    let filter = set(&[FOOTER_FILTER]);
+    decide(dir.path(), "hyscribe-test", asked(&filter, &none)).unwrap();
+    assert!(runs("wp_footer", true) && runs("wp_footer", false));
+    assert!(runs("wp_head", true) && !runs("wp_head", false));
     // Decided, they are not asked again.
     let third = update(&second, "'wp_head', 'wp_footer', 'wp_loaded'", more);
     let (now, _) = states(&found(dir.path()));
     assert_eq!(now[FOOTER], State::Approved);
+    assert_eq!(now[FOOTER_FILTER], State::Approved);
+    assert_eq!(now[HEAD_FILTER], State::Refused);
     assert_eq!(now[TAG], State::Refused);
-    assert_eq!(now["hooks.added:wp_loaded"], State::Pending);
+    assert_eq!(now["hooks.added-action:wp_loaded"], State::Pending);
     assert!(runs("wp_footer", true) && !shop());
     // A downgrade forgets what it lacks, so the next update asks again.
     let back = update(&third, "'wp_head'", "");
@@ -1052,6 +1048,28 @@ fn the_hooks_an_update_adds_wait_for_approval() {
     decide(dir.path(), "hyscribe-test", asked(&set(&[FOOTER]), &none)).unwrap();
     decide(dir.path(), "hyscribe-test", asked(&none, &set(&["hooks"]))).unwrap();
     assert!(!runs("wp_footer", true) && !runs("wp_head", true));
+}
+
+/// A new HyScribe asks nothing by itself: an installed version whose hooks
+/// were approved, one name's action and filter too, has nothing pending, nor
+/// has the same version installed again.
+#[test]
+fn an_installed_version_s_hooks_are_not_asked_again() {
+    let (dir, folder) = plugin("");
+    let more = "filters = ['wp_head']\nshortcodes = ['wp_head']\n";
+    let manifest = put(&folder, "plugin", "0.10", "'wp_head'", more);
+    let hooks = set(&["hooks"]);
+    let none = BTreeSet::new();
+    decide(dir.path(), "hyscribe-test", asked(&hooks, &none)).unwrap();
+    let record = fs::read(folder.join(FILE)).unwrap();
+    let all = BTreeMap::from([("hooks".to_owned(), State::Approved)]);
+    assert_eq!(states(&found(dir.path())).0, all);
+    carry(&folder, Some(&manifest), &manifest).unwrap();
+    assert_eq!(fs::read(folder.join(FILE)).unwrap(), record);
+    // One approved whole by an earlier HyScribe, the same.
+    fs::remove_file(folder.join(FILE)).unwrap();
+    fs::copy(folder.join(manifest::FILE), folder.join(APPROVED)).unwrap();
+    assert_eq!(states(&found(dir.path())).0, all);
 }
 
 /// Where no hook was approved, or all are asked for again, the one
@@ -1074,17 +1092,22 @@ fn hooks_not_approved_are_decided_with_what_an_update_adds() {
     requiring.requires = set(&["hooks"]);
     assert_eq!(added_hooks(&approved, Some(&old), &requiring), none);
     // With no old version known, each is asked.
-    let every = set(&[FOOTER, "hooks.added:wp_head"]);
+    let every = set(&[FOOTER, "hooks.added-action:wp_head"]);
     assert_eq!(added_hooks(&approved, None, &new), every);
     // Approved while sensitive, a hook is not asked again; refused, it is.
     let sensitive = hooked("'wp_head'", "sensitive = ['login_head']\n");
     let mut plain = sensitive.clone();
     plain.grants.sensitive.clear();
     plain.grants.actions.insert("login_head".into());
-    let head = set(&["hooks.added:login_head"]);
+    let head = set(&["hooks.added-action:login_head"]);
     assert_eq!(added_hooks(&approved, Some(&sensitive), &plain), head);
     let both = set(&["hooks", "hooks.sensitive:login_head"]);
     assert_eq!(added_hooks(&both, Some(&sensitive), &plain), none);
+    // A shortcode of that name is another thing, which was not approved.
+    let mut tagged = sensitive.clone();
+    tagged.grants.shortcodes.insert("login_head".into());
+    let tag = set(&["hooks.added-shortcode:login_head"]);
+    assert_eq!(added_hooks(&both, Some(&sensitive), &tagged), tag);
 }
 
 /// A whole approval counts every hook of the plugin's installed version as
@@ -1184,16 +1207,17 @@ fn an_added_hook_waits_in_the_file() {
     let mut decisions = decisions();
     decisions.undecided = set(&[FOOTER, TAG]);
     let text = decisions.text();
-    let lines = format!("pending {TAG}\npending {FOOTER}\n");
+    let lines = format!("pending {FOOTER}\npending {TAG}\n");
     assert!(text.ends_with(&lines), "{text}");
     assert_eq!(Decisions::parse(text.as_bytes()), Some(decisions));
     for bad in [
         format!("{text}pending {TAG}\n"),
         format!("{text}pending hooks\n"),
         format!("{text}pending capabilities.options:ext\n"),
-        format!("{text}pending hooks.added:\n"),
-        format!("{text}pending hooks.added\n"),
-        format!("{text}pending hooks.added:x y\n"),
+        format!("{text}pending hooks.added-action:\n"),
+        format!("{text}pending hooks.added-action\n"),
+        format!("{text}pending hooks.added-action:x y\n"),
+        format!("{text}pending hooks.added:wp_footer\n"),
         text.replace(&lines, &format!("approve {FOOTER} 1 0\npending {FOOTER}\n")),
     ] {
         assert_eq!(Decisions::parse(bad.as_bytes()), None, "{bad}");
@@ -1205,7 +1229,9 @@ fn an_added_hook_waits_in_the_file() {
 fn decisions_larger_than_is_read_are_not_written() {
     let dir = tempfile::tempdir().unwrap();
     let mut decisions = decisions();
-    decisions.undecided = (0..1000).map(|n| format!("hooks.added:{n:0>64}")).collect();
+    decisions.undecided = (0..1000)
+        .map(|n| format!("hooks.added-action:{n:0>64}"))
+        .collect();
     let error = decisions.write(dir.path()).unwrap_err();
     assert_eq!(
         error.to_string(),
@@ -1215,9 +1241,9 @@ fn decisions_larger_than_is_read_are_not_written() {
     // The longest that is read is written.
     decisions.undecided.clear();
     let left = MAX_BYTES as usize - decisions.text().len();
-    let line = "pending hooks.added:".len() + 1;
+    let line = "pending hooks.added-action:".len() + 1;
     let (count, last) = (left / 200, left % 200);
-    let name = |n: usize, length: usize| format!("hooks.added:{n:0>0$}", length - line);
+    let name = |n: usize, length: usize| format!("hooks.added-action:{n:0>0$}", length - line);
     decisions.undecided = (1..count).map(|n| name(n, 200)).collect();
     decisions.undecided.insert(name(count, 200 - 20));
     decisions.undecided.insert(name(count + 1, last + 20));

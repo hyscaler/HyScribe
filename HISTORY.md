@@ -10,11 +10,20 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `redirect_post_location`, `preview_post_link`, `page_attributes_dropdown_pages_args`, `wp_link_query_args` and the revisions filters are sensitive hooks, approved apart: a redirect stays on the site, and no answer lists a post the person could not already see there
 - A restored revision of an extension's post type runs `wp_insert_post_data`, with a test of it
 - Recorded from PHP: 110 more cases of `reference/classic-editor/golden.sh`
+## 2026-12-27: An extension ends with its page, and approvals with what was shown
+
+- An extension stops with the page it runs for: once the page's time is up it reads and writes nothing more, and its open transaction rolls back. No fault is counted
+- A theme's first activation, and the permissions decided on the command line, cover exactly the manifest that was shown
+- An update's added actions and filters are approved apart, and a shortcode is never covered by a hook of its name. When earlier decisions no longer read, the Permissions screen says what approving the hooks covers
+- Theme mods are not kept from a failed read, and a query's first reads end with the request
+- A feed that failed is asked for once a page, and a page makes at most 50 outbound fetches
+
 ## 2026-12-26: What a request may hand to an extension
 
 - The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file to 4 MiB (docs/EXTENSIONS.md)
 - A callback of a sensitive hook, `preprocess_comment` and `pre_comment_approved` among them, is called also when a text it is handed holds bytes that are not UTF-8: it is handed the text without them
 - The sketch of a form check in docs/EXTENSIONS.md treats a form that cannot be read as a missing answer, and refuses it
+
 ## 2026-12-26: One click unsubscribe for a plugin's mail
 
 - Fixed: a plugin's message lost its `List-Unsubscribe` and `List-Unsubscribe-Post` headers, so mail apps showed no unsubscribe button. Both now reach the relay, from `mail::send` and from a `wp_mail` filter on a plugin's message ([ADR 0016](docs/adr/0016-mail-transport.md), amendment, Proposed)
@@ -35,6 +44,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A classic theme may call `post_password_required`, `get_the_password_form`, `has_block`, `wp_get_attachment_caption`, `wp_get_post_parent_id`, `wp_get_attachment_metadata`, `get_query_var( 'order' )`, `get_the_archive_title`, `get_the_archive_description`, `wptexturize`, `make_clickable`, `wp_kses`, `wp_is_json_request` and `$is_IE`. A page asked for as JSON or by Internet Explorer is never a shared copy. `add_editor_style()` takes a file named from `./`
 - A plugin's page template runs the main query's loop and prints its paging, a password form, a post's comments and the comment form, and the theme's sidebar (SDK 0.10). Comments need the new permission `[comments] display`
 - The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
+
+## 2026-12-26: The order of a Customizer setting's own checks
+
 ## 2026-12-26: The order of a Customizer setting's own checks, and a query's time
 
 - Fixed: an extension's query is timed from its own statements, so a busy site no longer answers 500 for a query that had not run
@@ -66,6 +78,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Embeds, `[embed]` and `[caption]` attributes, "Read more" blocks, images, iframes and bare `www.` addresses are found in a time that grows with the length of the post, with the same output as before. Adding many classes to one tag does too
 - Limits PHP does not have: a URL over 8,190 bytes is not matched with the oEmbed providers, `data-wp-each` templates run at most 64 deep, and the HTML processor stops a document of thousands of open elements with as many closing tags of none
 - A category named several times in one address is asked for once, and the calendar shows a month for any number given as a month or year
+
 ## 2026-12-26: The REST API's saves end with their after hooks
 
 - A save through the REST API fires `wp_after_insert_post` once the terms, the featured image, the template and the meta are written, as WordPress's controllers do, so a callback finds the whole post. A create fired it too early, and so did an update without meta, whose revision was made then too. A media upload and a media update, which never fired it, now do
@@ -119,6 +132,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Extensions change posts of other types
 
 - [ADR 0036](docs/adr/0036-posts-of-other-types.md) (proposed) gains two permissions of SDK 0.10, each approved by name and apart from copying: `[capabilities] change_posts` updates, trashes, restores and deletes posts of a type for the person using the extension, and `[taxonomies] assign` gives a post the terms of another extension's taxonomies. A post that person may not edit answers as one that is not there. Checked against PHP for each role
+
 ## 2026-12-26: Page lists, avatars and archives by their arguments, and the preview flag, for classic themes
 
 - `wp_list_pages()` and `wp_page_menu()` take every argument that picks and sorts published pages: `child_of`, `parent`, `include`, `exclude` as a list or an array, `exclude_tree`, `authors` by ID, `number`, `offset`, `sort_column` and `sort_order`. A walker, meta keys, another post type or status and an author by login are not served
@@ -128,6 +142,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A list of pages, categories or menu items with none at the top starts from the first one whose parent is not listed, as WordPress 7.2 does, where it started from the first
 - `is_customize_preview()` is true in the Customizer's preview and nowhere else
 - The word counter of the media edit screen leaves out the extensions' shortcodes too, as the media library does
+
 ## 2026-12-26: The classic editor for the post types of extensions
 
 - `post-new` and `post?action=edit` of a post type an extension registers without the block editor (not in REST, no `editor`, or turned off by `use_block_editor_for_post_type`), as a shop's products are, open in WordPress's classic editor: the title and permalink, TinyMCE and Quicktags, the publish box, taxonomies, featured image, author, slug, excerpt, trackbacks, discussion, comments, custom fields, page attributes and revisions as the type supports them, and the extension's meta boxes in core's order
@@ -149,6 +164,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `docs/extensions/rust/first-plugin.md` builds one plugin from the manifest to a signed package, with a plain and a sensitive hook, settings, an admin page, a REST route, a post type, a table and a scheduled job. Tests build and load its plugin and check the guide's code against it
 - `docs/extensions/permissions.md` lists the permission each SDK call needs. `scripts/sdk-permissions.py` writes it from the source, and CI fails when it is out of date
 - Claims that were wrong are corrected, among them two-factor login, an audit log, HSTS and login cookies shared with PHP WordPress, which HyScribe does not have, and files read from the old `wp-content/themes`, which it does not read
+
 ## 2026-12-25: Bounds on what an extension makes the host hold
 
 - An extension's `SELECT`, `UPDATE` or `DELETE` names at most 61 tables, which is all MySQL and MariaDB join: thousands of them with hundreds of conditions kept the one checker thread busy for minutes, and every extension's database calls waited for it
@@ -157,6 +173,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - What a call leaves with the host is bounded: a chain of a hook's callbacks is kept once a call, an option or transient `init` reads is kept once, a request keeps 256 errors of extensions, cut at 4 KiB, and an extension's calls about scripts and styles come to at most 2 MiB a request
 - `add_query_arg()` and `remove_query_arg()` take at most 256 keys and an address of 8 KiB
 - A list of users asked for with a very long `include`, `exclude` or list of roles is refused at once: each entry was compared to every one before it, so one call held a thread for minutes
+
 ## 2026-12-25: The post types and taxonomies of extensions in the editor and the REST API
 
 - The block editor opens for a post type an extension registers with `show_in_rest`, on `post-new` and `post?action=edit`, with the type's own labels, panels, views and capabilities as PHP gives them; a new post starts as an auto-draft
@@ -479,6 +496,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A core option stored with autoload off, no or auto-off (by an import tool, a plugin or SQL) read as empty on the front end, so a static front page showed the latest posts. The statement that loads the autoloaded options now also takes the rows named by `READ_WHEN_OFF` and the `widget_` and `theme_mods_` prefixes: no further query on a page view, the same cache and invalidation as before, and no unrelated off row in memory (with 20,000 such rows the statement reads 296 rows against 117 and answers the same 117). Options read under a name made at run time (`{taxonomy}_children`) are read by name when not loaded.
 - `reference/pages/golden.sh autoload-off` records PHP's pages over such rows; writes keep the flag of an off or no row as `update_option()` does, and a test checks it.
+
 ## 2026-12-25: v0.2.10
 
 - Security release: v0.2.9 with the fix below and nothing else. Releases since v0.2.0 are affected where an active plugin registers REST routes, as HyScribe Contact Forms does

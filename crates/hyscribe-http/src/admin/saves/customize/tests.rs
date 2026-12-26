@@ -1066,7 +1066,13 @@ async fn a_theme_s_other_settings_are_left_out() {
     let _saves = SAVES.lock().await;
     let rig = Rig::new("").await;
     let running = rig.site.running.as_ref().unwrap();
-    for (id, kind) in [("meta_x", "user_meta"), ("bracket[1]", "theme_mod")] {
+    let before = stored(&rig.db, "theme_mods_hyscribe-theme").await;
+    for (id, kind) in [
+        ("meta_x", "user_meta"),
+        ("css_x", "custom_css"),
+        ("menu_x", "nav_menu"),
+        ("bracket[1]", "theme_mod"),
+    ] {
         let args = format!(r#"{{"type":"{kind}"}}"#);
         let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
         let added = running
@@ -1077,6 +1083,15 @@ async fn a_theme_s_other_settings_are_left_out() {
         let mut conn = connect(&rig.db).await;
         let sent = rig.send(&mut conn, 1, &publishing(71, &data, &[])).await;
         assert!(unported(sent), "{id}");
+        // Neither Additional CSS nor a mod is stored for it.
+        let posts = "SELECT COUNT(*) FROM wp_posts WHERE post_type = 'custom_css'";
+        let posts: i64 = sqlx::query_scalar(posts)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(posts, 0, "{id}");
+        let mods = stored(&rig.db, "theme_mods_hyscribe-theme").await;
+        assert_eq!(mods, before, "{id}");
     }
 }
 

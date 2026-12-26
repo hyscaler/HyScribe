@@ -245,7 +245,7 @@ fn alias(footer: bool) -> Arc<Item> {
 const MAX_DEPTH: usize = 512;
 
 /// The queue and printing state of `WP_Styles` or `WP_Scripts`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Dependencies {
     scripts: bool,
     /// Whether a script's tag goes through the `script_loader_tag` filter of
@@ -267,6 +267,7 @@ struct Dependencies {
 }
 
 /// A page's styles and scripts.
+#[derive(Clone)]
 pub struct Assets {
     styles: Dependencies,
     scripts: Dependencies,

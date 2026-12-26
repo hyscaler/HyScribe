@@ -537,6 +537,19 @@ struct Page {
     until: Instant,
 }
 
+impl Page {
+    /// What a call answers whose reads `failed`, as no value stands for one
+    /// that was not read: the page fails with it, except the request's own,
+    /// which only the call fails.
+    fn fails(&self, progress: &mut Progress, failed: DbError) -> String {
+        let why = failed.to_string();
+        if !self.request_only {
+            progress.error.get_or_insert(failed);
+        }
+        why
+    }
+}
+
 struct Progress {
     classic: Classic,
     /// The first database error a tag's reads met, which fails the page.
@@ -745,6 +758,15 @@ impl Theme {
     pub(super) fn page_expired(&self) -> bool {
         let page = lock(&self.0).page.clone();
         page.is_some_and(|page| !page.request_only && Instant::now() >= page.until)
+    }
+
+    /// When the request is no longer waited for: the page's time, else the
+    /// site's limit from now.
+    pub(super) fn waited_until(&self) -> Instant {
+        let page = lock(&self.0).page.clone();
+        page.map(|page| page.until)
+            .or_else(|| self.site().map(|site| site.deadline()))
+            .unwrap_or_else(|| Instant::now() + crate::DEFAULT_TIME_LIMIT)
     }
 
     /// The request's site, where one is read.
@@ -1128,6 +1150,10 @@ impl Theme {
         }
         let theme = (site.option("template"), site.option("stylesheet"));
         let read = Mods::read(reads, (&theme.0, &theme.1)).ok()?;
+        // A failed read looks like a theme with no mods.
+        if reads.met_error() {
+            return None;
+        }
         kept(&mut lock(&self.0), Some(read))
     }
 
@@ -1288,13 +1314,8 @@ impl Theme {
         let failed = reads.finish().err();
         let mut progress = lock(&page.progress);
         progress.classic = classic;
-        match failed {
-            // The request's own page fails nothing: the call fails instead.
-            Some(failed) if page.request_only => return Err(failed.to_string()),
-            Some(failed) => {
-                progress.error.get_or_insert(failed);
-            }
-            None => {}
+        if let Some(failed) = failed {
+            return Err(page.fails(&mut progress, failed));
         }
         answer.map_err(|Unserved| UNSERVED.to_string())
     }
@@ -1456,9 +1477,10 @@ impl Theme {
         };
         let failed = reads.finish().err();
         let mut progress = lock(&page.progress);
-        progress.error = progress.error.take().or(failed);
-        drop(progress);
-        Ok(Value::String(printed))
+        match failed {
+            Some(failed) => Err(page.fails(&mut progress, failed)),
+            None => Ok(Value::String(printed)),
+        }
     }
 
     /// [`Theme::register_asset`] of a file of another site, where the page
@@ -1796,16 +1818,19 @@ impl Theme {
         if let Some(viewer) = &viewer {
             urls.act_as(user, viewer.token.clone());
         }
-        let mut state = lock(&self.0);
-        let scripts = &mut state.scripts;
+        // Printed from a copy: a `script_loader_tag` callback may call back
+        // here. A script it enqueues is not printed.
+        let mut scripts = lock(&self.0).scripts.clone();
         scripts.filter_tags();
         scripts.set_current_user(user);
         scripts.scripts_done(printed);
-        if footer {
+        let tags = if footer {
             scripts.print_footer_scripts(&urls)
         } else {
             scripts.print_head_scripts(&urls)
-        }
+        };
+        lock(&self.0).scripts = scripts;
+        tags
     }
 
     /// Starts the queue of the block editor's canvas, which has what the
@@ -2475,7 +2500,8 @@ impl Theme {
     }
 
     /// Ends the page with what the theme `rendered`, its late styles moved
-    /// into its head; it fails with the first database error its tags met.
+    /// into its head; it fails with the first database error its tags met,
+    /// or once its time is up.
     pub(crate) fn end(
         &self,
         rendered: Result<Vec<u8>, hyscribe_ext::Fault>,
@@ -2484,7 +2510,10 @@ impl Theme {
         let Some(page) = page else {
             return rendered.map_err(Failed::Theme);
         };
-        if let Some(failed) = lock(&page.progress).error.take() {
+        let failed = lock(&page.progress).error.take();
+        // The theme's fault is the page's own end where its time is up.
+        let over = || (Instant::now() >= page.until).then(DbError::out_of_time);
+        if let Some(failed) = failed.or_else(over) {
             return Err(Failed::Database(failed));
         }
         let rendered = rendered.map_err(Failed::Theme)?;

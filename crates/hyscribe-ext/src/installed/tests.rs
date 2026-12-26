@@ -300,6 +300,7 @@ fn an_approval_needs_its_manifest() {
     let dir = tempfile::tempdir().unwrap();
     let installed = Installed {
         manifest: Manifest::parse(MANIFEST.as_bytes()).unwrap(),
+        sha256: signature::sha256(MANIFEST.as_bytes()),
         folder: dir.path().join("gone"),
         approved: false,
         disabled: false,
@@ -309,6 +310,16 @@ fn an_approval_needs_its_manifest() {
     fs::create_dir(installed.folder.join(APPROVED)).unwrap();
     fs::write(installed.folder.join(manifest::FILE), MANIFEST).unwrap();
     assert!(approve(&installed).is_err());
+    fs::remove_dir(installed.folder.join(APPROVED)).unwrap();
+    // Another manifest came in since this one was read: it is not approved.
+    let other = MANIFEST.replace("0.1.0", "0.2.0");
+    fs::write(installed.folder.join(manifest::FILE), other).unwrap();
+    assert!(!approve(&installed).unwrap());
+    assert!(!installed.folder.join(APPROVED).exists());
+    fs::write(installed.folder.join(manifest::FILE), MANIFEST).unwrap();
+    assert!(approve(&installed).unwrap());
+    let approved = fs::read_to_string(installed.folder.join(APPROVED)).unwrap();
+    assert_eq!(approved, MANIFEST);
 }
 
 /// A plugin named `id` as `install` leaves it: its folder, and its package
@@ -1182,7 +1193,7 @@ fn installs_a_theme_like_a_plugin() {
     assert!(folder.join(decisions::FILE).is_file() && folder.join(faults::FILE).is_file());
     let (states, _) = decisions::states(updated);
     assert_eq!(states["hooks"], decisions::State::Approved);
-    let extra = "hooks.added:wp_footer_extra";
+    let extra = "hooks.added-action:wp_footer_extra";
     assert_eq!(states[extra], decisions::State::Pending);
     // `--unsigned` says so in the origin, and takes the kept signature off.
     install_theme((&themes, &packages), &bytes, Vouch::Unsigned, &built_in).unwrap();

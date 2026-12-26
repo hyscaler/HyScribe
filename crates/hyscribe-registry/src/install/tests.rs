@@ -351,13 +351,16 @@ async fn an_update_names_the_hooks_it_adds() {
     let plugins = test.folder.path().join("plugins");
     approve_every(&installed::list(&plugins).remove(0));
     let updated = test.update(Update::All, allow).await.unwrap();
-    let said = "\nIt asks for 2 new permission(s), withheld until decided with `hyscribe plugin grants hyscribe-test` or on its Permissions screen:\n  hooks.added-shortcode:ext_new: Shortcodes an update added, ext_new\n  hooks.added:ext_added: Hooks an update added, ext_added\n";
+    let said = "\nIt asks for 3 new permission(s), withheld until decided with `hyscribe plugin grants hyscribe-test` or on its Permissions screen:\n  hooks.added-action:ext_added: Actions an update added, ext_added\n  hooks.added-filter:ext_added: Filters an update added, ext_added\n  hooks.added-shortcode:ext_new: Shortcodes an update added, ext_new\n";
     assert!(updated.ends_with(said), "{updated}");
     // It runs on without them.
     let found = installed::list(&plugins).remove(0);
     assert!(found.approved);
     let (states, _) = decisions::states(&found);
-    assert_eq!(states["hooks.added:ext_added"], decisions::State::Pending);
+    assert_eq!(
+        states["hooks.added-action:ext_added"],
+        decisions::State::Pending
+    );
 }
 
 #[tokio::test]

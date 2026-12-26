@@ -416,14 +416,6 @@ pub fn now() -> u64 {
     since.map_or(0, |since| since.as_secs())
 }
 
-/// The SHA-256 of `installed`'s manifest file as it stands.
-pub fn manifest_sha256(installed: &Installed) -> Result<String, String> {
-    let path = installed.folder.join(manifest::FILE);
-    let bytes = installed::read_at_most(&path, manifest::MAX_BYTES);
-    let bytes = bytes.map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(signature::sha256(&bytes))
-}
-
 /// Records decisions on the plugin `id` in `plugins`: each item asked must
 /// be one its manifest asks for, none both approved and refused, and no
 /// mandatory one refused. Items not named keep their decisions, those the
@@ -450,18 +442,17 @@ pub fn decide_pages(
     let installed = installed::read(folder, id, kind)
         .filter(|_| !link(&folder.join(id)))
         .ok_or_else(|| format!("{id} is not an installed {}", kind.word()))?;
-    manifest_sha256(&installed).and_then(|sha256| record(&installed, asked, pages, sha256))
+    record(&installed, asked, pages)
 }
 
-/// [`decide`] of `installed`, whose manifest's SHA-256 is `sha256`.
+/// [`decide`] of `installed`, as it stands under the lock.
 fn record(
     installed: &Installed,
     asked: Asked<'_>,
     pages: &BTreeMap<String, u64>,
-    sha256: String,
 ) -> Result<Decisions, String> {
     let id = &installed.manifest.id;
-    if asked.seen.is_some_and(|seen| seen != sha256) {
+    if asked.seen.is_some_and(|seen| seen != installed.sha256) {
         return Err(STALE.into());
     }
     let manifest = &installed.manifest;
@@ -520,7 +511,7 @@ fn record(
         package: (
             manifest.id.clone(),
             manifest.version.clone(),
-            sha256,
+            installed.sha256.clone(),
             manifest.replaces.clone().unwrap_or_default(),
         ),
         items: decided,
@@ -557,8 +548,8 @@ pub fn renewed(old: Option<&Manifest>, new: &Manifest) -> BTreeSet<String> {
 /// The hooks and shortcodes an update from `old` to `new` adds, each as the
 /// item the owner is asked to decide, when `approved` held the items they
 /// had approved: none where [`items::HOOKS`] is not approved or is
-/// [`renewed`], as deciding it covers them, nor one approved already while
-/// it was a sensitive hook.
+/// [`renewed`], as deciding it covers them, nor a hook approved already
+/// while it was sensitive.
 pub fn added_hooks(
     approved: &BTreeSet<String>,
     old: Option<&Manifest>,
@@ -570,8 +561,8 @@ pub fn added_hooks(
     let had = old.map(|old| items::hooks(&old.grants)).unwrap_or_default();
     let mut added = &items::hooks(&new.grants) - &had;
     added.retain(|item| {
-        let hook = item.split_once(':').map_or("", |(_, hook)| hook);
-        !approved.contains(&format!("hooks.sensitive:{hook}"))
+        let sensitive = items::hook_of(item).map(|hook| format!("hooks.sensitive:{hook}"));
+        sensitive.is_none_or(|sensitive| !approved.contains(&sensitive))
     });
     added
 }

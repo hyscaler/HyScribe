@@ -218,8 +218,21 @@ pub(crate) fn from_http(text: &[u8]) -> Vec<u8> {
 }
 
 /// `fetch_feed( $url )`: the feed's data tree, from the cache or fetched
-/// and cached, or the error SimplePie gives.
+/// and cached, or the error SimplePie gives. One that failed is not asked
+/// for again in the same page, where PHP waits for it each time.
 pub(crate) fn fetch_feed(site: &dyn Site, url: &[u8], now: i64) -> Result<Value, Vec<u8>> {
+    let fetches = site.fetches();
+    if let Some(why) = fetches.and_then(|fetches| fetches.failed(url)) {
+        return Err(why);
+    }
+    let feed = cached_or_fetched(site, url, now);
+    if let (Some(fetches), Err(why)) = (fetches, &feed) {
+        fetches.fail(url, why);
+    }
+    feed
+}
+
+fn cached_or_fetched(site: &dyn Site, url: &[u8], now: i64) -> Result<Value, Vec<u8>> {
     if url.is_empty() {
         return Ok(Value::Array(Vec::new()));
     }

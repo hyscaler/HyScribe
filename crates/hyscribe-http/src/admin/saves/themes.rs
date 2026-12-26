@@ -95,8 +95,9 @@ fn registered_sidebars(sidebars: Vec<Sidebar>) -> Value {
 
 /// `switch_theme()` of the theme `stylesheet` names, for a user who may
 /// switch themes and passed the nonce, then the Themes screen. An installed
-/// theme with nothing decided is approved whole once it is switched to, as
-/// the screen says; one with a permission undecided, whose decisions do
+/// theme with nothing decided is approved whole as it is switched to, as
+/// the screen says, by the hash of the manifest it showed; one shown with
+/// another manifest, one with a permission undecided, whose decisions do
 /// not read, or that does not run with those decided, is sent to its
 /// permissions screen instead (ADR 0032). Its faults are forgotten.
 pub(super) fn activate<'a>(
@@ -114,6 +115,10 @@ pub(super) fn activate<'a>(
         let Some(new) = known(themes, &wanted.unwrap_or_default()) else {
             return Err(Stop::Died(Answer::Denied(MISSING)));
         };
+        let permissions = || {
+            let to = format!("theme-permissions.php?theme={}&activate=1", new.slug);
+            Ok(Answer::Redirect(site.admin_url(&to)))
+        };
         let decided = new
             .installed
             .as_ref()
@@ -124,8 +129,7 @@ pub(super) fn activate<'a>(
                 || granted.is_err()
                 || states.values().any(|state| *state == State::Pending)
             {
-                let to = format!("theme-permissions.php?theme={}&activate=1", new.slug);
-                return Ok(Answer::Redirect(site.admin_url(&to)));
+                return permissions();
             }
         }
         let old = get_option(write, "stylesheet").await?.to_php_string();
@@ -141,11 +145,22 @@ pub(super) fn activate<'a>(
             (new.slug.as_str(), new.name.as_str()),
             (old.slug.as_str(), old.name.as_str()),
         );
+        // The approval is for the manifest the screen showed: another one,
+        // installed since, is shown before it is approved.
+        let shown = lookup(asked.get, "package").map(Value::to_php_string);
+        if let Some((theme, Ok(None))) = &decided {
+            let same = shown.is_some_and(|shown| shown == theme.sha256.as_bytes());
+            let approved =
+                same && installed::approve(theme).map_err(|_| Error::Refused(UNAPPROVED))?;
+            if !approved {
+                return permissions();
+            }
+        }
         switch_theme(write, names.0, &new.template, names.1, classic).await?;
         if let Some(((theme, granted), themes)) = decided.zip(themes) {
             let cleared = hyscribe_ext::faults::clear(&theme.folder).map_err(drop);
             let approved = cleared.and_then(|()| match granted {
-                Ok(None) => installed::approve(theme).map_err(drop),
+                Ok(None) => Ok(()),
                 // Written again, unchanged, they make a running site load
                 // it anew.
                 _ => {

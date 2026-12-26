@@ -472,7 +472,8 @@ async fn default_registered_post(
     post_type: &PostType,
 ) -> Result<u64> {
     let args = auto_draft(post_type.name());
-    let prepared = wp_insert_post_data(write, ctx, args, post_type).await?;
+    let mut prepared = wp_insert_post_data(write, ctx, args, post_type).await?;
+    prepared.filter(write);
     let (id, _) = wp_insert_registered_post(write, ctx, prepared, &[]).await?;
     schedule_auto_draft_delete(write, ctx).await?;
     Ok(id)

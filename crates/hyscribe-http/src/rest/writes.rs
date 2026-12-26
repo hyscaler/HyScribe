@@ -223,7 +223,7 @@ fn own_taxonomies(site: &Site) -> Vec<Registered> {
 }
 
 /// A type an extension registered with the statuses core gives any post.
-pub(super) fn taken(own: &hyscribe_ext::OwnType) -> Result<PostType, Error> {
+pub(crate) fn taken(own: &hyscribe_ext::OwnType) -> Result<PostType, Error> {
     crate::extensions::write_type(own).map(PostType::with_core_statuses)
 }
 

@@ -749,6 +749,29 @@ async fn insert_data_callbacks_change_what_edits_write() {
         )
         .await;
     }
+    let theme = ("twentytwentyfive", "Twenty Twenty-Five");
+    check(
+        "admin-own-new-data",
+        async |conn| {
+            own_posts(writer, conn, (&[], &[])).await?;
+            setup(writer, conn, async |w, ctx| {
+                hyscribe_write::posts::site_editor_view(w, ctx, theme).await
+            })
+            .await
+        },
+        async |conn, _| {
+            let own = crate::admin::saves::tests::types::registered();
+            let kind = own.iter().find(|own| own.name == "ext_ticket").unwrap();
+            let kind = crate::rest::writes::taken(kind).unwrap();
+            let view = setup(writer, conn, async |w, ctx| {
+                let new = hyscribe_write::posts::Edited::NewOf(&kind);
+                hyscribe_write::posts::block_editor_view(w, ctx, new, Some(theme)).await
+            });
+            let view = hyscribe_model::hooks::within(Some(marks()), view).await;
+            view.map(drop)
+        },
+    )
+    .await;
     check(
         "admin-own-post-inline-save-data",
         async |conn| own_posts(writer, conn, (&[(970, "ext_ticket", "publish")], &[])).await,

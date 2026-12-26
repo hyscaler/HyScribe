@@ -181,6 +181,11 @@ pub(super) fn filtered_kind(kind: Kind) -> bool {
 /// without what else a caller sent along with them.
 pub(super) fn postarr(args: &PostArgs) -> Value {
     let text = |text: &[u8]| Value::String(text.to_vec());
+    // `wp_parse_args()`'s default.
+    let status = match &args.status[..] {
+        "" => "draft",
+        status => status,
+    };
     let mut fields = vec![("ID", int(args.id))];
     if let Some(author) = args.author {
         fields.push(("post_author", int(author)));
@@ -192,7 +197,7 @@ pub(super) fn postarr(args: &PostArgs) -> Value {
         ("post_content_filtered", text(&args.content_filtered)),
         ("post_title", text(&args.title)),
         ("post_excerpt", text(&args.excerpt)),
-        ("post_status", text(args.status.as_bytes())),
+        ("post_status", text(status.as_bytes())),
         ("post_type", text(args.post_type.as_bytes())),
         ("comment_status", text(args.comment_status.as_bytes())),
         ("ping_status", text(args.ping_status.as_bytes())),

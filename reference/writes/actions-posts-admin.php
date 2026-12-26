@@ -573,6 +573,17 @@ return array(
 			)
 		),
 	),
+	// post-new.php of a ticket with a `wp_insert_post_data` callback.
+	'admin-own-new-data'           => array(
+		'setup'  => function () use ( $posts_admin_own, $editor_viewed ) {
+			$posts_admin_own( array() )();
+			$editor_viewed();
+		},
+		'action' => function () use ( $editor_new, $mark_insert_data ) {
+			$mark_insert_data();
+			$editor_new( 'ext_ticket' )();
+		},
+	),
 	'admin-own-inline-schedule'    => array(
 		'setup'  => $posts_admin_own( array( 970 => array( 'ext_ticket', 'publish' ) ) ),
 		'action' => fn() => $posts_admin_own_dated( 'publish', array( '2030', '02', '03' ) ),

@@ -453,7 +453,13 @@ fn prepared(
         // for every post.
         rendering.ask(Passwords::Asked);
     }
-    let hooked = edit && has("content.raw") && !text(post.content.clone()).is_empty();
+    // `rest_block_hooks_post_types`: the types whose content is hooked.
+    let content_like = matches!(
+        kind,
+        Kind::Post | Kind::Page | Kind::Block | Kind::Navigation
+    );
+    let hooked =
+        content_like && edit && has("content.raw") && !text(post.content.clone()).is_empty();
     let blocks = post.content.windows(8).any(|w| w == b"<!-- wp:");
     let theme = context.site.theme().slug().as_bytes();
     // `insert_hooked_blocks_into_rest_response()`: the raw content goes
@@ -558,12 +564,7 @@ fn prepared(
             text(format.unwrap_or_else(|| b"standard".to_vec())),
         );
     }
-    let registered = registered_meta(context, kind.name(), post.id);
-    let bare = registered.is_empty()
-        && (kind == Kind::Attachment || matches!(kind, Kind::Own(_)) && !footnotes(kind));
-    if has("meta") && bare {
-        put("meta", Value::Array(Vec::new()));
-    } else if has("meta") {
+    if has("meta") {
         // The `footnotes` meta is a string, as registered.
         let footnote = text(
             context
@@ -571,7 +572,7 @@ fn prepared(
                 .post_meta(post.id, "footnotes")
                 .unwrap_or_default(),
         );
-        let mut meta = registered;
+        let mut meta = registered_meta(context, kind.name(), post.id);
         if kind != Kind::Attachment && (!matches!(kind, Kind::Own(_)) || footnotes(kind)) {
             meta.push(("footnotes".into(), footnote));
         }

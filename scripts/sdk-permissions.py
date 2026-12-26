@@ -25,6 +25,7 @@ KEYS = {
     "block_template": "`[capabilities] block_templates`",
     "block_template_part": "`[capabilities] block_template_parts`",
     "client": "`[request] client`",
+    "comment_display": "`[comments] display`",
     "comment_status": "`[comments] status`",
     "comment_type": "`[comments] types`",
     "constant": "`[constants] read`",
@@ -106,6 +107,8 @@ TERMS = KEYS["read_taxonomy"]
 PROFILES = "`[users] profiles`"
 READS = {
     "WP_User_Query": "`[users] queries` and `profiles`",
+    "comment_form": KEYS["comment_display"],
+    "comments_template": KEYS["comment_display"],
     "count_user_posts": PROFILES,
     "get_author_posts_url": PROFILES,
     "get_avatar_url": PROFILES,
@@ -127,15 +130,19 @@ READS = {
     "get_terms": TERMS,
     "get_the_author_meta": PROFILES + ", `logins` for the sign in name, `[users] meta` for its own keys",
     "get_the_excerpt": POSTS,
+    "get_the_password_form": POSTS,
     "get_the_terms": TERMS,
     "get_user_by": PROFILES + ", `logins` by sign in name, `[database] personal` by email address",
     "get_user_meta": "`[users] meta`, or `profiles` for a profile's key",
     "get_users": PROFILES + ", and `queries` for users beyond the authors of published posts",
     "hmac_sha256_salt": KEYS["salt_hmac"],
     "is_taxonomy_hierarchical": TERMS,
+    "paginate_comments_links": KEYS["comment_display"],
     "taxonomy_exists": TERMS,
+    "the_author_meta": PROFILES + ", `logins` for the sign in name, `[users] meta` for its own keys",
     "the_title_attribute": POSTS,
     "user_can": KEYS["user_capabilities"],
+    "wp_list_comments": KEYS["comment_display"],
     "wp_get_current_user": "none for the ID and roles, `[users] profiles` and `logins` for the rest",
 }
 

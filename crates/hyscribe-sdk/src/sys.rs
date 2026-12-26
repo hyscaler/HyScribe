@@ -2303,11 +2303,19 @@ pub mod plugin_templates {
             ThemePartKind::Header => "header",
             ThemePartKind::Footer => "footer",
         };
+        part("plugin-templates.theme-part", kind, name)
+    }
+
+    pub fn get_sidebar(name: Option<&str>) -> Result<Vec<u8>, SdkError> {
+        part("plugin-templates.get-sidebar", "sidebar", name)
+    }
+
+    fn part(call: &'static str, kind: &str, name: Option<&str>) -> Result<Vec<u8>, SdkError> {
         let key = match name {
             Some(name) => format!("theme-part[{kind}-{name}]"),
             None => format!("theme-part[{kind}]"),
         };
-        live("plugin-templates.theme-part", |state| {
+        live(call, |state| {
             state.printed.get(&key).cloned().unwrap_or_default()
         })
     }

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hyscribe_ext::Answer;
+use hyscribe_render::site::Agent;
 
 use crate::uploads::download::{Served, download};
 use crate::{Site, redirect, rewrite};
@@ -21,6 +22,28 @@ pub(crate) fn query_vars(site: &Site) -> HashSet<String> {
         .flat_map(|running| running.request.query_vars())
         .chain(site.rewriter.type_query_vars().cloned())
         .collect()
+}
+
+/// `wp_is_json_request()` and `$is_IE` of a request's headers; the browser as
+/// `wp-includes/vars.php` tells it, in its order.
+pub(crate) fn agent(headers: &HeaderMap) -> Agent {
+    let agent = headers.get(header::USER_AGENT).map(HeaderValue::as_bytes);
+    let agent = String::from_utf8_lossy(agent.unwrap_or_default());
+    let has = |name: &str| agent.contains(name);
+    let lower = agent.to_ascii_lowercase();
+    let other = ["Lynx", "Edg", "Opera", "OPR/"].into_iter().any(has);
+    let ie = if other {
+        false
+    } else if lower.contains("chrome") {
+        lower.contains("chromeframe")
+    } else {
+        let windows = (has("MSIE") || has("Trident")) && has("Win");
+        !lower.contains("safari") && (windows || (has("MSIE") && has("Mac")))
+    };
+    Agent {
+        json: crate::preview_nonce::json_request(headers),
+        ie,
+    }
 }
 
 /// Gives `get_query_var()` the request's query vars, as `WP::parse_request()`

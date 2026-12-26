@@ -13,6 +13,9 @@
 # the same marks of pages under each state of the option ext_shop_page (the
 # page a shop's template takes) and of the front page:
 #   state<TAB>path<TAB>hex(marks)
+# the last of them, `loop`, over templates-loop.sql, where the template runs
+# the main query's loop and prints its paging, a post's comments and form,
+# the theme's own callbacks off (reference/themes/own-callbacks.php).
 # The option ext_template names the extension's template, so the requests of
 # its own post type (a post, the archive) print it and the front page does
 # not. Run reference/themes/pin.sh twentytwentyone before php.sh up, start
@@ -27,20 +30,25 @@ HERE="$ROOT/reference/plugins"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/extension-templates.tsv"
 PAGES="$ROOT/crates/hyscribe-http/tests/golden/extension-page-templates.tsv"
 PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
+MU=/var/www/html/wp-content/mu-plugins
 TMP=$(mktemp)
 OPTIONS=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
 "$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only wordpress wp_options > "$OPTIONS"
 cleanup() {
-  echo "DELETE FROM wp_posts WHERE ID IN (7501, 7502, 7503);" | sql
+  echo "DELETE FROM wp_posts WHERE ID IN (7501, 7502, 7503, 7504); DELETE FROM wp_comments WHERE comment_ID BETWEEN 7501 AND 7504;" | sql
   sql < "$OPTIONS"
   rm -f "$TMP" "$OPTIONS"
-  "$DOCKER" exec "$NAME" rm -rf "$PLUGIN"
+  "$DOCKER" exec "$NAME" rm -rf "$PLUGIN" "$MU/hyscribe-own.php"
 }
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$PLUGIN/templates"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGIN/hyscribe-test.php" < "$HERE/hyscribe-test/hyscribe-test.php"
-"$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGIN/templates/ext-archive.php" < "$HERE/hyscribe-test/templates/ext-archive.php"
+for file in ext-archive ext-comments; do
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGIN/templates/$file.php" < "$HERE/hyscribe-test/templates/$file.php"
+done
+"$DOCKER" exec "$NAME" mkdir -p "$MU"
+"$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-own.php" < "$ROOT/reference/themes/own-callbacks.php"
 sql < "$HERE/templates.sql"
 printf "UPDATE wp_options SET option_value = 'twentytwentyone' WHERE option_name IN ('template', 'stylesheet');
   UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';
@@ -66,7 +74,7 @@ marks_of() {
   php -r 'preg_match_all( "#<main class=\"ext-template\">.*?</main>#s", file_get_contents( $argv[1] ), $m );
     echo implode( "\n", $m[0] );' "$TMP" | xxd -p | tr -d '\n'
 }
-for state in shop none leading padded other front; do
+for state in shop none leading padded other front loop; do
   echo "DELETE FROM wp_options WHERE option_name = 'ext_shop_page';
     UPDATE wp_options SET option_value = 'posts' WHERE option_name = 'show_on_front';
     UPDATE wp_options SET option_value = '0' WHERE option_name = 'page_on_front';" | sql
@@ -83,6 +91,9 @@ for state in shop none leading padded other front; do
       echo "UPDATE wp_options SET option_value = 'page' WHERE option_name = 'show_on_front';
         UPDATE wp_options SET option_value = '7502' WHERE option_name = 'page_on_front';" | sql
       paths='/' ;;
+    loop)
+      sql < "$HERE/templates-loop.sql"
+      paths='/?ext_product=gadget /?ext_product=gadget&cpage=1 /?ext_product=locked /?post_type=ext_product' ;;
     shop) paths='/?page_id=7502 /?page_id=7503' ;;
     *) paths='/?page_id=7502' ;;
   esac

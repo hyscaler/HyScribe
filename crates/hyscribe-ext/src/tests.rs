@@ -506,6 +506,9 @@ impl Site for TestSite {
     /// `edit_posts` and any capabilities set by [`TestSite::set_caps`],
     /// and nothing while the option `ext_hooks` is `visitor`.
     fn user_can(&self, capability: &str, _: &[Value]) -> bool {
+        if capability == "edit_post" {
+            self.note("may edit".into());
+        }
         let manages = capability == "manage_options" && self.option("ext_manage").is_some();
         let held =
             capability == "edit_posts" || held(&self.caps).iter().any(|held| held == capability);
@@ -718,7 +721,8 @@ impl Site for TestSite {
         })
     }
 
-    /// A conditional tag answers whether it is `is_home`; a value its name
+    /// A conditional tag answers whether it is `is_home`, told which post
+    /// types the extension may read; a value its name
     /// and arguments, or for `get_the_excerpt` which post types it may read.
     fn context(
         &self,
@@ -732,7 +736,7 @@ impl Site for TestSite {
             }
             ContextCall::Conditional(name, _) => {
                 fails(name)?;
-                Value::Bool(name == "is_home" && !readable("post"))
+                Value::Bool(name == "is_home" && readable("post") && !readable("secret"))
             }
             ContextCall::Get(name, _) if name == "is_plugin_inactive" => Value::String(vec![0xff]),
             ContextCall::Get(name, _) if name == "get_post" => {
@@ -1227,6 +1231,7 @@ impl Site for TestSite {
             rows: vec![vec![field("1"), field("Hello")], vec![field("2"), None]],
             rows_affected: 1,
             insert_id: 5,
+            took: Duration::from_millis(1),
         };
         let asked = self.option("ext_sql").map(|asked| asked.to_php_string());
         match asked.as_deref() {
@@ -1235,6 +1240,13 @@ impl Site for TestSite {
             Some(b"cut") => Err(sql::Unanswered::TimedOut),
             Some(b"fail") => Err(sql::Unanswered::Failed(FAIL.into())),
             Some(b"slow") => {
+                std::thread::sleep(Duration::from_millis(80));
+                Ok(sql::Answer {
+                    took: Duration::from_millis(80),
+                    ..answer
+                })
+            }
+            Some(b"far") => {
                 std::thread::sleep(Duration::from_millis(80));
                 Ok(answer)
             }

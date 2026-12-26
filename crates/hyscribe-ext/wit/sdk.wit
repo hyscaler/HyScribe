@@ -44,9 +44,10 @@
 /// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`, and
 /// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
-/// `remove-post-type-support`, and `widgets.register-form`. Its
+/// `remove-post-type-support`, and `widgets.register-form`, and
+/// `plugin-templates.get-sidebar`. Its
 /// manifest also names host patterns in `[http] hosts`, `[http]
-/// redirect_hosts` and `[comments] client`. An addition to this version is a
+/// redirect_hosts`, `[comments] client` and `display`. An addition to this version is a
 /// function in an interface below and a line of the host's linker.
 package hyscribe:sdk@0.10.0;
 
@@ -1181,6 +1182,10 @@ interface plugin-templates {
     /// the bytes, which include the theme's `wp_head()` and `wp_footer()`.
     /// A part of the theme cannot be asked for while one is printing.
     theme-part: func(kind: theme-part-kind, name: option<string>) -> result<list<u8>, sdk-error>;
+
+    /// `get_sidebar( $name )` as the theme prints it, asked for as
+    /// `theme-part` is (0.10).
+    get-sidebar: func(name: option<string>) -> result<list<u8>, sdk-error>;
 }
 
 /// Random values from the host's CSPRNG and the machine's clock, served in

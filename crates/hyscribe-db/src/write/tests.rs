@@ -984,6 +984,19 @@ async fn writes_users() {
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
     let id = write.insert_user(b"admin", &admin()).await.unwrap();
+    // The action lists the user it added, in time; one cut there goes on.
+    let query = hyscribe_model::UserQuery {
+        include: vec![id],
+        limit: Some(1),
+        ..Default::default()
+    };
+    let second = std::time::Duration::from_secs(1);
+    let (users, found) = write.listed_users(&query, true, second).await.unwrap();
+    assert_eq!((users[0].id, found), (id, 1));
+    let (users, found) = write.listed_users(&query, false, second).await.unwrap();
+    assert_eq!((users.len(), found), (1, 0));
+    let late = write.listed_users(&query, true, std::time::Duration::ZERO);
+    assert!(late.await.unwrap_err().0.contains("past its time"));
     assert!(id > 1);
     assert_eq!(
         json(&mut write, USER, id).await,
@@ -1560,6 +1573,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         budget: None,
         failed: None,
         changes: crate::cache::Changes::default(),
+        core: crate::cache::Tables::NONE,
         posts: Default::default(),
         held: false,
     };
@@ -2465,7 +2479,7 @@ fn a_statement_marked_with_another_table_fails() {
 }
 
 /// A site of its own, its cache on, and a count of what it was told.
-fn told_site() -> (Arc<crate::cache::Site>, Arc<std::sync::Mutex<usize>>) {
+pub(crate) fn told_site() -> (Arc<crate::cache::Site>, Arc<std::sync::Mutex<usize>>) {
     use crate::cache::{Settings, Site};
     let site = Arc::new(Site::new(Settings {
         on: true,

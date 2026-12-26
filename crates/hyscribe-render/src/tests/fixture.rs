@@ -300,10 +300,10 @@ impl<T: Source> Site for T {
 
     /// The dump's published posts grouped as `wp_get_archives()` groups
     /// them. Its one post makes a week the same group as its day.
-    fn date_counts(&self, period: Period) -> Vec<DateCount> {
+    fn date_counts(&self, post_type: &str, period: Period) -> Vec<DateCount> {
         let mut counts: Vec<DateCount> = Vec::new();
         let posts = self.dump().table("wp_posts").map(post);
-        for p in posts.filter(|p| p.status == "publish" && p.post_type == "post") {
+        for p in posts.filter(|p| p.status == "publish" && p.post_type == post_type) {
             let part = |at: std::ops::Range<usize>| p.date.get(at).unwrap().parse().unwrap();
             let (year, month, day) = (part(0..4), part(5..7), part(8..10));
             let (month, day) = match period {

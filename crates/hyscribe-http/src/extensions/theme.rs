@@ -170,11 +170,33 @@ const CONDITIONALS: [&str; 27] = [
     "is_tax",
     "is_page_template",
 ];
-const VALUES: [&str; 4] = [
+const VALUES: [&str; 8] = [
     "get_queried_object",
     "get_queried_object_id",
     "get_the_ID",
     "REQUEST_URI",
+    "paginate_links",
+    "get_pagenum_link",
+    "max_num_pages",
+    "found_posts",
+];
+
+/// The tags of a post that an extension's template prints (SDK 0.10),
+/// for a post of a type it reads.
+const POST_TAGS: [&str; 6] = [
+    "post_password_required",
+    "get_the_password_form",
+    "comments_template",
+    "wp_list_comments",
+    "paginate_comments_links",
+    "comment_form",
+];
+/// The main query's loop as an extension's template runs it (SDK 0.10).
+const LOOP: [&str; 4] = [
+    "have_posts",
+    "the_post",
+    "rewind_posts",
+    "wp_reset_postdata",
 ];
 
 /// What `get_the_ID()` and `in_the_loop()` answer while a block template
@@ -2123,6 +2145,16 @@ impl Theme {
             ContextCall::Conditional(name, args) if CONDITIONALS.contains(&name.as_str()) => {
                 self.answer(&ThemeCall::Conditional(name.clone(), args.clone()))
             }
+            ContextCall::Conditional(name, args) | ContextCall::Get(name, args)
+                if POST_TAGS.contains(&name.as_str()) =>
+            {
+                self.post_tag(call, (name, args), readable)
+            }
+            ContextCall::Conditional(name, args) | ContextCall::Get(name, args)
+                if args.is_empty() && LOOP.contains(&name.as_str()) =>
+            {
+                self.run_loop(name)
+            }
             ContextCall::Get(name, args) if VALUES.contains(&name.as_str()) => {
                 self.answer(&ThemeCall::Get(name.clone(), args.clone()))
             }
@@ -2143,6 +2175,66 @@ impl Theme {
             ContextCall::Get(name, args) => self.site_value(name, args, readable),
             ContextCall::Conditional(..) | ContextCall::Hash(..) => Err(UNSERVED.into()),
         }
+    }
+
+    /// One of [`POST_TAGS`] for an extension: of the global post, or of the
+    /// post the password tags name, when its type is `readable`.
+    fn post_tag(
+        &self,
+        call: &ContextCall,
+        (name, args): (&str, &[Value]),
+        readable: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Value, String> {
+        let named = name.contains("password");
+        // The numbers name callbacks of the theme's, not the extension's.
+        let own = |name: &str| ["callback", "end-callback", "walker"].contains(&name);
+        let given = args.first().and_then(Value::as_array).unwrap_or_default();
+        if given
+            .iter()
+            .any(|(key, _)| own(&lossy(&key.to_php_string())))
+        {
+            return Err(UNSERVED.into());
+        }
+        self.tag(&|classic, scope| {
+            let kind = classic.type_of(scope, args.first().filter(|_| named));
+            if !kind.is_some_and(|kind| readable(&kind)) {
+                return Err(Unserved);
+            }
+            match (call, name, args) {
+                (ContextCall::Conditional(..), "post_password_required", _) => {
+                    classic.is(scope, name, args).map(Value::Bool)
+                }
+                (ContextCall::Conditional(..), ..) => Err(Unserved),
+                (_, "comments_template", []) => Ok(Value::Bool(classic.set_up_comments(scope))),
+                (_, "wp_list_comments" | "comment_form", _) => {
+                    classic.print(scope, (name, args)).map(Value::String)
+                }
+                (_, "get_the_password_form", _) => classic.get(scope, name, args),
+                // The links PHP would print are the answer, as an extension
+                // prints nothing itself.
+                (_, "paginate_comments_links", _) => match classic.get(scope, name, args)? {
+                    Value::Null => classic.print(scope, (name, args)).map(Value::String),
+                    links => Ok(links),
+                },
+                _ => Err(Unserved),
+            }
+        })
+    }
+
+    /// One of [`LOOP`] on a page a PHP template would print; a block
+    /// template's loops are its blocks', and a request without a page has none.
+    fn run_loop(&self, name: &str) -> Result<Value, String> {
+        let page = lock(&self.0).page.clone();
+        let page = page.filter(|page| !page.request_only).ok_or(NO_PAGE)?;
+        if *lock(&page.blocks) {
+            return Err(IN_BLOCKS.into());
+        }
+        self.answer(&match name {
+            "have_posts" => ThemeCall::HavePosts,
+            "the_post" => ThemeCall::ThePost,
+            "rewind_posts" => ThemeCall::RewindPosts,
+            _ => ThemeCall::ResetPostdata,
+        })
     }
 
     /// `is_admin_bar_showing()`: never in an Ajax request or an embed, always

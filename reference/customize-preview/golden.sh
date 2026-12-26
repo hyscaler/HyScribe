@@ -4,11 +4,11 @@
 # Records the Customizer's preview as PHP answers it, for each request of
 # reference/customize-preview/cases.list as a visitor and each role, as
 # crates/hyscribe-http/tests/golden/customize-preview.tsv:
-#   name<TAB>status<TAB>X-Robots-Tag<TAB>X-Frame-Options<TAB>no-store<TAB>refusal<TAB>text<TAB>nested
+#   name<TAB>status<TAB>X-Robots-Tag<TAB>X-Frame-Options<TAB>no-store<TAB>refusal<TAB>text<TAB>nested<TAB>preview
 # where refusal is the wp_die() message, none for a page, and text and
 # nested are what the must-use plugin's wp_head probe printed for the
 # setting hyscribe_text and the multidimensional theme mod hyscribe_nested
-# (- for unset). The plugin registers the settings the test theme of
+# (- for unset), and preview is is_customize_preview() there. The plugin registers the settings the test theme of
 # crates/hyscribe-ext/guest/theme registers, without core's own.
 # Needs reference/default-install/php.sh up over a fresh db.sh up; it adds
 # reference/rest/users.sql's users and logs in, which writes sessions, so
@@ -70,7 +70,8 @@ while IFS=$'\t' read -r name who method query customized nonce; do
   header cache-control | grep -q no-store && store=yes
   refusal=$(sed -n 's/.*<div class="wp-die-message">\([^<]*\).*/\1/p' "$TMP/b" | head -1)
   [ -n "$refusal" ] || refusal=none
-  text=$(sed -n 's/.*<!--hs-probe text=\([^ ]*\) plain=.*/\1/p' "$TMP/b" | head -1)
+  text=$(sed -n 's/.*<!--hs-probe .* text=\([^ ]*\) plain=.*/\1/p' "$TMP/b" | head -1)
   nested=$(sed -n 's/.*nested=\(.*\)-->.*/\1/p' "$TMP/b" | head -1)
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$status" "$robots" "$frame" "$store" "$refusal" "${text:--}" "${nested:--}" >> "$OUT"
+  preview=$(sed -n 's/.*<!--hs-probe preview=\([^ ]*\) .*/\1/p' "$TMP/b" | head -1)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$status" "$robots" "$frame" "$store" "$refusal" "${text:--}" "${nested:--}" "${preview:--}" >> "$OUT"
 done < "$ROOT/reference/customize-preview/cases.list"

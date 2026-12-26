@@ -851,15 +851,14 @@ async fn the_queue_is_bounded_and_rate_limited() {
         window: Duration::from_millis(500),
         queue: 1,
         wait: Duration::from_millis(100),
+        ..LIMITS
     };
     let home = b"http://example.test";
     let (mailer, _) = Mailer::start(&plain(port), home, hooks.clone(), &[], limits);
     let send = |wait| mailer.wp_mail(mail(b"a@example.test", b"Hi", b""), "test", wait);
     let pause = |ms| tokio::time::sleep(Duration::from_millis(ms));
     assert!(send(true).await);
-    // The relay's task takes this one and waits out the window.
-    assert!(send(false).await);
-    pause(50).await;
+    // The relay's task waits out the window.
     assert!(send(false).await);
     assert!(!send(false).await);
     assert_eq!(
@@ -876,7 +875,60 @@ async fn the_queue_is_bounded_and_rate_limited() {
         hooks.calls().iter().filter(|call| **call == late).count(),
         1
     );
-    assert_eq!(told.lock().unwrap().data.len(), 3);
+    assert_eq!(told.lock().unwrap().data.len(), 2);
+}
+
+/// Past the rate a message a caller waits for leaves before those none
+/// does, which take a bounded number of bytes and never its room.
+#[tokio::test]
+async fn a_message_waited_for_leaves_first() {
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let limits = Limits {
+        per_window: 1,
+        window: Duration::from_millis(300),
+        queue: 2,
+        bytes: 90,
+        ..LIMITS
+    };
+    let hooks = Arc::new(Recorder::default());
+    let (mailer, _) = Mailer::start(&plain(port), b"http://example.test", hooks, &[], limits);
+    let send = |subject: &'static [u8], wait| {
+        mailer.wp_mail(mail(b"a@example.test", subject, b""), "test", wait)
+    };
+    // Each takes 45 bytes: two fill the room, a third is one too many.
+    assert!(send(b"0", true).await);
+    assert!(send(b"1", false).await);
+    assert!(send(b"2", false).await);
+    assert!(!send(b"3", false).await);
+    assert!(send(b"4", true).await);
+    for _ in 0..100 {
+        if told.lock().unwrap().data.len() == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let left = |told: &Told| -> Vec<_> {
+        let of = |data: &String| header(data, "Subject").unwrap();
+        told.data.iter().map(of).collect()
+    };
+    let order = ["0", "4", "1", "2"].map(|subject| format!("{subject} (filtered)"));
+    assert_eq!(left(&told.lock().unwrap()), order);
+    // What left gave its bytes back; a message larger than them never waits.
+    assert!(send(b"5", false).await);
+    assert!(!send(&[b'x'; 200], false).await);
+}
+
+/// The bytes held are those of each part of the messages waiting.
+#[test]
+fn a_message_weighs_its_parts() {
+    let held = Arc::default();
+    let one = Weight::of(&mail(b"ab", b"cde", b"f"), &held);
+    let two = Weight::of(&mail(b"", b"", b""), &held);
+    assert_eq!(held.load(Ordering::Relaxed), 2 * 19 + 6);
+    drop(one);
+    assert_eq!(held.load(Ordering::Relaxed), 19);
+    drop(two);
+    assert_eq!(held.load(Ordering::Relaxed), 0);
 }
 
 #[tokio::test]

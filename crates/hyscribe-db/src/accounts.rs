@@ -341,6 +341,7 @@ impl Accounts {
                     site: crate::cache::Site::of(&self.config),
                     killer,
                     urls: Vec::new(),
+                    kept: None,
                 };
                 self.pools().insert(id.to_string(), db);
                 Ok(())

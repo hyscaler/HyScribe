@@ -7,8 +7,8 @@
 use std::future::Future;
 
 use hyscribe_config::{Database, SslMode};
-use sqlx::Executor;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlSslMode};
+use sqlx::{Connection as _, Executor};
 
 use crate::{Bind, Sql, list};
 
@@ -128,9 +128,14 @@ macro_rules! sql_mode {
 /// does not work under, so values are written as PHP writes them.
 pub(crate) const WORDPRESS_SQL_MODE: &str = sql_mode!();
 
-/// The statements a connection keeps prepared. Past them each new one closes
-/// an old one, a packet without an answer that the next waits 40 ms behind.
-const CACHED_STATEMENTS: usize = 256;
+/// The statements a connection may prepare in one use. Past them each new one
+/// closes an old one, a packet without an answer that the next one waits
+/// 40 ms behind over TCP, where the driver leaves Nagle's algorithm on.
+const CACHED_STATEMENTS: usize = 1024;
+
+/// The most statements a connection keeps prepared back in its pool, where
+/// closing them delays no one.
+const IDLE_STATEMENTS: usize = 256;
 
 /// The read session: read only, in WordPress's SQL modes, as PHP reads.
 const READ_SESSION: &str = concat!("SET SESSION TRANSACTION READ ONLY; ", sql_mode!());
@@ -241,6 +246,15 @@ impl Dialect for MySql {
                         (Ok(_), Access::Write | Access::Account) => last_save_wins(conn).await,
                         (set, _) => set.map(|_| ()),
                     }
+                })
+            })
+            .after_release(|conn, _| {
+                Box::pin(async move {
+                    // The pool pings it next, which waits the delay out.
+                    if conn.cached_statements_size() > IDLE_STATEMENTS {
+                        conn.clear_cached_statements().await?;
+                    }
+                    Ok(true)
                 })
             })
             .connect_with(options)

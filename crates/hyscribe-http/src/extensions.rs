@@ -15,6 +15,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Constants, Secret};
+use hyscribe_db::cache::Table;
 use hyscribe_db::{Accounts, Db, DbError, Open, Write, Writer};
 use hyscribe_ext::lists::{UNSERVED, UserList};
 use hyscribe_ext::sql::{
@@ -40,7 +41,8 @@ use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, peek_transient, peek_transient_in, sanitize_option,
-    set_site_transient, set_transient, update_metadata, update_option, update_user_option,
+    set_site_transient, set_transient, unexpired_transient_in, update_metadata, update_option,
+    update_user_option,
 };
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment,
@@ -170,6 +172,16 @@ enum Opened {
 impl Opened {
     fn closed(&self) -> bool {
         matches!(self, Opened::Closed)
+    }
+
+    /// Whether `table` is as it was before it: none is open, or it did not
+    /// write the table.
+    fn leaves(&self, table: Table) -> bool {
+        match self {
+            Opened::Closed => true,
+            Opened::Open(open, ..) => !open.wrote(table),
+            Opened::Lost => false,
+        }
     }
 
     /// Whether `slug`'s statements may run in it: one rolled back at its
@@ -446,16 +458,15 @@ impl Posting {
 
 /// How an extension's `wp_mail()` leaves.
 enum Mailing {
-    /// In a request: through the site's transport, waiting for the relay as
-    /// PHP does, on the runtime.
+    /// In a request: queued for the site's transport, on the runtime.
     Now(Arc<Mailer>, Handle),
     /// In a cron event: kept in the event's outbox, which is sent once the
     /// event's callbacks have run.
     Later(Arc<Outbox>),
 }
 
-/// The most messages one cron event's callbacks may leave to send, within
-/// the relay's 60 a minute (ADR 0016).
+/// The most messages one cron event's callbacks may leave to send, or one
+/// request's extensions, within the relay's 60 a minute (ADR 0016).
 const OUTBOX_MESSAGES: usize = 50;
 
 /// The most bytes of subjects, bodies, recipients and headers one cron
@@ -553,6 +564,8 @@ pub(crate) struct Held(
     /// The files of the request they asked to keep, and their bytes.
     std::sync::atomic::AtomicU32,
     std::sync::atomic::AtomicU64,
+    /// The messages they mailed.
+    std::sync::atomic::AtomicUsize,
 );
 
 /// The most post writes (inserts, updates, trashes, deletes and term writes)
@@ -1317,13 +1330,35 @@ fn wp_mail_args(message: &Message) -> Option<Mail> {
 }
 
 impl Live {
-    /// An action reads its own writes, even when it fires on a request's thread.
+    /// On a page view's read session, which keeps what the request read; in
+    /// a transaction or an action, which reads its own writes, on that.
     fn read<T: Send + 'static, E: std::fmt::Debug + 'static>(
         &self,
         work: ReadWork<T, E>,
     ) -> Result<T, String> {
-        if let Through::Own(None, db, _, handle) = &self.0
-            && !hyscribe_write::actions::firing()
+        let outside = lock(&self.9).closed();
+        self.read_in(outside, work)
+    }
+
+    /// [`Self::read`] of `table` alone: an open transaction that did not
+    /// write it leaves the answer with what the request read, as PHP's
+    /// object cache does.
+    fn read_of<T: Send + 'static, E: std::fmt::Debug + 'static>(
+        &self,
+        table: Table,
+        work: ReadWork<T, E>,
+    ) -> Result<T, String> {
+        let outside = lock(&self.9).leaves(table);
+        self.read_in(outside, work)
+    }
+
+    fn read_in<T: Send + 'static, E: std::fmt::Debug + 'static>(
+        &self,
+        outside: bool,
+        work: ReadWork<T, E>,
+    ) -> Result<T, String> {
+        if let Some((db, _, handle)) = self.read_session()
+            && outside
         {
             return tokio::task::block_in_place(|| handle.block_on(work(Read::Shadow(db))))
                 .map_err(failed);
@@ -1562,10 +1597,9 @@ impl hyscribe_ext::Site for Live {
             return Ok(Some(previewed));
         }
         let name = name.to_string();
-        self.read(Box::new(move |mut read| {
-            Box::pin(async move { read.get_option(&name).await })
-        }))
-        .map(found)
+        let asked: ReadWork<_, _> =
+            Box::new(move |mut read| Box::pin(async move { read.get_option(&name).await }));
+        self.read_of(Table::Options, asked).map(found)
     }
 
     fn update_option(&self, name: &str, value: Value, on: Option<bool>) -> Result<bool, String> {
@@ -1596,9 +1630,22 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn get_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String> {
+        if let Some((db, _, handle)) = self.read_session()
+            && lock(&self.9).leaves(Table::Options)
+        {
+            let read = unexpired_transient_in(db, name, site);
+            let read = tokio::task::block_in_place(|| handle.block_on(read)).map_err(failed)?;
+            // One past its timeout is left to the writer below, which deletes it.
+            if let Some(value) = read {
+                return Ok(found(value));
+            }
+            if matches!(self.0, Through::Own(None, ..)) {
+                return Ok(None);
+            }
+        }
         let name = name.to_string();
-        self.read(Box::new(move |mut read| {
-            Box::pin(async move { read.transient(&name, site).await })
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { Read::Action(write).transient(&name, site).await })
         }))
         .map(found)
     }
@@ -1743,9 +1790,10 @@ impl hyscribe_ext::Site for Live {
 
     fn get_meta(&self, kind: ObjectKind, id: u64, key: &str) -> Result<Vec<Value>, String> {
         let key = key.to_string();
-        self.read(Box::new(move |mut read| {
+        let asked: ReadWork<_, _> = Box::new(move |mut read| {
             Box::pin(async move { read.get_metadata(meta(kind), id, &key).await })
-        }))
+        });
+        self.read_of(meta(kind).table(), asked)
     }
 
     fn add_meta(
@@ -1889,16 +1937,10 @@ impl hyscribe_ext::Site for Live {
         if id == 0 {
             return Err(UNSERVED.into());
         }
-        let query = PostQuery {
-            include: Some(vec![id]),
-            statuses_out: Some(Vec::new()),
-            limit: 1,
-            ..PostQuery::default()
-        };
-        self.read(Box::new(move |mut read| {
-            Box::pin(async move { read.posts(&query).await })
-        }))
-        .map(|posts| posts.into_iter().next().map(record))
+        let asked: ReadWork<_, _> =
+            Box::new(move |mut read| Box::pin(async move { read.post(id).await }));
+        self.read_of(Table::Posts, asked)
+            .map(|post| post.map(record))
     }
 
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a
@@ -1963,18 +2005,23 @@ impl hyscribe_ext::Site for Live {
         .flatten()
     }
 
-    /// `wp_mail()` through the site's transport, waiting for the relay as
-    /// PHP does. A cron event keeps its mail to send when its callbacks end,
-    /// as an action sends its mail once it commits, and answers it sent; the
-    /// other actions' mail is not served.
+    /// `wp_mail()` through the site's transport, which answers true once the
+    /// message is queued: neither the relay nor its limit keeps the visitor
+    /// waiting, and a message past what a request sends or the queue holds
+    /// is PHP's false. A cron event keeps its mail to send when its callbacks
+    /// end, and answers it sent; the other actions' mail is not served.
     fn mail(&self, message: &Message) -> Result<bool, String> {
         let (Some(mailing), Some(mail)) = (&self.5, wp_mail_args(message)) else {
             return Err(UNSERVED.into());
         };
         match mailing {
             Mailing::Now(mailer, handle) => {
-                let sent = mailer.wp_mail(mail, "extension", true);
-                Ok(tokio::task::block_in_place(|| handle.block_on(sent)))
+                let mailed = &self.7.6;
+                if mailed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= OUTBOX_MESSAGES {
+                    return Ok(false);
+                }
+                let queued = mailer.wp_mail(mail, "extension", false);
+                Ok(tokio::task::block_in_place(|| handle.block_on(queued)))
             }
             Mailing::Later(outbox) => outbox.keep(mail).map(|()| true),
         }
@@ -2219,15 +2266,12 @@ impl hyscribe_ext::Site for Live {
     fn list_users(&self, list: &UserList) -> Result<Option<Value>, String> {
         let reader = self.4.rest_reader();
         let (_, lists_users) = reader.unwrap_or_else(|| self.4.logged_in());
-        let Some(site) = self.2.site().filter(|_| lists_users) else {
+        if !lists_users || self.2.site().is_none() {
             return Ok(None);
-        };
-        let users = tokio::task::block_in_place(|| {
-            let reads = crate::reads::Reads::new(&site, Handle::current());
-            let users = reads::listed((&site, &reads), list);
-            reads.finish().map(|()| users)
-        });
-        users.map(Some).map_err(failed)
+        }
+        let list = list.clone();
+        self.read(Box::new(move |read| Box::pin(reads::listed(read, list))))
+            .map(Some)
     }
 
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String> {
@@ -2526,11 +2570,11 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    /// Served in an action, as the post writes are, as the user acting: a
-    /// moderator's comment is approved, a new comment is checked as PHP
-    /// checks the current user's.
+    /// Served where the post writes are, as the user acting: a moderator's
+    /// comment is approved, a new comment is checked as PHP checks the
+    /// current user's.
     fn insert_comment(&self, data: &Value, new: bool) -> Result<Result<u64, String>, String> {
-        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let posting = self.posting()?;
         let comment = comment_of(data);
         self.ask(Box::new(move |write| {
             Box::pin(async move {
@@ -3187,7 +3231,7 @@ impl Live {
         let written = self.7.2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if written >= MAX_POST_WRITES {
             return Err(format!(
-                "a request writes at most {MAX_POST_WRITES} posts and terms"
+                "a request writes at most {MAX_POST_WRITES} posts, terms and comments"
             ));
         }
         // What a page view wrote is not a page to keep.
@@ -3342,7 +3386,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let live = Live(
             Through::Own(
                 site.writer.clone(),
-                site.db.clone(),
+                site.db.for_request(),
                 site.accounts.clone(),
                 Handle::current(),
             ),

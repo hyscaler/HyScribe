@@ -35,6 +35,45 @@ $post_comment = function () {
 	);
 };
 
+// `$run` with `$answer` on the filter `$hook`.
+$answering = function ( $hook, $answer, $run ) {
+	$answer = fn() => $answer;
+	add_filter( $hook, $answer );
+	$run();
+	remove_filter( $hook, $answer );
+};
+
+// An attachment's fields, as wp_insert_attachment() takes them.
+$attachment = array(
+	'post_title'     => 'Picture',
+	'post_content'   => 'Text',
+	'post_mime_type' => 'image/jpeg',
+);
+
+// A post of a type a plugin registered, in a status it registered.
+$registered = function ( $shown, $structure ) {
+	global $wp_rewrite;
+	$kept = array( $wp_rewrite->permalink_structure, $wp_rewrite->use_trailing_slashes );
+	// Filtered, as setting the option is a save of its own.
+	$filter = fn() => $structure;
+	add_filter( 'pre_option_permalink_structure', $filter );
+	$wp_rewrite->permalink_structure  = $structure;
+	$wp_rewrite->use_trailing_slashes = str_ends_with( $structure, '/' );
+	register_post_status( 'ext_shown', array( 'public' => $shown ) );
+	register_post_type( 'ext_item', array( 'public' => true ) );
+	wp_insert_post(
+		array(
+			'post_type'   => 'ext_item',
+			'post_title'  => 'Item',
+			'post_status' => 'ext_shown',
+		)
+	);
+	unregister_post_type( 'ext_item' );
+	unset( $GLOBALS['wp_post_statuses']['ext_shown'] );
+	remove_filter( 'pre_option_permalink_structure', $filter );
+	list( $wp_rewrite->permalink_structure, $wp_rewrite->use_trailing_slashes ) = $kept;
+};
+
 return array(
 	'post-insert-draft'   => array(
 		'action' => fn() => wp_insert_post(
@@ -110,6 +149,84 @@ return array(
 	'page-untrash'        => array(
 		'setup'  => fn() => wp_trash_post( 2 ),
 		'action' => fn() => wp_untrash_post( 2 ),
+	),
+	'post-untrash'        => array(
+		'setup'  => fn() => wp_trash_post( 1 ),
+		'action' => fn() => wp_untrash_post( 1 ),
+	),
+	// The trashed notice's Undo.
+	'post-untrash-undo'   => array(
+		'setup'  => fn() => wp_trash_post( 1 ),
+		'action' => function () {
+			add_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10, 3 );
+			wp_untrash_post( 1 );
+			remove_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10 );
+		},
+	),
+	'post-untrash-refused' => array(
+		'setup'  => fn() => wp_trash_post( 1 ),
+		'action' => fn() => $answering( 'pre_untrash_post', false, fn() => wp_untrash_post( 1 ) ),
+	),
+	'post-untrash-pending' => array(
+		'setup'  => fn() => wp_trash_post( 1 ),
+		'action' => fn() => $answering( 'wp_untrash_post_status', 'pending', fn() => wp_untrash_post( 1 ) ),
+	),
+	'post-counted-private' => array(
+		'action' => fn() => $answering(
+			'update_post_term_count_statuses',
+			array( 'publish', 'private' ),
+			fn() => wp_update_post(
+				array(
+					'ID'          => 1,
+					'post_status' => 'private',
+				)
+			)
+		),
+	),
+	'post-counted-draft'  => array(
+		'setup'  => fn() => wp_insert_post( array( 'post_title' => 'Draft' ) ),
+		'action' => fn( $id ) => $answering(
+			'update_post_term_count_statuses',
+			array( 'pending' ),
+			fn() => wp_update_post(
+				array(
+					'ID'          => $id,
+					'post_status' => 'pending',
+				)
+			)
+		),
+	),
+	'post-counted-none'   => array(
+		'action' => fn() => $answering( 'update_post_term_count_statuses', array(), fn() => wp_set_post_tags( 1, 'alpha' ) ),
+	),
+	'attachment-insert'   => array(
+		'action' => fn() => wp_insert_attachment( $attachment, 'picture.jpg' ),
+	),
+	'attachment-update'   => array(
+		'setup'  => fn() => wp_insert_attachment( $attachment, 'picture.jpg' ),
+		'action' => fn( $id ) => wp_update_post(
+			array(
+				'ID'         => $id,
+				'post_title' => 'Changed',
+			)
+		),
+	),
+	'attachment-untrash'  => array(
+		'setup'  => function () use ( $attachment ) {
+			$id = wp_insert_attachment( $attachment, 'picture.jpg' );
+			wp_trash_post( $id );
+			return $id;
+		},
+		'action' => fn( $id ) => wp_untrash_post( $id ),
+	),
+	'type-shown-status'   => array(
+		'action' => fn() => $registered( true, '' ),
+	),
+	'type-shown-status-pretty' => array(
+		'action' => fn() => $registered( true, '/%postname%/' ),
+	),
+	'type-hidden-status'  => array(
+		'action' => fn() => $registered( false, '/%postname%/' ),
 	),
 	'page-delete'         => array(
 		'action' => fn() => wp_delete_post( 2, true ),

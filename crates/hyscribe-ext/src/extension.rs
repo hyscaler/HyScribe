@@ -21,6 +21,8 @@ use crate::host::{Lifecycle, Phase, State, begin, classify, refused};
 use crate::limits::bounded;
 use crate::manifest::Kind;
 use crate::origin;
+use crate::resolved::{Event, registration_filter};
+use crate::supports::Change;
 use crate::tables::Tables;
 use crate::value::{Lifted, Lowered};
 use crate::{Fault, Grants, Host, Limits, ObjectKind, Site};
@@ -196,12 +198,14 @@ pub enum Rewritten {
     Tag(Tag),
 }
 
-/// Which list the next of [`Rewritten`] comes from.
-#[derive(Clone, Copy, Debug)]
+/// One registration: a post type or taxonomy as it was given, a change of a
+/// type's features, or the next of the rules, endpoints or tags.
+#[derive(Clone, Debug)]
 pub(crate) enum Registered {
     Rule,
-    PostType,
-    Taxonomy,
+    PostType(String, Value),
+    Taxonomy(Taxonomy),
+    Support(String, String, Change),
     Endpoint,
     Tag,
 }
@@ -489,9 +493,12 @@ pub(crate) struct Registrations {
     pub(crate) rules: Vec<Rule>,
     pub(crate) endpoints: Vec<Endpoint>,
     pub(crate) tags: Vec<Tag>,
-    /// The order rules, post types, taxonomies, endpoints and tags were
-    /// registered in.
+    /// The registrations of rules, post types, taxonomies, endpoints and
+    /// tags, in their order.
     pub(crate) order: Vec<Registered>,
+    /// How often a type or taxonomy was registered again or its features
+    /// changed.
+    pub(crate) again: usize,
     pub(crate) query_vars: Vec<String>,
     pub(crate) query_var_names: HashSet<String>,
     /// The image sizes it added (SDK 0.8).
@@ -859,23 +866,25 @@ impl Extension {
         &self.registered.routes
     }
 
-    /// Its rules, post types, taxonomies, endpoints and tags, in the
-    /// order registered.
-    pub fn rewritten(&self) -> Vec<Rewritten> {
+    /// What its `init` registered of rules, post types, taxonomies, endpoints
+    /// and tags, in the order registered, a name as often as it was.
+    pub(crate) fn events(&self) -> impl Iterator<Item = Event<'_>> {
         let registered = &self.registered;
-        let (mut rules, mut types) = (registered.rules.iter(), registered.post_types.iter());
-        let mut taxonomies = registered.taxonomies.iter();
+        let mut rules = registered.rules.iter();
         let (mut endpoints, mut tags) = (registered.endpoints.iter(), registered.tags.iter());
-        let each = registered.order.iter().filter_map(|kind| match kind {
-            Registered::Rule => rules.next().cloned().map(Rewritten::Rule),
-            Registered::PostType => types
-                .next()
-                .map(|(name, args)| Rewritten::PostType(name.clone(), args.clone())),
-            Registered::Taxonomy => taxonomies.next().cloned().map(Rewritten::Taxonomy),
-            Registered::Endpoint => endpoints.next().cloned().map(Rewritten::Endpoint),
-            Registered::Tag => tags.next().cloned().map(Rewritten::Tag),
-        });
-        each.collect()
+        registered.order.iter().filter_map(move |kind| match kind {
+            Registered::Rule => rules.next().cloned().map(Rewritten::Rule).map(Event::Other),
+            Registered::PostType(name, args) => Some(Event::PostType(name, args)),
+            Registered::Taxonomy(taxonomy) => Some(Event::Taxonomy(taxonomy)),
+            Registered::Support(name, feature, change) => {
+                Some(Event::Support(name, feature, *change))
+            }
+            Registered::Endpoint => {
+                let next = endpoints.next().cloned();
+                next.map(Rewritten::Endpoint).map(Event::Other)
+            }
+            Registered::Tag => tags.next().cloned().map(Rewritten::Tag).map(Event::Other),
+        })
     }
 
     /// The image sizes it added, in the order added.
@@ -1040,6 +1049,9 @@ pub struct Extensions {
     /// The tables of the active plugins, whose indexes one that is
     /// uninstalled leaves.
     pub(crate) others: Vec<Tables>,
+    /// Whether an extension filters what post types and taxonomies are
+    /// registered with.
+    pub(crate) filters_types: bool,
 }
 
 impl Extensions {
@@ -1052,6 +1064,8 @@ impl Extensions {
                 chain.push((hook.priority, ext, n));
             }
         }
+        let mut hooks = chains.keys();
+        let filters_types = hooks.any(|hook| registration_filter(hook).is_some());
         let chains = chains
             .into_iter()
             .map(|(hook, mut chain)| {
@@ -1109,6 +1123,7 @@ impl Extensions {
             block_hooks,
             widget_names,
             others: Vec::new(),
+            filters_types,
         }
     }
 

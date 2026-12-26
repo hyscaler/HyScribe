@@ -9,6 +9,7 @@
 
 use hyscribe_model::{Term, TermQuery};
 use hyscribe_phpser::Value;
+use hyscribe_render::link::item_route;
 
 use super::{get_term, hierarchical, own_route, prepare, taxonomy, terms_route};
 use crate::Context;
@@ -193,7 +194,7 @@ fn finish(
     if matches!(plan.write, Write::Term(save) if save.id == 0) {
         response.status = 201;
         let route = terms_route(taxonomy(params));
-        response.header("Location", &context.rest_url(&format!("{route}/{id}")));
+        response.header("Location", &context.rest_url(&item_route(&route, id)));
     }
     Ok(response)
 }

@@ -389,6 +389,25 @@ pub fn apply_filters(write: &mut Write<'_>, hook: &str, value: Value, args: Vec<
     })
 }
 
+/// [`apply_filters`] with core's own callback of the priority `core` names,
+/// which answers the value beside it, ahead of the extensions' there.
+pub(crate) fn apply_filters_around(
+    write: &mut Write<'_>,
+    hook: &str,
+    value: Value,
+    args: Vec<Value>,
+    core: Option<(i32, Value)>,
+) -> Value {
+    let hook = hook.to_string();
+    in_write(write, move || {
+        let core = core.map(|(priority, answer)| {
+            let answers: Box<dyn FnOnce(Value) -> Value> = Box::new(|_| answer);
+            (priority, answers)
+        });
+        hooks::apply_filters_among_with(&hook, value, || args, core.into_iter().collect())
+    })
+}
+
 /// The `update()` of an extension's widget `base` with the new instance and
 /// the old one, run from within `write` as [`apply_filters`] runs callbacks.
 pub fn update_widget(write: &mut Write<'_>, base: &str, instances: [Value; 2]) -> Option<Value> {

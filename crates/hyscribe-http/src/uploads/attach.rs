@@ -355,13 +355,39 @@ impl Uploads {
         handled: &Handled,
         id: u64,
     ) -> Result<(), Refused> {
-        let generated = self.generate(site, handled, id)?;
+        let generated = self.made(site, actions, handled, id).await?;
         let thumbnail = match &generated.cover {
             Some(cover) => Box::pin(self.cover(site, actions, ctx, handled, cover)).await?,
             None => None,
         };
         saved(actions.begin().await, id, &generated, thumbnail).await?;
         Ok(())
+    }
+
+    /// [`Uploads::generate_with`], an image's first metadata saved where making
+    /// its sizes fails, as PHP saves it before it makes them.
+    pub(super) async fn made(
+        &self,
+        site: &Site,
+        actions: &mut Actions<'_>,
+        handled: &Handled,
+        id: u64,
+    ) -> Result<Generated, Refused> {
+        let sized = super::sized(
+            &|name| site.raw_option(name).to_vec(),
+            &site.added_image_sizes(),
+        );
+        let (refused, first) = match self.generate_kept(sized, handled, id) {
+            Ok(generated) => return Ok(generated),
+            Err(failed) => failed,
+        };
+        if let Some(first) = first {
+            let kept = self.first_kept(handled, *first);
+            if let Err(err) = saved(actions.begin().await, id, &kept, None).await {
+                eprintln!("uploads: the metadata of attachment {id} was not saved: {err:?}");
+            }
+        }
+        Err(refused)
     }
 
     /// The cover picture `wp_generate_attachment_metadata()` gives an audio

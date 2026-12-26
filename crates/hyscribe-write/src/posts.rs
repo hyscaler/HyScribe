@@ -247,13 +247,13 @@ impl Kind {
     }
 
     /// `get_object_taxonomies()`.
-    fn taxonomies(self) -> &'static [&'static str] {
+    fn taxonomies(self) -> &'static [Taxonomy] {
         match self {
-            Kind::Post => &["category", "post_tag", "post_format"],
-            Kind::Block => &["wp_pattern_category"],
-            Kind::Template | Kind::GlobalStyles => &["wp_theme"],
-            Kind::TemplatePart => &["wp_theme", "wp_template_part_area"],
-            Kind::MenuItem => &["nav_menu"],
+            Kind::Post => &[Taxonomy::Category, Taxonomy::PostTag, Taxonomy::PostFormat],
+            Kind::Block => &[Taxonomy::PatternCategory],
+            Kind::Template | Kind::GlobalStyles => &[Taxonomy::WpTheme],
+            Kind::TemplatePart => &[Taxonomy::WpTheme, Taxonomy::TemplatePartArea],
+            Kind::MenuItem => &[Taxonomy::NavMenu],
             Kind::Page
             | Kind::Revision
             | Kind::UserRequest
@@ -261,9 +261,9 @@ impl Kind {
             | Kind::Attachment
             | Kind::CustomCss => &[],
             Kind::Registered(traits) => match traits.core_terms {
-                (true, true) => &["category", "post_tag"],
-                (true, false) => &["category"],
-                (false, true) => &["post_tag"],
+                (true, true) => &[Taxonomy::Category, Taxonomy::PostTag],
+                (true, false) => &[Taxonomy::Category],
+                (false, true) => &[Taxonomy::PostTag],
                 (false, false) => &[],
             },
         }
@@ -767,7 +767,7 @@ pub async fn wp_publish_post(
     if kind == Kind::Attachment {
         return Err(Error::Unported("publishing an attachment"));
     }
-    let filed = kind.taxonomies().contains(&"category");
+    let filed = kind.taxonomies().contains(&Taxonomy::Category);
     if filed && write.object_terms(id, "category").await?.is_empty() {
         let default = site::option_int(write, "default_category").await?;
         if default != 0 {
@@ -907,7 +907,11 @@ async fn prepare(
     file: Option<&str>,
     registered: Option<&PostType>,
 ) -> Result<Prepared> {
-    let handed = crate::actions::fired(registered::INSERT_DATA).then(|| registered::postarr(&args));
+    let postarr = |args: &PostArgs| match args.post_type.as_str() {
+        "attachment" => registered::attachment_postarr(args, file),
+        _ => registered::postarr(args),
+    };
+    let handed = registered::rows_filtered().then(|| postarr(&args));
     let mut args = sanitize(args, ctx);
     let author = *args.author.get_or_insert(ctx.user);
     fired::load(write, args.id).await?;
@@ -933,8 +937,8 @@ async fn prepare(
         return Err(Error::Unported("a new attachment but by an upload"));
     }
     let given = handed
-        .filter(|_| registered::filtered_kind(kind))
-        .map(|unsanitized| (registered::postarr(&args), unsanitized));
+        .filter(|_| registered::data_filter(kind).is_some_and(crate::actions::fired))
+        .map(|unsanitized| (postarr(&args), unsanitized));
     if kind.refuses_empty()
         && !truthy(&args.content)
         && !truthy(&args.title)
@@ -1112,7 +1116,7 @@ async fn store(
         write.set_post_name(id, &fields.name).await?;
         fired::clean_post_cache(write, id);
     }
-    if kind.taxonomies().contains(&"category") {
+    if kind.taxonomies().contains(&Taxonomy::Category) {
         fired::load(write, id).await?;
         let terms: Vec<TermRef<'_>> = category.iter().map(|&term| TermRef::Id(term)).collect();
         wp_set_post_categories(write, id, &terms, false).await?;
@@ -1158,10 +1162,8 @@ async fn store(
         }
         None => {}
     }
-    fired::clean_post_cache(write, id);
-    fired::load(write, id).await?;
     if let Some(file) = &file {
-        // update_attached_file(); an attachment fires `add_attachment` alone.
+        // update_attached_file()
         let file = Value::String(file.as_bytes().to_vec());
         update_metadata(write, Meta::Post, id, "_wp_attached_file", &file, &any).await?;
         if !args.context.is_empty() {
@@ -1169,6 +1171,11 @@ async fn store(
             let key = "_wp_attachment_context";
             add_metadata(write, Meta::Post, id, key, &context, true).await?;
         }
+    }
+    fired::clean_post_cache(write, id);
+    fired::load(write, id).await?;
+    // An attachment fires `add_attachment` alone.
+    if file.is_some() {
         return Ok((id, kind, false));
     }
     // An attachment's update fires `attachment_updated` alone.

@@ -45,13 +45,13 @@ use crate::value::{Lifted, TEXT, TOO_LARGE, Uncrossed, lift, lift_all, lower, lo
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Message,
-    NewPost, NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, SavedPost,
-    ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed, ThemeCall, Unkept,
-    Unmade, Unread, UploadAsk,
+    NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Part, Post, Removal,
+    SavedPost, ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed, ThemeCall,
+    Unkept, Unmade, Unread, UploadAsk,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
-#[derive(ComponentType, Lower, Debug, PartialEq, Eq)]
+#[derive(ComponentType, Lower, Clone, Debug, PartialEq, Eq)]
 #[component(variant)]
 pub(crate) enum SdkError {
     #[component(name = "denied")]
@@ -1160,7 +1160,7 @@ const CORE_POST_TYPES: [&str; 16] = [
 ];
 
 /// The taxonomies WordPress core registers.
-const CORE_TAXONOMIES: [&str; 8] = [
+pub(crate) const CORE_TAXONOMIES: [&str; 8] = [
     "category",
     "post_tag",
     "nav_menu",
@@ -1190,6 +1190,10 @@ const MAX_TYPES: usize = 64;
 /// A shop may register a taxonomy, a rule and a query var per attribute.
 /// Each list has its own allowance.
 const MAX_ATTRIBUTES: usize = 1024;
+
+/// The most registrations of a type or taxonomy again and changes of a
+/// type's features, together, as each is kept with its arguments.
+const MAX_AGAIN: usize = 256;
 
 /// The longest rewrite slug or archive slug of a post type or taxonomy.
 const MAX_SLUG: usize = 128;
@@ -1276,7 +1280,7 @@ fn within_bounds(value: &Value, depth: usize) -> bool {
 /// The arguments of a post type or taxonomy, decoded: REST and the admin
 /// serve them back to anyone, so their size, nesting and entry counts are
 /// bounded where they are registered.
-fn registration_args(text: &str, what: &str) -> Result<Value, SdkError> {
+pub(crate) fn registration_args(text: &str, what: &str) -> Result<Value, SdkError> {
     within(MAX_TYPE_ARGS, what, &[text])?;
     let args = json(text)?;
     if !within_bounds(&args, 0) {
@@ -1290,7 +1294,7 @@ fn registration_args(text: &str, what: &str) -> Result<Value, SdkError> {
 }
 
 /// A name registered again takes the first one's place, as a PHP array's
-/// key does, with the later arguments. The name is `sanitize_key()`'d as
+/// key does, with the later arguments and the earlier one's features. The name is `sanitize_key()`'d as
 /// PHP does, and the grant is for that name.
 fn register_post_type(state: &mut State, (name, args): (String, String)) -> Result<(), SdkError> {
     let name = hyscribe_kses::sanitize_key(name.as_bytes());
@@ -1306,7 +1310,10 @@ fn register_post_type(state: &mut State, (name, args): (String, String)) -> Resu
         .iter_mut()
         .find(|(kept, _)| *kept == name)
     {
-        kept.1 = args;
+        let kept = &mut kept.1;
+        again(&mut registered.again)?;
+        *kept = supports::united(kept, &args);
+        registered.order.push(Registered::PostType(name, args));
         return Ok(());
     }
     if registered.post_types.len() >= MAX_TYPES {
@@ -1314,15 +1321,26 @@ fn register_post_type(state: &mut State, (name, args): (String, String)) -> Resu
             "an extension registers at most 64 post types".into(),
         ));
     }
-    registered.post_types.push((name, args));
-    registered.order.push(Registered::PostType);
+    registered.post_types.push((name.clone(), args.clone()));
+    registered.order.push(Registered::PostType(name, args));
+    Ok(())
+}
+
+/// Counts a registration of a name again or a change of a type's features,
+/// refused past [`MAX_AGAIN`].
+fn again(count: &mut usize) -> Result<(), SdkError> {
+    if *count >= MAX_AGAIN {
+        return Err(SdkError::Invalid(format!(
+            "an extension registers types and taxonomies again, and changes features, at most {MAX_AGAIN} times"
+        )));
+    }
+    *count += 1;
     Ok(())
 }
 
 /// `add_post_type_support( $post_type, $feature )` and
 /// `remove_post_type_support()` (SDK 0.10) of a type this extension
-/// registered before in `init`, a type of its own and none of core's. A type
-/// registered again takes its arguments, its features too, as registered.
+/// registered before in `init`, a type of its own and none of core's.
 fn post_type_support(
     state: &mut State,
     (name, feature): (String, String),
@@ -1342,7 +1360,10 @@ fn post_type_support(
             "post type {name} is not one this extension registered"
         )));
     };
+    again(&mut registered.again)?;
     *args = supports::changed(args, &feature, change)?;
+    let order = &mut registered.order;
+    order.push(Registered::Support(name, feature, change));
     Ok(())
 }
 
@@ -1429,7 +1450,9 @@ fn register_taxonomy(
         .get(&taxonomy.name)
         .and_then(|&at| registered.taxonomies.get_mut(at))
     {
-        *kept = taxonomy;
+        again(&mut registered.again)?;
+        *kept = taxonomy.clone();
+        registered.order.push(Registered::Taxonomy(taxonomy));
         return Ok(());
     }
     if registered.taxonomies.len() >= MAX_ATTRIBUTES {
@@ -1440,8 +1463,8 @@ fn register_taxonomy(
     registered
         .taxonomy_positions
         .insert(taxonomy.name.clone(), registered.taxonomies.len());
-    registered.taxonomies.push(taxonomy);
-    registered.order.push(Registered::Taxonomy);
+    registered.taxonomies.push(taxonomy.clone());
+    registered.order.push(Registered::Taxonomy(taxonomy));
     Ok(())
 }
 
@@ -1508,44 +1531,12 @@ fn meta_key(state: &State, key: &Value) -> Result<(), SdkError> {
     Ok(())
 }
 
-/// The statuses a query's `post_status` names, as `parse_query()` splits
-/// them: a list, or a comma separated text.
-fn queried_statuses(args: &Value) -> Vec<Vec<u8>> {
-    match lookup(args.as_array().unwrap_or_default(), "post_status") {
-        Some(Value::Array(list)) => list
-            .iter()
-            .map(|(_, status)| status.to_php_string())
-            .collect(),
-        Some(status) => status
-            .to_php_string()
-            .split(|byte| *byte == b',')
-            .map(<[u8]>::to_vec)
-            .collect(),
-        None => Vec::new(),
-    }
-}
-
-/// Refuses a query by a status an extension registered, which the host
-/// would read as any status: it answers none of them yet.
-fn extension_statuses(shared: &Shared, args: &Value) -> Result<(), SdkError> {
-    let queried = queried_statuses(args);
-    let all = shared.extensions.list.iter();
-    let mut registered = all.flat_map(|extension| extension.post_statuses());
-    match registered.any(|(name, _)| queried.contains(&name.as_bytes().to_vec())) {
-        true => Err(SdkError::Failed(
-            "a query by a status an extension registered is not served".into(),
-        )),
-        false => Ok(()),
-    }
-}
-
 fn query(state: &State, args: &str) -> Result<Found, SdkError> {
     let (site, shared, _) = state.live()?;
     let mut args = json(args)?;
     if let Value::Array(entries) = &mut args {
         name_searched(state, site, entries)?;
     }
-    extension_statuses(&shared, &args)?;
     for post_type in post_types(&args)? {
         state.readable(site, &post_type)?;
     }
@@ -1555,7 +1546,8 @@ fn query(state: &State, args: &str) -> Result<Found, SdkError> {
     query_taxonomies(state, entries)?;
     let (least, most) = STATEMENT_TIME;
     let time = state.time_left().clamp(least, most);
-    let mut found = site.query(&args, time).map_err(failed)?;
+    let found = site.query(&args, &shared.statuses(), time);
+    let mut found = found.map_err(failed)?;
     found
         .posts
         .retain(|post| state.readable(site, &post.post_type).is_ok());
@@ -2065,26 +2057,13 @@ fn own_type(
 ) -> Result<OwnType, SdkError> {
     state.grants.post_type(name).map_err(denied)?;
     let registered = registered(shared, me);
-    let args = registered.and_then(|registered| {
-        let types = registered.post_types.iter();
-        types.into_iter().find(|(registered, _)| registered == name)
-    });
-    let (_, args) = args.ok_or(SdkError::Invalid(
+    let own = registered.filter(|own| own.post_types.iter().any(|(own, _)| own == name));
+    let statuses = own.map_or(&[][..], |own| &own.post_statuses);
+    let statuses = statuses.iter().map(OwnStatus::registered).collect();
+    let resolved = own.and_then(|_| shared.resolved().own_type(name, statuses));
+    resolved.ok_or(SdkError::Invalid(
         "a post type the extension registered".into(),
-    ))?;
-    let taxonomies = registered
-        .into_iter()
-        .flat_map(|registered| &registered.taxonomies);
-    let taxonomies = taxonomies.filter(|taxonomy| taxonomy.object_types.iter().any(|t| t == name));
-    let statuses = registered
-        .into_iter()
-        .flat_map(|registered| &registered.post_statuses);
-    Ok(OwnType {
-        name: name.to_string(),
-        args: args.clone(),
-        taxonomies: taxonomies.map(own_taxonomy_of).collect(),
-        statuses: statuses.map(|(status, _)| status.clone()).collect(),
-    })
+    ))
 }
 
 /// The taxonomy `name`, which the manifest grants and the extension
@@ -2096,23 +2075,23 @@ fn own_taxonomy(
 ) -> Result<(OwnTaxonomy, String), SdkError> {
     state.grants.taxonomy(name).map_err(denied)?;
     let registered = registered(shared, me);
-    let taxonomy = registered.and_then(|registered| {
-        let at = registered.taxonomy_positions.get(name)?;
-        registered.taxonomies.get(*at)
-    });
-    let taxonomy = taxonomy.ok_or(SdkError::Invalid(
+    let own = registered.filter(|own| own.taxonomy_positions.contains_key(name));
+    let resolved = shared.resolved();
+    let taxonomy = own.and_then(|_| resolved.owned_taxonomy(name));
+    let (_, taxonomy) = taxonomy.ok_or(SdkError::Invalid(
         "a taxonomy the extension registered".into(),
     ))?;
-    let types = registered
-        .into_iter()
-        .flat_map(|registered| &registered.post_types);
-    let types: Vec<&str> = types.map(|(name, _)| name.as_str()).collect();
+    // Another extension's type is among them only where it links itself.
+    let types: Vec<&str> = resolved
+        .post_types()
+        .map(|(name, _)| name.as_str())
+        .collect();
     let hooks = registered.map_or(&[][..], |registered| &registered.hooks);
     ported(taxonomy, (&types, hooks))
 }
 
 /// A registered taxonomy as the term writes take it, and the capability
-/// that assigns its terms: one over post types the extension registered
+/// that assigns its terms: one over post types extensions registered
 /// (`types`), its terms counted as core counts them or by a callback the
 /// extension added as an action (`hooks`), and without a default term, as
 /// only those are ported.
@@ -2137,7 +2116,7 @@ fn ported(
         .iter()
         .all(|t| types.contains(&t.as_str()))
     {
-        return unported("a taxonomy of post types the extension did not register");
+        return unported("a taxonomy of post types no extension registered");
     }
     let caps = lookup(args, "capabilities").and_then(Value::as_array);
     let assign = caps.and_then(|caps| lookup(caps, "assign_terms"));

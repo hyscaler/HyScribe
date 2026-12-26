@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use hyscribe_phpser::{Key, Value, json_decode};
 
 use crate::fields::{Properties, fields_for_response, filter_by_context, links_wanted};
-use crate::own_types::items_route;
+use crate::own_types::{fields_name, items_route};
 use crate::request::{Arg, Params, Sanitize};
 use crate::response::{Response, RestError, object, text};
 use crate::types::context_arg;
@@ -232,7 +232,7 @@ fn prepare(context: &Context, params: &Params, fields: &Value) -> Response {
     );
     if links_wanted(&wanted) {
         response.add_link("collection", context.rest_url("/wp/v2/taxonomies"));
-        let items = items_route(fields);
+        let items = items_route(true, &fields_name(fields), fields);
         response.add_link("https://api.w.org/items", context.rest_url(&items));
     }
     response

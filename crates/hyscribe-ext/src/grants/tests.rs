@@ -267,6 +267,10 @@ fn hooks_around_the_checks_are_sensitive() {
         "login_errors",
         "resetpass_form",
         "authenticate",
+        // An attachment's row before it is stored, and what a post is once
+        // it is out of the trash, publish among it.
+        "wp_insert_attachment_data",
+        "wp_untrash_post_status",
         // Hs-admin's screens give it core's own scripts' tags.
         "script_loader_tag",
         // Its answer is printed on a login screen as markup.

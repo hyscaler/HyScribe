@@ -641,7 +641,11 @@ async fn a_request_writes_its_posts_as_its_user() {
     let refused = insert(&on_hold, &new).await.unwrap_err();
     assert!(refused.contains("did not register"), "{refused}");
     let registered = OwnType {
-        statuses: vec!["ext_hold".into()],
+        statuses: vec![OwnStatus {
+            name: "ext_hold".into(),
+            public: false,
+            searched: false,
+        }],
         ..own.clone()
     };
     let kept = insert(&on_hold, &NewPost::Own(registered, Vec::new()))
@@ -1166,11 +1170,11 @@ async fn extension_reads_without_a_writer() {
             Ok(Some(text("ok")))
         );
         let args = hyscribe_phpser::json_decode(br#"{"posts_per_page":1}"#).unwrap();
-        let found = shadow.query(&args, QUERY_TIME).unwrap();
+        let found = shadow.query(&args, &[], QUERY_TIME).unwrap();
         assert_eq!((found.total, found.max_pages), (1, 1));
         assert_eq!(found.posts[0].id, 1);
         // Past its time a query fails, and never answers no posts.
-        let over = shadow.query(&args, std::time::Duration::ZERO);
+        let over = shadow.query(&args, &[], std::time::Duration::ZERO);
         assert_eq!(
             over,
             Err(r#"DbError("the query ran past its time")"#.to_string())
@@ -1415,12 +1419,12 @@ fn what_is_not_served_yet() {
     let gone = Err(GONE.to_string());
     let asked = Value::Array(vec![(Key::String(b"paged".to_vec()), Value::Int(2))]);
     assert_eq!(
-        live.query(&asked, QUERY_TIME),
+        live.query(&asked, &[], QUERY_TIME),
         gone.clone().map(|()| Found::default())
     );
     // `new WP_Query( array() )` queries nothing.
     assert_eq!(
-        live.query(&Value::Array(Vec::new()), QUERY_TIME),
+        live.query(&Value::Array(Vec::new()), &[], QUERY_TIME),
         Ok(Found::default())
     );
     assert_eq!(live.post(1), gone.map(|()| None));
@@ -1820,7 +1824,7 @@ async fn a_query_fails_with_its_statement() {
             None,
             None,
         );
-        let answer = tokio::task::spawn_blocking(move || live.query(&asked, QUERY_TIME));
+        let answer = tokio::task::spawn_blocking(move || live.query(&asked, &[], QUERY_TIME));
         let mut write = writer.begin().await.unwrap();
         if let Some(budget) = budget {
             write.fail_after(budget);
@@ -4820,7 +4824,7 @@ async fn a_query_s_time_leaves_out_the_wait_for_its_turn() {
         None,
     );
     let asked = hyscribe_phpser::json_decode(br#"{"posts_per_page":1}"#).unwrap();
-    let answer = tokio::task::spawn_blocking(move || live.query(&asked, QUERY_TIME));
+    let answer = tokio::task::spawn_blocking(move || live.query(&asked, &[], QUERY_TIME));
     let mut write = writer.begin().await.unwrap();
     while let Some(Sent::Job(job)) = jobs.recv().await {
         tokio::time::sleep(QUERY_TIME * 2).await;

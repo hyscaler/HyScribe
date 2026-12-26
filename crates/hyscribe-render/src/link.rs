@@ -3,8 +3,8 @@
 //! `get_permalink()` and the other links WordPress builds, with plain
 //! permalinks, the default install's setting.
 
-use hyscribe_model::{Post, Term};
-use hyscribe_phpser::{Value, absint};
+use hyscribe_model::{Post, Term, hooks};
+use hyscribe_phpser::{Key, Value, absint};
 
 use crate::permalinks::Permalinks;
 use crate::site::{Archive, Request, Taxonomy};
@@ -32,6 +32,7 @@ pub fn shortlink(home: &[u8], front_page: Option<u64>, request: &Request) -> Opt
 /// `get_rest_url()` of `route`; with plain permalinks `route` goes in the
 /// query as given.
 pub fn rest_url(home: &[u8], links: &Permalinks, route: &str) -> Vec<u8> {
+    let route = if route.is_empty() { "/" } else { route };
     links
         .rest_url(&String::from_utf8_lossy(home), route)
         .map_or_else(
@@ -51,6 +52,32 @@ pub fn rest_links(
     (rest_url(home, links, "/"), route)
 }
 
+/// `rest_route_for_post_type_items` or, of a taxonomy, its
+/// `rest_route_for_taxonomy_items` over the route of the items of `name`. A
+/// callback is handed the type or taxonomy with its `name` alone.
+pub fn items_route(taxonomy: bool, name: &str, route: String) -> String {
+    let hook = if taxonomy {
+        "rest_route_for_taxonomy_items"
+    } else {
+        "rest_route_for_post_type_items"
+    };
+    if !hooks::has_filter(hook) {
+        return route;
+    }
+    let name = Value::String(name.as_bytes().to_vec());
+    let object = Value::Array(vec![(Key::String(b"name".to_vec()), name)]);
+    hooks::apply_filters(hook, route, &[&object])
+}
+
+/// `rest_get_route_for_post()` and `rest_get_route_for_term()` below the
+/// route of the items: none where that is empty.
+pub fn item_route(items: &str, id: impl std::fmt::Display) -> String {
+    match items {
+        "" => String::new(),
+        items => format!("{items}/{id}"),
+    }
+}
+
 /// `rest_get_queried_resource_route()`: the route of a singular request's
 /// post, of a category or tag archive's term, or of an author archive's
 /// user, by `get_queried_object_id()`. Post formats have none.
@@ -62,13 +89,20 @@ fn queried_resource_route(request: &Request) -> Option<String> {
             "attachment" => "media",
             _ => return None,
         };
-        return Some(format!("/wp/v2/{base}/{}", post.id));
+        let items = items_route(false, &post.post_type, format!("/wp/v2/{base}"));
+        return Some(item_route(&items, post.id)).filter(|route| !route.is_empty());
     }
+    let of_term = |taxonomy: &str, route: &str, id: u64| {
+        let items = items_route(true, taxonomy, route.to_string());
+        Some(item_route(&items, id)).filter(|route| !route.is_empty())
+    };
     match &request.archive {
         Some(Archive::Term(Taxonomy::Category, Some(term))) => {
-            Some(format!("/wp/v2/categories/{}", term.id))
+            of_term("category", "/wp/v2/categories", term.id)
         }
-        Some(Archive::Term(Taxonomy::Tag, Some(term))) => Some(format!("/wp/v2/tags/{}", term.id)),
+        Some(Archive::Term(Taxonomy::Tag, Some(term))) => {
+            of_term("post_tag", "/wp/v2/tags", term.id)
+        }
         Some(Archive::Author(id, _)) => Some(format!("/wp/v2/users/{id}")),
         _ => None,
     }
@@ -230,6 +264,29 @@ mod tests {
         };
         assert_eq!(single("attachment").as_deref(), Some("/wp/v2/media/7"));
         assert_eq!(single("revision"), None);
+    }
+
+    /// Each route's filter is handed the route and an object of its name.
+    #[test]
+    fn the_items_route_is_filtered_by_what_it_is_of() {
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        let answers = [
+            ("rest_route_for_post_type_items", text("/ext/v1/a")),
+            ("rest_route_for_taxonomy_items", text("/ext/v1/b")),
+        ];
+        for (taxonomy, name, (hook, answer)) in [
+            (false, "post", &answers[0]),
+            (true, "category", &answers[1]),
+        ] {
+            let route = || items_route(taxonomy, name, "/wp/v2/items".into());
+            let (filtered, fired) = hyscribe_testkit::hooks::recorded(&answers, route);
+            assert_eq!(text(&filtered), *answer);
+            assert_eq!(fired.len(), 1);
+            assert_eq!(fired[0].0, *hook);
+            assert_eq!(fired[0].1, text("/wp/v2/items"));
+            assert_eq!(fired[0].2[0].get_str("name"), Some(&text(name)));
+            assert_eq!(route(), "/wp/v2/items");
+        }
     }
 
     /// Only a singular request's post has a shortlink, the home page's for

@@ -55,21 +55,16 @@ pub(super) async fn default_status(
 pub(super) async fn delete_object_terms(
     write: &mut Write<'_>,
     object: u64,
-    taxonomies: &[&str],
+    taxonomies: &[Taxonomy],
 ) -> Result<()> {
-    for &name in taxonomies {
-        let terms = write.object_terms(object, name).await?;
+    for &taxonomy in taxonomies {
+        let terms = write.object_terms(object, taxonomy.name()).await?;
         let terms: Vec<TermRef<'_>> = terms.iter().map(|&(id, _)| TermRef::Id(id)).collect();
-        let menu = Taxonomy::NavMenu;
-        let taxonomy = match Taxonomy::named(name).or((name == menu.name()).then_some(menu)) {
-            Some(taxonomy) => taxonomy,
-            None if terms.is_empty() => continue,
-            None => {
-                return Err(Error::Unported(
-                    "a post with terms of a taxonomy not ported",
-                ));
-            }
-        };
+        if taxonomy == Taxonomy::PostFormat && !terms.is_empty() {
+            return Err(Error::Unported(
+                "a post with terms of a taxonomy not ported",
+            ));
+        }
         wp_remove_object_terms(write, object, &terms, taxonomy).await?;
     }
     Ok(())

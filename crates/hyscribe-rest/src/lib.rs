@@ -201,6 +201,11 @@ pub trait Site {
     fn registered(&self) -> Vec<Registered> {
         vec![]
     }
+    /// Core's taxonomies and the registered types linked to them, in the
+    /// order linked.
+    fn core_links(&self) -> Vec<(String, String)> {
+        vec![]
+    }
     /// The post meta keys the active extensions registered with
     /// `register_meta()`, in the order registered.
     fn registered_meta(&self) -> Vec<RegisteredMeta> {
@@ -1239,6 +1244,8 @@ pub(crate) fn self_link_with(
     embeddable: bool,
 ) {
     let href = (Key::String(b"href".to_vec()), text(context.rest_url(route)));
+    // An empty route's URL is the index's.
+    let route = if route.is_empty() { "/" } else { route };
     let hints = core_hints(context, route.as_bytes(), Vec::new());
     let mut link = Vec::new();
     if embeddable {

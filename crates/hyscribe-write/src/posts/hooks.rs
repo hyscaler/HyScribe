@@ -10,7 +10,7 @@ use hyscribe_phpser::Value;
 use crate::options::{Autoload, Meta, add_metadata, delete_metadata, get_metadata, update_option};
 
 use super::{Context, Error, Kind, PostArgs, Result, date, fired, link, truthy};
-use crate::terms::Registered;
+use crate::terms::{Registered, TaxonomyRef, count_on_transition};
 use crate::{actions, cron};
 
 /// The ID `wp_get_post_parent_id()` gives, 0 for none.
@@ -154,25 +154,18 @@ async fn transition_core(
     (new, old): (&str, &str),
     own: &[Registered],
 ) -> Result<()> {
-    let crosses_publish = new != old && (new == "publish") != (old == "publish");
     // _update_term_count_on_transition_post_status().
-    if crosses_publish {
-        for name in kind.taxonomies() {
-            let terms = write.object_terms(id, name).await?;
-            let tt_ids: Vec<u64> = terms.into_iter().map(|(_, tt_id)| tt_id).collect();
-            crate::terms::update_term_count(write, &tt_ids, name).await?;
-        }
-        for taxonomy in own {
-            let terms = write.object_terms(id, &taxonomy.name).await?;
-            let tt_ids: Vec<u64> = terms.into_iter().map(|(_, tt_id)| tt_id).collect();
-            crate::terms::update_registered_term_count(write, &tt_ids, taxonomy).await?;
+    if new != old {
+        let core = kind.taxonomies().iter().copied().map(TaxonomyRef::Core);
+        for taxonomy in core.chain(own.iter().map(TaxonomyRef::Registered)) {
+            count_on_transition(write, (new, old), id, taxonomy).await?;
         }
     }
     // _wp_auto_add_pages_to_menu().
     if kind == Kind::Page && new == "publish" && old != "publish" && post.parent == 0 {
         Box::pin(crate::menus::auto_add_page(write, ctx, id)).await?;
     }
-    if crosses_publish && kind == Kind::Post {
+    if (new == "publish") != (old == "publish") && kind == Kind::Post {
         update_has_published_posts(write).await?;
     }
     Ok(())

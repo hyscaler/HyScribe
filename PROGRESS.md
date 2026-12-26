@@ -4,6 +4,8 @@ Last updated: 2026-12-26
 
 ## Current phase
 
+**Post types registered again, and the filters of registrations (2026-12-26).** Post types and taxonomies that extensions register again behave as in PHP, and an extension filters the arguments and REST links of the ones it may register itself. Queries by registered statuses, the hooks of term counts and of restoring from the Trash, and the filter of an attachment's row are served, and an image whose sizes fail keeps its first metadata; each compared with PHP.
+
 **Bounds on what a request hands to an extension (2026-12-26).** A form, a query, a file or a callback's arguments larger than an extension's memory and time limits leave room for is an error it can handle, and no fault.
 **One click unsubscribe for a plugin's mail (2026-12-26).** The `List-Unsubscribe` and `List-Unsubscribe-Post` headers of an extension's message reach the relay, checked address by address and compared with PHPMailer's raw messages (`reference/mail/unsubscribe.php`). Every other custom header is still dropped (ADR 0016, amendment, Proposed).
 

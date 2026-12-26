@@ -323,6 +323,16 @@ pub struct Generated {
     pub cover: Option<Cover>,
 }
 
+/// The metadata of an image PHP saves before it makes the sizes, which stays
+/// where making them stops the request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct First {
+    /// The original's.
+    pub original: Value,
+    /// The `-scaled` or `-rotated` copy and the metadata that names it.
+    pub copy: Option<(Value, Saved)>,
+}
+
 /// The picture `wp_generate_attachment_metadata()` makes an attachment of:
 /// `image`'s `data` and `mime` of the metadata read, as the filters left it.
 #[derive(Clone, Debug, PartialEq)]
@@ -491,6 +501,20 @@ pub fn wp_generate_attachment_metadata(
     hooks: &dyn Hooks,
     upload_host: &[u8],
 ) -> Result<Generated, Unported> {
+    let site = (hooks, upload_host);
+    wp_generate_attachment_metadata_telling(upload, mime, sizes, limits, site, &|_| ())
+}
+
+/// [`wp_generate_attachment_metadata`] with the hooks and host of `site`,
+/// telling `first` an image's metadata before its sizes are made.
+pub fn wp_generate_attachment_metadata_telling(
+    upload: Upload<'_>,
+    mime: &str,
+    sizes: Vec<SubSize>,
+    limits: &Limits,
+    (hooks, upload_host): (&dyn Hooks, &[u8]),
+    first: &dyn Fn(First),
+) -> Result<Generated, Unported> {
     let size = getimagesize(upload.bytes);
     // file_is_displayable_image(): BMP, ICO and the editors' types.
     let displayable = size.as_ref().is_some_and(|s| {
@@ -581,6 +605,7 @@ pub fn wp_generate_attachment_metadata(
     } else {
         ("rotated", orientation.is_some_and(|o| o != 1))
     };
+    let original = making.meta.value();
     if wanted {
         let Some(mut editor) = making.editor() else {
             return Ok(making.finish());
@@ -596,6 +621,11 @@ pub fn wp_generate_attachment_metadata(
             making.replace_original(saved, turned);
         }
     }
+    let copy = making.files.first().cloned();
+    first(First {
+        original,
+        copy: copy.map(|copy| (making.meta.value(), copy)),
+    });
     let sizes =
         hooks.intermediate_image_sizes_advanced(sizes, &making.meta.value(), upload.attachment);
     making.make_subsizes(sizes, orientation);

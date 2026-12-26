@@ -16,10 +16,9 @@ use hyscribe_phpser::{Key, Value, lookup};
 use hyscribe_sqlcheck::{plain_name, secret_user_meta};
 
 use super::{
-    OwnType, SdkError, Shared, Site, State, denied, failed, own_taxonomy_of, ported, postarr,
-    same_type, terms_given, wrote,
+    OwnType, SdkError, Shared, Site, State, denied, failed, ported, postarr, registered, same_type,
+    terms_given, wrote,
 };
-use crate::extension::Registrations;
 use crate::grants::plain_key;
 use crate::{NewPost, ObjectKind, OwnTaxonomy, Post, Removal, SavedPost};
 
@@ -42,9 +41,13 @@ struct Assigned {
     terms: Vec<(OwnTaxonomy, Value)>,
 }
 
-/// A type another extension registered, and all that extension registered;
-/// none for `post` and `page`.
-pub(super) type Found<'a> = Option<(OwnType, &'a Registrations)>;
+/// The taxonomies registered for a type by an extension that registered the
+/// type as well, each as [`ported`] answers it.
+pub(super) type Taxonomies = Vec<(String, Result<(OwnTaxonomy, String), SdkError>)>;
+
+/// A type another extension registered and its taxonomies; none for `post`
+/// and `page`.
+pub(super) type Found = Option<(OwnType, Taxonomies)>;
 
 /// The most terms `tax_input` names for a taxonomy.
 const MOST_TERMS: usize = 100;
@@ -135,38 +138,28 @@ fn type_cap(registered: Option<&OwnType>, post_type: &str, key: &str) -> String 
     }
 }
 
-/// The type `name` of another extension, with the taxonomies and statuses
-/// it registered for it, among what the extensions registered. An extension's
-/// own types are never named in `other_posts`, so none is found here.
-pub(super) fn registered_in<'a>(
-    others: impl Iterator<Item = &'a Registrations>,
-    name: &str,
-) -> Result<Found<'a>, SdkError> {
+/// The type `name` of another extension, with the taxonomies registered for
+/// it and the statuses extensions registered. An extension's own types are
+/// never named in `other_posts`, so none is found here.
+pub(super) fn type_of(shared: &Shared, name: &str) -> Result<Found, SdkError> {
     if name == "post" || name == "page" {
         return Ok(None);
     }
-    for registered in others {
-        let Some((_, args)) = registered.post_types.iter().find(|(own, _)| own == name) else {
-            continue;
-        };
-        let taxonomies = registered.taxonomies.iter();
-        let taxonomies =
-            taxonomies.filter(|taxonomy| taxonomy.object_types.iter().any(|t| t == name));
-        let own = OwnType {
-            name: name.to_string(),
-            args: args.clone(),
-            taxonomies: taxonomies.map(own_taxonomy_of).collect(),
-            statuses: registered
-                .post_statuses
-                .iter()
-                .map(|(status, _)| status.clone())
-                .collect(),
-        };
-        return Ok(Some((own, registered)));
-    }
-    Err(SdkError::Invalid(
+    let resolved = shared.resolved();
+    let found = resolved.own_type(name, shared.statuses());
+    let own = found.ok_or(SdkError::Invalid(
         "a post type of WordPress or of another extension".into(),
-    ))
+    ))?;
+    let types: Vec<&str> = resolved.post_types().map(|(of, _)| of.as_str()).collect();
+    let assigned = own.taxonomies.iter().filter_map(|taxonomy| {
+        let (ext, taxonomy) = resolved.owned_taxonomy(&taxonomy.name)?;
+        let by = registered(shared, ext)?;
+        by.post_types.iter().find(|(of, _)| of == name)?;
+        let ported = ported(taxonomy, (&types, &by.hooks));
+        Some((taxonomy.name.clone(), ported))
+    });
+    let assigned = assigned.collect();
+    Ok(Some((own, assigned)))
 }
 
 /// A whole number of `value` above zero.
@@ -181,39 +174,31 @@ fn id(value: &Value) -> Option<u64> {
     }
 }
 
-/// The terms `list` gives the taxonomy `name`, which the extension `by`
-/// registered for its type `post_type`, where the person may assign them:
-/// PHP leaves the others out.
+/// The terms `list` gives the taxonomy `name`, one of a type's `taxonomies`,
+/// where the person may assign them: PHP leaves the others out.
 fn registered_terms(
     (state, site): (&State, &dyn Site),
-    (by, post_type): (&Registrations, &str),
+    taxonomies: &Taxonomies,
     (name, list): (&str, &Value),
 ) -> Result<Option<(OwnTaxonomy, Value)>, SdkError> {
-    let of_type = |types: &[String]| types.iter().any(|of| of == post_type);
-    let taxonomy = by
-        .taxonomies
+    let (_, taxonomy) = taxonomies
         .iter()
-        .find(|taxonomy| taxonomy.name == name && of_type(&taxonomy.object_types))
+        .find(|(of, _)| of == name)
         .ok_or_else(|| SdkError::Invalid(format!("tax_input {name} is not served")))?;
     state.grants.assign_taxonomy(name).map_err(denied)?;
-    let types: Vec<&str> = by
-        .post_types
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .collect();
-    let (own, assign) = ported(taxonomy, (&types, &by.hooks))?;
+    let (own, assign) = taxonomy.clone()?;
     let terms = terms_given(list)?;
     Ok(site.user_can(&assign, &[]).then_some((own, terms)))
 }
 
 /// `tax_input` of a post, as the person may assign it: of the type `post`,
 /// `category` a list of term IDs and `post_tag` a text or a list of texts;
-/// of a type `by` registered, its own taxonomies the extension may assign.
+/// of a type with `taxonomies` of its own, those the extension may assign.
 /// Whoever may edit posts may assign categories and tags.
 fn terms(
     (state, site): (&State, &dyn Site),
     entries: &[(Key, Value)],
-    (post_type, by): (&str, Option<&Registrations>),
+    (post_type, taxonomies): (&str, Option<&Taxonomies>),
 ) -> Result<Assigned, SdkError> {
     let mut assigned = Assigned::default();
     let given = match lookup(entries, "tax_input") {
@@ -229,8 +214,8 @@ fn terms(
                 "tax_input {name} names at most {MOST_TERMS} terms"
             )));
         }
-        if let Some(by) = by {
-            let terms = registered_terms((state, site), (by, post_type), (&name, list))?;
+        if let Some(taxonomies) = taxonomies {
+            let terms = registered_terms((state, site), taxonomies, (&name, list))?;
             assigned.terms.extend(terms);
             continue;
         }
@@ -332,7 +317,7 @@ pub(super) fn insert(
 pub(super) fn insert_for(
     state: &State,
     site: &dyn Site,
-    registered: Found<'_>,
+    registered: Found,
     postarr_value: Value,
     post_type: &str,
 ) -> Result<u64, SdkError> {
@@ -354,12 +339,12 @@ pub(super) fn insert_for(
 /// where that person's own screens and REST routes would refuse it.
 fn written(
     (state, site): (&State, &dyn Site),
-    registered: Found<'_>,
+    registered: Found,
     postarr: &Value,
     (post_type, before): (&str, Option<&str>),
 ) -> Result<SavedPost, SdkError> {
     let entries = postarr.as_array().unwrap_or_default();
-    let (registered, by) = registered.unzip();
+    let (registered, taxonomies) = registered.unzip();
     let cap = |key: &str| type_cap(registered.as_ref(), post_type, key);
     let publish = site.user_can(&cap("publish_posts"), &[]);
     let status = lookup(entries, "post_status").map(Value::to_php_string);
@@ -408,7 +393,7 @@ fn written(
         }
     }
     meta(state, site, entries)?;
-    let assigned = terms((state, site), entries, (post_type, by))?;
+    let assigned = terms((state, site), entries, (post_type, taxonomies.as_ref()))?;
     Ok(SavedPost {
         post_type: post_type.to_string(),
         registered,
@@ -423,12 +408,6 @@ fn written(
 /// type its `[capabilities] change_posts` names, in a request.
 pub(super) fn changes(state: &State, site: &dyn Site, post: &Post) -> bool {
     site.serving().is_some() && state.grants.change_post(&post.post_type).is_ok()
-}
-
-/// The type `name` among those the site's extensions registered.
-fn type_of<'a>(shared: &'a Shared, name: &str) -> Result<Found<'a>, SdkError> {
-    let list = shared.extensions.list.iter();
-    registered_in(list.map(|extension| &extension.registered), name)
 }
 
 fn may(site: &dyn Site, cap: &str, post: &Post) -> bool {

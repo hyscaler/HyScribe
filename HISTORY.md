@@ -16,6 +16,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The preview names what is active, refreshes a single menu or widget, and fires `customize_preview_init`; the screen fires `customize_controls_enqueue_scripts`
 - An extension's widget registered with its form has its control, its settings and its `update-widget` answer in the Widgets panel, as PHP gives the plugin the test extension stands in for
 - Not offered: the Widgets panel over the block widgets editor, and new posts of an extension's type (docs/operators/not-supported.md)
+## 2026-12-26: Post types registered again, and the filters of registrations
+
+- A post type an extension registers again keeps its features and taxonomies, as in PHP. A taxonomy registered again starts anew. An extension may register again and change features at most 256 times together
+- `register_post_type_args`, `register_{$post_type}_post_type_args`, `register_taxonomy_args` and `register_{$taxonomy}_taxonomy_args` are asked, of an extension only for the names it may register itself; core's types and those of others stay out of reach ([ADR 0022](docs/adr/0022-extension-host.md), amendment, Proposed). `rest_route_for_post_type_items` and `rest_route_for_taxonomy_items` change the links to a type's REST routes, never the routes
+- A query by a status an extension registered finds its posts, and a post in a registered public status has the GUID PHP gives it
+- `update_post_term_count_statuses`, `update_term_count`, `edit_term_taxonomy` and `edited_term_taxonomy` run where terms are counted, `pre_untrash_post` and `wp_untrash_post_status` where the Trash restores, and `wp_insert_attachment_data` where an attachment is saved. The last two filters are sensitive hooks: a plugin on SDK 0.10 that names them as plain filters names them as sensitive instead
+- `wp_after_insert_post` fires twice where the REST API saves a template or a template part, as in PHP
+- Fixed: an image whose sizes cannot be made keeps the metadata PHP saves before it makes them. The upload answers as before
 
 ## 2026-12-26: What a request may hand to an extension
 

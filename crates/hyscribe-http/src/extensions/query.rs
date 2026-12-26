@@ -8,6 +8,7 @@
 //! query naming any other variable, or one these cannot answer as PHP does,
 //! is not served.
 
+use hyscribe_ext::OwnStatus;
 use hyscribe_model::{
     Clause, Group, MetaClause, MetaCompare, MetaQuery, OrderBy, PostQuery, StatusFilter, TermFilter,
 };
@@ -108,13 +109,14 @@ const ORDER_KEYS: [&str; 21] = [
     "post_name__in",
 ];
 
-/// Who asks: in the admin or not, the user, and whether they may read
-/// others' private posts and private pages.
+/// Who asks: in the admin or not, the user, whether they may read others'
+/// private posts and private pages, and the statuses extensions registered.
 pub(super) struct Asker {
     pub(super) admin: bool,
     pub(super) user: u64,
     pub(super) private_posts: bool,
     pub(super) private_pages: bool,
+    pub(super) statuses: Vec<OwnStatus>,
 }
 
 /// A query as asked: what it selects, its page size unless `nopaging`, and
@@ -165,7 +167,7 @@ pub(super) fn wp_query(
             if single.is_some() && asked.iter().any(|status| status == "any") {
                 return None;
             }
-            explicit_statuses(&mut query, &asked);
+            explicit_statuses(&mut query, &asked, &asker.statuses);
         }
         // A single post is read by the user's capability for it, a draft
         // by whoever may edit it, which a list does not do.
@@ -584,14 +586,19 @@ fn asked_statuses(status: &Value) -> Option<Vec<String>> {
 /// The statuses asked for: with `any`, every one but those left out of
 /// searches that are not asked for too; else those registered, or any
 /// status when none of them is.
-fn explicit_statuses(query: &mut PostQuery, asked: &[String]) {
+fn explicit_statuses(query: &mut PostQuery, asked: &[String], own: &[OwnStatus]) {
     let asked_for = |status: &&str| asked.iter().any(|a| a == status);
     if asked_for(&"any") {
-        let out = UNSEARCHED.into_iter().filter(|status| !asked_for(status));
+        let own = own.iter().filter(|status| !status.searched);
+        let out = UNSEARCHED
+            .into_iter()
+            .chain(own.map(|status| &*status.name));
+        let out = out.filter(|status| !asked_for(status));
         query.statuses_out = Some(out.map(String::from).collect());
         return;
     }
-    let registered = STATUSES.into_iter().filter(asked_for);
+    let own = own.iter().map(|status| &*status.name);
+    let registered = STATUSES.into_iter().chain(own).filter(asked_for);
     let registered: Vec<StatusFilter> = registered
         .map(|status| StatusFilter {
             status: status.into(),

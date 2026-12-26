@@ -3,6 +3,7 @@
 //! `WP_REST_Post_Statuses_Controller`: `/wp/v2/statuses` and
 //! `/wp/v2/statuses/<status>`, over the statuses core registers.
 
+use crate::posts::Kind;
 use std::sync::LazyLock;
 
 use hyscribe_phpser::{Key, Value};
@@ -200,7 +201,7 @@ fn prepare(context: &Context, params: &Params, status: &Status) -> Response {
         Value::Array(filter_by_context(data, PROPERTIES, &params.context())),
         200,
     );
-    let posts = context.rest_url("/wp/v2/posts");
+    let posts = context.rest_url(&Kind::Post.items_route());
     let archives = if status.name == "publish" {
         posts
     } else {

@@ -1,9 +1,9 @@
 <?php
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The REST API's saves of posts, pages and attachments whose save actions
-// run.php records with `rest` as its argument, for where among them
-// wp_after_insert_post fires. Uploads go to a folder of their own.
+// The REST API's saves of posts, pages, attachments, templates and
+// global styles whose save actions run.php records with `rest` as its
+// argument, for where among them wp_after_insert_post fires. Uploads go to a folder of their own.
 
 $uploads = __DIR__ . '/uploads';
 add_filter(
@@ -58,6 +58,7 @@ $attached = function () {
 	wp_update_attachment_metadata( $id, $meta );
 	return $id;
 };
+$styled = fn() => WP_Theme_JSON_Resolver::get_user_global_styles_post_id();
 
 return array(
 	'post-create'           => array(
@@ -131,5 +132,37 @@ return array(
 	'media-update-title'    => array(
 		'setup'  => $attached,
 		'action' => fn( $id ) => $send( "media/$id", array( 'title' => 'After' ) ),
+	),
+	'template-create'       => array(
+		'action' => fn() => $send(
+			'templates',
+			array(
+				'slug'    => 'ext-landing',
+				'title'   => 'Landing',
+				'content' => '<!-- wp:post-title /-->',
+			)
+		),
+	),
+	'template-customise'    => array(
+		'action' => fn() => $send( 'templates/twentytwentyfive//page', array( 'content' => '<!-- wp:post-title /-->' ) ),
+	),
+	'template-update'       => array(
+		'setup'  => fn() => $send( 'templates/twentytwentyfive//page', array( 'content' => '<!-- wp:post-title /-->' ) ),
+		'action' => fn() => $send( 'templates/twentytwentyfive//page', array( 'title' => 'After' ) ),
+	),
+	'part-create'           => array(
+		'action' => fn() => $send(
+			'template-parts',
+			array(
+				'slug'    => 'ext-part',
+				'title'   => 'Part',
+				'area'    => 'header',
+				'content' => '<!-- wp:site-title /-->',
+			)
+		),
+	),
+	'styles-update'         => array(
+		'setup'  => $styled,
+		'action' => fn( $id ) => $send( "global-styles/$id", array( 'title' => 'After' ) ),
 	),
 );

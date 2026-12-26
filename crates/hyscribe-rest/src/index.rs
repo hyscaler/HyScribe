@@ -8,6 +8,7 @@
 //! indexes, `get_namespace_index()`, describe their routes the same way
 //! from the exported descriptions.
 
+use hyscribe_render::link::item_route;
 use std::sync::OnceLock;
 
 use hyscribe_phpser::{Key, Value};
@@ -287,7 +288,7 @@ fn image(
         .and_then(|id| context.site.post(id));
     let route = post.and_then(|post| {
         let items = crate::types::items_route(&post.post_type);
-        items.map(|items| format!("{items}/{}", post.id))
+        items.map(|items| item_route(&items, post.id))
     });
     let href = context.rest_url(route.as_deref().unwrap_or("/"));
     let attributes = vec![("embeddable", Value::Bool(true)), ("type", text(kind))];

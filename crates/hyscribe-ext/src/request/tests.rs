@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::tests::{TestSite, load, load_stepping};
-use crate::{Grants, Limits, Rewritten};
+use crate::{Grants, Limits};
 
 fn ms(ran: u64, wall: u64) -> Times {
     Times {
@@ -227,6 +227,7 @@ fn map_meta_cap_callbacks_run_for_own_capabilities() -> Result<(), Fault> {
         widget_names: std::collections::BTreeMap::new(),
         block_hooks: Vec::new(),
         others: Vec::new(),
+        filters_types: false,
     });
     let request = Request::new(&loaded.host, &bare, site);
     assert!(request.attached(MAP_META_CAP));
@@ -385,64 +386,6 @@ fn entries_are_credited_to_who_set_them() -> Result<(), Fault> {
         assert_eq!(request.credited("rest_exposed_cors_headers", link), names);
     }
     Ok(())
-}
-
-/// Two extensions registering one name leave one object, the later's, in
-/// the earlier's place, as PHP's `$wp_post_types[ $name ] = ...` does.
-#[test]
-fn a_name_registered_by_two_extensions_keeps_the_last() {
-    let args = |public: bool| Value::Bool(public);
-    let taxonomy = |name: &str, args: Value| crate::Taxonomy {
-        name: name.into(),
-        object_types: Vec::new(),
-        args,
-    };
-    let rule = crate::Rule {
-        regex: "a".into(),
-        query: "b".into(),
-        top: true,
-    };
-    let merged = merged(vec![
-        Rewritten::PostType("ext_a".into(), args(false)),
-        Rewritten::Rule(rule.clone()),
-        Rewritten::Taxonomy(taxonomy("ext_t", args(false))),
-        Rewritten::PostType("ext_b".into(), args(false)),
-        Rewritten::PostType("ext_a".into(), args(true)),
-        Rewritten::Taxonomy(taxonomy("ext_t", args(true))),
-        Rewritten::Taxonomy(taxonomy("ext_a", args(false))),
-        Rewritten::Rule(rule.clone()),
-    ]);
-    assert_eq!(
-        merged,
-        vec![
-            Rewritten::PostType("ext_a".into(), args(true)),
-            Rewritten::Rule(rule.clone()),
-            Rewritten::Taxonomy(taxonomy("ext_t", args(true))),
-            Rewritten::PostType("ext_b".into(), args(false)),
-            Rewritten::Taxonomy(taxonomy("ext_a", args(false))),
-            Rewritten::Rule(rule),
-        ]
-    );
-    let types = merged_types(vec![
-        ("ext_a".into(), args(false)),
-        ("ext_b".into(), args(false)),
-        ("ext_a".into(), args(true)),
-    ]);
-    assert_eq!(
-        types,
-        vec![("ext_a".into(), args(true)), ("ext_b".into(), args(false))]
-    );
-}
-
-#[test]
-fn a_later_registration_of_a_taxonomy_replaces_the_earlier_in_its_place() {
-    let own = |name: &str, args: i64| Taxonomy {
-        name: name.into(),
-        object_types: Vec::new(),
-        args: Value::Int(args),
-    };
-    let kept = replacing([own("a", 1), own("b", 2), own("a", 3)].into_iter());
-    assert_eq!(kept, vec![own("a", 3), own("b", 2)]);
 }
 
 /// A taxonomy object reads `hierarchical` with PHP's truthiness.

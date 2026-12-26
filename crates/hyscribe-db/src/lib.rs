@@ -36,7 +36,7 @@ type Backend = <Engine as Dialect>::Backend;
 type Row = <Backend as sqlx::Database>::Row;
 
 /// A meta row: (object, key, value).
-pub type PostMeta = (u64, Vec<u8>, Vec<u8>);
+pub type PostMeta = (u64, Vec<u8>, Option<Vec<u8>>);
 /// A term of an object: (object, taxonomy, term).
 pub type ObjectTerm = (u64, String, Term);
 
@@ -188,6 +188,13 @@ impl<'r> Columns<'r> {
         self.keep(value)
     }
 
+    /// The bytes of a column that may be NULL, as the key and the value of
+    /// every meta table may.
+    fn nullable(&mut self, name: &str) -> Option<Vec<u8>> {
+        let value = self.row.cell(name);
+        self.keep(value.map(|(_, value)| value.map(<[u8]>::to_vec)))
+    }
+
     fn text(&mut self, name: &str) -> String {
         String::from_utf8_lossy(&self.bytes(name)).into_owned()
     }
@@ -239,21 +246,6 @@ fn rows_of(rows: &[Record], column: &str) -> Result<Vec<u64>, DbError> {
         .collect()
 }
 
-/// A meta row's key and value.
-pub type MetaPair = (Vec<u8>, Vec<u8>);
-
-/// The `meta_key` and `meta_value` of every row.
-fn meta_of(rows: &[Record]) -> Result<Vec<MetaPair>, DbError> {
-    rows.iter()
-        .map(|row| {
-            let mut c = Columns::new(row);
-            let key = c.bytes("meta_key");
-            let value = c.bytes("meta_value");
-            c.finish((key, value))
-        })
-        .collect()
-}
-
 /// PHP's `absint()`: the value's leading digits, a sign ignored.
 pub(crate) fn absint(value: &[u8]) -> u64 {
     value
@@ -273,7 +265,7 @@ fn thumbnail_ids(rows: &[Record]) -> Result<Vec<u64>, DbError> {
     rows.iter()
         .map(|row| {
             let mut c = Columns::new(row);
-            let value = c.bytes("meta_value");
+            let value = c.nullable("meta_value").unwrap_or_default();
             c.finish(value).map(|value| absint(&value))
         })
         .filter(|id| !matches!(id, Ok(0)))
@@ -834,7 +826,7 @@ impl Db {
                 let meta = (
                     c.integer::<u64>("post_id"),
                     c.bytes("meta_key"),
-                    c.bytes("meta_value"),
+                    c.nullable("meta_value"),
                 );
                 c.finish(meta)
             })
@@ -891,8 +883,13 @@ impl Db {
             .collect()
     }
 
-    /// `get_post_meta( $post_id, $key )`: every value, in the order stored.
-    pub async fn post_meta_all(&self, post_id: u64, key: &str) -> Result<Vec<Vec<u8>>, DbError> {
+    /// `get_post_meta( $post_id, $key )`: every value, in the order stored,
+    /// `None` for a NULL.
+    pub async fn post_meta_all(
+        &self,
+        post_id: u64,
+        key: &str,
+    ) -> Result<Vec<Option<Vec<u8>>>, DbError> {
         let rows = Sql::new(
             "SELECT meta_value FROM {prefix}postmeta WHERE post_id = ? AND meta_key = ? ORDER BY meta_id",
         )
@@ -903,7 +900,7 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let value = c.bytes("meta_value");
+                let value = c.nullable("meta_value");
                 c.finish(value)
             })
             .collect()
@@ -1150,25 +1147,31 @@ impl Db {
     }
 
     /// `export_wp()`'s meta of a term, in the order stored.
-    pub async fn term_meta(&self, term_id: u64) -> Result<Vec<MetaPair>, DbError> {
+    pub async fn term_meta(
+        &self,
+        term_id: u64,
+    ) -> Result<Vec<(Vec<u8>, Option<Vec<u8>>)>, DbError> {
         let rows = Sql::new(
             "SELECT meta_key, meta_value FROM {prefix}termmeta WHERE term_id = ? ORDER BY meta_id",
         )
         .and(term_id)
         .all(self)
         .await?;
-        meta_of(&rows)
+        write::meta::metadata(&rows)
     }
 
     /// `export_wp()`'s meta of a comment, in the order stored.
-    pub async fn export_comment_meta(&self, comment_id: u64) -> Result<Vec<MetaPair>, DbError> {
+    pub async fn export_comment_meta(
+        &self,
+        comment_id: u64,
+    ) -> Result<Vec<(Vec<u8>, Option<Vec<u8>>)>, DbError> {
         let rows = Sql::new(
             "SELECT meta_key, meta_value FROM {prefix}commentmeta WHERE comment_id = ? ORDER BY meta_id",
         )
         .and(comment_id)
         .all(self)
         .await?;
-        meta_of(&rows)
+        write::meta::metadata(&rows)
     }
 
     /// `export_wp()`'s comments of a post: every one that is no spam,
@@ -1788,7 +1791,8 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let value = (c.integer::<u64>("user_id"), c.bytes("meta_value"));
+                let value = c.nullable("meta_value").unwrap_or_default();
+                let value = (c.integer::<u64>("user_id"), value);
                 c.finish(value)
             })
             .collect()
@@ -1895,7 +1899,8 @@ impl Db {
         .await
     }
 
-    /// The first `meta_value` of `sql`'s object `id` and `key`.
+    /// The first `meta_value` of `sql`'s object `id` and `key`. A NULL is
+    /// `None`, as `get_metadata()` answers it like a key that is not set.
     async fn first_meta(
         &self,
         sql: &'static str,
@@ -1905,10 +1910,11 @@ impl Db {
         let row = Sql::new(sql).and(id).and(key).optional(self).await?;
         row.map(|row| {
             let mut c = Columns::new(&row);
-            let value = c.bytes("meta_value");
+            let value = c.nullable("meta_value");
             c.finish(value)
         })
         .transpose()
+        .map(Option::flatten)
     }
 
     /// The table prefix, which some meta keys begin with.

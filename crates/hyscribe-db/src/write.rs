@@ -21,7 +21,7 @@ use crate::{Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, db_error, i
 
 mod api_keys;
 mod cron;
-mod meta;
+pub(crate) mod meta;
 mod posts;
 mod terms;
 mod upgrade;

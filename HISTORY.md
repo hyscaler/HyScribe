@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Private posts of extensions' types in the front end's lists
+
+- Searches cover the types not excluded from them, and a query block lists any viewable type. Before, a search held posts and pages only and such a block listed the site's posts
+- Archives, searches, feeds and query blocks show a type's private posts to the users who may read them, as PHP does
+
 ## 2026-12-25: Extensions change the posts the site saves
 
 - `wp_insert_post_data`, a sensitive hook, runs for every save of a post, a page or a post of an extension's type, not only for the extension's own `posts::insert` and `posts::update`: Quick Edit, Bulk Edit, Quick Draft, the REST API, the Trash and back, checked against PHP's rows

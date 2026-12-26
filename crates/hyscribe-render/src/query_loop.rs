@@ -229,7 +229,11 @@ pub(crate) fn query_vars(context: &Context<'_>, query: &Value, page: i64) -> Pos
     let post_type = field("postType")
         .filter(|v| !v.is_empty())
         .map(|v| String::from_utf8_lossy(&v.to_php_string()).into_owned())
-        .filter(|t| matches!(t.as_str(), "post" | "page" | "attachment"));
+        .filter(|t| {
+            let mut own = site.post_types().iter();
+            matches!(t.as_str(), "post" | "page" | "attachment")
+                || own.any(|own| own.name == *t && own.viewable())
+        });
     let mut vars = PostQuery {
         post_types: vec![post_type.unwrap_or_else(|| "post".into())],
         limit: absint(&Value::String(

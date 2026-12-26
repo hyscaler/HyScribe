@@ -29,6 +29,9 @@ thread_local! {
     pub static TERM_READS: std::cell::Cell<usize> = std::cell::Cell::default();
     /// How many comments the test site was last asked for.
     pub static COMMENTS_ASKED: std::cell::Cell<u64> = std::cell::Cell::default();
+    /// The post queries the test site was asked, on this thread.
+    pub static POST_QUERIES: std::cell::RefCell<Vec<hyscribe_model::PostQuery>> =
+        std::cell::RefCell::default();
     /// The attachment queries the test site was asked, on this thread.
     pub static MEDIA_QUERIES: std::cell::RefCell<Vec<hyscribe_model::PostQuery>> =
         std::cell::RefCell::default();
@@ -1151,7 +1154,10 @@ impl MenuUser for Role {
             let types = [
                 ("ext_sheet", sheet),
                 ("ext_item", r#"{"public":true}"#),
-                ("ext_door", r#"{"show_ui":true,"publicly_queryable":true}"#),
+                (
+                    "ext_door",
+                    r#"{"show_ui":true,"publicly_queryable":true,"supports":["title","comments"]}"#,
+                ),
             ];
             return types
                 .map(|(name, args)| {
@@ -2704,6 +2710,7 @@ impl crate::posts::PostsSite for Role {
         authors
     }
     fn list_posts(&self, query: &hyscribe_model::PostQuery) -> (Vec<hyscribe_model::Post>, u64) {
+        POST_QUERIES.with_borrow_mut(|queries| queries.push(query.clone()));
         if let Some(menus) = self.menus() {
             return menus.list_posts(query);
         }

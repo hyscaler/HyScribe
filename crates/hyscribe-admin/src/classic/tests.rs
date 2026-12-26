@@ -108,16 +108,39 @@ fn the_publish_box_names_what_core_knows() {
 /// pages are.
 #[test]
 fn a_type_that_is_not_public_has_no_permalink_shown() {
-    let shows = |kind: &str| {
+    let shown = |kind: &str| {
         let post = Post {
             post_type: kind.into(),
             ..ticket("publish")
         };
         let site = Role("mixed:administrator");
-        page(&site, &post, &Opened::default()).contains("id=\"edit-slug-box\"")
+        page(&site, &post, &Opened::default())
     };
-    assert!(shows("ext_item"));
-    assert!(!shows("ext_door"));
+    let slug_box = "id=\"edit-slug-box\"";
+    assert!(shown("ext_item").contains(slug_box));
+    let door = shown("ext_door");
+    assert!(!door.contains(slug_box));
+    // Without an editor of its own, the page has the one of a comment.
+    assert!(door.contains("id=\"quicktags-js\""), "{door}");
+    assert!(!door.contains("id=\"wp-content-wrap\""));
+}
+
+/// Revisions of one second are listed by ID, and a protected post's password
+/// is kept from the hooks.
+#[test]
+fn a_post_s_revisions_and_password_are_read_as_php_reads_them() {
+    revisions(&Role("own:administrator"), 9801);
+    let query = crate::tests::POST_QUERIES.with_borrow(|queries| queries.last().cloned());
+    let order = query.map(|query| query.order);
+    assert_eq!(
+        order,
+        Some(vec![(OrderBy::Date, false), (OrderBy::Id, false)])
+    );
+    let locked = Post {
+        password: b"secret".to_vec(),
+        ..ticket("publish")
+    };
+    assert_eq!(hook_post(&locked), hook_post(&ticket("publish")));
 }
 
 /// Prints the name of each of the hooks where it is fired, given the post.

@@ -265,10 +265,10 @@ async fn checked(chosen: impl Fn(&str) -> bool) -> usize {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_screens_are_php_s() {
-    assert_eq!(checked(|case| !case.starts_with("save-")).await, 83);
+    assert_eq!(checked(|case| !case.starts_with("save-")).await, 84);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_form_saves_as_php_s() {
-    assert_eq!(checked(|case| case.starts_with("save-")).await, 153);
+    assert_eq!(checked(|case| case.starts_with("save-")).await, 155);
 }

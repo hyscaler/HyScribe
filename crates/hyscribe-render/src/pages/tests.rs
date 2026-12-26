@@ -760,7 +760,11 @@ fn the_pages_with_children_are_handed_to_the_filters() {
 /// The pages `dropdown_pages()` is asked for with `given`.
 fn dropdown(pages: &[Post], given: &[(&str, Value)]) -> Option<String> {
     let given = given.iter().map(|(name, value)| (*name, value.clone()));
-    dropdown_pages(&|_| pages.to_vec(), "ext_doc", &named(given.collect()))
+    let site = |query: &PostQuery| {
+        assert_eq!(query.post_types, ["ext_doc"]);
+        pages.to_vec()
+    };
+    dropdown_pages(&site, "ext_doc", &named(given.collect()))
 }
 
 fn word(text: &str) -> Value {

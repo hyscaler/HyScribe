@@ -80,3 +80,7 @@ Both filters are applied on every upload path of the host (the media library, th
 - A host pattern lets an extension reach every host a stranger may own under the domain; the cure is the Permissions screen and the rule above, not the code. A site owner who approves `*.api.example.com` trusts everyone who can create a name there
 - Redirect hosts let an extension send visitors to a host with a phishing page if the extension is malicious; the item says so, and its host must be approved
 - An anti-spam extension with `[comments] client` and `pre_comment_approved` can read every new comment's IP address and decide its status, including approving spam
+
+### `comments.delete` (SDK 0.10, `[comments] delete`, 2026-12-26, Proposed)
+
+The call is `wp_delete_comment()` of a comment of a type the manifest names under `[comments] types`, never `comment`, `pingback` or `trackback`. It is an item of its own, so an extension that keeps notes cannot delete them before the administrator approves it. The host checks the acting user as `comments.set-status` does and refuses a visitor and the cron, although PHP's function checks nothing: a plugin's background cleanup of its notes is not served.

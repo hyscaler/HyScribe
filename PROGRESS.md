@@ -560,6 +560,8 @@ Done 2026-12-01 (ADR 0022 amendment): the `meta` interface's user reads follow t
 
 Done 2026-12-11 (WordPress 7.2 admin chrome, part two): `hyscribe_admin::icons` serves `wp_get_icon()` over the `core-admin` icons and the Dashicons they replace (`wordpress/wp-includes/admin-icons.json`); the admin menu, its collapse button, the admin bar's nodes, the dashboard's At a Glance and the colour scheme picker print them as WordPress 7.2 does, the admin bar's account item has no greeting, and the Appearance submenu offers Add Theme. Matched against `reference/admin-menu`, `admin-bar`, `classic-toolbar`, `dashboard` and `profile` recorded on 7.2.
 
+Done 2026-12-26 (amendments of ADR 0022, 0025, 0033 and 0034): what a shop needs of the host. Extensions delete comments of their own types under `[comments] delete`; a role's users are shown to holders of the extension's own capability under `[users] served`, and the signed in user's address under `[users] own_email`; user lists compare granted meta (`reference/user-query/golden.sh`, 118 lists); WordPress's reads see an open transaction's writes; the lists of an extension's own post types run the main query's hooks (`reference/admin-lists/golden.sh`); `[taxonomies] write` takes a prefix. The `more` part of `reference/rest/extension.list` compares comments, the address and `wptexturize()` in a REST route with PHP.
+
 ## Blockers
 
 None for M1.

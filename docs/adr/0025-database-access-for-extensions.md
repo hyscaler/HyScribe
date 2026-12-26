@@ -414,3 +414,7 @@ A `db` statement was charged with everything between the call and its answer. Th
 - A statement that answers is charged the time it ran: sent, executed (lock waits too) and read. The rest is the host's time, which `REQUEST_TIME_LIMIT` bounds
 - A statement that fails or is cut is charged the whole, as before, and so are `BEGIN`, `COMMIT` and `ROLLBACK`
 - The limit a statement runs under is unchanged: what is left of the call's time, at most 500 ms
+
+## Amendment: WordPress's reads inside an extension's transaction (2026-12-26, Proposed)
+
+While an extension's transaction is open, the reads the host makes for its calls go over the transaction's connection for each table it wrote, and to the read pool for the others. A transaction that ran out of time answers none, as its statements do. The reads of a save's hooks stay on the pool.

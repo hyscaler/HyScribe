@@ -200,6 +200,23 @@ fn user_where(sql: &mut Sql, query: &UserQuery) {
         }
         sql.push(")");
     }
+    for (i, stored) in query.only.iter().enumerate() {
+        sql.push(if i == 0 { " AND (" } else { " OR " });
+        sql.push(
+            "EXISTS (SELECT 1 FROM {prefix}usermeta r WHERE r.user_id = u.ID \
+             AND r.meta_key = ? AND r.meta_value = ?)",
+        );
+        sql.bind(Bind::Text(query.caps_key.clone()));
+        sql.bind(Bind::Text(stored.clone()));
+    }
+    if !query.only.is_empty() {
+        sql.push(")");
+    }
+    if let Some(meta) = &query.meta {
+        let row = "EXISTS (SELECT 1 FROM {prefix}usermeta mq WHERE mq.user_id = u.ID \
+                   AND mq.meta_key = ?";
+        crate::meta_criteria(sql, meta, row);
+    }
     if let Some((columns, text)) = &query.search {
         let columns = columns
             .iter()

@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use hyscribe_admin::posts::{ListArgs, ScreenQuery};
 use hyscribe_db::DbError;
 use hyscribe_ext::sql::clauses::Clauses;
 use hyscribe_ext::{Changed, Request};
@@ -431,15 +432,73 @@ pub(crate) async fn change(
     } else {
         request.main_query(vars(site, asked), flags.names())
     };
+    let paged = absint(&Value::String(
+        asked.get("paged").cloned().unwrap_or_default().into_bytes(),
+    ));
+    changed_query(site, changed, (paged, flags.feed), query).await
+}
+
+/// The query of the list screen for `args` as the hooks change it, with
+/// their clauses: only of a type an extension registered.
+pub(crate) async fn screen(
+    site: &Site,
+    args: &ListArgs,
+    page: ScreenQuery,
+) -> Result<(PostQuery, Option<Clauses>), DbError> {
+    let mut query = page.query;
+    let own = args.post_type.own();
+    let (Some(request), Some(kind)) = (hooks(site), own) else {
+        return Ok((query, None));
+    };
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let mut vars = vars(site, &args.asked);
+    let (orderby, order) = &page.order;
+    let tree = query.limit == u32::MAX;
+    let per_page = i64::try_from(page.per_page).unwrap_or(i64::MAX);
+    vars.extend([
+        ("post_type".into(), text(&kind.name)),
+        ("post_status".into(), text(&args.status)),
+        ("orderby".into(), text(orderby)),
+        ("order".into(), text(order)),
+        (
+            "posts_per_page".into(),
+            Value::Int(if tree { -1 } else { per_page }),
+        ),
+    ]);
+    let archive = site
+        .rewriter
+        .post_types
+        .iter()
+        .any(|found| found.name == kind.name && found.archive.is_some());
+    let taxonomy = !query.terms.is_empty();
+    let held = [
+        ("is_main_query", true),
+        ("is_search", !query.search.is_empty()),
+        ("is_paged", page.page > 1),
+        ("is_post_type_archive", archive),
+        ("is_tax", taxonomy),
+        ("is_archive", archive || taxonomy),
+    ];
+    let flags = held.into_iter().filter(|(_, on)| *on);
+    let changed = request.main_query(vars, flags.map(|(name, _)| name.to_owned()).collect());
+    let clauses = changed_query(site, changed, (page.page, false), &mut query).await?;
+    Ok((query, clauses))
+}
+
+/// What the hooks `changed` applied to `query`, on page `paged` of a list or
+/// of a feed: their clauses.
+async fn changed_query(
+    site: &Site,
+    changed: Changed,
+    (paged, feed): (u64, bool),
+    query: &mut PostQuery,
+) -> Result<Option<Clauses>, DbError> {
     let get = |name: &str| changed.vars.get(name);
     // A feed lists `posts_per_rss` posts whatever the page size.
     let stored = site.raw_option("posts_per_page");
     if let Some(Ok(per_page)) = get("posts_per_page").map(|value| per_page(value, stored))
-        && !flags.feed
+        && !feed
     {
-        let paged = absint(&Value::String(
-            asked.get("paged").cloned().unwrap_or_default().into_bytes(),
-        ));
         query.limit = per_page;
         query.offset = u32::try_from(crate::offset(paged, per_page.into())).unwrap_or(u32::MAX);
     }

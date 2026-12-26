@@ -698,10 +698,15 @@ async fn a_request_writes_its_posts_as_its_user() {
         login: false,
         email: false,
         time: std::time::Duration::from_secs(5),
+        meta: None,
+    };
+    let lists = || Grants {
+        user_queries: true,
+        ..Grants::default()
     };
     let named = async |live: &Arc<Live>| {
         let list = list.clone();
-        let users = asked(live, move |live| live.list_users(&list)).await;
+        let users = asked(live, move |live| live.list_users(&list, &lists())).await;
         let users = users.unwrap().unwrap();
         let results = users.get_str("results").unwrap().as_array().unwrap();
         let shown = results[0].1.get_str("display_name");
@@ -740,7 +745,7 @@ async fn a_request_writes_its_posts_as_its_user() {
     assert!(terms.await.unwrap_err().contains("at most 500"));
     // Who may not list users is told of none.
     viewer.set(1, Arc::new(|_: &str, _: &[Value]| false));
-    let users = asked(&page, move |live| live.list_users(&list)).await;
+    let users = asked(&page, move |live| live.list_users(&list, &lists())).await;
     assert_eq!(users, Ok(None));
 }
 
@@ -2371,8 +2376,64 @@ async fn a_comment_s_status_is_changed_by_who_may_edit_it() {
     Arc::get_mut(&mut live).unwrap().6 = Some(cron);
     assert_eq!(
         status(&live, 1, "spam").await,
-        denied("changing a comment's status needs a signed in user")
+        denied("changing a comment needs a signed in user")
     );
+}
+
+/// A comment of a type the extension names is deleted as PHP's
+/// `wp_delete_comment()` deletes it, by who may edit it: to the trash, then
+/// for good, a missing one answering false.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_of_an_own_type_is_deleted_by_who_may_edit_it() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, mut live) = scratch(Theme::new(false), Some(posting())).await;
+    let users = include_str!("../../../../reference/rest/users.sql");
+    hyscribe_testkit::writes::run_sql(&saves(), users.to_string())
+        .await
+        .unwrap();
+    let comment = |content: &str| {
+        let data = format!(
+            r#"{{"comment_post_ID":1,"comment_type":"ext_note","comment_content":"{content}"}}"#
+        );
+        hyscribe_phpser::json_decode(data.as_bytes()).unwrap()
+    };
+    let made = async |live: &Arc<Live>, content: &str| {
+        let data = comment(content);
+        asked(live, move |live| live.insert_comment(&data, false))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let delete = async |live: &Arc<Live>, id: u64, force: bool| {
+        let kinds = BTreeSet::from(["ext_note".to_string()]);
+        asked(live, move |live| live.delete_comment(id, force, &kinds)).await
+    };
+    let stored = async |id: u64| {
+        let mut write = writer.begin().await.unwrap();
+        let comment = write.comment(id).await.unwrap();
+        comment.map(|comment| comment.approved)
+    };
+    let denied = |why: &str| Err(Unkept::Denied(why.into()));
+    let id = made(&live, "one").await;
+    assert_eq!(delete(&live, id, false).await, Ok(true));
+    assert_eq!(stored(id).await.as_deref(), Some("trash"));
+    assert_eq!(delete(&live, id, false).await, Ok(true));
+    assert_eq!(stored(id).await, None);
+    assert_eq!(delete(&live, id, true).await, Ok(false));
+    let id = made(&live, "two").await;
+    assert_eq!(
+        delete(&live, 1, true).await,
+        denied("a comment of type comment is not its to delete")
+    );
+    for (user, why) in [
+        (704, "the user may not moderate that comment"),
+        (0, "changing a comment needs a signed in user"),
+    ] {
+        let other = Posting { user, ..posting() };
+        Arc::get_mut(&mut live).unwrap().6 = Some(other);
+        assert_eq!(delete(&live, id, true).await, denied(why));
+    }
+    assert_eq!(stored(id).await.as_deref(), Some("1"));
 }
 
 /// A request makes 20 user writes at most, each kind counted, and is not a
@@ -2665,7 +2726,9 @@ async fn a_users_meta_shows_as_the_site_shows_its_users() {
     };
     let shows = |live: Live, ids: &'static [u64]| {
         tokio::task::spawn_blocking(move || {
-            let shown = ids.iter().map(|id| live.shows_user_meta(*id));
+            let shown = ids
+                .iter()
+                .map(|id| live.shows_user_meta(*id, &Grants::default()));
             shown.collect::<Vec<_>>()
         })
     };
@@ -2775,7 +2838,7 @@ async fn the_current_user_shows_its_login_when_asked() {
     let shown = |login: bool| {
         let site = site.clone();
         tokio::task::spawn_blocking(move || {
-            let user = current_user(&site, 1, (true, login));
+            let user = current_user(&site, 1, (true, login, false));
             String::from_utf8(hyscribe_phpser::json_encode(&user).unwrap()).unwrap()
         })
     };
@@ -2783,6 +2846,80 @@ async fn the_current_user_shows_its_login_when_asked() {
     let without = shown(false).await.unwrap();
     assert!(with.contains("\"user_login\":\"admin\""), "{with}");
     assert!(without.contains("\"user_url\"") && !without.contains("user_login"));
+}
+
+/// `wp_get_current_user()` tells the address of who is signed in where it
+/// is asked for, with nothing else of the profile.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_current_user_shows_its_address_when_asked() {
+    let site = crate::tests::site_at(None, None).await;
+    let shown = tokio::task::spawn_blocking(move || {
+        let user = |id| current_user(&site, id, (false, false, true));
+        [user(1), user(0)].map(|user| {
+            let named = ["user_email", "display_name", "user_login"];
+            named.map(|name| user.get_str(name).map(Value::to_php_string))
+        })
+    });
+    let [user, visitor] = shown.await.unwrap();
+    assert!(user[0].as_ref().is_some_and(|email| email.contains(&b'@')));
+    assert_eq!((&user[1], &user[2]), (&None, &None));
+    assert_eq!(visitor, [None, None, None]);
+}
+
+/// `[users] served`: the meta of a user whose only role is the extension's,
+/// for who holds the capability named with it, and of no other user. A role
+/// that holds more, or the capability itself, shows no one.
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_are_shown_the_users_they_serve() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let shop = include_str!("../../../../reference/user-query/content.sql");
+    theme::tests::content_db(shop).await;
+    let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
+    let writer = Some(Arc::new(writer.unwrap()));
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
+    let grants = Grants {
+        roles: names(&["customer", "gone"]),
+        capabilities: names(&["ext_manage"]),
+        served_users: names(&["customer:ext_manage", "gone:ext_manage"]),
+        ..Grants::default()
+    };
+    let shows = async |capability: &'static str, posting: Option<Posting>| {
+        let viewer = Viewer::showing(Shown::default());
+        if posting.is_none() {
+            viewer.set(
+                906,
+                Arc::new(move |cap: &str, _: &[Value]| cap == capability),
+            );
+        }
+        let live = Arc::new(reading(viewer, posting, writer.clone()).await);
+        let grants = grants.clone();
+        asked(&live, move |live| {
+            [901, 902, 903, 904, 906, 1, 999].map(|id| live.shows_user_meta(id, &grants).unwrap())
+        })
+        .await
+    };
+    // The user acting reads their own.
+    let own = [false, false, false, false, true, false, false];
+    let served = [true, false, false, false, true, false, false];
+    assert_eq!(shows("ext_manage", None).await, served);
+    assert_eq!(shows("edit_posts", None).await, own);
+    let editor = Posting {
+        user: 906,
+        ..posting()
+    };
+    assert_eq!(shows("", Some(editor)).await, own);
+    for held in ["edit_posts", "ext_manage"] {
+        let caps = format!(r#"a:2:{{s:4:"read";b:1;s:{}:"{held}";b:1;}}"#, held.len());
+        let sql = format!(
+            r#"UPDATE wp_options SET option_value = REPLACE(option_value, 's:8:"Customer";s:12:"capabilities";a:1:{{s:4:"read";b:1;}}', 's:8:"Customer";s:12:"capabilities";{caps}') WHERE option_name = 'wp_user_roles'"#
+        );
+        theme::tests::content_db(shop).await;
+        hyscribe_testkit::writes::run_sql(&saves(), sql)
+            .await
+            .unwrap();
+        hyscribe_db::cache::flush(&saves());
+        assert_eq!(shows("ext_manage", None).await, own, "{held}");
+    }
 }
 
 /// `wp_get_current_user()`'s roles are those the user holds that the site
@@ -2803,7 +2940,7 @@ async fn the_current_user_s_roles_are_the_defined_ones() {
     let roles = async || {
         let site = Arc::clone(&site);
         tokio::task::spawn_blocking(move || {
-            let user = current_user(&site, 1, (false, false));
+            let user = current_user(&site, 1, (false, false, false));
             String::from_utf8(hyscribe_phpser::json_encode(&user).unwrap()).unwrap()
         })
         .await

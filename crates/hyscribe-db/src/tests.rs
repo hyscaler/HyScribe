@@ -2885,6 +2885,14 @@ async fn rest_queries_read_every_clause() {
         roles: vec!["administrator".into(), "editor".into()],
         every_role: vec!["administrator".into()],
         excluded_roles: vec!["editor".into(), "author".into()],
+        only: vec!["a:0:{}".into(), r#"a:1:{s:13:"administrator";b:1;}"#.into()],
+        meta: Some(MetaQuery {
+            any: false,
+            clauses: vec![hyscribe_model::MetaClause {
+                key: "nickname".into(),
+                value: Some((MetaCompare::Like, "dmi".into())),
+            }],
+        }),
         level_key: Some("wp_user_level".into()),
         published: Some(vec!["post".into()]),
         nicenames: vec![b"admin".to_vec()],

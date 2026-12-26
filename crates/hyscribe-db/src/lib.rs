@@ -427,6 +427,12 @@ fn post(row: &Record) -> Result<Post, DbError> {
     c.finish(post)
 }
 
+/// `records` without those holding a secret when `unsecret`.
+fn shown(mut records: Vec<Record>, unsecret: bool) -> Arc<[Record]> {
+    records.retain(|record| !(unsecret && cache::secret_row(record)));
+    Arc::from(records)
+}
+
 /// A read only connection pool for one site.
 #[derive(Clone, Debug)]
 pub struct Db {
@@ -484,7 +490,7 @@ impl Db {
     /// `unsecret`, from the object cache when it holds them.
     async fn read(&self, mut sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
         self.site.expand(&mut sql);
-        if self.kept.is_some() {
+        if self.kept.is_some() || inside::reading(&sql).is_some() {
             return self.fetch(sql, unsecret).await;
         }
         let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
@@ -505,10 +511,13 @@ impl Db {
     /// The rows `sql` selects, from the database, without those holding a
     /// secret when `unsecret`.
     async fn fetch(&self, sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
+        if let Some(inside) = inside::reading(&sql) {
+            let rows = inside.rows(sql, &self.prefix).await;
+            return rows.map(|rows| shown(rows, unsecret));
+        }
         let rows = sql.query(&self.prefix).fetch_all(&self.pool).await;
-        let mut records = rows.map(|rows| Record::all(&rows)).map_err(db_error)?;
-        records.retain(|record| !(unsecret && cache::secret_row(record)));
-        Ok(Arc::from(records))
+        let rows = rows.map(|rows| Record::all(&rows)).map_err(db_error)?;
+        Ok(shown(rows, unsecret))
     }
 
     /// The first row `sql` selects, if any.
@@ -597,7 +606,7 @@ impl Db {
 
     /// One post by ID, whatever its type and status.
     pub async fn post(&self, id: u64) -> Result<Option<Post>, DbError> {
-        match &self.kept {
+        match self.kept_of(cache::Table::Posts) {
             Some(kept) => kept.post(self, id).await,
             None => self.post_by_id(id).await,
         }
@@ -817,7 +826,7 @@ impl Db {
 
     /// One option by name, autoloaded or not.
     pub async fn option(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
-        match &self.kept {
+        match self.kept_of(cache::Table::Options) {
             Some(kept) => kept.option(self, name).await,
             None => self.option_by_name(name).await,
         }
@@ -841,7 +850,7 @@ impl Db {
         option: &str,
         timeout: &str,
     ) -> Result<write::OptionPair, DbError> {
-        match &self.kept {
+        match self.kept_of(cache::Table::Options) {
             Some(kept) => kept.pair(self, option, timeout).await,
             None => self.read_pair(option, timeout).await,
         }
@@ -2688,19 +2697,20 @@ fn scalar(value: &Scalar) -> Bind {
     }
 }
 
-/// `WP_Meta_Query`'s condition: each clause a meta row of the post, as
-/// the rows its joins take each clause from.
-fn meta_criteria(sql: &mut Sql, meta: &MetaQuery) {
+/// A clause's row of a post's meta.
+const POST_META: &str = "EXISTS (SELECT 1 FROM {prefix}postmeta mq WHERE mq.post_id = {prefix}posts.ID \
+                         AND mq.meta_key = ?";
+
+/// `WP_Meta_Query`'s condition: each clause a meta row of the object, as
+/// the rows its joins take each clause from, which `row` begins.
+fn meta_criteria(sql: &mut Sql, meta: &MetaQuery, row: &'static str) {
     for (i, clause) in meta.clauses.iter().enumerate() {
         sql.push(match (i, meta.any) {
             (0, _) => " AND (",
             (_, true) => " OR ",
             (_, false) => " AND ",
         });
-        sql.push(
-            "EXISTS (SELECT 1 FROM {prefix}postmeta mq WHERE mq.post_id = {prefix}posts.ID \
-             AND mq.meta_key = ?",
-        );
+        sql.push(row);
         sql.bind(Bind::Text(clause.key.clone()));
         if let Some((compare, value)) = &clause.value {
             sql.push(" AND ");
@@ -2943,7 +2953,7 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
         None => {}
     }
     if let Some(meta) = &query.meta {
-        meta_criteria(sql, meta);
+        meta_criteria(sql, meta, POST_META);
     }
     for filter in &query.terms {
         sql.push(if filter.exclude {
@@ -3788,6 +3798,7 @@ pub mod cache;
 mod core_index;
 pub mod delta;
 mod dialect;
+mod inside;
 mod install;
 mod kept;
 mod open;
@@ -3797,6 +3808,7 @@ mod statement;
 mod write;
 
 pub use accounts::{Accounts, Granted};
+pub use inside::{Holder, Within};
 pub use install::{Installer, Rows};
 pub use open::Open;
 pub use statement::Column;

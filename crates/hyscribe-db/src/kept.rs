@@ -253,7 +253,7 @@ impl Db {
             let rows = rows.iter().filter(|(name, _)| name == key.as_bytes());
             rows.map(|(_, value)| value.clone()).collect()
         };
-        match &self.kept {
+        match self.kept_of(meta.table()) {
             Some(kept) if !named(key.as_bytes()) => {
                 kept.meta(self, meta, object).await.map(|rows| of(&rows))
             }

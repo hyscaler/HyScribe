@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[extension]
+kind = "plugin"
+id = "hyscribe-events"
+version = "0.1.0"
+sdk = "0.10"
+replaces = "hyscribe-events/hyscribe-events.php"
+license = "Apache-2.0 OR MIT"
+name = "HyScribe Events"
+description = "Events people sign up for, and a daily mail that counts the sign ups."
+author = "Example Author"
+
+[capabilities]
+options = ["hs_events_note"]
+post_types = ["hs_event"]
+mail = true
+
+[options]
+read = ["admin_email"]
+
+[hooks]
+actions = ["load-toplevel_page_hs-events-signups", "hs_events_daily"]
+filters = ["the_content"]
+sensitive = ["wp_mail_from_name"]
+
+[rest]
+namespaces = ["hs-events/v1"]
+
+[database]
+own = ["hs_event_signups"]

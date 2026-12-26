@@ -18,6 +18,7 @@ use hyscribe_model::{Term, TermOfObject, TermQuery};
 use hyscribe_phpser::{Key, Value};
 
 use super::{Classic, Scope, Unserved};
+use crate::pages::{get, put};
 use crate::post::post_format_string;
 use crate::term_template::{parse_orderby, wp_term};
 
@@ -114,16 +115,7 @@ fn listed(scope: &Scope<'_>, taxonomy: &str) -> bool {
 }
 
 /// `_make_cat_compat()`: the old names of a category's fields, as copies.
-fn compat(term: Value) -> Value {
-    let Value::Array(mut fields) = term else {
-        return term;
-    };
-    let field = |name: &str| {
-        let found = fields
-            .iter()
-            .find(|(key, _)| *key == Key::String(name.into()));
-        found.map(|(_, value)| value.clone()).unwrap_or(Value::Null)
-    };
+pub(super) fn compat(mut term: Value) -> Value {
     let aliases = [
         ("cat_ID", "term_id"),
         ("category_count", "count"),
@@ -132,12 +124,17 @@ fn compat(term: Value) -> Value {
         ("category_nicename", "slug"),
         ("category_parent", "parent"),
     ];
-    let added: Vec<(Key, Value)> = aliases
-        .iter()
-        .map(|(alias, from)| (Key::String(alias.as_bytes().to_vec()), field(from)))
-        .collect();
-    fields.extend(added);
-    Value::Array(fields)
+    if let Value::Array(fields)
+    | Value::Object {
+        properties: fields, ..
+    } = &mut term
+    {
+        for (alias, from) in aliases {
+            let value = get(fields, from).cloned().unwrap_or(Value::Null);
+            put(fields, alias, value);
+        }
+    }
+    term
 }
 
 /// A list as PHP's array.
@@ -179,7 +176,7 @@ impl Classic {
     }
 
     /// `get_the_category( $post_id )`: the post's categories, `get_the_categories`
-    /// filtered; the aliases `_make_cat_compat()` adds (`cat_name`) are not.
+    /// filtered, with the aliases of `_make_cat_compat()`.
     fn category_list(&self, scope: &Scope<'_>, post_id: Option<&Value>) -> Result<Value, Unserved> {
         let post = self.named_post(scope, post_id)?;
         let terms = post.map_or_else(Vec::new, |post| scope.site.post_terms(post.id, "category"));

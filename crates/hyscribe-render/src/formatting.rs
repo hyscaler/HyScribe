@@ -13,6 +13,7 @@
 use hyscribe_phpser::{Value, php_trim, rawurlencode, urldecode};
 
 use crate::site::Site;
+use crate::template::replace;
 
 /// The shortcodes WordPress core registers, in registration order.
 pub const CORE_SHORTCODE_TAGS: [&[u8]; 7] = [
@@ -376,7 +377,7 @@ pub(crate) fn repeats(count: usize, bytes: usize) -> bool {
 pub(crate) fn expand(text: &[u8], name: &[u8], value: &[u8]) -> Option<Vec<u8>> {
     let named = text.windows(name.len()).filter(|at| *at == name).count();
     let bytes = named.saturating_mul(value.len());
-    within(bytes, text.len() + value.len()).then(|| crate::template::replace(text, name, value))
+    within(bytes, text.len() + value.len()).then(|| replace(text, name, value))
 }
 
 /// `sprintf()` of `%s`, `%n$s` and `%%`; `None` for any other conversion
@@ -492,11 +493,6 @@ fn replace_matches(s: &[u8], mut pattern: impl FnMut(&[u8], usize) -> Match) -> 
     }
     out.extend_from_slice(s.get(copied..).unwrap_or_default());
     (out, count)
-}
-
-/// `str_replace()` of one string.
-fn replace(s: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
-    replace_matches(s, |s, i| has(s, i, from).then(|| (from.len(), to.to_vec()))).0
 }
 
 /// [`replace`] of a text that has `from`; `None` for one without it.
@@ -982,7 +978,7 @@ pub fn ent2ncr(text: &[u8]) -> Vec<u8> {
         let (_, code) = entities::NAMED.iter().find(|(n, _)| *n == name)?;
         Some(format!("&#{code};").into_bytes())
     };
-    references(&crate::template::replace(text, b"|", b"&#124;"), named)
+    references(&replace(text, b"|", b"&#124;"), named)
 }
 
 /// `html_entity_decode( $text, ENT_COMPAT )`: HTML 4.01's named entities
@@ -1165,22 +1161,44 @@ pub fn sanitize_text_field(text: &[u8]) -> Vec<u8> {
         text = hyscribe_kses::wp_strip_all_tags(&pre_kses_less_than(&text), false);
         text = replace(&text, b"<\n", b"&lt;\n");
     }
-    let mut text = hyscribe_phpser::php_trim(&hyscribe_kses::collapse_breaks(&text)).to_vec();
-    let octet = |t: &[u8]| {
-        t.windows(3)
-            .find(|w| matches!(w, [b'%', a, b] if a.is_ascii_hexdigit() && b.is_ascii_hexdigit()))
-            .map(<[u8]>::to_vec)
+    // PHP collapses whitespace on both sides of this, which leaves the same.
+    let text = without_octets(text);
+    hyscribe_phpser::php_trim(&hyscribe_kses::collapse_breaks(&text)).to_vec()
+}
+
+/// `text` without percent-encoded octets, those a removal joins too. PHP
+/// takes them off in rounds; none overlaps another, so one pass does it.
+fn without_octets(text: Vec<u8>) -> Vec<u8> {
+    let mut kept: Vec<u8> = Vec::with_capacity(text.len());
+    for b in text {
+        match kept.last_chunk() {
+            Some([b'%', first]) if first.is_ascii_hexdigit() && b.is_ascii_hexdigit() => {
+                kept.truncate(kept.len() - 2);
+            }
+            _ => kept.push(b),
+        }
+    }
+    kept
+}
+
+/// `preg_replace( '/&.+?;/', '', $text )`: at least one character before the
+/// `;`, all on one line.
+fn without_entities(text: &[u8]) -> Vec<u8> {
+    // With no `;` after a line's first `&`, there is none after its others.
+    let entity = |rest: &[u8]| {
+        let start = rest.iter().position(|&b| b == b'&')?;
+        let length = rest.get(start + 2..)?.iter().position(|&b| b == b';')?;
+        Some((start, start + length + 3))
     };
-    let mut found = false;
-    while let Some(octet) = octet(&text) {
-        text = replace(&text, &octet, b"");
-        found = true;
+    let mut out = Vec::with_capacity(text.len());
+    for mut rest in text.split_inclusive(|&b| b == b'\n') {
+        while let Some((start, end)) = entity(rest) {
+            out.extend_from_slice(rest.get(..start).unwrap_or_default());
+            rest = rest.get(end..).unwrap_or_default();
+        }
+        out.extend_from_slice(rest);
     }
-    // Its spaces collapse as `/ +/` would: no other whitespace is left.
-    if found {
-        text = hyscribe_phpser::php_trim(&hyscribe_kses::collapse_breaks(&text)).to_vec();
-    }
-    text
+    out
 }
 
 /// `sanitize_user( $username )`, not strict: tags, accents, percent-encoded
@@ -1263,25 +1281,7 @@ fn sanitize_user_as(username: &[u8], strict: bool) -> Vec<u8> {
             }
         };
     }
-    // `/&.+?;/`: at least one character before the `;`, all on one line.
-    let mut out = Vec::with_capacity(octets.len());
-    let mut rest: &[u8] = &octets;
-    while let Some((&first, tail)) = rest.split_first() {
-        let end = tail.iter().skip(1).position(|b| matches!(b, b';' | b'\n'));
-        rest = match end {
-            Some(at)
-                if first == b'&'
-                    && tail.first() != Some(&b'\n')
-                    && tail.get(at + 1) == Some(&b';') =>
-            {
-                tail.get(at + 2..).unwrap_or_default()
-            }
-            _ => {
-                out.push(first);
-                tail
-            }
-        };
-    }
+    let mut out = without_entities(&octets);
     if strict {
         out.retain(|b| b.is_ascii_alphanumeric() || b" _.-@".contains(b));
     }
@@ -1351,38 +1351,16 @@ pub fn sanitize_title_with_dashes(title: &[u8], save: bool) -> Vec<u8> {
     if save {
         for (searches, with) in TITLE_REPLACEMENTS {
             for search in searches {
-                text = replace_all(&text, search, with);
+                text = replace(&text, search, with);
             }
         }
     }
-    let mut kept = Vec::with_capacity(text.len());
-    let mut rest = &text[..];
-    for _ in 0..=text.len() {
-        let Some((&first, after)) = rest.split_first() else {
-            break;
-        };
-        // `/&.+?;/`: an entity goes, from its `&` to the next `;` on the line.
-        let entity = match after.split_first() {
-            Some((&next, tail)) if first == b'&' && next != b'\n' => tail
-                .iter()
-                .take_while(|&&b| b != b'\n')
-                .position(|&b| b == b';')
-                .map(|at| at + 3),
-            _ => None,
-        };
-        match entity {
-            Some(length) => rest = rest.get(length..).unwrap_or_default(),
-            None => {
-                match first {
-                    b'.' | b' ' => kept.push(b'-'),
-                    b'%' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' => kept.push(first),
-                    _ => {}
-                }
-                rest = after;
-            }
-        }
-    }
-    let mut collapsed: Vec<u8> = Vec::with_capacity(kept.len());
+    let kept = without_entities(&text).into_iter().filter_map(|b| match b {
+        b'.' | b' ' => Some(b'-'),
+        b'%' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' => Some(b),
+        _ => None,
+    });
+    let mut collapsed: Vec<u8> = Vec::with_capacity(text.len());
     for b in kept {
         if !(b == b'-' && collapsed.last() == Some(&b'-')) {
             collapsed.push(b);
@@ -1479,24 +1457,6 @@ pub fn wp_truncate_slug(slug: &[u8], length: usize) -> Vec<u8> {
         slug.pop();
     }
     slug
-}
-
-/// `str_replace( $search, $with, $subject )` for one search string.
-fn replace_all(subject: &[u8], search: &[u8], with: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(subject.len());
-    let mut rest = subject;
-    for _ in 0..=subject.len() {
-        match rest.windows(search.len()).position(|w| w == search) {
-            Some(at) => {
-                out.extend_from_slice(rest.get(..at).unwrap_or_default());
-                out.extend_from_slice(with);
-                rest = rest.get(at + search.len()..).unwrap_or_default();
-            }
-            None => break,
-        }
-    }
-    out.extend_from_slice(rest);
-    out
 }
 
 /// `capital_P_dangit()` as the `the_content` filter runs it: only after a

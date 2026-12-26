@@ -3935,7 +3935,7 @@ fn the_probe_is_named_by_the_clock() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let named = unix_now();
+    let named = signed::now();
     let after = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

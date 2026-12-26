@@ -1,0 +1,1 @@
+window.extDataNamed = 1;

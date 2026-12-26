@@ -37,8 +37,15 @@ const UNBOUNDED: Times = Times {
     wall: Duration::MAX,
 };
 
-/// The most elements a table may grow to.
+/// The most elements the tables of a store hold together.
 const TABLE: usize = 10_000;
+
+/// The most linear memories in a store: each reserves gigabytes of the
+/// process's addresses, however little of it is used.
+const MEMORIES: usize = 16;
+
+/// The most core instances, and the most tables, in a store.
+const PARTS: usize = 256;
 
 /// The engine (Cranelift, epoch interruption, no WASI), the SDK's host
 /// functions linked once, the thread that advances the epoch and the
@@ -179,6 +186,8 @@ pub(crate) struct State {
     /// What `init` registered.
     pub(crate) registered: Registrations,
     memory: usize,
+    /// The bytes of all its linear memories, and the elements of all its tables.
+    held: (usize, usize),
     pub(crate) over: bool,
     /// The chains handed out in the current call, valid for it only.
     pub(crate) chains: Vec<Chain>,
@@ -189,6 +198,8 @@ pub(crate) struct State {
     pub(crate) removed_shortcodes: BTreeSet<String>,
     /// The registrations the site holds (assets, a theme's setup) it made.
     pub(crate) sited: AtomicUsize,
+    /// The bytes of its calls about scripts and styles, which the page keeps.
+    pub(crate) asset_code: AtomicUsize,
     /// What the current call used outside its host calls, which its budget
     /// leaves out (ADR 0023): `REQUEST_TIME_LIMIT` bounds them instead.
     pub(crate) meter: Meter,
@@ -258,12 +269,14 @@ impl State {
             lifecycle: None,
             registered: Registrations::default(),
             memory,
+            held: (0, 0),
             over: false,
             chains: Vec::new(),
             next_token: 0,
             removed: BTreeSet::new(),
             removed_shortcodes: BTreeSet::new(),
             sited: AtomicUsize::new(0),
+            asset_code: AtomicUsize::new(0),
             meter: Meter::new(clock),
             budget: Times::default(),
             whole: UNBOUNDED,
@@ -333,22 +346,48 @@ pub(crate) fn begin(store: &mut Store<State>, budget: Times) {
 impl ResourceLimiter for State {
     fn memory_growing(
         &mut self,
-        _: usize,
+        current: usize,
         desired: usize,
         _: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        self.over = desired > self.memory;
+        let total = grown(self.held.0, current, desired);
+        self.over = total > self.memory;
+        if !self.over {
+            self.held.0 = total;
+        }
         Ok(!self.over)
     }
 
     fn table_growing(
         &mut self,
-        _: usize,
+        current: usize,
         desired: usize,
         _: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        Ok(desired <= TABLE)
+        let total = grown(self.held.1, current, desired);
+        let fits = total <= TABLE;
+        if fits {
+            self.held.1 = total;
+        }
+        Ok(fits)
     }
+
+    fn instances(&self) -> usize {
+        PARTS
+    }
+
+    fn tables(&self) -> usize {
+        PARTS
+    }
+
+    fn memories(&self) -> usize {
+        MEMORIES
+    }
+}
+
+/// What a store holds once one of its memories or tables grew.
+fn grown(held: usize, current: usize, desired: usize) -> usize {
+    held.saturating_sub(current).saturating_add(desired)
 }
 
 pub(crate) fn refused(e: wasmtime::Error) -> Fault {

@@ -7,7 +7,7 @@
 //! permission check gives `Allow`.
 
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter};
-use hyscribe_phpser::{Key, Value, add_query_arg};
+use hyscribe_phpser::{Key, Value, add_query_arg, lookup};
 use hyscribe_render::order_by;
 use hyscribe_render::post::admin_title;
 use hyscribe_render::rest::Rendering;
@@ -86,7 +86,7 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
                 autosaves,
             ),
             Endpoint {
-                args: [vec![parent()], posts::args::save(Kind::of(regex))].concat(),
+                args: [vec![parent()], posts::args::save(Kind::of(regex).ok()?)].concat(),
                 permission: create_permission,
                 callback: None,
             },
@@ -140,10 +140,11 @@ fn collection_args() -> Vec<Arg> {
 
 /// `get_parent()`: the post of the route's type with the ID `name` gives.
 fn get_parent(context: &Context, params: &Params, name: &str) -> Result<Post, RestError> {
+    let kind = Kind::of(params.route)?;
     let id = params.get(name).map_or(0, Value::to_int);
     let found = context.site.post(id.unsigned_abs());
     found
-        .filter(|post| post.post_type == Kind::of(params.route).name())
+        .filter(|post| post.post_type == kind.name())
         .ok_or_else(|| {
             RestError::status("rest_post_invalid_parent", "Invalid post parent ID.", 404)
         })
@@ -186,7 +187,7 @@ fn create_permission(context: &Context, params: &Params) -> Result<(), RestError
             404,
         ));
     }
-    posts::update_permission(context, params, Kind::of(params.route))
+    posts::update_permission(context, params, Kind::of(params.route)?)
 }
 
 /// `get_revision()`.
@@ -290,7 +291,7 @@ fn revisions(context: &Context, params: &Params) -> Result<Response, RestError> 
     let mut response = list(context, params, &found, None)?;
     let base = format!(
         "/wp/v2/{}/{}/revisions",
-        Kind::of(params.route).base(),
+        Kind::of(params.route)?.base(),
         parent.id
     );
     paginate(
@@ -424,7 +425,7 @@ fn prepare(
     if context.head {
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
-    let kind = Kind::of(params.route);
+    let kind = Kind::of(params.route)?;
     let properties = revision_properties(kind);
     let own_properties = crate::posts::prepare::properties(kind);
     let fields = fields_for_response(params, &properties);
@@ -589,14 +590,20 @@ fn preview_link(context: &Context, kind: Kind, parent: &Post, autosave: bool) ->
 /// The autosave of the route `regex`'s endpoint `index`, if it is the
 /// autosaves' second endpoint of a type whose writes are ported.
 pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
-    let kind = Kind::of(regex);
+    let kind = Kind::of(regex).ok()?;
     let route = format!("/wp/v2/{}/(?P<id>[\\d]+)/autosaves", kind.base());
     if regex != route || index != 1 || !kind.writes() {
         return None;
     }
     Some(Writing {
         unported: |params| {
-            params.get("template").is_some_and(|t| *t != text("")) || params.get("meta").is_some()
+            params.get("template").is_some_and(|t| *t != text(""))
+                || params.get("meta").is_some_and(|meta| {
+                    let own = matches!(Kind::of(params.route), Ok(Kind::Own(_)));
+                    !own || meta
+                        .as_array()
+                        .is_none_or(|meta| lookup(meta, "footnotes").is_some())
+                })
         },
         args: status_args,
         plan: plan_autosave,
@@ -606,9 +613,18 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
 
 /// `create_item()` up to its write: the parent's
 /// `prepare_item_for_database()`, of which an autosave writes the fields
-/// alone. Its `meta`, which an autosave compares with the revisioned meta,
-/// is not ported: the route answers 501 first.
+/// alone. A revisioned `meta`, which an autosave compares with the post's,
+/// is not ported: the route answers 501 first. An extension's is not one.
 fn plan_autosave(context: &Context, params: &Params) -> Result<Plan, RestError> {
+    let given = params.get("meta").and_then(Value::as_array);
+    let revisioned = |meta: &crate::RegisteredMeta| {
+        let kept = meta.args.get_str("revisions_enabled");
+        kept.is_some_and(|kept| !kept.is_empty())
+            && given.is_some_and(|given| lookup(given, &meta.key).is_some())
+    };
+    if context.catalog().metas.iter().any(revisioned) {
+        return Err(RestError::not_ported());
+    }
     // The autosave writes the fields alone, never what the controller
     // does after a save.
     planned_save(context, params, |save| Write::Autosave(Box::new(save)))

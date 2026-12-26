@@ -81,6 +81,15 @@ async fn save_settings(
     Ok(())
 }
 
+/// What `WP_Widget::get_settings()` stores for a class `base` registered for
+/// the first time: settings without an instance.
+pub async fn first_settings(write: &mut Write<'_>, base: &str) -> Result<(), Error> {
+    match get_option(write, &format!("widget_{base}")).await? {
+        Value::Bool(false) => save_settings(write, base, Vec::new()).await,
+        _ => Ok(()),
+    }
+}
+
 /// `WP_Widget::update_callback()` of the class `base` with the `instance`
 /// its `update()` made, by number, if any.
 pub async fn save_instance(

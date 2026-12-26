@@ -389,6 +389,13 @@ pub fn apply_filters(write: &mut Write<'_>, hook: &str, value: Value, args: Vec<
     })
 }
 
+/// The `update()` of an extension's widget `base` with the new instance and
+/// the old one, run from within `write` as [`apply_filters`] runs callbacks.
+pub fn update_widget(write: &mut Write<'_>, base: &str, instances: [Value; 2]) -> Option<Value> {
+    let base = base.to_string();
+    in_write(write, move || hooks::update_widget(&base, instances))
+}
+
 /// Runs `callbacks` on a blocking thread, the database work they send run
 /// in `write` on this one, and gives back what they answered.
 fn in_write<T: Send + 'static>(

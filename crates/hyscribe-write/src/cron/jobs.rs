@@ -16,7 +16,7 @@ use super::{Files, Result, args, wp_clear_scheduled_hook, wp_schedule_single_eve
 use crate::comments::{self, delete_comment};
 use crate::options::{Meta, delete_metadata};
 use crate::posts::{
-    AttachmentDeleted, Context, wp_delete_attachment, wp_delete_post, wp_publish_post,
+    AttachmentDeleted, Context, PostType, wp_delete_attachment, wp_delete_post, wp_publish_post,
     wp_update_post,
 };
 use crate::{Error, MYSQL, wp_timezone};
@@ -29,6 +29,7 @@ pub async fn check_and_publish_future_post(
     write: &mut Write<'_>,
     ctx: &Context,
     id: u64,
+    registered: Vec<(String, Result<PostType>)>,
 ) -> Result<()> {
     let Some(post) = write.post(id).await? else {
         return Ok(());
@@ -47,7 +48,10 @@ pub async fn check_and_publish_future_post(
         )
         .await;
     }
-    wp_publish_post(write, ctx, id).await
+    let mut registered = registered.into_iter();
+    let registered = registered.find(|(name, _)| *name == post.post_type);
+    let registered = registered.map(|(_, own)| own).transpose()?;
+    wp_publish_post(write, ctx, id, registered.as_ref()).await
 }
 
 /// `wp_scheduled_delete()`: the posts and comments in the trash for longer

@@ -89,6 +89,24 @@ impl Site for Few {
             .collect()
     }
 
+    fn object_terms(&self, query: &TermQuery) -> Vec<TermOfObject> {
+        let objects: std::collections::BTreeSet<u64> = query.objects.iter().copied().collect();
+        let mut rows = Vec::new();
+        for object in objects {
+            let one = TermQuery {
+                objects: vec![object],
+                ..query.clone()
+            };
+            rows.extend(self.term_query(&one).into_iter().map(|term| TermOfObject {
+                taxonomy: query.taxonomy.clone(),
+                taxonomy_id: term.id,
+                object,
+                term,
+            }));
+        }
+        rows
+    }
+
     fn term_query(&self, query: &TermQuery) -> Vec<Term> {
         let mut terms = self.taxonomy_terms(&query.taxonomy);
         terms.retain(|term| {
@@ -98,26 +116,6 @@ impl Site for Few {
                 && (query.objects.is_empty() || query.objects.iter().any(of))
         });
         terms
-    }
-
-    fn object_terms(&self, query: &TermQuery) -> Vec<TermOfObject> {
-        let mut objects = query.objects.clone();
-        objects.sort_unstable();
-        objects.dedup();
-        let of = |object: u64| {
-            let query = TermQuery {
-                objects: vec![object],
-                ..query.clone()
-            };
-            let rows = self.term_query(&query).into_iter();
-            rows.map(move |term| TermOfObject {
-                taxonomy: query.taxonomy.clone(),
-                taxonomy_id: term.id,
-                object,
-                term,
-            })
-        };
-        objects.into_iter().flat_map(of).collect()
     }
 }
 

@@ -40,10 +40,11 @@ fn a_plugin_source_is_the_theme_file() {
 #[test]
 fn hierarchies_are_php_s() {
     let golden = include_str!("../../tests/golden/hierarchy.tsv");
+    let core = (crate::types::post_types(), crate::taxonomies::taxonomies());
     for line in golden.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         let (slug, prefix) = (unhex(fields[0]), unhex(fields[2]));
-        let ours = hierarchy(&slug, fields[1] == "1", &prefix);
+        let ours = hierarchy(&slug, fields[1] == "1", &prefix, core);
         let ours = list(ours.into_iter().map(text).collect());
         let what = String::from_utf8_lossy(&slug).into_owned();
         assert_eq!(json_encode(&ours).unwrap(), fields[3].as_bytes(), "{what}");

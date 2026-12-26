@@ -7,7 +7,7 @@ use super::{PostFields, Table, Write};
 use crate::dialect::Dialect;
 use crate::record::Record;
 use crate::{Bind, Columns, DbError, Engine, Sql, count_sql, date_column, posts_sql, sticky};
-use hyscribe_model::{Post, PostQuery};
+use hyscribe_model::{Post, PostQuery, TermQuery};
 
 fn post_fields(row: &Record) -> Result<PostFields, DbError> {
     let mut c = Columns::new(row);
@@ -60,6 +60,20 @@ impl Write<'_> {
     /// The columns `wp_insert_post()` writes of post `id`, as it is now in
     /// the action.
     pub async fn post(&mut self, id: u64) -> Result<Option<PostFields>, DbError> {
+        self.post_row(id, "").await
+    }
+
+    /// [`Write::post`], its row locked until the action ends and read as
+    /// last committed.
+    pub async fn post_for_update(&mut self, id: u64) -> Result<Option<PostFields>, DbError> {
+        self.post_row(id, " FOR UPDATE").await
+    }
+
+    async fn post_row(
+        &mut self,
+        id: u64,
+        lock: &'static str,
+    ) -> Result<Option<PostFields>, DbError> {
         let mut sql = Sql::new(
             "SELECT post_author, post_content, post_content_filtered, post_title, post_excerpt, \
              post_status, post_type, comment_status, ping_status, post_password, post_name, \
@@ -77,6 +91,7 @@ impl Write<'_> {
         Engine::integer(&mut sql, |sql| sql.push("menu_order"));
         sql.push(" AS menu_order_int FROM {prefix}posts WHERE ID = ?");
         sql.bind(Bind::Int(id));
+        sql.push(lock);
         let row = self.optional(sql.query(&self.writer.prefix)).await?;
         row.as_ref().map(post_fields).transpose()
     }
@@ -251,6 +266,13 @@ impl Write<'_> {
     pub async fn count_query_posts(&mut self, query: &PostQuery) -> Result<u64, DbError> {
         self.count(count_sql(query, None).query(&self.writer.prefix))
             .await
+    }
+
+    /// [`crate::Db::term_ids`] as the action sees them.
+    pub async fn term_ids(&mut self, query: &TermQuery) -> Result<Vec<(u64, u64)>, DbError> {
+        let query = crate::term_ids_sql(query).query(&self.writer.prefix);
+        let rows = self.rows(query).await?;
+        rows.iter().map(crate::term_id_pair).collect()
     }
 
     async fn selected(&mut self, sql: Sql) -> Result<Vec<Post>, DbError> {

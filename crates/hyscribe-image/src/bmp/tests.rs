@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use hyscribe_phpser::{Key, Value, decode as unserialize, md5};
+use hyscribe_phpser::{decode as unserialize, md5};
 use hyscribe_testkit::unhex;
 
 use super::*;
@@ -8,8 +8,8 @@ use crate::codec::{Error, Limits, decode};
 use crate::editor::Editor;
 use crate::header::{ImageType, image_type};
 use crate::hooks::NoHooks;
-use crate::subsizes::{Upload, registered_image_subsizes, wp_generate_attachment_metadata};
-use crate::tests::similarity;
+use crate::subsizes::{Upload, wp_generate_attachment_metadata};
+use crate::tests::{blank, similarity, sizes};
 
 /// What ImageMagick reads of each file of the corpus and what WordPress
 /// makes of it (`reference/uploads/bmp-golden.sh`).
@@ -68,39 +68,6 @@ fn reads_the_pixels_imagemagick_reads() {
         read += 1;
     }
     assert_eq!(read, 20);
-}
-
-/// The default install's sizes.
-fn sizes() -> Vec<crate::subsizes::SubSize> {
-    let option = |name: &str| {
-        let value: &[u8] = match name {
-            "thumbnail_size_w" | "thumbnail_size_h" => b"150",
-            "thumbnail_crop" => b"1",
-            "medium_size_w" | "medium_size_h" => b"300",
-            "medium_large_size_w" => b"768",
-            "medium_large_size_h" => b"0",
-            "large_size_w" | "large_size_h" => b"1024",
-            _ => b"",
-        };
-        value.to_vec()
-    };
-    registered_image_subsizes(&option, &[])
-}
-
-/// `meta` with its `filesize` entries emptied.
-fn blank(value: &Value) -> Value {
-    match value {
-        Value::Array(entries) => Value::Array(
-            entries
-                .iter()
-                .map(|(k, v)| match k {
-                    Key::String(s) if s == b"filesize" => (k.clone(), Value::Null),
-                    _ => (k.clone(), blank(v)),
-                })
-                .collect(),
-        ),
-        other => other.clone(),
-    }
 }
 
 #[test]
@@ -207,6 +174,13 @@ fn writes_what_imagemagick_writes() {
         data: Vec::new(),
     };
     assert_eq!(encode(&nearly), None, "with the headers, past 32 bits");
+    let overflowing = Pixels {
+        width: u32::MAX,
+        height: u32::MAX,
+        channels: 3,
+        data: Vec::new(),
+    };
+    assert_eq!(encode(&overflowing), None, "the row bytes overflow usize");
 }
 
 #[test]
@@ -298,6 +272,23 @@ fn refuses_what_it_does_not_read() {
         let kind = ImageType::Bmp;
         let decoded = decode(&bytes, kind, &Limits::default());
         assert!(decoded.is_err(), "{what}");
+    }
+    for n in 0..4 {
+        let mut broken = [0xff_0000, 0xff00, 0xff, 0xff00_0000];
+        broken[n] = 0b101;
+        let extra = masks(&broken);
+        let bmp = file(56, (1, 1), (32, BITFIELDS), (&extra, &[0; 4]));
+        assert!(read(&bmp).is_none(), "mask {n}");
+    }
+    // Every header field is required in both header layouts.
+    let os2 = corpus("os2.bmp");
+    for (name, bytes, ends) in [
+        ("version 3", v3.clone(), vec![18, 22, 26, 28, 30, 46]),
+        ("OS/2", os2, vec![18, 20, 22, 24]),
+    ] {
+        for end in ends {
+            assert!(read(&bytes[..end]).is_none(), "{name}, {end} bytes");
+        }
     }
     // No colours counted means all of them, and a run length file with no data
     // is a picture of its first colour.
@@ -466,6 +457,8 @@ fn reads_run_lengths() {
     ];
     let bmp = rle(8, 4, 3, &data);
     assert_eq!(indexes(&bmp), [0, 3, 3, 2, 2, 3, 2, 1, 1, 1, 1, 1]);
+    let bad_colour = rle(8, 1, 1, &[1, 4]);
+    assert_eq!(pixels_of(&bad_colour), Err(Error::Undecodable));
     let pixels = pixels_of(&bmp).unwrap();
     assert_eq!(pixels.data[..3], [0, 0, 0], "index 0 is the first colour");
     assert_eq!(pixels.data[3..6], [0, 0, 255]);

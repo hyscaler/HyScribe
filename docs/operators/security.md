@@ -7,7 +7,7 @@ HyScribe's defaults are safe for someone who never reads this page. This page sa
 - Listens on `127.0.0.1` only, so nothing is reachable from outside until a proxy is in front or `BIND_HOST` changes
 - Starts in shadow mode: read only, no writer at all
 - Refuses to run as root, and refuses an `.env` that group or others can read (neither on Windows: see below)
-- No PHP. Nothing from disk runs but the extension packages an operator installs with `./hyscribe plugin install`, compiled in memory and run sandboxed, each call within time and memory limits ([ADR 0022](https://github.com/hyscaler/HyScribe/blob/main/docs/adr/0022-extension-host.md))
+- No PHP. Nothing from disk runs but the extension packages an operator installs with `./hyscribe plugin install` or `theme install` (or an administrator from hs-admin, with `EXTENSION_BROWSER_INSTALL=on`), compiled in memory and run sandboxed, each call within time and memory limits ([ADR 0022](https://github.com/hyscaler/HyScribe/blob/main/docs/adr/0022-extension-host.md))
 - `DISALLOW_UNFILTERED_HTML=true`: no one, administrators included, saves unfiltered HTML. WordPress lets administrators and editors; set `false` only if they need to embed scripts
 - Author archives (`?author=N`, `?author_name=`, `/author/<nicename>/`) answer 404, so they do not give away login names. `AUTHOR_ARCHIVES=on` serves them as WordPress does: `?author=N` then redirects to `/author/<nicename>/` under pretty permalinks, and the nicename, which WordPress derives from the login name, is shown to anyone who counts up the IDs. Themes link every post's author name to the archive, so with the key off those links lead to a 404. Turn it on only if you accept that the login names of authors with posts can be found; the login rate limits still apply to guesses at their passwords
 - XML-RPC, pingbacks and application passwords are not served. A trackback is answered that trackbacks are closed, and nothing is stored
@@ -35,7 +35,7 @@ hs-admin's upload forms and the REST media route take every type in WordPress's 
 
 ## Login limits
 
-PHP WordPress has none; HyScribe limits password guessing at `/hs-login`, the only place a password is checked.
+PHP WordPress has none; HyScribe limits password guessing at `/hs-login`. The screens that ask an administrator for the password again, and an extension's sign in form, count in the same limits.
 
 - An address with `LOGIN_LIMIT_ADDRESS` (5) wrong passwords within `LOGIN_LIMIT_WINDOW` (900 seconds) is refused for the window, doubled for each refusal earlier that day, up to a day. That is about 40 guesses a day from one address
 - An account with `LOGIN_LIMIT_ACCOUNT` (10) wrong passwords in the window, from any addresses, is refused for the window, but not from the last 8 addresses it logged in from, so an attacker cannot lock its owner out

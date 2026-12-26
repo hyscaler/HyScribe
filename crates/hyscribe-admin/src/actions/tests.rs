@@ -1734,15 +1734,29 @@ fn widget_saves_are_checked_as_php_checks_them() {
         else {
             panic!("{case}");
         };
-        if body == "-" {
+        if action == "-" {
             continue;
         }
-        let body = format!("{body}&{field}=%nonce:{action}%");
+        let nonce = format!("&{field}=%nonce:{action}%");
+        let (target, body) = match body {
+            "-" => (format!("{target}{nonce}"), None),
+            body => (target.to_string(), Some(format!("{body}{nonce}"))),
+        };
         let site = role(match user {
             "editor" => "editor",
             _ => "administrator",
         });
-        let checked = check(&site, target, Some(&body), None).unwrap();
+        let checked = check(&site, &target, body.as_deref(), None);
+        // The screen follows a link of its accessibility mode past its checks.
+        let link = body.is_none();
+        let checked = match (link, checked) {
+            (true, None) => Ok(()),
+            (link, checked) => {
+                let checked = checked.unwrap();
+                assert!(!link || checked.is_err(), "{name}");
+                checked
+            }
+        };
         let answer = golden
             .lines()
             .find_map(|line| line.strip_prefix(&format!("answer\t{name}\t")));
@@ -1769,6 +1783,8 @@ fn widget_saves_are_checked_as_php_checks_them() {
         "order-editor",
         "clear-bad-nonce",
         "clear-editor",
+        "access-bad-nonce",
+        "access-editor",
     ];
     assert_eq!(refused, expected);
     let blocks = Oracle {
@@ -1776,6 +1792,7 @@ fn widget_saves_are_checked_as_php_checks_them() {
         ..role("administrator")
     };
     assert!(check(&blocks, "widgets.php", Some("savewidget=1"), None).is_none());
+    assert!(check(&blocks, "widgets.php?widgets-access=on", None, None).is_none());
     let admin = role("administrator");
     assert!(check(&admin, "widgets.php", Some("x=1"), None).is_none());
 }
@@ -1837,5 +1854,36 @@ fn personal_data_requests_take_their_capabilities_and_nonce() {
             _ => refused("cap"),
         };
         assert_eq!(ask(role(keeper), action, &nonce(7)), by_keeper);
+    }
+}
+
+/// Every action `admin-ajax.php` and core's classes hook is core's, so no
+/// extension answers it; another is not.
+#[test]
+fn core_s_ajax_actions_are_core_s() {
+    let served = AJAX_GET.iter().chain(&AJAX_POST).chain(&AJAX_HOOKED);
+    for action in served.chain(&[DEPENDENCIES]) {
+        assert!(core_ajax(action), "{action}");
+    }
+    for action in ["meta-box-reordering", "customize_save", "fetch-list"] {
+        assert!(core_ajax(action), "{action}");
+    }
+    for action in ["", "ext_ping", "customize"] {
+        assert!(!core_ajax(action), "{action}");
+    }
+}
+
+/// `wp_is_uuid()`: five groups of the right sizes, hexadecimal digits only.
+#[test]
+fn a_uuid_is_five_groups_of_hexadecimal_digits() {
+    assert!(is_uuid("0c3a1b2c-1111-4222-8333-444455556ABF"));
+    for not in [
+        "",
+        "0c3a1b2c-1111-4222-8333",
+        "0c3a1b2c-1111-4222-8333-444455556666-1111",
+        "0c3a1b2c-111-4222-8333-444455556666",
+        "0c3a1b2g-1111-4222-8333-444455556666",
+    ] {
+        assert!(!is_uuid(not), "{not}");
     }
 }

@@ -10,7 +10,7 @@ tar -xzf hyscribe-latest-linux-amd64.tar.gz && cd hyscribe
 ./hyscribe service start      # asks: browser wizard or terminal wizard
 ```
 
-On arm64 take `hyscribe-latest-linux-arm64.tar.gz`; on macOS, from the release after v0.1.0, `hyscribe-latest-darwin-arm64.tar.gz` (Apple Silicon) or `hyscribe-latest-darwin-amd64.tar.gz` (Intel), and read [macOS](#macos) first. On Windows, also from the release after v0.1.0, take `hyscribe-latest-windows-amd64.zip`, unzip it and run `hyscribe.exe service start` from the `hyscribe` folder; read [Windows](#windows) first.
+On arm64 take `hyscribe-latest-linux-arm64.tar.gz`; on macOS, `hyscribe-latest-darwin-arm64.tar.gz` (Apple Silicon) or `hyscribe-latest-darwin-amd64.tar.gz` (Intel), and read [macOS](#macos) first. On Windows take `hyscribe-latest-windows-amd64.zip`, unzip it and run `hyscribe.exe service start` from the `hyscribe` folder; read [Windows](#windows) first.
 
 With the browser wizard, the binary prints a URL and a one-time access secret. Open the URL, enter the secret, and follow the steps. When setup finishes the same process starts serving the site.
 
@@ -38,8 +38,8 @@ With no WordPress site to take over, the wizard can make one. Create an empty da
 ### Platforms
 
 - Linux amd64 and arm64 (`linux_amd64`, `linux_arm64`), statically linked with musl so it runs on any distribution
-- macOS 11 or later, Apple Silicon and Intel (`darwin_arm64`, `darwin_amd64`), from the release after v0.1.0: see below
-- Windows 10, Windows Server 2016 or later on amd64 (`windows_amd64`, a `.zip`), from the release after v0.1.0: see below
+- macOS 11 or later, Apple Silicon and Intel (`darwin_arm64`, `darwin_amd64`): see below
+- Windows 10, Windows Server 2016 or later on amd64 (`windows_amd64`, a `.zip`): see below
 
 ### Container image
 
@@ -81,7 +81,7 @@ Everything needed to serve a site, embedded at build time:
 
 - HTTP server, setup wizard (terminal and browser), admin interface
 - WordPress `wp-includes` scripts, styles and block library assets that themes and content reference
-- A default block theme, so a fresh site renders without downloading anything
+- Five block themes, Ipsum and Twenty Twenty-Two to Twenty Twenty-Five, so a fresh site renders without downloading anything
 - Extension runtime (wasmtime)
 
 Runtime dependencies: none, other than a reachable MySQL or MariaDB server. The test suite runs over both: MariaDB 11.8 and MySQL 8.4, the images `reference/default-install/db.sh` pins.
@@ -115,28 +115,23 @@ Created by the feature that needs it:
 
 ```
 hyscribe/
-  plugins/                    installed plugins, one folder per WordPress slug (M6)
-    contact-form-7/
+  plugins/                    installed plugins, one folder per extension id
+    hyscribe-contact-form/
       hyscribe.ext.toml       manifest
       extension.wasm          the component, compiled in memory when loaded (ADR 0022)
-      public/                 css, js, images (served at /wp-content/plugins/contact-form-7/)
-      templates/
-      languages/
+      public/                 css, js, images (served at /wp-content/plugins/hyscribe-contact-form/)
+      blocks/  templates/  languages/
       faults.txt              the extension's last faults and whether it is disabled (ADR 0022); absent while it has none
       grants.txt              each permission approved or refused, with when and by whom (ADR 0032); absent until decided
       origin.txt              who signed the package and its SHA-256, and a revocation once the registry revokes it (ADR 0024)
-  themes/                     installed themes, one folder per WordPress slug (M6, M7)
-    twentytwentyfive/
+  themes/                     installed themes, one folder per WordPress slug
+    twentytwentyone/
       hyscribe.ext.toml
-      extension.wasm          only if the theme has logic
-      theme.json
-      templates/  parts/  patterns/
-      public/                 style.css, fonts, images (served at /wp-content/themes/twentytwentyfive/)
-  languages/                  core and site translations (.mo, .json) (M9)
-  uploads/                    media for new sites (served at /wp-content/uploads/) (M5, MVP phase 6)
+      extension.wasm          the theme's templates and logic, compiled
+      public/                 style.css, fonts, images (served at /wp-content/themes/twentytwentyone/)
+  uploads/                    media for new sites (served at /wp-content/uploads/)
   packages/                   installed .hyx archives kept for rollback, each with its .minisig signature when it had one (ADR 0024)
   registry/                   the hosted registry's key list and index, verified, with their signatures and the highest serials accepted in state (ADR 0024)
-  reports/                    compatibility reports from the wizard and `doctor` (M2)
   cache/                      safe to delete
     object-cache.stamp        the object cache's stamp, which tells other HyScribe processes of a write (ADR 0026)
     pages/                    visitors' pages as served, under the SHA-256 of their address, emptied at each start (ADR 0027)
@@ -144,52 +139,30 @@ hyscribe/
 
 Naming rules:
 
-- Plugin and theme folders use the WordPress slug they replace (`contact-form-7`, not `hyscribe-contact-form`), so `active_plugins`, `template` and `stylesheet` resolve to folders the same way they do in WordPress
+- A plugin's folder is its own id (`hyscribe-contact-form`); its manifest's `replaces` names the PHP plugin file `active_plugins` holds. A theme's folder is the slug `template` and `stylesheet` hold
 - Public URLs keep their WordPress paths (`/wp-content/plugins/<slug>/...`, `/wp-content/themes/<slug>/...`, `/wp-content/uploads/...`), so links already stored in post content keep working; the folders on disk are simply named without the `wp-content` prefix
 
 ### Existing sites
 
-Extract HyScribe anywhere (next to the WordPress folder is simplest). Plugins, themes, translations, cache, logs and reports all live in `hyscribe/`. The only thing left in place is the existing media library: `.env` records the path to the existing `wp-content/uploads`, because moving it would break the switch back to PHP WordPress. Theme files not shipped in a theme package (for example images in an untouched child theme) fall back to the existing `wp-content/themes/<slug>/`.
+Extract HyScribe anywhere (next to the WordPress folder is simplest). Plugins, themes, cache and logs all live in `hyscribe/`. The only thing left in place is the existing media library: `.env` records the path to the existing `wp-content/uploads`, because moving it would break the switch back to PHP WordPress. Nothing is read from the existing `wp-content/themes/` or `wp-content/plugins/`: a package brings its own files.
 
 ### New sites
 
-Everything, including `uploads/`, is in `hyscribe/`. The wizard records `upload_path` so PHP WordPress can find the media if the site ever moves to it.
+Everything, including `uploads/`, is in `hyscribe/`. The `upload_path` option stays empty, as PHP's installer leaves it, so move `uploads/` to `wp-content/uploads/` if the site ever moves to PHP WordPress.
 
 ## Configuration
 
 - `.env` in the binary's folder, written by the wizard; `.env.example` documents every key
 - Real environment variables always win over `.env`, so containers and CI can inject settings
-- Main keys: database connection (`DB_HOST` may name a Unix socket as `wp-config.php` does, `localhost:/run/mysqld/mysqld.sock`, and `DB_PORT` is then not used; only `localhost` takes a socket, as for PHP's `mysqli`; not on Windows), TLS: `DB_SSL_MODE` (`preferred` by default, encrypted when the server offers it; `required`, `verify-ca`, `verify-identity`) and `DB_SSL_CA`, the authorities a verify mode checks the server's certificate against, table prefix, `DB_READ_USER` and `DB_READ_PASSWORD` (optional: a database user granted only `SELECT`, which then serves every read and all of shadow mode, so a fault in the read path cannot write even in primary mode; without it reads use the main user on a read only session, ADR 0010), `DB_EXTENSION_USERS` (`off` by default; an opt-in: with `auto`, where the main user may create users and grant on the database, each active extension with a `[database]` grant gets a database account of its own holding its tables alone, its password in memory only; `on` stops the start without them; accounts an earlier `auto` made stay until dropped, and the start log names them; on MariaDB none are made while a password check plugin is loaded, and on MySQL none over a TCP connection without TLS, which the start log says; ADR 0025), `UPLOADS_DIR` (existing sites only; the wizard takes it from a literal `UPLOADS` in `wp-config.php`, relative to the WordPress folder as `wp_upload_dir()` takes it), auth keys and salts (read from `wp-config.php` or generated), `BIND_HOST`, `PORT`, `BEHIND_PROXY`, `TRUSTED_PROXIES` (the peers `X-Forwarded-For` is believed from, loopback by default), `REQUEST_TIME_LIMIT` (seconds a request may run before it answers 503 and its unfinished write rolls back, 30 by default), `REGISTRATION_LIMIT_ADDRESS` (accounts per client address and hour by registration, 3 by default, `-1` for no cap), `MODE` (`shadow` or `primary`), `WP_HOME` and `WP_SITEURL` (override the stored home and site addresses, as the WordPress constants do), `REST_PUBLIC_USERS` (`on` by default; `off` answers visitors of the public users REST endpoint as a site where no user has published posts), `DISALLOW_UNFILTERED_HTML`, `ALLOW_UNFILTERED_UPLOADS` and `MULTISITE` (the capability constants, see below), `LOGIN_LIMIT_ADDRESS`, `LOGIN_LIMIT_ACCOUNT` and `LOGIN_LIMIT_WINDOW` (the login rate limits, see below), `EMPTY_TRASH_DAYS` (WordPress's constant: 30 by default, 0 deletes posts and comments without the trash, and hs-admin and the REST API then offer only permanent deletes, as WordPress does; the wizard copies a literal number from `wp-config.php`), `UPLOAD_MAX_SIZE` (the upload limit, see below), `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USER`, `SMTP_PASSWORD` and `MAIL_FROM` (the mail relay, see below)
-- Login rate limits (docs/SECURITY_MODEL.md, "Login rate limits"): `LOGIN_LIMIT_ADDRESS` (default 5) wrong guesses from one client address within `LOGIN_LIMIT_WINDOW` seconds (default 900) refuse that address for the window, doubled for each refusal of the day before, up to a day; `LOGIN_LIMIT_ACCOUNT` (default 10) wrong guesses at one account in the window refuse it for the window, except from the last 8 addresses it logged in from since the start; one address checks one password at a time. The limits are whole numbers from 1 to 1000, the window from 1 to 86400; another value stops the start. Behind a proxy, set `BEHIND_PROXY=true`, or every client counts as the proxy's address
-- Upload limit: `UPLOAD_MAX_SIZE`, 64 MB by default, takes the place of PHP's `upload_max_filesize` and `post_max_size`. It is a whole number of bytes, or one with a `K`, `M` or `G` suffix (either case) as `php.ini` writes it (`512K`, `64M`, `2G`), at least one byte; any other value stops the start. hs-admin prints it wherever WordPress prints `wp_max_upload_size()`: the media uploader and templates (Add New Media, the media library, the site icon on Settings > General), plupload's `max_file_size`, and Site Health's Info tab. The upload handler refuses larger files
-- Mail (ADR 0016): `SMTP_HOST` names the relay every message goes to, over SMTP; unset, no mail is sent, each message is logged as not sent and the start log says mail is off. `SMTP_TLS` is `starttls` (the default: STARTTLS required, never a plain text fallback), `tls` (TLS from the first byte) or `none` (plain text, only to `localhost`, `127.0.0.1` or `::1`); `SMTP_PORT` defaults to 587, 465 or 25 by that mode. `SMTP_USER` and `SMTP_PASSWORD` log in with SMTP AUTH and are refused with `none`. The relay's certificate is checked against the host's certificate store and must match `SMTP_HOST`. `MAIL_FROM` is the sender address of every message, WordPress's default sender (`wordpress@` and the site's host without `www.`) when unset; a `From` header or plugin only sets the name shown. HyScribe's own limits: 3 password reset mails per account and 10 per client address in an hour, and 60 messages a minute in all, the rest waiting in a bounded queue. A send failure never fails the request; it is logged with the message's kind and the recipient's domain, never its subject, body or address
-- Capability constants: the `wp-config.php` constants of the same names, which the setup wizard copies from a literal `define()`. Each takes `true`, `yes`, `on` or `1`, or `false`, `no`, `off` or `0`, in any case, as every yes or no key does (`BEHIND_PROXY`, `REST_PUBLIC_USERS`, `HTTP_OUTBOUND`); any other value stops the start with an error. A missing or empty key takes the safer value: `DISALLOW_UNFILTERED_HTML=true` (no one may post unfiltered HTML, where a default WordPress install lets administrators and editors), `ALLOW_UNFILTERED_UPLOADS=false` and `MULTISITE=false`. `MULTISITE=true` is refused at start, since multisite networks are not supported (M9). `./hyscribe setup` copies them; a value PHP computes is not copied, so the safer value holds until the owner sets it
-- WP-Cron (ADR 0017): `DISABLE_WP_CRON` and `ALTERNATE_WP_CRON`, yes or no keys as the capability constants and copied the same way, both false by default. In primary mode the service runs the due events of the six core hooks HyScribe ports once a minute, behind PHP's `doing_cron` lock, unless `DISABLE_WP_CRON=true`; then `./hyscribe cron run` from the system's cron runs them. Cron is off in shadow mode, and when `object-cache.php` sits in the `wp-content` folder above `UPLOADS_DIR`. `ALTERNATE_WP_CRON` is ignored with a line in the log
-- Image limits (ADR 0015): `IMAGE_MAX_BYTES` (64 MB), `IMAGE_MAX_WIDTH` and `IMAGE_MAX_HEIGHT` (32000 pixels), `IMAGE_MAX_AREA` (256000000 pixels) and `IMAGE_MAX_MEMORY` (1 GB), the PHP oracle's ImageMagick policy by default. Sizes in bytes take a `K`, `M` or `G` suffix as `php.ini` writes them; an image over a limit is kept with no sizes. Uploads are written to `UPLOADS_DIR`, or `uploads/` in the installation's folder for a new site, and served at `/wp-content/uploads/`
-- Extension packages (ADR 0024): `hyscribe plugin install <file>` takes a package whose signature `<file>.minisig` verifies with a key of the hosted registry's key list kept in `registry/` (`keys.json` and `keys.json.<n>.minisig`, and `index.json` with `index.json.minisig` for revocations, copied there from the registry's `v1/` folder) or with a key in `EXTENSION_TRUSTED_KEYS`: minisign public keys an operator trusts for packages they build themselves, comma separated, read from `.env` or the environment by the command; a key that does not read refuses the install. Any other package installs only with `--unsigned`. The registry's root key, the project key `DC51D52E2C325EEB`, is compiled into the binary and signs the key list alone (a binary carrying more roots needs two of them)
-- The hosted registry (ADR 0024): `EXTENSION_REGISTRY`, the registry's base URL, `https:` only (an `http:` URL stops the start); not set, it is the project's registry, `https://registry.hyscribe.org/`, and `off` turns the registry off. `hyscribe plugin install <name>[@<version>]` fetches the key list and index (kept verified in `registry/`, applying their revocations), the extension's version document and the newest compatible version's package (to `packages/.download-<id>-<version>`, removed after), checks its size, SHA-256 and signature, and installs it with `origin.txt` saying `registry`; `--downgrade` allows an older version, `--allow-new-grants` a version that requires permissions or limits not approved, which stops until they are, `--replace-local` replacing a plugin installed from a local file. `hyscribe plugin update --check` lists the updates and revocations, `hyscribe plugin update <id>...` or `--all` installs them (same flags but `--replace-local`). These commands fetch from the registry's host only, whatever `HTTP_OUTBOUND` says, and send nothing about the site. With `EXTENSION_UPDATE_CHECK=on` (and `HTTP_OUTBOUND=on`) the service itself fetches the key list and index at its start and every 12 hours, applies their revocations and logs the updates, installing nothing; the Plugins screen shows the updates and revocations from the kept index
-- Object cache (ADR 0026): `OBJECT_CACHE` (`on` or `off`; not set, on in primary mode and off in shadow mode), `OBJECT_CACHE_SIZE` (MiB, 64 by default) and `OBJECT_CACHE_TTL` (seconds, 60 by default). The service keeps the answers of database reads in memory, never the password hashes, session tokens or application passwords, and forgets them when HyScribe writes to their tables. Every HyScribe process of the installation (`hyscribe cron run`, `hyscribe plugin delete`) replaces `cache/object-cache.stamp` after a write, and the service empties its cache when it sees that. A write made by anything else (PHP WordPress, WP-CLI, SQL) shows within `OBJECT_CACHE_TTL`; `./hyscribe cache flush` makes it show at once. Set `OBJECT_CACHE=off` when another program writes to the database as a habit, or when several hosts serve one database. Site Health's Info tab shows the settings and how much it answers
+- Every key, its default and what it does is in [operators/configuration.md](operators/configuration.md), which a test holds to the keys the loader reads. The designs behind them: the read only database user (ADR 0010), mail (ADR 0016), images (ADR 0015), WP-Cron (ADR 0017), extension packages and the registry (ADR 0024), the caches (ADR 0026 and 0027), uploads in a bucket (ADR 0029) and, for the login limits and the capability constants, [SECURITY_MODEL.md](SECURITY_MODEL.md)
 - No config yet means the binary boots into setup mode, the browser wizard (see below)
 
 ## Service commands
 
-```
-./hyscribe setup                 the terminal setup wizard: writes .env
-./hyscribe start                 run in the foreground (also the default with no arguments)
-./hyscribe cache flush           empty the service's object and page caches after the database was changed by hand
-./hyscribe service start         detach into the background (run/hyscribe.pid, logs/hyscribe.log)
-./hyscribe service status        exit code 0 when running, 3 when not
-./hyscribe service log [-n N] [-f]
-./hyscribe service restart
-./hyscribe service stop          SIGTERM, then SIGKILL after 15 seconds (on Windows, the stop and kill requests)
-./hyscribe cron run              run the due cron events once (for DISABLE_WP_CRON sites)
-./hyscribe install --if-missing  create a new site from the environment when the database has none
-./hyscribe plugin install <file> check a local .hyx package and its signature, and unpack it into plugins/<slug>/ (--unsigned for a package no trusted key signed)
-./hyscribe plugin delete <id>    remove plugins/<id>/ and its kept packages; refused while the plugin is active
-```
+[operators/service.md](operators/service.md) lists every command. How they behave:
 
 - The running server holds an exclusive lock on `run/hyscribe.pid` (on Windows on `run/hyscribe.lock` beside it). Holding the lock is what "running" means, so a pid file left by a crash never blocks a start, and `stop` only signals the pid written by the lock holder. The server writes its pid when it takes the lock and a `listening` line once it accepts connections; until then `status` says `starting (pid N)`
-- `setup`, `start`, `service start`, `service restart`, `plugin install` and `plugin delete` refuse to run as root
+- Every command that writes or serves refuses to run as root
 - `service start` reports `started` only once the server listens (the site, or the setup wizard in setup mode), waiting up to 30 seconds. If the server exits first, or does not listen in time (it is then stopped), it says so with the last log lines, which give the reason, and exits with 1
 - `logs/hyscribe.log` is rotated at `service start` once it reaches 10 MiB, keeping `hyscribe.log.1` to `hyscribe.log.5`; `log -f` follows until the server stops
 - `run/`, `logs/`, `sessions/`, `cache/`, `plugins/`, `packages/` and `registry/` and the folders in them are created with mode `0700`, the files in them with `0600`, whatever the umask; uploads take their folder's mode as PHP WordPress gives them (on Windows with the folder's permissions: see [Windows](#windows))
@@ -202,25 +175,22 @@ The service does not start at boot by itself. Add `@reboot /path/to/hyscribe ser
 - **Terminal wizard** (`./hyscribe setup`, for existing sites and new ones; see [SETUP_WIZARD.md](SETUP_WIZARD.md)): the same steps asked in the terminal, with the same live checks and hidden password input.
 - **No wizard:** write `.env` by hand from `.env.example` before the first start.
 
-Steps and the compatibility scan are described in [SETUP_WIZARD.md](SETUP_WIZARD.md).
+The steps are described in [SETUP_WIZARD.md](SETUP_WIZARD.md).
 
 ## Behind a reverse proxy, or not
 
-- Default: HyScribe serves plain HTTP on `127.0.0.1:8080`, so nothing is reachable from outside until you decide. Put nginx, Caddy or Traefik in front for TLS and set `BEHIND_PROXY=true` so forwarded headers are trusted. For the browser wizard on a remote server, use an SSH tunnel or start once with `BIND_HOST=0.0.0.0`
-- Direct: binding to 80 and 443 needs root or `CAP_NET_BIND_SERVICE`; built-in TLS with ACME is a secondary goal
+- Default: HyScribe serves plain HTTP on `127.0.0.1:8080`, so nothing is reachable from outside until you decide. Put nginx, Caddy or Traefik in front for TLS and set `BEHIND_PROXY=true`, so the client's address is read from `X-Forwarded-For` when the proxy is one of `TRUSTED_PROXIES` (this machine by default). For the browser wizard on a remote server, use an SSH tunnel or start once with `BIND_HOST=0.0.0.0`
+- Direct: a port below 1024 needs `CAP_NET_BIND_SERVICE`, as HyScribe refuses root. There is no built-in TLS
 - The wizard asks "Running HyScribe behind a proxy?" and sets these keys
 
 ## Database changes on boot
 
-Unlike products that run migrations on start, HyScribe never alters WordPress tables on start (ADR 0003). On boot it only checks `db_version` and creates `{prefix}hyscribe_*` tables if a feature needs them.
+Unlike products that run migrations on start, HyScribe never alters WordPress tables on start (ADR 0003). On start it checks `db_version` and the tables' engines, and makes no table of its own.
 
 ## Upgrades
 
-1. Download the new archive and replace the binary; every other file in `hyscribe/` is kept
-2. `./hyscribe service restart`
-
-A built-in `hyscribe update` command is under consideration.
+Extract the new archive over the old one and restart: [operators/maintenance.md](operators/maintenance.md) has the steps. There is no `hyscribe update` command.
 
 ## Uninstall or switch back to PHP WordPress
 
-`./hyscribe service stop`, then delete the `hyscribe/` folder (for a new site, move `uploads/` out first). The database and the original `wp-content` remain valid for PHP WordPress. Optionally drop the `{prefix}hyscribe_*` tables.
+`./hyscribe service stop`, then delete the `hyscribe/` folder (for a new site, move `uploads/` out first). The database and the original `wp-content` remain valid for PHP WordPress.

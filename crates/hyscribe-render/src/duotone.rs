@@ -13,6 +13,7 @@ use hyscribe_phpser::{Value, float_to_string, lookup};
 use hyscribe_theme_json::{GlobalStyles, duotone_slug, kebab_case};
 
 use crate::blocks::Block;
+use crate::head::set;
 use crate::layout::{Rule, has_support};
 use crate::registry::block_type;
 use crate::template::Renderer;
@@ -50,14 +51,6 @@ pub(crate) struct Duotone {
     presets: Vec<(String, Filter)>,
 }
 
-/// `$array[ $key ] = $value`: a key keeps the place it first had.
-fn put(entries: &mut Vec<(String, Filter)>, key: String, value: Filter) {
-    match entries.iter_mut().find(|(k, _)| *k == key) {
-        Some(entry) => entry.1 = value,
-        None => entries.push((key, value)),
-    }
-}
-
 /// `get_filter_id( $slug )`.
 fn filter_id(slug: &str) -> String {
     format!("wp-duotone-{slug}")
@@ -82,7 +75,7 @@ fn presets_of(global: &GlobalStyles) -> Vec<(String, Filter)> {
                 ),
             };
             let id = filter_id(&kebab_case(&slug));
-            put(&mut found, id, Filter { slug, colors });
+            set(&mut found, id, Filter { slug, colors });
         }
     }
     found
@@ -176,8 +169,8 @@ impl Duotone {
         let id = filter_id(slug);
         let known = presets_of(global);
         if let Some((_, preset)) = known.into_iter().find(|(known, _)| *known == id) {
-            put(&mut self.presets, id.clone(), preset.clone());
-            put(&mut self.svgs, id.clone(), preset);
+            set(&mut self.presets, id.clone(), preset.clone());
+            set(&mut self.svgs, id.clone(), preset);
             self.block_css(
                 &id,
                 selector,

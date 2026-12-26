@@ -527,6 +527,12 @@ async fn the_themes_screen_lists_installed_themes() {
     );
 }
 
+/// The active theme as `conn` reads it, inside its open transaction.
+async fn active(conn: &mut Connection) -> String {
+    let read = "SELECT option_value FROM wp_options WHERE option_name = 'stylesheet'";
+    sqlx::query_scalar(read).fetch_one(conn).await.unwrap()
+}
+
 /// A theme whose parent is not installed is not one the site has, and one
 /// whose approval cannot be written is not switched to.
 // Makes a theme folder unwritable through Unix modes.
@@ -575,6 +581,7 @@ async fn installed_themes_that_cannot_run_are_refused() {
                     "orphan" => assert!(matches!(answer, Ok(Answer::Denied(message)) if message.contains("does not exist"))),
                     _ => assert!(matches!(answer, Err(hyscribe_write::Error::Refused(_)))),
                 }
+                assert_eq!(active(conn).await, "twentytwentyfive");
             }
             Ok(())
         },
@@ -620,11 +627,9 @@ async fn a_theme_whose_grants_do_not_read_goes_to_its_permissions() {
             };
             let answer =
                 crate::admin::saves::tests::acted(&writer, conn, (handler, &site), &asked).await;
-            assert!(matches!(
-                &answer,
-                Ok(Answer::Redirect(to))
-                    if to.contains("theme-permissions.php?theme=hyscribe-theme&activate=1")
-            ));
+            let to = format!("{SITE}/hs-admin/theme-permissions?theme=hyscribe-theme&activate=1");
+            assert_eq!(answer.unwrap(), Answer::Redirect(to));
+            assert_eq!(active(conn).await, "twentytwentyfive");
             Ok(())
         },
     )

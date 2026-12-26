@@ -305,7 +305,7 @@ impl One<'_> {
         let read = Signature::parse(&file).map_err(|e| format!("its signature: {e}"))?;
         let key = package_key(self.keys, Some(self.index), &read)?;
         signature::vouch(&bytes, &key, &file)?;
-        let manifest = Hyx::read(&bytes)?.manifest;
+        let Hyx { manifest, files } = Hyx::read(&bytes)?;
         let described = (
             &manifest.id,
             &manifest.version,
@@ -332,6 +332,7 @@ impl One<'_> {
             file,
             key,
             manifest,
+            files,
         })
     }
 }
@@ -355,6 +356,7 @@ pub(crate) struct Fetched {
     /// The registry key that signed it.
     pub(crate) key: PublicKey,
     pub(crate) manifest: Manifest,
+    pub(crate) files: Vec<(String, Vec<u8>)>,
 }
 
 /// `hyscribe plugin install <name>`'s checks, short of installing: what

@@ -192,7 +192,7 @@ impl Dispatch for Off {
 async fn a_turned_off_redirect_has_no_rules_and_no_flush() {
     let _one = ONE_AT_A_TIME.lock().await;
     let off: Arc<dyn Dispatch> = Arc::new(Off);
-    assert!(!scoped(&off, enabled));
+    assert!(!scoped(&off, random_enabled));
     let run = rolled_back(async |w, ctx| {
         start(w, "/%postname%/").await;
         wp_insert_post(w, ctx, page("random")).await?;

@@ -617,4 +617,28 @@ fn the_login_screens_fire_their_hooks() {
         1,
         "{names:?}"
     );
+    // `login_errors` filters the error notice, which `wp_kses_post()` cleans.
+    let bad = parse_str(b"log=admin&pwd=wrong");
+    let answers = [(
+        "login_errors",
+        Value::String(b"<p>Custom</p><script>x</script>".to_vec()),
+    )];
+    let (outcome, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+        login(&oracle, &request(&query, Some(&bad), Session::None))
+    });
+    let Login::Page(page) = outcome else {
+        panic!("logged in with wrong password");
+    };
+    let page = String::from_utf8(page).unwrap();
+    assert!(
+        page.contains("<div class=\"notice notice-error\" id=\"login_error\"><p>Custom</p></div>"),
+        "{page}"
+    );
+    let notice = fired.iter().find(|(hook, ..)| hook == "login_errors");
+    let given = notice.unwrap().1.to_php_string();
+    assert!(
+        String::from_utf8_lossy(&given).contains("The password you entered"),
+        "{}",
+        String::from_utf8_lossy(&given)
+    );
 }

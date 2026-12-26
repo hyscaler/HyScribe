@@ -10,7 +10,7 @@
 #   writes<TAB>variant<TAB>0|1
 #   editor<TAB>variant<TAB>block|classic|none
 # Nonces are masked as %nonce:<action>%. w84rich is w84all seen from a
-# browser with rich editing. The default variant has Twenty Twenty-Five
+# browser with rich editing, w84access w84tt1 in accessibility mode. The default variant has Twenty Twenty-Five
 # active, the others Twenty Twenty-One: run
 # reference/themes/pin.sh twentytwentyone before php.sh up. The options table
 # is put back after each view, since some states write; start from a fresh
@@ -54,10 +54,13 @@ CHROME='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) C
 record() {
   : > "$TMP"
   agent=curl
+  # A query's %nonce:<action>% is sent as the nonce.
+  query=$2
+  [[ $query != *%nonce:widgets-access%* ]] || query=${query/"%nonce:widgets-access%"/$(grep -P '\twidgets-access$' "$NONCES" | cut -f1)}
   [ "$1" = w84rich ] && agent=$CHROME
   # The site's own address in the Host header, whichever port PHP listens on.
   status=$(curl -s -o "$TMP" -w '%{http_code}' -A "$agent" --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" \
-    -b "hyscribe_role=$3; hyscribe_variant=$1" "http://127.0.0.1:8081/wp-admin/widgets.php$2")
+    -b "hyscribe_role=$3; hyscribe_variant=$1" "http://127.0.0.1:8081/wp-admin/widgets.php$query")
   page=$(php -r '
     $p = file_get_contents( $argv[1] );
     foreach ( file( $argv[2], FILE_IGNORE_NEW_LINES ) as $line ) {
@@ -88,6 +91,16 @@ record w84rich '?editwidget=text-2&sidebar=sidebar-1&key=16' administrator
 for query in '' '?editwidget=block-3&sidebar=w84-a&key=0' '?editwidget=block-5&sidebar=orphaned_widgets_1&key=0'; do
   record w84three "$query" administrator
 done
+# The accessibility mode: as the user's settings keep it, then as its links ask.
+for query in '' '?editwidget=block-2&sidebar=sidebar-1&key=0' '?widgets-access=off&_wpnonce=%nonce:widgets-access%'; do
+  record w84access "$query" administrator
+done
+for query in '?widgets-access=on&_wpnonce=%nonce:widgets-access%' \
+  '?editwidget=block-2&sidebar=sidebar-1&key=0&widgets-access=on&_wpnonce=%nonce:widgets-access%'; do
+  record w84tt1 "$query" administrator
+  echo "DELETE FROM wp_usermeta WHERE meta_key LIKE 'wp_user-settings%';" | sql
+done
+echo "DELETE FROM wp_usermeta WHERE meta_key LIKE 'wp_user-settings%';" | sql
 for variant in default w84tt1 w84all w84three w84block w84empty w84new; do
   before=$(widgets)
   record "$variant" '' administrator

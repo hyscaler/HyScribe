@@ -961,15 +961,23 @@ fn a_hook_an_update_added_is_left_out_until_approved() {
     approve(&runtime);
     let record = folder.join(decisions::FILE);
     let decided = std::fs::read_to_string(&record).unwrap();
-    let waiting = "pending hooks.added:ext_event\npending hooks.added:the_content\n";
-    std::fs::write(&record, format!("{decided}{waiting}")).unwrap();
+    let wait = |hooks: &[&str]| {
+        let lines = hooks
+            .iter()
+            .map(|hook| format!("pending hooks.added:{hook}\n"));
+        std::fs::write(&record, decided.clone() + &lines.collect::<String>()).unwrap();
+    };
     let active = files(&[FILE]);
     let heard = || {
         let (request, reports) = runtime.request(&active, None, site());
         assert_eq!(reports, Vec::new());
         request.unwrap().attached("the_content")
     };
+    wait(&["the_content"]);
     assert!(!heard());
+    // The guest's `init` checks what scheduling this event answers it, so no
+    // request runs while its hook waits.
+    wait(&["ext_event", "the_content"]);
     assert!(!runtime.cron_hooks(&active).answers("ext_event"));
     let approve = ["hooks.added:ext_event", "hooks.added:the_content"];
     let approve = approve.map(str::to_owned).into();
@@ -1197,6 +1205,9 @@ fn a_widget_registration_is_checked_and_bounded() {
         "Err(SdkError::Denied(\"widget ext_other is not in the manifest\"))".into(),
         "Ok(())x14".into(),
         invalid("at most 16 widgets an extension"),
+        "Err(SdkError::Denied(\"widget ext_other is not in the manifest\"))".into(),
+        invalid("ext_w16 is no widget still without a form"),
+        invalid("ext_widget is no widget still without a form"),
     ];
     assert!(said.contains(&expected.join(" ")), "{said}");
 }

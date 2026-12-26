@@ -3,6 +3,9 @@
 //! `edit-form-blocks.php`: the editor's own settings, its initial edits, its
 //! markup with the meta boxes area, and the styles and scripts it enqueues.
 
+use std::borrow::Cow;
+
+use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::template_types::PART_AREAS;
@@ -10,10 +13,12 @@ use hyscribe_render::theme::Theme;
 
 use super::boxes::{Placed, available_script, sortables};
 use super::settings::Settings;
+use super::variations::{Variations, own_variations};
 use crate::admin_bar::{BarSite, Browser};
 use crate::list_table::wp_referer_field;
+use crate::own_types::Labels;
 use crate::page::{json, object, text};
-use crate::posts::PostsSite;
+use crate::posts::{PostType, PostsSite};
 
 /// The post being edited, as the view found it.
 pub struct Editing<'a> {
@@ -168,35 +173,42 @@ pub const SCRIPTS: [&str; 15] = [
 ];
 
 /// The editors' inline scripts of `wp-blocks`: the block categories, the
-/// server's block definitions and the bindings sources.
-pub(crate) fn block_scripts(theme: &Theme) -> &[String; 3] {
-    theme.block_scripts(|| {
-        [
-            format!(
-                "wp.blocks.setCategories( {} );",
-                json(&super::blocks::block_categories())
-            ),
-            format!(
-                "wp.blocks.unstable__bootstrapServerSideBlockDefinitions({});",
-                json(&super::blocks::server_block_settings(theme))
-            ),
-            format!(
-                "for ( const source of {} ) {{ wp.blocks.registerBlockBindingsSource( source ); }}",
-                json(&super::blocks::bindings_sources(theme))
-            ),
-        ]
-    })
+/// server's block definitions and the bindings sources. They are kept with
+/// the theme unless an extension's types add to them.
+pub(crate) fn block_scripts(site: &dyn PostsSite) -> Cow<'_, [String; 3]> {
+    let theme = site.active_theme();
+    match own_variations(site) {
+        None => Cow::Borrowed(theme.block_scripts(|| built_scripts(theme, None))),
+        Some(own) => Cow::Owned(built_scripts(theme, Some(&own))),
+    }
+}
+
+fn built_scripts(theme: &Theme, own: Option<&Variations>) -> [String; 3] {
+    [
+        format!(
+            "wp.blocks.setCategories( {} );",
+            json(&super::blocks::block_categories())
+        ),
+        format!(
+            "wp.blocks.unstable__bootstrapServerSideBlockDefinitions({});",
+            json(&super::blocks::server_block_settings(theme, own))
+        ),
+        format!(
+            "for ( const source of {} ) {{ wp.blocks.registerBlockBindingsSource( source ); }}",
+            json(&super::blocks::bindings_sources(theme))
+        ),
+    ]
 }
 
 /// The inline scripts the page adds after registered scripts', by handle.
 pub fn scripts_after(
-    theme: &Theme,
+    site: &dyn PostsSite,
     (settings, edits): (&Value, &Value),
     post: &Post,
     placed: &[Placed],
 ) -> Vec<(&'static str, String)> {
     vec![
-        ("wp-blocks", block_scripts(theme).join("\n")),
+        ("wp-blocks", block_scripts(site).join("\n")),
         (
             "heartbeat",
             "jQuery( function() {\n\t\twp.heartbeat.interval( 10 );\n\t} );".into(),
@@ -221,17 +233,32 @@ pub fn scripts_after(
 /// The meta box loader's nonces, refreshed with the heartbeat.
 const NONCES: &str = "( function( $ ) {\n\t\tvar check, timeout;\n\n\t\tfunction schedule() {\n\t\t\tcheck = false;\n\t\t\twindow.clearTimeout( timeout );\n\t\t\ttimeout = window.setTimeout( function() { check = true; }, 300000 );\n\t\t}\n\n\t\t$( document ).on( 'heartbeat-send.wp-refresh-nonces', function( e, data ) {\n\t\t\tvar post_id, $authCheck = $( '#wp-auth-check-wrap' );\n\n\t\t\tif ( check || ( $authCheck.length && ! $authCheck.hasClass( 'hidden' ) ) ) {\n\t\t\t\tif ( ( post_id = $( '#post_ID' ).val() ) && $( '#_wpnonce' ).val() ) {\n\t\t\t\t\tdata['wp-refresh-metabox-loader-nonces'] = {\n\t\t\t\t\t\tpost_id: post_id\n\t\t\t\t\t};\n\t\t\t\t}\n\t\t\t}\n\t\t}).on( 'heartbeat-tick.wp-refresh-nonces', function( e, data ) {\n\t\t\tvar nonces = data['wp-refresh-metabox-loader-nonces'];\n\n\t\t\tif ( nonces ) {\n\t\t\t\tif ( nonces.replace ) {\n\t\t\t\t\tif ( nonces.replace.metabox_loader_nonce && window._wpMetaBoxUrl && wp.url ) {\n\t\t\t\t\t\twindow._wpMetaBoxUrl= wp.url.addQueryArgs( window._wpMetaBoxUrl, { 'meta-box-loader-nonce': nonces.replace.metabox_loader_nonce } );\n\t\t\t\t\t}\n\n\t\t\t\t\tif ( nonces.replace._wpnonce ) {\n\t\t\t\t\t\t$( '#_wpnonce' ).val( nonces.replace._wpnonce );\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}).ready( function() {\n\t\t\tschedule();\n\t\t});\n\t} )( jQuery );";
 
+/// The type of `post`, a post's own where no extension registers it.
+pub(crate) fn kind_of(site: &dyn PostsSite, post: &Post) -> PostType {
+    PostType::named(post.post_type.as_bytes(), site.own_types()).unwrap_or_default()
+}
+
+/// The screen's `$title`: the type's label for a new post or an edited one.
+pub(crate) fn heading(labels: &Labels, post: &Post) -> String {
+    match post.status.as_str() {
+        "auto-draft" => labels.add_new_item.clone(),
+        _ => labels.edit_item.clone(),
+    }
+}
+
 /// The initial edits of a new post: its empty title, content and excerpt,
 /// as far as its type supports them.
-pub fn initial_edits(post: &Post) -> Value {
+pub(crate) fn initial_edits(kind: &PostType, post: &Post) -> Value {
     if post.status != "auto-draft" {
         return Value::Array(Vec::new());
     }
-    let mut edits = vec![("title", text("")), ("content", text(""))];
-    if post.post_type == "post" {
-        edits.push(("excerpt", text("")));
-    }
-    object(edits)
+    let edits = [
+        ("title", "title"),
+        ("editor", "content"),
+        ("excerpt", "excerpt"),
+    ];
+    let edits = edits.iter().filter(|(feature, _)| kind.supports(feature));
+    object(edits.map(|(_, field)| (*field, text(""))).collect())
 }
 
 /// The page's `block-editor` markup, with the meta boxes area of a post
@@ -239,12 +266,8 @@ pub fn initial_edits(post: &Post) -> Value {
 pub fn body(site: &dyn PostsSite, editing: &Editing, placed: &[Placed]) -> String {
     let post = editing.post;
     let new = post.status == "auto-draft";
-    let kind = if post.post_type == "page" {
-        "Page"
-    } else {
-        "Post"
-    };
-    let title = format!("{} {kind}", if new { "Add" } else { "Edit" });
+    let title = heading(&kind_of(site, post).labels(), post);
+    let title = esc_html(title.as_bytes());
     let id = post.id;
     let referer_field = wp_referer_field(editing.uri);
     let auto_draft = if new {

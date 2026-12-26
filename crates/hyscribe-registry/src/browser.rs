@@ -14,7 +14,7 @@ use hyscribe_ext::origin::{self, Signer};
 use hyscribe_ext::signature::{self, MAX_BYTES, PublicKey, Signature};
 
 use crate::index::Index;
-use crate::install::{Site, asks, fetched, stops};
+use crate::install::{Fetched, Site, asks, fetched, stops};
 use crate::remote::Remote;
 use crate::{kept, local, versions};
 
@@ -151,14 +151,21 @@ pub async fn stage_registry(
     discard(site.home, user);
     absent(site.home, name)?;
     let got = fetched(remote, site, name).await?;
-    let signed = (Signer::Registry, &got.key);
+    let Fetched {
+        bytes,
+        file,
+        key,
+        manifest,
+        files,
+    } = got;
+    let signed = (Signer::Registry, &key);
     stage(
         site,
         user,
         Source::Registry,
-        (&got.bytes, &got.file),
+        (&bytes, &file),
         signed,
-        Hyx::read(&got.bytes)?,
+        Hyx { manifest, files },
     )
 }
 

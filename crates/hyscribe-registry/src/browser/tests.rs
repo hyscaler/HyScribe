@@ -873,7 +873,13 @@ async fn a_replacement_replaces_only_its_own_kind() {
     );
     assert_eq!(test.there(Kind::Theme).manifest.version, "0.1.0");
 
-    let staged = test.upload(1, &package("0.1.0", ""), 7).await.unwrap();
+    let unreadable = test.home().join("plugins/hyscribe-test");
+    fs::create_dir_all(&unreadable).unwrap();
+    let plugin = package("0.1.0", "");
+    let refused = test.upload(1, &plugin, 7).await.unwrap_err();
+    assert!(refused.starts_with("hyscribe-test is already installed;"));
+    fs::remove_dir(&unreadable).unwrap();
+    let staged = test.upload(1, &plugin, 7).await.unwrap();
     assert!(staged.over.is_none());
     let refused = test.replace(Kind::Plugin, &staged.sha256, &any).await;
     assert_eq!(refused.unwrap_err(), "hyscribe-test is not installed");

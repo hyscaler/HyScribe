@@ -776,6 +776,21 @@ impl Role {
                 ..crate::posts::tests::hello()
             }];
         }
+        if self.variant() == "e5own" {
+            return [
+                (9801, "ext_ticket", "publish"),
+                (9806, "ext_ticket", "trash"),
+                (9815, "ext_closed", "publish"),
+            ]
+            .map(|(id, post_type, status)| hyscribe_model::Post {
+                id,
+                author: 1,
+                post_type: post_type.into(),
+                status: status.into(),
+                ..hyscribe_model::Post::default()
+            })
+            .to_vec();
+        }
         if self.variant() == "records" {
             return [(901, 1, "My record"), (902, 2, "Their record")]
                 .map(|(id, author, title)| hyscribe_model::Post {
@@ -927,6 +942,22 @@ impl CapabilityData for Role {
             let caps = hyscribe_phpser::json_decode(grants.as_bytes()).unwrap();
             return Some(hyscribe_phpser::encode(&caps));
         }
+        if self.variant() == "e5own" && ["administrator", "editor"].contains(&role) {
+            let types = crate::menu::MenuUser::own_types(self);
+            let caps = types.iter().flat_map(|own| {
+                let names = ["edit_post", "read_post", "delete_post", "edit_posts"];
+                let more = ["edit_others_posts", "publish_posts", "read_private_posts"];
+                let kept = ["edit_private_posts", "edit_published_posts"];
+                [&names[..], &more, &kept]
+                    .concat()
+                    .into_iter()
+                    .map(|cap| own.cap(cap))
+            });
+            let caps: Vec<String> = caps.map(|cap| format!(",\"{cap}\":true")).collect();
+            let grants = format!("{{\"{role}\":true{}}}", caps.concat());
+            let caps = hyscribe_phpser::json_decode(grants.as_bytes()).unwrap();
+            return Some(hyscribe_phpser::encode(&caps));
+        }
         if self.variant() == "rawcaps" {
             let grants = match role {
                 "lister" => r#"{"list_raw":true}"#,
@@ -1028,6 +1059,19 @@ impl crate::terms::TermsSite for Role {
 
 impl MenuUser for Role {
     fn own_taxonomies(&self) -> Vec<crate::own_taxonomies::TaxonomyScreen> {
+        if self.variant() == "e5own" {
+            let of = ["ext_ticket".to_string()];
+            return [
+                ("ext_ticket_kind", r#"{"labels":{"name":"Kinds","singular_name":"Kind"},"show_in_rest":true,"show_in_menu":false,"show_admin_column":true}"#),
+                ("ext_label", r#"{"hierarchical":true,"show_in_rest":true,"rest_base":"ext-labels"}"#),
+                ("ext_hidden", "{}"),
+            ]
+            .map(|(name, args)| {
+                let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+                crate::own_taxonomies::TaxonomyScreen::registered(name, &of, &args)
+            })
+            .to_vec();
+        }
         Vec::new()
     }
     /// The `own` variant's post types: public, private and off the toolbar.
@@ -1101,6 +1145,30 @@ impl MenuUser for Role {
                 Vec::new(),
             )];
         }
+        if self.variant() == "mixed" {
+            // One type with the block editor, one with the classic one.
+            let sheet = r#"{"public":true,"show_in_rest":true,"supports":["title","editor"]}"#;
+            let types = [("ext_sheet", sheet), ("ext_item", r#"{"public":true}"#)];
+            return types
+                .map(|(name, args)| {
+                    let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+                    crate::own_types::OwnType::registered(name, &args, Vec::new())
+                })
+                .to_vec();
+        }
+        if self.variant() == "e5own" {
+            // As the plugin's `terms` state registers them.
+            return [
+                ("ext_ticket", r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#),
+                ("ext_lease", r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":true,"show_in_rest":true,"rest_base":"ext-leases","capability_type":"lease","hierarchical":true,"supports":["title","editor","custom-fields","page-attributes","thumbnail","post-formats"]}"#),
+                ("ext_closed", r#"{"public":true,"show_ui":false,"show_in_rest":true,"supports":["title"],"taxonomies":["category"]}"#),
+            ]
+            .map(|(name, args)| {
+                let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+                crate::own_types::OwnType::registered(name, &args, Vec::new())
+            })
+            .to_vec();
+        }
         if self.variant() != "own" {
             return Vec::new();
         }
@@ -1167,6 +1235,47 @@ impl MenuUser for Role {
     }
     /// The test extension's pages, in the variants where it is active.
     fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
+        if self.variant() == "e5own" {
+            // The pages the plugin adds, in its order.
+            return [
+                (None, "HyScribe Test", "read", "hyscribe-test-top"),
+                (
+                    Some("hyscribe-test-top"),
+                    "Tools",
+                    "manage_options",
+                    "hyscribe-test-sub",
+                ),
+                (
+                    Some("options-general.php"),
+                    "HyScribe Test",
+                    "manage_options",
+                    "hyscribe-test",
+                ),
+                (
+                    None,
+                    "HyScribe Test Admin",
+                    "manage_options",
+                    "hyscribe-test-admin",
+                ),
+                (
+                    Some("edit.php?post_type=ext_ticket"),
+                    "Reports",
+                    "edit_tickets",
+                    "hyscribe-test-reports",
+                ),
+            ]
+            .map(
+                |(parent, title, capability, slug)| crate::menu::PluginPage {
+                    parent: parent.map(String::from),
+                    page_title: title.into(),
+                    menu_title: title.into(),
+                    capability: capability.into(),
+                    slug: slug.into(),
+                    ..Default::default()
+                },
+            )
+            .to_vec();
+        }
         let active = [
             "x13active",
             "x13hooks",
@@ -1255,6 +1364,23 @@ impl PageSite for Role {
             "estyle" => vec![(b".x{}".to_vec(), "http://wp.test/e.css".into())],
             _ => Vec::new(),
         }
+    }
+    /// The variant `e5canvas` registers canvas assets and an editor style.
+    fn canvas_assets(&self, assets: &mut crate::assets::Assets) -> Vec<String> {
+        if self.variant() != "e5canvas" {
+            return Vec::new();
+        }
+        assets.register_style("ext-canvas-style", "/wp-content/plugins/ext/c.css", "1");
+        assets.register_style("ext-canvas-editor", "/wp-content/plugins/ext/e.css", "1");
+        assets.register_script(
+            "ext-canvas-script",
+            "/wp-content/plugins/ext/c.js",
+            &[],
+            "1",
+        );
+        assets.enqueue_style("ext-canvas-style");
+        assets.enqueue_script("ext-canvas-script");
+        vec!["ext-canvas-editor".into()]
     }
     fn extension_modules(&self) -> (Vec<hyscribe_render::head::PageModule>, Vec<String>) {
         (Vec::new(), Vec::new())
@@ -2341,6 +2467,16 @@ impl crate::posts::PostsSite for Role {
         let pretty = self.variant().starts_with("j9pretty") && post.post_type != "attachment";
         if pretty && post.status == "publish" {
             return format!("{home}/{}/", String::from_utf8_lossy(&post.name));
+        }
+        let mut own = self.own_types().into_iter();
+        if self.variant() == "e5own" && own.any(|own| own.name == post.post_type) {
+            let kind = &post.post_type;
+            let slug = String::from_utf8_lossy(&post.name);
+            return match (post.status.as_str(), post.id) {
+                ("draft", id) => format!("{home}/?post_type={kind}&p={id}"),
+                (_, 9811) => format!("{home}/?{kind}=lease-one/{slug}"),
+                _ => format!("{home}/?{kind}={slug}"),
+            };
         }
         let query = match post.post_type.as_str() {
             "page" => "page_id",

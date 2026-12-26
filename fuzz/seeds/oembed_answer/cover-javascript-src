@@ -1,0 +1,1 @@
+<link rel="alternate" type="application/json+oembed" href="https://pages.example/json">ÿ{"type":"video","version":"1.0","title":"javascript-src","html":"<iframe src=\"javascript:alert(1)\"></iframe>"}

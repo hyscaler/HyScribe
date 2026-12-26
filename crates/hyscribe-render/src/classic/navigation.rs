@@ -14,7 +14,9 @@ use hyscribe_phpser::{Key, Value, add_query_values, parse_str, urlencode_deep};
 use super::tags::{key_name, paged};
 use super::{Classic, Scope, Unserved};
 use crate::core_blocks::number_format;
-use crate::formatting::{html_entity_decode, repeats, sprintf, untrailingslashit, within};
+use crate::formatting::{
+    contains, html_entity_decode, repeats, sprintf, untrailingslashit, within,
+};
 use crate::permalinks::Permalinks;
 use crate::query_pagination::{MAX_PAGE_LINKS, Step, pagenum, steps};
 use crate::template::replace;
@@ -259,11 +261,6 @@ pub(super) fn main_paging(scope: &Scope<'_>, args: &[(String, Value)]) -> Result
             paged(request).max(1) as i64,
         ),
     )
-}
-
-/// Whether `haystack` holds `needle`, `strpos() !== false`.
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|at| at == needle)
 }
 
 /// The address of the first page of the main query, without its query, and

@@ -262,7 +262,7 @@ fn assigned(shown: &Customized, location: &str) -> Value {
 fn location_markup(shown: &Customized, (id, location, label): (&str, &str, &str)) -> String {
     let current = assigned(shown, location);
     let chosen = text(&current);
-    let option = |value: &str, label: &str| {
+    let choice = |value: &str, label: &str| {
         let mark = if value == chosen {
             " selected='selected'"
         } else {
@@ -271,8 +271,8 @@ fn location_markup(shown: &Customized, (id, location, label): (&str, &str, &str)
         format!("<option value=\"{value}\"{mark}>{label}</option>")
     };
     let menus = shown.menus.iter();
-    let menus = menus.map(|menu| option(&menu.id.to_string(), &menu.choice));
-    let options = option("0", "&mdash; Select &mdash;") + &menus.collect::<String>();
+    let menus = menus.map(|menu| choice(&menu.id.to_string(), &menu.choice));
+    let options = choice("0", "&mdash; Select &mdash;") + &menus.collect::<String>();
     let title = match label {
         "" => String::new(),
         label => format!(

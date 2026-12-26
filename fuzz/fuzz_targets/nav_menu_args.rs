@@ -70,8 +70,8 @@ impl Site for Fuzzed<'_> {
 fuzz_target!(|data: &[u8]| {
     let mut parts = data.splitn(2, |b| *b == 0);
     let given = json_decode(parts.next().unwrap_or_default()).unwrap_or_default();
-    let args = NavMenuArgs::parse(&given);
     let site = Fuzzed(parts.next().unwrap_or(b"Item"));
+    let args = NavMenuArgs::parse(&site, &given);
     let mut printed = Printed::default();
     for _ in 0..2 {
         let menu = wp_nav_menu(&site, &Request::default(), &args, &mut printed);

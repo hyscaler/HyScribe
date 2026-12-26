@@ -171,6 +171,20 @@ foreach ( array( " <b>a</b>\n b ", 'a<script>b</script>c<style>d</style>', '1 < 
 }
 
 $wpdb->query( 'START TRANSACTION' );
+$with = null;
+add_filter( 'page_css_class', function ( $classes, $page, $depth, $args ) use ( &$with ) {
+	$with = $args['pages_with_children'] ?? null;
+	return $classes;
+}, 10, 4 );
+$tree = array();
+foreach ( array( array( 20, 0 ), array( 21, 20 ), array( 22, 21 ), array( 23, 20 ), array( 24, 99 ) ) as $at => $page ) {
+	wp_insert_post( array( 'import_id' => $page[0], 'post_parent' => $page[1], 'post_type' => 'page', 'post_title' => "A$at", 'post_status' => 'publish' ) );
+	$tree[] = $page;
+	$with   = null;
+	wp_list_pages( array( 'exclude' => 2, 'echo' => 0 ) );
+	put( 'pages with children', $tree, $with );
+}
+remove_all_filters( 'page_css_class' );
 register_post_type( 'book', array( 'supports' => array( 'title', 'post-formats' ) ) );
 register_post_type( 'film', array( 'supports' => array( 'title' ) ) );
 foreach ( array( 31 => 'book', 32 => 'film' ) as $id => $type ) {

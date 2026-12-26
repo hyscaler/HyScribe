@@ -196,6 +196,11 @@ wp_strip_all_tags	"a<script>b</script>c<style>d</style>"	"ac"
 wp_strip_all_tags	"1 < 2"	"1 < 2"
 wp_strip_all_tags	null	""
 wp_strip_all_tags	5	"5"
+pages with children	[[20,0]]	null
+pages with children	[[20,0],[21,20]]	{"20":true}
+pages with children	[[20,0],[21,20],[22,21]]	{"20":true,"21":true}
+pages with children	[[20,0],[21,20],[22,21],[23,20]]	{"20":true,"21":true}
+pages with children	[[20,0],[21,20],[22,21],[23,20],[24,99]]	{"20":true,"21":true,"99":true}
 post class	[31,"book"]	["post-31","book","type-book","status-publish","format-standard","hentry"]
 post class	[32,"film"]	["post-32","film","type-film","status-publish","hentry"]
 gallery attributes	[18,"[gallery columns=\"2\"] [gallery id=\"5\"]"]	[{"columns":"2","id":"18"},{"id":"5"}]

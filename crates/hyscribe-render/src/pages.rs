@@ -224,16 +224,15 @@ fn walk_page_tree(context: &Context<'_>, pages: &[Post], args: &[(Key, Value)]) 
         }
     }
     let mut walked = args.to_vec();
-    put(
-        &mut walked,
-        "pages_with_children",
-        Value::Array(
-            with_children
-                .iter()
-                .map(|id| (Key::Int(id.cast_signed()), Value::Bool(true)))
-                .collect(),
-        ),
-    );
+    if !with_children.is_empty() {
+        let children = with_children.iter();
+        let children = children.map(|id| (Key::Int(id.cast_signed()), Value::Bool(true)));
+        put(
+            &mut walked,
+            "pages_with_children",
+            Value::Array(children.collect()),
+        );
+    }
     let (t, n) = if text_of(args, "item_spacing") == b"preserve" {
         ("\t", "\n")
     } else {

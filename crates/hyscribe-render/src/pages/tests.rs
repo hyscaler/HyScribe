@@ -585,3 +585,31 @@ fn a_page_s_link_is_escaped_as_an_address() {
         assert_eq!(html.map(Value::String), Some(php), "{href:?}");
     }
 }
+
+/// The filters are handed the pages that have children, by their IDs, and
+/// nothing of them where none has.
+#[test]
+fn the_pages_with_children_are_handed_to_the_filters() {
+    let cases = golden("pages with children");
+    assert_eq!(cases.len(), 5);
+    for (listed, php) in cases {
+        let number =
+            |pair: &Value, at: usize| pair.as_array().unwrap()[at].1.to_int().unsigned_abs();
+        let mut site = tree(vec![]);
+        site.pages = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, pair)| page(number(pair, 0), number(pair, 1), "A"))
+            .collect();
+        let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+            with(&site, "", None, |context| list_pages(context, &[]))
+        });
+        let (.., handed) = fired
+            .into_iter()
+            .rfind(|(hook, ..)| hook == "page_css_class")
+            .unwrap();
+        let with = get(handed[2].as_array().unwrap(), "pages_with_children");
+        assert_eq!(with.unwrap_or(&Value::Null), &php, "{listed:?}");
+    }
+}
